@@ -1,84 +1,73 @@
-import { MenuBar, MenuBarItem, MenuBarMenu, MenuBarSeparator } from "@bidcad/ui-kit";
-import { activeDocument, useEngineState, useFileActions } from "../../engine/index.ts";
+import { Icon, MenuBar, MenuBarItem, MenuBarMenu, MenuBarSeparator, MenuBarSub } from "@bidcad/ui-kit";
+import { activeDocument, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { buildMenus, type MenuEntryModel } from "./model.ts";
+import { useMenuText } from "./useMenuText.ts";
+import { useRunAction } from "./useRunAction.ts";
 
 /**
- * The 11 top-level menus. File > New / Open / Save / Save As run the workbench's file actions; the
- * other menus stay empty until they are generated from the command registry (P4.6).
+ * The 11 menus, generated from the engine's command registry and placed by the curated layout
+ * (`layout.ts`). Every item shows its icon, label, shortcut and enabled state (with the engine's reason
+ * as a tooltip when disabled); selecting one runs the command (`cmd.start`) or the workbench's file
+ * action. Commands the layout does not place are under each menu's "More" submenu.
  */
 export function WorkbenchMenuBar() {
   const { t } = useI18n();
-  const menus = [
-    t("Edit"),
-    t("View"),
-    t("Insert"),
-    t("Format"),
-    t("Tools"),
-    t("Draw"),
-    t("Dimension"),
-    t("Modify"),
-    t("Window"),
-    t("Help"),
-  ];
+  const text = useMenuText();
+  const session = useEngineSession();
+  const commands = useEngineState((s) => s.commands);
+  const ready = useEngineState((s) => s.status === "ready");
+  const docs = useEngineState((s) => s.docs);
+  const activeDoc = useEngineState((s) => s.activeDoc);
+  const hasDoc = useEngineState((s) => activeDocument(s) !== null);
+  const menus = buildMenus(commands, { ready, hasDoc, docs, activeDoc });
   return (
-    <MenuBar aria-label={t("Main menu")}>
-      <FileMenu />
-      {menus.map((label) => (
-        <MenuBarMenu key={label} label={label}>
-          <MenuBarItem disabled>{t("No commands available yet")}</MenuBarItem>
+    <MenuBar
+      aria-label={t("Main menu")}
+      // The registry's enabled flags are from when it was fetched: ask again as a menu opens.
+      onValueChange={(open) => {
+        if (open !== "") void session.refreshCommands();
+      }}
+    >
+      {menus.map((menu) => (
+        <MenuBarMenu key={menu.name} label={text(menu.name)}>
+          {menu.entries.length === 0 ? (
+            <MenuBarItem disabled>{t("Waiting for the drawing engine…")}</MenuBarItem>
+          ) : (
+            <MenuEntries entries={menu.entries} />
+          )}
         </MenuBarMenu>
       ))}
     </MenuBar>
   );
 }
 
-function FileMenu() {
-  const { t } = useI18n();
-  const files = useFileActions();
-  const ready = useEngineState((s) => s.status === "ready");
-  const hasDoc = useEngineState((s) => activeDocument(s) !== null);
-  return (
-    <MenuBarMenu label={t("File")}>
+function MenuEntries({ entries }: { entries: readonly MenuEntryModel[] }) {
+  const text = useMenuText();
+  const run = useRunAction();
+  return entries.map((entry) => {
+    if (entry.kind === "separator") return <MenuBarSeparator key={entry.key} />;
+    if (entry.kind === "submenu") {
+      return (
+        <MenuBarSub key={entry.key} label={text(entry.label)} icon={null}>
+          <MenuEntries entries={entry.entries} />
+        </MenuBarSub>
+      );
+    }
+    const name = entry.icon ?? (entry.current ? "make-current" : undefined);
+    return (
       <MenuBarItem
-        disabled={!ready}
-        aria-keyshortcuts="Control+N"
-        onSelect={() => void files.newDrawing(true)}
+        key={entry.key}
+        icon={name === undefined ? null : <Icon name={name} size={16} />}
+        shortcut={entry.shortcut}
+        disabled={!entry.enabled}
+        disabledReason={entry.reason === null ? null : text(entry.reason)}
+        aria-current={entry.current ? true : undefined}
+        data-command={entry.id}
+        onSelect={() => run(entry.run)}
       >
-        {t("New Drawing (Metric)")}
-        <span aria-hidden="true" className="ms-auto ps-6 text-text-faint">
-          Ctrl+N
-        </span>
+        {entry.verbatim ? entry.label : text(entry.label)}
       </MenuBarItem>
-      <MenuBarItem disabled={!ready} onSelect={() => void files.newDrawing(false)}>
-        {t("New Drawing (Imperial)")}
-      </MenuBarItem>
-      <MenuBarItem disabled={!ready} aria-keyshortcuts="Control+O" onSelect={() => void files.open()}>
-        {t("Open…")}
-        <span aria-hidden="true" className="ms-auto ps-6 text-text-faint">
-          Ctrl+O
-        </span>
-      </MenuBarItem>
-      <MenuBarSeparator />
-      <MenuBarItem
-        disabled={!ready || !hasDoc}
-        aria-keyshortcuts="Control+S"
-        onSelect={() => void files.save()}
-      >
-        {t("Save")}
-        <span aria-hidden="true" className="ms-auto ps-6 text-text-faint">
-          Ctrl+S
-        </span>
-      </MenuBarItem>
-      <MenuBarItem
-        disabled={!ready || !hasDoc}
-        aria-keyshortcuts="Control+Shift+S"
-        onSelect={() => files.requestSaveAs()}
-      >
-        {t("Save As…")}
-        <span aria-hidden="true" className="ms-auto ps-6 text-text-faint">
-          Ctrl+Shift+S
-        </span>
-      </MenuBarItem>
-    </MenuBarMenu>
-  );
+    );
+  });
 }

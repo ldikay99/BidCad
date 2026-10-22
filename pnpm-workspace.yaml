@@ -6,3 +6,4 @@ minimumReleaseAgeExclude:
   - zustand@5.0.16
   - '@tanstack/react-virtual@3.14.22'
   - '@tanstack/virtual-core@3.19.7'
+enableGlobalVirtualStore: true

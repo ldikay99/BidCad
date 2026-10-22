@@ -2,6 +2,7 @@ import type {
   CommandInfo,
   DocSummary,
   DraftingSettings,
+  LayerInfo,
   LayoutInfo,
   Prompt,
   StateDelta,
@@ -75,6 +76,14 @@ export interface EngineState {
   drafting: DraftingSettings | null;
   commands: readonly CommandInfo[];
   layouts: readonly LayoutInfo[];
+  /** The active drawing's layers (`query.tables`), in table order. */
+  layers: readonly LayerInfo[];
+  /** The layer new objects go on. */
+  currentLayer: string;
+  /** Names of the loaded linetypes. */
+  linetypes: readonly string[];
+  /** Bumps whenever the tables were fetched again (palettes drop their inline edits). */
+  tablesEpoch: number;
   /** A journal from a previous page waits for Restore or Discard. */
   previousJournal: boolean;
   /** Bumps when the engine needs a new `<canvas>` (after a crash). */
@@ -100,6 +109,10 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   drafting: null,
   commands: [],
   layouts: [],
+  layers: [],
+  currentLayer: "0",
+  linetypes: [],
+  tablesEpoch: 0,
   previousJournal: false,
   canvasEpoch: 0,
   notices: [],
@@ -191,6 +204,19 @@ export function addNotice(store: EngineStore, notice: Omit<Notice, "id">): numbe
 
 export function dismissNotice(store: EngineStore, id: number): void {
   store.setState((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
+}
+
+/** Commands that can move the current-layer marker without changing the layer table itself. */
+const LAYER_COMMAND = /^(-?lay|layer|clayer|setvar$|undo$|redo$|u$)/i;
+
+/**
+ * A delta that can have changed what `query.tables` answers. Making a layer current leaves the layer
+ * table equal, so the commands that only move the marker count too.
+ */
+export function needsTables(d: StateDelta): boolean {
+  const t = d.tablesChanged;
+  if (t !== undefined && (t.layers || t.styles || t.layouts)) return true;
+  return d.committed.some((c) => LAYER_COMMAND.test(c.kind === "execute" ? c.id : c.name));
 }
 
 /** The active document's summary, if any. */

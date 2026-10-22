@@ -1,5 +1,6 @@
 import {
   type CallArgs,
+  type CanvasTheme,
   type CrashEvent,
   type DeliverEvent,
   type EngineApi,
@@ -19,6 +20,7 @@ import {
   applyDelta,
   createEngineStore,
   type EngineStore,
+  needsTables,
   pushHistory,
   remember,
 } from "./store.ts";
@@ -149,7 +151,7 @@ export class EngineSession {
   /** Fetch what deltas do not carry: the full state, the toggles, the registry and the layouts. */
   async refresh(): Promise<void> {
     await this.#quiet(() => this.call("engine.hello"));
-    await Promise.all([this.refreshSettings(), this.refreshCommands(), this.refreshLayouts()]);
+    await Promise.all([this.refreshSettings(), this.refreshCommands(), this.refreshTables()]);
   }
 
   async refreshSettings(): Promise<void> {
@@ -162,13 +164,28 @@ export class EngineSession {
     if (r) this.store.setState({ commands: r.value });
   }
 
-  async refreshLayouts(): Promise<void> {
+  /** The active drawing's tables: layers, linetypes and layouts (the layers palette and the layout tabs). */
+  async refreshTables(): Promise<void> {
     if (activeDocument(this.store.getState()) === null) {
-      this.store.setState({ layouts: [] });
+      this.store.setState((s) => ({
+        layouts: [],
+        layers: [],
+        linetypes: [],
+        currentLayer: "0",
+        tablesEpoch: s.tablesEpoch + 1,
+      }));
       return;
     }
     const r = await this.#quiet(() => this.call("query.tables"));
-    if (r) this.store.setState({ layouts: [...r.value.layouts].sort((a, b) => a.tabOrder - b.tabOrder) });
+    if (r) {
+      this.store.setState((s) => ({
+        layouts: [...r.value.layouts].sort((a, b) => a.tabOrder - b.tabOrder),
+        layers: r.value.layers,
+        linetypes: r.value.linetypes.map((l) => l.name),
+        currentLayer: r.value.current.layer,
+        tablesEpoch: s.tablesEpoch + 1,
+      }));
+    }
   }
 
   /** Any request; rejects when no engine is running. */
@@ -200,7 +217,7 @@ export class EngineSession {
     if (d.cursor !== undefined) this.cursor.setState({ cursor: d.cursor });
     if (d.settingsChanged) void this.refreshSettings();
     const after = this.store.getState();
-    if (d.tablesChanged?.layouts || after.activeDoc !== before.activeDoc) void this.refreshLayouts();
+    if (needsTables(d) || after.activeDoc !== before.activeDoc) void this.refreshTables();
     this.#notifyHost(after.selection !== before.selection ? after.selection : null);
   }
 
@@ -341,6 +358,30 @@ export class EngineSession {
   /** Run a command's JSON form (never prompts). */
   executeCommand(id: string, params: JsonValue = null): Promise<void> {
     return this.#enqueue(null, () => this.call("cmd.execute", { id, params }));
+  }
+
+  /**
+   * Runs a command's JSON form and answers with its result. It rejects with the engine's refusal so the
+   * caller can show it inline (palettes). Waits for what was submitted before it, like the other actions.
+   */
+  runCommand(id: string, params: JsonValue = null): Promise<JsonValue> {
+    const run = async () => (await this.call("cmd.execute", { id, params })).value;
+    const next = this.#queue.then(run, run);
+    this.#queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** Sends the canvas colours (read from the design tokens) to the engine, which redraws with them. */
+  async setCanvasTheme(theme: CanvasTheme): Promise<void> {
+    try {
+      const r = await this.call("settings.set", { values: {}, theme });
+      this.store.setState({ drafting: r.value.drafting });
+    } catch (e) {
+      if (!(e instanceof EngineCrashed)) pushHistory(this.store, [{ text: message(e), kind: "error" }]);
+    }
   }
 
   /** Change session settings (the status bar toggles) and mirror the answer. */

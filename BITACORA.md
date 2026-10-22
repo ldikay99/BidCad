@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 14:15 -05 — Merge P4.6 + P4.8: registry menus, tool sets, Layers/Properties palettes, dark theme sync; fast JS installs
+- **What:** 11 menus generated from the command registry + curated layout (icons, shortcuts, disabled reasons, 'More' submenus so nothing is unreachable), quick-access toolbar, 8 tool sets; Layers palette (virtualized grid, on/freeze/lock/plot toggles, current, rename, new, delete via engine commands); Properties palette (varies logic, common props + per-kind geometry, edits via properties.set, drawing info with no selection); dark theme default and canvas colours synced from tokens; 'Command:' prefix localized; e2e race fixes (WebKit CSP reload, duplicate tab name). Orchestrator: pnpm global virtual store (package files on the Linux disk, `pnpm install` ≈1 s), Vite/Vitest allow the store dir, D-16 recorded, dev-setup docs.
+- **Agents / models:** frontend-engineer (sonnet), one gate-red round trip (R-18).
+- **Tests / gate:** workbench 262, ui-kit 181, i18n 61; Playwright 78/78 (3 browsers); nextest green; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed; orphan headless Chrome killed.
+
 ### 2026-10-22 12:37 -05 — Merge Phase 3: wgpu renderer in the engine worker
 - **What:** `bidcad-render-gpu` (MeshData/build_mesh/origin precision/chunking/wipeout breaks, WGSL line/tri/quad pipelines, 12 render layers, overlays: grid/axes, sheet + shadow, crosshair/pickbox, osnap markers, tracking vectors, grips, selection highlight, window/crossing rectangles, previews and drag via uniform transform, infinite lines), stencil clipping for paper-space viewports, MSAA ×4, WebGPU-first with WebGL2 fallback, device-loss recovery; GpuRenderer plugged into the wasm Engine with requestAnimationFrame scheduling and rest-delayed view rebuilds. Orchestrator: Biome excludes crates/ and xtask/.
 - **Agents / models:** gpu-renderer-engineer (opus).

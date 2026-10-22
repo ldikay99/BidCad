@@ -1,6 +1,8 @@
 import { Splitter } from "@bidcad/ui-kit";
+import { useRef } from "react";
 import { CloseDrawingDialog, FileInput, Notices, RecoveryBanner, SaveAsDialog } from "../engine/index.ts";
 import { useI18n } from "../i18n/index.ts";
+import { useCanvasThemeSync } from "../state/canvasTheme.ts";
 import { LAYOUT_LIMITS, useUi } from "../state/ui.ts";
 import { CanvasHost } from "./canvas/CanvasHost.tsx";
 import { CommandLine } from "./cmdline/CommandLine.tsx";
@@ -23,12 +25,15 @@ import { ToolSets } from "./toolbars/ToolSets.tsx";
 export function Workbench() {
   const { t } = useI18n();
   const handleKeyDown = useWorkbenchKeys();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useCanvasThemeSync(rootRef);
   const toolSetsWidth = useUi((state) => state.toolSetsWidth);
   const dockWidth = useUi((state) => state.dockWidth);
   const setLayout = useUi((state) => state.setLayout);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the keyboard model of the whole workbench (typing goes to the command line) listens here; every control keeps its own role.
     <div
+      ref={rootRef}
       className="grid size-full grid-rows-[auto_auto_auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-chrome text-text"
       onKeyDown={handleKeyDown}
     >

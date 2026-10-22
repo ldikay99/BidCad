@@ -40,24 +40,25 @@ describe("Workbench shell", () => {
     ).toEqual(MENUS);
   });
 
-  it("opens a menu that is not generated yet with a disabled placeholder item and closes it with Escape", async () => {
+  it("opens a menu with the registry's commands and closes it with Escape", async () => {
     renderWorkbench();
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
-    const item = await screen.findByRole("menuitem", { name: "No commands available yet" });
-    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(await screen.findByRole("menuitem", { name: /Undo/ })).toBeTruthy();
+    expect(screen.queryByText("No commands available yet")).toBeNull();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("has the wordmark, quick access toolbar, tool sets, file tabs, canvas and status bar", async () => {
     renderWorkbench();
+    await screen.findByRole("button", { name: "Undo" });
     expect(screen.getByText("Cad").parentElement?.textContent).toBe("BidCad");
     const quick = screen.getByRole("toolbar", { name: "Quick access toolbar" });
     expect(
       within(quick)
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["New", "Open", "Save", "Undo", "Redo"]);
+    ).toEqual(["New", "Open", "Save", "Save As", "Undo", "Redo"]);
     expect(screen.getByRole("complementary", { name: "Tool sets" })).toBeTruthy();
     expect(within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab")).toHaveLength(8);
     expect(await screen.findByRole("tab", { name: "Drawing1.dwg" })).toBeTruthy();
@@ -112,10 +113,10 @@ describe("Workbench shell", () => {
     expect(properties.textContent).toContain("0 objects selected");
   });
 
-  it("keeps tool buttons disabled until an engine exists", () => {
+  it("shows the tools of the registry once the engine has answered", async () => {
     renderWorkbench();
-    expect(screen.getByRole("button", { name: "Line" })).toHaveProperty("disabled", true);
-    expect(screen.getByRole("button", { name: "Undo" })).toHaveProperty("disabled", true);
+    expect(await screen.findByRole("button", { name: "Line" })).toHaveProperty("ariaDisabled", null);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 });
 
@@ -162,8 +163,13 @@ describe("Workbench appearance", () => {
     expect(root()?.dataset.theme).toBe("dark");
   });
 
-  it("follows the system preference when no theme is chosen", () => {
+  it("is dark when no theme is chosen, whatever the system prefers", () => {
     renderWorkbench({ locale: "en" });
+    expect(root()?.dataset.theme).toBe("dark");
+  });
+
+  it("follows the system preference only when the person picked it", () => {
+    renderWorkbench({ locale: "en", theme: "system" });
     const systemLight = matchMedia("(prefers-color-scheme: light)").matches;
     expect(root()?.dataset.theme).toBe(systemLight ? "light" : "dark");
   });

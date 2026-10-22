@@ -88,6 +88,10 @@ test("runs the whole shell with no CSP violation", async ({ page }) => {
   const reported = await violations();
   await page.reload();
   await expect(root).toHaveAttribute("data-theme", next);
+  // Let the reloaded page finish starting its engine before leaving it: navigating away while the worker
+  // or the wasm is still downloading makes WebKit log a cancelled load as an "access control checks"
+  // console error, which is the browser reporting the abort, not a policy problem.
+  await expect(page.getByTestId("canvas-host")).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
 
   reported.push(...(await violations()));
   await page.goto("/no-such-page");

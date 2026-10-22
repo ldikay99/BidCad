@@ -1,0 +1,149 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import "../../../test/styles.ts";
+import { command, workbenchEngine } from "../../../test/engine.ts";
+import { resetStorage } from "../../../test/helpers.ts";
+import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
+
+beforeEach(() => resetStorage());
+
+const REGISTRY = [
+  command("line", "Line", { menu: ["Draw", "Line"] }),
+  command("circle", "Circle", { menu: ["Draw", "Circle", "Center, Radius"] }),
+  command("move", "Move", { menu: ["Modify", "Move"] }),
+  command("erase", "Erase", {
+    menu: ["Modify", "Erase"],
+    enabled: false,
+    disabledReason: "nothing selected",
+    shortcut: "Delete",
+  }),
+  command("zoom.extents", "Zoom Extents", { menu: ["View", "Zoom", "Extents"] }),
+  command("u", "Undo", { shortcut: "Cmd+Z", interactive: false }),
+  command("redo", "Redo", {
+    shortcut: "Cmd+Shift+Z",
+    interactive: false,
+    enabled: false,
+    disabledReason: "nothing to redo",
+  }),
+  command("plot", "Print...", { shortcut: "Cmd+P", menu: ["File", "Print..."] }),
+];
+
+function start(commands = REGISTRY) {
+  return renderWithEngine(workbenchEngine({ commands }));
+}
+
+const toolSets = () => within(screen.getByRole("complementary", { name: "Tool sets" }));
+const quick = () => within(screen.getByRole("toolbar", { name: "Quick access toolbar" }));
+
+describe("tool sets", () => {
+  it("has the eight tool sets of a drafting workbench", async () => {
+    await start();
+    const tabs = within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Draw",
+      "Modify",
+      "Annotate",
+      "Layers",
+      "Blocks",
+      "Properties",
+      "Utilities",
+      "View",
+    ]);
+  });
+
+  it("starts the command of a tool", async () => {
+    const { engine } = await start();
+    await userEvent.click(toolSets().getByRole("button", { name: "Line" }));
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "line" }]));
+  });
+
+  it("shows only the tools the registry has, with the icon of each command", async () => {
+    await start();
+    const buttons = toolSets().getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Line", "Circle"]);
+    for (const b of buttons) expect(b.querySelector("svg")).not.toBeNull();
+    await userEvent.click(toolSets().getByRole("tab", { name: "Modify" }));
+    expect(
+      toolSets()
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Move", "Erase"]);
+  });
+
+  it("gives the label, the command id and the shortcut in the tooltip", async () => {
+    await start();
+    await userEvent.click(toolSets().getByRole("tab", { name: "Modify" }));
+    await userEvent.hover(toolSets().getByRole("button", { name: "Erase" }));
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.textContent).toContain("Erase");
+    expect(tip.textContent).toContain("ERASE");
+    expect(tip.textContent).toContain("Delete");
+    expect(tip.textContent).toContain("nothing selected");
+  });
+
+  it("does not run a disabled tool, and says why", async () => {
+    const { engine } = await start();
+    await userEvent.click(toolSets().getByRole("tab", { name: "Modify" }));
+    const erase = toolSets().getByRole("button", { name: "Erase" });
+    expect(erase.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(erase);
+    expect(paramsOf(engine, "cmd.start")).toEqual([]);
+    expect(paramsOf(engine, "cmd.execute")).toEqual([]);
+  });
+
+  it("starts view commands from the View set", async () => {
+    const { engine } = await start();
+    await userEvent.click(toolSets().getByRole("tab", { name: "View" }));
+    await userEvent.click(toolSets().getByRole("button", { name: "Zoom Extents" }));
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "zoom.extents" }]));
+  });
+
+  it("waits for the registry instead of showing dead tools", async () => {
+    await start([]);
+    expect(await screen.findAllByText("Waiting for the drawing engine…")).not.toHaveLength(0);
+    expect(toolSets().queryAllByRole("button")).toHaveLength(0);
+  });
+});
+
+describe("quick access toolbar", () => {
+  it("has New, Open, Save, Save As, Undo, Redo and Plot", async () => {
+    await start();
+    expect(
+      quick()
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["New", "Open", "Save", "Save As", "Undo", "Redo", "Plot"]);
+  });
+
+  it("runs the file actions and the commands", async () => {
+    const { engine } = await start();
+    await userEvent.click(quick().getByRole("button", { name: "New" }));
+    await waitFor(() => expect(paramsOf(engine, "doc.new")).toEqual([{ metric: true }]));
+    await userEvent.click(quick().getByRole("button", { name: "Undo" }));
+    await userEvent.click(quick().getByRole("button", { name: "Plot" }));
+    await waitFor(() => expect(paramsOf(engine, "cmd.execute")).toEqual([{ id: "u", params: {} }]));
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "plot" }]));
+  });
+
+  it("opens the Save As dialog from its button", async () => {
+    await start();
+    await userEvent.click(quick().getByRole("button", { name: "Save As" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  it("disables Redo as the registry says and shows the reason", async () => {
+    const { engine } = await start();
+    const redo = quick().getByRole("button", { name: "Redo" });
+    expect(redo.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.hover(redo);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("nothing to redo");
+    await userEvent.click(redo);
+    expect(paramsOf(engine, "cmd.execute")).toEqual([]);
+  });
+
+  it("leaves Plot out when the engine has no such command", async () => {
+    await start(REGISTRY.filter((c) => c.id !== "plot"));
+    expect(quick().queryByRole("button", { name: "Plot" })).toBeNull();
+  });
+});

@@ -5,9 +5,12 @@ export { IconButton, type IconButtonProps } from "./components/IconButton.tsx";
 export {
   MenuBar,
   MenuBarItem,
+  type MenuBarItemProps,
   MenuBarMenu,
   type MenuBarMenuProps,
   MenuBarSeparator,
+  MenuBarSub,
+  type MenuBarSubProps,
 } from "./components/MenuBar.tsx";
 export { Splitter, type SplitterProps } from "./components/Splitter.tsx";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/Tabs.tsx";

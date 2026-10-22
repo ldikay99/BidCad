@@ -10,7 +10,7 @@ export interface BidCadWorkbenchProps {
   host?: HostBridge | undefined;
   /** Interface language. Unset: the stored choice, or the browser's preferred language. */
   locale?: WorkbenchLocale | undefined;
-  /** Colour theme. Unset: the stored choice, or the system preference. */
+  /** Colour theme. Unset: the stored choice, or `dark`. */
   theme?: WorkbenchTheme | undefined;
   /** Extra class names for the root element. */
   className?: string | undefined;

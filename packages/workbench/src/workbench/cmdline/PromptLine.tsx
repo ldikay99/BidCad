@@ -10,7 +10,9 @@ import { splitKeywords } from "./autocomplete.ts";
 export function PromptLine() {
   const { t } = useI18n();
   const session = useEngineSession();
-  const text = useEngineState((s) => s.promptText);
+  const engineText = useEngineState((s) => s.promptText);
+  // The idle prompt is the one line the interface owns; the running commands' prompts stay as the engine words them.
+  const text = engineText === "Command:" ? t("Command:") : engineText;
   const keywords = useEngineState((s) => s.prompt?.keywords);
   const parts = keywords === undefined ? null : splitKeywords(text, keywords);
   if (parts === null) {

@@ -108,7 +108,8 @@ test("opens a DXF with the file input, saves it as a download and re-opens it", 
     mimeType: "application/dxf",
     buffer: saved,
   });
-  await expect(page.getByRole("tab", { name: "roundtrip.dxf" })).toBeVisible();
+  // The saved drawing took the new name, and the re-opened copy is a second tab with the same name.
+  await expect(page.getByRole("tab", { name: "roundtrip.dxf" })).toHaveCount(2);
   await expect.poll(() => entities(page)).toBe(3);
   await download.delete();
 });

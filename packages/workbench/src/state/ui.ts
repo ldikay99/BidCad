@@ -4,7 +4,7 @@ import { useStore } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 
-/** `system` follows the operating system (dark when it has no preference). */
+/** `system` follows the operating system; the default is `dark`. */
 export type ThemePreference = "system" | "dark" | "light";
 /** `auto` picks from the browser's preferred languages. */
 export type LanguagePreference = "auto" | LanguageCode;
@@ -16,7 +16,7 @@ const STORAGE_VERSION = 1;
 /** Size limits of the resizable regions, in CSS pixels. */
 export const LAYOUT_LIMITS = {
   toolSetsWidth: { min: 160, max: 360, initial: 220 },
-  dockWidth: { min: 200, max: 480, initial: 280 },
+  dockWidth: { min: 200, max: 480, initial: 360 },
   layersHeight: { min: 80, max: 600, initial: 220 },
 } as const;
 
@@ -38,7 +38,7 @@ export interface UiState extends UiData {
 }
 
 export const UI_DEFAULTS: UiData = {
-  theme: "system",
+  theme: "dark",
   language: "auto",
   toolSetsWidth: LAYOUT_LIMITS.toolSetsWidth.initial,
   dockWidth: LAYOUT_LIMITS.dockWidth.initial,

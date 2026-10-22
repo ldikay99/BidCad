@@ -5,10 +5,12 @@ export interface PanelFrameProps {
   title: string;
   children: ReactNode;
   className?: string;
+  /** The content manages its own padding and scrolling (tables, trees). */
+  flush?: boolean;
 }
 
 /** A titled dock panel: a labelled region with a header strip. */
-export function PanelFrame({ title, children, className }: PanelFrameProps) {
+export function PanelFrame({ title, children, className, flush = false }: PanelFrameProps) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={`flex min-h-0 flex-col bg-panel ${className ?? ""}`}>
@@ -18,7 +20,9 @@ export function PanelFrame({ title, children, className }: PanelFrameProps) {
       >
         {title}
       </h2>
-      <div className="min-h-0 flex-1 overflow-auto p-3">{children}</div>
+      <div className={flush ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-auto p-3"}>
+        {children}
+      </div>
     </section>
   );
 }

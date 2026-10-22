@@ -105,3 +105,11 @@ export CARGO_TARGET_DIR="$HOME/.cache/bidcad/targets/<task-id-or-main>"
 ```
 
 Do not rely on exec bits or symlinks in the checkout, and keep `git config core.fileMode false`. Delete your private target directory when a task is finished.
+
+## Fast builds on the NTFS data disk
+
+The repository lives on an NTFS disk, which is slow for many small files. Everything generated is kept on the Linux filesystem:
+
+- Rust: `CARGO_TARGET_DIR=$HOME/.cache/bidcad/targets/<task>` (scripts set it).
+- JavaScript: pnpm's global virtual store (`enableGlobalVirtualStore: true` in `pnpm-workspace.yaml`). Package files live in `~/.local/share/pnpm/store`; each checkout's `node_modules` only contains links, so `pnpm install` takes about a second once the store is warm.
+- The store directory is outside the checkout, so the Vite and Vitest configs add it to `server.fs.allow`.

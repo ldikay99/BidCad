@@ -76,7 +76,7 @@ describe("ui store", () => {
     const a = createUiStore();
     const b = createUiStore();
     a.getState().setTheme("light");
-    expect(b.getState().theme).toBe("system");
+    expect(b.getState().theme).toBe("dark");
   });
 
   it("migrates an unknown older version to the defaults", () => {

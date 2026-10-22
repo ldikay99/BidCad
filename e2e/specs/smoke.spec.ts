@@ -57,11 +57,12 @@ test("loads the workbench shell without console errors", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
-test("opens a menu that is not generated yet", async ({ page }) => {
+test("opens a menu generated from the engine's registry", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByTestId("canvas-host")).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "No commands available yet" })).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: /Select All/ })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toBeHidden();
 });
@@ -70,10 +71,9 @@ test("theme toggle switches and persists across reloads, on the workbench root o
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
   const root = page.locator(".bidcad-root:not(.bidcad-portal)");
-  // Nothing is stored yet, so the workbench follows the system preference.
-  const systemLight = await page.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches);
-  const first = systemLight ? "dark" : "light";
-  const second = systemLight ? "light" : "dark";
+  // Nothing is stored yet: the workbench is dark, whatever the system prefers.
+  const first = "light";
+  const second = "dark";
   await expect(root).toHaveAttribute("data-theme", second);
   const readCanvas = () =>
     root.evaluate((element) => getComputedStyle(element).getPropertyValue("--bc-canvas").trim());

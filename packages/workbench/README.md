@@ -28,7 +28,7 @@ bidcad.unmount(); // removes everything it added to the page
 |---|---|---|
 | `host` | `HostBridge` | `createLocalHost()` (standalone) |
 | `locale` | `"en" \| "es"` | stored choice, else the browser language |
-| `theme` | `"dark" \| "light" \| "system"` | stored choice, else `"system"` |
+| `theme` | `"dark" \| "light" \| "system"` | stored choice, else `"dark"` |
 | `className` | `string` | none; extra class on the root element |
 | `engine` | `() => EngineApi` | `createEngine()` of `@bidcad/engine-client`; read once on mount |
 

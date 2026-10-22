@@ -1,0 +1,320 @@
+import type { CommandInfo, DocSummary } from "@bidcad/engine-client";
+import { type IconName, iconNameFor } from "@bidcad/ui-kit";
+import { normalizeChord } from "../shortcuts/keymap.ts";
+import { type FileActionName, type LayoutNode, MENU_LAYOUT, MENU_NAMES, type MenuName } from "./layout.ts";
+
+/** What selecting an item does. */
+export type MenuRun =
+  /** `cmd.start(id)` when `interactive`, else the command's JSON form (`cmd.execute(id, {})`). */
+  | { readonly type: "command"; readonly id: string; readonly interactive: boolean }
+  | { readonly type: "file"; readonly action: FileActionName }
+  | { readonly type: "drawing"; readonly index: number };
+
+export interface MenuItemModel {
+  readonly kind: "item";
+  /** Unique within the menu bar; stable across rebuilds. */
+  readonly key: string;
+  /** The command id (or the file action) the item stands for. */
+  readonly id: string;
+  /** English source text (translated when shown); `verbatim` labels (drawing titles) are not. */
+  readonly label: string;
+  readonly verbatim: boolean;
+  readonly icon: IconName | undefined;
+  /** Display form of the shortcut (`Ctrl+Shift+Z`). */
+  readonly shortcut: string | undefined;
+  readonly enabled: boolean;
+  /** Why it is disabled, as the engine words it. */
+  readonly reason: string | null;
+  /** The active drawing in the Window menu. */
+  readonly current: boolean;
+  readonly run: MenuRun;
+}
+
+export interface MenuSeparatorModel {
+  readonly kind: "separator";
+  readonly key: string;
+}
+
+export interface SubmenuModel {
+  readonly kind: "submenu";
+  readonly key: string;
+  readonly label: string;
+  readonly entries: readonly MenuEntryModel[];
+}
+
+export type MenuEntryModel = MenuItemModel | MenuSeparatorModel | SubmenuModel;
+
+export interface MenuModel {
+  readonly name: MenuName;
+  readonly entries: readonly MenuEntryModel[];
+}
+
+/** What the menus depend on besides the registry. */
+export interface MenuContext {
+  /** The engine is up: file actions can run. */
+  readonly ready: boolean;
+  /** A drawing is open. */
+  readonly hasDoc: boolean;
+  readonly docs: readonly DocSummary[];
+  readonly activeDoc: number | null;
+}
+
+/** The submenu that collects commands the layout does not place. */
+export const MORE = "More";
+
+/** Which registry command stands behind each file action (its shortcut comes from it). */
+const FILE_COMMAND: Readonly<Record<FileActionName, string>> = {
+  "new-metric": "new",
+  "new-imperial": "new",
+  open: "open",
+  save: "qsave",
+  "save-as": "saveas",
+};
+
+/** Source text of the file actions (the registry's labels are for the dialog forms). */
+export const FILE_LABEL: Readonly<Record<FileActionName, string>> = {
+  "new-metric": "New Drawing (Metric)",
+  "new-imperial": "New Drawing (Imperial)",
+  open: "Open…",
+  save: "Save",
+  "save-as": "Save As…",
+};
+
+export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
+  "new-metric": "new",
+  "new-imperial": "new",
+  open: "open",
+  save: "save",
+  "save-as": "save-as",
+};
+
+export const FILE_SHORTCUT: Readonly<Partial<Record<FileActionName, string>>> = {
+  "new-metric": "Ctrl+N",
+  open: "Ctrl+O",
+  save: "Ctrl+S",
+  "save-as": "Ctrl+Shift+S",
+};
+
+/** Commands whose own id resolves to a clipboard or generic glyph but that mean something else here. */
+const ICON_OVERRIDES: Readonly<Record<string, IconName>> = {
+  copy: "copy-object",
+  ncopy: "copy-object",
+  "layer.current": "make-current",
+  "pan.left": "pan",
+  "pan.right": "pan",
+  "pan.up": "pan",
+  "pan.down": "pan",
+};
+
+/** The icon of a command: its own, else its parent's (`circle.2p` shows the circle), else none. */
+export function iconOf(id: string): IconName | undefined {
+  const override = ICON_OVERRIDES[id];
+  if (override !== undefined) return override;
+  const own = iconNameFor(id);
+  if (own !== undefined) return own;
+  const dot = id.indexOf(".");
+  return dot > 0 ? iconNameFor(id.slice(0, dot)) : undefined;
+}
+
+/** `cmd.start` runs the interactive form; function-key toggles act at once (as at the keyboard). */
+export function startsInteractively(info: CommandInfo): boolean {
+  return info.interactive && !(info.shortcut !== null && /^F\d{1,2}$/.test(info.shortcut));
+}
+
+/** A registry shortcut (`Cmd+Shift+Z`) as shown (`Ctrl+Shift+Z`). */
+export function shortcutText(info: CommandInfo | undefined, fallback?: string): string | undefined {
+  if (info?.shortcut) return normalizeChord(info.shortcut);
+  return fallback;
+}
+
+/** The label a registry command shows in a menu: the last element of its menu path, else its own label. */
+export function menuLabel(info: CommandInfo): string {
+  const leaf = info.menu.length >= 2 ? info.menu[info.menu.length - 1] : undefined;
+  return leaf ?? info.label;
+}
+
+function commandItem(info: CommandInfo, key: string): MenuItemModel {
+  return {
+    kind: "item",
+    key,
+    id: info.id,
+    label: menuLabel(info),
+    verbatim: false,
+    icon: iconOf(info.id),
+    shortcut: shortcutText(info),
+    enabled: info.enabled,
+    reason: info.enabled ? null : info.disabledReason,
+    current: false,
+    run: { type: "command", id: info.id, interactive: startsInteractively(info) },
+  };
+}
+
+/** Removes leading, trailing and doubled separators, and submenus that ended up empty. */
+function tidy(entries: readonly MenuEntryModel[]): MenuEntryModel[] {
+  const kept: MenuEntryModel[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "submenu") {
+      const inner = tidy(entry.entries);
+      if (inner.length > 0) kept.push({ ...entry, entries: inner });
+    } else if (entry.kind === "separator") {
+      if (kept.length > 0 && kept[kept.length - 1]?.kind !== "separator") kept.push(entry);
+    } else {
+      kept.push(entry);
+    }
+  }
+  while (kept[kept.length - 1]?.kind === "separator") kept.pop();
+  return kept;
+}
+
+/** A submenu while it is being filled. */
+interface OpenSubmenu {
+  kind: "submenu";
+  key: string;
+  label: string;
+  entries: MenuEntryModel[];
+}
+
+/**
+ * Nests commands by the part of their menu path after `skip` elements (`["Tools", "Inquiry", "Quick"]`
+ * with `skip` 2 is one item "Quick"; deeper paths become submenus), in registry order.
+ */
+function nestByPath(
+  commands: readonly CommandInfo[],
+  skip: number,
+  keyPrefix: string,
+  placed: Set<string>,
+): MenuEntryModel[] {
+  const top: MenuEntryModel[] = [];
+  const groups = new Map<string, OpenSubmenu>();
+  for (const info of commands) {
+    placed.add(info.id);
+    let list = top;
+    let path = keyPrefix;
+    for (const group of info.menu.slice(skip, -1)) {
+      path = `${path}/${group}`;
+      let sub = groups.get(path);
+      if (sub === undefined) {
+        sub = { kind: "submenu", key: path, label: group, entries: [] };
+        groups.set(path, sub);
+        list.push(sub);
+      }
+      list = sub.entries;
+    }
+    list.push(commandItem(info, `${path}#${info.id}`));
+  }
+  return top;
+}
+
+function hasPrefix(info: CommandInfo, prefix: readonly string[]): boolean {
+  return info.menu.length > prefix.length && prefix.every((part, i) => info.menu[i] === part);
+}
+
+/** Builds the 11 menus from the registry and the curated layout. Pure: the same inputs, the same menus. */
+export function buildMenus(commands: readonly CommandInfo[], context: MenuContext): MenuModel[] {
+  const byId = new Map(commands.map((c) => [c.id, c] as const));
+  const placed = new Set<string>();
+
+  const place = (n: LayoutNode, path: string, index: number): MenuEntryModel[] => {
+    if (n === "-") return [{ kind: "separator", key: `${path}/${index}` }];
+    if (typeof n === "string") {
+      const info = byId.get(n);
+      if (info === undefined) return [];
+      placed.add(info.id);
+      return [commandItem(info, `${path}#${info.id}`)];
+    }
+    if ("file" in n) {
+      const info = byId.get(FILE_COMMAND[n.file]);
+      if (info !== undefined) placed.add(info.id);
+      const needsDoc = n.file === "save" || n.file === "save-as";
+      const blocked = context.ready && needsDoc && !context.hasDoc;
+      return [
+        {
+          kind: "item",
+          key: `${path}#file:${n.file}`,
+          id: n.file,
+          label: FILE_LABEL[n.file],
+          verbatim: false,
+          icon: FILE_ICON[n.file],
+          shortcut: shortcutText(n.file === "new-imperial" ? undefined : info, FILE_SHORTCUT[n.file]),
+          enabled: context.ready && !blocked,
+          reason: blocked ? "No drawing is open." : null,
+          current: false,
+          run: { type: "file", action: n.file },
+        },
+      ];
+    }
+    if ("drawings" in n) {
+      return context.docs.map((doc) => ({
+        kind: "item" as const,
+        key: `${path}#doc:${doc.uid}`,
+        id: `doc:${doc.index}`,
+        label: doc.title,
+        verbatim: true,
+        icon: undefined,
+        shortcut: undefined,
+        enabled: true,
+        reason: null,
+        current: doc.index === context.activeDoc,
+        run: { type: "drawing" as const, index: doc.index },
+      }));
+    }
+    const key = `${path}>${n.sub}`;
+    if ("from" in n) {
+      const members = commands.filter((c) => hasPrefix(c, n.from));
+      return [
+        { kind: "submenu", key, label: n.sub, entries: nestByPath(members, n.from.length, key, placed) },
+      ];
+    }
+    return [
+      { kind: "submenu", key, label: n.sub, entries: n.items.flatMap((child, i) => place(child, key, i)) },
+    ];
+  };
+
+  const menus = MENU_NAMES.map((name) => ({
+    name,
+    entries: MENU_LAYOUT[name].flatMap((n, i) => place(n, name, i)),
+  }));
+
+  // Everything the registry puts in a menu but the layout did not place is still reachable, under More.
+  const left = commands.filter((c) => c.menu.length > 0 && !placed.has(c.id));
+  const known: readonly string[] = MENU_NAMES;
+  const extra = new Map<MenuName, MenuEntryModel[]>();
+  for (const name of MENU_NAMES) {
+    const mine = left.filter((c) => c.menu[0] === name);
+    if (mine.length > 0) extra.set(name, nestByPath(mine, 1, `${name}>${MORE}`, new Set()));
+  }
+  // A menu the bar does not have: its commands go to Tools > More, under the menu's own name.
+  const strays = left.filter((c) => c.menu[0] !== undefined && !known.includes(c.menu[0]));
+  for (const root of new Set(strays.map((c) => c.menu[0] ?? ""))) {
+    const key = `Tools>${MORE}/${root}`;
+    const members = strays.filter((c) => c.menu[0] === root);
+    const group: SubmenuModel = {
+      kind: "submenu",
+      key,
+      label: root,
+      entries: nestByPath(members, 1, key, new Set()),
+    };
+    extra.set("Tools", [...(extra.get("Tools") ?? []), group]);
+  }
+  return menus.map((m) => {
+    const more = extra.get(m.name);
+    if (more === undefined) return { name: m.name, entries: tidy(m.entries) };
+    const submenu: SubmenuModel = { kind: "submenu", key: `${m.name}>${MORE}`, label: MORE, entries: more };
+    const separator: MenuSeparatorModel = { kind: "separator", key: `${m.name}>${MORE}-separator` };
+    return { name: m.name, entries: tidy([...m.entries, separator, submenu]) };
+  });
+}
+
+/** Every command id a menu item can run, for tests and diagnostics. */
+export function reachableIds(menus: readonly MenuModel[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (entries: readonly MenuEntryModel[]) => {
+    for (const entry of entries) {
+      if (entry.kind === "submenu") walk(entry.entries);
+      else if (entry.kind === "item" && entry.run.type === "command") ids.add(entry.run.id);
+      else if (entry.kind === "item" && entry.run.type === "file") ids.add(FILE_COMMAND[entry.run.action]);
+    }
+  };
+  for (const menu of menus) walk(menu.entries);
+  return ids;
+}
