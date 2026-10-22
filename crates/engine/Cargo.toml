@@ -1,0 +1,34 @@
+[package]
+name = "bidcad-engine"
+description = "BidCad engine: sessions, commands, the command line and prompts, snaps, selection, undo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-color = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-dxf = { workspace = true }
+bidcad-constraints = { workspace = true }
+bidcad-fonts = { workspace = true }
+bidcad-render = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+# R-tree spatial index for picking, window selection and object snaps.
+rstar = { workspace = true }
+
+[dev-dependencies]
+# Reads and writes DXF in tests (io is a lower layer).
+bidcad-io = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

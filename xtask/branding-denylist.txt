@@ -1,0 +1,46 @@
+# Forbidden tokens for `cargo xtask branding` (plan.md §2.5).
+# One regular expression per line, matched case-insensitively against every file's path and
+# contents. This file and the internal governance files are the only ones not scanned.
+
+# Source project name and its identifiers
+cadcraft
+cad[ _-]?craft
+craft[_-]fonts
+craft[_-]docpath
+craft[_-]ui\b
+craft[_-]libs
+craftrules
+\bcraft_[a-z_]*dir\b
+
+# Source company, parent brand, sister products, community links
+artcraft
+art[ _-]craft
+getartcraft
+storytold
+story[ _-]?teller
+ai\.storyteller
+discord
+designcraft
+effectcraft
+filmcraft
+lightcraft
+pdfcraft
+photocraft
+
+# Commercial CAD products and vendors
+autocad
+autodesk
+bricscad
+draftsight
+zwcad
+gstarcad
+progecad
+nanocad
+microstation
+
+# AI-tool credits
+co-authored-by
+generated with
+\banthropic
+\bopenai\b
+\bopencode\b

@@ -1,0 +1,6 @@
+# Build outputs never go into the repository: every session exports
+# CARGO_TARGET_DIR=$HOME/.cache/bidcad/targets/<task-id> (see CLAUDE.md).
+# The target directory is deliberately not set here.
+
+[alias]
+xtask = "run --package xtask --"

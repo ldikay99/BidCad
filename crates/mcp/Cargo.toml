@@ -1,0 +1,22 @@
+[package]
+name = "bidcad-mcp"
+description = "BidCad MCP server: JSON-RPC 2.0 over stdio, driving a running app or a headless session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-engine = { workspace = true }
+bidcad-render = { workspace = true }
+bidcad-io = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

@@ -1,0 +1,30 @@
+[package]
+name = "bidcad-render"
+description = "BidCad rendering: display lists (linetypes, hatches, text, blocks, dimensions) and a CPU rasteriser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-color = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-fonts = { workspace = true }
+tiny-skia = { workspace = true }
+lyon_tessellation = { workspace = true }
+
+# Display lists of large drawings are built on all cores (not on the web, which has no threads).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

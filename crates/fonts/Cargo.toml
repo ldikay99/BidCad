@@ -1,0 +1,21 @@
+[package]
+name = "bidcad-fonts"
+description = "BidCad text: the built-in single-stroke drafting font and TEXT/MTEXT layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+skrifa = { workspace = true }
+harfrust = { workspace = true }
+unicode-bidi = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

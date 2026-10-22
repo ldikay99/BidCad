@@ -1,0 +1,76 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "LicenseRef-BidCad-Proprietary"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+# internal
+bidcad-geom = { path = "crates/geom" }
+bidcad-dxf = { path = "crates/dxf" }
+bidcad-dwg = { path = "crates/dwg" }
+bidcad-color = { path = "crates/color" }
+bidcad-doc = { path = "crates/doc" }
+bidcad-constraints = { path = "crates/constraints" }
+bidcad-fonts = { path = "crates/fonts" }
+bidcad-render = { path = "crates/render" }
+bidcad-io = { path = "crates/io" }
+bidcad-engine = { path = "crates/engine" }
+bidcad-mcp = { path = "crates/mcp" }
+
+# foundation
+thiserror = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+log = "0.4"
+rayon = "1"
+
+# rendering / formats
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
+lyon_tessellation = "1.0.22"
+skrifa = "0.47"
+# Text shaping (OpenType GSUB/GPOS) and the Unicode Bidirectional Algorithm for right-to-left
+# drawing text.
+harfrust = "0.12"
+unicode-bidi = "0.3.18"
+encoding_rs = "0.8.35"
+# XML for the SVG reader (streaming parser, no entity expansion beyond the five predefined ones)
+quick-xml = "0.41"
+miniz_oxide = "0.8"
+# R-tree spatial index for picking, window selection and object snaps.
+rstar = { version = "0.12", default-features = false }
+# DWG <-> DXF conversion (MPL-2.0, used unmodified, native targets only).
+acadrust = "0.6.4"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+# Debug builds carry no debug info: the target directory stays small (every test binary links
+# the engine). Set `debug = "line-tables-only"` locally when a backtrace needs line numbers.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.test]
+debug = 0
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = 0
