@@ -6,13 +6,14 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-10-22 14:45 -05 · main pushed · PAUSED by the owner (needs the machine) — do not launch agents or processes until the owner says to resume
+Last update: 2026-10-22 · main = `fb685c2` (pushed) · resumed after owner pause
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
+| a8d649b818e03e3f2 | cad-interaction-engineer (opus) | P5.1 dynamic input, P5.2 selection, P5.3 grips, P5.8 shortcuts, snap tooltips, remove UI echo | `.claude/worktrees/agent-a8d649b818e03e3f2` | running |
+| a23d0a617d19ccafa | frontend-engineer (sonnet) | P5.4 context menus, P5.5 dialogs batch A | `.claude/worktrees/agent-a23d0a617d19ccafa` | running |
 
 ## Queue (next, in order)
-0. On resume: restart the live server and the governor; the UI still writes its own prompt echo — remove it (packages/workbench/src/engine/session.ts `#enqueue` echo + `promptEchoed`, store.ts reduceDelta) now that the engine echoes answers (cad-interaction-engineer, with P5 work).
 1. After each merge touching Rust: `cargo xtask wasm --dev` in main + restart the live server.
 2. P5.x interaction parity (dynamic input, selection modes, grips, context menus, dialogs A/B/C, shortcuts).
 3. (in C1) Rename the LISP dialect's vendor name to neutral "LISP" in user-facing strings; journal gaps (entmake/entmod, transparent settings); tests leaving /tmp/bidcad-* files (rust-core-engineer).
