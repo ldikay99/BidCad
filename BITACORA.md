@@ -18,6 +18,12 @@
 
 ## 2026-10-22
 
+### 2026-10-22 08:10 -05 — Owner rules R-33/R-34: no login, integration with the host product
+- **What:** Recorded R-33 (no login/accounts/user management) and R-34 (BidCad will be integrated into the owner's product BidFlow; design for compatibility) and D-14. Read-only research of the host repository (React 19.3 + Next 16 frontend with strict CSP and same-origin API proxy, FastAPI backend planned to be migrated, PostgreSQL 16, local file storage, plans as intake attachments, DWG stored without preview). Plan rewritten: §5.7 headless host-integrated backend (library router, HostContextProvider local/HMAC trusted proxy, own `bidcad` schema), new §5.9 integration constraints (embeddable `packages/workbench`, host bridge, scoped CSS, CSP-compatible wasm/workers, relative apiBase), Phase 7 tasks replaced (no auth/orgs/sharing). Backend agent and axum-backend skill updated accordingly.
+- **Agents / models:** codebase-researcher (haiku) for the host repo; skill editor (sonnet).
+- **Tests / gate:** documentation only; gate GREEN.
+- **Commit / push:** committed and pushed.
+
 ### 2026-10-22 07:49 -05 — Merge W1-devops: services stack, dev script, editor/git attributes
 - **What:** docker/compose.yaml (services only: postgres 18.6-alpine and mailpit v1.31.6, pinned by digest, labelled, read-only roots, restart no, 127.0.0.1 ports 47332/47325/47326), .env.example, scripts/dev.sh (ports, services up/down/status/logs/reset, server, web, all, stop with pid ledger), cleanup.sh calls dev.sh stop, .editorconfig, .gitattributes, docs/dev-setup.md.
 - **Agents / models:** devops-engineer (sonnet).

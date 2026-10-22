@@ -66,6 +66,11 @@
 - **R-31** · 2026-10-22 · BidCad's licence is **private/proprietary and strong**: the code is the owner's own product; nobody who has it now or in the future (including collaborators) may sell it, redistribute it or commercialize it. Implemented by the root `LICENSE` (BidCad Proprietary License).
 - **R-32** · 2026-10-22 · The git identity is the owner's (`ldikay99`, already logged in); the remote is a **private** GitHub repository under that account.
 
+## 11. Integration target (recorded 2026-10-22)
+
+- **R-33** · 2026-10-22 · **No login, no account creation, no user/organization management** in BidCad.
+- **R-34** · 2026-10-22 · BidCad is built as a separate project so it can later be **integrated into the owner's existing product BidFlow** (`Bizzgrowth/bidflow`) without complications. Design for that compatibility; do not modify work already in progress because of this.
+
 ---
 
 ## Derived operating rules (from the above, binding)
@@ -83,3 +88,4 @@
 - **D-11** (from R-29) · Drafting conventions are described neutrally ("desktop drafting convention", "industry-standard behaviour"). File-format byte sentinels that literally contain a product name are stored as byte arrays without the readable word.
 - **D-12** (from R-31) · Every package manifest declares the proprietary licence (`license = "LicenseRef-BidCad-Proprietary"` with `license-file = "LICENSE"` where applicable in Cargo; `"license": "UNLICENSED"`, `"private": true` in npm). Nothing is ever published to crates.io or npm.
 - **D-13** (from R-32) · Remote `origin` = `https://github.com/ldikay99/BidCad` (private). The orchestrator pushes `main` after every green gate.
+- **D-14** (from R-33, R-34) · Identity, tenancy and permissions come from the host (BidFlow) at integration time. Until then BidCad runs as a single local workspace with no auth. The server exposes a clean, documented API with a pluggable "host context" (trusted headers/tokens issued by the host) instead of its own accounts. The web UI is packaged so it can be embedded (a mountable workbench component/package plus a postMessage/host bridge), with files coming from and returning to the host.

@@ -15,11 +15,11 @@ BidCad uses the source repository at `/media/dikay/Disco F/cadcraft` (≈190k li
 - the CAD core compiled to **WebAssembly**, running in a **Web Worker**;
 - a **GPU renderer** (WebGPU with WebGL2 fallback) drawing into an **OffscreenCanvas** from that worker;
 - a brand-new **TypeScript + React** user interface (no egui, no canvas-drawn UI);
-- a **Rust (Axum) backend** for accounts, cloud storage, versions, sharing, DWG conversion, server-side plotting, real-time collaboration and an MCP automation endpoint;
+- a **Rust (Axum) backend**, reusable as a library by the host product, for drawing storage, versions, DWG conversion, server-side plotting, real-time collaboration and an MCP automation endpoint;
 - packaged with **Docker**, gated by a strict automated **quality gate**.
 
 ### Success criteria
-1. A user opens `https://<host>/`, signs in, creates or uploads a DXF/DWG drawing, draws and edits with the command line, snaps, grips, layers and properties exactly like the desktop workflow they know, saves to the cloud, shares it, plots to PDF — all in the browser, no install.
+1. A user opens BidCad on localhost (standalone, no login) or embedded in the host product, creates or uploads a DXF/DWG drawing, draws and edits with the command line, snaps, grips, layers and properties exactly like the desktop workflow they know, saves versions to the server, plots to PDF — all in the browser, no install.
 2. Every command available in the source repository is available in BidCad (same command ids, aliases and prompts), reachable from the command line, menus, toolbars, the JSON API and MCP.
 3. Interactive latency: cursor → snapped crosshair/preview on screen in ≤ 1 frame (16 ms) for drawings up to 100k entities; open a 20 MB DXF in ≤ 3 s on a mid-range laptop.
 4. Never crash, never lose work: any engine failure is contained, the drawing is recovered from the journal.
@@ -110,7 +110,7 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 | HTTP server | `axum` + `tokio` + `tower-http` | 0.8.9 / 1.54.1 / 0.7.1 |
 | Database | PostgreSQL + `sqlx` (compile-time checked queries, migrations) | 18 / 0.9.0 |
 | Object storage | `object_store` (local FS in dev, any S3-compatible in prod) | 0.14.2 |
-| Auth | `argon2` (argon2id), opaque session tokens in `HttpOnly; Secure; SameSite=Lax` cookies, CSRF double-submit; `openidconnect` for optional SSO | 0.6.0 / 4.0.1 |
+| Host context | No own auth (REGLAS R-33): `HostContextProvider` — local single workspace, or HMAC-signed context from the host's same-origin proxy (`hmac` + `sha2`) |
 | API contract | `utoipa` (+ `utoipa-axum`) → OpenAPI 3.1 → generated TS client | 6.0.0 |
 | MCP | `rmcp` (streamable HTTP transport) | 3.6.0 |
 | Observability | `tracing`, `tracing-subscriber`, OpenTelemetry OTLP exporter | latest |
@@ -210,8 +210,7 @@ BidCad/
 │   │       │   ├── dialogs/      # options, drafting settings, units, layer manager, plot, hatch, …
 │   │       │   ├── statusbar/    # mode toggles, coordinates, layout tabs
 │   │       │   └── tabs/         # file tabs, start page
-│   │       ├── projects/         # dashboard, project browser, versions, sharing
-│   │       ├── auth/             # sign-in, sign-up, account
+│   │       ├── workspace/        # local workspace browser: drawings, versions (no accounts — REGLAS R-33)
 │   │       ├── state/            # zustand stores (engine mirror, ui prefs, session)
 │   │       ├── i18n/             # catalog loader + hooks
 │   │       └── styles/           # tokens.css, tailwind entry
@@ -221,7 +220,8 @@ BidCad/
 │   ├── protocol/                 # Generated TS types from bidcad-protocol (never hand-edited)
 │   ├── engine-client/            # Worker bootstrap, typed RPC, transferables, crash recovery
 │   ├── api-client/               # Generated OpenAPI client + TanStack Query hooks
-│   ├── ui-kit/                   # Design tokens, primitives on Radix, own icon set
+│   ├── ui-kit/                   # Design tokens, primitives on Radix, own icon set (CSS scoped under .bidcad-root)
+│   ├── workbench/                # Embeddable workbench: <BidCadWorkbench host={…}/> React 19 component + host bridge (§5.9)
 │   └── i18n/                     # Catalogs (en, es first; others migrated from the source TSVs)
 ├── e2e/                          # Playwright specs, fixtures (synthetic drawings only)
 ├── docker/
@@ -313,17 +313,28 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 3. Journal: after every committed revision the worker appends `{revision, command, params}` to an IndexedDB op-log and writes a full DXF snapshot every N ops or T seconds (configurable `SAVETIME`). Recovery = last snapshot + replay ops (deterministic engine).
 4. Server: each request handler runs the engine in a blocking task with timeouts and memory caps; panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
 
-### 5.7 Backend (`apps/server` + `crates/server-core`)
-- **Resources:** `users`, `sessions`, `organizations` + `memberships` (roles: owner/admin/editor/viewer), `projects`, `drawings`, `drawing_versions` (immutable, content-addressed blobs), `shares` (link tokens with role + expiry), `comments`/`markups`, `api_tokens` (hashed), `audit_log`.
-- **Endpoints (REST, OpenAPI 3.1):** `/api/v1/auth/*`, `/api/v1/me`, `/api/v1/orgs/*`, `/api/v1/projects/*`, `/api/v1/drawings/*` (upload, download in DXF/DWG/PDF/SVG/PNG, versions, restore), `/api/v1/convert` (DWG⇄DXF), `/api/v1/plot`, `/api/v1/shares/*`, `/api/v1/health`, `/api/v1/ready`; `/ws/drawings/{id}` (collaboration); `/mcp` (MCP streamable HTTP, bearer API token).
-- **Security:** argon2id, rate limiting (tower-governor style), strict input limits (upload size caps, DXF/DWG size caps inherited: 512 MB in), CSP, COOP/COEP (`require-corp`) for cross-origin isolation, CSRF tokens, secure cookies, audit log, least-privilege DB role, secrets only from environment, no secrets in the repo.
-- **Storage:** blobs stored by SHA-256 in `object_store`; metadata in Postgres; versions are cheap (dedup).
-- **Collaboration model:** server-authoritative op log. Clients send engine commands (`cmd.execute` JSON form, which is deterministic) with their base revision; the per-drawing hub applies them to its own headless `Session`, assigns a sequence number and broadcasts; clients apply or rebase (re-run local pending ops). Presence (cursors, selections) is ephemeral over the same socket.
+### 5.7 Backend (`apps/server` + `crates/server-core`) — headless, host-integrated
+BidCad has **no login, no accounts, no organizations, no sharing links** (REGLAS R-33). Identity, tenancy and permissions belong to the host product it will be embedded in (BidFlow, R-34). The backend is designed as a **library first** (`bidcad-server-core` exposes `fn router(state, host: Arc<dyn HostContextProvider>) -> axum::Router`) so the same code can be mounted inside a future Rust backend of the host, and as a thin binary (`apps/server`) for standalone local use.
+- **Host context:** every request carries a `HostContext { tenant_id, project_id, user_id, display_name, permissions }` produced by a pluggable `HostContextProvider`: `LocalProvider` (standalone localhost: one fixed local workspace, full permissions) and `TrustedProxyProvider` (the host's same-origin proxy forwards signed headers `X-BidCad-Context` + HMAC with a shared secret, mirroring the host's internal-proxy-secret pattern). BidCad never trusts a tenant id sent by the browser itself.
+- **Resources:** `workspaces` (keyed by host `tenant_id` + `project_id`), `drawings`, `drawing_versions` (immutable, content-addressed blobs, author = host `user_id`), `markups`/`comments` (later), `jobs` (conversions/plots), `audit_log`.
+- **Endpoints (REST, OpenAPI 3.1, under `/api/v1`):** `/drawings` (list, upload DXF/DWG/SVG, download in DXF/DWG/PDF/SVG/PNG), `/drawings/{id}/versions` (list, get, restore), `/drawings/{id}/thumbnail`, `/convert` (DWG⇄DXF), `/plot`, `/health`, `/ready`; `/ws/drawings/{id}` (collaboration, identity from host context); `/mcp` (MCP streamable HTTP, protected by the host context / a local token in standalone mode).
+- **Security:** strict input limits (upload caps, DXF/DWG caps 512 MB), rate limits, HMAC verification of host context, CSP, COOP/COEP for cross-origin isolation, least-privilege DB role, secrets only from environment, audit log.
+- **Storage:** blobs stored by SHA-256 through `object_store` (local filesystem now; S3-compatible later); metadata in PostgreSQL; versions dedup.
+- **Collaboration model:** server-authoritative op log. Clients send engine commands (`cmd.execute` JSON form, deterministic) with their base revision; the per-drawing hub applies them to its own headless `Session`, assigns a sequence number and broadcasts; clients apply or rebase. Presence (cursors, selections) is ephemeral; user names come from the host context.
 
 ### 5.8 Agents and automation surfaces
 - `bidcad-cli`: `info`, `convert`, `run --script`, `commands`, `mcp` (stdio), `perf`, `sample`.
 - MCP tools (from the source): `command_line`, `script`, `execute`, `list_commands`, `inspect_drawing`, `query_entities`, `render`, `find_text`, `new_drawing`, `open`, `save`, `cancel` — exposed over stdio (CLI) and streamable HTTP (server, per-user tokens, per-drawing sessions).
 - Browser automation: a `window.__bidcad` test hook (dev/test builds only) to drive the worker from Playwright.
+
+### 5.9 Integration with the host product (BidFlow) — design constraints
+Facts verified on the host repository (2026-10-22): React 19.3.1 + Next.js 16 App Router frontend with plain CSS and a strict nonce CSP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, no `unsafe-eval`), browser→API traffic through a same-origin proxy carrying the session; FastAPI backend (to be migrated by the owner to a stronger language), PostgreSQL 16, local-disk file storage, `organizations` as the tenancy unit, plans enter as `attachments` of `intakes`; DWG is stored but never previewed. Dev ports 3010 (web) and 8130 (API).
+- **Embed as a component, not an iframe:** `packages/workbench` builds to a framework-agnostic ES-module bundle exporting `mountBidCad(element, options)` and a React 19 component `<BidCadWorkbench />`; `apps/web` is just a thin standalone shell around it. No dependency on any meta-framework; works inside a Next.js client component.
+- **Host bridge (`options.host`):** `loadDrawing() → {bytes, name, format}`, `saveDrawing({bytes, format, name}) → {versionId}`, `onDirtyChange`, `onSelectionChange`, `onCommand`, `getContext() → HostContext`, `resolveAsset(path)` (xrefs/fonts). Standalone mode uses a local implementation backed by `bidcad-server`.
+- **No style leakage:** all CSS scoped under `.bidcad-root` (Tailwind preflight scoped, tokens on the root element, no global selectors), no global `window` state except the dev-only test hook.
+- **CSP compatibility:** wasm needs `script-src 'wasm-unsafe-eval'` (not `unsafe-eval`); workers are emitted as same-origin module files (no `blob:` workers), fonts/wasm served same-origin; cross-origin isolation is optional — BidCad must work without SharedArrayBuffer.
+- **API through the host proxy:** all BidCad API URLs are relative to a configurable `apiBase`, so the host can proxy them same-origin; no cookies of its own.
+- **Backend reuse:** `bidcad-server-core` is a library router so the host's future Rust backend can mount it directly; its DB schema lives in its own PostgreSQL schema `bidcad` to coexist with the host's tables.
 
 ---
 
@@ -425,27 +436,26 @@ Goal: complete file exchange in the browser and with the server.
 - P6.6 Migrate the 15 source i18n catalogs (TSV) to JSON, re-key, remove strings naming the old product. — `i18n-engineer`
 - P6.7 Round-trip test corpus of synthetic drawings (every entity kind, every table) for DXF; property-based hostile-input tests for every reader. — `test-engineer`
 
-### Phase 7 — Backend platform
-Goal: accounts, cloud projects, versions and sharing in production quality.
+### Phase 7 — Backend platform (headless, host-integrated, no accounts)
+Goal: drawings, versions, conversion and plotting served by a reusable Rust backend that a host product can mount; standalone localhost mode with no login.
 
-- P7.1 `apps/server` scaffold: Axum, config from env, graceful shutdown, tracing/OTel, health/ready, error model (RFC 9457 problem+json). — `backend-engineer`
-- P7.2 Database schema + sqlx migrations (§5.7 resources), least-privilege roles, seed for dev. — `backend-engineer`
-- P7.3 Auth: sign-up, email verification hook, sign-in, sign-out, password reset, sessions, CSRF, rate limits; optional OIDC SSO. — `backend-engineer` (review: `security-auditor`)
-- P7.4 Organizations, memberships, roles, authorization middleware with per-resource checks. — `backend-engineer`
-- P7.5 Projects and drawings: upload, content-addressed blobs, versions, restore, rename/move/delete (soft), thumbnails (server-side PNG render). — `backend-engineer`
-- P7.6 Sharing: link tokens (view/comment/edit, expiry, revoke), public viewer route. — `backend-engineer`
-- P7.7 Conversion and plot services (DWG⇄DXF, PDF/PNG/SVG) running the engine in bounded blocking tasks with timeouts and memory caps. — `file-formats-engineer`
-- P7.8 OpenAPI generation + `packages/api-client` generation + TanStack Query hooks; contract test in the gate. — `backend-engineer`
-- P7.9 Web: sign-in/up, dashboard, project browser, versions panel, share dialog, account settings; open/save to cloud from the workbench. — `frontend-engineer`
-- P7.10 Server tests: unit + integration (testcontainers-style Postgres via Docker, labelled and cleaned), authz matrix tests. — `test-engineer`
-- P7.11 Security review of the whole backend (OWASP ASVS L2 checklist). — `security-auditor`
+- P7.1 `apps/server` + `crates/server-core` scaffold: library router + thin binary, config from env, graceful shutdown, tracing, health/ready, RFC 9457 problem+json errors. — `backend-engineer`
+- P7.2 Schema (own PostgreSQL schema `bidcad`) + sqlx migrations (§5.7 resources), dev seed. — `backend-engineer`
+- P7.3 Host context: `HostContextProvider` trait, `LocalProvider`, `TrustedProxyProvider` (HMAC-signed context header), rate limits, input caps. — `backend-engineer` (review: `security-auditor`)
+- P7.4 Drawings and versions: upload, content-addressed blobs via `object_store`, version list/get/restore, thumbnails (server-side PNG render). — `backend-engineer`
+- P7.5 Conversion and plot services (DWG⇄DXF, PDF/PNG/SVG) running the engine in bounded blocking tasks with timeouts and memory caps. — `file-formats-engineer`
+- P7.6 OpenAPI generation + `packages/api-client` generation + TanStack Query hooks; contract test in the gate. — `backend-engineer`
+- P7.7 Web: local workspace browser (drawings list, versions panel, open/save to the server from the workbench) — no sign-in, no accounts. — `frontend-engineer`
+- P7.8 `packages/workbench` embeddable build (`mountBidCad`, `<BidCadWorkbench/>`, host bridge, scoped CSS, CSP-compatible workers/wasm) + an integration guide `docs/integration.md` with a minimal host example. — `frontend-engineer` + `wasm-bridge-engineer`
+- P7.9 Server tests: unit + integration (labelled Docker PostgreSQL, cleaned), host-context HMAC tests. — `test-engineer`
+- P7.10 Security review of the backend and the embed surface. — `security-auditor`
 
 ### Phase 8 — Collaboration and automation
 - P8.1 WebSocket hub per drawing: authoritative headless `Session`, op sequencing, rebase protocol, snapshots, reconnection. — `collaboration-engineer`
-- P8.2 Presence: cursors, selections, active command, user colours. — `collaboration-engineer`
+- P8.2 Presence: cursors, selections, active command, user colours (identity from the host context). — `collaboration-engineer`
 - P8.3 Comments and markups (pinned to world coordinates / entities), notifications. — `backend-engineer` + `frontend-engineer`
-- P8.4 MCP over streamable HTTP (`rmcp`), API tokens with scopes, per-drawing sessions, audit. — `mcp-engineer`
-- P8.5 `bidcad-cli` modernized (convert, run, mcp stdio, perf) and published as a container image. — `mcp-engineer`
+- P8.4 MCP over streamable HTTP (`rmcp`), protected by the host context (local token in standalone mode), per-drawing sessions, audit. — `mcp-engineer`
+- P8.5 `bidcad-cli` modernized (convert, run, mcp stdio, perf) as a native binary (no container: REGLAS R-22). — `mcp-engineer`
 - P8.6 Concurrency/fuzz tests of the op protocol (random interleavings converge). — `test-engineer`
 
 ### Phase 9 — Feature parity: alpha gate (inherited gaps)

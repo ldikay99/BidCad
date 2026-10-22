@@ -89,25 +89,24 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P6.6 Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku)
 - [ ] P6.7 DXF round-trip corpus + hostile-input property tests — `test-engineer` (sonnet)
 
-## Phase 7 — Backend platform
-- [ ] P7.1 Server scaffold (config, shutdown, tracing, health, problem+json) — `backend-engineer` (sonnet)
-- [ ] P7.2 Schema + migrations + roles + dev seed — `backend-engineer` (sonnet)
-- [ ] P7.3 Auth (sign-up/in/out, reset, sessions, CSRF, rate limits, OIDC) — `backend-engineer` (sonnet), review `security-auditor` (opus)
-- [ ] P7.4 Orgs, memberships, roles, authorization — `backend-engineer` (sonnet)
-- [ ] P7.5 Projects, drawings, blobs, versions, thumbnails — `backend-engineer` (sonnet)
-- [ ] P7.6 Sharing links + public viewer — `backend-engineer` (sonnet)
-- [ ] P7.7 Conversion/plot services with limits — `file-formats-engineer` (opus)
-- [ ] P7.8 OpenAPI → `packages/api-client` + contract test — `backend-engineer` (sonnet)
-- [ ] P7.9 Web auth, dashboard, projects, versions, sharing, cloud open/save — `frontend-engineer` (sonnet)
-- [ ] P7.10 Server unit/integration/authz tests — `test-engineer` (sonnet)
-- [ ] P7.11 Backend security review (ASVS L2) — `security-auditor` (opus)
+## Phase 7 — Backend platform (headless, host-integrated, no accounts)
+- [ ] P7.1 Library router + thin server binary, config, shutdown, tracing, health, problem+json — `backend-engineer` (sonnet)
+- [ ] P7.2 Schema `bidcad` + migrations + dev seed — `backend-engineer` (sonnet)
+- [ ] P7.3 Host context providers (local, HMAC trusted proxy), rate limits, caps — `backend-engineer` (sonnet), review `security-auditor` (opus)
+- [ ] P7.4 Drawings, versions, blobs, thumbnails — `backend-engineer` (sonnet)
+- [ ] P7.5 Conversion/plot services with limits — `file-formats-engineer` (opus)
+- [ ] P7.6 OpenAPI → `packages/api-client` + contract test — `backend-engineer` (sonnet)
+- [ ] P7.7 Web local workspace browser, versions panel, server open/save (no sign-in) — `frontend-engineer` (sonnet)
+- [ ] P7.8 `packages/workbench` embeddable build + host bridge + scoped CSS + `docs/integration.md` — `frontend-engineer` (sonnet) + `wasm-bridge-engineer` (opus)
+- [ ] P7.9 Server unit/integration/host-context tests — `test-engineer` (sonnet)
+- [ ] P7.10 Security review of backend and embed surface — `security-auditor` (opus)
 
 ## Phase 8 — Collaboration and automation
 - [ ] P8.1 WebSocket hub, op sequencing, rebase, snapshots — `collaboration-engineer` (opus)
 - [ ] P8.2 Presence — `collaboration-engineer` (opus)
 - [ ] P8.3 Comments and markups — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet)
-- [ ] P8.4 MCP over streamable HTTP + scoped API tokens — `mcp-engineer` (sonnet)
-- [ ] P8.5 `bidcad-cli` modernized + container image — `mcp-engineer` (sonnet)
+- [ ] P8.4 MCP over streamable HTTP protected by host context — `mcp-engineer` (sonnet)
+- [ ] P8.5 `bidcad-cli` modernized (native binary) — `mcp-engineer` (sonnet)
 - [ ] P8.6 Op-protocol convergence/fuzz tests — `test-engineer` (sonnet)
 
 ## Phase 9 — Feature parity: alpha gate
