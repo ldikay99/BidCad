@@ -1,0 +1,55 @@
+# Supply-chain policy for the Rust workspace (checked by `cargo deny check`).
+# Licence allow-list and rules: see the `dependency-hygiene` skill and REGLAS R-19, D-12.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "wasm32-unknown-unknown",
+]
+all-features = false
+
+[licenses]
+# Anything not listed here is denied (this covers GPL/LGPL/AGPL/SSPL and unknown licences).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.9
+# The allow-list is the policy; entries no current dependency uses are expected.
+unused-allowed-license = "allow"
+# MPL-2.0 is allowed for the unmodified `acadrust` dependency only (server and CLI, never wasm).
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "acadrust" },
+]
+
+[licenses.private]
+# Workspace crates carry `LicenseRef-BidCad-Proprietary` and are never published.
+ignore = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Any ignore entry needs a written justification and an expiry date, for example:
+# { id = "RUSTSEC-0000-0000", reason = "why it cannot be fixed by upgrading, expires 2026-12-31" },
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates depend on each other by path (never published), which is not a wildcard.
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

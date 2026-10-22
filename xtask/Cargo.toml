@@ -11,4 +11,4 @@ workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
-regex = "1"
+regex = { workspace = true }

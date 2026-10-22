@@ -24,28 +24,31 @@ bidcad-engine = { path = "crates/engine" }
 bidcad-mcp = { path = "crates/mcp" }
 
 # foundation
-thiserror = "2"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
-log = "0.4"
-rayon = "1"
+thiserror = "2.0.21"
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+log = "0.4.34"
+rayon = "1.12.0"
 
 # rendering / formats
-tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
-lyon_tessellation = "1.0.22"
-skrifa = "0.47"
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
+lyon_tessellation = "1.0.23"
+skrifa = "0.49.0"
 # Text shaping (OpenType GSUB/GPOS) and the Unicode Bidirectional Algorithm for right-to-left
 # drawing text.
-harfrust = "0.12"
+harfrust = "0.15.0"
 unicode-bidi = "0.3.18"
-encoding_rs = "0.8.35"
+encoding_rs = "0.8.42"
 # XML for the SVG reader (streaming parser, no entity expansion beyond the five predefined ones)
-quick-xml = "0.41"
-miniz_oxide = "0.8"
+quick-xml = "0.42.0"
+miniz_oxide = "0.9.1"
 # R-tree spatial index for picking, window selection and object snaps.
-rstar = { version = "0.12", default-features = false }
+rstar = { version = "0.13.0", default-features = false }
 # DWG <-> DXF conversion (MPL-2.0, used unmodified, native targets only).
-acadrust = "0.6.4"
+acadrust = "0.6.6"
+
+# build tooling
+regex = "1.13.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 10:18 -05 — Merge P1.5 + P1.9: dependencies on latest stable, deny.toml, deny-wasm
+- **What:** Rust deps upgraded (tiny-skia 0.12, skrifa 0.49, harfrust 0.15 with the shaping code ported to its new API, rstar 0.13, quick-xml 0.42, miniz_oxide 0.9, acadrust 0.6.6 with a DWG dimension-flag workaround reduced, lyon, serde, serde_json, encoding_rs, rayon, regex). npm already at latest; pnpm itself upgraded 12.11.2 → 12.15.0. `deny.toml` (licence allow-list for copyleft avoidance, MPL only for acadrust, no git sources, yanked denied) and `cargo xtask deny-wasm` (acadrust never in the wasm32 graph) added to the gate.
+- **Agents / models:** dependency-manager (sonnet).
+- **Tests / gate:** nextest 1847/1847; cargo deny + audit + machete clean; pnpm audit clean; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 09:42 -05 — Merge P7.8a: embeddable @bidcad/workbench package
 - **What:** Workbench UI moved into `packages/workbench` with `BidCadWorkbench`, `mountBidCad`, `HostBridge`/`createLocalHost`/`useHost`; all CSS scoped under `.bidcad-root` (no Tailwind preflight on the host, tokens on the root, scoped portal container for Radix); library build (ESM + style.css + d.ts); `apps/web` is a thin standalone shell; CSP spec proves a strict policy works (documented exception: modal scroll-lock style needs a nonce). Orchestrator: agents/skills paths updated to packages/workbench, gate builds the library, ports 47313 (CSP server) and 47314–47319 (agents' Playwright) registered in D-08.
 - **Agents / models:** frontend-engineer (sonnet).

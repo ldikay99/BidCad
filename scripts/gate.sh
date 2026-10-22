@@ -75,7 +75,7 @@ stage_wasm() {
 stage_xtask() {
   if ! has_xtask; then skip "xtask checks (no xtask)"; return; fi
   local t
-  for t in layers assets branding; do
+  for t in layers assets branding deny-wasm; do
     if xtask_has "$t"; then run "xtask $t" cargo xtask "$t"; else skip "xtask $t"; fi
   done
   if xtask_has types; then run "xtask types --check" cargo xtask types --check; else skip "xtask types"; fi

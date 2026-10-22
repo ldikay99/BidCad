@@ -25,11 +25,11 @@ Phase 0 — Foundations, environment, governance.
 - [x] P1.2 Rename crates/identifiers/strings/env vars/app ids — `rust-core-engineer` (opus) · done 2026-10-22
 - [x] P1.3 Replace `craft-docpath` with own `docpath`; drop `craft-ui` — `rust-core-engineer` (opus) · done 2026-10-22
 - [x] P1.4 Remove `CRAFT_FONTS_DIR`; runtime font registry API — `rust-core-engineer` (opus) · done 2026-10-22
-- [ ] P1.5 Upgrade all dependencies to latest stable — `rust-core-engineer` (opus)
+- [x] P1.5 Upgrade all dependencies to latest stable — `rust-core-engineer` (opus) · done 2026-10-22
 - [x] P1.6 Branding purge; `cargo xtask branding` zero findings — `compliance-auditor` (haiku) + `rust-core-engineer` (opus) · done 2026-10-22
 - [x] P1.7 Native tests green; wasm32 check green — `rust-core-engineer` (opus) · done 2026-10-22
 - [x] P1.8 Port `xtask layers` / `xtask assets` with new layer map — `rust-core-engineer` (opus) · done 2026-10-22
-- [ ] P1.9 `deny.toml`; `cargo deny` + `cargo audit` green — `dependency-manager` (sonnet)
+- [x] P1.9 `deny.toml`; `cargo deny` + `cargo audit` green — `dependency-manager` (sonnet) · done 2026-10-22
 - [-] P1.10 Removed by owner rule R-25 (no third-party notices)
 - [ ] P1.11 Baseline benchmarks → `docs/perf.md` — `performance-engineer` (opus)
 

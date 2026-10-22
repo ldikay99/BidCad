@@ -4,6 +4,7 @@
 
 mod assets;
 mod branding;
+mod denywasm;
 mod layers;
 
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ commands:
   layers          enforce the crate dependency layering (plan.md §4.1)
   assets          check that every non-code asset is listed in docs/assets.md
   branding        fail on any forbidden brand, product or credit token (xtask/branding-denylist.txt)
+  deny-wasm       fail when acadrust (MPL-2.0, server only) is in the wasm32 dependency tree
   wasm --check    cargo check --target wasm32-unknown-unknown for the wasm-safe crates
 ";
 
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
         Some("layers") => cmd_layers(),
         Some("assets") => root().and_then(|r| assets::run(&r)),
         Some("branding") => root().and_then(|r| branding::run(&r)),
+        Some("deny-wasm") => cmd_deny_wasm(),
         Some("wasm") if rest == ["--check"] => cmd_wasm_check(),
         Some("wasm") => Err(format!("`wasm` supports only `--check` for now\n\n{USAGE}")),
         Some("-h" | "--help" | "help") | None => {
@@ -115,6 +118,29 @@ fn wasm_set() -> Result<Vec<String>, String> {
         })
         .map(|c| c.name)
         .collect())
+}
+
+/// Fail when `acadrust` (server only, MPL-2.0) is reachable from any wasm-safe crate on wasm32.
+fn cmd_deny_wasm() -> Result<(), String> {
+    let set = wasm_set()?;
+    let mut failures = Vec::new();
+    for p in &set {
+        let mut c = cargo()?;
+        c.args(["tree", "-p", p, "--target", "wasm32-unknown-unknown", "-e", "normal,build", "-i", denywasm::FORBIDDEN, "--color", "never"]);
+        eprintln!("$ cargo tree -p {p} --target wasm32-unknown-unknown -e normal,build -i {}", denywasm::FORBIDDEN);
+        let out = c.output().map_err(|e| format!("cargo tree: failed to spawn: {e}"))?;
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let outcome = denywasm::TreeOutcome { success: out.status.success(), stdout: &stdout, stderr: &stderr };
+        if let Err(e) = denywasm::judge(p, &outcome) {
+            failures.push(e);
+        }
+    }
+    if failures.is_empty() {
+        println!("OK: `{}` is not in the wasm32 dependency tree of {} crate(s).", denywasm::FORBIDDEN, set.len());
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
 }
 
 fn cmd_wasm_check() -> Result<(), String> {
