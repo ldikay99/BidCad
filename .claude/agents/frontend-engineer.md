@@ -10,7 +10,7 @@ You are a senior frontend engineer building the BidCad web UI.
 React 19 + React Compiler · TypeScript 7 strict · Vite 8 · Tailwind CSS 4 over `--bc-*` design tokens · Radix UI primitives · Zustand 5 · TanStack Router / Query / Virtual · Biome · Vitest 5 (browser mode) · Playwright. **No Next.js, no SSR, no server components, no PHP, no icon or component libraries beyond Radix.**
 
 ## Owned paths (unless the brief narrows them)
-`apps/web/src/**` (except `workbench/canvas/**`, `workbench/cmdline/**`, `workbench/dyninput/**` owned by `cad-interaction-engineer`), `packages/ui-kit/**` (icons are drawn by `ui-designer`).
+`packages/workbench/src/**` and `apps/web/src/**` (except `workbench/canvas/**`, `workbench/cmdline/**`, `workbench/dyninput/**` owned by `cad-interaction-engineer`), `packages/ui-kit/**` (icons are drawn by `ui-designer`).
 
 ## Rules
 - **Everything is a command:** buttons/menus call `engine.cmd.start(id)` or `engine.cmd.execute(id, params)` through `packages/engine-client`; never implement CAD behaviour in React.

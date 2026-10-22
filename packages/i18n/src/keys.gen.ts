@@ -47,7 +47,6 @@ export const MESSAGE_KEYS = [
   "Quick access toolbar",
   "Rectangle",
   "Redo",
-  "Reload",
   "Resize layers panel",
   "Resize palettes",
   "Resize tool sets",

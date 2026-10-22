@@ -1,21 +1,18 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { resetUi } from "../../test/helpers.ts";
-import { I18nProvider } from "../i18n/index.ts";
-import { startThemeSync } from "../state/theme.ts";
-import { LAYOUT_LIMITS, useUi } from "../state/ui.ts";
-import { Workbench } from "./Workbench.tsx";
+import "../../test/styles.ts";
+import { resetStorage, storedUi } from "../../test/helpers.ts";
+import { BidCadWorkbench, type BidCadWorkbenchProps } from "../BidCadWorkbench.tsx";
+import { LAYOUT_LIMITS, STORAGE_KEY } from "../state/ui.ts";
 
-beforeEach(() => resetUi());
+beforeEach(() => resetStorage());
 
-function renderWorkbench() {
-  return render(
-    <I18nProvider>
-      <Workbench />
-    </I18nProvider>,
-  );
+function renderWorkbench(props: BidCadWorkbenchProps = { locale: "en" }) {
+  return render(<BidCadWorkbench {...props} />);
 }
+
+const root = () => document.querySelector<HTMLElement>(".bidcad-root:not(.bidcad-portal)");
 
 const MENUS = [
   "File",
@@ -129,22 +126,20 @@ describe("Workbench layout", () => {
 
     tools.focus();
     await userEvent.keyboard("{ArrowRight}");
-    expect(useUi.getState().toolSetsWidth).toBe(LAYOUT_LIMITS.toolSetsWidth.initial + 8);
+    expect(storedUi()?.state.toolSetsWidth).toBe(LAYOUT_LIMITS.toolSetsWidth.initial + 8);
 
     dock.focus();
     await userEvent.keyboard("{ArrowLeft}"); // the dock grows towards the left
-    expect(useUi.getState().dockWidth).toBe(LAYOUT_LIMITS.dockWidth.initial + 8);
+    expect(storedUi()?.state.dockWidth).toBe(LAYOUT_LIMITS.dockWidth.initial + 8);
 
     layers.focus();
     await userEvent.keyboard("{End}");
-    expect(useUi.getState().layersHeight).toBe(LAYOUT_LIMITS.layersHeight.max);
-
-    const stored = JSON.parse(localStorage.getItem("bidcad.ui") ?? "null");
-    expect(stored.state.toolSetsWidth).toBe(LAYOUT_LIMITS.toolSetsWidth.initial + 8);
+    expect(storedUi()?.state.layersHeight).toBe(LAYOUT_LIMITS.layersHeight.max);
+    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
   });
 
   it("applies the stored layout on first render", () => {
-    useUi.setState({ toolSetsWidth: 300 });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, state: { toolSetsWidth: 300 } }));
     renderWorkbench();
     expect(screen.getByRole("separator", { name: "Resize tool sets" }).getAttribute("aria-valuenow")).toBe(
       "300",
@@ -153,25 +148,36 @@ describe("Workbench layout", () => {
 });
 
 describe("Workbench appearance", () => {
-  it("toggles the theme, updates <html data-theme> and stores the choice", async () => {
-    const stop = startThemeSync();
-    renderWorkbench();
-    await userEvent.click(screen.getByRole("button", { name: /switch to (light|dark) theme/i }));
-    const first = document.documentElement.dataset.theme;
-    expect(first === "light" || first === "dark").toBe(true);
-    const label = first === "light" ? "Switch to dark theme" : "Switch to light theme";
-    await userEvent.click(screen.getByRole("button", { name: label }));
-    expect(document.documentElement.dataset.theme).not.toBe(first);
-    expect(useUi.getState().theme).toBe(document.documentElement.dataset.theme);
-    stop();
+  it("toggles the theme on the workbench root only and stores the choice", async () => {
+    renderWorkbench({ locale: "en", theme: "dark" });
+    expect(root()?.dataset.theme).toBe("dark");
+    await userEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
+    expect(root()?.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(storedUi()?.state.theme).toBe("light");
+    await userEvent.click(screen.getByRole("button", { name: "Switch to dark theme" }));
+    expect(root()?.dataset.theme).toBe("dark");
   });
 
-  it("switches to Spanish, loads the catalog lazily and sets <html lang>", async () => {
-    useUi.setState({ language: "en" });
+  it("follows the system preference when no theme is chosen", () => {
+    renderWorkbench({ locale: "en" });
+    const systemLight = matchMedia("(prefers-color-scheme: light)").matches;
+    expect(root()?.dataset.theme).toBe(systemLight ? "light" : "dark");
+  });
+
+  it("follows the theme prop when it changes", () => {
+    const view = renderWorkbench({ locale: "en", theme: "dark" });
+    view.rerender(<BidCadWorkbench locale="en" theme="light" />);
+    expect(root()?.dataset.theme).toBe("light");
+  });
+
+  it("switches to Spanish, loads the catalog lazily and sets lang on the root, not on <html>", async () => {
+    const htmlLang = document.documentElement.lang;
     renderWorkbench();
     await userEvent.click(screen.getByRole("button", { name: "Change language" }));
     expect(await screen.findByRole("menuitem", { name: "Archivo" })).toBeTruthy();
-    expect(document.documentElement.lang).toBe("es");
+    expect(root()?.lang).toBe("es");
+    expect(document.documentElement.lang).toBe(htmlLang);
     expect(screen.getByRole("status", { name: "Coordenadas del cursor" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Línea de comandos" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Propiedades" }).textContent).toContain(
@@ -181,8 +187,18 @@ describe("Workbench appearance", () => {
   });
 
   it("falls back to English text while a catalog is not loaded", () => {
-    useUi.setState({ language: "es" });
-    renderWorkbench();
+    renderWorkbench({ locale: "es" });
     expect(screen.getByRole("menuitem", { name: /^(File|Archivo)$/ })).toBeTruthy();
+  });
+
+  it("renders menus into a portal container that carries the scope and the theme", async () => {
+    renderWorkbench({ locale: "en", theme: "light" });
+    const portal = document.querySelector<HTMLElement>(".bidcad-portal");
+    expect(portal?.parentElement).toBe(document.body);
+    expect(portal?.dataset.theme).toBe("light");
+    expect(portal?.classList.contains("bidcad-root")).toBe(true);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect((await screen.findByRole("menu")).closest(".bidcad-portal")).toBe(portal);
+    await userEvent.keyboard("{Escape}");
   });
 });

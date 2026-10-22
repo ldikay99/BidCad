@@ -2,11 +2,11 @@ import { Button } from "@bidcad/ui-kit";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useI18n } from "../i18n/index.ts";
 
-export type ErrorScope = "app" | "panel";
+export type ErrorScope = "workbench" | "panel";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
-  /** `app` shows a full-page fallback with Reload; `panel` fills only its own region with Retry. */
+  /** `workbench` fills the whole workbench and `panel` only its own region; both offer Retry. */
   scope?: ErrorScope;
 }
 
@@ -15,7 +15,7 @@ interface ErrorBoundaryState {
   componentStack: string;
 }
 
-/** The one class component in the app: React only supports error boundaries as classes. */
+/** The one class component in the workbench: React only supports error boundaries as classes. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { error: null, componentStack: "" };
 
@@ -66,8 +66,8 @@ function ErrorFallback({ scope, details, onRetry }: ErrorFallbackProps) {
     <div
       role="alert"
       className={
-        scope === "app"
-          ? "flex h-dvh flex-col items-center justify-center gap-4 bg-chrome p-6 text-text"
+        scope === "workbench"
+          ? "flex size-full flex-col items-center justify-center gap-4 bg-chrome p-6 text-text"
           : "flex size-full flex-col items-center justify-center gap-3 bg-panel p-4 text-text"
       }
     >
@@ -76,15 +76,9 @@ function ErrorFallback({ scope, details, onRetry }: ErrorFallbackProps) {
         {t("An unexpected error stopped this part of the interface.")}
       </p>
       <div className="flex gap-3">
-        {scope === "app" ? (
-          <Button variant="primary" onClick={() => location.reload()}>
-            {t("Reload")}
-          </Button>
-        ) : (
-          <Button variant="primary" onClick={onRetry}>
-            {t("Retry")}
-          </Button>
-        )}
+        <Button variant="primary" onClick={onRetry}>
+          {t("Retry")}
+        </Button>
         <Button onClick={handleCopy}>{t("Copy details")}</Button>
       </div>
     </div>

@@ -18,6 +18,7 @@ export * from "./icons/glyphs.ts";
 export { ICON_GROUPS, ICON_NAMES, ICONS, Icon, type IconName, isIconName } from "./icons/Icon.tsx";
 export { IconGallery, type IconGalleryProps } from "./icons/IconGallery.tsx";
 export { iconFor, iconNameFor } from "./icons/iconFor.ts";
+export { PortalContainerProvider, usePortalContainer } from "./portal.tsx";
 export {
   CANVAS_TOKENS,
   COLOR_TOKENS,

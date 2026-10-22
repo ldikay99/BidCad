@@ -30,7 +30,7 @@ Authoritative source: `plan.md` §3.3, §5.5, §10. If this skill and `REGLAS.md
 - CSS-in-JS runtimes (styled-components, emotion), Redux, MobX, Jotai, SWR, axios, moment, lodash (use native APIs), UI kits with own look (MUI, Ant, Chakra, shadcn copied verbatim from a vendor with branding).
 - Any vendor branding in strings, assets, comments or tests (`cargo xtask branding` also scans TS).
 
-## 1. Folder layout of `apps/web/src`
+## 1. Folder layout of `packages/workbench/src` (embeddable UI; `apps/web` is a thin standalone shell)
 
 ```
 src/

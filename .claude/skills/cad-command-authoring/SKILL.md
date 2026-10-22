@@ -406,9 +406,9 @@ hand-written). Steps:
 1. **Nothing to code for the command line**: typing the id or alias works as soon as it is registered;
    autocomplete reads `registry.commands`.
 2. **Menus**: the menu bar is generated from `menu` paths + a curated layout JSON in
-   `apps/web/src/workbench/menus/` (ordering, separators, icons). Add the leaf to the curated layout only
+   `packages/workbench/src/workbench/menus/` (ordering, separators, icons). Add the leaf to the curated layout only
    if you need a specific position/separator; otherwise it appears by path.
-3. **Toolbars / tool sets**: curated in `apps/web/src/workbench/toolbars/`; an entry is
+3. **Toolbars / tool sets**: curated in `packages/workbench/src/workbench/toolbars/`; an entry is
    `{ command: "square", icon: "draw.square" }`. A button calls `engine.startCommand(id)`; it never
    contains geometry logic. Icons are original SVGs in `packages/ui-kit/icons` (no vendor artwork).
 4. **Dialogs**: if the desktop command shows a dialog, the React dialog collects values and calls

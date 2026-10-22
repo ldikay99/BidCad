@@ -1,6 +1,7 @@
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { cx } from "../cx.ts";
+import { usePortalContainer } from "../portal.tsx";
 
 export type DialogSize = "sm" | "md" | "lg";
 
@@ -38,9 +39,10 @@ export function Dialog({
 }: DialogProps) {
   // Dialogs are opened from menus and commands, not only from a Trigger, so remember who had focus.
   const opener = useRef<HTMLElement | null>(null);
+  const container = usePortalContainer();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={container}>
         <DialogPrimitive.Overlay className="fixed inset-0 z-(--bc-z-dialog) bg-overlay" />
         <DialogPrimitive.Content
           onOpenAutoFocus={() => {

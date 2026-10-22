@@ -47,9 +47,9 @@ function rule(selector: string): Record<string, string> {
   return found.decls;
 }
 
-const DARK = rule(':root, :root[data-theme="dark"]');
-const LIGHT = rule(':root[data-theme="light"]');
-const LIGHT_AUTO = rule("@media (prefers-color-scheme: light) > :root:not([data-theme])");
+const SCOPE = ".bidcad-root";
+const DARK = rule(`${SCOPE}, ${SCOPE}[data-theme="dark"]`);
+const LIGHT = rule(`${SCOPE}[data-theme="light"]`);
 
 const expectedColors = COLOR_TOKENS.map(cssVar).sort();
 
@@ -73,19 +73,21 @@ function contrast(a: string, b: string): number {
 }
 
 describe("design tokens", () => {
-  it("dark, light and system-light themes define the same colour tokens", () => {
+  it("dark and light themes define the same colour tokens", () => {
     expect(colorKeys(DARK)).toEqual(expectedColors);
     expect(colorKeys(LIGHT)).toEqual(expectedColors);
-    expect(colorKeys(LIGHT_AUTO)).toEqual(expectedColors);
   });
 
-  it("system-light is identical to explicit light", () => {
-    const strip = (decls: Record<string, string>) => ({ ...decls, "color-scheme": "" });
-    expect(strip(LIGHT_AUTO)).toEqual(strip(LIGHT));
+  it("defines tokens only on the scope element, never on the page", () => {
+    for (const { selector } of rules) {
+      expect(selector, selector).toMatch(/^\.bidcad-root/);
+      expect(selector).not.toMatch(/:root|html|body/);
+    }
+    expect(css).not.toMatch(/prefers-color-scheme/);
   });
 
   it("defines every theme-independent scale token once", () => {
-    const root = rule(":root");
+    const root = rule(SCOPE);
     for (const name of SCALE_TOKENS) expect(root, name).toHaveProperty(cssVar(name));
     expect(colorKeys(root)).toEqual(SCALE_TOKENS.map(cssVar).sort());
   });
@@ -95,7 +97,7 @@ describe("design tokens", () => {
   });
 
   it("uses a dense desktop UI font size", () => {
-    expect(rule(":root")["--bc-font-size-ui"]).toBe("12px");
+    expect(rule(SCOPE)["--bc-font-size-ui"]).toBe("12px");
   });
 
   it("maps only existing tokens in the Tailwind theme", () => {

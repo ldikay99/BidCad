@@ -1,8 +1,15 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Port block reserved for BidCad: web preview / E2E = 47311 (see REGLAS D-08).
-const PORT = Number(process.env.BIDCAD_E2E_PORT ?? 47311);
+// Port block reserved for BidCad (REGLAS D-08): web preview / E2E = 47311. Override per run with
+// BIDCAD_PREVIEW_PORT (and BIDCAD_CSP_PORT for the strict-CSP server) when another instance is running.
+const port = (name: string, fallback: number): number => {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 && value < 65536 ? value : fallback;
+};
+const PORT = port("BIDCAD_PREVIEW_PORT", 47311);
+const CSP_PORT = port("BIDCAD_CSP_PORT", 47313);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+const CSP_ORIGIN = `http://127.0.0.1:${CSP_PORT}`;
 
 export default defineConfig({
   testDir: "./specs",
@@ -30,12 +37,24 @@ export default defineConfig({
     { name: "firefox", use: { ...devices["Desktop Firefox"] } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
-  webServer: {
-    // The production bundle, served by the preview server with the same headers as production.
-    command: "pnpm --filter web build && pnpm --filter web preview",
-    url: ORIGIN,
-    reuseExistingServer: false,
-    timeout: 180_000,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
-  },
+  webServer: [
+    {
+      // The production bundle, served by the preview server with the same headers as production.
+      command: "pnpm --filter web build && pnpm --filter web preview",
+      url: ORIGIN,
+      reuseExistingServer: false,
+      timeout: 180_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+    },
+    {
+      // The same bundle behind the strict Content-Security-Policy of an embedding host (started after the
+      // build above, which produces apps/web/dist).
+      command: "node support/csp-server.ts",
+      url: `${CSP_ORIGIN}/healthz`,
+      env: { BIDCAD_CSP_PORT: String(CSP_PORT) },
+      reuseExistingServer: false,
+      timeout: 30_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+    },
+  ],
 });

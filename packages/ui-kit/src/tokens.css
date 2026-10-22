@@ -1,11 +1,13 @@
 /*
  * BidCad design tokens. Every colour, size and font used by the UI is a --bc-* custom property.
- * Dark is the default. Light applies with [data-theme="light"], or when no theme is chosen and the
- * system prefers light. Both themes define exactly the same set of colour tokens (see tokens.test.ts).
+ * Tokens live on the scope element `.bidcad-root` (the workbench root and its portal container), never on
+ * `:root`, so embedding BidCad cannot change the host page. Dark is the default; light applies with
+ * [data-theme="light"]. A "system" preference is resolved to dark/light in script, so the stylesheet needs no
+ * media query. Both themes define exactly the same set of colour tokens (see tokens.test.ts).
  */
 
 /* Theme independent: spacing, radius, typography, sizes, layers. */
-:root {
+.bidcad-root {
   --bc-space-1: 2px;
   --bc-space-2: 4px;
   --bc-space-3: 6px;
@@ -34,8 +36,8 @@
 }
 
 /* Dark (default). */
-:root,
-:root[data-theme="dark"] {
+.bidcad-root,
+.bidcad-root[data-theme="dark"] {
   color-scheme: dark;
   --bc-chrome: #2b313b;
   --bc-chrome-alt: #232830;
@@ -76,7 +78,7 @@
 }
 
 /* Light, chosen explicitly. */
-:root[data-theme="light"] {
+.bidcad-root[data-theme="light"] {
   color-scheme: light;
   --bc-chrome: #e9edf2;
   --bc-chrome-alt: #dde2e9;
@@ -114,47 +116,4 @@
   --bc-cmd-prompt: #0b57d0;
   --bc-cmd-keyword: #0b57d0;
   --bc-cmd-border: #aab3bf;
-}
-
-/* Light, when the person has not chosen a theme and the system prefers it. */
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
-    --bc-chrome: #e9edf2;
-    --bc-chrome-alt: #dde2e9;
-    --bc-panel: #f3f5f8;
-    --bc-panel-border: #c2c9d3;
-    --bc-control: #e3e7ed;
-    --bc-control-hover: #d5dbe4;
-    --bc-control-active: #c4ccd8;
-    --bc-field: #ffffff;
-    --bc-field-border: #aab3bf;
-    --bc-text: #1b2028;
-    --bc-text-dim: #4a5361;
-    --bc-text-faint: #667080;
-    --bc-text-on-accent: #ffffff;
-    --bc-accent: #1b64d9;
-    --bc-accent-hover: #1553b8;
-    --bc-focus-ring: #1b64d9;
-    --bc-selection: #1b64d9;
-    --bc-hover: #0b57d0;
-    --bc-warn: #8a5a00;
-    --bc-danger: #c4262e;
-    --bc-success: #1a7f37;
-    --bc-overlay: rgb(30 36 46 / 45%);
-    --bc-canvas: #f7f8fa;
-    --bc-grid-minor: #e6e9ee;
-    --bc-grid-major: #d4d9e1;
-    --bc-axis-x: #d9a0a3;
-    --bc-axis-y: #9fcfae;
-    --bc-crosshair: #1b2028;
-    --bc-grip: #1f56d6;
-    --bc-grip-hot: #d1242f;
-    --bc-snap: #1a8a3f;
-    --bc-cmd-bg: #ffffff;
-    --bc-cmd-text: #1b2028;
-    --bc-cmd-prompt: #0b57d0;
-    --bc-cmd-keyword: #0b57d0;
-    --bc-cmd-border: #aab3bf;
-  }
 }

@@ -1,42 +1,129 @@
-/* Base element styles shared by every BidCad surface. Import after tokens.css. */
-html,
-body,
-#root {
+/*
+ * Scoped reset and base styles. Nothing here may select an element outside `.bidcad-root` (the workbench
+ * root and its portal container): embedding BidCad must never restyle the host page. Import after
+ * tokens.css and before the utilities, so utilities win by specificity (0,2,0) over the reset (0,1,x).
+ */
+.bidcad-root {
+  position: relative;
+  display: block;
+  width: 100%;
   height: 100%;
-}
-
-body {
-  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  box-sizing: border-box;
   background: var(--bc-chrome);
   color: var(--bc-text);
   font-family: var(--bc-font-ui);
   font-size: var(--bc-font-size-ui);
+  font-weight: 400;
+  font-style: normal;
   line-height: var(--bc-line-height-ui);
+  letter-spacing: normal;
+  text-align: start;
+  text-transform: none;
+  tab-size: 4;
+  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
+/* The portal container hosts menus, dialogs and tooltips; it takes no space of its own. */
+.bidcad-root.bidcad-portal {
+  display: contents;
 }
 
-:focus-visible {
+.bidcad-root *,
+.bidcad-root ::before,
+.bidcad-root ::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid;
+}
+
+.bidcad-root h1,
+.bidcad-root h2,
+.bidcad-root h3,
+.bidcad-root h4,
+.bidcad-root h5,
+.bidcad-root h6 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.bidcad-root a {
+  color: inherit;
+  text-decoration: inherit;
+}
+
+.bidcad-root ol,
+.bidcad-root ul,
+.bidcad-root menu {
+  list-style: none;
+}
+
+.bidcad-root img,
+.bidcad-root svg,
+.bidcad-root video,
+.bidcad-root canvas,
+.bidcad-root audio,
+.bidcad-root iframe {
+  display: block;
+  vertical-align: middle;
+}
+
+.bidcad-root img,
+.bidcad-root video {
+  max-width: 100%;
+  height: auto;
+}
+
+.bidcad-root button,
+.bidcad-root input,
+.bidcad-root select,
+.bidcad-root optgroup,
+.bidcad-root textarea {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  border-radius: 0;
+  background-color: transparent;
+  opacity: 1;
+}
+
+.bidcad-root textarea {
+  resize: vertical;
+}
+
+.bidcad-root ::placeholder {
+  opacity: 1;
+}
+
+.bidcad-root table {
+  border-collapse: collapse;
+  text-indent: 0;
+  border-color: inherit;
+}
+
+.bidcad-root [hidden]:not([hidden="until-found"]) {
+  display: none;
+}
+
+.bidcad-root :focus-visible {
   outline: 2px solid var(--bc-focus-ring);
   outline-offset: 1px;
 }
 
-::selection {
+.bidcad-root ::selection {
   background: color-mix(in srgb, var(--bc-accent) 45%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  .bidcad-root *,
+  .bidcad-root ::before,
+  .bidcad-root ::after {
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every utility class */
     animation-duration: 0.01ms !important;
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every utility class */

@@ -45,15 +45,17 @@ describe("ErrorBoundary", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("offers Reload instead of Retry at app scope", () => {
+  it("fills the whole workbench at workbench scope and still offers Retry", async () => {
     silenceReactErrorLogging();
     render(
-      <ErrorBoundary scope="app">
+      <ErrorBoundary scope="workbench">
         <Bomb />
       </ErrorBoundary>,
     );
-    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    shouldThrow = false;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("All good")).toBeTruthy();
   });
 
   it("copies the error details without crashing when the clipboard is denied", async () => {

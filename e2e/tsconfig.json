@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["specs", "playwright.config.ts"]
+  "include": ["specs", "support", "playwright.config.ts"]
 }

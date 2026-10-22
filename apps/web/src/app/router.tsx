@@ -5,8 +5,8 @@ import {
   Outlet,
   type RouterHistory,
 } from "@tanstack/react-router";
-import { Workbench } from "../workbench/Workbench.tsx";
 import { NotFound } from "./routes/NotFound.tsx";
+import { WorkbenchPage } from "./routes/WorkbenchPage.tsx";
 
 const rootRoute = createRootRoute({
   component: Outlet,
@@ -16,7 +16,7 @@ const rootRoute = createRootRoute({
 const workbenchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: Workbench,
+  component: WorkbenchPage,
 });
 
 const routeTree = rootRoute.addChildren([workbenchRoute]);

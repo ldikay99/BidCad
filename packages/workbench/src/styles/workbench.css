@@ -1,0 +1,16 @@
+/*
+ * The one stylesheet of the workbench. It is compiled with Tailwind (theme and utilities only, no
+ * global preflight) and then scoped by the `bidcad-scope` pass of vite/scopeCss.ts, so every rule
+ * applies under `.bidcad-root` and nothing reaches the host page. The file name matters: only
+ * `workbench.css` is scoped.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "@bidcad/ui-kit/tokens.css";
+@import "@bidcad/ui-kit/theme.css";
+@import "@bidcad/ui-kit/base.css";
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Utility classes used by the workbench and by the shared UI kit components. */
+@source "../";
+@source "../../../ui-kit/src";

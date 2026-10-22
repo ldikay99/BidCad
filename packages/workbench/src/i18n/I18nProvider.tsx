@@ -23,6 +23,16 @@ export function useLanguage(): LanguageCode {
   return preference === "auto" ? resolveLanguage(navigator.languages) : preference;
 }
 
+/** Reading direction of a language, for the `dir` attribute of the scope element. */
+export function useDirection(): "ltr" | "rtl" {
+  const language = useLanguage();
+  return LANGUAGES.find((entry) => entry.code === language)?.dir ?? "ltr";
+}
+
+/**
+ * Provides the translator for the language in force. The document is never touched: `lang` and `dir`
+ * belong to the scope element (see BidCadScope), so a host page keeps its own.
+ */
 export function I18nProvider({ children }: { children: ReactNode }) {
   const language = useLanguage();
   const [catalogs, setCatalogs] = useState<Catalogs>({});
@@ -45,13 +55,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [language, loaded]);
-
-  // <html lang dir> is an external document property, so it is synchronised in an effect.
-  useEffect(() => {
-    const root = document.documentElement;
-    root.lang = language;
-    root.dir = LANGUAGES.find((entry) => entry.code === language)?.dir ?? "ltr";
-  }, [language]);
 
   return <I18nContext value={createI18n({ locale: language, catalogs })}>{children}</I18nContext>;
 }

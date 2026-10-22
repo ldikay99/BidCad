@@ -158,7 +158,7 @@ scripts, LISP files, plot configs: `bidcad-engine::docpath` + a host-fed in-memo
 | GPU meshes, shaders, overlays, rebuild policy | `bidcad-render-gpu` | `webgpu-renderer` |
 | a worker RPC method, `StateDelta` field, input event | `bidcad-protocol` + `bidcad-wasm` + `packages/engine-client` | `wasm-bridge` |
 | browser-only glue (web-sys, file pickers, fonts fetch) | `bidcad-wasm` or `packages/engine-client` / `apps/web` | `wasm-bridge`, `react-ui-conventions` |
-| a React component, dialog, palette, store | `apps/web/src/...`, `packages/ui-kit` | `react-ui-conventions`, `frontend-design` |
+| a React component, dialog, palette, store | `packages/workbench/src/...` (embeddable UI), `packages/ui-kit`; `apps/web` is only the standalone shell | `react-ui-conventions`, `frontend-design` |
 | an HTTP endpoint, DB table, auth rule | `apps/server` routes + `crates/server-core` services, sqlx migration | `axum-backend` |
 | MCP tool | `bidcad-mcp` | `mcp-builder` |
 | a CI/gate/xtask change | `xtask/`, `scripts/` (devops) | `parallel-agent-protocol` |

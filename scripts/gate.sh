@@ -100,7 +100,7 @@ stage_ts() {
   ok ts
 }
 stage_build() {
-  if has_web; then run "web build" pnpm --filter web build; ok build; else skip "build (no apps/web)"; fi
+  if has_web; then run "workbench lib build" pnpm --filter @bidcad/workbench build; run "web build" pnpm --filter web build; ok build; else skip "build (no apps/web)"; fi
 }
 stage_e2e() {
   if [[ $NO_E2E -eq 1 ]]; then skip "e2e (--no-e2e requested)"; return; fi

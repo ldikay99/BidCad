@@ -1,7 +1,0 @@
-@import "tailwindcss";
-@import "@bidcad/ui-kit/tokens.css";
-@import "@bidcad/ui-kit/theme.css";
-@import "@bidcad/ui-kit/base.css";
-
-/* Utility classes used inside the shared UI kit components. */
-@source "../../../../packages/ui-kit/src";

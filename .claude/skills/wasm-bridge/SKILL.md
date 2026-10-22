@@ -109,7 +109,7 @@ Request::ViewZoomWindow(p) => {
    ```
    `rpc<M extends Request["method"]>(req)` infers params/result from the generated union, so a mismatch is a
    compile error. No `any`, no casts, no hand-written copies of Rust types.
-7. **Store mapping**: add the delta field to the zustand slice (`apps/web/src/state/`), with a selector. UI
+7. **Store mapping**: add the delta field to the zustand slice (`packages/workbench/src/state/`), with a selector. UI
    components never call `engine.rpc` with raw strings.
 8. **Tests** (section 7): Rust unit test of the dispatch arm (native, no wasm needed since `dispatch` takes
    plain Rust types), Vitest browser test of the typed call, hostile-params test (wrong types, NaN-as-string,

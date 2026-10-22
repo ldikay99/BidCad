@@ -34,7 +34,7 @@ packages/i18n/
     check.ts            # CI: missing / unused / placeholder / plural checks
     migrate-tsv.ts      # one-shot source TSV -> JSON converter (see section 7)
   test/
-apps/web/src/i18n/     # provider.tsx, useT.ts, locale detection, language picker data
+packages/workbench/src/i18n/  # provider.tsx, useT.ts, locale detection, language picker data
 ```
 `en` has no file: its catalog is derived (`source.json` = extracted keys, used by the checks and the translator tooling).
 
@@ -121,7 +121,7 @@ Rules:
 
 ## 6. CI checks (`packages/i18n/scripts/check.ts`, run by `pnpm -r test` and available as `scripts/test-scope.sh ts i18n`)
 
-1. **Extract**: parse all `.ts/.tsx` under `apps/web/src` and `packages/*/src` with the TypeScript compiler API; collect literal first arguments of `t(...)`, `t.plural(...)`, `t.menu(...)`, `t.rich(...)`. **Error** if the first argument is not a string literal (dynamic keys forbidden) and if `t(` is called through an alias the extractor cannot see.
+1. **Extract**: parse all `.ts/.tsx` under `packages/*/src` and `apps/web/src` with the TypeScript compiler API; collect literal first arguments of `t(...)`, `t.plural(...)`, `t.menu(...)`, `t.rich(...)`. **Error** if the first argument is not a string literal (dynamic keys forbidden) and if `t(` is called through an alias the extractor cannot see.
 2. **Missing keys**: every key used in code must exist in `source.json` (generated; stale `keys.gen.ts` = failure, regenerate with `pnpm --filter i18n extract`). For **es** (launch language) every key must also be translated → failure. For other migrated languages missing keys are a **warning** with a coverage percentage (fail below a threshold set in `languages.ts`, default 90 %).
 3. **Unused keys**: a key present in a catalog but not in `source.json` → failure (dead translation); remove it. A key in `source.json` not found in code can only happen with stale extraction.
 4. **Placeholder parity**: set of `{name}` placeholders in translation = set in source; plural arrays: every form contains `{n}`.

@@ -1,7 +1,7 @@
 import { Splitter } from "@bidcad/ui-kit";
-import { ErrorBoundary } from "../app/ErrorBoundary.tsx";
 import { useI18n } from "../i18n/index.ts";
 import { LAYOUT_LIMITS, useUi } from "../state/ui.ts";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkbenchMenuBar } from "./menus/MenuBar.tsx";
 import { LanguageSwitch, ThemeToggle } from "./shell/AppearanceControls.tsx";
 import { CanvasRegion } from "./shell/CanvasRegion.tsx";
@@ -23,7 +23,7 @@ export function Workbench() {
   const dockWidth = useUi((state) => state.dockWidth);
   const setLayout = useUi((state) => state.setLayout);
   return (
-    <div className="grid h-dvh grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-chrome text-text">
+    <div className="grid size-full grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-chrome text-text">
       <header className="flex h-8 items-center gap-2 border-b border-panel-border bg-chrome-alt px-2">
         <Wordmark />
         <WorkbenchMenuBar />

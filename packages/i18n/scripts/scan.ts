@@ -10,7 +10,11 @@ export const CATALOG_DIR = resolve(here, "..", "catalogs");
 export const KEYS_FILE = resolve(here, "..", "src", "keys.gen.ts");
 
 /** Source folders whose `t(...)` / `tp(...)` calls make up the key set. */
-export const SCAN_ROOTS = [join(REPO_ROOT, "apps/web/src"), join(REPO_ROOT, "packages/ui-kit/src")];
+export const SCAN_ROOTS = [
+  join(REPO_ROOT, "apps/web/src"),
+  join(REPO_ROOT, "packages/workbench/src"),
+  join(REPO_ROOT, "packages/ui-kit/src"),
+];
 
 export interface ScanResult {
   /** Sorted English sources used with `t("...")`. */

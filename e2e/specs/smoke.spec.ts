@@ -65,22 +65,24 @@ test("opens an empty menu", async ({ page }) => {
   await expect(page.getByRole("menu")).toBeHidden();
 });
 
-test("theme toggle switches and persists across reloads", async ({ page }) => {
+test("theme toggle switches and persists across reloads, on the workbench root only", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
-  const root = page.locator("html");
-  // Nothing is stored yet, so the page follows the system preference.
-  await expect(root).not.toHaveAttribute("data-theme", /.+/);
+  const root = page.locator(".bidcad-root:not(.bidcad-portal)");
+  // Nothing is stored yet, so the workbench follows the system preference.
   const systemLight = await page.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches);
   const first = systemLight ? "dark" : "light";
   const second = systemLight ? "light" : "dark";
+  await expect(root).toHaveAttribute("data-theme", second);
   const readCanvas = () =>
-    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bc-canvas").trim());
+    root.evaluate((element) => getComputedStyle(element).getPropertyValue("--bc-canvas").trim());
   const canvasBefore = await readCanvas();
 
   await page.getByRole("button", { name: `Switch to ${first} theme` }).click();
   await expect(root).toHaveAttribute("data-theme", first);
   expect(await readCanvas()).not.toBe(canvasBefore);
+  // The host document is never themed by the workbench.
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 
   await page.reload();
   await expect(root).toHaveAttribute("data-theme", first);
@@ -92,7 +94,9 @@ test("theme toggle switches and persists across reloads", async ({ page }) => {
 test("switches the interface to Spanish", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Change language" }).click();
-  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await expect(page.locator(".bidcad-root:not(.bidcad-portal)")).toHaveAttribute("lang", "es");
+  // <html lang> belongs to the page, not to the workbench.
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("menuitem", { name: "Archivo" })).toBeVisible();
   await expect(page.getByText("Motor no cargado", { exact: true })).toBeVisible();
 });

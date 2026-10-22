@@ -1,6 +1,7 @@
 import { Menubar } from "radix-ui";
 import type { ComponentProps, ReactNode } from "react";
 import { cx } from "../cx.ts";
+import { usePortalContainer } from "../portal.tsx";
 
 export function MenuBar({ className, ...rest }: ComponentProps<typeof Menubar.Root>) {
   return <Menubar.Root className={cx("flex items-center gap-px", className)} {...rest} />;
@@ -13,6 +14,7 @@ export interface MenuBarMenuProps {
 }
 
 export function MenuBarMenu({ label, children }: MenuBarMenuProps) {
+  const container = usePortalContainer();
   return (
     <Menubar.Menu>
       <Menubar.Trigger
@@ -23,7 +25,7 @@ export function MenuBarMenu({ label, children }: MenuBarMenuProps) {
       >
         {label}
       </Menubar.Trigger>
-      <Menubar.Portal>
+      <Menubar.Portal container={container}>
         <Menubar.Content
           align="start"
           sideOffset={2}

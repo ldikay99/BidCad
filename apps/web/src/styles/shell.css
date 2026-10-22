@@ -1,0 +1,55 @@
+/*
+ * Styles of the standalone shell. The shell owns its document, so these rules may be global; they never
+ * ship with the embeddable workbench. The workbench itself is styled by @bidcad/workbench/style.css.
+ */
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+/* The workbench fills its parent, so the page gives it the whole viewport. */
+.shell-page {
+  width: 100%;
+  height: 100dvh;
+}
+
+/* 404 page: lives inside a BidCad scope, so the --bc-* tokens are available. */
+.bidcad-root .shell-not-found {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  background: var(--bc-chrome);
+  color: var(--bc-text);
+}
+
+.bidcad-root .shell-not-found-code {
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--bc-text-dim);
+}
+
+.bidcad-root .shell-not-found-title {
+  font-size: var(--bc-font-size-title);
+  font-weight: 600;
+}
+
+.bidcad-root .shell-not-found-text {
+  color: var(--bc-text-dim);
+}
+
+.bidcad-root .shell-not-found-link {
+  color: var(--bc-accent);
+  text-decoration: underline;
+}
+
+.bidcad-root .shell-not-found-link:hover {
+  color: var(--bc-accent-hover);
+}

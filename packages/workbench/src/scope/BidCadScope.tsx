@@ -1,0 +1,78 @@
+import { PortalContainerProvider } from "@bidcad/ui-kit";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
+import { I18nProvider, useDirection, useLanguage } from "../i18n/index.ts";
+import { useEffectiveTheme } from "../state/theme.ts";
+import { createUiStore, UiStoreContext } from "../state/ui.ts";
+
+export type WorkbenchTheme = "dark" | "light" | "system";
+export type WorkbenchLocale = "en" | "es";
+
+export interface BidCadScopeProps {
+  /** Overrides the stored theme whenever it changes. */
+  theme?: WorkbenchTheme | undefined;
+  /** Overrides the stored language whenever it changes. */
+  locale?: WorkbenchLocale | undefined;
+  /** Extra class names for the root element (size and position are the host's business). */
+  className?: string | undefined;
+  children: ReactNode;
+}
+
+/**
+ * The boundary between BidCad and the page it lives in: owns the preferences store, the translator, the
+ * root element that carries `.bidcad-root`, `data-theme`, `lang` and `dir`, and the container that menus,
+ * dialogs and tooltips portal into. Everything BidCad renders sits inside one of these.
+ */
+export function BidCadScope({ theme, locale, className, children }: BidCadScopeProps) {
+  const [store] = useState(() => createUiStore({ theme, language: locale }));
+
+  // The host's choice, when it changes later, goes into the same store the in-app controls use.
+  useEffect(() => {
+    if (theme !== undefined) store.getState().setTheme(theme);
+  }, [theme, store]);
+  useEffect(() => {
+    if (locale !== undefined) store.getState().setLanguage(locale);
+  }, [locale, store]);
+
+  return (
+    <UiStoreContext value={store}>
+      <I18nProvider>
+        <ScopeRoot className={className}>{children}</ScopeRoot>
+      </I18nProvider>
+    </UiStoreContext>
+  );
+}
+
+function ScopeRoot({ className, children }: { className: string | undefined; children: ReactNode }) {
+  const theme = useEffectiveTheme();
+  const lang = useLanguage();
+  const dir = useDirection();
+  // Created detached so the first render already has it; attached to <body> while mounted, so overlays
+  // are never clipped or offset by an ancestor of the host page (overflow, transform, contain).
+  const [portal] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "bidcad-root bidcad-portal";
+    return element;
+  });
+
+  useLayoutEffect(() => {
+    document.body.append(portal);
+    return () => portal.remove();
+  }, [portal]);
+
+  useLayoutEffect(() => {
+    portal.dataset.theme = theme;
+    portal.lang = lang;
+    portal.dir = dir;
+  }, [portal, theme, lang, dir]);
+
+  return (
+    <div
+      className={className === undefined ? "bidcad-root" : `bidcad-root ${className}`}
+      data-theme={theme}
+      lang={lang}
+      dir={dir}
+    >
+      <PortalContainerProvider value={portal}>{children}</PortalContainerProvider>
+    </div>
+  );
+}

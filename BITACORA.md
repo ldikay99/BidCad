@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 09:42 -05 — Merge P7.8a: embeddable @bidcad/workbench package
+- **What:** Workbench UI moved into `packages/workbench` with `BidCadWorkbench`, `mountBidCad`, `HostBridge`/`createLocalHost`/`useHost`; all CSS scoped under `.bidcad-root` (no Tailwind preflight on the host, tokens on the root, scoped portal container for Radix); library build (ESM + style.css + d.ts); `apps/web` is a thin standalone shell; CSP spec proves a strict policy works (documented exception: modal scroll-lock style needs a nonce). Orchestrator: agents/skills paths updated to packages/workbench, gate builds the library, ports 47313 (CSP server) and 47314–47319 (agents' Playwright) registered in D-08.
+- **Agents / models:** frontend-engineer (sonnet).
+- **Tests / gate:** workbench 81, ui-kit 175, i18n 61, web 3 Vitest; Playwright 30/30 (smoke + CSP in 3 browsers); nextest 1842; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 09:26 -05 — Merge W1-core: CAD core crates, CLI, xtask; i18n branding fix; gate fully green
 - **What:** Imported and rebranded geom, dxf, dwg, color, doc, constraints, fonts, render, io, engine, mcp + bidcad-cli; own `docpath` replacing the external git dependency; font registry API (register/unregister/list) without embedded fonts; xtask layers/assets/branding/wasm; 215 vendor-name mentions rewritten neutrally; binary DXF sentinel stored as bytes; one integration-test binary per crate; dev/test debug=0. Orchestrator fixes: asset register converted to the xtask format; unused deps removed (cli: render; mcp: io, log). i18n memory script now reads the branding denylist at runtime (no hard-coded names). Added `.claude/agent-state.md` (resume file) and `scripts/governor.sh`.
 - **Agents / models:** rust-core-engineer (opus); i18n-engineer (haiku).
