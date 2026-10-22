@@ -1,0 +1,355 @@
+import {
+  type CallArgs,
+  type CrashEvent,
+  type DeliverEvent,
+  type EngineApi,
+  EngineCrashed,
+  type Input,
+  type JsonValue,
+  type Method,
+  type RecoveredEvent,
+  type Reply,
+  type StateDelta,
+} from "@bidcad/engine-client";
+import type { HostBridge } from "../host/index.ts";
+import { type CursorStore, createCursorStore } from "./cursor.ts";
+import {
+  activeDocument,
+  addNotice,
+  applyDelta,
+  createEngineStore,
+  type EngineStore,
+  pushHistory,
+  remember,
+} from "./store.ts";
+
+/** Creates the engine a workbench talks to (the real worker by default, a fake in tests). */
+export type EngineFactory = () => EngineApi;
+
+/**
+ * What the command line component registers so the rest of the workbench can type into it: the
+ * focus model sends printable keys pressed on the canvas there.
+ */
+export interface CommandLineControls {
+  focus(): void;
+  /** Appends text to the input and focuses it. */
+  type(text: string): void;
+  /** Submits what the input holds (empty: Enter). */
+  submit(): void;
+  /** The input holds text. */
+  hasText(): boolean;
+}
+
+export interface SessionCallbacks {
+  /** File bytes the engine delivered (the SAVE command typed at the command line). */
+  onDeliver?(event: DeliverEvent): void;
+  /** The engine is up (and, after a crash, restored). */
+  onReady?(): void;
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * One workbench's connection to its engine: creates it, mirrors every `StateDelta` into the
+ * per-instance stores, and offers the actions the UI needs. The constructor has no side effects (React
+ * may create and discard it); `start` and `stop` bracket the engine's life.
+ */
+export class EngineSession {
+  readonly store: EngineStore = createEngineStore();
+  readonly cursor: CursorStore = createCursorStore();
+  readonly host: HostBridge;
+  /** Files come from the local disk (standalone), not from the host. */
+  readonly localFiles: boolean;
+  callbacks: SessionCallbacks = {};
+  #engine: EngineApi | null = null;
+  #generation = 0;
+  #unsubscribe: Array<() => void> = [];
+  #queue: Promise<unknown> = Promise.resolve();
+  #commandLine: CommandLineControls | null = null;
+  #lastDirty: boolean | null = null;
+  #lastRunning: string | null = null;
+  /** A canvas transferred before the engine existed, waiting to be attached. */
+  #canvas: OffscreenCanvas | null = null;
+  /** A canvas went to an engine; a new engine needs a new canvas element. */
+  #canvasUsed = false;
+
+  constructor(host: HostBridge, localFiles: boolean) {
+    this.host = host;
+    this.localFiles = localFiles;
+  }
+
+  get engine(): EngineApi | null {
+    return this.#engine;
+  }
+
+  // ---------------- lifecycle ----------------
+
+  start(factory: EngineFactory): void {
+    this.stop();
+    const generation = ++this.#generation;
+    this.store.setState({ status: "starting", failure: null });
+    let engine: EngineApi;
+    try {
+      engine = factory();
+    } catch (e) {
+      this.store.setState({ status: "failed", failure: message(e) });
+      return;
+    }
+    this.#engine = engine;
+    if (this.#canvas !== null) {
+      engine.attachCanvas(this.#canvas);
+      this.#canvas = null;
+      this.#canvasUsed = true;
+    } else if (this.#canvasUsed) {
+      // The canvas went to an engine that is gone (a canvas can be transferred only once).
+      this.#canvasUsed = false;
+      this.store.setState((st) => ({ canvasEpoch: st.canvasEpoch + 1 }));
+    }
+    this.#unsubscribe = [
+      engine.onDelta((d) => this.#onDelta(d)),
+      engine.onCrash((e) => this.#onCrash(e)),
+      engine.onRecovered((e) => this.#onRecovered(e)),
+      engine.onDeliver((e) => this.callbacks.onDeliver?.(e)),
+    ];
+    engine.ready.then(
+      async () => {
+        if (generation !== this.#generation) return;
+        this.store.setState({ status: "ready", previousJournal: engine.hasPreviousJournal });
+        await this.refresh();
+        if (generation === this.#generation) this.callbacks.onReady?.();
+      },
+      (e: unknown) => {
+        if (generation !== this.#generation) return;
+        this.store.setState({ status: "failed", failure: message(e) });
+      },
+    );
+  }
+
+  stop(): void {
+    this.#generation += 1;
+    for (const u of this.#unsubscribe.splice(0)) u();
+    this.#engine?.terminate();
+    this.#engine = null;
+    this.#queue = Promise.resolve();
+  }
+
+  /** The drawing canvas, transferred to the worker (once per `<canvas>` element and engine). */
+  attachCanvas(canvas: OffscreenCanvas): void {
+    const engine = this.#engine;
+    if (engine === null) {
+      this.#canvas = canvas;
+      return;
+    }
+    engine.attachCanvas(canvas);
+    this.#canvasUsed = true;
+  }
+
+  /** Fetch what deltas do not carry: the full state, the toggles, the registry and the layouts. */
+  async refresh(): Promise<void> {
+    await this.#quiet(() => this.call("engine.hello"));
+    await Promise.all([this.refreshSettings(), this.refreshCommands(), this.refreshLayouts()]);
+  }
+
+  async refreshSettings(): Promise<void> {
+    const r = await this.#quiet(() => this.call("settings.get"));
+    if (r) this.store.setState({ drafting: r.value.drafting });
+  }
+
+  async refreshCommands(): Promise<void> {
+    const r = await this.#quiet(() => this.call("registry.commands"));
+    if (r) this.store.setState({ commands: r.value });
+  }
+
+  async refreshLayouts(): Promise<void> {
+    if (activeDocument(this.store.getState()) === null) {
+      this.store.setState({ layouts: [] });
+      return;
+    }
+    const r = await this.#quiet(() => this.call("query.tables"));
+    if (r) this.store.setState({ layouts: [...r.value.layouts].sort((a, b) => a.tabOrder - b.tabOrder) });
+  }
+
+  /** Any request; rejects when no engine is running. */
+  call<M extends Method>(method: M, ...args: CallArgs<M>): Promise<Reply<M>> {
+    const engine = this.#engine;
+    if (engine === null) return Promise.reject(new EngineCrashed("terminated", "The engine is not running."));
+    return engine.call(method, ...args);
+  }
+
+  /** Fire-and-forget input (pointer, wheel, resize): failures are not the person's business. */
+  send<M extends Method>(method: M, ...args: CallArgs<M>): Promise<void> {
+    return this.call(method, ...args).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
+  async #quiet<T>(fn: () => Promise<T>): Promise<T | null> {
+    try {
+      return await fn();
+    } catch {
+      return null;
+    }
+  }
+
+  #onDelta(d: StateDelta): void {
+    const before = this.store.getState();
+    applyDelta(this.store, d);
+    if (d.cursor !== undefined) this.cursor.setState({ cursor: d.cursor });
+    if (d.settingsChanged) void this.refreshSettings();
+    const after = this.store.getState();
+    if (d.tablesChanged?.layouts || after.activeDoc !== before.activeDoc) void this.refreshLayouts();
+    this.#notifyHost(after.selection !== before.selection ? after.selection : null);
+  }
+
+  #notifyHost(selection: readonly string[] | null): void {
+    const s = this.store.getState();
+    const dirty = activeDocument(s)?.dirty ?? false;
+    if (dirty !== this.#lastDirty) {
+      this.#lastDirty = dirty;
+      this.host.onDirtyChange?.(dirty);
+    }
+    if (selection !== null) this.host.onSelectionChange?.([...selection]);
+    if (s.running !== this.#lastRunning) {
+      this.#lastRunning = s.running;
+      if (s.running !== null) this.host.onCommand?.(s.running.toLowerCase());
+    }
+  }
+
+  #onCrash(e: CrashEvent): void {
+    this.store.setState({
+      status: e.respawning ? "recovering" : "failed",
+      failure: e.respawning ? null : e.message,
+      // A respawned worker counts revisions from 1 again.
+      revision: 0,
+    });
+    this.#queue = Promise.resolve();
+  }
+
+  #onRecovered(e: RecoveredEvent): void {
+    this.store.setState((s) => ({
+      status: "ready",
+      canvasEpoch: e.needsCanvas ? s.canvasEpoch + 1 : s.canvasEpoch,
+    }));
+    addNotice(this.store, {
+      code: e.skipped.length > 0 ? "engineRestartedSkipped" : "engineRestarted",
+      ...(e.skipped.length > 0 ? { detail: e.skipped.join(", ") } : {}),
+      tone: "error",
+    });
+    void this.refresh();
+  }
+
+  // ---------------- recovery journal ----------------
+
+  async restoreJournal(): Promise<void> {
+    const engine = this.#engine;
+    this.store.setState({ previousJournal: false });
+    if (!engine) return;
+    await this.#quiet(() => engine.restoreFromJournal());
+    await this.refresh();
+  }
+
+  async discardJournal(): Promise<void> {
+    const engine = this.#engine;
+    this.store.setState({ previousJournal: false });
+    if (!engine) return;
+    await this.#quiet(() => engine.discardJournal());
+  }
+
+  // ---------------- command line ----------------
+
+  registerCommandLine(controls: CommandLineControls | null): void {
+    this.#commandLine = controls;
+  }
+
+  get commandLine(): CommandLineControls | null {
+    return this.#commandLine;
+  }
+
+  /**
+   * Runs `send` after everything submitted before it has been answered, so the prompt it answers (and
+   * the history line it writes) is the one the person saw.
+   */
+  #enqueue(echo: string | null, send: () => Promise<unknown>): Promise<void> {
+    const run = async () => {
+      if (echo !== null) {
+        const s = this.store.getState();
+        if (s.running !== null) {
+          pushHistory(this.store, [
+            { text: echo === "" ? s.promptText : `${s.promptText} ${echo}`, kind: "echo" },
+          ]);
+          this.store.setState({ promptEchoed: true });
+        }
+      }
+      try {
+        await send();
+      } catch (e) {
+        if (e instanceof EngineCrashed) return;
+        pushHistory(this.store, [{ text: message(e), kind: "error" }]);
+      }
+    };
+    const next = this.#queue.then(run, run);
+    this.#queue = next;
+    return next;
+  }
+
+  /** Text typed at the command line (empty: Enter). Coordinates and keywords are parsed by the engine. */
+  submit(text: string): Promise<void> {
+    remember(this.store, text);
+    return this.#enqueue(text, () => this.call("cmd.line", { text }));
+  }
+
+  /** A keyword clicked in the prompt. */
+  answerKeyword(keyword: string): Promise<void> {
+    const input: Input = { kind: "keyword", value: keyword };
+    return this.#enqueue(keyword, () => this.call("cmd.input", { input }));
+  }
+
+  /** Esc: cancels the running command; at `Command:` it clears the selection. */
+  escape(): Promise<void> {
+    return this.#enqueue(null, async () => {
+      const s = this.store.getState();
+      if (s.running !== null) {
+        await this.call("cmd.cancel");
+      } else if (s.selection.length > 0) {
+        await this.call("selection.set", { handles: [] });
+      } else {
+        await this.call("cmd.cancel");
+      }
+    });
+  }
+
+  /** Start a command from a menu, a toolbar or a shortcut. */
+  startCommand(id: string): Promise<void> {
+    return this.#enqueue(null, () => this.call("cmd.start", { name: id }));
+  }
+
+  /**
+   * A command from a keyboard shortcut: a running command is cancelled first (as Ctrl+Z cancels and
+   * undoes at the desktop), then the command starts (interactive) or runs its JSON form.
+   */
+  shortcutCommand(id: string, interactive: boolean): Promise<void> {
+    return this.#enqueue(null, async () => {
+      if (this.store.getState().running !== null) await this.call("cmd.cancel");
+      if (interactive) await this.call("cmd.start", { name: id });
+      else await this.call("cmd.execute", { id, params: {} });
+    });
+  }
+
+  /** Run a command's JSON form (never prompts). */
+  executeCommand(id: string, params: JsonValue = null): Promise<void> {
+    return this.#enqueue(null, () => this.call("cmd.execute", { id, params }));
+  }
+
+  /** Change session settings (the status bar toggles) and mirror the answer. */
+  async setSettings(values: Record<string, JsonValue>): Promise<void> {
+    try {
+      const r = await this.call("settings.set", { values });
+      this.store.setState({ drafting: r.value.drafting });
+    } catch (e) {
+      if (!(e instanceof EngineCrashed)) pushHistory(this.store, [{ text: message(e), kind: "error" }]);
+    }
+  }
+}

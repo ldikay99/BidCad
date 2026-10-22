@@ -95,6 +95,21 @@ describe("engine client", () => {
     expect(saved.bytes?.byteLength).toBe(saved.value.byteLength);
   });
 
+  it("sends cleared fields as null, as the generated types say (regression)", async () => {
+    const c = engine();
+    await c.ready;
+    const started = await c.start("line");
+    expect(started.delta.running).toBe("line");
+    expect(started.delta.prompt?.active?.default).toBeNull();
+    const cancelled = await c.cancel();
+    // `undefined` would read as "unchanged" and leave the UI thinking LINE still runs.
+    expect(cancelled.delta.running).toBeNull();
+    const commands = await c.commands();
+    const ortho = commands.value.find((x) => x.id === "ortho");
+    expect(ortho?.shortcut).toBe("F8");
+    expect(commands.value.find((x) => x.id === "line")?.shortcut).toBeNull();
+  });
+
   it("answers concurrent requests by id and reports typed errors", async () => {
     const c = engine();
     await c.ready;

@@ -28,7 +28,10 @@ use crate::facade::Facade;
 use crate::render::{NoopRenderer, Renderer};
 
 fn serializer() -> serde_wasm_bindgen::Serializer {
-    serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true)
+    // `None` must reach JS as `null`, as the generated TypeScript types say (`T | null`): with the
+    // default (`undefined`) a cleared field (`running: null` when a command ends) looks "unchanged".
+    // Fields that are absent when unchanged use `skip_serializing_if` and stay absent.
+    serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true).serialize_missing_as_null(true)
 }
 
 fn to_js<T: Serialize>(v: &T) -> Result<JsValue, JsValue> {

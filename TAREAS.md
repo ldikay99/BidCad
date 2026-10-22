@@ -59,12 +59,12 @@ Phase 0 — Foundations, environment, governance.
 - [x] P4.1 Scaffold `apps/web` + `packages/ui-kit` tokens; install Playwright browsers — `frontend-engineer` (sonnet) · done 2026-10-22 · static P4.3 shell included; icons are placeholders until P4.2
 - [x] P4.2 Own icon set v1 + asset check — `ui-designer` (sonnet) · done 2026-10-22
 - [x] P4.3 Workbench layout, docking, persisted layout — `frontend-engineer` (sonnet) · done 2026-10-22 · embeddable package structure delivered early as P7.8a
-- [ ] P4.4 Canvas host (OffscreenCanvas, input capture, focus model) — `cad-interaction-engineer` (opus)
-- [ ] P4.5 Command line (keywords, history, AutoComplete, F2) — `cad-interaction-engineer` (opus)
+- [x] P4.4 Canvas host (OffscreenCanvas, input capture, focus model) — `cad-interaction-engineer` (opus) · done 2026-10-22
+- [x] P4.5 Command line (keywords, history, AutoComplete, F2) — `cad-interaction-engineer` (opus) · done 2026-10-22
 - [ ] P4.6 Menu bar, quick-access toolbar, tool sets from registry — `frontend-engineer` (sonnet)
-- [ ] P4.7 Status bar (coords, toggles, layout tabs, annotation scale) — `frontend-engineer` (sonnet)
+- [x] P4.7 Status bar (coords, toggles, layout tabs, annotation scale) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [ ] P4.8 Layers palette + Properties palette — `frontend-engineer` (sonnet)
-- [ ] P4.9 File handling (FS Access API, drag & drop, tabs, dirty, recent) — `frontend-engineer` (sonnet)
+- [~] P4.9 File handling (FS Access API, drag & drop, tabs, dirty, recent) — `frontend-engineer` (sonnet) · local open/save done; recent files and server storage pending
 - [ ] P4.10 Journal autosave + recovery UI — `wasm-bridge-engineer` (opus) + `frontend-engineer` (sonnet)
 - [ ] P4.11 i18n infrastructure + en/es catalogs — `i18n-engineer` (haiku)
 - [ ] P4.12 E2E smoke suite — `test-engineer` (sonnet)

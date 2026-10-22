@@ -1,18 +1,31 @@
 import { Toggle, Tooltip } from "@bidcad/ui-kit";
+import { useEngineSession, useEngineState } from "../../engine/index.ts";
+import { type ModeName, modeSpec } from "./modes.ts";
+import { toggleMode } from "./toggleMode.ts";
 
 export interface ModeToggleProps {
   /** Mode name as shown on the button (SNAP, GRID, ...). Mode names are not translated. */
-  mode: string;
+  mode: ModeName;
   /** What the mode does, with its shortcut (already translated); shown as the tooltip. */
   description: string;
-  defaultPressed?: boolean;
 }
 
-/** A drafting-mode toggle. Visual only for now: it is bound to a system variable in P4.7. */
-export function ModeToggle({ mode, description, defaultPressed = false }: ModeToggleProps) {
+/**
+ * A drafting-mode toggle bound to the engine's settings: pressed while the engine reports the mode on,
+ * and flipped through `settings.set` (the same as its function key). Disabled until the engine answers.
+ */
+export function ModeToggle({ mode, description }: ModeToggleProps) {
+  const session = useEngineSession();
+  const pressed = useEngineState((s) => (s.drafting === null ? null : modeSpec(mode).isOn(s.drafting)));
   return (
     <Tooltip content={description} side="top">
-      <Toggle defaultPressed={defaultPressed}>{mode}</Toggle>
+      <Toggle
+        pressed={pressed ?? false}
+        disabled={pressed === null}
+        onPressedChange={() => void toggleMode(session, mode)}
+      >
+        {mode}
+      </Toggle>
     </Tooltip>
   );
 }

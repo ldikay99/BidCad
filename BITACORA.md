@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 12:11 -05 — Merge P4.4/P4.5/P4.7/P4.9-local: workbench connected to the engine
+- **What:** Engine provider per mounted workbench (engine-client worker, per-instance Zustand store from StateDelta, recovery banner); canvas host (OffscreenCanvas transfer, DPR resize, coalesced pointer events, wheel zoom, middle-drag pan, focus model: typing goes to the command line, Space/Enter repeat, Esc cancel, right-click = Enter); command line (prompt with clickable keywords, virtualized history, AutoComplete over the registry, Up/Down recall, F2 history); status bar (live coordinates, mode toggles bound to engine settings with F-keys, layout tabs); local New/Open/Save/Save As DXF (File System Access API + fallbacks, drag & drop, dirty tabs, close prompt) and host-bridge load/save when embedded. Protocol fix: None serializes as null. Production build ships worker + wasm as hashed files. Orchestrator logging helper moved into `scripts/logbook.py`.
+- **Agents / models:** cad-interaction-engineer (opus).
+- **Tests / gate:** workbench 158 Vitest (3 against the real wasm engine); Playwright 51/51 (engine, smoke, CSP × 3 browsers); gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 10:56 -05 — Merge Phase 2: worker protocol, engine change tracking, wasm facade, engine client
 - **What:** `bidcad-protocol` (32 methods, StateDelta with committed records, DTOs; ts-rs → packages/protocol, 74 generated files, `xtask types --check`), engine change tracking (`track.rs`: log cursor, prompt/selection snapshots, table revisions, committed records incl. pickfirst/origin/snapshot hints), `bidcad-wasm` facade + worker entry + host hooks + Renderer seam (no-op), `cargo xtask wasm [--dev]` (wasm-bindgen + wasm-opt, size report: 8.71 MiB raw / 2.36 MiB brotli release), `@bidcad/engine-client` (module worker, typed RPC, transferables, IndexedDB journal with snapshots, crash respawn + restore, watchdog). ADR-0005 probe confirmed: panic=unwind not viable on stable wasm32. Orchestrator: resolved xtask conflicts, regenerated Cargo.lock/pnpm-lock, gate builds the dev wasm before client tests.
 - **Agents / models:** wasm-bridge-engineer (opus).

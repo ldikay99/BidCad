@@ -308,8 +308,14 @@ export class EngineClient {
   // ---------------- worker lifecycle ----------------
 
   #spawn(): Promise<Hello> {
-    const url = this.#options.workerUrl ?? new URL("./worker.ts", import.meta.url);
-    const worker = new Worker(url, { type: "module", name: "bidcad-engine" });
+    // The default worker is written as `new Worker(new URL(<literal>, import.meta.url), {...})` on
+    // purpose: bundlers (Vite, Rolldown) only recognise that exact shape, and then emit the worker as
+    // its own same-origin module file (with the wasm next to it) in development, app and library builds.
+    const custom = this.#options.workerUrl;
+    const worker =
+      custom === undefined
+        ? new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name: "bidcad-engine" })
+        : new Worker(custom, { type: "module", name: "bidcad-engine" });
     this.#worker = worker;
     return new Promise<Hello>((resolve, reject) => {
       const startup = setTimeout(() => {
@@ -665,6 +671,35 @@ function resultValue(ok: ResultValue | undefined): unknown {
   if (!ok || ok.kind === "none") return undefined;
   return ok.value;
 }
+
+/**
+ * The public surface of `EngineClient` as a structural type, so the UI can depend on it and tests can
+ * substitute a fake (`@bidcad/engine-client/testing`).
+ */
+export type EngineApi = Pick<
+  EngineClient,
+  | "ready"
+  | "hasPreviousJournal"
+  | "onDelta"
+  | "onCrash"
+  | "onRecovered"
+  | "onDeliver"
+  | "onLog"
+  | "call"
+  | "attachCanvas"
+  | "terminate"
+  | "restoreFromJournal"
+  | "discardJournal"
+  | "newDrawing"
+  | "open"
+  | "save"
+  | "execute"
+  | "start"
+  | "commandLine"
+  | "cancel"
+  | "commands"
+  | "hello"
+>;
 
 /** Start the engine worker. */
 export function createEngine(options: EngineOptions = {}): EngineClient {

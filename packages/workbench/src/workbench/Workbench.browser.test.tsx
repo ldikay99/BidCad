@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../test/styles.ts";
+import { workbenchEngine } from "../../test/engine.ts";
 import { resetStorage, storedUi } from "../../test/helpers.ts";
 import { BidCadWorkbench, type BidCadWorkbenchProps } from "../BidCadWorkbench.tsx";
 import { LAYOUT_LIMITS, STORAGE_KEY } from "../state/ui.ts";
@@ -9,7 +10,7 @@ import { LAYOUT_LIMITS, STORAGE_KEY } from "../state/ui.ts";
 beforeEach(() => resetStorage());
 
 function renderWorkbench(props: BidCadWorkbenchProps = { locale: "en" }) {
-  return render(<BidCadWorkbench {...props} />);
+  return render(<BidCadWorkbench engine={() => workbenchEngine()} {...props} />);
 }
 
 const root = () => document.querySelector<HTMLElement>(".bidcad-root:not(.bidcad-portal)");
@@ -28,7 +29,7 @@ const MENUS = [
   "Help",
 ];
 
-describe("Workbench static shell", () => {
+describe("Workbench shell", () => {
   it("has the 11 top-level menus in order", () => {
     renderWorkbench();
     const menubar = screen.getByRole("menubar", { name: "Main menu" });
@@ -39,7 +40,7 @@ describe("Workbench static shell", () => {
     ).toEqual(MENUS);
   });
 
-  it("opens an empty menu with a disabled placeholder item and closes it with Escape", async () => {
+  it("opens a menu that is not generated yet with a disabled placeholder item and closes it with Escape", async () => {
     renderWorkbench();
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const item = await screen.findByRole("menuitem", { name: "No commands available yet" });
@@ -48,7 +49,7 @@ describe("Workbench static shell", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
-  it("has the wordmark, quick access toolbar, tool sets, file tabs, canvas and status bar", () => {
+  it("has the wordmark, quick access toolbar, tool sets, file tabs, canvas and status bar", async () => {
     renderWorkbench();
     expect(screen.getByText("Cad").parentElement?.textContent).toBe("BidCad");
     const quick = screen.getByRole("toolbar", { name: "Quick access toolbar" });
@@ -59,9 +60,9 @@ describe("Workbench static shell", () => {
     ).toEqual(["New", "Open", "Save", "Undo", "Redo"]);
     expect(screen.getByRole("complementary", { name: "Tool sets" })).toBeTruthy();
     expect(within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab")).toHaveLength(8);
-    expect(screen.getByRole("tab", { name: "Untitled" })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "Drawing1.dwg" })).toBeTruthy();
     expect(screen.getByRole("contentinfo")).toBeTruthy();
-    expect(screen.getByText("Engine not loaded", { exact: true }).tagName).toBe("OUTPUT");
+    expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready");
   });
 
   it("hosts a canvas named bc-canvas that fills its region", () => {
@@ -72,11 +73,12 @@ describe("Workbench static shell", () => {
     expect(canvas?.tabIndex).toBe(0);
   });
 
-  it("shows a visual-only command line", () => {
+  it("has a command line with its history and prompt", async () => {
     renderWorkbench();
     expect(screen.getByRole("log", { name: "Command history" })).toBeTruthy();
     const input = screen.getByRole("textbox", { name: "Command line" });
-    expect(input).toHaveProperty("readOnly", true);
+    expect(input).toHaveProperty("readOnly", false);
+    await waitFor(() => expect(input.parentElement?.textContent).toContain("Command:"));
   });
 
   it("has the eight mode toggles with their pressed state", async () => {
@@ -94,9 +96,10 @@ describe("Workbench static shell", () => {
       "LWT",
     ]);
     const snap = within(group).getByRole("button", { name: "SNAP" });
+    await waitFor(() => expect(snap).toHaveProperty("disabled", false));
     expect(snap.getAttribute("aria-pressed")).toBe("false");
     await userEvent.click(snap);
-    expect(snap.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(snap.getAttribute("aria-pressed")).toBe("true"));
     expect(screen.getByRole("status", { name: "Cursor coordinates" }).textContent).toBe(
       "0.0000, 0.0000, 0.0000",
     );
@@ -167,7 +170,7 @@ describe("Workbench appearance", () => {
 
   it("follows the theme prop when it changes", () => {
     const view = renderWorkbench({ locale: "en", theme: "dark" });
-    view.rerender(<BidCadWorkbench locale="en" theme="light" />);
+    view.rerender(<BidCadWorkbench engine={() => workbenchEngine()} locale="en" theme="light" />);
     expect(root()?.dataset.theme).toBe("light");
   });
 

@@ -20,14 +20,24 @@ export const LOCAL_CONTEXT: HostContext = {
   permissions: ["*"],
 };
 
+const localHosts = new WeakSet<HostBridge>();
+
 /**
  * Standalone mode: a local single workspace with full permissions. Loading returns nothing and saving
- * throws `NotAvailableYet` until the server exists.
+ * throws `NotAvailableYet` until the server exists, so the workbench opens and saves files on the local
+ * disk instead (see `isLocalHost`).
  */
 export function createLocalHost(): HostBridge {
-  return {
+  const host: HostBridge = {
     getContext: () => Promise.resolve({ ...LOCAL_CONTEXT, permissions: [...LOCAL_CONTEXT.permissions] }),
     loadDrawing: () => Promise.resolve(null),
     saveDrawing: () => Promise.reject(new NotAvailableYet("Saving drawings")),
   };
+  localHosts.add(host);
+  return host;
+}
+
+/** The bridge is standalone mode's (`createLocalHost`): files come from and go to the local disk. */
+export function isLocalHost(host: HostBridge): boolean {
+  return localHosts.has(host);
 }

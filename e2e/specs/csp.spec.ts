@@ -62,6 +62,8 @@ test("runs the whole shell with no CSP violation", async ({ page }) => {
   ).not.toBe("");
   const canvasBox = await page.locator("canvas#bc-canvas").boundingBox();
   expect(canvasBox?.width).toBeGreaterThan(300);
+  // The engine worker (worker-src 'self') runs its wasm ('wasm-unsafe-eval') and answers.
+  await expect(page.getByTestId("canvas-host")).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
 
   // Menus and tooltips (Radix portals, positioned through CSSOM).
   await page.getByRole("menuitem", { name: "File" }).click();

@@ -8,6 +8,7 @@ export {
   type CrashEvent,
   createEngine,
   type DeliverEvent,
+  type EngineApi,
   EngineClient,
   type EngineOptions,
   type ParamsOf,

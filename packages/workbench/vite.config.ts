@@ -3,6 +3,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import { bidcadWorkbench } from "./vite/index.ts";
+import { wasmAsFile } from "./vite/wasmAsset.ts";
 
 /**
  * `vite build --mode lib` produces the library: one ES module (React stays external; the UI kit, the
@@ -10,7 +11,16 @@ import { bidcadWorkbench } from "./vite/index.ts";
  * declarations. Every other mode is the test setup.
  */
 export default defineConfig(({ mode }) => ({
-  plugins: [bidcadWorkbench(), react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [
+    bidcadWorkbench(),
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    ...(mode === "lib" ? [wasmAsFile()] : []),
+  ],
+  // Library files find each other relative to themselves, wherever the host serves them.
+  ...(mode === "lib" ? { base: "./" } : {}),
+  // The engine worker is its own same-origin module file (never a blob: worker).
+  worker: { format: "es", plugins: () => (mode === "lib" ? [wasmAsFile()] : []) },
   build:
     mode === "lib"
       ? {

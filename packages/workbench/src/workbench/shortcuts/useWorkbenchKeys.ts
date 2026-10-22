@@ -1,0 +1,85 @@
+import type { KeyboardEvent } from "react";
+import {
+  type EngineSession,
+  type FileActions,
+  useEngineSession,
+  useFileActions,
+} from "../../engine/index.ts";
+import { toggleMode } from "../statusbar/toggleMode.ts";
+import { isPrintable, resolveShortcut, type ShortcutAction } from "./keymap.ts";
+
+/** The command line input carries this attribute; the focus model treats it apart from other fields. */
+export const COMMAND_LINE_ATTRIBUTE = "data-bc-command-line";
+
+/** Menus, dialogs and lists handle their own keys. */
+const OWN_KEYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"], [role="listbox"]';
+const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+/** Elements whose Space and Enter mean "activate me". */
+const ACTIVATES =
+  'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="switch"], [role="link"]';
+
+export function runShortcut(action: ShortcutAction, session: EngineSession, files: FileActions): void {
+  switch (action.kind) {
+    case "mode":
+      void toggleMode(session, action.mode);
+      return;
+    case "history":
+      session.store.setState((s) => ({ historyExpanded: !s.historyExpanded }));
+      return;
+    case "file":
+      if (action.action === "new") void files.newDrawing(true);
+      else if (action.action === "open") void files.open();
+      else if (action.action === "save") void files.save();
+      else files.requestSaveAs();
+      return;
+    case "command":
+      void session.shortcutCommand(action.id, action.interactive);
+      return;
+  }
+}
+
+/**
+ * The workbench's keyboard model, as a `keydown` handler for its root element:
+ * - function keys and chords run their shortcut (F3 F7–F12 modes, F2 history, Ctrl+Z, Ctrl+S…);
+ * - printable keys pressed anywhere but in a text field go to the command line (and focus it);
+ * - Space and Enter on the canvas (or any non-activating element) submit the command line: Enter at
+ *   `Command:` repeats the last command;
+ * - Esc cancels the running command; at `Command:` it clears the selection.
+ * Menus and dialogs (also when portalled) keep their own keys.
+ */
+export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void {
+  const session = useEngineSession();
+  const files = useFileActions();
+  return (event) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target === null || target.closest(OWN_KEYS) !== null) return;
+    const inCommandLine = target.hasAttribute(COMMAND_LINE_ATTRIBUTE);
+    if (!inCommandLine && target.closest(EDITABLE) !== null) return;
+    const commandLine = session.commandLine;
+    const textField = inCommandLine ? { empty: !(commandLine?.hasText() ?? false) } : null;
+    const action = resolveShortcut(event, session.store.getState().commands, textField);
+    if (action !== null) {
+      event.preventDefault();
+      runShortcut(action, session, files);
+      return;
+    }
+    // The command line handles typing, Space, Enter and Esc itself.
+    if (inCommandLine) return;
+    if (isPrintable(event) && event.key !== " ") {
+      event.preventDefault();
+      commandLine?.type(event.key);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      void session.escape();
+      return;
+    }
+    if ((event.key === "Enter" || event.key === " ") && target.closest(ACTIVATES) === null) {
+      event.preventDefault();
+      if (commandLine) commandLine.submit();
+      else void session.submit("");
+    }
+  };
+}

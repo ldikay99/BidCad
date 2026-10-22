@@ -30,6 +30,7 @@ bidcad.unmount(); // removes everything it added to the page
 | `locale` | `"en" \| "es"` | stored choice, else the browser language |
 | `theme` | `"dark" \| "light" \| "system"` | stored choice, else `"system"` |
 | `className` | `string` | none; extra class on the root element |
+| `engine` | `() => EngineApi` | `createEngine()` of `@bidcad/engine-client`; read once on mount |
 
 `locale` and `theme` drive the workbench whenever they change; the in-app theme and language buttons change them
 locally. The only storage written is `localStorage["bidcad:ui"]` (theme, language, panel sizes), always inside
@@ -45,6 +46,23 @@ files come through it.
 - Optional: `resolveAsset(path)`, `onDirtyChange(dirty)`, `onSelectionChange(handles)`, `onCommand(id)`, `apiBase`.
 - `createLocalHost()` is standalone mode: one local workspace with every permission, nothing to load, and `saveDrawing`
   rejects with `NotAvailableYet` until the server exists. `useHost()` reads the bridge inside the workbench.
+- Files: with the standalone bridge (`isLocalHost(host)`), File > Open / Save / Save As use the local disk (File System
+  Access API where the browser has it, else `<input type="file">` and downloads; drawings dropped on the canvas open
+  too). With any other bridge, the workbench calls `loadDrawing()` once the engine is up and File > Open, and
+  `saveDrawing()` on Save (DXF, Save As picks the version). DWG files need the server (a notice says so for now).
+- The workbench reports `onDirtyChange` (active drawing), `onSelectionChange` and `onCommand` (each command started).
+  The bridge is read once on mount: remount (React `key`) to switch hosts.
+
+## Engine
+
+Each mounted workbench creates its own engine worker (`@bidcad/engine-client`) and terminates it on unmount; its state
+deltas are mirrored into stores of that instance only. The worker and the wasm are same-origin files emitted next to the
+bundle (`assets/worker-*.js`, `assets/bidcad_wasm_bg-*.wasm`), found relative to the script that loads them, so the
+host only has to serve the library's files. A host that serves them elsewhere passes
+`engine={() => createEngine({ workerUrl, wasmUrl })}`. The canvas host mirrors the engine for automation in data
+attributes on `[data-testid="canvas-host"]`: `data-engine` (`starting`, `ready`, `recovering`, `failed`),
+`data-revision` and `data-entities` (active drawing). When a previous page left unsaved work in the recovery journal,
+a banner offers Restore or Discard.
 
 ## Styling: nothing leaks
 
@@ -74,7 +92,8 @@ default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; work
 `e2e/specs/csp.spec.ts` serves the built app with exactly this header (`e2e/support/csp-server.ts`) and fails on any
 violation, in Chromium, Firefox and WebKit. What the host must know:
 
-- No inline scripts, no `eval`. `'wasm-unsafe-eval'` is for the engine's WebAssembly module (later phase).
+- No inline scripts, no `eval`. `'wasm-unsafe-eval'` is for the engine's WebAssembly module (the spec waits for the
+  engine to answer under this policy).
 - No `<style>` elements and no `style="..."` attributes in markup. Sizes and positions (panel widths, Radix popper
   placement) are set through the CSSOM (`element.style`, React `style` props), which `style-src` does not govern.
 - One exception: while a **modal dialog** is open, Radix (`react-remove-scroll-bar`) adds one `<style>` element to
@@ -89,7 +108,8 @@ violation, in Chromium, Firefox and WebKit. What the host must know:
 ## Build
 
 `pnpm --filter @bidcad/workbench build` writes `dist/`: `index.js` (ES module; React and React DOM stay external, the UI
-kit, Radix and the catalogs are bundled), `style.css` (one file) and `index.d.ts` plus the declarations it needs.
+kit, Radix and the catalogs are bundled), `assets/` (the engine worker and its wasm, as files, never inlined),
+`style.css` (one file) and `index.d.ts` plus the declarations it needs.
 `publishConfig.exports` points the package entry points at `dist/` when packed; inside the workspace they point at
 `src/`, so the standalone shell (`apps/web`) runs from source with the helper plugins from `@bidcad/workbench/vite`.
 `@bidcad/workbench/shell` is for the standalone shell only and is not part of the embeddable API.

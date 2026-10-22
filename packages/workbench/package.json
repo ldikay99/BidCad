@@ -36,8 +36,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@bidcad/engine-client": "workspace:*",
     "@bidcad/i18n": "workspace:*",
+    "@bidcad/protocol": "workspace:*",
     "@bidcad/ui-kit": "workspace:*",
+    "@tanstack/react-virtual": "^3.14.22",
     "zustand": "^5.0.16"
   },
   "peerDependencies": {

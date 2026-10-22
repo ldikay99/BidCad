@@ -1,0 +1,364 @@
+import { type DeliverEvent, type DxfVersion, EngineCrashed } from "@bidcad/engine-client";
+import { NotAvailableYet } from "../host/index.ts";
+import type { EngineSession } from "./session.ts";
+import { activeDocument, addNotice, pushHistory } from "./store.ts";
+
+/** DXF versions offered by Save As, newest first. */
+export const DXF_VERSIONS: readonly DxfVersion[] = ["R2018", "R2013", "R2010", "R2007", "R2004", "R2000"];
+
+const DXF_MIME = "application/dxf";
+const PICKER_TYPES = [{ description: "DXF", accept: { [DXF_MIME]: [".dxf"] } }];
+const OPEN_TYPES = [
+  {
+    description: "Drawings",
+    accept: { [DXF_MIME]: [".dxf"], "application/octet-stream": [".dwg"] },
+  },
+];
+
+/** The File System Access API where the browser has it (Chromium); not in every DOM typing yet. */
+interface WritableFile {
+  write(data: ArrayBuffer): Promise<void>;
+  close(): Promise<void>;
+}
+interface FileHandle {
+  readonly name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<WritableFile>;
+}
+interface FilePickers {
+  showOpenFilePicker?: (options: {
+    types: typeof OPEN_TYPES;
+    multiple: boolean;
+    excludeAcceptAllOption?: boolean;
+  }) => Promise<FileHandle[]>;
+  showSaveFilePicker?: (options: {
+    suggestedName: string;
+    types: typeof PICKER_TYPES;
+  }) => Promise<FileHandle>;
+}
+
+function pickers(): FilePickers {
+  return globalThis as unknown as FilePickers;
+}
+
+function aborted(e: unknown): boolean {
+  return e instanceof DOMException && e.name === "AbortError";
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** The file name a drawing is saved under: its title with a `.dxf` extension. */
+export function dxfFileName(title: string): string {
+  const base = title.trim().replace(/\.(dxf|dwg|svg)$/i, "");
+  return `${base === "" ? "Drawing" : base}.dxf`;
+}
+
+/** The format of a file by its name, or `null` when the workbench cannot open it. */
+export function fileKind(name: string): "dxf" | "dwg" | null {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".dxf")) return "dxf";
+  if (lower.endsWith(".dwg")) return "dwg";
+  return null;
+}
+
+/** Downloads bytes as a file (the fallback where the browser cannot write files). */
+export function downloadFile(bytes: ArrayBuffer, name: string, parent: HTMLElement = document.body): void {
+  const url = URL.createObjectURL(new Blob([bytes], { type: DXF_MIME }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.hidden = true;
+  parent.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * New, Open, Save, Save As and Close for one workbench. Standalone, files come from and go to the local
+ * disk (File System Access API, else `<input type=file>` and downloads); embedded, the host bridge
+ * loads and stores them.
+ */
+export class FileActions {
+  readonly #session: EngineSession;
+  /** The `<input type=file>` fallback (rendered by `FileInput`). */
+  fileInput: HTMLInputElement | null = null;
+  /** Where downloads attach their temporary link (inside the workbench). */
+  downloadParent: HTMLElement | null = null;
+  /** Files opened or saved through the File System Access API, by document uid. */
+  readonly #handles = new Map<string, FileHandle>();
+
+  constructor(session: EngineSession) {
+    this.#session = session;
+  }
+
+  get #store() {
+    return this.#session.store;
+  }
+
+  #fail(code: "openFailed" | "saveFailed", e: unknown, name?: string): void {
+    if (e instanceof EngineCrashed) return;
+    addNotice(this.#store, {
+      code,
+      detail: name === undefined ? message(e) : `${name}: ${message(e)}`,
+      tone: "error",
+    });
+  }
+
+  async newDrawing(metric: boolean): Promise<void> {
+    try {
+      await this.#session.call("doc.new", { metric });
+    } catch (e) {
+      if (!(e instanceof EngineCrashed)) pushHistory(this.#store, [{ text: message(e), kind: "error" }]);
+    }
+  }
+
+  /** File > Open: the host's drawing, the browser's file picker, or the file input. */
+  async open(): Promise<void> {
+    if (!this.#session.localFiles) {
+      await this.loadFromHost();
+      return;
+    }
+    const show = pickers().showOpenFilePicker;
+    if (show === undefined) {
+      this.fileInput?.click();
+      return;
+    }
+    let handles: FileHandle[];
+    try {
+      handles = await show({ types: OPEN_TYPES, multiple: true });
+    } catch (e) {
+      if (!aborted(e)) this.fileInput?.click();
+      return;
+    }
+    for (const handle of handles) {
+      try {
+        await this.openFile(await handle.getFile(), handle);
+      } catch (e) {
+        this.#fail("openFailed", e, handle.name);
+      }
+    }
+  }
+
+  /** The host's drawing (embedded mode). */
+  async loadFromHost(): Promise<void> {
+    try {
+      const drawing = await this.#session.host.loadDrawing();
+      if (drawing) await this.openBytes(drawing.bytes, drawing.name);
+    } catch (e) {
+      addNotice(this.#store, { code: "hostLoadFailed", detail: message(e), tone: "error" });
+    }
+  }
+
+  /** Files chosen with the file input or dropped on the canvas. */
+  async openFiles(files: Iterable<File>): Promise<void> {
+    for (const file of files) await this.openFile(file);
+  }
+
+  async openFile(file: File, handle?: FileHandle): Promise<void> {
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await file.arrayBuffer();
+    } catch (e) {
+      this.#fail("openFailed", e, file.name);
+      return;
+    }
+    await this.openBytes(bytes, file.name, handle);
+  }
+
+  async openBytes(bytes: ArrayBuffer, name: string, handle?: FileHandle): Promise<void> {
+    const kind = fileKind(name);
+    if (kind === "dwg") {
+      addNotice(this.#store, { code: "dwgNeedsServer", detail: name, tone: "info" });
+      return;
+    }
+    if (kind === null) {
+      addNotice(this.#store, { code: "unsupportedFile", detail: name, tone: "error" });
+      return;
+    }
+    try {
+      const reply = await this.#session.call("doc.open", { name, restore: false }, { bytes });
+      if (reply.value.warnings.length > 0) {
+        addNotice(this.#store, {
+          code: "fileWarnings",
+          detail: reply.value.warnings.join("; "),
+          tone: "info",
+        });
+      }
+      const doc = this.#store.getState().docs.find((d) => d.index === reply.value.index);
+      if (doc && handle) this.#handles.set(doc.uid, handle);
+    } catch (e) {
+      this.#fail("openFailed", e, name);
+    }
+  }
+
+  /** File > Save: to the file it came from, else Save As; embedded, a new version in the host. */
+  async save(): Promise<void> {
+    const doc = activeDocument(this.#store.getState());
+    if (doc === null) return;
+    if (!this.#session.localFiles) {
+      await this.#saveToHost(dxfFileName(doc.title));
+      return;
+    }
+    const handle = this.#handles.get(doc.uid);
+    if (handle === undefined) {
+      this.requestSaveAs(doc.index, false);
+      return;
+    }
+    try {
+      const reply = await this.#session.call("doc.save", { name: handle.name, binary: false });
+      await this.#write(reply.bytes ?? new ArrayBuffer(0), handle.name, handle);
+      addNotice(this.#store, { code: "saved", detail: handle.name, tone: "info" });
+    } catch (e) {
+      this.#fail("saveFailed", e, handle.name);
+    }
+  }
+
+  async #saveToHost(name: string, version?: DxfVersion): Promise<boolean> {
+    try {
+      const reply = await this.#session.call(
+        "doc.save",
+        version === undefined ? { name, binary: false } : { name, version, binary: false },
+      );
+      await this.#session.host.saveDrawing({ bytes: reply.bytes ?? new ArrayBuffer(0), name, format: "dxf" });
+      addNotice(this.#store, { code: "saved", detail: name, tone: "info" });
+      return true;
+    } catch (e) {
+      this.#fail("saveFailed", e, name);
+      return false;
+    }
+  }
+
+  /** File > Save As: the dialog asks for the name and the DXF version. */
+  requestSaveAs(index?: number, closeAfter = false): void {
+    const doc =
+      index === undefined
+        ? activeDocument(this.#store.getState())
+        : this.#store.getState().docs.find((d) => d.index === index);
+    if (!doc) return;
+    this.#store.setState({ dialog: { kind: "saveAs", index: doc.index, closeAfter } });
+  }
+
+  /**
+   * Save As, called from the dialog's button (a user activation, which the save picker needs, so the
+   * picker comes first). Resolves `false` when the person cancelled.
+   */
+  async saveAs(
+    index: number,
+    name: string,
+    version: DxfVersion | null,
+    closeAfter: boolean,
+  ): Promise<boolean> {
+    const fileName = fileKind(name) === "dxf" ? name : dxfFileName(name);
+    const s = this.#store.getState();
+    const doc = s.docs.find((d) => d.index === index);
+    if (!doc) return false;
+    let handle: FileHandle | undefined;
+    const show = this.#session.localFiles ? pickers().showSaveFilePicker : undefined;
+    if (show) {
+      try {
+        handle = await show({ suggestedName: fileName, types: PICKER_TYPES });
+      } catch (e) {
+        if (aborted(e)) return false;
+        handle = undefined;
+      }
+    }
+    try {
+      if (s.activeDoc !== index) await this.#session.call("doc.activate", { index });
+      if (!this.#session.localFiles) {
+        const ok = await this.#saveToHost(fileName, version ?? undefined);
+        if (ok && closeAfter) await this.close(index);
+        return ok;
+      }
+      const savedName = handle?.name ?? fileName;
+      const reply = await this.#session.call(
+        "doc.save",
+        version === null ? { name: savedName, binary: false } : { name: savedName, version, binary: false },
+      );
+      await this.#write(reply.bytes ?? new ArrayBuffer(0), savedName, handle);
+      if (handle) this.#handles.set(doc.uid, handle);
+      addNotice(this.#store, { code: "saved", detail: savedName, tone: "info" });
+    } catch (e) {
+      this.#fail("saveFailed", e, fileName);
+      return false;
+    }
+    if (closeAfter) await this.close(index);
+    return true;
+  }
+
+  async #write(bytes: ArrayBuffer, name: string, handle?: FileHandle): Promise<void> {
+    if (handle) {
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      return;
+    }
+    downloadFile(bytes, name, this.downloadParent ?? document.body);
+  }
+
+  /** Closing a tab: asks first when the drawing has unsaved changes. */
+  requestClose(index: number): void {
+    const doc = this.#store.getState().docs.find((d) => d.index === index);
+    if (!doc) return;
+    if (doc.dirty) {
+      this.#store.setState({ dialog: { kind: "close", index } });
+      return;
+    }
+    void this.close(index);
+  }
+
+  async close(index: number): Promise<void> {
+    const doc = this.#store.getState().docs.find((d) => d.index === index);
+    try {
+      await this.#session.call("doc.close", { index });
+      if (doc) this.#handles.delete(doc.uid);
+    } catch (e) {
+      if (!(e instanceof EngineCrashed)) pushHistory(this.#store, [{ text: message(e), kind: "error" }]);
+    }
+  }
+
+  /** "Save" in the close prompt: save (asking for a name if needed), then close. */
+  async saveAndClose(index: number): Promise<void> {
+    const doc = this.#store.getState().docs.find((d) => d.index === index);
+    if (!doc) return;
+    const handle = this.#handles.get(doc.uid);
+    if (this.#session.localFiles && handle === undefined) {
+      this.requestSaveAs(index, true);
+      return;
+    }
+    if (this.#store.getState().activeDoc !== index) {
+      await this.#session.call("doc.activate", { index }).catch(() => undefined);
+    }
+    await this.save();
+    const after = this.#store.getState().docs.find((d) => d.uid === doc.uid);
+    if (after && !after.dirty) await this.close(after.index);
+  }
+
+  /** A file the engine delivered (the SAVE command typed at the command line). */
+  async deliver(event: DeliverEvent): Promise<void> {
+    if (!this.#session.localFiles) {
+      try {
+        await this.#session.host.saveDrawing({
+          bytes: event.bytes,
+          name: event.name,
+          format: fileKind(event.name) === "dwg" ? "dwg" : "dxf",
+        });
+        addNotice(this.#store, { code: "saved", detail: event.name, tone: "info" });
+      } catch (e) {
+        if (e instanceof NotAvailableYet)
+          downloadFile(event.bytes, event.name, this.downloadParent ?? undefined);
+        else this.#fail("saveFailed", e, event.name);
+      }
+      return;
+    }
+    const doc = activeDocument(this.#store.getState());
+    const handle = doc ? this.#handles.get(doc.uid) : undefined;
+    try {
+      await this.#write(event.bytes, handle?.name ?? event.name, handle);
+    } catch (e) {
+      this.#fail("saveFailed", e, event.name);
+    }
+  }
+}

@@ -1,10 +1,13 @@
+export type { EngineApi } from "@bidcad/engine-client";
 export { BidCadWorkbench, type BidCadWorkbenchProps } from "./BidCadWorkbench.tsx";
+export type { EngineFactory } from "./engine/index.ts";
 export {
   createLocalHost,
   type DrawingFormat,
   type HostBridge,
   type HostContext,
   type HostDrawing,
+  isLocalHost,
   LOCAL_CONTEXT,
   NotAvailableYet,
   useHost,

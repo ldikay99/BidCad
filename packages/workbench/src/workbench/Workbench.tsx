@@ -1,13 +1,15 @@
 import { Splitter } from "@bidcad/ui-kit";
+import { CloseDrawingDialog, FileInput, Notices, RecoveryBanner, SaveAsDialog } from "../engine/index.ts";
 import { useI18n } from "../i18n/index.ts";
 import { LAYOUT_LIMITS, useUi } from "../state/ui.ts";
+import { CanvasHost } from "./canvas/CanvasHost.tsx";
+import { CommandLine } from "./cmdline/CommandLine.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkbenchMenuBar } from "./menus/MenuBar.tsx";
 import { LanguageSwitch, ThemeToggle } from "./shell/AppearanceControls.tsx";
-import { CanvasRegion } from "./shell/CanvasRegion.tsx";
-import { CommandLineRegion } from "./shell/CommandLineRegion.tsx";
 import { RightDock } from "./shell/RightDock.tsx";
 import { Wordmark } from "./shell/Wordmark.tsx";
+import { useWorkbenchKeys } from "./shortcuts/useWorkbenchKeys.ts";
 import { StatusBar } from "./statusbar/StatusBar.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
@@ -15,15 +17,21 @@ import { ToolSets } from "./toolbars/ToolSets.tsx";
 
 /**
  * The workbench layout: menu bar, quick-access toolbar, file tabs, tool sets, canvas with the floating
- * command line, right dock and status bar. It is a static shell: no engine is connected yet.
+ * command line, right dock and status bar, connected to this workbench's engine. Keys pressed anywhere
+ * inside follow the focus model of `useWorkbenchKeys` (typing goes to the command line).
  */
 export function Workbench() {
   const { t } = useI18n();
+  const handleKeyDown = useWorkbenchKeys();
   const toolSetsWidth = useUi((state) => state.toolSetsWidth);
   const dockWidth = useUi((state) => state.dockWidth);
   const setLayout = useUi((state) => state.setLayout);
   return (
-    <div className="grid size-full grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-chrome text-text">
+    // biome-ignore lint/a11y/noStaticElementInteractions: the keyboard model of the whole workbench (typing goes to the command line) listens here; every control keeps its own role.
+    <div
+      className="grid size-full grid-rows-[auto_auto_auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-chrome text-text"
+      onKeyDown={handleKeyDown}
+    >
       <header className="flex h-8 items-center gap-2 border-b border-panel-border bg-chrome-alt px-2">
         <Wordmark />
         <WorkbenchMenuBar />
@@ -32,6 +40,10 @@ export function Workbench() {
           <ThemeToggle />
         </div>
       </header>
+      {/* Always one grid row; empty unless a previous page left unsaved work. */}
+      <div>
+        <RecoveryBanner />
+      </div>
       <QuickAccess />
       <FileTabs />
       <div className="flex min-h-0">
@@ -50,11 +62,13 @@ export function Workbench() {
         />
         <main className="relative min-w-0 flex-1">
           <ErrorBoundary>
-            <CanvasRegion />
+            <CanvasHost />
           </ErrorBoundary>
           <ErrorBoundary>
-            <CommandLineRegion />
+            <CommandLine />
           </ErrorBoundary>
+          <Notices />
+          <FileInput />
         </main>
         <Splitter
           orientation="vertical"
@@ -72,6 +86,8 @@ export function Workbench() {
         </div>
       </div>
       <StatusBar />
+      <SaveAsDialog />
+      <CloseDrawingDialog />
     </div>
   );
 }

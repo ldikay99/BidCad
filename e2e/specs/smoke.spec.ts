@@ -1,5 +1,5 @@
-// Smoke test of the production bundle: the shell loads, the 11 menus exist, the theme toggle works and
-// persists, cross-origin isolation headers are served, and nothing logs errors.
+// Smoke test of the production bundle: the shell loads with its engine, the 11 menus exist, the theme
+// toggle works and persists, cross-origin isolation headers are served, and nothing logs errors.
 import { expect, test } from "@playwright/test";
 
 const MENUS = [
@@ -39,7 +39,8 @@ test("loads the workbench shell without console errors", async ({ page }) => {
   await expect(menubar.getByRole("menuitem")).toHaveText(MENUS);
 
   await expect(page.locator("canvas#bc-canvas")).toBeVisible();
-  await expect(page.getByText("Engine not loaded", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("canvas-host")).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
+  await expect(page.getByRole("log", { name: "Command history" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Command line" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Drafting modes" }).getByRole("button")).toHaveText([
     "SNAP",
@@ -56,9 +57,9 @@ test("loads the workbench shell without console errors", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
-test("opens an empty menu", async ({ page }) => {
+test("opens a menu that is not generated yet", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "No commands available yet" })).toBeDisabled();
   await page.keyboard.press("Escape");
@@ -98,7 +99,7 @@ test("switches the interface to Spanish", async ({ page }) => {
   // <html lang> belongs to the page, not to the workbench.
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("menuitem", { name: "Archivo" })).toBeVisible();
-  await expect(page.getByText("Motor no cargado", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Línea de comandos" })).toBeVisible();
 });
 
 test("shows the 404 page for unknown routes", async ({ page }) => {
