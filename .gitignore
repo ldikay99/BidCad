@@ -1,0 +1,38 @@
+# Build outputs (Rust builds go to $HOME/.cache/bidcad/targets, these are safety nets)
+/target/
+**/target/
+/dist/
+**/dist/
+*.wasm
+!apps/web/public/**/*.wasm
+
+# Node
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+.vite/
+
+# Tests and tooling artifacts
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.profraw
+*.log
+.sqlx-tmp/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Claude Code local-only files
+.claude/settings.local.json
+.claude/worktrees/

@@ -1,0 +1,45 @@
+# BITACORA — Project Logbook
+
+> Day-by-day record of every change, merge, gate run and push, with date and time (REGLAS R-08). Newest day first; inside a day, newest entry first. Only the orchestrator writes here (specialists report to the orchestrator). Timestamp source: `date '+%Y-%m-%d %H:%M %Z'`.
+>
+> Entry format:
+> ```
+> ### YYYY-MM-DD HH:MM TZ — <title>
+> - **What:** …
+> - **Files:** …
+> - **Agents / models:** …
+> - **Tests / gate:** …
+> - **Commit / push:** …
+> - **Cleanup:** …
+> - **Next:** …
+> ```
+
+---
+
+## 2026-10-22
+
+### 2026-10-22 07:38 -05 — Agents, skills, scripts, settings; initial commit
+- **What:** Generated 22 specialized agents in `.claude/agents/` with pinned models (haiku ×4: codebase-researcher, docs-writer, i18n-engineer, compliance-auditor; sonnet ×8: frontend-engineer, ui-designer, backend-engineer, devops-engineer, test-engineer, dependency-manager, code-reviewer, mcp-engineer; opus ×10: rust-core-engineer, wasm-bridge-engineer, gpu-renderer-engineer, cad-geometry-engineer, file-formats-engineer, cad-interaction-engineer, collaboration-engineer, security-auditor, performance-engineer, software-architect), each with owned paths, rules, skills to load, a shared operating protocol (worktree, scoped tests only, no gate, no main commits, cleanup) and a handoff report template. 16 own skills written (rust-never-crash, cad-command-authoring, bidcad-architecture, wasm-bridge, webgpu-renderer, cad-file-formats, react-ui-conventions, axum-backend, quality-gate, playwright-e2e, i18n-catalogs, parallel-agent-protocol, resource-hygiene, logbook-and-tasks, rebrand-compliance, dependency-hygiene) + 7 vetted downloads. Scripts: `gate.sh` (stage-aware full gate), `test-scope.sh` (scoped tests), `cleanup.sh` (--check/--agent/--gate/--deep, labelled-docker only, self-exclusion of own pipeline), `new-worktree.sh`. `.claude/settings.json` (env, allow-list for safe commands, deny for global docker prune / force push / writes to the source repo). `.gitignore`.
+- **Decisions:** `bidcad-protocol` moved to L5 and depends on `bidcad-engine` (engine never imports protocol). Branding-check scope defined (plan.md §2.5): internal governance files may name the source repository; product surfaces may not.
+- **Files:** `.claude/**`, `scripts/*.sh`, `.gitignore`, `plan.md`, `TAREAS.md`.
+- **Agents / models:** skill writers ×3 (sonnet).
+- **Tests / gate:** shellcheck (warning level) clean on all scripts; every script `--help` OK; `scripts/gate.sh` → GREEN (all code stages SKIP: not present yet); `scripts/cleanup.sh --check` → clean.
+- **Commit / push:** initial commit on `main`; push pending — no remote configured (owner decision).
+- **Cleanup:** generator script deleted from the scratchpad; no processes left; gate target dir removed.
+- **Next:** owner provides the git remote; Phase 0 tasks P0.4, P0.6, P0.7, P0.9 can start in parallel.
+
+### 2026-10-22 07:24 -05 — Governance files, plan and skills
+- **What:** Wrote the master plan (`plan.md`: mission, source analysis, stack with verified versions, target repo structure, architecture, 13 phases with every task and its agent/model, quality gate, orchestration, hygiene, standards, pending owner decisions). Wrote `REGLAS.md` (owner rules R-01…R-20 in English + derived rules), `TAREAS.md` (all tasks with status), this logbook, `CLAUDE.md`. Installed vetted third-party skills (frontend-design, webapp-testing, mcp-builder — Apache-2.0; systematic-debugging, test-driven-development, verification-before-completion, using-git-worktrees — MIT), after reviewing their scripts; removed their non-essential test/log files. Dispatched three skill-writer agents for the project's own skills.
+- **Files:** `plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`, `.claude/skills/*`.
+- **Agents / models:** skill writers ×3 (sonnet).
+- **Tests / gate:** n/a (documentation only; no gate exists yet).
+- **Commit / push:** pending — no remote configured yet.
+- **Cleanup:** downloaded skill repositories deleted from the scratchpad after copying.
+- **Next:** agents definitions, initial scripts, settings; then Phase 0 skeleton tasks.
+
+### 2026-10-22 07:20 -05 — Source analysis and environment validation
+- **What:** Analysed the source repository (`/media/dikay/Disco F/cadcraft`, ≈190k lines of Rust, 16 crates/apps): engine API surface, command registry (~400 `CommandSpec` sites in 35 modules), prompt/snap/selection model, document model (30 entity kinds), render `DisplayList → MeshData` seam, io formats and wasm hazards, branding inventory, inherited gaps.
+- **Environment:** Linux, 8 cores, 15 GiB RAM, repo on NTFS (`fuseblk`) data disk (82 GB free), root fs 45 GB free. Found: Node 24.21, npm 11.19, pnpm 12.11, Docker 29.1.3 + Compose 2.40.3, git 2.43, gh 2.82, psql 16.15, Python 3.12, uv 0.12. Missing → installed: Rust 1.99.1 (rustup, minimal profile + rustfmt + clippy + `wasm32-unknown-unknown`), cargo-binstall, wasm-bindgen-cli 0.2.129, cargo-nextest 0.9.149, cargo-deny 0.20.2, cargo-audit 0.22.2, cargo-machete 0.9.2, binaryen `wasm-opt` 133 (`~/.local/opt/binaryen`, symlinked in `~/.local/bin`).
+- **Repo:** `git init -b main`, `core.fileMode=false` (NTFS), `core.autocrlf=false`.
+- **Agents / models:** codebase analysis ×3 — engine API (sonnet), render/io/fonts (sonnet), UI/branding/gaps inventory (haiku).
+- **Cleanup:** rustup installer script deleted; binaryen archive deleted.

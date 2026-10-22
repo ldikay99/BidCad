@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "BIDCAD_SOURCE_REPO": "/media/dikay/Disco F/cadcraft",
+    "CARGO_TERM_COLOR": "always"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(bash scripts/test-scope.sh:*)",
+      "Bash(bash scripts/cleanup.sh:*)",
+      "Bash(bash scripts/new-worktree.sh:*)",
+      "Bash(cargo fmt:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo check:*)",
+      "Bash(cargo nextest:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo xtask:*)",
+      "Bash(cargo deny:*)",
+      "Bash(cargo audit:*)",
+      "Bash(cargo machete:*)",
+      "Bash(cargo search:*)",
+      "Bash(pnpm exec biome:*)",
+      "Bash(pnpm exec vitest:*)",
+      "Bash(pnpm exec playwright:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git worktree list:*)"
+    ],
+    "deny": [
+      "Bash(docker system prune:*)",
+      "Bash(docker volume prune:*)",
+      "Bash(docker image prune -a:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard origin:*)",
+      "Edit(/media/dikay/Disco F/cadcraft/**)",
+      "Write(/media/dikay/Disco F/cadcraft/**)"
+    ]
+  }
+}

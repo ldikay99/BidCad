@@ -1,0 +1,150 @@
+# TAREAS — Phases and Tasks
+
+> Mirrors `plan.md` §6. Status marks: `[ ]` not started · `[~]` in progress (agent, model) · `[x]` done (date) · `[!]` blocked (reason).
+> A task is `[x]` **only** when it is merged on `main`, its tests exist and pass, the full gate is green and it is pushed (REGLAS R-10). Only the orchestrator edits this file.
+> The agent named on each task defines the model (plan.md §8.1): haiku = research/mechanical · sonnet = standard · opus = complex.
+
+## Current focus
+Phase 0 — Foundations, environment, governance.
+
+---
+
+## Phase 0 — Foundations, environment, governance
+- [~] P0.1 Validate/install toolchain — orchestrator · Rust 1.99.1 + wasm32, wasm-bindgen 0.2.129, wasm-opt 133, nextest 0.9.149, cargo-deny 0.20.2, cargo-audit 0.22.2, cargo-machete 0.9.2, Node 24.21, pnpm 12.11, Docker 29.1.3 + Compose 2.40, psql 16 client installed and verified 2026-10-22. Pending: Playwright browsers (installed with the web scaffold, P4.1).
+- [~] P0.2 Governance files (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`) — written 2026-10-22, committed locally; `[x]` after first push
+- [~] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) — written 2026-10-22, committed locally; `[x]` after first push
+- [ ] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet)
+- [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
+- [ ] P0.6 `xtask` skeleton: layers, assets, branding, notices, wasm, types — `rust-core-engineer` (opus)
+- [ ] P0.7 Docker dev stack (Postgres 18, labelled) + `.env.example` — `devops-engineer` (sonnet)
+- [!] P0.8 Git remote, branch protection, CI running the gate — `devops-engineer` (sonnet) · blocked: owner must provide the remote URL
+- [ ] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 licensing/rebrand, ADR-0004 collaboration — `software-architect` (opus)
+
+## Phase 1 — Core import, rebrand and modernization
+- [ ] P1.1 Copy core crates + tests + CLI (exclusions per plan) — `rust-core-engineer` (opus)
+- [ ] P1.2 Rename crates/identifiers/strings/env vars/app ids — `rust-core-engineer` (opus)
+- [ ] P1.3 Replace `craft-docpath` with own `docpath`; drop `craft-ui` — `rust-core-engineer` (opus)
+- [ ] P1.4 Remove `CRAFT_FONTS_DIR`; runtime font registry API — `rust-core-engineer` (opus)
+- [ ] P1.5 Upgrade all dependencies to latest stable — `rust-core-engineer` (opus)
+- [ ] P1.6 Branding purge; `cargo xtask branding` zero findings — `compliance-auditor` (haiku) + `rust-core-engineer` (opus)
+- [ ] P1.7 Native tests green; wasm32 check green — `rust-core-engineer` (opus)
+- [ ] P1.8 Port `xtask layers` / `xtask assets` with new layer map — `rust-core-engineer` (opus)
+- [ ] P1.9 `deny.toml`; `cargo deny` + `cargo audit` green — `dependency-manager` (sonnet)
+- [ ] P1.10 Generate `LICENSES/THIRD_PARTY_NOTICES.md` — `compliance-auditor` (haiku)
+- [ ] P1.11 Baseline benchmarks → `docs/perf.md` — `performance-engineer` (opus)
+
+## Phase 2 — Protocol and WebAssembly facade
+- [ ] P2.1 `bidcad-protocol` + ts-rs export + up-to-date check — `wasm-bridge-engineer` (opus)
+- [ ] P2.2 Engine `StateDelta` change tracking — `rust-core-engineer` (opus)
+- [ ] P2.3 `bidcad-wasm` facade + host hooks + panic hook — `wasm-bridge-engineer` (opus)
+- [ ] P2.4 Spike: wasm `panic=unwind`; ADR — `wasm-bridge-engineer` (opus)
+- [ ] P2.5 WASM build pipeline (`cargo xtask wasm`, wasm-bindgen, wasm-opt, dev reload) — `devops-engineer` (sonnet)
+- [ ] P2.6 `packages/engine-client` (worker, typed RPC, crash respawn) — `wasm-bridge-engineer` (opus)
+- [ ] P2.7 Virtual filesystem for the engine — `rust-core-engineer` (opus)
+- [ ] P2.8 Browser font registry + bundled open fonts + name mapping — `wasm-bridge-engineer` (opus)
+- [ ] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet)
+
+## Phase 3 — GPU renderer in the worker
+- [ ] P3.1 `bidcad-render-gpu` crate (MeshData, build_mesh, WGSL) — `gpu-renderer-engineer` (opus)
+- [ ] P3.2 wgpu on OffscreenCanvas, WebGPU + WebGL2, device loss, DPR, MSAA — `gpu-renderer-engineer` (opus)
+- [ ] P3.3 line/tri/quad pipelines, lineweights, dashes, wipeouts — `gpu-renderer-engineer` (opus)
+- [ ] P3.4 Stencil clipping for paper-space viewports, sheet rendering — `gpu-renderer-engineer` (opus)
+- [ ] P3.5 Overlays (grid, crosshair, osnap markers, tracking, grips, highlight, previews, drag) — `gpu-renderer-engineer` (opus)
+- [ ] P3.6 Rebuild scheduler (bands, LOD, incremental chunks, time slicing) — `performance-engineer` (opus)
+- [ ] P3.7 View navigation (ViewCube-equivalent, zoom controls) — `gpu-renderer-engineer` (opus)
+- [ ] P3.8 Visual regression (tiny-skia goldens + Playwright screenshots) — `test-engineer` (sonnet)
+- [ ] P3.9 Performance targets verified — `performance-engineer` (opus)
+
+## Phase 4 — Web application shell
+- [ ] P4.1 Scaffold `apps/web` + `packages/ui-kit` tokens; install Playwright browsers — `frontend-engineer` (sonnet)
+- [ ] P4.2 Own icon set v1 + asset check — `ui-designer` (sonnet)
+- [ ] P4.3 Workbench layout, docking, persisted layout — `frontend-engineer` (sonnet)
+- [ ] P4.4 Canvas host (OffscreenCanvas, input capture, focus model) — `cad-interaction-engineer` (opus)
+- [ ] P4.5 Command line (keywords, history, AutoComplete, F2) — `cad-interaction-engineer` (opus)
+- [ ] P4.6 Menu bar, quick-access toolbar, tool sets from registry — `frontend-engineer` (sonnet)
+- [ ] P4.7 Status bar (coords, toggles, layout tabs, annotation scale) — `frontend-engineer` (sonnet)
+- [ ] P4.8 Layers palette + Properties palette — `frontend-engineer` (sonnet)
+- [ ] P4.9 File handling (FS Access API, drag & drop, tabs, dirty, recent) — `frontend-engineer` (sonnet)
+- [ ] P4.10 Journal autosave + recovery UI — `wasm-bridge-engineer` (opus) + `frontend-engineer` (sonnet)
+- [ ] P4.11 i18n infrastructure + en/es catalogs — `i18n-engineer` (haiku)
+- [ ] P4.12 E2E smoke suite — `test-engineer` (sonnet)
+
+## Phase 5 — Interaction parity
+- [ ] P5.1 Dynamic input — `cad-interaction-engineer` (opus)
+- [ ] P5.2 Selection modes, cycling, Quick Select — `cad-interaction-engineer` (opus)
+- [ ] P5.3 Grips (hot grips, Space cycling, multifunction menus, dynamic block grips) — `cad-interaction-engineer` (opus)
+- [ ] P5.4 Context menus — `frontend-engineer` (sonnet)
+- [ ] P5.5 Dialogs batch A (Options, Drafting Settings, Units, Layer Manager, Linetype, Text Style, Dim Style, Point Style) — `frontend-engineer` (sonnet)
+- [ ] P5.6 Dialogs batch B (Hatch, Blocks, BATTMAN, Attributes, MText editor, Table, MLeader style, Quick Properties) — `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus)
+- [ ] P5.7 Dialogs batch C (Page Setup, Plot, Plot styles, Parameters, Constraints, Aliases, QuickCalc, Xrefs, Views) — `frontend-engineer` (sonnet)
+- [ ] P5.8 Keyboard shortcut system — `cad-interaction-engineer` (opus)
+- [ ] P5.9 Registry-walking command parity test — `test-engineer` (sonnet)
+
+## Phase 6 — Files, output, fonts, offline
+- [ ] P6.1 In-browser DXF/SVG/PDF/PNG in export worker — `file-formats-engineer` (opus)
+- [ ] P6.2 DWG via server conversion — `file-formats-engineer` (opus) + `backend-engineer` (sonnet)
+- [ ] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus)
+- [ ] P6.4 Local fonts, user font upload, SHX reader — `file-formats-engineer` (opus)
+- [ ] P6.5 PWA (offline shell, install, file handling, background sync) — `frontend-engineer` (sonnet)
+- [ ] P6.6 Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku)
+- [ ] P6.7 DXF round-trip corpus + hostile-input property tests — `test-engineer` (sonnet)
+
+## Phase 7 — Backend platform
+- [ ] P7.1 Server scaffold (config, shutdown, tracing, health, problem+json) — `backend-engineer` (sonnet)
+- [ ] P7.2 Schema + migrations + roles + dev seed — `backend-engineer` (sonnet)
+- [ ] P7.3 Auth (sign-up/in/out, reset, sessions, CSRF, rate limits, OIDC) — `backend-engineer` (sonnet), review `security-auditor` (opus)
+- [ ] P7.4 Orgs, memberships, roles, authorization — `backend-engineer` (sonnet)
+- [ ] P7.5 Projects, drawings, blobs, versions, thumbnails — `backend-engineer` (sonnet)
+- [ ] P7.6 Sharing links + public viewer — `backend-engineer` (sonnet)
+- [ ] P7.7 Conversion/plot services with limits — `file-formats-engineer` (opus)
+- [ ] P7.8 OpenAPI → `packages/api-client` + contract test — `backend-engineer` (sonnet)
+- [ ] P7.9 Web auth, dashboard, projects, versions, sharing, cloud open/save — `frontend-engineer` (sonnet)
+- [ ] P7.10 Server unit/integration/authz tests — `test-engineer` (sonnet)
+- [ ] P7.11 Backend security review (ASVS L2) — `security-auditor` (opus)
+
+## Phase 8 — Collaboration and automation
+- [ ] P8.1 WebSocket hub, op sequencing, rebase, snapshots — `collaboration-engineer` (opus)
+- [ ] P8.2 Presence — `collaboration-engineer` (opus)
+- [ ] P8.3 Comments and markups — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet)
+- [ ] P8.4 MCP over streamable HTTP + scoped API tokens — `mcp-engineer` (sonnet)
+- [ ] P8.5 `bidcad-cli` modernized + container image — `mcp-engineer` (sonnet)
+- [ ] P8.6 Op-protocol convergence/fuzz tests — `test-engineer` (sonnet)
+
+## Phase 9 — Feature parity: alpha gate
+- [ ] P9.1 Object snap tracking, extension/parallel snaps, FROM/M2P/TK, overrides — `cad-geometry-engineer` (opus)
+- [ ] P9.2 Unstub TRIM/EXTEND/OFFSET/ROTATE/PLINE/SPLINE/MTEXT/MLEADER options — `cad-geometry-engineer` (opus)
+- [ ] P9.3 Exact ellipse/spline geometry, correct polyline offsets — `cad-geometry-engineer` (opus)
+- [ ] P9.4 Block editor, xref REFEDIT, XCLIP, groups dialog — `cad-geometry-engineer` (opus)
+- [ ] P9.5 Plot styles in plots, binary CTB/STB/PC3 — `file-formats-engineer` (opus)
+- [ ] P9.6 Lossless DWG/DXF save, version choice, native MULTILEADER — `file-formats-engineer` (opus)
+- [ ] P9.7 AUDIT, RECOVER, autosave parity — `rust-core-engineer` (opus)
+
+## Phase 10 — Feature parity: beta depth
+- [ ] P10.1 Dynamic block authoring — `cad-geometry-engineer` (opus)
+- [ ] P10.2 Annotation depth (dimstyles, smart DIM, tolerances, MLEADER, MTEXT, tables, annotative) — `cad-geometry-engineer` (opus) + `frontend-engineer` (sonnet)
+- [ ] P10.3 Hatch library, MPolygon, region booleans — `cad-geometry-engineer` (opus)
+- [ ] P10.4 Full SETVAR coverage — `rust-core-engineer` (opus)
+- [ ] P10.5 Sheet sets, project packaging, data extraction — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet)
+- [ ] P10.6 AutoLISP depth + DCL dialogs in React — `rust-core-engineer` (opus) + `frontend-engineer` (sonnet)
+
+## Phase 11 — 3D
+- [ ] P11.1 3D kernel ADR — `software-architect` (opus)
+- [ ] P11.2 3D viewing and visual styles — `gpu-renderer-engineer` (opus)
+- [ ] P11.3 Solids/surfaces/meshes commands — `cad-geometry-engineer` (opus)
+
+## Phase 12 — Hardening and release
+- [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
+- [ ] P12.2 Accessibility audit WCAG 2.2 AA — `frontend-engineer` (sonnet)
+- [ ] P12.3 Security + dependency + container audit — `security-auditor` (opus)
+- [ ] P12.4 Production images, Caddy, backups, runbooks, monitoring — `devops-engineer` (sonnet)
+- [ ] P12.5 User/admin/API documentation — `docs-writer` (haiku)
+- [ ] P12.6 Release checklist, v1.0.0 — orchestrator
+
+---
+
+## Owner decisions pending (blockers)
+- [!] Git remote URL + branch protection (blocks P0.8 and every push)
+- [ ] Licence for BidCad's own code (default: proprietary)
+- [ ] Production hosting target and S3-compatible provider
+- [ ] Email provider
+- [ ] Product domain
