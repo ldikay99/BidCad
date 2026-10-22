@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 08:40 -05 — Merge W1-web: JS workspace, web app shell, ui-kit, i18n, e2e
+- **What:** pnpm workspace (apps/web, packages/ui-kit, packages/i18n, e2e), Vite 8.3.5 + React 19.3.1 + React Compiler + TS 7.0.2 + Tailwind 4.3.3 + Radix 1.8.1 + Zustand 5 + TanStack Router/Query, Biome 2.6.2, Vitest 5 browser mode, Playwright 1.64.1 (chromium/firefox/webkit). Static workbench shell: menu bar (11 menus), quick-access toolbar, tool sets, file tabs, canvas host, command line region, status bar toggles, Layers/Properties docks, resizable splitters, dark/light theme, English/Spanish. Own placeholder icon set (22 glyphs). COOP/COEP headers on dev (47310) and preview (47311). Biome excludes markdown, YAML and docker/.
+- **Agents / models:** frontend-engineer (sonnet).
+- **Tests / gate:** i18n 38, ui-kit 49, web 31 Vitest tests; Playwright smoke 21/21 across 3 browsers; build 146 KB gzip; pnpm audit clean. Orchestrator gate GREEN (Rust stages skipped: not on main yet).
+- **Commit / push:** squash-applied onto main and pushed.
+- **Cleanup:** agent worktree (incl. its node_modules) removed; gate cleanup ran.
+
 ### 2026-10-22 08:21 -05 — Merge P0.9: ADR-0001…0006
 - **What:** Six ADRs + index: stack, engine worker + OffscreenCanvas, rebrand and dependency policy, collaboration model (server-ordered command log, handle leases, digests, libm determinism), crash containment (panic=unwind on wasm verified not viable on stable 1.99.1 → worker containment + journal), local runtime and ports. Plan updated from the ADR findings (wasm-pack rationale, `committed` StateDelta field, journal format, collaboration details, api-client generator on TS 5.9 dev-only). Follow-ups carried in TAREAS. `.gitignore` comment reworded.
 - **Agents / models:** software-architect (opus).

@@ -1,0 +1,160 @@
+/*
+ * BidCad design tokens. Every colour, size and font used by the UI is a --bc-* custom property.
+ * Dark is the default. Light applies with [data-theme="light"], or when no theme is chosen and the
+ * system prefers light. Both themes define exactly the same set of colour tokens (see tokens.test.ts).
+ */
+
+/* Theme independent: spacing, radius, typography, sizes, layers. */
+:root {
+  --bc-space-1: 2px;
+  --bc-space-2: 4px;
+  --bc-space-3: 6px;
+  --bc-space-4: 8px;
+  --bc-space-5: 12px;
+  --bc-space-6: 16px;
+  --bc-radius-sm: 2px;
+  --bc-radius: 3px;
+  --bc-radius-lg: 6px;
+  --bc-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bc-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --bc-font-size-xs: 11px;
+  --bc-font-size-ui: 12px;
+  --bc-font-size-lg: 13px;
+  --bc-font-size-title: 15px;
+  --bc-line-height-ui: 16px;
+  --bc-control-height: 24px;
+  --bc-control-height-lg: 28px;
+  --bc-icon-size: 16px;
+  --bc-icon-size-lg: 24px;
+  --bc-z-dock: 10;
+  --bc-z-overlay: 20;
+  --bc-z-menu: 40;
+  --bc-z-dialog: 50;
+  --bc-z-tooltip: 60;
+}
+
+/* Dark (default). */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bc-chrome: #2b313b;
+  --bc-chrome-alt: #232830;
+  --bc-panel: #323946;
+  --bc-panel-border: #1b1f26;
+  --bc-control: #3d4554;
+  --bc-control-hover: #4a5366;
+  --bc-control-active: #556079;
+  --bc-field: #1e232b;
+  --bc-field-border: #4a5366;
+  --bc-text: #dde2e9;
+  --bc-text-dim: #b4bcc8;
+  --bc-text-faint: #9ba3b0;
+  --bc-text-on-accent: #0b1220;
+  --bc-accent: #62a6ff;
+  --bc-accent-hover: #82b9ff;
+  --bc-focus-ring: #9cc6ff;
+  --bc-selection: #62a6ff;
+  --bc-hover: #9cc6ff;
+  --bc-warn: #f2b84b;
+  --bc-danger: #ff8383;
+  --bc-success: #3fd07a;
+  --bc-overlay: rgb(10 13 18 / 60%);
+  --bc-canvas: #1b2027;
+  --bc-grid-minor: #232a33;
+  --bc-grid-major: #2c3541;
+  --bc-axis-x: #6b2f33;
+  --bc-axis-y: #2f6240;
+  --bc-crosshair: #e6ebf2;
+  --bc-grip: #3d7bff;
+  --bc-grip-hot: #ff4d4d;
+  --bc-snap: #2fd062;
+  --bc-cmd-bg: #1e232b;
+  --bc-cmd-text: #dde2e9;
+  --bc-cmd-prompt: #8fc1ff;
+  --bc-cmd-keyword: #7fb8ff;
+  --bc-cmd-border: #4a5366;
+}
+
+/* Light, chosen explicitly. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bc-chrome: #e9edf2;
+  --bc-chrome-alt: #dde2e9;
+  --bc-panel: #f3f5f8;
+  --bc-panel-border: #c2c9d3;
+  --bc-control: #e3e7ed;
+  --bc-control-hover: #d5dbe4;
+  --bc-control-active: #c4ccd8;
+  --bc-field: #ffffff;
+  --bc-field-border: #aab3bf;
+  --bc-text: #1b2028;
+  --bc-text-dim: #4a5361;
+  --bc-text-faint: #667080;
+  --bc-text-on-accent: #ffffff;
+  --bc-accent: #1b64d9;
+  --bc-accent-hover: #1553b8;
+  --bc-focus-ring: #1b64d9;
+  --bc-selection: #1b64d9;
+  --bc-hover: #0b57d0;
+  --bc-warn: #8a5a00;
+  --bc-danger: #c4262e;
+  --bc-success: #1a7f37;
+  --bc-overlay: rgb(30 36 46 / 45%);
+  --bc-canvas: #f7f8fa;
+  --bc-grid-minor: #e6e9ee;
+  --bc-grid-major: #d4d9e1;
+  --bc-axis-x: #d9a0a3;
+  --bc-axis-y: #9fcfae;
+  --bc-crosshair: #1b2028;
+  --bc-grip: #1f56d6;
+  --bc-grip-hot: #d1242f;
+  --bc-snap: #1a8a3f;
+  --bc-cmd-bg: #ffffff;
+  --bc-cmd-text: #1b2028;
+  --bc-cmd-prompt: #0b57d0;
+  --bc-cmd-keyword: #0b57d0;
+  --bc-cmd-border: #aab3bf;
+}
+
+/* Light, when the person has not chosen a theme and the system prefers it. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bc-chrome: #e9edf2;
+    --bc-chrome-alt: #dde2e9;
+    --bc-panel: #f3f5f8;
+    --bc-panel-border: #c2c9d3;
+    --bc-control: #e3e7ed;
+    --bc-control-hover: #d5dbe4;
+    --bc-control-active: #c4ccd8;
+    --bc-field: #ffffff;
+    --bc-field-border: #aab3bf;
+    --bc-text: #1b2028;
+    --bc-text-dim: #4a5361;
+    --bc-text-faint: #667080;
+    --bc-text-on-accent: #ffffff;
+    --bc-accent: #1b64d9;
+    --bc-accent-hover: #1553b8;
+    --bc-focus-ring: #1b64d9;
+    --bc-selection: #1b64d9;
+    --bc-hover: #0b57d0;
+    --bc-warn: #8a5a00;
+    --bc-danger: #c4262e;
+    --bc-success: #1a7f37;
+    --bc-overlay: rgb(30 36 46 / 45%);
+    --bc-canvas: #f7f8fa;
+    --bc-grid-minor: #e6e9ee;
+    --bc-grid-major: #d4d9e1;
+    --bc-axis-x: #d9a0a3;
+    --bc-axis-y: #9fcfae;
+    --bc-crosshair: #1b2028;
+    --bc-grip: #1f56d6;
+    --bc-grip-hot: #d1242f;
+    --bc-snap: #1a8a3f;
+    --bc-cmd-bg: #ffffff;
+    --bc-cmd-text: #1b2028;
+    --bc-cmd-prompt: #0b57d0;
+    --bc-cmd-keyword: #0b57d0;
+    --bc-cmd-border: #aab3bf;
+  }
+}

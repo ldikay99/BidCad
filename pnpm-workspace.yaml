@@ -1,0 +1,6 @@
+packages:
+  - apps/web
+  - packages/*
+  - e2e
+minimumReleaseAgeExclude:
+  - zustand@5.0.16

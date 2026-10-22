@@ -1,0 +1,24 @@
+{
+  "name": "bidcad",
+  "private": true,
+  "license": "UNLICENSED",
+  "version": "0.0.0",
+  "description": "BidCad workspace root",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "typecheck": "pnpm -r --workspace-concurrency=1 --if-present typecheck",
+    "test": "pnpm -r --workspace-concurrency=1 --if-present test",
+    "lint": "biome ci .",
+    "e2e": "pnpm --filter e2e run e2e"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.2",
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2"
+  }
+}

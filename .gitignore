@@ -36,3 +36,5 @@ Thumbs.db
 # Agent tooling local-only files
 .claude/settings.local.json
 .claude/worktrees/
+.vitest/
+__screenshots__/

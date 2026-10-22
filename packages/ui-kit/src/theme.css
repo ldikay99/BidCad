@@ -1,0 +1,46 @@
+/*
+ * Maps the --bc-* tokens to Tailwind theme variables so utilities (bg-panel, text-dim, ...) and the
+ * tokens can never diverge. Import after `@import "tailwindcss"`.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-chrome: var(--bc-chrome);
+  --color-chrome-alt: var(--bc-chrome-alt);
+  --color-panel: var(--bc-panel);
+  --color-panel-border: var(--bc-panel-border);
+  --color-control: var(--bc-control);
+  --color-control-hover: var(--bc-control-hover);
+  --color-control-active: var(--bc-control-active);
+  --color-field: var(--bc-field);
+  --color-field-border: var(--bc-field-border);
+  --color-text: var(--bc-text);
+  --color-text-dim: var(--bc-text-dim);
+  --color-text-faint: var(--bc-text-faint);
+  --color-text-on-accent: var(--bc-text-on-accent);
+  --color-accent: var(--bc-accent);
+  --color-accent-hover: var(--bc-accent-hover);
+  --color-focus-ring: var(--bc-focus-ring);
+  --color-selection: var(--bc-selection);
+  --color-hover: var(--bc-hover);
+  --color-warn: var(--bc-warn);
+  --color-danger: var(--bc-danger);
+  --color-success: var(--bc-success);
+  --color-overlay: var(--bc-overlay);
+  --color-canvas: var(--bc-canvas);
+  --color-cmd-bg: var(--bc-cmd-bg);
+  --color-cmd-text: var(--bc-cmd-text);
+  --color-cmd-prompt: var(--bc-cmd-prompt);
+  --color-cmd-keyword: var(--bc-cmd-keyword);
+  --color-cmd-border: var(--bc-cmd-border);
+  --font-ui: var(--bc-font-ui);
+  --font-mono: var(--bc-font-mono);
+  --text-xs: var(--bc-font-size-xs);
+  --text-ui: var(--bc-font-size-ui);
+  --text-lg: var(--bc-font-size-lg);
+  --text-title: var(--bc-font-size-title);
+  --radius-sm: var(--bc-radius-sm);
+  --radius-bc: var(--bc-radius);
+  --radius-lg: var(--bc-radius-lg);
+}

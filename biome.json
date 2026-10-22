@@ -1,0 +1,47 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!.claude",
+      "!**/*.md",
+      "!scripts",
+      "!docker",
+      "!**/*.yaml",
+      "!**/*.yml",
+      "!**/dist",
+      "!**/dist-e2e",
+      "!**/coverage",
+      "!**/test-results",
+      "!**/playwright-report",
+      "!**/blob-report",
+      "!**/*.gen.ts",
+      "!**/*.gen.json",
+      "!pnpm-lock.yaml"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": { "quoteStyle": "double", "semicolons": "always", "trailingCommas": "all" }
+  },
+  "css": {
+    "parser": { "tailwindDirectives": true }
+  },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": { "noConsole": "error" },
+      "style": { "noNonNullAssertion": "error", "useImportType": "error" }
+    }
+  }
+}
