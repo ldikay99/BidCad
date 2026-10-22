@@ -18,7 +18,7 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus)
 - [x] P0.7 Docker services stack (Postgres 18 + mail catcher, labelled, ports per D-08) + `.env.example` + `scripts/dev.sh` — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.8 Private remote `ldikay99/BidCad` created by the orchestrator; CI workflow running the gate — `devops-engineer` (sonnet)
-- [ ] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 rebrand and dependency-licence policy, ADR-0004 collaboration — `software-architect` (opus)
+- [x] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 rebrand and dependency-licence policy, ADR-0004 collaboration — `software-architect` (opus) · done 2026-10-22
 
 ## Phase 1 — Core import, rebrand and modernization
 - [ ] P1.1 Copy core crates + tests + CLI (exclusions per plan) — `rust-core-engineer` (opus)
@@ -140,6 +140,15 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P12.6 Release checklist, v1.0.0 — orchestrator
 
 ---
+
+## Carried follow-ups (from ADRs and agent reports; attach to the named task when it starts)
+- P2.1/P2.3 — `StateDelta.committed` records; explicit `panic = "abort"` wasm profile; ADR-0005 probe in the P2.4 spike.
+- P2.2/P8.1 — `Deserialize` on `Input`, `Deferred`, `SnapCurve`; emit `committed` records; host-settable handle cursor; determinism audit; route transcendentals through `libm` in `bidcad-geom`.
+- P2.6 — journal + `navigator.storage.persist()` on the main thread.
+- P0.6 — automated check `cargo tree -p bidcad-wasm -i acadrust --target wasm32-unknown-unknown` finds nothing.
+- P4.1 — Vite proxy for `/api`, `/ws`, `/mcp` → 127.0.0.1:47320.
+- P7.9 — per-task test databases via a separate definition (`scripts/test-db.sh`, random ports, tmpfs), not the dev compose.
+- Docs — `docs/architecture.md` (software-architect).
 
 ## Owner decisions
 - [x] Remote: private `ldikay99/BidCad` (2026-10-22)

@@ -186,7 +186,7 @@ wasm-bindgen --version                                         # CLI version
 - `xtask wasm` verifies equality and fails with a clear message, printing the install command `cargo install --locked wasm-bindgen-cli --version <lock version>` (install if missing or different, per the install-if-missing rule).
 - Bump crate and CLI together in one `deps:` commit; also keep `js-sys`, `web-sys`, `wasm-bindgen-futures`, `wasm-bindgen-test` and `serde-wasm-bindgen` compatible (they use the same release train).
 - `wasm-opt` (binaryen) version is recorded in `xtask` constants/docs; bump deliberately and rerun size/perf budgets.
-- Do not use `wasm-pack` (unmaintained; plan §3.5); call the CLI directly.
+- Do not use ``wasm-pack` is not used (maintained, but it installs its own wasm-bindgen CLI and writes an npm package); `cargo xtask wasm` calls `wasm-bindgen` and `wasm-opt` directly (ADR-0001).
 - After a bump: `cargo check --target wasm32-unknown-unknown` for the wasm crates, `cargo xtask wasm`, then `wasm-bindgen-test` in headless Chromium (scoped by the agent; the full run is the gate's).
 
 ---

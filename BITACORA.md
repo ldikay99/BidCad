@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 08:21 -05 — Merge P0.9: ADR-0001…0006
+- **What:** Six ADRs + index: stack, engine worker + OffscreenCanvas, rebrand and dependency policy, collaboration model (server-ordered command log, handle leases, digests, libm determinism), crash containment (panic=unwind on wasm verified not viable on stable 1.99.1 → worker containment + journal), local runtime and ports. Plan updated from the ADR findings (wasm-pack rationale, `committed` StateDelta field, journal format, collaboration details, api-client generator on TS 5.9 dev-only). Follow-ups carried in TAREAS. `.gitignore` comment reworded.
+- **Agents / models:** software-architect (opus).
+- **Tests / gate:** agent: test-scope docs pass; orchestrator: gate GREEN.
+- **Commit / push:** squash-applied onto main and pushed.
+- **Cleanup:** agent worktree and branch removed.
+
 ### 2026-10-22 08:10 -05 — Owner rules R-33/R-34: no login, integration with the host product
 - **What:** Recorded R-33 (no login/accounts/user management) and R-34 (BidCad will be integrated into the owner's product BidFlow; design for compatibility) and D-14. Read-only research of the host repository (React 19.3 + Next 16 frontend with strict CSP and same-origin API proxy, FastAPI backend planned to be migrated, PostgreSQL 16, local file storage, plans as intake attachments, DWG stored without preview). Plan rewritten: §5.7 headless host-integrated backend (library router, HostContextProvider local/HMAC trusted proxy, own `bidcad` schema), new §5.9 integration constraints (embeddable `packages/workbench`, host bridge, scoped CSS, CSP-compatible wasm/workers, relative apiBase), Phase 7 tasks replaced (no auth/orgs/sharing). Backend agent and axum-backend skill updated accordingly.
 - **Agents / models:** codebase-researcher (haiku) for the host repo; skill editor (sonnet).

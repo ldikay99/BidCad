@@ -33,6 +33,6 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Claude Code local-only files
+# Agent tooling local-only files
 .claude/settings.local.json
 .claude/worktrees/
