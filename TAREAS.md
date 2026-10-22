@@ -57,7 +57,7 @@ Phase 0 — Foundations, environment, governance.
 
 ## Phase 4 — Web application shell
 - [x] P4.1 Scaffold `apps/web` + `packages/ui-kit` tokens; install Playwright browsers — `frontend-engineer` (sonnet) · done 2026-10-22 · static P4.3 shell included; icons are placeholders until P4.2
-- [ ] P4.2 Own icon set v1 + asset check — `ui-designer` (sonnet)
+- [x] P4.2 Own icon set v1 + asset check — `ui-designer` (sonnet) · done 2026-10-22
 - [ ] P4.3 Workbench layout, docking, persisted layout — `frontend-engineer` (sonnet)
 - [ ] P4.4 Canvas host (OffscreenCanvas, input capture, focus model) — `cad-interaction-engineer` (opus)
 - [ ] P4.5 Command line (keywords, history, AutoComplete, F2) — `cad-interaction-engineer` (opus)

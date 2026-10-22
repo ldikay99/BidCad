@@ -32,7 +32,7 @@ export function ToolSets() {
       label: t("Modify"),
       tools: [
         { icon: "move", label: t("Move") },
-        { icon: "copy", label: t("Copy") },
+        { icon: "copy-object", label: t("Copy") },
         { icon: "rotate", label: t("Rotate") },
         { icon: "trim", label: t("Trim") },
         { icon: "erase", label: t("Erase") },

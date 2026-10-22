@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 09:03 -05 — Merge P4.2: own icon set v1 and brand
+- **What:** 133 original icons (file, edit, draw, modify, annotate, layers, blocks, view, status toggles, inquiry, panels) as typed React components with `iconFor(commandId)` (aliases, dotted ids), icon gallery and tests; BidCad mark + wordmark `BidCadLogo`; favicon SVG/PNGs, manifest; docs/assets.md register. Orchestrator fix: Modify tool set uses `copy-object`.
+- **Agents / models:** ui-designer (sonnet).
+- **Tests / gate:** ui-kit 172 tests; web 31; Playwright 21/21; gate GREEN.
+- **Commit / push:** squash-applied and pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 08:47 -05 — Merge P6.6 part 1: translation memory for 15 languages
 - **What:** packages/i18n/memory/<lang>.json for ar, cs, de, el, es, fr, hu, it, ko, pt-BR, ru, sv, tr, uk, zh-Hans (≈1,000–1,330 entries each) migrated from the reference catalogs, with product names, community/website, contributor, credit, version-control and licence rows dropped; `suggest()` tooling and `memory:check`; one Spanish string improved.
 - **Agents / models:** i18n-engineer (haiku).

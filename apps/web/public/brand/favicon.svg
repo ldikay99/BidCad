@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>BidCad</title>
+  <path fill="#62a6ff" d="M8.5 2h15A6.5 6.5 0 0 1 30 8.5v15a6.5 6.5 0 0 1-6.5 6.5h-15A6.5 6.5 0 0 1 2 23.5v-15A6.5 6.5 0 0 1 8.5 2z"/>
+  <path fill="#0b1220" fill-rule="evenodd" d="M9 7h8a4.5 4.5 0 0 1 0 9h1a4.5 4.5 0 0 1 0 9H9zM12.5 10H17a2 2 0 0 1 0 4h-4.5zM12.5 18H18a2 2 0 0 1 0 4h-5.5z"/>
+  <path fill="#0b1220" d="M23.5 5.5h3v3h-3z"/>
+</svg>
