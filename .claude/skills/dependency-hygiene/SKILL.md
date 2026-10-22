@@ -152,7 +152,7 @@ Installation if missing (validate-and-install rule): `cargo install --locked car
 ```bash
 pnpm audit --prod                  # gate stage 7: production dependencies must have 0 vulnerabilities
 pnpm audit --audit-level high      # also run on dev deps; fix or document anything >= moderate
-pnpm licenses list --prod          # licence report (inputs to notices); must be within the same allow-list
+pnpm licenses list --prod          # licence check only (copyleft avoidance); must be within the same allow-list
 pnpm install --frozen-lockfile     # CI/gate form; fails when the lock is out of date
 ```
 
@@ -211,7 +211,7 @@ Put the answers in the handoff report ("New/changed dependencies") and the commi
 8. **Duplicates:** `cargo tree -d` after adding; avoid a second copy of a crate already present at another major.
 9. **Provenance:** crates.io / npm registry only; no git or URL dependencies; no names resembling known crates (typosquatting).
 10. **Branding:** the dependency, its docs links and its metadata are not related to the source project's org (see `rebrand-compliance`).
-11. **Records:** notices regenerate (`cargo xtask notices` adds its licence); `docs/adr/` entry for architecturally significant additions.
+11. **Records:** `docs/adr/` entry for architecturally significant additions.
 
 ## 8. Removing or replacing a dependency
 
@@ -239,4 +239,3 @@ Specialists run only the checks relevant to their change (e.g. `cargo deny check
 - Enabling default features that drag in `std::fs`, threads or a second TLS stack.
 - Using `pnpm audit` only for prod: dev tooling vulnerabilities (build chain) still matter; review them.
 - Adding MPL-2.0 or LGPL crates "because it's fine": only `acadrust` (server) holds the MPL exception.
-- Forgetting to regenerate `LICENSES/THIRD_PARTY_NOTICES.md` after dependency changes (`cargo xtask notices --check` fails in the gate).

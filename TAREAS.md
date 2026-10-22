@@ -15,10 +15,10 @@ Phase 0 — Foundations, environment, governance.
 - [~] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) — written 2026-10-22, committed locally; `[x]` after first push
 - [ ] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet)
 - [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
-- [ ] P0.6 `xtask` skeleton: layers, assets, branding, notices, wasm, types — `rust-core-engineer` (opus)
+- [ ] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus)
 - [ ] P0.7 Docker services stack (Postgres 18 + mail catcher, labelled, ports per D-08) + `.env.example` + `scripts/dev.sh` — `devops-engineer` (sonnet)
-- [!] P0.8 Git remote, branch protection, CI running the gate — `devops-engineer` (sonnet) · blocked: owner must provide the remote URL
-- [ ] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 licensing/rebrand, ADR-0004 collaboration — `software-architect` (opus)
+- [~] P0.8 Private remote `ldikay99/BidCad` created by the orchestrator; CI workflow running the gate — `devops-engineer` (sonnet)
+- [ ] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 rebrand and dependency-licence policy, ADR-0004 collaboration — `software-architect` (opus)
 
 ## Phase 1 — Core import, rebrand and modernization
 - [ ] P1.1 Copy core crates + tests + CLI (exclusions per plan) — `rust-core-engineer` (opus)
@@ -30,7 +30,7 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P1.7 Native tests green; wasm32 check green — `rust-core-engineer` (opus)
 - [ ] P1.8 Port `xtask layers` / `xtask assets` with new layer map — `rust-core-engineer` (opus)
 - [ ] P1.9 `deny.toml`; `cargo deny` + `cargo audit` green — `dependency-manager` (sonnet)
-- [ ] P1.10 Generate `LICENSES/THIRD_PARTY_NOTICES.md` — `compliance-auditor` (haiku)
+- [-] P1.10 Removed by owner rule R-25 (no third-party notices)
 - [ ] P1.11 Baseline benchmarks → `docs/perf.md` — `performance-engineer` (opus)
 
 ## Phase 2 — Protocol and WebAssembly facade
@@ -142,9 +142,7 @@ Phase 0 — Foundations, environment, governance.
 
 ---
 
-## Owner decisions pending (blockers)
-- [!] Git remote URL + branch protection (blocks P0.8 and every push)
-- [ ] Licence for BidCad's own code (default: proprietary)
-- [ ] Production hosting target and S3-compatible provider
-- [ ] Email provider
-- [ ] Product domain
+## Owner decisions
+- [x] Remote: private `ldikay99/BidCad` (2026-10-22)
+- [x] Licence: BidCad Proprietary License (2026-10-22)
+- [x] Hosting/email/domain: none yet — local testing first (2026-10-22)

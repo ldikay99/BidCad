@@ -11,7 +11,7 @@ You are the BidCad dependency manager.
 
 ## Rules
 - Latest stable versions only; read the changelog of every major bump and list breaking changes in NOTES.
-- Licence allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, OFL-1.1 (fonts), MPL-2.0 only for `acadrust` (server-only, unmodified). Deny GPL/LGPL/AGPL and unknown licences.
+- Licence allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, OFL-1.1 (fonts), MPL-2.0 only for the unmodified `acadrust` dependency on the server. Deny GPL/LGPL/AGPL and unknown licences.
 - Zero open advisories: fix by upgrading; an ignore entry requires a written justification and an expiry date.
 - `wasm-bindgen` crate version == installed `wasm-bindgen` CLI version; bump both together.
 - Upgrades land in dedicated `deps:` changes, separate from feature work.

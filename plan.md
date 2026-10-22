@@ -1,6 +1,6 @@
 # BidCad — Master Plan
 
-> **Status:** Phase 0 (foundations) · **Created:** 2026-10-22 · **Owner:** project owner (product decisions) · **Orchestrator:** the main Claude Code session
+> **Status:** Phase 0 (foundations) · **Created:** 2026-10-22 · **Owner:** project owner (product decisions) · **Orchestrator:** the main orchestrating session
 >
 > This is the single source of truth that every agent follows. `TAREAS.md` tracks progress against it, `REGLAS.md` holds the owner's rules (they override anything here), `BITACORA.md` is the dated log of every change. All project text is in English.
 
@@ -8,9 +8,9 @@
 
 ## 1. Mission
 
-Build **BidCad**: a complete, production-grade, browser-based 2D/3D computer-aided design and drafting application that fully replaces a desktop AutoCAD-class tool — real, functional, fast, with no third-party branding.
+Build **BidCad**: a complete, production-grade, browser-based 2D/3D computer-aided design and drafting application that fully replaces industry-standard desktop CAD tools — real, functional, fast, with no third-party branding.
 
-BidCad starts from the source code of the CADCraft project (`/media/dikay/Disco F/cadcraft`, ≈190k lines of Rust, MIT OR Apache-2.0), takes its proven CAD core (geometry, document model, DXF/DWG, rendering, ~400 commands, constraints, AutoLISP), and turns it into a **web-native product**:
+BidCad uses the source repository at `/media/dikay/Disco F/cadcraft` (≈190k lines of Rust) as a technical reference and starting point, takes its proven CAD core (geometry, document model, DXF/DWG, rendering, ~400 commands, constraints, AutoLISP), and turns it into a **web-native product**:
 
 - the CAD core compiled to **WebAssembly**, running in a **Web Worker**;
 - a **GPU renderer** (WebGPU with WebGL2 fallback) drawing into an **OffscreenCanvas** from that worker;
@@ -35,7 +35,7 @@ BidCad starts from the source code of the CADCraft project (`/media/dikay/Disco 
 |---|---:|---|---|
 | `geom` | 5.0k | Vec2/Vec3, Mat3/Mat4, Bounds2, curves, NURBS, intersections, fillet, regions | **Port** → `bidcad-geom` |
 | `dxf` | 1.2k | DXF tag reader/writer (ASCII + binary, R2000–R2018 write, code pages) | **Port** → `bidcad-dxf` |
-| `dwg` | 0.8k | DWG ⇄ DXF bridge over `acadrust` (MPL-2.0), native only | **Port** → `bidcad-dwg` (server only) |
+| `dwg` | 0.8k | DWG ⇄ DXF bridge over the `acadrust` crate, native only | **Port** → `bidcad-dwg` (server only) |
 | `color` | 0.3k | Color index palette, true color | **Port** → `bidcad-color` |
 | `doc` | 10.7k | `Drawing`, 30 entity kinds, tables, blocks, layouts, persistent chunked `EntityStore` | **Port** → `bidcad-doc` |
 | `constraints` | 4.3k | Geometric/dimensional constraints, LM solver, expressions | **Port** → `bidcad-constraints` |
@@ -75,9 +75,9 @@ BidCad starts from the source code of the CADCraft project (`/media/dikay/Disco 
 - `craft-docpath` and `craft-ui` are external git dependencies of the source → `craft-ui` disappears with egui; `craft-docpath` is **replaced** by our own `bidcad-engine::docpath` module.
 
 ### 2.5 Branding and third-party credits to remove
-README/ROADMAP/AGENTS/CLAUDE docs, `docs/brand/**`, `contributors/**`, About-window credits (`credits.rs`, `dialogs.rs`), Discord/website links, app ids (`ai.storyteller.cadcraft`), packaging metadata, i18n strings naming the old product, CI workflows tied to external org actions, `CADCRAFT_*` environment variables, `cadcraft_*` crate names, the "CADCraft Stroke" font name. **Legal notices are not credits:** the inherited code is dual-licensed MIT OR Apache-2.0; we elect the **MIT** option, whose only condition is keeping the copyright + permission notice in copies. That text lives in `LICENSES/THIRD_PARTY_NOTICES.md` (generated together with every other dependency licence), never in the UI, README or marketing. The `acadrust` crate (MPL-2.0) is used unmodified on the server only.
+README/ROADMAP/AGENTS/CLAUDE docs, `docs/brand/**`, `contributors/**`, About-window credits (`credits.rs`, `dialogs.rs`), Discord/website links, app ids (`ai.storyteller.cadcraft`), packaging metadata, i18n strings naming the old product, CI workflows tied to external org actions, `CADCRAFT_*` environment variables, `cadcraft_*` crate names, the "CADCraft Stroke" font name. **No third-party credits or licence notices of any kind** (REGLAS R-25): BidCad is the owner's own product, built by looking at the reference and rewriting/improving it. No AI-tool credits either (R-26). No references to commercial CAD products in code, strings, docs or credits (R-29); a format sentinel that literally contains such a name (the binary DXF header) is stored as a byte array without the readable word.
 
-**Scope of the branding check (`cargo xtask branding`).** It scans every product surface — `crates/`, `apps/`, `packages/`, `e2e/`, `docs/`, `docker/`, `scripts/`, `xtask/` (except its own pattern list), `README.md`, assets, i18n catalogs, package/app metadata — and must report zero findings. It excludes only: `LICENSES/` (legal notices), and the internal development-governance files that must name the source repository to direct the migration (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`, `.claude/**`). Those internal files are never shipped, packaged or served.
+**Scope of the branding check (`cargo xtask branding`).** It scans every product surface — `crates/`, `apps/`, `packages/`, `e2e/`, `docs/`, `docker/`, `scripts/`, `xtask/` (except its own pattern list `xtask/branding-denylist.txt`), `README.md`, assets, i18n catalogs, package/app metadata — and must report zero findings for: the source project's names, company, sites, chat links, org names, app ids and contributors; commercial CAD product names (`autocad`, `autodesk`); AI-tool credits (`co-authored-by`, `generated with`, `anthropic`, `openai`, `opencode`). It excludes only the internal development-governance files that must name the source repository to direct the migration (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`, `.claude/**`).
 
 ### 2.6 Known functional gaps inherited (from the source's own audit)
 Object snap tracking / extension / parallel snaps are toggles without behaviour; FROM/M2P/TK incomplete; TRIM/EXTEND/OFFSET options stubbed; no block editor for xrefs, no XCLIP, no dynamic-block authoring; plots ignore binary CTB/STB/PC3; DWG save drops unmodelled content; ellipse/spline geometry tessellated; no autosave on the web; only 23 hatch patterns; SETVAR covers ~150 of ~1,000 variables; 3D ≈ 2%. These become Phase 9–11 work after the web platform is functional.
@@ -168,8 +168,6 @@ BidCad/
 ├── TAREAS.md                     # Phase/task checklist; ticked only when verifiably done
 ├── BITACORA.md                   # Dated log (YYYY-MM-DD HH:MM TZ) of every change, merge and push
 ├── README.md                     # Product README (BidCad only, no third-party branding)
-├── LICENSES/
-│   └── THIRD_PARTY_NOTICES.md    # Generated legal notices (inherited MIT notice + all deps). Not shown in UI.
 ├── Cargo.toml                    # Rust workspace (crates/*, apps/server, apps/cli, xtask)
 ├── Cargo.lock
 ├── rust-toolchain.toml           # Pinned toolchain + wasm32 target + rustfmt/clippy
@@ -233,7 +231,7 @@ BidCad/
 │   ├── test-scope.sh             # Scoped tests for one crate/package (agents)
 │   ├── cleanup.sh                # Resource hygiene: processes, temp files, targets, docker
 │   └── new-worktree.sh           # Creates an agent worktree + private CARGO_TARGET_DIR
-├── xtask/                        # cargo xtask: layers, assets, branding, wasm, types, notices, parity
+├── xtask/                        # cargo xtask: layers, assets, branding, wasm, types, parity
 ├── docs/
 │   ├── architecture.md           # Living architecture description (diagrams)
 │   ├── protocol.md               # Worker RPC + delta protocol
@@ -341,7 +339,7 @@ Goal: a clean repository where agents can work safely in parallel and every chan
 - P0.3 Create `.claude/agents/*` (specialized agents, pinned models) and `.claude/skills/*` (own + vetted downloads). — orchestrator + `docs-writer`
 - P0.4 Root workspace skeletons: `Cargo.toml` (empty workspace), `rust-toolchain.toml`, `.cargo/config.toml`, `deny.toml`, `rustfmt.toml`, `clippy.toml`, `package.json`, `pnpm-workspace.yaml`, `biome.json`, `tsconfig.base.json`, `.gitignore`, `.editorconfig`, `.gitattributes`. — `devops-engineer`
 - P0.5 `scripts/gate.sh` (full gate, stage-aware: skips stages whose project parts don't exist yet, never silently), `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh`. — `devops-engineer`
-- P0.6 `xtask` skeleton: `layers`, `assets`, `branding` (fails on any forbidden name/URL), `notices` (generates `LICENSES/THIRD_PARTY_NOTICES.md`), `wasm`, `types`. — `rust-core-engineer`
+- P0.6 `xtask` skeleton: `layers`, `assets`, `branding` (fails on any forbidden name/URL), `wasm`, `types`. — `rust-core-engineer`
 - P0.7 Docker **services** stack: `docker/compose.yaml` with Postgres 18 + mail catcher (labelled, named volumes, healthchecks, ports per D-08), `.env.example`, `scripts/dev.sh` (start services, server and web on localhost; checks ports first). — `devops-engineer`
 - P0.8 Git remote + branch protection + CI workflow running `scripts/gate.sh` (requires the owner's remote URL). — `devops-engineer`
 - P0.9 ADR-0001 (stack), ADR-0002 (worker + OffscreenCanvas architecture), ADR-0003 (licensing and rebrand), ADR-0004 (collaboration model). — `software-architect`
@@ -357,8 +355,8 @@ Goal: the inherited Rust core builds and passes its tests inside BidCad, renamed
 - P1.6 Branding purge in code and test fixtures (About text, URLs, Discord, product names in messages and i18n strings that live in Rust). `cargo xtask branding` must pass with zero findings. — `compliance-auditor` (scan) + `rust-core-engineer` (fixes)
 - P1.7 Make `cargo nextest run --workspace` green natively; make `cargo check --target wasm32-unknown-unknown` green for every wasm-safe crate. — `rust-core-engineer`
 - P1.8 Port `xtask layers` / `xtask assets` with the new layer map (§4.1). — `rust-core-engineer`
-- P1.9 `deny.toml` licence allow-list (MIT, Apache-2.0, BSD-2/3, ISC, Zlib, Unicode-3.0, MPL-2.0 server-only exception for `acadrust`, OFL for fonts) and advisories; `cargo deny check` and `cargo audit` green. — `dependency-manager`
-- P1.10 Generate `LICENSES/THIRD_PARTY_NOTICES.md` (`cargo xtask notices`). — `compliance-auditor`
+- P1.9 `deny.toml` licence allow-list (MIT, Apache-2.0, BSD-2/3, ISC, Zlib, Unicode-3.0, MPL-2.0 for the unmodified `acadrust` dependency on the server, OFL for fonts — purpose: keep BidCad free of copyleft obligations) and advisories; `cargo deny check` and `cargo audit` green. — `dependency-manager`
+- P1.10 Removed by owner rule R-25 (no third-party notices of any kind).
 - P1.11 Baseline benchmarks (open/parse large DXF, `render::build` on 100k entities, snap query) with `criterion`; record numbers in `docs/perf.md`. — `performance-engineer`
 
 ### Phase 2 — Protocol and WebAssembly facade
@@ -540,18 +538,14 @@ Every `Agent` call passes an explicit `model` matching this table (or uses an ag
 3. **Programmatic calls never open dialogs.**
 4. **Dependencies:** latest stable, pinned in lockfiles, audited, licence-checked; no unmaintained crates/packages; upgrades in dedicated commits (`deps:` prefix) with the gate green.
 5. **Tests:** every feature lands with tests; every bug fix with a regression test; hostile-input tests for every parser and every JSON command parameter.
-6. **Clean-room and assets:** no Autodesk (or any vendor's) icons, fonts, patterns, linetypes, templates, help text or screenshots; every non-code asset original or OFL/CC0/permissive and listed in `docs/assets.md`.
+6. **Clean-room and assets:** no commercial vendor's icons, fonts, patterns, linetypes, templates, help text or screenshots; every non-code asset original or OFL/CC0/permissive and listed in `docs/assets.md`.
 7. **No third-party branding** in product, docs, metadata or UI.
 8. **Commits:** Conventional Commits (`feat(engine): …`), small and focused, English.
 9. **Docs:** every architectural decision gets an ADR; `docs/architecture.md` kept current.
 
 ---
 
-## 11. Owner decisions pending
-Until the owner decides, these documented defaults apply (REGLAS D-06): commits stay local on `main` and are pushed once a remote exists; new code is proprietary (all rights reserved); hosting/email/domain are not needed for localhost.
-
-- Git remote URL (GitHub organization/repo) and branch protection settings.
-- BidCad's own licence for new code (default assumption: proprietary, all rights reserved; inherited MIT notice kept in `LICENSES/`).
-- Production hosting target (VPS + Docker Compose vs. Kubernetes) and S3-compatible provider.
-- Email provider for verification/reset emails.
-- Product domain name.
+## 11. Owner decisions (resolved 2026-10-22)
+- Remote: private GitHub repository `ldikay99/BidCad` (REGLAS R-32, D-13).
+- Licence: BidCad Proprietary License, root `LICENSE` (R-31, D-12).
+- Hosting / email provider / domain: not needed — the product is tested locally first (R-30). Email in development goes to the local mail catcher.

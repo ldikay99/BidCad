@@ -111,7 +111,7 @@ Output convention: each stage prints `== [n/10] <name>`, then `PASS`, `FAIL`, or
 
 - Task id, branch, files changed (grouped by owned area).
 - Scoped commands run and results (copy exit status and test counts).
-- Generated artefacts refreshed (`.sqlx`, OpenAPI, `packages/protocol`, notices, snapshots) — or "none".
+- Generated artefacts refreshed (`.sqlx`, OpenAPI, `packages/protocol`, snapshots) — or "none".
 - New dependencies added (name, version, licence) — or "none".
 - Follow-ups / known gaps, resources cleaned (processes, temp dirs, private target dir, Docker labelled resources, Playwright artefacts).
 
@@ -146,4 +146,4 @@ Also grep your diff for: `unwrap(`, `expect(`, `panic!`, `todo!`, `unsafe`, `con
 - Green: commit, push, `BITACORA.md` entry, `TAREAS.md` tick, remove worktree and private target dir.
 - Red: revert the merge, send stage + command + log excerpt back to the same agent, re-merge after the fix.
 - Never weaken a stage, add retries, use `--no-verify`, or treat SKIP as PASS for parts that already exist.
-- Generated outputs (`.sqlx`, OpenAPI, `packages/protocol`, notices, snapshots) are refreshed by the owning agent, reviewed, and committed with the change.
+- Generated outputs (`.sqlx`, OpenAPI, `packages/protocol`, snapshots) are refreshed by the owning agent, reviewed, and committed with the change.

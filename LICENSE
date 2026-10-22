@@ -1,0 +1,57 @@
+BidCad Proprietary License
+
+Copyright (c) 2026 BidCad. All rights reserved.
+Owner: the BidCad owner (GitHub account "ldikay99"), hereinafter "the Owner".
+
+1. Ownership
+   BidCad, including its source code, object code, WebAssembly modules, designs, icons, documentation,
+   data formats, agent definitions, tooling and every derivative of them (together, "the Software"),
+   is the exclusive property of the Owner and is protected by copyright, trade-secret and other
+   intellectual-property laws. No rights are granted except those expressly stated in section 3.
+
+2. Prohibited acts
+   Unless the Owner gives prior written permission, no person or entity may:
+   a) sell, resell, license, sublicense, rent, lease, lend, or otherwise commercialize the Software
+      or any part of it, including offering it as a hosted service, SaaS, platform or API;
+   b) copy, reproduce, publish, distribute, disclose, upload or make the Software available to any
+      third party, in whole or in part, in source or compiled form;
+   c) modify, adapt, translate, or create derivative works for any purpose other than contributing
+      back to the Software under section 3;
+   d) decompile, disassemble or reverse engineer any compiled or minified part of the Software;
+   e) remove, obscure or alter this license or any ownership notice of the Owner;
+   f) use the Software, its architecture, or any part of its code to build, train or improve a
+      competing product or service.
+
+3. Limited permission for authorized collaborators
+   A person expressly authorized in writing by the Owner (for example, by being granted access to the
+   private repository) receives a personal, non-exclusive, non-transferable, non-sublicensable and
+   revocable permission to access, run and modify the Software solely to perform work for the Owner
+   on the Software. This permission ends automatically when access is revoked or when the
+   collaborator breaches this license. On termination the collaborator must delete every copy of the
+   Software in their possession.
+
+4. Contributions
+   Every contribution (code, design, documentation, data or any other material) submitted to the
+   Software by any collaborator is, upon creation, assigned to and owned exclusively by the Owner,
+   including all intellectual-property rights in it. To the extent an assignment is not permitted by
+   law, the collaborator grants the Owner an exclusive, perpetual, irrevocable, worldwide,
+   royalty-free license to use, modify, sublicense and commercialize the contribution, and waives
+   any moral rights to the extent permitted by law. Collaborators acquire no ownership share,
+   revenue share or right to sell the Software or their contributions.
+
+5. Confidentiality
+   The Software and all non-public information about it are confidential trade secrets of the Owner.
+   Collaborators must keep them confidential during and after their collaboration.
+
+6. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+7. Limitation of liability
+   IN NO EVENT SHALL THE OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM OR IN
+   CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+8. Enforcement
+   Any use outside this license is unauthorized and infringes the Owner's rights. The Owner may seek
+   injunctive relief, damages and any other remedy available under applicable law. If any provision is
+   held unenforceable, the remaining provisions remain in full effect.

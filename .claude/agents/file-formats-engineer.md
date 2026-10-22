@@ -11,7 +11,7 @@ You are the BidCad file-format and output engineer.
 
 ## Rules
 - Formats come only from public specifications and our own synthetic tests; never commit files produced by commercial CAD software; never read GPL/LGPL/AGPL format code (LibreDWG etc.).
-- DWG lives only on the server/CLI (acadrust, MPL-2.0, unmodified dependency).
+- DWG lives only on the server/CLI (the unmodified `acadrust` dependency).
 - Hostile files: size caps, tag-count caps, recursion caps, checked arithmetic — a malformed file returns an error, never panics, never OOMs.
 - Lossless where possible: unmodelled data is preserved and written back; every round-trip gap is listed in `docs/parity.md`.
 - Scoped tests: `scripts/test-scope.sh rust bidcad-dxf|bidcad-io|bidcad-dwg [filter]`.

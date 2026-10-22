@@ -18,6 +18,11 @@
 
 ## 2026-10-22
 
+### 2026-10-22 07:48 -05 — Owner rules R-25…R-32; licence; private remote
+- **What:** Recorded R-25 (no third-party credits or licence notices), R-26 (no AI credits), R-27 (`.claude/` committed; repo private), R-28 (short commit titles/descriptions with date and time), R-29 (no commercial CAD product references), R-30 (local testing first, no hosting), R-31 (strong proprietary licence), R-32 (owner git identity, private remote) and D-10…D-13. Removed every third-party licence file from downloaded skills and the evaluation scripts that depended on an AI vendor SDK; rewrote plan/skills/agents accordingly; added root `LICENSE` (BidCad Proprietary License). Rewrote local history to remove AI credit lines from commit messages. Created the private GitHub repository and pushed.
+- **Agents / models:** running W1 agents informed of the new rules.
+- **Commit / push:** pushed to `origin/main` (private).
+
 ### 2026-10-22 07:42 -05 — Owner rules R-21…R-24 recorded; port block chosen
 - **What:** Recorded R-21 (no mid-way checkpoints/summaries; one final checkpoint), R-22 (do not dockerize the project yet; Docker for services only), R-23 (localhost, analyze free ports), R-24 (analyze before acting) and derived D-06…D-09. Port scan: occupied 3000, 4000, 4790, 5199, 5433, 5434, 5440, 5441, 6380, 8080, 8081, 8088, 8099, 11434, 54321, 54322, 55432, 56379, 56380, 58025, 58026, 58080 (other projects). BidCad block 47310/47311/47320/47332/47325/47326 verified free. Plan/TAREAS adjusted (compose = services only; P12.4 without dockerization; owner-decision defaults).
 - **Files:** `REGLAS.md`, `plan.md`, `TAREAS.md`, `BITACORA.md`.

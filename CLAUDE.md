@@ -1,6 +1,6 @@
 # BidCad — instructions for every agent session
 
-BidCad is a complete, production-grade web CAD application (AutoCAD-class replacement): Rust CAD core compiled to WebAssembly running in a Web Worker, a wgpu renderer drawing into an OffscreenCanvas, a React + TypeScript UI built with Vite, and a Rust (Axum) backend with PostgreSQL. It is built from the source repository at `/media/dikay/Disco F/cadcraft` (read-only reference — never modify it).
+BidCad is a complete, production-grade web CAD application that replaces industry-standard desktop CAD: Rust CAD core compiled to WebAssembly running in a Web Worker, a wgpu renderer drawing into an OffscreenCanvas, a React + TypeScript UI built with Vite, and a Rust (Axum) backend with PostgreSQL. It is built from the source repository at `/media/dikay/Disco F/cadcraft` (read-only reference — never modify it).
 
 ## Start every session here
 1. Read `REGLAS.md` — the owner's rules. They override everything else, including this file.
@@ -13,7 +13,8 @@ BidCad is a complete, production-grade web CAD application (AutoCAD-class replac
 - **English only** in everything written to the repository and to agents.
 - **Explicit model per task**, never inherited: haiku = research/mechanical, sonnet = standard coding, opus = complex. Use the agents in `.claude/agents/` (each pins its model) or pass `model` explicitly.
 - **No Next.js, no PHP, no SSR frameworks, no Electron, no egui.** Latest stable libraries only, zero known vulnerabilities.
-- **No third-party branding or credits** in product, docs or metadata. Legal licence notices live only in `LICENSES/THIRD_PARTY_NOTICES.md`.
+- **No third-party branding, credits or licence notices** anywhere (R-25). **No AI credits** anywhere — no `Co-Authored-By`, no "generated with", no AI-tool names in commits, docs or code (R-26). **No references to commercial CAD products** in code, strings, docs or credits (R-29).
+- **Commits:** short clear title; body = short description + date and time (`date '+%Y-%m-%d %H:%M %Z'`) (R-28). The repo is fully private; `.claude/` is committed with it (R-27).
 - **Clean-room:** no vendor icons, fonts, hatch patterns, linetypes, templates, help text or screenshots; never read or copy GPL/LGPL/AGPL CAD code.
 - **Never crash:** no `unwrap/expect/panic!/unreachable!/todo!/unimplemented!/unsafe` in production Rust; hostile-input discipline; every crash fix ships with a regression test.
 - **Everything is a command:** UI calls engine commands; it never re-implements CAD behaviour. Programmatic calls never open dialogs.

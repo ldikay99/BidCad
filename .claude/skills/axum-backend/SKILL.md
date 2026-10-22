@@ -160,7 +160,7 @@ let row = sqlx::query_as!(
 
 - Key = `blobs/<first-2-hex>/<sha256-hex>`; the version row stores `blob_sha256`. Same bytes ⇒ same object ⇒ cheap versions.
 - Upload flow: stream into `tmp/<uuid>` while hashing → on completion compute sha256 → `store.head(final)`; if present delete tmp, else `copy`/`rename` to final → insert version row in a tx. A crashed upload leaves only `tmp/*`; a janitor task deletes `tmp/` older than 24 h.
-- Never trust client-declared content type/length; sniff magic (`AC10…` DWG, `0\nSECTION` / `AutoCAD Binary DXF` DXF) and enforce caps: 512 MB in, per-org quotas.
+- Never trust client-declared content type/length; sniff magic (`AC10…` DWG, `0\nSECTION` / the binary DXF sentinel) and enforce caps: 512 MB in, per-org quotas.
 - Blobs are immutable. Deleting a version removes the row; a GC job removes blobs with zero references (mark & sweep, with a 7-day grace period).
 - Downloads set `Content-Disposition` with a sanitized RFC 6266 filename, `X-Content-Type-Options: nosniff`, and honour `Range`/`If-None-Match` (ETag = sha256).
 

@@ -6,9 +6,9 @@
 
 ## 1. Product and scope
 
-- **R-01** · 2026-10-22 · BidCad is a complete replacement for AutoCAD-class desktop CAD, delivered as a **complete, functional, real web application**. Not a demo, not a prototype, not a mock.
+- **R-01** · 2026-10-22 · BidCad is a complete replacement for industry-standard desktop CAD, delivered as a **complete, functional, real web application**. Not a demo, not a prototype, not a mock.
 - **R-02** · 2026-10-22 · BidCad is built from the source repository at `/media/dikay/Disco F/cadcraft`, converted to a full web format, inside `/media/dikay/Disco F/BidCad`.
-- **R-03** · 2026-10-22 · **No credits to the source project's authors or any third party** in the product: no names, logos, links, About-window credits, contributor lists, brand assets or marketing mentions. (Legally mandatory licence texts are kept only in `LICENSES/THIRD_PARTY_NOTICES.md`, never shown in the UI, README or marketing — see plan.md §2.5.)
+- **R-03** · 2026-10-22 · **No credits to the source project's authors or any third party** in the product: no names, logos, links, About-window credits, contributor lists, brand assets or marketing mentions. — the earlier note about keeping licence texts is SUPERSEDED by R-25 (2026-10-22).
 - **R-04** · 2026-10-22 · **No Next.js** (too slow for development). **No PHP.**
 - **R-05** · 2026-10-22 · Choose the fastest and most robust language, libraries and approach; document the analysis (plan.md §3).
 
@@ -52,6 +52,20 @@
 - **R-23** · 2026-10-22 · Run the project on **localhost**; analyze which ports are available on the machine before choosing them (other projects are running on this machine).
 - **R-24** · 2026-10-22 · Work well: analyze before acting.
 
+## 9. Credits, licences, commits and references (recorded 2026-10-22 07:52)
+
+- **R-25** · 2026-10-22 · **No third-party credits and no third-party licence notices of any kind** — not in the UI, README, markdown files, code headers, `LICENSES/` folders or anywhere else. BidCad is the owner's own product: it is built by looking at the reference and creating something better; the owner does not want the reference's licence or credits brought into the repository. (Supersedes the licence note of R-03.)
+- **R-26** · 2026-10-22 · **No AI credits anywhere**: no `Co-Authored-By` lines, no "generated with" footers, no mentions of AI tools or vendors (Claude, Anthropic, OpenAI, opencode, …) in commits, markdown files, code or anything else.
+- **R-27** · 2026-10-22 · `.claude/` and the rest of the agent tooling **are committed with the repository**. The repository is **fully private**.
+- **R-28** · 2026-10-22 · Commit **titles and descriptions short and clear**; descriptions include the **date and time**.
+- **R-29** · 2026-10-22 · **No references to AutoCAD** (or similar products) in the code, in credits or in anything else unless the owner says so.
+
+## 10. Repository, licence, testing and hosting (recorded 2026-10-22 07:48 -05)
+
+- **R-30** · 2026-10-22 · The product is **tested locally first** (localhost). No hosting of any kind yet.
+- **R-31** · 2026-10-22 · BidCad's licence is **private/proprietary and strong**: the code is the owner's own product; nobody who has it now or in the future (including collaborators) may sell it, redistribute it or commercialize it. Implemented by the root `LICENSE` (BidCad Proprietary License).
+- **R-32** · 2026-10-22 · The git identity is the owner's (`ldikay99`, already logged in); the remote is a **private** GitHub repository under that account.
+
 ---
 
 ## Derived operating rules (from the above, binding)
@@ -59,9 +73,13 @@
 - **D-01** (from R-13) · The model table in `plan.md` §8.1 is binding; a task harder than its class is re-dispatched to a stronger model, never silently continued.
 - **D-02** (from R-15/R-16) · Each parallel agent works in its own git worktree with a private `CARGO_TARGET_DIR` on the Linux filesystem and deletes it when done; Docker resources carry the label `com.bidcad.project=bidcad` and only labelled resources are ever pruned.
 - **D-03** (from R-17/R-18) · Only the orchestrator runs `scripts/gate.sh`, commits to `main`, pushes, and edits `BITACORA.md`, `TAREAS.md` and `REGLAS.md`.
-- **D-04** (from R-03) · `cargo xtask branding` must report zero findings outside `LICENSES/`.
+- **D-04** (from R-03, R-25, R-26, R-29) · `cargo xtask branding` must report zero findings on product surfaces (plan.md §2.5).
 - **D-05** (from R-06) · Any non-English text found in the repository (outside i18n catalogs for non-English locales) is a defect.
 - **D-06** (from R-21) · Owner-facing messages: only the final checkpoint. Owner decisions still pending are resolved with documented defaults (plan.md §11) instead of stopping; the final checkpoint lists them.
 - **D-07** (from R-22) · `docker/compose.yaml` contains **services only** (PostgreSQL, dev mail catcher). BidCad's web app, server and CLI run natively on the host. Production images (P12.4) are deferred until the owner asks.
 - **D-08** (from R-23) · BidCad port block (verified free on 2026-10-22; other projects occupy 3000, 4000, 5199, 5433–5441, 6380, 8080–8099, 54321–58080): web dev **47310**, web preview/E2E **47311**, API server **47320**, PostgreSQL (container 5432) **47332**, dev SMTP **47325**, dev mail UI **47326**. All bound to `127.0.0.1`. Scripts check the port is free before starting and fail clearly otherwise.
 - **D-09** (from R-23 + machine load) · Many other projects' containers run on this machine (≈ 9 GB RAM in use): at most **3** specialist agents in parallel, `CARGO_BUILD_JOBS=3` each.
+- **D-10** (from R-26, R-28) · Commit message format: `<type>(<scope>): <short title>` + blank line + one or two short lines + `YYYY-MM-DD HH:MM TZ`. Agent branches are squash-merged by the orchestrator with a message in this format, so agent commit messages never reach `main`.
+- **D-11** (from R-29) · Drafting conventions are described neutrally ("desktop drafting convention", "industry-standard behaviour"). File-format byte sentinels that literally contain a product name are stored as byte arrays without the readable word.
+- **D-12** (from R-31) · Every package manifest declares the proprietary licence (`license = "LicenseRef-BidCad-Proprietary"` with `license-file = "LICENSE"` where applicable in Cargo; `"license": "UNLICENSED"`, `"private": true` in npm). Nothing is ever published to crates.io or npm.
+- **D-13** (from R-32) · Remote `origin` = `https://github.com/ldikay99/BidCad` (private). The orchestrator pushes `main` after every green gate.
