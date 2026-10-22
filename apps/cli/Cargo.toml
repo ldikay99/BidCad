@@ -14,7 +14,6 @@ workspace = true
 bidcad-engine = { workspace = true }
 bidcad-io = { workspace = true }
 bidcad-mcp = { workspace = true }
-bidcad-render = { workspace = true }
 serde_json = { workspace = true }
 
 [[test]]

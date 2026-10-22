@@ -72,7 +72,6 @@ dependencies = [
  "bidcad-engine",
  "bidcad-io",
  "bidcad-mcp",
- "bidcad-render",
  "serde_json",
 ]
 
@@ -181,9 +180,7 @@ name = "bidcad-mcp"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
- "bidcad-io",
  "bidcad-render",
- "log",
  "serde_json",
 ]
 

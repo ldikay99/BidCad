@@ -13,22 +13,22 @@ Phase 0 — Foundations, environment, governance.
 - [~] P0.1 Validate/install toolchain — orchestrator · Rust 1.99.1 + wasm32, wasm-bindgen 0.2.129, wasm-opt 133, nextest 0.9.149, cargo-deny 0.20.2, cargo-audit 0.22.2, cargo-machete 0.9.2, Node 24.21, pnpm 12.11, Docker 29.1.3 + Compose 2.40, psql 16 client installed and verified 2026-10-22. Pending: Playwright browsers (installed with the web scaffold, P4.1).
 - [~] P0.2 Governance files (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`) — written 2026-10-22, committed locally; `[x]` after first push
 - [~] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) — written 2026-10-22, committed locally; `[x]` after first push
-- [ ] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet)
+- [x] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
-- [ ] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus)
+- [~] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus) · layers/assets/branding/wasm done; `types` pending (Phase 2 agent)
 - [x] P0.7 Docker services stack (Postgres 18 + mail catcher, labelled, ports per D-08) + `.env.example` + `scripts/dev.sh` — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.8 Private remote `ldikay99/BidCad` created by the orchestrator; CI workflow running the gate — `devops-engineer` (sonnet)
 - [x] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 rebrand and dependency-licence policy, ADR-0004 collaboration — `software-architect` (opus) · done 2026-10-22
 
 ## Phase 1 — Core import, rebrand and modernization
-- [ ] P1.1 Copy core crates + tests + CLI (exclusions per plan) — `rust-core-engineer` (opus)
-- [ ] P1.2 Rename crates/identifiers/strings/env vars/app ids — `rust-core-engineer` (opus)
-- [ ] P1.3 Replace `craft-docpath` with own `docpath`; drop `craft-ui` — `rust-core-engineer` (opus)
-- [ ] P1.4 Remove `CRAFT_FONTS_DIR`; runtime font registry API — `rust-core-engineer` (opus)
+- [x] P1.1 Copy core crates + tests + CLI (exclusions per plan) — `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P1.2 Rename crates/identifiers/strings/env vars/app ids — `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P1.3 Replace `craft-docpath` with own `docpath`; drop `craft-ui` — `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P1.4 Remove `CRAFT_FONTS_DIR`; runtime font registry API — `rust-core-engineer` (opus) · done 2026-10-22
 - [ ] P1.5 Upgrade all dependencies to latest stable — `rust-core-engineer` (opus)
-- [ ] P1.6 Branding purge; `cargo xtask branding` zero findings — `compliance-auditor` (haiku) + `rust-core-engineer` (opus)
-- [ ] P1.7 Native tests green; wasm32 check green — `rust-core-engineer` (opus)
-- [ ] P1.8 Port `xtask layers` / `xtask assets` with new layer map — `rust-core-engineer` (opus)
+- [x] P1.6 Branding purge; `cargo xtask branding` zero findings — `compliance-auditor` (haiku) + `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P1.7 Native tests green; wasm32 check green — `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P1.8 Port `xtask layers` / `xtask assets` with new layer map — `rust-core-engineer` (opus) · done 2026-10-22
 - [ ] P1.9 `deny.toml`; `cargo deny` + `cargo audit` green — `dependency-manager` (sonnet)
 - [-] P1.10 Removed by owner rule R-25 (no third-party notices)
 - [ ] P1.11 Baseline benchmarks → `docs/perf.md` — `performance-engineer` (opus)

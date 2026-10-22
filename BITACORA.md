@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 09:26 -05 — Merge W1-core: CAD core crates, CLI, xtask; i18n branding fix; gate fully green
+- **What:** Imported and rebranded geom, dxf, dwg, color, doc, constraints, fonts, render, io, engine, mcp + bidcad-cli; own `docpath` replacing the external git dependency; font registry API (register/unregister/list) without embedded fonts; xtask layers/assets/branding/wasm; 215 vendor-name mentions rewritten neutrally; binary DXF sentinel stored as bytes; one integration-test binary per crate; dev/test debug=0. Orchestrator fixes: asset register converted to the xtask format; unused deps removed (cli: render; mcp: io, log). i18n memory script now reads the branding denylist at runtime (no hard-coded names). Added `.claude/agent-state.md` (resume file) and `scripts/governor.sh`.
+- **Agents / models:** rust-core-engineer (opus); i18n-engineer (haiku).
+- **Tests / gate:** nextest 1842/1842; clippy -D warnings clean; wasm check 10 crates; layers/assets/branding clean; Vitest 264; Playwright 21/21; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** i18n worktree removed; gate cleanup ran.
+
 ### 2026-10-22 09:03 -05 — Merge P4.2: own icon set v1 and brand
 - **What:** 133 original icons (file, edit, draw, modify, annotate, layers, blocks, view, status toggles, inquiry, panels) as typed React components with `iconFor(commandId)` (aliases, dotted ids), icon gallery and tests; BidCad mark + wordmark `BidCadLogo`; favicon SVG/PNGs, manifest; docs/assets.md register. Orchestrator fix: Modify tool set uses `copy-object`.
 - **Agents / models:** ui-designer (sonnet).

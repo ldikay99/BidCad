@@ -39,12 +39,31 @@ export const MEMORY_LANGUAGES: readonly string[] = Object.values(SOURCE_LANGUAGE
 
 export const CONTEXTS: readonly string[] = ["", "menu", "@plural"];
 
-/** Names of the source product, its sibling products and its chat community (case-insensitive). */
-const PRODUCT_NAME = /cadcraft|artcraft|storytold|storyteller|discord|autocad|autodesk|craft-/i;
+/**
+ * Repository-root denylist of forbidden tokens (product, vendor, community and AI-tool names). Shared with
+ * `cargo xtask branding`, which is the single source of truth: this file is never copied into the script.
+ */
+export const DENYLIST_PATH = fileURLToPath(new URL("../../../xtask/branding-denylist.txt", import.meta.url));
+
+let brandingCache: readonly RegExp[] | undefined;
+
+/** Parses denylist text: one case-insensitive regular expression per line, `#` comments and blank lines ignored. */
+export function parseBrandingDenylist(text: string): RegExp[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => new RegExp(line, "i"));
+}
+
+/** The compiled branding denylist, loaded once from `DENYLIST_PATH`. */
+export function brandingPatterns(): readonly RegExp[] {
+  brandingCache ??= parseBrandingDenylist(readFileSync(DENYLIST_PATH, "utf8"));
+  return brandingCache;
+}
+
 /** Web addresses and bare domains. */
 const LOCATOR = /https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|org|net|io|dev|app|ai)\b/i;
-/** Non-Latin transliterations of the source product name. */
-const TRANSLITERATION = /крафт|κραφτ|크래프트|克拉夫特|卡德克拉夫特|كرافت/i;
 /** English-side metadata of the source product: contributor and credit lists, version-control history, licence notices. */
 const ENGLISH_METADATA: ReadonlyArray<readonly [string, RegExp]> = [
   ["contributors", /contributor/i],
@@ -58,9 +77,8 @@ const ENGLISH_METADATA: ReadonlyArray<readonly [string, RegExp]> = [
  * `side` tells whether the text is the English source (metadata rules apply) or a translation.
  */
 export function forbiddenReason(text: string, side: "source" | "translation"): string | undefined {
-  if (PRODUCT_NAME.test(text)) return "product-name";
+  if (brandingPatterns().some((pattern) => pattern.test(text))) return "product-name";
   if (LOCATOR.test(text)) return "website";
-  if (TRANSLITERATION.test(text)) return "product-name";
   if (side === "source") {
     for (const [reason, pattern] of ENGLISH_METADATA) if (pattern.test(text)) return reason;
   }
