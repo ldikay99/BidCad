@@ -28,6 +28,9 @@ done
 export PATH="$HOME/.local/bin:$PATH"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/bidcad/targets/gate}"
 export CARGO_TERM_COLOR=always
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# REGLAS R-35: never take over the machine — lowest CPU/IO priority for everything below.
+renice -n 19 -p $$ >/dev/null 2>&1 || true; ionice -c 3 -p $$ >/dev/null 2>&1 || true
 LOG_DIR="$HOME/.cache/bidcad/logs"
 mkdir -p "$LOG_DIR" "$CARGO_TARGET_DIR"
 LOG="$LOG_DIR/gate-$(date '+%Y%m%d-%H%M%S').log"
@@ -61,7 +64,7 @@ stage_clippy() {
   else skip "clippy (no Rust workspace)"; fi
 }
 stage_test() {
-  if has_rust; then run "cargo nextest" cargo nextest run --workspace --locked --no-fail-fast; ok test
+  if has_rust; then run "cargo nextest" cargo nextest run --workspace --locked --no-fail-fast --test-threads 2; ok test
   else skip "test (no Rust workspace)"; fi
 }
 stage_wasm() {
@@ -101,7 +104,7 @@ stage_build() {
 }
 stage_e2e() {
   if [[ $NO_E2E -eq 1 ]]; then skip "e2e (--no-e2e requested)"; return; fi
-  if has_e2e; then run "playwright" pnpm --filter e2e exec playwright test; ok e2e; else skip "e2e (no e2e/playwright.config.ts)"; fi
+  if has_e2e; then run "playwright" pnpm --filter e2e exec playwright test --workers 1; ok e2e; else skip "e2e (no e2e/playwright.config.ts)"; fi
 }
 stage_cleanup() { run "cleanup --gate" bash "$ROOT/scripts/cleanup.sh" --gate; ok cleanup; }
 

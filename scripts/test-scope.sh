@@ -17,7 +17,9 @@ cd "$ROOT"
 [[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
 export PATH="$HOME/.local/bin:$PATH"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/bidcad/targets/${BIDCAD_TASK:-scope}}"
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# REGLAS R-35: never take over the machine — lowest CPU/IO priority for everything below.
+renice -n 19 -p $$ >/dev/null 2>&1 || true; ionice -c 3 -p $$ >/dev/null 2>&1 || true
 
 usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 step() { printf '\n\033[1m▶ %s\033[0m\n' "$*"; }
@@ -29,7 +31,7 @@ case "$kind" in
     step "fmt ($crate)";    cargo fmt -p "$crate" -- --check
     step "clippy ($crate)"; cargo clippy -p "$crate" --all-targets -- -D warnings
     step "nextest ($crate${filter:+, filter: $filter})"
-    if [[ -n "$filter" ]]; then cargo nextest run -p "$crate" "$filter"; else cargo nextest run -p "$crate"; fi
+    if [[ -n "$filter" ]]; then cargo nextest run -p "$crate" --test-threads 2 "$filter"; else cargo nextest run -p "$crate" --test-threads 2; fi
     ;;
   wasm)
     crate="${1:?crate name required}"
@@ -47,7 +49,7 @@ case "$kind" in
   e2e)
     spec="${1:?spec path required}"; shift || true
     step "playwright ($spec)"
-    pnpm --filter e2e exec playwright test "$spec" "$@"
+    pnpm --filter e2e exec playwright test --workers 1 "$spec" "$@"
     echo "Reminder: delete e2e/test-results and e2e/playwright-report after reading them."
     ;;
   scripts)

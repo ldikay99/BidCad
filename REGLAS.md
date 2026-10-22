@@ -71,6 +71,10 @@
 - **R-33** · 2026-10-22 · **No login, no account creation, no user/organization management** in BidCad.
 - **R-34** · 2026-10-22 · BidCad is built as a separate project so it can later be **integrated into the owner's existing product BidFlow** (`Bizzgrowth/bidflow`) without complications. Design for that compatibility; do not modify work already in progress because of this.
 
+## 12. Machine usability (recorded 2026-10-22 08:12)
+
+- **R-35** · 2026-10-22 · BidCad work must **never take over the owner's machine**: the owner must always be able to use the PC while agents build and test.
+
 ---
 
 ## Derived operating rules (from the above, binding)
@@ -83,7 +87,7 @@
 - **D-06** (from R-21) · Owner-facing messages: only the final checkpoint. Owner decisions still pending are resolved with documented defaults (plan.md §11) instead of stopping; the final checkpoint lists them.
 - **D-07** (from R-22) · `docker/compose.yaml` contains **services only** (PostgreSQL, dev mail catcher). BidCad's web app, server and CLI run natively on the host. Production images (P12.4) are deferred until the owner asks.
 - **D-08** (from R-23) · BidCad port block (verified free on 2026-10-22; other projects occupy 3000, 4000, 5199, 5433–5441, 6380, 8080–8099, 54321–58080): web dev **47310**, web preview/E2E **47311**, API server **47320**, PostgreSQL (container 5432) **47332**, dev SMTP **47325**, dev mail UI **47326**. All bound to `127.0.0.1`. Scripts check the port is free before starting and fail clearly otherwise.
-- **D-09** (from R-23 + machine load) · Many other projects' containers run on this machine (≈ 9 GB RAM in use): at most **3** specialist agents in parallel, `CARGO_BUILD_JOBS=3` each.
+- **D-09** (from R-23, R-35) · Other projects run on this machine: at most **2 build-heavy** specialist agents in parallel (doc-only agents do not count). Every build/test command runs as `nice -n 19 ionice -c3 …` with `CARGO_BUILD_JOBS=2`, nextest `--test-threads 2`, Vitest `--maxWorkers 2`, Playwright `--workers 1` and one browser at a time. Whole-workspace test runs only once at the end of a task; iterate per crate/package. The orchestrator keeps a priority governor running that renices BidCad build/test processes to the lowest CPU/IO priority.
 - **D-10** (from R-26, R-28) · Commit message format: `<type>(<scope>): <short title>` + blank line + one or two short lines + `YYYY-MM-DD HH:MM TZ`. Agent branches are squash-merged by the orchestrator with a message in this format, so agent commit messages never reach `main`.
 - **D-11** (from R-29) · Drafting conventions are described neutrally ("desktop drafting convention", "industry-standard behaviour"). File-format byte sentinels that literally contain a product name are stored as byte arrays without the readable word.
 - **D-12** (from R-31) · Every package manifest declares the proprietary licence (`license = "LicenseRef-BidCad-Proprietary"` with `license-file = "LICENSE"` where applicable in Cargo; `"license": "UNLICENSED"`, `"private": true` in npm). Nothing is ever published to crates.io or npm.
