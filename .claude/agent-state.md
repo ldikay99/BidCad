@@ -6,12 +6,12 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-10-22 · main = `fb685c2` (pushed) · resumed after owner pause
+Last update: 2026-10-22 18:00 -05 · main = `5667691` (pushed)
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a8d649b818e03e3f2 | cad-interaction-engineer (opus) | P5.1 dynamic input, P5.2 selection, P5.3 grips, P5.8 shortcuts, snap tooltips, remove UI echo | `.claude/worktrees/agent-a8d649b818e03e3f2` | running |
-| a23d0a617d19ccafa | frontend-engineer (sonnet) | P5.4 context menus, P5.5 dialogs batch A | `.claude/worktrees/agent-a23d0a617d19ccafa` | running |
+| af1cf022f06249ca6 | rust-core-engineer (opus) | C2: units fields, fonts list, layer.apply, layer-name forms, linetype names[], PROFILE_VARS, resolved colours, help commands, P2.7 VFS | `.claude/worktrees/agent-af1cf022f06249ca6` | running |
+| a78f89d36ffdf540d | frontend-engineer (sonnet) | P5.6/P5.7 dialogs B/C: hatch, insert/blocks palette, BATTMAN/EATTEDIT, table, mleader style, QP, QSELECT, FIND, shortcuts/aliases | `.claude/worktrees/agent-a78f89d36ffdf540d` | running |
 
 ## Queue (next, in order)
 1. After each merge touching Rust: `cargo xtask wasm --dev` in main + restart the live server.
