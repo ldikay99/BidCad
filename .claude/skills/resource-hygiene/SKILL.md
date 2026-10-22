@@ -264,3 +264,8 @@ Every mode is idempotent and prints exactly what it removed. Run `--check` befor
 - Cleaning in the main tree while a merge is ongoing; run cleanup after the merge/gate completes.
 - Treating NTFS leftovers (`target/`, `node_modules`) as harmless: they cost a lot and slow `git status`; remove them.
 - Piping destructive commands through unreviewed `$(...)` expansions: print first, then delete.
+
+## Disk budget (REGLAS D-15)
+- Before any full build: `df -h ~` — stop and clean if free space < 8 GB.
+- Rust: `CARGO_INCREMENTAL=0`, dev/test profiles `debug = 0`, one integration-test binary per crate (`tests/all/main.rs`), private target dir < 10 GB (`du -sh $CARGO_TARGET_DIR`).
+- Never leave `debug/incremental` or stale test binaries behind; delete the whole private target dir at task end.
