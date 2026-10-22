@@ -35,6 +35,23 @@ describe("ui store", () => {
     expect(clampLayout("layersHeight", Number.NaN)).toBe(LAYOUT_LIMITS.layersHeight.initial);
   });
 
+  it("keeps the right-click setting, clamps its hold time and ignores bad stored values", () => {
+    const store = createUiStore();
+    expect(store.getState()).toMatchObject({ rightClick: "timed", rightClickDelay: 250 });
+    store.getState().setRightClick("menu");
+    expect(store.getState()).toMatchObject({ rightClick: "menu", rightClickDelay: 250 });
+    store.getState().setRightClick("timed", 99999);
+    expect(store.getState().rightClickDelay).toBe(1500);
+    store.getState().setRightClick("timed", 1);
+    expect(store.getState().rightClickDelay).toBe(100);
+    expect(storedUi()?.state).toMatchObject({ rightClick: "timed", rightClickDelay: 100 });
+    expect(sanitize({ rightClick: "sideways", rightClickDelay: "slow" })).toEqual({});
+    expect(sanitize({ rightClick: "enter", rightClickDelay: 400.4 })).toEqual({
+      rightClick: "enter",
+      rightClickDelay: 400,
+    });
+  });
+
   it("persists choices as versioned JSON", () => {
     const store = createUiStore();
     store.getState().setTheme("light");

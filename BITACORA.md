@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 17:36 -05 — Merge P5.4 + P5.5: context menus and dialogs batch A
+- **What:** Context menus (canvas idle / with selection / during a command with keywords and snap overrides, command line, file tabs, layout tabs, palettes) with timed right-click (quick = Enter, hold = menu, configurable); dialogs reading from and writing through engine commands: Options (5 tabs), Drafting Settings, Drawing Units (status bar formats with LUNITS/LUPREC), Layer Properties Manager with Select Color / Linetype / Lineweight pickers, Linetype Manager, Text Style, Dimension Style Manager, Point Style; ui-kit form primitives (Checkbox, Input, Select, RadioGroup, FieldGroup, ContextMenu).
+- **Agents / models:** frontend-engineer (sonnet).
+- **Tests / gate:** workbench 422, ui-kit 193; Playwright dialogs/context menus 5/5 × 3 browsers; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 14:44 -05 — Merge C1 core fixes: spatial index panic, range checks, neutral LISP naming, journal gaps, test temp dirs, answer echo
 - **What:** Spatial index rebuilt per store chunk (bulk-load only, never insert/remove; non-finite bounds kept in a side list) — fixes the rstar panic on edit-then-pick in large drawings; DisplayList ranges with checked arithmetic; the LISP dialect named neutrally everywhere (denylist enforces it); LISP entmake/entmod/entdel and setvar plus transparent commands emitted as committed records with replay tests; engine tests use self-deleting temp dirs; engine echoes the answered prompt in the log. Orchestrator: 6 remaining comments in crates/wasm neutralized.
 - **Agents / models:** rust-core-engineer (opus).

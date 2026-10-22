@@ -27,7 +27,12 @@ export function FileTabs() {
     >
       <TabsList aria-label={t("Open drawings")} className="items-center gap-1 overflow-x-auto px-2">
         {docs.map((doc) => (
-          <span key={doc.uid} className="inline-flex items-center">
+          <span
+            key={doc.uid}
+            data-bc-context="fileTab"
+            data-bc-doc={doc.index}
+            className="inline-flex items-center"
+          >
             <TabsTrigger value={doc.uid} title={doc.path ?? doc.title}>
               {doc.title}
               {doc.dirty ? (

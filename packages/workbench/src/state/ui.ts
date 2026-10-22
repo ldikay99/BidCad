@@ -8,6 +8,14 @@ import { createStore } from "zustand/vanilla";
 export type ThemePreference = "system" | "dark" | "light";
 /** `auto` picks from the browser's preferred languages. */
 export type LanguagePreference = "auto" | LanguageCode;
+/**
+ * What the secondary button does on the canvas while a command runs: `timed` is Enter on a quick click
+ * and the shortcut menu when held; `enter` is always Enter; `menu` is always the shortcut menu.
+ */
+export type RightClickMode = "timed" | "enter" | "menu";
+
+/** How long the secondary button is held (ms) before `timed` shows the menu instead of Enter. */
+export const RIGHT_CLICK_DELAY = { min: 100, max: 1500, initial: 250 } as const;
 
 /** The only key BidCad writes to `localStorage`; every key is namespaced with `bidcad:`. */
 export const STORAGE_KEY = "bidcad:ui";
@@ -28,6 +36,8 @@ interface UiData {
   toolSetsWidth: number;
   dockWidth: number;
   layersHeight: number;
+  rightClick: RightClickMode;
+  rightClickDelay: number;
 }
 
 export interface UiState extends UiData {
@@ -35,6 +45,7 @@ export interface UiState extends UiData {
   setLanguage: (language: LanguagePreference) => void;
   /** Sets a region size, clamped to its limits. */
   setLayout: (key: LayoutKey, value: number) => void;
+  setRightClick: (mode: RightClickMode, delay?: number) => void;
 }
 
 export const UI_DEFAULTS: UiData = {
@@ -43,7 +54,14 @@ export const UI_DEFAULTS: UiData = {
   toolSetsWidth: LAYOUT_LIMITS.toolSetsWidth.initial,
   dockWidth: LAYOUT_LIMITS.dockWidth.initial,
   layersHeight: LAYOUT_LIMITS.layersHeight.initial,
+  rightClick: "timed",
+  rightClickDelay: RIGHT_CLICK_DELAY.initial,
 };
+
+export function clampRightClickDelay(value: number): number {
+  if (!Number.isFinite(value)) return RIGHT_CLICK_DELAY.initial;
+  return Math.min(RIGHT_CLICK_DELAY.max, Math.max(RIGHT_CLICK_DELAY.min, Math.round(value)));
+}
 
 export function clampLayout(key: LayoutKey, value: number): number {
   const { min, max, initial } = LAYOUT_LIMITS[key];
@@ -87,6 +105,11 @@ export function sanitize(persisted: unknown): Partial<UiData> {
     const value = data[key];
     if (typeof value === "number") out[key] = clampLayout(key, value);
   }
+  if (data.rightClick === "timed" || data.rightClick === "enter" || data.rightClick === "menu") {
+    out.rightClick = data.rightClick;
+  }
+  if (typeof data.rightClickDelay === "number")
+    out.rightClickDelay = clampRightClickDelay(data.rightClickDelay);
   return out;
 }
 
@@ -108,6 +131,12 @@ export function createUiStore(initial: UiInitial = {}) {
         setTheme: (theme) => set({ theme }),
         setLanguage: (language) => set({ language }),
         setLayout: (key, value) => set({ [key]: clampLayout(key, value) }),
+        setRightClick: (rightClick, delay) =>
+          set(
+            delay === undefined
+              ? { rightClick }
+              : { rightClick, rightClickDelay: clampRightClickDelay(delay) },
+          ),
       }),
       {
         name: STORAGE_KEY,
@@ -119,6 +148,8 @@ export function createUiStore(initial: UiInitial = {}) {
           toolSetsWidth: state.toolSetsWidth,
           dockWidth: state.dockWidth,
           layersHeight: state.layersHeight,
+          rightClick: state.rightClick,
+          rightClickDelay: state.rightClickDelay,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
         migrate: (persisted) => ({ ...UI_DEFAULTS, ...sanitize(persisted) }),

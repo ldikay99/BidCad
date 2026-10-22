@@ -3,12 +3,13 @@ import { type ReactNode, useRef } from "react";
 import { cx } from "../cx.ts";
 import { usePortalContainer } from "../portal.tsx";
 
-export type DialogSize = "sm" | "md" | "lg";
+export type DialogSize = "sm" | "md" | "lg" | "xl";
 
 const SIZES: Record<DialogSize, string> = {
   sm: "w-[min(360px,calc(100vw-32px))]",
   md: "w-[min(520px,calc(100vw-32px))]",
   lg: "w-[min(720px,calc(100vw-32px))]",
+  xl: "w-[min(940px,calc(100vw-32px))]",
 };
 
 export interface DialogProps {
@@ -19,6 +20,8 @@ export interface DialogProps {
   /** One-sentence description (already translated). */
   description: string;
   size?: DialogSize;
+  /** Replaces the default body classes (`max-h-[60vh] px-5 py-4`), for dialogs that need a fixed, taller area (give it padding too). */
+  bodyClassName?: string;
   children?: ReactNode;
   /** Buttons row, usually OK / Cancel / Apply. Use `DialogFooter`. */
   footer?: ReactNode;
@@ -34,6 +37,7 @@ export function Dialog({
   title,
   description,
   size = "md",
+  bodyClassName,
   children,
   footer,
 }: DialogProps) {
@@ -66,7 +70,7 @@ export function Dialog({
             <DialogPrimitive.Title className="text-lg font-semibold">{title}</DialogPrimitive.Title>
             <DialogPrimitive.Description className="text-text-dim">{description}</DialogPrimitive.Description>
           </div>
-          <div className="max-h-[60vh] overflow-auto px-5 py-4">{children}</div>
+          <div className={cx("overflow-auto", bodyClassName ?? "max-h-[60vh] px-5 py-4")}>{children}</div>
           {footer === undefined ? null : footer}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

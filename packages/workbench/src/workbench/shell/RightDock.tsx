@@ -11,7 +11,7 @@ export function RightDock() {
   const setLayout = useUi((state) => state.setLayout);
   return (
     <aside aria-label={t("Palettes")} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div style={{ height: layersHeight }} className="min-h-0 shrink-0">
+      <div data-bc-context="layers" style={{ height: layersHeight }} className="min-h-0 shrink-0">
         <LayersPanel className="h-full" />
       </div>
       <Splitter
@@ -22,7 +22,9 @@ export function RightDock() {
         max={LAYOUT_LIMITS.layersHeight.max}
         onValueChange={(value) => setLayout("layersHeight", value)}
       />
-      <PropertiesPanel className="min-h-0 flex-1" />
+      <div data-bc-context="properties" className="flex min-h-0 flex-1 flex-col">
+        <PropertiesPanel className="min-h-0 flex-1" />
+      </div>
     </aside>
   );
 }

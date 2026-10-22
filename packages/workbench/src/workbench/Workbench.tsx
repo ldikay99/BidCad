@@ -6,6 +6,8 @@ import { useCanvasThemeSync } from "../state/canvasTheme.ts";
 import { LAYOUT_LIMITS, useUi } from "../state/ui.ts";
 import { CanvasHost } from "./canvas/CanvasHost.tsx";
 import { CommandLine } from "./cmdline/CommandLine.tsx";
+import { ContextMenus } from "./contextmenu/ContextMenus.tsx";
+import { DialogHost, DialogsProvider } from "./dialogs/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkbenchMenuBar } from "./menus/MenuBar.tsx";
 import { LanguageSwitch, ThemeToggle } from "./shell/AppearanceControls.tsx";
@@ -16,6 +18,7 @@ import { StatusBar } from "./statusbar/StatusBar.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
 import { ToolSets } from "./toolbars/ToolSets.tsx";
+import { DrawingUnitsProvider } from "./units/DrawingUnits.tsx";
 
 /**
  * The workbench layout: menu bar, quick-access toolbar, file tabs, tool sets, canvas with the floating
@@ -23,6 +26,16 @@ import { ToolSets } from "./toolbars/ToolSets.tsx";
  * inside follow the focus model of `useWorkbenchKeys` (typing goes to the command line).
  */
 export function Workbench() {
+  return (
+    <DialogsProvider>
+      <DrawingUnitsProvider>
+        <WorkbenchLayout />
+      </DrawingUnitsProvider>
+    </DialogsProvider>
+  );
+}
+
+function WorkbenchLayout() {
   const { t } = useI18n();
   const handleKeyDown = useWorkbenchKeys();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -30,7 +43,7 @@ export function Workbench() {
   const toolSetsWidth = useUi((state) => state.toolSetsWidth);
   const dockWidth = useUi((state) => state.dockWidth);
   const setLayout = useUi((state) => state.setLayout);
-  return (
+  const root = (
     // biome-ignore lint/a11y/noStaticElementInteractions: the keyboard model of the whole workbench (typing goes to the command line) listens here; every control keeps its own role.
     <div
       ref={rootRef}
@@ -69,9 +82,12 @@ export function Workbench() {
           <ErrorBoundary>
             <CanvasHost />
           </ErrorBoundary>
-          <ErrorBoundary>
-            <CommandLine />
-          </ErrorBoundary>
+          {/* `contents` keeps the command line where it is; the wrapper only marks it for the shortcut menu. */}
+          <div data-bc-context="commandLine" className="contents">
+            <ErrorBoundary>
+              <CommandLine />
+            </ErrorBoundary>
+          </div>
           <Notices />
           <FileInput />
         </main>
@@ -93,6 +109,9 @@ export function Workbench() {
       <StatusBar />
       <SaveAsDialog />
       <CloseDrawingDialog />
+      <DialogHost />
     </div>
   );
+  // A secondary click anywhere in the workbench opens the shortcut menu of the place it was made in.
+  return <ContextMenus>{root}</ContextMenus>;
 }
