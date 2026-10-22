@@ -1,0 +1,965 @@
+//! What to draw: the CPU half of a frame, tested natively.
+//!
+//! [`Scene::prepare`] reads the engine session and decides, per layer, which vertex data must be
+//! (re)built and uploaded and which view uniform it is drawn with. The drawing's display list
+//! is rebuilt only when its key changes (drawing, revision, zoom band, lineweight display, the
+//! working viewport) or when the view leaves the area it was built for; panning and zooming
+//! inside a band only change uniforms. A rebuild only the view asks for waits until the view
+//! has rested [`VIEW_SETTLE_MS`] (the old list keeps being drawn, scaled by the uniform), so a
+//! wheel zoom through many bands builds once, where it stops. An edit rebuilds at once.
+
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use bidcad_engine::doc::color::Rgb;
+use bidcad_engine::doc::{Entity, Handle, Space, Viewport};
+use bidcad_engine::geom::{Bounds2, Vec2};
+use bidcad_engine::render::clip::PolyClip;
+use bidcad_engine::render::{DPrim, DisplayList, Kind, Options};
+use bidcad_engine::{DocState, Drag, Session};
+
+use crate::mesh::{self, MeshData};
+use crate::overlay::{self, GridSpec, GripState};
+use crate::theme::{Rgba, Theme};
+use crate::view::{Camera, Canvas, Stencil, ViewUniform, band, build_window};
+
+/// The layout viewport being worked in, drawn clipped with the stencil buffer.
+pub const LAYER_MASK: usize = 0;
+pub const LAYER_VIEWPORT: usize = 1;
+/// Grid and axes (model space) or the paper sheet (layouts): under the drawing.
+pub const LAYER_UNDER: usize = 2;
+pub const LAYER_UNDER_DASHED: usize = 3;
+/// The drawing's display list.
+pub const LAYER_DRAWING: usize = 4;
+/// Infinite lines and rays of the drawing, clipped to the view each frame.
+pub const LAYER_INFINITE: usize = 5;
+/// The selection highlight.
+pub const LAYER_HIGHLIGHT: usize = 6;
+/// The object under the cursor.
+pub const LAYER_HOVER: usize = 7;
+/// Objects a MOVE/COPY/ROTATE/SCALE preview drags: uploaded once, moved by the uniform.
+pub const LAYER_DRAG: usize = 8;
+/// The running command's rubber band.
+pub const LAYER_PREVIEW: usize = 9;
+/// Cursor, grips, snap markers, tracking, selection window.
+pub const LAYER_OVER: usize = 10;
+pub const LAYER_OVER_DASHED: usize = 11;
+pub const LAYERS: usize = 12;
+
+/// Back to front.
+pub const DRAW_ORDER: [usize; LAYERS] = [
+    LAYER_UNDER,
+    LAYER_UNDER_DASHED,
+    LAYER_MASK,
+    LAYER_VIEWPORT,
+    LAYER_DRAWING,
+    LAYER_INFINITE,
+    LAYER_HIGHLIGHT,
+    LAYER_HOVER,
+    LAYER_DRAG,
+    LAYER_PREVIEW,
+    LAYER_OVER,
+    LAYER_OVER_DASHED,
+];
+
+/// Layers rebuilt often and small: their GPU buffers are reused (`queue.write_buffer`).
+pub const DYNAMIC: [bool; LAYERS] = {
+    let mut d = [false; LAYERS];
+    d[LAYER_UNDER] = true;
+    d[LAYER_UNDER_DASHED] = true;
+    d[LAYER_INFINITE] = true;
+    d[LAYER_HIGHLIGHT] = true;
+    d[LAYER_HOVER] = true;
+    d[LAYER_PREVIEW] = true;
+    d[LAYER_OVER] = true;
+    d[LAYER_OVER_DASHED] = true;
+    d
+};
+
+/// How long the view must rest before a rebuild that only the view asks for runs.
+pub const VIEW_SETTLE_MS: f64 = 120.0;
+/// How long the view inside the working viewport rests before its contents are rebuilt at the
+/// exact zoom.
+pub const VP_SETTLE_MS: f64 = 150.0;
+/// Dash period of the dashed overlay layers, in points (6 on, 4 off).
+pub const OVERLAY_DASH: f32 = 8.0;
+/// Dash period of a dashed selection highlight, in points.
+pub const HIGHLIGHT_DASH: f32 = 10.0;
+
+/// What the cursor shows right now (from the worker's pointer handling).
+#[derive(Clone, Debug, Default)]
+pub struct CursorOverlay {
+    /// The snapped cursor in drawing units; `None` while the pointer is outside the canvas.
+    pub cursor: Option<Vec2>,
+    /// The raw pointer in drawing units (the crosshair).
+    pub pointer: Option<Vec2>,
+    pub snap: Option<bidcad_engine::snap::SnapHit>,
+    pub preview: Vec<Entity>,
+    pub drag: Option<(Drag, Vec<Entity>)>,
+    /// The cursor picks objects (draw the pick box).
+    pub pickbox: bool,
+}
+
+/// One layer's draw this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerDraw {
+    pub visible: bool,
+    pub uniform: ViewUniform,
+    pub stencil: Stencil,
+    /// Device-pixel rectangle `x, y, w, h` the layer is clipped to.
+    pub scissor: Option<[u32; 4]>,
+}
+
+/// Timings and counts of the work done for frames (milliseconds from the host clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    pub frames: u64,
+    /// Display-list builds and the time of the last one.
+    pub list_builds: u64,
+    pub build_ms: f64,
+    /// Drawing mesh builds and the time of the last one.
+    pub mesh_builds: u64,
+    pub mesh_ms: f64,
+    /// CPU time of the last prepared frame (overlays included), and of the last GPU encode,
+    /// upload and submit.
+    pub prepare_ms: f64,
+    pub upload_ms: f64,
+    pub encode_ms: f64,
+    pub upload_bytes: u64,
+    /// The drawing list's size.
+    pub prims: u64,
+    pub verts: u64,
+}
+
+/// What the drawing's display list was built from.
+#[derive(Clone, Debug, PartialEq)]
+struct ListKey {
+    uid: u64,
+    revision: u64,
+    band: i32,
+    lod: i32,
+    lwdisplay: bool,
+    transparency: bool,
+    doc: usize,
+    space: Space,
+    split: Option<Handle>,
+}
+
+impl ListKey {
+    /// The same drawing content (the keys may differ only in the view).
+    fn same_content(&self, o: &ListKey) -> bool {
+        (self.uid, self.revision, self.lwdisplay, self.transparency, self.doc, &self.space, self.split)
+            == (o.uid, o.revision, o.lwdisplay, o.transparency, o.doc, &o.space, o.split)
+    }
+}
+
+/// Model space seen through the working layout viewport, built for an area around it at one
+/// view and drawn clipped to it, moved and scaled to the current view (`vp_motion`), so panning
+/// and zooming inside the viewport rebuild nothing.
+#[derive(Default)]
+struct VpContent {
+    list: DisplayList,
+    key: Option<(u64, u64, usize, Handle, i32, bool, bool)>,
+    view: (Vec2, f64),
+    area: Bounds2,
+    last_view: (Vec2, f64),
+    moved_at: f64,
+    builds: u64,
+}
+
+/// How a list built for view `built` (centre, height) of viewport `vp` maps to its current
+/// view, as `p = k p0 + b` on paper.
+pub fn vp_motion(vp: &Viewport, built: (Vec2, f64)) -> Option<(f64, Vec2)> {
+    let (s, k) = (vp.height / vp.view_height, built.1 / vp.view_height);
+    let b = Vec2::new(vp.center.x, vp.center.y) * (1.0 - k) + (built.0 - vp.view_center) * s;
+    (k.is_finite() && k > 0.0 && b.is_finite()).then_some((k, b))
+}
+
+fn hash_of(v: impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+fn bits(p: Vec2) -> (u64, u64) {
+    (p.x.to_bits(), p.y.to_bits())
+}
+
+fn rgb_key(c: Rgb) -> (u8, u8, u8) {
+    (c.0, c.1, c.2)
+}
+
+/// Build options for previews at `scale` pixels per drawing unit (opaque).
+fn preview_options(scale: f64) -> Options {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    Options { tolerance: 0.5 / s, min_dash: 2.0 / s, ..Default::default() }
+}
+
+/// How a highlight is drawn: lines `width` points wide, solid with fills filled or dashed with
+/// fills outlined.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub width: f32,
+    pub dashed: bool,
+}
+
+impl Look {
+    /// Selected objects (HIGHLIGHT, SELECTIONEFFECT); `None`: not highlighted.
+    pub fn selection(s: &bidcad_engine::Settings) -> Option<Look> {
+        s.highlight.then_some(Look { width: 1.5, dashed: s.selectioneffect == 0 })
+    }
+    /// The object under the cursor (PREVIEWEFFECT: 0 dashed, 1 thicker, 2 both).
+    pub fn preview(s: &bidcad_engine::Settings) -> Look {
+        Look { width: if s.previeweffect == 0 { 1.0 } else { 2.0 }, dashed: s.previeweffect != 1 }
+    }
+}
+
+/// The renderer's CPU state: the drawing's display list, every layer's vertex data and what it
+/// was built from, and the overlay inputs.
+pub struct Scene {
+    pub theme: Theme,
+    theme_gen: u64,
+    canvas: Canvas,
+    /// The render target size (device pixels) and whether it is sRGB.
+    target: (u32, u32),
+    linear_out: bool,
+    list: Option<DisplayList>,
+    list_key: Option<ListKey>,
+    list_window: Option<Bounds2>,
+    list_gen: u64,
+    /// Primitive indices of each handle in `list` (built on demand, per `list_gen`).
+    prim_index: Option<(u64, HashMap<Handle, Vec<usize>>)>,
+    infinite: Vec<usize>,
+    vp: VpContent,
+    /// The paper view on the previous frame and when it last changed.
+    last_view: Option<(Vec2, f64)>,
+    view_moved_at: f64,
+    /// The hover pick: its inputs and result.
+    hover: Option<((u64, u64, (u64, u64)), Option<Handle>)>,
+    overlay: CursorOverlay,
+    overlay_gen: u64,
+    /// The origin each separately tessellated layer's positions are relative to.
+    origins: [Vec2; LAYERS],
+    /// Per-layer vertex data, the key it was built for, and whether it waits for upload.
+    pub meshes: [MeshData; LAYERS],
+    pub keys: [Option<u64>; LAYERS],
+    pub pending: [bool; LAYERS],
+    pub draws: [LayerDraw; LAYERS],
+    pub clear: Rgba,
+    pub stats: FrameStats,
+    dirty: bool,
+    /// A rebuild or rest timer needs another frame.
+    again: bool,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Scene::new()
+    }
+}
+
+const HIDDEN: LayerDraw = LayerDraw {
+    visible: false,
+    uniform: ViewUniform {
+        offset: [0.0, 0.0],
+        scale: 1.0,
+        linear_out: false,
+        center: [0.0, 0.0],
+        target: [1.0, 1.0],
+        ppp: 1.0,
+        dash: 0.0,
+        xform: crate::view::IDENTITY_XFORM,
+    },
+    stencil: Stencil::Off,
+    scissor: None,
+};
+
+impl Scene {
+    pub fn new() -> Scene {
+        Scene {
+            theme: Theme::default(),
+            theme_gen: 0,
+            canvas: Canvas::default(),
+            target: (1, 1),
+            linear_out: false,
+            list: None,
+            list_key: None,
+            list_window: None,
+            list_gen: 0,
+            prim_index: None,
+            infinite: Vec::new(),
+            vp: VpContent::default(),
+            last_view: None,
+            view_moved_at: 0.0,
+            hover: None,
+            overlay: CursorOverlay::default(),
+            overlay_gen: 0,
+            origins: [Vec2::ZERO; LAYERS],
+            meshes: Default::default(),
+            keys: [None; LAYERS],
+            pending: [false; LAYERS],
+            draws: [HIDDEN; LAYERS],
+            clear: Theme::default().background,
+            stats: FrameStats::default(),
+            dirty: true,
+            again: false,
+        }
+    }
+
+    /// Something changed: draw a frame.
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Whether a frame should be drawn (something changed, or a deferred rebuild waits).
+    pub fn wants_frame(&self) -> bool {
+        self.dirty || self.again
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        if theme != self.theme {
+            self.theme = theme;
+            self.theme_gen = self.theme_gen.wrapping_add(1);
+            self.dirty = true;
+        }
+    }
+
+    pub fn canvas(&self) -> Canvas {
+        self.canvas
+    }
+
+    /// The canvas is `css` CSS pixels at `dpr`; `target` the drawing buffer (device pixels).
+    pub fn resize(&mut self, canvas: Canvas, target: (u32, u32)) {
+        if canvas != self.canvas || target != self.target {
+            self.canvas = canvas;
+            self.target = (target.0.max(1), target.1.max(1));
+            self.dirty = true;
+        }
+    }
+
+    /// Whether the render target is an sRGB format (colours are linearised in the shader).
+    pub fn set_linear_out(&mut self, linear: bool) {
+        if linear != self.linear_out {
+            self.linear_out = linear;
+            self.dirty = true;
+        }
+    }
+
+    /// The cursor overlay changed.
+    pub fn set_overlay(&mut self, o: CursorOverlay) {
+        self.overlay = o;
+        self.overlay_gen = self.overlay_gen.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    /// The GPU's buffers are gone (a new device): every layer is rebuilt and uploaded again.
+    pub fn invalidate_gpu(&mut self) {
+        self.keys = [None; LAYERS];
+        self.dirty = true;
+    }
+
+    /// Layer `i`'s data reached the GPU: a static layer lets its CPU copy go (the display list
+    /// stays, so a lost device can rebuild it).
+    pub fn uploaded(&mut self, i: usize) {
+        if let Some(p) = self.pending.get_mut(i) {
+            *p = false;
+        }
+        if !DYNAMIC.get(i).copied().unwrap_or(false)
+            && let Some(m) = self.meshes.get_mut(i)
+        {
+            *m = MeshData::default();
+        }
+    }
+
+    /// The drawing's current display list.
+    pub fn list(&self) -> Option<&DisplayList> {
+        self.list.as_ref()
+    }
+
+    fn set_mesh(&mut self, i: usize, key: u64, m: MeshData) {
+        if let (Some(slot), Some(k), Some(p)) = (self.meshes.get_mut(i), self.keys.get_mut(i), self.pending.get_mut(i)) {
+            *slot = m;
+            *k = Some(key);
+            *p = true;
+        }
+    }
+
+    fn set_draw(&mut self, i: usize, d: LayerDraw) {
+        if let Some(slot) = self.draws.get_mut(i) {
+            *slot = d;
+        }
+    }
+
+    fn world(&self, cam: &Camera, origin: Vec2) -> ViewUniform {
+        ViewUniform::world(cam, origin, self.target, self.linear_out)
+    }
+
+    fn screen(&self) -> ViewUniform {
+        ViewUniform::screen(self.target, self.canvas.dpr, self.linear_out)
+    }
+
+    /// Plan the next frame from `session`. `now` is the frame time in milliseconds (rest
+    /// timers); `clock` reads a millisecond clock for statistics. False when there is nothing to
+    /// draw this frame.
+    pub fn prepare(&mut self, session: &Session, now: f64, clock: &dyn Fn() -> f64) -> bool {
+        let t0 = clock();
+        self.dirty = false;
+        self.again = false;
+        self.draws = [HIDDEN; LAYERS];
+        self.clear = self.theme.background;
+        let Ok(st) = session.state() else {
+            return true;
+        };
+        let pv = st.paper_view();
+        let ev = st.view();
+        let cam_paper = Camera { center: pv.center, height: pv.height, canvas: self.canvas };
+        let cam_edit = Camera { center: ev.center, height: ev.height, canvas: self.canvas };
+        if !(cam_paper.center.is_finite() && cam_paper.height.is_finite() && cam_paper.height > 0.0) {
+            return true;
+        }
+        let view_now = (pv.center, pv.height);
+        if self.last_view != Some(view_now) {
+            self.last_view = Some(view_now);
+            self.view_moved_at = now;
+        }
+        let split = split_viewport(st);
+        self.ensure_list(session, st, &cam_paper, split.as_ref().map(|s| s.0), now, clock);
+        let sheet = self.list.as_ref().and_then(|l| l.sheet);
+        let bg = if sheet.is_some() { self.theme.paper.to_rgb() } else { self.theme.background.to_rgb() };
+        self.clear = if sheet.is_some() { self.theme.paper_surround } else { self.theme.background };
+        let lwdisplay = session.settings.lwdisplay;
+
+        // The drawing.
+        let owned = self.list.take();
+        if let Some(list) = &owned {
+            let origin = mesh::choose_origin(&list.bounds, cam_paper.center, cam_paper.height);
+            let key = hash_of((self.list_gen, bits(origin), rgb_key(bg), lwdisplay));
+            if self.keys[LAYER_DRAWING] != Some(key) {
+                let t = clock();
+                let m = mesh::build_mesh(list, origin, bg, lwdisplay);
+                self.stats.mesh_ms = clock() - t;
+                self.stats.mesh_builds += 1;
+                self.set_mesh(LAYER_DRAWING, key, m);
+            }
+            self.set_draw(LAYER_DRAWING, LayerDraw { visible: true, uniform: self.world(&cam_paper, origin), stencil: Stencil::Off, scissor: None });
+            // Infinite lines, clipped to the view.
+            let mut m = std::mem::take(&mut self.meshes[LAYER_INFINITE]);
+            m.clear();
+            overlay::infinite_lines(&mut m, &cam_paper, list, &self.infinite, bg);
+            let key = hash_of((self.list_gen, bits(cam_paper.center), cam_paper.height.to_bits(), rgb_key(bg), self.target));
+            let changed = self.keys[LAYER_INFINITE] != Some(key);
+            self.meshes[LAYER_INFINITE] = m;
+            if changed {
+                self.keys[LAYER_INFINITE] = Some(key);
+                self.pending[LAYER_INFINITE] = true;
+            }
+            self.set_draw(LAYER_INFINITE, LayerDraw { visible: true, uniform: self.screen(), stencil: Stencil::Off, scissor: None });
+        }
+        self.list = owned;
+
+        // Grid and axes, or the sheet.
+        self.under(session, st, &cam_paper, sheet.as_ref());
+
+        // The working viewport's contents.
+        let clip_mode = match &split {
+            Some((h, vp, clip)) => self.viewport(st, *h, vp, clip.as_ref(), &cam_paper, bg, lwdisplay, session.settings.transparency_display, now),
+            None => {
+                self.vp = VpContent::default();
+                None
+            }
+        };
+
+        // Selection and hover highlights.
+        let sel = st.selection.clone();
+        self.highlights(session, st, &sel, &cam_paper, &cam_edit, clip_mode, split.is_some());
+        // Dragged objects and the rubber band.
+        self.previews(session, st, &cam_edit, bg);
+        // Cursor, grips, markers, the selection window.
+        self.over(session, st, &sel, &cam_paper, &cam_edit, split.as_ref());
+
+        self.stats.frames += 1;
+        self.stats.prepare_ms = clock() - t0;
+        true
+    }
+
+    fn ensure_list(&mut self, session: &Session, st: &DocState, cam: &Camera, split: Option<Handle>, now: f64, clock: &dyn Fn() -> f64) {
+        let px = cam.pixel_size();
+        let b = band(px);
+        let (lwdisplay, transparency) = (session.settings.lwdisplay, session.settings.transparency_display);
+        let key = ListKey {
+            uid: st.uid,
+            revision: st.revision,
+            band: b,
+            lod: b,
+            lwdisplay,
+            transparency,
+            doc: Arc::as_ptr(&st.doc) as usize,
+            space: st.space.clone(),
+            split,
+        };
+        let visible = cam.world_bounds();
+        let inside = self.list_window.is_none_or(|w| visible.is_empty() || w.contains_box(&visible));
+        if self.list.is_some() && self.list_key.as_ref() == Some(&key) && inside {
+            return;
+        }
+        // Only the view moved: keep drawing the current list until the view rests.
+        let view_only = self.list.is_some() && self.list_key.as_ref().is_some_and(|k| k.same_content(&key));
+        if view_only && now - self.view_moved_at < VIEW_SETTLE_MS {
+            self.again = true;
+            return;
+        }
+        let window = build_window(&[visible]);
+        let opts = Options {
+            tolerance: 2f64.powi(b) * 0.5,
+            min_dash: 2f64.powi(b) * 2.0,
+            text: true,
+            fill: true,
+            lineweights: lwdisplay,
+            view_height: cam.height,
+            plot_style_table: None,
+            view: window,
+            transparency,
+            skip_viewport: split,
+            cancel: None,
+        };
+        let t = clock();
+        let list = bidcad_engine::render::build(&st.doc, &st.space, &opts);
+        self.stats.build_ms = clock() - t;
+        self.stats.list_builds += 1;
+        self.stats.prims = list.prims.len() as u64;
+        self.stats.verts = (list.verts.len() + list.tris.len()) as u64;
+        self.infinite = list.prims.iter().enumerate().filter(|(_, p)| matches!(p.kind, Kind::Infinite { .. })).map(|(i, _)| i).collect();
+        self.list = Some(list);
+        self.list_key = Some(key);
+        self.list_window = window;
+        self.list_gen = self.list_gen.wrapping_add(1);
+        self.prim_index = None;
+    }
+
+    /// Primitive indices of `handles` in the drawing's list.
+    fn prims_of(&mut self, handles: &[Handle]) -> Vec<usize> {
+        let Some(list) = &self.list else { return Vec::new() };
+        if self.prim_index.as_ref().is_none_or(|(g, _)| *g != self.list_gen) {
+            let mut map: HashMap<Handle, Vec<usize>> = HashMap::new();
+            for (i, p) in list.prims.iter().enumerate() {
+                map.entry(p.handle).or_default().push(i);
+            }
+            self.prim_index = Some((self.list_gen, map));
+        }
+        let Some((_, map)) = &self.prim_index else { return Vec::new() };
+        let mut out: Vec<usize> = handles.iter().filter_map(|h| map.get(h)).flatten().copied().collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    fn under(&mut self, session: &Session, st: &DocState, cam: &Camera, sheet: Option<&bidcad_engine::render::Sheet>) {
+        let s = session.drafting_settings();
+        let (origin, angle) = bidcad_engine::snap::grid_frame(&st.doc);
+        let g = GridSpec { on: s.gridmode, iso: s.isodraft, unit: s.gridunit, major_every: s.gridmajor, origin, angle };
+        let key = hash_of((
+            bits(cam.center),
+            cam.height.to_bits(),
+            self.target,
+            self.canvas.dpr.to_bits(),
+            self.theme_gen,
+            sheet.map(|sh| (bits(sh.size), bits(sh.printable.min), bits(sh.printable.max))),
+            (g.on, g.iso, bits(g.unit), g.major_every, bits(g.origin), g.angle.to_bits()),
+        ));
+        if self.keys[LAYER_UNDER] != Some(key) || self.keys[LAYER_UNDER_DASHED] != Some(key) {
+            let mut solid = std::mem::take(&mut self.meshes[LAYER_UNDER]);
+            let mut dashed = std::mem::take(&mut self.meshes[LAYER_UNDER_DASHED]);
+            solid.clear();
+            dashed.clear();
+            match sheet {
+                Some(sh) => overlay::sheet(&mut solid, &mut dashed, cam, sh, &self.theme),
+                None => overlay::grid(&mut solid, cam, &g, &self.theme),
+            }
+            self.set_mesh(LAYER_UNDER, key, solid);
+            self.set_mesh(LAYER_UNDER_DASHED, key, dashed);
+        }
+        let u = self.screen();
+        self.set_draw(LAYER_UNDER, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
+        self.set_draw(LAYER_UNDER_DASHED, LayerDraw { visible: true, uniform: u.with_dash(4.0 * 2.0), stencil: Stencil::Off, scissor: None });
+    }
+
+    /// The working viewport's contents and its stencil mask; returns how its highlights are
+    /// clipped.
+    #[allow(clippy::too_many_arguments)]
+    fn viewport(
+        &mut self,
+        st: &DocState,
+        h: Handle,
+        vp: &Viewport,
+        clip: Option<&PolyClip>,
+        cam_paper: &Camera,
+        bg: Rgb,
+        lwdisplay: bool,
+        transparency: bool,
+        now: f64,
+    ) -> Option<(Stencil, Option<[u32; 4]>)> {
+        let rect = match clip {
+            Some(p) => p.bounds(),
+            None => overlay::viewport_rect(Vec2::new(vp.center.x, vp.center.y), vp.width, vp.height),
+        };
+        let b = band(cam_paper.pixel_size());
+        let key = (st.uid, st.revision, Arc::as_ptr(&st.doc) as usize, h, b, lwdisplay, transparency);
+        let c = &mut self.vp;
+        let view = (vp.view_center, vp.view_height);
+        if view != c.last_view {
+            c.last_view = view;
+            c.moved_at = now;
+        }
+        let rebuild = match vp_motion(vp, c.view).filter(|_| c.key == Some(key)) {
+            Some((k, off)) => {
+                let visible = Bounds2::new((rect.min - off) / k, (rect.max - off) / k);
+                let zoomed = (k - 1.0).abs() > 1e-9;
+                let still = now - c.moved_at;
+                if zoomed && still < VP_SETTLE_MS {
+                    self.again = true;
+                }
+                !(0.5..2.0).contains(&k) || !c.area.contains_box(&visible) || (zoomed && still >= VP_SETTLE_MS)
+            }
+            None => true,
+        };
+        if rebuild {
+            let area = rect.expand(rect.width().max(rect.height()) * 0.5);
+            let opts = Options {
+                tolerance: 2f64.powi(b) * 0.5,
+                min_dash: 2f64.powi(b) * 2.0,
+                lineweights: lwdisplay,
+                view_height: cam_paper.height,
+                view: Some(area),
+                transparency,
+                ..Options::default()
+            };
+            c.list = bidcad_engine::render::viewport_content(&st.doc, &st.space, h, area, &opts);
+            c.key = Some(key);
+            c.view = view;
+            c.area = area;
+            c.builds = c.builds.wrapping_add(1);
+        }
+        let (k, off) = vp_motion(vp, c.view)?;
+        let origin = if c.list.bounds.is_empty() { Vec2::ZERO } else { c.list.bounds.center() };
+        let mkey = hash_of((c.builds, bits(origin), rgb_key(bg), lwdisplay));
+        if self.keys[LAYER_VIEWPORT] != Some(mkey) {
+            let m = mesh::build_mesh(&self.vp.list, origin, bg, lwdisplay);
+            self.set_mesh(LAYER_VIEWPORT, mkey, m);
+        }
+        // Paper p = k p0 + off; positions are p0 - origin: p - origin = k (p0 - origin) + t.
+        let t = origin * k + off - origin;
+        let xform = [k as f32, 0.0, 0.0, k as f32, t.x as f32, t.y as f32];
+        let mode = match clip {
+            Some(p) => {
+                let outline = p.polygon();
+                let o = Bounds2::from_points(outline.iter().copied());
+                let morigin = if o.is_empty() { Vec2::ZERO } else { o.center() };
+                let key = hash_of(outline.iter().map(|q| bits(*q)).collect::<Vec<_>>());
+                if self.keys[LAYER_MASK] != Some(key) {
+                    let mut m = MeshData::default();
+                    if let Some((&first, rest)) = outline.split_first() {
+                        for w in rest.windows(2) {
+                            if let [a, b] = w
+                                && let (Some(p0), Some(p1), Some(p2)) = (mesh::rel(first, morigin), mesh::rel(*a, morigin), mesh::rel(*b, morigin))
+                            {
+                                m.tri(p0, p1, p2, [0, 0, 0, 255]);
+                            }
+                        }
+                    }
+                    self.set_mesh(LAYER_MASK, key, m);
+                }
+                self.set_draw(
+                    LAYER_MASK,
+                    LayerDraw { visible: true, uniform: self.world(cam_paper, morigin), stencil: Stencil::Mask, scissor: None },
+                );
+                (Stencil::Inside, None)
+            }
+            None => (Stencil::Off, Some(self.scissor_of(cam_paper, &rect)?)),
+        };
+        self.set_draw(
+            LAYER_VIEWPORT,
+            LayerDraw { visible: true, uniform: self.world(cam_paper, origin).with_xform(xform), stencil: mode.0, scissor: mode.1 },
+        );
+        Some(mode)
+    }
+
+    /// The device-pixel rectangle of a paper area, clamped to the target; `None` when empty.
+    fn scissor_of(&self, cam: &Camera, r: &Bounds2) -> Option<[u32; 4]> {
+        let a = cam.to_px(Vec2::new(r.min.x, r.max.y));
+        let b = cam.to_px(Vec2::new(r.max.x, r.min.y));
+        let (tw, th) = (f64::from(self.target.0), f64::from(self.target.1));
+        let x0 = a[0].min(b[0]).floor().clamp(0.0, tw);
+        let y0 = a[1].min(b[1]).floor().clamp(0.0, th);
+        let x1 = a[0].max(b[0]).ceil().clamp(0.0, tw);
+        let y1 = a[1].max(b[1]).ceil().clamp(0.0, th);
+        (x1 > x0 && y1 > y0).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn highlights(
+        &mut self,
+        session: &Session,
+        st: &DocState,
+        sel: &[Handle],
+        cam_paper: &Camera,
+        cam_edit: &Camera,
+        clip: Option<(Stencil, Option<[u32; 4]>)>,
+        in_viewport: bool,
+    ) {
+        let s = &session.settings;
+        let (stencil, scissor) = clip.unwrap_or((Stencil::Off, None));
+        // Selection.
+        if let Some(look) = Look::selection(s)
+            && !sel.is_empty()
+        {
+            let color = self.theme.selection.premul();
+            if in_viewport {
+                self.entity_highlight(LAYER_HIGHLIGHT, st, sel, cam_edit, color, look, stencil, scissor);
+            } else {
+                self.list_highlight(LAYER_HIGHLIGHT, sel, cam_paper, color, look);
+            }
+        }
+        // The object under the cursor.
+        let hover = self.hover_pick(session, st, cam_edit);
+        if let Some(h) = hover.filter(|h| !sel.contains(h)) {
+            let look = Look::preview(s);
+            let color = self.theme.hover.premul();
+            if in_viewport {
+                self.entity_highlight(LAYER_HOVER, st, &[h], cam_edit, color, look, stencil, scissor);
+            } else {
+                self.list_highlight(LAYER_HOVER, &[h], cam_paper, color, look);
+            }
+        }
+    }
+
+    /// A highlight of `handles` from the drawing's own list, rebuilt only when the list, the
+    /// handles, the vertex origin or the look change.
+    fn list_highlight(&mut self, layer: usize, handles: &[Handle], cam: &Camera, color: [u8; 4], look: Look) {
+        let Some(bounds) = self.list.as_ref().map(|l| l.bounds) else { return };
+        let origin = mesh::choose_origin(&bounds, cam.center, cam.height);
+        let key = hash_of((self.list_gen, handles, bits(origin), color, look.width.to_bits(), look.dashed, layer));
+        if self.keys.get(layer).copied().flatten() != Some(key) {
+            let prims = self.prims_of(handles);
+            if let Some(list) = &self.list {
+                let m = mesh::build_highlight_mesh(list, &prims, origin, color, look.width, look.dashed);
+                self.set_mesh(layer, key, m);
+            }
+        }
+        let u = self.world(cam, origin).with_dash(if look.dashed { HIGHLIGHT_DASH } else { 0.0 });
+        self.set_draw(layer, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
+    }
+
+    /// A highlight of `handles` tessellated on its own (model space seen through a viewport,
+    /// whose contents can't be looked up in the layout's list), cached per zoom band.
+    #[allow(clippy::too_many_arguments)]
+    fn entity_highlight(
+        &mut self,
+        layer: usize,
+        st: &DocState,
+        handles: &[Handle],
+        cam: &Camera,
+        color: [u8; 4],
+        look: Look,
+        stencil: Stencil,
+        scissor: Option<[u32; 4]>,
+    ) {
+        let tolerance = 2f64.powi(band(cam.pixel_size())) * 0.5;
+        let key =
+            hash_of((st.uid, st.revision, Arc::as_ptr(&st.doc) as usize, tolerance.to_bits(), handles, color, look.width.to_bits(), look.dashed));
+        if self.keys.get(layer).copied().flatten() != Some(key) {
+            let ents = handles.iter().filter_map(|h| st.doc.model.get(*h)).map(|e| e.as_ref());
+            let list = bidcad_engine::render::build_entities(&st.doc, ents, &Options { tolerance, ..Default::default() });
+            let origin = if list.bounds.is_empty() { Vec2::ZERO } else { list.bounds.center() };
+            let all: Vec<usize> = (0..list.prims.len()).collect();
+            let m = mesh::build_highlight_mesh(&list, &all, origin, color, look.width, look.dashed);
+            self.set_mesh(layer, key, m);
+            if let Some(o) = self.origins.get_mut(layer) {
+                *o = origin;
+            }
+        }
+        let origin = self.origins.get(layer).copied().unwrap_or(Vec2::ZERO);
+        let u = self.world(cam, origin).with_dash(if look.dashed { HIGHLIGHT_DASH } else { 0.0 });
+        self.set_draw(layer, LayerDraw { visible: true, uniform: u, stencil, scissor });
+    }
+
+    fn hover_pick(&mut self, session: &Session, st: &DocState, cam: &Camera) -> Option<Handle> {
+        let (Some(_), Some(p)) = (self.overlay.cursor, self.overlay.pointer) else {
+            self.hover = None;
+            return None;
+        };
+        if !session.previews_selection() || session.pending_window.is_some() {
+            return None;
+        }
+        let k = (st.uid, st.revision, bits(p));
+        if let Some((key, h)) = self.hover
+            && key == k
+        {
+            return h;
+        }
+        let aperture = session.settings.pickbox.max(1.0) * 1.5 * cam.pixel_size();
+        let filter = session.settings.previewfilter;
+        let h = bidcad_engine::select::pick(&st.doc, &st.edit_space(), p, aperture)
+            .filter(|h| st.doc.entity(*h).is_none_or(|e| !bidcad_engine::select::preview_filtered(&st.doc, e, filter)));
+        self.hover = Some((k, h));
+        h
+    }
+
+    fn previews(&mut self, session: &Session, st: &DocState, cam: &Camera, bg: Rgb) {
+        let ov = std::mem::take(&mut self.overlay);
+        self.previews_of(&ov, session, st, cam, bg);
+        self.overlay = ov;
+    }
+
+    fn previews_of(&mut self, ov: &CursorOverlay, session: &Session, st: &DocState, cam: &Camera, bg: Rgb) {
+        let css_scale = cam.css_scale();
+        let mut extra: &[Entity] = &[];
+        if let Some((drag, ex)) = &ov.drag {
+            extra = ex;
+            let b = css_scale.max(1e-300).log2().round().clamp(-1000.0, 1000.0) as i32;
+            let transparency = session.settings.transparency_display;
+            let serial = session.clipboard_source.as_ref().map_or(0, |c| c.serial);
+            let key =
+                hash_of((st.uid, st.revision, Arc::as_ptr(&st.doc) as usize, b, rgb_key(bg), &drag.handles, transparency, drag.clipboard, serial));
+            if self.keys[LAYER_DRAG] != Some(key) {
+                let opts = Options { transparency, ..preview_options(2f64.powi(b)) };
+                let list = if drag.clipboard {
+                    bidcad_engine::render::build_entities(&st.doc, session.clipboard.iter(), &opts)
+                } else {
+                    bidcad_engine::render::build_entities(&st.doc, drag.handles.iter().filter_map(|h| st.doc.entity(*h)).map(|e| e.as_ref()), &opts)
+                };
+                let origin = if list.bounds.is_empty() { Vec2::ZERO } else { list.bounds.center() };
+                let m = mesh::build_mesh(&list, origin, bg, false);
+                self.set_mesh(LAYER_DRAG, key, m);
+                self.origins[LAYER_DRAG] = origin;
+            }
+            let o = self.origins[LAYER_DRAG];
+            // Positions are relative to the origin o: M(o + p) = L p + (M(o) - o).
+            let mtx = drag.matrix;
+            let t = mtx.apply(o) - o;
+            let xform = [mtx.a as f32, mtx.b as f32, mtx.c as f32, mtx.d as f32, t.x as f32, t.y as f32];
+            self.set_draw(
+                LAYER_DRAG,
+                LayerDraw { visible: true, uniform: self.world(cam, o).with_xform(xform), stencil: Stencil::Off, scissor: None },
+            );
+        }
+        // The rubber band (and a drag's extra geometry), rebuilt when the overlay changes.
+        if ov.preview.is_empty() && extra.is_empty() {
+            return;
+        }
+        let b = band(cam.pixel_size());
+        let key = hash_of((self.overlay_gen, b, rgb_key(bg), st.uid, st.revision));
+        if self.keys[LAYER_PREVIEW] != Some(key) {
+            let list = bidcad_engine::render::build_entities(&st.doc, ov.preview.iter().chain(extra.iter()), &preview_options(css_scale));
+            let origin = if list.bounds.is_empty() { Vec2::ZERO } else { list.bounds.center() };
+            let m = mesh::build_mesh(&list, origin, bg, false);
+            self.set_mesh(LAYER_PREVIEW, key, m);
+            self.origins[LAYER_PREVIEW] = origin;
+        }
+        let o = self.origins[LAYER_PREVIEW];
+        self.set_draw(LAYER_PREVIEW, LayerDraw { visible: true, uniform: self.world(cam, o), stencil: Stencil::Off, scissor: None });
+    }
+
+    fn over(
+        &mut self,
+        session: &Session,
+        st: &DocState,
+        sel: &[Handle],
+        cam_paper: &Camera,
+        cam: &Camera,
+        split: Option<&(Handle, Viewport, Option<PolyClip>)>,
+    ) {
+        let mut solid = std::mem::take(&mut self.meshes[LAYER_OVER]);
+        let mut dashed = std::mem::take(&mut self.meshes[LAYER_OVER_DASHED]);
+        solid.clear();
+        dashed.clear();
+        let s = &session.settings;
+        let ppp = self.canvas.dpr as f32;
+        let theme = self.theme.clone();
+
+        // The border of the viewport being worked in.
+        if let Some((_, vp, clip)) = split {
+            let outline: Vec<Vec2> = match clip {
+                Some(c) => c.polygon().to_vec(),
+                None => overlay::viewport_rect(Vec2::new(vp.center.x, vp.center.y), vp.width, vp.height).corners().to_vec(),
+            };
+            overlay::viewport_border(&mut solid, cam_paper, &outline, theme.viewport_border);
+        }
+        // Selected infinite lines (their highlight follows the view).
+        if let (Some(look), false, Some(list)) = (Look::selection(s), split.is_some(), &self.list)
+            && !sel.is_empty()
+            && !self.infinite.is_empty()
+        {
+            let prims: Vec<usize> = {
+                let set: std::collections::HashSet<&Handle> = sel.iter().collect();
+                self.infinite.iter().copied().filter(|&i| list.prims.get(i).is_some_and(|p: &DPrim| set.contains(&p.handle))).collect()
+            };
+            let target = if look.dashed { &mut dashed } else { &mut solid };
+            overlay::infinite_highlight(target, cam_paper, list, &prims, theme.selection.premul(), look.width);
+        }
+        // Grips of the selected objects (idle, or while editing grips).
+        let grip_edit = session.running.as_ref().is_some_and(|r| r.id == "grip");
+        if (!session.prompting() || grip_edit) && !sel.is_empty() && session.shows_grips(sel.len()) {
+            let half = (s.gripsize as f32).clamp(1.0, 64.0);
+            let pointer = self.overlay.pointer.map(|p| cam.px(p));
+            let hot = if grip_edit { session.current_prompt().and_then(|p| p.base) } else { None };
+            let (w, h) = (self.target.0 as f32, self.target.1 as f32);
+            let mut drawn = 0usize;
+            'outer: for hd in sel.iter().take(overlay::MAX_GRIP_OBJECTS) {
+                let Some(e) = st.doc.entity(*hd) else { continue };
+                for g in e.kind.grips() {
+                    let sp = cam.px(g);
+                    if !(0.0..=w).contains(&sp[0]) || !(0.0..=h).contains(&sp[1]) {
+                        continue;
+                    }
+                    let near = pointer.is_some_and(|p| (p[0] - sp[0]).abs() <= (half + 2.0) * ppp && (p[1] - sp[1]).abs() <= (half + 2.0) * ppp);
+                    let state = if hot.is_some_and(|b| b.dist(g) <= cam.pixel_size() * 0.5) {
+                        GripState::Hot
+                    } else if near {
+                        GripState::Hover
+                    } else {
+                        GripState::Cold
+                    };
+                    overlay::grip(&mut solid, sp, half, ppp, state, &theme);
+                    drawn += 1;
+                    if drawn >= overlay::MAX_GRIPS {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        // The pending selection window.
+        if let (Some(pw), Some(p)) = (session.pending_window, self.overlay.pointer) {
+            let crossing = p.x < pw.corner.x;
+            let fill = overlay::selection_area_fill(s, crossing);
+            overlay::selection_window(&mut solid, &mut dashed, cam, pw.corner, p, fill, &theme);
+        }
+        if self.overlay.cursor.is_some() {
+            // Tracking: acquired points and the paths under the cursor.
+            overlay::tracking(&mut solid, &mut dashed, cam, &session.tracking.acquired, session.tracking.last.as_ref(), cam.height * 4.0, theme.snap);
+            if let Some(hit) = &self.overlay.snap {
+                overlay::snap_marker(&mut solid, cam.px(hit.point), hit.mode, ppp, theme.snap);
+            }
+            if let Some(p) = self.overlay.pointer {
+                let len = ((self.canvas.css_height * s.cursorsize / 100.0) as f32).max(12.0);
+                let pb = if self.overlay.pickbox { overlay::pickbox_half(s.pickbox) } else { None };
+                overlay::crosshair(&mut solid, cam.px(p), ppp, len, bidcad_engine::snap::iso::cursor_axes(s), pb, theme.crosshair);
+            }
+        }
+        let k = hash_of(self.stats.frames);
+        self.set_mesh(LAYER_OVER, k, solid);
+        self.set_mesh(LAYER_OVER_DASHED, k, dashed);
+        let u = self.screen();
+        self.set_draw(LAYER_OVER, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
+        self.set_draw(LAYER_OVER_DASHED, LayerDraw { visible: true, uniform: u.with_dash(OVERLAY_DASH), stencil: Stencil::Off, scissor: None });
+    }
+}
+
+/// The working layout viewport (MSPACE), drawn apart from the layout's list, with its clip
+/// outline when it is clipped (always drawable: the renderer owns a stencil buffer).
+fn split_viewport(st: &DocState) -> Option<(Handle, Viewport, Option<PolyClip>)> {
+    let (h, vp) = st.active_viewport()?;
+    let clip = bidcad_engine::render::viewport_clip(&st.doc, h, &vp);
+    Some((h, vp, clip))
+}

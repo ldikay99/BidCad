@@ -6,15 +6,20 @@
 //! - `{ id, method, params, bytes? }`: a protocol request; the answer is posted as
 //!   `{ type: "response", id, ok | err, delta, bytes? }` with `bytes` (an `ArrayBuffer`) in the
 //!   transfer list;
-//! - `{ type: "canvas", canvas }`: the drawing canvas as an `OffscreenCanvas` (transferred once),
-//!   kept for the renderer.
+//! - `{ type: "canvas", canvas, gpu?, msaa? }`: the drawing canvas as an `OffscreenCanvas`
+//!   (transferred once); the renderer draws into it (`gpu: "webgl"` forces WebGL2, `msaa: false`
+//!   turns multisampling off).
+//!
+//! The renderer draws on the worker's animation frames, only while something changed (a
+//! request, a pointer move, a pending rebuild); a slow timer moves on a GPU connection that waits
+//! for a retry or notices a lost device.
 //!
 //! Files the engine delivers (SAVE, PLOT) follow the response as `{ type: "deliver", name, mime,
 //! bytes }`. While an AutoLISP routine runs, the worker pumps it every animation frame and posts
 //! `{ type: "delta", delta }` when something changed. A panic posts `{ type: "crash", message }`
 //! before the trap (best effort).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
@@ -25,7 +30,17 @@ use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
 
 use crate::facade::Facade;
-use crate::render::{NoopRenderer, Renderer};
+use crate::render::{GpuRenderer, Renderer};
+
+/// How often (ms) the slow timer looks at a renderer waiting for its GPU.
+const GPU_POLL_MS: i32 = 250;
+
+thread_local! {
+    /// An animation frame is already requested for the renderer.
+    static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// The slow GPU timer runs.
+    static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
+}
 
 fn serializer() -> serde_wasm_bindgen::Serializer {
     // `None` must reach JS as `null`, as the generated TypeScript types say (`T | null`): with the
@@ -61,7 +76,7 @@ fn install_panic_hook() {
 /// The engine: one session answering protocol requests.
 #[wasm_bindgen]
 pub struct Engine {
-    facade: Facade<NoopRenderer>,
+    facade: Facade<GpuRenderer>,
 }
 
 impl Default for Engine {
@@ -76,12 +91,12 @@ impl Engine {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Engine {
         install_panic_hook();
-        Engine { facade: Facade::default() }
+        Engine { facade: Facade::new(GpuRenderer::default()) }
     }
 
     /// `{ protocolVersion, engineVersion, testHooks }`.
     pub fn hello() -> Result<JsValue, JsValue> {
-        to_js(&Facade::<NoopRenderer>::hello())
+        to_js(&Facade::<GpuRenderer>::hello())
     }
 
     /// Whether every host hook is installed.
@@ -143,7 +158,82 @@ impl Engine {
     /// The canvas was attached.
     #[wasm_bindgen(js_name = hasCanvas)]
     pub fn has_canvas(&self) -> bool {
-        self.facade.renderer.canvas.is_some()
+        self.facade.renderer.has_canvas()
+    }
+
+    /// Choose the GPU backend and multisampling before [`Self::attach_canvas`]: `webgl` forces
+    /// WebGL2.
+    #[wasm_bindgen(js_name = configureGpu)]
+    pub fn configure_gpu(&mut self, webgl: bool, msaa: bool) {
+        self.facade.renderer.configure(webgl, msaa);
+    }
+
+    /// The renderer is connected to a GPU.
+    #[wasm_bindgen(js_name = gpuReady)]
+    pub fn gpu_ready(&self) -> bool {
+        self.facade.renderer.gpu_ready()
+    }
+
+    /// Something changed since the last frame.
+    #[wasm_bindgen(js_name = wantsFrame)]
+    pub fn wants_frame(&self) -> bool {
+        self.facade.renderer.wants_frame()
+    }
+
+    /// Run one renderer frame now (`now`: ms); whether it wants another.
+    #[wasm_bindgen(js_name = renderFrame)]
+    pub fn render_frame(&mut self, now: f64) -> bool {
+        self.facade.frame(now)
+    }
+
+    /// Mark everything as changed (the next frame redraws in full).
+    #[wasm_bindgen(js_name = invalidate)]
+    pub fn invalidate(&mut self) {
+        self.facade.renderer.scene.mark_dirty();
+    }
+
+    /// Renderer statistics: `{ frames, listBuilds, buildMs, meshBuilds, meshMs, prepareMs,
+    /// uploadMs, encodeMs, uploadBytes, prims, verts, backend?, adapter?, samples?, error? }`.
+    #[wasm_bindgen(js_name = frameStats)]
+    pub fn frame_stats(&self) -> Result<JsValue, JsValue> {
+        let r = &self.facade.renderer;
+        let s = r.scene.stats;
+        let o = js_sys::Object::new();
+        let set = |k: &str, v: JsValue| js_sys::Reflect::set(&o, &JsValue::from_str(k), &v).map(|_| ());
+        set("frames", JsValue::from_f64(s.frames as f64))?;
+        set("listBuilds", JsValue::from_f64(s.list_builds as f64))?;
+        set("buildMs", JsValue::from_f64(s.build_ms))?;
+        set("meshBuilds", JsValue::from_f64(s.mesh_builds as f64))?;
+        set("meshMs", JsValue::from_f64(s.mesh_ms))?;
+        set("prepareMs", JsValue::from_f64(s.prepare_ms))?;
+        set("uploadMs", JsValue::from_f64(s.upload_ms))?;
+        set("encodeMs", JsValue::from_f64(s.encode_ms))?;
+        set("uploadBytes", JsValue::from_f64(s.upload_bytes as f64))?;
+        set("prims", JsValue::from_f64(s.prims as f64))?;
+        set("verts", JsValue::from_f64(s.verts as f64))?;
+        if let Some(i) = &r.info {
+            set("backend", JsValue::from_str(i.backend))?;
+            set("adapter", JsValue::from_str(&i.adapter))?;
+            set("samples", JsValue::from_f64(f64::from(i.samples)))?;
+        }
+        set("gpu", JsValue::from_str(r.state()))?;
+        if let Some(e) = &r.last_error {
+            set("error", JsValue::from_str(e))?;
+        }
+        Ok(o.into())
+    }
+
+    /// The renderer's notes since the last call (GPU connected, lost, failed), oldest first.
+    #[wasm_bindgen(js_name = takeNotes)]
+    pub fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.facade.renderer.notes)
+    }
+
+    /// Destroy the GPU device (device-loss recovery tests).
+    #[cfg(feature = "test-hooks")]
+    #[wasm_bindgen(js_name = loseGpu)]
+    pub fn lose_gpu(&self) {
+        self.facade.renderer.lose_device();
     }
 
     /// Pump a running AutoLISP routine once; the delta (`delta` message) when something changed.
@@ -186,8 +276,21 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
     let kind = js_sys::Reflect::get(&data, &JsValue::from_str("type")).ok().and_then(|v| v.as_string());
     if kind.as_deref() == Some("canvas") {
         match js_sys::Reflect::get(&data, &JsValue::from_str("canvas")).ok().and_then(|c| c.dyn_into::<web_sys::OffscreenCanvas>().ok()) {
-            Some(c) => e.attach_canvas(c),
+            Some(c) => {
+                let field = |k: &str| js_sys::Reflect::get(&data, &JsValue::from_str(k)).ok();
+                let webgl = field("gpu").and_then(|v| v.as_string()).is_some_and(|g| g.eq_ignore_ascii_case("webgl"));
+                let msaa = field("msaa").and_then(|v| v.as_bool()).unwrap_or(true);
+                e.configure_gpu(webgl, msaa);
+                e.attach_canvas(c);
+            }
             None => post_error(scope, "a `canvas` message without an OffscreenCanvas"),
+        }
+        post_notes(scope, &mut e);
+        let wants = e.wants_frame();
+        drop(e);
+        start_poll_timer(scope, engine);
+        if wants {
+            schedule_frame(scope, engine);
         }
         return;
     }
@@ -204,10 +307,76 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
             post(scope, &f);
         }
     }
+    post_notes(scope, &mut e);
     let busy = e.busy();
+    let wants = e.wants_frame();
     drop(e);
     if busy {
         schedule_tick(scope.clone(), engine.clone());
+    }
+    if wants {
+        schedule_frame(scope, engine);
+    }
+}
+
+/// Post the renderer's notes (GPU connected, lost, failed) to the main thread's log.
+fn post_notes(scope: &DedicatedWorkerGlobalScope, e: &mut Engine) {
+    for n in std::mem::take(&mut e.facade.renderer.notes) {
+        let level = if n.contains("lost") || n.contains("failed") { bidcad_protocol::LogLevel::Warn } else { bidcad_protocol::LogLevel::Info };
+        if let Ok(msg) = to_js(&WorkerMessage::Log { level, message: n }) {
+            post(scope, &msg);
+        }
+    }
+}
+
+/// Draw on the next animation frame (once, however many messages ask), and keep drawing while
+/// the renderer wants frames.
+fn schedule_frame(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>) {
+    if FRAME_PENDING.with(|f| f.replace(true)) {
+        return;
+    }
+    let (s2, e2) = (scope.clone(), engine.clone());
+    let cb = Closure::once_into_js(move |now: JsValue| {
+        FRAME_PENDING.with(|f| f.set(false));
+        let now = now.as_f64().filter(|t| t.is_finite()).unwrap_or_else(crate::render::now_ms);
+        let again = match e2.try_borrow_mut() {
+            Ok(mut e) => {
+                let again = e.facade.frame(now);
+                post_notes(&s2, &mut e);
+                again
+            }
+            // A request is being answered: try on the next frame.
+            Err(_) => true,
+        };
+        if again {
+            schedule_frame(&s2, &e2);
+        }
+    });
+    if scope.request_animation_frame(cb.unchecked_ref()).is_err() {
+        let _ = scope.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 16);
+    }
+}
+
+/// The slow timer: moves on a renderer that waits for its GPU (retry delays, a lost device).
+fn start_poll_timer(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>) {
+    if POLL_TIMER.with(|t| t.replace(true)) {
+        return;
+    }
+    let (s2, e2) = (scope.clone(), Rc::downgrade(engine));
+    let tick = Closure::<dyn FnMut()>::new(move || {
+        let Some(engine) = e2.upgrade() else { return };
+        let due = engine.try_borrow().is_ok_and(|e| e.facade.renderer.needs_poll() || e.facade.renderer.lost_pending() || e.wants_frame());
+        if due {
+            if let Ok(mut e) = engine.try_borrow_mut() {
+                e.facade.frame(crate::render::now_ms());
+                post_notes(&s2, &mut e);
+            }
+            schedule_frame(&s2, &engine);
+        }
+    });
+    if scope.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), GPU_POLL_MS).is_ok() {
+        // The timer lives as long as the worker.
+        tick.forget();
     }
 }
 
@@ -242,7 +411,7 @@ pub fn start_worker() -> Result<(), JsValue> {
     scope.set_onmessage(Some(on.as_ref().unchecked_ref()));
     // The handler lives as long as the worker.
     on.forget();
-    let hello = Facade::<NoopRenderer>::hello();
+    let hello = Facade::<GpuRenderer>::hello();
     let ready = to_js(&WorkerMessage::Ready {
         protocol_version: hello.protocol_version,
         engine_version: hello.engine_version,

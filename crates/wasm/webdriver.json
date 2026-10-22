@@ -1,0 +1,5 @@
+{
+  "goog:chromeOptions": {
+    "args": ["--enable-unsafe-webgpu", "--enable-features=Vulkan,WebGPUService", "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader"]
+  }
+}

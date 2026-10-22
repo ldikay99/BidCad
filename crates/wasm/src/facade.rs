@@ -20,6 +20,8 @@ const CLICK_SLOP: f64 = 4.0;
 const MAX_CANVAS_PX: f64 = 100_000.0;
 /// Tracking tolerance in pixels (how close the cursor slides onto a tracking path).
 const TRACK_TOL_PX: f64 = 6.0;
+/// Two middle-button presses this close in time (ms) make a double click.
+const DOUBLE_CLICK_MS: f64 = 400.0;
 
 type Fallible<T> = Result<T, ErrorInfo>;
 
@@ -49,6 +51,8 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     press: Option<Press>,
     /// Middle-button pan in progress: the last pointer position.
     pan: Option<(f64, f64)>,
+    /// The last middle-button press (time, x, y): a second one soon after zooms to extents.
+    middle_click: Option<(f64, f64, f64)>,
     /// The cursor to report in this request's delta.
     cursor: Option<p::Cursor>,
     /// Errors to report in the next delta.
@@ -116,6 +120,7 @@ impl<R: Renderer> Facade<R> {
             dpr: 1.0,
             press: None,
             pan: None,
+            middle_click: None,
             cursor: None,
             errors: Vec::new(),
             theme: None,
@@ -158,7 +163,9 @@ impl<R: Renderer> Facade<R> {
         }
         let view = self.session.state().ok().map(|st| (st.uid, st.view()));
         let view_changed = view.is_some_and(|v| self.drawn_view.is_none_or(|d| d.0 != v.0 || d.1 != v.1));
-        if c.drawing || c.active.is_some() || view_changed {
+        // Selection (highlight, grips), prompt (grips, pick box) and settings (grid, lineweights)
+        // are drawn too.
+        if observable || view_changed {
             self.renderer.scene_changed(&self.session);
             self.drawn_view = view;
         }
@@ -202,6 +209,12 @@ impl<R: Renderer> Facade<R> {
     /// Whether the worker should pump [`Self::tick`] every frame.
     pub fn busy(&self) -> bool {
         self.session.lisp_busy()
+    }
+
+    /// One animation frame of the renderer (`now`: the frame's time in ms). Returns whether it
+    /// wants another one.
+    pub fn frame(&mut self, now: f64) -> bool {
+        self.renderer.frame(&self.session, now)
     }
 
     fn dispatch(&mut self, request: Request, bytes: Option<&[u8]>, out: &mut Option<Vec<u8>>) -> Fallible<ResultValue> {
@@ -563,6 +576,19 @@ impl<R: Renderer> Facade<R> {
             }
             p::PointerKind::Down => match e.button {
                 1 => {
+                    // A double click of the middle button zooms to the drawing's extents (the
+                    // desktop convention); a single press starts a pan.
+                    let double = self.middle_click.is_some_and(|(t, px0, py0)| {
+                        // Events without a time (0) never pair up.
+                        let dt = e.time - t;
+                        t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&dt) && (x - px0).hypot(y - py0) <= CLICK_SLOP
+                    });
+                    if double {
+                        self.middle_click = None;
+                        self.pan = None;
+                        return self.session.zoom_extents().map_err(engine_err);
+                    }
+                    self.middle_click = Some((e.time, x, y));
                     self.pan = Some((x, y));
                     return Ok(());
                 }

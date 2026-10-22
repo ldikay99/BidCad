@@ -23,6 +23,7 @@ bidcad-io = { path = "crates/io" }
 bidcad-engine = { path = "crates/engine" }
 bidcad-mcp = { path = "crates/mcp" }
 bidcad-protocol = { path = "crates/protocol" }
+bidcad-render-gpu = { path = "crates/render-gpu" }
 
 # foundation
 thiserror = "2.0.21"

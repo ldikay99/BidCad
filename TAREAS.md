@@ -45,13 +45,13 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet)
 
 ## Phase 3 — GPU renderer in the worker
-- [ ] P3.1 `bidcad-render-gpu` crate (MeshData, build_mesh, WGSL) — `gpu-renderer-engineer` (opus)
-- [ ] P3.2 wgpu on OffscreenCanvas, WebGPU + WebGL2, device loss, DPR, MSAA — `gpu-renderer-engineer` (opus)
-- [ ] P3.3 line/tri/quad pipelines, lineweights, dashes, wipeouts — `gpu-renderer-engineer` (opus)
-- [ ] P3.4 Stencil clipping for paper-space viewports, sheet rendering — `gpu-renderer-engineer` (opus)
-- [ ] P3.5 Overlays (grid, crosshair, osnap markers, tracking, grips, highlight, previews, drag) — `gpu-renderer-engineer` (opus)
+- [x] P3.1 `bidcad-render-gpu` crate (MeshData, build_mesh, WGSL) — `gpu-renderer-engineer` (opus) · done 2026-10-22
+- [x] P3.2 wgpu on OffscreenCanvas, WebGPU + WebGL2, device loss, DPR, MSAA — `gpu-renderer-engineer` (opus) · done 2026-10-22
+- [x] P3.3 line/tri/quad pipelines, lineweights, dashes, wipeouts — `gpu-renderer-engineer` (opus) · done 2026-10-22
+- [x] P3.4 Stencil clipping for paper-space viewports, sheet rendering — `gpu-renderer-engineer` (opus) · done 2026-10-22
+- [x] P3.5 Overlays (grid, crosshair, osnap markers, tracking, grips, highlight, previews, drag) — `gpu-renderer-engineer` (opus) · done 2026-10-22
 - [ ] P3.6 Rebuild scheduler (bands, LOD, incremental chunks, time slicing) — `performance-engineer` (opus)
-- [ ] P3.7 View navigation (ViewCube-equivalent, zoom controls) — `gpu-renderer-engineer` (opus)
+- [~] P3.7 View navigation (ViewCube-equivalent, zoom controls) — `gpu-renderer-engineer` (opus) · zoom/pan done; ViewCube/navigation bar pending
 - [ ] P3.8 Visual regression (tiny-skia goldens + Playwright screenshots) — `test-engineer` (sonnet)
 - [ ] P3.9 Performance targets verified — `performance-engineer` (opus)
 

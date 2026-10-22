@@ -23,6 +23,8 @@ mod bindings;
 pub use bindings::{Engine, start_worker};
 
 pub use facade::{Facade, Outcome};
+#[cfg(target_arch = "wasm32")]
+pub use render::GpuRenderer;
 pub use render::{NoopRenderer, Overlay, Renderer};
 
 /// The engine's version (the crate's).

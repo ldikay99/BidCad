@@ -1,0 +1,23 @@
+[package]
+name = "bidcad-render-gpu"
+description = "BidCad GPU renderer: display lists to wgpu meshes, the WGSL shader, overlays and the frame loop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-engine = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+# WebGPU in the browser with a WebGL2 fallback (one WGSL shader for both). No native backends:
+# the renderer only runs in the engine worker; native tests cover the pure mesh code.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
+
+[dev-dependencies]
+# Validates the shader for WebGPU and translates it to GLSL ES 3.0 (the WebGL2 path).
+naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }
+serde_json = { workspace = true }

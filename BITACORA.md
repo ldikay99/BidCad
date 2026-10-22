@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 12:37 -05 — Merge Phase 3: wgpu renderer in the engine worker
+- **What:** `bidcad-render-gpu` (MeshData/build_mesh/origin precision/chunking/wipeout breaks, WGSL line/tri/quad pipelines, 12 render layers, overlays: grid/axes, sheet + shadow, crosshair/pickbox, osnap markers, tracking vectors, grips, selection highlight, window/crossing rectangles, previews and drag via uniform transform, infinite lines), stencil clipping for paper-space viewports, MSAA ×4, WebGPU-first with WebGL2 fallback, device-loss recovery; GpuRenderer plugged into the wasm Engine with requestAnimationFrame scheduling and rest-delayed view rebuilds. Orchestrator: Biome excludes crates/ and xtask/.
+- **Agents / models:** gpu-renderer-engineer (opus).
+- **Tests / gate:** render-gpu 35, wasm 17 + 9 wasm-bindgen-tests in headless Chrome (WebGPU and WebGL2 readback not blank, device loss); nextest 1927; Playwright 51/51; gate GREEN. Frame times (software GPU, debug): 100k entities pan 0.12 ms median, first frame 133 ms.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 12:11 -05 — Merge P4.4/P4.5/P4.7/P4.9-local: workbench connected to the engine
 - **What:** Engine provider per mounted workbench (engine-client worker, per-instance Zustand store from StateDelta, recovery banner); canvas host (OffscreenCanvas transfer, DPR resize, coalesced pointer events, wheel zoom, middle-drag pan, focus model: typing goes to the command line, Space/Enter repeat, Esc cancel, right-click = Enter); command line (prompt with clickable keywords, virtualized history, AutoComplete over the registry, Up/Down recall, F2 history); status bar (live coordinates, mode toggles bound to engine settings with F-keys, layout tabs); local New/Open/Save/Save As DXF (File System Access API + fallbacks, drag & drop, dirty tabs, close prompt) and host-bridge load/save when embedded. Protocol fix: None serializes as null. Production build ships worker + wasm as hashed files. Orchestrator logging helper moved into `scripts/logbook.py`.
 - **Agents / models:** cad-interaction-engineer (opus).

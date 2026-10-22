@@ -2,7 +2,9 @@
 //! environment as production). Run with the wasm-bindgen test runner of the pinned version and a
 //! chromedriver matching the installed Chrome:
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER=~/.local/bin/chromedriver
-//! cargo test -p bidcad-wasm --target wasm32-unknown-unknown --test web`.
+//! cargo test -p bidcad-wasm --target wasm32-unknown-unknown --features test-hooks --test web`.
+//! `webdriver.json` (next to this crate's manifest) gives headless Chrome a software WebGPU
+//! adapter and software WebGL2, so both renderer backends run without a GPU.
 #![cfg(target_arch = "wasm32")]
 
 use bidcad_protocol::{ErrorCode, Response, ResultValue, WorkerMessage};
@@ -95,4 +97,223 @@ fn bad_requests_answer_with_errors() {
 fn hello_reports_the_protocol_version() {
     let h: bidcad_protocol::Hello = serde_wasm_bindgen::from_value(Engine::hello().unwrap()).unwrap();
     assert_eq!(h.protocol_version, bidcad_protocol::PROTOCOL_VERSION);
+}
+
+// ---------------- the GPU renderer ----------------
+
+fn now() -> f64 {
+    js_sys::global().unchecked_into::<web_sys::WorkerGlobalScope>().performance().map_or(0.0, |p| p.now())
+}
+
+async fn sleep(ms: i32) {
+    let p = js_sys::Promise::new(&mut |resolve, _| {
+        let scope = js_sys::global().unchecked_into::<web_sys::WorkerGlobalScope>();
+        let _ = scope.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(p).await;
+}
+
+fn stats(e: &Engine) -> String {
+    e.frame_stats().ok().and_then(|v| js_sys::JSON::stringify(&v).ok()).map(String::from).unwrap_or_default()
+}
+
+fn stat(e: &Engine, key: &str) -> f64 {
+    e.frame_stats().ok().and_then(|v| js_sys::Reflect::get(&v, &JsValue::from_str(key)).ok()).and_then(|v| v.as_f64()).unwrap_or(f64::NAN)
+}
+
+/// The engine's sample drawing as DXF bytes (made in code: synthetic, no third-party file).
+fn sample_dxf() -> Vec<u8> {
+    bidcad_io::write(&bidcad_engine::sample::default_sample(), "sample.dxf").unwrap()
+}
+
+/// A generated drawing of `n` entities: a grid of lines and circles.
+fn generated_dxf(n: usize) -> Vec<u8> {
+    use bidcad_engine::cmd::helpers::{circle, line};
+    use bidcad_engine::doc::{Common, Drawing, Space};
+    use bidcad_engine::geom::Vec2;
+    let mut d = Drawing::new_metric();
+    let side = (n as f64).sqrt().ceil() as usize;
+    for i in 0..n {
+        let (x, y) = ((i % side) as f64 * 10.0, (i / side) as f64 * 10.0);
+        let kind = if i % 4 == 0 { circle(Vec2::new(x + 5.0, y + 5.0), 3.0) } else { line(Vec2::new(x, y), Vec2::new(x + 8.0, y + 6.0)) };
+        d.add(&Space::Model, Common::default(), kind).unwrap();
+    }
+    bidcad_io::write(&d, "generated.dxf").unwrap()
+}
+
+/// An engine drawing into a `w` x `h` offscreen canvas, connected to the GPU.
+async fn engine_with_canvas(w: u32, h: u32, webgl: bool) -> (Engine, web_sys::OffscreenCanvas) {
+    let mut e = Engine::new();
+    let canvas = web_sys::OffscreenCanvas::new(w, h).unwrap();
+    e.configure_gpu(webgl, true);
+    e.attach_canvas(canvas.clone());
+    ok(&mut e, &format!(r#"{{"id": 1, "method": "input.resize", "params": {{"width": {w}, "height": {h}, "dpr": 1}}}}"#));
+    // A software GPU (SwiftShader in headless Chrome) may still be busy with an earlier test's
+    // frames: wait up to half a minute.
+    for _ in 0..3000 {
+        if e.gpu_ready() {
+            break;
+        }
+        e.render_frame(now());
+        sleep(10).await;
+    }
+    assert!(e.gpu_ready(), "no GPU: {}", stats(&e));
+    (e, canvas)
+}
+
+/// Pixels of the canvas's current image that differ from `bg`.
+fn painted_pixels(canvas: &web_sys::OffscreenCanvas, bg: [u8; 3]) -> usize {
+    let (w, h) = (canvas.width(), canvas.height());
+    let bitmap = canvas.transfer_to_image_bitmap().unwrap();
+    let probe = web_sys::OffscreenCanvas::new(w, h).unwrap();
+    let ctx: web_sys::OffscreenCanvasRenderingContext2d = probe.get_context("2d").unwrap().unwrap().unchecked_into();
+    ctx.draw_image_with_image_bitmap(&bitmap, 0.0, 0.0).unwrap();
+    let data = ctx.get_image_data(0.0, 0.0, f64::from(w), f64::from(h)).unwrap().data();
+    data.as_chunks::<4>().0.iter().filter(|p| p.iter().zip(bg).any(|(a, b)| a.abs_diff(b) > 24)).count()
+}
+
+const DARK_BG: [u8; 3] = [0x22, 0x28, 0x2f];
+
+#[wasm_bindgen_test]
+async fn renders_the_sample_drawing_into_an_offscreen_canvas() {
+    let (mut e, canvas) = engine_with_canvas(320, 240, false).await;
+    let (r, _) = send(&mut e, r#"{"id": 2, "method": "doc.open", "params": {"name": "sample.dxf"}}"#, Some(sample_dxf()));
+    assert!(r.err.is_none(), "{:?}", r.err);
+    ok(&mut e, r#"{"id": 3, "method": "view.zoomExtents"}"#);
+    assert!(e.wants_frame(), "opening and zooming ask for a frame");
+    e.render_frame(now());
+    assert!(stat(&e, "frames") >= 1.0 && stat(&e, "prims") > 10.0, "{}", stats(&e));
+    let n = painted_pixels(&canvas, DARK_BG);
+    assert!(n > 500, "the canvas shows the drawing: {n} pixels painted; {}", stats(&e));
+    // Nothing changed: no frame wanted.
+    assert!(!e.wants_frame());
+    // A pan only moves the uniform: no rebuild.
+    let builds = stat(&e, "listBuilds");
+    ok(&mut e, r#"{"id": 4, "method": "view.pan", "params": {"dx": 12, "dy": -7}}"#);
+    assert!(e.wants_frame());
+    e.render_frame(now());
+    assert_eq!(stat(&e, "listBuilds"), builds);
+}
+
+#[wasm_bindgen_test]
+async fn renders_with_webgl2_when_asked() {
+    let (mut e, canvas) = engine_with_canvas(240, 180, true).await;
+    send(&mut e, r#"{"id": 2, "method": "doc.open", "params": {"name": "sample.dxf"}}"#, Some(sample_dxf()));
+    ok(&mut e, r#"{"id": 3, "method": "view.zoomExtents"}"#);
+    e.render_frame(now());
+    assert!(stats(&e).contains(r#""backend":"webgl2""#), "{}", stats(&e));
+    assert!(painted_pixels(&canvas, DARK_BG) > 300, "{}", stats(&e));
+}
+
+#[wasm_bindgen_test]
+async fn wheel_zoom_and_middle_drag_pan_redraw_at_once() {
+    let (mut e, _canvas) = engine_with_canvas(320, 240, false).await;
+    send(&mut e, r#"{"id": 2, "method": "doc.open", "params": {"name": "sample.dxf"}}"#, Some(sample_dxf()));
+    ok(&mut e, r#"{"id": 3, "method": "view.zoomExtents"}"#);
+    e.render_frame(now());
+    let frames = stat(&e, "frames");
+    ok(&mut e, r#"{"id": 4, "method": "input.wheel", "params": {"x": 100, "y": 80, "deltaX": 0, "deltaY": -100, "deltaMode": 0}}"#);
+    assert!(e.wants_frame(), "a wheel zoom asks for a frame");
+    e.render_frame(now());
+    ok(&mut e, r#"{"id": 5, "method": "input.pointer", "params": {"kind": "down", "x": 100, "y": 80, "button": 1, "buttons": 4, "time": 1}}"#);
+    ok(&mut e, r#"{"id": 6, "method": "input.pointer", "params": {"kind": "move", "x": 140, "y": 90, "button": -1, "buttons": 4, "time": 2}}"#);
+    assert!(e.wants_frame(), "a middle-drag pan asks for a frame");
+    e.render_frame(now());
+    assert_eq!(stat(&e, "frames"), frames + 2.0);
+}
+
+#[cfg(feature = "test-hooks")]
+#[wasm_bindgen_test]
+async fn a_lost_device_is_recovered() {
+    let (mut e, canvas) = engine_with_canvas(200, 150, false).await;
+    send(&mut e, r#"{"id": 2, "method": "doc.open", "params": {"name": "sample.dxf"}}"#, Some(sample_dxf()));
+    ok(&mut e, r#"{"id": 3, "method": "view.zoomExtents"}"#);
+    e.render_frame(now());
+    let before = stat(&e, "frames");
+    e.lose_gpu();
+    // The loss is reported asynchronously; frames notice it and reconnect.
+    let mut recovered = false;
+    for _ in 0..600 {
+        e.render_frame(now());
+        if e.gpu_ready() && stat(&e, "frames") > before && !e.wants_frame() {
+            recovered = true;
+            break;
+        }
+        sleep(10).await;
+    }
+    assert!(recovered, "{} {:?}", stats(&e), e.take_notes());
+    e.invalidate();
+    e.render_frame(now());
+    assert!(painted_pixels(&canvas, DARK_BG) > 200, "drawn again after recovery: {}", stats(&e));
+}
+
+/// Frame-time and rebuild numbers (printed to the console).
+#[wasm_bindgen_test]
+async fn frame_times_on_the_sample_and_a_generated_100k_drawing() {
+    for (name, bytes) in [("sample", sample_dxf()), ("generated-100k", generated_dxf(100_000))] {
+        let (mut e, _canvas) = engine_with_canvas(1280, 800, false).await;
+        let t = now();
+        let (r, _) = send(&mut e, &format!(r#"{{"id": 2, "method": "doc.open", "params": {{"name": "{name}.dxf"}}}}"#), Some(bytes));
+        assert!(r.err.is_none(), "{:?}", r.err);
+        ok(&mut e, r#"{"id": 3, "method": "view.zoomExtents"}"#);
+        let open_ms = now() - t;
+        let t = now();
+        e.render_frame(now());
+        let first_ms = now() - t;
+        let (build, mesh, upload) = (stat(&e, "buildMs"), stat(&e, "meshMs"), stat(&e, "uploadMs"));
+        // Pans: uniforms only.
+        let mut pan = Vec::new();
+        for i in 0..60 {
+            ok(&mut e, &format!(r#"{{"id": {}, "method": "view.pan", "params": {{"dx": 3, "dy": 1}}}}"#, 10 + i));
+            let t = now();
+            e.render_frame(now());
+            pan.push(now() - t);
+        }
+        // Pointer moves: crosshair, hover pick and overlays.
+        let mut hover = Vec::new();
+        for i in 0..60 {
+            let x = 200 + i * 5;
+            ok(
+                &mut e,
+                &format!(
+                    r#"{{"id": {}, "method": "input.pointer", "params": {{"kind": "move", "x": {x}, "y": 300, "button": -1, "buttons": 0, "time": {i}}}}}"#,
+                    100 + i
+                ),
+            );
+            let t = now();
+            e.render_frame(now());
+            hover.push(now() - t);
+        }
+        // A zoom into another band, rebuilt once the view rests.
+        ok(&mut e, r#"{"id": 300, "method": "view.zoom", "params": {"factor": 4}}"#);
+        e.render_frame(now());
+        sleep(150).await;
+        let t = now();
+        e.render_frame(now());
+        let rezoom_ms = now() - t;
+        let rebuild = stat(&e, "buildMs");
+        // An edit: rebuilt at once. (The pointer leaves first: picking right after an edit of a
+        // large drawing hits an engine spatial-index bug, reported separately.)
+        ok(&mut e, r#"{"id": 299, "method": "input.pointer", "params": {"kind": "leave", "x": 0, "y": 0}}"#);
+        ok(&mut e, r#"{"id": 301, "method": "cmd.line", "params": {"text": "circle 0,0 5"}}"#);
+        let t = now();
+        e.render_frame(now());
+        let edit_ms = now() - t;
+        let med = |v: &[f64]| {
+            let mut s = v.to_vec();
+            s.sort_by(f64::total_cmp);
+            s.get(s.len() / 2).copied().unwrap_or(f64::NAN)
+        };
+        let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+        wasm_bindgen_test::console_log!(
+            "FRAMES {name}: prims {} verts {} | open {open_ms:.1} ms | first frame {first_ms:.1} ms (build {build:.1}, mesh {mesh:.1}, upload {upload:.1}) | pan median {:.2} ms max {:.2} | pointer median {:.2} ms max {:.2} | zoom-band rebuild frame {rezoom_ms:.1} ms (build {rebuild:.1}) | edit frame {edit_ms:.1} ms | {}",
+            stat(&e, "prims"),
+            stat(&e, "verts"),
+            med(&pan),
+            max(&pan),
+            med(&hover),
+            max(&hover),
+            stats(&e)
+        );
+    }
 }

@@ -9,6 +9,8 @@
       "!**/*.md",
       "!scripts",
       "!docker",
+      "!crates",
+      "!xtask",
       "!**/*.yaml",
       "!**/*.yml",
       "!**/dist",

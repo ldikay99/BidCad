@@ -260,6 +260,70 @@ fn wheel_zoom_and_pan_change_the_view() {
     assert!(f.renderer.scene_changes > 0);
 }
 
+fn timed(kind: p::PointerKind, x: f64, y: f64, button: i16, time: f64) -> Request {
+    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time })
+}
+
+fn view(f: &mut Facade) -> p::View {
+    match ok(f, Request::ViewGet).0 {
+        ResultValue::View(v) => v,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The drawing point under CSS pixel (`x`, `y`) of view `v`.
+fn under(v: &p::View, x: f64, y: f64) -> (f64, f64) {
+    let px = v.height / v.viewport_height;
+    (v.center.x + (x - v.viewport_width / 2.0) * px, v.center.y - (y - v.viewport_height / 2.0) * px)
+}
+
+#[test]
+fn navigation_keeps_the_point_under_the_cursor_and_redraws_each_step() {
+    let mut f = Facade::default();
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }));
+    ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(10.0, 20.0), height: 60.0 }));
+    // Wheel zoom about the cursor: the drawing point under it stays put.
+    let v0 = view(&mut f);
+    let before = under(&v0, 600.0, 150.0);
+    let scenes = f.renderer.scene_changes;
+    let wheel = |dy: f64| {
+        Request::InputWheel(p::WheelEvent { x: 600.0, y: 150.0, delta_x: 0.0, delta_y: dy, delta_mode: 0, modifiers: p::Modifiers::default() })
+    };
+    ok(&mut f, wheel(-120.0));
+    assert!(f.renderer.scene_changes > scenes, "a wheel step redraws at once");
+    let v1 = view(&mut f);
+    assert!(v1.height < v0.height);
+    let after = under(&v1, 600.0, 150.0);
+    assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9, "{before:?} {after:?}");
+    ok(&mut f, wheel(120.0));
+    let v2 = view(&mut f);
+    assert!((v2.height - v0.height).abs() < 1e-9 * v0.height, "zooming back out returns to the same height");
+    // Middle-drag pan: the point under the cursor follows it exactly.
+    let grab = under(&v2, 300.0, 300.0);
+    ok(&mut f, timed(p::PointerKind::Down, 300.0, 300.0, 1, 1000.0));
+    let scenes = f.renderer.scene_changes;
+    ok(&mut f, timed(p::PointerKind::Move, 350.0, 280.0, -1, 1016.0));
+    assert!(f.renderer.scene_changes > scenes, "each pan step redraws at once");
+    ok(&mut f, timed(p::PointerKind::Move, 420.0, 260.0, -1, 1032.0));
+    ok(&mut f, timed(p::PointerKind::Up, 420.0, 260.0, 1, 1048.0));
+    let v3 = view(&mut f);
+    let now_under = under(&v3, 420.0, 260.0);
+    assert!((now_under.0 - grab.0).abs() < 1e-9 && (now_under.1 - grab.1).abs() < 1e-9, "{grab:?} {now_under:?}");
+    // A double click of the middle button zooms to the extents.
+    ok(&mut f, exec("circle", json!({"center": [500, 500], "radius": 2})));
+    ok(&mut f, timed(p::PointerKind::Down, 100.0, 100.0, 1, 5000.0));
+    ok(&mut f, timed(p::PointerKind::Up, 100.0, 100.0, 1, 5050.0));
+    ok(&mut f, timed(p::PointerKind::Down, 101.0, 100.0, 1, 5200.0));
+    let v4 = view(&mut f);
+    assert!((v4.center.x - 500.0).abs() < 1e-6 && (v4.center.y - 500.0).abs() < 1e-6, "{v4:?}");
+    // Two presses far apart in time stay pans.
+    ok(&mut f, timed(p::PointerKind::Up, 101.0, 100.0, 1, 5210.0));
+    ok(&mut f, timed(p::PointerKind::Down, 100.0, 100.0, 1, 9000.0));
+    ok(&mut f, timed(p::PointerKind::Up, 100.0, 100.0, 1, 9010.0));
+    ok(&mut f, timed(p::PointerKind::Down, 100.0, 100.0, 1, 9800.0));
+    assert_eq!(view(&mut f).center, v4.center);
+}
+
 #[test]
 fn selection_entities_and_tables_queries() {
     let mut f = Facade::default();
