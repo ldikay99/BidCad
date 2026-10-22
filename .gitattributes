@@ -1,0 +1,29 @@
+# Normalise line endings: LF in the repository and in checkouts (the repo lives on an NTFS disk; never CRLF).
+* text=auto eol=lf
+
+# Binary assets: never normalised, never diffed as text
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+*.wasm binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.otf  binary
+*.dwg  binary
+*.pdf  binary
+*.zip  binary
+*.gz   binary
+
+# Shell scripts and Windows-hostile formats must stay LF
+*.sh   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+
+# Generated files: collapsed in diffs and excluded from language statistics
+packages/protocol/**    linguist-generated=true
+packages/api-client/**  linguist-generated=true
+pnpm-lock.yaml          linguist-generated=true

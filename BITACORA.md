@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 07:49 -05 — Merge W1-devops: services stack, dev script, editor/git attributes
+- **What:** docker/compose.yaml (services only: postgres 18.6-alpine and mailpit v1.31.6, pinned by digest, labelled, read-only roots, restart no, 127.0.0.1 ports 47332/47325/47326), .env.example, scripts/dev.sh (ports, services up/down/status/logs/reset, server, web, all, stop with pid ledger), cleanup.sh calls dev.sh stop, .editorconfig, .gitattributes, docs/dev-setup.md.
+- **Agents / models:** devops-engineer (sonnet).
+- **Tests / gate:** agent: shellcheck clean, test-scope scripts, live stack test (psql select version → PostgreSQL 18.6; mail UI 200; labelled teardown verified). Orchestrator: gate GREEN.
+- **Commit / push:** squash-applied onto main and pushed.
+- **Cleanup:** agent worktree and branch removed; no labelled containers left.
+
 ### 2026-10-22 07:48 -05 — Owner rules R-25…R-32; licence; private remote
 - **What:** Recorded R-25 (no third-party credits or licence notices), R-26 (no AI credits), R-27 (`.claude/` committed; repo private), R-28 (short commit titles/descriptions with date and time), R-29 (no commercial CAD product references), R-30 (local testing first, no hosting), R-31 (strong proprietary licence), R-32 (owner git identity, private remote) and D-10…D-13. Removed every third-party licence file from downloaded skills and the evaluation scripts that depended on an AI vendor SDK; rewrote plan/skills/agents accordingly; added root `LICENSE` (BidCad Proprietary License). Rewrote local history to remove AI credit lines from commit messages. Created the private GitHub repository and pushed.
 - **Agents / models:** running W1 agents informed of the new rules.

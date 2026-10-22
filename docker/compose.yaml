@@ -1,0 +1,76 @@
+# BidCad development services (REGLAS R-22, D-07, D-08): services only. BidCad's own apps run natively on the host.
+#
+# Run through `bash scripts/dev.sh services up|down|status|logs|reset`, which supplies
+#   docker compose -p bidcad -f docker/compose.yaml --env-file .env
+# Every container, volume and network carries com.bidcad.project=bidcad; cleanup prunes by that label only.
+# All published ports bind 127.0.0.1 only.
+name: bidcad
+
+x-bidcad-labels: &bidcad-labels
+  com.bidcad.project: bidcad
+
+services:
+  postgres:
+    # postgres 18.6 (alpine), pinned by tag + multi-arch index digest
+    image: postgres:18.6-alpine@sha256:83148c0bc09eac4d598b70a61e1404d0212b76c95c504bfd6c81a4c59ec91792
+    container_name: bidcad-postgres
+    labels:
+      <<: *bidcad-labels
+      com.bidcad.service: postgres
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bidcad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bidcad_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-bidcad}
+    ports:
+      - "127.0.0.1:${BIDCAD_PG_PORT:-47332}:5432"
+    volumes:
+      # PostgreSQL 18+ images keep the cluster in a versioned subdirectory of /var/lib/postgresql.
+      - pgdata:/var/lib/postgresql
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  mailpit:
+    # mailpit v1.31.6, pinned by tag + multi-arch index digest. Messages are kept in memory only.
+    image: axllent/mailpit:v1.31.6@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+    container_name: bidcad-mailpit
+    labels:
+      <<: *bidcad-labels
+      com.bidcad.service: mailpit
+    restart: "no"
+    ports:
+      - "127.0.0.1:${BIDCAD_SMTP_PORT:-47325}:1025"
+      - "127.0.0.1:${BIDCAD_MAIL_UI_PORT:-47326}:8025"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 2s
+
+volumes:
+  pgdata:
+    name: bidcad-pgdata
+    labels:
+      <<: *bidcad-labels
+
+networks:
+  default:
+    name: bidcad-net
+    labels:
+      <<: *bidcad-labels

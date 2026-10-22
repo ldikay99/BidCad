@@ -47,16 +47,20 @@ report_resources() {
 
 kill_list() { # kill_list <pid...> : TERM, wait, KILL
   local p; [[ $# -gt 0 ]] || return 0
-  for p in "$@"; do kill -TERM "$p" 2>/dev/null && say "   TERM $p ($(ps -o args= -p "$p" 2>/dev/null | cut -c1-80))" || true; done
+  for p in "$@"; do
+    if kill -TERM "$p" 2>/dev/null; then say "   TERM $p ($(ps -o args= -p "$p" 2>/dev/null | cut -c1-80))"; fi
+  done
   sleep 2
-  for p in "$@"; do kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null && say "   KILL $p" || true; done
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null; then say "   KILL $p"; fi
+  done
 }
 
 reap_zombies() { # signal parents of zombies we own (same user) so they reap them
   local z; z="$(zombies)"; [[ -z "$z" ]] && return 0
   say "== zombies"; say "$z" | sed 's/^/   /'
   awk '{print $2}' <<<"$z" | sort -u | while read -r ppid; do
-    [[ "$(ps -o user= -p "$ppid" 2>/dev/null)" == "$USER" ]] && kill -CHLD "$ppid" 2>/dev/null && say "   SIGCHLD -> parent $ppid" || true
+    if [[ "$(ps -o user= -p "$ppid" 2>/dev/null)" == "$USER" ]] && kill -CHLD "$ppid" 2>/dev/null; then say "   SIGCHLD -> parent $ppid"; fi
   done
 }
 
@@ -119,11 +123,18 @@ mode_agent() {
 
 mode_gate() {
   mode_agent gate
+  if [[ -f "$CACHE/work/dev/pids" ]]; then
+    say "== dev processes (scripts/dev.sh ledger)"
+    bash "$ROOT/scripts/dev.sh" stop 2>&1 | sed 's/^/   /' || true
+  fi
   say "== labelled docker resources"
-  local c; c="$(docker_labelled ps | awk '{print $1}')"
-  [[ -n "$c" ]] && { docker rm -f $c >/dev/null && say "   removed containers: $(echo $c)"; }
-  local v; v="$(docker_labelled volumes)"; [[ -n "$v" ]] && { docker volume rm $v >/dev/null && say "   removed volumes: $(echo $v)"; }
-  local n; n="$(docker_labelled networks)"; [[ -n "$n" ]] && { docker network rm $n >/dev/null && say "   removed networks: $(echo $n)"; }
+  local ids=()
+  mapfile -t ids < <(docker_labelled ps | awk '{print $1}')
+  if [[ ${#ids[@]} -gt 0 ]]; then docker rm -f "${ids[@]}" >/dev/null && say "   removed containers: ${ids[*]}"; fi
+  mapfile -t ids < <(docker_labelled volumes)
+  if [[ ${#ids[@]} -gt 0 ]]; then docker volume rm "${ids[@]}" >/dev/null && say "   removed volumes: ${ids[*]}"; fi
+  mapfile -t ids < <(docker_labelled networks)
+  if [[ ${#ids[@]} -gt 0 ]]; then docker network rm "${ids[@]}" >/dev/null && say "   removed networks: ${ids[*]}"; fi
   if have pnpm && [[ -f "$ROOT/pnpm-workspace.yaml" ]]; then say "== pnpm store prune"; pnpm store prune 2>&1 | tail -1 | sed 's/^/   /'; fi
   reap_zombies
   report_resources
