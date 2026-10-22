@@ -42,7 +42,7 @@ pub struct Prompt {
     /// The grip this prompt stretches.
     pub grip: Option<GripRef>,
     pub picker: Option<Picker>,
-    /// Show the message as written (an AutoLISP prompt).
+    /// Show the message as written (a LISP prompt).
     pub raw: bool,
     /// The prompt asks for a distance from `base`.
     pub distance: bool,

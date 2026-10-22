@@ -147,7 +147,7 @@ impl<R: Renderer> Facade<R> {
         Outcome { response: p::Response { id, ok, err, delta }, bytes: out_bytes }
     }
 
-    /// A delta of what changed since the last one (unsolicited events: timers, AutoLISP).
+    /// A delta of what changed since the last one (unsolicited events: timers, LISP).
     pub fn delta(&mut self) -> StateDelta {
         let c = self.tracker.collect(&mut self.session);
         let observable = c.drawing
@@ -194,7 +194,7 @@ impl<R: Renderer> Facade<R> {
         hooks::take_deliveries()
     }
 
-    /// One animation frame: pump a running AutoLISP routine. Returns a delta when anything
+    /// One animation frame: pump a running LISP routine. Returns a delta when anything
     /// changed; `busy` tells the worker whether to keep ticking.
     pub fn tick(&mut self) -> (Option<StateDelta>, bool) {
         if !self.session.lisp_busy() {

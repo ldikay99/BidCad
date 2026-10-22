@@ -9,6 +9,15 @@
 //! came from a command, an interactive prompt mid-command, undo/redo or a script. Undoing back to
 //! a cached state reuses its index.
 //!
+//! Each store chunk gets its own R-tree, bulk-loaded once and never mutated afterwards; an edit
+//! rebuilds only the trees of the chunks it touched, plus a small top-level tree over the chunk
+//! envelopes (one item per chunk) that is bulk-loaded on every build. Trees are never patched with incremental
+//! inserts or removals: the tree library's bulk loader produces leaves at different depths, and
+//! its R* insertion (forced reinsertion) assumes a balanced tree, so mixing the two panics
+//! inside the library. Bounds that are not finite are never handed to the tree either (its
+//! sorting compares coordinates with `partial_cmp(..).unwrap()`); those entities are kept in a
+//! side list and offered as candidates to every query instead.
+//!
 //! Queries return candidates in draw order; callers then run exactly the same tests as the
 //! brute-force scan, so results are identical (see the parity tests).
 
@@ -18,54 +27,70 @@ use std::sync::{Arc, Mutex};
 use bidcad_doc::{Block, DimStyle, Drawing, Entity, EntityKind, EntityStore, Space, entity_bounds};
 use bidcad_geom::Bounds2;
 use rstar::primitives::{GeomWithData, Rectangle};
-use rstar::{AABB, RTree};
+use rstar::{AABB, Envelope, RTree, RTreeObject};
 
 /// Spaces with fewer entities than this are scanned directly (building an index costs more).
 pub const MIN_INDEXED: usize = 256;
 /// Indexes kept alive (open drawings × spaces, plus a few undo states).
 const CACHE_SIZE: usize = 4;
 
-/// Tree items carry (chunk serial, index within the chunk); draw indices are derived at query
-/// time so inserting or removing entities never invalidates other chunks' items.
-type Item = GeomWithData<Rectangle<[f64; 2]>, (u32, u32)>;
+/// Tree items carry the entity's index within its chunk; draw indices are derived at query time
+/// (chunk offset + local index) so editing one chunk never invalidates another chunk's tree.
+type Item = GeomWithData<Rectangle<[f64; 2]>, u32>;
 
-static NEXT_SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+/// Whether the tree may hold these bounds: non-empty, finite corners and a finite extent (so no
+/// arithmetic inside the tree can produce NaN).
+fn indexable(b: &Bounds2) -> bool {
+    !b.is_empty() && b.min.is_finite() && b.max.is_finite() && b.width().is_finite() && b.height().is_finite()
+}
 
-/// One store chunk's entities and bounds, shared between successive indexes while unchanged.
+/// One store chunk's entities, bounds and R-tree, shared between successive indexes while the
+/// chunk is unchanged.
 struct ChunkIx {
-    serial: u32,
     key: usize,
     ents: Vec<Arc<Entity>>,
     bounds: Vec<Bounds2>,
-    /// Local indices of xlines and rays (unbounded; always candidates for pick and crossing).
+    /// Bulk-loaded once; never mutated (see the module docs).
+    tree: RTree<Item>,
+    /// Union of the indexed bounds (`None` when the tree is empty).
+    env: Option<AABB<[f64; 2]>>,
+    /// Local indices of xlines and rays (unbounded; candidates for pick and crossing).
     infinite: Vec<u32>,
+    /// Local indices of entities whose bounds are not empty but not finite either: never in the
+    /// tree, always candidates (the callers' own tests decide, exactly as in a full scan).
+    unindexed: Vec<u32>,
 }
 
 impl ChunkIx {
     fn build(d: &Drawing, key: usize, items: &[Arc<Entity>]) -> ChunkIx {
         let mut infinite = Vec::new();
-        let bounds = items
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                if matches!(e.kind, EntityKind::XLine(_) | EntityKind::Ray(_)) {
-                    infinite.push(u32::try_from(i).unwrap_or(u32::MAX));
-                }
-                entity_bounds(d, e, 0)
-            })
-            .collect();
-        let serial = NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ChunkIx { serial, key, ents: items.to_vec(), bounds, infinite }
-    }
-    fn items(&self) -> impl Iterator<Item = Item> + '_ {
-        self.bounds.iter().enumerate().filter(|(_, b)| !b.is_empty()).map(|(i, b)| {
-            GeomWithData::new(Rectangle::from_corners([b.min.x, b.min.y], [b.max.x, b.max.y]), (self.serial, u32::try_from(i).unwrap_or(u32::MAX)))
-        })
+        let mut unindexed = Vec::new();
+        let mut tree_items = Vec::with_capacity(items.len());
+        let mut bounds = Vec::with_capacity(items.len());
+        for (i, e) in items.iter().enumerate() {
+            let Ok(local) = u32::try_from(i) else { break };
+            if matches!(e.kind, EntityKind::XLine(_) | EntityKind::Ray(_)) {
+                infinite.push(local);
+            }
+            let b = entity_bounds(d, e, 0);
+            if indexable(&b) {
+                tree_items.push(GeomWithData::new(Rectangle::from_corners([b.min.x, b.min.y], [b.max.x, b.max.y]), local));
+            } else if !b.is_empty() {
+                unindexed.push(local);
+            }
+            bounds.push(b);
+        }
+        let env = tree_items.iter().map(|it| it.envelope()).reduce(|mut a, b| {
+            a.merge(&b);
+            a
+        });
+        let ents = items.get(..bounds.len()).unwrap_or(items).to_vec();
+        ChunkIx { key, ents, bounds, tree: RTree::bulk_load(tree_items), env, infinite, unindexed }
     }
 }
 
-/// An R-tree over one space's entity bounds. Built incrementally from the previous index: only
-/// store chunks that changed are re-measured and patched into the tree.
+/// An R-tree per store chunk over one space's entity bounds. Built incrementally from the
+/// previous index: only store chunks that changed are re-measured and get a new tree.
 pub struct SpatialIndex {
     store: EntityStore,
     blocks: BTreeMap<String, Arc<Block>>,
@@ -77,11 +102,13 @@ pub struct SpatialIndex {
     hidden_layers: Vec<String>,
     /// (draw index of the chunk's first entity, chunk), in draw order.
     chunks: Vec<(u32, Arc<ChunkIx>)>,
-    /// Chunk serial → draw offset.
-    offsets: std::collections::HashMap<u32, u32>,
-    tree: RTree<Item>,
+    /// Chunk envelopes → position in `chunks`; bulk-loaded on every build (a few hundred items at
+    /// most) and never mutated.
+    top: RTree<Item>,
     /// Draw indices of xlines and rays.
     infinite: Vec<u32>,
+    /// Draw indices of entities with non-finite bounds (always candidates).
+    unindexed: Vec<u32>,
     len: usize,
 }
 
@@ -100,52 +127,33 @@ impl SpatialIndex {
         Self::build_from(d, store, None)
     }
 
-    /// Build, reusing `prev` for chunks the two stores share (only when the bounds context —
-    /// blocks, dimension styles, DIMSCALE, hidden layers — is the same).
+    /// Build, reusing `prev`'s per-chunk trees for chunks the two stores share (only when the
+    /// bounds context — blocks, dimension styles, DIMSCALE, hidden layers — is the same).
     fn build_from(d: &Drawing, store: &EntityStore, prev: Option<&SpatialIndex>) -> SpatialIndex {
         let prev = prev.filter(|p| p.same_context(d));
         let old: std::collections::HashMap<usize, Arc<ChunkIx>> =
             prev.map(|p| p.chunks.iter().map(|(_, c)| (c.key, c.clone())).collect()).unwrap_or_default();
         let mut chunks = Vec::new();
-        let mut fresh = Vec::new();
-        let mut kept = std::collections::HashSet::new();
         let mut offset = 0u32;
         for (key, items) in store.chunk_slices() {
             let c = match old.get(&key) {
-                Some(c) if c.ents.len() == items.len() => {
-                    kept.insert(c.serial);
-                    c.clone()
-                }
-                _ => {
-                    let c = Arc::new(ChunkIx::build(d, key, items));
-                    fresh.push(c.clone());
-                    c
-                }
+                Some(c) if c.ents.len() == items.len() => c.clone(),
+                _ => Arc::new(ChunkIx::build(d, key, items)),
             };
             let n = u32::try_from(c.ents.len()).unwrap_or(u32::MAX);
             chunks.push((offset, c));
             offset = offset.saturating_add(n);
         }
-        // Patch the previous tree when most of it survives; otherwise bulk-load.
-        let tree = match prev {
-            Some(p) if kept.len() * 2 >= chunks.len().max(1) => {
-                let mut tree = p.tree.clone();
-                for (_, c) in p.chunks.iter().filter(|(_, c)| !kept.contains(&c.serial)) {
-                    for it in c.items() {
-                        tree.remove(&it);
-                    }
-                }
-                for c in &fresh {
-                    for it in c.items() {
-                        tree.insert(it);
-                    }
-                }
-                tree
-            }
-            _ => RTree::bulk_load(chunks.iter().flat_map(|(_, c)| c.items()).collect()),
-        };
-        let offsets = chunks.iter().map(|(off, c)| (c.serial, *off)).collect();
-        let infinite = chunks.iter().flat_map(|(off, c)| c.infinite.iter().map(move |i| off + i)).collect();
+        let shifted = |off: u32, local: &[u32]| local.iter().map(move |i| off.saturating_add(*i)).collect::<Vec<_>>();
+        let infinite = chunks.iter().flat_map(|(off, c)| shifted(*off, &c.infinite)).collect();
+        let unindexed = chunks.iter().flat_map(|(off, c)| shifted(*off, &c.unindexed)).collect();
+        let top = RTree::bulk_load(
+            chunks
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, (_, c))| Some(GeomWithData::new(Rectangle::from_aabb(c.env?), u32::try_from(pos).ok()?)))
+                .collect(),
+        );
         SpatialIndex {
             store: store.clone(),
             blocks: d.blocks.clone(),
@@ -154,10 +162,10 @@ impl SpatialIndex {
             anno: anno_key(d),
             hidden_layers: hidden_layers(d).map(str::to_owned).collect(),
             chunks,
-            offsets,
-            tree,
+            top,
             infinite,
-            len: offset as usize,
+            unindexed,
+            len: usize::try_from(offset).unwrap_or(usize::MAX),
         }
     }
 
@@ -183,7 +191,8 @@ impl SpatialIndex {
     fn locate(&self, i: u32) -> Option<(&ChunkIx, usize)> {
         let pos = self.chunks.partition_point(|(off, _)| *off <= i).checked_sub(1)?;
         let (off, c) = self.chunks.get(pos)?;
-        Some((c, (i - off) as usize))
+        let local = usize::try_from(i.checked_sub(*off)?).ok()?;
+        Some((c, local))
     }
     /// The entity at draw index `i`.
     pub fn entity(&self, i: u32) -> Option<&Arc<Entity>> {
@@ -196,21 +205,31 @@ impl SpatialIndex {
     }
 
     /// Draw indices (ascending) of entities whose bounds touch `b`, optionally with the infinite
-    /// lines. Returns `None` for a non-finite query box (callers fall back to a full scan).
+    /// lines. Entities with non-finite bounds are always included. Returns `None` for a
+    /// non-finite query box (callers fall back to a full scan).
     pub fn query(&self, b: &Bounds2, with_infinite: bool) -> Option<Vec<u32>> {
+        let mut out: Vec<u32> = self.unindexed.clone();
+        if with_infinite {
+            out.extend_from_slice(&self.infinite);
+        }
         if b.is_empty() {
-            return Some(if with_infinite { self.infinite.clone() } else { Vec::new() });
+            out.sort_unstable();
+            out.dedup();
+            return Some(out);
         }
         if !(b.min.is_finite() && b.max.is_finite()) {
             return None;
         }
         // Pad a little so rounding in the callers' own predicates never loses a candidate.
         let pad = (b.width() + b.height()) * 1e-9 + (b.min.x.abs() + b.min.y.abs() + b.max.x.abs() + b.max.y.abs()) * 1e-12 + 1e-300;
-        let env = AABB::from_corners([b.min.x - pad, b.min.y - pad], [b.max.x + pad, b.max.y + pad]);
-        let mut out: Vec<u32> =
-            self.tree.locate_in_envelope_intersecting(env).filter_map(|it| self.offsets.get(&it.data.0).map(|off| off + it.data.1)).collect();
-        if with_infinite {
-            out.extend_from_slice(&self.infinite);
+        let (lo, hi) = ([b.min.x - pad, b.min.y - pad], [b.max.x + pad, b.max.y + pad]);
+        if !lo.iter().chain(&hi).all(|v| v.is_finite()) {
+            return None;
+        }
+        let env = AABB::from_corners(lo, hi);
+        for hit in self.top.locate_in_envelope_intersecting(env) {
+            let Some((off, c)) = usize::try_from(hit.data).ok().and_then(|pos| self.chunks.get(pos)) else { continue };
+            out.extend(c.tree.locate_in_envelope_intersecting(env).map(|it| off.saturating_add(it.data)));
         }
         out.sort_unstable();
         out.dedup();
@@ -511,6 +530,104 @@ mod tests {
         let last = u32::try_from(MIN_INDEXED).unwrap();
         assert_eq!(reused.bounds(last), fresh.bounds(last));
         assert_eq!(select::select_window(&d, &Space::Model, small, false), vec![h]);
+    }
+
+    /// Entities whose bounds are not finite never reach the tree (its sorting would panic on
+    /// NaN) but are still offered to every query, so picking matches a full scan.
+    #[test]
+    fn non_finite_bounds_are_kept_out_of_the_tree() {
+        let mut d = drawing(19, 600);
+        let hs = d.model.handles();
+        for (k, h) in hs.iter().take(40).enumerate() {
+            let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX][k % 4];
+            d.modify_entity(*h, |e| e.kind = EntityKind::Line(bidcad_doc::Line { a: v3(bad, 0.0), b: v3(-bad, 1e308) })).unwrap();
+        }
+        let ix = forced(&d);
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(50.0, 50.0), Vec2::new(1e300, 1e308)] {
+            assert_eq!(select::pick_with(&d, &Space::Model, &ix, p, 1.0), select::pick_with(&d, &Space::Model, &None, p, 1.0));
+        }
+        let bx = Bounds2::new(Vec2::new(-1.0, -1.0), Vec2::new(60.0, 60.0));
+        assert_eq!(select::select_window_with(&d, &Space::Model, &ix, bx, true), select::select_window_with(&d, &Space::Model, &None, bx, true));
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Add(f64, f64, f64),
+        Move(usize, f64, f64),
+        Remove(usize),
+        ToBack(usize),
+        Hostile(usize, u8),
+    }
+
+    fn op() -> impl proptest::strategy::Strategy<Value = Op> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (-50.0..150.0f64, -50.0..150.0f64, 0.01..10.0f64).prop_map(|(x, y, r)| Op::Add(x, y, r)),
+            (any::<usize>(), -40.0..40.0f64, -40.0..40.0f64).prop_map(|(i, dx, dy)| Op::Move(i, dx, dy)),
+            any::<usize>().prop_map(Op::Remove),
+            any::<usize>().prop_map(Op::ToBack),
+            (any::<usize>(), any::<u8>()).prop_map(|(i, k)| Op::Hostile(i, k)),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 32, ..proptest::prelude::ProptestConfig::default() })]
+
+        /// Chains of incremental rebuilds after arbitrary edits (including hostile coordinates)
+        /// never panic and always answer like a fresh build and like a full scan.
+        #[test]
+        fn incremental_rebuilds_match_fresh_build_and_scan(
+            ops in proptest::collection::vec(op(), 1..40),
+            probes in proptest::collection::vec((-60.0..160.0f64, -60.0..160.0f64, 0.05..20.0f64), 1..12),
+        ) {
+            let mut d = drawing(29, 2500);
+            let mut prev = Arc::new(SpatialIndex::build(&d, &d.model));
+            for o in ops {
+                let hs = d.model.handles();
+                let pick = |i: usize| hs.get(i % hs.len().max(1)).copied();
+                match o {
+                    Op::Add(x, y, r) => {
+                        d.add(&Space::Model, Common::default(), EntityKind::Circle(bidcad_doc::Circle { center: v3(x, y), radius: r })).unwrap();
+                    }
+                    Op::Move(i, dx, dy) => {
+                        if let Some(h) = pick(i) {
+                            let _ = d.modify_entity(h, |e| e.kind.transform(&bidcad_geom::Mat3::translate(Vec2::new(dx, dy))));
+                        }
+                    }
+                    Op::Remove(i) => {
+                        if let Some(h) = pick(i) {
+                            d.model.remove(h);
+                        }
+                    }
+                    Op::ToBack(i) => {
+                        if let Some(h) = pick(i) {
+                            d.model.send_to_back(h);
+                        }
+                    }
+                    Op::Hostile(i, k) => {
+                        let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN, 1e308][usize::from(k) % 6];
+                        if let Some(h) = pick(i) {
+                            let _ = d.modify_entity(h, |e| e.kind = EntityKind::Circle(bidcad_doc::Circle { center: v3(bad, 1.0), radius: 1e308 }));
+                        }
+                    }
+                }
+                let inc = Arc::new(SpatialIndex::build_from(&d, &d.model, Some(&prev)));
+                let fresh = SpatialIndex::build(&d, &d.model);
+                proptest::prop_assert_eq!(inc.len(), fresh.len());
+                let some = Some(inc.clone());
+                for &(x, y, w) in &probes {
+                    let b = Bounds2::new(Vec2::new(x, y), Vec2::new(x + w, y + w));
+                    proptest::prop_assert_eq!(inc.query(&b, true), fresh.query(&b, true));
+                    let p = Vec2::new(x, y);
+                    proptest::prop_assert_eq!(select::pick_with(&d, &Space::Model, &some, p, w / 10.0), select::pick_with(&d, &Space::Model, &None, p, w / 10.0));
+                    proptest::prop_assert_eq!(
+                        select::select_window_with(&d, &Space::Model, &some, b, true),
+                        select::select_window_with(&d, &Space::Model, &None, b, true)
+                    );
+                }
+                prev = inc;
+            }
+        }
     }
 
     #[test]

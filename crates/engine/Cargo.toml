@@ -28,7 +28,15 @@ rstar = { workspace = true }
 [dev-dependencies]
 # Reads and writes DXF in tests (io is a lower layer).
 bidcad-io = { workspace = true }
+# Property tests interleaving edits and queries (spatial index, journal replay).
+proptest = { workspace = true }
+# Benchmarks of performance-sensitive paths (spatial index).
+criterion = { workspace = true }
 
 [[test]]
 name = "all"
 path = "tests/all/main.rs"
+
+[[bench]]
+name = "spatial"
+harness = false

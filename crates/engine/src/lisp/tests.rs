@@ -44,7 +44,7 @@ fn real_print_subnormal_and_rounding() {
 }
 
 #[test]
-fn arithmetic_follows_autolisp() {
+fn arithmetic_follows_desktop_lisp() {
     let mut s = session();
     assert_eq!(ok(&mut s, "(+ 1 2 3)"), "6");
     assert_eq!(ok(&mut s, "(+ 1 2.0)"), "3.0");
@@ -485,9 +485,7 @@ fn a_leading_newline_ends_the_command_line_instead_of_adding_an_empty_one() {
 
 #[test]
 fn startup_files_load_from_the_support_folder() {
-    let dir = std::env::temp_dir().join(format!("bidcad-lisp-startup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::TempDir::new("lisp-startup");
     std::fs::write(dir.join("acad.lsp"), "(defun c:fromacad () (princ \"acad\") (princ))").unwrap();
     std::fs::write(
         dir.join("acaddoc.lsp"),
@@ -501,7 +499,7 @@ fn startup_files_load_from_the_support_folder() {
     std::fs::write(drawings.join("acaddoc.lsp"), "(setq evil 1)").unwrap();
 
     let mut s = session();
-    s.set_lisp_support_dir(Some(dir.clone()));
+    s.set_lisp_support_dir(Some(dir.path().to_path_buf()));
     s.lisp_tick();
     let v = |s: &Session, n: &str| to_text(&s.lisp_var(n), true);
     assert_eq!(v(&s, "DOCVAR"), "1");
@@ -536,7 +534,6 @@ fn startup_files_load_from_the_support_folder() {
     let mut s = session();
     s.lisp_tick();
     assert!(s.lisp_var("DOCVAR").is_nil());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

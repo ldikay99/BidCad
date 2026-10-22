@@ -123,6 +123,12 @@ impl PlotText {
 }
 
 impl DPrim {
+    /// The index range `start..start + len` into [`DisplayList::verts`] or
+    /// [`DisplayList::tris`] (by [`DPrim::kind`]); `None` when `start + len` overflows `u32`.
+    pub fn range(&self) -> Option<std::ops::Range<usize>> {
+        let end = self.start.checked_add(self.len)?;
+        Some(usize::try_from(self.start).ok()?..usize::try_from(end).ok()?)
+    }
     /// The colour to draw with on `background`.
     pub fn display_rgb(&self, background: Rgb) -> Rgb {
         bidcad_color::display_rgb(self.color, self.aci7, background)
@@ -141,6 +147,14 @@ pub fn alpha(transparency: u8) -> u8 {
 
 /// The most transparent an object can be, in percent.
 pub const MAX_TRANSPARENCY: u8 = 90;
+
+/// `(start, len)` of a primitive whose points are appended to an array now holding `at` items:
+/// `None` when the range would not fit in `u32` (the primitive is then not drawn).
+fn prim_range(at: usize, len: usize) -> Option<(u32, u32)> {
+    let (start, len) = (u32::try_from(at).ok()?, u32::try_from(len).ok()?);
+    start.checked_add(len)?;
+    Some((start, len))
+}
 
 /// A resolved colour: its RGB, whether it is colour 7, and its index colour (0 = a true
 /// colour), which picks the style of a colour-dependent plot style table.
@@ -178,11 +192,13 @@ impl DisplayList {
         self.prims.iter().filter(|p| p.kind == Kind::Polyline).map(|p| p.len.saturating_sub(1) as usize).sum()
     }
     /// The polyline points of a primitive.
+    /// Empty when the primitive's range is out of bounds (never panics).
     pub fn points(&self, p: &DPrim) -> &[Vec2] {
-        match p.kind {
-            Kind::Tris | Kind::Mask => self.tris.get(p.start as usize..(p.start + p.len) as usize).unwrap_or(&[]),
-            _ => self.verts.get(p.start as usize..(p.start + p.len) as usize).unwrap_or(&[]),
-        }
+        let arr = match p.kind {
+            Kind::Tris | Kind::Mask => &self.tris,
+            _ => &self.verts,
+        };
+        p.range().and_then(|r| arr.get(r)).unwrap_or(&[])
     }
     /// The boundary of a filled primitive ([`Kind::Tris`], [`Kind::Mask`]) as closed polylines,
     /// for highlighting it; empty for other kinds.
@@ -338,7 +354,8 @@ impl Builder<'_> {
         }
     }
     fn polyline(&mut self, ctx: &Ctx, color: Ink, lw: f32, pts: &[Vec2]) {
-        if pts.len() < 2 {
+        // A primitive that can't be addressed isn't drawn; its pen must not be noted either.
+        if pts.len() < 2 || prim_range(self.list.verts.len(), pts.len()).is_none() {
             return;
         }
         self.note_pen(color);
@@ -355,7 +372,7 @@ impl Builder<'_> {
         self.push_polyline(ctx, color, 0.0, pts);
     }
     fn push_polyline(&mut self, ctx: &Ctx, color: Ink, lw: f32, pts: &[Vec2]) {
-        let start = self.list.verts.len() as u32;
+        let Some((start, len)) = prim_range(self.list.verts.len(), pts.len()) else { return };
         for p in pts {
             let q = ctx.xf.apply(*p);
             self.list.bounds.add(q);
@@ -369,7 +386,7 @@ impl Builder<'_> {
             transparency: self.transparency,
             kind: Kind::Polyline,
             start,
-            len: pts.len() as u32,
+            len,
         });
     }
     fn tris(&mut self, ctx: &Ctx, color: Ink, tris: &[Vec2]) {
@@ -379,9 +396,9 @@ impl Builder<'_> {
         if tris.len() < 3 {
             return;
         }
+        let Some((start, len)) = prim_range(self.list.tris.len(), tris.len()) else { return };
         self.note_pen(color);
         let (color, _) = self.styled(color, 0.0);
-        let start = self.list.tris.len() as u32;
         for p in tris {
             let q = xf.apply(*p);
             self.list.bounds.add(q);
@@ -395,7 +412,7 @@ impl Builder<'_> {
             transparency: self.transparency,
             kind: Kind::Tris,
             start,
-            len: tris.len() as u32,
+            len,
         });
     }
     /// Shaped text: strokes as polylines; TrueType glyphs filled (TEXTFILL) or outlined.
@@ -444,8 +461,8 @@ impl Builder<'_> {
     fn point(&mut self, ctx: &Ctx, color: Ink, p: Vec2) {
         let (color, _) = self.styled(color, 0.0);
         let q = ctx.xf.apply(p);
+        let Some((start, len)) = prim_range(self.list.verts.len(), 1) else { return };
         self.list.bounds.add(q);
-        let start = self.list.verts.len() as u32;
         self.list.verts.push(q);
         self.list.prims.push(DPrim {
             handle: ctx.top,
@@ -455,12 +472,12 @@ impl Builder<'_> {
             transparency: self.transparency,
             kind: Kind::Point,
             start,
-            len: 1,
+            len,
         });
     }
     fn infinite(&mut self, ctx: &Ctx, color: Ink, base: Vec2, dir: Vec2, ray: bool) {
         let (color, _) = self.styled(color, 0.0);
-        let start = self.list.verts.len() as u32;
+        let Some((start, len)) = prim_range(self.list.verts.len(), 2) else { return };
         self.list.verts.push(ctx.xf.apply(base));
         self.list.verts.push(ctx.xf.apply_vec(dir).normalized());
         self.list.prims.push(DPrim {
@@ -471,7 +488,7 @@ impl Builder<'_> {
             transparency: self.transparency,
             kind: Kind::Infinite { ray },
             start,
-            len: 2,
+            len,
         });
     }
     /// Take one unit of the block-expansion budget; false once it is spent.
@@ -587,13 +604,19 @@ fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore)
 /// Append `src` to `dst`: its primitives index into `dst`'s vertex and triangle arrays.
 #[cfg(not(target_arch = "wasm32"))]
 fn append(dst: &mut DisplayList, src: DisplayList) {
-    let (verts, tris, prims) = (dst.verts.len() as u32, dst.tris.len() as u32, dst.prims.len() as u32);
+    let offset = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let (verts, tris, prims) = (offset(dst.verts.len()), offset(dst.tris.len()), offset(dst.prims.len()));
     // Pens are parallel to the primitives, with missing entries meaning "use object".
     if !src.pens.is_empty() {
         dst.pens.resize(dst.prims.len(), Pen::default());
     }
     dst.prims.extend(src.prims.into_iter().map(|mut p| {
-        p.start += if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
+        let base = if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
+        // A primitive that cannot be addressed any more is kept (pens stay parallel) but empty.
+        match p.start.checked_add(base).filter(|s| s.checked_add(p.len).is_some()) {
+            Some(start) => p.start = start,
+            None => (p.start, p.len) = (0, 0),
+        }
         p
     }));
     dst.verts.extend(src.verts);
@@ -601,7 +624,7 @@ fn append(dst: &mut DisplayList, src: DisplayList) {
     dst.prim_layers.extend(src.prim_layers);
     dst.texts.extend(src.texts.into_iter().map(|mut t| {
         if t.prim < PlotText::CLIPPED {
-            t.prim += prims;
+            t.prim = t.prim.checked_add(prims).filter(|p| *p < PlotText::CLIPPED).unwrap_or(PlotText::NONE);
         }
         t
     }));
@@ -789,7 +812,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
     // in their handle's high half until clipped (see `take_viewport_layers`).
     for t in std::mem::take(&mut sub.list.texts) {
         let k = b.list.texts.len() as u64 + 1;
-        if let Some(p) = sub.list.prims.get_mut(t.prim as usize)
+        if let Some(p) = usize::try_from(t.prim).ok().and_then(|i| sub.list.prims.get_mut(i))
             && k < u64::from(u32::MAX)
         {
             p.handle = Handle(p.handle.0 | (k << 32));
@@ -881,7 +904,7 @@ fn push_raw(dst: &mut DisplayList, p: &DPrim, kind: Kind, pts: &[Vec2]) {
         return;
     }
     let tris = matches!(kind, Kind::Tris | Kind::Mask);
-    let start = if tris { dst.tris.len() } else { dst.verts.len() } as u32;
+    let Some((start, len)) = prim_range(if tris { dst.tris.len() } else { dst.verts.len() }, pts.len()) else { return };
     for q in pts {
         dst.bounds.add(*q);
     }
@@ -890,16 +913,7 @@ fn push_raw(dst: &mut DisplayList, p: &DPrim, kind: Kind, pts: &[Vec2]) {
     } else {
         dst.verts.extend_from_slice(pts);
     }
-    dst.prims.push(DPrim {
-        handle: p.handle,
-        color: p.color,
-        aci7: p.aci7,
-        lw: p.lw,
-        transparency: p.transparency,
-        kind,
-        start,
-        len: pts.len() as u32,
-    });
+    dst.prims.push(DPrim { handle: p.handle, color: p.color, aci7: p.aci7, lw: p.lw, transparency: p.transparency, kind, start, len });
 }
 
 /// Build the display list for a set of loose entities (previews, rubber bands).
@@ -940,7 +954,7 @@ fn take_viewport_layers(list: &mut DisplayList) {
         let Some(p) = list.prims.get(i).copied() else { break };
         list.prim_layers.push(u32::try_from(p.handle.0 & 0xFFFF_FFFF).unwrap_or(NO_LAYER));
         let bounds = Bounds2::from_points(list.points(&p).iter().copied());
-        if let Some(t) = (p.handle.0 >> 32).checked_sub(1).and_then(|k| list.texts.get_mut(k as usize)) {
+        if let Some(t) = (p.handle.0 >> 32).checked_sub(1).and_then(|k| usize::try_from(k).ok()).and_then(|k| list.texts.get_mut(k)) {
             let same = |a: Vec2, b: Vec2| a.dist(b) <= 1e-9 * (1.0 + a.len());
             let whole = t.prim == PlotText::NONE
                 && p.kind == Kind::Tris

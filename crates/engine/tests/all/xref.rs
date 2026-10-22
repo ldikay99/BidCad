@@ -2,7 +2,7 @@
 //! loading with `xref|name` symbols, saving only the reference, reopening, Reload/Unload/Detach/
 //! Path, Bind and XBIND, overlays, missing files, circular and deeply nested references.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use bidcad_engine::Session;
@@ -20,12 +20,9 @@ fn hooks() {
     });
 }
 
-/// A fresh folder for one test.
-fn folder(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bidcad-xref-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh folder for one test, removed when the test ends.
+fn folder(tag: &str) -> crate::support::TempDir {
+    crate::support::TempDir::new(&format!("xref-{tag}"))
 }
 
 fn save(d: &Drawing, path: &Path) {
@@ -407,7 +404,7 @@ fn hostile_xref_input_never_panics() {
     save(&d, &host);
     let mut s = Session::new();
     open(&mut s, &host);
-    let dirpath = dir.to_string_lossy().into_owned();
+    let dirpath = dir.path().to_string_lossy().into_owned();
     for p in [
         json!({}),
         json!({ "path": "" }),

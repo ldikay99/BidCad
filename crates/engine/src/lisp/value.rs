@@ -1,4 +1,4 @@
-//! AutoLISP values: integers (32-bit, wrapping as AutoLISP's do), reals, strings, symbols,
+//! LISP values: integers (32-bit, wrapping as desktop LISP's do), reals, strings, symbols,
 //! lists built of cons cells, entity names, selection sets, files and functions.
 //!
 //! Values are shared (`Arc`) so a session stays `Send`. Cons cells (and functions) are dropped
@@ -19,7 +19,7 @@ use bidcad_doc::Handle;
 
 use super::LispError;
 
-/// A symbol: its name in upper case (AutoLISP symbols are case-insensitive).
+/// A symbol: its name in upper case (LISP symbols are case-insensitive).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sym(pub Arc<str>);
 
@@ -384,7 +384,7 @@ fn atom_equal(a: &Value, b: &Value, fuzz: f64) -> bool {
     }
 }
 
-/// A real as AutoLISP prints it: six significant digits, always with a decimal point.
+/// A real as desktop LISP prints it: six significant digits, always with a decimal point.
 pub fn real_text(r: f64) -> String {
     if !r.is_finite() {
         return if r.is_nan() {

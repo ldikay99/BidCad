@@ -1,4 +1,4 @@
-//! AutoLISP: load `.lsp` files, evaluate expressions typed at the command line, and run
+//! LISP: load `.lsp` files, evaluate expressions typed at the command line, and run
 //! commands defined with `(defun c:NAME …)`.
 //!
 //! The language runs on an explicit-stack machine ([`eval`]) that can stop for input
@@ -307,11 +307,15 @@ impl Session {
             let mut env = self.lisp_env_take();
             value::set_string_budget(run.string_bytes, self.lisp.limits.string_bytes);
             value::set_cell_limit(self.lisp.limits.cells.max(run.cells_at_start));
+            // What the routine feeds commands (`command`) is not the user's answer: it is not
+            // echoed to the history as one.
+            let answering = std::mem::replace(&mut self.answering, true);
             let outcome = {
                 let machine = &mut run.machine;
                 let mut ctx = Ctx { s: self, env: &mut env, depth: 0 };
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.run(&mut ctx, SLICE)))
             };
+            self.answering = answering;
             run.string_bytes = value::string_bytes_used();
             let outcome = match outcome {
                 Ok(o) => o,

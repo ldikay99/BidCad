@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 14:44 -05 — Merge C1 core fixes: spatial index panic, range checks, neutral LISP naming, journal gaps, test temp dirs, answer echo
+- **What:** Spatial index rebuilt per store chunk (bulk-load only, never insert/remove; non-finite bounds kept in a side list) — fixes the rstar panic on edit-then-pick in large drawings; DisplayList ranges with checked arithmetic; the LISP dialect named neutrally everywhere (denylist enforces it); LISP entmake/entmod/entdel and setvar plus transparent commands emitted as committed records with replay tests; engine tests use self-deleting temp dirs; engine echoes the answered prompt in the log. Orchestrator: 6 remaining comments in crates/wasm neutralized.
+- **Agents / models:** rust-core-engineer (opus).
+- **Tests / gate:** nextest 1946/1946 (incl. proptests interleaving edits and picks on 100k entities); Playwright 78/78; gate GREEN. Benchmark: spatial build 100k 42.5 → 29.7 ms; edit-then-pick 272 µs (was a panic).
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed; work paused at the owner's request (live server and governor stopped).
+
 ### 2026-10-22 14:15 -05 — Merge P4.6 + P4.8: registry menus, tool sets, Layers/Properties palettes, dark theme sync; fast JS installs
 - **What:** 11 menus generated from the command registry + curated layout (icons, shortcuts, disabled reasons, 'More' submenus so nothing is unreachable), quick-access toolbar, 8 tool sets; Layers palette (virtualized grid, on/freeze/lock/plot toggles, current, rename, new, delete via engine commands); Properties palette (varies logic, common props + per-kind geometry, edits via properties.set, drawing info with no selection); dark theme default and canvas colours synced from tokens; 'Command:' prefix localized; e2e race fixes (WebKit CSP reload, duplicate tab name). Orchestrator: pnpm global virtual store (package files on the Linux disk, `pnpm install` ≈1 s), Vite/Vitest allow the store dir, D-16 recorded, dev-setup docs.
 - **Agents / models:** frontend-engineer (sonnet), one gate-red round trip (R-18).

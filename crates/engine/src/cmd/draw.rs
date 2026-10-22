@@ -1441,7 +1441,7 @@ struct TextM {
     justify: (HAlign, VAlign),
     asking_justify: bool,
     line: usize,
-    /// Run by a LISP routine (`command`): one line of text ends the command, as AutoLISP's
+    /// Run by a LISP routine (`command`): one line of text ends the command, as LISP's
     /// `command` runs TEXT; typed and in scripts each line asks for the next.
     single_line: bool,
 }

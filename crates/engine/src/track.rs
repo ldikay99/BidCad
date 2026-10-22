@@ -262,7 +262,10 @@ impl Session {
         self.push_committed(Committed::Execute { id, params: params.clone(), pickfirst: mark.pickfirst, snapshot });
     }
 
-    /// Record a finished interactive command if it changed anything.
+    /// Record a finished interactive command if it changed anything. A transparent command that
+    /// finishes inside another one (the outer command is suspended) is recorded on its own, and
+    /// the outer command's mark moves past what it changed, so the outer command is recorded
+    /// only for its own changes.
     pub(crate) fn record_interactive(&mut self, name: &str, rec: RunRecord) {
         let RunRecord { origin, inputs, truncated, mark } = rec;
         let Some(mark) = mark else { return };
@@ -271,7 +274,23 @@ impl Session {
         }
         let undoable = find_command(name).is_some_and(|c| c.undoable);
         let snapshot = truncated || mark.history_dependent(self, undoable);
+        self.rebase_suspended(&mark);
         self.push_committed(Committed::Interactive { name: name.to_string(), pickfirst: mark.pickfirst, inputs, origin, snapshot });
+    }
+
+    /// The suspended (outer) command's mark, where it still equals `nested`'s starting state,
+    /// takes the current state: the nested command's record carries that change.
+    fn rebase_suspended(&mut self, nested: &Mark) {
+        let settings = self.settings.clone();
+        let doc = nested.uid.and_then(|uid| self.docs.iter().find(|d| d.uid == uid)).map(|st| st.doc.clone());
+        let Some(outer) = self.suspended.as_mut().and_then(|r| r.record.mark.as_mut()) else { return };
+        if outer.settings == nested.settings {
+            outer.settings = settings;
+        }
+        let same_doc = matches!((&outer.doc, &nested.doc), (Some(a), Some(b)) if Arc::ptr_eq(a, b));
+        if same_doc && outer.uid == nested.uid {
+            outer.doc = doc;
+        }
     }
 
     /// Apply a committed record (journal recovery, a collaboration op). Nothing it does is

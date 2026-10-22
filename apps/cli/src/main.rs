@@ -172,7 +172,7 @@ fn install_io() {
     bidcad_engine::cmd::file::set_write_as(|d, name, o| {
         bidcad_io::write_with(d, name, &bidcad_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
     });
-    // AutoLISP's entget, entmake and entmod see entities as DXF groups.
+    // LISP's entget, entmake and entmod see entities as DXF groups.
     bidcad_engine::cmd::file::set_entity_codec(bidcad_engine::cmd::file::EntityCodec {
         groups: bidcad_io::entity_groups,
         entity: bidcad_io::entity_from_groups,

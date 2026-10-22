@@ -2,7 +2,7 @@
 //! the functions that call functions (`apply`, `mapcar`, `eval`, `load`, `vl-sort`…). Drawing
 //! access (`command`, `entget`, `ssget`, `getvar`…) is in `drawing.rs`, user input in `input.rs`.
 //!
-//! Errors use AutoLISP's wording (`bad argument type: numberp: nil`, `too few arguments`,
+//! Errors use the desktop LISP wording (`bad argument type: numberp: nil`, `too few arguments`,
 //! `divide by zero`), since routines and their `*error*` handlers match on it.
 
 use std::sync::Arc;
@@ -60,7 +60,7 @@ fn real_or_int(r: f64, all_int: bool) -> Value {
 
 // ---------------- numbers ----------------
 
-/// Integer arithmetic wraps at 32 bits, as AutoLISP's does; any real makes the result real.
+/// Integer arithmetic wraps at 32 bits, as desktop LISP's does; any real makes the result real.
 fn arith(a: &[Value], op: char) -> R {
     let all_int = a.iter().all(|v| matches!(v, Value::Int(_)));
     let mut it = a.iter();
@@ -1240,7 +1240,7 @@ fn noop(_a: &[Value]) -> R {
     Ok(Value::Nil)
 }
 fn ver(_a: &[Value]) -> R {
-    Ok(Value::str("Visual LISP 2026 (en)"))
+    Ok(Value::str("LISP 2026 (en)"))
 }
 
 // ---------------- the table ----------------

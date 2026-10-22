@@ -38,6 +38,11 @@ progecad
 nanocad
 microstation
 
+# Vendor-specific names of the LISP dialect: call it "LISP" (the `.lsp` extension and function
+# names such as defun or entget are fine).
+auto[ _-]?lisp
+visual[ _-]?lisp
+
 # AI-tool credits
 co-authored-by
 generated with

@@ -377,7 +377,7 @@ pub enum WorkerMessage {
         test_hooks: bool,
     },
     Response(Box<Response>),
-    /// State changed outside a request (timers, AutoLISP).
+    /// State changed outside a request (timers, LISP).
     Delta {
         delta: Box<StateDelta>,
     },

@@ -999,3 +999,56 @@ fn wide_polyline_centre_line_is_drawn_on_screen_only() {
         assert_eq!(lines(&see_through), 0, "{lt}: a transparent band gets no hairline");
     }
 }
+
+/// A primitive whose range runs past the end of the arrays, or whose `start + len` overflows
+/// `u32`, yields no points instead of panicking (hostile or corrupted lists from the host).
+#[test]
+fn points_of_out_of_range_primitives_are_empty() {
+    let prim = |kind: Kind, start: u32, len: u32| DPrim {
+        handle: bidcad_doc::Handle(1),
+        color: Rgb(0, 0, 0),
+        aci7: false,
+        lw: 0.0,
+        transparency: 0,
+        kind,
+        start,
+        len,
+    };
+    let v = |x: f64| Vec2::new(x, 0.0);
+    let list = DisplayList { verts: vec![v(0.0), v(1.0), v(2.0)], tris: vec![v(0.0), v(1.0), v(2.0)], ..DisplayList::default() };
+    for kind in [Kind::Polyline, Kind::Tris, Kind::Mask, Kind::Point, Kind::Infinite { ray: false }] {
+        assert_eq!(list.points(&prim(kind, 0, 3)).len(), 3);
+        assert_eq!(list.points(&prim(kind, 1, 2)).len(), 2);
+        for (start, len) in [(u32::MAX, 1), (u32::MAX, u32::MAX), (1, u32::MAX), (2, 5), (4, 0), (u32::MAX - 1, 2)] {
+            assert!(list.points(&prim(kind, start, len)).is_empty(), "{kind:?} {start} {len}");
+        }
+        assert!(list.fill_outlines(&prim(kind, u32::MAX, u32::MAX)).is_empty());
+    }
+    assert_eq!(prim(Kind::Polyline, u32::MAX, 1).range(), None);
+    assert_eq!(prim(Kind::Polyline, 2, 3).range(), Some(2..5));
+}
+
+/// Joining lists whose offsets would overflow `u32` empties the primitives that cannot be
+/// addressed instead of wrapping (or panicking on overflow in debug builds).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn append_never_wraps_primitive_offsets() {
+    let mut src = DisplayList::default();
+    src.verts.push(Vec2::new(0.0, 0.0));
+    src.prims.push(DPrim {
+        handle: bidcad_doc::Handle(1),
+        color: Rgb(0, 0, 0),
+        aci7: false,
+        lw: 0.0,
+        transparency: 0,
+        kind: Kind::Point,
+        start: u32::MAX,
+        len: 1,
+    });
+    let mut dst = DisplayList::default();
+    dst.verts.push(Vec2::new(1.0, 1.0));
+    dst.prims.push(DPrim { start: 0, ..src.prims[0] });
+    append(&mut dst, src);
+    assert_eq!(dst.prims.len(), 2);
+    assert!(dst.points(&dst.prims[1]).is_empty());
+}

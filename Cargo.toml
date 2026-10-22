@@ -52,6 +52,11 @@ acadrust = "0.6.6"
 # build tooling
 regex = "1.13.1"
 
+# testing: property tests with shrinking (hostile-input and interleaving tests; dev-only).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# benchmarks (dev-only; no plotting or thread pool).
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

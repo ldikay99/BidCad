@@ -15,7 +15,7 @@
 //! for a retry or notices a lost device.
 //!
 //! Files the engine delivers (SAVE, PLOT) follow the response as `{ type: "deliver", name, mime,
-//! bytes }`. While an AutoLISP routine runs, the worker pumps it every animation frame and posts
+//! bytes }`. While an LISP routine runs, the worker pumps it every animation frame and posts
 //! `{ type: "delta", delta }` when something changed. A panic posts `{ type: "crash", message }`
 //! before the trap (best effort).
 
@@ -236,7 +236,7 @@ impl Engine {
         self.facade.renderer.lose_device();
     }
 
-    /// Pump a running AutoLISP routine once; the delta (`delta` message) when something changed.
+    /// Pump a running LISP routine once; the delta (`delta` message) when something changed.
     pub fn tick(&mut self) -> Result<JsValue, JsValue> {
         match self.facade.tick().0 {
             Some(delta) => to_js(&WorkerMessage::Delta { delta: Box::new(delta) }),
@@ -380,7 +380,7 @@ fn start_poll_timer(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engi
     }
 }
 
-/// Pump AutoLISP on the next animation frame while it runs.
+/// Pump LISP on the next animation frame while it runs.
 fn schedule_tick(scope: DedicatedWorkerGlobalScope, engine: Rc<RefCell<Engine>>) {
     let s2 = scope.clone();
     let cb = Closure::once_into_js(move || {

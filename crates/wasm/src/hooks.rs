@@ -4,7 +4,7 @@
 //! - `set_io`: DXF/DWG/SVG reading and writing and the plotter (`bidcad-io`); DWG is not
 //!   available in the browser build (`bidcad-dwg` compiles to stubs there) and reports so.
 //! - `set_write_as`: saving at a chosen DXF version or as binary DXF.
-//! - `set_entity_codec`: entities as DXF groups for AutoLISP's `entget`/`entmake`/`entmod`.
+//! - `set_entity_codec`: entities as DXF groups for LISP's `entget`/`entmake`/`entmod`.
 //! - `set_deliver`: files the engine produces itself (SAVE, PLOT) go to an outbox the worker
 //!   empties after each request, posting each file to the main thread as a transferred buffer.
 

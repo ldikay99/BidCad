@@ -29,7 +29,7 @@ corner: boolean,
  */
 grip: GripRef | null, picker: Picker | null, 
 /**
- * Show the message as written (an AutoLISP prompt).
+ * Show the message as written (a LISP prompt).
  */
 raw: boolean, 
 /**

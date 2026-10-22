@@ -172,8 +172,9 @@ pub fn getvar(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
 pub fn setvar(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     arity(&a, 2, 2)?;
     let name = string(&a[0])?;
-    match crate::sysvars::set(ctx.s, &name, &to_json(&a[1])) {
-        Ok(()) => Ok(Flow::Value(a[1].clone())),
+    // Through the SETVAR command, so the change is a replayable record ([`crate::track`]).
+    match ctx.s.execute("setvar", &serde_json::json!({ "name": name, "value": to_json(&a[1]) })) {
+        Ok(_) => Ok(Flow::Value(a[1].clone())),
         Err(_) => Err(LispError::new(format!("System variable setting rejected: {} {}", to_text(&a[0], true), to_text(&a[1], true)))),
     }
 }
@@ -331,6 +332,17 @@ fn entity_from_list(ctx: &Ctx<'_>, list: &Value) -> Result<(String, bidcad_doc::
     }
 }
 
+/// JSON parameters of the entity edit commands: an entity's common properties and kind.
+fn entity_json(common: &bidcad_doc::Common, kind: &bidcad_doc::EntityKind) -> Option<(serde_json::Value, serde_json::Value)> {
+    Some((serde_json::to_value(common).ok()?, serde_json::to_value(kind).ok()?))
+}
+
+/// Run one of the entity edit commands (`lisp.entmake`, `lisp.entmod`, `lisp.entdel`): the
+/// edit becomes a replayable record ([`crate::track`]) and part of the routine's undo step.
+fn edit(ctx: &mut Ctx<'_>, id: &str, params: serde_json::Value) -> bool {
+    ctx.s.execute(id, &params).is_ok()
+}
+
 pub fn entmake(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     arity(&a, 0, 1)?;
     let Some(list) = a.first().filter(|v| !v.is_nil()) else { return Ok(Flow::Value(Value::Nil)) };
@@ -339,16 +351,12 @@ pub fn entmake(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
         Err(_) => return Ok(Flow::Value(Value::Nil)),
     };
     let space = ctx.s.space();
-    let Ok(d) = ctx.s.doc_mut() else { return Ok(Flow::Value(Value::Nil)) };
-    // A layer entmake names that doesn't exist yet is created.
-    d.ensure_layer(&common.layer);
-    match d.add(&space, common, kind) {
-        Ok(_) => {
-            ctx.s.touch();
-            Ok(Flow::Value(list.clone()))
-        }
-        Err(_) => Ok(Flow::Value(Value::Nil)),
-    }
+    let (Some((common, kind)), Ok(space)) = (entity_json(&common, &kind), serde_json::to_value(&space)) else {
+        return Ok(Flow::Value(Value::Nil));
+    };
+    // A layer entmake names that doesn't exist yet is created (by the command).
+    let made = edit(ctx, "lisp.entmake", serde_json::json!({ "common": common, "kind": kind, "space": space }));
+    Ok(Flow::Value(if made { list.clone() } else { Value::Nil }))
 }
 
 pub fn entmod(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
@@ -366,17 +374,8 @@ pub fn entmod(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     if !kind_name.eq_ignore_ascii_case(old.kind.dxf_name()) {
         return Ok(Flow::Value(Value::Nil));
     }
-    let Ok(d) = ctx.s.doc_mut() else { return Ok(Flow::Value(Value::Nil)) };
-    d.ensure_layer(&common.layer);
-    let ok = d
-        .modify_entity(h, |e| {
-            e.common = common;
-            e.kind = kind;
-        })
-        .is_ok();
-    if ok {
-        ctx.s.touch();
-    }
+    let Some((common, kind)) = entity_json(&common, &kind) else { return Ok(Flow::Value(Value::Nil)) };
+    let ok = edit(ctx, "lisp.entmod", serde_json::json!({ "handle": h.hex(), "common": common, "kind": kind }));
     Ok(Flow::Value(if ok { list.clone() } else { Value::Nil }))
 }
 
@@ -392,23 +391,25 @@ pub fn entupd(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
 pub fn entdel(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     arity(&a, 1, 1)?;
     let h = ename(&a[0])?;
-    let Ok(d) = ctx.s.doc_mut() else { return Ok(Flow::Value(Value::Nil)) };
+    let Ok(d) = ctx.s.doc() else { return Ok(Flow::Value(Value::Nil)) };
     if let Some(space) = d.space_of(h) {
-        if let Some(e) = d.remove_entity(h) {
+        let Some(e) = d.entity(h).cloned() else { return Ok(Flow::Value(Value::Nil)) };
+        if edit(ctx, "lisp.entdel", serde_json::json!({ "handle": h.hex() })) {
             ctx.env.deleted.insert(h, (space, e));
-            ctx.s.touch();
             return Ok(Flow::Value(Value::Ename(h)));
         }
         return Ok(Flow::Value(Value::Nil));
     }
-    match ctx.env.deleted.remove(&h) {
-        Some((space, e)) => {
-            let restored = d.space_mut(&space).map(|store| store.push(Entity::clone(&e))).is_some();
-            ctx.s.touch();
-            Ok(Flow::Value(if restored { Value::Ename(h) } else { Value::Nil }))
-        }
-        None => Ok(Flow::Value(Value::Nil)),
+    let Some((space, e)) = ctx.env.deleted.remove(&h) else { return Ok(Flow::Value(Value::Nil)) };
+    let (Ok(entity), Ok(space_json)) = (serde_json::to_value(&*e), serde_json::to_value(&space)) else {
+        ctx.env.deleted.insert(h, (space, e));
+        return Ok(Flow::Value(Value::Nil));
+    };
+    let restored = edit(ctx, "lisp.entdel", serde_json::json!({ "restore": { "entity": entity, "space": space_json } }));
+    if !restored {
+        ctx.env.deleted.insert(h, (space, e));
     }
+    Ok(Flow::Value(if restored { Value::Ename(h) } else { Value::Nil }))
 }
 
 /// Every entity's handle in creation order (model space and layouts), cached per drawing.

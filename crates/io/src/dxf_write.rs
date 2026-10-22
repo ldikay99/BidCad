@@ -913,7 +913,7 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                 DimKind::ArcLength => 1,
             };
             w.i(70, ty | 32 | if dm.user_text_pos { 128 } else { 0 });
-            // The actual measurement (read-only in DXF): AutoLISP's entget shows it.
+            // The actual measurement (read-only in DXF): LISP's entget shows it.
             w.f(42, g.measurement);
             if !dm.text.is_empty() {
                 w.s(1, &dm.text);
@@ -2833,7 +2833,7 @@ fn bidcad_fonts_name() -> &'static str {
 /// One entity's DXF groups, as the writer stores them, without its `0` group: its type name
 /// and the groups of its record (an entity written as several records, a POLYLINE and its
 /// VERTEXes, gives its first). Handles of objects outside the entity (owner, styles) are left
-/// out. AutoLISP's `entget` is built on it.
+/// out. LISP's `entget` is built on it.
 pub fn entity_groups(d: &Drawing, e: &Entity) -> (String, Vec<Tag>) {
     let mut w = W {
         t: Vec::new(),

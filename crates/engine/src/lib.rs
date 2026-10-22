@@ -692,7 +692,7 @@ pub struct Session {
     pub clipboard_source: Option<cmd::clipboard::ClipSource>,
     /// The window last picked with PLOTWINDOW (the Plot dialog's "Window <").
     pub plot_window: Option<bidcad_geom::Bounds2>,
-    /// AutoLISP: each drawing's symbols and the routine running ([`lisp`]).
+    /// LISP: each drawing's symbols and the routine running ([`lisp`]).
     lisp: lisp::LispState,
     /// How the last LISP run ended (its value or error message).
     lisp_last: Option<std::result::Result<lisp::value::Value, String>>,
@@ -708,6 +708,9 @@ pub struct Session {
     rec_depth: u32,
     /// Lines ever added to `log` (it is capped; see [`Session::log_since`]).
     log_seq: u64,
+    /// An answer to a prompt is being processed and was already echoed to the history (or must
+    /// not be: inputs a LISP routine or the engine itself feeds); see [`Session::echo_answer`].
+    answering: bool,
 }
 
 impl Default for Session {
@@ -762,6 +765,7 @@ impl Session {
             committed_dropped: 0,
             rec_depth: 0,
             log_seq: 0,
+            answering: false,
         }
     }
     pub fn new_drawing(&mut self, metric: bool) -> usize {
@@ -1002,7 +1006,7 @@ impl Session {
             let var = lower.to_ascii_uppercase();
             if !name.starts_with(['_', '.', '-']) && sysvars::get(self, &var).is_some() {
                 self.start(if transparent { "'setvar" } else { "setvar" })?;
-                return self.input(Input::Text(var));
+                return self.answering_with(|s| s.input(Input::Text(var)));
             }
             return Err(EngineError::UnknownCommand(name.to_string()));
         };
@@ -1022,7 +1026,7 @@ impl Session {
         // takes back the last segment and keeps the command running, as the keyword does.
         if !nested && matches!(spec.id, "u" | "undo") && self.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "Undo")) {
             self.echo(format!("Command: {}", spec.id.to_ascii_uppercase()));
-            return self.input(Input::Keyword("Undo".into()));
+            return self.answering_with(|s| s.input(Input::Keyword("Undo".into())));
         }
         if !nested && self.running.is_some() {
             self.cancel();
@@ -1044,8 +1048,10 @@ impl Session {
                 let st = self.state()?;
                 let before = st.doc.clone();
                 let selection_before = st.selection.clone();
-                // A transparent command's changes belong to the command it runs inside.
-                let record = track::RunRecord { mark: if nested { None } else { self.record_mark() }, ..track::RunRecord::default() };
+                // A transparent command run inside another one gets a record of its own (the
+                // settings or header variables it changes are not in the outer command's
+                // inputs); the outer command is then compared with the state after it.
+                let record = track::RunRecord { mark: self.record_mark(), ..track::RunRecord::default() };
                 if nested {
                     self.suspended = self.running.take();
                 }
@@ -1084,7 +1090,43 @@ impl Session {
     /// Give an input to the running command. With no command running, `Enter` repeats the last
     /// command (as in desktop CAD) and points do nothing. A LISP routine waiting in a `get…`
     /// function takes the input instead; one paused in `command` carries on after it.
+    ///
+    /// The answered prompt goes to the command history first, as the desktop convention shows it:
+    /// the prompt, then what was typed (text and keywords; a picked point or object shows the
+    /// prompt alone). Esc is logged as `*Cancel*` by the command instead.
     pub fn input(&mut self, input: Input) -> Result<()> {
+        let answer = match &input {
+            Input::Text(t) | Input::Keyword(t) => Some(t.trim().to_string()),
+            Input::Cancel => None,
+            _ => Some(String::new()),
+        };
+        if let Some(a) = answer {
+            self.echo_answer(&a);
+        }
+        self.answering_with(|s| s.input_unechoed(input))
+    }
+
+    /// Echo `prompt answer` (the prompt alone for an empty answer) to the history for an input
+    /// that comes from outside (the user, a script line, the host), unless an outer call already
+    /// did. Nothing at `Command:`.
+    fn echo_answer(&mut self, answer: &str) {
+        if self.answering || self.current_prompt().is_none() {
+            return;
+        }
+        let p = self.prompt_text();
+        self.echo(if answer.is_empty() { p } else { format!("{p} {answer}") });
+    }
+
+    /// Run `f` with answers not echoed again (the inputs it gives are part of an answer already
+    /// echoed, or the engine's own).
+    pub(crate) fn answering_with<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.answering, true);
+        let r = f(self);
+        self.answering = outer;
+        r
+    }
+
+    fn input_unechoed(&mut self, input: Input) -> Result<()> {
         if self.lisp_input(input.clone()) {
             return Ok(());
         }
@@ -1563,9 +1605,14 @@ impl Session {
         }
     }
 
-    /// One token typed while a command runs.
+    /// One token typed while a command runs. The prompt and the token go to the history first.
     fn typed(&mut self, t: &str) -> Result<()> {
         let Some(prompt) = self.current_prompt() else { return Ok(()) };
+        self.echo_answer(t.trim());
+        self.answering_with(|s| s.typed_answer(prompt, t))
+    }
+
+    fn typed_answer(&mut self, prompt: Prompt, t: &str) -> Result<()> {
         let tt = t.trim();
         if tt.is_empty() {
             return self.input(Input::Enter);
@@ -1934,5 +1981,8 @@ fn next_token(rest: &str) -> (&str, Option<&str>) {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_support;
 #[cfg(test)]
 mod tests;

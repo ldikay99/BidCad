@@ -3,7 +3,7 @@
 //! carry on when the input arrives, on one thread (the web build has no others). Deep recursion
 //! in LISP is an error ("internal stack limit reached"), never a crash.
 //!
-//! Variables are dynamically scoped, as in AutoLISP: a function's arguments and locals are bound
+//! Variables are dynamically scoped, as in desktop CAD LISP: a function's arguments and locals are bound
 //! on entry and restored when it returns, or when an error unwinds through it.
 
 use super::value::{BuiltinKind, Func, Sym, Value, to_text};

@@ -53,7 +53,7 @@ pub struct Prompt {
     /// [`Input::Text`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picker: Option<Picker>,
-    /// Shown as written, without keywords, a default or a colon added: an AutoLISP `get…`
+    /// Shown as written, without keywords, a default or a colon added: a LISP `get…`
     /// prompt (the routine writes all of it).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub raw: bool,

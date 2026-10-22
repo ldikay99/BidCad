@@ -1,4 +1,4 @@
-//! The reader: AutoLISP source text to values. Lists, dotted pairs, `'x` quoting, strings with
+//! The reader: LISP source text to values. Lists, dotted pairs, `'x` quoting, strings with
 //! backslash escapes, integers (a literal beyond 32 bits reads as a real), reals, symbols
 //! (upper-cased), `;` line comments and `;| … |;` block comments.
 //!
