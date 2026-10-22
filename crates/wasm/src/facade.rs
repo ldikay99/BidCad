@@ -1,0 +1,790 @@
+//! Protocol requests against one engine session, and the state delta after each.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bidcad_engine::cmd::file::{self, SaveAs};
+use bidcad_engine::doc::{Drawing, Handle};
+use bidcad_engine::geom::Vec2;
+use bidcad_engine::snap::tracking::{CursorQuery, CursorSnap};
+use bidcad_engine::{self as engine, ChangeTracker, Session};
+use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, Request, ResultValue, StateDelta, limits, map};
+use serde_json::Value;
+
+use crate::hooks::{self, Delivery};
+use crate::render::{NoopRenderer, Overlay, Renderer};
+
+/// Pixels the pointer may move between press and release and still count as a click.
+const CLICK_SLOP: f64 = 4.0;
+/// Most CSS pixels on either side of the canvas.
+const MAX_CANVAS_PX: f64 = 100_000.0;
+/// Tracking tolerance in pixels (how close the cursor slides onto a tracking path).
+const TRACK_TOL_PX: f64 = 6.0;
+
+type Fallible<T> = Result<T, ErrorInfo>;
+
+/// The answer to one request: the protocol response and, for `doc.save`/`doc.snapshot`, the
+/// file bytes to transfer with it.
+#[derive(Debug)]
+pub struct Outcome {
+    pub response: p::Response,
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    x: f64,
+    y: f64,
+}
+
+/// One engine session behind the worker protocol.
+pub struct Facade<R: Renderer = NoopRenderer> {
+    pub session: Session,
+    pub renderer: R,
+    tracker: ChangeTracker,
+    revision: u32,
+    /// Canvas size in CSS pixels and the device pixel ratio.
+    dpr: f64,
+    /// Where the primary button went down (a press-and-drag selection window).
+    press: Option<Press>,
+    /// Middle-button pan in progress: the last pointer position.
+    pan: Option<(f64, f64)>,
+    /// The cursor to report in this request's delta.
+    cursor: Option<p::Cursor>,
+    /// Errors to report in the next delta.
+    errors: Vec<ErrorInfo>,
+    theme: Option<p::CanvasTheme>,
+    /// The view the renderer last drew (document uid, view).
+    drawn_view: Option<(u64, engine::View)>,
+}
+
+impl Default for Facade<NoopRenderer> {
+    fn default() -> Self {
+        Facade::new(NoopRenderer::default())
+    }
+}
+
+fn err(code: ErrorCode, msg: impl Into<String>) -> ErrorInfo {
+    ErrorInfo::new(code, msg)
+}
+
+fn bad(msg: impl Into<String>) -> ErrorInfo {
+    err(ErrorCode::BadParams, msg)
+}
+
+fn engine_err(e: engine::EngineError) -> ErrorInfo {
+    map::error(&e)
+}
+
+fn text_ok(t: &str, max: usize, what: &str) -> Fallible<()> {
+    if t.len() > max { Err(err(ErrorCode::TooLarge, format!("{what} too long: {} bytes (at most {max})", t.len()))) } else { Ok(()) }
+}
+
+fn finite(v: f64, what: &str) -> Fallible<f64> {
+    if v.is_finite() { Ok(v) } else { Err(err(ErrorCode::Protocol, format!("`{what}` must be a finite number"))) }
+}
+
+/// The file name a drawing is written under: its title when that names a drawing file, else the
+/// title with `.dxf`.
+fn dxf_name(title: &str) -> String {
+    let lower = title.to_ascii_lowercase();
+    if lower.ends_with(".dxf") {
+        title.to_string()
+    } else {
+        let stem =
+            title.rsplit_once('.').filter(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "dwg" | "dwt" | "svg")).map_or(title, |(s, _)| s);
+        format!("{stem}.dxf")
+    }
+}
+
+fn mime(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".dwg") { "image/vnd.dwg" } else { "image/vnd.dxf" }
+}
+
+impl<R: Renderer> Facade<R> {
+    /// A session with one empty drawing. Installs the host hooks first.
+    pub fn new(renderer: R) -> Self {
+        hooks::install();
+        let mut session = Session::new();
+        session.set_recording(true);
+        Facade {
+            session,
+            renderer,
+            tracker: ChangeTracker::new(),
+            revision: 0,
+            dpr: 1.0,
+            press: None,
+            pan: None,
+            cursor: None,
+            errors: Vec::new(),
+            theme: None,
+            drawn_view: None,
+        }
+    }
+
+    pub fn hello() -> p::Hello {
+        p::Hello { protocol_version: p::PROTOCOL_VERSION, engine_version: crate::ENGINE_VERSION.into(), test_hooks: crate::TEST_HOOKS }
+    }
+
+    /// Answer one request. `bytes` are the file bytes sent with it (`doc.open`).
+    pub fn handle(&mut self, id: u32, request: Request, bytes: Option<&[u8]>) -> Outcome {
+        let mut out_bytes = None;
+        let result = self.dispatch(request, bytes, &mut out_bytes);
+        let delta = self.delta();
+        let (ok, err) = match result {
+            Ok(v) => (Some(v), None),
+            Err(e) => {
+                out_bytes = None;
+                (None, Some(e))
+            }
+        };
+        Outcome { response: p::Response { id, ok, err, delta }, bytes: out_bytes }
+    }
+
+    /// A delta of what changed since the last one (unsolicited events: timers, AutoLISP).
+    pub fn delta(&mut self) -> StateDelta {
+        let c = self.tracker.collect(&mut self.session);
+        let observable = c.drawing
+            || c.prompt.is_some()
+            || c.selection.is_some()
+            || c.docs.is_some()
+            || c.active.is_some()
+            || c.running.is_some()
+            || c.settings
+            || !c.log.is_empty();
+        if observable {
+            self.revision = self.revision.saturating_add(1);
+        }
+        let view = self.session.state().ok().map(|st| (st.uid, st.view()));
+        let view_changed = view.is_some_and(|v| self.drawn_view.is_none_or(|d| d.0 != v.0 || d.1 != v.1));
+        if c.drawing || c.active.is_some() || view_changed {
+            self.renderer.scene_changed(&self.session);
+            self.drawn_view = view;
+        }
+        let mut log = c.log;
+        if c.log_lost > 0 {
+            log.insert(0, format!("({} earlier lines not shown)", c.log_lost));
+        }
+        StateDelta {
+            revision: self.revision,
+            prompt: c.prompt.map(|(active, text)| p::PromptState { text, active: active.map(p::Prompt::from) }),
+            log_append: log,
+            selection: c.selection.map(|hs| hs.into_iter().map(map::hex).collect()),
+            active_doc: c.active.map(|a| a.map(map::to_u32)),
+            docs: c.docs.map(|d| d.into_iter().map(p::DocSummary::from).collect()),
+            tables_changed: c.tables.any().then(|| c.tables.into()),
+            settings_changed: c.settings,
+            cursor: self.cursor.take(),
+            running: c.running,
+            errors: std::mem::take(&mut self.errors),
+            committed: c.committed.into_iter().map(p::Committed::from).collect(),
+        }
+    }
+
+    /// Files the engine delivered (SAVE, PLOT) since the last call.
+    pub fn take_deliveries(&mut self) -> Vec<Delivery> {
+        hooks::take_deliveries()
+    }
+
+    /// One animation frame: pump a running AutoLISP routine. Returns a delta when anything
+    /// changed; `busy` tells the worker whether to keep ticking.
+    pub fn tick(&mut self) -> (Option<StateDelta>, bool) {
+        if !self.session.lisp_busy() {
+            return (None, false);
+        }
+        self.session.lisp_tick();
+        let d = self.delta();
+        let changed = d.prompt.is_some() || !d.log_append.is_empty() || d.docs.is_some() || !d.committed.is_empty() || d.selection.is_some();
+        (changed.then_some(d), self.session.lisp_busy())
+    }
+
+    /// Whether the worker should pump [`Self::tick`] every frame.
+    pub fn busy(&self) -> bool {
+        self.session.lisp_busy()
+    }
+
+    fn dispatch(&mut self, request: Request, bytes: Option<&[u8]>, out: &mut Option<Vec<u8>>) -> Fallible<ResultValue> {
+        let s = &mut self.session;
+        let none = Ok(ResultValue::None);
+        match request {
+            Request::EngineHello => Ok(ResultValue::Hello(Self::hello())),
+            Request::DocNew(prm) => {
+                s.execute("new", &serde_json::json!({ "metric": prm.metric })).map_err(engine_err)?;
+                none
+            }
+            Request::DocOpen(prm) => self.open(prm, bytes).map(ResultValue::Opened),
+            Request::DocSave(prm) => {
+                let (saved, data) = self.save(prm)?;
+                *out = Some(data);
+                Ok(ResultValue::Saved(saved))
+            }
+            Request::DocSnapshot => {
+                let (snap, data) = self.snapshot()?;
+                *out = Some(data);
+                Ok(ResultValue::Snapshot(snap))
+            }
+            Request::DocActivate(prm) => {
+                s.execute("document.switch", &serde_json::json!({ "index": prm.index })).map_err(engine_err)?;
+                none
+            }
+            Request::DocClose(prm) => {
+                let params = match prm.index {
+                    Some(i) => serde_json::json!({ "index": i }),
+                    None => serde_json::json!({}),
+                };
+                s.execute("close", &params).map_err(engine_err)?;
+                none
+            }
+            Request::CmdExecute(prm) => {
+                text_ok(&prm.id, 256, "command id")?;
+                s.execute(&prm.id, &prm.params).map(ResultValue::Json).map_err(engine_err)
+            }
+            Request::CmdStart(prm) => {
+                text_ok(&prm.name, 256, "command name")?;
+                s.start(&prm.name).map_err(engine_err)?;
+                none
+            }
+            Request::CmdLine(prm) => {
+                text_ok(&prm.text, limits::MAX_TEXT_BYTES, "command line")?;
+                s.cmdline(&prm.text).map_err(engine_err)?;
+                none
+            }
+            Request::CmdScript(prm) => {
+                text_ok(&prm.text, limits::MAX_SCRIPT_BYTES, "script")?;
+                s.script(&prm.text).map_err(engine_err)?;
+                none
+            }
+            Request::CmdInput(prm) => {
+                let input = engine::Input::try_from(prm.input).map_err(|m| err(ErrorCode::Protocol, m))?;
+                s.input(input).map_err(engine_err)?;
+                none
+            }
+            Request::CmdCancel => {
+                s.cancel();
+                none
+            }
+            Request::InputPointer(e) => {
+                self.pointer(&e)?;
+                none
+            }
+            Request::InputWheel(e) => {
+                self.wheel(&e)?;
+                none
+            }
+            Request::InputKey(e) => {
+                self.key(&e)?;
+                none
+            }
+            Request::InputResize(e) => {
+                let w = finite(e.width, "width")?;
+                let h = finite(e.height, "height")?;
+                let dpr = finite(e.dpr, "dpr")?;
+                if !(0.0..=MAX_CANVAS_PX).contains(&w) || !(0.0..=MAX_CANVAS_PX).contains(&h) || !(dpr > 0.0 && dpr <= 16.0) {
+                    return Err(bad("canvas size out of range"));
+                }
+                s.viewport_px = (w.max(1.0), h.max(1.0));
+                self.dpr = dpr;
+                self.renderer.resize(w, h, dpr);
+                none
+            }
+            Request::ViewGet => self.view().map(ResultValue::View),
+            Request::ViewSet(prm) => {
+                let center = map::vec2(prm.center).map_err(|m| err(ErrorCode::Protocol, m))?;
+                let height = finite(prm.height, "height")?;
+                let st = s.state_mut().map_err(engine_err)?;
+                if !st.set_view(engine::View { center, height }) {
+                    return Err(bad("the view must have a positive height"));
+                }
+                self.view().map(ResultValue::View)
+            }
+            Request::ViewZoomExtents => {
+                s.zoom_extents().map_err(engine_err)?;
+                self.view().map(ResultValue::View)
+            }
+            Request::ViewZoom(prm) => {
+                let factor = finite(prm.factor, "factor")?;
+                if factor <= 0.0 {
+                    return Err(bad("`factor` must be positive"));
+                }
+                let about = match prm.about {
+                    Some(a) => map::vec2(a).map_err(|m| err(ErrorCode::Protocol, m))?,
+                    None => s.state().map_err(engine_err)?.view().center,
+                };
+                s.zoom_about(factor, about).map_err(engine_err)?;
+                self.view().map(ResultValue::View)
+            }
+            Request::ViewPan(prm) => {
+                let (dx, dy) = (finite(prm.dx, "dx")?, finite(prm.dy, "dy")?);
+                self.pan_by(dx, dy)?;
+                self.view().map(ResultValue::View)
+            }
+            Request::SelectionGet => Ok(ResultValue::Handles(s.selection().into_iter().map(map::hex).collect())),
+            Request::SelectionSet(prm) => {
+                let hs = map::handles(&prm.handles).map_err(|m| err(ErrorCode::Protocol, m))?;
+                let d = s.doc().map_err(engine_err)?;
+                let hs: Vec<Handle> = hs.into_iter().filter(|h| d.entity(*h).is_some()).collect();
+                s.set_selection(hs);
+                none
+            }
+            Request::QueryEntities(prm) => self.entities(&prm).map(ResultValue::Entities),
+            Request::QueryTables => self.tables().map(ResultValue::Tables),
+            Request::RegistryCommands => {
+                let s = &self.session;
+                Ok(ResultValue::Commands(engine::command_specs().iter().map(|c| p::CommandInfo::from(c.info(s))).collect()))
+            }
+            Request::SettingsGet => Ok(ResultValue::Settings(self.settings_info())),
+            Request::SettingsSet(prm) => {
+                self.set_settings(&prm.values)?;
+                if let Some(t) = prm.theme {
+                    self.renderer.set_theme(&t);
+                    self.theme = Some(t);
+                }
+                Ok(ResultValue::Settings(self.settings_info()))
+            }
+            Request::JournalReplay(prm) => {
+                let rec = engine::Committed::try_from(prm.record).map_err(|m| err(ErrorCode::Protocol, m))?;
+                if let Err(e) = s.replay(&rec) {
+                    // The record failed the same way when it was recorded: report, don't fail.
+                    self.errors.push(engine_err(e));
+                }
+                none
+            }
+            Request::DebugCrash => self.debug_crash(),
+            Request::DebugHang => self.debug_hang(),
+        }
+    }
+
+    #[cfg(feature = "test-hooks")]
+    fn debug_crash(&mut self) -> Fallible<ResultValue> {
+        // A deliberate trap (wasm `unreachable`) for crash-containment tests.
+        std::process::abort()
+    }
+
+    #[cfg(not(feature = "test-hooks"))]
+    fn debug_crash(&mut self) -> Fallible<ResultValue> {
+        Err(err(ErrorCode::Unsupported, "test hooks are not available in this build"))
+    }
+
+    #[cfg(feature = "test-hooks")]
+    fn debug_hang(&mut self) -> Fallible<ResultValue> {
+        // A deliberate endless loop for watchdog tests (the client terminates the worker).
+        loop {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[cfg(not(feature = "test-hooks"))]
+    fn debug_hang(&mut self) -> Fallible<ResultValue> {
+        Err(err(ErrorCode::Unsupported, "test hooks are not available in this build"))
+    }
+
+    // ---------------- files ----------------
+
+    fn open(&mut self, prm: p::DocOpenParams, bytes: Option<&[u8]>) -> Fallible<p::Opened> {
+        let bytes = bytes.ok_or_else(|| err(ErrorCode::Protocol, "`doc.open` needs the file as the message's bytes"))?;
+        if bytes.len() > limits::MAX_FILE_BYTES {
+            return Err(err(
+                ErrorCode::TooLarge,
+                format!("the file is too large to open here: {} MB (at most {} MB)", bytes.len() >> 20, limits::MAX_FILE_BYTES >> 20),
+            ));
+        }
+        text_ok(&prm.name, 1024, "file name")?;
+        let f = file::read_data(bytes, &prm.name).map_err(|m| err(ErrorCode::Io, m))?;
+        self.session.finish_open(f).map_err(engine_err)?;
+        let s = &mut self.session;
+        let index = s.active;
+        let st = s.state_mut().map_err(engine_err)?;
+        if let Some(t) = prm.title.filter(|t| !t.is_empty() && t.len() <= 1024) {
+            st.title = t;
+        }
+        if prm.restore {
+            // Recovered work is unsaved work.
+            st.saved = Arc::new(Drawing::clone(&st.saved));
+        }
+        let warnings = st.doc.read_notes.clone();
+        Ok(p::Opened { index: map::to_u32(index), warnings })
+    }
+
+    fn save(&mut self, prm: p::DocSaveParams) -> Fallible<(p::Saved, Vec<u8>)> {
+        let s = &mut self.session;
+        let title = s.state().map_err(engine_err)?.title.clone();
+        let name = prm.name.unwrap_or_else(|| dxf_name(&title));
+        text_ok(&name, 1024, "file name")?;
+        let opts = SaveAs { version: prm.version.map(Into::into), binary: prm.binary };
+        let data = file::save_data(s, &name, &opts).map_err(|e| {
+            let mut i = engine_err(e);
+            if i.message.contains("DWG") && cfg!(target_arch = "wasm32") {
+                i.code = ErrorCode::Unsupported;
+            }
+            i
+        })?;
+        let saved = p::Saved { name: name.clone(), mime: mime(&name).into(), byte_length: map::to_u32(data.len()) };
+        Ok((saved, data))
+    }
+
+    fn snapshot(&mut self) -> Fallible<(p::Snapshot, Vec<u8>)> {
+        let s = &mut self.session;
+        let active = s.active;
+        let mut data = Vec::new();
+        let mut docs = Vec::new();
+        let mut failed = None;
+        for i in 0..s.docs.len() {
+            s.active = i;
+            let Ok(st) = s.state() else { continue };
+            let (title, dirty) = (st.title.clone(), st.is_dirty());
+            match file::drawing_bytes(s, "snapshot.dxf", &SaveAs::default()) {
+                Ok(b) => {
+                    docs.push(p::SnapshotPart {
+                        index: map::to_u32(i),
+                        name: dxf_name(&title),
+                        title,
+                        dirty,
+                        offset: map::to_u32(data.len()),
+                        length: map::to_u32(b.len()),
+                    });
+                    data.extend_from_slice(&b);
+                }
+                Err(e) => failed = Some(engine_err(e)),
+            }
+        }
+        s.active = active;
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        if u32::try_from(data.len()).is_err() {
+            return Err(err(ErrorCode::TooLarge, "the drawings are too large to snapshot"));
+        }
+        Ok((p::Snapshot { active: s.state().ok().map(|_| map::to_u32(active)), docs }, data))
+    }
+
+    // ---------------- view ----------------
+
+    fn view(&self) -> Fallible<p::View> {
+        let s = &self.session;
+        let v = s.state().map_err(engine_err)?.view();
+        Ok(p::View {
+            center: map::point(v.center),
+            height: v.height,
+            viewport_width: s.viewport_px.0,
+            viewport_height: s.viewport_px.1,
+            dpr: self.dpr,
+            pixel_size: s.pixel_size(),
+        })
+    }
+
+    /// The drawing point under the CSS pixel (`x`, `y`) of the canvas.
+    fn to_world(&self, x: f64, y: f64) -> Fallible<Vec2> {
+        let s = &self.session;
+        let v = s.state().map_err(engine_err)?.view();
+        let (w, h) = s.viewport_px;
+        let px = s.pixel_size();
+        let p = Vec2::new(v.center.x + (x - w / 2.0) * px, v.center.y - (y - h / 2.0) * px);
+        if p.is_finite() { Ok(p) } else { Err(err(ErrorCode::Protocol, "the pointer is outside the representable drawing area")) }
+    }
+
+    fn pan_by(&mut self, dx: f64, dy: f64) -> Fallible<()> {
+        let px = self.session.pixel_size();
+        let st = self.session.state_mut().map_err(engine_err)?;
+        let v = st.view();
+        st.set_view_quiet(engine::View { center: Vec2::new(v.center.x - dx * px, v.center.y + dy * px), height: v.height });
+        Ok(())
+    }
+
+    // ---------------- input ----------------
+
+    /// The point a click at `world` gives, with the snap that produced it, at a point prompt.
+    fn snap(&mut self, world: Vec2, e: &p::PointerEvent) -> (Vec2, Option<CursorSnap>) {
+        let s = &mut self.session;
+        let prompt = s.current_prompt();
+        let wants = prompt.as_ref().is_some_and(engine::pointmod::accepts);
+        if !wants || s.pending_window.is_some() {
+            if !wants {
+                s.tracking.clear();
+            }
+            return (world, None);
+        }
+        let px = s.pixel_size();
+        let q = CursorQuery {
+            base: prompt.as_ref().and_then(|p| p.base),
+            deferred: prompt.as_ref().is_some_and(|p| p.deferred),
+            corner: prompt.as_ref().is_some_and(|p| p.corner),
+            aperture: s.settings.aperture * px,
+            tol: TRACK_TOL_PX * px,
+            now: e.time / 1000.0,
+            shift: e.modifiers.shift,
+        };
+        let r = s.snap_cursor(world, &q);
+        (r.point, Some(r))
+    }
+
+    fn report(&mut self, r: engine::Result<()>) {
+        if let Err(e) = r {
+            self.session.echo(e.to_string());
+            self.errors.push(engine_err(e));
+        }
+    }
+
+    /// A click (or the end of a press-and-drag) at `world`.
+    fn click(&mut self, world: Vec2, snapped: Vec2, snap: Option<&CursorSnap>, shift: bool) {
+        let s = &mut self.session;
+        let r = if s.prompting() {
+            match snap.and_then(|c| c.snap) {
+                Some(hit) => s.input_snapped(hit),
+                None => s.input(engine::Input::Point(snapped)),
+            }
+        } else {
+            s.idle_click(world, shift)
+        };
+        self.report(r);
+    }
+
+    fn pointer(&mut self, e: &p::PointerEvent) -> Fallible<()> {
+        let (x, y) = (finite(e.x, "x")?, finite(e.y, "y")?);
+        finite(e.time, "time")?;
+        let world = match e.world {
+            Some(w) => map::vec2(w).map_err(|m| err(ErrorCode::Protocol, m))?,
+            None => self.to_world(x, y)?,
+        };
+        self.session.cursor = world;
+        self.session.ctrl_down = e.modifiers.ctrl;
+        match e.kind {
+            p::PointerKind::Leave => {
+                self.pan = None;
+                self.renderer.overlay(&self.session, &Overlay::default());
+                return Ok(());
+            }
+            p::PointerKind::Move => {
+                if let Some((px0, py0)) = self.pan {
+                    self.pan_by(x - px0, y - py0)?;
+                    self.pan = Some((x, y));
+                    return Ok(());
+                }
+            }
+            p::PointerKind::Down => match e.button {
+                1 => {
+                    self.pan = Some((x, y));
+                    return Ok(());
+                }
+                2 => {
+                    // Secondary click: Enter while a command runs (the classic drafting default);
+                    // otherwise the UI opens its shortcut menu.
+                    if self.session.prompting() {
+                        let r = self.session.input(engine::Input::Enter);
+                        self.report(r);
+                    }
+                    return Ok(());
+                }
+                0 => {
+                    let (snapped, snap) = self.snap(world, e);
+                    self.click(world, snapped, snap.as_ref(), e.modifiers.shift);
+                    // A press on empty space opened a selection window: releasing after a drag
+                    // closes it there (press-and-drag selection).
+                    self.press = self.session.pending_window.is_some().then_some(Press { x, y });
+                }
+                _ => {}
+            },
+            p::PointerKind::Up => {
+                if e.button == 1 {
+                    self.pan = None;
+                    return Ok(());
+                }
+                if e.button == 0
+                    && let Some(press) = self.press.take()
+                    && ((x - press.x).hypot(y - press.y) > CLICK_SLOP)
+                    && self.session.pending_window.is_some()
+                    && self.session.settings.pickdrag
+                {
+                    self.click(world, world, None, e.modifiers.shift);
+                }
+            }
+        }
+        // The cursor and its overlay.
+        let (snapped, snap) = self.snap(world, e);
+        self.cursor = Some(match &snap {
+            Some(c) => map::cursor(world, c),
+            None => p::Cursor { world: map::point(world), snapped: map::point(snapped), snap: None, tracking: false, wait: false },
+        });
+        let s = &self.session;
+        let overlay = Overlay {
+            cursor: Some(snapped),
+            snap: snap.as_ref().and_then(|c| c.snap),
+            preview: s.preview(snapped),
+            drag: s.drag(snapped),
+            pickbox: s.picking_objects(),
+        };
+        self.renderer.overlay(s, &overlay);
+        Ok(())
+    }
+
+    fn wheel(&mut self, e: &p::WheelEvent) -> Fallible<()> {
+        let (x, y) = (finite(e.x, "x")?, finite(e.y, "y")?);
+        let dy = finite(e.delta_y, "deltaY")?;
+        finite(e.delta_x, "deltaX")?;
+        // Lines and pages to pixels, as browsers scroll.
+        let px = match e.delta_mode {
+            1 => dy * 16.0,
+            2 => dy * self.session.viewport_px.1,
+            _ => dy,
+        };
+        let about = self.to_world(x, y)?;
+        let factor = self.session.wheel_zoom_factor(-px);
+        self.session.zoom_about(factor, about).map_err(engine_err)
+    }
+
+    fn key(&mut self, e: &p::KeyEvent) -> Fallible<()> {
+        if e.kind != p::KeyKind::Down {
+            return Ok(());
+        }
+        text_ok(&e.key, 64, "key")?;
+        let m = e.modifiers;
+        let plain = !(m.ctrl || m.alt || m.meta);
+        match e.key.as_str() {
+            "Escape" => self.session.cancel(),
+            "Enter" | " " if plain => {
+                let r = self.session.input(engine::Input::Enter);
+                self.report(r);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // ---------------- queries ----------------
+
+    fn entities(&self, prm: &p::QueryEntitiesParams) -> Fallible<p::EntitiesSummary> {
+        let s = &self.session;
+        let d = s.doc().map_err(engine_err)?;
+        let handles = match &prm.handles {
+            Some(hs) => map::handles(hs).map_err(|m| err(ErrorCode::Protocol, m))?,
+            None => s.selection(),
+        };
+        let limit = prm.limit.map_or(100, |l| usize::try_from(l).unwrap_or(usize::MAX)).min(limits::MAX_ENTITY_DETAILS);
+        let mut kinds: BTreeMap<&'static str, u32> = BTreeMap::new();
+        let mut common: Option<p::CommonProps> = None;
+        let mut missing = Vec::new();
+        let mut details = Vec::new();
+        let mut count = 0u32;
+        for h in handles {
+            let Some(e) = d.entity(h) else {
+                missing.push(map::hex(h));
+                continue;
+            };
+            count = count.saturating_add(1);
+            let kind = e.kind.type_name();
+            let n = kinds.entry(kind).or_insert(0);
+            *n = n.saturating_add(1);
+            let c = &e.common;
+            let this = p::CommonProps {
+                layer: Some(c.layer.clone()),
+                color: Some(c.color.into()),
+                linetype: Some(c.linetype.clone()),
+                lineweight: Some(map::lineweight(c.lineweight)),
+                ltscale: Some(c.ltscale),
+            };
+            common = Some(match common {
+                None => this,
+                Some(acc) => p::CommonProps {
+                    layer: acc.layer.filter(|v| this.layer.as_ref() == Some(v)),
+                    color: acc.color.filter(|v| this.color.as_ref() == Some(v)),
+                    linetype: acc.linetype.filter(|v| this.linetype.as_ref() == Some(v)),
+                    lineweight: acc.lineweight.filter(|v| this.lineweight == Some(*v)),
+                    ltscale: acc.ltscale.filter(|v| this.ltscale == Some(*v)),
+                },
+            });
+            if details.len() < limit {
+                details.push(p::EntityInfo {
+                    handle: map::hex(h),
+                    kind: kind.to_string(),
+                    layer: c.layer.clone(),
+                    color: c.color.into(),
+                    linetype: c.linetype.clone(),
+                    lineweight: map::lineweight(c.lineweight),
+                    ltscale: c.ltscale,
+                    fields: serde_json::to_value(&e.kind).unwrap_or(Value::Null),
+                });
+            }
+        }
+        Ok(p::EntitiesSummary {
+            count,
+            missing,
+            kinds: kinds.into_iter().map(|(kind, count)| p::KindCount { kind: kind.to_string(), count }).collect(),
+            common: common.unwrap_or_default(),
+            entities: details,
+        })
+    }
+
+    fn tables(&self) -> Fallible<p::TablesSummary> {
+        let s = &self.session;
+        let st = s.state().map_err(engine_err)?;
+        let d = s.doc().map_err(engine_err)?;
+        let h = &d.header;
+        let clayer = h.str("CLAYER", "0");
+        let names = |v: &mut dyn Iterator<Item = &String>| v.cloned().collect::<Vec<_>>();
+        Ok(p::TablesSummary {
+            layers: d
+                .layers
+                .iter()
+                .map(|l| p::LayerInfo {
+                    name: l.name.clone(),
+                    color: l.color.into(),
+                    linetype: l.linetype.clone(),
+                    lineweight: map::lineweight(l.lineweight),
+                    on: l.on,
+                    frozen: l.frozen,
+                    locked: l.locked,
+                    plot: l.plot,
+                    transparency: l.transparency,
+                    description: l.description.clone(),
+                    current: l.name.eq_ignore_ascii_case(&clayer),
+                })
+                .collect(),
+            linetypes: d.linetypes.iter().map(|l| p::LinetypeInfo { name: l.name.clone(), description: l.description.clone() }).collect(),
+            text_styles: names(&mut d.text_styles.iter().map(|x| &x.name)),
+            dim_styles: names(&mut d.dim_styles.iter().map(|x| &x.name)),
+            mleader_styles: names(&mut d.mleader_styles.iter().map(|x| &x.name)),
+            table_styles: names(&mut d.table_styles.iter().map(|x| &x.name)),
+            mline_styles: names(&mut d.mline_styles.iter().map(|x| &x.name)),
+            blocks: d
+                .blocks
+                .iter()
+                .map(|(name, b)| p::BlockInfo { name: name.clone(), entities: map::to_u32(b.entities.len()), anonymous: name.starts_with('*') })
+                .collect(),
+            layouts: d.layouts.iter().map(|l| p::LayoutInfo { name: l.name.clone(), tab_order: l.tab_order }).collect(),
+            current: p::CurrentTables {
+                layer: clayer.clone(),
+                linetype: h.str("CELTYPE", "ByLayer"),
+                text_style: h.str("TEXTSTYLE", "Standard"),
+                dim_style: h.str("DIMSTYLE", "Standard"),
+            },
+            revisions: self.tracker.table_revisions(st.uid).map(p::TableRevisions::from).unwrap_or_default(),
+        })
+    }
+
+    fn settings_info(&self) -> p::SettingsInfo {
+        let s = &self.session.settings;
+        p::SettingsInfo { drafting: s.into(), all: serde_json::to_value(s).unwrap_or(Value::Null), theme: self.theme.clone() }
+    }
+
+    fn set_settings(&mut self, values: &Value) -> Fallible<()> {
+        let changes = match values {
+            Value::Null => return Ok(()),
+            Value::Object(m) => m,
+            _ => return Err(bad("`values` must be an object of settings")),
+        };
+        let mut all = serde_json::to_value(&self.session.settings).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+        let Some(obj) = all.as_object_mut() else { return Err(err(ErrorCode::Internal, "settings are not an object")) };
+        for (k, v) in changes {
+            if matches!(k.as_str(), "pickbox" | "aperture" | "gripsize" | "cursorsize") && !v.as_f64().is_some_and(|n| (0.0..=1000.0).contains(&n)) {
+                return Err(bad(format!("`{k}` must be a number of pixels from 0 to 1000")));
+            }
+            match obj.get_mut(k) {
+                Some(slot) => *slot = v.clone(),
+                None => return Err(bad(format!("unknown setting `{k}`"))),
+            }
+        }
+        let new: engine::Settings = serde_json::from_value(all).map_err(|e| bad(format!("invalid settings: {e}")))?;
+        self.session.settings = new;
+        Ok(())
+    }
+}

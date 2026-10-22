@@ -1,0 +1,2 @@
+# Output of `cargo xtask wasm` (built, never committed).
+/wasm/

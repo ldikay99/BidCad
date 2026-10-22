@@ -94,6 +94,9 @@ stage_supply() {
 stage_ts() {
   if ! has_ts; then skip "ts (no pnpm workspace)"; return; fi
   run "pnpm install" pnpm install --frozen-lockfile
+  if [[ -f packages/engine-client/package.json ]] && xtask_has wasm; then
+    run "engine wasm (dev build for client tests)" cargo xtask wasm --dev
+  fi
   run "biome ci" pnpm exec biome ci .
   run "typecheck" pnpm -r --if-present typecheck
   run "vitest" pnpm -r --if-present test

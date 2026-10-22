@@ -288,6 +288,37 @@ pub fn finish_open(s: &mut Session, f: ReadFile) -> Result<Value> {
     Ok(opened(s, i, true))
 }
 
+/// Decode a drawing from bytes the host already has (a browser upload, a server blob): the slow
+/// half of opening it, like [`read_file`]. `name` gives the format by its extension and the
+/// title; the drawing gets no path (saving asks the host where to).
+pub fn read_data(bytes: &[u8], name: &str) -> std::result::Result<ReadFile, String> {
+    read_bytes(bytes, name, None).map_err(|e| e.to_string())
+}
+
+/// The active drawing as file bytes (`name` gives the format), without saving it: it stays as
+/// dirty as it was. For hosts' snapshots and exports.
+pub fn drawing_bytes(s: &Session, name: &str, opts: &SaveAs) -> Result<Vec<u8>> {
+    write_bytes(s, "document.bytes", name, opts)
+}
+
+/// Save the active drawing to bytes the host stores itself (a download, a server upload): the
+/// drawing counts as saved under `name` once this returns, as after SAVEAS. Drawing formats only.
+pub fn save_data(s: &mut Session, name: &str, opts: &SaveAs) -> Result<Vec<u8>> {
+    if !is_drawing_file(name) {
+        return Err(bad("save", format!("{name}: not a drawing file (use DXF or DWG)")));
+    }
+    if s.doc()?.refedit.is_some() {
+        return Err(bad("save", "A block reference is being edited in place: finish with REFCLOSE (Save or Discard) before saving."));
+    }
+    let bytes = write_bytes(s, "save", name, opts)?;
+    commit_save(s, name, &bytes, |_, _| Ok(()))?;
+    let st = s.state_mut()?;
+    st.binary_dxf = opts.binary;
+    // The host keeps the file: there is no path to save to again here.
+    st.path = None;
+    Ok(bytes)
+}
+
 fn read_bytes(bytes: &[u8], name: &str, path: Option<String>) -> Result<ReadFile> {
     let hooks = io().ok_or_else(|| bad("open", "file formats are not available in this build"))?;
     let drawing = (hooks.read)(bytes, name).map_err(|e| bad("open", e))?;

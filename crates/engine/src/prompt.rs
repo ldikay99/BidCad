@@ -2,7 +2,7 @@
 
 use bidcad_doc::{EntityKind, Handle};
 use bidcad_geom::{Mat3, Vec2};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Result, Session};
 
@@ -182,7 +182,7 @@ impl Prompt {
 }
 
 /// An input to the active command.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum Input {
     Point(Vec2),

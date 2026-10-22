@@ -1,0 +1,207 @@
+//! [`StateDelta`]: what changed in the engine during one request (or between two events).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::input::{Committed, GripRef, Point};
+
+/// What a prompt accepts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Accept {
+    pub point: bool,
+    pub number: bool,
+    pub text: bool,
+    pub select: bool,
+    /// Enter is meaningful (ends the command or takes the default).
+    pub enter: bool,
+}
+
+/// A visual chooser the UI can show for a prompt; a choice is entered as text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum Picker {
+    /// A hatch pattern by name (the current one).
+    HatchPattern(String),
+}
+
+/// The running command's prompt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    pub message: String,
+    /// Keyword options with their shortcut letters capitalised ("Undo", "Close").
+    pub keywords: Vec<String>,
+    pub default: Option<String>,
+    pub accept: Accept,
+    /// Rubber-band origin.
+    pub base: Option<Point>,
+    /// Deferred tangent/perpendicular snaps are resolved at this prompt.
+    pub deferred: bool,
+    /// The base is a window's first corner.
+    pub corner: bool,
+    /// The grip this prompt stretches.
+    pub grip: Option<GripRef>,
+    pub picker: Option<Picker>,
+    /// Show the message as written (an AutoLISP prompt).
+    pub raw: bool,
+    /// The prompt asks for a distance from `base`.
+    pub distance: bool,
+    /// The cursor picks objects here (show the pick box).
+    pub picks_objects: bool,
+}
+
+/// The command line's prompt line: its text and, while a command runs, the structured prompt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptState {
+    /// What the command line shows ("Command:", "LINE Specify next point or [Undo]:").
+    pub text: String,
+    pub active: Option<Prompt>,
+}
+
+/// Counters that bump when a table of a document changes (cache keys for `query.tables`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TableRevisions {
+    pub layers: u32,
+    pub styles: u32,
+    pub blocks: u32,
+    pub layouts: u32,
+}
+
+/// One open document (a file tab).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocSummary {
+    pub index: u32,
+    /// Stable for the life of the worker (not across a respawn).
+    pub uid: String,
+    pub title: String,
+    pub path: Option<String>,
+    pub dirty: bool,
+    /// Bumps whenever the drawing changes (the renderer's and the journal's key).
+    pub revision: u32,
+    /// The layout shown (`null`: model space).
+    pub layout: Option<String>,
+    /// The block open in the Block Editor.
+    pub block_editor: Option<String>,
+    pub entities: u32,
+    pub tables: TableRevisions,
+}
+
+/// Which tables of the active document changed (refetch `query.tables`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TablesChanged {
+    pub layers: bool,
+    /// Linetypes and text, dimension, multileader, table and multiline styles.
+    pub styles: bool,
+    pub blocks: bool,
+    pub layouts: bool,
+}
+
+/// An object snap under the cursor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SnapInfo {
+    pub point: Point,
+    /// OSMODE bit of the snap.
+    pub mode: u32,
+    /// "Endpoint", "Midpoint", …
+    pub name: String,
+}
+
+/// The cursor after the last pointer event (for the status bar).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Cursor {
+    /// The raw cursor position in drawing units.
+    pub world: Point,
+    /// Where a click would place a point (snapped, tracked, ortho).
+    pub snapped: Point,
+    pub snap: Option<SnapInfo>,
+    /// The point lies on a tracking path.
+    pub tracking: bool,
+    /// A tracking acquisition is pending: send another move after a short rest.
+    pub wait: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    /// The request was malformed (unknown method, bad params shape, non-finite number).
+    Protocol,
+    UnknownCommand,
+    Disabled,
+    BadParams,
+    NoDocument,
+    /// A bug in the engine; the drawing was kept as it was.
+    Internal,
+    /// Not available in this build (DWG in the browser, test hooks in release builds).
+    Unsupported,
+    TooLarge,
+    Io,
+    Other,
+}
+
+/// An error reported to the UI.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ErrorInfo {
+    pub code: ErrorCode,
+    pub message: String,
+    /// The command it concerns.
+    pub command: Option<String>,
+}
+
+impl ErrorInfo {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        ErrorInfo { code, message: message.into(), command: None }
+    }
+    pub fn protocol(message: impl Into<String>) -> Self {
+        ErrorInfo::new(ErrorCode::Protocol, message)
+    }
+}
+
+/// What changed since the previous delta. Absent fields did not change; arrays are what is new
+/// (history lines, errors, committed records).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StateDelta {
+    /// Session-wide change counter: bumps when any drawing, the selection, the documents or the
+    /// prompt changed. Deltas arrive in order; a respawned worker starts again from 1.
+    pub revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt: Option<PromptState>,
+    /// New command history lines.
+    #[serde(default)]
+    pub log_append: Vec<String>,
+    /// The selection (handles) when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selection: Option<Vec<String>>,
+    /// The active document's index when it changed (`null`: none open).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::double_option")]
+    #[ts(optional)]
+    pub active_doc: Option<Option<u32>>,
+    /// Every document's summary when any changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub docs: Option<Vec<DocSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tables_changed: Option<TablesChanged>,
+    /// The session settings changed (refetch `settings.get`).
+    #[serde(default)]
+    pub settings_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cursor: Option<Cursor>,
+    /// The running command when it changed (`null`: none).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::double_option")]
+    #[ts(optional)]
+    pub running: Option<Option<String>>,
+    /// Non-fatal errors that happened outside the request's own result.
+    #[serde(default)]
+    pub errors: Vec<ErrorInfo>,
+    /// State-changing commands completed during this request, in order.
+    #[serde(default)]
+    pub committed: Vec<Committed>,
+}

@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 10:56 -05 — Merge Phase 2: worker protocol, engine change tracking, wasm facade, engine client
+- **What:** `bidcad-protocol` (32 methods, StateDelta with committed records, DTOs; ts-rs → packages/protocol, 74 generated files, `xtask types --check`), engine change tracking (`track.rs`: log cursor, prompt/selection snapshots, table revisions, committed records incl. pickfirst/origin/snapshot hints), `bidcad-wasm` facade + worker entry + host hooks + Renderer seam (no-op), `cargo xtask wasm [--dev]` (wasm-bindgen + wasm-opt, size report: 8.71 MiB raw / 2.36 MiB brotli release), `@bidcad/engine-client` (module worker, typed RPC, transferables, IndexedDB journal with snapshots, crash respawn + restore, watchdog). ADR-0005 probe confirmed: panic=unwind not viable on stable wasm32. Orchestrator: resolved xtask conflicts, regenerated Cargo.lock/pnpm-lock, gate builds the dev wasm before client tests.
+- **Agents / models:** wasm-bridge-engineer (opus).
+- **Tests / gate:** nextest (workspace) green; engine-client 9 browser tests (crash → respawn → journal restore); wasm-bindgen-test 4/4 in headless Chrome (agent); gate GREEN incl. types --check and deny-wasm.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 10:18 -05 — Merge P1.5 + P1.9: dependencies on latest stable, deny.toml, deny-wasm
 - **What:** Rust deps upgraded (tiny-skia 0.12, skrifa 0.49, harfrust 0.15 with the shaping code ported to its new API, rstar 0.13, quick-xml 0.42, miniz_oxide 0.9, acadrust 0.6.6 with a DWG dimension-flag workaround reduced, lyon, serde, serde_json, encoding_rs, rayon, regex). npm already at latest; pnpm itself upgraded 12.11.2 → 12.15.0. `deny.toml` (licence allow-list for copyleft avoidance, MPL only for acadrust, no git sources, yanked denied) and `cargo xtask deny-wasm` (acadrust never in the wasm32 graph) added to the gate.
 - **Agents / models:** dependency-manager (sonnet).

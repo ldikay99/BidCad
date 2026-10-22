@@ -15,7 +15,7 @@ Phase 0 — Foundations, environment, governance.
 - [~] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) — written 2026-10-22, committed locally; `[x]` after first push
 - [x] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
-- [~] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus) · layers/assets/branding/wasm done; `types` pending (Phase 2 agent)
+- [x] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus) · layers/assets/branding/wasm done; `types` pending (Phase 2 agent) · done 2026-10-22
 - [x] P0.7 Docker services stack (Postgres 18 + mail catcher, labelled, ports per D-08) + `.env.example` + `scripts/dev.sh` — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.8 Private remote `ldikay99/BidCad` created by the orchestrator; CI workflow running the gate — `devops-engineer` (sonnet)
 - [x] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 rebrand and dependency-licence policy, ADR-0004 collaboration — `software-architect` (opus) · done 2026-10-22
@@ -34,12 +34,12 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P1.11 Baseline benchmarks → `docs/perf.md` — `performance-engineer` (opus)
 
 ## Phase 2 — Protocol and WebAssembly facade
-- [ ] P2.1 `bidcad-protocol` + ts-rs export + up-to-date check — `wasm-bridge-engineer` (opus)
-- [ ] P2.2 Engine `StateDelta` change tracking — `rust-core-engineer` (opus)
-- [ ] P2.3 `bidcad-wasm` facade + host hooks + panic hook — `wasm-bridge-engineer` (opus)
-- [ ] P2.4 Spike: wasm `panic=unwind`; ADR — `wasm-bridge-engineer` (opus)
-- [ ] P2.5 WASM build pipeline (`cargo xtask wasm`, wasm-bindgen, wasm-opt, dev reload) — `devops-engineer` (sonnet)
-- [ ] P2.6 `packages/engine-client` (worker, typed RPC, crash respawn) — `wasm-bridge-engineer` (opus)
+- [x] P2.1 `bidcad-protocol` + ts-rs export + up-to-date check — `wasm-bridge-engineer` (opus) · done 2026-10-22
+- [x] P2.2 Engine `StateDelta` change tracking — `rust-core-engineer` (opus) · done 2026-10-22
+- [x] P2.3 `bidcad-wasm` facade + host hooks + panic hook — `wasm-bridge-engineer` (opus) · done 2026-10-22
+- [x] P2.4 Spike: wasm `panic=unwind`; ADR — `wasm-bridge-engineer` (opus) · done 2026-10-22 · probe: panic=unwind not viable on stable 1.99.1; worker containment + journal is the baseline
+- [x] P2.5 WASM build pipeline (`cargo xtask wasm`, wasm-bindgen, wasm-opt, dev reload) — `devops-engineer` (sonnet) · done 2026-10-22
+- [x] P2.6 `packages/engine-client` (worker, typed RPC, crash respawn) — `wasm-bridge-engineer` (opus) · done 2026-10-22
 - [ ] P2.7 Virtual filesystem for the engine — `rust-core-engineer` (opus)
 - [ ] P2.8 Browser font registry + bundled open fonts + name mapping — `wasm-bridge-engineer` (opus)
 - [ ] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet)

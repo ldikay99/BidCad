@@ -1,0 +1,421 @@
+//! The facade, natively: every request kind, the deltas, files, input events and hostile params.
+
+use bidcad_protocol::{self as p, ErrorCode, Request, ResultValue, StateDelta};
+use serde_json::json;
+
+use crate::Facade;
+
+fn call(f: &mut Facade, r: Request) -> p::Response {
+    let kind = r.result_kind();
+    let out = f.handle(1, r, None);
+    if let Some(ok) = &out.response.ok {
+        assert_eq!(ok.kind(), kind, "result kind");
+    }
+    out.response
+}
+
+fn ok(f: &mut Facade, r: Request) -> (ResultValue, StateDelta) {
+    let m = r.method();
+    let resp = call(f, r);
+    match resp.ok {
+        Some(v) => (v, resp.delta),
+        None => panic!("{m} failed: {:?}", resp.err),
+    }
+}
+
+fn fail(f: &mut Facade, r: Request) -> p::ErrorInfo {
+    let m = r.method();
+    let resp = call(f, r);
+    resp.err.unwrap_or_else(|| panic!("{m} should fail"))
+}
+
+fn line(text: &str) -> Request {
+    Request::CmdLine(p::TextParams { text: text.into() })
+}
+
+fn exec(id: &str, params: serde_json::Value) -> Request {
+    Request::CmdExecute(p::CmdExecuteParams { id: id.into(), params })
+}
+
+fn entities(f: &Facade) -> usize {
+    f.session.doc().map(|d| d.model.iter().count()).unwrap_or(0)
+}
+
+fn pointer(kind: p::PointerKind, x: f64, y: f64, button: i16) -> Request {
+    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time: 0.0 })
+}
+
+#[test]
+fn every_host_hook_is_installed_at_init() {
+    let _f = Facade::default();
+    assert!(crate::hooks::installed(), "set_io, set_write_as, set_entity_codec and set_deliver");
+}
+
+#[test]
+fn the_first_delta_carries_the_whole_state() {
+    let mut f = Facade::default();
+    let (v, d) = ok(&mut f, Request::EngineHello);
+    match v {
+        ResultValue::Hello(h) => assert_eq!(h.protocol_version, p::PROTOCOL_VERSION),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(d.revision, 1);
+    assert_eq!(d.active_doc, Some(Some(0)));
+    assert_eq!(d.docs.as_ref().map(Vec::len), Some(1));
+    assert_eq!(d.prompt.as_ref().map(|p| p.text.as_str()), Some("Command:"));
+    assert!(d.settings_changed);
+    // Nothing changed: same revision, empty delta.
+    let (_, d) = ok(&mut f, Request::SelectionGet);
+    assert_eq!(d.revision, 1);
+    assert!(d.docs.is_none() && d.prompt.is_none() && d.log_append.is_empty() && d.committed.is_empty());
+}
+
+#[test]
+fn a_line_at_the_command_line_bumps_the_revision_and_is_committed_then_undone() {
+    let mut f = Facade::default();
+    let (_, d0) = ok(&mut f, Request::EngineHello);
+    let (_, d) = ok(&mut f, line("line 0,0 10,0 10,10"));
+    assert!(d.revision > d0.revision);
+    assert!(d.log_append.iter().any(|l| l.contains("LINE")), "{:?}", d.log_append);
+    assert_eq!(d.running, Some(Some("line".into())));
+    assert!(d.docs.as_ref().is_some_and(|docs| docs[0].dirty && docs[0].entities == 2));
+    let (_, d) = ok(&mut f, Request::CmdInput(p::CmdInputParams { input: p::Input::Enter }));
+    assert_eq!(d.running, Some(None));
+    match d.committed.as_slice() {
+        [p::Committed::Interactive { name, inputs, .. }] => {
+            assert_eq!(name, "line");
+            assert_eq!(inputs.first(), Some(&p::Input::Point(p::Point::new(0.0, 0.0))));
+        }
+        other => panic!("{other:?}"),
+    }
+    let rev = d.revision;
+    let (_, d) = ok(&mut f, exec("u", json!({})));
+    assert!(d.revision > rev);
+    assert_eq!(entities(&f), 0);
+    assert!(matches!(d.committed.as_slice(), [p::Committed::Execute { id, snapshot: true, .. }] if id == "u"), "{:?}", d.committed);
+}
+
+#[test]
+fn save_reopen_and_snapshot_round_trip() {
+    let mut f = Facade::default();
+    ok(&mut f, exec("circle", json!({"center": [0, 0], "radius": 5})));
+    let out = f.handle(2, Request::DocSave(p::DocSaveParams { name: None, version: Some(p::DxfVersion::R2013), binary: false }), None);
+    let saved = out.bytes.expect("bytes");
+    match out.response.ok {
+        Some(ResultValue::Saved(s)) => {
+            assert_eq!(s.name, "Drawing1.dxf");
+            assert_eq!(s.byte_length as usize, saved.len());
+            assert_eq!(s.mime, "image/vnd.dxf");
+        }
+        other => panic!("{other:?}"),
+    }
+    let docs = out.response.delta.docs.expect("the save changed the document");
+    assert!(!docs[0].dirty);
+    assert_eq!(docs[0].title, "Drawing1.dxf");
+
+    // Reopen the bytes: a second document with the circle, clean.
+    let out = f.handle(3, Request::DocOpen(p::DocOpenParams { name: "copy.dxf".into(), title: None, restore: false }), Some(&saved));
+    assert!(matches!(out.response.ok, Some(ResultValue::Opened(p::Opened { index: 1, .. }))), "{:?}", out.response);
+    assert_eq!(entities(&f), 1);
+    assert_eq!(out.response.delta.active_doc, Some(Some(1)));
+    assert!(out.response.delta.tables_changed.is_some_and(|t| t.layers && t.blocks), "another document: refetch tables");
+
+    // Snapshot both documents and restore them into a fresh facade.
+    ok(&mut f, exec("circle", json!({"center": [9, 9], "radius": 1})));
+    let out = f.handle(4, Request::DocSnapshot, None);
+    let data = out.bytes.expect("snapshot bytes");
+    let Some(ResultValue::Snapshot(snap)) = out.response.ok else { panic!("{:?}", out.response) };
+    assert_eq!(snap.active, Some(1));
+    assert_eq!(snap.docs.len(), 2);
+    assert!(snap.docs[1].dirty);
+    // A snapshot does not save anything.
+    assert!(f.session.state().unwrap().is_dirty());
+    let mut g = Facade::default();
+    for part in &snap.docs {
+        let bytes = &data[part.offset as usize..(part.offset + part.length) as usize];
+        let out = g.handle(
+            5,
+            Request::DocOpen(p::DocOpenParams { name: part.name.clone(), title: Some(part.title.clone()), restore: part.dirty }),
+            Some(bytes),
+        );
+        assert!(out.response.err.is_none(), "{:?}", out.response.err);
+    }
+    let restored = &g.session.docs[2];
+    assert_eq!(restored.title, "copy.dxf");
+    assert!(restored.is_dirty(), "restored work is unsaved");
+    assert_eq!(restored.doc.model.iter().count(), 2);
+}
+
+#[test]
+fn bad_files_are_errors() {
+    let mut f = Facade::default();
+    let open = |name: &str| Request::DocOpen(p::DocOpenParams { name: name.into(), title: None, restore: false });
+    assert_eq!(fail(&mut f, open("a.dxf")).code, ErrorCode::Protocol, "no bytes");
+    let out = f.handle(1, open("a.dxf"), Some(b"0\nSECTION\n2\nENTITIES\n0\nHATCH\n91\n999999999\n"));
+    let _ = out.response; // a damaged file may open with notes or fail; it must not panic
+    let out = f.handle(1, open("a.dxf"), Some(&[0xFF; 64]));
+    assert!(out.response.err.is_some_and(|e| e.code == ErrorCode::Io));
+    let e = fail(&mut f, Request::DocSave(p::DocSaveParams { name: Some("a.png".into()), version: None, binary: false }));
+    assert_eq!(e.code, ErrorCode::BadParams);
+}
+
+#[test]
+fn journal_records_replay_into_a_fresh_engine() {
+    let mut f = Facade::default();
+    let mut records = Vec::new();
+    for r in [line("line 0,0 5,5 "), exec("circle", json!({"center": [1, 1], "radius": 2})), line("rectang 0,0 3,3")] {
+        let (_, d) = ok(&mut f, r);
+        records.extend(d.committed);
+    }
+    assert_eq!(records.len(), 3, "{records:?}");
+    let mut g = Facade::default();
+    for rec in records {
+        // Through JSON, as the journal stores them.
+        let rec: p::Committed = serde_json::from_value(serde_json::to_value(&rec).unwrap()).unwrap();
+        let (_, d) = ok(&mut g, Request::JournalReplay(p::ReplayParams { record: rec }));
+        assert!(d.committed.is_empty(), "a replay is not journaled again");
+    }
+    assert_eq!(entities(&g), entities(&f));
+}
+
+#[test]
+fn pointer_clicks_place_points_through_the_view() {
+    let mut f = Facade::default();
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }));
+    assert_eq!(f.renderer.size, Some((800.0, 600.0, 2.0)));
+    ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: 60.0 }));
+    ok(&mut f, line("line"));
+    // The canvas centre is the view centre; 10 px is 1 unit.
+    ok(&mut f, pointer(p::PointerKind::Down, 400.0, 300.0, 0));
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Move, 500.0, 200.0, -1));
+    let c = d.cursor.expect("a move reports the cursor");
+    assert!((c.world.x - 10.0).abs() < 1e-9 && (c.world.y - 10.0).abs() < 1e-9, "{c:?}");
+    assert!(f.renderer.last_preview > 0, "the rubber band reaches the renderer");
+    ok(&mut f, pointer(p::PointerKind::Down, 500.0, 200.0, 0));
+    ok(&mut f, pointer(p::PointerKind::Down, 0.0, 0.0, 2)); // secondary click = Enter
+    assert!(f.session.running.is_none());
+    let d = f.session.doc().unwrap();
+    let l = d.model.iter().next().unwrap();
+    match &l.kind {
+        bidcad_engine::doc::EntityKind::Line(l) => {
+            assert!(l.a.xy().near(bidcad_engine::geom::Vec2::new(0.0, 0.0), 1e-6), "{l:?}");
+            assert!(l.b.xy().near(bidcad_engine::geom::Vec2::new(10.0, 10.0), 1e-6), "{l:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // An idle click on the line selects it.
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Down, 450.0, 250.0, 0));
+    assert_eq!(d.selection.map(|s| s.len()), Some(1));
+    // Escape clears it.
+    let (_, d) = ok(
+        &mut f,
+        Request::InputKey(p::KeyEvent {
+            kind: p::KeyKind::Down,
+            key: "Escape".into(),
+            code: String::new(),
+            modifiers: p::Modifiers::default(),
+            repeat: false,
+        }),
+    );
+    assert_eq!(d.selection, Some(vec![]));
+}
+
+#[test]
+fn press_and_drag_selects_with_a_window() {
+    let mut f = Facade::default();
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width: 800.0, height: 600.0, dpr: 1.0 }));
+    ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: 60.0 }));
+    ok(&mut f, exec("circle", json!({"center": [0, 0], "radius": 1})));
+    ok(&mut f, pointer(p::PointerKind::Down, 300.0, 400.0, 0));
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Up, 500.0, 200.0, 0));
+    assert_eq!(d.selection.map(|s| s.len()), Some(1));
+}
+
+#[test]
+fn wheel_zoom_and_pan_change_the_view() {
+    let mut f = Facade::default();
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width: 800.0, height: 600.0, dpr: 1.0 }));
+    let (ResultValue::View(v0), _) = ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: 60.0 })) else {
+        panic!()
+    };
+    ok(
+        &mut f,
+        Request::InputWheel(p::WheelEvent { x: 400.0, y: 300.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: p::Modifiers::default() }),
+    );
+    let (ResultValue::View(v1), _) = ok(&mut f, Request::ViewGet) else { panic!() };
+    assert!(v1.height < v0.height, "scrolling up zooms in");
+    let (ResultValue::View(v2), _) = ok(&mut f, Request::ViewPan(p::ViewPanParams { dx: 100.0, dy: 0.0 })) else { panic!() };
+    assert!(v2.center.x < v1.center.x, "dragging right moves the drawing right");
+    // Middle-button drag pans as well.
+    ok(&mut f, pointer(p::PointerKind::Down, 100.0, 100.0, 1));
+    ok(&mut f, pointer(p::PointerKind::Move, 100.0, 150.0, -1));
+    ok(&mut f, pointer(p::PointerKind::Up, 100.0, 150.0, 1));
+    let (ResultValue::View(v3), _) = ok(&mut f, Request::ViewGet) else { panic!() };
+    assert!(v3.center.y > v2.center.y);
+    let (ResultValue::View(v4), _) = ok(&mut f, Request::ViewZoom(p::ViewZoomParams { factor: 2.0, about: None })) else { panic!() };
+    assert!((v4.height - v3.height / 2.0).abs() < 1e-9);
+    ok(&mut f, exec("circle", json!({"center": [100, 100], "radius": 1})));
+    let (ResultValue::View(v5), _) = ok(&mut f, Request::ViewZoomExtents) else { panic!() };
+    assert!((v5.center.x - 100.0).abs() < 1e-6);
+    assert!(f.renderer.scene_changes > 0);
+}
+
+#[test]
+fn selection_entities_and_tables_queries() {
+    let mut f = Facade::default();
+    ok(&mut f, exec("layer.new", json!({"name": "Walls", "current": true})));
+    ok(&mut f, exec("circle", json!({"center": [0, 0], "radius": 1})));
+    ok(&mut f, exec("line", json!({"points": [[0, 0], [1, 1]]})));
+    let hs: Vec<String> = f.session.doc().unwrap().model.iter().map(|e| e.handle.hex()).collect();
+    let mut asked = hs.clone();
+    asked.push("FFFFFF".into());
+    let (_, d) = ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: asked }));
+    assert_eq!(d.selection.as_ref().map(Vec::len), Some(2), "unknown handles are dropped");
+    let (ResultValue::Entities(e), _) = ok(&mut f, Request::QueryEntities(p::QueryEntitiesParams::default())) else { panic!() };
+    assert_eq!(e.count, 2);
+    assert_eq!(e.common.layer.as_deref(), Some("Walls"));
+    assert_eq!(e.kinds.len(), 2);
+    assert_eq!(e.entities[0].fields["type"], "circle");
+    let (ResultValue::Entities(e), _) =
+        ok(&mut f, Request::QueryEntities(p::QueryEntitiesParams { handles: Some(vec![hs[0].clone(), "ABCDEF".into()]), limit: Some(0) }))
+    else {
+        panic!()
+    };
+    assert_eq!((e.count, e.entities.len(), e.missing.as_slice()), (1, 0, &["ABCDEF".to_string()][..]));
+    let (ResultValue::Tables(t), _) = ok(&mut f, Request::QueryTables) else { panic!() };
+    assert!(t.layers.iter().any(|l| l.name == "Walls" && l.current));
+    assert_eq!(t.current.layer, "Walls");
+    let (_, d) = ok(&mut f, exec("layer.new", json!({"name": "Doors"})));
+    assert!(d.tables_changed.is_some_and(|t| t.layers && !t.blocks));
+    let (ResultValue::Tables(t2), _) = ok(&mut f, Request::QueryTables) else { panic!() };
+    assert_eq!(t2.revisions.layers, t.revisions.layers + 1, "the layers counter is a cache key");
+    assert_eq!(t2.revisions.blocks, t.revisions.blocks);
+    let (ResultValue::Commands(c), _) = ok(&mut f, Request::RegistryCommands) else { panic!() };
+    assert!(c.iter().any(|c| c.id == "line" && c.interactive && c.enabled));
+}
+
+#[test]
+fn settings_get_and_set() {
+    let mut f = Facade::default();
+    let (ResultValue::Settings(s0), _) = ok(&mut f, Request::SettingsGet) else { panic!() };
+    let theme = p::CanvasTheme { background: "#22282f".into(), ..p::CanvasTheme::default() };
+    let (ResultValue::Settings(s1), d) =
+        ok(&mut f, Request::SettingsSet(p::SettingsSetParams { values: json!({"orthomode": !s0.drafting.orthomode}), theme: Some(theme.clone()) }))
+    else {
+        panic!()
+    };
+    assert_ne!(s1.drafting.orthomode, s0.drafting.orthomode);
+    assert!(d.settings_changed);
+    assert_eq!(f.renderer.theme.as_ref(), Some(&theme));
+    for bad in [json!({"nope": 1}), json!({"orthomode": "x"}), json!([1]), json!({"pickbox": -1}), json!({"aperture": 1e9})] {
+        let e = fail(&mut f, Request::SettingsSet(p::SettingsSetParams { values: bad.clone(), theme: None }));
+        assert_eq!(e.code, ErrorCode::BadParams, "{bad}");
+    }
+    assert_eq!(f.session.settings.orthomode, s1.drafting.orthomode, "a rejected change changes nothing");
+}
+
+#[test]
+fn documents_are_created_switched_and_closed_by_commands() {
+    let mut f = Facade::default();
+    let (_, d) = ok(&mut f, Request::DocNew(p::DocNewParams { metric: true }));
+    assert_eq!(d.active_doc, Some(Some(1)));
+    assert_eq!(d.committed.len(), 1, "doc.new is journaled as the `new` command");
+    let (_, d) = ok(&mut f, Request::DocActivate(p::DocIndexParams { index: 0 }));
+    assert_eq!(d.active_doc, Some(Some(0)));
+    assert_eq!(fail(&mut f, Request::DocActivate(p::DocIndexParams { index: 9 })).code, ErrorCode::BadParams);
+    let (_, d) = ok(&mut f, Request::DocClose(p::DocCloseParams { index: None }));
+    assert_eq!(d.docs.map(|d| d.len()), Some(1));
+    ok(&mut f, Request::DocClose(p::DocCloseParams { index: None }));
+    let (_, d) = ok(&mut f, Request::EngineHello);
+    let _ = d;
+    assert_eq!(fail(&mut f, Request::ViewGet).code, ErrorCode::NoDocument);
+}
+
+#[test]
+fn hostile_params_are_errors_not_panics() {
+    let mut f = Facade::default();
+    let nan = f64::NAN;
+    let cases = vec![
+        pointer(p::PointerKind::Move, nan, 0.0, -1),
+        pointer(p::PointerKind::Down, 0.0, f64::INFINITY, 0),
+        Request::InputPointer(p::PointerEvent {
+            kind: p::PointerKind::Down,
+            x: 0.0,
+            y: 0.0,
+            button: 0,
+            buttons: 1,
+            modifiers: p::Modifiers::default(),
+            world: Some(p::Point::new(nan, 1.0)),
+            time: 0.0,
+        }),
+        Request::InputWheel(p::WheelEvent { x: 0.0, y: 0.0, delta_x: 0.0, delta_y: nan, delta_mode: 0, modifiers: p::Modifiers::default() }),
+        Request::InputResize(p::ResizeEvent { width: -1.0, height: 10.0, dpr: 1.0 }),
+        Request::InputResize(p::ResizeEvent { width: 10.0, height: 10.0, dpr: 0.0 }),
+        Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: -1.0 }),
+        Request::ViewSet(p::ViewSetParams { center: p::Point::new(nan, 0.0), height: 1.0 }),
+        Request::ViewZoom(p::ViewZoomParams { factor: 0.0, about: None }),
+        Request::ViewPan(p::ViewPanParams { dx: f64::INFINITY, dy: 0.0 }),
+        Request::SelectionSet(p::HandlesParams { handles: vec!["zz".into()] }),
+        Request::CmdInput(p::CmdInputParams { input: p::Input::Point(p::Point::new(nan, 0.0)) }),
+        Request::CmdInput(p::CmdInputParams { input: p::Input::Pick(vec!["".into()]) }),
+        line(&"x".repeat(p::limits::MAX_TEXT_BYTES + 1)),
+        Request::CmdStart(p::CmdStartParams { name: "nosuchcommand".into() }),
+        exec("nosuchcommand", json!({})),
+        exec("circle", json!({"center": [0, 0], "radius": "big"})),
+        Request::JournalReplay(p::ReplayParams {
+            record: p::Committed::Interactive {
+                name: "line".into(),
+                pickfirst: vec!["nothex".into()],
+                inputs: vec![],
+                origin: p::Origin::Command,
+                snapshot: false,
+            },
+        }),
+        Request::QueryEntities(p::QueryEntitiesParams { handles: Some(vec!["-1".into()]), limit: None }),
+    ];
+    for r in cases {
+        let m = r.method();
+        let resp = call(&mut f, r);
+        assert!(resp.err.is_some(), "{m} must be refused");
+    }
+    // The engine still works.
+    ok(&mut f, line("circle 0,0 1"));
+    assert_eq!(entities(&f), 1);
+}
+
+#[test]
+fn the_test_hook_is_unsupported_without_the_feature() {
+    if crate::TEST_HOOKS {
+        return;
+    }
+    let mut f = Facade::default();
+    assert_eq!(fail(&mut f, Request::DebugCrash).code, ErrorCode::Unsupported);
+    assert_eq!(fail(&mut f, Request::DebugHang).code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn delivered_files_wait_in_the_outbox() {
+    let mut f = Facade::default();
+    let deliver = bidcad_engine::cmd::file::deliver().expect("the deliver hook");
+    deliver("plan.dxf", "image/vnd.dxf", b"0\nEOF\n").unwrap();
+    let files = f.take_deliveries();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "plan.dxf");
+    assert!(f.take_deliveries().is_empty());
+}
+
+#[test]
+fn lisp_routines_are_pumped_by_ticks() {
+    let mut f = Facade::default();
+    assert_eq!(f.tick(), (None, false), "idle: no tick needed");
+    ok(&mut f, line("(command \"circle\" \"0,0\" \"3\")"));
+    // Whether or not the routine yielded, ticking until idle ends it.
+    for _ in 0..100 {
+        if !f.busy() {
+            break;
+        }
+        f.tick();
+    }
+    assert!(!f.busy());
+    assert_eq!(entities(&f), 1);
+}

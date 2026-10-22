@@ -22,6 +22,7 @@ bidcad-render = { path = "crates/render" }
 bidcad-io = { path = "crates/io" }
 bidcad-engine = { path = "crates/engine" }
 bidcad-mcp = { path = "crates/mcp" }
+bidcad-protocol = { path = "crates/protocol" }
 
 # foundation
 thiserror = "2.0.21"
@@ -76,4 +77,24 @@ debug = 0
 opt-level = 3
 lto = "thin"
 codegen-units = 16
+debug = 0
+
+# The browser engine (`cargo xtask wasm`). `panic = "abort"` is stated explicitly: the
+# wasm32-unknown-unknown standard library is built with abort, and a profile saying "unwind"
+# would silently link abort anyway (ADR-0005). Native profiles keep unwinding so the engine's
+# panic guards work on the server and in the CLI.
+[profile.wasm-release]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+debug = 0
+
+# `cargo xtask wasm --dev`: quick builds for development and the browser tests.
+[profile.wasm-dev]
+inherits = "dev"
+panic = "abort"
+opt-level = 1
 debug = 0

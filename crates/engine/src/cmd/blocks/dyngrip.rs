@@ -191,7 +191,9 @@ impl Session {
         let machine = crate::guard::Guarded::wrap(Box::new(edit));
         let st = self.state()?;
         let (before, selection_before) = (st.doc.clone(), st.selection.clone());
-        self.running = Some(Running { id: "grip".into(), machine, before, selection_before });
+        let mut record = crate::track::RunRecord::new(crate::track::Origin::DynGrip { handle, node, part: part.into() });
+        record.mark = self.record_mark();
+        self.running = Some(Running { id: "grip".into(), machine, before, selection_before, record });
         self.pending_window = None;
         self.point_mods.clear();
         self.echo("** STRETCH **");

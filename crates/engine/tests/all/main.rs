@@ -22,6 +22,7 @@ mod break_closed_polyline;
 mod break_join_locked_layers;
 mod break_keeps_z;
 mod burst;
+mod change_tracking;
 mod clipboard;
 mod compare;
 mod constraint_geometry;

@@ -28,6 +28,7 @@ pub mod select;
 pub mod snap;
 pub mod spatial;
 pub mod sysvars;
+pub mod track;
 pub mod undoctl;
 pub mod units;
 
@@ -44,6 +45,7 @@ pub use bidcad_render as render;
 pub use cmd::hatch::{HatchPicks, PatternChoice, PickMode, pattern_choices};
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use prompt::{Accept, Drag, Input, Interactive, Picker, Prompt, Step};
+pub use track::{ChangeTracker, Changes, Committed, DocSummary, TableFlags, TableRevisions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -335,7 +337,7 @@ impl DocState {
 
 /// Session-level drafting settings. [`Session::drafting_settings`] supplies the active drawing's
 /// snap/grid spacing in the corresponding fields for UI and JSON consumers.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub osmode: u32,
@@ -524,6 +526,8 @@ pub struct Running {
     pub machine: Box<dyn Interactive>,
     pub before: Arc<Drawing>,
     pub selection_before: Vec<Handle>,
+    /// How it started and the inputs it received, for its committed record ([`track`]).
+    pub record: track::RunRecord,
 }
 
 /// A pending window/crossing selection started by a click on empty space.
@@ -694,6 +698,16 @@ pub struct Session {
     lisp_last: Option<std::result::Result<lisp::value::Value, String>>,
     /// What the last HATCHPICK kept (the Hatch and Gradient dialog's picks).
     pub hatch_picks: Option<cmd::hatch::HatchPicks>,
+    /// Committed records are kept for the host ([`track`]).
+    recording: bool,
+    /// Records of completed state-changing commands not yet taken by the host.
+    committed: Vec<track::Committed>,
+    committed_dropped: u64,
+    /// Nesting of units whose inner commands are not recorded on their own (a command running
+    /// inside `execute` or a command's input, a replay).
+    rec_depth: u32,
+    /// Lines ever added to `log` (it is capped; see [`Session::log_since`]).
+    log_seq: u64,
 }
 
 impl Default for Session {
@@ -743,6 +757,11 @@ impl Session {
             lisp: lisp::LispState::default(),
             lisp_last: None,
             hatch_picks: None,
+            recording: false,
+            committed: Vec::new(),
+            committed_dropped: 0,
+            rec_depth: 0,
+            log_seq: 0,
         }
     }
     pub fn new_drawing(&mut self, metric: bool) -> usize {
@@ -836,6 +855,7 @@ impl Session {
         let m = msg.into();
         log::debug!("{m}");
         self.log.push(m);
+        self.log_seq = self.log_seq.saturating_add(1);
         if self.log.len() > 5000 {
             self.log.drain(..1000);
         }
@@ -883,8 +903,18 @@ impl Session {
 
     // ---------------- programmatic execution ----------------
 
-    /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes.
+    /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes,
+    /// and a committed record ([`track`]) when it changed anything and recording is on.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
+        let mark = self.record_mark();
+        self.rec_depth = self.rec_depth.saturating_add(1);
+        let r = self.execute_unrecorded(id, params);
+        self.rec_depth = self.rec_depth.saturating_sub(1);
+        self.record_execute(mark, id, params);
+        r
+    }
+
+    fn execute_unrecorded(&mut self, id: &str, params: &Value) -> Result<Value> {
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         (spec.enabled)(self).map_err(|m| EngineError::Disabled(spec.id.into(), m))?;
         if let Some(why) = cmd::blocks::bedit::refused_in_editor(self, spec.id) {
@@ -1014,10 +1044,12 @@ impl Session {
                 let st = self.state()?;
                 let before = st.doc.clone();
                 let selection_before = st.selection.clone();
+                // A transparent command's changes belong to the command it runs inside.
+                let record = track::RunRecord { mark: if nested { None } else { self.record_mark() }, ..track::RunRecord::default() };
                 if nested {
                     self.suspended = self.running.take();
                 }
-                self.running = Some(Running { id: spec.id.to_string(), machine, before, selection_before });
+                self.running = Some(Running { id: spec.id.to_string(), machine, before, selection_before, record });
                 self.pending_window = None;
                 // Some commands complete immediately (e.g. ERASE with a pickfirst selection).
                 self.feed(None)?;
@@ -1228,7 +1260,10 @@ impl Session {
                     // A temporary tracking point (TT) serves one point.
                     self.tracking.release_temporary();
                 }
+                run.record.push(&i);
+                self.rec_depth = self.rec_depth.saturating_add(1);
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.machine.input(self, i)));
+                self.rec_depth = self.rec_depth.saturating_sub(1);
                 match r {
                     Ok(r) => r,
                     Err(_) => Err(EngineError::Internal(run.id.clone(), "panic".into())),
@@ -1237,7 +1272,10 @@ impl Session {
             // A command starts with no modifiers pending.
             None => {
                 self.point_mods.clear();
-                run.machine.begin(self)
+                self.rec_depth = self.rec_depth.saturating_add(1);
+                let r = run.machine.begin(self);
+                self.rec_depth = self.rec_depth.saturating_sub(1);
+                r
             }
         };
         // Redraw what the command has added so far (LINE adds a segment per point), not only when it ends.
@@ -1280,7 +1318,14 @@ impl Session {
         }
     }
 
-    fn finish(&mut self, run: Running, cancelled: bool) {
+    fn finish(&mut self, mut run: Running, cancelled: bool) {
+        let record = std::mem::take(&mut run.record);
+        let id = run.id.clone();
+        self.finish_unrecorded(run, cancelled);
+        self.record_interactive(&id, record);
+    }
+
+    fn finish_unrecorded(&mut self, run: Running, cancelled: bool) {
         // A typed selection mode or SIngle never outlives its command.
         self.select_mode = None;
         self.select_single = false;

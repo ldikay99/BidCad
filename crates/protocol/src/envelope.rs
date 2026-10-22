@@ -1,0 +1,397 @@
+//! Requests, responses and the messages the worker posts.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::delta::{ErrorInfo, StateDelta};
+use crate::dto::*;
+use crate::input::*;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocNewParams {
+    /// Millimetre-based drawing (default: inches).
+    #[serde(default)]
+    pub metric: bool,
+}
+
+/// Open a drawing from the message's `bytes` (transferred).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocOpenParams {
+    /// File name; its extension gives the format (`.dxf`, `.dwg`, `.svg`).
+    pub name: String,
+    /// Tab title, when it is not the file name (a recovered drawing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// A drawing restored from the recovery journal: it opens with unsaved changes.
+    #[serde(default)]
+    pub restore: bool,
+}
+
+/// Save the active drawing to bytes (the drawing counts as saved once the host has them).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocSaveParams {
+    /// File name (`.dxf`; `.dwg` is converted by the server). Default: the title as `.dxf`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// DXF version (default: the drawing's own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<DxfVersion>,
+    /// Binary DXF.
+    #[serde(default)]
+    pub binary: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct DocIndexParams {
+    pub index: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct DocCloseParams {
+    /// Default: the active document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct CmdExecuteParams {
+    pub id: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct CmdStartParams {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct TextParams {
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct CmdInputParams {
+    pub input: Input,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ViewSetParams {
+    pub center: Point,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ViewZoomParams {
+    /// Greater than 1 zooms in.
+    pub factor: f64,
+    /// The point that stays put (drawing units); default: the view centre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub about: Option<Point>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ViewPanParams {
+    /// CSS pixels the drawing moves (right and down are positive, as on screen).
+    pub dx: f64,
+    pub dy: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandlesParams {
+    pub handles: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct QueryEntitiesParams {
+    /// The objects to describe (default: the selection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handles: Option<Vec<String>>,
+    /// Most objects described in detail (default 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingsSetParams {
+    /// Settings to change, by the engine's names (keys of `SettingsInfo.all`).
+    #[serde(default)]
+    pub values: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub theme: Option<CanvasTheme>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ReplayParams {
+    pub record: Committed,
+}
+
+/// A request to the engine worker: `{ method, params }`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "method", content = "params")]
+pub enum Request {
+    /// Protocol handshake.
+    #[serde(rename = "engine.hello")]
+    EngineHello,
+    #[serde(rename = "doc.new")]
+    DocNew(DocNewParams),
+    #[serde(rename = "doc.open")]
+    DocOpen(DocOpenParams),
+    #[serde(rename = "doc.save")]
+    DocSave(DocSaveParams),
+    /// Every open document as DXF without saving them (recovery journal).
+    #[serde(rename = "doc.snapshot")]
+    DocSnapshot,
+    #[serde(rename = "doc.activate")]
+    DocActivate(DocIndexParams),
+    #[serde(rename = "doc.close")]
+    DocClose(DocCloseParams),
+    /// A command's JSON form (never prompts).
+    #[serde(rename = "cmd.execute")]
+    CmdExecute(CmdExecuteParams),
+    /// Start a command by name or alias, as typed.
+    #[serde(rename = "cmd.start")]
+    CmdStart(CmdStartParams),
+    /// One command line, as typed and Enter pressed.
+    #[serde(rename = "cmd.line")]
+    CmdLine(TextParams),
+    #[serde(rename = "cmd.script")]
+    CmdScript(TextParams),
+    #[serde(rename = "cmd.input")]
+    CmdInput(CmdInputParams),
+    /// Esc.
+    #[serde(rename = "cmd.cancel")]
+    CmdCancel,
+    #[serde(rename = "input.pointer")]
+    InputPointer(PointerEvent),
+    #[serde(rename = "input.wheel")]
+    InputWheel(WheelEvent),
+    #[serde(rename = "input.key")]
+    InputKey(KeyEvent),
+    #[serde(rename = "input.resize")]
+    InputResize(ResizeEvent),
+    #[serde(rename = "view.get")]
+    ViewGet,
+    #[serde(rename = "view.set")]
+    ViewSet(ViewSetParams),
+    #[serde(rename = "view.zoomExtents")]
+    ViewZoomExtents,
+    #[serde(rename = "view.zoom")]
+    ViewZoom(ViewZoomParams),
+    #[serde(rename = "view.pan")]
+    ViewPan(ViewPanParams),
+    #[serde(rename = "selection.get")]
+    SelectionGet,
+    #[serde(rename = "selection.set")]
+    SelectionSet(HandlesParams),
+    #[serde(rename = "query.entities")]
+    QueryEntities(QueryEntitiesParams),
+    #[serde(rename = "query.tables")]
+    QueryTables,
+    #[serde(rename = "registry.commands")]
+    RegistryCommands,
+    #[serde(rename = "settings.get")]
+    SettingsGet,
+    #[serde(rename = "settings.set")]
+    SettingsSet(SettingsSetParams),
+    /// Apply a committed record (journal recovery).
+    #[serde(rename = "journal.replay")]
+    JournalReplay(ReplayParams),
+    /// Test builds only: trap the worker (crash containment tests).
+    #[serde(rename = "debug.crash")]
+    DebugCrash,
+    /// Test builds only: never answer (watchdog tests).
+    #[serde(rename = "debug.hang")]
+    DebugHang,
+}
+
+/// Every method with the kind of [`ResultValue`] it answers with.
+pub const METHODS: &[(&str, &str)] = &[
+    ("engine.hello", "hello"),
+    ("doc.new", "none"),
+    ("doc.open", "opened"),
+    ("doc.save", "saved"),
+    ("doc.snapshot", "snapshot"),
+    ("doc.activate", "none"),
+    ("doc.close", "none"),
+    ("cmd.execute", "json"),
+    ("cmd.start", "none"),
+    ("cmd.line", "none"),
+    ("cmd.script", "none"),
+    ("cmd.input", "none"),
+    ("cmd.cancel", "none"),
+    ("input.pointer", "none"),
+    ("input.wheel", "none"),
+    ("input.key", "none"),
+    ("input.resize", "none"),
+    ("view.get", "view"),
+    ("view.set", "view"),
+    ("view.zoomExtents", "view"),
+    ("view.zoom", "view"),
+    ("view.pan", "view"),
+    ("selection.get", "handles"),
+    ("selection.set", "none"),
+    ("query.entities", "entities"),
+    ("query.tables", "tables"),
+    ("registry.commands", "commands"),
+    ("settings.get", "settings"),
+    ("settings.set", "settings"),
+    ("journal.replay", "none"),
+    ("debug.crash", "none"),
+    ("debug.hang", "none"),
+];
+
+impl Request {
+    /// The method name on the wire.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Request::EngineHello => "engine.hello",
+            Request::DocNew(_) => "doc.new",
+            Request::DocOpen(_) => "doc.open",
+            Request::DocSave(_) => "doc.save",
+            Request::DocSnapshot => "doc.snapshot",
+            Request::DocActivate(_) => "doc.activate",
+            Request::DocClose(_) => "doc.close",
+            Request::CmdExecute(_) => "cmd.execute",
+            Request::CmdStart(_) => "cmd.start",
+            Request::CmdLine(_) => "cmd.line",
+            Request::CmdScript(_) => "cmd.script",
+            Request::CmdInput(_) => "cmd.input",
+            Request::CmdCancel => "cmd.cancel",
+            Request::InputPointer(_) => "input.pointer",
+            Request::InputWheel(_) => "input.wheel",
+            Request::InputKey(_) => "input.key",
+            Request::InputResize(_) => "input.resize",
+            Request::ViewGet => "view.get",
+            Request::ViewSet(_) => "view.set",
+            Request::ViewZoomExtents => "view.zoomExtents",
+            Request::ViewZoom(_) => "view.zoom",
+            Request::ViewPan(_) => "view.pan",
+            Request::SelectionGet => "selection.get",
+            Request::SelectionSet(_) => "selection.set",
+            Request::QueryEntities(_) => "query.entities",
+            Request::QueryTables => "query.tables",
+            Request::RegistryCommands => "registry.commands",
+            Request::SettingsGet => "settings.get",
+            Request::SettingsSet(_) => "settings.set",
+            Request::JournalReplay(_) => "journal.replay",
+            Request::DebugCrash => "debug.crash",
+            Request::DebugHang => "debug.hang",
+        }
+    }
+    /// The [`ResultValue`] kind this request answers with.
+    pub fn result_kind(&self) -> &'static str {
+        let m = self.method();
+        METHODS.iter().find(|(name, _)| *name == m).map_or("none", |(_, k)| *k)
+    }
+}
+
+/// A request with its id, as posted to the worker. File bytes travel next to it (`bytes`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct Envelope {
+    pub id: u32,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+/// What a request answers with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum ResultValue {
+    None,
+    Hello(Hello),
+    Json(Value),
+    Opened(Opened),
+    Saved(Saved),
+    Snapshot(Snapshot),
+    View(View),
+    Handles(Vec<String>),
+    Entities(EntitiesSummary),
+    Tables(TablesSummary),
+    Commands(Vec<CommandInfo>),
+    Settings(SettingsInfo),
+}
+
+impl ResultValue {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ResultValue::None => "none",
+            ResultValue::Hello(_) => "hello",
+            ResultValue::Json(_) => "json",
+            ResultValue::Opened(_) => "opened",
+            ResultValue::Saved(_) => "saved",
+            ResultValue::Snapshot(_) => "snapshot",
+            ResultValue::View(_) => "view",
+            ResultValue::Handles(_) => "handles",
+            ResultValue::Entities(_) => "entities",
+            ResultValue::Tables(_) => "tables",
+            ResultValue::Commands(_) => "commands",
+            ResultValue::Settings(_) => "settings",
+        }
+    }
+}
+
+/// The answer to one request: `ok` or `err`, and always the delta.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct Response {
+    pub id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ok: Option<ResultValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub err: Option<ErrorInfo>,
+    pub delta: StateDelta,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// Everything the worker posts to the main thread.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WorkerMessage {
+    /// The wasm module is loaded and the engine initialised.
+    #[serde(rename_all = "camelCase")]
+    Ready {
+        protocol_version: u32,
+        engine_version: String,
+        test_hooks: bool,
+    },
+    Response(Box<Response>),
+    /// State changed outside a request (timers, AutoLISP).
+    Delta {
+        delta: Box<StateDelta>,
+    },
+    /// The engine produced a file (SAVE, PLOT): its bytes are the message's `bytes`.
+    Deliver {
+        name: String,
+        mime: String,
+    },
+    /// The engine panicked; the worker is about to trap.
+    Crash {
+        message: String,
+    },
+    Log {
+        level: LogLevel,
+        message: String,
+    },
+}

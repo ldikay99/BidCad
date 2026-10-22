@@ -6,6 +6,8 @@ mod assets;
 mod branding;
 mod denywasm;
 mod layers;
+mod types;
+mod wasm;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -18,6 +20,10 @@ commands:
   assets          check that every non-code asset is listed in docs/assets.md
   branding        fail on any forbidden brand, product or credit token (xtask/branding-denylist.txt)
   deny-wasm       fail when acadrust (MPL-2.0, server only) is in the wasm32 dependency tree
+  types           export the protocol's TypeScript types into packages/protocol/src/generated
+  types --check   fail when packages/protocol/src/generated is not up to date
+  wasm            build the browser engine (release, wasm-opt) into packages/engine-client/wasm
+  wasm --dev      quick unoptimized build with the test hooks
   wasm --check    cargo check --target wasm32-unknown-unknown for the wasm-safe crates
 ";
 
@@ -29,8 +35,12 @@ fn main() -> ExitCode {
         Some("assets") => root().and_then(|r| assets::run(&r)),
         Some("branding") => root().and_then(|r| branding::run(&r)),
         Some("deny-wasm") => cmd_deny_wasm(),
+        Some("types") if rest.is_empty() => root().and_then(|r| types::run(&r, false)),
+        Some("types") if rest == ["--check"] => root().and_then(|r| types::run(&r, true)),
         Some("wasm") if rest == ["--check"] => cmd_wasm_check(),
-        Some("wasm") => Err(format!("`wasm` supports only `--check` for now\n\n{USAGE}")),
+        Some("wasm") if rest.is_empty() => root().and_then(|r| wasm::build(&r, false)),
+        Some("wasm") if rest == ["--dev"] => root().and_then(|r| wasm::build(&r, true)),
+        Some(cmd @ ("types" | "wasm")) => Err(format!("unknown options for `{cmd}`: {}\n\n{USAGE}", rest.join(" "))),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(())

@@ -9,7 +9,7 @@ pub use viewport::ViewportPoint;
 
 use bidcad_doc::{Drawing, EntityKind, Insert, MAX_BLOCK_DEPTH, Prim, Space};
 use bidcad_geom::{Bounds2, Circle, EPS, Ellipse, Mat3, PI, Segment, Vec2, intersect_ext};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// OSMODE bits.
 pub mod mode {
@@ -75,7 +75,7 @@ impl SnapHit {
 }
 
 /// The curve a deferred snap refers to.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SnapCurve {
     /// A circle, or the circle an arc lies on.
@@ -87,7 +87,7 @@ pub enum SnapCurve {
 /// A deferred tangent ([`mode::TAN`]) or perpendicular ([`mode::PER`]) snap, picked while there
 /// is no base point yet (the first point of a line). The real point depends on the other end of
 /// the line, so it is resolved later with [`resolve_deferred`].
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deferred {
     pub mode: u32,

@@ -1,0 +1,41 @@
+[package]
+name = "bidcad-wasm"
+description = "BidCad engine in the browser: the wasm-bindgen facade and the engine worker entry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for wasm-bindgen; rlib so the facade logic is unit-tested natively.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[features]
+# `debug.*` protocol methods (trap the worker on purpose) for crash-containment tests. Enabled by
+# `cargo xtask wasm --dev`; release builds answer them with `unsupported`.
+test-hooks = []
+
+[dependencies]
+bidcad-engine = { workspace = true }
+bidcad-io = { workspace = true }
+bidcad-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The crate version must equal the installed `wasm-bindgen` CLI (`cargo xtask wasm` checks it).
+wasm-bindgen = "=0.2.129"
+js-sys = "0.3.106"
+web-sys = { version = "0.3.106", features = ["DedicatedWorkerGlobalScope", "MessageEvent", "OffscreenCanvas", "WorkerGlobalScope", "console"] }
+serde-wasm-bindgen = "0.6.5"
+console_error_panic_hook = "0.1.7"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.79"
+
+[[test]]
+name = "web"
+path = "tests/web.rs"

@@ -1,0 +1,284 @@
+//! Data the UI asks for: the command registry, tables, entity properties, settings, the view and
+//! file results.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::delta::TableRevisions;
+use crate::input::Point;
+
+/// The worker's answer to `engine.hello` (also sent unasked as `ready`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    pub protocol_version: u32,
+    pub engine_version: String,
+    /// The build answers `debug.*` test hooks.
+    pub test_hooks: bool,
+}
+
+/// One registered command (menus, toolbars and the command palette are generated from these).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandInfo {
+    pub id: String,
+    pub label: String,
+    /// Menu placement (`["Draw", "Circle", "Center, Radius"]`); empty = not in menus.
+    pub menu: Vec<String>,
+    pub shortcut: Option<String>,
+    pub aliases: Vec<String>,
+    /// The JSON form's parameters, described for people.
+    pub params: String,
+    pub interactive: bool,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
+}
+
+/// The view of the space being edited.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    /// Centre in drawing units.
+    pub center: Point,
+    /// Visible height in drawing units.
+    pub height: f64,
+    /// Canvas size in CSS pixels.
+    pub viewport_width: f64,
+    pub viewport_height: f64,
+    pub dpr: f64,
+    /// Drawing units per CSS pixel.
+    pub pixel_size: f64,
+}
+
+/// A colour as a drawing stores it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum ColorInfo {
+    ByLayer,
+    ByBlock,
+    /// Colour index 1..=255.
+    Index(u8),
+    /// True colour, `#rrggbb`.
+    Rgb(String),
+}
+
+/// A lineweight: hundredths of a millimetre, or -1 ByLayer, -2 ByBlock, -3 Default.
+pub type Lineweight = i16;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerInfo {
+    pub name: String,
+    pub color: ColorInfo,
+    pub linetype: String,
+    pub lineweight: Lineweight,
+    pub on: bool,
+    pub frozen: bool,
+    pub locked: bool,
+    pub plot: bool,
+    /// 0..=90 percent.
+    pub transparency: u8,
+    pub description: String,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinetypeInfo {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockInfo {
+    pub name: String,
+    pub entities: u32,
+    /// `*U…`, `*D…` and other names starting with `*`.
+    pub anonymous: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutInfo {
+    pub name: String,
+    pub tab_order: u32,
+}
+
+/// The current values new objects get.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentTables {
+    pub layer: String,
+    pub linetype: String,
+    pub text_style: String,
+    pub dim_style: String,
+}
+
+/// The active document's tables (`query.tables`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TablesSummary {
+    pub layers: Vec<LayerInfo>,
+    pub linetypes: Vec<LinetypeInfo>,
+    pub text_styles: Vec<String>,
+    pub dim_styles: Vec<String>,
+    pub mleader_styles: Vec<String>,
+    pub table_styles: Vec<String>,
+    pub mline_styles: Vec<String>,
+    pub blocks: Vec<BlockInfo>,
+    pub layouts: Vec<LayoutInfo>,
+    pub current: CurrentTables,
+    pub revisions: TableRevisions,
+}
+
+/// One entity for the Properties palette.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityInfo {
+    pub handle: String,
+    /// Its object type ("Line", "Circle", "MText", …).
+    pub kind: String,
+    pub layer: String,
+    pub color: ColorInfo,
+    pub linetype: String,
+    pub lineweight: Lineweight,
+    pub ltscale: f64,
+    /// The per-kind fields (geometry, text, …) as the engine stores them.
+    pub fields: Value,
+}
+
+/// How many of the described objects have a kind.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct KindCount {
+    pub kind: String,
+    pub count: u32,
+}
+
+/// The properties the described objects share; `null` where they differ (or none were found).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CommonProps {
+    pub layer: Option<String>,
+    pub color: Option<ColorInfo>,
+    pub linetype: Option<String>,
+    pub lineweight: Option<Lineweight>,
+    pub ltscale: Option<f64>,
+}
+
+/// The answer to `query.entities` (the selection when no handles are given).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EntitiesSummary {
+    /// Objects found.
+    pub count: u32,
+    /// Handles asked for that are not in the drawing.
+    pub missing: Vec<String>,
+    pub kinds: Vec<KindCount>,
+    pub common: CommonProps,
+    /// The first objects in detail (up to the request's `limit`).
+    pub entities: Vec<EntityInfo>,
+}
+
+/// The drafting toggles the status bar shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftingSettings {
+    pub osmode: u32,
+    pub orthomode: bool,
+    pub polarmode: bool,
+    pub gridmode: bool,
+    pub snapmode: bool,
+    pub dynmode: bool,
+    pub lwdisplay: bool,
+    pub otrack: bool,
+    pub isodraft: bool,
+    pub qpmode: bool,
+    pub selection_cycling: bool,
+    pub transparency_display: bool,
+    pub pickfirst: bool,
+    pub pickadd: bool,
+    /// Pixels.
+    pub pickbox: f64,
+    pub aperture: f64,
+    pub gripsize: f64,
+    pub cursorsize: f64,
+}
+
+/// Colours the canvas draws its overlays with (CSS colours, from the UI's design tokens).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasTheme {
+    pub background: String,
+    pub grid_minor: String,
+    pub grid_major: String,
+    pub axis_x: String,
+    pub axis_y: String,
+    pub selection: String,
+    pub hover: String,
+    pub grip: String,
+    pub grip_hot: String,
+    pub snap: String,
+    pub crosshair: String,
+}
+
+/// `settings.get`: the toggles, every session setting as the engine names them, and the theme.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInfo {
+    pub drafting: DraftingSettings,
+    /// Every setting (the engine's `Settings`, camelCase keys); `settings.set` takes a subset.
+    pub all: Value,
+    pub theme: Option<CanvasTheme>,
+}
+
+/// DXF file versions a drawing can be saved in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum DxfVersion {
+    R2000,
+    R2004,
+    R2007,
+    R2010,
+    R2013,
+    R2018,
+}
+
+/// `doc.open`'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub index: u32,
+    /// What reading the file left out.
+    pub warnings: Vec<String>,
+}
+
+/// `doc.save`'s answer; the file itself is the message's `bytes`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub name: String,
+    pub mime: String,
+    pub byte_length: u32,
+}
+
+/// One document in a snapshot: its DXF is `bytes[offset .. offset + length]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotPart {
+    pub index: u32,
+    pub title: String,
+    /// The name to open it under again (keeps the format).
+    pub name: String,
+    pub dirty: bool,
+    pub offset: u32,
+    pub length: u32,
+}
+
+/// `doc.snapshot`'s answer: every open document as DXF, concatenated in the message's `bytes`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub active: Option<u32>,
+    pub docs: Vec<SnapshotPart>,
+}
