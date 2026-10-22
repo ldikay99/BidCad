@@ -18,6 +18,7 @@ mod finite;
 pub mod grip_dims;
 pub mod grips;
 mod guard;
+pub mod interact;
 pub mod lisp;
 pub mod mtext_edit;
 pub mod pointmod;
@@ -1766,18 +1767,11 @@ impl Session {
     /// replaces the selection and Shift adds (Shift+pick on a selected object removes it).
     pub fn idle_click(&mut self, p: Vec2, shift: bool) -> Result<()> {
         let space = self.space();
-        let pickadd = self.settings.pickadd;
         if let Some(pw) = self.pending_window.take() {
             let crossing = p.x < pw.corner.x;
             let hs = select::select_window(self.doc()?, &space, Bounds2::new(pw.corner, p), crossing);
             let hs = cmd::groups::expand(self, hs);
-            let mut sel = if pickadd || shift { self.selection() } else { Vec::new() };
-            if shift && pickadd {
-                sel.retain(|h| !hs.contains(h));
-            } else {
-                sel.extend(hs);
-            }
-            self.set_selection(sel);
+            self.idle_window_result(hs, shift);
             return Ok(());
         }
         let ap = self.pixel_size() * self.settings.pickbox.max(1.0) * 1.5;
@@ -1786,6 +1780,19 @@ impl Session {
             None => self.pending_window = Some(PendingWindow { corner: p, during_command: false }),
         }
         Ok(())
+    }
+
+    /// The objects `hs` a selection window (or lasso) took with no command running: PICKADD on
+    /// adds them (Shift removes them); PICKADD off replaces the selection (Shift adds).
+    fn idle_window_result(&mut self, hs: Vec<Handle>, shift: bool) {
+        let pickadd = self.settings.pickadd;
+        let mut sel = if pickadd || shift { self.selection() } else { Vec::new() };
+        if shift && pickadd {
+            sel.retain(|h| !hs.contains(h));
+        } else {
+            sel.extend(hs);
+        }
+        self.set_selection(sel);
     }
 
     /// An idle click that picked `h`, with [`Self::idle_click`]'s PICKADD and Shift rules.

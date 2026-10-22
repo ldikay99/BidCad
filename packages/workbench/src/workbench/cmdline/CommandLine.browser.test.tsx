@@ -53,16 +53,22 @@ describe("command line", () => {
         logAppend: ["Command: LINE"],
       });
     });
+    // The engine echoes the answered prompt with the keyword (the interface writes nothing itself).
+    engine.handle("cmd.input", () => ({
+      delta: { logAppend: ["LINE Specify next point or [Undo/Close]: Close"], running: null, prompt: IDLE },
+    }));
     const close = await screen.findByRole("button", { name: "Close" });
     expect(input.parentElement?.textContent).toContain("LINE Specify next point or [Undo/Close]:");
     await userEvent.click(close);
     await waitFor(() =>
       expect(paramsOf(engine, "cmd.input")).toEqual([{ input: { kind: "keyword", value: "Close" } }]),
     );
-    expect(lineTexts()).toContain("LINE Specify next point or [Undo/Close]: Close");
+    await waitFor(() =>
+      expect(lineTexts()).toEqual(["Command: LINE", "LINE Specify next point or [Undo/Close]: Close"]),
+    );
   });
 
-  it("writes typed answers and the engine's lines to the history", async () => {
+  it("shows each answered prompt once: as the engine echoes it", async () => {
     const { engine, input } = await renderWithEngine();
     act(() => {
       engine.pushDelta({
@@ -71,12 +77,29 @@ describe("command line", () => {
         logAppend: ["Command: LINE"],
       });
     });
-    engine.handle("cmd.line", () => ({
-      delta: { prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }) },
+    engine.handle("cmd.line", ({ text }) => ({
+      delta: {
+        prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }),
+        logAppend: [`LINE Specify first point: ${text}`],
+      },
     }));
     await userEvent.click(input);
     await userEvent.keyboard("0,0{Enter}");
     await waitFor(() => expect(lineTexts()).toEqual(["Command: LINE", "LINE Specify first point: 0,0"]));
+    // A click answers the next prompt: the engine's echo is the only line written.
+    act(() => {
+      engine.pushDelta({
+        prompt: prompt("LINE", "Specify next point", { keywords: ["Undo", "Close"] }),
+        logAppend: ["LINE Specify next point or [Undo]:"],
+      });
+    });
+    await waitFor(() =>
+      expect(lineTexts()).toEqual([
+        "Command: LINE",
+        "LINE Specify first point: 0,0",
+        "LINE Specify next point or [Undo]:",
+      ]),
+    );
     // The live region mirrors the new prompt for screen readers.
     await waitFor(() =>
       expect(screen.getByRole("log", { name: "Command prompt" }).textContent).toContain(

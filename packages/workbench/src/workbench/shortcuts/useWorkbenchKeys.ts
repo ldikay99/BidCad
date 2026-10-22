@@ -7,9 +7,12 @@ import {
 } from "../../engine/index.ts";
 import { toggleMode } from "../statusbar/toggleMode.ts";
 import { isPrintable, resolveShortcut, type ShortcutAction } from "./keymap.ts";
+import { shortcutStoreOf } from "./store.ts";
 
 /** The command line input carries this attribute; the focus model treats it apart from other fields. */
 export const COMMAND_LINE_ATTRIBUTE = "data-bc-command-line";
+/** Dynamic input fields carry this one: shortcuts work there as in the command line. */
+export const DYNAMIC_INPUT_ATTRIBUTE = "data-bc-dynamic-input";
 
 /** Menus, dialogs and lists handle their own keys. */
 const OWN_KEYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"], [role="listbox"]';
@@ -35,13 +38,18 @@ export function runShortcut(action: ShortcutAction, session: EngineSession, file
     case "command":
       void session.shortcutCommand(action.id, action.interactive);
       return;
+    case "cycle":
+      void session.cycleUnderCursor();
+      return;
   }
 }
 
 /**
  * The workbench's keyboard model, as a `keydown` handler for its root element:
- * - function keys and chords run their shortcut (F3 F7–F12 modes, F2 history, Ctrl+Z, Ctrl+S…);
- * - printable keys pressed anywhere but in a text field go to the command line (and focus it);
+ * - function keys and chords run their shortcut from the keymap (built-in, registry and the person's
+ *   customizations): F3 F7–F12 modes, F2 history, Ctrl+Z, Ctrl+S, Delete, Shift+Space…;
+ * - printable keys pressed anywhere but in a text field go to dynamic input while it shows fields
+ *   beside the cursor, else to the command line (and focus it);
  * - Space and Enter on the canvas (or any non-activating element) submit the command line: Enter at
  *   `Command:` repeats the last command;
  * - Esc cancels the running command; at `Command:` it clears the selection.
@@ -55,20 +63,28 @@ export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void 
     const target = event.target instanceof Element ? event.target : null;
     if (target === null || target.closest(OWN_KEYS) !== null) return;
     const inCommandLine = target.hasAttribute(COMMAND_LINE_ATTRIBUTE);
-    if (!inCommandLine && target.closest(EDITABLE) !== null) return;
+    const inDynamicInput = target.hasAttribute(DYNAMIC_INPUT_ATTRIBUTE);
+    if (!inCommandLine && !inDynamicInput && target.closest(EDITABLE) !== null) return;
     const commandLine = session.commandLine;
-    const textField = inCommandLine ? { empty: !(commandLine?.hasText() ?? false) } : null;
-    const action = resolveShortcut(event, session.store.getState().commands, textField);
+    const textField = inDynamicInput
+      ? { empty: !(target instanceof HTMLInputElement && target.value !== "") }
+      : inCommandLine
+        ? { empty: !(commandLine?.hasText() ?? false) }
+        : null;
+    const overrides = shortcutStoreOf(session).getState().overrides;
+    const action = resolveShortcut(event, session.store.getState().commands, textField, overrides);
     if (action !== null) {
       event.preventDefault();
       runShortcut(action, session, files);
       return;
     }
-    // The command line handles typing, Space, Enter and Esc itself.
-    if (inCommandLine) return;
+    // The command line and dynamic input handle typing, Space, Enter and Esc themselves.
+    if (inCommandLine || inDynamicInput) return;
     if (isPrintable(event) && event.key !== " ") {
       event.preventDefault();
-      commandLine?.type(event.key);
+      const dynamic = session.dynamicInput;
+      if (dynamic !== null) dynamic.type(event.key);
+      else commandLine?.type(event.key);
       return;
     }
     if (event.key === "Escape") {

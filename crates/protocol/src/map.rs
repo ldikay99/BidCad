@@ -338,6 +338,9 @@ impl From<&engine::Settings> for DraftingSettings {
             transparency_display: s.transparency_display,
             pickfirst: s.pickfirst,
             pickadd: s.pickadd,
+            dynpi_cartesian: s.dynpi_cartesian,
+            dynpi_absolute: s.dynpi_absolute,
+            dynprompt: s.dynprompt,
             pickbox: s.pickbox,
             aperture: s.aperture,
             gripsize: s.gripsize,
@@ -368,6 +371,9 @@ pub fn cursor(world: Vec2, s: &engine::snap::tracking::CursorSnap) -> Cursor {
         snap: s.snap.as_ref().map(|h| SnapInfo { point: point(h.point), mode: h.mode, name: h.name.to_string() }),
         tracking: s.track.is_some(),
         wait: s.wait,
+        track: None,
+        grip: None,
+        cycling: false,
     }
 }
 

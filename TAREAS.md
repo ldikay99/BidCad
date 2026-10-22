@@ -70,14 +70,14 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P4.12 E2E smoke suite — `test-engineer` (sonnet)
 
 ## Phase 5 — Interaction parity
-- [ ] P5.1 Dynamic input — `cad-interaction-engineer` (opus)
-- [ ] P5.2 Selection modes, cycling, Quick Select — `cad-interaction-engineer` (opus)
-- [ ] P5.3 Grips (hot grips, Space cycling, multifunction menus, dynamic block grips) — `cad-interaction-engineer` (opus)
+- [x] P5.1 Dynamic input — `cad-interaction-engineer` (opus) · done 2026-10-22
+- [x] P5.2 Selection modes, cycling, Quick Select — `cad-interaction-engineer` (opus) · done 2026-10-22
+- [x] P5.3 Grips (hot grips, Space cycling, multifunction menus, dynamic block grips) — `cad-interaction-engineer` (opus) · done 2026-10-22
 - [x] P5.4 Context menus — `frontend-engineer` (sonnet) · done 2026-10-22
 - [x] P5.5 Dialogs batch A (Options, Drafting Settings, Units, Layer Manager, Linetype, Text Style, Dim Style, Point Style) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [ ] P5.6 Dialogs batch B (Hatch, Blocks, BATTMAN, Attributes, MText editor, Table, MLeader style, Quick Properties) — `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus)
 - [ ] P5.7 Dialogs batch C (Page Setup, Plot, Plot styles, Parameters, Constraints, Aliases, QuickCalc, Xrefs, Views) — `frontend-engineer` (sonnet)
-- [ ] P5.8 Keyboard shortcut system — `cad-interaction-engineer` (opus)
+- [x] P5.8 Keyboard shortcut system — `cad-interaction-engineer` (opus) · done 2026-10-22
 - [ ] P5.9 Registry-walking command parity test — `test-engineer` (sonnet)
 
 ## Phase 6 — Files, output, fonts, offline

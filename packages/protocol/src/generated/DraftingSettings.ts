@@ -5,6 +5,18 @@
  */
 export type DraftingSettings = { osmode: number, orthomode: boolean, polarmode: boolean, gridmode: boolean, snapmode: boolean, dynmode: boolean, lwdisplay: boolean, otrack: boolean, isodraft: boolean, qpmode: boolean, selectionCycling: boolean, transparencyDisplay: boolean, pickfirst: boolean, pickadd: boolean, 
 /**
+ * DYNPIFORMAT 1: Dynamic Input shows next points as `x,y` instead of `distance<angle`.
+ */
+dynpiCartesian: boolean, 
+/**
+ * DYNPICOORDS 1: next points typed into Dynamic Input are absolute, not relative.
+ */
+dynpiAbsolute: boolean, 
+/**
+ * DYNPROMPT: Dynamic Input shows the prompt beside the cursor.
+ */
+dynprompt: boolean, 
+/**
  * Pixels.
  */
 pickbox: number, aperture: number, gripsize: number, cursorsize: number, };

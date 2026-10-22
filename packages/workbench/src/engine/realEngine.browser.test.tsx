@@ -54,6 +54,49 @@ describe("workbench with the real engine", () => {
     await waitFor(() => expect(entities(), historyText()).toBe(0), { timeout: 10_000 });
   });
 
+  it("writes each answered prompt to the history exactly once", async () => {
+    const input = await start();
+    await userEvent.click(input);
+    await userEvent.keyboard("line 0,0 10,0 {Enter}");
+    await waitFor(() => expect(entities(), historyText()).toBe(1), { timeout: 10_000 });
+    await waitFor(() =>
+      expect(screen.getByRole("log", { name: "Command prompt" }).textContent).toContain("Command:"),
+    );
+    const lines = [...screen.getByRole("log", { name: "Command history" }).querySelectorAll("p")].map(
+      (p) => p.textContent ?? "",
+    );
+    const count = (text: string) => lines.filter((l) => l.includes(text)).length;
+    expect(count("Specify first point: 0,0"), lines.join("\n")).toBe(1);
+    expect(count("Specify next point or [Undo]: 10,0"), lines.join("\n")).toBe(1);
+  });
+
+  it("sends what is typed into dynamic input as one entry", async () => {
+    const input = await start();
+    await userEvent.click(input);
+    await userEvent.keyboard("line 0,0 ");
+    await waitFor(() => expect(historyText()).toContain("Specify first point: 0,0"), { timeout: 10_000 });
+    // The pointer over the canvas: dynamic input shows its fields beside it.
+    const canvas = host().querySelector("canvas");
+    if (canvas === null) throw new Error("no canvas");
+    const box = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: box.left + box.width / 2 + 40,
+        clientY: box.top + box.height / 2 - 30,
+        bubbles: true,
+      }),
+    );
+    const distance = await screen.findByRole("textbox", { name: "Distance" }, { timeout: 10_000 });
+    expect(screen.getByRole("textbox", { name: "Angle" })).toBeTruthy();
+    // Typing into the (empty) command line goes to the fields; Tab moves to the angle.
+    await userEvent.click(input);
+    await userEvent.keyboard("10");
+    await waitFor(() => expect(distance).toHaveProperty("value", "10"));
+    await userEvent.keyboard("{Tab}45{Enter}");
+    await waitFor(() => expect(historyText()).toContain("@10<45"), { timeout: 10_000 });
+    await waitFor(() => expect(entities()).toBe(1));
+  });
+
   it("toggles ORTHO with F8 and shows it pressed", async () => {
     const input = await start();
     const ortho = screen.getByRole("button", { name: "ORTHO" });

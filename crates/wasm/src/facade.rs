@@ -60,6 +60,13 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     theme: Option<p::CanvasTheme>,
     /// The view the renderer last drew (document uid, view).
     drawn_view: Option<(u64, engine::View)>,
+    /// The view (with the canvas size) the last delta reported.
+    sent_view: Option<p::View>,
+    /// Where the primary button went down on a grip (it turned hot): releasing after a drag
+    /// places it there.
+    grip_press: Option<Press>,
+    /// A click on overlapping objects to report (selection cycling).
+    cycling: Option<p::CyclingList>,
 }
 
 impl Default for Facade<NoopRenderer> {
@@ -125,6 +132,9 @@ impl<R: Renderer> Facade<R> {
             errors: Vec::new(),
             theme: None,
             drawn_view: None,
+            sent_view: None,
+            grip_press: None,
+            cycling: None,
         }
     }
 
@@ -173,6 +183,14 @@ impl<R: Renderer> Facade<R> {
         if c.log_lost > 0 {
             log.insert(0, format!("({} earlier lines not shown)", c.log_lost));
         }
+        // The view as the UI maps drawing points to the canvas: only when it changed.
+        let now_view = self.view().ok();
+        let view_out = if now_view != self.sent_view {
+            self.sent_view.clone_from(&now_view);
+            now_view
+        } else {
+            None
+        };
         StateDelta {
             revision: self.revision,
             prompt: c.prompt.map(|(active, text)| p::PromptState { text, active: active.map(p::Prompt::from) }),
@@ -186,6 +204,8 @@ impl<R: Renderer> Facade<R> {
             running: c.running,
             errors: std::mem::take(&mut self.errors),
             committed: c.committed.into_iter().map(p::Committed::from).collect(),
+            view: view_out,
+            cycling: self.cycling.take(),
         }
     }
 
@@ -338,6 +358,32 @@ impl<R: Renderer> Facade<R> {
                 let d = s.doc().map_err(engine_err)?;
                 let hs: Vec<Handle> = hs.into_iter().filter(|h| d.entity(*h).is_some()).collect();
                 s.set_selection(hs);
+                none
+            }
+            Request::SelectionLasso(prm) => {
+                self.lasso(&prm)?;
+                none
+            }
+            Request::SelectionCycle => {
+                let s = &self.session;
+                Ok(ResultValue::Candidates(self.candidates(s.pick_candidates(s.cursor))))
+            }
+            Request::SelectionPickCycled(prm) => {
+                let h = map::handle(&prm.handle).map_err(|m| err(ErrorCode::Protocol, m))?;
+                s.pick_cycled(h, prm.shift).map_err(engine_err)?;
+                none
+            }
+            Request::GripStart(prm) => {
+                let h = map::handle(&prm.handle).map_err(|m| err(ErrorCode::Protocol, m))?;
+                let index = usize::try_from(prm.index).map_err(|_| bad("grip index out of range"))?;
+                if let Some(k) = &prm.keyword {
+                    text_ok(k, 256, "keyword")?;
+                }
+                s.start_grip_edit(&[(h, index)]).map_err(engine_err)?;
+                if let Some(k) = prm.keyword {
+                    let r = s.input(engine::Input::Keyword(k));
+                    self.report(r);
+                }
                 none
             }
             Request::QueryEntities(prm) => self.entities(&prm).map(ResultValue::Entities),
@@ -538,6 +584,68 @@ impl<R: Renderer> Facade<R> {
         }
     }
 
+    /// The objects `hs` as a selection-cycling list (nearest first, at most 50).
+    fn candidates(&self, hs: Vec<Handle>) -> Vec<p::CycleCandidate> {
+        let Ok(d) = self.session.doc() else { return Vec::new() };
+        hs.into_iter()
+            .filter_map(|h| d.entity(h).map(|e| (h, e)))
+            .take(50)
+            .map(|(h, e)| p::CycleCandidate { handle: map::hex(h), kind: e.kind.type_name().to_string(), layer: e.common.layer.clone() })
+            .collect()
+    }
+
+    /// The tracking tooltip of a cursor update: the path it slides on, measured from its origin.
+    fn track_info(&self, c: &CursorSnap) -> Option<p::TrackInfo> {
+        let t = c.track.as_ref()?;
+        let path = t.paths.first()?;
+        let name = if t.paths.len() > 1 { "Intersection" } else { t.object.unwrap_or(path.name) };
+        let s = &self.session;
+        Some(p::TrackInfo {
+            name: name.to_string(),
+            from: map::point(path.from),
+            distance: s.format_length(path.from.dist(t.point)),
+            angle: s.format_direction(path.from.angle_to(t.point)),
+        })
+    }
+
+    /// The grip under the cursor when it has a menu of options (no command running).
+    fn grip_hover(&self, world: Vec2) -> Option<p::GripHover> {
+        let engine::interact::GripHit::Object { handle, index, at } = self.session.grip_at(world)? else { return None };
+        let menu = self.session.grip_menu(handle, index);
+        if menu.is_empty() {
+            return None;
+        }
+        Some(p::GripHover {
+            handle: map::hex(handle),
+            index: map::to_u32(index),
+            at: map::point(at),
+            menu: menu.into_iter().map(|a| p::GripMenuItem { keyword: a.keyword().into(), label: a.label().into() }).collect(),
+        })
+    }
+
+    /// `selection.lasso`: an empty path starts a lasso (drops the window the press opened); a
+    /// path selects with it.
+    fn lasso(&mut self, prm: &p::LassoParams) -> Fallible<()> {
+        if prm.points.is_empty() {
+            if self.session.pending_window.take().is_none() {
+                return Err(bad("no selection window to turn into a lasso"));
+            }
+            self.press = None;
+            return Ok(());
+        }
+        if prm.points.len() > engine::interact::MAX_LASSO_POINTS {
+            return Err(err(ErrorCode::TooLarge, format!("a lasso has at most {} points", engine::interact::MAX_LASSO_POINTS)));
+        }
+        let mut poly = Vec::with_capacity(prm.points.len());
+        for q in &prm.points {
+            poly.push(self.to_world(finite(q.x, "x")?, finite(q.y, "y")?)?);
+        }
+        self.press = None;
+        let r = self.session.lasso_select(&poly, prm.crossing, prm.shift);
+        self.report(r);
+        Ok(())
+    }
+
     /// A click (or the end of a press-and-drag) at `world`.
     fn click(&mut self, world: Vec2, snapped: Vec2, snap: Option<&CursorSnap>, shift: bool) {
         let s = &mut self.session;
@@ -602,11 +710,27 @@ impl<R: Renderer> Facade<R> {
                     return Ok(());
                 }
                 0 => {
-                    let (snapped, snap) = self.snap(world, e);
-                    self.click(world, snapped, snap.as_ref(), e.modifiers.shift);
-                    // A press on empty space opened a selection window: releasing after a drag
-                    // closes it there (press-and-drag selection).
-                    self.press = self.session.pending_window.is_some().then_some(Press { x, y });
+                    self.grip_press = None;
+                    let grip = self.session.grip_at(world);
+                    let overlapping = if grip.is_none() { self.session.cycling_candidates(world) } else { Vec::new() };
+                    if let Some(hit) = grip {
+                        // A cold grip of the selection: it turns hot (STRETCH). A drag places it
+                        // where the button is released; a click leaves it hot for the next click.
+                        let r = self.session.start_grip(hit);
+                        self.grip_press = r.is_ok().then_some(Press { x, y });
+                        self.press = None;
+                        self.report(r);
+                    } else if overlapping.len() > 1 {
+                        // Overlapping objects under the pick box: the UI lists them to choose.
+                        self.cycling = Some(p::CyclingList { x, y, shift: e.modifiers.shift, candidates: self.candidates(overlapping) });
+                        self.press = None;
+                    } else {
+                        let (snapped, snap) = self.snap(world, e);
+                        self.click(world, snapped, snap.as_ref(), e.modifiers.shift);
+                        // A press on empty space opened a selection window: releasing after a
+                        // drag closes it there (press-and-drag selection).
+                        self.press = self.session.pending_window.is_some().then_some(Press { x, y });
+                    }
                 }
                 _ => {}
             },
@@ -623,14 +747,36 @@ impl<R: Renderer> Facade<R> {
                 {
                     self.click(world, world, None, e.modifiers.shift);
                 }
+                // A hot grip dragged from where it was pressed: placed where it is released.
+                if e.button == 0
+                    && let Some(press) = self.grip_press.take()
+                    && ((x - press.x).hypot(y - press.y) > CLICK_SLOP)
+                    && self.session.running.as_ref().is_some_and(|r| r.id == "grip")
+                {
+                    let (snapped, snap) = self.snap(world, e);
+                    self.click(world, snapped, snap.as_ref(), e.modifiers.shift);
+                }
             }
         }
         // The cursor and its overlay.
         let (snapped, snap) = self.snap(world, e);
-        self.cursor = Some(match &snap {
+        let mut cursor = match &snap {
             Some(c) => map::cursor(world, c),
-            None => p::Cursor { world: map::point(world), snapped: map::point(snapped), snap: None, tracking: false, wait: false },
-        });
+            None => p::Cursor {
+                world: map::point(world),
+                snapped: map::point(snapped),
+                snap: None,
+                tracking: false,
+                wait: false,
+                track: None,
+                grip: None,
+                cycling: false,
+            },
+        };
+        cursor.track = snap.as_ref().and_then(|c| self.track_info(c));
+        cursor.grip = self.grip_hover(world);
+        cursor.cycling = self.session.cycling_badge(world);
+        self.cursor = Some(cursor);
         let s = &self.session;
         let overlay = Overlay {
             cursor: Some(snapped),

@@ -1,8 +1,19 @@
 import { FAKE_DRAFTING } from "@bidcad/engine-client/testing";
 import { describe, expect, it } from "vitest";
-import { COMMANDS } from "../../../test/engine.ts";
+import { COMMANDS, command } from "../../../test/engine.ts";
 import { MODES, modeSpec, OSNAP_OFF } from "../statusbar/modes.ts";
-import { chordOf, isPrintable, normalizeChord, resolveShortcut } from "./keymap.ts";
+import {
+  bind,
+  buildKeymap,
+  checkBinding,
+  chordOf,
+  findConflicts,
+  isActionId,
+  isPrintable,
+  listShortcuts,
+  normalizeChord,
+  resolveShortcut,
+} from "./keymap.ts";
 
 function key(k: string, mods: Partial<{ ctrl: boolean; meta: boolean; shift: boolean; alt: boolean }> = {}) {
   return {
@@ -93,6 +104,74 @@ describe("shortcuts", () => {
     expect(isPrintable(key("a", { ctrl: true }))).toBe(false);
     expect(isPrintable(key("Enter"))).toBe(false);
     expect(isPrintable(key("F1"))).toBe(false);
+  });
+});
+
+describe("keymap", () => {
+  it("binds the built-in keys and adds registry shortcuts on free chords", () => {
+    const map = buildKeymap([...COMMANDS, command("zz", "Zz", { shortcut: "Cmd+Alt+K" })]);
+    expect(map.get("F8")).toEqual({ chord: "F8", action: "mode:ORTHO", source: "default" });
+    expect(map.get("Delete")?.action).toBe("command:erase.selection");
+    expect(map.get("Shift+Space")?.action).toBe("selection:cycle");
+    expect(map.get("Ctrl+Alt+K")).toEqual({ chord: "Ctrl+Alt+K", action: "command:zz", source: "registry" });
+    // The registry's own Cmd+Z does not displace the built-in binding of the same chord.
+    expect(map.get("Ctrl+Z")?.source).toBe("default");
+  });
+
+  it("detects conflicts and refuses keys that type or that the browser keeps", () => {
+    const map = buildKeymap(COMMANDS);
+    expect(checkBinding(map, "Ctrl+Z", "command:redo")).toMatchObject({
+      kind: "conflict",
+      existing: { action: "command:u" },
+    });
+    expect(checkBinding(map, "Ctrl+Z", "command:u")).toBeNull();
+    expect(checkBinding(map, "Ctrl+K", "command:zoom")).toBeNull();
+    expect(checkBinding(map, "L", "command:line")).toEqual({ kind: "typing", chord: "L" });
+    expect(checkBinding(map, "Ctrl+W", "command:line")).toEqual({ kind: "reserved", chord: "Ctrl+W" });
+    expect(checkBinding(map, "Escape", "command:line")).toEqual({ kind: "reserved", chord: "Escape" });
+    expect(checkBinding(map, "Ctrl+K", "bogus")).toEqual({ kind: "unknown", chord: "Ctrl+K" });
+  });
+
+  it("applies the person's bindings, replacing a conflicting one only when asked", () => {
+    const refused = bind(COMMANDS, {}, "Ctrl+Z", "command:line");
+    expect(refused.problem?.kind).toBe("conflict");
+    expect(refused.overrides).toEqual({});
+    const replaced = bind(COMMANDS, {}, "cmd+z", "command:line", true);
+    expect(replaced.problem).toBeNull();
+    expect(replaced.overrides).toEqual({ "Ctrl+Z": "command:line" });
+    expect(resolveShortcut(key("z", { ctrl: true }), COMMANDS, null, replaced.overrides)).toEqual({
+      kind: "command",
+      id: "line",
+      interactive: true,
+    });
+    const added = bind(COMMANDS, {}, "Ctrl+Shift+L", "command:line");
+    expect(added.overrides).toEqual({ "Ctrl+Shift+L": "command:line" });
+    // A null override unbinds the chord.
+    expect(resolveShortcut(key("F8"), COMMANDS, null, { F8: null })).toBeNull();
+  });
+
+  it("lists every shortcut and flags the ones a customization replaced", () => {
+    const rows = listShortcuts(COMMANDS, { "Ctrl+Z": "command:line" });
+    expect(rows.find((r) => r.chord === "F12")).toMatchObject({ action: "mode:DYN", source: "default" });
+    const conflicts = findConflicts(COMMANDS, { "Ctrl+Z": "command:line", "Ctrl+K": "command:zoom" });
+    expect(conflicts).toEqual([
+      { chord: "Ctrl+Z", action: "command:line", source: "user", replaces: ["command:u"] },
+    ]);
+  });
+
+  it("knows which ids name actions", () => {
+    for (const id of ["history", "selection:cycle", "mode:ORTHO", "file:saveAs", "command:erase.selection"]) {
+      expect(isActionId(id), id).toBe(true);
+    }
+    for (const id of ["", "mode:NOPE", "file:print", "command:", "cmd:line", 3, null]) {
+      expect(isActionId(id), String(id)).toBe(false);
+    }
+  });
+
+  it("names Shift+Space and resolves it only outside text fields", () => {
+    expect(chordOf(key(" ", { shift: true }))).toBe("Shift+Space");
+    expect(resolveShortcut(key(" ", { shift: true }), COMMANDS, null)).toEqual({ kind: "cycle" });
+    expect(resolveShortcut(key(" ", { shift: true }), COMMANDS, { empty: true })).toBeNull();
   });
 });
 

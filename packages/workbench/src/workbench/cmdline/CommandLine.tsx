@@ -2,6 +2,7 @@ import { IconButton } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { takesFreeText, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { isPrintable } from "../shortcuts/keymap.ts";
 import { COMMAND_LINE_ATTRIBUTE } from "../shortcuts/useWorkbenchKeys.ts";
 import { type Suggestion, suggest, suggestible } from "./autocomplete.ts";
 import { History } from "./History.tsx";
@@ -67,6 +68,16 @@ export function CommandLine() {
   });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // With dynamic input showing fields beside the cursor, what is typed into an empty command line
+    // goes there (as at the desktop, where typed input follows the cursor while DYN is on).
+    if (value === "" && event.key !== " " && isPrintable(event)) {
+      const dynamic = session.dynamicInput;
+      if (dynamic !== null) {
+        event.preventDefault();
+        dynamic.type(event.key);
+        return;
+      }
+    }
     switch (event.key) {
       case "Enter":
         event.preventDefault();

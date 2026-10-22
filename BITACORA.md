@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 17:53 -05 — Merge P5.1/P5.2/P5.3/P5.8: dynamic input, selection, grips, shortcuts, snap tooltips
+- **What:** Dynamic input (pointer tooltip, distance/angle fields with Tab, prompt + keyword dropdown near the cursor); selection: pick, window vs crossing by drag or click-click, lasso (hold 350 ms; clockwise = window), Shift-remove, cycling list (Shift+Space), PICKFIRST/PICKADD, hover highlight; grips: cold/warm/hot, drag-to-stretch in one undo step, Space/Enter cycle Stretch→Move→Rotate→Scale→Mirror, multifunction grip menus; layered customizable keymap with conflict detection; snap and tracking tooltips; UI prompt echo removed (engine echoes). Protocol v2 (selection.lasso/cycle/pickCycled, grip.start; delta view/cycling; cursor track/grip). Orchestrator: union-merged en/es catalogs (917 messages); scratch-file rule added to resource-hygiene.
+- **Agents / models:** cad-interaction-engineer (opus).
+- **Tests / gate:** engine 1097, protocol 13, wasm 24; workbench Vitest green; interaction e2e 24/24 × 3 browsers; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 17:36 -05 — Merge P5.4 + P5.5: context menus and dialogs batch A
 - **What:** Context menus (canvas idle / with selection / during a command with keywords and snap overrides, command line, file tabs, layout tabs, palettes) with timed right-click (quick = Enter, hold = menu, configurable); dialogs reading from and writing through engine commands: Options (5 tabs), Drafting Settings, Drawing Units (status bar formats with LUNITS/LUPREC), Layer Properties Manager with Select Color / Linetype / Lineweight pickers, Linetype Manager, Text Style, Dimension Style Manager, Point Style; ui-kit form primitives (Checkbox, Input, Select, RadioGroup, FieldGroup, ContextMenu).
 - **Agents / models:** frontend-engineer (sonnet).

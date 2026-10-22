@@ -1,5 +1,6 @@
 import type {
   CommandInfo,
+  CyclingList,
   DocSummary,
   DraftingSettings,
   LayerInfo,
@@ -19,13 +20,14 @@ export const INFO_NOTICE_MS = 6000;
 export type EngineStatus = "starting" | "ready" | "recovering" | "failed";
 
 /**
- * One line of the command history. `engine` lines come from `StateDelta.logAppend`; `echo` lines are
- * answered prompts (the prompt and what was typed); `error` lines are requests the engine refused.
+ * One line of the command history. `engine` lines come from `StateDelta.logAppend` (the engine writes
+ * each answered prompt there itself, with what was typed); `error` lines are requests the engine
+ * refused.
  */
 export interface HistoryLine {
   id: number;
   text: string;
-  kind: "engine" | "echo" | "error";
+  kind: "engine" | "error";
 }
 
 /** What a notice says; the text is looked up (and translated) when it is shown. */
@@ -63,10 +65,10 @@ export interface EngineState {
   promptText: string;
   /** The running command's structured prompt (keywords, default, what it accepts). */
   prompt: Prompt | null;
+  /** Bumps with every prompt the engine shows (a new prompt resets what was typed beside the cursor). */
+  promptSerial: number;
   /** The running command (upper case as the engine names it), `null` when idle. */
   running: string | null;
-  /** The current prompt was already written to the history (with the typed answer). */
-  promptEchoed: boolean;
   history: readonly HistoryLine[];
   /** Inputs typed at the command line, oldest first, for Up/Down recall. */
   recall: readonly string[];
@@ -91,6 +93,8 @@ export interface EngineState {
   notices: readonly Notice[];
   dialog: WorkbenchDialog;
   historyExpanded: boolean;
+  /** Overlapping objects to choose from (selection cycling), shown as a list beside the click. */
+  cycling: CyclingList | null;
 }
 
 export const INITIAL_ENGINE_STATE: EngineState = {
@@ -99,8 +103,8 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   revision: 0,
   promptText: "Command:",
   prompt: null,
+  promptSerial: 0,
   running: null,
-  promptEchoed: false,
   history: [],
   recall: [],
   selection: [],
@@ -118,6 +122,7 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   notices: [],
   dialog: null,
   historyExpanded: false,
+  cycling: null,
 };
 
 export type EngineStore = StoreApi<EngineState>;
@@ -146,18 +151,16 @@ export function reduceDelta(s: EngineState, d: StateDelta): Partial<EngineState>
   if (!stale) {
     out.revision = d.revision;
     if (d.prompt !== undefined) {
-      // The running command's prompt that was answered goes to the history unless it is already there
-      // (typed answers are written when they are sent). The idle "Command:" is not: the engine logs
-      // "Command: X" itself.
-      if (s.running !== null && !s.promptEchoed) lines.push({ text: s.promptText, kind: "echo" });
-      out.promptEchoed = false;
+      // Answered prompts reach the history through `logAppend`: the engine echoes each one.
       out.promptText = d.prompt.text;
+      out.promptSerial = s.promptSerial + 1;
       out.prompt = d.prompt.active;
     }
     if (d.running !== undefined) out.running = d.running;
     if (d.selection !== undefined) out.selection = d.selection;
     if (d.docs !== undefined) out.docs = d.docs;
     if (d.activeDoc !== undefined) out.activeDoc = d.activeDoc;
+    if (d.cycling !== undefined) out.cycling = d.cycling;
   }
   for (const text of d.logAppend) lines.push({ text, kind: "engine" });
   for (const e of d.errors) {

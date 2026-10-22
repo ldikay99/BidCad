@@ -180,6 +180,7 @@ describe("status bar", () => {
           snap: null,
           tracking: false,
           wait: false,
+          cycling: false,
         },
       });
     });

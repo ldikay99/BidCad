@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::delta::{ErrorInfo, StateDelta};
+use crate::delta::{CycleCandidate, ErrorInfo, StateDelta};
 use crate::dto::*;
 use crate::input::*;
 
@@ -133,6 +133,39 @@ pub struct SettingsSetParams {
     pub theme: Option<CanvasTheme>,
 }
 
+/// A lasso drawn on the canvas (press, rest, then drag on empty space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct LassoParams {
+    /// The path in CSS pixels of the canvas. Empty: the lasso just began (the selection window
+    /// the press opened is dropped; an error when the press opened none).
+    pub points: Vec<Point>,
+    /// Take what the lasso touches (drawn counter-clockwise), not only what it encloses.
+    #[serde(default)]
+    pub crossing: bool,
+    /// Shift held: remove from the selection (PICKADD on) or add to it (PICKADD off).
+    #[serde(default)]
+    pub shift: bool,
+}
+
+/// Choose an object from a selection-cycling list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct PickCycledParams {
+    pub handle: String,
+    #[serde(default)]
+    pub shift: bool,
+}
+
+/// Make an object's grip hot (a grip menu's choice), optionally answering the hot-grip prompt
+/// with one of its options at once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct GripStartParams {
+    pub handle: String,
+    pub index: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keyword: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct ReplayParams {
     pub record: Committed,
@@ -196,6 +229,15 @@ pub enum Request {
     SelectionGet,
     #[serde(rename = "selection.set")]
     SelectionSet(HandlesParams),
+    #[serde(rename = "selection.lasso")]
+    SelectionLasso(LassoParams),
+    /// The objects under the cursor a click would choose between (Shift+Space).
+    #[serde(rename = "selection.cycle")]
+    SelectionCycle,
+    #[serde(rename = "selection.pickCycled")]
+    SelectionPickCycled(PickCycledParams),
+    #[serde(rename = "grip.start")]
+    GripStart(GripStartParams),
     #[serde(rename = "query.entities")]
     QueryEntities(QueryEntitiesParams),
     #[serde(rename = "query.tables")]
@@ -243,6 +285,10 @@ pub const METHODS: &[(&str, &str)] = &[
     ("view.pan", "view"),
     ("selection.get", "handles"),
     ("selection.set", "none"),
+    ("selection.lasso", "none"),
+    ("selection.cycle", "candidates"),
+    ("selection.pickCycled", "none"),
+    ("grip.start", "none"),
     ("query.entities", "entities"),
     ("query.tables", "tables"),
     ("registry.commands", "commands"),
@@ -281,6 +327,10 @@ impl Request {
             Request::ViewPan(_) => "view.pan",
             Request::SelectionGet => "selection.get",
             Request::SelectionSet(_) => "selection.set",
+            Request::SelectionLasso(_) => "selection.lasso",
+            Request::SelectionCycle => "selection.cycle",
+            Request::SelectionPickCycled(_) => "selection.pickCycled",
+            Request::GripStart(_) => "grip.start",
             Request::QueryEntities(_) => "query.entities",
             Request::QueryTables => "query.tables",
             Request::RegistryCommands => "registry.commands",
@@ -322,6 +372,7 @@ pub enum ResultValue {
     Tables(TablesSummary),
     Commands(Vec<CommandInfo>),
     Settings(SettingsInfo),
+    Candidates(Vec<CycleCandidate>),
 }
 
 impl ResultValue {
@@ -339,6 +390,7 @@ impl ResultValue {
             ResultValue::Tables(_) => "tables",
             ResultValue::Commands(_) => "commands",
             ResultValue::Settings(_) => "settings",
+            ResultValue::Candidates(_) => "candidates",
         }
     }
 }

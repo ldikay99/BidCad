@@ -89,6 +89,9 @@ export const FAKE_DRAFTING: DraftingSettings = {
   transparencyDisplay: true,
   pickfirst: true,
   pickadd: true,
+  dynpiCartesian: false,
+  dynpiAbsolute: false,
+  dynprompt: true,
   pickbox: 3,
   aperture: 10,
   gripsize: 5,
@@ -177,6 +180,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       case "view.zoomExtents":
         return VIEW;
       case "selection.get":
+      case "selection.cycle":
         return [];
       case "doc.open":
         return { index: 0, warnings: [] };

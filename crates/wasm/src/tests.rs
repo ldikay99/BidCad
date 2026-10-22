@@ -231,6 +231,181 @@ fn press_and_drag_selects_with_a_window() {
     assert_eq!(d.selection.map(|s| s.len()), Some(1));
 }
 
+/// 800 x 600 CSS px showing (-40,-30)..(40,30): world (x, y) is pixel (400 + 10x, 300 - 10y).
+fn framed() -> Facade {
+    let mut f = Facade::default();
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width: 800.0, height: 600.0, dpr: 1.0 }));
+    ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: 60.0 }));
+    f
+}
+
+fn px(x: f64, y: f64) -> (f64, f64) {
+    (400.0 + 10.0 * x, 300.0 - 10.0 * y)
+}
+
+fn handle_of(v: &ResultValue) -> String {
+    match v {
+        ResultValue::Json(j) => j["handle"].as_str().or_else(|| j["handles"][0].as_str()).unwrap_or_default().to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn line_end(f: &Facade, h: &str) -> (f64, f64) {
+    let h = bidcad_protocol::map::handle(h).unwrap();
+    match &f.session.doc().unwrap().entity(h).unwrap().kind {
+        bidcad_engine::doc::EntityKind::Line(l) => (l.b.x, l.b.y),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn dragging_a_cold_grip_stretches_the_object_in_one_step() {
+    let mut f = framed();
+    let (v, _) = ok(&mut f, exec("line", json!({"points": [[0, 0], [10, 0]]})));
+    let h = handle_of(&v);
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![h.clone()] }));
+    let (gx, gy) = px(10.0, 0.0);
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Down, gx + 1.0, gy, 0));
+    assert_eq!(d.running, Some(Some("grip".into())), "a press on the grip makes it hot");
+    assert!(d.prompt.as_ref().is_some_and(|p| p.text.contains("** STRETCH **")), "{:?}", d.prompt);
+    ok(&mut f, pointer(p::PointerKind::Move, gx + 50.0, gy, -1));
+    let (tx, ty) = px(20.0, 0.0);
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Up, tx, ty, 0));
+    assert_eq!(d.running, Some(None));
+    assert!(matches!(d.committed.as_slice(), [p::Committed::Interactive { origin: p::Origin::Grip { .. }, .. }]), "{:?}", d.committed);
+    let (x, y) = line_end(&f, &h);
+    assert!((x - 20.0).abs() < 1e-6 && y.abs() < 1e-6, "({x}, {y})");
+}
+
+#[test]
+fn clicking_a_grip_leaves_it_hot_until_the_next_click() {
+    let mut f = framed();
+    let (v, _) = ok(&mut f, exec("line", json!({"points": [[0, 0], [10, 0]]})));
+    let h = handle_of(&v);
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![h.clone()] }));
+    let (gx, gy) = px(10.0, 0.0);
+    ok(&mut f, pointer(p::PointerKind::Down, gx, gy, 0));
+    ok(&mut f, pointer(p::PointerKind::Up, gx + 1.0, gy, 0));
+    assert!(f.session.running.is_some(), "a click (no drag) keeps the grip hot");
+    // Space cycles the grip modes; the prompt shows the mode.
+    let (_, d) = ok(&mut f, Request::CmdInput(p::CmdInputParams { input: p::Input::Enter }));
+    assert!(d.prompt.as_ref().is_some_and(|p| p.text.contains("** MOVE **")), "{:?}", d.prompt);
+    let (tx, ty) = px(10.0, 5.0);
+    ok(&mut f, pointer(p::PointerKind::Down, tx, ty, 0));
+    assert!(f.session.running.is_none());
+    let (x, y) = line_end(&f, &h);
+    assert!((x - 10.0).abs() < 1e-6 && (y - 5.0).abs() < 1e-6, "MOVE moved the line: ({x}, {y})");
+}
+
+#[test]
+fn grip_start_answers_a_grip_menu_option() {
+    let mut f = framed();
+    let (v, _) = ok(&mut f, exec("line", json!({"points": [[0, 0], [10, 0]]})));
+    let h = handle_of(&v);
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![h.clone()] }));
+    // Hovering the end grip offers its menu.
+    let (gx, gy) = px(10.0, 0.0);
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Move, gx, gy, -1));
+    let grip = d.cursor.and_then(|c| c.grip).expect("the end grip has options");
+    assert_eq!(grip.handle, h);
+    assert!(grip.menu.iter().any(|m| m.keyword == "Lengthen" && m.label == "Lengthen"), "{:?}", grip.menu);
+    let (_, d) = ok(&mut f, Request::GripStart(p::GripStartParams { handle: h.clone(), index: grip.index, keyword: Some("Lengthen".into()) }));
+    assert!(d.prompt.as_ref().is_some_and(|p| p.text.contains("LENGTHEN")), "{:?}", d.prompt);
+    ok(&mut f, Request::CmdLine(p::TextParams { text: "5".into() }));
+    let (x, _) = line_end(&f, &h);
+    assert!((x - 15.0).abs() < 1e-6, "{x}");
+    // Hostile params are refused, not trapped.
+    fail(&mut f, Request::GripStart(p::GripStartParams { handle: "zz".into(), index: 0, keyword: None }));
+    fail(&mut f, Request::GripStart(p::GripStartParams { handle: h, index: 99, keyword: None }));
+}
+
+#[test]
+fn a_lasso_replaces_the_press_window_and_selects_what_it_encloses() {
+    let mut f = framed();
+    ok(&mut f, exec("circle", json!({"center": [0, 0], "radius": 1})));
+    ok(&mut f, exec("circle", json!({"center": [20, 0], "radius": 1})));
+    // No press, no window to turn into a lasso.
+    fail(&mut f, Request::SelectionLasso(p::LassoParams::default()));
+    let (sx, sy) = px(-3.0, -3.0);
+    ok(&mut f, pointer(p::PointerKind::Down, sx, sy, 0));
+    assert!(f.session.pending_window.is_some());
+    ok(&mut f, Request::SelectionLasso(p::LassoParams::default()));
+    assert!(f.session.pending_window.is_none(), "the lasso replaces the window");
+    let path: Vec<p::Point> = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)]
+        .into_iter()
+        .map(|(x, y)| {
+            let (a, b) = px(x, y);
+            p::Point::new(a, b)
+        })
+        .collect();
+    let (_, d) = ok(&mut f, Request::SelectionLasso(p::LassoParams { points: path.clone(), crossing: false, shift: false }));
+    assert_eq!(d.selection.map(|s| s.len()), Some(1));
+    // The release after the lasso does not close a window.
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Up, sx, sy, 0));
+    assert!(d.selection.is_none());
+    // Hostile paths.
+    let nan = vec![p::Point::new(f64::NAN, 0.0); 3];
+    fail(&mut f, Request::SelectionLasso(p::LassoParams { points: nan, crossing: false, shift: false }));
+    let huge = vec![p::Point::new(1.0, 1.0); bidcad_engine::interact::MAX_LASSO_POINTS + 1];
+    assert_eq!(fail(&mut f, Request::SelectionLasso(p::LassoParams { points: huge, crossing: true, shift: false })).code, ErrorCode::TooLarge);
+}
+
+#[test]
+fn overlapping_objects_offer_a_cycling_list() {
+    let mut f = framed();
+    let (a, _) = ok(&mut f, exec("line", json!({"points": [[-5, 0], [5, 0]]})));
+    let (b, _) = ok(&mut f, exec("line", json!({"points": [[0, -5], [0, 5]]})));
+    let (a, b) = (handle_of(&a), handle_of(&b));
+    let (cx, cy) = px(0.0, 0.0);
+    // Selection cycling off: a click picks one.
+    ok(&mut f, pointer(p::PointerKind::Move, cx, cy, -1));
+    let (ResultValue::Candidates(all), _) = ok(&mut f, Request::SelectionCycle) else { panic!() };
+    assert_eq!(all.len(), 2, "Shift+Space lists both under the cursor");
+    assert!(all.iter().all(|c| c.kind == "Line" && c.layer == "0"));
+    ok(&mut f, Request::SettingsSet(p::SettingsSetParams { values: json!({"selectionCycling": true}), theme: None }));
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Move, cx, cy, -1));
+    assert!(d.cursor.is_some_and(|c| c.cycling), "the badge marks overlapping objects");
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Down, cx, cy, 0));
+    let list = d.cycling.expect("a click on overlapping objects lists them");
+    assert_eq!(list.candidates.len(), 2);
+    assert!(d.selection.is_none(), "nothing picked yet");
+    ok(&mut f, pointer(p::PointerKind::Up, cx, cy, 0));
+    let (_, d) = ok(&mut f, Request::SelectionPickCycled(p::PickCycledParams { handle: b.clone(), shift: false }));
+    assert_eq!(d.selection, Some(vec![b]));
+    assert!(!f.session.selection().iter().any(|h| bidcad_protocol::map::hex(*h) == a));
+    fail(&mut f, Request::SelectionPickCycled(p::PickCycledParams { handle: "not hex".into(), shift: false }));
+}
+
+#[test]
+fn deltas_carry_the_view_when_it_changes() {
+    let mut f = Facade::default();
+    let (_, d) = ok(&mut f, Request::EngineHello);
+    assert!(d.view.is_some(), "the first delta maps the canvas");
+    let (_, d) = ok(&mut f, Request::SelectionGet);
+    assert!(d.view.is_none(), "unchanged");
+    let (_, d) = ok(&mut f, Request::InputResize(p::ResizeEvent { width: 640.0, height: 480.0, dpr: 1.0 }));
+    assert_eq!(d.view.as_ref().map(|v| v.viewport_width), Some(640.0));
+    let (_, d) = ok(
+        &mut f,
+        Request::InputWheel(p::WheelEvent { x: 10.0, y: 10.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: p::Modifiers::default() }),
+    );
+    assert!(d.view.is_some(), "a wheel zoom moves it");
+}
+
+#[test]
+fn the_cursor_reports_the_polar_tracking_path() {
+    let mut f = framed();
+    ok(&mut f, line("line 0,0"));
+    // Along +X from the base point: polar tracking at 0°.
+    let (x, y) = px(3.5, 0.05);
+    let (_, d) = ok(&mut f, pointer(p::PointerKind::Move, x, y, -1));
+    let c = d.cursor.expect("cursor");
+    let t = c.track.expect("on the polar path");
+    assert_eq!(t.name, "Polar");
+    assert_eq!(t.distance, "3.5000");
+    assert_eq!(t.angle, "0°");
+}
+
 #[test]
 fn wheel_zoom_and_pan_change_the_view() {
     let mut f = Facade::default();

@@ -269,3 +269,7 @@ Every mode is idempotent and prints exactly what it removed. Run `--check` befor
 - Before any full build: `df -h ~` — stop and clean if free space < 8 GB.
 - Rust: `CARGO_INCREMENTAL=0`, dev/test profiles `debug = 0`, one integration-test binary per crate (`tests/all/main.rs`), private target dir < 10 GB (`du -sh $CARGO_TARGET_DIR`).
 - Never leave `debug/incremental` or stale test binaries behind; delete the whole private target dir at task end.
+
+## Scratch files (shared scratchpad warning)
+The session scratchpad directory is shared by every agent of the session. Never write there: put scratch files in
+`$HOME/.cache/bidcad/work/<task-id>/` (created at task start, deleted at task end) so agents cannot overwrite each other's files.

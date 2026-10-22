@@ -1,5 +1,5 @@
 export { CloseDrawingDialog } from "./CloseDrawingDialog.tsx";
-export type { CursorState, CursorStore } from "./cursor.ts";
+export type { CursorState, CursorStore, LassoPath } from "./cursor.ts";
 export {
   defaultEngineFactory,
   EngineProvider,
@@ -14,7 +14,12 @@ export { DXF_VERSIONS, dxfFileName, FileActions, fileKind } from "./files.ts";
 export { Notices } from "./Notices.tsx";
 export { RecoveryBanner } from "./RecoveryBanner.tsx";
 export { SaveAsDialog } from "./SaveAsDialog.tsx";
-export { type CommandLineControls, type EngineFactory, EngineSession } from "./session.ts";
+export {
+  type CommandLineControls,
+  type DynamicInputControls,
+  type EngineFactory,
+  EngineSession,
+} from "./session.ts";
 export {
   activeDocument,
   type EngineState,

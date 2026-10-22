@@ -199,6 +199,12 @@ pub struct DraftingSettings {
     pub transparency_display: bool,
     pub pickfirst: bool,
     pub pickadd: bool,
+    /// DYNPIFORMAT 1: Dynamic Input shows next points as `x,y` instead of `distance<angle`.
+    pub dynpi_cartesian: bool,
+    /// DYNPICOORDS 1: next points typed into Dynamic Input are absolute, not relative.
+    pub dynpi_absolute: bool,
+    /// DYNPROMPT: Dynamic Input shows the prompt beside the cursor.
+    pub dynprompt: bool,
     /// Pixels.
     pub pickbox: f64,
     pub aperture: f64,

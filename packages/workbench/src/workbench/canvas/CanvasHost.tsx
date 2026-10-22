@@ -2,7 +2,9 @@ import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-
 import { useEffect, useId, useRef } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
+import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 
 /** Canvases already transferred to a worker (an element can transfer its control only once). */
 const transferred = new WeakSet<HTMLCanvasElement>();
@@ -109,8 +111,54 @@ export function CanvasHost() {
       pointer: (e) => session.send("input.pointer", e),
       wheel: (e) => session.send("input.wheel", e),
     });
-    const onMove = (e: PointerEvent) => forwarder.move(pointerEvent("move", e));
+    // The selection gesture of the primary button: windows are the engine's; a press held still and
+    // then dragged draws a lasso (outlined here, selected by the engine on release).
+    const gesture = new SelectionGesture();
+    let lassoAccepted: Promise<boolean> | null = null;
+    // Fires when the press has rested for the hold time (before any drag move was handled).
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    const cursor = session.cursor;
+    const stopHold = () => {
+      if (holdTimer !== null) clearTimeout(holdTimer);
+      holdTimer = null;
+    };
+    const endLasso = () => {
+      stopHold();
+      gesture.cancel();
+      lassoAccepted = null;
+      if (cursor.getState().lasso !== null) cursor.setState({ lasso: null });
+    };
+    const selecting = () => {
+      const s = session.store.getState();
+      return s.running === null || s.prompt?.accept.select === true;
+    };
+    const onMove = (e: PointerEvent) => {
+      cursor.setState({ pointer: { x: e.offsetX, y: e.offsetY } });
+      if (gesture.pressed && (e.buttons & 1) !== 0) {
+        const step = gesture.move({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
+        if (step.kind === "lassoStart") {
+          cursor.setState({ lasso: { points: step.points, crossing: false } });
+          const accepted = session.beginLasso();
+          lassoAccepted = accepted;
+          void accepted.then((ok) => {
+            if (!ok && lassoAccepted === accepted) endLasso();
+          });
+        } else if (step.kind === "lasso" && lassoAccepted !== null) {
+          cursor.setState({ lasso: { points: step.points, crossing: step.crossing } });
+        }
+      }
+      forwarder.move(pointerEvent("move", e));
+    };
     const onDown = (e: PointerEvent) => {
+      cursor.setState({ pointer: { x: e.offsetX, y: e.offsetY } });
+      if (e.button === 0 && selecting()) {
+        gesture.down({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
+        stopHold();
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          gesture.hold();
+        }, LASSO_HOLD_MS);
+      }
       // No text selection, no middle-button autoscroll; keys pressed next are the canvas's.
       e.preventDefault();
       canvas.focus({ preventScroll: true });
@@ -123,10 +171,26 @@ export function CanvasHost() {
     };
     const onUp = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      if (e.button === 0 && gesture.pressed) {
+        const accepted = lassoAccepted;
+        const end = gesture.up({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
+        endLasso();
+        if (end.kind === "lasso" && accepted !== null) {
+          const shift = e.shiftKey;
+          void accepted.then((ok) => (ok ? session.lasso(end.points, end.crossing, shift) : undefined));
+        }
+      }
       forwarder.button(pointerEvent("up", e));
     };
+    const onCancel = (e: PointerEvent) => {
+      endLasso();
+      onUp(e);
+    };
     const onLeave = (e: PointerEvent) => {
-      if (!canvas.hasPointerCapture(e.pointerId)) forwarder.button(pointerEvent("leave", e));
+      if (!canvas.hasPointerCapture(e.pointerId)) {
+        cursor.setState({ pointer: null });
+        forwarder.button(pointerEvent("leave", e));
+      }
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -157,7 +221,7 @@ export function CanvasHost() {
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointerup", onUp);
-    canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("pointercancel", onCancel);
     canvas.addEventListener("pointerleave", onLeave);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("gesturestart", onGestureStart);
@@ -169,7 +233,8 @@ export function CanvasHost() {
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
-      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("pointercancel", onCancel);
+      endLasso();
       canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("gesturestart", onGestureStart);
@@ -210,6 +275,7 @@ export function CanvasHost() {
         aria-label={t("Drawing canvas")}
         aria-describedby={hintId}
       />
+      <CanvasOverlays />
       <p id={hintId} hidden>
         {t("Type a command or coordinates to use the command line. Esc cancels; Enter or Space repeats.")}
       </p>

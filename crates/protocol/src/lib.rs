@@ -31,7 +31,7 @@ pub use input::*;
 
 /// Bumped on every change that is not backward compatible. The client checks it against the
 /// worker's `ready` message and refuses a mismatch (a cached app shell with a newer wasm).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Size limits the worker enforces on what the client sends (the boundary is untrusted).
 pub mod limits {

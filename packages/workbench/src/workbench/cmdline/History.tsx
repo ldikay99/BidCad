@@ -8,12 +8,11 @@ export const HISTORY_ROW = 18;
 
 const KIND_CLASS: Record<HistoryLine["kind"], string> = {
   engine: "text-cmd-text",
-  echo: "text-text-dim",
   error: "text-danger",
 };
 
 /**
- * The command history: every line the engine logged plus the prompts that were answered, virtualized
+ * The command history: every line the engine logged (answered prompts included) and refused requests, virtualized
  * (up to 5000 lines). It stays scrolled to the newest line unless the person scrolled up to read.
  * Lines are selectable text, so they can be copied. Announcements go through the separate live region
  * of the command line (a virtualized list unmounts rows, which must never be the live region).

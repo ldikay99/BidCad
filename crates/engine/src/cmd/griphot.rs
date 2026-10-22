@@ -429,8 +429,22 @@ impl Interactive for GripEdit {
         }
     }
 
+    /// MOVE, ROTATE and SCALE are one transform of the targets: the renderer draws them from the
+    /// geometry it already has under that matrix (no re-tessellation per pointer move). STRETCH
+    /// changes the objects' shape and MIRROR keeps text readable, so those stay previews.
+    fn drag(&self, _s: &Session, c: Vec2) -> Option<crate::prompt::Drag> {
+        if self.picking
+            || !matches!(self.mode, GripMode::Move | GripMode::Rotate | GripMode::Scale)
+            || !matches!(self.ask, Ask::Mode | Ask::RefNew(_))
+        {
+            return None;
+        }
+        let matrix = self.matrix(c)?;
+        Some(crate::prompt::Drag { handles: self.targets.clone(), matrix, extra: vec![line(self.base, c)], clipboard: false })
+    }
+
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
-        if self.picking {
+        if self.picking || self.drag(s, c).is_some() {
             return Vec::new();
         }
         let base = match self.ask {

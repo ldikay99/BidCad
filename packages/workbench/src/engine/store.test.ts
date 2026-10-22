@@ -6,7 +6,6 @@ import {
   applyDelta,
   createEngineStore,
   HISTORY_LIMIT,
-  pushHistory,
   RECALL_LIMIT,
   reduceDelta,
   remember,
@@ -55,7 +54,7 @@ describe("engine mirror", () => {
     expect(texts(store)).toEqual(["late line"]);
   });
 
-  it("writes an answered prompt of a running command to the history, once", () => {
+  it("writes answered prompts only as the engine echoes them (each exactly once)", () => {
     const store = createEngineStore();
     applyDelta(
       store,
@@ -66,19 +65,34 @@ describe("engine mirror", () => {
         logAppend: ["Command: LINE"],
       }),
     );
-    // Answered by a click: the prompt is written when the next one arrives.
+    // Answered by a click: the engine echoes the prompt alone, with the next prompt.
     applyDelta(
       store,
-      delta({ revision: 2, prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }) }),
+      delta({
+        revision: 2,
+        prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }),
+        logAppend: ["LINE Specify first point:"],
+      }),
     );
-    // Answered by typing: the session writes it (and marks it) before sending.
-    pushHistory(store, [{ text: "LINE Specify next point or [Undo]: 10,0", kind: "echo" }]);
-    store.setState({ promptEchoed: true });
+    // Answered by typing: the engine echoes the prompt with what was typed.
     applyDelta(
       store,
-      delta({ revision: 3, prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }) }),
+      delta({
+        revision: 3,
+        prompt: prompt("LINE", "Specify next point", { keywords: ["Undo"] }),
+        logAppend: ["LINE Specify next point or [Undo]: 10,0"],
+      }),
     );
-    applyDelta(store, delta({ revision: 4, running: null, prompt: IDLE }));
+    // Enter ends the command; prompt changes alone never add lines.
+    applyDelta(
+      store,
+      delta({ revision: 4, running: null, prompt: IDLE, logAppend: ["LINE Specify next point or [Undo]:"] }),
+    );
+    applyDelta(
+      store,
+      delta({ revision: 5, running: "circle", prompt: prompt("CIRCLE", "Specify center point") }),
+    );
+    applyDelta(store, delta({ revision: 6, prompt: prompt("CIRCLE", "Specify radius") }));
     expect(texts(store)).toEqual([
       "Command: LINE",
       "LINE Specify first point:",

@@ -8,6 +8,7 @@ import {
   type Input,
   type JsonValue,
   type Method,
+  type Point,
   type RecoveredEvent,
   type Reply,
   type StateDelta,
@@ -42,6 +43,17 @@ export interface CommandLineControls {
   hasText(): boolean;
 }
 
+/**
+ * What dynamic input registers: the focus model sends typing there instead of the command line while
+ * it shows fields beside the cursor.
+ */
+export interface DynamicInputControls {
+  /** It shows input fields beside the cursor right now. */
+  active(): boolean;
+  /** Types text into its focused field (and focuses it). */
+  type(text: string): void;
+}
+
 export interface SessionCallbacks {
   /** File bytes the engine delivered (the SAVE command typed at the command line). */
   onDeliver?(event: DeliverEvent): void;
@@ -70,6 +82,7 @@ export class EngineSession {
   #unsubscribe: Array<() => void> = [];
   #queue: Promise<unknown> = Promise.resolve();
   #commandLine: CommandLineControls | null = null;
+  #dynamicInput: DynamicInputControls | null = null;
   #lastDirty: boolean | null = null;
   #lastRunning: string | null = null;
   /** A canvas transferred before the engine existed, waiting to be attached. */
@@ -214,7 +227,10 @@ export class EngineSession {
   #onDelta(d: StateDelta): void {
     const before = this.store.getState();
     applyDelta(this.store, d);
-    if (d.cursor !== undefined) this.cursor.setState({ cursor: d.cursor });
+    if (d.cursor !== undefined && d.view !== undefined)
+      this.cursor.setState({ cursor: d.cursor, view: d.view });
+    else if (d.cursor !== undefined) this.cursor.setState({ cursor: d.cursor });
+    else if (d.view !== undefined) this.cursor.setState({ view: d.view });
     if (d.settingsChanged) void this.refreshSettings();
     const after = this.store.getState();
     if (needsTables(d) || after.activeDoc !== before.activeDoc) void this.refreshTables();
@@ -285,21 +301,70 @@ export class EngineSession {
     return this.#commandLine;
   }
 
+  registerDynamicInput(controls: DynamicInputControls | null): void {
+    this.#dynamicInput = controls;
+  }
+
+  /** Dynamic input, while it shows fields beside the cursor (typing goes there). */
+  get dynamicInput(): DynamicInputControls | null {
+    const d = this.#dynamicInput;
+    return d?.active() ? d : null;
+  }
+
+  // ---------------- selection and grips ----------------
+
   /**
-   * Runs `send` after everything submitted before it has been answered, so the prompt it answers (and
-   * the history line it writes) is the one the person saw.
+   * Shift+Space: the objects under the cursor a click would choose between, listed beside it when there
+   * are several (selection cycling).
    */
-  #enqueue(echo: string | null, send: () => Promise<unknown>): Promise<void> {
+  async cycleUnderCursor(): Promise<void> {
+    const pointer = this.cursor.getState().pointer;
+    if (pointer === null) return;
+    const r = await this.#quiet(() => this.call("selection.cycle"));
+    if (r !== null && r.value.length > 1) {
+      this.store.setState({ cycling: { x: pointer.x, y: pointer.y, shift: false, candidates: r.value } });
+    }
+  }
+
+  /** One object chosen from the selection-cycling list: picked as a click on it alone would. */
+  pickCycled(handle: string, shift: boolean): Promise<void> {
+    this.store.setState({ cycling: null });
+    return this.#enqueue(() => this.call("selection.pickCycled", { handle, shift }));
+  }
+
+  dismissCycling(): void {
+    this.store.setState({ cycling: null });
+  }
+
+  /** A grip menu's option: the grip turns hot and the option answers its prompt. */
+  gripOption(handle: string, index: number, keyword: string): Promise<void> {
+    return this.#enqueue(() => this.call("grip.start", { handle, index, keyword }));
+  }
+
+  /**
+   * A press held still turned into a lasso: the selection window the press opened is dropped. Resolves
+   * `false` when the press opened none (it picked an object or a grip), so no lasso is drawn.
+   */
+  async beginLasso(): Promise<boolean> {
+    try {
+      await this.call("selection.lasso", { points: [], crossing: false, shift: false });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Select with the lasso drawn (CSS pixels of the canvas). */
+  lasso(points: readonly Point[], crossing: boolean, shift: boolean): Promise<void> {
+    return this.send("selection.lasso", { points: [...points], crossing, shift });
+  }
+
+  /**
+   * Runs `send` after everything submitted before it has been answered, so the prompt it answers is the
+   * one the person saw. The engine writes the answered prompt to the history itself.
+   */
+  #enqueue(send: () => Promise<unknown>): Promise<void> {
     const run = async () => {
-      if (echo !== null) {
-        const s = this.store.getState();
-        if (s.running !== null) {
-          pushHistory(this.store, [
-            { text: echo === "" ? s.promptText : `${s.promptText} ${echo}`, kind: "echo" },
-          ]);
-          this.store.setState({ promptEchoed: true });
-        }
-      }
       try {
         await send();
       } catch (e) {
@@ -315,18 +380,18 @@ export class EngineSession {
   /** Text typed at the command line (empty: Enter). Coordinates and keywords are parsed by the engine. */
   submit(text: string): Promise<void> {
     remember(this.store, text);
-    return this.#enqueue(text, () => this.call("cmd.line", { text }));
+    return this.#enqueue(() => this.call("cmd.line", { text }));
   }
 
   /** A keyword clicked in the prompt. */
   answerKeyword(keyword: string): Promise<void> {
     const input: Input = { kind: "keyword", value: keyword };
-    return this.#enqueue(keyword, () => this.call("cmd.input", { input }));
+    return this.#enqueue(() => this.call("cmd.input", { input }));
   }
 
   /** Esc: cancels the running command; at `Command:` it clears the selection. */
   escape(): Promise<void> {
-    return this.#enqueue(null, async () => {
+    return this.#enqueue(async () => {
       const s = this.store.getState();
       if (s.running !== null) {
         await this.call("cmd.cancel");
@@ -340,7 +405,7 @@ export class EngineSession {
 
   /** Start a command from a menu, a toolbar or a shortcut. */
   startCommand(id: string): Promise<void> {
-    return this.#enqueue(null, () => this.call("cmd.start", { name: id }));
+    return this.#enqueue(() => this.call("cmd.start", { name: id }));
   }
 
   /**
@@ -348,7 +413,7 @@ export class EngineSession {
    * undoes at the desktop), then the command starts (interactive) or runs its JSON form.
    */
   shortcutCommand(id: string, interactive: boolean): Promise<void> {
-    return this.#enqueue(null, async () => {
+    return this.#enqueue(async () => {
       if (this.store.getState().running !== null) await this.call("cmd.cancel");
       if (interactive) await this.call("cmd.start", { name: id });
       else await this.call("cmd.execute", { id, params: {} });
@@ -357,7 +422,7 @@ export class EngineSession {
 
   /** Run a command's JSON form (never prompts). */
   executeCommand(id: string, params: JsonValue = null): Promise<void> {
-    return this.#enqueue(null, () => this.call("cmd.execute", { id, params }));
+    return this.#enqueue(() => this.call("cmd.execute", { id, params }));
   }
 
   /**

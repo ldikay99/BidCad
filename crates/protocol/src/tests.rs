@@ -45,6 +45,10 @@ fn samples() -> Vec<Request> {
         Request::ViewPan(ViewPanParams { dx: 5.0, dy: -5.0 }),
         Request::SelectionGet,
         Request::SelectionSet(HandlesParams { handles: vec!["1F".into()] }),
+        Request::SelectionLasso(LassoParams { points: vec![Point::new(1.0, 2.0), Point::new(5.0, 2.0)], crossing: true, shift: false }),
+        Request::SelectionCycle,
+        Request::SelectionPickCycled(PickCycledParams { handle: "2B".into(), shift: true }),
+        Request::GripStart(GripStartParams { handle: "2B".into(), index: 2, keyword: Some("Lengthen".into()) }),
         Request::QueryEntities(QueryEntitiesParams { handles: None, limit: Some(10) }),
         Request::QueryTables,
         Request::RegistryCommands,
@@ -73,7 +77,8 @@ fn every_method_is_listed_once_with_its_result_kind() {
         assert_eq!(v["method"], r.method(), "{v}");
         assert_eq!(METHODS.iter().filter(|(m, _)| *m == r.method()).count(), 1, "{}", r.method());
     }
-    let kinds = ["none", "hello", "json", "opened", "saved", "snapshot", "view", "handles", "entities", "tables", "commands", "settings"];
+    let kinds =
+        ["none", "hello", "json", "opened", "saved", "snapshot", "view", "handles", "entities", "tables", "commands", "settings", "candidates"];
     for (_, k) in METHODS {
         assert!(kinds.contains(k), "{k} is a ResultValue kind");
     }
@@ -246,4 +251,18 @@ fn export_typescript_to_env_dir() {
     if let Ok(dir) = std::env::var("BIDCAD_TS_OUT") {
         export_typescript(std::path::Path::new(&dir)).unwrap();
     }
+}
+
+#[test]
+fn new_cursor_and_delta_fields_are_optional_on_the_wire() {
+    // An older worker's cursor (no track, grip or cycling) still parses.
+    let c: Cursor = serde_json::from_value(json!({
+        "world": {"x": 1, "y": 2}, "snapped": {"x": 1, "y": 2}, "snap": null, "tracking": false, "wait": false
+    }))
+    .unwrap();
+    assert!(c.track.is_none() && c.grip.is_none() && !c.cycling);
+    let v = serde_json::to_value(StateDelta::default()).unwrap();
+    assert!(v.get("view").is_none() && v.get("cycling").is_none(), "{v}");
+    let p: LassoParams = serde_json::from_value(json!({"points": []})).unwrap();
+    assert!(p.points.is_empty() && !p.crossing && !p.shift);
 }

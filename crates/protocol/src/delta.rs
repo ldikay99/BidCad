@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::View;
 use crate::input::{Committed, GripRef, Point};
 
 /// What a prompt accepts.
@@ -108,6 +109,40 @@ pub struct SnapInfo {
     pub name: String,
 }
 
+/// The tracking path the cursor slides on, for the tooltip beside it ("Polar: 3.5000 < 45°").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackInfo {
+    /// What the path is: "Polar", "Extension", "Parallel", "Apparent Intersection", or the
+    /// acquired point's snap ("Endpoint" …). Where two paths cross: "Intersection".
+    pub name: String,
+    /// The point the path is measured from.
+    pub from: Point,
+    /// The distance from `from` to the cursor, formatted in the drawing's length units.
+    pub distance: String,
+    /// The path's direction, formatted in the drawing's angle units.
+    pub angle: String,
+}
+
+/// One option of a grip's menu (multifunctional grips).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GripMenuItem {
+    /// The keyword the hot-grip prompt takes ("Add vertex").
+    pub keyword: String,
+    /// The menu label in English ("Add Vertex"; the UI translates it).
+    pub label: String,
+}
+
+/// The grip of a selected object under the cursor that has a menu of options.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct GripHover {
+    pub handle: String,
+    pub index: u32,
+    /// Where the grip is, in drawing units.
+    pub at: Point,
+    pub menu: Vec<GripMenuItem>,
+}
+
 /// The cursor after the last pointer event (for the status bar).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +156,39 @@ pub struct Cursor {
     pub tracking: bool,
     /// A tracking acquisition is pending: send another move after a short rest.
     pub wait: bool,
+    /// The tracking path under the cursor (tooltip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub track: Option<TrackInfo>,
+    /// A grip with options under the cursor (no command running).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub grip: Option<GripHover>,
+    /// Selection cycling marks the cursor: overlapping objects a click would choose between.
+    #[serde(default)]
+    pub cycling: bool,
+}
+
+/// One object a selection-cycling list offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CycleCandidate {
+    pub handle: String,
+    /// The object type in English ("Line", "Circle"; the UI translates it).
+    pub kind: String,
+    pub layer: String,
+}
+
+/// Overlapping objects to choose from: a click landed on several (SELECTIONCYCLING 2), or
+/// Shift+Space asked for the list under the cursor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct CyclingList {
+    /// Where to show the list, in CSS pixels of the canvas.
+    pub x: f64,
+    pub y: f64,
+    /// The click held Shift: the choice is removed from the selection (PICKADD on).
+    pub shift: bool,
+    /// Nearest first.
+    pub candidates: Vec<CycleCandidate>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -204,4 +272,13 @@ pub struct StateDelta {
     /// State-changing commands completed during this request, in order.
     #[serde(default)]
     pub committed: Vec<Committed>,
+    /// The view (and canvas size) when it changed: maps drawing units to canvas pixels for the
+    /// overlays the UI places beside drawing points (tooltips, dynamic input, grip menus).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<View>,
+    /// A click on overlapping objects asks which one (selection cycling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cycling: Option<CyclingList>,
 }
