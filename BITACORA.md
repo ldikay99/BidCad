@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 08:47 -05 — Merge P6.6 part 1: translation memory for 15 languages
+- **What:** packages/i18n/memory/<lang>.json for ar, cs, de, el, es, fr, hu, it, ko, pt-BR, ru, sv, tr, uk, zh-Hans (≈1,000–1,330 entries each) migrated from the reference catalogs, with product names, community/website, contributor, credit, version-control and licence rows dropped; `suggest()` tooling and `memory:check`; one Spanish string improved.
+- **Agents / models:** i18n-engineer (haiku).
+- **Tests / gate:** i18n 57 tests; orchestrator gate GREEN.
+- **Commit / push:** squash-applied and pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 08:40 -05 — Merge W1-web: JS workspace, web app shell, ui-kit, i18n, e2e
 - **What:** pnpm workspace (apps/web, packages/ui-kit, packages/i18n, e2e), Vite 8.3.5 + React 19.3.1 + React Compiler + TS 7.0.2 + Tailwind 4.3.3 + Radix 1.8.1 + Zustand 5 + TanStack Router/Query, Biome 2.6.2, Vitest 5 browser mode, Playwright 1.64.1 (chromium/firefox/webkit). Static workbench shell: menu bar (11 menus), quick-access toolbar, tool sets, file tabs, canvas host, command line region, status bar toggles, Layers/Properties docks, resizable splitters, dark/light theme, English/Spanish. Own placeholder icon set (22 glyphs). COOP/COEP headers on dev (47310) and preview (47311). Biome excludes markdown, YAML and docker/.
 - **Agents / models:** frontend-engineer (sonnet).

@@ -78,7 +78,7 @@
     "Utilities": "Utilidades",
     "View": "Ver",
     "Window": "Ventana",
-    "Zoom extents": "Zoom extensión"
+    "Zoom extents": "Zoom a extensión"
   },
   "plurals": {
     "{n} object selected|{n} objects selected": ["{n} objeto seleccionado", "{n} objetos seleccionados"]

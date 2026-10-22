@@ -11,6 +11,8 @@
   },
   "scripts": {
     "sync": "node scripts/sync.ts",
+    "memory:import": "node scripts/memory.ts import",
+    "memory:check": "node scripts/memory.ts check",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
