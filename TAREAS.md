@@ -16,7 +16,7 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet)
 - [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
 - [ ] P0.6 `xtask` skeleton: layers, assets, branding, notices, wasm, types — `rust-core-engineer` (opus)
-- [ ] P0.7 Docker dev stack (Postgres 18, labelled) + `.env.example` — `devops-engineer` (sonnet)
+- [ ] P0.7 Docker services stack (Postgres 18 + mail catcher, labelled, ports per D-08) + `.env.example` + `scripts/dev.sh` — `devops-engineer` (sonnet)
 - [!] P0.8 Git remote, branch protection, CI running the gate — `devops-engineer` (sonnet) · blocked: owner must provide the remote URL
 - [ ] P0.9 ADR-0001 stack, ADR-0002 worker/OffscreenCanvas, ADR-0003 licensing/rebrand, ADR-0004 collaboration — `software-architect` (opus)
 
@@ -136,7 +136,7 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
 - [ ] P12.2 Accessibility audit WCAG 2.2 AA — `frontend-engineer` (sonnet)
 - [ ] P12.3 Security + dependency + container audit — `security-auditor` (opus)
-- [ ] P12.4 Production images, Caddy, backups, runbooks, monitoring — `devops-engineer` (sonnet)
+- [ ] P12.4 Production artefacts without dockerizing the project (R-22): native release builds, Caddy host config, backups, runbooks — `devops-engineer` (sonnet)
 - [ ] P12.5 User/admin/API documentation — `docs-writer` (haiku)
 - [ ] P12.6 Release checklist, v1.0.0 — orchestrator
 

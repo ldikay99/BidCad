@@ -144,7 +144,8 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 
 | Area | Choice |
 |---|---|
-| Containers | Docker 29 + Docker Compose v2 (`docker/compose.yaml`), every resource labelled `com.bidcad.project=bidcad` for safe cleanup |
+| Containers | Docker 29 + Docker Compose v2 (`docker/compose.yaml`) for **services only** (PostgreSQL, dev mail catcher), every resource labelled `com.bidcad.project=bidcad`. BidCad's apps run natively on localhost (REGLAS R-22). |
+| Local ports | web dev 47310 · web preview/E2E 47311 · API 47320 · PostgreSQL 47332 · dev SMTP 47325 · dev mail UI 47326 — all `127.0.0.1` (REGLAS D-08) |
 | Reverse proxy / TLS | Caddy (automatic HTTPS, HTTP/3, sets COOP/COEP/CSP headers) |
 | Database | `postgres:18-alpine` |
 | Object storage (prod) | Any S3-compatible service through `object_store`; dev uses the local filesystem backend |
@@ -226,9 +227,7 @@ BidCad/
 │   └── i18n/                     # Catalogs (en, es first; others migrated from the source TSVs)
 ├── e2e/                          # Playwright specs, fixtures (synthetic drawings only)
 ├── docker/
-│   ├── compose.yaml              # dev: postgres; full: server + web + caddy
-│   ├── server.Dockerfile · web.Dockerfile
-│   └── Caddyfile
+│   └── compose.yaml              # services only (PostgreSQL, dev mail catcher) — the project itself is NOT dockerized (REGLAS R-22)
 ├── scripts/
 │   ├── gate.sh                   # FULL quality gate (orchestrator only)
 │   ├── test-scope.sh             # Scoped tests for one crate/package (agents)
@@ -343,7 +342,7 @@ Goal: a clean repository where agents can work safely in parallel and every chan
 - P0.4 Root workspace skeletons: `Cargo.toml` (empty workspace), `rust-toolchain.toml`, `.cargo/config.toml`, `deny.toml`, `rustfmt.toml`, `clippy.toml`, `package.json`, `pnpm-workspace.yaml`, `biome.json`, `tsconfig.base.json`, `.gitignore`, `.editorconfig`, `.gitattributes`. — `devops-engineer`
 - P0.5 `scripts/gate.sh` (full gate, stage-aware: skips stages whose project parts don't exist yet, never silently), `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh`. — `devops-engineer`
 - P0.6 `xtask` skeleton: `layers`, `assets`, `branding` (fails on any forbidden name/URL), `notices` (generates `LICENSES/THIRD_PARTY_NOTICES.md`), `wasm`, `types`. — `rust-core-engineer`
-- P0.7 Docker dev stack: `docker/compose.yaml` with Postgres 18 (labelled, named volume, healthcheck), `.env.example`. — `devops-engineer`
+- P0.7 Docker **services** stack: `docker/compose.yaml` with Postgres 18 + mail catcher (labelled, named volumes, healthchecks, ports per D-08), `.env.example`, `scripts/dev.sh` (start services, server and web on localhost; checks ports first). — `devops-engineer`
 - P0.8 Git remote + branch protection + CI workflow running `scripts/gate.sh` (requires the owner's remote URL). — `devops-engineer`
 - P0.9 ADR-0001 (stack), ADR-0002 (worker + OffscreenCanvas architecture), ADR-0003 (licensing and rebrand), ADR-0004 (collaboration model). — `software-architect`
 
@@ -477,7 +476,7 @@ Goal: accounts, cloud projects, versions and sharing in production quality.
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`
 - P12.2 Accessibility audit (WCAG 2.2 AA for all non-canvas UI). — `frontend-engineer`
 - P12.3 Full security audit + dependency audit + container scan. — `security-auditor`
-- P12.4 Production Docker images, Caddy config (TLS, HTTP/3, headers), backups, migrations runbook, monitoring dashboards. — `devops-engineer`
+- P12.4 Production deployment artefacts (deferred: **no dockerization of the project until the owner asks**, REGLAS R-22); meanwhile: native release builds, Caddy config for a host install, backups, migrations runbook. — `devops-engineer`
 - P12.5 Documentation: user guide, admin guide, API docs. — `docs-writer`
 - P12.6 Release checklist and v1.0.0. — orchestrator
 
@@ -549,6 +548,8 @@ Every `Agent` call passes an explicit `model` matching this table (or uses an ag
 ---
 
 ## 11. Owner decisions pending
+Until the owner decides, these documented defaults apply (REGLAS D-06): commits stay local on `main` and are pushed once a remote exists; new code is proprietary (all rights reserved); hosting/email/domain are not needed for localhost.
+
 - Git remote URL (GitHub organization/repo) and branch protection settings.
 - BidCad's own licence for new code (default assumption: proprietary, all rights reserved; inherited MIT notice kept in `LICENSES/`).
 - Production hosting target (VPS + Docker Compose vs. Kubernetes) and S3-compatible provider.

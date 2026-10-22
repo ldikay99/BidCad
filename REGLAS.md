@@ -45,6 +45,13 @@
 - **R-19** · 2026-10-22 · Libraries **always up to date** (latest stable), **without vulnerabilities**.
 - **R-20** · 2026-10-22 · Code always current and working. **No excuses.**
 
+## 8. Communication, environment and delivery (recorded 2026-10-22 07:40)
+
+- **R-21** · 2026-10-22 · Do **not** stop to give the owner checkpoints, progress reports or summaries. Work continuously until **absolutely everything is done**, then stop **once** for a single **final checkpoint**. Summaries and instructions are communication between the orchestrator and its agents only — never addressed to the owner mid-way.
+- **R-22** · 2026-10-22 · Do **not dockerize the project yet** (no Dockerfiles/images/containers for BidCad's own apps). Docker **is** used for whatever services the project needs (databases, etc.).
+- **R-23** · 2026-10-22 · Run the project on **localhost**; analyze which ports are available on the machine before choosing them (other projects are running on this machine).
+- **R-24** · 2026-10-22 · Work well: analyze before acting.
+
 ---
 
 ## Derived operating rules (from the above, binding)
@@ -54,3 +61,7 @@
 - **D-03** (from R-17/R-18) · Only the orchestrator runs `scripts/gate.sh`, commits to `main`, pushes, and edits `BITACORA.md`, `TAREAS.md` and `REGLAS.md`.
 - **D-04** (from R-03) · `cargo xtask branding` must report zero findings outside `LICENSES/`.
 - **D-05** (from R-06) · Any non-English text found in the repository (outside i18n catalogs for non-English locales) is a defect.
+- **D-06** (from R-21) · Owner-facing messages: only the final checkpoint. Owner decisions still pending are resolved with documented defaults (plan.md §11) instead of stopping; the final checkpoint lists them.
+- **D-07** (from R-22) · `docker/compose.yaml` contains **services only** (PostgreSQL, dev mail catcher). BidCad's web app, server and CLI run natively on the host. Production images (P12.4) are deferred until the owner asks.
+- **D-08** (from R-23) · BidCad port block (verified free on 2026-10-22; other projects occupy 3000, 4000, 5199, 5433–5441, 6380, 8080–8099, 54321–58080): web dev **47310**, web preview/E2E **47311**, API server **47320**, PostgreSQL (container 5432) **47332**, dev SMTP **47325**, dev mail UI **47326**. All bound to `127.0.0.1`. Scripts check the port is free before starting and fail clearly otherwise.
+- **D-09** (from R-23 + machine load) · Many other projects' containers run on this machine (≈ 9 GB RAM in use): at most **3** specialist agents in parallel, `CARGO_BUILD_JOBS=3` each.
