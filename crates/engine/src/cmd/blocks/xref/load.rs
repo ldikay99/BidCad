@@ -16,16 +16,15 @@ use std::sync::Arc;
 use bidcad_doc::{Attrib, Drawing, Entity, EntityKind, EntityStore, MAX_BLOCK_DEPTH, XrefStatus};
 
 use crate::docpath::{self, Refused};
+use crate::vfs::{Vfs, VfsError};
 
 /// Most objects the xrefs of one drawing load in one go (nested xrefs included).
 pub(crate) const MAX_XREF_OBJECTS: usize = 4_000_000;
 /// Most referenced files read in one go (nested xrefs included).
 const MAX_XREF_FILES: usize = 1000;
 /// Largest referenced file read.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_XREF_BYTES: u64 = 512 << 20;
 /// Most bytes read from referenced files in one go (nested xrefs included).
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_XREF_TOTAL_BYTES: u64 = 1 << 30;
 
 /// The kinds of named symbols an object can refer to.
@@ -126,8 +125,9 @@ struct Ctx {
     chain: Vec<PathBuf>,
     objects: usize,
     files: usize,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     bytes: u64,
+    /// Where referenced files are read: the session's virtual filesystem (else the disk).
+    vfs: Vfs,
     /// Messages about nested xrefs.
     notes: Vec<String>,
 }
@@ -149,13 +149,21 @@ pub(crate) enum Missing {
 impl Missing {
     fn outcome(self, path: &str) -> (XrefStatus, String) {
         match self {
-            Self::NotFound => {
-                let why = if cfg!(target_arch = "wasm32") { "files are not available on the web" } else { "file not found" };
-                (XrefStatus::NotFound, format!("{path}: {why}"))
-            }
+            Self::NotFound => (XrefStatus::NotFound, format!("{path}: file not found")),
             Self::Refused(r) => (XrefStatus::Unresolved, format!("{path}: not opened, {r}")),
         }
     }
+}
+
+/// How a referenced file is told apart in the chain of files being loaded: a VFS file by its
+/// path without regard to case or separators (as the VFS finds it), a file on disk canonically.
+fn chain_key(vfs: &Vfs, p: &Path) -> PathBuf {
+    let text = p.to_string_lossy();
+    if vfs.has_file(&text) {
+        let parts: Vec<String> = text.split(['/', '\\']).filter(|c| !c.is_empty() && *c != ".").map(str::to_lowercase).collect();
+        return PathBuf::from(format!("vfs:{}", parts.join("/")));
+    }
+    canonical(p)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -201,87 +209,77 @@ fn candidates(path: &str, host: Option<&Path>, chosen: bool) -> (Vec<PathBuf>, O
 }
 
 /// The file a referenced drawing at `path` (saved in the drawing at `host`, or just `chosen` by
-/// the user) is loaded from.
-pub(crate) fn find(path: &str, host: Option<&Path>, chosen: bool) -> Result<PathBuf, Missing> {
+/// the user) is loaded from: a file of the virtual filesystem `vfs` (native builds: or the disk)
+/// at the path or its project path ([`docpath::project_path`]: relative to the host drawing's
+/// folder in the project, never above the project root), or a file of its name beside the host.
+pub(crate) fn find(vfs: &Vfs, path: &str, host: Option<&Path>, chosen: bool) -> Result<PathBuf, Missing> {
     if path.trim().is_empty() {
         return Err(Missing::NotFound);
     }
-    let (files, refused) = candidates(path, host, chosen);
-    #[cfg(not(target_arch = "wasm32"))]
-    let found = files.into_iter().find(|p| p.is_file());
-    #[cfg(target_arch = "wasm32")]
-    let found: Option<PathBuf> = {
-        let _ = files;
-        None
-    };
-    found.ok_or(refused.map_or(Missing::NotFound, Missing::Refused))
+    let (files, mut refused) = candidates(path, host, chosen);
+    if let Some(f) = files.into_iter().find(|p| vfs.is_file(&p.to_string_lossy())) {
+        return Ok(f);
+    }
+    // The project's files: the stored path, then its file name beside the host drawing.
+    let host_text = host.map(|h| h.to_string_lossy().into_owned());
+    let trimmed = path.trim();
+    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    for stored in [trimmed, name] {
+        match docpath::project_path(stored, host_text.as_deref()) {
+            Ok(p) if vfs.has_file(&p) => return Ok(PathBuf::from(p)),
+            Ok(_) | Err(Refused::Invalid) => {}
+            Err(r) => refused = refused.or(Some(r)),
+        }
+    }
+    Err(refused.map_or(Missing::NotFound, Missing::Refused))
 }
 
 /// Read a drawing file through the host's io hooks, counting its bytes against the load's total.
 fn read(file: &Path, cx: &mut Ctx) -> Result<Drawing, String> {
     let hooks = super::super::super::file::io().ok_or("file formats are not available in this build")?;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::io::Read;
-        let left = MAX_XREF_TOTAL_BYTES.saturating_sub(cx.bytes);
-        let limit = MAX_XREF_BYTES.min(left);
-        let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-        let len = f.metadata().map_err(|e| e.to_string())?.len();
-        let too_big = || {
-            if limit < MAX_XREF_BYTES {
-                format!("the referenced files are larger than {} MB together", MAX_XREF_TOTAL_BYTES >> 20)
-            } else {
-                format!("the file is larger than {} MB", MAX_XREF_BYTES >> 20)
-            }
-        };
-        if len > limit {
-            return Err(too_big());
+    let left = MAX_XREF_TOTAL_BYTES.saturating_sub(cx.bytes);
+    let limit = MAX_XREF_BYTES.min(left);
+    let name = file.to_string_lossy();
+    let bytes = cx.vfs.read(&name, usize::try_from(limit).unwrap_or(usize::MAX)).map_err(|e| match e {
+        VfsError::TooLarge { .. } if limit < MAX_XREF_BYTES => {
+            format!("the referenced files are larger than {} MB together", MAX_XREF_TOTAL_BYTES >> 20)
         }
-        let mut bytes = Vec::new();
-        f.by_ref().take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        let n = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if n > limit {
-            return Err(too_big());
-        }
-        cx.bytes = cx.bytes.saturating_add(n);
-        (hooks.read)(&bytes, &file.to_string_lossy())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (hooks, file, cx);
-        Err("files are not available on the web".into())
-    }
+        VfsError::TooLarge { .. } => format!("the file is larger than {} MB", MAX_XREF_BYTES >> 20),
+        e => e.to_string(),
+    })?;
+    cx.bytes = cx.bytes.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    (hooks.read)(&bytes, &name)
 }
 
 /// Load every xref of `d` that isn't unloaded from the paths saved in it; `host` is the drawing's
 /// own path.
-pub(crate) fn load_all(d: &mut Drawing, host: Option<&str>) -> Vec<Outcome> {
+pub(crate) fn load_all(vfs: &Vfs, d: &mut Drawing, host: Option<&str>) -> Vec<Outcome> {
     let names: Vec<String> = d
         .blocks
         .values()
         .filter(|b| b.xref_path.is_some() && b.xref_status != XrefStatus::Unloaded && !b.name.contains('|'))
         .map(|b| b.name.clone())
         .collect();
-    load_each(d, &names, host, false)
+    load_each(vfs, d, &names, host, false)
 }
 
 /// Load (or reload) xref `name` of `d` from its file; `host` is the drawing's own path, and
 /// `chosen` says the xref's path was just given by the user (not read from a drawing). Returns the
 /// outcome, then notes about its nested xrefs.
-pub(crate) fn load(d: &mut Drawing, name: &str, host: Option<&str>, chosen: bool) -> Vec<Outcome> {
-    load_each(d, std::slice::from_ref(&name.to_string()), host, chosen)
+pub(crate) fn load(vfs: &Vfs, d: &mut Drawing, name: &str, host: Option<&str>, chosen: bool) -> Vec<Outcome> {
+    load_each(vfs, d, std::slice::from_ref(&name.to_string()), host, chosen)
 }
 
 /// [`load`] the xrefs `names` within one set of limits.
-pub(crate) fn load_each(d: &mut Drawing, names: &[String], host: Option<&str>, chosen: bool) -> Vec<Outcome> {
-    let mut cx = Ctx::new(host);
+pub(crate) fn load_each(vfs: &Vfs, d: &mut Drawing, names: &[String], host: Option<&str>, chosen: bool) -> Vec<Outcome> {
+    let mut cx = Ctx::new(vfs, host);
     names.iter().flat_map(|n| load_with(d, n, host, chosen, &mut cx)).collect()
 }
 
 impl Ctx {
-    fn new(host: Option<&str>) -> Self {
+    fn new(vfs: &Vfs, host: Option<&str>) -> Self {
         let host_file = host.map(Path::new).filter(|p| p.file_name().is_some());
-        Ctx { chain: host_file.map(canonical).into_iter().collect(), objects: 0, files: 0, bytes: 0, notes: Vec::new() }
+        Ctx { chain: host_file.map(|h| chain_key(vfs, h)).into_iter().collect(), objects: 0, files: 0, bytes: 0, vfs: vfs.clone(), notes: Vec::new() }
     }
 }
 
@@ -320,8 +318,8 @@ fn fetch(path: &str, host: Option<&Path>, chosen: bool, cx: &mut Ctx, depth: usi
     if depth >= MAX_BLOCK_DEPTH {
         return Err(unresolved("xrefs are nested too deeply"));
     }
-    let file = find(path, host, chosen).map_err(|m| m.outcome(path))?;
-    let canon = canonical(&file);
+    let file = find(&cx.vfs, path, host, chosen).map_err(|m| m.outcome(path))?;
+    let canon = chain_key(&cx.vfs, &file);
     if cx.chain.contains(&canon) {
         return Err(unresolved("circular reference"));
     }
@@ -523,7 +521,7 @@ mod tests {
         // Without a host drawing a relative path names no file.
         assert_eq!(candidates("a.dxf", None, false), (vec![], None));
         assert_eq!(candidates("a.dxf", None, true), (vec![PathBuf::from("a.dxf")], None));
-        assert_eq!(find("", Some(&host), false), Err(Missing::NotFound));
+        assert_eq!(find(&Vfs::new(), "", Some(&host), false), Err(Missing::NotFound));
     }
 
     #[test]

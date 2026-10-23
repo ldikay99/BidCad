@@ -653,12 +653,12 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
             "layouts": d.layouts.iter().map(|l| json!({"name": l.name, "page": serde_json::to_value(&l.page).unwrap_or(Value::Null)})).collect::<Vec<_>>(),
             "papers": bidcad_render::PAPER_SIZES.iter().map(|p| p.name).collect::<Vec<_>>(),
             "plotStyleTables": bidcad_doc::BUILTIN_PLOT_STYLE_TABLES,
-            "devices": super::plotters::device_names(),
+            "devices": super::plotters::device_names(&s.vfs),
         }));
     };
     let mut page = s.doc()?.layout(&name).map(|l| l.page.clone()).unwrap_or_default();
     // A plotter's own papers (with their printable areas) come first.
-    let device_paper = super::plotters::page_device(cmd, p, &mut page)?;
+    let device_paper = super::plotters::page_device(&s.vfs, cmd, p, &mut page)?;
     if let Some(paper) = p.get("paper").filter(|_| !device_paper) {
         let n = paper.as_str().ok_or_else(|| bad(cmd, "`paper` must be a paper name"))?;
         let ps = bidcad_render::paper_size(n).ok_or_else(|| {

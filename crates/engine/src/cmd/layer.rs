@@ -3,12 +3,12 @@
 mod prompts;
 
 use bidcad_color::Color;
-use bidcad_doc::{Layer, Lineweight};
+use bidcad_doc::{Drawing, Layer, Lineweight};
 use serde_json::{Value, json};
 
 use super::machines::SelectRun;
 use super::*;
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -25,31 +25,34 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["clayer"])
             .params("{name}"),
         CommandSpec::new("layer.delete", "Delete Layer", run_delete).params("{name}"),
-        CommandSpec::new("laymcur", "Make Object's Layer Current", run_laymcur).params("{handles?}"),
+        CommandSpec::new("layer.apply", "Apply Layer Changes", run_apply).params(
+            "{create?: [{name, color?, linetype?, lineweight?, on?, frozen?, locked?, plot?, transparency?, description?, newVpFreeze?, plotStyle?}], set?: [{name, …layer.set fields, newName?}], delete?: [name], current?: name} → layers (all or nothing, one undo step)",
+        ),
+        CommandSpec::new("laymcur", "Make Object's Layer Current", run_laymcur).params("{handles? | layers?: [names]}"),
         CommandSpec::new("laymch", "Layer Match", run_laymch).menu(&["Format", "Layer Tools", "Layer Match"]).params("{handles?, layer}"),
         CommandSpec::new("laycur", "Change to Current Layer", run_laycur)
             .menu(&["Format", "Layer Tools", "Change to Current Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::new("laycur", "LAYCUR")))),
-        CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"]).params("{handles?}"),
+        CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"]).params("{handles? | layers?: [names]}"),
         CommandSpec::new("layuniso", "Unisolate Layer", run_layuniso).menu(&["Format", "Layer Tools", "Unisolate Layer"]),
-        CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, |l| l.frozen = true))
+        CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, "layfrz", |l| l.frozen = true))
             .menu(&["Format", "Layer Tools", "Freeze Layer"])
-            .params("{handles?}")
+            .params("{handles? | layers?: [names]}")
             .interactive(|_| Ok(Box::new(SelectRun::single("layfrz", "LAYFRZ", "Select an object on the layer to be frozen")))),
-        CommandSpec::new("layoff", "Layer Off", |s, p| set_obj_layers(s, p, |l| l.on = false))
+        CommandSpec::new("layoff", "Layer Off", |s, p| set_obj_layers(s, p, "layoff", |l| l.on = false))
             .menu(&["Format", "Layer Tools", "Layer Off"])
-            .params("{handles?}")
+            .params("{handles? | layers?: [names]}")
             // Layer Off stays active until Enter or Esc, as in desktop CAD: one object per
             // pick and the prompt comes straight back.
             .interactive(|_| Ok(Box::new(SelectRun::repeat("layoff", "LAYOFF", "Select an object on the layer to be turned off")))),
-        CommandSpec::new("laylck", "Lock Layer", |s, p| set_obj_layers(s, p, |l| l.locked = true))
+        CommandSpec::new("laylck", "Lock Layer", |s, p| set_obj_layers(s, p, "laylck", |l| l.locked = true))
             .menu(&["Format", "Layer Tools", "Lock Layer"])
-            .params("{handles?}")
+            .params("{handles? | layers?: [names]}")
             .interactive(|_| Ok(Box::new(SelectRun::single("laylck", "LAYLCK", "Select an object on the layer to be locked")))),
-        CommandSpec::new("layulk", "Unlock Layer", |s, p| set_obj_layers(s, p, |l| l.locked = false))
+        CommandSpec::new("layulk", "Unlock Layer", |s, p| set_obj_layers(s, p, "layulk", |l| l.locked = false))
             .menu(&["Format", "Layer Tools", "Unlock Layer"])
-            .params("{handles?}")
+            .params("{handles? | layers?: [names]}")
             .interactive(|_| Ok(Box::new(SelectRun::single("layulk", "LAYULK", "Select an object on the layer to be unlocked")))),
         CommandSpec::new("layon", "Turn All Layers On", |s, _| all_layers(s, |l| l.on = true)),
         CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, |l| l.frozen = false)),
@@ -184,16 +187,30 @@ fn valid_name(n: &str) -> bool {
     !n.trim().is_empty() && n.len() <= 255 && !n.chars().any(|c| "<>/\\\":;?*|,=`".contains(c))
 }
 
+/// Run `f` on a copy of the active drawing and keep the copy only when `f` succeeds: a refused
+/// call changes nothing and records no undo step.
+fn on_copy<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> Result<T>) -> Result<T> {
+    let mut d = s.doc()?.clone();
+    let out = f(&mut d)?;
+    s.state_mut()?.doc = std::sync::Arc::new(d);
+    Ok(out)
+}
+
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
-    let name = str_param(p, "name").ok_or_else(|| bad("layer.new", "`name` is required"))?.to_string();
+    on_copy(s, |d| new_in(d, "layer.new", p))?;
+    ok()
+}
+
+/// LAYER.NEW on `d`: the new layer's name.
+fn new_in(d: &mut Drawing, cmd: &str, p: &Value) -> Result<String> {
+    let name = str_param(p, "name").ok_or_else(|| bad(cmd, "`name` is required"))?.to_string();
     if !valid_name(&name) {
-        return Err(bad("layer.new", "invalid layer name"));
+        return Err(bad(cmd, "invalid layer name"));
     }
-    let d = s.doc_mut()?;
     if d.layer(&name).is_some() {
-        return Err(bad("layer.new", format!("layer `{name}` already exists")));
+        return Err(bad(cmd, format!("layer `{name}` already exists")));
     }
-    let lt = loaded_linetype(d, "layer.new", p)?;
+    let lt = loaded_linetype(d, cmd, p)?;
     let mut l = Layer::new(&name);
     apply(&mut l, p)?;
     if let Some(lt) = lt {
@@ -203,40 +220,43 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     if bool_or(p, "current", false) {
         d.header.set_str("CLAYER", &name);
     }
-    ok()
+    Ok(name)
 }
 
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
-    let name = str_param(p, "name").ok_or_else(|| bad("layer.set", "`name` is required"))?.to_string();
+    on_copy(s, |d| set_in(d, "layer.set", p))?;
+    ok()
+}
+
+/// LAYER.SET on `d`: the layer's name afterwards.
+fn set_in(d: &mut Drawing, cmd: &str, p: &Value) -> Result<String> {
+    let name = str_param(p, "name").ok_or_else(|| bad(cmd, "`name` is required"))?.to_string();
     let new_name = str_param(p, "newName").map(str::to_string);
-    // Validate on a copy before borrowing the drawing mutably, so a rejected call
-    // leaves the layer untouched and records no undo step.
-    let d = s.doc()?;
     let cur = d.header.str("CLAYER", "0");
-    let mut updated = d.layer(&name).cloned().ok_or_else(|| bad("layer.set", format!("no layer `{name}`")))?;
+    let mut updated = d.layer(&name).cloned().ok_or_else(|| bad(cmd, format!("no layer `{name}`")))?;
     let old = updated.name.clone();
-    let lt = loaded_linetype(d, "layer.set", p)?;
+    let lt = loaded_linetype(d, cmd, p)?;
     apply(&mut updated, p)?;
     if let Some(lt) = lt {
         updated.linetype = lt;
     }
     if p.get("frozen").and_then(Value::as_bool) == Some(true) && old.eq_ignore_ascii_case(&cur) {
-        return Err(bad("layer.set", "cannot freeze the current layer"));
+        return Err(bad(cmd, "cannot freeze the current layer"));
     }
     if let Some(nn) = &new_name {
         if old == "0" || old.eq_ignore_ascii_case("Defpoints") {
-            return Err(bad("layer.set", "cannot rename layer 0 or Defpoints"));
+            return Err(bad(cmd, "cannot rename layer 0 or Defpoints"));
         }
         if !valid_name(nn) {
-            return Err(bad("layer.set", "invalid layer name"));
+            return Err(bad(cmd, "invalid layer name"));
         }
         if !nn.eq_ignore_ascii_case(&old) && d.layer(nn).is_some() {
-            return Err(bad("layer.set", format!("layer `{nn}` already exists")));
+            return Err(bad(cmd, format!("layer `{nn}` already exists")));
         }
     }
-    let d = s.doc_mut()?;
-    let l = d.layer_mut(&old).ok_or_else(|| bad("layer.set", format!("no layer `{name}`")))?;
+    let l = d.layer_mut(&old).ok_or_else(|| bad(cmd, format!("no layer `{name}`")))?;
     *l = updated;
+    let mut result = old.clone();
     if let Some(nn) = new_name {
         l.name = nn.clone();
         // Re-point entities in model space, every layout and every block definition.
@@ -252,8 +272,9 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         if cur.eq_ignore_ascii_case(&old) {
             d.header.set_str("CLAYER", &nn);
         }
+        result = nn;
     }
-    ok()
+    Ok(result)
 }
 
 fn repoint(store: &mut bidcad_doc::EntityStore, old: &str, new: &str) {
@@ -265,13 +286,20 @@ fn repoint(store: &mut bidcad_doc::EntityStore, old: &str, new: &str) {
 
 fn run_current(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layer.current", "`name` is required"))?.to_string();
-    let d = s.doc_mut()?;
-    let l = d.layer_mut(&name).ok_or_else(|| bad("layer.current", format!("no layer `{name}`")))?;
+    on_copy(s, |d| current_in(d, "layer.current", &name, true))?;
+    ok()
+}
+
+/// Make layer `name` of `d` current (thawing it); `remember` keeps the layer states for LAYERP.
+fn current_in(d: &mut Drawing, cmd: &str, name: &str, remember: bool) -> Result<String> {
+    let l = d.layer_mut(name).ok_or_else(|| bad(cmd, format!("no layer `{name}`")))?;
     l.frozen = false;
     let n = l.name.clone();
-    prev_push(d);
+    if remember {
+        prev_push(d);
+    }
     d.header.set_str("CLAYER", &n);
-    ok()
+    Ok(n)
 }
 
 fn prev_push(d: &mut bidcad_doc::Drawing) {
@@ -289,32 +317,142 @@ fn run_layerp(s: &mut Session, _p: &Value) -> Result<Value> {
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layer.delete", "`name` is required"))?.to_string();
-    let d = s.doc_mut()?;
-    if name == "0" || name.eq_ignore_ascii_case("Defpoints") || d.header.str("CLAYER", "0").eq_ignore_ascii_case(&name) {
-        return Err(bad("layer.delete", "cannot delete layer 0, Defpoints or the current layer"));
-    }
-    let used = d.model.iter().any(|e| e.common.layer.eq_ignore_ascii_case(&name))
-        || d.layouts.iter().any(|l| l.entities.iter().any(|e| e.common.layer.eq_ignore_ascii_case(&name)))
-        || d.blocks.values().any(|b| b.entities.iter().any(|e| e.common.layer.eq_ignore_ascii_case(&name)));
-    if used {
-        return Err(bad("layer.delete", "layer has objects on it"));
-    }
-    d.layers.retain(|l| !l.name.eq_ignore_ascii_case(&name));
-    merge::forget_in_viewports(d, &std::collections::HashSet::from([name.to_ascii_lowercase()]));
+    on_copy(s, |d| delete_in(d, "layer.delete", &name, false))?;
     ok()
 }
 
-fn obj_layers(s: &Session, p: &Value) -> Result<Vec<String>> {
-    let hs = targets(s, p)?;
+/// Delete layer `name` of `d` (not 0, Defpoints, the current layer or a layer with objects);
+/// `must_exist` refuses a name the drawing doesn't have.
+fn delete_in(d: &mut Drawing, cmd: &str, name: &str, must_exist: bool) -> Result<()> {
+    if must_exist && d.layer(name).is_none() {
+        return Err(bad(cmd, format!("no layer `{name}`")));
+    }
+    if name == "0" || name.eq_ignore_ascii_case("Defpoints") || d.header.str("CLAYER", "0").eq_ignore_ascii_case(name) {
+        return Err(bad(cmd, "cannot delete layer 0, Defpoints or the current layer"));
+    }
+    let used = d.model.iter().any(|e| e.common.layer.eq_ignore_ascii_case(name))
+        || d.layouts.iter().any(|l| l.entities.iter().any(|e| e.common.layer.eq_ignore_ascii_case(name)))
+        || d.blocks.values().any(|b| b.entities.iter().any(|e| e.common.layer.eq_ignore_ascii_case(name)));
+    if used {
+        return Err(bad(cmd, "layer has objects on it"));
+    }
+    d.layers.retain(|l| !l.name.eq_ignore_ascii_case(name));
+    merge::forget_in_viewports(d, &std::collections::HashSet::from([name.to_ascii_lowercase()]));
+    Ok(())
+}
+
+/// Most entries in one `layer.apply` list or one `layers` list.
+const MAX_LAYER_EDITS: usize = 10_000;
+
+/// The entries of list `key` of a `layer.apply` call (absent or null: none).
+fn apply_list<'a>(p: &'a Value, key: &str) -> Result<&'a [Value]> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(a)) if a.len() <= MAX_LAYER_EDITS => Ok(a.as_slice()),
+        Some(Value::Array(_)) => Err(bad("layer.apply", format!("`{key}` has more than {MAX_LAYER_EDITS} entries"))),
+        Some(_) => Err(bad("layer.apply", format!("`{key}` must be a list"))),
+    }
+}
+
+/// An error of entry `i` of list `key`, naming it.
+fn entry_err(key: &str, i: usize, e: EngineError) -> EngineError {
+    let msg = match e {
+        EngineError::BadParams { msg, .. } => msg,
+        e => e.to_string(),
+    };
+    bad("layer.apply", format!("{key}[{i}]: {msg}"))
+}
+
+/// LAYER.APPLY: the Layer Properties dialog's changes, all at once: `create` new layers (as
+/// LAYER.NEW), `set` properties (as LAYER.SET, `newName` renames), `delete` layers (as
+/// LAYER.DELETE, by name), then make `current` the current layer. Everything is checked against
+/// the drawing as the earlier changes leave it, before anything is kept: one bad entry refuses
+/// the whole call and changes nothing. One undo step.
+fn run_apply(s: &mut Session, p: &Value) -> Result<Value> {
+    if !p.is_object() {
+        return Err(bad("layer.apply", "expected {create?, set?, delete?, current?}"));
+    }
+    let (create, set, delete) = (apply_list(p, "create")?, apply_list(p, "set")?, apply_list(p, "delete")?);
+    let current = match p.get("current") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(n)) => Some(n.clone()),
+        Some(_) => return Err(bad("layer.apply", "`current` must be a layer name")),
+    };
+    if create.is_empty() && set.is_empty() && delete.is_empty() && current.is_none() {
+        return run_list(s, &Value::Null);
+    }
+    let (mut created, mut changed, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+    on_copy(s, |d| {
+        // LAYERP goes back to the layers as they were before the dialog's changes.
+        prev_push(d);
+        for (i, e) in create.iter().enumerate() {
+            if !e.is_object() {
+                return Err(bad("layer.apply", format!("create[{i}]: expected {{name, …}}")));
+            }
+            created.push(new_in(d, "layer.apply", e).map_err(|x| entry_err("create", i, x))?);
+        }
+        for (i, e) in set.iter().enumerate() {
+            if !e.is_object() {
+                return Err(bad("layer.apply", format!("set[{i}]: expected {{name, …}}")));
+            }
+            changed.push(set_in(d, "layer.apply", e).map_err(|x| entry_err("set", i, x))?);
+        }
+        for (i, e) in delete.iter().enumerate() {
+            let name = e.as_str().or_else(|| e.get("name").and_then(Value::as_str));
+            let name = name.ok_or_else(|| bad("layer.apply", format!("delete[{i}]: expected a layer name")))?;
+            delete_in(d, "layer.apply", name, true).map_err(|x| entry_err("delete", i, x))?;
+            deleted.push(name.to_string());
+        }
+        if let Some(n) = &current {
+            current_in(d, "layer.apply", n, false).map_err(|x| entry_err("current", 0, x))?;
+        }
+        Ok(())
+    })?;
+    let mut out = run_list(s, &Value::Null)?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("created".into(), json!(created));
+        o.insert("changed".into(), json!(changed));
+        o.insert("deleted".into(), json!(deleted));
+        o.insert("current".into(), json!(s.doc()?.header.str("CLAYER", "0")));
+    }
+    Ok(out)
+}
+
+/// The layers a layer tool works on: `layers` (names; each must exist), else the layers of the
+/// objects (`handles`, else the selection).
+fn obj_layers(s: &Session, cmd: &str, p: &Value) -> Result<Vec<String>> {
     let d = s.doc()?;
-    let mut v: Vec<String> = hs.iter().filter_map(|h| d.entity(*h).map(|e| e.common.layer.clone())).collect();
+    let mut v: Vec<String> = match p.get("layers") {
+        None | Some(Value::Null) => {
+            let hs = targets(s, p)?;
+            hs.iter().filter_map(|h| d.entity(*h).map(|e| e.common.layer.clone())).collect()
+        }
+        Some(given) => {
+            let names: Vec<&Value> = match given {
+                Value::String(_) => vec![given],
+                Value::Array(a) if a.len() <= MAX_LAYER_EDITS => a.iter().collect(),
+                Value::Array(_) => return Err(bad(cmd, format!("`layers` has more than {MAX_LAYER_EDITS} names"))),
+                _ => return Err(bad(cmd, "`layers` must be a list of layer names")),
+            };
+            if names.is_empty() {
+                return Err(bad(cmd, "`layers` is empty"));
+            }
+            names
+                .into_iter()
+                .map(|n| {
+                    let n = n.as_str().ok_or_else(|| bad(cmd, "`layers` must be a list of layer names"))?;
+                    d.layer(n).map(|l| l.name.clone()).ok_or_else(|| bad(cmd, format!("no layer `{n}`")))
+                })
+                .collect::<Result<_>>()?
+        }
+    };
     v.sort();
     v.dedup();
     Ok(v)
 }
 
 fn run_laymcur(s: &mut Session, p: &Value) -> Result<Value> {
-    let ls = obj_layers(s, p)?;
+    let ls = obj_layers(s, "laymcur", p)?;
     let l = ls.first().cloned().ok_or_else(|| bad("laymcur", "select an object"))?;
     s.doc_mut()?.header.set_str("CLAYER", &l);
     Ok(json!({ "message": format!("{l} is now the current layer.") }))
@@ -342,7 +480,7 @@ fn run_laycur(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_layiso(s: &mut Session, p: &Value) -> Result<Value> {
-    let keep = obj_layers(s, p)?;
+    let keep = obj_layers(s, "layiso", p)?;
     if keep.is_empty() {
         return Err(bad("layiso", "select objects on the layers to isolate"));
     }
@@ -368,8 +506,8 @@ fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
     ok()
 }
 
-fn set_obj_layers(s: &mut Session, p: &Value, f: fn(&mut Layer)) -> Result<Value> {
-    let ls = obj_layers(s, p)?;
+fn set_obj_layers(s: &mut Session, p: &Value, cmd: &str, f: fn(&mut Layer)) -> Result<Value> {
+    let ls = obj_layers(s, cmd, p)?;
     let d = s.doc_mut()?;
     let cur = d.header.str("CLAYER", "0");
     prev_push(d);

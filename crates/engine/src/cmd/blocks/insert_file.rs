@@ -36,7 +36,7 @@ impl FileRef {
 
     /// Read the file and (re)define its block. Returns the block's name.
     pub fn define(&self, s: &mut Session) -> Result<String> {
-        let src = read_drawing(&self.path)?;
+        let src = read_drawing(&s.vfs, &self.path)?;
         define_from(s, &src, &self.name)
     }
 }
@@ -68,13 +68,13 @@ fn stem(path: &str) -> String {
 }
 
 /// Read a drawing file through the io hooks; a path without extension tries .dwg, then .dxf.
-fn read_drawing(path: &str) -> Result<Drawing> {
+fn read_drawing(vfs: &crate::vfs::Vfs, path: &str) -> Result<Drawing> {
     let hooks = io().ok_or_else(|| bad("insert", "file formats are not available in this build"))?;
     let has_ext = stem(path) != path.rsplit(['/', '\\']).next().unwrap_or(path);
     let candidates = if has_ext { vec![path.to_string()] } else { vec![path.to_string(), format!("{path}.dwg"), format!("{path}.dxf")] };
     let mut last = None;
     for p in candidates {
-        match read_file(&p) {
+        match read_file(vfs, &p) {
             Ok(bytes) => return (hooks.read)(&bytes, &p).map_err(|e| bad("insert", format!("{p}: {e}"))),
             Err(e) => last = Some(e),
         }
@@ -82,13 +82,9 @@ fn read_drawing(path: &str) -> Result<Drawing> {
     Err(last.unwrap_or_else(|| bad("insert", format!("{path}: file not found"))))
 }
 
-fn read_file(_path: &str) -> Result<Vec<u8>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::fs::read(_path).map_err(|e| bad("insert", format!("{_path}: {e}")))
-    }
-    #[cfg(target_arch = "wasm32")]
-    Err(bad("insert", "paths are not available on the web"))
+/// A drawing file from the virtual filesystem (the web's only files), else the disk.
+fn read_file(vfs: &crate::vfs::Vfs, path: &str) -> Result<std::sync::Arc<Vec<u8>>> {
+    vfs.read(path, 1 << 30).map_err(|e| bad("insert", e.to_string()))
 }
 
 /// (Re)define block `name` from `src`'s model space with base point `$INSBASE`, adding the

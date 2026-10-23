@@ -93,6 +93,74 @@ fn bad_requests_answer_with_errors() {
     ok(&mut e, r#"{"id": 13, "method": "cmd.line", "params": {"text": "circle 0,0 1"}}"#);
 }
 
+/// The value of a `cmd.execute` / added-method answer (`{ kind: "json", value }`).
+fn json_value(r: &Response) -> serde_json::Value {
+    match &r.ok {
+        Some(ResultValue::Json(v)) => v.clone(),
+        other => panic!("{other:?} / {:?}", r.err),
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_xref_and_a_lisp_file_load_from_the_virtual_filesystem() {
+    use bidcad_engine::doc::geom::Vec3;
+    use bidcad_engine::doc::{Block, Drawing, Entity, EntityKind, Insert, Line};
+    let mut e = Engine::new();
+    // The referenced drawing and a host that names it relative to its own folder.
+    let mut site = Drawing::new_metric();
+    let h = site.new_handle();
+    site.model.push(Entity::new(h, EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(5.0, 0.0, 0.0) })));
+    let mut host = Drawing::new_metric();
+    let mut b = Block::new("site");
+    b.xref_path = Some("../xr/site.dxf".into());
+    host.blocks.insert("site".into(), std::sync::Arc::new(b));
+    let h = host.new_handle();
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let ins = Insert {
+        block: "site".into(),
+        insert: Vec3::ZERO,
+        scale: one,
+        rotation: 0.0,
+        attribs: Vec::new(),
+        cols: 1,
+        rows: 1,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+    };
+    host.model.push(Entity::new(h, EntityKind::Insert(ins)));
+    let (r, _) =
+        send(&mut e, r#"{"id": 1, "method": "vfs.put", "params": {"path": "/job/xr/site.dxf"}}"#, Some(bidcad_io::write(&site, "site.dxf").unwrap()));
+    assert!(r.err.is_none(), "{:?}", r.err);
+    let (r, _) = send(
+        &mut e,
+        r#"{"id": 2, "method": "vfs.put", "params": {"path": "/job/plans/host.dxf"}}"#,
+        Some(bidcad_io::write(&host, "host.dxf").unwrap()),
+    );
+    assert!(r.err.is_none(), "{:?}", r.err);
+    ok(&mut e, r#"{"id": 3, "method": "cmd.execute", "params": {"id": "open", "params": {"path": "/job/plans/host.dxf"}}}"#);
+    let r = ok(&mut e, r#"{"id": 4, "method": "cmd.execute", "params": {"id": "-xref", "params": {"option": "?"}}}"#);
+    let v = json_value(&r);
+    assert_eq!(v["xrefs"][0]["status"], "Loaded", "{v}");
+
+    let (r, _) = send(&mut e, r#"{"id": 5, "method": "vfs.put", "params": {"path": "lisp/util.lsp"}}"#, Some(b"(defun triple (x) (* 3 x))".to_vec()));
+    assert!(r.err.is_none(), "{:?}", r.err);
+    let r = ok(&mut e, r#"{"id": 6, "method": "cmd.execute", "params": {"id": "lisp", "params": {"code": "(load \"lisp/util.lsp\") (triple 14)"}}}"#);
+    assert_eq!(json_value(&r)["value"], "42");
+
+    let (r, bytes) = send(&mut e, r#"{"id": 7, "method": "vfs.get", "params": {"path": "LISP/UTIL.LSP"}}"#, None);
+    assert!(r.err.is_none(), "{:?}", r.err);
+    assert_eq!(bytes.as_deref(), Some(&b"(defun triple (x) (* 3 x))"[..]));
+    let r = ok(&mut e, r#"{"id": 8, "method": "vfs.list", "params": {"recursive": true}}"#);
+    assert!(json_value(&r)["entries"].as_array().is_some_and(|a| a.len() >= 6));
+    let r = ok(&mut e, r#"{"id": 9, "method": "registry.fonts"}"#);
+    assert!(json_value(&r)["system"].as_array().is_some_and(Vec::is_empty), "no system fonts in the browser");
+    // Malformed added-method requests are errors.
+    let (r, _) = send(&mut e, r#"{"id": 10, "method": "vfs.put", "params": {"path": "x"}}"#, None);
+    assert_eq!(r.err.map(|x| x.code), Some(ErrorCode::Protocol));
+    let (r, _) = send(&mut e, r#"{"id": 11, "method": "vfs.get", "params": {}}"#, None);
+    assert_eq!(r.err.map(|x| x.code), Some(ErrorCode::Protocol));
+}
+
 #[wasm_bindgen_test]
 fn hello_reports_the_protocol_version() {
     let h: bidcad_protocol::Hello = serde_wasm_bindgen::from_value(Engine::hello().unwrap()).unwrap();

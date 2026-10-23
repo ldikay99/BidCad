@@ -297,18 +297,11 @@ fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
         "load" => {
             let text = match (str_param(p, "text"), str_param(p, "path")) {
                 (Some(t), _) => t.to_string(),
-                (None, Some(_path)) => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let meta = std::fs::metadata(_path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
-                        if meta.len() > bidcad_doc::MAX_TABLE_FILE as u64 {
-                            return Err(bad(cmd, format!("{_path}: the plot style table file is too large")));
-                        }
-                        std::fs::read_to_string(_path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    return Err(bad(cmd, "files can't be read here: pass `text`"));
-                }
+                // The virtual filesystem (the web's only files) or the disk.
+                (None, Some(path)) => s.vfs.read_text(path, bidcad_doc::MAX_TABLE_FILE).map_err(|e| match e {
+                    crate::vfs::VfsError::TooLarge { .. } => bad(cmd, format!("{path}: the plot style table file is too large")),
+                    e => bad(cmd, e.to_string()),
+                })?,
                 (None, None) => return Err(bad(cmd, "`path` or `text` is required")),
             };
             let mut t = PlotStyleTable::from_file_text(&text).map_err(|e| bad(cmd, e))?;
@@ -327,16 +320,10 @@ fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
             let text = find_table(cmd, s.doc()?, &name)?.to_file_text();
             match str_param(p, "path") {
                 None => Ok(json!({ "name": name, "text": text })),
-                Some(_path) => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let tmp = format!("{_path}.bidcad-tmp");
-                        std::fs::write(&tmp, text.as_bytes()).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
-                        std::fs::rename(&tmp, _path).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
-                        Ok(json!({ "name": name, "path": _path, "bytes": text.len() }))
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    Err(bad(cmd, "files can't be written here: leave out `path` to get `text`"))
+                Some(path) => {
+                    let bytes = text.len();
+                    s.vfs.write(path, text.into_bytes()).map_err(|e| bad(cmd, e.to_string()))?;
+                    Ok(json!({ "name": name, "path": path, "bytes": bytes }))
                 }
             }
         }

@@ -847,12 +847,15 @@ impl<R: Renderer> Facade<R> {
             let n = kinds.entry(kind).or_insert(0);
             *n = n.saturating_add(1);
             let c = &e.common;
+            let rgb = p::colors::entity_rgb(d, e);
             let this = p::CommonProps {
                 layer: Some(c.layer.clone()),
                 color: Some(c.color.into()),
                 linetype: Some(c.linetype.clone()),
                 lineweight: Some(map::lineweight(c.lineweight)),
                 ltscale: Some(c.ltscale),
+                rgb: Some(rgb.clone()),
+                transparency: Some(p::colors::transparency(&c.transparency)),
             };
             common = Some(match common {
                 None => this,
@@ -862,6 +865,8 @@ impl<R: Renderer> Facade<R> {
                     linetype: acc.linetype.filter(|v| this.linetype.as_ref() == Some(v)),
                     lineweight: acc.lineweight.filter(|v| this.lineweight == Some(*v)),
                     ltscale: acc.ltscale.filter(|v| this.ltscale == Some(*v)),
+                    rgb: acc.rgb.filter(|v| this.rgb.as_ref() == Some(v)),
+                    transparency: acc.transparency.filter(|v| this.transparency.as_ref() == Some(v)),
                 },
             });
             if details.len() < limit {
@@ -873,6 +878,8 @@ impl<R: Renderer> Facade<R> {
                     linetype: c.linetype.clone(),
                     lineweight: map::lineweight(c.lineweight),
                     ltscale: c.ltscale,
+                    rgb: Some(rgb.clone()),
+                    transparency: Some(p::colors::transparency(&c.transparency)),
                     fields: serde_json::to_value(&e.kind).unwrap_or(Value::Null),
                 });
             }
@@ -900,6 +907,7 @@ impl<R: Renderer> Facade<R> {
                 .map(|l| p::LayerInfo {
                     name: l.name.clone(),
                     color: l.color.into(),
+                    rgb: Some(p::colors::layer_rgb(l.color)),
                     linetype: l.linetype.clone(),
                     lineweight: map::lineweight(l.lineweight),
                     on: l.on,

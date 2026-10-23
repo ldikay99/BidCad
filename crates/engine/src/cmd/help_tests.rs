@@ -1,0 +1,74 @@
+use serde_json::json;
+
+use super::*;
+use crate::Session;
+
+#[test]
+fn about_names_the_product_and_version_only() {
+    let mut s = Session::empty();
+    let v = s.execute("help.about", &json!({})).unwrap();
+    assert_eq!(v["product"], "BidCad");
+    assert_eq!(v["version"], VERSION);
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 3, "product, version and the message: nothing else (no credits) {keys:?}");
+    // Typed, it reports on the command line; nothing changes.
+    let mut s = Session::new();
+    s.cmdline("help.about").unwrap();
+    assert!(s.log.iter().any(|l| l.contains("BidCad")), "{:?}", s.log);
+}
+
+#[test]
+fn commands_list_the_registry_and_filter_it() {
+    let mut s = Session::new();
+    let all = s.execute("help.commands", &json!({})).unwrap();
+    assert_eq!(all["count"].as_u64().unwrap() as usize, command_specs().len());
+    let line = all["commands"].as_array().unwrap().iter().find(|c| c["id"] == "line").unwrap().clone();
+    assert_eq!(line["interactive"], true);
+    assert!(line["aliases"].as_array().unwrap().contains(&json!("l")));
+    let circles = s.execute("help.commands", &json!({"filter": "Draw circle"})).unwrap();
+    let ids: Vec<&str> = circles["commands"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
+    assert!(ids.contains(&"circle") && !ids.contains(&"line"), "{ids:?}");
+    let one = s.execute("help.commands", &json!({"limit": 1})).unwrap();
+    assert_eq!(one["commands"].as_array().unwrap().len(), 1);
+    for bad in [json!({"filter": 5}), json!({"limit": 0}), json!({"limit": -3}), json!({"limit": "x"}), json!({"filter": "x".repeat(300)})] {
+        assert!(s.execute("help.commands", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn shortcuts_list_function_keys_file_keys_and_registry_shortcuts() {
+    let mut s = Session::new();
+    let v = s.execute("help.shortcuts", &json!({})).unwrap();
+    let list = v["shortcuts"].as_array().unwrap();
+    let find = |k: &str| list.iter().find(|x| x["keys"] == k).cloned();
+    assert_eq!(find("F8").unwrap()["target"], "ORTHO");
+    assert_eq!(find("Ctrl+S").unwrap()["target"], "save");
+    for c in command_specs().iter().filter(|c| c.shortcut.is_some()) {
+        let k = c.shortcut.unwrap_or_default();
+        assert!(list.iter().any(|x| x["keys"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(k))), "{k} of {}", c.id);
+    }
+    // No key is listed twice.
+    let mut keys: Vec<String> = list.iter().filter_map(|x| x["keys"].as_str()).map(str::to_ascii_lowercase).collect();
+    let n = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), n);
+}
+
+#[test]
+fn help_commands_are_in_the_help_menu() {
+    for id in ["help.about", "help.commands", "help.shortcuts"] {
+        let c = find_command(id).unwrap();
+        assert_eq!(c.menu.first(), Some(&"Help"), "{id}");
+        assert!(!c.undoable, "{id}");
+    }
+}
+
+#[test]
+fn fonts_list_has_the_stroke_font_and_registered_fonts() {
+    let mut s = Session::empty();
+    let v = s.execute("fonts.list", &json!({})).unwrap();
+    assert_eq!(v["stroke"], bidcad_fonts::BUILTIN_FONT);
+    assert!(v["registered"].is_array() && v["system"].is_array());
+    assert!(v["message"].as_str().is_some_and(|m| m.starts_with("Fonts:")));
+}

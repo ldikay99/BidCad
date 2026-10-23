@@ -129,7 +129,7 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
         None => 1.0,
     };
     let (bytes, name) = if let Some(path) = str_param(p, "path") {
-        (read_file(path)?, path.to_string())
+        (read_file(&s.vfs, path)?, path.to_string())
     } else {
         let data = str_param(p, "data").ok_or_else(|| bad("import", "`path` or `data` (base64) is required"))?;
         (base64_decode(data).ok_or_else(|| bad("import", "invalid base64"))?, str_param(p, "name").unwrap_or("import.dxf").to_string())
@@ -182,13 +182,12 @@ fn import_drawing(s: &mut Session, src: &Drawing, at: Vec2, scale: f64, file: &s
     }))
 }
 
-fn read_file(_path: &str) -> Result<Vec<u8>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::fs::read(_path).map_err(|e| bad("import", format!("{_path}: {e}")))
-    }
-    #[cfg(target_arch = "wasm32")]
-    Err(bad("import", "paths are not available on the web; pass `data`"))
+/// Largest drawing IMPORT reads from a path.
+const MAX_IMPORT_BYTES: usize = 1 << 30;
+
+/// A file from the virtual filesystem (the web's only files), else the disk.
+fn read_file(vfs: &crate::vfs::Vfs, path: &str) -> Result<Vec<u8>> {
+    vfs.read(path, MAX_IMPORT_BYTES).map(|b| b.as_ref().clone()).map_err(|e| bad("import", e.to_string()))
 }
 
 /// Add the source's layers, linetypes and styles that this drawing doesn't have (a name that

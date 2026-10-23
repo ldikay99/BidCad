@@ -128,7 +128,7 @@ fn load(text: &str, path: Option<String>) -> (usize, Vec<String>) {
 
 /// ALIASEDIT `{file? | text?, set?: {alias: command}, remove?: [alias], clear?: bool}`: load an
 /// alias file (replacing the user aliases), clear them, or add and remove single aliases.
-fn run_aliasedit(_s: &mut Session, p: &Value) -> Result<Value> {
+fn run_aliasedit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut warnings = Vec::new();
     let mut added = 0;
     if bool_or(p, "clear", false) {
@@ -136,7 +136,7 @@ fn run_aliasedit(_s: &mut Session, p: &Value) -> Result<Value> {
         st.map.clear();
         st.file = None;
     }
-    if let Some((text, source)) = support_text("aliasedit", p, "file", "text")? {
+    if let Some((text, source)) = support_text(&s.vfs, "aliasedit", p, "file", "text")? {
         let path = p.get("file").and_then(Value::as_str).map(|_| source);
         (added, warnings) = load(&text, path);
     }
@@ -174,7 +174,7 @@ fn run_aliasedit(_s: &mut Session, p: &Value) -> Result<Value> {
 
 /// REINIT `{file? | text?}`: read the alias file again (the one last loaded, or the given one).
 fn run_reinit(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some((text, source)) = support_text("reinit", p, "file", "text")? {
+    if let Some((text, source)) = support_text(&s.vfs, "reinit", p, "file", "text")? {
         let path = p.get("file").and_then(Value::as_str).map(|_| source);
         let (n, warnings) = load(&text, path);
         s.echo(format!("{n} command alias(es) loaded."));
@@ -184,7 +184,7 @@ fn run_reinit(s: &mut Session, p: &Value) -> Result<Value> {
         s.echo("No command alias file is loaded; ALIASEDIT {file} loads one.");
         return Ok(listing(&[], 0));
     };
-    let (text, _) = support_text("reinit", &json!({ "file": path }), "file", "text")?.ok_or_else(|| bad("reinit", "no alias file"))?;
+    let (text, _) = support_text(&s.vfs, "reinit", &json!({ "file": path }), "file", "text")?.ok_or_else(|| bad("reinit", "no alias file"))?;
     let (n, warnings) = load(&text, Some(path.clone()));
     s.echo(format!("{n} command alias(es) loaded from {path}."));
     Ok(listing(&warnings, n))

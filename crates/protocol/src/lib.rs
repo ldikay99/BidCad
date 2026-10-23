@@ -16,17 +16,20 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+pub mod colors;
 mod delta;
 mod dto;
 mod envelope;
 mod export;
+mod ext;
 mod input;
 pub mod map;
 
 pub use delta::*;
 pub use dto::*;
 pub use envelope::*;
-pub use export::{export_typescript, methods_ts};
+pub use export::{export_typescript, ext_methods_ts, methods_ts};
+pub use ext::*;
 pub use input::*;
 
 /// Bumped on every change that is not backward compatible. The client checks it against the

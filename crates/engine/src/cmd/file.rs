@@ -19,6 +19,11 @@ pub use pgp::{MAX_ALIASES, alias_name, command_id};
 pub(crate) use pgp::{specs as alias_specs, user_alias};
 pub use template::{qnew_template, set_qnew_template};
 
+/// Largest script file SCRIPT reads.
+const MAX_SCRIPT_BYTES: usize = 16 << 20;
+/// Largest drawing file OPEN `{path}` reads.
+const MAX_OPEN_BYTES: usize = 1 << 30;
+
 /// Plot a space to PDF bytes with JSON options (`{paper?, landscape?, fit?, lineweights?, …}`).
 pub type PlotHook = fn(&Drawing, &bidcad_doc::Space, &Value) -> std::result::Result<Vec<u8>, String>;
 
@@ -187,16 +192,9 @@ pub fn specs() -> Vec<CommandSpec> {
 /// SCRIPT: run the lines of a `.scr` file through [`Session::script`] — the same execution the
 /// CLI, MCP and the control channel already use, now reachable from the command line and menus.
 fn run_script(s: &mut Session, p: &Value) -> Result<Value> {
-    let text = if let Some(_path) = str_param(p, "path") {
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = _path;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let bytes = std::fs::read(path).map_err(|e| bad("script", format!("{path}: {e}")))?;
-            String::from_utf8_lossy(&bytes).into_owned()
-        }
-        #[cfg(target_arch = "wasm32")]
-        return Err(bad("script", "paths are not available on the web; pass `data`"));
+    let text = if let Some(path) = str_param(p, "path") {
+        // The virtual filesystem (the web's only files), else the disk.
+        s.vfs.read_text(path, MAX_SCRIPT_BYTES).map_err(|e| bad("script", e.to_string()))?
     } else {
         let data = str_param(p, "data").ok_or_else(|| bad("script", "`path` or `data` (base64) is required"))?;
         let bytes = base64_decode(data).ok_or_else(|| bad("script", "invalid base64"))?;
@@ -358,18 +356,12 @@ fn opened(s: &Session, i: usize, entities: bool) -> Value {
 }
 
 fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(_path) = str_param(p, "path") {
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = _path;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let bytes = std::fs::read(path).map_err(|e| bad("open", format!("{path}: {e}")))?;
-            let i = open_bytes(s, &bytes, path, Some(path.to_string()))?;
-            super::blocks::xref::after_open(s, i);
-            return Ok(opened(s, i, true));
-        }
-        #[cfg(target_arch = "wasm32")]
-        return Err(bad("open", "paths are not available on the web; pass `data`"));
+    if let Some(path) = str_param(p, "path") {
+        // The virtual filesystem (the web's only files), else the disk.
+        let bytes = s.vfs.read(path, MAX_OPEN_BYTES).map_err(|e| bad("open", e.to_string()))?;
+        let i = open_bytes(s, &bytes, path, Some(path.to_string()))?;
+        super::blocks::xref::after_open(s, i);
+        return Ok(opened(s, i, true));
     }
     let data = str_param(p, "data").ok_or_else(|| bad("open", "`path` or `data` (base64) is required"))?;
     let bytes = base64_decode(data).ok_or_else(|| bad("open", "invalid base64"))?;

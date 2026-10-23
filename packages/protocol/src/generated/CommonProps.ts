@@ -4,4 +4,13 @@ import type { ColorInfo } from "./ColorInfo";
 /**
  * The properties the described objects share; `null` where they differ (or none were found).
  */
-export type CommonProps = { layer: string | null, color: ColorInfo | null, linetype: string | null, lineweight: number | null, ltscale: number | null, };
+export type CommonProps = { layer: string | null, color: ColorInfo | null, linetype: string | null, lineweight: number | null, ltscale: number | null, 
+/**
+ * The resolved colour (`#rrggbb`) when every object is drawn in the same one (absent when
+ * they differ).
+ */
+rgb?: string, 
+/**
+ * `ByLayer`, `ByBlock` or a percentage, when the objects share it (absent when they differ).
+ */
+transparency?: string, };

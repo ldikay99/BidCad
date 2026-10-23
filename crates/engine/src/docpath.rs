@@ -7,8 +7,10 @@
 //! handles it like a missing file, with the reason in its status. Paths the user gives a command
 //! (XATTACH, -XREF Path, DATALINK) are their own choice and are used as given.
 //!
-//! [`project_path`] is the same rule for the browser's virtual project filesystem, whose paths
-//! are `/`-separated and rooted at the project: there a stored path may not leave the project.
+//! [`project_path`] is the same rule for the engine's virtual filesystem ([`crate::vfs`]), whose
+//! paths are `/`-separated and rooted at the project: there a stored path may not leave the
+//! project. Xrefs and LISP's `findfile`/`load` look a stored path up there (in the session's
+//! `Session::vfs`) when the path the drawing names is not a mounted file or a file on disk.
 
 use std::path::{Component, Path, PathBuf};
 

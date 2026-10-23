@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 19:33 -05 — Merge C2: engine command gaps for dialogs + P2.7 virtual filesystem
+- **What:** `units` takes every dialog field (validated, all-or-nothing); `layer.apply` atomic multi-layer edits in one undo step; layer tools accept layer names; `linetype` loads many names; `options` accepts SAVETIME/SNAPTYPE/POLARDIST/SNAPSTYL; resolved `rgb` + `transparency` in DTOs; CLAYER/style changes flag tablesChanged; `help.about`/`help.commands`/`help.shortcuts`; `fonts.list` + `registry.fonts`; per-session virtual filesystem (`vfs.put/get/list/remove/mkdir`) serving xrefs, scripts, templates, .lin/.pat, LISP files, plot configs. Orchestrator: regenerated protocol types after an index conflict.
+- **Agents / models:** rust-core-engineer (opus).
+- **Tests / gate:** nextest workspace green (≈1990 tests); xref + LISP from the VFS in headless Chrome (agent); Playwright 117/117; gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 19:15 -05 — Merge P5.6/P5.7: dialogs batch B and C
 - **What:** Hatch and Gradient (pattern picker, pick points / select objects via a pick bar, preview, HATCHEDIT), Insert Block + Blocks palette (drag to insert), Block Attribute Manager, Edit Attributes, Insert Table, Table Style, Multileader Style, Quick Properties (QP toggle), Quick Select, Find and Replace, Command Aliases, Keyboard Shortcuts; Modify › Object submenu. One gate-red round trip (smoke spec missed the QP toggle); agents now run the whole chromium e2e suite before reporting UI changes.
 - **Agents / models:** frontend-engineer (sonnet).

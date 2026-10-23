@@ -90,8 +90,8 @@ pub(crate) fn load(text: &str) -> (Vec<String>, Vec<String>) {
 }
 
 /// Load the pattern file a HATCH call names (`patternFile` path or `patternText` contents).
-pub(super) fn load_param(p: &Value) -> Result<()> {
-    if let Some((text, source)) = support_text("hatch", p, "patternFile", "patternText")? {
+pub(super) fn load_param(vfs: &crate::vfs::Vfs, p: &Value) -> Result<()> {
+    if let Some((text, source)) = support_text(vfs, "hatch", p, "patternFile", "patternText")? {
         let (added, warnings) = load(&text);
         if added.is_empty() {
             return Err(bad("hatch", format!("no hatch pattern could be read from {source}: {}", warnings.join("; "))));
@@ -106,7 +106,7 @@ pub(super) fn typed_file(s: &mut Session, t: &str) -> Option<String> {
     if !t.to_ascii_lowercase().ends_with(".pat") {
         return None;
     }
-    let text = match support_text("hatch", &json!({ "file": t }), "file", "text") {
+    let text = match support_text(&s.vfs, "hatch", &json!({ "file": t }), "file", "text") {
         Ok(Some((text, _))) => text,
         Ok(None) => return None,
         Err(e) => {
@@ -126,11 +126,11 @@ pub(super) fn typed_file(s: &mut Session, t: &str) -> Option<String> {
 
 /// HATCH.PATTERNS `{file?: path, text?: contents, clear?: bool}`: load a `.pat` file into the
 /// pattern list, or forget the loaded ones; returns the list.
-pub(crate) fn run_patterns(_s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn run_patterns(s: &mut Session, p: &Value) -> Result<Value> {
     if bool_or(p, "clear", false) {
         store().clear();
     }
-    let (added, warnings) = match support_text("hatch.patterns", p, "file", "text")? {
+    let (added, warnings) = match support_text(&s.vfs, "hatch.patterns", p, "file", "text")? {
         Some((text, _)) => load(&text),
         None => (Vec::new(), Vec::new()),
     };

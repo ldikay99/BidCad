@@ -32,6 +32,7 @@ pub mod sysvars;
 pub mod track;
 pub mod undoctl;
 pub mod units;
+pub mod vfs;
 
 use std::sync::Arc;
 
@@ -693,6 +694,9 @@ pub struct Session {
     pub clipboard_source: Option<cmd::clipboard::ClipSource>,
     /// The window last picked with PLOTWINDOW (the Plot dialog's "Window <").
     pub plot_window: Option<bidcad_geom::Bounds2>,
+    /// The virtual filesystem: files the host mounted for xrefs, scripts, LISP, templates,
+    /// plot configurations and support files ([`vfs`]). Native builds fall back to the disk.
+    pub vfs: vfs::Vfs,
     /// LISP: each drawing's symbols and the routine running ([`lisp`]).
     lisp: lisp::LispState,
     /// How the last LISP run ended (its value or error message).
@@ -758,6 +762,7 @@ impl Session {
             last_used: LastUsed::default(),
             clipboard_source: None,
             plot_window: None,
+            vfs: vfs::Vfs::new(),
             lisp: lisp::LispState::default(),
             lisp_last: None,
             hatch_picks: None,

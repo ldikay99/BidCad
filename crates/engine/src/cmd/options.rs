@@ -52,6 +52,10 @@ pub const PROFILE_VARS: &[&str] = &[
     "PICKADD",
     "PICKDRAG",
     "MAXARRAY",
+    "SNAPTYPE",
+    "POLARDIST",
+    "SNAPSTYL",
+    "SAVETIME",
 ];
 
 /// The most profile entries [`restore`] reads (a saved profile is untrusted input).
@@ -89,13 +93,19 @@ pub fn profile(s: &Session) -> Value {
 pub fn apply(s: &mut Session, values: &Value) -> Result<()> {
     let Some(obj) = values.as_object() else { return Err(bad("options", "expected an object of profile variables")) };
     let before = s.settings.clone();
+    // SAVETIME is process-wide (the autosave timer), not a session setting: put it back too.
+    let savetime = crate::autosave::savetime();
+    let undo = |s: &mut Session, before: Settings| {
+        s.settings = before;
+        crate::autosave::set_savetime(savetime);
+    };
     for (name, v) in obj {
         if !is_profile_var(name) {
-            s.settings = before;
+            undo(s, before);
             return Err(bad("options", format!("{name} is not a profile setting")));
         }
         if let Err(e) = crate::sysvars::set(s, name, v) {
-            s.settings = before;
+            undo(s, before);
             return Err(bad("options", format!("invalid value for {}: {e}", name.to_ascii_uppercase())));
         }
     }
@@ -144,6 +154,10 @@ pub fn reset(s: &mut Session) {
     st.pickadd = d.pickadd;
     st.pickdrag = d.pickdrag;
     st.maxarray = d.maxarray;
+    st.polarsnap = d.polarsnap;
+    st.polardist = d.polardist;
+    st.isodraft = d.isodraft;
+    crate::autosave::set_savetime(crate::autosave::DEFAULT_SAVETIME);
 }
 
 fn run_options(s: &mut Session, p: &Value) -> Result<Value> {
@@ -163,11 +177,13 @@ fn run_options(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let values: Map<String, Value> = obj.iter().filter(|(k, _)| k.as_str() != "reset").map(|(k, v)| (k.clone(), v.clone())).collect();
     let before = s.settings.clone();
+    let savetime = crate::autosave::savetime();
     if reset_first {
         reset(s);
     }
     if let Err(e) = apply(s, &Value::Object(values)) {
         s.settings = before;
+        crate::autosave::set_savetime(savetime);
         return Err(e);
     }
     s.touch();

@@ -88,7 +88,7 @@ fn other_drawing(s: &Session, p: &Value) -> Result<(Arc<Drawing>, String)> {
     }
     let hooks = io().ok_or_else(|| bad(CMD, "file formats are not available in this build"))?;
     if let Some(path) = str_param(p, "path") {
-        let bytes = read_path(path)?;
+        let bytes = read_path(&s.vfs, path)?;
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
         let d = (hooks.read)(&bytes, path).map_err(|e| bad(CMD, format!("{name}: {e}")))?;
         return Ok((Arc::new(d), name));
@@ -100,13 +100,9 @@ fn other_drawing(s: &Session, p: &Value) -> Result<(Arc<Drawing>, String)> {
     Ok((Arc::new(d), name))
 }
 
-fn read_path(_path: &str) -> Result<Vec<u8>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::fs::read(_path).map_err(|e| bad("compare", format!("{_path}: {e}")))
-    }
-    #[cfg(target_arch = "wasm32")]
-    Err(bad("compare", "paths are not available on the web: open the other drawing and compare with it by name (`document`)"))
+/// The other drawing's file: from the virtual filesystem (the web's only files), else the disk.
+fn read_path(vfs: &crate::vfs::Vfs, path: &str) -> Result<std::sync::Arc<Vec<u8>>> {
+    vfs.read(path, 1 << 30).map_err(|e| bad("compare", e.to_string()))
 }
 
 /// Rounds coordinates (1e-6) so that a drawing written and read back still matches itself.

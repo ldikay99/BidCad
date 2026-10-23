@@ -915,14 +915,14 @@ fn open(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     };
     let mut f = LispFile { path: path.clone(), writing, append, lines: Default::default(), text: String::new() };
     if !writing {
-        match read_text_file(&path) {
+        match read_text_file(&ctx.s.vfs, &path) {
             Some(t) => {
                 charge_bytes(t.len())?;
                 f.lines = t.lines().map(str::to_string).collect();
             }
             None => return Ok(Flow::Value(Value::Nil)),
         }
-    } else if !can_write(&path) {
+    } else if !can_write(&ctx.s.vfs, &path) {
         return Ok(Flow::Value(Value::Nil));
     }
     let id = ctx.env.next_file;
@@ -936,7 +936,7 @@ fn close(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     let Value::File(id) = a[0] else { return Err(LispError::bad_arg("streamp", &a[0])) };
     let Some(f) = ctx.env.files.remove(&id) else { return Err(LispError::bad_arg("streamp", &a[0])) };
     if f.writing {
-        write_text_file(&f.path, &f.text, f.append);
+        write_text_file(&ctx.s.vfs, &f.path, &f.text, f.append);
     }
     Ok(Flow::Value(Value::Nil))
 }
@@ -955,50 +955,59 @@ fn write_line(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     Ok(Flow::Value(Value::Str(s)))
 }
 
-fn findfile(a: &[Value]) -> R {
-    arity(a, 1, 1)?;
+/// `(findfile name)`: the name when the file exists (the virtual filesystem, else the disk), as
+/// given, beside the active drawing, or in the LISP support folder; else nil.
+fn findfile(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
+    arity(&a, 1, 1)?;
     let p = string(&a[0])?;
-    Ok(if file_exists(&p) { Value::Str(p) } else { Value::Nil })
+    let found = find_file(ctx.s, &p);
+    Ok(Flow::Value(found.map(|f| Value::str(&f)).unwrap_or_default()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn read_text_file(path: &str) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    // Cap what a routine can pull into memory.
-    if bytes.len() > 64 * 1024 * 1024 {
+/// Where `name` is found: as given, then in the active drawing's folder (a project path in the
+/// virtual filesystem, or a folder on disk), then in the LISP support folder.
+pub fn find_file(s: &crate::Session, name: &str) -> Option<String> {
+    if name.trim().is_empty() {
         return None;
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-#[cfg(target_arch = "wasm32")]
-pub fn read_text_file(_path: &str) -> Option<String> {
-    None
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn can_write(path: &str) -> bool {
-    std::path::Path::new(path).parent().is_none_or(|d| d.as_os_str().is_empty() || d.exists())
-}
-#[cfg(target_arch = "wasm32")]
-fn can_write(_path: &str) -> bool {
-    false
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn write_text_file(path: &str, text: &str, append: bool) {
-    use std::io::Write;
-    let f = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(path);
-    if let Ok(mut f) = f {
-        let _ = f.write_all(text.as_bytes());
+    if s.vfs.is_file(name) {
+        return Some(name.to_string());
     }
+    let relative = !name.starts_with(['/', '\\']) && !name.contains(':');
+    if !relative {
+        return None;
+    }
+    let doc = s.state().ok().and_then(|st| st.path.clone());
+    if let Some(doc) = doc.as_deref() {
+        if let Ok(p) = crate::docpath::project_path(name, Some(doc))
+            && s.vfs.has_file(&p)
+        {
+            return Some(p);
+        }
+        if let Some(dir) = std::path::Path::new(doc).parent().filter(|d| !d.as_os_str().is_empty()) {
+            let p = dir.join(name).to_string_lossy().into_owned();
+            if s.vfs.is_file(&p) {
+                return Some(p);
+            }
+        }
+    }
+    let dir = s.lisp_support_dir()?;
+    let p = dir.join(name).to_string_lossy().into_owned();
+    s.vfs.is_file(&p).then_some(p)
 }
-#[cfg(target_arch = "wasm32")]
-fn write_text_file(_path: &str, _text: &str, _append: bool) {}
-#[cfg(not(target_arch = "wasm32"))]
-fn file_exists(path: &str) -> bool {
-    std::path::Path::new(path).is_file()
+
+/// Most bytes one file a routine reads may hold.
+const MAX_LISP_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The text of the file at `path`: from the virtual filesystem, else (native builds) the disk.
+pub fn read_text_file(vfs: &crate::vfs::Vfs, path: &str) -> Option<String> {
+    vfs.read_text(path, MAX_LISP_FILE_BYTES).ok()
 }
-#[cfg(target_arch = "wasm32")]
-fn file_exists(_path: &str) -> bool {
-    false
+fn can_write(vfs: &crate::vfs::Vfs, path: &str) -> bool {
+    vfs.can_create(path) || vfs.is_file(path)
+}
+fn write_text_file(vfs: &crate::vfs::Vfs, path: &str, text: &str, append: bool) {
+    let _ = if append { vfs.append(path, text.as_bytes()) } else { vfs.write(path, text.as_bytes().to_vec()) };
 }
 
 // ---------------- functions of functions ----------------
@@ -1377,7 +1386,7 @@ static BUILTINS: &[Builtin] = &[
     pure!("DISTANCE", distance),
     pure!("ANGLE", angle),
     pure!("INTERS", inters),
-    pure!("FINDFILE", findfile),
+    ctx!("FINDFILE", findfile),
     pure!("VL-CATCH-ALL-ERROR-P", vl_catch_all_error_p),
     pure!("VL-CATCH-ALL-ERROR-MESSAGE", vl_catch_all_error_message),
     pure!("VL-LOAD-COM", noop),

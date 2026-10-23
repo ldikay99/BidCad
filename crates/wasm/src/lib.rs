@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+mod ext;
 mod facade;
 pub mod hooks;
 pub mod render;

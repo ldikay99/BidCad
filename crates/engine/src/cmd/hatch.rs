@@ -452,7 +452,7 @@ fn add_hatches(s: &mut Session, st: &HatchSettings, groups: Vec<Vec<HatchLoop>>)
 }
 
 fn run_hatch(s: &mut Session, p: &Value) -> Result<Value> {
-    patfile::load_param(p)?;
+    patfile::load_param(&s.vfs, p)?;
     // Like the prompt: a name without a definition would be drawn as ANSI31.
     if let Some(up) = str_param(p, "pattern").map(str::to_ascii_uppercase)
         && bidcad_doc::library::pattern(&up).is_none()

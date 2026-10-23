@@ -23,7 +23,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
-use bidcad_protocol::{Envelope, ErrorInfo, Response, WorkerMessage};
+use bidcad_protocol::{Envelope, ErrorInfo, ExtEnvelope, ExtRequest, Response, WorkerMessage};
 use serde::Serialize;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -109,8 +109,15 @@ impl Engine {
     /// `response` message, with the result file as an `ArrayBuffer` in its `bytes` property.
     /// Never throws for a bad request: that is an `err` response.
     pub fn request(&mut self, message: JsValue, bytes: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
-        let outcome = match serde_wasm_bindgen::from_value::<Envelope>(message.clone()) {
-            Ok(env) => self.facade.handle(env.id, env.request, bytes.as_deref()),
+        // The methods beside the core set (`registry.fonts`, `vfs.*`) have their own envelope.
+        let method = js_sys::Reflect::get(&message, &JsValue::from_str("method")).ok().and_then(|m| m.as_string());
+        let decoded = if method.as_deref().is_some_and(ExtRequest::handles) {
+            serde_wasm_bindgen::from_value::<ExtEnvelope>(message.clone()).map(|env| self.facade.handle_ext(env.id, env.request, bytes.as_deref()))
+        } else {
+            serde_wasm_bindgen::from_value::<Envelope>(message.clone()).map(|env| self.facade.handle(env.id, env.request, bytes.as_deref()))
+        };
+        let outcome = match decoded {
+            Ok(outcome) => outcome,
             Err(e) => {
                 let id = js_sys::Reflect::get(&message, &JsValue::from_str("id"))
                     .ok()

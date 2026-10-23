@@ -53,12 +53,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 /// view frames the drawing with them.
 pub(crate) fn after_open(s: &mut Session, i: usize) {
     let px = s.viewport_px;
+    let vfs = s.vfs.clone();
     let Some(st) = s.docs.get_mut(i) else { return };
     if !st.doc.blocks.values().any(|b| b.xref_path.is_some()) {
         return;
     }
     let path = st.path.clone();
-    let out = load::load_all(Arc::make_mut(&mut st.doc), path.as_deref());
+    let out = load::load_all(&vfs, Arc::make_mut(&mut st.doc), path.as_deref());
     st.saved = st.doc.clone();
     let ext = st.doc.extents(&bidcad_doc::Space::Model);
     if !ext.is_empty() {
@@ -101,11 +102,11 @@ fn reference_count(d: &Drawing, key: &str) -> usize {
 }
 
 /// One xref as `?` and the palette list it.
-fn describe(d: &Drawing, b: &Block, host: Option<&str>) -> Value {
+fn describe(vfs: &crate::vfs::Vfs, d: &Drawing, b: &Block, host: Option<&str>) -> Value {
     let refs = reference_count(d, &b.name);
     let status = if refs == 0 && b.xref_status == XrefStatus::Loaded { "Unreferenced" } else { b.xref_status.label() };
     let found =
-        b.xref_path.as_deref().and_then(|p| load::find(p, host.map(std::path::Path::new), false).ok()).map(|f| f.to_string_lossy().into_owned());
+        b.xref_path.as_deref().and_then(|p| load::find(vfs, p, host.map(std::path::Path::new), false).ok()).map(|f| f.to_string_lossy().into_owned());
     json!({
         "name": b.name,
         "path": b.xref_path,
@@ -146,7 +147,7 @@ fn attach(s: &mut Session, name: &str, path: &str, overlay: bool) -> Result<Stri
     b.xref_path = Some(path.to_string());
     b.xref_overlay = overlay;
     d.blocks.insert(name.to_string(), Arc::new(b));
-    let out = load::load(&mut d, name, host.as_deref(), true);
+    let out = load::load(&s.vfs, &mut d, name, host.as_deref(), true);
     match out.first() {
         Some(o) if o.status == XrefStatus::Loaded => {}
         Some(o) => return Err(bad("xattach", format!("{path} can't be attached: {}", o.detail))),
@@ -186,7 +187,7 @@ fn run_xattach(s: &mut Session, p: &Value) -> Result<Value> {
     let h = insert_with(s, &key, at, scale, rotation, None, &serde_json::Map::new())?;
     let host = host(s);
     let d = s.doc()?;
-    let info = d.block(&key).map(|b| describe(d, b, host.as_deref()));
+    let info = d.block(&key).map(|b| describe(&s.vfs, d, b, host.as_deref()));
     Ok(json!({ "name": key, "handle": h.hex(), "xref": info }))
 }
 
@@ -222,12 +223,13 @@ fn run_dash_xref(s: &mut Session, p: &Value) -> Result<Value> {
             let pattern = str_param(p, "names").unwrap_or("*");
             let d = s.doc()?;
             let names = matching(d, pattern);
-            let list: Vec<Value> = names.iter().filter_map(|n| d.block(n)).map(|b| describe(d, b, host.as_deref())).collect();
+            let list: Vec<Value> = names.iter().filter_map(|n| d.block(n)).map(|b| describe(&s.vfs, d, b, host.as_deref())).collect();
             Ok(json!({ "xrefs": list }))
         }
         "reload" | "r" => {
             let names = named(s, "-xref", p)?;
-            let out = load::load_each(s.doc_mut()?, &names, host.as_deref(), false);
+            let vfs = s.vfs.clone();
+            let out = load::load_each(&vfs, s.doc_mut()?, &names, host.as_deref(), false);
             echo_all(s, &out);
             Ok(
                 json!({ "xrefs": out.iter().filter(|o| !o.name.is_empty()).map(|o| json!({"name": o.name, "status": o.status.label(), "detail": o.detail})).collect::<Vec<_>>() }),
@@ -267,13 +269,14 @@ fn run_dash_xref(s: &mut Session, p: &Value) -> Result<Value> {
         "path" | "p" => {
             let path = str_param(p, "path").map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| bad("-xref", "`path` is required"))?.to_string();
             let names = named(s, "-xref", p)?;
+            let vfs = s.vfs.clone();
             let d = s.doc_mut()?;
             for n in &names {
                 if let Some(b) = d.blocks.get_mut(n) {
                     Arc::make_mut(b).xref_path = Some(path.clone());
                 }
             }
-            let out = load::load_each(d, &names, host.as_deref(), true);
+            let out = load::load_each(&vfs, d, &names, host.as_deref(), true);
             echo_all(s, &out);
             Ok(json!({ "xrefs": names, "path": path }))
         }
@@ -362,7 +365,7 @@ fn run_xopen(s: &mut Session, p: &Value) -> Result<Value> {
     let b = d.block(&name).ok_or_else(|| bad("xopen", format!("no xref \"{name}\"")))?;
     let path = b.xref_path.clone().ok_or_else(|| bad("xopen", format!("\"{name}\" is not an xref")))?;
     let host = host(s);
-    let file = load::find(&path, host.as_deref().map(std::path::Path::new), false).map_err(|m| match m {
+    let file = load::find(&s.vfs, &path, host.as_deref().map(std::path::Path::new), false).map_err(|m| match m {
         load::Missing::NotFound => bad("xopen", format!("{path}: file not found")),
         load::Missing::Refused(r) => bad("xopen", format!("{path}: not opened, {r}")),
     })?;

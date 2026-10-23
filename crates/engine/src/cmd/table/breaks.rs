@@ -11,7 +11,6 @@ use crate::cmd::{CommandSpec, bad, bool_or, str_param};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Largest linked file read (bytes).
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_LINK_BYTES: u64 = 8 << 20;
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -233,24 +232,15 @@ fn link_file(id: &str, path: &str, host: Option<&str>, chosen: bool) -> Result<s
     crate::docpath::resolve(path, host.map(std::path::Path::new)).map_err(|r| bad(id, format!("{path}: not opened, {r}")))
 }
 
-/// Read a linked file through the host (natively the file system; not on the web).
-fn read_link(id: &str, file: &std::path::Path) -> Result<String> {
-    let path = file.display();
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let meta = std::fs::metadata(file).map_err(|e| bad(id, format!("{path}: {e}")))?;
-        if meta.len() > MAX_LINK_BYTES {
-            return Err(bad(id, format!("{path}: larger than {} MB", MAX_LINK_BYTES >> 20)));
-        }
-        let bytes = std::fs::read(file).map_err(|e| bad(id, format!("{path}: {e}")))?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        Err(bad(id, "data links can't read files in the browser"))
-    }
+/// Read a linked file: from the virtual filesystem (the web's only files), else the disk.
+fn read_link(vfs: &crate::vfs::Vfs, id: &str, file: &std::path::Path) -> Result<String> {
+    let path = file.to_string_lossy();
+    let max = usize::try_from(MAX_LINK_BYTES).unwrap_or(usize::MAX);
+    let text = vfs.read_text(&path, max).map_err(|e| match e {
+        crate::vfs::VfsError::TooLarge { .. } => bad(id, format!("{path}: larger than {} MB", MAX_LINK_BYTES >> 20)),
+        e => bad(id, e.to_string()),
+    })?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
 /// Put `data` into `t` from row `start`: the table gets exactly the rows and columns needed.
@@ -298,7 +288,7 @@ fn update(s: &mut Session, h: Handle, chosen: bool) -> Result<(usize, usize)> {
     };
     let host = s.state()?.path.clone();
     let file = link_file(id, &link.path, host.as_deref(), chosen)?;
-    let text = read_link(id, &file)?;
+    let text = read_link(&s.vfs, id, &file)?;
     let data = parse_csv(&text, separator(&link.path, &text));
     let mut size = (0, 0);
     edit(s, &json!({ "handle": h.hex() }), id, |t| {
@@ -390,7 +380,7 @@ mod tests {
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
         bytes.extend_from_slice(b"\"Item, name\",Qty\r\nBolt,4\r\n");
         std::fs::write(&path, bytes).expect("write temp csv");
-        let text = read_link("datalink", &path);
+        let text = read_link(&crate::vfs::Vfs::new(), "datalink", &path);
         let _ = std::fs::remove_file(&path);
         let text = text.expect("read link");
         let rows = parse_csv(&text, separator("bom.csv", &text));

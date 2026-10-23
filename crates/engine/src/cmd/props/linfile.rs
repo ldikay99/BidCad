@@ -75,7 +75,7 @@ fn put(d: &mut Drawing, lt: Linetype, reload: bool, out: &mut Loaded) {
 /// LINETYPE `{load?: names | "*", file?: path, text?: contents, reload?, current?}`: load the
 /// named linetypes (comma-separated, wildcards allowed; all by default) from a `.lin` file.
 pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let (text, source) = support_text("linetype", p, "file", "text")?.ok_or_else(|| bad("linetype", "`file` or `text` is required"))?;
+    let (text, source) = support_text(&s.vfs, "linetype", p, "file", "text")?.ok_or_else(|| bad("linetype", "`file` or `text` is required"))?;
     let names = str_param(p, "load").unwrap_or("*");
     let mut out = Loaded::default();
     let found = read(&text, names, &mut out);
@@ -151,7 +151,7 @@ impl DashLinetype {
             self.ask = Ask::Option;
             return Ok(());
         }
-        let text = match support_text("linetype", &json!({ "file": path }), "file", "text") {
+        let text = match support_text(&s.vfs, "linetype", &json!({ "file": path }), "file", "text") {
             Ok(Some((text, _))) => text,
             Ok(None) => String::new(),
             Err(e) => {

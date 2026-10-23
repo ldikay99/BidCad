@@ -23,15 +23,15 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{source, targets?: [hex] (default: selection), properties?: [name] | {name: bool} (default: all; names: color, layer, linetype, ltscale, lineweight, transparency, thickness, plotStyle, dimension, text, hatch, polyline, viewport, table, multileader)} → {changed}")
             .interactive(|_| Ok(Box::new(matchprop::MatchPropM::new()))),
         CommandSpec::new("color", "Color...", run_color).menu(&["Format", "Color..."]).alias(&["col", "colour"]).params("{color: \"ByLayer\" | \"red\" | 1..255 | \"r,g,b\"}"),
-        CommandSpec::new("linetype", "Linetype...", run_linetype).menu(&["Format", "Linetype..."]).alias(&["lt", "ltype"]).params("{current?: name, load?: name | \"*\" (with a file: comma-separated names, wildcards), file?: path to a .lin file | text?: its contents, reload?: bool}"),
+        CommandSpec::new("linetype", "Linetype...", run_linetype).menu(&["Format", "Linetype..."]).alias(&["lt", "ltype"]).params("{current?: name, load?: name | \"*\" (with a file: comma-separated names, wildcards), names?: [name] (several at once, wildcards; → added, notFound), file?: path to a .lin file | text?: its contents, reload?: bool}"),
         CommandSpec::new("hatch.patterns", "Hatch Patterns", super::hatch::run_patterns)
             .params("{file?: path to a .pat file | text?: its contents, clear?: bool} → {standard, user, added, warnings} (HATCH also takes patternFile | patternText)")
             .enabled(always)
             .noundo(),
-        CommandSpec::new("-linetype", "Linetype", run_linetype).params("{current?, load?, file? | text?, reload?} (as LINETYPE)").interactive(|_| Ok(Box::new(linfile::DashLinetype::new()))),
+        CommandSpec::new("-linetype", "Linetype", run_linetype).params("{current?, load?, names?, file? | text?, reload?} (as LINETYPE)").interactive(|_| Ok(Box::new(linfile::DashLinetype::new()))),
         CommandSpec::new("lweight", "Lineweight...", run_lweight).menu(&["Format", "Lineweight..."]).alias(&["lw", "lineweight"]).params("{lineweight: mm | ByLayer}"),
         CommandSpec::new("ltscale", "Linetype Scale", run_ltscale).alias(&["lts"]).params("{scale}").interactive(|_| Ok(Box::new(LtscaleM))),
-        CommandSpec::new("units", "Units...", run_units).menu(&["Format", "Units..."]).alias(&["un"]).params("{lunits?: 1..5, luprec?: 0..8, aunits?: 0..4, auprec?: 0..8, insunits?}"),
+        CommandSpec::new("units", "Units...", run_units).menu(&["Format", "Units..."]).alias(&["un"]).params("{lunits?: 1..5, luprec?: 0..8, aunits?: 0..4, auprec?: 0..8, angbase?: degrees, angdir?: 0 | 1 (clockwise), insunits?: 0..24} → all of them (out-of-range values are refused)"),
         CommandSpec::new("limits", "Drawing Limits", run_limits).menu(&["Format", "Drawing Limits"]).params("{min: [x,y], max: [x,y]}"),
         CommandSpec::new("style", "Text Style...", run_style)
             .menu(&["Format", "Text Style..."])
@@ -426,22 +426,82 @@ fn run_color(s: &mut Session, p: &Value) -> Result<Value> {
 
 mod linfile;
 
-fn run_linetype(s: &mut Session, p: &Value) -> Result<Value> {
-    if linfile::has_file(p) {
-        return linfile::run(s, p);
+/// Most names one LINETYPE `names` list holds.
+const MAX_LINETYPE_NAMES: usize = 1000;
+
+/// LINETYPE's `names`: a list of linetype names (or `*`), or one comma-separated text.
+fn linetype_names(p: &Value) -> Result<Option<Vec<String>>> {
+    let names: Vec<String> = match p.get("names") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(t)) => t.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect(),
+        Some(Value::Array(a)) if a.len() <= MAX_LINETYPE_NAMES => a
+            .iter()
+            .map(|n| n.as_str().map(|n| n.trim().to_string()).ok_or_else(|| bad("linetype", "`names` must be a list of linetype names")))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .collect(),
+        Some(Value::Array(_)) => return Err(bad("linetype", format!("`names` has more than {MAX_LINETYPE_NAMES} names"))),
+        Some(_) => return Err(bad("linetype", "`names` must be a list of linetype names")),
+    };
+    if names.is_empty() {
+        return Err(bad("linetype", "`names` is empty"));
     }
-    let d = s.doc_mut()?;
+    Ok(Some(names))
+}
+
+fn run_linetype(s: &mut Session, p: &Value) -> Result<Value> {
+    let names = linetype_names(p)?;
+    if linfile::has_file(p) {
+        // `names` from a file: as `load`, comma-separated (wildcards allowed).
+        let Some(names) = names else { return linfile::run(s, p) };
+        let mut q = p.clone();
+        if let Some(o) = q.as_object_mut() {
+            o.remove("names");
+            o.insert("load".into(), json!(names.join(",")));
+        }
+        let mut r = linfile::run(s, &q)?;
+        let loaded: Vec<String> = s.doc()?.linetypes.iter().map(|l| l.name.clone()).collect();
+        let missing: Vec<&String> = names.iter().filter(|n| !loaded.iter().any(|l| super::qselect::wildcard(n, l))).collect();
+        if let Some(o) = r.as_object_mut() {
+            o.insert("notFound".into(), json!(missing));
+        }
+        return Ok(r);
+    }
+    // Work on a copy: a refused call changes nothing, and a call that changes nothing records no
+    // undo step.
+    let before = s.doc()?.clone();
+    let mut d = before.clone();
+    let lib = bidcad_doc::library::standard_linetypes_for(&d);
+    let mut added: Vec<String> = Vec::new();
+    let mut add = |d: &mut bidcad_doc::Drawing, lt: &bidcad_doc::Linetype| {
+        if d.linetype(&lt.name).is_none() {
+            added.push(lt.name.clone());
+            d.linetypes.push(lt.clone());
+        }
+    };
     if let Some(load) = str_param(p, "load") {
-        let lib = bidcad_doc::library::standard_linetypes_for(d);
         let mut n = 0;
-        for lt in lib {
-            if (load == "*" || lt.name.eq_ignore_ascii_case(load)) && d.linetype(&lt.name).is_none() {
-                d.linetypes.push(lt);
+        for lt in lib.iter().filter(|lt| load == "*" || lt.name.eq_ignore_ascii_case(load)) {
+            if d.linetype(&lt.name).is_none() {
+                add(&mut d, lt);
                 n += 1;
             }
         }
         if n == 0 && load != "*" && d.linetype(load).is_none() {
             return Err(bad("linetype", format!("linetype `{load}` not found in the library")));
+        }
+    }
+    let mut not_found: Vec<String> = Vec::new();
+    if let Some(names) = &names {
+        for name in names {
+            let matching: Vec<&bidcad_doc::Linetype> = lib.iter().filter(|lt| super::qselect::wildcard(name, &lt.name)).collect();
+            if matching.is_empty() && d.linetype(name).is_none() {
+                not_found.push(name.clone());
+            }
+            for lt in matching {
+                add(&mut d, lt);
+            }
         }
     }
     if let Some(cur) = str_param(p, "current") {
@@ -450,9 +510,23 @@ fn run_linetype(s: &mut Session, p: &Value) -> Result<Value> {
         }
         d.header.set_str("CELTYPE", cur);
     }
-    Ok(
-        json!({ "loaded": d.linetypes.iter().map(|l| json!({"name": l.name, "description": l.description})).collect::<Vec<_>>(), "library": bidcad_doc::library::standard_linetypes().iter().map(|l| l.name.clone()).collect::<Vec<_>>() }),
-    )
+    let mut out = json!({
+        "loaded": d.linetypes.iter().map(|l| json!({"name": l.name, "description": l.description})).collect::<Vec<_>>(),
+        "library": bidcad_doc::library::standard_linetypes().iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        "added": added,
+    });
+    if names.is_some()
+        && let Some(o) = out.as_object_mut()
+    {
+        o.insert("notFound".into(), json!(not_found));
+        if !not_found.is_empty() {
+            o.insert("message".into(), json!(format!("Linetype(s) not found in the library: {}", not_found.join(", "))));
+        }
+    }
+    if d.linetypes != before.linetypes || d.header.get("CELTYPE") != before.header.get("CELTYPE") {
+        s.state_mut()?.doc = std::sync::Arc::new(d);
+    }
+    Ok(out)
 }
 
 fn run_lweight(s: &mut Session, p: &Value) -> Result<Value> {
@@ -509,17 +583,66 @@ impl Interactive for LtscaleM {
     }
 }
 
+/// The integer drawing-units fields of UNITS: JSON name and allowed range (the header variable is
+/// the name in upper case).
+const UNIT_FIELDS: [(&str, i64, i64); 6] =
+    [("lunits", 1, 5), ("luprec", 0, 8), ("aunits", 0, 4), ("auprec", 0, 8), ("angdir", 0, 1), ("insunits", 0, 24)];
+
+/// The drawing-units settings as UNITS reports them (`angbase` in degrees).
+fn units_json(h: &bidcad_doc::Header) -> Value {
+    json!({
+        "lunits": h.i64("LUNITS", 2),
+        "luprec": h.i64("LUPREC", 4),
+        "aunits": h.i64("AUNITS", 0),
+        "auprec": h.i64("AUPREC", 0),
+        "angbase": h.f64("ANGBASE", 0.0).to_degrees(),
+        "angdir": h.i64("ANGDIR", 0),
+        "insunits": h.i64("INSUNITS", 1),
+    })
+}
+
+/// UNITS: every field of the Drawing Units dialog. `{}` (or typed) reports them; given fields are
+/// checked first — a value of the wrong type or out of range refuses the call and changes
+/// nothing — then set together (one undo step).
 fn run_units(s: &mut Session, p: &Value) -> Result<Value> {
-    let d = s.doc_mut()?;
-    for (k, lo, hi) in [("lunits", 1, 5), ("luprec", 0, 8), ("aunits", 0, 4), ("auprec", 0, 8), ("insunits", 0, 24)] {
-        if let Some(v) = p.get(k).and_then(Value::as_i64) {
-            d.header.set_i64(&k.to_ascii_uppercase(), v.clamp(lo, hi));
+    let mut ints: Vec<(String, i64)> = Vec::new();
+    let mut angbase = None;
+    if let Some(obj) = p.as_object() {
+        for (k, lo, hi) in UNIT_FIELDS {
+            let Some(v) = obj.get(k).filter(|v| !v.is_null()) else { continue };
+            // `angdir` also takes true (clockwise) / false.
+            let n = match v {
+                Value::Bool(b) if k == "angdir" => Some(i64::from(*b)),
+                _ => v.as_i64().or_else(|| v.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0 && f.abs() < 1e9).map(|f| f as i64)),
+            };
+            let n = n.filter(|n| (lo..=hi).contains(n)).ok_or_else(|| bad("units", format!("`{k}` must be a whole number from {lo} to {hi}")))?;
+            ints.push((k.to_ascii_uppercase(), n));
+        }
+        if let Some(v) = obj.get("angbase").filter(|v| !v.is_null()) {
+            // Degrees counterclockwise from east, as the dialog shows it; text is typed in AUNITS.
+            let a = match v {
+                Value::String(t) => s.angle_settings().amount(t),
+                _ => v.as_f64().map(f64::to_radians),
+            };
+            let a = a.filter(|a| a.is_finite()).ok_or_else(|| bad("units", "`angbase` must be an angle in degrees"))?;
+            angbase = Some(bidcad_geom::norm_angle(a));
+        }
+    } else if !p.is_null() {
+        return Err(bad("units", "expected {lunits?, luprec?, aunits?, auprec?, angbase?, angdir?, insunits?}"));
+    }
+    let h = &s.doc()?.header;
+    let changed = ints.iter().any(|(k, v)| h.get(k).and_then(bidcad_doc::HVal::as_i64) != Some(*v))
+        || angbase.is_some_and(|a| h.get("ANGBASE").and_then(bidcad_doc::HVal::as_f64) != Some(a));
+    if changed {
+        let d = s.doc_mut()?;
+        for (k, v) in ints {
+            d.header.set_i64(&k, v);
+        }
+        if let Some(a) = angbase {
+            d.header.set_f64("ANGBASE", a);
         }
     }
-    let h = &d.header;
-    Ok(
-        json!({ "lunits": h.i64("LUNITS", 2), "luprec": h.i64("LUPREC", 4), "aunits": h.i64("AUNITS", 0), "auprec": h.i64("AUPREC", 0), "insunits": h.i64("INSUNITS", 1) }),
-    )
+    Ok(units_json(&s.doc()?.header))
 }
 
 fn run_limits(s: &mut Session, p: &Value) -> Result<Value> {

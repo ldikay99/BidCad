@@ -43,7 +43,7 @@ fn template_for(p: &Value) -> Result<Option<String>> {
 /// NEW from a template, or `None` when the call names none (a blank drawing then).
 pub(super) fn run_new(s: &mut Session, p: &Value) -> Result<Option<Value>> {
     let Some(path) = template_for(p)? else { return Ok(None) };
-    let d = read_template(&path)?;
+    let d = read_template(&s.vfs, &path)?;
     s.untitled_counter = s.untitled_counter.saturating_add(1);
     let title = format!("Drawing{}", s.untitled_counter);
     let i = s.open_drawing(d, &title, None);
@@ -64,19 +64,13 @@ pub(super) fn run_new(s: &mut Session, p: &Value) -> Result<Option<Value>> {
     Ok(Some(json!({ "index": i, "title": title, "template": path })))
 }
 
-/// Read a template drawing through the io hooks (DWG content for `.dwt`, or DXF).
-fn read_template(path: &str) -> Result<Drawing> {
+/// Largest template file read.
+const MAX_TEMPLATE_BYTES: usize = 256 << 20;
+
+/// Read a template drawing through the io hooks (DWG content for `.dwt`, or DXF), from the
+/// virtual filesystem (the web's only files) or the disk.
+fn read_template(vfs: &crate::vfs::Vfs, path: &str) -> Result<Drawing> {
     let hooks = io().ok_or_else(|| bad("new", "file formats are not available in this build"))?;
-    let bytes = read_bytes(path)?;
+    let bytes = vfs.read(path, MAX_TEMPLATE_BYTES).map_err(|e| bad("new", format!("template {e}")))?;
     (hooks.read)(&bytes, path).map_err(|e| bad("new", format!("template {path}: {e}")))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn read_bytes(path: &str) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| bad("new", format!("template {path}: {e}")))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn read_bytes(path: &str) -> Result<Vec<u8>> {
-    Err(bad("new", format!("template {path}: paths are not available on the web")))
 }

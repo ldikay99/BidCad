@@ -71,6 +71,11 @@ pub type Lineweight = i16;
 pub struct LayerInfo {
     pub name: String,
     pub color: ColorInfo,
+    /// The colour resolved to `#rrggbb` (index colours through the engine's palette). Always
+    /// sent by the engine (optional for hosts that build these themselves).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rgb: Option<String>,
     pub linetype: String,
     pub lineweight: Lineweight,
     pub on: bool,
@@ -145,6 +150,15 @@ pub struct EntityInfo {
     pub linetype: String,
     pub lineweight: Lineweight,
     pub ltscale: f64,
+    /// The colour it is drawn with, resolved (`#rrggbb`: ByLayer through its layer, index colours
+    /// through the engine's palette). Always sent by the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rgb: Option<String>,
+    /// `ByLayer`, `ByBlock` or a percentage (`"40"`). Always sent by the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transparency: Option<String>,
     /// The per-kind fields (geometry, text, …) as the engine stores them.
     pub fields: Value,
 }
@@ -165,6 +179,15 @@ pub struct CommonProps {
     pub linetype: Option<String>,
     pub lineweight: Option<Lineweight>,
     pub ltscale: Option<f64>,
+    /// The resolved colour (`#rrggbb`) when every object is drawn in the same one (absent when
+    /// they differ).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rgb: Option<String>,
+    /// `ByLayer`, `ByBlock` or a percentage, when the objects share it (absent when they differ).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transparency: Option<String>,
 }
 
 /// The answer to `query.entities` (the selection when no handles are given).

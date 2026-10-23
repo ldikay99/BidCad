@@ -15,6 +15,7 @@ use bidcad_geom::{Bounds2, Vec2};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::vfs::Vfs;
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Session, Step};
 
 /// Where plotter configuration files live. Names are file names ending in
@@ -132,6 +133,60 @@ fn store() -> PlotterStore {
     })
 }
 
+/// The folder of the virtual filesystem that holds plotter configuration files.
+pub const PLOTTER_DIR: &str = "plotters";
+
+/// The plotter folder as the engine sees it: the session's virtual filesystem folder
+/// [`PLOTTER_DIR`] over the host's store. Files in the VFS win; new files go to the VFS on the
+/// web (where the host keeps them) and when the VFS has the folder, else to the store.
+struct Folder<'a> {
+    vfs: &'a Vfs,
+}
+
+impl Folder<'_> {
+    fn path(f: &str) -> String {
+        format!("{PLOTTER_DIR}/{f}")
+    }
+
+    fn in_vfs(&self, f: &str) -> bool {
+        self.vfs.has_file(&Self::path(f))
+    }
+
+    fn list(&self) -> std::result::Result<Vec<String>, String> {
+        let mut names = (store().list)().unwrap_or_default();
+        if let Ok(entries) = self.vfs.list(PLOTTER_DIR, false) {
+            for e in entries.into_iter().filter(|e| !e.dir) {
+                let name = e.path.rsplit('/').next().unwrap_or_default().to_string();
+                if name.ends_with(bidcad_doc::PLOTTER_FILE_EXT) && !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    names.push(name);
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    fn read(&self, f: &str) -> std::result::Result<String, String> {
+        if self.in_vfs(f) {
+            return self.vfs.read_text(&Self::path(f), bidcad_doc::MAX_PLOTTER_FILE).map_err(|e| e.to_string());
+        }
+        (store().read)(f)
+    }
+
+    fn write(&self, f: &str, text: &str) -> std::result::Result<(), String> {
+        if cfg!(target_arch = "wasm32") || self.in_vfs(f) || self.vfs.has_dir(PLOTTER_DIR) {
+            return self.vfs.put(&Self::path(f), text.as_bytes().to_vec()).map_err(|e| e.to_string());
+        }
+        (store().write)(f, text)
+    }
+
+    fn delete(&self, f: &str) -> std::result::Result<(), String> {
+        if self.in_vfs(f) {
+            return self.vfs.remove(&Self::path(f)).map(|_| ()).map_err(|e| e.to_string());
+        }
+        (store().delete)(f)
+    }
+}
+
 /// Most user devices listed.
 const MAX_DEVICES: usize = 1000;
 
@@ -171,13 +226,14 @@ fn is_builtin(name: &str) -> bool {
 }
 
 /// The user's devices (unreadable files are skipped), sorted by name.
-fn user_devices() -> Vec<PlotterConfig> {
-    let st = store();
-    let mut out: Vec<PlotterConfig> = (st.list)()
+fn user_devices(vfs: &Vfs) -> Vec<PlotterConfig> {
+    let st = Folder { vfs };
+    let mut out: Vec<PlotterConfig> = st
+        .list()
         .unwrap_or_default()
         .iter()
         .take(MAX_DEVICES)
-        .filter_map(|f| PlotterConfig::from_file_text(&(st.read)(f).ok()?).ok())
+        .filter_map(|f| PlotterConfig::from_file_text(&st.read(f).ok()?).ok())
         .filter(|c| !is_builtin(&c.name))
         .collect();
     out.sort_by_key(|c| c.name.to_lowercase());
@@ -186,19 +242,19 @@ fn user_devices() -> Vec<PlotterConfig> {
 }
 
 /// Every device: the built-in ones first, then the user's.
-pub fn devices() -> Vec<PlotterConfig> {
+pub fn devices(vfs: &Vfs) -> Vec<PlotterConfig> {
     let mut v = builtins();
-    v.extend(user_devices());
+    v.extend(user_devices(vfs));
     v
 }
 
 /// Device names, built-in ones first.
-pub fn device_names() -> Vec<String> {
-    devices().into_iter().map(|c| c.name).collect()
+pub fn device_names(vfs: &Vfs) -> Vec<String> {
+    devices(vfs).into_iter().map(|c| c.name).collect()
 }
 
 /// The device called `name` (any case; a `.plotter.json` suffix is ignored).
-pub fn find_device(name: &str) -> Option<PlotterConfig> {
+pub fn find_device(vfs: &Vfs, name: &str) -> Option<PlotterConfig> {
     let n = name.trim();
     let n = n.strip_suffix(bidcad_doc::PLOTTER_FILE_EXT).unwrap_or(n);
     if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) {
@@ -207,9 +263,9 @@ pub fn find_device(name: &str) -> Option<PlotterConfig> {
     if let Some((b, o, d)) = BUILTIN.iter().find(|(b, _, _)| b.eq_ignore_ascii_case(n)) {
         return Some(builtin(b, *o, d));
     }
-    let st = store();
-    let direct = bidcad_doc::plotter_file_name(n).and_then(|f| PlotterConfig::from_file_text(&(st.read)(&f).ok()?).ok());
-    direct.filter(|c| c.name.eq_ignore_ascii_case(n)).or_else(|| user_devices().into_iter().find(|c| c.name.eq_ignore_ascii_case(n)))
+    let st = Folder { vfs };
+    let direct = bidcad_doc::plotter_file_name(n).and_then(|f| PlotterConfig::from_file_text(&st.read(&f).ok()?).ok());
+    direct.filter(|c| c.name.eq_ignore_ascii_case(n)).or_else(|| user_devices(vfs).into_iter().find(|c| c.name.eq_ignore_ascii_case(n)))
 }
 
 /// The paper of `dev` called `name`, also by a standard size's short name (`A3`, `Letter`…).
@@ -224,8 +280,8 @@ fn set_paper(page: &mut PageSetup, p: &DevicePaper) {
     page.margins_mm = p.margins;
 }
 
-fn unknown_device(cmd: &str, name: &str) -> EngineError {
-    bad(cmd, format!("unknown plotter `{name}` (devices: {})", device_names().join(", ")))
+fn unknown_device(vfs: &Vfs, cmd: &str, name: &str) -> EngineError {
+    bad(cmd, format!("unknown plotter `{name}` (devices: {})", device_names(vfs).join(", ")))
 }
 
 /// PAGESETUP's `device` and the device's papers. Sets `page.device` from `device` (`"None"`:
@@ -234,7 +290,7 @@ fn unknown_device(cmd: &str, name: &str) -> EngineError {
 /// paper's printable area. A device change also takes the device's default orientation unless
 /// `landscape` is given. Returns whether the paper was set here (else `paper`, if any, is a
 /// standard size for the caller to look up).
-pub fn page_device(cmd: &str, p: &Value, page: &mut PageSetup) -> Result<bool> {
+pub fn page_device(vfs: &Vfs, cmd: &str, p: &Value, page: &mut PageSetup) -> Result<bool> {
     let given = match p.get("device") {
         Some(v) => Some(v.as_str().ok_or_else(|| bad(cmd, "`device` must be a plotter name"))?.trim()),
         None => None,
@@ -244,8 +300,8 @@ pub fn page_device(cmd: &str, p: &Value, page: &mut PageSetup) -> Result<bool> {
             page.device = NO_DEVICE.into();
             return Ok(false);
         }
-        Some(n) => Some(find_device(n).ok_or_else(|| unknown_device(cmd, n))?),
-        None => find_device(&page.device),
+        Some(n) => Some(find_device(vfs, n).ok_or_else(|| unknown_device(vfs, cmd, n))?),
+        None => find_device(vfs, &page.device),
     };
     let Some(dev) = dev else { return Ok(false) };
     let switched = !page.device.eq_ignore_ascii_case(&dev.name);
@@ -282,6 +338,7 @@ pub fn page_device(cmd: &str, p: &Value, page: &mut PageSetup) -> Result<bool> {
 /// `width`/`height`/`margins` (mm) and, when not given, the device's orientation. Plots
 /// without a device are unchanged.
 pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
+    let vfs = &s.vfs;
     let given = str_param(p, "device").map(str::trim);
     let layout = match str_param(p, "layout") {
         Some(n) if n.eq_ignore_ascii_case("model") => None,
@@ -293,8 +350,8 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
     };
     let dev = match given {
         Some(n) if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) => None,
-        Some(n) => Some(find_device(n).ok_or_else(|| unknown_device(cmd, n))?),
-        None => layout.as_ref().and_then(|pg| find_device(&pg.device)),
+        Some(n) => Some(find_device(vfs, n).ok_or_else(|| unknown_device(vfs, cmd, n))?),
+        None => layout.as_ref().and_then(|pg| find_device(vfs, &pg.device)),
     };
     let mut out = if p.is_object() { p.clone() } else { json!({}) };
     let (Some(dev), Some(o)) = (dev, out.as_object_mut()) else { return Ok(out) };
@@ -437,9 +494,9 @@ fn device_name(cmd: &str, p: &Value) -> Result<String> {
 }
 
 /// Write a user device to the store.
-fn save_device(cmd: &str, c: &PlotterConfig) -> Result<()> {
+fn save_device(vfs: &Vfs, cmd: &str, c: &PlotterConfig) -> Result<()> {
     let file = bidcad_doc::plotter_file_name(&c.name).ok_or_else(|| bad(cmd, "the plotter has no name"))?;
-    (store().write)(&file, &c.to_file_text()).map_err(|e| bad(cmd, e))
+    Folder { vfs }.write(&file, &c.to_file_text()).map_err(|e| bad(cmd, e))
 }
 
 fn mm_param(cmd: &str, v: &Value, key: &str) -> Result<Option<f64>> {
@@ -518,14 +575,15 @@ fn edit_device(cmd: &str, c: &mut PlotterConfig, p: &Value) -> Result<()> {
     Ok(())
 }
 
-fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
+fn run_plottermanager(s: &mut Session, p: &Value) -> Result<Value> {
+    let vfs = &s.vfs.clone();
     let cmd = "plottermanager";
     let action = str_param(p, "action").unwrap_or("list").trim().to_ascii_lowercase();
     match action.as_str() {
-        "list" => Ok(json!({ "devices": devices().iter().map(summary).collect::<Vec<_>>() })),
+        "list" => Ok(json!({ "devices": devices(vfs).iter().map(summary).collect::<Vec<_>>() })),
         "get" => {
             let n = device_name(cmd, p)?;
-            let c = find_device(&n).ok_or_else(|| unknown_device(cmd, &n))?;
+            let c = find_device(vfs, &n).ok_or_else(|| unknown_device(vfs, cmd, &n))?;
             let mut v = serde_json::to_value(&c).unwrap_or(Value::Null);
             if let Some(o) = v.as_object_mut() {
                 o.insert("builtin".into(), json!(is_builtin(&c.name)));
@@ -534,15 +592,15 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
         }
         "new" => {
             let name = device_name(cmd, p)?;
-            if find_device(&name).is_some() {
+            if find_device(vfs, &name).is_some() {
                 return Err(bad(cmd, format!("plotter `{name}` already exists")));
             }
             let file = bidcad_doc::plotter_file_name(&name).ok_or_else(|| bad(cmd, "`name` is empty"))?;
-            if (store().list)().unwrap_or_default().iter().any(|f| f.eq_ignore_ascii_case(&file)) {
+            if (Folder { vfs }).list().unwrap_or_default().iter().any(|f| f.eq_ignore_ascii_case(&file)) {
                 return Err(bad(cmd, format!("a plotter file `{file}` already exists")));
             }
             let mut c = match str_param(p, "from") {
-                Some(f) => find_device(f).ok_or_else(|| unknown_device(cmd, f))?,
+                Some(f) => find_device(vfs, f).ok_or_else(|| unknown_device(vfs, cmd, f))?,
                 None => {
                     // A copy of the built-in device for the output: the standard papers.
                     let output = match p.get("output") {
@@ -557,7 +615,7 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             c.description = String::new();
             edit_device(cmd, &mut c, p)?;
             let c = c.sanitized();
-            save_device(cmd, &c)?;
+            save_device(vfs, cmd, &c)?;
             Ok(summary(&c))
         }
         "set" => {
@@ -565,13 +623,13 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if is_builtin(&name) {
                 return Err(bad(cmd, format!("`{name}` is built in: make a copy with action new, from `{name}`")));
             }
-            let mut c = find_device(&name).ok_or_else(|| unknown_device(cmd, &name))?;
+            let mut c = find_device(vfs, &name).ok_or_else(|| unknown_device(vfs, cmd, &name))?;
             edit_device(cmd, &mut c, p)?;
             if c.papers.is_empty() {
                 return Err(bad(cmd, "a plotter needs at least one paper"));
             }
             let c = c.sanitized();
-            save_device(cmd, &c)?;
+            save_device(vfs, cmd, &c)?;
             Ok(serde_json::to_value(&c).unwrap_or(Value::Null))
         }
         "delete" => {
@@ -579,9 +637,9 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if is_builtin(&name) {
                 return Err(bad(cmd, format!("`{name}` is built in and can't be deleted")));
             }
-            let c = find_device(&name).ok_or_else(|| unknown_device(cmd, &name))?;
+            let c = find_device(vfs, &name).ok_or_else(|| unknown_device(vfs, cmd, &name))?;
             let file = bidcad_doc::plotter_file_name(&c.name).ok_or_else(|| bad(cmd, "the plotter has no name"))?;
-            (store().delete)(&file).map_err(|e| bad(cmd, e))?;
+            Folder { vfs }.delete(&file).map_err(|e| bad(cmd, e))?;
             Ok(json!({ "deleted": c.name }))
         }
         "load" => {
@@ -596,22 +654,18 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if c.papers.is_empty() {
                 return Err(bad(cmd, "the plotter configuration has no papers"));
             }
-            save_device(cmd, &c)?;
+            save_device(vfs, cmd, &c)?;
             Ok(summary(&c))
         }
         "save" => {
             let name = device_name(cmd, p)?;
-            let text = find_device(&name).ok_or_else(|| unknown_device(cmd, &name))?.to_file_text();
+            let text = find_device(vfs, &name).ok_or_else(|| unknown_device(vfs, cmd, &name))?.to_file_text();
             match str_param(p, "path") {
                 None => Ok(json!({ "name": name, "text": text })),
-                Some(_path) => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        std::fs::write(_path, &text).map_err(|e| bad(cmd, format!("{_path}: {e}")))?;
-                        Ok(json!({ "name": name, "path": _path }))
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    Err(bad(cmd, "paths are not available on the web; omit `path` to get the file as `text`"))
+                Some(path) => {
+                    // The virtual filesystem (the web's only files) or the disk.
+                    vfs.write(path, text.into_bytes()).map_err(|e| bad(cmd, e.to_string()))?;
+                    Ok(json!({ "name": name, "path": path }))
                 }
             }
         }
@@ -674,6 +728,7 @@ impl Interactive for PlotterManagerM {
         }
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let vfs = &s.vfs.clone();
         if i == Input::Cancel {
             return Ok(Step::Cancel);
         }
@@ -691,7 +746,7 @@ impl Interactive for PlotterManagerM {
                     "Delete" => Stage::Delete,
                     "Paper" => Stage::PaperDevice,
                     _ => {
-                        for c in devices() {
+                        for c in devices(vfs) {
                             let kind = if is_builtin(&c.name) { "built-in" } else { "user" };
                             s.echo(format!("{} ({}, {kind}, {} paper sizes)", c.name, c.output.as_str().to_uppercase(), c.papers.len()));
                         }
@@ -702,7 +757,7 @@ impl Interactive for PlotterManagerM {
             }
             Stage::NewName => {
                 let n = need(t)?;
-                if find_device(&n).is_some() {
+                if find_device(vfs, &n).is_some() {
                     return Err(EngineError::Other(format!("Plotter \"{n}\" already exists.")));
                 }
                 self.stage = Stage::NewOutput(n);
@@ -722,7 +777,7 @@ impl Interactive for PlotterManagerM {
             }
             Stage::PaperDevice => {
                 let n = need(t)?;
-                let c = find_device(&n).ok_or_else(|| EngineError::Other(format!("Plotter \"{n}\" not found.")))?;
+                let c = find_device(vfs, &n).ok_or_else(|| EngineError::Other(format!("Plotter \"{n}\" not found.")))?;
                 if is_builtin(&c.name) {
                     return Err(EngineError::Other(format!("\"{}\" is built in; create a new plotter first.", c.name)));
                 }

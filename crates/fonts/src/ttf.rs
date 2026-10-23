@@ -529,6 +529,26 @@ pub fn list() -> Vec<String> {
     lock().registered.iter().cloned().collect()
 }
 
+/// Most installed fonts [`installed`] lists.
+pub const MAX_INSTALLED_LISTED: usize = 5000;
+
+/// The installed system fonts found by the scan (native builds; the browser has none), as file
+/// names (`arial.ttf`), sorted, without the ones a registered font replaces. At most
+/// [`MAX_INSTALLED_LISTED`].
+pub fn installed() -> Vec<String> {
+    let g = lock();
+    let mut out: Vec<String> = g
+        .paths
+        .iter()
+        .filter(|(k, _)| !g.registered.contains(*k))
+        .filter_map(|(_, p)| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    out.sort_by_key(|n| n.to_lowercase());
+    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    out.truncate(MAX_INSTALLED_LISTED);
+    out
+}
+
 impl Db {
     /// Forget name lookups and the fallback search after the set of fonts changed.
     fn forget_lookups(&mut self) {
@@ -965,5 +985,15 @@ mod registry_tests {
         assert_eq!(register("huge.ttf", vec![0; MAX_REGISTERED_BYTES + 1]), Err(RegisterError::TooLarge));
         assert!(!list().iter().any(|n| n == "junk" || n == "empty" || n == "huge"));
         assert!(!unregister("never registered"));
+    }
+
+    #[test]
+    fn installed_fonts_are_file_names_sorted_and_bounded() {
+        let all = installed();
+        assert!(all.len() <= MAX_INSTALLED_LISTED);
+        let mut sorted = all.clone();
+        sorted.sort_by_key(|n| n.to_lowercase());
+        assert_eq!(all, sorted);
+        assert!(all.iter().all(|n| !n.is_empty() && !n.contains(['/', '\\'])), "{all:?}");
     }
 }

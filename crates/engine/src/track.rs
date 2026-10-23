@@ -373,9 +373,13 @@ impl TableFlags {
 pub fn table_changes(old: &Drawing, new: &Drawing) -> TableFlags {
     let blocks =
         old.blocks.len() != new.blocks.len() || old.blocks.iter().zip(new.blocks.iter()).any(|((ka, a), (kb, b))| ka != kb || !Arc::ptr_eq(a, b));
+    // The current layer, linetype and styles are listed with the tables (the Layers palette marks
+    // the current layer): a change of them is a change of the table.
+    let header = |names: &[&str]| names.iter().any(|n| old.header.get(n) != new.header.get(n));
     TableFlags {
-        layers: old.layers != new.layers,
-        styles: old.linetypes != new.linetypes
+        layers: old.layers != new.layers || header(&["CLAYER"]),
+        styles: header(&["CELTYPE", "TEXTSTYLE", "DIMSTYLE", "CMLEADERSTYLE", "CTABLESTYLE", "CMLSTYLE"])
+            || old.linetypes != new.linetypes
             || old.text_styles != new.text_styles
             || old.dim_styles != new.dim_styles
             || old.mleader_styles != new.mleader_styles

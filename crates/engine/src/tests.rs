@@ -677,6 +677,8 @@ fn hostile_params_never_panic() {
             json!({"radius": -1, "center": [0, 0]}),
             json!({"gradient": {"name": 5, "color1": [1], "angle": "x", "centered": "y"}}),
             json!({"points": [[0, 0]], "handles": ["1"], "gradient": "x", "name": "RAINBOW"}),
+            json!({"layers": [null, 5, "0"], "names": [[]], "create": [{"name": 1e308}], "set": "x", "delete": [{}], "current": []}),
+            json!({"lunits": 1e308, "angbase": "1e308", "angdir": -1, "file": 7, "filter": [], "limit": -1}),
         ] {
             let _ = s.execute(c.id, &p);
         }

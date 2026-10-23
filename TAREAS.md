@@ -40,7 +40,7 @@ Phase 0 — Foundations, environment, governance.
 - [x] P2.4 Spike: wasm `panic=unwind`; ADR — `wasm-bridge-engineer` (opus) · done 2026-10-22 · probe: panic=unwind not viable on stable 1.99.1; worker containment + journal is the baseline
 - [x] P2.5 WASM build pipeline (`cargo xtask wasm`, wasm-bindgen, wasm-opt, dev reload) — `devops-engineer` (sonnet) · done 2026-10-22
 - [x] P2.6 `packages/engine-client` (worker, typed RPC, crash respawn) — `wasm-bridge-engineer` (opus) · done 2026-10-22
-- [ ] P2.7 Virtual filesystem for the engine — `rust-core-engineer` (opus)
+- [x] P2.7 Virtual filesystem for the engine — `rust-core-engineer` (opus) · done 2026-10-22
 - [ ] P2.8 Browser font registry + bundled open fonts + name mapping — `wasm-bridge-engineer` (opus)
 - [ ] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet)
 

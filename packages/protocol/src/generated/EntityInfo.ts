@@ -11,6 +11,15 @@ export type EntityInfo = { handle: string,
  */
 kind: string, layer: string, color: ColorInfo, linetype: string, lineweight: number, ltscale: number, 
 /**
+ * The colour it is drawn with, resolved (`#rrggbb`: ByLayer through its layer, index colours
+ * through the engine's palette). Always sent by the engine.
+ */
+rgb?: string, 
+/**
+ * `ByLayer`, `ByBlock` or a percentage (`"40"`). Always sent by the engine.
+ */
+transparency?: string, 
+/**
  * The per-kind fields (geometry, text, …) as the engine stores them.
  */
 fields: JsonValue, };
