@@ -1,28 +1,62 @@
-// The main thread's only door to the engine: the worker client, its errors and the journal.
-// Protocol types come from @bidcad/protocol (generated from Rust).
+// The main thread's only door to the engine: the worker client, its errors, the journal and the
+// browser fonts. Protocol types come from @bidcad/protocol (generated from Rust).
 export type * from "@bidcad/protocol";
-export { PROTOCOL_VERSION, RESULT_KINDS } from "@bidcad/protocol";
+export { EXT_METHODS, PROTOCOL_VERSION, RESULT_KINDS } from "@bidcad/protocol";
 export {
   type CallArgs,
   type CallOptions,
+  type CanvasOptions,
   type CrashEvent,
   createEngine,
   type DeliverEvent,
   type EngineApi,
   EngineClient,
   type EngineOptions,
+  type ExtCallArgs,
+  type ExtParamsOf,
+  type ExtReply,
   type ParamsOf,
   type RecoveredEvent,
+  type RegisterFontOptions,
   type Reply,
 } from "./client.ts";
 export { type CrashReason, EngineCrashed, EngineError, ProtocolMismatch, RequestAborted } from "./errors.ts";
 export {
+  BUNDLED_FONTS,
+  chooseFont,
+  type FaceKind,
+  type FontChoice,
+  type FontEngine,
+  type FontFace,
+  type FontFamily,
+  FontLoader,
+  type FontLoaderOptions,
+  type FontManifest,
+  type FontScript,
+  faceAliases,
+  fallbackFont,
+  fontFamilies,
+  fontNameKey,
+  isStrokeFont,
+  type LocalFont,
+  localFontsAvailable,
+  queryLocalFonts,
+  registerLocalFont,
+} from "./fonts.ts";
+export { claimInstance, defaultInstanceBase, type InstanceClaim, MAX_INSTANCES } from "./instance.ts";
+export {
+  type EnvEntry,
+  foldEnv,
   indexedDbJournal,
+  isEnvEntry,
   type Journal,
   type JournalContents,
   type JournalEntry,
+  type JournalRecord,
   type JournalSnapshot,
   type JournalSnapshotDoc,
+  journalDatabaseName,
   memoryJournal,
   requestPersistentStorage,
+  vfsKey,
 } from "./journal.ts";

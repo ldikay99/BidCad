@@ -7,12 +7,14 @@
 //!   `{ type: "response", id, ok | err, delta, bytes? }` with `bytes` (an `ArrayBuffer`) in the
 //!   transfer list;
 //! - `{ type: "canvas", canvas, gpu?, msaa? }`: the drawing canvas as an `OffscreenCanvas`
-//!   (transferred once); the renderer draws into it (`gpu: "webgl"` forces WebGL2, `msaa: false`
-//!   turns multisampling off).
+//!   (transferred once); the renderer draws into it (`gpu: "webgl"` forces WebGL2; `"webgpu"` and
+//!   `"auto"` prefer WebGPU; `msaa: 1` or `false` turns multisampling off, `4` keeps it).
 //!
 //! The renderer draws on the worker's animation frames, only while something changed (a
 //! request, a pointer move, a pending rebuild); a slow timer moves on a GPU connection that waits
-//! for a retry or notices a lost device.
+//! for a retry or notices a lost device, and posts `{ type: "frame", ...stats }` when frames were
+//! drawn since its last tick (at most four a second). GPU connection changes post
+//! `{ type: "gpu", state, backend?, adapter?, format?, samples?, message? }`.
 //!
 //! Files the engine delivers (SAVE, PLOT) follow the response as `{ type: "deliver", name, mime,
 //! bytes }`. While an LISP routine runs, the worker pumps it every animation frame and posts
@@ -40,6 +42,17 @@ thread_local! {
     static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
     /// The slow GPU timer runs.
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
+    /// Frames drawn when the last `frame` event was posted.
+    static POSTED_FRAMES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Bytes of the engine's wasm memory (0 when it can't be read).
+fn heap_bytes() -> f64 {
+    wasm_bindgen::memory()
+        .dyn_into::<js_sys::WebAssembly::Memory>()
+        .ok()
+        .and_then(|m| m.buffer().dyn_into::<js_sys::ArrayBuffer>().ok())
+        .map_or(0.0, |b| f64::from(b.byte_length()))
 }
 
 fn serializer() -> serde_wasm_bindgen::Serializer {
@@ -172,7 +185,8 @@ impl Engine {
     /// WebGL2.
     #[wasm_bindgen(js_name = configureGpu)]
     pub fn configure_gpu(&mut self, webgl: bool, msaa: bool) {
-        self.facade.renderer.configure(webgl, msaa);
+        let choice = if webgl { bidcad_render_gpu::BackendChoice::WebGl } else { bidcad_render_gpu::BackendChoice::Auto };
+        self.facade.renderer.configure(choice, msaa);
     }
 
     /// The renderer is connected to a GPU.
@@ -218,6 +232,7 @@ impl Engine {
         set("uploadBytes", JsValue::from_f64(s.upload_bytes as f64))?;
         set("prims", JsValue::from_f64(s.prims as f64))?;
         set("verts", JsValue::from_f64(s.verts as f64))?;
+        set("heapBytes", JsValue::from_f64(heap_bytes()))?;
         if let Some(i) = &r.info {
             set("backend", JsValue::from_str(i.backend))?;
             set("adapter", JsValue::from_str(&i.adapter))?;
@@ -285,9 +300,10 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
         match js_sys::Reflect::get(&data, &JsValue::from_str("canvas")).ok().and_then(|c| c.dyn_into::<web_sys::OffscreenCanvas>().ok()) {
             Some(c) => {
                 let field = |k: &str| js_sys::Reflect::get(&data, &JsValue::from_str(k)).ok();
-                let webgl = field("gpu").and_then(|v| v.as_string()).is_some_and(|g| g.eq_ignore_ascii_case("webgl"));
-                let msaa = field("msaa").and_then(|v| v.as_bool()).unwrap_or(true);
-                e.configure_gpu(webgl, msaa);
+                let choice = crate::render::backend_choice(field("gpu").and_then(|v| v.as_string()).as_deref());
+                let msaa = field("msaa");
+                let msaa = crate::render::msaa_wanted(msaa.as_ref().and_then(JsValue::as_f64), msaa.as_ref().and_then(JsValue::as_bool));
+                e.facade.renderer.configure(choice, msaa);
                 e.attach_canvas(c);
             }
             None => post_error(scope, "a `canvas` message without an OffscreenCanvas"),
@@ -326,13 +342,31 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
     }
 }
 
-/// Post the renderer's notes (GPU connected, lost, failed) to the main thread's log.
+/// Post the renderer's notes (GPU connected, lost, failed) to the main thread's log, and its
+/// connection changes as `gpu` events.
 fn post_notes(scope: &DedicatedWorkerGlobalScope, e: &mut Engine) {
     for n in std::mem::take(&mut e.facade.renderer.notes) {
         let level = if n.contains("lost") || n.contains("failed") { bidcad_protocol::LogLevel::Warn } else { bidcad_protocol::LogLevel::Info };
         if let Ok(msg) = to_js(&WorkerMessage::Log { level, message: n }) {
             post(scope, &msg);
         }
+    }
+    for g in std::mem::take(&mut e.facade.renderer.events) {
+        if let Ok(msg) = to_js(&WorkerMessage::Gpu(g)) {
+            post(scope, &msg);
+        }
+    }
+}
+
+/// Post a `frame` event when frames were drawn since the last one.
+fn post_frame_stats(scope: &DedicatedWorkerGlobalScope, e: &Engine) {
+    let stats = &e.facade.renderer.scene.stats;
+    if stats.frames == POSTED_FRAMES.with(Cell::get) {
+        return;
+    }
+    POSTED_FRAMES.with(|f| f.set(stats.frames));
+    if let Ok(msg) = to_js(&WorkerMessage::Frame(crate::render::frame_stats(stats, heap_bytes()))) {
+        post(scope, &msg);
     }
 }
 
@@ -372,6 +406,9 @@ fn start_poll_timer(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engi
     let (s2, e2) = (scope.clone(), Rc::downgrade(engine));
     let tick = Closure::<dyn FnMut()>::new(move || {
         let Some(engine) = e2.upgrade() else { return };
+        if let Ok(e) = engine.try_borrow() {
+            post_frame_stats(&s2, &e);
+        }
         let due = engine.try_borrow().is_ok_and(|e| e.facade.renderer.needs_poll() || e.facade.renderer.lost_pending() || e.wants_frame());
         if due {
             if let Ok(mut e) = engine.try_borrow_mut() {

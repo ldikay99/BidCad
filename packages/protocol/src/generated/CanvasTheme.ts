@@ -3,4 +3,25 @@
 /**
  * Colours the canvas draws its overlays with (CSS colours, from the UI's design tokens).
  */
-export type CanvasTheme = { background: string, gridMinor: string, gridMajor: string, axisX: string, axisY: string, selection: string, hover: string, grip: string, gripHot: string, snap: string, crosshair: string, };
+export type CanvasTheme = { background: string, gridMinor: string, gridMajor: string, axisX: string, axisY: string, selection: string, hover: string, grip: string, gripHot: string, snap: string, crosshair: string, 
+/**
+ * The sheet of a layout. The fields below are optional: absent (or not a colour), the
+ * renderer keeps its own colour for the background's lightness.
+ */
+paper?: string, 
+/**
+ * Around the sheet of a layout.
+ */
+paperSurround?: string, 
+/**
+ * The outline of a window selection (dragged left to right).
+ */
+windowStroke?: string, 
+/**
+ * The outline of a crossing selection (dragged right to left).
+ */
+crossingStroke?: string, 
+/**
+ * A grip under the cursor.
+ */
+gripHover?: string, };

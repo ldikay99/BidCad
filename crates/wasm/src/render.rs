@@ -91,7 +91,58 @@ pub fn theme_from(t: &CanvasTheme) -> Theme {
     ] {
         theme.set(name, css);
     }
+    for (name, css) in [
+        ("paper", &t.paper),
+        ("paperSurround", &t.paper_surround),
+        ("windowStroke", &t.window_stroke),
+        ("crossingStroke", &t.crossing_stroke),
+        ("gripHover", &t.grip_hover),
+    ] {
+        if let Some(css) = css {
+            theme.set(name, css);
+        }
+    }
     theme
+}
+
+/// The backend a `canvas` message asks for: `"webgl"` (or `"webgl2"`) forces WebGL2; `"webgpu"`,
+/// `"auto"` or nothing prefer WebGPU and fall back to WebGL2 (the renderer has no WebGPU-only
+/// mode: a browser without it still gets a canvas).
+pub fn backend_choice(gpu: Option<&str>) -> bidcad_render_gpu::BackendChoice {
+    match gpu.map(|g| g.trim().to_ascii_lowercase()) {
+        Some(g) if g == "webgl" || g == "webgl2" => bidcad_render_gpu::BackendChoice::WebGl,
+        _ => bidcad_render_gpu::BackendChoice::Auto,
+    }
+}
+
+/// Whether a `canvas` message asks for multisampling: `msaa: 1` (or `false`) turns it off;
+/// `4`, `true` or nothing keep it on (when the adapter supports it).
+pub fn msaa_wanted(samples: Option<f64>, flag: Option<bool>) -> bool {
+    match (samples, flag) {
+        (Some(n), _) => n != 1.0,
+        (None, Some(f)) => f,
+        (None, None) => true,
+    }
+}
+
+/// The renderer's statistics as the `frame` event carries them.
+pub fn frame_stats(s: &bidcad_render_gpu::FrameStats, heap_bytes: f64) -> bidcad_protocol::FrameStats {
+    // Counters reach JS as numbers: exact up to 2^53, far beyond any session.
+    let n = |v: u64| v as f64;
+    bidcad_protocol::FrameStats {
+        frames: n(s.frames),
+        list_builds: n(s.list_builds),
+        build_ms: s.build_ms,
+        mesh_builds: n(s.mesh_builds),
+        mesh_ms: s.mesh_ms,
+        prepare_ms: s.prepare_ms,
+        upload_ms: s.upload_ms,
+        encode_ms: s.encode_ms,
+        upload_bytes: n(s.upload_bytes),
+        prims: n(s.prims),
+        verts: n(s.verts),
+        heap_bytes: if heap_bytes.is_finite() { heap_bytes.max(0.0) } else { 0.0 },
+    }
 }
 
 /// A renderer that draws nothing: keeps the canvas and counts what it was told.
@@ -138,7 +189,7 @@ mod gpu {
     use std::rc::Rc;
 
     use bidcad_engine::Session;
-    use bidcad_protocol::CanvasTheme;
+    use bidcad_protocol::{CanvasTheme, GpuState, GpuStatus};
     use bidcad_render_gpu::recovery::{Plan, Recovery};
     use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Presented, RenderError, Scene};
     use wasm_bindgen::JsCast;
@@ -170,6 +221,8 @@ mod gpu {
         pub last_error: Option<String>,
         /// Messages for the main thread's log (connections, losses).
         pub notes: Vec<String>,
+        /// Connection changes for the main thread's `gpu` events, oldest first.
+        pub events: Vec<GpuStatus>,
     }
 
     impl Default for GpuRenderer {
@@ -187,6 +240,7 @@ mod gpu {
                 info: None,
                 last_error: None,
                 notes: Vec::new(),
+                events: Vec::new(),
             }
         }
     }
@@ -225,12 +279,34 @@ mod gpu {
             self.canvas.is_some() && self.gpu.is_none() && !self.in_flight && self.device_size().is_some()
         }
 
-        /// Force WebGL2 (`gpu: "webgl"` in the canvas message) and/or turn MSAA off.
-        pub fn configure(&mut self, webgl: bool, msaa: bool) {
-            if webgl {
-                self.recovery = Recovery::new(BackendChoice::WebGl);
-            }
+        /// The backend to prefer (`gpu: "webgl"` in the canvas message forces WebGL2) and
+        /// whether to multisample.
+        pub fn configure(&mut self, choice: BackendChoice, msaa: bool) {
+            self.recovery = Recovery::new(choice);
             self.msaa = msaa;
+        }
+
+        /// The connection as the `gpu` event reports it.
+        pub fn status(&self, state: GpuState, message: Option<String>) -> GpuStatus {
+            let info = self.info.as_ref().filter(|_| state == GpuState::Ready);
+            GpuStatus {
+                state,
+                backend: info.map(|i| i.backend.to_string()),
+                adapter: info.map(|i| i.adapter.clone()),
+                format: info.map(|i| i.format.clone()),
+                samples: info.map(|i| i.samples),
+                message,
+            }
+        }
+
+        fn event(&mut self, state: GpuState, message: Option<String>) {
+            /// Most events kept until the worker posts them.
+            const MAX_EVENTS: usize = 64;
+            if self.events.len() >= MAX_EVENTS {
+                self.events.remove(0);
+            }
+            let e = self.status(state, message);
+            self.events.push(e);
         }
 
         /// Destroy the device (test hook): the next frames recover.
@@ -266,6 +342,7 @@ mod gpu {
             let slot = Rc::clone(&self.connecting);
             let msaa = self.msaa;
             self.in_flight = true;
+            self.event(GpuState::Connecting, None);
             wasm_bindgen_futures::spawn_local(async move {
                 let target = move || bidcad_render_gpu::wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone());
                 let r = bidcad_render_gpu::connect(&target, choice, size, msaa).await;
@@ -278,6 +355,7 @@ mod gpu {
         fn lost(&mut self, now: f64, why: &str) {
             if self.gpu.take().is_some() {
                 self.notes.push(format!("GPU device lost ({why}); reconnecting"));
+                self.event(GpuState::Lost, Some(why.to_string()));
                 self.recovery.lost(now);
                 self.scene.invalidate_gpu();
             }
@@ -298,10 +376,12 @@ mod gpu {
                         self.context_lost.set(false);
                         self.scene.invalidate_gpu();
                         self.apply_size();
+                        self.event(GpuState::Ready, None);
                     }
                     Err(e) => {
                         self.last_error = Some(e.to_string());
                         self.notes.push(format!("GPU connection failed: {e}"));
+                        self.event(GpuState::Failed, Some(e.to_string()));
                         self.recovery.failed(now);
                     }
                 }

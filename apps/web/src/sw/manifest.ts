@@ -9,23 +9,6 @@ export interface BuiltFile {
 }
 
 /** Scripts of other writing systems: a font file that names one of these is not part of the Latin set. */
-const OTHER_SCRIPTS = [
-  "latin-ext",
-  "cyrillic",
-  "greek",
-  "vietnamese",
-  "arabic",
-  "hebrew",
-  "thai",
-  "devanagari",
-  "cjk",
-  "hangul",
-  "japanese",
-  "korean",
-  "chinese",
-  "symbols",
-  "emoji",
-];
 
 /** Files the worker never keeps: itself, source maps and anything that is not part of the shipped app. */
 function excluded(path: string): boolean {
@@ -37,11 +20,21 @@ function excluded(path: string): boolean {
   );
 }
 
-/** A font of the Latin set: below `fonts/`, and not named after another script. */
+/**
+ * Fonts precached for offline use: only the startup set the engine registers on every start (the regular
+ * sans, serif and mono faces, marked `startup` in engine-client's `BUNDLED_FONTS`). Every other font
+ * (other faces, other scripts, CJK) is fetched when a drawing needs it and cached at runtime.
+ */
+export const STARTUP_FONTS: readonly string[] = [
+  "LiberationSans-Regular.ttf",
+  "LiberationSerif-Regular.ttf",
+  "LiberationMono-Regular.ttf",
+];
+
+/** A font of the startup set: directly below `fonts/` and listed in `STARTUP_FONTS`. */
 export function isLatinFont(path: string): boolean {
   if (!path.startsWith("fonts/")) return false;
-  const name = path.slice("fonts/".length).toLowerCase();
-  return !OTHER_SCRIPTS.some((script) => name.includes(script));
+  return STARTUP_FONTS.includes(path.slice("fonts/".length));
 }
 
 /** The URL a built file is served at. `index.html` is the shell, served at `/`. */

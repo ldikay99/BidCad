@@ -20,6 +20,8 @@ test-hooks = []
 
 [dependencies]
 bidcad-engine = { workspace = true }
+# The font registry the host feeds (`fonts.register`) and asks about (`fonts.needs`).
+bidcad-fonts = { workspace = true }
 bidcad-io = { workspace = true }
 bidcad-protocol = { workspace = true }
 bidcad-render-gpu = { workspace = true }

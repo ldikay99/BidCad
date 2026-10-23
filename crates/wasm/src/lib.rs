@@ -15,6 +15,7 @@
 
 mod ext;
 mod facade;
+pub mod fonts;
 pub mod hooks;
 pub mod render;
 

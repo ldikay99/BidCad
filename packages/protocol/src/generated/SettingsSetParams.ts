@@ -6,4 +6,8 @@ export type SettingsSetParams = {
 /**
  * Settings to change, by the engine's names (keys of `SettingsInfo.all`).
  */
-values: JsonValue, theme?: CanvasTheme, };
+values: JsonValue, 
+/**
+ * Boxed: the theme is large and rarely sent.
+ */
+theme?: CanvasTheme, };

@@ -4,6 +4,12 @@ import { type RefObject, useEffect } from "react";
 import { useEngineSession, useEngineState } from "../engine/index.ts";
 import { useEffectiveTheme } from "./theme.ts";
 
+/** The colours every theme must send. */
+type RequiredField = {
+  [K in keyof CanvasTheme]-?: undefined extends CanvasTheme[K] ? never : K;
+}[keyof CanvasTheme];
+type OptionalField = Exclude<keyof CanvasTheme, RequiredField>;
+
 /** Which design token feeds each colour the canvas draws with. */
 const FIELDS = {
   background: "canvas",
@@ -17,14 +23,31 @@ const FIELDS = {
   gripHot: "grip-hot",
   snap: "snap",
   crosshair: "crosshair",
-} as const satisfies Record<keyof CanvasTheme, ColorTokenName>;
+} as const satisfies Record<RequiredField, ColorTokenName>;
+
+/**
+ * Colours the renderer has its own defaults for (layout paper, selection-window outlines, a hovered
+ * grip): sent when the theme defines the custom property, else the renderer keeps its default.
+ */
+const OPTIONAL_FIELDS = {
+  paper: "--bc-paper",
+  paperSurround: "--bc-paper-surround",
+  windowStroke: "--bc-window-stroke",
+  crossingStroke: "--bc-crossing-stroke",
+  gripHover: "--bc-grip-hover",
+} as const satisfies Record<OptionalField, `--bc-${string}`>;
 
 /** The canvas colours as the design tokens define them for `element` (the scope's theme in force). */
 export function readCanvasTheme(element: Element): CanvasTheme {
   const style = getComputedStyle(element);
   const read = (token: ColorTokenName) => style.getPropertyValue(cssVar(token)).trim();
-  const theme = {} as Record<keyof CanvasTheme, string>;
-  for (const field of Object.keys(FIELDS) as Array<keyof CanvasTheme>) theme[field] = read(FIELDS[field]);
+  const required = {} as Record<RequiredField, string>;
+  for (const field of Object.keys(FIELDS) as RequiredField[]) required[field] = read(FIELDS[field]);
+  const theme: CanvasTheme = required;
+  for (const field of Object.keys(OPTIONAL_FIELDS) as OptionalField[]) {
+    const value = style.getPropertyValue(OPTIONAL_FIELDS[field]).trim();
+    if (value !== "") theme[field] = value;
+  }
   return theme;
 }
 

@@ -5,6 +5,7 @@ import {
   type DeliverEvent,
   type EngineApi,
   EngineCrashed,
+  type FontLoader,
   type Input,
   type JsonValue,
   type Method,
@@ -15,6 +16,7 @@ import {
 } from "@bidcad/engine-client";
 import type { HostBridge } from "../host/index.ts";
 import { type CursorStore, createCursorStore } from "./cursor.ts";
+import { startFonts } from "./fonts.ts";
 import {
   activeDocument,
   addNotice,
@@ -78,6 +80,8 @@ export class EngineSession {
   readonly localFiles: boolean;
   callbacks: SessionCallbacks = {};
   #engine: EngineApi | null = null;
+  /** Registers the bundled fonts the drawings need (see `fonts.ts`). */
+  #fonts: FontLoader | null = null;
   #generation = 0;
   #unsubscribe: Array<() => void> = [];
   #queue: Promise<unknown> = Promise.resolve();
@@ -97,6 +101,11 @@ export class EngineSession {
 
   get engine(): EngineApi | null {
     return this.#engine;
+  }
+
+  /** The font loader of the running engine (its manifest lists the bundled families). */
+  get fonts(): FontLoader | null {
+    return this.#fonts;
   }
 
   // ---------------- lifecycle ----------------
@@ -128,6 +137,7 @@ export class EngineSession {
       engine.onRecovered((e) => this.#onRecovered(e)),
       engine.onDeliver((e) => this.callbacks.onDeliver?.(e)),
     ];
+    this.#fonts = startFonts(engine);
     engine.ready.then(
       async () => {
         if (generation !== this.#generation) return;
@@ -145,6 +155,8 @@ export class EngineSession {
   stop(): void {
     this.#generation += 1;
     for (const u of this.#unsubscribe.splice(0)) u();
+    this.#fonts?.stop();
+    this.#fonts = null;
     this.#engine?.terminate();
     this.#engine = null;
     this.#queue = Promise.resolve();

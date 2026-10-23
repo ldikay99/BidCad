@@ -41,8 +41,8 @@ Phase 0 — Foundations, environment, governance.
 - [x] P2.5 WASM build pipeline (`cargo xtask wasm`, wasm-bindgen, wasm-opt, dev reload) — `devops-engineer` (sonnet) · done 2026-10-22
 - [x] P2.6 `packages/engine-client` (worker, typed RPC, crash respawn) — `wasm-bridge-engineer` (opus) · done 2026-10-22
 - [x] P2.7 Virtual filesystem for the engine — `rust-core-engineer` (opus) · done 2026-10-22
-- [ ] P2.8 Browser font registry + bundled open fonts + name mapping — `wasm-bridge-engineer` (opus)
-- [ ] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet)
+- [x] P2.8 Browser font registry + bundled open fonts + name mapping — `wasm-bridge-engineer` (opus) · done 2026-10-22
+- [x] P2.9 wasm-bindgen-test + Vitest browser tests for the facade/client — `test-engineer` (sonnet) · done 2026-10-22
 
 ## Phase 3 — GPU renderer in the worker
 - [x] P3.1 `bidcad-render-gpu` crate (MeshData, build_mesh, WGSL) — `gpu-renderer-engineer` (opus) · done 2026-10-22

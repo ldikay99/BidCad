@@ -1,6 +1,11 @@
 import {
   type Committed,
   type ErrorInfo,
+  type ExtMethod,
+  type ExtRequest,
+  type ExtResults,
+  type FrameStats,
+  type GpuStatus,
   type Hello,
   type JsonValue,
   type Method,
@@ -13,12 +18,14 @@ import {
   type WorkerMessage,
 } from "@bidcad/protocol";
 import { type CrashReason, EngineCrashed, EngineError, ProtocolMismatch, RequestAborted } from "./errors.ts";
+import { claimInstance, defaultInstanceBase, type InstanceClaim } from "./instance.ts";
 import {
   indexedDbJournal,
   type Journal,
   type JournalContents,
   type JournalEntry,
   type JournalSnapshot,
+  journalDatabaseName,
   requestPersistentStorage,
 } from "./journal.ts";
 
@@ -32,9 +39,26 @@ export type CallArgs<M extends Method> =
     ? [params?: undefined, options?: CallOptions]
     : [params: ParamsOf<M>, options?: CallOptions];
 
+/** The params an added method (`registry.fonts`, `fonts.*`, `vfs.*`) takes. */
+export type ExtParamsOf<M extends ExtMethod> =
+  Extract<ExtRequest, { method: M }> extends { params: infer P } ? P : undefined;
+
+/** `ext`'s arguments after the method. */
+export type ExtCallArgs<M extends ExtMethod> =
+  ExtParamsOf<M> extends undefined
+    ? [params?: undefined, options?: CallOptions]
+    : [params: ExtParamsOf<M>, options?: CallOptions];
+
 /** A successful answer: the result, the delta (already given to `onDelta` listeners) and any file. */
 export interface Reply<M extends Method> {
   value: ResultOf<M>;
+  delta: StateDelta;
+  bytes?: ArrayBuffer;
+}
+
+/** A successful answer to an added method; its result type comes from `ExtResults`. */
+export interface ExtReply<M extends ExtMethod> {
+  value: ExtResults[M];
   delta: StateDelta;
   bytes?: ArrayBuffer;
 }
@@ -44,6 +68,24 @@ export interface CallOptions {
   bytes?: ArrayBuffer;
   /** Give up waiting (the request still runs in the engine; its delta is still applied). */
   signal?: AbortSignal;
+}
+
+/** How the renderer uses the canvas. */
+export interface CanvasOptions {
+  /** `webgl` forces WebGL2; `webgpu` and `auto` (default) prefer WebGPU and fall back to WebGL2. */
+  gpu?: "auto" | "webgpu" | "webgl";
+  /** Multisampling: 4 (default, when the adapter supports it) or 1 (off). */
+  msaa?: 1 | 4;
+}
+
+export interface RegisterFontOptions {
+  /** Other names text styles may use for the font (`arial.ttf`, `Helvetica`). */
+  aliases?: readonly string[];
+  /**
+   * Where the bytes were fetched from: the recovery journal keeps this URL instead of a copy of the
+   * bytes (bundled fonts). Without it the journal keeps a copy (local or uploaded fonts).
+   */
+  url?: string;
 }
 
 export interface CrashEvent {
@@ -75,6 +117,16 @@ export interface EngineOptions {
   workerUrl?: string | URL;
   /** The recovery journal: an IndexedDB journal by default; `false` turns recovery off. */
   journal?: Journal | false;
+  /**
+   * What keeps this engine's journal apart from other engines' (two workbenches on a page, the same
+   * page in two tabs): the default IndexedDB journal is named after it. Default: one id per standalone
+   * page (its path). While another engine of this page or another tab runs under the same id, this
+   * one gets `<id>#2` (then `#3`, …); a crashed tab holds nothing, so a reload finds its journal.
+   * Hosts pass their own (for example one per drawing).
+   */
+  instanceId?: string;
+  /** How `attachCanvas` sets up the renderer unless it is given options of its own. */
+  canvas?: CanvasOptions;
   /** Snapshot after this many committed commands (default 50)… */
   snapshotEvery?: number;
   /** …or this many milliseconds after the first unsnapshotted one (default 120 000). */
@@ -91,9 +143,10 @@ export interface EngineOptions {
 }
 
 type Listener<T> = (e: T) => void;
+type AnyMethod = Method | ExtMethod;
 
 interface Pending {
-  method: Method;
+  method: AnyMethod;
   resolve: (r: { response: Response; bytes?: ArrayBuffer }) => void;
   reject: (e: Error) => void;
   budget: number;
@@ -110,6 +163,10 @@ const LONG: ReadonlySet<string> = new Set([
   "cmd.start",
   "cmd.input",
   "journal.replay",
+  "fonts.register",
+  "fonts.needs",
+  "vfs.put",
+  "vfs.get",
 ]);
 
 const MAX_RESPAWNS = 3;
@@ -134,6 +191,17 @@ function on<T>(listeners: Set<Listener<T>>, l: Listener<T>): () => void {
   return () => listeners.delete(l);
 }
 
+/** The fields of a `frame` message without its tag. */
+function frameStats(m: { type: "frame" } & FrameStats): FrameStats {
+  const { type: _type, ...stats } = m;
+  return stats;
+}
+
+function gpuStatus(m: { type: "gpu" } & GpuStatus): GpuStatus {
+  const { type: _type, ...status } = m;
+  return status;
+}
+
 /**
  * The engine worker as a typed client. Requests run in order; every answer carries a
  * `StateDelta`, which also goes to `onDelta` listeners (whether the request succeeded or not).
@@ -143,7 +211,8 @@ export class EngineClient {
     Pick<EngineOptions, "snapshotEvery" | "snapshotAfterMs" | "timeoutMs" | "respawn">
   > &
     EngineOptions;
-  readonly #journal: Journal | null;
+  #journal: Journal | null;
+  #claim: InstanceClaim | null = null;
   #worker: Worker | null = null;
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
@@ -152,6 +221,7 @@ export class EngineClient {
   #hello: Hello | null = null;
   #closed = false;
   #crashes: number[] = [];
+  #gpu: GpuStatus | null = null;
 
   // Journal state.
   #seq = 0;
@@ -171,6 +241,8 @@ export class EngineClient {
   readonly #recovered = new Set<Listener<RecoveredEvent>>();
   readonly #deliveries = new Set<Listener<DeliverEvent>>();
   readonly #logs = new Set<Listener<{ level: string; message: string }>>();
+  readonly #frames = new Set<Listener<FrameStats>>();
+  readonly #gpus = new Set<Listener<GpuStatus>>();
 
   /** Whether the browser granted persistent storage for the journal. */
   readonly storagePersisted: Promise<boolean>;
@@ -183,9 +255,10 @@ export class EngineClient {
       respawn: true,
       ...options,
     };
-    this.#journal = options.journal === false ? null : (options.journal ?? indexedDbJournal());
+    // The default journal is opened once this instance's id is claimed (`#startJournal`).
+    this.#journal = options.journal === false || options.journal === undefined ? null : options.journal;
     this.storagePersisted =
-      this.#journal && options.journal === undefined ? requestPersistentStorage() : Promise.resolve(false);
+      options.journal === undefined ? requestPersistentStorage() : Promise.resolve(false);
     this.#up = this.#spawn().then(async (hello) => {
       await this.#startJournal();
       return hello;
@@ -204,6 +277,16 @@ export class EngineClient {
     return this.#leftover !== null;
   }
 
+  /** The id this engine's default journal is kept under, once claimed (`null` before, or without one). */
+  get instanceId(): string | null {
+    return this.#claim?.id ?? null;
+  }
+
+  /** The renderer's GPU connection as last reported (`null` before a canvas is attached). */
+  get gpu(): GpuStatus | null {
+    return this.#gpu;
+  }
+
   onDelta(l: Listener<StateDelta>): () => void {
     return on(this.#deltas, l);
   }
@@ -219,27 +302,40 @@ export class EngineClient {
   onLog(l: Listener<{ level: string; message: string }>): () => void {
     return on(this.#logs, l);
   }
+  /** Renderer statistics, at most a few times a second while frames are drawn. */
+  onFrame(l: Listener<FrameStats>): () => void {
+    return on(this.#frames, l);
+  }
+  /** The renderer's GPU connection changed (connecting, ready, lost, failed). */
+  onGpu(l: Listener<GpuStatus>): () => void {
+    return on(this.#gpus, l);
+  }
 
   /** Send a request; resolves with its result or rejects with `EngineError`/`EngineCrashed`. */
   async call<M extends Method>(method: M, ...args: CallArgs<M>): Promise<Reply<M>> {
     const [params, opts] = args;
-    // Wait for the engine; a crash during a restart starts another restart: wait for that one.
-    let up = this.#up;
-    for (;;) {
-      try {
-        await up;
-        break;
-      } catch (e) {
-        if (up === this.#up) throw e;
-        up = this.#up;
-      }
-    }
-    return this.#send(method, params, opts);
+    await this.#waitUp();
+    const r = await this.#send(method, params, opts, this.#entryFor(method, params, opts?.bytes));
+    return { ...r, value: r.value as ResultOf<M> };
+  }
+
+  /** Send a request of the added methods (fonts, virtual filesystem); typed by `ExtResults`. */
+  async ext<M extends ExtMethod>(method: M, ...args: ExtCallArgs<M>): Promise<ExtReply<M>> {
+    const [params, opts] = args;
+    await this.#waitUp();
+    const r = await this.#send(method, params, opts, this.#entryFor(method, params, opts?.bytes));
+    return { ...r, value: r.value as ExtResults[M] };
   }
 
   /** Transfer the drawing canvas to the engine (once per worker; after a crash, a new one). */
-  attachCanvas(canvas: OffscreenCanvas): void {
-    this.#worker?.postMessage({ type: "canvas", canvas }, [canvas]);
+  attachCanvas(canvas: OffscreenCanvas, options: CanvasOptions | undefined = this.#options.canvas): void {
+    const message: { type: "canvas"; canvas: OffscreenCanvas; gpu?: string; msaa?: number } = {
+      type: "canvas",
+      canvas,
+    };
+    if (options?.gpu !== undefined) message.gpu = options.gpu;
+    if (options?.msaa !== undefined) message.msaa = options.msaa;
+    this.#worker?.postMessage(message, [canvas]);
   }
 
   /** Stop the engine for good. */
@@ -247,6 +343,7 @@ export class EngineClient {
     this.#closed = true;
     this.#kill(new EngineCrashed("terminated", "The engine was shut down."));
     this.#journal?.close();
+    this.#claim?.release();
   }
 
   // ---------------- typed helpers ----------------
@@ -282,6 +379,53 @@ export class EngineClient {
     return this.call("engine.hello");
   }
 
+  /** The fonts text styles can use (`registry.fonts`). */
+  fontList() {
+    return this.ext("registry.fonts");
+  }
+  /**
+   * Register a TrueType/OpenType font for every drawing (`fonts.register`); `bytes` is transferred.
+   * The open drawings are redrawn with it.
+   */
+  registerFont(name: string, bytes: ArrayBuffer, options: RegisterFontOptions = {}) {
+    const aliases = [...(options.aliases ?? [])];
+    return this.#waitUp().then(() => {
+      let entry: JournalEntry | undefined;
+      if (this.#journaling && !this.#recovering) {
+        entry =
+          options.url !== undefined
+            ? { kind: "font", name, aliases, url: options.url }
+            : { kind: "font", name, aliases, bytes: bytes.slice(0) };
+      }
+      return this.#send("fonts.register", { name, aliases }, { bytes }, entry).then((r) => ({
+        ...r,
+        value: r.value as ExtResults["fonts.register"],
+      }));
+    });
+  }
+  /** What the open drawings' text needs that no registered font provides (`fonts.needs`). */
+  fontNeeds() {
+    return this.ext("fonts.needs");
+  }
+  /** Mount a file in the engine's virtual filesystem; `bytes` is transferred. */
+  vfsPut(path: string, bytes: ArrayBuffer) {
+    return this.ext("vfs.put", { path }, { bytes });
+  }
+  /** A mounted file: its contents are `reply.bytes`. */
+  vfsGet(path: string) {
+    return this.ext("vfs.get", { path });
+  }
+  vfsList(dir?: string, recursive = false) {
+    return this.ext("vfs.list", dir === undefined ? { recursive } : { dir, recursive });
+  }
+  /** Remove a file, or a folder with everything in it. */
+  vfsRemove(path: string) {
+    return this.ext("vfs.remove", { path });
+  }
+  vfsMkdir(path: string) {
+    return this.ext("vfs.mkdir", { path });
+  }
+
   /** Test builds only: trap the engine on purpose. */
   crashForTest(): Promise<unknown> {
     return this.call("debug.crash").catch((e: unknown) => e);
@@ -305,6 +449,110 @@ export class EngineClient {
     this.#journaling = this.#journal !== null;
   }
 
+  // ---------------- requests ----------------
+
+  /** Wait for the engine; a crash during a restart starts another restart: wait for that one. */
+  async #waitUp(): Promise<void> {
+    let up = this.#up;
+    for (;;) {
+      try {
+        await up;
+        return;
+      } catch (e) {
+        if (up === this.#up) throw e;
+        up = this.#up;
+      }
+    }
+  }
+
+  /**
+   * What the journal records for a request once it succeeds (copies of transferred files are made
+   * here, before the transfer detaches them). `undefined`: nothing.
+   */
+  #entryFor(method: AnyMethod, params: unknown, bytes: ArrayBuffer | undefined): JournalEntry | undefined {
+    if (!this.#journaling || this.#recovering) return undefined;
+    const p = (params ?? {}) as { name?: string; title?: string; path?: string; aliases?: string[] };
+    switch (method) {
+      case "doc.open": {
+        if (!bytes || p.name === undefined) return undefined;
+        const entry: JournalEntry = { kind: "open", name: p.name, bytes: bytes.slice(0) };
+        if (p.title !== undefined) entry.title = p.title;
+        return entry;
+      }
+      case "fonts.register":
+        return bytes && p.name !== undefined
+          ? { kind: "font", name: p.name, aliases: [...(p.aliases ?? [])], bytes: bytes.slice(0) }
+          : undefined;
+      case "vfs.put":
+        return bytes && p.path !== undefined
+          ? { kind: "vfsPut", path: p.path, bytes: bytes.slice(0) }
+          : undefined;
+      case "vfs.remove":
+        return p.path !== undefined ? { kind: "vfsRemove", path: p.path } : undefined;
+      case "vfs.mkdir":
+        return p.path !== undefined ? { kind: "vfsMkdir", path: p.path } : undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  #send(
+    method: AnyMethod,
+    params: unknown,
+    opts?: CallOptions,
+    entry?: JournalEntry,
+  ): Promise<{ value: unknown; delta: StateDelta; bytes?: ArrayBuffer }> {
+    const worker = this.#worker;
+    if (this.#closed || !worker)
+      return Promise.reject(new EngineCrashed("terminated", "The engine is not running."));
+    const id = this.#nextId++;
+    const message: Record<string, unknown> = { id, method };
+    if (params !== undefined) message.params = params;
+    if (opts?.bytes) message.bytes = opts.bytes;
+    return new Promise((resolve, reject) => {
+      const budget = LONG.has(method) ? this.#options.timeoutMs : Math.min(this.#options.timeoutMs, 15_000);
+      const onAbort = () => reject(new RequestAborted(`${method} was aborted`));
+      if (opts?.signal) {
+        if (opts.signal.aborted) {
+          onAbort();
+          return;
+        }
+        opts.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      this.#pending.set(id, {
+        method,
+        budget,
+        reject: (e) => {
+          opts?.signal?.removeEventListener("abort", onAbort);
+          reject(e);
+        },
+        resolve: ({ response, bytes }) => {
+          opts?.signal?.removeEventListener("abort", onAbort);
+          if (response.err) {
+            reject(new EngineError(response.err, response.delta));
+            return;
+          }
+          // The journal keeps what the request changed outside the drawings' own records.
+          if (entry && !this.#recovering) this.#append(entry);
+          const reply: { value: unknown; delta: StateDelta; bytes?: ArrayBuffer } = {
+            value: resultValue(response.ok),
+            delta: response.delta,
+          };
+          if (bytes) reply.bytes = bytes;
+          resolve(reply);
+        },
+      });
+      try {
+        worker.postMessage(message, opts?.bytes ? [opts.bytes] : []);
+      } catch (e) {
+        this.#pending.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+        return;
+      }
+      if (this.#pending.size === 1) this.#armWatchdog();
+    });
+  }
+
   // ---------------- worker lifecycle ----------------
 
   #spawn(): Promise<Hello> {
@@ -317,6 +565,7 @@ export class EngineClient {
         ? new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name: "bidcad-engine" })
         : new Worker(custom, { type: "module", name: "bidcad-engine" });
     this.#worker = worker;
+    this.#gpu = null;
     return new Promise<Hello>((resolve, reject) => {
       const startup = setTimeout(() => {
         reject(new EngineCrashed("startup", "The engine did not start."));
@@ -374,7 +623,7 @@ export class EngineClient {
           ...(data.ok ? { ok: data.ok } : {}),
           ...(data.err ? { err: data.err } : {}),
         };
-        this.#afterResponse(p?.method, response, data.bytes);
+        this.#afterResponse(p?.method, response);
         if (p) p.resolve(data.bytes ? { response, bytes: data.bytes } : { response });
         break;
       }
@@ -390,67 +639,18 @@ export class EngineClient {
       case "log":
         emit(this.#logs, { level: data.level, message: data.message });
         break;
+      case "frame":
+        emit(this.#frames, frameStats(data));
+        break;
+      case "gpu": {
+        const status = gpuStatus(data);
+        this.#gpu = status;
+        emit(this.#gpus, status);
+        break;
+      }
       case "ready":
         break;
     }
-  }
-
-  #send<M extends Method>(method: M, params: unknown, opts?: CallOptions): Promise<Reply<M>> {
-    const worker = this.#worker;
-    if (this.#closed || !worker)
-      return Promise.reject(new EngineCrashed("terminated", "The engine is not running."));
-    const id = this.#nextId++;
-    const message: Record<string, unknown> = { id, method };
-    if (params !== undefined) message.params = params;
-    // The journal keeps its own copy of an opened file: the original is transferred.
-    let keep: ArrayBuffer | undefined;
-    if (opts?.bytes) {
-      if (method === "doc.open" && this.#journaling && !this.#recovering) keep = opts.bytes.slice(0);
-      message.bytes = opts.bytes;
-    }
-    return new Promise<Reply<M>>((resolve, reject) => {
-      const budget = LONG.has(method) ? this.#options.timeoutMs : Math.min(this.#options.timeoutMs, 15_000);
-      const onAbort = () => reject(new RequestAborted(`${method} was aborted`));
-      if (opts?.signal) {
-        if (opts.signal.aborted) {
-          onAbort();
-          return;
-        }
-        opts.signal.addEventListener("abort", onAbort, { once: true });
-      }
-      this.#pending.set(id, {
-        method,
-        budget,
-        reject: (e) => {
-          opts?.signal?.removeEventListener("abort", onAbort);
-          reject(e);
-        },
-        resolve: ({ response, bytes }) => {
-          opts?.signal?.removeEventListener("abort", onAbort);
-          if (response.err) {
-            reject(new EngineError(response.err, response.delta));
-            return;
-          }
-          if (keep && response.ok?.kind === "opened") {
-            const p = params as { name: string; title?: string };
-            const entry: JournalEntry = { kind: "open", name: p.name, bytes: keep };
-            if (p.title !== undefined) entry.title = p.title;
-            this.#append(entry);
-          }
-          const reply: Reply<M> = { value: resultValue(response.ok) as ResultOf<M>, delta: response.delta };
-          if (bytes) reply.bytes = bytes;
-          resolve(reply);
-        },
-      });
-      try {
-        worker.postMessage(message, opts?.bytes ? [opts.bytes] : []);
-      } catch (e) {
-        this.#pending.delete(id);
-        reject(e instanceof Error ? e : new Error(String(e)));
-        return;
-      }
-      if (this.#pending.size === 1) this.#armWatchdog();
-    });
   }
 
   /** The watchdog watches the oldest pending request (the one the worker is running). */
@@ -469,7 +669,7 @@ export class EngineClient {
     emit(this.#deltas, delta);
   }
 
-  #afterResponse(method: Method | undefined, response: Response, _bytes?: ArrayBuffer): void {
+  #afterResponse(method: AnyMethod | undefined, response: Response): void {
     this.#applyDelta(response.delta);
     if (this.#recovering || !this.#journaling) return;
     for (const record of response.delta.committed) {
@@ -512,18 +712,20 @@ export class EngineClient {
     this.#snapshotting = true;
     try {
       const reply = await this.#send("doc.snapshot", undefined);
+      const value = reply.value as ResultOf<"doc.snapshot">;
       // Every response before the snapshot's has been journaled by now (answers arrive in order).
       const at = this.#seq;
       const data = reply.bytes ?? new ArrayBuffer(0);
       const snap: JournalSnapshot = {
         at,
         time: Date.now(),
-        active: reply.value.active,
-        docs: reply.value.docs.map((d) => ({
+        active: value.active,
+        docs: value.docs.map((d) => ({
           name: d.name,
           title: d.title,
           dirty: d.dirty,
           bytes: data.slice(d.offset, d.offset + d.length),
+          ...(d.path !== undefined ? { path: d.path } : {}),
         })),
       };
       this.#journalChain = this.#journalChain.then(() => journal.writeSnapshot(snap)).catch(() => undefined);
@@ -538,6 +740,18 @@ export class EngineClient {
   }
 
   async #startJournal(): Promise<void> {
+    if (this.#options.journal === undefined && this.#journal === null && !this.#closed) {
+      try {
+        this.#claim = await claimInstance(this.#options.instanceId ?? defaultInstanceBase());
+        if (this.#closed) {
+          this.#claim.release();
+          return;
+        }
+        this.#journal = indexedDbJournal(journalDatabaseName(this.#claim.id));
+      } catch {
+        return;
+      }
+    }
     const journal = this.#journal;
     if (!journal) return;
     let contents: JournalContents;
@@ -546,8 +760,11 @@ export class EngineClient {
     } catch {
       return;
     }
-    this.#seq = contents.entries.reduce((m, e) => Math.max(m, e.seq), contents.snapshot?.at ?? 0);
-    const leftover = contents.snapshot !== null || contents.entries.length > 0;
+    this.#seq = [...contents.env, ...contents.entries].reduce(
+      (m, e) => Math.max(m, e.seq),
+      contents.snapshot?.at ?? 0,
+    );
+    const leftover = contents.snapshot !== null || contents.entries.length > 0 || contents.env.length > 0;
     if (leftover && this.#options.previousJournal !== "discard") {
       this.#leftover = contents;
       return;
@@ -602,12 +819,28 @@ export class EngineClient {
     return hello;
   }
 
-  /** Load the snapshot into the (fresh) engine and replay the entries after it. */
+  /**
+   * Bring the (fresh) engine back: the environment (fonts, mounted files) first, so the drawings
+   * find their xrefs and fonts; then the snapshot; then the entries after it, in order.
+   */
   async #restore(contents: JournalContents): Promise<RecoveredEvent> {
     this.#recovering = true;
     const skipped: string[] = [];
     let replayed = 0;
+    const replay = async (seq: number, entry: JournalEntry) => {
+      if ((this.#replayCrashes.get(seq) ?? 0) >= 2) {
+        skipped.push(entry.kind === "committed" ? nameOf(entry.record) : entry.kind);
+        return;
+      }
+      this.#replaying = seq;
+      await this.#replay(entry).catch((e: unknown) => {
+        if (e instanceof EngineCrashed) throw e;
+      });
+      this.#replaying = null;
+      replayed += 1;
+    };
     try {
+      for (const { seq, entry } of contents.env) await replay(seq, entry);
       const snap = contents.snapshot;
       if (snap) {
         // The fresh engine starts with an empty drawing; the snapshot replaces it.
@@ -615,7 +848,12 @@ export class EngineClient {
         for (const d of snap.docs) {
           await this.#send(
             "doc.open",
-            { name: d.name, title: d.title, restore: d.dirty },
+            {
+              name: d.name,
+              title: d.title,
+              restore: d.dirty,
+              ...(d.path !== undefined ? { path: d.path } : {}),
+            },
             { bytes: d.bytes.slice(0) },
           );
         }
@@ -625,16 +863,7 @@ export class EngineClient {
       }
       for (const { seq, entry } of contents.entries) {
         if (snap && seq <= snap.at) continue;
-        if ((this.#replayCrashes.get(seq) ?? 0) >= 2) {
-          skipped.push(entry.kind === "committed" ? nameOf(entry.record) : entry.kind);
-          continue;
-        }
-        this.#replaying = seq;
-        await this.#replay(entry).catch((e: unknown) => {
-          if (e instanceof EngineCrashed) throw e;
-        });
-        this.#replaying = null;
-        replayed += 1;
+        await replay(seq, entry);
       }
     } finally {
       this.#recovering = false;
@@ -643,7 +872,7 @@ export class EngineClient {
     return { replayed, skipped, needsCanvas: false };
   }
 
-  #replay(entry: JournalEntry): Promise<unknown> {
+  async #replay(entry: JournalEntry): Promise<unknown> {
     switch (entry.kind) {
       case "open": {
         const params =
@@ -659,6 +888,22 @@ export class EngineClient {
           "settings.set",
           entry.theme ? { values: entry.values, theme: entry.theme } : { values: entry.values },
         );
+      case "font": {
+        let bytes = entry.bytes?.slice(0);
+        if (!bytes && entry.url !== undefined) {
+          // A bundled font is fetched again (from the HTTP cache, normally); offline it stays out.
+          const r = await fetch(entry.url).catch(() => null);
+          if (r?.ok) bytes = await r.arrayBuffer();
+        }
+        if (!bytes) return undefined;
+        return this.#send("fonts.register", { name: entry.name, aliases: entry.aliases }, { bytes });
+      }
+      case "vfsPut":
+        return this.#send("vfs.put", { path: entry.path }, { bytes: entry.bytes.slice(0) });
+      case "vfsRemove":
+        return this.#send("vfs.remove", { path: entry.path });
+      case "vfsMkdir":
+        return this.#send("vfs.mkdir", { path: entry.path });
     }
   }
 }
@@ -680,12 +925,17 @@ export type EngineApi = Pick<
   EngineClient,
   | "ready"
   | "hasPreviousJournal"
+  | "instanceId"
+  | "gpu"
   | "onDelta"
   | "onCrash"
   | "onRecovered"
   | "onDeliver"
   | "onLog"
+  | "onFrame"
+  | "onGpu"
   | "call"
+  | "ext"
   | "attachCanvas"
   | "terminate"
   | "restoreFromJournal"
@@ -699,6 +949,14 @@ export type EngineApi = Pick<
   | "cancel"
   | "commands"
   | "hello"
+  | "fontList"
+  | "registerFont"
+  | "fontNeeds"
+  | "vfsPut"
+  | "vfsGet"
+  | "vfsList"
+  | "vfsRemove"
+  | "vfsMkdir"
 >;
 
 /** Start the engine worker. */

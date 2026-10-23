@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, TS};
 
 use crate::{
-    EXT_METHODS, Envelope, ExtEnvelope, ExtRequest, FontList, METHODS, PROTOCOL_VERSION, Request, Response, ResultValue, VfsFile, VfsListing,
-    VfsRemoved, WorkerMessage,
+    EXT_METHODS, Envelope, ExtEnvelope, ExtRequest, FontList, FontNeeds, FontRegistered, METHODS, PROTOCOL_VERSION, Request, Response, ResultValue,
+    VfsFile, VfsListing, VfsRemoved, WorkerMessage,
 };
 
 /// The first line of every generated file.
@@ -29,6 +29,8 @@ pub fn export_typescript(dir: &Path) -> Result<Vec<String>, String> {
     ExtEnvelope::export_all(&cfg).map_err(err)?;
     ExtRequest::export_all(&cfg).map_err(err)?;
     FontList::export_all(&cfg).map_err(err)?;
+    FontRegistered::export_all(&cfg).map_err(err)?;
+    FontNeeds::export_all(&cfg).map_err(err)?;
     VfsFile::export_all(&cfg).map_err(err)?;
     VfsListing::export_all(&cfg).map_err(err)?;
     VfsRemoved::export_all(&cfg).map_err(err)?;

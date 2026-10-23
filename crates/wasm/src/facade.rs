@@ -397,7 +397,7 @@ impl<R: Renderer> Facade<R> {
                 self.set_settings(&prm.values)?;
                 if let Some(t) = prm.theme {
                     self.renderer.set_theme(&t);
-                    self.theme = Some(t);
+                    self.theme = Some(*t);
                 }
                 Ok(ResultValue::Settings(self.settings_info()))
             }
@@ -449,6 +449,9 @@ impl<R: Renderer> Facade<R> {
             ));
         }
         text_ok(&prm.name, 1024, "file name")?;
+        if let Some(path) = &prm.path {
+            text_ok(path, p::MAX_VFS_PATH, "path")?;
+        }
         let f = file::read_data(bytes, &prm.name).map_err(|m| err(ErrorCode::Io, m))?;
         self.session.finish_open(f).map_err(engine_err)?;
         let s = &mut self.session;
@@ -460,6 +463,11 @@ impl<R: Renderer> Facade<R> {
         if prm.restore {
             // Recovered work is unsaved work.
             st.saved = Arc::new(Drawing::clone(&st.saved));
+        }
+        // Where the drawing lives in the virtual filesystem (QSAVE, relative paths). Its xrefs were
+        // looked for at open time without it (the engine's byte-open takes no path).
+        if let Some(path) = prm.path.filter(|p| !p.trim().is_empty()) {
+            st.path = Some(path);
         }
         let warnings = st.doc.read_notes.clone();
         Ok(p::Opened { index: map::to_u32(index), warnings })
@@ -491,7 +499,7 @@ impl<R: Renderer> Facade<R> {
         for i in 0..s.docs.len() {
             s.active = i;
             let Ok(st) = s.state() else { continue };
-            let (title, dirty) = (st.title.clone(), st.is_dirty());
+            let (title, dirty, path) = (st.title.clone(), st.is_dirty(), st.path.clone());
             match file::drawing_bytes(s, "snapshot.dxf", &SaveAs::default()) {
                 Ok(b) => {
                     docs.push(p::SnapshotPart {
@@ -501,6 +509,7 @@ impl<R: Renderer> Facade<R> {
                         dirty,
                         offset: map::to_u32(data.len()),
                         length: map::to_u32(b.len()),
+                        path,
                     });
                     data.extend_from_slice(&b);
                 }

@@ -1,5 +1,6 @@
 //! Protocol methods beside the core [`crate::Request`] set: the font registry
-//! (`registry.fonts`) and the engine's virtual filesystem (`vfs.*`), where the host mounts the
+//! (`registry.fonts`, `fonts.register`, `fonts.needs`) and the engine's virtual filesystem
+//! (`vfs.*`), where the host mounts the
 //! project's files (xrefs, scripts, LISP files, templates, plot configurations, `.lin`/`.pat`
 //! files) for the engine to find by path.
 //!
@@ -34,6 +35,23 @@ pub struct VfsListParams {
     pub recursive: bool,
 }
 
+/// Longest font name or alias accepted by `fonts.register`.
+pub const MAX_FONT_NAME: usize = 256;
+/// Most aliases one `fonts.register` names.
+pub const MAX_FONT_ALIASES: usize = 64;
+
+/// Register a TrueType/OpenType font: its bytes are the message's `bytes` (transferred).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FontRegisterParams {
+    /// The font's own name (a file name such as `LiberationSans-Regular.ttf` or a family name).
+    pub name: String,
+    /// Other names text styles may use for it (`arial.ttf`, `Helvetica`): the same bytes answer
+    /// to each.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+}
+
 /// A request of the methods added beside the core set: `{ method, params }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "method", content = "params")]
@@ -41,6 +59,13 @@ pub enum ExtRequest {
     /// The fonts text styles can use.
     #[serde(rename = "registry.fonts")]
     RegistryFonts,
+    /// Register a font for every open and later drawing; the drawings are redrawn with it.
+    #[serde(rename = "fonts.register")]
+    FontsRegister(FontRegisterParams),
+    /// What the open drawings' text needs and no registered font provides: font names their text
+    /// styles and MTEXT formatting use, and scripts their text is written in.
+    #[serde(rename = "fonts.needs")]
+    FontsNeeds,
     /// Mount a file: its contents are the message's `bytes` (transferred).
     #[serde(rename = "vfs.put")]
     VfsPut(VfsPathParams),
@@ -59,6 +84,8 @@ pub enum ExtRequest {
 /// Each added method and the TypeScript type of its `json` result.
 pub const EXT_METHODS: &[(&str, &str)] = &[
     ("registry.fonts", "FontList"),
+    ("fonts.register", "FontRegistered"),
+    ("fonts.needs", "FontNeeds"),
     ("vfs.put", "VfsFile"),
     ("vfs.get", "VfsFile"),
     ("vfs.list", "VfsListing"),
@@ -71,6 +98,8 @@ impl ExtRequest {
     pub fn method(&self) -> &'static str {
         match self {
             ExtRequest::RegistryFonts => "registry.fonts",
+            ExtRequest::FontsRegister(_) => "fonts.register",
+            ExtRequest::FontsNeeds => "fonts.needs",
             ExtRequest::VfsPut(_) => "vfs.put",
             ExtRequest::VfsGet(_) => "vfs.get",
             ExtRequest::VfsList(_) => "vfs.list",
@@ -103,6 +132,57 @@ pub struct FontList {
     pub registered: Vec<String>,
     /// Installed system fonts (native builds; the browser has none), as file names.
     pub system: Vec<String>,
+}
+
+/// The answer to `fonts.register`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FontRegistered {
+    /// The lookup keys registered (lower case, without the extension), the font's name first.
+    pub names: Vec<String>,
+    /// The family the font file names itself (empty when it names none).
+    pub family: String,
+    /// Faces in the file (more than one for a collection).
+    pub faces: u32,
+}
+
+/// A writing system the open drawings' text uses that no registered font covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TextScript {
+    Greek,
+    Cyrillic,
+    Arabic,
+    Hebrew,
+    /// Chinese characters (also used in Japanese and Korean text).
+    Han,
+    /// Japanese hiragana and katakana.
+    Kana,
+    /// Korean.
+    Hangul,
+}
+
+/// A font name the open drawings use that resolves to no registered font.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FontNeed {
+    /// As the drawing writes it (`arial.ttf`, `Arial`, `romans.shx` is never listed).
+    pub name: String,
+    /// MTEXT asks for the bold face (`\fArial|b1;`).
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// The answer to `fonts.needs`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FontNeeds {
+    /// Sorted, without duplicates (names compared without regard to case).
+    pub families: Vec<FontNeed>,
+    /// Sorted.
+    pub scripts: Vec<TextScript>,
+    /// The scan stopped at its bound: a very large drawing may need more.
+    pub truncated: bool,
 }
 
 /// A file or directory of the virtual filesystem.

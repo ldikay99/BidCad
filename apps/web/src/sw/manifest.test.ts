@@ -12,10 +12,9 @@ const BUILD: BuiltFile[] = [
   file("assets/index-abc.js.map"),
   file("brand/icon-192.png"),
   file("brand/manifest.webmanifest"),
-  file("fonts/sans-latin-400.woff2"),
-  file("fonts/sans-latin-ext-400.woff2"),
-  file("fonts/sans-cyrillic-400.woff2"),
-  file("fonts/manifest.json"),
+  file("fonts/LiberationSans-Regular.ttf"),
+  file("fonts/LiberationSans-Bold.ttf"),
+  file("fonts/NotoSansSC-Regular.otf"),
   file("sw.js"),
   file("robots.txt"),
   file(".well-known/secret"),
@@ -36,8 +35,8 @@ describe("buildPrecacheManifest", () => {
     ]);
   });
 
-  it("precaches only the Latin fonts, as optional files", () => {
-    expect(manifest.optional).toEqual(["/fonts/manifest.json", "/fonts/sans-latin-400.woff2"]);
+  it("precaches only the startup fonts, as optional files", () => {
+    expect(manifest.optional).toEqual(["/fonts/LiberationSans-Regular.ttf"]);
   });
 
   it("leaves out the worker itself, source maps and anything else", () => {
@@ -64,10 +63,11 @@ describe("buildPrecacheManifest", () => {
 
 describe("helpers", () => {
   it("tells Latin fonts from those of other scripts", () => {
-    expect(isLatinFont("fonts/inter-latin-400-normal.woff2")).toBe(true);
-    expect(isLatinFont("fonts/Plain-Regular.woff2")).toBe(true);
-    expect(isLatinFont("fonts/inter-latin-ext-400-normal.woff2")).toBe(false);
-    expect(isLatinFont("fonts/inter-greek-400-normal.woff2")).toBe(false);
+    expect(isLatinFont("fonts/LiberationSans-Regular.ttf")).toBe(true);
+    expect(isLatinFont("fonts/LiberationMono-Regular.ttf")).toBe(true);
+    expect(isLatinFont("fonts/LiberationSans-Bold.ttf")).toBe(false);
+    expect(isLatinFont("fonts/NotoSansSC-Regular.otf")).toBe(false);
+    expect(isLatinFont("fonts/NotoSansArabic-Regular.ttf")).toBe(false);
     expect(isLatinFont("assets/x-latin.woff2")).toBe(false);
   });
 

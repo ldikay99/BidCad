@@ -21,6 +21,8 @@ const fsAllow = [workspaceRoot, linkedStore];
 // development build answers the crash test hook).
 export default defineConfig({
   server: { fs: { allow: fsAllow } },
+  // The bundled fonts are served at `/fonts/` as the app serves them (font loader tests).
+  publicDir: `${workspaceRoot}/apps/web/public`,
   test: {
     maxWorkers: 2,
     projects: [

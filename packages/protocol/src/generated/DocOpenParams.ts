@@ -15,4 +15,9 @@ title?: string,
 /**
  * A drawing restored from the recovery journal: it opens with unsaved changes.
  */
-restore: boolean, };
+restore: boolean, 
+/**
+ * The drawing's path in the virtual filesystem, when it has one (a recovered drawing that was
+ * opened from a mounted file gets its path back).
+ */
+path?: string, };

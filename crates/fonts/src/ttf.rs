@@ -79,6 +79,13 @@ impl Face {
     pub fn has_glyph(&self, c: char) -> bool {
         self.font().is_some_and(|f| f.charmap().map(c).is_some())
     }
+    /// The family the face names itself, as written (the typographic family when it has one).
+    pub fn family(&self) -> Option<String> {
+        let f = self.font()?;
+        [skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME, skrifa::string::StringId::FAMILY_NAME]
+            .into_iter()
+            .find_map(|id| f.localized_strings(id).english_or_first().map(|s| s.to_string()).filter(|s| !s.trim().is_empty()))
+    }
     fn names(&self) -> Vec<String> {
         let Some(f) = self.font() else { return Vec::new() };
         [skrifa::string::StringId::FAMILY_NAME, skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME, skrifa::string::StringId::FULL_NAME]
@@ -487,9 +494,29 @@ impl std::error::Error for RegisterError {}
 /// browser host's font registry, also used by tests. A font registered under the stem of an
 /// installed file takes its place. Registering a name again replaces its bytes.
 pub fn register(name: &str, bytes: Vec<u8>) -> Result<(), RegisterError> {
-    let k = key(name);
-    if is_stroke_name(&k) {
-        return Err(RegisterError::BadName);
+    register_with_aliases(name, &[], bytes).map(|_| ())
+}
+
+/// Most other names one font can be registered under ([`register_with_aliases`]).
+pub const MAX_ALIASES: usize = 64;
+
+/// Register font bytes under `name` and every one of `aliases` (other names a drawing may use for
+/// the same font, such as a metric-compatible family's original name). All names share one copy
+/// of the bytes. Returns the lookup keys registered, `name`'s first, without duplicates. Nothing
+/// is registered when any name is refused.
+pub fn register_with_aliases(name: &str, aliases: &[&str], bytes: Vec<u8>) -> Result<Vec<String>, RegisterError> {
+    if aliases.len() > MAX_ALIASES {
+        return Err(RegisterError::TooMany);
+    }
+    let mut keys: Vec<String> = Vec::with_capacity(aliases.len() + 1);
+    for n in std::iter::once(&name).chain(aliases) {
+        let k = key(n);
+        if is_stroke_name(&k) {
+            return Err(RegisterError::BadName);
+        }
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
     }
     if bytes.len() > MAX_REGISTERED_BYTES {
         return Err(RegisterError::TooLarge);
@@ -499,13 +526,16 @@ pub fn register(name: &str, bytes: Vec<u8>) -> Result<(), RegisterError> {
         return Err(RegisterError::NotAFont);
     }
     let mut g = lock();
-    if !g.registered.contains(&k) && g.registered.len() >= MAX_REGISTERED_FONTS {
+    let new = keys.iter().filter(|k| !g.registered.contains(*k)).count();
+    if g.registered.len().saturating_add(new) > MAX_REGISTERED_FONTS {
         return Err(RegisterError::TooMany);
     }
-    g.registered.insert(k.clone());
-    g.files.insert(k, bytes);
+    for k in &keys {
+        g.registered.insert(k.clone());
+        g.files.insert(k.clone(), Arc::clone(&bytes));
+    }
     g.forget_lookups();
-    Ok(())
+    Ok(keys)
 }
 
 /// Remove a font registered with [`register`]; true if one was registered under `name`.
@@ -985,6 +1015,32 @@ mod registry_tests {
         assert_eq!(register("huge.ttf", vec![0; MAX_REGISTERED_BYTES + 1]), Err(RegisterError::TooLarge));
         assert!(!list().iter().any(|n| n == "junk" || n == "empty" || n == "huge"));
         assert!(!unregister("never registered"));
+    }
+
+    #[test]
+    fn aliases_share_one_copy_of_the_bytes() {
+        let keys =
+            register_with_aliases("BidCad Alias Test.ttf", &["bidcadaliasone.ttf", "BidCad Alias Two", "bidcad alias test"], tiny_sfnt()).unwrap();
+        assert_eq!(keys, ["bidcad alias test", "bidcadaliasone", "bidcad alias two"]);
+        let a = find("bidcadaliasone.TTF").unwrap();
+        let b = find("BidCad Alias Two").unwrap();
+        assert!(Arc::ptr_eq(&a.bytes, &b.bytes), "one copy for every name");
+        for k in &keys {
+            assert!(list().contains(k), "{k}: {:?}", list());
+            assert!(unregister(k));
+        }
+        assert!(find("BidCad Alias Two").is_none());
+    }
+
+    #[test]
+    fn hostile_aliases_register_nothing() {
+        assert_eq!(register_with_aliases("bidcad-alias-bad.ttf", &["simplex"], tiny_sfnt()), Err(RegisterError::BadName));
+        assert_eq!(register_with_aliases("bidcad-alias-bad.ttf", &["  "], tiny_sfnt()), Err(RegisterError::BadName));
+        let many: Vec<String> = (0..=MAX_ALIASES).map(|i| format!("bidcad-alias-{i}")).collect();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(register_with_aliases("bidcad-alias-bad.ttf", &refs, tiny_sfnt()), Err(RegisterError::TooMany));
+        assert_eq!(register_with_aliases("bidcad-alias-bad.ttf", &["bidcad-alias-x"], vec![1, 2, 3]), Err(RegisterError::NotAFont));
+        assert!(!list().iter().any(|n| n.starts_with("bidcad-alias")), "{:?}", list());
     }
 
     #[test]

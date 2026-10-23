@@ -4,6 +4,11 @@ import type {
   CommandInfo,
   DraftingSettings,
   ErrorInfo,
+  ExtMethod,
+  ExtResults,
+  FontNeeds,
+  FrameStats,
+  GpuStatus,
   Hello,
   Method,
   ResultOf,
@@ -15,14 +20,19 @@ import type {
 import { PROTOCOL_VERSION } from "@bidcad/protocol";
 import type {
   CallArgs,
+  CallOptions,
   CrashEvent,
   DeliverEvent,
   EngineApi,
+  ExtCallArgs,
+  ExtParamsOf,
+  ExtReply,
   ParamsOf,
   RecoveredEvent,
   Reply,
 } from "./client.ts";
 import { EngineError } from "./errors.ts";
+import { fontNameKey } from "./fonts.ts";
 
 /** What a handler answers: a result, a partial delta, a file, or an engine error. */
 export interface FakeAnswer<M extends Method> {
@@ -37,8 +47,21 @@ export type FakeHandler<M extends Method> = (
   bytes: ArrayBuffer | undefined,
 ) => FakeAnswer<M> | undefined | Promise<FakeAnswer<M> | undefined>;
 
+/** What an added-method handler answers. */
+export interface FakeExtAnswer<M extends ExtMethod> {
+  value?: ExtResults[M];
+  delta?: Partial<StateDelta>;
+  bytes?: ArrayBuffer;
+  error?: ErrorInfo;
+}
+
+export type FakeExtHandler<M extends ExtMethod> = (
+  params: ExtParamsOf<M>,
+  bytes: ArrayBuffer | undefined,
+) => FakeExtAnswer<M> | undefined | Promise<FakeExtAnswer<M> | undefined>;
+
 export interface FakeCall {
-  method: Method;
+  method: Method | ExtMethod;
   params: unknown;
   bytes?: ArrayBuffer;
 }
@@ -52,6 +75,10 @@ export interface FakeEngineOptions {
   previousJournal?: boolean;
   /** Make `ready` reject with this error (the engine could not start). */
   startupError?: Error;
+  /** Fonts already registered (`registry.fonts`). */
+  fonts?: string[];
+  /** What `fonts.needs` answers. */
+  fontNeeds?: Partial<FontNeeds>;
 }
 
 export interface FakeEngine extends EngineApi {
@@ -61,9 +88,18 @@ export interface FakeEngine extends EngineApi {
   readonly canvases: OffscreenCanvas[];
   readonly terminated: boolean;
   /** The calls of one method, in order. */
-  callsOf(method: Method): FakeCall[];
+  callsOf(method: Method | ExtMethod): FakeCall[];
   /** Answer `method` with `handler` from now on. */
   handle<M extends Method>(method: M, handler: FakeHandler<M>): void;
+  /** Answer an added method (`registry.fonts`, `fonts.*`, `vfs.*`) with `handler` from now on. */
+  handleExt<M extends ExtMethod>(method: M, handler: FakeExtHandler<M>): void;
+  /** What the next `fonts.needs` answers. */
+  setFontNeeds(needs: Partial<FontNeeds>): void;
+  /** Files mounted with `vfs.put` (by path as given). */
+  readonly files: ReadonlyMap<string, ArrayBuffer>;
+  /** Emit renderer statistics and a GPU connection change. */
+  emitFrame(stats: Partial<FrameStats>): void;
+  emitGpu(status: GpuStatus): void;
   /** Emit an unsolicited delta (absent fields are unchanged); the revision bumps unless given. */
   pushDelta(delta?: Partial<StateDelta>): StateDelta;
   /** Emit a crash, and later a recovery. */
@@ -130,6 +166,13 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const calls: FakeCall[] = [];
   const canvases: OffscreenCanvas[] = [];
   const handlers = new Map<Method, FakeHandler<Method>>();
+  const extHandlers = new Map<ExtMethod, FakeExtHandler<ExtMethod>>();
+  const registered = new Set<string>((options.fonts ?? []).map(fontNameKey));
+  const files = new Map<string, ArrayBuffer>();
+  let fontNeeds: FontNeeds = { families: [], scripts: [], truncated: false, ...options.fontNeeds };
+  let gpu: GpuStatus | null = null;
+  const frames = new Set<(s: FrameStats) => void>();
+  const gpus = new Set<(s: GpuStatus) => void>();
   const deltas = new Set<(d: StateDelta) => void>();
   const crashes = new Set<(e: CrashEvent) => void>();
   const recoveries = new Set<(e: RecoveredEvent) => void>();
@@ -219,9 +262,72 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     return reply;
   }
 
+  function extDefault(method: ExtMethod, params: unknown, bytes: ArrayBuffer | undefined): unknown {
+    const path = (params as { path?: string } | undefined)?.path ?? "";
+    switch (method) {
+      case "registry.fonts":
+        return { stroke: "BidCad Stroke", registered: [...registered].sort(), system: [] };
+      case "fonts.register": {
+        const p = params as { name: string; aliases: string[] };
+        const names = [p.name, ...p.aliases].map(fontNameKey).filter((n, i, all) => all.indexOf(n) === i);
+        for (const n of names) registered.add(n);
+        return { names, family: "", faces: 1 };
+      }
+      case "fonts.needs":
+        return fontNeeds;
+      case "vfs.put":
+        files.set(path, bytes ?? new ArrayBuffer(0));
+        return { path, byteLength: bytes?.byteLength ?? 0 };
+      case "vfs.get":
+        return { path, byteLength: files.get(path)?.byteLength ?? 0 };
+      case "vfs.list":
+        return {
+          entries: [...files].map(([p, b]) => ({ path: p, dir: false, size: b.byteLength })),
+          files: files.size,
+          bytes: [...files.values()].reduce((n, b) => n + b.byteLength, 0),
+        };
+      case "vfs.remove": {
+        const had = files.delete(path);
+        return { removed: had ? 1 : 0 };
+      }
+      case "vfs.mkdir":
+        return { path, byteLength: 0 };
+    }
+  }
+
+  async function ext<M extends ExtMethod>(method: M, ...args: ExtCallArgs<M>): Promise<ExtReply<M>> {
+    const [params, opts] = args as [unknown, CallOptions | undefined];
+    const record: FakeCall = { method, params };
+    if (opts?.bytes) record.bytes = opts.bytes;
+    calls.push(record);
+    if (terminated) throw new Error("The fake engine was terminated.");
+    await ready;
+    const handler = extHandlers.get(method) as unknown as FakeExtHandler<M> | undefined;
+    const answer = (await handler?.(params as ExtParamsOf<M>, opts?.bytes)) ?? {};
+    const delta = makeDelta(answer.delta);
+    emit(deltas, delta);
+    if (answer.error) throw new EngineError(answer.error, delta);
+    const value = (
+      answer.value !== undefined ? answer.value : extDefault(method, params, opts?.bytes)
+    ) as ExtResults[M];
+    const reply: ExtReply<M> = { value, delta };
+    const out =
+      answer.bytes ??
+      (method === "vfs.get" ? files.get(String((params as { path?: string }).path)) : undefined);
+    if (out) reply.bytes = out.slice(0);
+    return reply;
+  }
+
   const fake: FakeEngine = {
     calls,
     canvases,
+    files,
+    get instanceId() {
+      return "fake";
+    },
+    get gpu() {
+      return gpu;
+    },
     get terminated() {
       return terminated;
     },
@@ -251,7 +357,16 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       logs.add(l);
       return () => logs.delete(l);
     },
+    onFrame(l) {
+      frames.add(l);
+      return () => frames.delete(l);
+    },
+    onGpu(l) {
+      gpus.add(l);
+      return () => gpus.delete(l);
+    },
     call,
+    ext,
     attachCanvas(canvas) {
       canvases.push(canvas);
     },
@@ -276,9 +391,47 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     cancel: () => call("cmd.cancel"),
     commands: () => call("registry.commands"),
     hello: () => call("engine.hello"),
+    fontList: () => ext("registry.fonts"),
+    registerFont: (name, bytes, o = {}) =>
+      ext("fonts.register", { name, aliases: [...(o.aliases ?? [])] }, { bytes }),
+    fontNeeds: () => ext("fonts.needs"),
+    vfsPut: (path, bytes) => ext("vfs.put", { path }, { bytes }),
+    vfsGet: (path) => ext("vfs.get", { path }),
+    vfsList: (dir, recursive = false) =>
+      ext("vfs.list", dir === undefined ? { recursive } : { dir, recursive }),
+    vfsRemove: (path) => ext("vfs.remove", { path }),
+    vfsMkdir: (path) => ext("vfs.mkdir", { path }),
     callsOf: (method) => calls.filter((c) => c.method === method),
     handle(method, handler) {
       handlers.set(method, handler as unknown as FakeHandler<Method>);
+    },
+    handleExt(method, handler) {
+      extHandlers.set(method, handler as unknown as FakeExtHandler<ExtMethod>);
+    },
+    setFontNeeds(needs) {
+      fontNeeds = { families: [], scripts: [], truncated: false, ...needs };
+    },
+    emitFrame(stats) {
+      const s: FrameStats = {
+        frames: 0,
+        listBuilds: 0,
+        buildMs: 0,
+        meshBuilds: 0,
+        meshMs: 0,
+        prepareMs: 0,
+        uploadMs: 0,
+        encodeMs: 0,
+        uploadBytes: 0,
+        prims: 0,
+        verts: 0,
+        heapBytes: 0,
+        ...stats,
+      };
+      emit(frames, s);
+    },
+    emitGpu(status) {
+      gpu = status;
+      emit(gpus, status);
     },
     pushDelta(partial) {
       const d = makeDelta(partial);

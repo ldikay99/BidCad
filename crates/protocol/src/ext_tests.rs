@@ -6,6 +6,8 @@ use crate::colors;
 fn samples() -> Vec<ExtRequest> {
     vec![
         ExtRequest::RegistryFonts,
+        ExtRequest::FontsRegister(FontRegisterParams { name: "LiberationSans-Regular.ttf".into(), aliases: vec!["arial.ttf".into()] }),
+        ExtRequest::FontsNeeds,
         ExtRequest::VfsPut(VfsPathParams { path: "plans/site.dxf".into() }),
         ExtRequest::VfsGet(VfsPathParams { path: "/plans/site.dxf".into() }),
         ExtRequest::VfsList(VfsListParams { dir: Some("plans".into()), recursive: true }),
@@ -36,7 +38,13 @@ fn added_envelopes_parse_as_the_client_writes_them() {
     assert_eq!(e.request, ExtRequest::RegistryFonts);
     let e: ExtEnvelope = serde_json::from_value(json!({"id": 4, "method": "vfs.list", "params": {}})).unwrap();
     assert_eq!(e.request, ExtRequest::VfsList(VfsListParams::default()));
+    let e: ExtEnvelope = serde_json::from_value(json!({"id": 5, "method": "fonts.register", "params": {"name": "a.ttf"}})).unwrap();
+    assert_eq!(e.request, ExtRequest::FontsRegister(FontRegisterParams { name: "a.ttf".into(), aliases: Vec::new() }));
+    let e: ExtEnvelope = serde_json::from_value(json!({"id": 6, "method": "fonts.needs"})).unwrap();
+    assert_eq!(e.request, ExtRequest::FontsNeeds);
     for bad in [
+        json!({"id": 1, "method": "fonts.register", "params": {"aliases": []}}),
+        json!({"id": 1, "method": "fonts.register", "params": {"name": "a", "aliases": "b"}}),
         json!({"id": 1, "method": "vfs.put"}),
         json!({"id": 1, "method": "vfs.put", "params": {"path": 5}}),
         json!({"id": 1, "method": "vfs.nope", "params": {}}),
@@ -62,9 +70,31 @@ fn typescript_export_includes_the_added_types() {
     let dir = std::env::temp_dir().join(format!("bidcad-protocol-ext-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let files = crate::export_typescript(&dir).unwrap();
-    for f in ["ExtEnvelope.ts", "ExtRequest.ts", "FontList.ts", "VfsFile.ts", "VfsListing.ts", "VfsEntryInfo.ts", "VfsRemoved.ts", "extMethods.ts"] {
+    for f in [
+        "ExtEnvelope.ts",
+        "ExtRequest.ts",
+        "FontList.ts",
+        "FontRegistered.ts",
+        "FontNeeds.ts",
+        "FontNeed.ts",
+        "TextScript.ts",
+        "FrameStats.ts",
+        "GpuStatus.ts",
+        "GpuState.ts",
+        "VfsFile.ts",
+        "VfsListing.ts",
+        "VfsEntryInfo.ts",
+        "VfsRemoved.ts",
+        "extMethods.ts",
+    ] {
         assert!(files.iter().any(|n| n == f), "{f} in {files:?}");
     }
+    let theme = std::fs::read_to_string(dir.join("CanvasTheme.ts")).unwrap();
+    for f in ["paper?: string", "paperSurround?: string", "windowStroke?: string", "crossingStroke?: string", "gripHover?: string"] {
+        assert!(theme.contains(f), "{f}: {theme}");
+    }
+    let messages = std::fs::read_to_string(dir.join("WorkerMessage.ts")).unwrap();
+    assert!(messages.contains("\"type\": \"frame\"") && messages.contains("\"type\": \"gpu\""), "{messages}");
     let index = std::fs::read_to_string(dir.join("index.ts")).unwrap();
     assert!(index.contains("export * from \"./extMethods\";"), "{index}");
     let layer = std::fs::read_to_string(dir.join("LayerInfo.ts")).unwrap();
@@ -97,6 +127,51 @@ fn colours_resolve_through_the_palette_and_the_layer() {
     let pal = colors::aci_palette();
     assert_eq!(pal.len(), 256);
     assert!(pal.iter().all(|c| c.len() == 7 && c.starts_with('#')));
+}
+
+#[test]
+fn renderer_events_are_tagged_and_flat() {
+    let m = crate::WorkerMessage::Frame(crate::FrameStats { frames: 3.0, build_ms: 1.5, heap_bytes: 65536.0, ..Default::default() });
+    let v = serde_json::to_value(&m).unwrap();
+    assert_eq!(v["type"], "frame");
+    assert_eq!(v["frames"], 3.0);
+    assert_eq!(v["buildMs"], 1.5);
+    assert_eq!(v["heapBytes"], 65536.0);
+    assert_eq!(serde_json::from_value::<crate::WorkerMessage>(v).unwrap(), m);
+    let g = crate::WorkerMessage::Gpu(crate::GpuStatus {
+        state: crate::GpuState::Ready,
+        backend: Some("webgl2".into()),
+        samples: Some(4),
+        ..Default::default()
+    });
+    let v = serde_json::to_value(&g).unwrap();
+    assert_eq!(v, json!({"type": "gpu", "state": "ready", "backend": "webgl2", "samples": 4}));
+    assert_eq!(serde_json::from_value::<crate::WorkerMessage>(v).unwrap(), g);
+}
+
+#[test]
+fn older_canvas_themes_still_parse() {
+    // A theme journaled before the paper and selection-window colours existed.
+    let t: crate::CanvasTheme = serde_json::from_value(json!({
+        "background": "#000", "gridMinor": "", "gridMajor": "", "axisX": "", "axisY": "", "selection": "",
+        "hover": "", "grip": "", "gripHot": "", "snap": "", "crosshair": ""
+    }))
+    .unwrap();
+    assert_eq!(t.paper, None);
+    assert_eq!(t.grip_hover, None);
+    let v = serde_json::to_value(&t).unwrap();
+    assert!(v.get("paper").is_none(), "absent stays absent: {v}");
+}
+
+#[test]
+fn font_needs_serialize_camel_case() {
+    let n = FontNeeds {
+        families: vec![FontNeed { name: "Arial".into(), bold: true, italic: false }],
+        scripts: vec![TextScript::Arabic, TextScript::Han],
+        truncated: false,
+    };
+    let v = serde_json::to_value(&n).unwrap();
+    assert_eq!(v, json!({"families": [{"name": "Arial", "bold": true, "italic": false}], "scripts": ["arabic", "han"], "truncated": false}));
 }
 
 #[test]

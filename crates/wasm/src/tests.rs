@@ -114,7 +114,7 @@ fn save_reopen_and_snapshot_round_trip() {
     assert_eq!(docs[0].title, "Drawing1.dxf");
 
     // Reopen the bytes: a second document with the circle, clean.
-    let out = f.handle(3, Request::DocOpen(p::DocOpenParams { name: "copy.dxf".into(), title: None, restore: false }), Some(&saved));
+    let out = f.handle(3, Request::DocOpen(p::DocOpenParams { name: "copy.dxf".into(), title: None, restore: false, path: None }), Some(&saved));
     assert!(matches!(out.response.ok, Some(ResultValue::Opened(p::Opened { index: 1, .. }))), "{:?}", out.response);
     assert_eq!(entities(&f), 1);
     assert_eq!(out.response.delta.active_doc, Some(Some(1)));
@@ -135,7 +135,12 @@ fn save_reopen_and_snapshot_round_trip() {
         let bytes = &data[part.offset as usize..(part.offset + part.length) as usize];
         let out = g.handle(
             5,
-            Request::DocOpen(p::DocOpenParams { name: part.name.clone(), title: Some(part.title.clone()), restore: part.dirty }),
+            Request::DocOpen(p::DocOpenParams {
+                name: part.name.clone(),
+                title: Some(part.title.clone()),
+                restore: part.dirty,
+                path: part.path.clone(),
+            }),
             Some(bytes),
         );
         assert!(out.response.err.is_none(), "{:?}", out.response.err);
@@ -147,9 +152,34 @@ fn save_reopen_and_snapshot_round_trip() {
 }
 
 #[test]
+fn a_drawing_opened_from_the_virtual_filesystem_keeps_its_path_through_a_snapshot() {
+    let mut f = Facade::default();
+    ok(&mut f, exec("circle", json!({"center": [0, 0], "radius": 2})));
+    let out = f.handle(1, Request::DocSave(p::DocSaveParams { name: Some("site.dxf".into()), version: None, binary: false }), None);
+    let saved = out.bytes.expect("bytes");
+    f.session.vfs.put("plans/site.dxf", saved).unwrap();
+    ok(&mut f, exec("open", json!({"path": "plans/site.dxf"})));
+    let out = f.handle(2, Request::DocSnapshot, None);
+    let Some(ResultValue::Snapshot(snap)) = out.response.ok else { panic!("{:?}", out.response) };
+    let part = snap.docs.last().unwrap();
+    assert_eq!(part.path.as_deref(), Some("plans/site.dxf"));
+    let data = out.bytes.unwrap();
+    let mut g = Facade::default();
+    let bytes = &data[part.offset as usize..(part.offset + part.length) as usize];
+    let open = p::DocOpenParams { name: part.name.clone(), title: Some(part.title.clone()), restore: part.dirty, path: part.path.clone() };
+    let out = g.handle(3, Request::DocOpen(open), Some(bytes));
+    assert!(out.response.err.is_none(), "{:?}", out.response.err);
+    let docs = out.response.delta.docs.unwrap();
+    assert_eq!(docs.last().unwrap().path.as_deref(), Some("plans/site.dxf"));
+    // A path longer than any VFS path is refused.
+    let long = p::DocOpenParams { name: "a.dxf".into(), title: None, restore: false, path: Some("x".repeat(p::MAX_VFS_PATH + 1)) };
+    assert_eq!(g.handle(4, Request::DocOpen(long), Some(bytes)).response.err.map(|e| e.code), Some(ErrorCode::TooLarge));
+}
+
+#[test]
 fn bad_files_are_errors() {
     let mut f = Facade::default();
-    let open = |name: &str| Request::DocOpen(p::DocOpenParams { name: name.into(), title: None, restore: false });
+    let open = |name: &str| Request::DocOpen(p::DocOpenParams { name: name.into(), title: None, restore: false, path: None });
     assert_eq!(fail(&mut f, open("a.dxf")).code, ErrorCode::Protocol, "no bytes");
     let out = f.handle(1, open("a.dxf"), Some(b"0\nSECTION\n2\nENTITIES\n0\nHATCH\n91\n999999999\n"));
     let _ = out.response; // a damaged file may open with notes or fail; it must not panic
@@ -538,9 +568,10 @@ fn settings_get_and_set() {
     let mut f = Facade::default();
     let (ResultValue::Settings(s0), _) = ok(&mut f, Request::SettingsGet) else { panic!() };
     let theme = p::CanvasTheme { background: "#22282f".into(), ..p::CanvasTheme::default() };
-    let (ResultValue::Settings(s1), d) =
-        ok(&mut f, Request::SettingsSet(p::SettingsSetParams { values: json!({"orthomode": !s0.drafting.orthomode}), theme: Some(theme.clone()) }))
-    else {
+    let (ResultValue::Settings(s1), d) = ok(
+        &mut f,
+        Request::SettingsSet(p::SettingsSetParams { values: json!({"orthomode": !s0.drafting.orthomode}), theme: Some(Box::new(theme.clone())) }),
+    ) else {
         panic!()
     };
     assert_ne!(s1.drafting.orthomode, s0.drafting.orthomode);
@@ -641,6 +672,63 @@ fn delivered_files_wait_in_the_outbox() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].name, "plan.dxf");
     assert!(f.take_deliveries().is_empty());
+}
+
+#[test]
+fn canvas_theme_tokens_reach_the_renderer_theme() {
+    use bidcad_render_gpu::parse_css_color;
+    let t = p::CanvasTheme {
+        background: "#101820".into(),
+        paper: Some("#fefefe".into()),
+        paper_surround: Some("#404040".into()),
+        window_stroke: Some("#0000ff".into()),
+        crossing_stroke: Some("#00ff00".into()),
+        grip_hover: Some("#ff00ff".into()),
+        ..p::CanvasTheme::default()
+    };
+    let theme = crate::render::theme_from(&t);
+    assert_eq!(Some(theme.background), parse_css_color("#101820"));
+    assert_eq!(Some(theme.paper), parse_css_color("#fefefe"));
+    assert_eq!(Some(theme.paper_surround), parse_css_color("#404040"));
+    assert_eq!(Some(theme.window_stroke), parse_css_color("#0000ff"));
+    assert_eq!(Some(theme.crossing_stroke), parse_css_color("#00ff00"));
+    assert_eq!(Some(theme.grip_hover), parse_css_color("#ff00ff"));
+    // Absent or unparsable tokens keep the built-in colours of the background's lightness.
+    let dark = bidcad_render_gpu::Theme::dark();
+    let theme =
+        crate::render::theme_from(&p::CanvasTheme { background: "#000".into(), paper: Some("not a colour".into()), ..p::CanvasTheme::default() });
+    assert_eq!(theme.paper, dark.paper);
+    assert_eq!(theme.window_stroke, dark.window_stroke);
+}
+
+#[test]
+fn canvas_options_choose_the_backend_and_multisampling() {
+    use crate::render::{backend_choice, msaa_wanted};
+    use bidcad_render_gpu::BackendChoice;
+    assert_eq!(backend_choice(Some("webgl")), BackendChoice::WebGl);
+    assert_eq!(backend_choice(Some(" WebGL2 ")), BackendChoice::WebGl);
+    assert_eq!(backend_choice(Some("webgpu")), BackendChoice::Auto);
+    assert_eq!(backend_choice(Some("auto")), BackendChoice::Auto);
+    assert_eq!(backend_choice(Some("nonsense")), BackendChoice::Auto);
+    assert_eq!(backend_choice(None), BackendChoice::Auto);
+    assert!(msaa_wanted(None, None));
+    assert!(msaa_wanted(Some(4.0), None));
+    assert!(!msaa_wanted(Some(1.0), None));
+    assert!(!msaa_wanted(None, Some(false)));
+    assert!(msaa_wanted(None, Some(true)));
+}
+
+#[test]
+fn frame_stats_become_the_frame_event() {
+    let s =
+        bidcad_render_gpu::FrameStats { frames: 7, list_builds: 2, build_ms: 3.5, prims: 10, verts: 40, upload_bytes: 1 << 20, ..Default::default() };
+    let f = crate::render::frame_stats(&s, 65536.0);
+    assert_eq!((f.frames, f.list_builds, f.build_ms, f.prims, f.verts, f.upload_bytes), (7.0, 2.0, 3.5, 10.0, 40.0, 1_048_576.0));
+    assert_eq!(f.heap_bytes, 65536.0);
+    assert_eq!(crate::render::frame_stats(&s, f64::NAN).heap_bytes, 0.0, "never NaN on the wire");
+    let v = serde_json::to_value(p::WorkerMessage::Frame(f)).unwrap();
+    assert_eq!(v["type"], "frame");
+    assert_eq!(v["listBuilds"], 2.0);
 }
 
 #[test]

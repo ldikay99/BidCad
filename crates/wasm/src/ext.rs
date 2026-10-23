@@ -62,6 +62,11 @@ impl<R: Renderer> Facade<R> {
                     serde_json::from_value(bidcad_engine::cmd::help::font_list()).map_err(|e| ErrorInfo::new(ErrorCode::Internal, e.to_string()))?;
                 json(&list)
             }
+            ExtRequest::FontsRegister(prm) => {
+                let r = crate::fonts::register(&mut self.session, &prm, bytes)?;
+                json(&r)
+            }
+            ExtRequest::FontsNeeds => json(&crate::fonts::needs(&self.session)),
             ExtRequest::VfsPut(prm) => {
                 path_ok(&prm.path)?;
                 let data = bytes.ok_or_else(|| ErrorInfo::protocol("`vfs.put` needs the file as the message's bytes"))?;

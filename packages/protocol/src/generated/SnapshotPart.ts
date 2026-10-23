@@ -7,4 +7,8 @@ export type SnapshotPart = { index: number, title: string,
 /**
  * The name to open it under again (keeps the format).
  */
-name: string, dirty: boolean, offset: number, length: number, };
+name: string, dirty: boolean, offset: number, length: number, 
+/**
+ * The drawing's path in the virtual filesystem, when it has one.
+ */
+path?: string, };

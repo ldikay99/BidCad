@@ -250,6 +250,27 @@ pub struct CanvasTheme {
     pub grip_hot: String,
     pub snap: String,
     pub crosshair: String,
+    /// The sheet of a layout. The fields below are optional: absent (or not a colour), the
+    /// renderer keeps its own colour for the background's lightness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paper: Option<String>,
+    /// Around the sheet of a layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paper_surround: Option<String>,
+    /// The outline of a window selection (dragged left to right).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub window_stroke: Option<String>,
+    /// The outline of a crossing selection (dragged right to left).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crossing_stroke: Option<String>,
+    /// A grip under the cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub grip_hover: Option<String>,
 }
 
 /// `settings.get`: the toggles, every session setting as the engine names them, and the theme.
@@ -302,6 +323,10 @@ pub struct SnapshotPart {
     pub dirty: bool,
     pub offset: u32,
     pub length: u32,
+    /// The drawing's path in the virtual filesystem, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 /// `doc.snapshot`'s answer: every open document as DXF, concatenated in the message's `bytes`.
@@ -310,4 +335,71 @@ pub struct SnapshotPart {
 pub struct Snapshot {
     pub active: Option<u32>,
     pub docs: Vec<SnapshotPart>,
+}
+
+/// The renderer's work so far (the `frame` event, posted at most a few times a second while it
+/// draws). Times are milliseconds of the last such step; counts are totals since the worker
+/// started.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameStats {
+    pub frames: f64,
+    /// Display-list builds (tessellating the drawing) and the time of the last one.
+    pub list_builds: f64,
+    pub build_ms: f64,
+    /// GPU mesh builds and the time of the last one.
+    pub mesh_builds: f64,
+    pub mesh_ms: f64,
+    /// CPU time of the last frame (overlays included), of its upload and of its GPU encode.
+    pub prepare_ms: f64,
+    pub upload_ms: f64,
+    pub encode_ms: f64,
+    /// Bytes uploaded to the GPU in all.
+    pub upload_bytes: f64,
+    /// The drawing's display list: primitives and vertices.
+    pub prims: f64,
+    pub verts: f64,
+    /// The engine's memory (wasm linear memory only grows: the high-water mark).
+    pub heap_bytes: f64,
+}
+
+/// Where the renderer's GPU connection stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GpuState {
+    /// Waiting for a canvas, a size or a retry.
+    #[default]
+    Waiting,
+    Connecting,
+    Ready,
+    /// The device was lost; the renderer reconnects.
+    Lost,
+    /// Connecting failed; the renderer retries (and falls back to WebGL2).
+    Failed,
+}
+
+/// The renderer's GPU connection (the `gpu` event, posted when it changes).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuStatus {
+    pub state: GpuState,
+    /// `webgpu` or `webgl2`, once connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adapter: Option<String>,
+    /// The surface's texture format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format: Option<String>,
+    /// Multisampling: 1 or 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub samples: Option<u32>,
+    /// What happened (a lost device's reason, a connection error).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
 }

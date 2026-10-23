@@ -161,6 +161,94 @@ fn an_xref_and_a_lisp_file_load_from_the_virtual_filesystem() {
     assert_eq!(r.err.map(|x| x.code), Some(ErrorCode::Protocol));
 }
 
+/// The bundled Liberation Sans, as the browser host fetches it from `apps/web/public/fonts`.
+const LIBERATION_SANS: &[u8] = include_bytes!("../../../apps/web/public/fonts/LiberationSans-Regular.ttf");
+
+/// The committed records of a response, as JSON for `journal.replay`.
+fn records(r: &Response) -> Vec<String> {
+    r.delta.committed.iter().map(|c| serde_json::to_string(c).unwrap()).collect()
+}
+
+#[wasm_bindgen_test]
+fn mounted_files_and_fonts_replay_into_a_fresh_engine() {
+    use bidcad_engine::doc::geom::Vec3;
+    use bidcad_engine::doc::{Drawing, Entity, EntityKind, Line};
+    let mut site = Drawing::new_metric();
+    let h = site.new_handle();
+    site.model.push(Entity::new(h, EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(5.0, 0.0, 0.0) })));
+    let site = bidcad_io::write(&site, "site.dxf").unwrap();
+    let put = r#"{"id": 1, "method": "vfs.put", "params": {"path": "proj/shared/site.dxf"}}"#;
+    let font = r#"{"id": 2, "method": "fonts.register", "params": {"name": "LiberationSans-Regular.ttf", "aliases": ["bidcad replay sans"]}}"#;
+
+    // The first engine: what the client journals (the mounted file, the font, the commands).
+    let mut a = Engine::new();
+    assert!(send(&mut a, put, Some(site.clone())).0.err.is_none());
+    assert!(send(&mut a, font, Some(LIBERATION_SANS.to_vec())).0.err.is_none());
+    let mut journal = Vec::new();
+    journal.extend(records(&ok(
+        &mut a,
+        r#"{"id": 3, "method": "cmd.execute", "params": {"id": "xattach", "params": {"path": "proj/shared/site.dxf"}}}"#,
+    )));
+    journal.extend(records(&ok(
+        &mut a,
+        r#"{"id": 4, "method": "cmd.execute", "params": {"id": "style", "params": {"name": "Sans", "font": "bidcad replay sans", "current": true}}}"#,
+    )));
+    journal.extend(records(&ok(
+        &mut a,
+        r#"{"id": 5, "method": "cmd.execute", "params": {"id": "text", "params": {"at": [0, 0], "text": "Site", "height": 2}}}"#,
+    )));
+    assert_eq!(journal.len(), 3, "{journal:?}");
+
+    // A fresh engine (a respawned worker): the environment first, then the records.
+    let mut b = Engine::new();
+    assert!(send(&mut b, put, Some(site)).0.err.is_none());
+    assert!(send(&mut b, font, Some(LIBERATION_SANS.to_vec())).0.err.is_none());
+    for (i, rec) in journal.iter().enumerate() {
+        let r = ok(&mut b, &format!(r#"{{"id": {}, "method": "journal.replay", "params": {{"record": {rec}}}}}"#, 10 + i));
+        assert!(r.delta.errors.is_empty(), "{rec}: {:?}", r.delta.errors);
+    }
+    let r = ok(&mut b, r#"{"id": 20, "method": "cmd.execute", "params": {"id": "-xref", "params": {"option": "?"}}}"#);
+    assert_eq!(json_value(&r)["xrefs"][0]["status"], "Loaded", "{}", json_value(&r));
+    let r = ok(&mut b, r#"{"id": 21, "method": "cmd.execute", "params": {"id": "entities", "params": {}}}"#);
+    assert_eq!(json_value(&r)["count"], 2);
+    let r = ok(&mut b, r#"{"id": 22, "method": "fonts.needs"}"#);
+    assert_eq!(json_value(&r)["families"], serde_json::json!([]), "the replayed style finds its font");
+}
+
+#[wasm_bindgen_test]
+async fn a_text_in_a_liberation_style_is_drawn_with_the_registered_font() {
+    let (mut e, canvas) = engine_with_canvas(320, 240, true).await;
+    ok(
+        &mut e,
+        r#"{"id": 2, "method": "cmd.execute", "params": {"id": "style", "params": {"name": "Sans", "font": "bidcad web sans.ttf", "current": true}}}"#,
+    );
+    ok(&mut e, r#"{"id": 3, "method": "cmd.execute", "params": {"id": "text", "params": {"at": [0, 0], "text": "HEMBW", "height": 10}}}"#);
+    ok(&mut e, r#"{"id": 4, "method": "cmd.execute", "params": {"id": "mtext", "params": {"at": [0, -20], "text": "مرحبا", "height": 5}}}"#);
+    ok(&mut e, r#"{"id": 5, "method": "view.zoomExtents"}"#);
+    // The browser has no system fonts: the style's font and the Arabic script are reported.
+    let r = ok(&mut e, r#"{"id": 6, "method": "fonts.needs"}"#);
+    let needs = json_value(&r);
+    assert!(needs["families"].as_array().unwrap().iter().any(|f| f["name"] == "bidcad web sans.ttf"), "{needs}");
+    assert_eq!(needs["scripts"], serde_json::json!(["arabic"]), "{needs}");
+    e.render_frame(now());
+    let stroke = (painted_pixels(&canvas, DARK_BG), stat(&e, "verts"));
+
+    let (r, _) = send(
+        &mut e,
+        r#"{"id": 7, "method": "fonts.register", "params": {"name": "LiberationSans-Regular.ttf", "aliases": ["bidcad web sans"]}}"#,
+        Some(LIBERATION_SANS.to_vec()),
+    );
+    let v = json_value(&r);
+    assert_eq!(v["family"], "Liberation Sans", "{v}");
+    assert!(e.wants_frame(), "registering a font redraws");
+    e.render_frame(now());
+    let outline = (painted_pixels(&canvas, DARK_BG), stat(&e, "verts"));
+    assert!(outline.1 != stroke.1, "the text was tessellated again with the font: {stroke:?} -> {outline:?}");
+    assert!(outline.0 > stroke.0, "filled glyphs paint more than strokes: {stroke:?} -> {outline:?}");
+    let r = ok(&mut e, r#"{"id": 8, "method": "fonts.needs"}"#);
+    assert!(!json_value(&r)["families"].as_array().unwrap().iter().any(|f| f["name"] == "bidcad web sans.ttf"));
+}
+
 #[wasm_bindgen_test]
 fn hello_reports_the_protocol_version() {
     let h: bidcad_protocol::Hello = serde_wasm_bindgen::from_value(Engine::hello().unwrap()).unwrap();

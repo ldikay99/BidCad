@@ -29,6 +29,11 @@ pub struct DocOpenParams {
     /// A drawing restored from the recovery journal: it opens with unsaved changes.
     #[serde(default)]
     pub restore: bool,
+    /// The drawing's path in the virtual filesystem, when it has one (a recovered drawing that was
+    /// opened from a mounted file gets its path back).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 /// Save the active drawing to bytes (the drawing counts as saved once the host has them).
@@ -130,7 +135,8 @@ pub struct SettingsSetParams {
     pub values: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub theme: Option<CanvasTheme>,
+    /// Boxed: the theme is large and rarely sent.
+    pub theme: Option<Box<CanvasTheme>>,
 }
 
 /// A lasso drawn on the canvas (press, rest, then drag on empty space).
@@ -442,6 +448,10 @@ pub enum WorkerMessage {
     Crash {
         message: String,
     },
+    /// Renderer statistics, at most a few times a second while frames are drawn.
+    Frame(FrameStats),
+    /// The renderer's GPU connection changed (connected, lost, failed).
+    Gpu(GpuStatus),
     Log {
         level: LogLevel,
         message: String,

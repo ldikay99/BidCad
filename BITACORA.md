@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 21:35 -05 — Merge P2.8: browser fonts, typed ext methods, journaled environment, per-instance journals
+- **What:** 19 unmodified open fonts in apps/web/public/fonts (Liberation Sans/Serif/Mono 4 faces each, Noto Sans + Condensed, Arabic, Hebrew; CJK SC/JP/KR fetched only on demand); engine `fonts.needs`/`fonts.register` with alias mapping (classic sans/serif/mono names → Liberation; single-stroke names stay on the stroke font); journal records fonts and VFS changes so crash recovery replays the same environment; per-instance journal DB names (Web Locks); typed `frame`/`gpu` events, `?gpu=` / `?msaa=` options, extra canvas theme tokens; docs/protocol.md. Orchestrator fix: the service worker now precaches only the 3 startup fonts (≈1.1 MB instead of ≈22 MB).
+- **Agents / models:** wasm-bridge-engineer (opus).
+- **Tests / gate:** nextest 2020/2020; engine-client 31; workbench 697; web 41; Playwright full suite green; gate GREEN. Release wasm 12.07 MiB raw / 3.28 MiB brotli.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 20:53 -05 — Merge UI follow-ups, P4.9 recent files + start page, P6.5 PWA
 - **What:** Layer Manager sends one `layer.apply` (one undo step, per-row errors); exact rgb swatches; Help menu (About BidCad, Command Reference on F1, Keyboard Shortcuts); Text Style font picker from `fonts.list`; recent files (File System Access handles in IndexedDB, File › Recent, Start page); standalone PWA (precached shell + wasm + worker, versioned caches, update prompt, offline indicator, install prompt, .dxf launch handling) — the embeddable package registers nothing. Sample drawings generated for the owner in ~/Descargas/BidCad-ejemplos (floor plans, mechanical part).
 - **Agents / models:** frontend-engineer (sonnet).

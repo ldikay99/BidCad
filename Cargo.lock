@@ -274,6 +274,7 @@ name = "bidcad-wasm"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
+ "bidcad-fonts",
  "bidcad-io",
  "bidcad-protocol",
  "bidcad-render-gpu",

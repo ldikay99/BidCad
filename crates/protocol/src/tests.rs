@@ -8,7 +8,7 @@ fn samples() -> Vec<Request> {
     vec![
         Request::EngineHello,
         Request::DocNew(DocNewParams { metric: true }),
-        Request::DocOpen(DocOpenParams { name: "a.dxf".into(), title: Some("A".into()), restore: true }),
+        Request::DocOpen(DocOpenParams { name: "a.dxf".into(), title: Some("A".into()), restore: true, path: Some("plans/a.dxf".into()) }),
         Request::DocSave(DocSaveParams { name: Some("b.dxf".into()), version: Some(DxfVersion::R2010), binary: false }),
         Request::DocSnapshot,
         Request::DocActivate(DocIndexParams { index: 1 }),
@@ -53,7 +53,7 @@ fn samples() -> Vec<Request> {
         Request::QueryTables,
         Request::RegistryCommands,
         Request::SettingsGet,
-        Request::SettingsSet(SettingsSetParams { values: json!({"orthomode": true}), theme: Some(CanvasTheme::default()) }),
+        Request::SettingsSet(SettingsSetParams { values: json!({"orthomode": true}), theme: Some(Box::default()) }),
         Request::JournalReplay(ReplayParams {
             record: Committed::Interactive {
                 name: "line".into(),

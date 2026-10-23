@@ -1,4 +1,9 @@
-export type { EngineApi } from "@bidcad/engine-client";
+export {
+  type CanvasOptions,
+  createEngine,
+  type EngineApi,
+  type EngineOptions,
+} from "@bidcad/engine-client";
 export { BidCadWorkbench, type BidCadWorkbenchProps } from "./BidCadWorkbench.tsx";
 export type { EngineFactory } from "./engine/index.ts";
 export {
