@@ -8,6 +8,8 @@ export type MenuRun =
   /** `cmd.start(id)` when `interactive`, else the command's JSON form (`cmd.execute(id, {})`). */
   | { readonly type: "command"; readonly id: string; readonly interactive: boolean }
   | { readonly type: "file"; readonly action: FileActionName }
+  /** Opens a dialog of the workbench itself. */
+  | { readonly type: "dialog"; readonly kind: "shortcuts" }
   | { readonly type: "drawing"; readonly index: number };
 
 export interface MenuItemModel {
@@ -78,6 +80,11 @@ export const FILE_LABEL: Readonly<Record<FileActionName, string>> = {
   open: "Open…",
   save: "Save",
   "save-as": "Save As…",
+};
+
+/** Source text of the items that open the workbench's own dialogs. */
+export const DIALOG_LABEL: Readonly<Record<"shortcuts", string>> = {
+  shortcuts: "Keyboard Shortcuts...",
 };
 
 export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
@@ -240,6 +247,23 @@ export function buildMenus(commands: readonly CommandInfo[], context: MenuContex
           reason: blocked ? "No drawing is open." : null,
           current: false,
           run: { type: "file", action: n.file },
+        },
+      ];
+    }
+    if ("dialog" in n) {
+      return [
+        {
+          kind: "item",
+          key: `${path}#dialog:${n.dialog}`,
+          id: `dialog:${n.dialog}`,
+          label: DIALOG_LABEL[n.dialog],
+          verbatim: false,
+          icon: undefined,
+          shortcut: undefined,
+          enabled: context.ready,
+          reason: null,
+          current: false,
+          run: { type: "dialog", kind: n.dialog },
         },
       ];
     }

@@ -10,6 +10,8 @@ import { ContextMenus } from "./contextmenu/ContextMenus.tsx";
 import { DialogHost, DialogsProvider } from "./dialogs/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkbenchMenuBar } from "./menus/MenuBar.tsx";
+import { BlockDropTarget } from "./palettes/BlockDropTarget.tsx";
+import { QuickProperties } from "./quickprops/QuickProperties.tsx";
 import { LanguageSwitch, ThemeToggle } from "./shell/AppearanceControls.tsx";
 import { RightDock } from "./shell/RightDock.tsx";
 import { Wordmark } from "./shell/Wordmark.tsx";
@@ -78,7 +80,7 @@ function WorkbenchLayout() {
           max={LAYOUT_LIMITS.toolSetsWidth.max}
           onValueChange={(value) => setLayout("toolSetsWidth", value)}
         />
-        <main className="relative min-w-0 flex-1">
+        <BlockDropTarget className="relative min-w-0 flex-1">
           <ErrorBoundary>
             <CanvasHost />
           </ErrorBoundary>
@@ -88,9 +90,12 @@ function WorkbenchLayout() {
               <CommandLine />
             </ErrorBoundary>
           </div>
+          <ErrorBoundary>
+            <QuickProperties />
+          </ErrorBoundary>
           <Notices />
           <FileInput />
-        </main>
+        </BlockDropTarget>
         <Splitter
           orientation="vertical"
           invert

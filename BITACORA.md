@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 19:15 -05 — Merge P5.6/P5.7: dialogs batch B and C
+- **What:** Hatch and Gradient (pattern picker, pick points / select objects via a pick bar, preview, HATCHEDIT), Insert Block + Blocks palette (drag to insert), Block Attribute Manager, Edit Attributes, Insert Table, Table Style, Multileader Style, Quick Properties (QP toggle), Quick Select, Find and Replace, Command Aliases, Keyboard Shortcuts; Modify › Object submenu. One gate-red round trip (smoke spec missed the QP toggle); agents now run the whole chromium e2e suite before reporting UI changes.
+- **Agents / models:** frontend-engineer (sonnet).
+- **Tests / gate:** workbench 620 Vitest; Playwright 117/117 (39 × 3 browsers); gate GREEN (full run, then build+e2e after the one-line spec fix).
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 17:53 -05 — Merge P5.1/P5.2/P5.3/P5.8: dynamic input, selection, grips, shortcuts, snap tooltips
 - **What:** Dynamic input (pointer tooltip, distance/angle fields with Tab, prompt + keyword dropdown near the cursor); selection: pick, window vs crossing by drag or click-click, lasso (hold 350 ms; clockwise = window), Shift-remove, cycling list (Shift+Space), PICKFIRST/PICKADD, hover highlight; grips: cold/warm/hot, drag-to-stretch in one undo step, Space/Enter cycle Stretch→Move→Rotate→Scale→Mirror, multifunction grip menus; layered customizable keymap with conflict detection; snap and tracking tooltips; UI prompt echo removed (engine echoes). Protocol v2 (selection.lasso/cycle/pickCycled, grip.start; delta view/cycling; cursor track/grip). Orchestrator: union-merged en/es catalogs (917 messages); scratch-file rule added to resource-hygiene.
 - **Agents / models:** cad-interaction-engineer (opus).

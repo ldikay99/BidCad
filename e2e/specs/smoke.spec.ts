@@ -51,6 +51,7 @@ test("loads the workbench shell without console errors", async ({ page }) => {
     "OTRACK",
     "DYN",
     "LWT",
+    "QP",
   ]);
   await expect(page.getByRole("heading", { name: "Layers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Properties" })).toBeVisible();

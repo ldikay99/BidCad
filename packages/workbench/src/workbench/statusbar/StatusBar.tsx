@@ -19,6 +19,7 @@ export function StatusBar() {
         <ModeToggle mode="OTRACK" description={t("Track from object snap points (F11)")} />
         <ModeToggle mode="DYN" description={t("Show dynamic input near the cursor (F12)")} />
         <ModeToggle mode="LWT" description={t("Show line weights")} />
+        <ModeToggle mode="QP" description={t("Show a small properties panel beside the selected objects")} />
       </fieldset>
     </footer>
   );

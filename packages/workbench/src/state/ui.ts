@@ -17,7 +17,11 @@ export type RightClickMode = "timed" | "enter" | "menu";
 /** How long the secondary button is held (ms) before `timed` shows the menu instead of Enter. */
 export const RIGHT_CLICK_DELAY = { min: 100, max: 1500, initial: 250 } as const;
 
-/** The only key BidCad writes to `localStorage`; every key is namespaced with `bidcad:`. */
+/**
+ * The key of the interface preferences. BidCad writes two keys to `localStorage`, both namespaced with
+ * `bidcad:`: this one and `bidcad:shortcuts` (the person's keyboard customizations, see
+ * `workbench/shortcuts/store.ts`).
+ */
 export const STORAGE_KEY = "bidcad:ui";
 const STORAGE_VERSION = 1;
 

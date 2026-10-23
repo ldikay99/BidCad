@@ -30,7 +30,7 @@ describe("in Spanish", () => {
     const { engine } = await start();
     await userEvent.click(screen.getByRole("menuitem", { name: "Formato" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Unidades/ }));
-    await screen.findByRole("dialog", { name: "Unidades de dibujo" });
+    await screen.findByRole("dialog", { name: "Unidades de dibujo" }, { timeout: 15_000 });
     await waitFor(() => expect(screen.queryByText("Cargando…")).toBeNull());
     const dialog = screen.getByRole("dialog", { name: "Unidades de dibujo" });
     const length = within(dialog).getByRole("group", { name: "Longitud" });

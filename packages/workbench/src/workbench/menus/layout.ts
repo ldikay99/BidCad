@@ -36,6 +36,8 @@ export type LayoutNode =
   /** A registry command by id, labelled by its menu path's last element (or its label). */
   | string
   | { readonly file: FileActionName }
+  /** An item that opens a dialog of the workbench itself (one that is not an engine command). */
+  | { readonly dialog: "shortcuts" }
   /** A submenu with hand-placed items. */
   | { readonly sub: string; readonly items: readonly LayoutNode[] }
   /** A submenu built from every registry command whose menu path starts with `from` (nested as in the paths). */
@@ -194,6 +196,7 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     "script",
     "appload",
     { sub: "Customize", from: ["Tools", "Customize"] },
+    { dialog: "shortcuts" },
     "-",
     "options",
   ],
@@ -313,6 +316,7 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     { sub: "3D Operations", from: ["Modify", "3D Operations"] },
     { sub: "Solid Editing", from: ["Modify", "Solid Editing"] },
     "-",
+    { sub: "Object", from: ["Modify", "Object"] },
     "explode",
     "overkill",
     "flatten",

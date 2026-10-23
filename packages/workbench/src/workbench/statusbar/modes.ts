@@ -1,7 +1,7 @@
 import type { DraftingSettings, JsonValue } from "@bidcad/engine-client";
 
 /** The status bar's drafting modes (their names are not translated). */
-export type ModeName = "SNAP" | "GRID" | "ORTHO" | "POLAR" | "OSNAP" | "OTRACK" | "DYN" | "LWT";
+export type ModeName = "SNAP" | "GRID" | "ORTHO" | "POLAR" | "OSNAP" | "OTRACK" | "DYN" | "LWT" | "QP";
 
 /** OSMODE bit that turns running object snaps off while keeping the chosen modes. */
 export const OSNAP_OFF = 16384;
@@ -29,6 +29,7 @@ export const MODES: readonly ModeSpec[] = [
   { mode: "OTRACK", key: "F11", isOn: (d) => d.otrack, toggle: (d) => ({ otrack: !d.otrack }) },
   { mode: "DYN", key: "F12", isOn: (d) => d.dynmode, toggle: (d) => ({ dynmode: !d.dynmode }) },
   { mode: "LWT", key: null, isOn: (d) => d.lwdisplay, toggle: (d) => ({ lwdisplay: !d.lwdisplay }) },
+  { mode: "QP", key: null, isOn: (d) => d.qpmode, toggle: (d) => ({ qpmode: !d.qpmode }) },
 ];
 
 export function modeSpec(mode: ModeName): ModeSpec {

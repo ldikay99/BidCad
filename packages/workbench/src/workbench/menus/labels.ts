@@ -174,6 +174,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     Jogged: t("Jogged"),
     "Jogged Linear": t("Jogged Linear"),
     Join: t("Join"),
+    "Keyboard Shortcuts...": t("Keyboard Shortcuts..."),
     "Layer Delete": t("Layer Delete"),
     "Layer Match": t("Layer Match"),
     "Layer Merge": t("Layer Merge"),

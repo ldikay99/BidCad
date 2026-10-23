@@ -82,7 +82,7 @@ describe("Workbench shell", () => {
     await waitFor(() => expect(input.parentElement?.textContent).toContain("Command:"));
   });
 
-  it("has the eight mode toggles with their pressed state", async () => {
+  it("has the nine mode toggles with their pressed state", async () => {
     renderWorkbench();
     const group = screen.getByRole("group", { name: "Drafting modes" });
     const toggles = within(group).getAllByRole("button");
@@ -95,6 +95,7 @@ describe("Workbench shell", () => {
       "OTRACK",
       "DYN",
       "LWT",
+      "QP",
     ]);
     const snap = within(group).getByRole("button", { name: "SNAP" });
     await waitFor(() => expect(snap).toHaveProperty("disabled", false));

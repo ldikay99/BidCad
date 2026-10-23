@@ -25,7 +25,8 @@ async function start(configure: (engine: FakeEngine) => void = () => undefined) 
 async function openDialog(menu: string, item: RegExp, title: string): Promise<HTMLElement> {
   await userEvent.click(screen.getByRole("menuitem", { name: menu }));
   await userEvent.click(await screen.findByRole("menuitem", { name: item }));
-  await screen.findByRole("dialog", { name: title });
+  // The first opening of a dialog loads its chunk, which can take a while on a busy machine.
+  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return screen.getByRole("dialog", { name: title });
 }

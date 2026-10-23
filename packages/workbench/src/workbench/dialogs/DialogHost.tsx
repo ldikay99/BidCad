@@ -34,6 +34,36 @@ const CurrentLineweightDialog = lazy(() =>
   import("./pickers/CurrentPropertyDialogs.tsx").then((m) => ({ default: m.CurrentLineweightDialog })),
 );
 
+const HatchDialog = lazy(() => import("./hatch/HatchDialog.tsx").then((m) => ({ default: m.HatchDialog })));
+const InsertBlockDialog = lazy(() =>
+  import("./blocks/InsertBlockDialog.tsx").then((m) => ({ default: m.InsertBlockDialog })),
+);
+const AttributeManagerDialog = lazy(() =>
+  import("./blocks/AttributeManagerDialog.tsx").then((m) => ({ default: m.AttributeManagerDialog })),
+);
+const EditAttributesDialog = lazy(() =>
+  import("./blocks/EditAttributesDialog.tsx").then((m) => ({ default: m.EditAttributesDialog })),
+);
+const InsertTableDialog = lazy(() =>
+  import("./tables/InsertTableDialog.tsx").then((m) => ({ default: m.InsertTableDialog })),
+);
+const TableStyleDialog = lazy(() =>
+  import("./tables/TableStyleDialog.tsx").then((m) => ({ default: m.TableStyleDialog })),
+);
+const MLeaderStyleDialog = lazy(() =>
+  import("./mleaderstyle/MLeaderStyleDialog.tsx").then((m) => ({ default: m.MLeaderStyleDialog })),
+);
+const QuickSelectDialog = lazy(() =>
+  import("./qselect/QuickSelectDialog.tsx").then((m) => ({ default: m.QuickSelectDialog })),
+);
+const FindDialog = lazy(() => import("./find/FindDialog.tsx").then((m) => ({ default: m.FindDialog })));
+const AliasesDialog = lazy(() =>
+  import("./aliases/AliasesDialog.tsx").then((m) => ({ default: m.AliasesDialog })),
+);
+const KeyboardShortcutsDialog = lazy(() =>
+  import("./shortcuts/KeyboardShortcutsDialog.tsx").then((m) => ({ default: m.KeyboardShortcutsDialog })),
+);
+
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
@@ -53,6 +83,18 @@ export function DialogHost() {
         {request.kind === "pointStyle" ? <PointStyleDialog onClose={close} /> : null}
         {request.kind === "selectColor" ? <CurrentColorDialog onClose={close} /> : null}
         {request.kind === "lineweight" ? <CurrentLineweightDialog onClose={close} /> : null}
+        {request.kind === "hatch" ? <HatchDialog onClose={close} tab={tab} /> : null}
+        {request.kind === "hatchEdit" ? <HatchDialog onClose={close} mode="edit" /> : null}
+        {request.kind === "insertBlock" ? <InsertBlockDialog onClose={close} name={request.block} /> : null}
+        {request.kind === "attributeManager" ? <AttributeManagerDialog onClose={close} /> : null}
+        {request.kind === "editAttributes" ? <EditAttributesDialog onClose={close} /> : null}
+        {request.kind === "insertTable" ? <InsertTableDialog onClose={close} /> : null}
+        {request.kind === "tableStyle" ? <TableStyleDialog onClose={close} /> : null}
+        {request.kind === "mleaderStyle" ? <MLeaderStyleDialog onClose={close} /> : null}
+        {request.kind === "quickSelect" ? <QuickSelectDialog onClose={close} /> : null}
+        {request.kind === "find" ? <FindDialog onClose={close} /> : null}
+        {request.kind === "aliases" ? <AliasesDialog onClose={close} /> : null}
+        {request.kind === "shortcuts" ? <KeyboardShortcutsDialog onClose={close} /> : null}
       </Suspense>
     </ErrorBoundary>
   );

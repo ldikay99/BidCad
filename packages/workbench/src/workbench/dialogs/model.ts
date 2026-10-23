@@ -1,4 +1,4 @@
-/** The dialogs of the workbench (batch A). Each one reads its values from the engine and applies them with commands. */
+/** The dialogs of the workbench. Each one reads its values from the engine and applies them with commands. */
 export type DialogKind =
   | "options"
   | "draftingSettings"
@@ -9,12 +9,26 @@ export type DialogKind =
   | "dimStyle"
   | "pointStyle"
   | "selectColor"
-  | "lineweight";
+  | "lineweight"
+  | "hatch"
+  | "hatchEdit"
+  | "insertBlock"
+  | "attributeManager"
+  | "editAttributes"
+  | "insertTable"
+  | "tableStyle"
+  | "mleaderStyle"
+  | "quickSelect"
+  | "find"
+  | "aliases"
+  | "shortcuts";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
   readonly kind: DialogKind;
   readonly tab?: string;
+  /** The block an Insert dialog opens on. */
+  readonly block?: string;
 }
 
 /**
@@ -34,6 +48,18 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   ddptype: { kind: "pointStyle" },
   color: { kind: "selectColor" },
   lweight: { kind: "lineweight" },
+  hatch: { kind: "hatch" },
+  gradient: { kind: "hatch", tab: "gradient" },
+  hatchedit: { kind: "hatchEdit" },
+  insert: { kind: "insertBlock" },
+  battman: { kind: "attributeManager" },
+  attedit: { kind: "editAttributes" },
+  table: { kind: "insertTable" },
+  tablestyle: { kind: "tableStyle" },
+  mleaderstyle: { kind: "mleaderStyle" },
+  qselect: { kind: "quickSelect" },
+  find: { kind: "find" },
+  aliasedit: { kind: "aliases" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */

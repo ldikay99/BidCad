@@ -100,7 +100,11 @@ function DrawingProperties() {
   );
 }
 
-function SelectionProperties({ data }: { data: SelectionData }) {
+/**
+ * The properties of the selection: the general ones and, for one object, its geometry. `compact` keeps
+ * only the layer, colour and linetype with the geometry (the Quick Properties panel).
+ */
+export function SelectionProperties({ data, compact = false }: { data: SelectionData; compact?: boolean }) {
   const { t, locale } = useI18n();
   const words = useValueText();
   const session = useEngineSession();
@@ -169,11 +173,13 @@ function SelectionProperties({ data }: { data: SelectionData }) {
 
   return (
     <>
-      <ul aria-label={t("Object types")} className="mt-1 flex flex-wrap gap-x-3 text-xs text-text-dim">
-        {summary.kinds.map((k) => (
-          <li key={k.kind}>{t("{kind} ({n})", { kind: k.kind, n: k.count })}</li>
-        ))}
-      </ul>
+      {compact ? null : (
+        <ul aria-label={t("Object types")} className="mt-1 flex flex-wrap gap-x-3 text-xs text-text-dim">
+          {summary.kinds.map((k) => (
+            <li key={k.kind}>{t("{kind} ({n})", { kind: k.kind, n: k.count })}</li>
+          ))}
+        </ul>
+      )}
       <Group title={t("General")}>
         <SelectField
           label={t("Layer")}
@@ -196,27 +202,31 @@ function SelectionProperties({ data }: { data: SelectionData }) {
           options={linetypeOptions}
           onCommit={set("linetype")}
         />
-        <ValueField
-          label={t("Linetype scale")}
-          numeric
-          value={ltscale.kind === "same" ? formatNumber(ltscale.value, locale) : ""}
-          {...(ltscale.kind === "varies" ? { placeholder: t("Varies") } : {})}
-          onCommit={set("ltscale", numberOrUndefined)}
-        />
-        <SelectField
-          label={t("Lineweight")}
-          value={lineweight.kind === "same" ? lineweightValue(lineweight.value) : null}
-          varies={lineweight.kind === "varies"}
-          options={lineweightOptions}
-          onCommit={set("lineweight", lineweightParam)}
-        />
-        <SelectField
-          label={t("Transparency")}
-          value={transparency.kind === "same" ? transparency.value : null}
-          varies={transparency.kind === "varies"}
-          options={transparencyOptions}
-          onCommit={set("transparency")}
-        />
+        {compact ? null : (
+          <>
+            <ValueField
+              label={t("Linetype scale")}
+              numeric
+              value={ltscale.kind === "same" ? formatNumber(ltscale.value, locale) : ""}
+              {...(ltscale.kind === "varies" ? { placeholder: t("Varies") } : {})}
+              onCommit={set("ltscale", numberOrUndefined)}
+            />
+            <SelectField
+              label={t("Lineweight")}
+              value={lineweight.kind === "same" ? lineweightValue(lineweight.value) : null}
+              varies={lineweight.kind === "varies"}
+              options={lineweightOptions}
+              onCommit={set("lineweight", lineweightParam)}
+            />
+            <SelectField
+              label={t("Transparency")}
+              value={transparency.kind === "same" ? transparency.value : null}
+              varies={transparency.kind === "varies"}
+              options={transparencyOptions}
+              onCommit={set("transparency")}
+            />
+          </>
+        )}
       </Group>
       {only === undefined ? null : <GeometryGroup object={only} apply={apply} />}
     </>
