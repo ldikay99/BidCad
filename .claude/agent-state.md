@@ -6,19 +6,18 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-10-22 18:00 -05 · main = `5667691` (pushed)
+Last update: 2026-10-22 19:40 -05 · main = `0fd04cc` (pushed)
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| af1cf022f06249ca6 | rust-core-engineer (opus) | C2: units fields, fonts list, layer.apply, layer-name forms, linetype names[], PROFILE_VARS, resolved colours, help commands, P2.7 VFS | `.claude/worktrees/agent-af1cf022f06249ca6` | running |
-| a78f89d36ffdf540d | frontend-engineer (sonnet) | P5.6/P5.7 dialogs B/C: hatch, insert/blocks palette, BATTMAN/EATTEDIT, table, mleader style, QP, QSELECT, FIND, shortcuts/aliases | `.claude/worktrees/agent-a78f89d36ffdf540d` | running |
+| aeb5257dbd570c389 | wasm-bridge-engineer (opus) | P2.8 browser fonts (OFL, lazy), engine-client ext methods, journal VFS, per-instance journal, frame/gpu events, docs/protocol.md | `.claude/worktrees/agent-aeb5257dbd570c389` | running |
+| a60fcc59ec666e4da | frontend-engineer (sonnet) | UI follow-ups (layer.apply, rgb, Help menu, font picker), P4.9 recent files + start page, P6.5 PWA | `.claude/worktrees/agent-a60fcc59ec666e4da` | running |
 
 ## Queue (next, in order)
-1. After each merge touching Rust: `cargo xtask wasm --dev` in main + restart the live server.
-2. P5.x interaction parity (dynamic input, selection modes, grips, context menus, dialogs A/B/C, shortcuts).
-3. (in C1) Rename the LISP dialect's vendor name to neutral "LISP" in user-facing strings; journal gaps (entmake/entmod, transparent settings); tests leaving /tmp/bidcad-* files (rust-core-engineer).
-4. P2.7 virtual filesystem, P2.8 browser fonts.
-5. Phase 6 files/output, Phase 7 backend (headless, host context), Phase 8 collaboration/MCP, Phases 9–12.
+1. Phase 6 files/output: export worker (PDF/SVG/PNG), Plot + Page Setup dialogs (P5.7 rest), print, plot styles (file-formats-engineer + frontend-engineer).
+2. Engine follow-ups C3: hatch.patterns with lines, blocks.list preview, find {handles}, rename/delete table+mleader styles, attedit text options (rust-core-engineer).
+3. MText in-place editor (P5.6 rest, cad-interaction-engineer); ViewCube/navigation (P3.7 rest); P3.6 incremental rebuilds + P3.9 perf (performance-engineer).
+4. Phase 7 backend (headless, host context, schema `bidcad`), DWG conversion endpoint, workspace browser; Phase 8 collaboration + MCP; Phases 9–12.
 
 ## Live services
 - Orchestrator logging: `python3 -I scripts/logbook.py <entry.json>` (entry files in `~/.cache/bidcad/work/orchestrator/`).
