@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 22:17 -05 — Merge QA-1: exploratory QA report and tracked bug specs; work paused by the owner
+- **What:** docs/qa/qa-1-exploratory.md (30 issues ranked, usability findings, fix plan by owner agent) and 35 tracked Playwright specs under e2e/specs/qa1 (test.fixme until fixed; QA1_RUN_FIXME=1 runs them red). Top issues: WebKit canvas blank (OffscreenCanvas WebGL), floating command line covers the drawing, print/plot/export menu items are no-ops, raw parameter errors from some menu items, no onboarding, inch/4-decimal defaults and annotation scale, HATCH prompt, missing MText editor, narrow layers dock, untranslated labels. Some items were already fixed by merges made after the QA base (Help menu). Owner asked to pause after the running agents: no new agents launched.
+- **Agents / models:** test-engineer (sonnet).
+- **Tests / gate:** TS/e2e gate GREEN (160 passed, qa1 specs skipped as fixme).
+- **Commit / push:** pushed.
+- **Cleanup:** all worktrees removed; no agents running.
+
 ### 2026-10-22 21:35 -05 — Merge P2.8: browser fonts, typed ext methods, journaled environment, per-instance journals
 - **What:** 19 unmodified open fonts in apps/web/public/fonts (Liberation Sans/Serif/Mono 4 faces each, Noto Sans + Condensed, Arabic, Hebrew; CJK SC/JP/KR fetched only on demand); engine `fonts.needs`/`fonts.register` with alias mapping (classic sans/serif/mono names → Liberation; single-stroke names stay on the stroke font); journal records fonts and VFS changes so crash recovery replays the same environment; per-instance journal DB names (Web Locks); typed `frame`/`gpu` events, `?gpu=` / `?msaa=` options, extra canvas theme tokens; docs/protocol.md. Orchestrator fix: the service worker now precaches only the 3 startup fonts (≈1.1 MB instead of ≈22 MB).
 - **Agents / models:** wasm-bridge-engineer (opus).

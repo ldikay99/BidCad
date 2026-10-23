@@ -1,0 +1,47 @@
+// Shared helpers of the QA-1 exploratory-regression specs (e2e/specs/qa1). Every spec there asserts the
+// EXPECTED behaviour of a bug found by exploratory testing and is registered with `bug(...)`, which is
+// `test.fixme` by default: the suite stays green while the bug is tracked. Set QA1_RUN_FIXME=1 to run them
+// for real (they must fail until the named issue is fixed); remove `bug` in favour of `test` when it is.
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { canvasHost } from "./workbench.ts";
+
+export const bug = process.env.QA1_RUN_FIXME === "1" ? test : test.fixme;
+
+/** Opens `Menu > Item > ...` by accessible names (exact), like a person clicking through. */
+export async function clickMenu(page: Page, path: readonly string[]): Promise<void> {
+  const [menu, ...items] = path;
+  if (menu === undefined) throw new Error("empty menu path");
+  await page.getByRole("menubar").getByRole("menuitem", { name: menu, exact: true }).click();
+  for (const [i, item] of items.entries()) {
+    const entry = page.getByRole("menu").last().getByRole("menuitem", { name: item, exact: true });
+    if (i < items.length - 1) await entry.hover();
+    else await entry.click();
+  }
+}
+
+/** The text of the command history (the floating command line's log). */
+export async function historyText(page: Page): Promise<string> {
+  const lines = await page
+    .getByRole("log", { name: /Command history|Historial/ })
+    .locator("p")
+    .allTextContents();
+  return lines.join("\n").trim();
+}
+
+/** The Properties palette region. */
+export function propertiesPalette(page: Page): Locator {
+  return page.getByRole("region", { name: /^(Properties|Propiedades)$/ });
+}
+
+/** Waits for a dialog and for its engine-fed content ("Loading…" gone). */
+export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
+  const dialog = page.getByRole("dialog", { name });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/^(Loading…|Cargando…)$/)).toHaveCount(0);
+  return dialog;
+}
+
+/** Waits until the engine has a document and the canvas host mirrors it. */
+export async function waitForEngine(page: Page): Promise<void> {
+  await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
+}
