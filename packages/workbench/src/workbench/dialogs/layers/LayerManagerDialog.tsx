@@ -8,6 +8,7 @@ import { type EngineSession, useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { layerCollator } from "../../palettes/format.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
+import { errorText } from "../common/errors.ts";
 import { Loaded } from "../common/Loaded.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
 import { SelectColorDialog } from "../pickers/SelectColorDialog.tsx";
@@ -21,13 +22,15 @@ import {
   type ToggleField,
 } from "./ManagerRow.tsx";
 import {
+  applyPlan,
+  draftRgb,
   draftsFromLayers,
   editTargets,
   hasChanges,
   isProtected,
   type LayerDraft,
   newDraft,
-  operations,
+  refusedRow,
   uniqueLayerName,
 } from "./model.ts";
 
@@ -43,8 +46,8 @@ async function loadTables(session: EngineSession): Promise<Tables> {
 
 /**
  * Layer Properties Manager: every layer with all its properties, edited in place (several rows at once
- * when they are selected) and sent to the engine as `layer.new`, `layer.set`, `layer.delete` and
- * `layer.current` commands on OK or Apply.
+ * when they are selected) and sent to the engine as ONE `layer.apply` call on OK or Apply: one undo step,
+ * all or nothing. A refusal names the entry it is about, and that row shows the engine's message.
  */
 export function LayerManagerDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
@@ -83,6 +86,8 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
   const [filter, setFilter] = useState("");
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The engine's refusals by row key (`layer.apply` names the entry it refused). */
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
   const nextNew = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridId = useId();
@@ -101,8 +106,10 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
   });
   const activeIndex = visible.findIndex((d) => d.key === active);
 
-  const update = (keys: ReadonlySet<string>, patch: Partial<LayerDraft>) =>
+  const update = (keys: ReadonlySet<string>, patch: Partial<LayerDraft>) => {
+    setRefusals(new Map());
     setDrafts((all) => all.map((d) => (keys.has(d.key) ? { ...d, ...patch } : d)));
+  };
 
   const select = (key: string, mode: "single" | "toggle" | "range") => {
     setActive(key);
@@ -141,7 +148,7 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
 
   const deleteSelected = () => {
     const keys = selected.size > 0 ? selected : new Set(active === null ? [] : [active]);
-    const removable = drafts.filter((d) => keys.has(d.key) && !isProtected(d, currentKey));
+    const removable = drafts.filter((d) => keys.has(d.key) && !isProtected(d, currentKey, engine.current));
     if (removable.length < keys.size)
       setNotice(t("Layer 0, Defpoints and the current layer cannot be deleted."));
     else setNotice(null);
@@ -176,8 +183,18 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
   };
 
   const apply = async () => {
-    const ops = operations(drafts, engine.current, currentKey);
-    for (const op of ops) await session.runCommand(op.id, op.params);
+    const plan = applyPlan(drafts, engine.current, currentKey);
+    if (plan === null) return;
+    setRefusals(new Map());
+    try {
+      await session.runCommand("layer.apply", plan.params);
+    } catch (e) {
+      const row = refusedRow(plan, errorText(e));
+      if (row === null) throw e;
+      setRefusals(new Map([[row.key, row.message]]));
+      const name = drafts.find((d) => d.key === row.key)?.name ?? row.key;
+      throw new Error(`${name}: ${row.message}`);
+    }
     // What the engine holds now is what the rows show, so they start again from it.
     const fresh = await loadTables(session);
     await session.refreshTables();
@@ -353,6 +370,7 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
                       rowId={rowId(item.index)}
                       selected={selected.has(draft.key)}
                       current={draft.key === currentKey}
+                      refusal={refusals.get(draft.key) ?? null}
                       editingName={editing === draft.key}
                       onSelect={select}
                       onMakeCurrent={makeCurrent}
@@ -380,6 +398,7 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
           {picker.kind === "color" ? (
             <SelectColorDialog
               value={pickerRow.color}
+              valueRgb={draftRgb(pickerRow)}
               onSelect={(color: ColorInfo) => update(pickerTargets, { color })}
               onClose={() => setPicker(null)}
             />

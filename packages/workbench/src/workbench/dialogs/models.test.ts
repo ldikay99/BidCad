@@ -67,6 +67,9 @@ describe("which commands open a dialog", () => {
     expect(dialogFor("layer")).toEqual({ kind: "layerManager" });
     expect(dialogFor("dimstyle")).toEqual({ kind: "dimStyle" });
     expect(dialogFor("dimstyle.dimension")).toEqual({ kind: "dimStyle" });
+    expect(dialogFor("help.about")).toEqual({ kind: "about" });
+    expect(dialogFor("help.commands")).toEqual({ kind: "commandReference" });
+    expect(dialogFor("help.shortcuts")).toEqual({ kind: "shortcuts" });
     expect(dialogFor("line")).toBeUndefined();
     expect(dialogFor("constructor")).toBeUndefined();
     expect(dialogFor("__proto__")).toBeUndefined();

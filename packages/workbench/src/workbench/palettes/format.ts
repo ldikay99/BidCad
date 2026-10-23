@@ -49,11 +49,21 @@ function hsv(hue: number, saturation: number, value: number): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
+/** `rgb` when it is the `#rrggbb` the engine resolved a colour to, else `undefined`. */
+export function resolvedRgb(rgb: string | undefined | null): string | undefined {
+  return typeof rgb === "string" && /^#[0-9a-f]{6}$/i.test(rgb) ? rgb : undefined;
+}
+
 /**
  * The colour to paint a swatch with, or `null` for ByLayer and ByBlock (they have none of their own).
- * Index 7 follows the interface text colour, as the drawing's white/black does on the canvas.
+ * `rgb` is the colour as the engine resolved it (`LayerInfo.rgb`, `EntityInfo.rgb`, `CommonProps.rgb`):
+ * when present it is exact and the approximation below is not used. Without it (the colour picker's
+ * palette cells, rows the engine did not describe) an index colour is approximated, and index 7 follows
+ * the interface text colour, as the drawing's white/black does on the canvas.
  */
-export function swatchColor(color: ColorInfo): string | null {
+export function swatchColor(color: ColorInfo, rgb?: string | null): string | null {
+  const exact = resolvedRgb(rgb);
+  if (exact !== undefined) return exact;
   switch (color.kind) {
     case "byLayer":
     case "byBlock":

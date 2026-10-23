@@ -18,6 +18,13 @@
 
 ## 2026-10-22
 
+### 2026-10-22 20:53 -05 — Merge UI follow-ups, P4.9 recent files + start page, P6.5 PWA
+- **What:** Layer Manager sends one `layer.apply` (one undo step, per-row errors); exact rgb swatches; Help menu (About BidCad, Command Reference on F1, Keyboard Shortcuts); Text Style font picker from `fonts.list`; recent files (File System Access handles in IndexedDB, File › Recent, Start page); standalone PWA (precached shell + wasm + worker, versioned caches, update prompt, offline indicator, install prompt, .dxf launch handling) — the embeddable package registers nothing. Sample drawings generated for the owner in ~/Descargas/BidCad-ejemplos (floor plans, mechanical part).
+- **Agents / models:** frontend-engineer (sonnet).
+- **Tests / gate:** workbench 693, web 39 Vitest; Playwright 155/155 on the rerun (first run: 2 Firefox timeouts under heavy machine load, both pass in isolation 4/4); gate GREEN.
+- **Commit / push:** pushed.
+- **Cleanup:** worktree removed.
+
 ### 2026-10-22 19:33 -05 — Merge C2: engine command gaps for dialogs + P2.7 virtual filesystem
 - **What:** `units` takes every dialog field (validated, all-or-nothing); `layer.apply` atomic multi-layer edits in one undo step; layer tools accept layer names; `linetype` loads many names; `options` accepts SAVETIME/SNAPTYPE/POLARDIST/SNAPSTYL; resolved `rgb` + `transparency` in DTOs; CLAYER/style changes flag tablesChanged; `help.about`/`help.commands`/`help.shortcuts`; `fonts.list` + `registry.fonts`; per-session virtual filesystem (`vfs.put/get/list/remove/mkdir`) serving xrefs, scripts, templates, .lin/.pat, LISP files, plot configs. Orchestrator: regenerated protocol types after an index conflict.
 - **Agents / models:** rust-core-engineer (opus).

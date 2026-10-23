@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { PanelFrame } from "../shell/PanelFrame.tsx";
-import { colorText, STANDARD_LINEWEIGHTS_MM } from "./format.ts";
+import { colorText, STANDARD_LINEWEIGHTS_MM, swatchColor } from "./format.ts";
 import {
   CheckField,
   type Commit,
@@ -68,6 +68,8 @@ function DrawingProperties() {
   const { t } = useI18n();
   const words = useValueText();
   const info = useDrawingInfo();
+  // The colour new objects get: ByLayer is the current layer's colour, as the engine resolved it.
+  const currentRgb = useEngineState((s) => s.layers.find((l) => l.current)?.rgb);
   if (info === null) {
     return <p className="mt-2 text-text-dim">{t("Select objects to see their properties.")}</p>;
   }
@@ -87,7 +89,11 @@ function DrawingProperties() {
   return (
     <Group title={t("Drawing")}>
       <ReadOnlyField label={t("Current layer")} value={info.layer} />
-      <ReadOnlyField label={t("Color")} value={words.engineName(info.color)} />
+      <ReadOnlyField
+        label={t("Color")}
+        value={words.engineName(info.color)}
+        swatch={info.color === "ByLayer" ? (currentRgb ?? null) : null}
+      />
       <ReadOnlyField label={t("Linetype")} value={words.linetype(info.linetype)} />
       <ReadOnlyField label={t("Lineweight")} value={words.engineName(info.lineweight)} />
       <ReadOnlyField label={t("Text style")} value={info.textStyle} />
@@ -192,6 +198,7 @@ export function SelectionProperties({ data, compact = false }: { data: Selection
           label={t("Color")}
           value={color.kind === "same" ? colorText(color.value) : null}
           varies={color.kind === "varies"}
+          swatch={color.kind === "same" ? swatchColor(color.value, summary.common.rgb) : null}
           options={colorOptions}
           onCommit={set("color")}
         />

@@ -6,7 +6,7 @@ import { lineweightParam } from "../pickers/lineweights.ts";
 /**
  * One row of the Layer Properties Manager while it is open: what the engine reported (`original`, absent
  * for a layer made in the dialog) and what the person has edited since. Nothing reaches the engine until
- * OK or Apply, which turns the differences into commands (`operations`).
+ * OK or Apply, which turns the differences into one `layer.apply` call (`applyPlan`).
  */
 export interface LayerDraft {
   /** Stable for the life of the dialog (the original name, or `new:<n>`). */
@@ -73,16 +73,40 @@ export function uniqueLayerName(drafts: readonly LayerDraft[]): string {
   }
 }
 
-/** Layers the engine never lets go. */
-export function isProtected(draft: LayerDraft, wantedCurrentKey: string): boolean {
+/**
+ * Layers the engine never lets go: layer 0, Defpoints, the layer that will be current and the layer that
+ * is current now (`layer.apply` deletes before it changes the current layer, so the layer that is current
+ * in the drawing can only go once another one has been made current and applied).
+ */
+export function isProtected(draft: LayerDraft, wantedCurrentKey: string, engineCurrent = ""): boolean {
   const name = draft.original?.name;
-  return draft.key === wantedCurrentKey || name === "0" || name?.toLowerCase() === "defpoints";
+  return (
+    draft.key === wantedCurrentKey ||
+    name === "0" ||
+    name?.toLowerCase() === "defpoints" ||
+    (name !== undefined && name.toLowerCase() === engineCurrent.toLowerCase())
+  );
 }
 
-export interface LayerOperation {
-  /** The command id. */
-  id: "layer.new" | "layer.set" | "layer.delete" | "layer.current";
+/** The colour of a draft as the engine resolved it, while the colour is still the one it reported. */
+export function draftRgb(draft: LayerDraft): string | undefined {
+  const original = draft.original;
+  if (original === null || !sameColor(draft.color, original.color)) return undefined;
+  return original.rgb;
+}
+
+/** The lists of one `layer.apply` call. */
+export type ApplyList = "create" | "set" | "delete" | "current";
+
+/**
+ * One `layer.apply` call for everything the person changed, with the row behind each entry so that a
+ * refusal naming `set[2]` can be shown on its row.
+ */
+export interface LayerApplyPlan {
+  /** The call's parameters: `{ create?, set?, delete?, current? }` (empty lists are left out). */
   params: JsonObject;
+  /** The draft key of each entry, by list (`current` has at most one). */
+  keys: Readonly<Record<ApplyList, readonly string[]>>;
 }
 
 /** The properties of `draft` that differ from what the engine reported, as `layer.set` parameters. */
@@ -102,51 +126,60 @@ function changes(draft: LayerDraft, original: LayerInfo): JsonObject {
 }
 
 /**
- * The commands that turn the engine's layer table into the edited one, in an order the engine accepts:
- * the new current layer first when it is an existing one (so the layer it replaces can go), then
- * deletions, then edits and renames, then new layers, then the current layer when it is a new one.
- * Applying stops at the first refusal; what was applied before it stays applied.
+ * Everything the person changed as the parameters of ONE `layer.apply` call (one undo step, all or
+ * nothing): new layers (`create`), edited and renamed ones (`set`, by their original names), deleted ones
+ * (`delete`) and the layer that becomes current (`current`, by its name after the renames). The engine
+ * applies them in that order, each against the drawing the earlier ones left. `null` when nothing changed.
  */
-export function operations(
+export function applyPlan(
   drafts: readonly LayerDraft[],
   engineCurrent: string,
   wantedCurrentKey: string,
-): LayerOperation[] {
-  const ops: LayerOperation[] = [];
+): LayerApplyPlan | null {
+  const create: JsonObject[] = [];
+  const set: JsonObject[] = [];
+  const remove: string[] = [];
+  const keys: Record<ApplyList, string[]> = { create: [], set: [], delete: [], current: [] };
+  for (const d of drafts) {
+    if (d.deleted) {
+      // A layer made and deleted inside the dialog never reaches the engine.
+      if (d.original !== null) {
+        remove.push(d.original.name);
+        keys.delete.push(d.key);
+      }
+    } else if (d.original === null) {
+      create.push({
+        name: d.name,
+        color: colorParam(d.color),
+        linetype: d.linetype,
+        lineweight: lineweightParam(d.lineweight),
+        on: d.on,
+        frozen: d.frozen,
+        locked: d.locked,
+        plot: d.plot,
+        transparency: d.transparency,
+        description: d.description,
+      });
+      keys.create.push(d.key);
+    } else {
+      const diff = changes(d, d.original);
+      if (Object.keys(diff).length > 0) {
+        set.push({ name: d.original.name, ...diff });
+        keys.set.push(d.key);
+      }
+    }
+  }
   const wanted = drafts.find((d) => d.key === wantedCurrentKey && !d.deleted);
   const currentChanged = wanted !== undefined && wanted.original?.name !== engineCurrent;
-  if (currentChanged && wanted.original !== null) {
-    ops.push({ id: "layer.current", params: { name: wanted.original.name } });
+  const params: JsonObject = {};
+  if (create.length > 0) params.create = create;
+  if (set.length > 0) params.set = set;
+  if (remove.length > 0) params.delete = remove;
+  if (currentChanged) {
+    params.current = wanted.name;
+    keys.current.push(wanted.key);
   }
-  for (const d of drafts) {
-    if (d.deleted && d.original !== null) ops.push({ id: "layer.delete", params: { name: d.original.name } });
-  }
-  for (const d of drafts) {
-    if (d.deleted || d.original === null) continue;
-    const diff = changes(d, d.original);
-    if (Object.keys(diff).length > 0)
-      ops.push({ id: "layer.set", params: { name: d.original.name, ...diff } });
-  }
-  for (const d of drafts) {
-    if (d.deleted || d.original !== null) continue;
-    const params: JsonObject = {
-      name: d.name,
-      color: colorParam(d.color),
-      linetype: d.linetype,
-      lineweight: lineweightParam(d.lineweight),
-      on: d.on,
-      frozen: d.frozen,
-      locked: d.locked,
-      plot: d.plot,
-      transparency: d.transparency,
-      description: d.description,
-    };
-    ops.push({ id: "layer.new", params });
-  }
-  if (currentChanged && wanted.original === null) {
-    ops.push({ id: "layer.current", params: { name: wanted.name } });
-  }
-  return ops;
+  return Object.keys(params).length === 0 ? null : { params, keys };
 }
 
 /** Whether applying would do anything. */
@@ -155,7 +188,32 @@ export function hasChanges(
   engineCurrent: string,
   wantedCurrentKey: string,
 ): boolean {
-  return operations(drafts, engineCurrent, wantedCurrentKey).length > 0;
+  return applyPlan(drafts, engineCurrent, wantedCurrentKey) !== null;
+}
+
+/** The refusal of one entry of a `layer.apply` call, as the engine words it (`set[1]: no layer \`X\``). */
+export interface ApplyRefusal {
+  list: ApplyList;
+  index: number;
+  /** The engine's message for that entry, without the list prefix. */
+  message: string;
+}
+
+const ENTRY_REFUSAL = /(create|set|delete|current)\[(\d+)\]: (.*)$/s;
+
+/** Reads which entry the engine refused; `null` when the message names none (a refusal of the whole call). */
+export function parseApplyRefusal(message: string): ApplyRefusal | null {
+  const m = ENTRY_REFUSAL.exec(message);
+  if (m === null) return null;
+  return { list: m[1] as ApplyList, index: Number(m[2]), message: (m[3] ?? "").trim() };
+}
+
+/** The row an engine refusal belongs to, with the engine's words for it; `null` for a whole-call refusal. */
+export function refusedRow(plan: LayerApplyPlan, message: string): { key: string; message: string } | null {
+  const refusal = parseApplyRefusal(message);
+  if (refusal === null) return null;
+  const key = plan.keys[refusal.list][refusal.index];
+  return key === undefined ? null : { key, message: refusal.message };
 }
 
 /** The layer rows a selection edit reaches: every selected row when the edited row is one of them, else only it. */

@@ -6,7 +6,7 @@ import { useI18n } from "../../../i18n/index.ts";
 import { swatchColor } from "../../palettes/format.ts";
 import { useValueText } from "../../palettes/useValueText.ts";
 import { NumberInput } from "../common/NumberInput.tsx";
-import type { LayerDraft } from "./model.ts";
+import { draftRgb, type LayerDraft } from "./model.ts";
 
 export const MANAGER_ROW_HEIGHT = 26;
 
@@ -25,6 +25,8 @@ export interface ManagerRowProps {
   selected: boolean;
   /** The layer that will be current. */
   current: boolean;
+  /** The engine's words for why it refused this layer's changes (`layer.apply`), or `null`. */
+  refusal: string | null;
   editingName: boolean;
   onSelect: (key: string, mode: "single" | "toggle" | "range") => void;
   onMakeCurrent: (key: string) => void;
@@ -45,6 +47,7 @@ export function ManagerRow({
   rowId,
   selected,
   current,
+  refusal,
   editingName,
   onSelect,
   onMakeCurrent,
@@ -58,7 +61,7 @@ export function ManagerRow({
 }: ManagerRowProps) {
   const { t } = useI18n();
   const words = useValueText();
-  const paint = swatchColor(draft.color);
+  const paint = swatchColor(draft.color, draftRgb(draft));
   const { key, name } = draft;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the grid owns the keyboard (arrows, Enter, F2, Delete); a row is not a control.
@@ -79,25 +82,31 @@ export function ManagerRow({
         MANAGER_COLUMNS,
         selected ? "bg-control-active" : "hover:bg-control-hover",
         draft.on && !draft.frozen ? "text-text" : "text-text-faint",
+        refusal === null ? null : "outline-1 -outline-offset-1 outline-danger",
       )}
     >
       <div role="gridcell" className="flex justify-center text-accent">
         {current ? <Icon name="make-current" size={14} title={t("Current layer")} /> : null}
       </div>
-      <div role="gridcell" className="min-w-0 px-1">
+      <div role="gridcell" aria-invalid={refusal === null ? undefined : true} className="min-w-0 px-1">
         {editingName ? (
           <NameInput name={name} onCommit={(next) => onRename(key, next)} onCancel={onCancelRename} />
         ) : (
           // biome-ignore lint/a11y/noStaticElementInteractions: renaming has its own key (F2); the double click is a pointer shortcut for it.
           <span
-            className="block truncate"
-            title={name}
+            className={cx("block truncate", refusal === null ? null : "text-danger")}
+            title={refusal ?? name}
             onDoubleClick={(event) => {
               event.stopPropagation();
               onStartRename(key);
             }}
           >
             {name}
+          </span>
+        )}
+        {refusal === null ? null : (
+          <span role="note" className="sr-only">
+            {refusal}
           </span>
         )}
       </div>

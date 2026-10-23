@@ -14,6 +14,8 @@ Last update: 2026-10-22 19:40 -05 · main = `0fd04cc` (pushed)
 | a60fcc59ec666e4da | frontend-engineer (sonnet) | UI follow-ups (layer.apply, rgb, Help menu, font picker), P4.9 recent files + start page, P6.5 PWA | `.claude/worktrees/agent-a60fcc59ec666e4da` | running |
 
 ## Queue (next, in order)
+**OWNER INSTRUCTION 2026-10-22 20:40: do not launch new agents. Let the running ones finish, validate, push, then report visually and wait for the owner's go-ahead.**
+- Also found: metric drawings (`--metric` / metric template) get mm-sized dimension styles while geometry is in metres → huge arrows/text; metric template needs a metre-based dimstyle or the template should pick units consistently.
 0. TOP PRIORITY (owner feedback 2026-10-22: "many errors, I don't understand how to use it"): (a) exploratory QA pass as a drafter → prioritized bug list → fixes; (b) onboarding: start page with sample drawings (floor plan, part), interactive "first drawing" tutorial, command hints/tooltips, metric default for es locale; (c) UX found by the orchestrator demo: command line overlays the canvas (dock it below / collapsible), tool-set tabs not translated (Annotate, Blocks, Utilities), new drawings default to inches, layers dock too narrow (truncated columns), HATCH main prompt treats typed numbers as pattern names, 4-decimal dimension default.
 1. Phase 6 files/output: export worker (PDF/SVG/PNG), Plot + Page Setup dialogs (P5.7 rest), print, plot styles (file-formats-engineer + frontend-engineer).
 2. Engine follow-ups C3: hatch.patterns with lines, blocks.list preview, find {handles}, rename/delete table+mleader styles, attedit text options (rust-core-engineer).

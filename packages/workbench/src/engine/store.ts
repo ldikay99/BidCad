@@ -40,7 +40,10 @@ export type NoticeCode =
   | "hostLoadFailed"
   | "engineRestarted"
   | "engineRestartedSkipped"
-  | "fileWarnings";
+  | "fileWarnings"
+  | "recentChooseAgain"
+  | "recentDenied"
+  | "recentMissing";
 
 /** A short message for the person. */
 export interface Notice {

@@ -2,6 +2,8 @@ import { createEngine } from "@bidcad/engine-client";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { type HostBridge, isLocalHost } from "../host/index.ts";
+import type { LaunchBuffer } from "../launch.ts";
+import type { RecentEntry } from "../recent/model.ts";
 import type { CursorState } from "./cursor.ts";
 import { FileActions } from "./files.ts";
 import { type EngineFactory, EngineSession } from "./session.ts";
@@ -21,6 +23,8 @@ export interface EngineProviderProps {
   host: HostBridge;
   /** Read once, when the workbench mounts. */
   factory?: EngineFactory | undefined;
+  /** Files the installed app was launched with (standalone shell only). */
+  launch?: LaunchBuffer | undefined;
   children: ReactNode;
 }
 
@@ -29,7 +33,7 @@ export interface EngineProviderProps {
  * mirrored into stores that belong to this workbench only (several workbenches on a page never share
  * state). The host bridge is read once too: remount (`key`) to switch hosts.
  */
-export function EngineProvider({ host, factory, children }: EngineProviderProps) {
+export function EngineProvider({ host, factory, launch, children }: EngineProviderProps) {
   const [value] = useState<WorkbenchEngine>(() => {
     const session = new EngineSession(host, isLocalHost(host));
     return { session, files: new FileActions(session) };
@@ -38,15 +42,23 @@ export function EngineProvider({ host, factory, children }: EngineProviderProps)
 
   useEffect(() => {
     const { session, files } = value;
+    let unsubscribe: (() => void) | null = null;
     session.callbacks = {
       onDeliver: (event) => void files.deliver(event),
       onReady: () => {
         if (!session.localFiles) void files.loadFromHost();
+        // Files the operating system launched the app with open once the engine can take them.
+        else if (launch !== undefined)
+          unsubscribe = launch.subscribe((handles) => void files.openLaunched(handles));
       },
     };
+    if (session.localFiles) void files.recent.load();
     session.start(create);
-    return () => session.stop();
-  }, [value, create]);
+    return () => {
+      unsubscribe?.();
+      session.stop();
+    };
+  }, [value, create, launch]);
 
   return <EngineContext value={value}>{children}</EngineContext>;
 }
@@ -55,6 +67,16 @@ function useWorkbenchEngine(): WorkbenchEngine {
   const value = useContext(EngineContext);
   if (value === null) throw new Error("The engine hooks must be used inside <BidCadWorkbench>");
   return value;
+}
+
+/**
+ * The recently used local files of this workbench (newest first), or `null` when its files are not local
+ * (an embedding host keeps its own list).
+ */
+export function useRecentEntries(): readonly RecentEntry[] | null {
+  const { session, files } = useWorkbenchEngine();
+  const entries = useStore(files.recent.store, (s) => s.entries);
+  return session.localFiles ? entries : null;
 }
 
 /** This workbench's engine session (actions and stores). */

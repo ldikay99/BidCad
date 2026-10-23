@@ -1,5 +1,5 @@
 // The Layer Properties Manager on a fake engine that keeps a layer table: edits are buffered until OK or
-// Apply, then sent as layer.new / layer.set / layer.delete / layer.current; several selected rows are
+// Apply, then sent as ONE layer.apply call ({ create, set, delete, current }); several selected rows are
 // edited at once; the color, linetype and lineweight pickers are sub-dialogs.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -78,18 +78,22 @@ describe("Layer Properties Manager", () => {
     await closed();
     expect(writes(engine)).toEqual([
       {
-        id: "layer.new",
+        id: "layer.apply",
         params: {
-          name: "Layer1",
-          color: 1,
-          linetype: "Continuous",
-          lineweight: "Default",
-          on: true,
-          frozen: false,
-          locked: false,
-          plot: true,
-          transparency: 0,
-          description: "",
+          create: [
+            {
+              name: "Layer1",
+              color: 1,
+              linetype: "Continuous",
+              lineweight: "Default",
+              on: true,
+              frozen: false,
+              locked: false,
+              plot: true,
+              transparency: 0,
+              description: "",
+            },
+          ],
         },
       },
     ]);
@@ -106,8 +110,15 @@ describe("Layer Properties Manager", () => {
     await ok(dialog);
     await closed();
     expect(writes(engine)).toEqual([
-      { id: "layer.set", params: { name: "Walls", frozen: true } },
-      { id: "layer.set", params: { name: "Doors", frozen: true } },
+      {
+        id: "layer.apply",
+        params: {
+          set: [
+            { name: "Walls", frozen: true },
+            { name: "Doors", frozen: true },
+          ],
+        },
+      },
     ]);
   });
 
@@ -134,8 +145,10 @@ describe("Layer Properties Manager", () => {
     await ok(dialog);
     await closed();
     expect(writes(engine)).toEqual([
-      { id: "layer.current", params: { name: "Walls" } },
-      { id: "layer.set", params: { name: "Doors", lineweight: 0.5, newName: "Windows" } },
+      {
+        id: "layer.apply",
+        params: { set: [{ name: "Doors", lineweight: 0.5, newName: "Windows" }], current: "Walls" },
+      },
     ]);
   });
 
@@ -146,7 +159,7 @@ describe("Layer Properties Manager", () => {
     expect(dialog.querySelector('[data-layer="Doors"]')).toBeNull();
     await ok(dialog);
     await closed();
-    expect(writes(engine)).toEqual([{ id: "layer.delete", params: { name: "Doors" } }]);
+    expect(writes(engine)).toEqual([{ id: "layer.apply", params: { delete: ["Doors"] } }]);
   });
 
   it("Apply keeps the dialog open on what the engine now holds, Cancel sends nothing", async () => {
@@ -162,6 +175,61 @@ describe("Layer Properties Manager", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await closed();
     expect(writes(engine)).toHaveLength(1);
+  });
+
+  it("sends two layers edited one after the other as a single call", async () => {
+    const { engine, dialog } = await start();
+    await userEvent.click(within(row(dialog, "Walls")).getByRole("button", { name: "Lock Walls" }));
+    await userEvent.click(within(row(dialog, "Doors")).getByRole("button", { name: "Turn off Doors" }));
+    await ok(dialog);
+    await closed();
+    expect(writes(engine)).toEqual([
+      {
+        id: "layer.apply",
+        params: {
+          set: [
+            { name: "Walls", locked: true },
+            { name: "Doors", on: false },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("shows the engine's refusal on the row it names and keeps the dialog open", async () => {
+    const { engine, served, dialog } = await start();
+    await userEvent.click(within(row(dialog, "Doors")).getByRole("button", { name: "Lock Doors" }));
+    await userEvent.click(within(row(dialog, "Walls")).getByRole("button", { name: "Lock Walls" }));
+    // The layer disappears behind the dialog's back: the engine refuses that entry, and nothing is applied.
+    served.layers.splice(
+      served.layers.findIndex((l) => l.name === "Walls"),
+      1,
+    );
+    await ok(dialog);
+    const alert = await within(dialog).findByText(/Walls: no layer/);
+    expect(alert.textContent).toBe("Walls: no layer `Walls`");
+    const walls = row(dialog, "Walls");
+    expect(within(walls).getByRole("note").textContent).toBe("no layer `Walls`");
+    expect(walls.querySelector('[aria-invalid="true"]')).not.toBeNull();
+    expect(row(dialog, "Doors").querySelector('[aria-invalid="true"]')).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Layer Properties Manager" })).toBeTruthy();
+    expect(served.layers.find((l) => l.name === "Doors")?.locked).toBe(false);
+    expect(writes(engine)).toHaveLength(1);
+    // Editing again clears the mark.
+    await userEvent.click(within(row(dialog, "Walls")).getByRole("button", { name: "Unlock Walls" }));
+    expect(within(row(dialog, "Walls")).queryByRole("note")).toBeNull();
+  });
+
+  it("paints the swatch with the colour the engine resolved, not an approximation", async () => {
+    const engine = workbenchEngine({ commands: DIALOG_REGISTRY });
+    serveLayers(engine, [layer("0"), layer("Orange", { color: { kind: "index", value: 30 } })]);
+    await renderWithEngine(engine);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Format" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Layers/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Layer Properties Manager" });
+    await waitFor(() => expect(dialog.querySelector('[data-layer="Orange"]')).not.toBeNull());
+    const swatch = within(row(dialog, "Orange")).getByRole("img", { name: "30" });
+    expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(255, 127, 0)");
   });
 
   it("filters the list by name", async () => {

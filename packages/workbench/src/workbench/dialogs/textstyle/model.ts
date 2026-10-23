@@ -121,10 +121,63 @@ export function styleOperations(
   return ops;
 }
 
-/** The fonts the list offers: those the drawing's styles use (the engine has no font list to ask yet). */
+/** The fonts the drawing's own styles use, each once (names ignore case). */
 export function fontChoices(styles: readonly TextStyleInfo[]): string[] {
   const seen = new Map<string, string>();
   for (const s of styles)
     if (s.font !== "" && !seen.has(s.font.toLowerCase())) seen.set(s.font.toLowerCase(), s.font);
   return [...seen.values()];
+}
+
+/** The fonts the engine can give a text style (`fonts.list`). */
+export interface FontList {
+  /** The built-in stroke font (always there). */
+  stroke: string;
+  /** Fonts registered with the engine (by the host, the font manifest or the person), by lookup name. */
+  registered: string[];
+  /** Installed system fonts, as file names (native builds; the browser reports none). */
+  system: string[];
+}
+
+/** Where a font in the list comes from. */
+export type FontGroup = "stroke" | "registered" | "system" | "drawing";
+
+export interface FontChoice {
+  name: string;
+  group: FontGroup;
+}
+
+function names(value: JsonValue | undefined): string[] {
+  return asArray(value)
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => v.trim());
+}
+
+/** The `fonts.list` answer; anything missing is an empty list, never an error. */
+export function fontListFromEngine(answer: JsonValue): FontList {
+  const o = asObject(answer);
+  return { stroke: str(o.stroke).trim(), registered: names(o.registered), system: names(o.system) };
+}
+
+/**
+ * The fonts a style's Font field offers: what the engine lists (the stroke font, the registered fonts, the
+ * installed ones) and then the fonts the drawing's own styles already use, each once (names ignore case).
+ * Nothing is hard-coded: a font the engine does not list is simply not offered (it can still be typed).
+ */
+export function fontOptions(list: FontList | null, styles: readonly TextStyleInfo[]): FontChoice[] {
+  const seen = new Set<string>();
+  const out: FontChoice[] = [];
+  const add = (name: string, group: FontGroup) => {
+    const key = name.toLowerCase();
+    if (name === "" || seen.has(key)) return;
+    seen.add(key);
+    out.push({ name, group });
+  };
+  if (list !== null) {
+    add(list.stroke, "stroke");
+    for (const n of list.registered) add(n, "registered");
+    for (const n of list.system) add(n, "system");
+  }
+  for (const n of fontChoices(styles)) add(n, "drawing");
+  return out;
 }

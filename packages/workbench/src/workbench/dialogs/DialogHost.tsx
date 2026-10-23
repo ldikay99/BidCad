@@ -64,6 +64,11 @@ const KeyboardShortcutsDialog = lazy(() =>
   import("./shortcuts/KeyboardShortcutsDialog.tsx").then((m) => ({ default: m.KeyboardShortcutsDialog })),
 );
 
+const AboutDialog = lazy(() => import("./help/AboutDialog.tsx").then((m) => ({ default: m.AboutDialog })));
+const CommandReferenceDialog = lazy(() =>
+  import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
+);
+
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
@@ -95,6 +100,8 @@ export function DialogHost() {
         {request.kind === "find" ? <FindDialog onClose={close} /> : null}
         {request.kind === "aliases" ? <AliasesDialog onClose={close} /> : null}
         {request.kind === "shortcuts" ? <KeyboardShortcutsDialog onClose={close} /> : null}
+        {request.kind === "about" ? <AboutDialog onClose={close} /> : null}
+        {request.kind === "commandReference" ? <CommandReferenceDialog onClose={close} /> : null}
       </Suspense>
     </ErrorBoundary>
   );

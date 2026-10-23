@@ -447,7 +447,15 @@ describe("Quick Properties", () => {
     count: 1,
     missing: [],
     kinds: [{ kind: "Circle", count: 1 }],
-    common: { layer: "0", color: BYLAYER, linetype: "ByLayer", lineweight: -1, ltscale: 1 },
+    common: {
+      layer: "0",
+      color: BYLAYER,
+      linetype: "ByLayer",
+      lineweight: -1,
+      ltscale: 1,
+      rgb: "#12ab34",
+      transparency: "ByLayer",
+    },
     entities: [
       {
         handle: "100",
@@ -457,6 +465,8 @@ describe("Quick Properties", () => {
         linetype: "ByLayer",
         lineweight: -1,
         ltscale: 1,
+        rgb: "#12ab34",
+        transparency: "ByLayer",
         fields: {},
       },
     ],
@@ -519,6 +529,13 @@ describe("Quick Properties", () => {
     expect(within(panel).getByLabelText("Radius")).toHaveProperty("value", "10");
     // The linetype scale, lineweight and transparency stay in the Properties palette.
     expect(within(panel).queryByLabelText("Lineweight")).toBeNull();
+  });
+
+  it("paints the colour's swatch with the colour the engine resolved for the objects", async () => {
+    await startQp({ qp: true, selection: ["100"] });
+    const panel = await screen.findByTestId("quick-properties");
+    const swatch = await within(panel).findByRole("img", { name: "#12ab34" });
+    expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(18, 171, 52)");
   });
 
   it("edits through properties.set like the palette does", async () => {

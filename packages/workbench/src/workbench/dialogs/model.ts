@@ -21,7 +21,9 @@ export type DialogKind =
   | "quickSelect"
   | "find"
   | "aliases"
-  | "shortcuts";
+  | "shortcuts"
+  | "about"
+  | "commandReference";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
@@ -60,6 +62,10 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   qselect: { kind: "quickSelect" },
   find: { kind: "find" },
   aliasedit: { kind: "aliases" },
+  // The Help menu: each one is also a command (its JSON form reports what the dialog shows).
+  "help.about": { kind: "about" },
+  "help.commands": { kind: "commandReference" },
+  "help.shortcuts": { kind: "shortcuts" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */

@@ -31,10 +31,16 @@ bidcad.unmount(); // removes everything it added to the page
 | `theme` | `"dark" \| "light" \| "system"` | stored choice, else `"dark"` |
 | `className` | `string` | none; extra class on the root element |
 | `engine` | `() => EngineApi` | `createEngine()` of `@bidcad/engine-client`; read once on mount |
+| `launch` | `LaunchBuffer` | none; for the standalone shell: files the installed app was launched with (`@bidcad/workbench/shell`) |
+| `statusSlot` | `ReactNode` | none; for the standalone shell: content at the end of the status bar |
 
 `locale` and `theme` drive the workbench whenever they change; the in-app theme and language buttons change them
-locally. The only storage written is `localStorage["bidcad:ui"]` (theme, language, panel sizes), always inside
-`try/catch`, so blocked storage never breaks anything.
+locally. Storage written, all under the `bidcad:` namespace and always inside `try/catch`, so blocked storage never breaks
+anything: `bidcad:ui` (theme, language, panel sizes), `bidcad:shortcuts` (the person's keyboard customizations) and,
+in standalone mode only, the recent files: `bidcad:recent` (names and timestamps) and an IndexedDB database
+`bidcad:recent` with the File System Access handles. File contents are never stored there. The embeddable package
+never registers a service worker and never touches `launchQueue`: offline support, the install button and launched files
+belong to the standalone shell (`apps/web`), which hands the workbench `launch` and `statusSlot`.
 
 ## Host bridge
 

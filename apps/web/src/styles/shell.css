@@ -53,3 +53,42 @@ body {
 .bidcad-root .shell-not-found-link:hover {
   color: var(--bc-accent-hover);
 }
+
+/* Install, offline and update controls at the end of the status bar (the standalone shell only). */
+.bidcad-root .shell-pwa {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bidcad-root .shell-pwa-text {
+  font-size: var(--bc-font-size-xs);
+  color: var(--bc-text-dim);
+  white-space: nowrap;
+}
+
+.bidcad-root .shell-pwa-button {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-control);
+  color: var(--bc-text);
+  font: inherit;
+  font-size: var(--bc-font-size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bidcad-root .shell-pwa-button:hover {
+  background: var(--bc-control-hover);
+}
+
+.bidcad-root .shell-pwa-button:focus-visible {
+  outline: 2px solid var(--bc-focus-ring);
+  outline-offset: 1px;
+}
+
+.bidcad-root .shell-pwa-update {
+  border-color: var(--bc-accent);
+}

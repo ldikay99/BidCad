@@ -5,6 +5,7 @@ import {
   useEngineSession,
   useFileActions,
 } from "../../engine/index.ts";
+import { type DialogsApi, runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
 import { toggleMode } from "../statusbar/toggleMode.ts";
 import { isPrintable, resolveShortcut, type ShortcutAction } from "./keymap.ts";
 import { shortcutStoreOf } from "./store.ts";
@@ -21,7 +22,12 @@ const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditabl
 const ACTIVATES =
   'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="switch"], [role="link"]';
 
-export function runShortcut(action: ShortcutAction, session: EngineSession, files: FileActions): void {
+export function runShortcut(
+  action: ShortcutAction,
+  session: EngineSession,
+  files: FileActions,
+  dialogs: DialogsApi,
+): void {
   switch (action.kind) {
     case "mode":
       void toggleMode(session, action.mode);
@@ -36,7 +42,7 @@ export function runShortcut(action: ShortcutAction, session: EngineSession, file
       else files.requestSaveAs();
       return;
     case "command":
-      void session.shortcutCommand(action.id, action.interactive);
+      runCommandOrDialog(session, dialogs, action.id, action.interactive);
       return;
     case "cycle":
       void session.cycleUnderCursor();
@@ -58,6 +64,7 @@ export function runShortcut(action: ShortcutAction, session: EngineSession, file
 export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void {
   const session = useEngineSession();
   const files = useFileActions();
+  const dialogs = useDialogs();
   return (event) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -75,7 +82,7 @@ export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void 
     const action = resolveShortcut(event, session.store.getState().commands, textField, overrides);
     if (action !== null) {
       event.preventDefault();
-      runShortcut(action, session, files);
+      runShortcut(action, session, files, dialogs);
       return;
     }
     // The command line and dynamic input handle typing, Space, Enter and Esc themselves.

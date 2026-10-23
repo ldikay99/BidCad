@@ -1,5 +1,7 @@
 import { type DeliverEvent, type DxfVersion, EngineCrashed } from "@bidcad/engine-client";
 import { NotAvailableYet } from "../host/index.ts";
+import type { RecentHandle } from "../recent/backend.ts";
+import { RecentFiles } from "../recent/RecentFiles.ts";
 import type { EngineSession } from "./session.ts";
 import { activeDocument, addNotice, pushHistory } from "./store.ts";
 
@@ -20,9 +22,7 @@ interface WritableFile {
   write(data: ArrayBuffer): Promise<void>;
   close(): Promise<void>;
 }
-interface FileHandle {
-  readonly name: string;
-  getFile(): Promise<File>;
+interface FileHandle extends RecentHandle {
   createWritable(): Promise<WritableFile>;
 }
 interface FilePickers {
@@ -35,6 +35,11 @@ interface FilePickers {
     suggestedName: string;
     types: typeof PICKER_TYPES;
   }) => Promise<FileHandle>;
+}
+
+/** A stored handle can write the file back (every real file handle can; a stored read-only one cannot). */
+function isWritableHandle(handle: RecentHandle): handle is FileHandle {
+  return "createWritable" in handle && typeof handle.createWritable === "function";
 }
 
 function pickers(): FilePickers {
@@ -90,8 +95,18 @@ export class FileActions {
   /** Files opened or saved through the File System Access API, by document uid. */
   readonly #handles = new Map<string, FileHandle>();
 
-  constructor(session: EngineSession) {
+  /** The recently opened and saved local files (only used when files are local). */
+  readonly recent: RecentFiles;
+
+  constructor(session: EngineSession, recent: RecentFiles = new RecentFiles()) {
     this.#session = session;
+    this.recent = recent;
+  }
+
+  /** Remembers a local file in the recent list; the list never gets in the way of opening or saving. */
+  #remember(name: string, how: "opened" | "saved", handle?: FileHandle): void {
+    if (!this.#session.localFiles) return;
+    void this.recent.note(name, how, handle).catch(() => undefined);
   }
 
   get #store() {
@@ -152,6 +167,17 @@ export class FileActions {
     }
   }
 
+  /** Files the operating system launched the installed app with (handles with read access granted). */
+  async openLaunched(handles: readonly RecentHandle[]): Promise<void> {
+    for (const handle of handles) {
+      try {
+        await this.openFile(await handle.getFile(), isWritableHandle(handle) ? handle : undefined);
+      } catch (e) {
+        this.#fail("openFailed", e, handle.name);
+      }
+    }
+  }
+
   /** Files chosen with the file input or dropped on the canvas. */
   async openFiles(files: Iterable<File>): Promise<void> {
     for (const file of files) await this.openFile(file);
@@ -189,8 +215,33 @@ export class FileActions {
       }
       const doc = this.#store.getState().docs.find((d) => d.index === reply.value.index);
       if (doc && handle) this.#handles.set(doc.uid, handle);
+      this.#remember(name, "opened", handle);
     } catch (e) {
       this.#fail("openFailed", e, name);
+    }
+  }
+
+  /**
+   * Opens a file from the recent list. A remembered handle is used (the browser asks for permission again
+   * when it has forgotten it); without one the person picks the file again.
+   */
+  async openRecent(id: string): Promise<void> {
+    const result = await this.recent.reopen(id);
+    if (result === null) return;
+    switch (result.kind) {
+      case "file":
+        await this.openFile(result.file, isWritableHandle(result.handle) ? result.handle : undefined);
+        return;
+      case "pick":
+        addNotice(this.#store, { code: "recentChooseAgain", detail: result.name, tone: "info" });
+        await this.open();
+        return;
+      case "denied":
+        addNotice(this.#store, { code: "recentDenied", detail: result.name, tone: "error" });
+        return;
+      case "missing":
+        addNotice(this.#store, { code: "recentMissing", detail: result.name, tone: "error" });
+        return;
     }
   }
 
@@ -211,6 +262,7 @@ export class FileActions {
       const reply = await this.#session.call("doc.save", { name: handle.name, binary: false });
       await this.#write(reply.bytes ?? new ArrayBuffer(0), handle.name, handle);
       addNotice(this.#store, { code: "saved", detail: handle.name, tone: "info" });
+      this.#remember(handle.name, "saved", handle);
     } catch (e) {
       this.#fail("saveFailed", e, handle.name);
     }
@@ -280,6 +332,7 @@ export class FileActions {
       await this.#write(reply.bytes ?? new ArrayBuffer(0), savedName, handle);
       if (handle) this.#handles.set(doc.uid, handle);
       addNotice(this.#store, { code: "saved", detail: savedName, tone: "info" });
+      this.#remember(savedName, "saved", handle);
     } catch (e) {
       this.#fail("saveFailed", e, fileName);
       return false;
@@ -357,6 +410,7 @@ export class FileActions {
     const handle = doc ? this.#handles.get(doc.uid) : undefined;
     try {
       await this.#write(event.bytes, handle?.name ?? event.name, handle);
+      this.#remember(handle?.name ?? event.name, "saved", handle);
     } catch (e) {
       this.#fail("saveFailed", e, event.name);
     }

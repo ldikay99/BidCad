@@ -20,7 +20,15 @@ function summary(overrides: Partial<EntitiesSummary> = {}): EntitiesSummary {
       { kind: "Circle", count: 1 },
       { kind: "Line", count: 1 },
     ],
-    common: { layer: "0", color: BYLAYER, linetype: "ByLayer", lineweight: -1, ltscale: 1 },
+    common: {
+      layer: "0",
+      color: BYLAYER,
+      linetype: "ByLayer",
+      lineweight: -1,
+      ltscale: 1,
+      rgb: "#ffffff",
+      transparency: "ByLayer",
+    },
     entities: [
       {
         handle: "100",
@@ -30,6 +38,8 @@ function summary(overrides: Partial<EntitiesSummary> = {}): EntitiesSummary {
         linetype: "ByLayer",
         lineweight: -1,
         ltscale: 1,
+        rgb: "#ffffff",
+        transparency: "ByLayer",
         fields: {},
       },
       {
@@ -40,6 +50,8 @@ function summary(overrides: Partial<EntitiesSummary> = {}): EntitiesSummary {
         linetype: "ByLayer",
         lineweight: -1,
         ltscale: 1,
+        rgb: "#ffffff",
+        transparency: "ByLayer",
         fields: {},
       },
     ],
@@ -167,6 +179,33 @@ describe("properties palette with a selection", () => {
     expect((panel().getByLabelText("Lineweight") as HTMLSelectElement).value).toBe("ByLayer");
     expect((panel().getByLabelText("Linetype scale") as HTMLInputElement).value).toBe("1");
     expect((panel().getByLabelText("Transparency") as HTMLSelectElement).value).toBe("ByLayer");
+  });
+
+  it("paints the colour swatch with the colour the engine resolved (ByLayer through the layer)", async () => {
+    await start({
+      summary: summary({
+        common: {
+          layer: "Walls",
+          color: BYLAYER,
+          linetype: "ByLayer",
+          lineweight: -1,
+          ltscale: 1,
+          rgb: "#c8641e",
+        },
+      }),
+    });
+    const swatch = await panel().findByRole("img", { name: "#c8641e" });
+    expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(200, 100, 30)");
+  });
+
+  it("shows no swatch where the colours differ", async () => {
+    await start({
+      summary: summary({
+        common: { layer: "0", color: null, linetype: "ByLayer", lineweight: -1, ltscale: 1 },
+      }),
+    });
+    await panel().findByLabelText("Layer");
+    expect(panel().queryByRole("img")).toBeNull();
   });
 
   it("shows 'Varies' where the objects differ", async () => {

@@ -1,5 +1,6 @@
 import type { CommandInfo, DocSummary } from "@bidcad/engine-client";
 import { type IconName, iconNameFor } from "@bidcad/ui-kit";
+import type { RecentEntry } from "../../recent/model.ts";
 import { normalizeChord } from "../shortcuts/keymap.ts";
 import { type FileActionName, type LayoutNode, MENU_LAYOUT, MENU_NAMES, type MenuName } from "./layout.ts";
 
@@ -10,7 +11,11 @@ export type MenuRun =
   | { readonly type: "file"; readonly action: FileActionName }
   /** Opens a dialog of the workbench itself. */
   | { readonly type: "dialog"; readonly kind: "shortcuts" }
-  | { readonly type: "drawing"; readonly index: number };
+  | { readonly type: "drawing"; readonly index: number }
+  /** Opens a file of the recent list. */
+  | { readonly type: "recent"; readonly id: string }
+  /** Empties the recent list. */
+  | { readonly type: "clearRecent" };
 
 export interface MenuItemModel {
   readonly kind: "item";
@@ -59,10 +64,17 @@ export interface MenuContext {
   readonly hasDoc: boolean;
   readonly docs: readonly DocSummary[];
   readonly activeDoc: number | null;
+  /** The recently used local files (newest first); absent where files are not local (no submenu). */
+  readonly recent?: readonly RecentEntry[];
 }
 
 /** The submenu that collects commands the layout does not place. */
 export const MORE = "More";
+
+/** Source text of the Recent Files submenu and its two fixed items (catalog keys, see `labels.ts`). */
+export const RECENT_SUBMENU = "Recent Files";
+export const NO_RECENT = "No recent files";
+export const CLEAR_RECENT = "Clear Recent Files";
 
 /** Which registry command stands behind each file action (its shortcut comes from it). */
 const FILE_COMMAND: Readonly<Record<FileActionName, string>> = {
@@ -101,6 +113,9 @@ export const FILE_SHORTCUT: Readonly<Partial<Record<FileActionName, string>>> = 
   save: "Ctrl+S",
   "save-as": "Ctrl+Shift+S",
 };
+
+/** Built-in keys of commands the registry gives no shortcut (the keymap binds them; the menu shows them). */
+const BUILT_IN_SHORTCUT: Readonly<Record<string, string>> = { "help.commands": "F1" };
 
 /** Commands whose own id resolves to a clipboard or generic glyph but that mean something else here. */
 const ICON_OVERRIDES: Readonly<Record<string, IconName>> = {
@@ -148,7 +163,7 @@ function commandItem(info: CommandInfo, key: string): MenuItemModel {
     label: menuLabel(info),
     verbatim: false,
     icon: iconOf(info.id),
-    shortcut: shortcutText(info),
+    shortcut: shortcutText(info, BUILT_IN_SHORTCUT[info.id]),
     enabled: info.enabled,
     reason: info.enabled ? null : info.disabledReason,
     current: false,
@@ -216,6 +231,51 @@ function hasPrefix(info: CommandInfo, prefix: readonly string[]): boolean {
   return info.menu.length > prefix.length && prefix.every((part, i) => info.menu[i] === part);
 }
 
+/** An item of the Recent Files submenu that is not a file. */
+function fixedItem(key: string, id: string, label: string, enabled: boolean): MenuItemModel {
+  return {
+    kind: "item",
+    key,
+    id,
+    label,
+    verbatim: false,
+    icon: undefined,
+    shortcut: undefined,
+    enabled,
+    reason: null,
+    current: false,
+    run: { type: "clearRecent" },
+  };
+}
+
+/** File > Recent Files: the remembered files (or a disabled note), then Clear Recent Files. */
+function recentSubmenu(key: string, recent: readonly RecentEntry[], ready: boolean): SubmenuModel {
+  const files: MenuItemModel[] = recent.map((entry) => ({
+    kind: "item",
+    key: `${key}#${entry.id}`,
+    id: `recent:${entry.id}`,
+    label: entry.name,
+    verbatim: true,
+    icon: undefined,
+    shortcut: undefined,
+    enabled: ready,
+    reason: null,
+    current: false,
+    run: { type: "recent", id: entry.id },
+  }));
+  const none = recent.length === 0;
+  return {
+    kind: "submenu",
+    key,
+    label: RECENT_SUBMENU,
+    entries: [
+      ...(none ? [fixedItem(`${key}#none`, "recent:none", NO_RECENT, false)] : files),
+      { kind: "separator", key: `${key}-separator` },
+      fixedItem(`${key}#clear`, "recent:clear", CLEAR_RECENT, !none),
+    ],
+  };
+}
+
 /** Builds the 11 menus from the registry and the curated layout. Pure: the same inputs, the same menus. */
 export function buildMenus(commands: readonly CommandInfo[], context: MenuContext): MenuModel[] {
   const byId = new Map(commands.map((c) => [c.id, c] as const));
@@ -266,6 +326,10 @@ export function buildMenus(commands: readonly CommandInfo[], context: MenuContex
           run: { type: "dialog", kind: n.dialog },
         },
       ];
+    }
+    if ("recent" in n) {
+      if (context.recent === undefined) return [];
+      return [recentSubmenu(`${path}>${RECENT_SUBMENU}`, context.recent, context.ready)];
     }
     if ("drawings" in n) {
       return context.docs.map((doc) => ({

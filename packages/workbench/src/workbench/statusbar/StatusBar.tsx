@@ -1,11 +1,14 @@
 import { useI18n } from "../../i18n/index.ts";
+import { useStatusSlot } from "../shell/StatusSlot.tsx";
 import { CoordinatesReadout } from "./CoordinatesReadout.tsx";
 import { LayoutTabs } from "./LayoutTabs.tsx";
 import { ModeToggle } from "./ModeToggle.tsx";
+import { OfflineIndicator } from "./OfflineIndicator.tsx";
 
 /** Status bar: model/layout tabs, coordinate readout and the drafting-mode toggles bound to the engine. */
 export function StatusBar() {
   const { t } = useI18n();
+  const slot = useStatusSlot();
   return (
     <footer className="flex h-7 items-center gap-4 border-t border-panel-border bg-chrome-alt px-3">
       <LayoutTabs />
@@ -21,6 +24,10 @@ export function StatusBar() {
         <ModeToggle mode="LWT" description={t("Show line weights")} />
         <ModeToggle mode="QP" description={t("Show a small properties panel beside the selected objects")} />
       </fieldset>
+      <div className="ms-auto flex shrink-0 items-center gap-2">
+        <OfflineIndicator />
+        {slot}
+      </div>
     </footer>
   );
 }

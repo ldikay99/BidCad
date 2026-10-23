@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   draftsFromStyles,
   fontChoices,
+  fontListFromEngine,
+  fontOptions,
   newStyleDraft,
   type StyleDraft,
   styleOperations,
@@ -104,6 +106,38 @@ describe("helpers", () => {
         { ...STANDARD, name: "B", font: "Arial" },
       ]),
     ).toEqual(["BidCad Stroke", "arial"]);
+  });
+
+  it("offers the fonts the engine lists, then those the drawing uses, each once", () => {
+    const list = fontListFromEngine({
+      stroke: "BidCad Stroke",
+      registered: ["Sample Sans", "sample sans", "Sample Serif"],
+      system: ["sample-mono.ttf", ""],
+      message: "Fonts: BidCad Stroke, 3 registered, 1 installed.",
+    });
+    expect(list).toEqual({
+      stroke: "BidCad Stroke",
+      registered: ["Sample Sans", "sample sans", "Sample Serif"],
+      system: ["sample-mono.ttf"],
+    });
+    expect(
+      fontOptions(list, [
+        STANDARD,
+        { ...STANDARD, name: "A", font: "sample serif" },
+        { ...STANDARD, name: "B", font: "Old Face" },
+      ]),
+    ).toEqual([
+      { name: "BidCad Stroke", group: "stroke" },
+      { name: "Sample Sans", group: "registered" },
+      { name: "Sample Serif", group: "registered" },
+      { name: "sample-mono.ttf", group: "system" },
+      { name: "Old Face", group: "drawing" },
+    ]);
+  });
+
+  it("still offers the drawing's fonts when the engine could not list any", () => {
+    expect(fontOptions(null, [STANDARD])).toEqual([{ name: "BidCad Stroke", group: "drawing" }]);
+    expect(fontListFromEngine("nonsense")).toEqual({ stroke: "", registered: [], system: [] });
   });
 
   it("names new styles after the first free StyleN", () => {

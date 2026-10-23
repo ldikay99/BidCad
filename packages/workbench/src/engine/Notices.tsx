@@ -15,6 +15,9 @@ function useNoticeText(): (code: NoticeCode) => string {
     engineRestarted: t("The drawing engine stopped unexpectedly and was restarted; your work was restored."),
     engineRestartedSkipped: t("The drawing engine was restarted; commands that kept failing were left out."),
     fileWarnings: t("The drawing opened with warnings."),
+    recentChooseAgain: t("The browser did not keep access to this file: choose it again to open it."),
+    recentDenied: t("BidCad was not allowed to read this file."),
+    recentMissing: t("This file is no longer there; it was removed from the recent files."),
   };
   return (code) => texts[code];
 }

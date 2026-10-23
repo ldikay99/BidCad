@@ -18,6 +18,7 @@ import { Wordmark } from "./shell/Wordmark.tsx";
 import { useWorkbenchKeys } from "./shortcuts/useWorkbenchKeys.ts";
 import { StatusBar } from "./statusbar/StatusBar.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
+import { StartPage } from "./tabs/StartPage.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
 import { ToolSets } from "./toolbars/ToolSets.tsx";
 import { DrawingUnitsProvider } from "./units/DrawingUnits.tsx";
@@ -83,6 +84,9 @@ function WorkbenchLayout() {
         <BlockDropTarget className="relative min-w-0 flex-1">
           <ErrorBoundary>
             <CanvasHost />
+          </ErrorBoundary>
+          <ErrorBoundary>
+            <StartPage />
           </ErrorBoundary>
           {/* `contents` keeps the command line where it is; the wrapper only marks it for the shortcut menu. */}
           <div data-bc-context="commandLine" className="contents">

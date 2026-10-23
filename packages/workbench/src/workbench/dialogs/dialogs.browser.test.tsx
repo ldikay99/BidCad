@@ -360,6 +360,44 @@ describe("Text Style", () => {
     expect(writes(engine)[1]?.params).toEqual({ name: "Titles" });
   });
 
+  it("offers the fonts the engine lists in the Font field, with where each one comes from", async () => {
+    const { engine } = await start((e) =>
+      serveCommands(e, {
+        "style.list": () => STYLES,
+        "fonts.list": () => ({
+          stroke: "BidCad Stroke",
+          registered: ["Sample Sans", "Sample Serif"],
+          system: [],
+          message: "Fonts: BidCad Stroke, 2 registered, 0 installed.",
+        }),
+      }),
+    );
+    const dialog = await openDialog("Format", /Text Style/, "Text Style");
+    const font = within(dialog).getByRole("combobox", { name: "Font" }) as HTMLInputElement;
+    const options = Array.from(
+      dialog.querySelectorAll<HTMLOptionElement>(`datalist[id="${font.getAttribute("list")}"] option`),
+    ).map((o) => [o.value, o.label]);
+    expect(options).toEqual([
+      ["BidCad Stroke", "Built-in stroke font"],
+      ["Sample Sans", "Registered font"],
+      ["Sample Serif", "Registered font"],
+      ["Arial", "Used in this drawing"],
+    ]);
+    expect(engine.callsOf("cmd.execute").some((c) => (c.params as { id: string }).id === "fonts.list")).toBe(
+      true,
+    );
+  });
+
+  it("still opens when the engine cannot list fonts", async () => {
+    await start((e) => serveCommands(e, { "style.list": () => STYLES }));
+    const dialog = await openDialog("Format", /Text Style/, "Text Style");
+    const font = within(dialog).getByRole("combobox", { name: "Font" }) as HTMLInputElement;
+    const values = Array.from(
+      dialog.querySelectorAll<HTMLOptionElement>(`datalist[id="${font.getAttribute("list")}"] option`),
+    ).map((o) => o.value);
+    expect(values).toEqual(["BidCad Stroke", "Arial"]);
+  });
+
   it("will not delete Standard or the current style", async () => {
     await start((e) => serveCommands(e, { "style.list": () => STYLES }));
     const dialog = await openDialog("Format", /Text Style/, "Text Style");

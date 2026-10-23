@@ -1,5 +1,5 @@
 import type { ColorInfo, JsonValue } from "@bidcad/engine-client";
-import { type EngineSession, useEngineSession } from "../../../engine/index.ts";
+import { type EngineSession, useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { num } from "../common/json.ts";
 import { Loaded } from "../common/Loaded.tsx";
@@ -35,6 +35,8 @@ export function CurrentColorDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const { state } = useEngineLoad(loadColor);
+  // ByLayer is the current layer's colour, exactly as the engine resolved it.
+  const currentRgb = useEngineState((s) => s.layers.find((l) => l.current)?.rgb);
   return (
     <Loaded
       state={state}
@@ -48,6 +50,7 @@ export function CurrentColorDialog({ onClose }: { onClose: () => void }) {
       {(color) => (
         <SelectColorDialog
           value={color}
+          valueRgb={color.kind === "byLayer" ? currentRgb : undefined}
           allowByLayer
           allowByBlock
           onSelect={async (chosen) => {

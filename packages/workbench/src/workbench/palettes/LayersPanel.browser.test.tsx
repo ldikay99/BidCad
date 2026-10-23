@@ -47,6 +47,21 @@ describe("layers palette", () => {
     expect(screen.getByText("4 layers")).toBeTruthy();
   });
 
+  it("paints each swatch with the colour the engine resolved for the layer", async () => {
+    await start([
+      layer("0"),
+      // Index 30 is not what the approximation says (#ff8000): the engine's palette is the truth.
+      layer("Orange", { color: { kind: "index", value: 30 } }),
+      layer("Custom", { color: { kind: "rgb", value: "#12ab34" } }),
+    ]);
+    const paint = (name: string, label: string) =>
+      getComputedStyle(within(row(name)).getByRole("img", { name: label })).backgroundColor;
+    expect(paint("Orange", "30")).toBe("rgb(255, 127, 0)");
+    expect(paint("Custom", "#12ab34")).toBe("rgb(18, 171, 52)");
+    // Index 7 is the engine's white, not the interface text colour.
+    expect(paint("0", "White")).toBe("rgb(255, 255, 255)");
+  });
+
   it("sends layer.set for each toggle (on, freeze, lock, plot)", async () => {
     const { engine } = await start();
     const walls = within(row("Walls"));

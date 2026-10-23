@@ -43,13 +43,16 @@ export type LayoutNode =
   /** A submenu built from every registry command whose menu path starts with `from` (nested as in the paths). */
   | { readonly sub: string; readonly from: readonly string[] }
   /** One item per open drawing (switches the active drawing). */
-  | { readonly drawings: true };
+  | { readonly drawings: true }
+  /** The Recent Files submenu: the files opened or saved lately (standalone mode only). */
+  | { readonly recent: true };
 
 export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
   File: [
     { file: "new-metric" },
     { file: "new-imperial" },
     { file: "open" },
+    { recent: true },
     "-",
     "close",
     "closeall",
@@ -324,5 +327,5 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     "chspace",
   ],
   Window: ["xref", "-", { drawings: true }],
-  Help: ["status", "time", "-", "sysvars"],
+  Help: ["help.commands", "help.shortcuts", "-", "status", "time", "sysvars", "-", "help.about"],
 };

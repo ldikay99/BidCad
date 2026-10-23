@@ -1,11 +1,18 @@
 import { STORAGE_KEY } from "../src/state/ui.ts";
 
-/** Forgets every stored preference so a test starts from the defaults. */
+/** Forgets every stored preference (and the recent files) so a test starts from the defaults. */
 export function resetStorage(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem("bidcad:recent");
   } catch {
     // Storage may be blocked; the tests then run from the defaults anyway.
+  }
+  try {
+    // The stored file handles of the recent list; deleting is queued behind any open connection.
+    indexedDB.deleteDatabase("bidcad:recent");
+  } catch {
+    // No IndexedDB: there is nothing to forget.
   }
 }
 

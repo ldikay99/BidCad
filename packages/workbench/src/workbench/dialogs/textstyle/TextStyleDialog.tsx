@@ -8,7 +8,10 @@ import { NumberInput } from "../common/NumberInput.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
 import {
   draftsFromStyles,
-  fontChoices,
+  type FontGroup,
+  type FontList,
+  fontListFromEngine,
+  fontOptions,
   newStyleDraft,
   type StyleDraft,
   type StyleList,
@@ -21,13 +24,27 @@ async function loadStyles(session: EngineSession): Promise<StyleList> {
   return stylesFromEngine(await session.runCommand("style.list", {}));
 }
 
+/** What the dialog opens on: the styles and the fonts the engine offers (a failed font list is not fatal). */
+interface Opened {
+  list: StyleList;
+  fonts: FontList | null;
+}
+
+async function loadOpened(session: EngineSession): Promise<Opened> {
+  const [list, fonts] = await Promise.all([
+    loadStyles(session),
+    session.runCommand("fonts.list", {}).then(fontListFromEngine, () => null),
+  ]);
+  return { list, fonts };
+}
+
 /**
  * Text Style: the drawing's text styles with their font, height, width factor and slant, and a preview.
  * OK sends `style`, `style.rename`, `style.delete` and `style.current` commands for what changed.
  */
 export function TextStyleDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  const { state } = useEngineLoad(loadStyles);
+  const { state } = useEngineLoad(loadOpened);
   return (
     <Loaded
       state={state}
@@ -38,13 +55,27 @@ export function TextStyleDialog({ onClose }: { onClose: () => void }) {
         onClose,
       }}
     >
-      {(list) => <TextStyleForm list={list} onClose={onClose} />}
+      {({ list, fonts }) => <TextStyleForm list={list} fonts={fonts} onClose={onClose} />}
     </Loaded>
   );
 }
 
-function TextStyleForm({ list, onClose }: { list: StyleList; onClose: () => void }) {
+function TextStyleForm({
+  list,
+  fonts,
+  onClose,
+}: {
+  list: StyleList;
+  fonts: FontList | null;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
+  const groupText: Record<FontGroup, string> = {
+    stroke: t("Built-in stroke font"),
+    registered: t("Registered font"),
+    system: t("System font"),
+    drawing: t("Used in this drawing"),
+  };
   const session = useEngineSession();
   const [engine, setEngine] = useState(list);
   const [drafts, setDrafts] = useState<StyleDraft[]>(() => draftsFromStyles(list.styles));
@@ -177,8 +208,8 @@ function TextStyleForm({ list, onClose }: { list: StyleList; onClose: () => void
                   onChange={(event) => edit({ font: event.target.value })}
                 />
                 <datalist id={ids.fonts}>
-                  {fontChoices(live).map((font) => (
-                    <option key={font} value={font} />
+                  {fontOptions(fonts, live).map((font) => (
+                    <option key={font.name} value={font.name} label={groupText[font.group]} />
                   ))}
                 </datalist>
               </Field>

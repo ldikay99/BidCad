@@ -37,11 +37,31 @@ export function FieldRow({
 }
 
 /** A value that cannot be edited here. */
-export function ReadOnlyField({ label, value }: { label: string; value: string }) {
+export function ReadOnlyField({
+  label,
+  value,
+  swatch,
+}: {
+  label: string;
+  value: string;
+  /** A colour to show before the value (`#rrggbb`). */
+  swatch?: string | null;
+}) {
   return (
     <FieldRow label={label}>
-      <span className="block truncate text-ui text-text" title={value}>
-        {value}
+      <span className="flex items-center gap-1">
+        {swatch === undefined || swatch === null ? null : (
+          <span
+            role="img"
+            aria-label={swatch}
+            data-swatch={swatch}
+            className="block size-3.5 shrink-0 rounded-sm border border-field-border"
+            style={{ backgroundColor: swatch }}
+          />
+        )}
+        <span className="block truncate text-ui text-text" title={value}>
+          {value}
+        </span>
       </span>
     </FieldRow>
   );
@@ -120,6 +140,7 @@ export function SelectField({
   value,
   options,
   varies,
+  swatch,
   onCommit,
 }: {
   label: string;
@@ -127,6 +148,8 @@ export function SelectField({
   value: string | null;
   options: readonly Option[];
   varies: boolean;
+  /** A colour to show beside the list (`#rrggbb`, or any CSS colour), when the value is a colour. */
+  swatch?: string | null;
   onCommit: Commit;
 }) {
   const { t } = useI18n();
@@ -135,29 +158,40 @@ export function SelectField({
   const known = value === null || options.some((o) => o.value === value);
   return (
     <FieldRow label={label} htmlFor={id} error={error}>
-      <select
-        id={id}
-        value={varies ? "" : (value ?? "")}
-        aria-invalid={error === null ? undefined : true}
-        onChange={(event) => {
-          const next = event.currentTarget.value;
-          void onCommit(next).then(setError);
-        }}
-        onKeyDown={(event) => event.stopPropagation()}
-        className={INPUT}
-      >
-        {varies ? (
-          <option value="" disabled>
-            {t("Varies")}
-          </option>
-        ) : null}
-        {known || value === null ? null : <option value={value}>{value}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <div className="flex items-center gap-1">
+        {swatch === undefined || swatch === null || varies ? null : (
+          <span
+            role="img"
+            aria-label={swatch}
+            data-swatch={swatch}
+            className="block size-3.5 shrink-0 rounded-sm border border-field-border"
+            style={{ backgroundColor: swatch }}
+          />
+        )}
+        <select
+          id={id}
+          value={varies ? "" : (value ?? "")}
+          aria-invalid={error === null ? undefined : true}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            void onCommit(next).then(setError);
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+          className={INPUT}
+        >
+          {varies ? (
+            <option value="" disabled>
+              {t("Varies")}
+            </option>
+          ) : null}
+          {known || value === null ? null : <option value={value}>{value}</option>}
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
     </FieldRow>
   );
 }

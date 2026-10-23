@@ -64,7 +64,7 @@ Phase 0 — Foundations, environment, governance.
 - [x] P4.6 Menu bar, quick-access toolbar, tool sets from registry — `frontend-engineer` (sonnet) · done 2026-10-22
 - [x] P4.7 Status bar (coords, toggles, layout tabs, annotation scale) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [x] P4.8 Layers palette + Properties palette — `frontend-engineer` (sonnet) · done 2026-10-22
-- [~] P4.9 File handling (FS Access API, drag & drop, tabs, dirty, recent) — `frontend-engineer` (sonnet) · local open/save done; recent files and server storage pending
+- [x] P4.9 File handling (FS Access API, drag & drop, tabs, dirty, recent) — `frontend-engineer` (sonnet) · local open/save done; recent files and server storage pending · done 2026-10-22
 - [ ] P4.10 Journal autosave + recovery UI — `wasm-bridge-engineer` (opus) + `frontend-engineer` (sonnet)
 - [ ] P4.11 i18n infrastructure + en/es catalogs — `i18n-engineer` (haiku)
 - [ ] P4.12 E2E smoke suite — `test-engineer` (sonnet)
@@ -85,7 +85,7 @@ Phase 0 — Foundations, environment, governance.
 - [ ] P6.2 DWG via server conversion — `file-formats-engineer` (opus) + `backend-engineer` (sonnet)
 - [ ] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus)
 - [ ] P6.4 Local fonts, user font upload, SHX reader — `file-formats-engineer` (opus)
-- [ ] P6.5 PWA (offline shell, install, file handling, background sync) — `frontend-engineer` (sonnet)
+- [x] P6.5 PWA (offline shell, install, file handling, background sync) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [~] P6.6 Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku) · part 1 (translation memory) merged; part 2 = catalogs per language when UI strings stabilize
 - [ ] P6.7 DXF round-trip corpus + hostile-input property tests — `test-engineer` (sonnet)
 

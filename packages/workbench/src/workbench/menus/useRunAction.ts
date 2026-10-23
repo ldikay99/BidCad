@@ -1,6 +1,5 @@
 import { useEngineSession, useFileActions } from "../../engine/index.ts";
-import { readVar } from "../dialogs/common/vars.ts";
-import { dialogFor, useDialogs } from "../dialogs/index.ts";
+import { runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
 import type { FileActionName } from "./layout.ts";
 import type { MenuRun } from "./model.ts";
 
@@ -18,20 +17,9 @@ export function useRunAction(): (run: MenuRun) => void {
   const dialogs = useDialogs();
   return (run) => {
     switch (run.type) {
-      case "command": {
-        const dialog = dialogFor(run.id);
-        if (dialog === undefined) {
-          void session.shortcutCommand(run.id, run.interactive);
-        } else if (dialog.kind === "hatch") {
-          void readVar(session, "HPDLGMODE").then((mode) => {
-            if (mode === 0 || mode === false) void session.shortcutCommand(run.id, run.interactive);
-            else dialogs.open(dialog);
-          });
-        } else {
-          dialogs.open(dialog);
-        }
+      case "command":
+        runCommandOrDialog(session, dialogs, run.id, run.interactive);
         return;
-      }
       case "file":
         runFile(run.action, files);
         return;
@@ -40,6 +28,12 @@ export function useRunAction(): (run: MenuRun) => void {
         return;
       case "drawing":
         void session.send("doc.activate", { index: run.index });
+        return;
+      case "recent":
+        void files.openRecent(run.id);
+        return;
+      case "clearRecent":
+        void files.recent.clear();
         return;
     }
   };

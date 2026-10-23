@@ -38,6 +38,7 @@ const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "saveAs"];
  * through overlapping objects. The registry adds the shortcuts of its commands on free chords.
  */
 export const DEFAULT_BINDINGS: Readonly<Record<string, ActionId>> = {
+  F1: "command:help.commands",
   F2: "history",
   F3: "mode:OSNAP",
   F7: "mode:GRID",

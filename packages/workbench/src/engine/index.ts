@@ -8,6 +8,7 @@ export {
   useEngineSession,
   useEngineState,
   useFileActions,
+  useRecentEntries,
 } from "./EngineProvider.tsx";
 export { FileInput } from "./FileInput.tsx";
 export { DXF_VERSIONS, dxfFileName, FileActions, fileKind } from "./files.ts";

@@ -11,6 +11,11 @@ import { GRAY_INDEXES, hexFromRgb, paletteRows, rgbFromHex, STANDARD_INDEXES, sa
 export interface SelectColorDialogProps {
   /** The colour the dialog starts on. */
   value: ColorInfo;
+  /**
+   * The colour the dialog starts on as the engine resolved it (`#rrggbb`): the preview shows it exactly
+   * while that colour stays chosen, instead of the palette's approximation.
+   */
+  valueRgb?: string | undefined;
   /** ByLayer and ByBlock are offered (a layer's colour is always an index or a true colour). */
   allowByLayer?: boolean;
   allowByBlock?: boolean;
@@ -24,6 +29,7 @@ const ROWS = paletteRows();
 /** Select Color: the 255-colour index palette (with ByLayer and ByBlock) and true colour. */
 export function SelectColorDialog({
   value,
+  valueRgb,
   allowByLayer = false,
   allowByBlock = false,
   onSelect,
@@ -44,7 +50,7 @@ export function SelectColorDialog({
     setColor({ kind: "rgb", value: hexFromRgb(...next) });
   };
   const currentIndex = color.kind === "index" ? color.value : 7;
-  const preview = swatchColor(color);
+  const preview = swatchColor(color, sameColor(color, value) ? valueRgb : undefined);
 
   return (
     <DialogFrame

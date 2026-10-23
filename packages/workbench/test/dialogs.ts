@@ -112,7 +112,7 @@ export function serveCommands(engine: FakeEngine, handlers: Record<string, Comma
 
 /** The commands a person's action caused: the reads the dialogs make to show their values are left out. */
 export function writes(engine: FakeEngine): Array<{ id: string; params: unknown }> {
-  const reads = new Set(["getvar", "properties", "style.list", "dimstyle.list"]);
+  const reads = new Set(["getvar", "properties", "style.list", "dimstyle.list", "fonts.list", "help.about"]);
   return engine
     .callsOf("cmd.execute")
     .map((c) => c.params as { id: string; params: unknown })

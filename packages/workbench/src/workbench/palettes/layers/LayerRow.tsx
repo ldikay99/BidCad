@@ -53,7 +53,7 @@ export function LayerRow({
 }: LayerRowProps) {
   const { t } = useI18n();
   const words = useValueText();
-  const color = swatchColor(layer.color);
+  const color = swatchColor(layer.color, layer.rgb);
   const { name } = layer;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the grid owns the keyboard (arrows, Enter, F2, Delete); a row is not a control.

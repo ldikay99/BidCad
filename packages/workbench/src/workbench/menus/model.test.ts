@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doc, MENU_COMMANDS } from "../../../test/engine.ts";
+import { command, doc, MENU_COMMANDS } from "../../../test/engine.ts";
 import { MENU_LAYOUT, MENU_NAMES } from "./layout.ts";
 import {
   buildMenus,
@@ -107,6 +107,63 @@ describe("buildMenus", () => {
     expect(item(file, "open")).toMatchObject({ enabled: true });
     const starting = buildMenus(MENU_COMMANDS, { ...READY, ready: false });
     expect(item(menu(starting, "File").entries, "open").enabled).toBe(false);
+  });
+
+  it("has no Recent Files submenu where files are not local (no list given)", () => {
+    expect(labels(menu(menus, "File").entries)).not.toContain("Recent Files");
+  });
+
+  it("lists the recent files in File > Recent Files, newest first, then Clear Recent Files", () => {
+    const recent = [
+      { id: "r2", name: "Site.dxf", openedAt: 2, savedAt: null, handle: true },
+      { id: "r1", name: "Plan.dxf", openedAt: 1, savedAt: 5, handle: false },
+    ];
+    const file = menu(buildMenus(MENU_COMMANDS, { ...READY, recent }), "File").entries;
+    expect(labels(file).slice(0, 4)).toEqual([
+      "New Drawing (Metric)",
+      "New Drawing (Imperial)",
+      "Open…",
+      "Recent Files",
+    ]);
+    const submenu = sub(file, "Recent Files");
+    expect(labels(submenu.entries)).toEqual(["Site.dxf", "Plan.dxf", "-", "Clear Recent Files"]);
+    expect(item(submenu.entries, "recent:r2")).toMatchObject({
+      verbatim: true,
+      enabled: true,
+      run: { type: "recent", id: "r2" },
+    });
+    expect(item(submenu.entries, "recent:clear")).toMatchObject({
+      enabled: true,
+      run: { type: "clearRecent" },
+    });
+  });
+
+  it("says there are no recent files, with nothing to clear", () => {
+    const file = menu(buildMenus(MENU_COMMANDS, { ...READY, recent: [] }), "File").entries;
+    const submenu = sub(file, "Recent Files");
+    expect(labels(submenu.entries)).toEqual(["No recent files", "-", "Clear Recent Files"]);
+    expect(item(submenu.entries, "recent:none").enabled).toBe(false);
+    expect(item(submenu.entries, "recent:clear").enabled).toBe(false);
+  });
+
+  it("puts the Help commands in the Help menu: reference, shortcuts, About", () => {
+    const registry = [
+      ...MENU_COMMANDS,
+      command("help.commands", "Command Reference", {
+        menu: ["Help", "Command Reference"],
+        interactive: false,
+      }),
+      command("help.shortcuts", "Keyboard Shortcuts", {
+        menu: ["Help", "Keyboard Shortcuts"],
+        interactive: false,
+      }),
+      command("help.about", "About BidCad", { menu: ["Help", "About BidCad"], interactive: false }),
+    ];
+    const help = menu(buildMenus(registry, READY), "Help").entries;
+    expect(labels(help)).toEqual(["Command Reference", "Keyboard Shortcuts", "-", "About BidCad"]);
+    // The reference answers to F1, which the keymap binds even though the registry gives it no shortcut.
+    expect(item(help, "help.commands").shortcut).toBe("F1");
+    expect(item(help, "help.about").run).toEqual({ type: "command", id: "help.about", interactive: false });
   });
 
   it("runs interactive commands with cmd.start, the others (and function-key toggles) at once", () => {

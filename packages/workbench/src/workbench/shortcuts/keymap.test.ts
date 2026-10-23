@@ -48,6 +48,17 @@ describe("shortcuts", () => {
     expect(resolveShortcut(key("F2"), COMMANDS, null)).toEqual({ kind: "history" });
   });
 
+  it("maps F1 to the command reference", () => {
+    const registry = [...COMMANDS, command("help.commands", "Command Reference", { interactive: false })];
+    expect(resolveShortcut(key("F1"), registry, null)).toEqual({
+      kind: "command",
+      id: "help.commands",
+      interactive: false,
+    });
+    // An engine without the command has nothing to run.
+    expect(resolveShortcut(key("F1"), COMMANDS, null)).toBeNull();
+  });
+
   it("runs registry shortcuts, function keys at once", () => {
     expect(resolveShortcut(key("z", { ctrl: true }), COMMANDS, null)).toEqual({
       kind: "command",

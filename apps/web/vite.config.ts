@@ -5,6 +5,7 @@ import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import { bidcadServiceWorker } from "./vite/pwa.ts";
 
 // pnpm's global virtual store keeps package files outside the checkout; allow that directory.
 const workspaceRoot = (() => {
@@ -37,7 +38,7 @@ const port = (name: string, fallback: number): number => {
 };
 
 export default defineConfig({
-  plugins: [bidcadWorkbench(), react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [bidcadWorkbench(), react(), babel({ presets: [reactCompilerPreset()] }), bidcadServiceWorker()],
   server: {
     fs: { allow: fsAllow },
     host: "127.0.0.1",
