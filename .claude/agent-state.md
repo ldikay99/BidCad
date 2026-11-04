@@ -6,13 +6,17 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-04 01:50 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.4b, Q.10a, Q.10a-fix, Q.10c, Q.fx, Q.8a) · last full gate red only at 2 e2e robustness specs
+Last update: 2026-11-04 10:30 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.4b, Q.10a, Q.10a-fix, Q.10c, Q.fx, Q.8a, Q.13a, Q.11c, Q.10b) · gate --from xtask running (bounded by timeout)
+
+Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 tests (0 failed) but never exited (WebKit teardown hang); the orchestrator waits only on notifications, so nothing moved for ~7 h. Fix: gate.sh wraps Playwright in `timeout` (BIDCAD_E2E_TIMEOUT, default 150m), playwright.config has globalTimeout, and every background wait the orchestrator starts is wrapped in `timeout` so a notification always arrives.
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| ae1cd8dac143fa54b | test-engineer (sonnet) | Q.11c e2e robustness (qa2-dialogs loading wait, fonts 304, interaction dragFrom) | harness worktree | running |
-| — | ui-designer (sonnet) | Q.13a/Q.14a ui-kit ColorPicker, Tooltip, Combobox, scrollbars, no-native checks | merged ce6cdec | done, awaiting gate |
-| af072e0281ebce0b4 | frontend-engineer (sonnet) | Q.10b responsive workbench shell + QA1-002 + title= in shell dirs | harness worktree | running |
+| acf40fe15291b9c49 | frontend-engineer (sonnet) | Q.13b ColorSwatchButton in every swatch (palettes, layer manager, properties, dimstyle, hatch, mleader/table styles, statusbar) + native select/title in those files + i18n picker labels | harness worktree | running |
+| a4de50a963ff77e29 | frontend-engineer (sonnet) | Q.14b native select/datalist/title= in remaining dialogs, engine dialogs, contextmenu, menus/tabs/toolbars tooltips | harness worktree | running |
+
+Merge plan: Q.13b and Q.14b own disjoint files; each adds its own noNativeControls test (palettes/, dialogs/). Q.10b follow-ups to record: dock from 1280 px (useDesktopWidth), ui-kit may add a 1280 step; QA2-015/016 touch specs can be flipped; palettes in the drawer at 320 px; phone-dialog guard flaked once; corner status overlays canvas bottom-left on phones; real iOS/Android untested.
+Next after both merge + gate: Q.15 performance budgets (performance-engineer, opus); then Q.1, Q.3, Q.2 rest, Q.5, Q.6, Q.8 onboarding, Q.12, Q.16, Phase 6.
 
 Queued: after Q.11c merge → gate --from ts → push. Next dispatch when a slot frees: Q.13b/Q.14b (frontend-engineer, sonnet) — wire ColorSwatchButton into palettes/dialogs/quickprops swatches, replace native select/datalist (SaveAsDialog, AliasesDialog, CommandReferenceDialog, TextStyleDialog, KeyboardShortcutsDialog, palettes/properties/fields) and title= in dialogs/palettes/contextmenu; i18n ColorPicker labels (i18n-engineer, haiku). Then Q.10b shell restructure + Q.13b swatch wiring + Q.14 replacements (frontend-engineer, sonnet); Q.15 performance budgets (performance-engineer, opus); then Q.1, Q.3, Q.2 rest, Q.5, Q.6, Q.8, Q.12, Phase 6. Rules to brief every agent with: R-37..R-42 (responsive, vision, interactive swatches, no native UI, fits the view, performance).
 Next after Q.fx: gate --from ts (wait for load < 9), push, tick Q.4/Q.7/Q.9; then Q.10b shell restructure (frontend-engineer, sonnet) using ui-kit Drawer/Sheet/useBreakpoint per docs/design/responsive.md.
