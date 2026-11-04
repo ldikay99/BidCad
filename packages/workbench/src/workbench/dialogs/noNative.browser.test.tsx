@@ -2,7 +2,7 @@
 // Shortcuts, Text Style, Save As): the suggestion list is BidCad's own, it works with the keyboard, it stays
 // inside the viewport, and the rendered dialogs hold no native control or `title` tooltip.
 import { assertNoNativeControls } from "@bidcad/ui-kit/testing";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -93,10 +93,18 @@ describe("Command Aliases: the Command field", () => {
     await openAliases();
     // On a phone the dialog is a full-screen sheet: it is a new element, so look it up again.
     await page.viewport(360, 740);
-    const sheet = await screen.findByRole("dialog", { name: "Command Aliases" });
+    // Wait for the sheet itself, not the desktop dialog it replaces, or the click can land on a detached element.
+    const sheet = await waitFor(
+      () => {
+        const found = screen.getByRole("dialog", { name: "Command Aliases" });
+        expect(found.classList.contains("bc-sheet")).toBe(true);
+        return found;
+      },
+      { timeout: 5_000 },
+    );
     await userEvent.click(within(sheet).getByRole("combobox", { name: "Command" }));
     await userEvent.keyboard("{ArrowDown}");
-    const list = await screen.findByRole("listbox");
+    const list = await screen.findByRole("listbox", {}, { timeout: 5_000 });
     await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
     inViewport(list);
     assertNoNativeControls(sheet);
