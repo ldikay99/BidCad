@@ -16,7 +16,7 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("properties", "Properties", run_get).menu(&["Modify", "Properties"]).alias(&["pr", "props", "ch"]).params("{handles?} → properties of the selection").noundo(),
-        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides)}"),
+        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; text and attribute definitions: justify (L|C|R|M|TL…BR; the placement point stays), style (text style), widthFactor, position; attribute definitions also tag, prompt, default, invisible; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides)}"),
         CommandSpec::new("matchprop", "Match Properties", matchprop::run_matchprop)
             .menu(&["Modify", "Match Properties"])
             .alias(&["ma", "painter"])
@@ -204,6 +204,12 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|n| d.dim_style(n).map(|st| st.name.clone()).ok_or_else(|| bad("properties.set", format!("dimension style `{n}` not found"))))
         .transpose()?;
     let dim_over = dim_overrides(p)?;
+    // Text and attribute definitions: justification and text style.
+    let justify = super::blocks::justify_param("properties.set", p)?;
+    let text_style = match str_param(p, "style") {
+        None => None,
+        Some(n) => Some(d.text_style(n).map(|t| t.name.clone()).ok_or_else(|| bad("properties.set", format!("no text style \"{n}\"")))?),
+    };
     let anno_scale = d.current_anno_scale();
     for h in &hs {
         d.modify_entity(*h, |e| {
@@ -288,23 +294,23 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
                     if let Some(v) = str_param(p, "text") {
                         t.value = v.to_string();
                     }
-                    if let Some(x) = num("height").filter(|x| *x > 0.0) {
-                        t.height = x;
+                    set_text_look(t, p, justify, text_style.as_deref());
+                }
+                EntityKind::AttDef(a) => {
+                    // `text` is the default value; the tag and prompt are the definition's own.
+                    if let Some(v) = str_param(p, "text").or_else(|| str_param(p, "default")) {
+                        a.text.value = v.to_string();
                     }
-                    if let Some(x) = num("rotation") {
-                        t.rotation = x.to_radians();
+                    if let Some(v) = str_param(p, "tag").map(str::trim).filter(|v| !v.is_empty() && !v.contains(' ')) {
+                        a.tag = v.to_ascii_uppercase();
                     }
-                    if let Some(x) = num("widthFactor").filter(|x| *x > 0.0) {
-                        t.width_factor = x;
+                    if let Some(v) = str_param(p, "prompt") {
+                        a.prompt = v.to_string();
                     }
-                    // The position is the point the text is placed by: moving it moves the text.
-                    if let Some(to) = p.get("position").and_then(point_value) {
-                        let d = to - t.justify_point();
-                        for q in std::iter::once(&mut t.insert).chain(t.align_pt.as_mut()) {
-                            q.x += d.x;
-                            q.y += d.y;
-                        }
+                    if let Some(v) = p.get("invisible").and_then(Value::as_bool) {
+                        a.invisible = v;
                     }
+                    set_text_look(&mut a.text, p, justify, text_style.as_deref());
                 }
                 EntityKind::MText(t) => {
                     if let Some(v) = str_param(p, "text") {
@@ -318,6 +324,9 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                     if let Some(x) = num("rotation") {
                         t.rotation = x.to_radians();
+                    }
+                    if let Some(st) = &text_style {
+                        t.style.clone_from(st);
                     }
                 }
                 EntityKind::LwPolyline(pl) => {
@@ -406,6 +415,44 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         })?;
     }
     Ok(json!({ "changed": hs.len() }))
+}
+
+/// The properties.set fields single-line text and attribute definitions share: height,
+/// rotation, width factor, position, justification and text style. A new justification keeps the
+/// point the text is placed by where it is (it becomes the start point of left-baseline text, the
+/// alignment point otherwise).
+fn set_text_look(t: &mut bidcad_doc::Text, p: &Value, justify: Option<(bidcad_doc::HAlign, bidcad_doc::VAlign)>, style: Option<&str>) {
+    use bidcad_doc::{HAlign, VAlign};
+    let num = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+    if let Some(x) = num("height").filter(|x| *x > 0.0) {
+        t.height = x;
+    }
+    if let Some(x) = num("rotation") {
+        t.rotation = x.to_radians();
+    }
+    if let Some(x) = num("widthFactor").filter(|x| *x > 0.0) {
+        t.width_factor = x;
+    }
+    if let Some(st) = style {
+        t.style = st.to_string();
+    }
+    if let Some((h, v)) = justify {
+        let at = t.justify_point();
+        let z = t.insert.z;
+        t.halign = h;
+        t.valign = v;
+        let p3 = Vec3::new(at.x, at.y, z);
+        t.insert = p3;
+        t.align_pt = if h == HAlign::Left && v == VAlign::Baseline { None } else { Some(p3) };
+    }
+    // The position is the point the text is placed by: moving it moves the text.
+    if let Some(to) = p.get("position").and_then(point_value) {
+        let d = to - t.justify_point();
+        for q in std::iter::once(&mut t.insert).chain(t.align_pt.as_mut()) {
+            q.x += d.x;
+            q.y += d.y;
+        }
+    }
 }
 
 fn run_color(s: &mut Session, p: &Value) -> Result<Value> {

@@ -69,6 +69,14 @@ impl Drawing {
             Some(s) => *s = standard,
             None => d.dim_styles.insert(0, standard),
         }
+        if setup.units == Units::Metric {
+            // Millimetre drawings: lengths shown with two decimals (as the dimension styles show
+            // them), and a 10 mm snap and grid instead of the half-inch ones.
+            d.header.set_i64("LUPREC", 2);
+            for name in ["SNAPUNIT", "GRIDUNIT"] {
+                d.header.set(name, HVal::Point(crate::geom::Vec3::new(10.0, 10.0, 0.0)));
+            }
+        }
         d.apply_drawing_scale(setup.factor());
         d
     }

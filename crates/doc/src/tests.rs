@@ -613,6 +613,15 @@ fn setup_metric_drawing_is_millimetres_with_millimetre_annotation() {
     assert!(d.dim_overrides().is_empty(), "{:?}", d.dim_overrides());
     let lim = d.header.point("LIMMAX").unwrap();
     assert_eq!((lim.x, lim.y), (420.0, 297.0));
+    // Lengths with two decimals, and a millimetre snap and grid (not the half-inch ones).
+    assert_eq!(d.header.i64("LUPREC", -1), 2);
+    for name in ["SNAPUNIT", "GRIDUNIT"] {
+        let p = d.header.point(name).unwrap();
+        assert_eq!((p.x, p.y), (10.0, 10.0), "{name}");
+    }
+    // At 1:50 the snap and grid grow with the drawing.
+    let d = Drawing::with_setup(Setup { units: Units::Metric, scale: 50.0 });
+    assert_eq!(d.header.point("GRIDUNIT").map(|p| p.x), Some(500.0));
 }
 
 #[test]

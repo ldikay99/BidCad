@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("mleader", "Multileader", run_mleader)
             .menu(&["Dimension", "Multileader"])
             .alias(&["mld"])
-            .params("{points: [[arrow], ..., [landing]] ([location] with leaderType none), text?, leaderType?: straight|spline|none, block?: name, blockAttach?: center|insertion}")
+            .params("{points: [[arrow], ..., [landing]] ([location] with leaderType none), text?, leaderType?: straight|spline|none, block?: name, blockAttach?: center|insertion, attributes?: {TAG: value} (the block's attribute values; missing tags keep their defaults)} → {handle, unknownTags? (tags the block has no attribute for)}")
             .interactive(|s| Ok(Box::new(MLeaderM::new(s)))),
         CommandSpec::new("leader", "Leader", run_leader).alias(&["lead"]).params("{points: [[x,y]...], text?}"),
         CommandSpec::new("dimstyle.update", "Update", run_update)
@@ -466,7 +466,17 @@ fn run_mleader(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let k = mleader_kind(s, &pts, str_param(p, "text").unwrap_or(""), true).ok_or_else(|| bad("mleader", "bad points"))?;
     let k = super::mleader_content::apply(s, k, &content)?;
-    Ok(json!({ "handle": s.add_entity(k)?.hex() }))
+    let unknown = match &content.block {
+        Some((name, _)) => super::mleader_content::unknown_tags(s, name, &content.attributes),
+        None => Vec::new(),
+    };
+    let mut r = json!({ "handle": s.add_entity(k)?.hex() });
+    if !unknown.is_empty()
+        && let Some(o) = r.as_object_mut()
+    {
+        o.insert("unknownTags".into(), json!(unknown));
+    }
+    Ok(r)
 }
 
 fn run_leader(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1553,6 +1563,10 @@ struct MLeaderM {
     block: bool,
     block_name: String,
     block_center: bool,
+    /// Block content: the block's attribute definitions (tag, prompt, default), read once the
+    /// leader is placed, and the values entered so far (asked for in order, as INSERT asks).
+    attdefs: Option<Vec<(String, String, String)>>,
+    values: serde_json::Map<String, Value>,
 }
 
 impl MLeaderM {
@@ -1575,7 +1589,16 @@ impl MLeaderM {
             block: o.block && s.doc().is_ok_and(|d| d.block(&s.last_used.mleader_block).is_some()),
             block_name: s.last_used.mleader_block.clone(),
             block_center: o.block_center,
+            attdefs: None,
+            values: serde_json::Map::new(),
         }
+    }
+    /// Block content whose attribute values are still being asked for: the next definition.
+    fn next_attdef(&self) -> Option<&(String, String, String)> {
+        if !(self.leader_done && self.content && self.block) {
+            return None;
+        }
+        self.attdefs.as_ref().and_then(|a| a.get(self.values.len()))
     }
     /// Keep the order and Options for the next MLEADER.
     fn remember(&self, s: &mut Session) {
@@ -1596,6 +1619,7 @@ impl MLeaderM {
         super::mleader_content::Content {
             leader: self.leader_type,
             block: (self.content && self.block).then(|| (self.block_name.clone(), self.block_center)),
+            attributes: self.values.clone(),
         }
     }
     /// Leader type None: the one point placed is the content location.
@@ -1755,6 +1779,10 @@ impl Interactive for MLeaderM {
         if self.wants_text() {
             return Prompt::new("Enter leader text", Accept::TEXT);
         }
+        if let Some((_, prompt, default)) = self.next_attdef() {
+            let msg = if prompt.is_empty() { "Enter attribute value".to_string() } else { prompt.clone() };
+            return Prompt::new(msg, Accept::TEXT).default(default.clone());
+        }
         if self.no_leader() && self.pts.is_empty() {
             let what = if self.content && self.block { "Specify location of the block" } else { "Specify location of the text" };
             return Prompt::new(what, Accept::POINT).kw(&["Options"]).default("Options");
@@ -1785,6 +1813,15 @@ impl Interactive for MLeaderM {
             self.text = Some(if let Input::Text(t) = i { t } else { String::new() });
             return if self.leader_done { self.finish(s) } else { Ok(Step::Continue) };
         }
+        if let Some((tag, _, default)) = self.next_attdef().cloned() {
+            let v = match i {
+                Input::Text(t) => t,
+                Input::Cancel => return Ok(Step::Cancel),
+                _ => default,
+            };
+            self.values.insert(tag, Value::String(v));
+            return if self.next_attdef().is_some() { Ok(Step::Continue) } else { self.finish(s) };
+        }
         match i {
             Input::Point(p) => {
                 let p = self.constrained(p);
@@ -1808,7 +1845,11 @@ impl Interactive for MLeaderM {
             Input::Enter => return Ok(Step::Cancel),
             _ => {}
         }
-        if self.leader_done && !self.wants_text() { self.finish(s) } else { Ok(Step::Continue) }
+        // Block content: its attribute values are asked for once the leader is placed.
+        if self.leader_done && self.content && self.block && self.attdefs.is_none() {
+            self.attdefs = Some(super::blocks::block_attdefs(s, &self.block_name));
+        }
+        if self.leader_done && !self.wants_text() && self.next_attdef().is_none() { self.finish(s) } else { Ok(Step::Continue) }
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         if self.opt.is_some() || self.wants_text() || self.leader_done || self.pts.is_empty() {

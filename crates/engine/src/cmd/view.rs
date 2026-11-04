@@ -328,6 +328,13 @@ enum ZoomStage {
     Dynamic(DynBox),
 }
 
+/// ZOOM's first prompt.
+fn main_zoom_prompt() -> Prompt {
+    Prompt::new("Specify corner of window, enter a scale factor (nX or nXP)", Accept::POINT_OR_NUMBER)
+        .kw(&["All", "Center", "Dynamic", "Extents", "Previous", "Scale", "Window", "Object"])
+        .default("real time")
+}
+
 /// The prompt of Zoom Realtime; [`Session::realtime_zoom_active`] recognises the mode by it.
 const REALTIME_PROMPT: &str = "Drag up to zoom in or down to zoom out; press Esc or Enter to exit";
 
@@ -420,9 +427,7 @@ impl Interactive for ZoomM {
             ZoomStage::Scale => return Prompt::new("Enter a scale factor (nX or nXP)", Accept::NUMBER),
         }
         match (self.window, self.first) {
-            (false, None) => Prompt::new("Specify corner of window, enter a scale factor (nX or nXP)", Accept::POINT_OR_NUMBER)
-                .kw(&["All", "Center", "Dynamic", "Extents", "Previous", "Scale", "Window", "Object"])
-                .default("real time"),
+            (false, None) => main_zoom_prompt(),
             (true, None) => Prompt::new("Specify first corner", Accept::POINT),
             (_, Some(a)) => Prompt::new("Specify opposite corner", Accept::POINT).corner(a),
         }
@@ -432,6 +437,21 @@ impl Interactive for ZoomM {
         match (self.stage, &i) {
             (_, Input::Cancel) | (ZoomStage::Main, _) => {}
             (ZoomStage::Realtime, Input::Enter) => return Ok(Step::Done),
+            // A ZOOM option typed in Realtime (`zoom`, Enter, then `e`) leaves Realtime and does
+            // what it does at the first prompt, so the command ends instead of keeping its
+            // Realtime prompt with the answer ignored.
+            (ZoomStage::Realtime, Input::Keyword(t) | Input::Text(t)) => {
+                let st = s.state_mut()?;
+                // The history entry Realtime made is dropped when no drag changed the view.
+                if st.view_history.last() == Some(&st.view()) {
+                    st.view_history.pop();
+                }
+                self.stage = ZoomStage::Main;
+                return match main_zoom_prompt().match_keyword(t) {
+                    Some(k) => self.input(s, Input::Keyword(k)),
+                    None => self.input(s, Input::Text(t.clone())),
+                };
+            }
             (ZoomStage::Realtime, _) => return Ok(Step::Continue),
             (ZoomStage::Dynamic(b), Input::Enter) => {
                 // Back to the view before the overview without a history entry, then zoom from it.

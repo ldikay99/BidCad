@@ -230,3 +230,31 @@ fn a_lazy_bridge_starts_without_the_app_and_says_how_to_open_it() {
     assert_ne!(r["result"]["isError"], json!(true), "{r}");
     app.join().unwrap();
 }
+
+/// `new_drawing {metric: true}` (the CLI/MCP path) is File > New in millimetres: metric dimension
+/// styles with two decimals, LUPREC 2 and a 10 mm snap and grid, as the workbench gets them.
+#[test]
+fn new_drawing_metric_is_set_up_like_file_new() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let r = tool(&mut s, "new_drawing", json!({"metric": true}));
+    assert_eq!(r["units"], "metric", "{r}");
+    let styles = tool(&mut s, "execute", json!({"command": "dimstyle.list", "params": {}}));
+    assert_eq!(styles["current"], "ISO-25", "{styles}");
+    for (var, want) in [("DIMDEC", json!(2)), ("LUPREC", json!(2)), ("INSUNITS", json!(4)), ("DIMASZ", json!(2.5))] {
+        let v = tool(&mut s, "execute", json!({"command": "getvar", "params": {"name": var}}));
+        assert_eq!(v["value"], want, "{var}: {v}");
+    }
+    let grid = tool(&mut s, "execute", json!({"command": "getvar", "params": {"name": "GRIDUNIT"}}));
+    assert_eq!(grid["value"], json!([10.0, 10.0]), "{grid}");
+    // The same setup through `locale` and `scale`, as the tool schema now offers them.
+    let r = tool(&mut s, "new_drawing", json!({"locale": "es-ES", "scale": "1:50"}));
+    assert_eq!(r["units"], "metric", "{r}");
+    let v = tool(&mut s, "execute", json!({"command": "getvar", "params": {"name": "DIMSCALE"}}));
+    assert_eq!(v["value"], json!(50.0), "{v}");
+    let r = tool(&mut s, "new_drawing", json!({"units": "imperial"}));
+    assert_eq!(r["units"], "imperial", "{r}");
+    let r = call(&mut s, 7, "tools/call", json!({"name": "new_drawing", "arguments": {"scale": true}}));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    let r = call(&mut s, 8, "tools/call", json!({"name": "new_drawing", "arguments": {"units": "furlongs"}}));
+    assert_eq!(r["result"]["isError"], json!(true), "{r}");
+}

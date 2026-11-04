@@ -85,7 +85,7 @@ def define_blocks(d: Draft) -> None:
         d.solid([(0, 0), (-1.8, -3.1), (1.8, -3.1)])
         d.line((0, -3.1), (0, -6))
         d.rect((-2.5, -11), (2.5, -6))
-        d.attdef("LETRA", (-1.1, -9.9), 3.0, default="A")
+        d.attdef("LETRA", (0, -8.5), 3.0, default="A", justify="MC")
     d.define_block("DATUM", (0, 0), datum, "Datum feature symbol")
 
     def rough():
@@ -93,15 +93,14 @@ def define_blocks(d: Draft) -> None:
         d.attdef("RA", (4.5, 5.6), 2.0, default="Ra 1,6")
     d.define_block("RUGOSIDAD", (0, 0), rough, "Surface roughness mark")
 
-    for n in range(1, 8):  # one balloon block per item: a multileader cannot set attribute values on its block content
-        def balloon(n=n):
-            d.circle((0, 0), 4.2)
-            d.text((0, 0), str(n), 3.0, "MC")
-        d.define_block(f"GLOBO-{n}", (0, 0), balloon, f"Item balloon {n}")
+    def balloon():  # the item number is an attribute: each multileader sets it
+        d.circle((0, 0), 4.2)
+        d.attdef("POS", (0, 0), 3.0, default="0", prompt="Item number", justify="MC")
+    d.define_block("GLOBO", (0, 0), balloon, "Item balloon")
 
     def sectionmark():
         d.circle((0, 0), 3.6)
-        d.attdef("ID", (-1.1, -1.1), 3.0, default="A")
+        d.attdef("ID", (0, 0), 3.0, default="A", justify="MC")
     d.define_block("MARCA-CORTE", (0, 0), sectionmark, "Section label")
 
     for name, w, h, strip in (("ROTULO-MEC-A1", 841, 594, 55), ("ROTULO-MEC-A2", 594, 420, 50)):
@@ -562,21 +561,10 @@ def build_bom_table(d: Draft, at):
     e.x("tablestyle", name="LISTA-PIEZAS", textHeight=2.2, current=True)
     for cs in ("Title", "Header", "Data"):
         e.x("tablestyle.cellstyle", name=cs, textStyle="MEC", align="MC")
-    widths = [12, 14, 58, 44, 28]
-    res = e.x("table", at=list(at), rows=len(BOM), cols=1, rowHeight=7, colWidth=widths[0], title="LISTA DE PIEZAS",
-              header=["POS."], cells=[[r[0]] for r in BOM])
-    th = d.handle(res)
-    if th:
-        for k, w in enumerate(widths[1:], start=1):
-            e.x("table.insertcol", handle=th, width=w)
-        e.x("table.merge", handle=th, row=0, col=0, rows=1, cols=5)
-        heads = ["POS.", "CANT.", "DESCRIPCIÓN", "MATERIAL", "NORMA / PLANO"]
-        for c, t in enumerate(heads):
-            e.x("table.set", handle=th, row=1, col=c, text=t)
-        for r, row in enumerate(BOM):
-            for c, t in enumerate(row):
-                e.x("table.set", handle=th, row=r + 2, col=c, text=t)
-    return th
+    # one width per column; the title row is merged across the table by default
+    res = e.x("table", at=list(at), rows=len(BOM), rowHeight=7, colWidth=[12, 14, 58, 44, 28], title="LISTA DE PIEZAS",
+              header=["POS.", "CANT.", "DESCRIPCIÓN", "MATERIAL", "NORMA / PLANO"], cells=[list(r) for r in BOM])
+    return d.handle(res)
 
 
 def draw_assembly(d: Draft) -> None:
@@ -620,7 +608,8 @@ def draw_assembly(d: Draft) -> None:
     }
     d.on("MEC-GLOBOS")
     for pos, (tip, land) in tips.items():
-        e.x("mleader", points=[list(tip), list(land)], leaderType="straight", block=f"GLOBO-{pos}", blockAttach="center")
+        e.x("mleader", points=[list(tip), list(land)], leaderType="straight", block="GLOBO", blockAttach="center",
+            attributes={"POS": str(pos)})
     d.on("MEC-TEXTO")
     d.mtext((ox - 10, FY0 - 40), "NOTAS\\P1. Apretar tornillos M8 con par 25 N·m.\\P2. Engrasar el rodamiento con grasa de litio.\\P3. Cotas en milímetros.", 2.5, width=150, layer="MEC-TEXTO")
     e.x("dimstyle", name="MEC2", current=True)

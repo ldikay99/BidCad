@@ -81,10 +81,10 @@ Site plan of a 112 ha residential development with UTM-sized coordinates (E abou
 
 ## Engine behaviours worth knowing (used as workarounds here)
 
-* `attdef` has no justification, style or rotation parameter: attribute text is left-aligned, so the
-  scripts estimate text width to centre tags.
-* `mleader` block content cannot set attribute values: balloons use one block per number.
-* `table` takes one column width: further columns are added with `table.insertcol` and their own widths.
+* Tags and bubbles centre their attribute with `attdef {justify: "MC"}`; balloons are one GLOBO block whose
+  number is set per multileader with `mleader {block, attributes: {POS: n}}`; tables take one width per
+  column (`colWidth: [..]`) and merge their title row by default; layouts are made with
+  `layout.new {viewport: false}` because the scripts place their own viewports.
 * `viewport.set` scale `"1:50"` means paper units per model unit: in a metre drawing a 1:5000 view is
   the number `0.2` (mm of paper per metre).
 * In dimension text overrides use the diameter sign itself; `%%c` shows as a missing-glyph box with a

@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(prompts::LayoutM::default()))),
         CommandSpec::new("layout.new", "New Layout", run_new)
             .menu(&["Insert", "Layout", "New Layout"])
-            .params("{name?, viewport?: bool (default true)} → {name, viewport}")
+            .params("{name? (default: the next free LayoutN), viewport?: true (the default: one viewport over the printable area, zoomed to the model extents) | false (an empty sheet, for scripts that place their own viewports with MVIEW) | {p1: [x,y], p2: [x,y]} (one viewport with these corners on the sheet, in paper units)} → {name, viewport (its handle, or null)}")
             .interactive(|_| Ok(Box::new(NewLayoutM))),
         CommandSpec::new("layout.delete", "Delete Layout", run_delete).params("{name}"),
         CommandSpec::new("layout.rename", "Rename Layout", run_rename).params("{from?: current layout, to}"),
@@ -221,7 +221,43 @@ impl Interactive for NewLayoutM {
     }
 }
 
+/// The viewport LAYOUT.NEW puts on the new sheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NewViewport {
+    /// None: an empty sheet.
+    No,
+    /// One viewport over the printable area, zoomed to the model extents (the default).
+    Printable,
+    /// One viewport with these corners on the sheet (paper units), zoomed to the model extents.
+    Rect(Bounds2),
+}
+
+/// `viewport`: absent, null or true (the default viewport), false (none) or `{p1, p2}`.
+fn new_viewport_param(p: &Value) -> Result<NewViewport> {
+    const MSG: &str = "`viewport` must be true (one viewport over the printable area, the default), false (none) or {p1: [x,y], p2: [x,y]} (its corners on the sheet)";
+    match p.get("viewport") {
+        None | Some(Value::Null) | Some(Value::Bool(true)) => Ok(NewViewport::Printable),
+        Some(Value::Bool(false)) => Ok(NewViewport::No),
+        Some(o @ Value::Object(_)) => {
+            let (Some(a), Some(b)) = (o.get("p1").and_then(point_value), o.get("p2").and_then(point_value)) else {
+                return Err(bad("layout.new", MSG));
+            };
+            let r = Bounds2::new(Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+            if r.width() < 1e-6 || r.height() < 1e-6 {
+                return Err(bad("layout.new", "the viewport has no area (`p1` and `p2` must be opposite corners)"));
+            }
+            if r.width() > 1e7 || r.height() > 1e7 {
+                return Err(bad("layout.new", "the viewport is too large"));
+            }
+            Ok(NewViewport::Rect(r))
+        }
+        Some(_) => Err(bad("layout.new", MSG)),
+    }
+}
+
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
+    // Every parameter is read before anything changes.
+    let viewport = new_viewport_param(p)?;
     let d = s.doc()?;
     let name = match str_param(p, "name") {
         Some(n) => check_name("layout.new", d, n, None)?,
@@ -230,14 +266,19 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     let page = default_page(d);
     let order = d.layouts.iter().map(|l| l.tab_order).max().unwrap_or(0).saturating_add(1);
     s.doc_mut()?.layouts.push(Layout { page, ..Layout::new(&name, order) });
+    let space = Space::Paper(name.clone());
+    // Desktop CAD behaviour by default: one viewport over the printable area, zoomed to the model
+    // extents. Scripts that place their own viewports pass `viewport: false`.
+    let rect = match viewport {
+        NewViewport::No => None,
+        NewViewport::Printable => Some(printable(s, &name)?),
+        NewViewport::Rect(r) => Some(r),
+    };
     let mut vp = Value::Null;
-    if bool_or(p, "viewport", true) {
-        // Desktop CAD behaviour: one viewport over the printable area, zoomed to the model extents.
-        let space = Space::Paper(name.clone());
-        let rect = printable(s, &name)?;
-        if let Some(h) = add_viewports(s, &space, rect, 1, "")?.first() {
-            vp = json!(h.hex());
-        }
+    if let Some(rect) = rect
+        && let Some(h) = add_viewports(s, &space, rect, 1, "")?.first()
+    {
+        vp = json!(h.hex());
     }
     Ok(json!({ "name": name, "viewport": vp }))
 }

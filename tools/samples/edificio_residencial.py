@@ -81,7 +81,7 @@ SCHEDULE = {  # mark -> (description, width, height)
 
 
 def tw(s: str, h: float) -> float:
-    """Rough text width (LiberationSans) used to centre attribute text, which has no justification."""
+    """Rough text width (LiberationSans), used to size room tags around their text."""
     w = 0.0
     for c in s:
         if c in "il.,:;'|!":
@@ -172,17 +172,17 @@ def define_blocks(d: Draft) -> None:
     # ---- tags
     def tag_circle():
         d.circle((0, 0), 230)
-        d.attdef("MARCA", (-tw("P1", H_S) / 2, -H_S * 0.36), H_S, default="P1")
+        d.attdef("MARCA", (0, 0), H_S, default="P1", justify="MC")
     d.define_block("ETIQ-PUERTA", (0, 0), tag_circle, "Door mark bubble")
 
     def tag_hex():
         d.lines([(230 * math.cos(math.radians(60 * k)), 230 * math.sin(math.radians(60 * k))) for k in range(6)], closed=True)
-        d.attdef("MARCA", (-tw("V1", H_S) / 2, -H_S * 0.36), H_S, default="V1")
+        d.attdef("MARCA", (0, 0), H_S, default="V1", justify="MC")
     d.define_block("ETIQ-VENTANA", (0, 0), tag_hex, "Window mark hexagon")
 
     def bubble():
         d.circle((0, 0), 300)
-        d.attdef("ID", (-tw("A", H_L) / 2, -H_L * 0.36), H_L, default="A")
+        d.attdef("ID", (0, 0), H_L, default="A", justify="MC")
     d.define_block("BURBUJA-EJE", (0, 0), bubble, "Structural axis bubble")
 
     def room_tag():
@@ -198,7 +198,7 @@ def define_blocks(d: Draft) -> None:
 
     def section_marker():
         d.circle((0, 0), 300)
-        d.attdef("ID", (-tw("A", H_L) / 2, -H_L * 0.36), H_L, default="A")
+        d.attdef("ID", (0, 0), H_L, default="A", justify="MC")
     d.define_block("MARCA-CORTE", (0, 0), section_marker, "Section cut bubble")
 
     # ---- fixtures and furniture (origin lower-left, front towards -y, back towards +y)
@@ -978,7 +978,7 @@ def build_layouts(d: Draft) -> list[str]:
     e.x("tablestyle", name="CARPINTERIA", textHeight=2.5, current=True)
     for cs in ("Title", "Header", "Data"):
         e.x("tablestyle.cellstyle", name=cs, textStyle="ARQ", align="MC")
-    e.x("table", at=[960, 700], rows=len(rows), cols=5, rowHeight=7, colWidth=40, title="Puertas (P) y ventanas (V)",
+    e.x("table", at=[960, 700], rows=len(rows), rowHeight=7, colWidth=[22, 82, 30, 30, 26], title="Puertas (P) y ventanas (V)",
         header=["MARCA", "DESCRIPCIÓN", "ANCHO", "ALTO", "UDS."], cells=rows)
     names.append(n1)
 

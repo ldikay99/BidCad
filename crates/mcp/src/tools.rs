@@ -28,8 +28,9 @@ pub fn tool_definitions(has_ui: bool) -> Value {
             "inputSchema": {"type": "object", "properties": {"contains": {"type": "string"}, "layer": {"type": "string"},
                 "window": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": 2},
                 "limit": {"type": "integer", "minimum": 0}, "offset": {"type": "integer", "minimum": 0}}}}),
-        json!({"name": "new_drawing", "description": "Create a new drawing (imperial by default, or metric).",
-            "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}}}}),
+        json!({"name": "new_drawing", "description": "Create a new drawing set up like File > New: `metric: true` (or `units: \"metric\"`) gives millimetres with millimetre dimension styles (two decimals), text, multileaders, tables, linetypes, hatches, snap and grid; `imperial` gives inches. `locale` (e.g. \"es-ES\") picks the units from its region when neither is given; `scale` (\"1:50\", \"2:1\" or a factor) sizes annotation for that drawing scale. With no units, metric or locale: the session default (MEASUREINIT; imperial unless changed).",
+            "inputSchema": {"type": "object", "properties": {"metric": {"type": "boolean"}, "units": {"type": "string"},
+                "locale": {"type": "string"}, "scale": {"type": ["string", "number"]}}}}),
         json!({"name": "open", "description": "Open a DXF file.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}),
         json!({"name": "save", "description": "Save the drawing (DXF or DWG by extension). A .svg, .png or .pdf path exports instead: the drawing keeps its name and unsaved changes.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}}),
         json!({"name": "cancel", "description": "Press Escape: cancel the running command (or clear the selection).", "inputSchema": {"type": "object", "properties": {}}}),
@@ -53,14 +54,20 @@ fn err_text(e: &str) -> Value {
 /// Whether `v` fits the subset of JSON Schema the tool definitions use: `type`, `items`,
 /// `minItems`, `maxItems` and `minimum`.
 fn fits(v: &Value, schema: &Value) -> bool {
-    let typed = match schema["type"].as_str() {
-        Some("string") => v.is_string(),
+    let is = |t: &str| match t {
+        "string" => v.is_string(),
         // JSON Schema integers include numbers such as 2.0.
-        Some("integer") => v.as_f64().is_some_and(|f| f.fract() == 0.0),
-        Some("number") => v.is_number(),
-        Some("boolean") => v.is_boolean(),
-        Some("array") => v.is_array(),
-        Some("object") => v.is_object(),
+        "integer" => v.as_f64().is_some_and(|f| f.fract() == 0.0),
+        "number" => v.is_number(),
+        "boolean" => v.is_boolean(),
+        "array" => v.is_array(),
+        "object" => v.is_object(),
+        _ => true,
+    };
+    // `type` is one name or a list of names (any of them fits).
+    let typed = match &schema["type"] {
+        Value::String(t) => is(t),
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).any(is),
         _ => true,
     };
     let len = v.as_array().map(Vec::len);

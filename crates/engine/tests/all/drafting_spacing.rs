@@ -18,16 +18,21 @@ fn spacing_stays_with_each_drawing_and_new_drawings_use_defaults() {
     s.execute("setvar", &json!({"name": "GRIDUNIT", "value": [0.75, 1.5]})).unwrap();
     s.execute("setvar", &json!({"name": "OSMODE", "value": 0})).unwrap();
     assert!(s.state().unwrap().is_dirty(), "spacing changes must be saved");
+    // A new metric drawing starts with its own millimetre spacing (10 mm), not the first one's.
     let second = s.new_drawing(true);
-    assert_eq!(get(&mut s, "SNAPUNIT"), json!([0.5, 0.5]));
-    assert_eq!(get(&mut s, "GRIDUNIT"), json!([0.5, 0.5]));
+    assert_eq!(get(&mut s, "SNAPUNIT"), json!([10.0, 10.0]));
+    assert_eq!(get(&mut s, "GRIDUNIT"), json!([10.0, 10.0]));
     assert_eq!(get(&mut s, "OSMODE"), json!(0), "profile settings stay in the session");
     s.execute("document.switch", &json!({"index": first})).unwrap();
     assert_eq!(get(&mut s, "SNAPUNIT"), json!([0.25, 0.125]));
     assert_eq!(get(&mut s, "GRIDUNIT"), json!([0.75, 1.5]));
     s.execute("close", &json!({"index": first})).unwrap();
     assert_eq!(s.active, second - 1);
+    assert_eq!(get(&mut s, "SNAPUNIT"), json!([10.0, 10.0]));
+    // A new imperial drawing keeps the half-inch defaults.
+    s.new_drawing(false);
     assert_eq!(get(&mut s, "SNAPUNIT"), json!([0.5, 0.5]));
+    assert_eq!(get(&mut s, "GRIDUNIT"), json!([0.5, 0.5]));
 }
 
 #[test]

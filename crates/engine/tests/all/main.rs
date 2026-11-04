@@ -122,6 +122,7 @@ mod refedit;
 mod region;
 mod rename_cmdline;
 mod rotate_reference;
+mod sample_defects;
 mod save_as_export;
 mod save_reports_not_saved;
 mod save_version;

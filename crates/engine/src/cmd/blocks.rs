@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("attdef", "Define Attributes...", run_attdef)
             .menu(&["Draw", "Block", "Define Attributes..."])
             .alias(&["att", "-attdef"])
-            .params("{tag, prompt?, default?, at, height?, invisible?}")
+            .params("{tag, prompt?, default?, at (start point; the alignment point of justified text), height?, rotation? (degrees), justify?: L|C|R|M|TL|TC|TR|ML|MC|MR|BL|BC|BR (default L), style? (text style; default the current one), invisible?}")
             .interactive(|_| Ok(Box::new(AttdefM::default()))),
         attedit::attedit_spec(),
         attedit::dash_attedit_spec(),
@@ -222,7 +222,16 @@ pub(crate) fn insert_with(
 ) -> Result<Handle> {
     let blk = s.doc()?.block(name).cloned().ok_or_else(|| EngineError::Other(format!("Block \"{name}\" not found.")))?;
     let mut ins = insert_entity(&blk, at, scale, rotation, base);
+    ins.attribs = reference_attribs(&blk, &ins, values);
+    s.add_entity(EntityKind::Insert(ins))
+}
+
+/// The attributes reference `ins` of block `blk` carries: one per non-constant attribute
+/// definition, placed by the reference's transform, with its value from `values` (by tag, any
+/// case) or the definition's default.
+pub(crate) fn reference_attribs(blk: &Block, ins: &Insert, values: &serde_json::Map<String, Value>) -> Vec<Attrib> {
     let m = ins.transform(blk.base.xy());
+    let mut out = Vec::new();
     for e in blk.entities.iter() {
         if let EntityKind::AttDef(ad) = &e.kind {
             if ad.constant {
@@ -235,7 +244,7 @@ pub(crate) fn insert_with(
                 t = tt;
             }
             t.value = attedit::value_for(values, &ad.tag).unwrap_or_else(|| ad.text.value.clone());
-            ins.attribs.push(Attrib {
+            out.push(Attrib {
                 tag: ad.tag.clone(),
                 text: t,
                 invisible: ad.invisible,
@@ -247,7 +256,20 @@ pub(crate) fn insert_with(
             });
         }
     }
-    s.add_entity(EntityKind::Insert(ins))
+    out
+}
+
+/// The non-constant attribute definitions of block `name` as (tag, prompt, default), in the
+/// order a reference asks for their values.
+pub(crate) fn block_attdefs(s: &Session, name: &str) -> Vec<(String, String, String)> {
+    let Some(b) = s.doc().ok().and_then(|d| d.block(name)) else { return Vec::new() };
+    b.entities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::AttDef(a) if !a.constant => Some((a.tag.clone(), a.prompt.clone(), a.text.value.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn run_block(s: &mut Session, p: &Value) -> Result<Value> {
@@ -296,21 +318,35 @@ fn run_insert(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(attedit::with_unknown_tags(s, h, &vals, json!({ "handle": h.hex() })))
 }
 
-fn attdef_kind(s: &Session, tag: &str, prompt: &str, default: &str, at: Vec2, height: f64, invisible: bool) -> EntityKind {
-    let style = s.doc().map(|d| d.header.str("TEXTSTYLE", "Standard")).unwrap_or_else(|_| "Standard".into());
+/// How an attribute definition's text is placed: height, rotation (radians), justification and
+/// text style (`None`: the current text style, TEXTSTYLE).
+#[derive(Clone, Debug)]
+pub(crate) struct AttText {
+    pub height: f64,
+    pub rotation: f64,
+    pub justify: (HAlign, VAlign),
+    pub style: Option<String>,
+}
+
+fn attdef_kind(s: &Session, tag: &str, prompt: &str, default: &str, at: Vec2, look: &AttText, invisible: bool) -> EntityKind {
+    let style = look.style.clone().unwrap_or_else(|| s.doc().map(|d| d.header.str("TEXTSTYLE", "Standard")).unwrap_or_else(|_| "Standard".into()));
+    let (halign, valign) = look.justify;
+    // Placed as TEXT places it: `at` is the start point of left-baseline text and the alignment
+    // point of any other justification.
+    let left = halign == HAlign::Left && valign == VAlign::Baseline;
     EntityKind::AttDef(Attrib {
         tag: tag.to_ascii_uppercase(),
         text: Text {
             insert: v3(at),
-            align_pt: None,
-            height,
+            align_pt: if left { None } else { Some(v3(at)) },
+            height: look.height,
             value: default.into(),
-            rotation: 0.0,
+            rotation: look.rotation,
             width_factor: 1.0,
             oblique: 0.0,
             style,
-            halign: HAlign::Left,
-            valign: VAlign::Baseline,
+            halign,
+            valign,
         },
         invisible,
         constant: false,
@@ -327,9 +363,45 @@ fn run_attdef(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("attdef", "tag must be non-empty without spaces"));
     }
     let at = point_req("attdef", p, "at")?;
-    let h = f64_or(p, "height", s.doc()?.header.f64("TEXTSIZE", 0.2));
-    let k = attdef_kind(s, tag, str_param(p, "prompt").unwrap_or(tag), str_param(p, "default").unwrap_or(""), at, h, bool_or(p, "invisible", false));
+    // Every parameter is checked before the drawing changes.
+    let height = match size_param("attdef", p, "height", false)? {
+        Some(h) => h,
+        None => s.doc()?.header.f64("TEXTSIZE", 0.2),
+    };
+    let rotation = match p.get("rotation").filter(|v| !v.is_null()) {
+        None => 0.0,
+        Some(v) => v.as_f64().filter(|a| a.is_finite()).ok_or_else(|| bad("attdef", "`rotation` must be an angle in degrees"))?.to_radians(),
+    };
+    let look = AttText {
+        height,
+        rotation,
+        justify: justify_param("attdef", p)?.unwrap_or((HAlign::Left, VAlign::Baseline)),
+        style: text_style_param(s, "attdef", p)?,
+    };
+    let k =
+        attdef_kind(s, tag, str_param(p, "prompt").unwrap_or(tag), str_param(p, "default").unwrap_or(""), at, &look, bool_or(p, "invisible", false));
     Ok(json!({ "handle": s.add_entity(k)?.hex() }))
+}
+
+/// A text style named by a command's `style` parameter, spelt as the drawing spells it; an error
+/// names a style the drawing does not have.
+pub(crate) fn text_style_param(s: &Session, cmd: &str, p: &Value) -> Result<Option<String>> {
+    match str_param(p, "style") {
+        None => Ok(None),
+        Some(n) => s.doc()?.text_style(n).map(|t| Some(t.name.clone())).ok_or_else(|| bad(cmd, format!("no text style \"{n}\""))),
+    }
+}
+
+/// The justification a command's `justify` parameter names, `None` when it names none. Align and
+/// Fit are refused: they need a second point, which one placement point does not give.
+pub(crate) fn justify_param(cmd: &str, p: &Value) -> Result<Option<(HAlign, VAlign)>> {
+    let Some(j) = p.get("justify").filter(|v| !v.is_null()) else { return Ok(None) };
+    match j.as_str().and_then(super::draw::justify) {
+        Some((HAlign::Aligned | HAlign::Fit, _)) | None => {
+            Err(bad(cmd, "`justify` must be L, C, R, M, TL, TC, TR, ML, MC, MR, BL, BC or BR (Align and Fit need two points)"))
+        }
+        Some(j) => Ok(Some(j)),
+    }
 }
 
 fn run_wblock(s: &mut Session, p: &Value) -> Result<Value> {
@@ -830,49 +902,154 @@ impl Interactive for InsertM {
     }
 }
 
-#[derive(Default)]
+/// ATTDEF's start-point options.
+const KW_JUSTIFY: &str = "Justify";
+const KW_STYLE: &str = "Style";
+/// The justifications one placement point can give (Align and Fit need two).
+const ATTDEF_JUSTIFY: [&str; 13] = ["Left", "Center", "Right", "Middle", "TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR"];
+
+/// The ATTDEF option being answered at the start point.
+#[derive(Clone, Copy, PartialEq)]
+enum AttdefAsk {
+    Justify,
+    Style,
+}
+
+/// ATTDEF typed: tag, prompt and default value, then the text as TEXT asks for it (start point
+/// with Justify/Style, height, rotation).
 struct AttdefM {
     tag: Option<String>,
     prompt: Option<String>,
     default: Option<String>,
+    at: Option<Vec2>,
+    height: Option<f64>,
+    justify: (HAlign, VAlign),
+    style: Option<String>,
+    ask: Option<AttdefAsk>,
+}
+
+impl Default for AttdefM {
+    fn default() -> Self {
+        AttdefM { tag: None, prompt: None, default: None, at: None, height: None, justify: (HAlign::Left, VAlign::Baseline), style: None, ask: None }
+    }
+}
+
+impl AttdefM {
+    fn current_style(&self, s: &Session) -> String {
+        self.style.clone().unwrap_or_else(|| s.doc().map(|d| d.header.str("TEXTSTYLE", "Standard")).unwrap_or_else(|_| "Standard".into()))
+    }
+    fn finish(&self, s: &mut Session, rotation: f64) -> Result<Step> {
+        let (Some(tag), Some(pr), Some(def), Some(at)) = (&self.tag, &self.prompt, &self.default, self.at) else { return Ok(Step::Continue) };
+        let height = match self.height {
+            Some(h) => h,
+            None => s.doc()?.header.f64("TEXTSIZE", 0.2),
+        };
+        let look = AttText { height, rotation, justify: self.justify, style: self.style.clone() };
+        let k = attdef_kind(s, tag, pr, def, at, &look, false);
+        s.add_entity(k)?;
+        Ok(Step::Done)
+    }
 }
 
 impl Interactive for AttdefM {
     fn name(&self) -> &'static str {
         "ATTDEF"
     }
-    fn prompt(&self, _s: &Session) -> Prompt {
-        match (&self.tag, &self.prompt, &self.default) {
+    fn prompt(&self, s: &Session) -> Prompt {
+        match self.ask {
+            Some(AttdefAsk::Justify) => return Prompt::new("Enter an option", Accept::TEXT).kw(&ATTDEF_JUSTIFY),
+            Some(AttdefAsk::Style) => return Prompt::new("Enter style name", Accept::TEXT).default(self.current_style(s)),
+            None => {}
+        }
+        let th = s.doc().map(|d| d.header.f64("TEXTSIZE", 0.2)).unwrap_or(0.2);
+        match (&self.tag, &self.prompt, &self.default, self.at, self.height) {
             (None, ..) => Prompt::new("Enter attribute tag name", Accept::TEXT),
-            (Some(_), None, _) => Prompt::new("Enter attribute prompt", Accept::TEXT),
-            (Some(_), Some(_), None) => Prompt::new("Enter default attribute value", Accept::TEXT),
-            _ => Prompt::new("Specify start point of text", Accept::POINT),
+            (Some(_), None, ..) => Prompt::new("Enter attribute prompt", Accept::TEXT),
+            (Some(_), Some(_), None, ..) => Prompt::new("Enter default attribute value", Accept::TEXT),
+            (.., None, _) => Prompt::new("Specify start point of text", Accept::POINT).kw(&[KW_JUSTIFY, KW_STYLE]),
+            (.., Some(a), None) => Prompt::new("Specify text height", Accept::POINT_OR_NUMBER).default(format!("{th:.4}")).base(a),
+            (.., Some(a), Some(_)) => Prompt::new("Specify rotation angle of text", Accept::POINT_OR_NUMBER).default("0").base(a),
         }
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Some(ask) = self.ask {
+            match (ask, i) {
+                (AttdefAsk::Justify, Input::Keyword(k) | Input::Text(k)) => {
+                    let j = super::draw::justify(k.trim())
+                        .filter(|(h, _)| !matches!(h, HAlign::Aligned | HAlign::Fit))
+                        .ok_or_else(|| EngineError::Other("Invalid option keyword.".into()))?;
+                    self.justify = j;
+                }
+                (AttdefAsk::Style, Input::Text(t)) => {
+                    let name = t.trim();
+                    let found = s.doc()?.text_style(name).map(|st| st.name.clone());
+                    self.style = Some(found.ok_or_else(|| EngineError::Other(format!("Cannot find text style \"{name}\".")))?);
+                }
+                (_, Input::Cancel) => return Ok(Step::Cancel),
+                _ => {}
+            }
+            self.ask = None;
+            return Ok(Step::Continue);
+        }
         let text = match &i {
             Input::Text(t) => Some(t.clone()),
             Input::Enter => Some(String::new()),
             _ => None,
         };
-        match (&self.tag, &self.prompt, &self.default) {
-            (None, ..) => {
-                if let Some(t) = text.filter(|t| !t.trim().is_empty() && !t.contains(' ')) {
-                    self.tag = Some(t.to_ascii_uppercase());
-                }
+        if self.tag.is_none() {
+            if let Some(t) = text.filter(|t| !t.trim().is_empty() && !t.contains(' ')) {
+                self.tag = Some(t.to_ascii_uppercase());
             }
-            (Some(_), None, _) => self.prompt = text,
-            (Some(_), Some(_), None) => self.default = text,
-            (Some(tag), Some(pr), Some(def)) => {
-                if let Input::Point(p) = i {
-                    let h = s.doc()?.header.f64("TEXTSIZE", 0.2);
-                    let k = attdef_kind(s, tag, pr, def, p, h, false);
-                    s.add_entity(k)?;
-                    return Ok(Step::Done);
-                }
-            }
+            return Ok(if i == Input::Cancel { Step::Cancel } else { Step::Continue });
         }
-        Ok(Step::Continue)
+        if self.prompt.is_none() {
+            self.prompt = text;
+            return Ok(if i == Input::Cancel { Step::Cancel } else { Step::Continue });
+        }
+        if self.default.is_none() {
+            self.default = text;
+            return Ok(if i == Input::Cancel { Step::Cancel } else { Step::Continue });
+        }
+        let Some(at) = self.at else {
+            match i {
+                Input::Point(p) => self.at = Some(p),
+                Input::Keyword(k) if k == KW_JUSTIFY => self.ask = Some(AttdefAsk::Justify),
+                Input::Keyword(k) if k == KW_STYLE => self.ask = Some(AttdefAsk::Style),
+                Input::Cancel => return Ok(Step::Cancel),
+                _ => {}
+            }
+            return Ok(Step::Continue);
+        };
+        if self.height.is_none() {
+            let th = s.doc()?.header.f64("TEXTSIZE", 0.2);
+            self.height = Some(match i {
+                Input::Enter => th,
+                Input::Point(p) => {
+                    let d = at.dist(p);
+                    if !(d.is_finite() && d > 1e-12) {
+                        return Err(EngineError::Other("Value must be positive and nonzero.".into()));
+                    }
+                    d
+                }
+                Input::Text(t) => {
+                    let h =
+                        number(&t).filter(|h| h.is_finite() && *h > 0.0).ok_or_else(|| EngineError::Other("Requires a positive height.".into()))?;
+                    s.doc_mut()?.header.set_f64("TEXTSIZE", h);
+                    h
+                }
+                Input::Cancel => return Ok(Step::Cancel),
+                _ => return Ok(Step::Continue),
+            });
+            return Ok(Step::Continue);
+        }
+        let rotation = match i {
+            Input::Enter => 0.0,
+            Input::Point(p) => at.angle_to(p),
+            Input::Text(t) => s.angle_settings().direction(&t).ok_or_else(|| EngineError::Other("Requires an angle.".into()))?,
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => return Ok(Step::Continue),
+        };
+        self.finish(s, rotation)
     }
 }
 

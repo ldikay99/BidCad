@@ -486,20 +486,11 @@ def draw_annotations(d: Draft) -> None:
     d.x("tablestyle", name="URBANISMO", textHeight=11, current=True)
     for cs in ("Title", "Header", "Data"):
         d.x("tablestyle.cellstyle", name=cs, textStyle="URB", align="MC")
-    res = d.x("table", at=list(W(1560, 880)), rows=5, cols=1, rowHeight=24, colWidth=130, title="CUADRO DE SUPERFICIES",
-              header=["USO"], cells=[["Residencial"], ["Equipamiento"], ["Comercial"], ["Zonas verdes"], ["Viario"]])
-    th = d.handle(res)
-    if th:
-        d.x("table.insertcol", handle=th, width=70)
-        d.x("table.insertcol", handle=th, width=70)
-        d.x("table.merge", handle=th, row=0, col=0, rows=1, cols=3)
-        for c, t in enumerate(("USO", "SUP. (ha)", "%")):
-            d.x("table.set", handle=th, row=1, col=c, text=t)
-        data = [("Residencial", "62,4", "55,4"), ("Equipamiento", "4,8", "4,3"), ("Comercial", "3,1", "2,8"),
-                ("Zonas verdes", "12,6", "11,2"), ("Viario", "29,7", "26,3")]
-        for r, row in enumerate(data):
-            for c, t in enumerate(row):
-                d.x("table.set", handle=th, row=r + 2, col=c, text=t)
+    data = [["Residencial", "62,4", "55,4"], ["Equipamiento", "4,8", "4,3"], ["Comercial", "3,1", "2,8"],
+            ["Zonas verdes", "12,6", "11,2"], ["Viario", "29,7", "26,3"]]
+    # one width per column; the title row is merged across the table by default
+    d.x("table", at=list(W(1560, 880)), rows=len(data), rowHeight=24, colWidth=[130, 70, 70], title="CUADRO DE SUPERFICIES",
+        header=["USO", "SUP. (ha)", "%"], cells=data)
 
 
 # ---------------------------------------------------------------------------------------------

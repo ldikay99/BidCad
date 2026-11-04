@@ -3,10 +3,13 @@
 
 use bidcad_doc::{Entity, EntityKind, Handle, Insert};
 use bidcad_geom::{Vec2, Vec3};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{bad, str_param};
 use crate::{EngineError, LeaderType, Result, Session};
+
+/// The most attribute values one multileader block takes from the JSON form.
+const MAX_ATTRIBUTE_VALUES: usize = 1024;
 
 /// How the multileader differs from a straight leader with text.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,6 +18,8 @@ pub(super) struct Content {
     /// Block content: the block name, and whether its extents centre (rather than its insertion
     /// point) attaches to the end of the landing.
     pub block: Option<(String, bool)>,
+    /// The block's attribute values by tag; an attribute left out shows its default value.
+    pub attributes: Map<String, Value>,
 }
 
 /// A block MLEADER can use as content: defined, and not an anonymous (`*`) block.
@@ -67,6 +72,10 @@ pub(super) fn apply(s: &Session, k: EntityKind, c: &Content) -> Result<EntityKin
                 }
             }
         }
+        // The attributes go where the reference finally sits, filled like INSERT fills them.
+        if let Some(blk) = s.doc()?.block(name) {
+            ins.attribs = super::blocks::reference_attribs(blk, &ins, &c.attributes);
+        }
         m.text = None;
         m.block = Some(ins);
     }
@@ -93,5 +102,28 @@ pub(super) fn json_content(s: &Session, p: &Value) -> Result<Content> {
             Some((block_name(s, n).map_err(|e| bad("mleader", e.to_string()))?, center))
         }
     };
-    Ok(Content { leader, block })
+    // `attributes` ({TAG: value}); `attribs` is accepted as INSERT spells it.
+    let attributes = match p.get("attributes").or_else(|| p.get("attribs")).filter(|v| !v.is_null()) {
+        None => Map::new(),
+        Some(Value::Object(o)) => {
+            if block.is_none() {
+                return Err(bad("mleader", "`attributes` needs block content (`block`)"));
+            }
+            if o.len() > MAX_ATTRIBUTE_VALUES {
+                return Err(bad("mleader", format!("at most {MAX_ATTRIBUTE_VALUES} attribute values")));
+            }
+            if let Some((k, _)) = o.iter().find(|(_, v)| !matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_))) {
+                return Err(bad("mleader", format!("attribute `{k}` must be text or a number")));
+            }
+            o.clone()
+        }
+        Some(_) => return Err(bad("mleader", "`attributes` must be an object {TAG: value}")),
+    };
+    Ok(Content { leader, block, attributes })
+}
+
+/// The tags in `values` that block `name` has no (non-constant) attribute for.
+pub(super) fn unknown_tags(s: &Session, name: &str, values: &Map<String, Value>) -> Vec<String> {
+    let tags = super::blocks::block_attdefs(s, name);
+    values.keys().filter(|k| !tags.iter().any(|(t, _, _)| t.eq_ignore_ascii_case(k))).cloned().collect()
 }

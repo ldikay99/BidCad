@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("table", "Table...", run_table)
             .menu(&["Draw", "Table..."])
             .alias(&["tb"])
-            .params("{at: [x,y], rows (data rows), cols, rowHeight?, colWidth?, cells?: [[text]], title?: text, header?: [text]}")
+            .params("{at: [x,y], rows (data rows), cols? (default: the number of widths, else the longest row of cells), rowHeight?, colWidth?: width | [width per column] (also colWidths), cells?: [[text]], title?: text, header?: [text], mergeTitle?: bool (default true: the title row is one cell across the table, and stays so when columns are inserted or deleted)}")
             .interactive(|s| Ok(Box::new(TableM::new(s)))),
         CommandSpec::new("table.set", "Set Table Cell", run_set)
             .params("{handle, row, col, text? (text starting with = is a formula), formula?: \"=Sum(A2:A5)\"}"),
@@ -126,19 +126,72 @@ fn run_table(s: &mut Session, p: &Value) -> Result<Value> {
                 .collect()
         })
         .unwrap_or_default();
+    // `colWidth` (or `colWidths`): one width for every column, or one per column.
+    let widths = col_widths_param(p)?;
     let rows = usize_param(p, "rows").unwrap_or(cells.len().max(1));
-    let cols = usize_param(p, "cols").unwrap_or_else(|| cells.iter().map(Vec::len).max().unwrap_or(1).max(1));
+    let cols = match (usize_param(p, "cols"), &widths) {
+        (Some(c), _) => c,
+        (None, Some(ColWidths::Each(w))) => w.len(),
+        (None, _) => cells.iter().map(Vec::len).max().unwrap_or(1).max(1),
+    };
     if rows > MAX_ROWS || cols > MAX_COLS || cols == 0 {
         return Err(bad("table", format!("rows must be ≤ {MAX_ROWS} and columns 1..={MAX_COLS}")));
     }
+    if let Some(ColWidths::Each(w)) = &widths
+        && w.len() != cols
+    {
+        return Err(bad("table", format!("`colWidth` lists {} widths for {cols} columns", w.len())));
+    }
     let row_height = size_param("table", p, "rowHeight", false)?;
-    let col_width = size_param("table", p, "colWidth", false)?;
+    let merge_title = match p.get("mergeTitle").filter(|v| !v.is_null()) {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad("table", "`mergeTitle` must be true or false"))?,
+    };
     let header: Option<Vec<String>> =
         p.get("header").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect());
     let st = style_of(s);
-    let t = make_table(&st, at, rows, cols, row_height, col_width, str_param(p, "title"), header, &cells);
+    let one = match &widths {
+        Some(ColWidths::All(w)) => Some(*w),
+        _ => None,
+    };
+    let mut t = make_table(&st, at, rows, cols, row_height, one, str_param(p, "title"), header, &cells);
+    if let Some(ColWidths::Each(w)) = widths {
+        t.col_widths = w;
+    }
+    if t.title && !merge_title {
+        // The title row as separate cells: its text stays in the first one.
+        if let Some(c) = t.cells.first_mut().and_then(|r| r.first_mut()) {
+            c.merged = None;
+        }
+    }
     let h = s.add_entity(EntityKind::Table(t))?;
     Ok(json!({ "handle": h.hex() }))
+}
+
+/// TABLE's column widths.
+enum ColWidths {
+    /// One width for every column.
+    All(f64),
+    /// One width per column, left to right.
+    Each(Vec<f64>),
+}
+
+/// `colWidth` (or `colWidths`): a positive number, or an array of positive numbers.
+fn col_widths_param(p: &Value) -> Result<Option<ColWidths>> {
+    let Some(v) = p.get("colWidth").or_else(|| p.get("colWidths")).filter(|v| !v.is_null()) else { return Ok(None) };
+    let positive = |v: &Value| v.as_f64().filter(|w| w.is_finite() && *w > 0.0);
+    match v {
+        Value::Array(a) => {
+            if a.is_empty() || a.len() > MAX_COLS {
+                return Err(bad("table", format!("`colWidth` must list 1 to {MAX_COLS} widths")));
+            }
+            let w: Option<Vec<f64>> = a.iter().map(positive).collect();
+            w.map(|w| Some(ColWidths::Each(w))).ok_or_else(|| bad("table", "`colWidth` must be positive: every column width is a positive number"))
+        }
+        v => positive(v)
+            .map(|w| Some(ColWidths::All(w)))
+            .ok_or_else(|| bad("table", "`colWidth` must be positive (one number, or an array with one width per column)")),
+    }
 }
 
 /// Modify the table `handle` with `f`.
@@ -343,14 +396,43 @@ fn run_insert_col(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             })
             .collect();
+        let title = full_title(t);
         t.col_widths.insert(c, w);
         for row in &mut t.cells {
             row.insert(c.min(row.len()), TableCell::default());
         }
         set_anchors(t, &a);
         shift_formulas(t, formula::Shift::InsertCol(c));
+        restore_title(t, title);
         Ok(())
     })
+}
+
+/// The title cell of a table whose title row is one cell across every column (as table styles
+/// make it), before a column edit.
+fn full_title(t: &Table) -> Option<TableCell> {
+    if !t.title {
+        return None;
+    }
+    let cell = t.cells.first().and_then(|r| r.first())?;
+    let cols = t.col_widths.len();
+    let spans_all = match cell.merged {
+        Some((_, cs)) => usize::try_from(cs).is_ok_and(|cs| cs >= cols),
+        None => cols == 1,
+    };
+    spans_all.then(|| cell.clone())
+}
+
+/// After a column edit: the title row is again one cell across every column, holding `title`.
+fn restore_title(t: &mut Table, title: Option<TableCell>) {
+    let Some(mut cell) = title else { return };
+    let cols = t.col_widths.len();
+    let Some(row) = t.cells.first_mut() else { return };
+    row.iter_mut().for_each(|c| *c = TableCell::default());
+    cell.merged = (cols > 1).then(|| (1, u32::try_from(cols).unwrap_or(u32::MAX)));
+    if let Some(first) = row.first_mut() {
+        *first = cell;
+    }
 }
 
 fn run_delete_col(s: &mut Session, p: &Value) -> Result<Value> {
@@ -377,6 +459,7 @@ fn run_delete_col(s: &mut Session, p: &Value) -> Result<Value> {
                 a.push((ar, ac, rs, cs));
             }
         }
+        let title = full_title(t);
         t.col_widths.remove(c);
         for row in &mut t.cells {
             if c < row.len() {
@@ -385,6 +468,7 @@ fn run_delete_col(s: &mut Session, p: &Value) -> Result<Value> {
         }
         set_anchors(t, &a);
         shift_formulas(t, formula::Shift::DeleteCol(c));
+        restore_title(t, title);
         Ok(())
     })
 }
