@@ -1,7 +1,6 @@
 // QA-2 breakpoint contract (docs/qa/qa-2-responsive.md section 5): the basic promise at every viewport the
-// product supports. At a breakpoint where the current build already keeps it, the spec is a plain `test` (a
-// guard against regressions); where it does not, it is tracked with `bug(...)` = test.fixme until Q.10 lands
-// (QA2_RUN_FIXME=1 runs them for real). Dialogs have their own per-breakpoint contract in qa2-dialogs.spec.ts.
+// product supports; it holds at every breakpoint since Q.10b. Dialogs have their own per-breakpoint
+// contract in qa2-dialogs.spec.ts.
 //
 // The contract, at every width and height:
 //   1. the page never scrolls sideways and no shell row is wider than the viewport;
@@ -11,7 +10,6 @@
 import { expect, test } from "@playwright/test";
 import {
   BREAKPOINTS,
-  bug,
   clippedControls,
   commandInput,
   drawableCanvas,
@@ -38,13 +36,11 @@ async function expectContract(page: import("@playwright/test").Page, size: Size)
 }
 
 for (const bp of BREAKPOINTS) {
-  const run = bp.holds ? test : bug;
-  run(
-    `QA2-BP ${bp.id} (${bp.width}x${bp.height}, ${bp.label}) keeps the basic layout contract`,
-    async ({ page }) => {
-      await expectContract(page, bp);
-    },
-  );
+  test(`QA2-BP ${bp.id} (${bp.width}x${bp.height}, ${bp.label}) keeps the basic layout contract`, async ({
+    page,
+  }) => {
+    await expectContract(page, bp);
+  });
 }
 
 test.describe("Spanish", () => {
@@ -52,12 +48,10 @@ test.describe("Spanish", () => {
   for (const bp of BREAKPOINTS.filter((b) =>
     ["phone", "tablet-portrait", "laptop", "desktop-1080"].includes(b.id),
   )) {
-    const run = bp.holds ? test : bug;
-    run(
-      `QA2-BP ${bp.id} (${bp.width}x${bp.height}) keeps the basic layout contract in Spanish`,
-      async ({ page }) => {
-        await expectContract(page, bp);
-      },
-    );
+    test(`QA2-BP ${bp.id} (${bp.width}x${bp.height}) keeps the basic layout contract in Spanish`, async ({
+      page,
+    }) => {
+      await expectContract(page, bp);
+    });
   }
 });

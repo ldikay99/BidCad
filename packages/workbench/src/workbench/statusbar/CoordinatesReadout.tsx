@@ -14,7 +14,10 @@ export function CoordinatesReadout() {
   // The drawing's own length type and precision (Format > Units), not a fixed format.
   const { lengthType, precision } = useDrawingUnits();
   return (
-    <output aria-label={t("Cursor coordinates")} className="min-w-52 font-mono text-text-dim tabular-nums">
+    <output
+      aria-label={t("Cursor coordinates")}
+      className="min-w-0 shrink truncate font-mono text-text-dim tabular-nums min-[640px]:min-w-52"
+    >
       {formatPoint(x, y, lengthType, precision)}
     </output>
   );

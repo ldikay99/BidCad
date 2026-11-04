@@ -1,3 +1,4 @@
+import { WithTooltip } from "@bidcad/ui-kit";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { splitKeywords } from "./autocomplete.ts";
@@ -24,16 +25,17 @@ export function PromptLine() {
       {parts.keywords.map((keyword, i) => (
         <span key={keyword}>
           {i > 0 ? "/" : null}
-          <button
-            type="button"
-            tabIndex={-1}
-            title={t("Choose {option}", { option: keyword })}
-            className="cursor-pointer text-cmd-keyword underline-offset-2 hover:underline"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void session.answerKeyword(keyword)}
-          >
-            {keyword}
-          </button>
+          <WithTooltip label={t("Choose {option}", { option: keyword })} side="top">
+            <button
+              type="button"
+              tabIndex={-1}
+              className="cursor-pointer text-cmd-keyword underline-offset-2 hover:underline"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void session.answerKeyword(keyword)}
+            >
+              {keyword}
+            </button>
+          </WithTooltip>
         </span>
       ))}
       ]{parts.after}

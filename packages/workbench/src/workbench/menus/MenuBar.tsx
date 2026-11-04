@@ -1,7 +1,8 @@
 import { Icon, MenuBar, MenuBarItem, MenuBarMenu, MenuBarSeparator, MenuBarSub } from "@bidcad/ui-kit";
-import { activeDocument, useEngineSession, useEngineState, useRecentEntries } from "../../engine/index.ts";
+import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
-import { buildMenus, type MenuEntryModel } from "./model.ts";
+import type { MenuEntryModel } from "./model.ts";
+import { useMenus } from "./useMenus.ts";
 import { useMenuText } from "./useMenuText.ts";
 import { useRunAction } from "./useRunAction.ts";
 
@@ -15,19 +16,7 @@ export function WorkbenchMenuBar() {
   const { t } = useI18n();
   const text = useMenuText();
   const session = useEngineSession();
-  const commands = useEngineState((s) => s.commands);
-  const ready = useEngineState((s) => s.status === "ready");
-  const docs = useEngineState((s) => s.docs);
-  const activeDoc = useEngineState((s) => s.activeDoc);
-  const hasDoc = useEngineState((s) => activeDocument(s) !== null);
-  const recent = useRecentEntries();
-  const menus = buildMenus(commands, {
-    ready,
-    hasDoc,
-    docs,
-    activeDoc,
-    ...(recent === null ? {} : { recent }),
-  });
+  const menus = useMenus();
   return (
     <MenuBar
       aria-label={t("Main menu")}

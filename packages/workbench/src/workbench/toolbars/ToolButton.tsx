@@ -10,7 +10,10 @@ export interface ToolButtonProps {
   enabled: boolean;
   /** Why the tool is disabled (shown in the tooltip). */
   reason?: string | null | undefined;
-  /** A 24 px button with a 16 px icon (toolbars); the default is 32 px with a 20 px icon (tool sets). */
+  /**
+   * A button of the control height with a 16 px icon (toolbars); the default is at least 32 px with a 20 px
+   * icon (tool sets). Both grow to 44 px under a coarse pointer (the `--bc-control-height` token).
+   */
   compact?: boolean;
   onRun: () => void;
 }
@@ -51,7 +54,7 @@ export function ToolButton({
         aria-keyshortcuts={shortcut === undefined ? undefined : shortcut.replaceAll("Ctrl", "Control")}
         data-command={commandId}
         className={cx(
-          compact ? "size-6" : "size-8",
+          compact ? "size-(--bc-control-height)" : "size-[max(2rem,var(--bc-control-height))]",
           "inline-flex items-center justify-center rounded-bc border border-transparent bg-transparent",
           "text-text cursor-default hover:bg-control-hover active:bg-control-active",
           "aria-disabled:opacity-50 aria-disabled:hover:bg-transparent",

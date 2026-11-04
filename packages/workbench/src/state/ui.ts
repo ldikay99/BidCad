@@ -8,6 +8,10 @@ import { createStore } from "zustand/vanilla";
 export type ThemePreference = "system" | "dark" | "light";
 /** `auto` picks from the browser's preferred languages. */
 export type LanguagePreference = "auto" | LanguageCode;
+/** Interface scale: the standard size, 125 %, 150 %, or `auto` (125 % on displays from 1920 px wide). */
+export type UiScale = "100" | "125" | "150" | "auto";
+export const UI_SCALES: readonly UiScale[] = ["100", "125", "150", "auto"];
+
 /**
  * What the secondary button does on the canvas while a command runs: `timed` is Enter on a quick click
  * and the shortcut menu when held; `enter` is always Enter; `menu` is always the shortcut menu.
@@ -42,6 +46,7 @@ interface UiData {
   layersHeight: number;
   rightClick: RightClickMode;
   rightClickDelay: number;
+  uiScale: UiScale;
 }
 
 export interface UiState extends UiData {
@@ -50,6 +55,7 @@ export interface UiState extends UiData {
   /** Sets a region size, clamped to its limits. */
   setLayout: (key: LayoutKey, value: number) => void;
   setRightClick: (mode: RightClickMode, delay?: number) => void;
+  setUiScale: (scale: UiScale) => void;
 }
 
 export const UI_DEFAULTS: UiData = {
@@ -60,6 +66,7 @@ export const UI_DEFAULTS: UiData = {
   layersHeight: LAYOUT_LIMITS.layersHeight.initial,
   rightClick: "timed",
   rightClickDelay: RIGHT_CLICK_DELAY.initial,
+  uiScale: "100",
 };
 
 export function clampRightClickDelay(value: number): number {
@@ -112,6 +119,7 @@ export function sanitize(persisted: unknown): Partial<UiData> {
   if (data.rightClick === "timed" || data.rightClick === "enter" || data.rightClick === "menu") {
     out.rightClick = data.rightClick;
   }
+  if (UI_SCALES.some((scale) => scale === data.uiScale)) out.uiScale = data.uiScale as UiScale;
   if (typeof data.rightClickDelay === "number")
     out.rightClickDelay = clampRightClickDelay(data.rightClickDelay);
   return out;
@@ -135,6 +143,7 @@ export function createUiStore(initial: UiInitial = {}) {
         setTheme: (theme) => set({ theme }),
         setLanguage: (language) => set({ language }),
         setLayout: (key, value) => set({ [key]: clampLayout(key, value) }),
+        setUiScale: (uiScale) => set({ uiScale }),
         setRightClick: (rightClick, delay) =>
           set(
             delay === undefined
@@ -154,6 +163,7 @@ export function createUiStore(initial: UiInitial = {}) {
           layersHeight: state.layersHeight,
           rightClick: state.rightClick,
           rightClickDelay: state.rightClickDelay,
+          uiScale: state.uiScale,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
         migrate: (persisted) => ({ ...UI_DEFAULTS, ...sanitize(persisted) }),

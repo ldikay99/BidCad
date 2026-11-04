@@ -19,6 +19,7 @@ import {
   RIGHT_CLICK_DELAY,
   type RightClickMode,
   type ThemePreference,
+  type UiScale,
   useUi,
   useUiStore,
 } from "../../../state/ui.ts";
@@ -51,6 +52,7 @@ interface Preferences {
   language: LanguagePreference;
   rightClick: RightClickMode;
   rightClickDelay: number;
+  uiScale: UiScale;
 }
 
 /**
@@ -84,8 +86,9 @@ function OptionsForm({ data, onClose, tab }: { data: Data; onClose: () => void; 
   const language = useUi((s) => s.language);
   const rightClick = useUi((s) => s.rightClick);
   const rightClickDelay = useUi((s) => s.rightClickDelay);
+  const uiScale = useUi((s) => s.uiScale);
   const [values, setValues] = useState(data.values);
-  const [initialPrefs] = useState<Preferences>({ theme, language, rightClick, rightClickDelay });
+  const [initialPrefs] = useState<Preferences>({ theme, language, rightClick, rightClickDelay, uiScale });
   const [prefs, setPrefs] = useState<Preferences>(initialPrefs);
   const set = (patch: Partial<OptionsValues>) => setValues((v) => ({ ...v, ...patch }));
   const prefsChanged = (Object.keys(prefs) as (keyof Preferences)[]).some(
@@ -102,6 +105,7 @@ function OptionsForm({ data, onClose, tab }: { data: Data; onClose: () => void; 
     const ui = uiStore.getState();
     if (prefs.theme !== initialPrefs.theme) ui.setTheme(prefs.theme);
     if (prefs.language !== initialPrefs.language) ui.setLanguage(prefs.language);
+    if (prefs.uiScale !== initialPrefs.uiScale) ui.setUiScale(prefs.uiScale);
     if (
       prefs.rightClick !== initialPrefs.rightClick ||
       prefs.rightClickDelay !== initialPrefs.rightClickDelay
@@ -326,7 +330,7 @@ function SelectionTab({ values, set }: TabProps) {
 
 function PreferencesTab({ prefs, set }: { prefs: Preferences; set: (patch: Partial<Preferences>) => void }) {
   const { t } = useI18n();
-  const ids = { theme: useId(), language: useId(), delay: useId() };
+  const ids = { theme: useId(), language: useId(), scale: useId(), delay: useId() };
   return (
     <div className="grid grid-cols-2 gap-3">
       <FieldGroup legend={t("Interface")}>
@@ -354,6 +358,21 @@ function PreferencesTab({ prefs, set }: { prefs: Preferences; set: (patch: Parti
             options={[
               { value: "auto", label: t("Automatic") },
               ...LANGUAGES.map((l) => ({ value: l.code, label: l.name })),
+            ]}
+          />
+        </Field>
+        <Field label={t("Interface size")} htmlFor={ids.scale}>
+          <Select
+            id={ids.scale}
+            value={prefs.uiScale}
+            onValueChange={(v) => {
+              if (v === "100" || v === "125" || v === "150" || v === "auto") set({ uiScale: v });
+            }}
+            options={[
+              { value: "100", label: "100 %" },
+              { value: "125", label: "125 %" },
+              { value: "150", label: "150 %" },
+              { value: "auto", label: t("Larger on large displays") },
             ]}
           />
         </Field>

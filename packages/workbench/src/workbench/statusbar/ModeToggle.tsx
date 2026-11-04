@@ -8,13 +8,14 @@ export interface ModeToggleProps {
   mode: ModeName;
   /** What the mode does, with its shortcut (already translated); shown as the tooltip. */
   description: string;
+  className?: string;
 }
 
 /**
  * A drafting-mode toggle bound to the engine's settings: pressed while the engine reports the mode on,
  * and flipped through `settings.set` (the same as its function key). Disabled until the engine answers.
  */
-export function ModeToggle({ mode, description }: ModeToggleProps) {
+export function ModeToggle({ mode, description, className }: ModeToggleProps) {
   const session = useEngineSession();
   const pressed = useEngineState((s) => (s.drafting === null ? null : modeSpec(mode).isOn(s.drafting)));
   return (
@@ -22,6 +23,7 @@ export function ModeToggle({ mode, description }: ModeToggleProps) {
       <Toggle
         pressed={pressed ?? false}
         disabled={pressed === null}
+        {...(className === undefined ? {} : { className })}
         onPressedChange={() => void toggleMode(session, mode)}
       >
         {mode}

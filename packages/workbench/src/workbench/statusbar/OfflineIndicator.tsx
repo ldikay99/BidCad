@@ -1,3 +1,4 @@
+import { WithTooltip } from "@bidcad/ui-kit";
 import { useSyncExternalStore } from "react";
 import { useI18n } from "../../i18n/index.ts";
 
@@ -27,13 +28,14 @@ export function OfflineIndicator() {
   const { t } = useI18n();
   if (useOnline()) return null;
   return (
-    <span
-      role="status"
-      data-testid="offline-indicator"
-      title={t("No connection. Drawing and saving to this device keep working.")}
-      className="shrink-0 rounded-sm border border-field-border px-2 text-xs text-text-dim"
-    >
-      {t("Offline")}
-    </span>
+    <WithTooltip label={t("No connection. Drawing and saving to this device keep working.")} side="top">
+      <span
+        role="status"
+        data-testid="offline-indicator"
+        className="shrink-0 rounded-sm border border-field-border px-2 text-xs text-text-dim"
+      >
+        {t("Offline")}
+      </span>
+    </WithTooltip>
   );
 }

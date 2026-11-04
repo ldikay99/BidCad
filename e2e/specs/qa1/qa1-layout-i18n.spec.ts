@@ -8,7 +8,7 @@ import { history, openWorkbench, typeCommand } from "../../support/workbench.ts"
 
 const layerRow = (page: Page, name: string): Locator => page.locator(`[role="row"][data-layer="${name}"]`);
 
-bug("QA1-002 Zoom Extents keeps the whole drawing above the floating command line", async ({ page }) => {
+test("QA1-002 Zoom Extents keeps the whole drawing above the docked command line", async ({ page }) => {
   await openWorkbench(page);
   await typeCommand(page, "rectang 0,0 40,30");
   const overlays = page.getByTestId("canvas-overlays");

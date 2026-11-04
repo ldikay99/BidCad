@@ -1,3 +1,4 @@
+import { WithTooltip } from "@bidcad/ui-kit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef } from "react";
 import { type HistoryLine, useEngineState } from "../../engine/index.ts";
@@ -18,7 +19,7 @@ const KIND_CLASS: Record<HistoryLine["kind"], string> = {
  * Lines are selectable text, so they can be copied. Announcements go through the separate live region
  * of the command line (a virtualized list unmounts rows, which must never be the live region).
  */
-export function History({ expanded }: { expanded: boolean }) {
+export function History({ expanded, compact = false }: { expanded: boolean; compact?: boolean }) {
   "use no memo"; // TanStack Virtual's instance changes in place; the compiler must not cache reads of it.
   const { t } = useI18n();
   const commandWord = t("Command:");
@@ -47,10 +48,15 @@ export function History({ expanded }: { expanded: boolean }) {
       aria-live="off"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the history scrolls and its text is selected with the keyboard.
       tabIndex={0}
+      // Compact (small screens): hidden until expanded, then at most 40 % of the viewport height.
       className={
         expanded
-          ? "h-[min(50vh,480px)] overflow-auto px-3 py-1 select-text"
-          : "h-[62px] overflow-auto px-3 py-1 select-text"
+          ? compact
+            ? "h-[min(40dvh,320px)] overflow-auto px-3 py-1 select-text"
+            : "h-[min(50vh,480px)] overflow-auto px-3 py-1 select-text"
+          : compact
+            ? "hidden"
+            : "h-[62px] overflow-auto px-3 py-1 select-text"
       }
       onScroll={(event) => {
         const el = event.currentTarget;
@@ -63,14 +69,14 @@ export function History({ expanded }: { expanded: boolean }) {
           if (line === undefined) return null;
           const shown = historyLineText(line.text, commandWord);
           return (
-            <p
-              key={line.id}
-              className={`absolute inset-x-0 top-0 overflow-hidden text-ellipsis whitespace-pre ${KIND_CLASS[line.kind]}`}
-              style={{ height: HISTORY_ROW, transform: `translateY(${item.start}px)` }}
-              title={shown}
-            >
-              {shown}
-            </p>
+            <WithTooltip key={line.id} label={shown} side="top" onlyWhenTruncated>
+              <p
+                className={`absolute inset-x-0 top-0 overflow-hidden text-ellipsis whitespace-pre ${KIND_CLASS[line.kind]}`}
+                style={{ height: HISTORY_ROW, transform: `translateY(${item.start}px)` }}
+              >
+                {shown}
+              </p>
+            </WithTooltip>
           );
         })}
       </div>

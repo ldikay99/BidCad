@@ -34,6 +34,17 @@ describe("compiled workbench stylesheet", () => {
     expect(css).toContain("@keyframes bidcad-bc-drawer-in");
   });
 
+  // Q.10b: the shell relies on the themed controls (tooltips, popovers, menus) and on the touch policy of the root.
+  it("includes the themed controls and the touch policy of the root", () => {
+    expect(css).toContain(".bidcad-root .bc-tooltip");
+    expect(css).toContain(".bidcad-root .bc-popover");
+    expect(css).toContain(".bidcad-root .bc-menu-item");
+    const root = allRules(parse().cssRules).filter((rule) => rule.selectorText === ".bidcad-root");
+    const declared = (property: string) => root.some((rule) => rule.style.getPropertyValue(property) !== "");
+    expect(declared("overscroll-behavior")).toBe(true);
+    expect(declared("touch-action")).toBe(true);
+  });
+
   it("scopes every style rule under .bidcad-root", () => {
     const rules = allRules(parse().cssRules);
     expect(rules.length).toBeGreaterThan(100);

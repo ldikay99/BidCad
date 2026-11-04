@@ -32,6 +32,18 @@ export interface ToolSetLayout {
   readonly tools: readonly ToolEntry[];
 }
 
+/** The glyph of each tool set on the icon rail (the tab label is not shown there). */
+export const TOOL_SET_ICON: Readonly<Record<ToolSetId, IconName>> = {
+  draw: "line",
+  modify: "move",
+  annotate: "text",
+  layers: "layers",
+  blocks: "blocks-panel",
+  properties: "properties",
+  utilities: "settings",
+  view: "zoom-extents",
+};
+
 export const TOOL_SETS: readonly ToolSetLayout[] = [
   {
     id: "draw",

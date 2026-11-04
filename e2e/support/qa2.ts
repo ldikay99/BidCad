@@ -27,13 +27,13 @@ export interface Breakpoint extends Size {
  * pixels); a 2x display at 1440x900 has the same CSS size as the laptop breakpoints and needs no row.
  */
 export const BREAKPOINTS: readonly Breakpoint[] = [
-  { id: "phone", label: "phone portrait", width: 360, height: 740, holds: false, dialogsHold: true },
+  { id: "phone", label: "phone portrait", width: 360, height: 740, holds: true, dialogsHold: true },
   {
     id: "phone-landscape",
     label: "phone landscape",
     width: 740,
     height: 360,
-    holds: false,
+    holds: true,
     dialogsHold: false,
   },
   {
@@ -41,7 +41,7 @@ export const BREAKPOINTS: readonly Breakpoint[] = [
     label: "tablet portrait",
     width: 768,
     height: 1024,
-    holds: false,
+    holds: true,
     dialogsHold: true,
   },
   {
@@ -49,14 +49,14 @@ export const BREAKPOINTS: readonly Breakpoint[] = [
     label: "tablet landscape",
     width: 1024,
     height: 768,
-    holds: false,
+    holds: true,
     dialogsHold: true,
   },
   { id: "laptop", label: "small laptop", width: 1280, height: 720, holds: true, dialogsHold: true },
   { id: "laptop-1366", label: "laptop 1366", width: 1366, height: 768, holds: true, dialogsHold: true },
   { id: "desktop-1080", label: "desktop 1080p", width: 1920, height: 1080, holds: true, dialogsHold: true },
   { id: "desktop-1440", label: "desktop 1440p", width: 2560, height: 1440, holds: true, dialogsHold: true },
-  { id: "zoom-200", label: "browser zoom 200 %", width: 720, height: 450, holds: false, dialogsHold: false },
+  { id: "zoom-200", label: "browser zoom 200 %", width: 720, height: 450, holds: true, dialogsHold: false },
 ];
 
 /** Opens the workbench (any UI language) at the given size, once the engine and its first drawing are ready. */
@@ -64,17 +64,20 @@ export async function openAt(page: Page, size: Size): Promise<void> {
   await page.setViewportSize({ width: size.width, height: size.height });
   await page.goto("/");
   await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
-  await expect(page.getByRole("tab", { name: /^(Drawing|Dibujo)\d+$/ })).toBeVisible({ timeout: 20_000 });
+  // The first drawing is a tab on wide screens and the name on the "Drawings" dropdown on narrow ones.
+  await expect(
+    page
+      .getByRole("tab", { name: /^(Drawing|Dibujo)\d+$/ })
+      .or(page.getByRole("button", { name: /^(Drawings|Dibujos)$/ }).filter({ hasText: /\d/ })),
+  ).toBeVisible({ timeout: 20_000 });
   // The toolbars, menus and status bar fill in when the engine's command registry arrives; the layout is only
-  // final after that (a measurement taken earlier reads a narrower shell).
+  // final after that (a measurement taken earlier reads a narrower shell). Undo exists once it has.
   await expect(
     page.getByText(/^(Waiting for the drawing engine…|Esperando al motor de dibujo…)$/),
   ).toHaveCount(0, {
     timeout: 20_000,
   });
-  await expect
-    .poll(() => page.getByRole("toolbar").first().getByRole("button").count(), { timeout: 20_000 })
-    .toBeGreaterThanOrEqual(7);
+  await expect(page.getByRole("button", { name: /^(Undo|Deshacer)$/ })).toBeVisible({ timeout: 20_000 });
 }
 
 /** The command line, in either UI language. */
@@ -91,11 +94,15 @@ export interface Rect {
   readonly height: number;
 }
 
-export async function rectOf(locator: Locator): Promise<Rect> {
-  return locator.evaluate((el) => {
-    const b = el.getBoundingClientRect();
-    return { x: b.x, y: b.y, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
-  });
+export async function rectOf(locator: Locator, timeout?: number): Promise<Rect> {
+  return locator.evaluate(
+    (el) => {
+      const b = el.getBoundingClientRect();
+      return { x: b.x, y: b.y, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
+    },
+    undefined,
+    timeout === undefined ? {} : { timeout },
+  );
 }
 
 /** Is the whole box inside the viewport (a pixel of tolerance)? */
@@ -197,10 +204,18 @@ export async function drawableCanvas(page: Page): Promise<{ width: number; heigh
  */
 export async function reachable(page: Page, target: Locator, opener: RegExp): Promise<string | null> {
   const size = viewportOf(page);
-  const on = async (): Promise<boolean> =>
-    (await target.count()) > 0 &&
-    (await target.first().isVisible()) &&
-    insideViewport(await rectOf(target.first()), size);
+  // A drawer that is closing can vanish between the visibility check and the measurement: that is "not on screen".
+  const on = async (): Promise<boolean> => {
+    try {
+      return (
+        (await target.count()) > 0 &&
+        (await target.first().isVisible()) &&
+        insideViewport(await rectOf(target.first(), 1_000), size)
+      );
+    } catch {
+      return false;
+    }
+  };
   if (await on()) return null;
   const buttons = page.getByRole("button", { name: opener });
   const count = await buttons.count();
@@ -208,7 +223,11 @@ export async function reachable(page: Page, target: Locator, opener: RegExp): Pr
     const button = buttons.nth(i);
     if (!(await button.isVisible()) || !insideViewport(await rectOf(button), size)) continue;
     await button.click();
-    if (await on()) return null;
+    // A drawer slides in: give the browser a moment to finish placing it (WebKit paints the first frame late).
+    for (let waited = 0; waited < 1_500; waited += 100) {
+      if (await on()) return null;
+      await page.waitForTimeout(100);
+    }
   }
   return "not inside the viewport, and no on-screen button reveals it";
 }
@@ -318,4 +337,20 @@ export async function closeDialogs(page: Page): Promise<void> {
       .waitFor({ state: "hidden", timeout: 1_000 })
       .catch(() => undefined);
   }
+}
+
+/**
+ * Waits until the Properties palette says `text` (for example "1 object selected"). Where the palettes are a
+ * drawer (below 1100 px) it opens the drawer to read it and closes it again, so the canvas is free to tap.
+ */
+export async function expectPropertiesText(page: Page, text: string): Promise<void> {
+  const region = page.getByRole("region", { name: /^(Properties|Propiedades)$/ });
+  if ((await region.count()) === 0) {
+    await page.getByRole("button", { name: /^(Properties|Propiedades)$/ }).click();
+    await expect(region).toContainText(text);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    return;
+  }
+  await expect(region).toContainText(text);
 }

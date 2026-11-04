@@ -2,7 +2,7 @@ import { PortalContainerProvider } from "@bidcad/ui-kit";
 import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { I18nProvider, useDirection, useLanguage } from "../i18n/index.ts";
 import { useEffectiveTheme } from "../state/theme.ts";
-import { createUiStore, UiStoreContext } from "../state/ui.ts";
+import { createUiStore, UiStoreContext, useUi } from "../state/ui.ts";
 
 export type WorkbenchTheme = "dark" | "light" | "system";
 export type WorkbenchLocale = "en" | "es";
@@ -46,6 +46,7 @@ function ScopeRoot({ className, children }: { className: string | undefined; chi
   const theme = useEffectiveTheme();
   const lang = useLanguage();
   const dir = useDirection();
+  const uiScale = useUi((state) => state.uiScale);
   // Created detached so the first render already has it; attached to <body> while mounted, so overlays
   // are never clipped or offset by an ancestor of the host page (overflow, transform, contain).
   const [portal] = useState(() => {
@@ -63,12 +64,16 @@ function ScopeRoot({ className, children }: { className: string | undefined; chi
     portal.dataset.theme = theme;
     portal.lang = lang;
     portal.dir = dir;
-  }, [portal, theme, lang, dir]);
+    // The interface scale (Options): the standard size sets no attribute.
+    if (uiScale === "100") delete portal.dataset.uiScale;
+    else portal.dataset.uiScale = uiScale;
+  }, [portal, theme, lang, dir, uiScale]);
 
   return (
     <div
       className={className === undefined ? "bidcad-root" : `bidcad-root ${className}`}
       data-theme={theme}
+      data-ui-scale={uiScale === "100" ? undefined : uiScale}
       lang={lang}
       dir={dir}
     >

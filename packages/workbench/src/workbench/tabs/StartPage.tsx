@@ -35,9 +35,9 @@ export function StartPage() {
       data-testid="start-page"
       onDragOver={handleDragOver}
       onDrop={handleDrop}
-      className="absolute inset-0 flex items-center justify-center overflow-auto bg-canvas p-6 text-text"
+      className="absolute inset-0 flex overflow-auto bg-canvas p-4 text-text min-[640px]:p-6"
     >
-      <div className="flex w-full max-w-[560px] flex-col gap-6">
+      <div className="m-auto flex w-full max-w-[560px] min-w-0 flex-col gap-6">
         <header className="flex items-center gap-3">
           <BidCadLogo variant="mark" size={40} className="text-text" />
           <div>

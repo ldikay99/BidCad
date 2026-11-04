@@ -3,8 +3,8 @@
 // policy also run on WebKit (Firefox has no mobile emulation). Each asserts the EXPECTED behaviour; the ones
 // still open are tracked with `bug(...)` = test.fixme (QA2_RUN_FIXME=1 runs them for real).
 import { expect, type Page, test } from "@playwright/test";
-import { canvas, properties, screenPoint } from "../../support/canvas.ts";
-import { bug, newTouch, openAt, rectOf, viewState } from "../../support/qa2.ts";
+import { canvas, screenPoint } from "../../support/canvas.ts";
+import { bug, expectPropertiesText, newTouch, openAt, rectOf, viewState } from "../../support/qa2.ts";
 import { canvasHost, entities, history, typeCommand } from "../../support/workbench.ts";
 
 const TABLET = { width: 1024, height: 768 };
@@ -139,14 +139,14 @@ test("QA2-017 tapping 12 px away from a line selects it (finger-sized pick radiu
   await drawLine(page);
   const p = await screenPoint(page, 50, 0);
   await page.touchscreen.tap(p.x, p.y - 12);
-  await expect(properties(page)).toContainText("1 object selected");
+  await expectPropertiesText(page, "1 object selected");
 });
 
 test("QA2-017 tapping 12 px away from a grip of the selected line starts the stretch", async ({ page }) => {
   await drawLine(page);
   const middle = await screenPoint(page, 50, 0);
   await page.touchscreen.tap(middle.x, middle.y);
-  await expect(properties(page)).toContainText("1 object selected");
+  await expectPropertiesText(page, "1 object selected");
   const end = await screenPoint(page, 100, 0);
   await page.touchscreen.tap(end.x - 9, end.y - 9);
   await expect(page.getByRole("log", { name: "Command prompt" })).toContainText("STRETCH");

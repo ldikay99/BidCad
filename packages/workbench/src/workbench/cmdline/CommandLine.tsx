@@ -10,14 +10,22 @@ import { PromptLine } from "./PromptLine.tsx";
 
 const LIVE_LINES = 3;
 
+export interface CommandLineProps {
+  /**
+   * One docked row: the history stays hidden until it is expanded (small screens and short viewports). The
+   * command line is always docked below the drawing, never over it, and never wider than 960 px.
+   */
+  compact?: boolean;
+}
+
 /**
- * The floating command line: history, the prompt with clickable keywords, and the input. What is
+ * The docked command line: history, the prompt with clickable keywords, and the input. What is
  * typed goes to the engine as text (`cmd.line`); coordinates, keywords and options are parsed there.
  * Enter or Space submits (empty: Enter, which repeats the last command at `Command:`); Space is typed
  * at free-text prompts. Esc cancels. Up/Down recall earlier inputs, or move through the command
  * suggestions while they are open (Tab completes). F2 expands the history.
  */
-export function CommandLine() {
+export function CommandLine({ compact = false }: CommandLineProps) {
   const { t } = useI18n();
   const session = useEngineSession();
   const prompt = useEngineState((s) => s.prompt);
@@ -128,87 +136,100 @@ export function CommandLine() {
     }
   };
 
+  const tools = (
+    <>
+      <IconButton
+        icon="copy"
+        label={t("Copy history")}
+        iconSize={12}
+        onClick={() => {
+          const text = session.store
+            .getState()
+            .history.map((l) => l.text)
+            .join("\n");
+          void navigator.clipboard?.writeText(text).catch(() => undefined);
+        }}
+      />
+      <IconButton
+        icon={expanded ? "chevron-down" : "chevron-up"}
+        label={expanded ? t("Collapse history (F2)") : t("Expand history (F2)")}
+        aria-expanded={expanded}
+        iconSize={12}
+        onClick={() => session.store.setState({ historyExpanded: !expanded })}
+      />
+    </>
+  );
+
   return (
-    <div className="absolute inset-x-3 bottom-3 z-(--bc-z-dock) rounded-bc border border-cmd-border bg-cmd-bg font-mono text-cmd-text shadow-lg">
-      <div className="relative">
-        <History expanded={expanded} />
-        <div className="absolute end-1 top-1 flex gap-1">
-          <IconButton
-            icon="copy"
-            label={t("Copy history")}
-            iconSize={12}
-            className="size-5"
-            onClick={() => {
-              const text = session.store
-                .getState()
-                .history.map((l) => l.text)
-                .join("\n");
-              void navigator.clipboard?.writeText(text).catch(() => undefined);
-            }}
-          />
-          <IconButton
-            icon={expanded ? "chevron-down" : "chevron-up"}
-            label={expanded ? t("Collapse history (F2)") : t("Expand history (F2)")}
-            aria-expanded={expanded}
-            iconSize={12}
-            className="size-5"
-            onClick={() => session.store.setState({ historyExpanded: !expanded })}
-          />
+    <div className="relative min-w-0 border-t border-cmd-border bg-cmd-bg font-mono text-cmd-text">
+      <div className="mx-auto w-full min-w-0 max-w-[960px]">
+        <div className="relative">
+          <History expanded={expanded} compact={compact} />
+          {compact ? null : <div className="absolute end-1 top-1 flex gap-1">{tools}</div>}
         </div>
-      </div>
-      <div className="relative flex flex-wrap items-center gap-x-2 border-t border-cmd-border px-3 py-1">
-        <PromptLine />
-        <input
-          ref={inputRef}
-          {...{ [COMMAND_LINE_ATTRIBUTE]: "" }}
-          aria-label={t("Command line")}
-          aria-autocomplete="list"
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={active ? `${listId}-${active.command.id}` : undefined}
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={status === "ready" ? t("Type a command") : undefined}
-          value={value}
-          onChange={(event) => {
-            update(event.currentTarget.value);
-            setRecallIndex(null);
-            setClosedFor(null);
-          }}
-          onKeyDown={handleKeyDown}
-          className="min-w-24 flex-1 bg-transparent text-cmd-text outline-none placeholder:text-text-faint"
-        />
-        {open ? (
-          <div
-            id={listId}
-            role="listbox"
-            aria-label={t("Matching commands")}
-            className="absolute bottom-full start-2 mb-1 max-h-64 min-w-64 overflow-auto rounded-bc border border-field-border bg-chrome-alt py-1 shadow-lg"
-          >
-            {suggestions.map((s, i) => (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: options are chosen from the input with the arrow keys and Enter (aria-activedescendant); the click is the pointer path.
+        {/*
+         * One row high, always: a long prompt wraps upwards over the history instead of making the row (and so
+         * the drawing above it) taller, so the canvas never resizes while a command asks for points.
+         */}
+        <div className="relative h-[calc(var(--bc-control-height)+1px)]">
+          <div className="absolute inset-x-0 bottom-0 z-1 flex flex-wrap items-center gap-x-2 border-t border-cmd-border bg-cmd-bg px-3 py-1">
+            <PromptLine />
+            <input
+              ref={inputRef}
+              {...{ [COMMAND_LINE_ATTRIBUTE]: "" }}
+              aria-label={t("Command line")}
+              aria-autocomplete="list"
+              aria-controls={open ? listId : undefined}
+              aria-activedescendant={active ? `${listId}-${active.command.id}` : undefined}
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder={status === "ready" ? t("Type a command") : undefined}
+              value={value}
+              onChange={(event) => {
+                update(event.currentTarget.value);
+                setRecallIndex(null);
+                setClosedFor(null);
+              }}
+              onKeyDown={handleKeyDown}
+              className="min-h-[max(1rem,calc(var(--bc-control-height)-0.5rem))] min-w-24 flex-1 bg-transparent text-cmd-text outline-none placeholder:text-text-faint"
+            />
+            {compact ? <div className="flex shrink-0 gap-1">{tools}</div> : null}
+            {open ? (
               <div
-                key={s.command.id}
-                id={`${listId}-${s.command.id}`}
-                role="option"
-                aria-selected={i === highlight}
-                tabIndex={-1}
-                className={
-                  i === highlight
-                    ? "flex cursor-default gap-3 bg-accent px-3 text-text-on-accent"
-                    : "flex cursor-default gap-3 px-3 text-text hover:bg-control-hover"
-                }
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => submit(s.text)}
+                id={listId}
+                role="listbox"
+                aria-label={t("Matching commands")}
+                className="absolute bottom-full start-2 mb-1 max-h-64 min-w-64 overflow-auto rounded-bc border border-field-border bg-chrome-alt py-1 shadow-lg"
               >
-                <span className="font-semibold">{s.text.toUpperCase()}</span>
-                {s.alias === null ? null : <span className="text-text-dim">({s.alias.toUpperCase()})</span>}
-                <span className="ms-auto truncate font-sans">{s.command.label}</span>
+                {suggestions.map((s, i) => (
+                  // biome-ignore lint/a11y/useKeyWithClickEvents: options are chosen from the input with the arrow keys and Enter (aria-activedescendant); the click is the pointer path.
+                  <div
+                    key={s.command.id}
+                    id={`${listId}-${s.command.id}`}
+                    role="option"
+                    aria-selected={i === highlight}
+                    tabIndex={-1}
+                    className={
+                      i === highlight
+                        ? "flex cursor-default gap-3 bg-accent px-3 text-text-on-accent"
+                        : "flex cursor-default gap-3 px-3 text-text hover:bg-control-hover"
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => submit(s.text)}
+                  >
+                    <span className="font-semibold">{s.text.toUpperCase()}</span>
+                    {s.alias === null ? null : (
+                      <span className="text-text-dim">({s.alias.toUpperCase()})</span>
+                    )}
+                    <span className="ms-auto truncate font-sans">{s.command.label}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : null}
           </div>
-        ) : null}
+        </div>
       </div>
       <LiveRegion />
     </div>
