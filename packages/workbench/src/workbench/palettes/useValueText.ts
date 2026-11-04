@@ -77,5 +77,50 @@ export function useValueText() {
       if (name === "ByBlock") return t("ByBlock");
       return name;
     },
+    /** The description of a standard linetype (its pattern drawn in words); other descriptions are the drawing's own. */
+    linetypeDescription(description: string): string {
+      switch (description) {
+        case "Solid line":
+          return t("Solid line");
+        case "Border __ __ . __ __ . __ __ .":
+          return t("Border __ __ . __ __ . __ __ .");
+        case "Center ____ _ ____ _ ____":
+          return t("Center ____ _ ____ _ ____");
+        case "Center (.5x) ___ _ ___ _":
+          return t("Center (.5x) ___ _ ___ _");
+        case "Center (2x) ________  __  ________":
+          return t("Center (2x) ________  __  ________");
+        case "Dash dot __ . __ . __ .":
+          return t("Dash dot __ . __ . __ .");
+        case "Dash dot (.5x) _._._._.":
+          return t("Dash dot (.5x) _._._._.");
+        case "Dashed __ __ __ __":
+          return t("Dashed __ __ __ __");
+        case "Dashed (.5x) _ _ _ _ _":
+          return t("Dashed (.5x) _ _ _ _ _");
+        case "Dashed (2x) ____  ____  ____":
+          return t("Dashed (2x) ____  ____  ____");
+        case "Divide ____ . . ____ . .":
+          return t("Divide ____ . . ____ . .");
+        case "Dot . . . . . . . .":
+          return t("Dot . . . . . . . .");
+        case "Dot (.5x) ........":
+          return t("Dot (.5x) ........");
+        case "Hidden __ __ __ __":
+          return t("Hidden __ __ __ __");
+        case "Hidden (.5x) _ _ _ _ _":
+          return t("Hidden (.5x) _ _ _ _ _");
+        case "Hidden (2x) ____ ____ ____":
+          return t("Hidden (2x) ____ ____ ____");
+        case "Phantom ______  __  __  ______":
+          return t("Phantom ______  __  __  ______");
+        case "Phantom (.5x) ___ _ _ ___":
+          return t("Phantom (.5x) ___ _ _ ___");
+        case "Fenceline circle ----0-----0----":
+          return t("Fenceline circle ----0-----0----");
+        default:
+          return description;
+      }
+    },
   };
 }

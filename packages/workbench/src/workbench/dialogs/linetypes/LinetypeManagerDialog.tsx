@@ -106,7 +106,9 @@ function LinetypeForm({ data, reload, onClose }: { data: Data; reload: () => voi
                     <span className="text-xs text-accent">{t("Current")}</span>
                   ) : null}
                 </span>
-                <span className="truncate text-xs text-text-dim">{l.description}</span>
+                <span className="truncate text-xs text-text-dim">
+                  {words.linetypeDescription(l.description)}
+                </span>
               </span>
             ))}
           </RadioGroup>

@@ -37,7 +37,7 @@ describe("in Spanish", () => {
     const [type, precision] = within(length).getAllByRole("combobox");
     expect(type?.textContent).toBe("Decimal");
     await userEvent.click(precision as HTMLElement);
-    await userEvent.click(await screen.findByRole("option", { name: "0.00" }));
+    await userEvent.click(await screen.findByRole("option", { name: "0,00" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Aceptar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(writes(engine)).toEqual([

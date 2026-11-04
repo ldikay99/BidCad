@@ -2,6 +2,7 @@ import { Button, cx, Field, FieldGroup, Input } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useId, useState } from "react";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useMenuText } from "../../menus/useMenuText.ts";
 import {
   type BindingProblem,
   buildKeymap,
@@ -45,9 +46,13 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const ids = { filter: useId(), action: useId(), chord: useId(), commands: useId() };
 
+  const text = useMenuText();
+  /** The name typed into the Command field: the English registry name, which the command lookup accepts. */
   const label = (row: ShortcutRow): string => actionText(describeAction(row.action, commands), t);
+  /** The name shown in the list: command names in the language in force. */
+  const shownLabel = (row: ShortcutRow): string => actionText(describeAction(row.action, commands), t, text);
   const rows = listShortcuts(commands, overrides);
-  const shown = filterRows(rows, filter, label);
+  const shown = filterRows(rows, filter, (row) => `${label(row)} ${shownLabel(row)}`);
   const conflicts = new Set(findConflicts(commands, overrides).map((r) => r.chord));
   const command = commandFromInput(action, commands);
   const actionId = pickedAction ?? (command === undefined ? null : `command:${command.id}`);
@@ -162,7 +167,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
                     onClick={() => select(row)}
                     className="block w-full px-2 py-1 text-start"
                   >
-                    {label(row)}
+                    {shownLabel(row)}
                   </button>
                 </th>
                 <td className="px-2 py-1 font-mono">{row.chord}</td>
@@ -263,12 +268,17 @@ function sourceText(row: ShortcutRow, t: ReturnType<typeof useI18n>["t"]): strin
   }
 }
 
-function actionText(kind: ActionKind, t: ReturnType<typeof useI18n>["t"]): string {
+/** `translate` (the menu table) turns a registry command name into the language in force; without it the name stays English. */
+function actionText(
+  kind: ActionKind,
+  t: ReturnType<typeof useI18n>["t"],
+  translate?: (name: string) => string,
+): string {
   switch (kind.kind) {
     case "mode":
       return t("Toggle {mode}", { mode: kind.mode });
     case "command":
-      return kind.label;
+      return translate === undefined ? kind.label : translate(kind.label);
     case "fixed":
       return fixedText(kind.label, t);
   }

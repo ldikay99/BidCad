@@ -85,7 +85,9 @@ function LinetypeList({
           {shown.map((l) => (
             <span key={l.name} className="flex items-baseline gap-3">
               <Radio value={l.name}>{words.engineName(l.name)}</Radio>
-              <span className="truncate text-xs text-text-dim">{l.description}</span>
+              <span className="truncate text-xs text-text-dim">
+                {words.linetypeDescription(l.description)}
+              </span>
             </span>
           ))}
         </RadioGroup>

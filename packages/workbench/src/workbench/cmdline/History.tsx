@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef } from "react";
 import { type HistoryLine, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { historyLineText } from "./historyText.ts";
 
 /** Height of one history line in CSS pixels (12 px text, 1.5 line height). */
 export const HISTORY_ROW = 18;
@@ -20,6 +21,7 @@ const KIND_CLASS: Record<HistoryLine["kind"], string> = {
 export function History({ expanded }: { expanded: boolean }) {
   "use no memo"; // TanStack Virtual's instance changes in place; the compiler must not cache reads of it.
   const { t } = useI18n();
+  const commandWord = t("Command:");
   const lines = useEngineState((s) => s.history);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -59,14 +61,15 @@ export function History({ expanded }: { expanded: boolean }) {
         {virtualizer.getVirtualItems().map((item) => {
           const line = lines[item.index];
           if (line === undefined) return null;
+          const shown = historyLineText(line.text, commandWord);
           return (
             <p
               key={line.id}
               className={`absolute inset-x-0 top-0 overflow-hidden text-ellipsis whitespace-pre ${KIND_CLASS[line.kind]}`}
               style={{ height: HISTORY_ROW, transform: `translateY(${item.start}px)` }}
-              title={line.text}
+              title={shown}
             >
-              {line.text}
+              {shown}
             </p>
           );
         })}

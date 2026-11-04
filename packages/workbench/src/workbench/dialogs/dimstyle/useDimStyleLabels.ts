@@ -1,12 +1,13 @@
 import type { SelectOption } from "@bidcad/ui-kit";
 import { useI18n } from "../../../i18n/index.ts";
+import { localizeDecimals } from "../../units/locale.ts";
 
 /** The words of the dimension style lists (every one a literal `t()` call, so the catalogs can find it). */
 export function useDimStyleLabels() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const precision: SelectOption[] = Array.from({ length: 9 }, (_, n) => ({
     value: String(n),
-    label: (0).toFixed(n),
+    label: localizeDecimals((0).toFixed(n), locale),
   }));
   return {
     precision,
@@ -67,7 +68,7 @@ export function useDimStyleLabels() {
       { value: "3", label: t("Engineering") },
       { value: "4", label: t("Architectural") },
       { value: "5", label: t("Fractional") },
-      { value: "6", label: t("Windows desktop") },
+      { value: "6", label: t("Decimal (alternate)") },
     ] satisfies SelectOption[],
     angularUnit: [
       { value: "0", label: t("Decimal degrees") },

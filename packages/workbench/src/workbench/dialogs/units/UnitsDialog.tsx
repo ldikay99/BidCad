@@ -9,6 +9,7 @@ import {
   formatLength,
   lengthPrecisionSamples,
 } from "../../units/format.ts";
+import { localizeDecimals } from "../../units/locale.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
 import { Loaded } from "../common/Loaded.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
@@ -49,7 +50,7 @@ export function UnitsDialog({ onClose }: { onClose: () => void }) {
 }
 
 function UnitsForm({ initial, onClose }: { initial: UnitsValues; onClose: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const session = useEngineSession();
   const refreshUnits = useRefreshDrawingUnits();
   const labels = useUnitLabels();
@@ -64,7 +65,7 @@ function UnitsForm({ initial, onClose }: { initial: UnitsValues; onClose: () => 
   const set = (patch: Partial<UnitsValues>) => setValues((v) => ({ ...v, ...patch }));
 
   const precisionOptions = (samples: readonly string[]): SelectOption[] =>
-    samples.map((label, index) => ({ value: String(index), label }));
+    samples.map((sample, index) => ({ value: String(index), label: localizeDecimals(sample, locale) }));
 
   const apply = async () => {
     await session.runCommand("units", unitsParams(values));
@@ -73,8 +74,8 @@ function UnitsForm({ initial, onClose }: { initial: UnitsValues; onClose: () => 
     await refreshUnits();
   };
 
-  const sampleLength = formatLength(1.5, values.lengthType, values.lengthPrecision);
-  const sampleAngle = formatAngle(45, values.angleType, values.anglePrecision);
+  const sampleLength = localizeDecimals(formatLength(1.5, values.lengthType, values.lengthPrecision), locale);
+  const sampleAngle = localizeDecimals(formatAngle(45, values.angleType, values.anglePrecision), locale);
 
   return (
     <DialogFrame

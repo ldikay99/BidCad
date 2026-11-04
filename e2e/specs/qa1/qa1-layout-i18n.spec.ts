@@ -90,10 +90,34 @@ bug("QA1-007 dimension text of a new drawing uses at most two decimals", async (
   await expect(history(page)).not.toContainText(/Dimension text = \d+\.\d{3,}/);
 });
 
+test("QA1-026 the dimension unit format list names no platform", async ({ page }) => {
+  await openWorkbench(page);
+  await clickMenu(page, ["Format", "Dimension Style..."]);
+  const manager = await dialogReady(page, "Dimension Style Manager");
+  await manager.getByRole("button", { name: "Modify…" }).click();
+  const editor = await dialogReady(page, "Modify Dimension Style");
+  await editor.getByRole("tab", { name: "Primary Units" }).click();
+  await editor.getByRole("combobox", { name: "Unit format" }).first().click();
+  await expect(page.getByRole("option", { name: "Decimal (alternate)", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Windows desktop" })).toHaveCount(0);
+});
+
 test.describe("Spanish UI", () => {
   test.use({ locale: "es-ES" });
 
-  bug("QA1-011 every tool-set tab is translated in Spanish", async ({ page }) => {
+  test("QA1-026 the dimension unit format list is translated and neutral in Spanish", async ({ page }) => {
+    await openWorkbench(page);
+    await clickMenu(page, ["Formato", "Estilo de cota..."]);
+    const manager = await dialogReady(page, "Administrador de estilos de cota");
+    await manager.getByRole("button", { name: "Modificar…" }).click();
+    const editor = await dialogReady(page, "Modificar estilo de cota");
+    await editor.getByRole("tab", { name: "Unidades principales" }).click();
+    await editor.getByRole("combobox", { name: "Formato de unidades" }).first().click();
+    await expect(page.getByRole("option", { name: "Decimal (alternativo)", exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Escritorio de Windows" })).toHaveCount(0);
+  });
+
+  test("QA1-011 every tool-set tab is translated in Spanish", async ({ page }) => {
     await openWorkbench(page);
     const tabs = page.getByRole("complementary", { name: "Conjuntos de herramientas" }).getByRole("tab");
     await expect(tabs).toHaveCount(8);
@@ -103,7 +127,7 @@ test.describe("Spanish UI", () => {
     expect(untranslated).toEqual([]);
   });
 
-  bug("QA1-011 the Keyboard Shortcuts dialog lists translated command names in Spanish", async ({ page }) => {
+  test("QA1-011 the Keyboard Shortcuts dialog lists translated command names in Spanish", async ({ page }) => {
     await openWorkbench(page);
     await clickMenu(page, ["Herramientas", "Atajos de teclado..."]);
     const dialog = await dialogReady(page, "Atajos de teclado");
@@ -114,21 +138,30 @@ test.describe("Spanish UI", () => {
     );
   });
 
-  bug("QA1-019 Drafting Settings labels are not truncated in Spanish", async ({ page }) => {
+  test("QA1-019 Spanish dialogs named by the report do not clip their labels", async ({ page }) => {
     await openWorkbench(page);
-    await clickMenu(page, ["Herramientas", "Configuración de dibujo..."]);
-    const dialog = await dialogReady(page, "Configuración de dibujo");
-    const clipped = await dialog.evaluate((root) =>
-      [...root.querySelectorAll("label, span, div")]
-        .filter(
-          (e) =>
-            e.children.length === 0 &&
-            e.scrollWidth > e.clientWidth + 1 &&
-            (e.textContent ?? "").trim() !== "",
-        )
-        .map((e) => e.textContent),
-    );
-    expect(clipped).toEqual([]);
+    const dialogs = [
+      { menu: ["Herramientas", "Configuración de dibujo..."], title: "Configuración de dibujo" },
+      { menu: ["Formato", "Unidades..."], title: "Unidades de dibujo" },
+      { menu: ["Dibujo", "Sombreado..."], title: "Sombreado y degradado" },
+    ];
+    for (const { menu, title } of dialogs) {
+      await clickMenu(page, menu);
+      const dialog = await dialogReady(page, title);
+      const clipped = await dialog.evaluate((root) =>
+        [...root.querySelectorAll("label, span, div")]
+          .filter(
+            (e) =>
+              e.children.length === 0 &&
+              e.scrollWidth > e.clientWidth + 1 &&
+              (e.textContent ?? "").trim() !== "",
+          )
+          .map((e) => e.textContent),
+      );
+      expect(clipped, title).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
   });
 
   bug("QA1-007 a new drawing opened in a Spanish browser starts in metric units", async ({ page }) => {

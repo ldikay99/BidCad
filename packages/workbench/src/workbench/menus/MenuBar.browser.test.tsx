@@ -149,7 +149,8 @@ describe("menu bar in Spanish", () => {
     );
     await waitFor(() => expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready"));
     await waitFor(() => expect(engine.callsOf("registry.commands").length).toBeGreaterThan(0));
-    expect(trigger("Archivo")).toBeTruthy();
+    // The Spanish catalog is a lazily loaded chunk: the labels arrive after the engine is ready.
+    await waitFor(() => expect(trigger("Archivo")).toBeTruthy(), { timeout: 15_000 });
     expect(trigger("Dibujo")).toBeTruthy();
     await openMenu("Dibujo");
     expect(await screen.findByRole("menuitem", { name: "Línea" })).toBeTruthy();

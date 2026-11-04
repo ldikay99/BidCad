@@ -2,6 +2,7 @@ import { Checkbox, Field, FieldGroup, Input, Radio, RadioGroup, Select } from "@
 import { useId, useState } from "react";
 import { type EngineSession, useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useMenuText } from "../../menus/useMenuText.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
 import { asObject, num } from "../common/json.ts";
 import { Loaded } from "../common/Loaded.tsx";
@@ -18,6 +19,7 @@ import {
   type QuickSelectSettings,
   quickSelectParams,
 } from "./model.ts";
+import { propertyLabel } from "./propertyLabel.ts";
 
 /** The value of the "any type / any property" entries of the lists (the select primitive has no empty value). */
 const ANY = "*any";
@@ -78,7 +80,8 @@ function QuickSelectForm({ initial, onClose }: { initial: QuickSelectInfo; onClo
     setNotice(tp("{n} object selected|{n} objects selected", num(result.selected, 0)));
   };
 
-  const propertyLabel = propertyText(t);
+  const text = useMenuText();
+  const propertyText = (name: string) => propertyLabel(name, t);
   const operatorLabel: Record<Operator, string> = {
     "=": t("Equals"),
     "!=": t("Not equal to"),
@@ -115,7 +118,7 @@ function QuickSelectForm({ initial, onClose }: { initial: QuickSelectInfo; onClo
             onValueChange={(v) => chooseType(v === ANY ? "" : v)}
             options={[
               { value: ANY, label: t("Multiple") },
-              ...info.types.map((x) => ({ value: x.type, label: `${x.type} (${x.count})` })),
+              ...info.types.map((x) => ({ value: x.type, label: `${text(x.type)} (${x.count})` })),
             ]}
           />
         </Field>
@@ -126,7 +129,7 @@ function QuickSelectForm({ initial, onClose }: { initial: QuickSelectInfo; onClo
             onValueChange={(v) => edit({ property: v === ANY ? "" : v })}
             options={[
               { value: ANY, label: t("No filter") },
-              ...info.properties.map((p) => ({ value: p, label: propertyLabel(p) })),
+              ...info.properties.map((p) => ({ value: p, label: propertyText(p) })),
             ]}
           />
         </Field>
@@ -173,26 +176,4 @@ function QuickSelectForm({ initial, onClose }: { initial: QuickSelectInfo; onClo
       )}
     </DialogFrame>
   );
-}
-
-/** The usual properties by their names in the engine; others are shown as the engine names them. */
-function propertyText(t: ReturnType<typeof useI18n>["t"]): (name: string) => string {
-  const known: Record<string, string> = {
-    type: t("Type"),
-    layer: t("Layer"),
-    color: t("Color"),
-    linetype: t("Linetype"),
-    lineweight: t("Lineweight"),
-    ltscale: t("Linetype scale"),
-    transparency: t("Transparency"),
-    visible: t("Visible"),
-    radius: t("Radius"),
-    diameter: t("Diameter"),
-    length: t("Length"),
-    angle: t("Angle"),
-    area: t("Area"),
-    height: t("Height"),
-    rotation: t("Rotation"),
-  };
-  return (name) => (Object.hasOwn(known, name) ? (known[name] ?? name) : name);
 }
