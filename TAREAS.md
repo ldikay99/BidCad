@@ -18,6 +18,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [ ] Q.5 File errors: QA1-014, QA1-015 (human-readable notices; drop NaN/negative-radius entities at load with a count) — `file-formats-engineer` (opus) · QA1-003 is covered by P6.1/P6.3/P5.7
 - [ ] Q.6 Geometry limits: QA1-023 (reject/clamp absurd coordinates; extents ignore non-finite), QA1-030 (text islands in hatch) — `cad-geometry-engineer` (opus)
 - [~] Q.7 Translations: QA1-011, QA1-019, QA1-026 — `i18n-engineer` (haiku)
+- [~] Q.8a Advanced sample drawings generated with BidCad itself (two-storey residential building with layouts and title block, mechanical assembly with BOM, site plan) in `tools/samples/`, copies in the owner's Downloads; doubles as QA of BidCad features — `test-engineer` (sonnet)
 - [ ] Q.8 Onboarding: start page with sample drawings, interactive first-drawing tour, command hints/tooltips — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
 - [~] Q.9 Responsive QA pass: phone, tablet (portrait/landscape), small laptop and large desktop widths, touch input, browser zoom 200 %; ranked bug list `docs/qa/qa-2-responsive.md` + tracked specs `e2e/specs/qa2/` — `test-engineer` (sonnet)
 - [~] Q.10 Responsive workbench: layout spec per breakpoint (`ui-designer`), then implementation — collapsible docks/drawers, command line and menus usable on narrow and touch screens, dialogs that fit the viewport, touch gestures for pan/zoom/select — `ui-designer` (sonnet) + `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus) for touch input
