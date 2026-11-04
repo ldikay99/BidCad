@@ -1,5 +1,45 @@
 export { BidCadLogo, type BidCadLogoProps } from "./brand/BidCadLogo.tsx";
 export {
+  type ColorCommitReason,
+  ColorPicker,
+  type ColorPickerProps,
+} from "./color/ColorPicker.tsx";
+export { ColorSwatchButton, type ColorSwatchButtonProps } from "./color/ColorSwatchButton.tsx";
+export {
+  BY_BLOCK,
+  BY_LAYER,
+  type ColorNames,
+  type ColorValue,
+  colorsEqual,
+  colorToCss,
+  colorToRgb,
+  DEFAULT_COLOR_NAMES,
+  type Hsl,
+  type Hsv,
+  hslToRgb,
+  hsvToRgb,
+  INDEX_COLOR_COUNT,
+  indexColor,
+  indexColorRgb,
+  isColorValue,
+  isIndexColor,
+  parseHex,
+  type Rgb,
+  readableOn,
+  rgbColor,
+  rgbToHex,
+  rgbToHsl,
+  rgbToHsv,
+  standardColorName,
+} from "./color/colorModel.ts";
+export {
+  type ColorPickerLabels,
+  DEFAULT_COLOR_PICKER_LABELS,
+  describeColor,
+  describeIndex,
+} from "./color/labels.ts";
+export { Swatch, type SwatchProps } from "./color/Swatch.tsx";
+export {
   BottomBar,
   BottomBarItem,
   type BottomBarItemProps,
@@ -7,6 +47,11 @@ export {
 } from "./components/BottomBar.tsx";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./components/Button.tsx";
 export { Checkbox, type CheckboxProps } from "./components/Checkbox.tsx";
+export {
+  Combobox,
+  type ComboboxOption,
+  type ComboboxProps,
+} from "./components/Combobox.tsx";
 export {
   ContextMenu,
   ContextMenuContent,
@@ -52,8 +97,26 @@ export { Sheet, type SheetPresentation, type SheetProps } from "./components/She
 export { Splitter, type SplitterProps } from "./components/Splitter.tsx";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/Tabs.tsx";
 export { Toggle, type ToggleProps } from "./components/Toggle.tsx";
-export { Tooltip, type TooltipProps } from "./components/Tooltip.tsx";
+export {
+  Tooltip,
+  type TooltipProps,
+  type UseTooltipOptions,
+  type UseTooltipResult,
+  useTooltip,
+  WithTooltip,
+  type WithTooltipProps,
+} from "./components/Tooltip.tsx";
 export { cx } from "./cx.ts";
+export {
+  type Align,
+  computePlacement,
+  type Placement,
+  type PlacementInput,
+  type Rect,
+  type Side,
+  useFloatingPosition,
+  visibleViewport,
+} from "./floating.ts";
 export * from "./icons/glyphs.ts";
 export { ICON_GROUPS, ICON_NAMES, ICONS, Icon, type IconName, isIconName } from "./icons/Icon.tsx";
 export { IconGallery, type IconGalleryProps } from "./icons/IconGallery.tsx";

@@ -140,6 +140,12 @@ describe("design tokens", () => {
     ["warn", "panel"],
   ];
 
+  // Non-text contrast (WCAG 1.4.11): the scrollbar thumb must stand out from its track.
+  const GRAPHICS_PAIRS: readonly [string, string][] = [
+    ["scrollbar-thumb", "scrollbar-track"],
+    ["scrollbar-thumb-hover", "scrollbar-track"],
+  ];
+
   for (const [themeName, decls] of [
     ["dark", DARK],
     ["light", LIGHT],
@@ -148,6 +154,13 @@ describe("design tokens", () => {
       for (const [fg, bg] of PAIRS) {
         const ratio = contrast(decls[`--bc-${fg}`] ?? "", decls[`--bc-${bg}`] ?? "");
         expect(ratio, `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it(`meets 3:1 contrast for the scrollbar thumb in the ${themeName} theme`, () => {
+      for (const [fg, bg] of GRAPHICS_PAIRS) {
+        const ratio = contrast(decls[`--bc-${fg}`] ?? "", decls[`--bc-${bg}`] ?? "");
+        expect(ratio, `${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
       }
     });
   }
@@ -173,7 +186,7 @@ describe("responsive tokens", () => {
       known.add(value - 1);
     }
     let found = 0;
-    for (const file of ["./tokens.css", "./base.css", "./responsive.css"]) {
+    for (const file of ["./tokens.css", "./base.css", "./responsive.css", "./controls.css"]) {
       const text = readFileSync(new URL(file, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
       for (const match of text.matchAll(/\((?:min|max)-(?:width|height):\s*(\d+)px\)/g)) {
         found += 1;
@@ -233,5 +246,49 @@ describe("responsive tokens", () => {
     const root = rule(SCOPE);
     expect(Number(root["--bc-z-drawer"])).toBeGreaterThan(Number(root["--bc-z-overlay"]));
     expect(Number(root["--bc-z-drawer"])).toBeLessThan(Number(root["--bc-z-menu"]));
+  });
+});
+
+describe("themed scrollbars and no system colours (R-40)", () => {
+  const base = readFileSync(new URL("./base.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const controls = readFileSync(new URL("./controls.css", import.meta.url), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+
+  it("colours every scroll container with the scrollbar tokens, thin by default and wide on touch", () => {
+    expect(base).toMatch(/scrollbar-color:\s*var\(--bc-scrollbar-thumb\)\s+var\(--bc-scrollbar-track\)/);
+    expect(base).toMatch(/scrollbar-width:\s*thin/);
+    expect(base).toMatch(/@media \(pointer: coarse\)\s*\{[^@]*scrollbar-width:\s*auto/);
+    expect(base).toContain("::-webkit-scrollbar-thumb:hover");
+    expect(base).toMatch(/--bc-scrollbar-thumb-hover/);
+    expect(rule(`@media (pointer: coarse) > ${SCOPE}`)["--bc-scrollbar-size"]).toBe("16px");
+    expect(rule(SCOPE)["--bc-scrollbar-size"]).toBe("8px");
+  });
+
+  it("sets accent, caret and selection from tokens and never leaves them to the system", () => {
+    expect(base).toMatch(/accent-color:\s*var\(--bc-accent\)/);
+    expect(base).toMatch(/caret-color:\s*var\(--bc-accent\)/);
+    expect(base).toContain("::selection");
+    expect(base).toContain(":-webkit-autofill");
+    for (const text of [base, controls, css]) {
+      expect(text).not.toMatch(/accent-color:\s*auto/);
+      expect(text).not.toMatch(/(?:^|[^-])color-scheme:\s*(?:normal|light dark|dark light)/);
+      expect(text).not.toMatch(
+        /\b(?:Highlight|HighlightText|ButtonFace|Canvas|CanvasText|AccentColor|Field|FieldText|GrayText)\b/,
+      );
+    }
+  });
+
+  it("pins color-scheme to the active theme, so the engine never follows the operating system", () => {
+    expect(DARK["color-scheme"]).toBe("dark");
+    expect(LIGHT["color-scheme"]).toBe("light");
+  });
+
+  it("scopes every rule of the controls stylesheet under .bidcad-root", () => {
+    for (const { selector } of parseRules(controls)) {
+      if (selector.startsWith("@")) continue;
+      expect(selector, selector).toMatch(/^(?:\.bidcad-root|from|to)\b/);
+    }
   });
 });

@@ -76,7 +76,6 @@ function renderPrim(prim: Prim, key: string): ReactNode {
 export function defineIcon(displayName: string, prims: readonly Prim[]): ComponentType<IconProps> {
   function icon({ size = 24, title, ...rest }: IconProps) {
     return (
-      // biome-ignore lint/a11y/noSvgWithoutTitle: the <title> is rendered when a title prop is given; otherwise the icon is decorative and aria-hidden.
       <svg
         xmlns="http://www.w3.org/2000/svg"
         width={size}
@@ -88,11 +87,12 @@ export function defineIcon(displayName: string, prims: readonly Prim[]): Compone
         strokeLinecap="round"
         strokeLinejoin="round"
         role={title === undefined ? "presentation" : "img"}
+        // The name is an aria-label, not an SVG <title>: a <title> makes the browser show its own tooltip (R-40).
+        aria-label={title}
         aria-hidden={title === undefined ? true : undefined}
         focusable="false"
         {...rest}
       >
-        {title === undefined ? null : <title>{title}</title>}
         {prims.map((prim, i) => renderPrim(prim, `${prim[0]}${i}`))}
       </svg>
     );

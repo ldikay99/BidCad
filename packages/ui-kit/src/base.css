@@ -1,3 +1,5 @@
+@import "./controls.css";
+
 /*
  * Scoped reset and base styles. Nothing here may select an element outside `.bidcad-root` (the workbench
  * root and its portal container): embedding BidCad must never restyle the host page. Import after
@@ -31,6 +33,49 @@
   touch-action: manipulation;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
+  /* No system accent or caret colour bleeds into the UI (R-40): every default is a BidCad token. */
+  accent-color: var(--bc-accent);
+  caret-color: var(--bc-accent);
+  /* Themed scrollbars: inherited by every scroll container below (Firefox, Chromium 121+, Safari 18.2+). */
+  scrollbar-color: var(--bc-scrollbar-thumb) var(--bc-scrollbar-track);
+}
+
+/* scrollbar-width does not inherit: thin by default, the platform's wide bar under a coarse pointer. */
+.bidcad-root,
+.bidcad-root * {
+  scrollbar-width: thin;
+}
+
+@media (pointer: coarse) {
+  .bidcad-root,
+  .bidcad-root * {
+    scrollbar-width: auto;
+  }
+}
+
+/* The few engines without scrollbar-color (older WebKit) get the same look through ::-webkit-scrollbar. */
+@supports not (scrollbar-color: auto) {
+  .bidcad-root ::-webkit-scrollbar {
+    width: var(--bc-scrollbar-size);
+    height: var(--bc-scrollbar-size);
+  }
+
+  .bidcad-root ::-webkit-scrollbar-track,
+  .bidcad-root ::-webkit-scrollbar-corner {
+    background: var(--bc-scrollbar-track);
+  }
+
+  .bidcad-root ::-webkit-scrollbar-thumb {
+    min-height: 24px;
+    min-width: 24px;
+    border: 2px solid var(--bc-scrollbar-track);
+    border-radius: var(--bc-radius-lg);
+    background: var(--bc-scrollbar-thumb);
+  }
+
+  .bidcad-root ::-webkit-scrollbar-thumb:hover {
+    background: var(--bc-scrollbar-thumb-hover);
+  }
 }
 
 /* Touch screens: text fields stay at 16 px so iOS does not zoom the page when one is focused. */
@@ -131,6 +176,29 @@
 
 .bidcad-root ::selection {
   background: color-mix(in srgb, var(--bc-accent) 45%, transparent);
+  color: inherit;
+}
+
+/* Autofill paints its own (system) colours; repaint it with the field tokens in both themes. */
+.bidcad-root input:-webkit-autofill,
+.bidcad-root input:-webkit-autofill:hover,
+.bidcad-root input:-webkit-autofill:focus,
+.bidcad-root textarea:-webkit-autofill {
+  -webkit-text-fill-color: var(--bc-text);
+  caret-color: var(--bc-accent);
+  box-shadow: 0 0 0 1000px var(--bc-field) inset;
+  transition: background-color 9999s ease-out 0s;
+}
+
+/* Numeric text fields never show the engine's own spin buttons. */
+.bidcad-root input[type="number"] {
+  appearance: textfield;
+}
+
+.bidcad-root input[type="number"]::-webkit-inner-spin-button,
+.bidcad-root input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

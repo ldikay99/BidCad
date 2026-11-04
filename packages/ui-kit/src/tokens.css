@@ -39,6 +39,7 @@
   --bc-check-size: calc(16px * var(--bc-ui-scale));
   --bc-icon-size: calc(16px * var(--bc-ui-scale));
   --bc-icon-size-lg: calc(24px * var(--bc-ui-scale));
+  --bc-scrollbar-size: 8px;
   --bc-touch-target: 44px;
   --bc-rail-width: 56px;
   --bc-drawer-width-sm: 280px;
@@ -74,6 +75,7 @@
     --bc-check-size: max(24px, calc(16px * var(--bc-ui-scale)));
     --bc-icon-size: max(20px, calc(16px * var(--bc-ui-scale)));
     --bc-icon-size-lg: max(28px, calc(24px * var(--bc-ui-scale)));
+    --bc-scrollbar-size: 16px;
   }
 }
 
@@ -139,6 +141,9 @@
   --bc-cmd-prompt: #8fc1ff;
   --bc-cmd-keyword: #7fb8ff;
   --bc-cmd-border: #4a5366;
+  --bc-scrollbar-track: #232830;
+  --bc-scrollbar-thumb: #6a7690;
+  --bc-scrollbar-thumb-hover: #8794ad;
 }
 
 /* Light, chosen explicitly. */
@@ -180,4 +185,7 @@
   --bc-cmd-prompt: #0b57d0;
   --bc-cmd-keyword: #0b57d0;
   --bc-cmd-border: #aab3bf;
+  --bc-scrollbar-track: #dde2e9;
+  --bc-scrollbar-thumb: #6f7a8d;
+  --bc-scrollbar-thumb-hover: #566175;
 }

@@ -191,7 +191,8 @@ describe("icon set", () => {
   it("names the icon when a title is given", () => {
     const html = renderToStaticMarkup(<Icon name="line" title="Line" size={16} />);
     expect(html).toContain('role="img"');
-    expect(html).toContain("<title>Line</title>");
+    expect(html).toContain('aria-label="Line"');
+    expect(html).not.toContain("<title>");
     expect(html).toContain('width="16"');
     expect(html).not.toContain("aria-hidden");
   });

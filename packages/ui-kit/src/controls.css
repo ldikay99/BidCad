@@ -1,0 +1,578 @@
+/*
+ * Styles of the own controls (docs/design/controls.md): Tooltip, Combobox and its list box, the colour
+ * picker and the colour swatch button. Everything is scoped under `.bidcad-root` and coloured only with
+ * --bc-* tokens, so both themes work and nothing native shows through (R-40). Imported by base.css.
+ * Sizes follow the control tokens, so coarse pointers get their 44 px targets without extra rules.
+ */
+
+@keyframes bc-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------------------------------------------------------------- Tooltip */
+
+.bidcad-root .bc-tooltip {
+  z-index: var(--bc-z-tooltip);
+  display: flex;
+  align-items: center;
+  gap: var(--bc-space-4);
+  width: max-content;
+  max-width: min(288px, calc(100vw - 16px));
+  padding: var(--bc-space-2) var(--bc-space-4);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-chrome-alt);
+  color: var(--bc-text);
+  font-size: var(--bc-font-size-ui);
+  line-height: var(--bc-line-height-ui);
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  animation: bc-fade-in var(--bc-motion) ease-out;
+}
+
+.bidcad-root .bc-tooltip-key {
+  padding: 0 var(--bc-space-3);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius-sm);
+  background: var(--bc-field);
+  color: var(--bc-text-dim);
+  font-family: var(--bc-font-mono);
+  font-size: var(--bc-font-size-xs);
+}
+
+/* A disabled button cannot be hovered: this wrapper carries the tooltip for it. */
+.bidcad-root .bc-tooltip-anchor {
+  display: inline-flex;
+}
+
+/* ---------------------------------------------------------------- Combobox and list box */
+
+.bidcad-root .bc-combobox {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.bidcad-root .bc-combobox-input {
+  padding-right: calc(var(--bc-control-height) - var(--bc-space-2));
+}
+
+.bidcad-root .bc-combobox-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--bc-control-height) - var(--bc-space-2));
+  height: 100%;
+  border-radius: 0 var(--bc-radius) var(--bc-radius) 0;
+  color: var(--bc-text-dim);
+  cursor: default;
+}
+
+.bidcad-root .bc-combobox-toggle:hover:not(:disabled) {
+  background: var(--bc-control-hover);
+  color: var(--bc-text);
+}
+
+.bidcad-root .bc-listbox {
+  z-index: var(--bc-z-menu);
+  width: max-content;
+  padding: var(--bc-space-2);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-chrome-alt);
+  color: var(--bc-text);
+  font-size: var(--bc-font-size-ui);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+}
+
+.bidcad-root .bc-listbox-option {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--bc-space-5);
+  min-height: var(--bc-control-height);
+  padding: 0 var(--bc-space-4);
+  border-radius: var(--bc-radius-sm);
+  outline: none;
+  cursor: default;
+  user-select: none;
+  align-items: center;
+}
+
+.bidcad-root .bc-listbox-option[data-highlighted] {
+  background: var(--bc-accent);
+  color: var(--bc-text-on-accent);
+}
+
+.bidcad-root .bc-listbox-option[aria-disabled="true"] {
+  color: var(--bc-text-faint);
+}
+
+.bidcad-root .bc-listbox-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bidcad-root .bc-listbox-description {
+  flex: none;
+  color: var(--bc-text-dim);
+  font-size: var(--bc-font-size-xs);
+}
+
+.bidcad-root .bc-listbox-option[data-highlighted] .bc-listbox-description {
+  color: inherit;
+}
+
+.bidcad-root .bc-listbox-empty {
+  padding: var(--bc-space-4);
+  color: var(--bc-text-dim);
+}
+
+/* ---------------------------------------------------------------- Select */
+
+.bidcad-root .bc-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bc-space-4);
+  width: 100%;
+  min-width: 0;
+  height: var(--bc-control-height);
+  padding: 0 var(--bc-space-4);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-field);
+  color: var(--bc-text);
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+
+.bidcad-root .bc-select-trigger:focus {
+  border-color: var(--bc-focus-ring);
+}
+
+.bidcad-root .bc-select-trigger[data-disabled] {
+  opacity: 0.6;
+}
+
+.bidcad-root .bc-select-content {
+  z-index: var(--bc-z-tooltip);
+  min-width: var(--radix-select-trigger-width);
+  max-width: calc(100vw - 16px);
+  max-height: var(--radix-select-content-available-height, 80dvh);
+  padding: var(--bc-space-2);
+  overflow: hidden;
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-chrome-alt);
+  color: var(--bc-text);
+  font-size: var(--bc-font-size-ui);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+}
+
+.bidcad-root .bc-select-viewport {
+  min-height: 0;
+  overscroll-behavior: contain;
+  /* The primitive hides the viewport's scrollbar; a list that scrolls shows the themed one (base.css colours it). */
+  scrollbar-width: thin;
+}
+
+@media (pointer: coarse) {
+  .bidcad-root .bc-select-viewport {
+    scrollbar-width: auto;
+  }
+}
+
+.bidcad-root .bc-select-item {
+  display: flex;
+  align-items: center;
+  height: var(--bc-control-height);
+  padding: 0 var(--bc-space-4);
+  border-radius: var(--bc-radius-sm);
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+
+.bidcad-root .bc-select-item[data-highlighted] {
+  background: var(--bc-accent);
+  color: var(--bc-text-on-accent);
+}
+
+.bidcad-root .bc-select-item[data-disabled] {
+  color: var(--bc-text-faint);
+}
+
+/* ---------------------------------------------------------------- Swatches */
+
+.bidcad-root .bc-swatch {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: var(--bc-radius-sm);
+  background: var(--bc-swatch, transparent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 28%);
+}
+
+/* ByLayer and ByBlock resolve to nothing without context: a checkerboard says "no colour of its own". */
+.bidcad-root .bc-swatch[data-unresolved] {
+  background: repeating-conic-gradient(var(--bc-control-hover) 0 25%, var(--bc-field) 0 50%) 0 0 / 8px 8px;
+}
+
+.bidcad-root .bc-swatch-button {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  justify-content: stretch;
+  width: var(--bc-control-height);
+  height: var(--bc-control-height);
+  padding: var(--bc-space-2);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-control);
+  cursor: default;
+}
+
+.bidcad-root .bc-swatch-button[data-size="sm"] {
+  width: 20px;
+  height: 20px;
+  padding: var(--bc-space-1);
+}
+
+@media (pointer: coarse) {
+  .bidcad-root .bc-swatch-button[data-size="sm"] {
+    width: var(--bc-control-height);
+    height: var(--bc-control-height);
+    padding: var(--bc-space-2);
+  }
+}
+
+.bidcad-root .bc-swatch-button[data-bare] {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.bidcad-root .bc-swatch-button:hover:not(:disabled) {
+  border-color: var(--bc-accent);
+}
+
+.bidcad-root .bc-swatch-button:disabled {
+  opacity: 0.5;
+}
+
+.bidcad-root .bc-swatch-button[aria-expanded="true"] {
+  border-color: var(--bc-focus-ring);
+}
+
+/* ---------------------------------------------------------------- Colour picker */
+
+.bidcad-root .bc-color-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-space-4);
+  flex: none;
+  width: min(312px, calc(100vw - 32px));
+  min-width: 0;
+  color: var(--bc-text);
+}
+
+.bidcad-root .bc-color-header {
+  display: flex;
+  align-items: center;
+  gap: var(--bc-space-4);
+}
+
+.bidcad-root .bc-color-preview {
+  flex: none;
+  width: calc(var(--bc-control-height) + var(--bc-space-4));
+  height: calc(var(--bc-control-height) + var(--bc-space-4));
+  border: 1px solid var(--bc-field-border);
+}
+
+.bidcad-root .bc-color-current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bidcad-root .bc-color-tool,
+.bidcad-root .bc-color-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--bc-control-height);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-control);
+  color: var(--bc-text);
+  cursor: default;
+  user-select: none;
+}
+
+.bidcad-root .bc-color-tool {
+  flex: none;
+  width: var(--bc-control-height);
+}
+
+.bidcad-root .bc-color-chip {
+  flex: 1;
+  padding: 0 var(--bc-space-5);
+  white-space: nowrap;
+}
+
+.bidcad-root .bc-color-tool:hover:not(:disabled),
+.bidcad-root .bc-color-chip:hover {
+  background: var(--bc-control-hover);
+}
+
+.bidcad-root .bc-color-tool:disabled {
+  opacity: 0.5;
+}
+
+.bidcad-root .bc-color-chip[aria-pressed="true"] {
+  border-color: var(--bc-accent);
+  background: var(--bc-accent);
+  color: var(--bc-text-on-accent);
+}
+
+.bidcad-root .bc-color-logical {
+  display: flex;
+  gap: var(--bc-space-4);
+}
+
+.bidcad-root .bc-color-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--bc-panel-border);
+}
+
+.bidcad-root .bc-color-tab {
+  flex: 1;
+  height: var(--bc-control-height);
+  padding: 0 var(--bc-space-4);
+  border-bottom: 2px solid transparent;
+  color: var(--bc-text-dim);
+  cursor: default;
+  user-select: none;
+}
+
+.bidcad-root .bc-color-tab:hover {
+  color: var(--bc-text);
+}
+
+.bidcad-root .bc-color-tab[data-state="active"] {
+  border-bottom-color: var(--bc-accent);
+  color: var(--bc-text);
+}
+
+.bidcad-root .bc-color-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-space-4);
+  padding-top: var(--bc-space-4);
+  outline: none;
+}
+
+/* Index grid: cells are squares that share the row width, so 24 columns fit a dock and 12 fit a phone. */
+.bidcad-root .bc-color-grid {
+  --bc-cell-gap: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-space-3);
+}
+
+@media (pointer: coarse) {
+  .bidcad-root .bc-color-grid {
+    --bc-cell-gap: 2px;
+  }
+}
+
+.bidcad-root .bc-color-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-cell-gap);
+}
+
+.bidcad-root .bc-color-caption {
+  color: var(--bc-text-dim);
+  font-size: var(--bc-font-size-xs);
+  line-height: var(--bc-line-height-ui);
+}
+
+.bidcad-root .bc-color-row {
+  display: flex;
+  gap: var(--bc-cell-gap);
+}
+
+.bidcad-root .bc-color-cell {
+  position: relative;
+  flex: none;
+  width: calc((100% - (var(--bc-grid-columns) - 1) * var(--bc-cell-gap)) / var(--bc-grid-columns));
+  aspect-ratio: 1;
+  background: var(--bc-swatch);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 22%);
+  cursor: default;
+}
+
+.bidcad-root .bc-color-row[data-section="standard"] .bc-color-cell,
+.bidcad-root .bc-color-row[data-section="greys"] .bc-color-cell {
+  flex: 1 1 0;
+  width: auto;
+  max-width: none;
+  height: calc(var(--bc-control-height) - var(--bc-space-2));
+  aspect-ratio: auto;
+}
+
+.bidcad-root .bc-color-cell:hover {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--bc-hover);
+}
+
+.bidcad-root .bc-color-cell[aria-selected="true"] {
+  z-index: 2;
+  box-shadow:
+    0 0 0 1px var(--bc-chrome-alt),
+    0 0 0 3px var(--bc-text);
+}
+
+.bidcad-root .bc-color-cell:focus-visible {
+  z-index: 3;
+}
+
+/* The true colour area and the hue slider. The thumb sits over arbitrary colours, so it is fixed white with a dark rim. */
+.bidcad-root .bc-color-surface {
+  position: relative;
+  border-radius: var(--bc-radius);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 28%);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.bidcad-root .bc-color-area {
+  height: 144px;
+}
+
+@media (pointer: coarse) {
+  .bidcad-root .bc-color-area {
+    height: 176px;
+  }
+}
+
+.bidcad-root .bc-color-area-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--bc-hue, red));
+}
+
+.bidcad-root .bc-color-hue {
+  height: calc(var(--bc-control-height) - var(--bc-space-3));
+  background: linear-gradient(
+    to right,
+    hsl(0 100% 50%),
+    hsl(60 100% 50%),
+    hsl(120 100% 50%),
+    hsl(180 100% 50%),
+    hsl(240 100% 50%),
+    hsl(300 100% 50%),
+    hsl(360 100% 50%)
+  );
+}
+
+.bidcad-root .bc-color-thumb {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 65%);
+  pointer-events: none;
+}
+
+.bidcad-root .bc-color-fields {
+  display: flex;
+  gap: var(--bc-space-4);
+}
+
+.bidcad-root .bc-color-field {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--bc-space-2);
+  min-width: 0;
+}
+
+.bidcad-root .bc-color-field-label {
+  flex: none;
+  color: var(--bc-text-dim);
+  font-size: var(--bc-font-size-xs);
+}
+
+.bidcad-root .bc-color-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: var(--bc-control-height);
+  padding: 0 var(--bc-space-3);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-field);
+  color: var(--bc-text);
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.bidcad-root .bc-color-input:focus {
+  border-color: var(--bc-focus-ring);
+}
+
+.bidcad-root .bc-color-input[aria-invalid="true"] {
+  border-color: var(--bc-danger);
+}
+
+.bidcad-root .bc-color-recent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bc-space-2);
+  padding-top: var(--bc-space-4);
+  border-top: 1px solid var(--bc-panel-border);
+}
+
+.bidcad-root .bc-color-recent-item {
+  display: inline-flex;
+  width: var(--bc-control-height);
+  height: var(--bc-control-height);
+  padding: var(--bc-space-1);
+  border: 1px solid var(--bc-field-border);
+  border-radius: var(--bc-radius);
+  background: var(--bc-control);
+  cursor: default;
+}
+
+.bidcad-root .bc-color-recent-item:hover {
+  border-color: var(--bc-accent);
+}
+
+.bidcad-root .bc-color-popover {
+  width: max-content;
+}

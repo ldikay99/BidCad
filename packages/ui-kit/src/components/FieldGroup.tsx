@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cx } from "../cx.ts";
+import { Tooltip } from "./Tooltip.tsx";
 
 export interface FieldGroupProps {
   /** The group's title (already translated); it names the group for assistive technology. */
@@ -33,9 +34,11 @@ export interface FieldProps {
 export function Field({ label, htmlFor, error, children, className }: FieldProps) {
   return (
     <div className={cx("grid grid-cols-[minmax(96px,40%)_1fr] items-center gap-x-2 gap-y-px", className)}>
-      <label htmlFor={htmlFor} className="truncate text-ui text-text-dim" title={label}>
-        {label}
-      </label>
+      <Tooltip content={label} onlyWhenTruncated>
+        <label htmlFor={htmlFor} className="truncate text-ui text-text-dim">
+          {label}
+        </label>
+      </Tooltip>
       <div className="min-w-0">{children}</div>
       {error === null || error === undefined || error === "" ? null : (
         <p role="alert" className="col-start-2 text-xs text-danger">

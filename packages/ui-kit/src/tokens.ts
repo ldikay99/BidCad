@@ -36,6 +36,9 @@ export const COLOR_TOKENS = [
   "cmd-prompt",
   "cmd-keyword",
   "cmd-border",
+  "scrollbar-track",
+  "scrollbar-thumb",
+  "scrollbar-thumb-hover",
 ] as const;
 
 /** Tokens the canvas renderer reads (sent to the engine on theme change). */
@@ -78,6 +81,7 @@ export const SCALE_TOKENS = [
   "check-size",
   "icon-size",
   "icon-size-lg",
+  "scrollbar-size",
   "touch-target",
   "rail-width",
   "drawer-width-sm",
