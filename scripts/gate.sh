@@ -116,11 +116,19 @@ stage_ts() {
   fi
   run "biome ci" pnpm exec biome ci .
   run "typecheck" pnpm -r --if-present typecheck
+  if [[ -f e2e/perf/tsconfig.json ]]; then run "perf suite typecheck" pnpm exec tsc --noEmit -p e2e/perf; fi
   run "vitest" pnpm -r --if-present test
   ok ts
 }
 stage_build() {
-  if has_web; then run "workbench lib build" pnpm --filter @bidcad/workbench build; run "web build" pnpm --filter web build; ok build; else skip "build (no apps/web)"; fi
+  if ! has_web; then skip "build (no apps/web)"; return; fi
+  run "workbench lib build" pnpm --filter @bidcad/workbench build
+  # The three-browser run (D-17) ships and tests the release engine so its size budgets are judged too; the
+  # everyday run keeps the dev engine from stage ts, and the wasm size rows report SKIP-DEV.
+  if [[ "$BROWSERS" == "all" ]] && xtask_has wasm; then run "engine wasm (release)" cargo xtask wasm; fi
+  run "web build" pnpm --filter web build
+  if [[ -f perf/sizes.ts ]]; then run "size budgets" node perf/sizes.ts --quiet; else skip "size budgets (no perf/sizes.ts)"; fi
+  ok build
 }
 E2E_PROJECTS=()
 case "$BROWSERS" in
