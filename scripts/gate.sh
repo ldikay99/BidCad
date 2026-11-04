@@ -107,7 +107,8 @@ stage_build() {
 }
 stage_e2e() {
   if [[ $NO_E2E -eq 1 ]]; then skip "e2e (--no-e2e requested)"; return; fi
-  if has_e2e; then run "playwright" pnpm --filter e2e exec playwright test --workers 1; ok e2e; else skip "e2e (no e2e/playwright.config.ts)"; fi
+  if has_e2e; then # Hard backstop: a browser that never closes must fail the gate, not hang it (seen once in WebKit teardown).
+    run "playwright" timeout --kill-after=60s "${BIDCAD_E2E_TIMEOUT:-150m}" pnpm --filter e2e exec playwright test --workers 1; ok e2e; else skip "e2e (no e2e/playwright.config.ts)"; fi
 }
 stage_cleanup() { run "cleanup --gate" bash "$ROOT/scripts/cleanup.sh" --gate; ok cleanup; }
 

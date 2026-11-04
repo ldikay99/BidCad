@@ -17,6 +17,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   timeout: 60_000,
+  // The whole run is bounded so a stuck browser fails the run instead of hanging it.
+  globalTimeout: 140 * 60_000,
   expect: { timeout: 5_000 },
   reporter: [["list"]],
   outputDir: "./test-results",
