@@ -80,9 +80,12 @@ test("runs the whole shell with no CSP violation", async ({ page }) => {
   await expect(root).toHaveAttribute("data-theme", next);
   await page.getByRole("button", { name: "Change language" }).click();
   await expect(page.getByRole("menuitem", { name: "Archivo" })).toBeVisible();
+  // Back to English: the rest of the run (and the stored choice) is in the launch language.
+  await page.getByRole("button", { name: "Cambiar idioma" }).click();
+  await expect(page.getByRole("menuitem", { name: "File" })).toBeVisible();
 
   // Splitter resize writes inline sizes through CSSOM, not through style attributes in markup.
-  const splitter = page.getByRole("separator", { name: "Redimensionar los conjuntos de herramientas" });
+  const splitter = page.getByRole("separator", { name: "Resize tool sets" });
   await splitter.focus();
   await page.keyboard.press("ArrowRight");
 
@@ -96,7 +99,7 @@ test("runs the whole shell with no CSP violation", async ({ page }) => {
 
   reported.push(...(await violations()));
   await page.goto("/no-such-page");
-  await expect(page.getByRole("heading", { name: "Página no encontrada" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
 
   reported.push(...(await violations()));
   expect(reported).toEqual([]);

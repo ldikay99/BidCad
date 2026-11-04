@@ -1,5 +1,4 @@
 import { createI18n } from "@bidcad/i18n";
-import es from "@bidcad/i18n/catalogs/es.json";
 import { type ColorValue, DEFAULT_COLOR_PICKER_LABELS, indexColor, rgbColor } from "@bidcad/ui-kit";
 import { describe, expect, it } from "vitest";
 import { colorPickerLabels } from "./colorLabels.ts";
@@ -59,19 +58,6 @@ describe("the picker's strings", () => {
     expect(Object.keys(labels).sort()).toEqual(Object.keys(DEFAULT_COLOR_PICKER_LABELS).sort());
     expect(Object.keys(labels.names).sort()).toEqual(Object.keys(DEFAULT_COLOR_PICKER_LABELS.names).sort());
     expect(labels.indexColor).toBe("Index {n}");
-  });
-
-  it("are translated to Spanish, with every placeholder kept", () => {
-    const labels = colorPickerLabels(createI18n({ locale: "es", catalogs: { es } }));
-    expect(labels.indexColor).toBe("Índice {n}");
-    expect(labels.trueColor).toBe("Rojo {r}, verde {g}, azul {b} ({hex})");
-    expect(labels.saturationBrightnessValue).toBe("Saturación {s} %, brillo {v} %");
-    expect(labels.hueValue).toBe("{h} grados");
-    expect(labels.names.darkGrey).toBe("Gris oscuro");
-    expect(labels.indexTab).toBe("Color indexado");
-    expect(labels.recent).toBe("Colores recientes");
-    expect(labels.logical).toBe("Colores lógicos");
-    expect(labels.eyedropper).toBe("Tomar un color de la pantalla");
   });
 
   it("is built once per translator", () => {

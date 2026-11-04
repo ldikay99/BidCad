@@ -42,16 +42,3 @@ for (const bp of BREAKPOINTS) {
     await expectContract(page, bp);
   });
 }
-
-test.describe("Spanish", () => {
-  test.use({ locale: "es-ES" });
-  for (const bp of BREAKPOINTS.filter((b) =>
-    ["phone", "tablet-portrait", "laptop", "desktop-1080"].includes(b.id),
-  )) {
-    test(`QA2-BP ${bp.id} (${bp.width}x${bp.height}) keeps the basic layout contract in Spanish`, async ({
-      page,
-    }) => {
-      await expectContract(page, bp);
-    });
-  }
-});

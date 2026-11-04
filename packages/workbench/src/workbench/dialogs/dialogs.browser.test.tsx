@@ -184,6 +184,35 @@ describe("Options", () => {
     expect(storedUi()?.state.rightClick).toBe("menu");
   });
 
+  // The one test of the language switch: English by default, Spanish and back through Options.
+  it("opens in English, switches the language to Spanish and back", async () => {
+    await start((e) => serveCommands(e, { options: () => PROFILE }));
+    expect(screen.getByRole("menuitem", { name: "File" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Command line" })).toBeTruthy();
+
+    let dialog = await openDialog("Tools", /Options/, "Options");
+    await userEvent.click(within(dialog).getByRole("tab", { name: "User Preferences" }));
+    await choose(within(dialog).getByRole("combobox", { name: "Language" }), "Español");
+    await ok(dialog);
+    await closed();
+    expect(storedUi()?.state.language).toBe("es");
+    // The Spanish catalog is a lazily loaded chunk: the labels arrive after the choice.
+    expect(await screen.findByRole("menuitem", { name: "Archivo" }, { timeout: 15_000 })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Línea de comandos" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "File" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Herramientas" }));
+    await userEvent.click(await findMenuItem(/Opciones/));
+    dialog = await findDialog("Opciones");
+    await userEvent.click(await within(dialog).findByRole("tab", { name: "Preferencias de usuario" }));
+    await choose(await within(dialog).findByRole("combobox", { name: "Idioma" }), "English");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Aceptar" }));
+    await closed();
+    expect(storedUi()?.state.language).toBe("en");
+    expect(await screen.findByRole("menuitem", { name: "File" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Command line" })).toBeTruthy();
+  });
+
   it("only offers settings the engine's profile has", async () => {
     await start((e) => serveCommands(e, { options: () => PROFILE }));
     const dialog = await openDialog("Tools", /Options/, "Options");

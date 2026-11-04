@@ -59,20 +59,6 @@ for (const dialog of DIALOGS) {
   );
 }
 
-test.describe("Spanish", () => {
-  test.use({ locale: "es-ES" });
-  bug(
-    "QA2-010 the Spanish Keyboard Shortcuts dialog fits a phone held sideways (740x360)",
-    async ({ page }) => {
-      await openAt(page, DESKTOP);
-      await clickMenu(page, ["Herramientas", "Atajos de teclado..."]);
-      await dialogReady(page, /Atajos de teclado/);
-      await resizeTo(page, { width: 740, height: 360 });
-      expect(await dialogProblems(page)).toEqual([]);
-    },
-  );
-});
-
 // The contract per breakpoint: every dialog opened there is fully inside the viewport, or scrolls inside it
 // with its buttons reachable. `dialogsHold` marks the breakpoints where the current build already satisfies it.
 const SAMPLE = ["Layers", "Lineweight", "Keyboard Shortcuts", "Hatch", "Table Style"];

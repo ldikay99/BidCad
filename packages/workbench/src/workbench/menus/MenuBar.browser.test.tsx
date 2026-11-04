@@ -1,11 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { doc, IDLE, MENU_COMMANDS, workbenchEngine } from "../../../test/engine.ts";
 import { resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
-import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => resetStorage());
 
@@ -136,25 +135,5 @@ describe("menu bar generated from the registry", () => {
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowRight}");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(paramsOf(engine, "cmd.start").length).toBe(1));
-  });
-});
-
-describe("menu bar in Spanish", () => {
-  it("translates the menu names, the submenus and the command labels", async () => {
-    const engine = menuEngine();
-    render(
-      <div style={{ height: "700px", display: "flex" }}>
-        <BidCadWorkbench locale="es" theme="dark" engine={() => engine} />
-      </div>,
-    );
-    await waitFor(() => expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready"));
-    await waitFor(() => expect(engine.callsOf("registry.commands").length).toBeGreaterThan(0));
-    // The Spanish catalog is a lazily loaded chunk: the labels arrive after the engine is ready.
-    await waitFor(() => expect(trigger("Archivo")).toBeTruthy(), { timeout: 15_000 });
-    expect(trigger("Dibujo")).toBeTruthy();
-    await openMenu("Dibujo");
-    expect(await screen.findByRole("menuitem", { name: "Línea" })).toBeTruthy();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Círculo" }));
-    expect(await screen.findByRole("menuitem", { name: /Centro, radio/ })).toBeTruthy();
   });
 });

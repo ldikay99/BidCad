@@ -104,73 +104,41 @@ test("QA1-026 the dimension unit format list names no platform", async ({ page }
   await expect(page.getByRole("option", { name: "Windows desktop" })).toHaveCount(0);
 });
 
-test.describe("Spanish UI", () => {
+test("QA1-019 the dialogs named by the report do not clip their labels", async ({ page }) => {
+  await openWorkbench(page);
+  const dialogs = [
+    { menu: ["Tools", "Drafting Settings..."], title: "Drafting Settings" },
+    { menu: ["Format", "Units..."], title: "Drawing Units" },
+    { menu: ["Draw", "Hatch..."], title: "Hatch and Gradient" },
+  ];
+  for (const { menu, title } of dialogs) {
+    await clickMenu(page, menu);
+    const dialog = await dialogReady(page, title);
+    const clipped = await dialog.evaluate((root) =>
+      [...root.querySelectorAll("label, span, div")]
+        .filter(
+          (e) =>
+            e.children.length === 0 &&
+            e.scrollWidth > e.clientWidth + 1 &&
+            (e.textContent ?? "").trim() !== "",
+        )
+        .map((e) => e.textContent),
+    );
+    expect(clipped, title).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});
+
+test.describe("A browser set to another language", () => {
   test.use({ locale: "es-ES" });
 
-  test("QA1-026 the dimension unit format list is translated and neutral in Spanish", async ({ page }) => {
-    await openWorkbench(page);
-    await clickMenu(page, ["Formato", "Estilo de cota..."]);
-    const manager = await dialogReady(page, "Administrador de estilos de cota");
-    await manager.getByRole("button", { name: "Modificar…" }).click();
-    const editor = await dialogReady(page, "Modificar estilo de cota");
-    await editor.getByRole("tab", { name: "Unidades principales" }).click();
-    await editor.getByRole("combobox", { name: "Formato de unidades" }).first().click();
-    await expect(page.getByRole("option", { name: "Decimal (alternativo)", exact: true })).toBeVisible();
-    await expect(page.getByRole("option", { name: "Escritorio de Windows" })).toHaveCount(0);
-  });
-
-  test("QA1-011 every tool-set tab is translated in Spanish", async ({ page }) => {
-    await openWorkbench(page);
-    const tabs = page.getByRole("complementary", { name: "Conjuntos de herramientas" }).getByRole("tab");
-    await expect(tabs).toHaveCount(8);
-    const untranslated = (await tabs.allInnerTexts()).filter((name) =>
-      ["Annotate", "Blocks", "Utilities"].includes(name),
-    );
-    expect(untranslated).toEqual([]);
-  });
-
-  test("QA1-011 the Keyboard Shortcuts dialog lists translated command names in Spanish", async ({
+  test("QA1-007 a new drawing in a Spanish-region browser opens in English and starts in metric units", async ({
     page,
   }) => {
     await openWorkbench(page);
-    await clickMenu(page, ["Herramientas", "Atajos de teclado..."]);
-    const dialog = await dialogReady(page, "Atajos de teclado");
-    // Wait for the list itself (a row with a shortcut), so the negative check below cannot pass early.
-    await expect(dialog).toContainText("Ctrl+Z");
-    await expect(dialog).not.toContainText(
-      /(Select All|Copy with Base Point|Paste as Block|Isometric Plane|Group Selection)/,
-    );
-  });
-
-  test("QA1-019 Spanish dialogs named by the report do not clip their labels", async ({ page }) => {
-    await openWorkbench(page);
-    const dialogs = [
-      { menu: ["Herramientas", "Configuración de dibujo..."], title: "Configuración de dibujo" },
-      { menu: ["Formato", "Unidades..."], title: "Unidades de dibujo" },
-      { menu: ["Dibujo", "Sombreado..."], title: "Sombreado y degradado" },
-    ];
-    for (const { menu, title } of dialogs) {
-      await clickMenu(page, menu);
-      const dialog = await dialogReady(page, title);
-      const clipped = await dialog.evaluate((root) =>
-        [...root.querySelectorAll("label, span, div")]
-          .filter(
-            (e) =>
-              e.children.length === 0 &&
-              e.scrollWidth > e.clientWidth + 1 &&
-              (e.textContent ?? "").trim() !== "",
-          )
-          .map((e) => e.textContent),
-      );
-      expect(clipped, title).toEqual([]);
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-    }
-  });
-
-  test("QA1-007 a new drawing opened in a Spanish browser starts in metric units", async ({ page }) => {
-    await openWorkbench(page);
-    await expect(propertiesPalette(page)).toContainText("Unidades");
-    await expect(propertiesPalette(page)).not.toContainText("Pulgadas");
+    await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeVisible();
+    await expect(propertiesPalette(page)).toContainText("Units");
+    await expect(propertiesPalette(page)).not.toContainText("Inches");
   });
 });

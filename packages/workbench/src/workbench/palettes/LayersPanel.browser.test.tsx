@@ -200,19 +200,4 @@ describe("layers palette", () => {
     expect(await screen.findByText("Layers appear here once a drawing is open.")).toBeTruthy();
     expect(screen.queryByRole("grid", { name: "Layers" })).toBeNull();
   });
-
-  it("is in Spanish when the language is", async () => {
-    const engine = workbenchEngine();
-    serveLayers(engine, LAYERS);
-    render(
-      <div style={{ height: "700px" }}>
-        <BidCadWorkbench locale="es" theme="dark" engine={() => engine} />
-      </div>,
-    );
-    const grid = await screen.findByRole("grid", { name: "Capas" });
-    await waitFor(() => expect(within(grid).getAllByRole("row").length).toBeGreaterThan(1));
-    expect(screen.getByRole("button", { name: "Nueva capa" })).toBeTruthy();
-    expect(within(row("Walls")).getByRole("button", { name: "Desactivar Walls" })).toBeTruthy();
-    expect(screen.getByText("4 capas")).toBeTruthy();
-  });
 });

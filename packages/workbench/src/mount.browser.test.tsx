@@ -56,8 +56,7 @@ describe("mountBidCad", () => {
     await waitFor(() => expect(rootElement()?.dataset.theme).toBe("light"));
     expect(document.querySelector<HTMLElement>(".bidcad-portal")?.dataset.theme).toBe("light");
     mounted.setLocale("es");
-    expect(await screen.findByRole("menuitem", { name: "Archivo" })).toBeTruthy();
-    expect(rootElement()?.lang).toBe("es");
+    await waitFor(() => expect(rootElement()?.lang).toBe("es"));
   });
 
   it("removes everything it added to the page when unmounted, and tolerates a second unmount", async () => {

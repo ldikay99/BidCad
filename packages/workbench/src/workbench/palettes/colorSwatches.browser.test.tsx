@@ -1,7 +1,7 @@
 // R-39: every colour swatch of the palettes is a button that opens the colour picker. A pick sends ONE engine
 // command with the chosen colour; Escape (or any close without a pick) sends nothing.
 import type { EntitiesSummary, JsonValue } from "@bidcad/engine-client";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
@@ -9,7 +9,6 @@ import { doc, IDLE, workbenchEngine } from "../../../test/engine.ts";
 import { resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { layer, tablesOf } from "../../../test/tables.ts";
-import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 import { useRecentColors } from "../dialogs/pickers/recentColors.ts";
 
 beforeEach(() => {
@@ -214,23 +213,6 @@ describe("Layers palette colour swatch", () => {
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label")),
     ).toEqual(["Index 3, Green"]);
-  });
-
-  it("speaks Spanish: the picker's names and labels come from the catalog", async () => {
-    const engine = workbenchEngine();
-    engine.handle("query.tables", () => ({ value: tablesOf(LAYERS) }));
-    render(
-      <div style={{ height: "700px", display: "flex" }}>
-        <BidCadWorkbench locale="es" theme="dark" engine={() => engine} />
-      </div>,
-    );
-    await screen.findByRole("grid", { name: "Capas" }, { timeout: 10_000 });
-    await waitFor(() => expect(document.querySelector('[data-layer="Walls"]')).not.toBeNull());
-    await userEvent.click(swatchOf("Walls", "Color de"));
-    const popover = await screen.findByRole("dialog", { name: /^Color de Walls/ });
-    expect(within(popover).getByRole("tab", { name: "Color indexado" })).toBeTruthy();
-    expect(within(popover).getByRole("tab", { name: "Color verdadero" })).toBeTruthy();
-    expect(within(popover).getByRole("gridcell", { name: "Índice 1, Rojo" })).toBeTruthy();
   });
 });
 

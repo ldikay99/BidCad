@@ -47,7 +47,7 @@ test("QA2-003 opening many drawings scrolls the file tabs instead of widening th
   page,
 }) => {
   await openAt(page, LAPTOP);
-  const tabs = page.getByRole("tab", { name: /^(Drawing|Dibujo)\d+$/ });
+  const tabs = page.getByRole("tab", { name: /^Drawing\d+$/ });
   for (let n = 2; n <= 14; n++) {
     await clickMenu(page, ["File", "New Drawing (Metric)"]);
     await expect(tabs).toHaveCount(n);
@@ -136,9 +136,9 @@ for (const size of [PHONE, TABLET_PORTRAIT, ZOOM_200]) {
   }) => {
     await openAt(page, size);
     const opener = /^(palettes?|properties|layers|panels?|show (palettes?|properties|layers))$/i;
-    const properties = page.getByRole("region", { name: /^(Properties|Propiedades)$/ });
+    const properties = page.getByRole("region", { name: /^Properties$/ });
     expect(await reachable(page, properties, opener), "Properties palette").toBeNull();
-    const layers = page.getByRole("grid", { name: /^(Layers|Capas)$/ });
+    const layers = page.getByRole("grid", { name: /^Layers$/ });
     expect(await reachable(page, layers, opener), "Layers list").toBeNull();
   });
 }
@@ -183,7 +183,7 @@ test("QA2-018 the dynamic input bubble stays inside the canvas when the pointer 
 
 test("QA2-019 on a 2560x1440 display the command history stays a readable width", async ({ page }) => {
   await openAt(page, { width: 2560, height: 1440 });
-  const log = await rectOf(page.getByRole("log", { name: /^(Command history|Historial de comandos)$/ }));
+  const log = await rectOf(page.getByRole("log", { name: /^Command history$/ }));
   expect(log.width, "command history width").toBeLessThanOrEqual(960);
 });
 

@@ -94,14 +94,45 @@ test("theme toggle switches and persists across reloads, on the workbench root o
   expect(await readCanvas()).toBe(canvasBefore);
 });
 
-test("switches the interface to Spanish", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Change language" }).click();
-  await expect(page.locator(".bidcad-root:not(.bidcad-portal)")).toHaveAttribute("lang", "es");
-  // <html lang> belongs to the page, not to the workbench.
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByRole("menuitem", { name: "Archivo" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Línea de comandos" })).toBeVisible();
+// A Spanish browser still opens BidCad in English (R-43); Spanish is an optional language in Options.
+test.describe("language with a Spanish browser", () => {
+  test.use({ locale: "es-ES" });
+
+  test("opens in English, switches to Spanish in Options and back", async ({ page }) => {
+    const scope = page.locator(".bidcad-root:not(.bidcad-portal)");
+    await page.goto("/");
+    await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Command line" })).toBeVisible();
+    await expect(scope).toHaveAttribute("lang", "en");
+    await expect(page.getByTestId("canvas-host")).toHaveAttribute("data-engine", "ready", {
+      timeout: 30_000,
+    });
+
+    const openOptions = async (menu: string, item: string, title: string, tab: string) => {
+      await page.getByRole("menuitem", { name: menu, exact: true }).click();
+      await page.getByRole("menuitem", { name: item }).click();
+      const dialog = page.getByRole("dialog", { name: title });
+      await dialog.getByRole("tab", { name: tab }).click();
+      return dialog;
+    };
+
+    let dialog = await openOptions("Tools", "Options...", "Options", "User Preferences");
+    await dialog.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "Español" }).click();
+    await dialog.getByRole("button", { name: "OK" }).click();
+    await expect(scope).toHaveAttribute("lang", "es");
+    // <html lang> belongs to the page, not to the workbench.
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("menuitem", { name: "Archivo", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Línea de comandos" })).toBeVisible();
+
+    dialog = await openOptions("Herramientas", "Opciones...", "Opciones", "Preferencias de usuario");
+    await dialog.getByRole("combobox", { name: "Idioma" }).click();
+    await page.getByRole("option", { name: "English" }).click();
+    await dialog.getByRole("button", { name: "Aceptar" }).click();
+    await expect(scope).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeVisible();
+  });
 });
 
 test("shows the 404 page for unknown routes", async ({ page }) => {

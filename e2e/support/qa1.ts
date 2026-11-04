@@ -22,7 +22,7 @@ export async function clickMenu(page: Page, path: readonly string[]): Promise<vo
 /** The text of the command history (the floating command line's log). */
 export async function historyText(page: Page): Promise<string> {
   const lines = await page
-    .getByRole("log", { name: /Command history|Historial/ })
+    .getByRole("log", { name: /Command history/ })
     .locator("p")
     .allTextContents();
   return lines.join("\n").trim();
@@ -30,14 +30,14 @@ export async function historyText(page: Page): Promise<string> {
 
 /** The Properties palette region. */
 export function propertiesPalette(page: Page): Locator {
-  return page.getByRole("region", { name: /^(Properties|Propiedades)$/ });
+  return page.getByRole("region", { name: /^Properties$/ });
 }
 
 /** Waits for a dialog and for its engine-fed content ("Loading…" gone). */
 export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/^(Loading…|Cargando…)$/)).toHaveCount(0);
+  await expect(dialog.getByText(/^Loading…$/)).toHaveCount(0);
   return dialog;
 }
 

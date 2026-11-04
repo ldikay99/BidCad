@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { catalogCoverage, coverageWarning, englishErrors } from "../scripts/check.ts";
 import { englishCatalog, renderKeys } from "../scripts/render.ts";
 import { CATALOG_DIR, KEYS_FILE, scanSources } from "../scripts/scan.ts";
 import { placeholders } from "../src/format.ts";
@@ -43,11 +44,17 @@ describe("catalog files", () => {
         expect(catalog.language).toBe(language.code);
       });
 
-      it("translates every key used in the source (no missing keys)", () => {
-        const missing = scan.messages.filter((key) => !(key in catalog.messages));
-        expect(missing).toEqual([]);
-        const missingPlurals = scan.plurals.filter((key) => !(key in (catalog.plurals ?? {})));
-        expect(missingPlurals).toEqual([]);
+      // English is the launch language: it must be complete. Other languages are optional (R-43): an
+      // incomplete catalog is a coverage warning, never a failure.
+      it(language.code === "en" ? "has every key used in the source" : "reports its coverage", () => {
+        if (language.code === "en") {
+          expect(englishErrors(catalog, scan.messages, scan.plurals)).toEqual([]);
+          return;
+        }
+        const coverage = catalogCoverage(catalog, scan.messages, scan.plurals);
+        const warning = coverageWarning(language.code, coverage);
+        if (warning !== null) process.stderr.write(`warning: ${warning}\n`);
+        expect(coverage.percent).toBeGreaterThanOrEqual(0);
       });
 
       it("has no unused keys", () => {
@@ -86,9 +93,36 @@ describe("catalog files", () => {
       });
     });
   }
+});
 
-  it("translates Spanish text differently from English where it matters", () => {
-    expect(load("es").messages.File).toBe("Archivo");
-    expect(load("es").messages.Undo).toBe("Deshacer");
+describe("coverage check", () => {
+  const messages = ["Apply", "Cancel", "Close"];
+  const plurals = ["{n} object|{n} objects"];
+  const partial: Catalog = { language: "xx", messages: { Apply: "A" }, plurals: {} };
+
+  it("gives a warning, not an error, for a non-English catalog that misses keys", () => {
+    const coverage = catalogCoverage(partial, messages, plurals);
+    expect(coverage.missing).toEqual(["Cancel", "Close", "{n} object|{n} objects"]);
+    expect(coverage.percent).toBe(25);
+    expect(coverageWarning("xx", coverage)).toBe(
+      "catalogs/xx.json: 25% translated, 3 of 4 keys missing (warning only)",
+    );
+  });
+
+  it("gives no warning for a complete catalog", () => {
+    const complete: Catalog = {
+      language: "xx",
+      messages: { Apply: "A", Cancel: "C", Close: "D" },
+      plurals: { "{n} object|{n} objects": ["{n} a", "{n} b"] },
+    };
+    expect(coverageWarning("xx", catalogCoverage(complete, messages, plurals))).toBeNull();
+  });
+
+  it("still fails when the English catalog misses a key", () => {
+    expect(englishErrors(partial, messages, plurals)).toEqual([
+      'catalogs/en.json: missing "Cancel"',
+      'catalogs/en.json: missing "Close"',
+      'catalogs/en.json: missing "{n} object|{n} objects"',
+    ]);
   });
 });

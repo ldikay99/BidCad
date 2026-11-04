@@ -59,7 +59,7 @@ export const BREAKPOINTS: readonly Breakpoint[] = [
   { id: "zoom-200", label: "browser zoom 200 %", width: 720, height: 450, holds: true, dialogsHold: false },
 ];
 
-/** Opens the workbench (any UI language) at the given size, once the engine and its first drawing are ready. */
+/** Opens the workbench at the given size, once the engine and its first drawing are ready. */
 export async function openAt(page: Page, size: Size): Promise<void> {
   await page.setViewportSize({ width: size.width, height: size.height });
   await page.goto("/");
@@ -67,22 +67,20 @@ export async function openAt(page: Page, size: Size): Promise<void> {
   // The first drawing is a tab on wide screens and the name on the "Drawings" dropdown on narrow ones.
   await expect(
     page
-      .getByRole("tab", { name: /^(Drawing|Dibujo)\d+$/ })
-      .or(page.getByRole("button", { name: /^(Drawings|Dibujos)$/ }).filter({ hasText: /\d/ })),
+      .getByRole("tab", { name: /^Drawing\d+$/ })
+      .or(page.getByRole("button", { name: /^Drawings$/ }).filter({ hasText: /\d/ })),
   ).toBeVisible({ timeout: 20_000 });
   // The toolbars, menus and status bar fill in when the engine's command registry arrives; the layout is only
   // final after that (a measurement taken earlier reads a narrower shell). Undo exists once it has.
-  await expect(
-    page.getByText(/^(Waiting for the drawing engine…|Esperando al motor de dibujo…)$/),
-  ).toHaveCount(0, {
+  await expect(page.getByText(/^Waiting for the drawing engine…$/)).toHaveCount(0, {
     timeout: 20_000,
   });
-  await expect(page.getByRole("button", { name: /^(Undo|Deshacer)$/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /^Undo$/ })).toBeVisible({ timeout: 20_000 });
 }
 
-/** The command line, in either UI language. */
+/** The command line. */
 export function commandInput(page: Page): Locator {
-  return page.getByRole("textbox", { name: /^(Command line|Línea de comandos)$/ });
+  return page.getByRole("textbox", { name: /^Command line$/ });
 }
 
 export interface Rect {
@@ -186,7 +184,7 @@ export async function drawableCanvas(page: Page): Promise<{ width: number; heigh
   const size = viewportOf(page);
   const host = await rectOf(canvasHost(page));
   const input = await rectOf(commandInput(page));
-  const history = page.getByRole("log", { name: /^(Command history|Historial de comandos)$/ });
+  const history = page.getByRole("log", { name: /^Command history$/ });
   const historyTop = (await history.count()) > 0 ? (await rectOf(history.first())).y : input.y;
   const panelTop = Math.min(historyTop, input.y);
   const bottom = Math.min(host.bottom, size.height, Math.max(host.y, panelTop));
@@ -289,7 +287,7 @@ export const DIALOG_LOADING_TIMEOUT_MS = 30_000;
 export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/^(Loading…|Cargando…)$/)).toHaveCount(0, {
+  await expect(dialog.getByText(/^Loading…$/)).toHaveCount(0, {
     timeout: DIALOG_LOADING_TIMEOUT_MS,
   });
   return dialog;
@@ -344,9 +342,9 @@ export async function closeDialogs(page: Page): Promise<void> {
  * drawer (below 1100 px) it opens the drawer to read it and closes it again, so the canvas is free to tap.
  */
 export async function expectPropertiesText(page: Page, text: string): Promise<void> {
-  const region = page.getByRole("region", { name: /^(Properties|Propiedades)$/ });
+  const region = page.getByRole("region", { name: /^Properties$/ });
   if ((await region.count()) === 0) {
-    await page.getByRole("button", { name: /^(Properties|Propiedades)$/ }).click();
+    await page.getByRole("button", { name: /^Properties$/ }).click();
     await expect(region).toContainText(text);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);

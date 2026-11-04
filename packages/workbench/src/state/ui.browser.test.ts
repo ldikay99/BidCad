@@ -72,10 +72,18 @@ describe("ui store", () => {
     );
     expect(createUiStore().getState()).toMatchObject({
       theme: "light",
-      language: "auto",
+      language: "en",
       dockWidth: LAYOUT_LIMITS.dockWidth.max,
       toolSetsWidth: LAYOUT_LIMITS.toolSetsWidth.initial,
     });
+  });
+
+  it("opens in English by default and keeps a stored language choice", () => {
+    expect(createUiStore().getState().language).toBe("en");
+    for (const language of ["es", "auto"] as const) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, state: { language } }));
+      expect(createUiStore().getState().language).toBe(language);
+    }
   });
 
   it("lets the values chosen by the host win over the stored ones", () => {

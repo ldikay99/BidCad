@@ -45,9 +45,9 @@ describe("first drawing setup", () => {
     expect(newCalls(engine)).toEqual([{ id: "new", params: { startup: true, locale: "es-MX" } }]);
   });
 
-  it("follows the interface language over the browser's own", async () => {
+  it("gives the Spanish interface the region of the browser's own locale", async () => {
     const engine = await mount("es", "en-US");
-    expect(newCalls(engine)).toEqual([{ id: "new", params: { startup: true, locale: "es" } }]);
+    expect(newCalls(engine)).toEqual([{ id: "new", params: { startup: true, locale: "es-US" } }]);
   });
 
   it("does nothing for an English interface in a US browser", async () => {
@@ -55,8 +55,8 @@ describe("first drawing setup", () => {
     expect(newCalls(engine)).toEqual([]);
   });
 
-  it("does not let a Spanish browser change an English interface", async () => {
+  it("sets an English interface in a Spanish-region browser up in metric units", async () => {
     const engine = await mount("en", "es-ES");
-    expect(newCalls(engine)).toEqual([]);
+    expect(newCalls(engine)).toEqual([{ id: "new", params: { startup: true, locale: "en-ES" } }]);
   });
 });

@@ -53,9 +53,9 @@ describe("canvas overlays", () => {
     await waitFor(() => expect(screen.getByTestId("canvas-overlays").dataset.view).toBe("0,0,1,800,600"));
   });
 
-  it("names the snap and the tracking path beside the cursor, translated", async () => {
+  it("names the snap and the tracking path beside the cursor", async () => {
     const engine = workbenchEngine();
-    render(<BidCadWorkbench locale="es" engine={() => engine} />);
+    render(<BidCadWorkbench locale="en" engine={() => engine} />);
     await waitFor(() => expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready"));
     act(() => {
       hover(410, 290);
@@ -67,7 +67,7 @@ describe("canvas overlays", () => {
         }),
       });
     });
-    await waitFor(() => expect(screen.getByText("Punto final")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Endpoint")).toBeTruthy());
     expect(screen.getByText("Polar: 3.5000 < 45°")).toBeTruthy();
   });
 

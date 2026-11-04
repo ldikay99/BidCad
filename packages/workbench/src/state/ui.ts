@@ -6,7 +6,7 @@ import { createStore } from "zustand/vanilla";
 
 /** `system` follows the operating system; the default is `dark`. */
 export type ThemePreference = "system" | "dark" | "light";
-/** `auto` picks from the browser's preferred languages. */
+/** English is the default; `auto` follows the browser's preferred languages (a person's choice in Options). */
 export type LanguagePreference = "auto" | LanguageCode;
 /** Interface scale: the standard size, 125 %, 150 %, or `auto` (125 % on displays from 1920 px wide). */
 export type UiScale = "100" | "125" | "150" | "auto";
@@ -60,7 +60,7 @@ export interface UiState extends UiData {
 
 export const UI_DEFAULTS: UiData = {
   theme: "dark",
-  language: "auto",
+  language: "en",
   toolSetsWidth: LAYOUT_LIMITS.toolSetsWidth.initial,
   dockWidth: LAYOUT_LIMITS.dockWidth.initial,
   layersHeight: LAYOUT_LIMITS.layersHeight.initial,

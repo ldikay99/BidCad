@@ -8,13 +8,17 @@ describe("startupLocale", () => {
     expect(startupLocale("es", "ES_es")).toBe("ES_es");
   });
 
-  it("uses the interface language alone when the browser speaks another one", () => {
-    expect(startupLocale("es", "en-US")).toBe("es");
-    expect(startupLocale("en", "es-ES")).toBe("en");
+  it("takes only the region of a browser that speaks another language than the interface", () => {
+    expect(startupLocale("en", "es-ES")).toBe("en-ES");
+    expect(startupLocale("en", "es-419")).toBe("en-419");
+    expect(startupLocale("en", "zh-Hant-TW")).toBe("en-TW");
+    expect(startupLocale("es", "en-US")).toBe("es-US");
   });
 
-  it("falls back to the language when the browser gives no locale", () => {
+  it("falls back to the language when the browser gives no locale or no region", () => {
+    expect(startupLocale("en", "")).toBe("en");
     expect(startupLocale("es", "")).toBe("es");
+    expect(startupLocale("en", "es")).toBe("en");
   });
 });
 
@@ -29,5 +33,6 @@ describe("needsStartupSetup", () => {
     expect(needsStartupSetup("es")).toBe(true);
     expect(needsStartupSetup("es-ES")).toBe(true);
     expect(needsStartupSetup("en-GB")).toBe(true);
+    expect(needsStartupSetup("en-ES")).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../test/styles.ts";
 import { workbenchEngine } from "../../test/engine.ts";
 import { resetStorage, storedUi } from "../../test/helpers.ts";
@@ -8,6 +8,7 @@ import { BidCadWorkbench, type BidCadWorkbenchProps } from "../BidCadWorkbench.t
 import { LAYOUT_LIMITS, STORAGE_KEY } from "../state/ui.ts";
 
 beforeEach(() => resetStorage());
+afterEach(() => vi.restoreAllMocks());
 
 function renderWorkbench(props: BidCadWorkbenchProps = { locale: "en" }) {
   return render(<BidCadWorkbench engine={() => workbenchEngine()} {...props} />);
@@ -181,24 +182,14 @@ describe("Workbench appearance", () => {
     expect(root()?.dataset.theme).toBe("light");
   });
 
-  it("switches to Spanish, loads the catalog lazily and sets lang on the root, not on <html>", async () => {
+  it("is English whatever the browser language, with lang on the root and not on <html>", () => {
     const htmlLang = document.documentElement.lang;
-    renderWorkbench();
-    await userEvent.click(screen.getByRole("button", { name: "Change language" }));
-    expect(await screen.findByRole("menuitem", { name: "Archivo" })).toBeTruthy();
-    expect(root()?.lang).toBe("es");
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["es-ES", "es"]);
+    vi.spyOn(navigator, "language", "get").mockReturnValue("es-ES");
+    render(<BidCadWorkbench engine={() => workbenchEngine()} />);
+    expect(root()?.lang).toBe("en");
     expect(document.documentElement.lang).toBe(htmlLang);
-    expect(screen.getByRole("status", { name: "Coordenadas del cursor" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Línea de comandos" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Propiedades" }).textContent).toContain(
-      "0 objetos seleccionados",
-    );
-    expect(document.body.textContent).not.toMatch(/\{[a-z]+\}/);
-  });
-
-  it("falls back to English text while a catalog is not loaded", () => {
-    renderWorkbench({ locale: "es" });
-    expect(screen.getByRole("menuitem", { name: /^(File|Archivo)$/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "File" })).toBeTruthy();
   });
 
   it("renders menus into a portal container that carries the scope and the theme", async () => {
