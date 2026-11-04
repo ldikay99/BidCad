@@ -90,6 +90,10 @@
 
 ---
 
+## 15. Product language (recorded 2026-11-04)
+
+- **R-43** · 2026-11-04 · **BidCad is an English product for a foreign market.** Everything the user or an AI sees is English: UI, commands, prompts, messages, errors, API/MCP/CLI responses, sample drawings, templates, docs for users, validations and tests. The interface opens in English whatever the browser language. Translations are integrated later as optional languages; until then no task spends time on them and no check requires a non-English catalog to be complete. Existing Spanish-named identifiers in code are left as they are (renaming them is not worth the churn); new code is English. Conversations with the owner stay in Spanish.
+
 ## Derived operating rules (from the above, binding)
 
 - **D-01** (from R-13) · The model table in `plan.md` §8.1 is binding; a task harder than its class is re-dispatched to a stronger model, never silently continued.
