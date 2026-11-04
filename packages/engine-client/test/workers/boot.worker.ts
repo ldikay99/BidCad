@@ -1,6 +1,6 @@
 // A stand-in engine worker for startup tests, chosen by the query of its URL:
 // - `?mode=silent`: never answers (a worker that hangs before the engine can talk);
-// - `?mode=slow&ms=N`: reports the `wasm` phase every 100 ms for N ms (a compile on a starved CPU),
+// - `?mode=slow&ms=N`: reports the `wasm` phase every 50 ms for N ms (a compile on a starved CPU),
 //   then says it is ready (it answers no request: the tests only start it);
 // - `?mode=endless`: reports the `wasm` phase forever (a start that progresses but never ends).
 import { PROTOCOL_VERSION, type WorkerMessage } from "@bidcad/protocol";
@@ -24,7 +24,7 @@ function report(): void {
 scope.onmessage = () => {
   if (mode === "silent") return;
   report();
-  const beat = setInterval(report, 100);
+  const beat = setInterval(report, 50);
   if (mode === "endless") return;
   setTimeout(
     () => {

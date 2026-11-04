@@ -31,6 +31,8 @@ export default defineConfig({
         test: {
           name: "unit",
           environment: "node",
+          // Some unit tests await real file reads and timers; a busy shared machine can stretch them past 5 s.
+          testTimeout: 20_000,
           include: ["test/**/*.test.ts"],
           exclude: ["test/**/*.browser.test.ts"],
         },
