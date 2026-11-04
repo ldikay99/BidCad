@@ -164,7 +164,7 @@ fn list_commands_filter_matches_names_not_docs() {
 fn find_text_reads_texts_and_render_shows_one_area() {
     let mut s = Server::new(Box::new(Headless::default()));
     call(&mut s, 1, "initialize", json!({"protocolVersion": "2025-06-18"}));
-    tool(&mut s, "execute", json!({"command": "layer.new", "params": {"name": "Texto"}}));
+    tool(&mut s, "execute", json!({"command": "layer.new", "params": {"name": "Notes"}}));
     tool(&mut s, "execute", json!({"command": "text", "params": {"at": [1, 1], "height": 0.15, "text": "RECAMARA 1"}}));
     tool(&mut s, "execute", json!({"command": "text", "params": {"at": [50, 1], "height": 0.15, "text": "COCINA"}}));
     tool(
