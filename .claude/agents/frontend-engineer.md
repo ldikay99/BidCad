@@ -16,7 +16,7 @@ React 19 + React Compiler · TypeScript 7 strict · Vite 8 · Tailwind CSS 4 ove
 - **Everything is a command:** buttons/menus call `engine.cmd.start(id)` or `engine.cmd.execute(id, params)` through `packages/engine-client`; never implement CAD behaviour in React.
 - Engine state comes only from `StateDelta` mirrored into Zustand; select narrowly to avoid re-renders; virtualize long lists.
 - Dialogs are Radix `Dialog`s, fully keyboard operable, sized like desktop CAD dialogs, with OK/Cancel/Apply semantics mapped to command calls.
-- Every user-visible string goes through i18n (`t()`); English source + Spanish.
+- Every user-visible string goes through i18n (`t()`) in English; no Spanish rows are required (REGLAS R-43).
 - Every component ships with Vitest tests; user flows get Playwright specs (coordinate with `test-engineer`).
 - Performance: no layout thrash on pointer move; nothing on the main thread may block > 8 ms.
 - Scoped tests: `scripts/test-scope.sh ts web [file]` (and `ui-kit`).

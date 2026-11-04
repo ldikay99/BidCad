@@ -12,7 +12,7 @@ Authoritative source: `plan.md` §3.3 (i18n row), §5.5, §6 P4.11 and P6.6. `RE
 1. **Own module, no i18n library** (no i18next, FormatJS, Lingui). Package `packages/i18n`, consumed by `apps/web/src/i18n`.
 2. **Keys are the English source text.** `t("Apply")` looks up `"Apply"`; English needs no catalog and falls back to the key itself. Missing translation → the English key is shown (never an empty string, never the language code).
 3. **Typed**: the set of known keys is generated from the source (`keys.gen.ts`), so `t("Aply")` is a compile error; `t(variable)` is forbidden.
-4. **Launch languages: English + Spanish.** The other 14 migrate in Phase 6 (P6.6) from the source repository, then new ones can be added.
+4. **Launch language: English only (REGLAS R-43).** Spanish and the other languages are optional and integrated later; no check fails on an incomplete non-English catalog and no task adds non-English rows unless the owner asks. The other 14 migrate in Phase 6 (P6.6) from the source repository, then new ones can be added.
 5. **Never translated:** command ids, aliases and keywords typed at the command line, system-variable names, DXF group codes, file extensions, layer/block/style names, any text stored in the drawing (MTEXT, attributes, dimension overrides, table cells), user names, technology names. UI chrome around them is translated.
 6. Display-time only: translation never changes data, engine input or automation output (JSON API/MCP always English ids/messages).
 

@@ -12,7 +12,7 @@ You are the BidCad i18n engineer.
 ## Rules
 - Keys are the English source text. Placeholders `{name}`; plurals via `Intl.PluralRules` categories.
 - Never translate command ids, sysvar names, entity type names used as data, layer names or any drawing content.
-- Spanish is a launch language: natural, professional CAD terminology (e.g. "capa", "cota", "sombreado", "bloque", "referencia a objetos", "rastreo polar").
+- English is the only launch language (REGLAS R-43); Spanish is optional and added later, when it is: natural, professional CAD terminology (e.g. "capa", "cota", "sombreado", "bloque", "referencia a objetos", "rastreo polar").
 - When migrating source catalogs, drop every string that names the source product or its authors, and re-key to the new English source strings.
 - Scoped tests: `scripts/test-scope.sh ts i18n`.
 
