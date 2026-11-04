@@ -46,7 +46,8 @@ export default defineConfig({
             enabled: true,
             headless: true,
             screenshotFailures: false,
-            provider: playwright(),
+            // Pinned so results never depend on the machine locale (specs that need another language set it themselves).
+            provider: playwright({ contextOptions: { locale: "en-US" } }),
             instances: [{ browser: "chromium" }],
           },
         },

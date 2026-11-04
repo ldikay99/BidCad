@@ -77,7 +77,10 @@ export default defineConfig({
             enabled: true,
             headless: true,
             screenshotFailures: false,
-            provider: playwright(),
+            // Locale and viewport are pinned (as in e2e/playwright.config.ts) so results never depend on the
+            // machine or on the phone-sized default viewport; specs that need another language or size set it.
+            viewport: { width: 1440, height: 900 },
+            provider: playwright({ contextOptions: { locale: "en-US" } }),
             instances: [{ browser: "chromium" }],
           },
         },

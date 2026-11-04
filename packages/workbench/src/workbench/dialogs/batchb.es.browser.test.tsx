@@ -10,6 +10,12 @@ import { workbenchEngine } from "../../../test/engine.ts";
 import { resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
+/**
+ * A Spanish interface sets up the untouched first drawing for its region when the engine is ready (the
+ * browser locale is pinned to en-US in the test setup, so the interface language gives the locale).
+ */
+const STARTUP = { id: "new", params: { startup: true, locale: "es" } };
+
 beforeEach(() => {
   resetStorage();
   resetShortcuts();
@@ -45,13 +51,14 @@ describe("batch B dialogs in Spanish", () => {
     });
     const dialog = await openDialog("Edición", "Selección rápida...", "Selección rápida");
     await userEvent.click(within(dialog).getByRole("combobox", { name: "Tipo de objeto" }));
-    await userEvent.click(await screen.findByRole("option", { name: "Circle (2)" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Círculo (2)" }));
     await userEvent.click(
       within(dialog).getByRole("radio", { name: "Excluir del nuevo conjunto de selección" }),
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Aceptar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(batchWrites(engine)).toEqual([
+      STARTUP,
       { id: "qselect", params: { applyTo: "drawing", mode: "exclude", type: "Circle" } },
     ]);
   });

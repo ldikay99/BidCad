@@ -11,6 +11,12 @@ import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => resetStorage());
 
+/**
+ * A Spanish interface sets up the untouched first drawing for its region when the engine is ready (the
+ * browser locale is pinned to en-US in the test setup, so the interface language gives the locale).
+ */
+const STARTUP = { id: "new", params: { startup: true, locale: "es" } };
+
 async function start() {
   const engine = workbenchEngine({ commands: [...DIALOG_REGISTRY, command("erase", "Erase")] });
   serveCommands(engine, { units: () => ({}), setvar: () => ({}) });
@@ -41,6 +47,7 @@ describe("in Spanish", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Aceptar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(writes(engine)).toEqual([
+      STARTUP,
       { id: "units", params: { lunits: 2, luprec: 2, aunits: 0, auprec: 0, insunits: 4 } },
     ]);
   });

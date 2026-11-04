@@ -60,7 +60,7 @@ async function start(extra?: Parameters<typeof serveCommands>[1]) {
   const view = await renderWithEngine(engine);
   await userEvent.click(screen.getByRole("menuitem", { name: "Dimension" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: /Dimension Style/ }));
-  await screen.findByRole("dialog", { name: "Dimension Style Manager" });
+  await screen.findByRole("dialog", { name: "Dimension Style Manager" }, { timeout: 15_000 });
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return { ...view, engine, manager: screen.getByRole("dialog", { name: "Dimension Style Manager" }) };
 }

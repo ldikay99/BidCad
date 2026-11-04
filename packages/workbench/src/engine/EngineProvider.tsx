@@ -1,12 +1,14 @@
 import { createEngine } from "@bidcad/engine-client";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { type HostBridge, isLocalHost } from "../host/index.ts";
+import { useLanguage } from "../i18n/index.ts";
 import type { LaunchBuffer } from "../launch.ts";
 import type { RecentEntry } from "../recent/model.ts";
 import type { CursorState } from "./cursor.ts";
 import { FileActions } from "./files.ts";
 import { type EngineFactory, EngineSession } from "./session.ts";
+import { needsStartupSetup, startupLocale } from "./startup.ts";
 import type { EngineState } from "./store.ts";
 
 interface WorkbenchEngine {
@@ -25,6 +27,11 @@ export interface EngineProviderProps {
   factory?: EngineFactory | undefined;
   /** Files the installed app was launched with (standalone shell only). */
   launch?: LaunchBuffer | undefined;
+  /**
+   * The browser's locale, for the region of the first drawing's units (`en-GB` is metric). Default:
+   * `navigator.language`; tests and hosts inject it.
+   */
+  browserLocale?: string | undefined;
   children: ReactNode;
 }
 
@@ -33,12 +40,19 @@ export interface EngineProviderProps {
  * mirrored into stores that belong to this workbench only (several workbenches on a page never share
  * state). The host bridge is read once too: remount (`key`) to switch hosts.
  */
-export function EngineProvider({ host, factory, launch, children }: EngineProviderProps) {
+export function EngineProvider({ host, factory, launch, browserLocale, children }: EngineProviderProps) {
   const [value] = useState<WorkbenchEngine>(() => {
     const session = new EngineSession(host, isLocalHost(host));
     return { session, files: new FileActions(session) };
   });
   const [create] = useState<EngineFactory>(() => factory ?? defaultEngineFactory);
+  // The locale of the first drawing follows the interface language; the engine reads it when it is ready.
+  const language = useLanguage();
+  const locale = startupLocale(language, browserLocale ?? navigator.language);
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   useEffect(() => {
     const { session, files } = value;
@@ -46,10 +60,11 @@ export function EngineProvider({ host, factory, launch, children }: EngineProvid
     session.callbacks = {
       onDeliver: (event) => void files.deliver(event),
       onReady: () => {
-        // The engine's first drawing is in inches (en-US); any other browser locale lets the engine
-        // set up that untouched drawing in the units of the person's region (metric for es-ES).
-        const locale = navigator.language;
-        if (!/^en(-US)?$/i.test(locale)) void session.executeCommand("new", { startup: true, locale });
+        // The engine's first drawing is in inches (en-US); any other locale lets the engine set up that
+        // untouched drawing in the units of the person's region (metric for es-ES).
+        const startup = localeRef.current;
+        if (needsStartupSetup(startup))
+          void session.executeCommand("new", { startup: true, locale: startup });
         if (!session.localFiles) void files.loadFromHost();
         // Files the operating system launched the app with open once the engine can take them.
         else if (launch !== undefined)
