@@ -110,7 +110,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [ ] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus)
 - [ ] P6.4 Local fonts, user font upload, SHX reader — `file-formats-engineer` (opus)
 - [x] P6.5 PWA (offline shell, install, file handling, background sync) — `frontend-engineer` (sonnet) · done 2026-10-22
-- [~] P6.6 Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku) · part 1 (translation memory) merged; part 2 = catalogs per language when UI strings stabilize
+- [-] P6.6 (paused until the end of the project, owner 2026-11-04) Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku) · part 1 (translation memory) merged; part 2 = catalogs per language when UI strings stabilize
 - [ ] P6.7 DXF round-trip corpus + hostile-input property tests — `test-engineer` (sonnet)
 
 ## Phase 7 — Backend platform (headless, host-integrated, no accounts)

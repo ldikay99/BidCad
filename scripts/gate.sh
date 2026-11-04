@@ -3,21 +3,25 @@
 # Stages run in order and stop at the first failure. Stages whose project parts do not exist yet print
 # "SKIP (not present yet)"; nothing passes silently.
 #
-# Usage: bash scripts/gate.sh [--from <stage>] [--only <stage>] [--no-e2e] [--help]
+# Usage: bash scripts/gate.sh [--from <stage>] [--only <stage>] [--no-e2e] [--browsers chromium|all] [--full] [--help]
 # Stages: fmt clippy test wasm xtask supply ts build e2e cleanup
+# E2E runs Chromium by default; --browsers all (or BIDCAD_GATE_BROWSERS=all) adds Firefox and WebKit (REGLAS D-17).
+# fmt/clippy/nextest are skipped when no Rust input changed since the last green gate; --full forces them.
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
-FROM="" ONLY="" NO_E2E=0
+FROM="" ONLY="" NO_E2E=0 FULL=0 BROWSERS="${BIDCAD_GATE_BROWSERS:-chromium}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --from) FROM="${2:?}"; shift 2 ;;
     --only) ONLY="${2:?}"; shift 2 ;;
     --no-e2e) NO_E2E=1; shift ;;
+    --browsers) BROWSERS="${2:?}"; shift 2 ;;
+    --full) FULL=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -53,17 +57,30 @@ run() { # run <label> <cmd...>
   if "$@" 2>&1 | tee -a "$LOG"; then return 0; else
     printf '\n\033[31m✗ GATE FAILED at: %s\033[0m (log: %s)\n' "$label" "$LOG"; exit 1; fi
 }
+# Last green gate: "<sha> <browsers>". Rust stages are skipped when no Rust input changed since that commit.
+LAST_GREEN_FILE="$HOME/.cache/bidcad/gate-last-green"
+RUST_INPUTS=(crates xtask Cargo.toml Cargo.lock deny.toml rust-toolchain.toml .cargo)
+rust_unchanged() {
+  [[ $FULL -eq 0 && -f "$LAST_GREEN_FILE" ]] || return 1
+  local sha; sha="$(awk '{print $1}' "$LAST_GREEN_FILE")"
+  git cat-file -e "$sha^{commit}" 2>/dev/null || return 1
+  git diff --quiet "$sha" -- "${RUST_INPUTS[@]}" 2>/dev/null
+}
+skip_unchanged() { printf '\n\033[33m○ SKIP %s (no Rust change since green %s)\033[0m\n' "$1" "$(cut -c1-9 "$LAST_GREEN_FILE")" | tee -a "$LOG"; SUMMARY+=("SKIP  $1 (unchanged since last green)"); }
 skip() { printf '\n\033[33m○ SKIP %s (not present yet)\033[0m\n' "$1" | tee -a "$LOG"; SUMMARY+=("SKIP  $1"); }
 ok()   { SUMMARY+=("PASS  $1"); }
 
 stage_fmt() {
+  if has_rust && rust_unchanged; then skip_unchanged fmt; return; fi
   if has_rust; then run "cargo fmt" cargo fmt --all -- --check; ok fmt; else skip "fmt (no Rust workspace)"; fi
 }
 stage_clippy() {
+  if has_rust && rust_unchanged; then skip_unchanged clippy; return; fi
   if has_rust; then run "cargo clippy" cargo clippy --workspace --all-targets --locked -- -D warnings; ok clippy
   else skip "clippy (no Rust workspace)"; fi
 }
 stage_test() {
+  if has_rust && rust_unchanged; then skip_unchanged test; return; fi
   if has_rust; then run "cargo nextest" cargo nextest run --workspace --locked --no-fail-fast --test-threads 2; ok test
   else skip "test (no Rust workspace)"; fi
 }
@@ -105,10 +122,16 @@ stage_ts() {
 stage_build() {
   if has_web; then run "workbench lib build" pnpm --filter @bidcad/workbench build; run "web build" pnpm --filter web build; ok build; else skip "build (no apps/web)"; fi
 }
+E2E_PROJECTS=()
+case "$BROWSERS" in
+  all) ;;
+  chromium) E2E_PROJECTS=(--project chromium) ;;
+  *) echo "unknown --browsers value: $BROWSERS (chromium|all)" >&2; exit 2 ;;
+esac
 stage_e2e() {
   if [[ $NO_E2E -eq 1 ]]; then skip "e2e (--no-e2e requested)"; return; fi
   if has_e2e; then # Hard backstop: a browser that never closes must fail the gate, not hang it (seen once in WebKit teardown).
-    run "playwright" timeout --kill-after=60s "${BIDCAD_E2E_TIMEOUT:-150m}" pnpm --filter e2e exec playwright test --workers 1; ok e2e; else skip "e2e (no e2e/playwright.config.ts)"; fi
+    run "playwright" timeout --kill-after=60s "${BIDCAD_E2E_TIMEOUT:-150m}" pnpm --filter e2e exec playwright test --workers 1 "${E2E_PROJECTS[@]}"; ok "e2e ($BROWSERS)"; else skip "e2e (no e2e/playwright.config.ts)"; fi
 }
 stage_cleanup() { run "cleanup --gate" bash "$ROOT/scripts/cleanup.sh" --gate; ok cleanup; }
 
@@ -123,3 +146,7 @@ done
 printf '\n\033[1mGate summary\033[0m\n' | tee -a "$LOG"
 printf '  %s\n' "${SUMMARY[@]}" | tee -a "$LOG"
 printf '\n\033[32m✓ GATE GREEN\033[0m\n' | tee -a "$LOG"
+# Remember this commit as green only for a whole run on a clean tree (a partial run proves less).
+if [[ -z "$FROM" && -z "$ONLY" && -z "$(git status --porcelain)" ]]; then
+  mkdir -p "$(dirname "$LAST_GREEN_FILE")"; echo "$(git rev-parse HEAD) $BROWSERS" > "$LAST_GREEN_FILE"
+fi
