@@ -127,7 +127,9 @@ test.describe("Spanish UI", () => {
     expect(untranslated).toEqual([]);
   });
 
-  test("QA1-011 the Keyboard Shortcuts dialog lists translated command names in Spanish", async ({ page }) => {
+  test("QA1-011 the Keyboard Shortcuts dialog lists translated command names in Spanish", async ({
+    page,
+  }) => {
     await openWorkbench(page);
     await clickMenu(page, ["Herramientas", "Atajos de teclado..."]);
     const dialog = await dialogReady(page, "Atajos de teclado");
