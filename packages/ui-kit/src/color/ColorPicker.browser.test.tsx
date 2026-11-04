@@ -564,36 +564,17 @@ describe("ColorPicker: eyedropper, cancel, native controls", () => {
   });
 
   it("opens fast: mounting the picker is cheap, and choosing a colour touches only a few nodes", async () => {
-    const times: number[] = [];
-    for (let i = 0; i < 9; i += 1) {
-      const start = performance.now();
-      const view = render(
-        <ResponsiveHarness>
-          <ColorPicker value={indexColor(7)} recent={[indexColor(1), indexColor(2)]} />
-        </ResponsiveHarness>,
-      );
-      times.push(performance.now() - start);
-      view.unmount();
-    }
-    // Development build on a shared machine: the budget is a regression guard (a production build is several times
-    // faster). It is 40 ms on an idle machine and scales with a calibration render of 256 plain cells measured in the
-    // same moment, so a loaded machine slows both and only a real regression in the picker fails it.
-    const calibration: number[] = [];
-    for (let i = 0; i < 9; i += 1) {
-      const start = performance.now();
-      const view = render(
-        <div>
-          {CALIBRATION_CELLS.map((cell) => (
-            <span key={cell} data-n={cell} />
-          ))}
-        </div>,
-      );
-      calibration.push(performance.now() - start);
-      view.unmount();
-    }
-    const budget = Math.max(40, Math.min(...calibration) * 8);
-    const measured = `picker ${Math.min(...times).toFixed(1)} ms, calibration ${Math.min(...calibration).toFixed(1)} ms`;
-    expect(Math.min(...times), measured).toBeLessThan(budget);
+    // Structural guards only: wall-clock budgets are measured by the performance suite on a quiet machine (TAREAS Q.15),
+    // because a timing assertion here fails whenever the shared machine is busy. Mounting cost follows the number of
+    // elements the picker creates, so that number is bounded.
+    const view = render(
+      <ResponsiveHarness>
+        <ColorPicker value={indexColor(7)} recent={[indexColor(1), indexColor(2)]} />
+      </ResponsiveHarness>,
+    );
+    const elements = view.container.querySelectorAll("*").length;
+    expect(elements, `${elements} elements`).toBeLessThan(MAX_PICKER_ELEMENTS);
+    view.unmount();
 
     render(<Controlled initial={indexColor(1)} />);
     const grid = screen.getByRole("grid", { name: "Index colours" });
@@ -609,8 +590,8 @@ describe("ColorPicker: eyedropper, cancel, native controls", () => {
   });
 });
 
-/** Ids of the plain cells rendered to calibrate the mount budget against the machine's current speed. */
-const CALIBRATION_CELLS = Array.from({ length: 256 }, (_, n) => `cell-${n}`);
+/** Upper bound on the elements one picker mounts (the 255-colour index grid plus controls), with headroom. */
+const MAX_PICKER_ELEMENTS = 360;
 
 function SwatchHarness({
   spy,
