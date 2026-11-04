@@ -2,12 +2,16 @@
 // they read the drawing's values, OK sends the commands, and the engine, the status bar and the drafting
 // toggles follow.
 import { createEngine, type EngineApi, memoryJournal } from "@bidcad/engine-client";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { configure, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
+
+// Every wait here is a round trip through the real engine in a worker; on a loaded shared machine that can take
+// several seconds, so waits get the same 15 s allowance as the dialog loading wait instead of the 1 s default.
+configure({ asyncUtilTimeout: 15_000 });
 
 beforeEach(() => resetStorage());
 

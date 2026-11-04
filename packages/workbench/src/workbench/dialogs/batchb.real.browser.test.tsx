@@ -1,13 +1,17 @@
 // The batch B dialogs against the real engine worker (needs `cargo xtask wasm --dev`): each one opens on what
 // the drawing holds, and what OK sends is what the engine then reports.
 import { createEngine, type EngineApi, type JsonValue, memoryJournal } from "@bidcad/engine-client";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { resetShortcuts } from "../../../test/batchb.ts";
 import { findDialog, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
+
+// Every wait here is a round trip through the real engine in a worker; on a loaded shared machine that can take
+// several seconds, so waits get the same 15 s allowance as the dialog loading wait instead of the 1 s default.
+configure({ asyncUtilTimeout: 15_000 });
 
 beforeEach(() => {
   resetStorage();

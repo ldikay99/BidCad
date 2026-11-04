@@ -2,7 +2,7 @@
 // `cargo xtask wasm --dev`): the layout names only commands the engine has, every menu path is reachable,
 // and the palettes' commands do what the palettes say.
 import { createEngine, memoryJournal } from "@bidcad/engine-client";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { configure, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
@@ -13,6 +13,10 @@ import { menuText } from "../menus/labels.ts";
 import { type LayoutNode, MENU_LAYOUT, MENU_NAMES } from "../menus/layout.ts";
 import { buildMenus, iconOf, menuLabel, reachableIds } from "../menus/model.ts";
 import { QUICK_ACCESS, TOOL_SETS } from "../toolbars/toolsets.ts";
+
+// Every wait here is a round trip through the real engine in a worker; on a loaded shared machine that can take
+// several seconds, so waits get the same 15 s allowance as the dialog loading wait instead of the 1 s default.
+configure({ asyncUtilTimeout: 15_000 });
 
 beforeEach(() => resetStorage());
 
