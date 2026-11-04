@@ -18,6 +18,15 @@
 
 ## 2026-11-04
 
+### 2026-11-04 17:43 -05 — Merge Q.15 performance budgets; size budgets in the gate; gate green; push
+- **What:** Squash-merged Q.15 (90e4772): perf/budgets.json with quiet-machine baselines and budgets (startup 378 ms to interactive, 20 MB DXF open 2.1 s, pan/zoom p95 < 1 ms, ERASE/UNDO 10k 194/47 ms, dialog first open 380 -> 67-85 ms via idle preload, sizes: wasm 12.1 MB raw, initial JS 266 KB gzip), scripts/perf.sh (judges only when load is low, SKIP-LOADED otherwise, real GPU), e2e/perf separate config, engine criterion bench hot_paths, docs/performance.md. Gate: build stage runs size budgets every time (wasm rows SKIP-DEV with the dev engine; the three-browser run builds the release engine and judges them), perf suite typecheck in ts (306697d). Q.19 records the performance follow-ups (incremental display-list rebuilds, background zoom rebuilds, post-open snapshot stall, memory, initial JS). Test robustness: shared findSheet helper for dialogs that become phone sheets after a resize (77b76ee).
+- **Files:** see commits
+- **Agents / models:** performance-engineer (opus) Q.15; cad-interaction-engineer (opus) W1 and cad-geometry-engineer (opus) W2 running
+- **Tests / gate:** 16:41 full run: nextest 2079/2079 and all Rust stages green, Vitest 1 load race (fixed); 17:29 gate --from ts green (load 11-12): Vitest i18n 63, engine-client 41, ui-kit 389, workbench 830, web 41; size budgets PASS (wasm SKIP-DEV); Playwright chromium 149 passed / 50 skipped. Logs gate-20261104-164108.log, gate-20261104-172925.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** Q.15 worktree and branch removed; last-green marker set to 306697d (Rust stages verified there).
+- **Next:** Merge W1/W2 when they report; W3 workbench UX and W4 renderer; three-browser gate after today's merges; Q.19 performance follow-ups.
+
 ### 2026-11-04 16:32 -05 — Faster gate (D-17), Q.11d engine startup merged, gate green in 14 min, push
 - **What:** Gate speed rules D-17: E2E on Chromium by default (--browsers all for the three-browser run, required daily, before phase close, release and browser-specific changes), fmt/clippy/nextest skipped when no Rust input changed since the last green gate (~/.cache/bidcad/gate-last-green, --full forces), batched merges, gates start when load5 < 10-12. All translation work paused until the end of the project (P6.6 paused, Q.17 deferred). Added P9.8 content library (ready-made symbols and details, scalable, parametric, AI-insertable). Replaced a vendor LISP dialect name with 'LISP' in plan, tasks and skills (R-29). Merged Q.11d (7c0158c): engine startup was slow, not hung (wasm compile under load, Firefox 1.5-2.5x Chromium); fixed deadline that killed slow starts, recovery journal not opened after a failed first start, wrong 'failed' state and skipped first-ready setup after an automatic restart, leaked startup timer; startup status card with steps, busy-machine hint and Retry; e2e engine waits 45 s shared helper, dialog appearance uses the loading allowance. QA1 audit recorded the next wave W1-W4; W1 (command line) dispatched.
 - **Files:** see commits
