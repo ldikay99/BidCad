@@ -6,14 +6,18 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-10-22 22:00 -05 · main pushed · PAUSED by the owner — no agents running; wait for the owner's go-ahead
+Last update: 2026-11-03 19:40 -05 · owner resumed work · wave 1 dispatching (Phase Q)
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a60fcc59ec666e4da | frontend-engineer (sonnet) | UI follow-ups (layer.apply, rgb, Help menu, font picker), P4.9 recent files + start page, P6.5 PWA | `.claude/worktrees/agent-a60fcc59ec666e4da` | running |
+| (pending) | rust-core-engineer (opus) | Q.4 engine defaults (QA1-007, QA1-017 engine side) | harness worktree | dispatching |
+| (pending) | test-engineer (sonnet) | Q.9 responsive QA pass | harness worktree | dispatching |
+| (pending) | i18n-engineer (haiku) | Q.7 translations (QA1-011, QA1-019, QA1-026) | harness worktree | dispatching |
+
+Disk note: root filesystem had ~11 GB free on 2026-11-03; only ONE Rust-building agent at a time with its target on the Linux disk. A second Rust agent puts CARGO_TARGET_DIR on the data disk: /media/dikay/Disco F/.bidcad-targets/<task-id> (outside the repo).
 
 ## Queue (next, in order)
-**OWNER INSTRUCTION 2026-10-22 20:40: do not launch new agents. Let the running ones finish, validate, push, then report visually and wait for the owner's go-ahead.**
+**2026-11-03: owner resumed work. Order: Phase Q in TAREAS.md (Q.1-Q.10), then Phase 6 output, then Phases 3-5 leftovers, then 7-12.**
 - Also found: metric drawings (`--metric` / metric template) get mm-sized dimension styles while geometry is in metres → huge arrows/text; metric template needs a metre-based dimstyle or the template should pick units consistently.
 0. TOP PRIORITY (see docs/qa/qa-1-exploratory.md §6 for the fix plan by owner agent) (owner feedback 2026-10-22: "many errors, I don't understand how to use it"): (a) exploratory QA pass as a drafter → prioritized bug list → fixes; (b) onboarding: start page with sample drawings (floor plan, part), interactive "first drawing" tutorial, command hints/tooltips, metric default for es locale; (c) UX found by the orchestrator demo: command line overlays the canvas (dock it below / collapsible), tool-set tabs not translated (Annotate, Blocks, Utilities), new drawings default to inches, layers dock too narrow (truncated columns), HATCH main prompt treats typed numbers as pattern names, 4-decimal dimension default.
 1. Phase 6 files/output: export worker (PDF/SVG/PNG), Plot + Page Setup dialogs (P5.7 rest), print, plot styles (file-formats-engineer + frontend-engineer).

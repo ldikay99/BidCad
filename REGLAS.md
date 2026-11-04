@@ -75,6 +75,11 @@
 
 - **R-35** · 2026-10-22 · BidCad work must **never take over the owner's machine**: the owner must always be able to use the PC while agents build and test.
 
+## 13. Product name and responsive layout (recorded 2026-11-03)
+
+- **R-36** · 2026-11-03 · The owner's product formerly called BidFlow is now named **BidStimate** (renamed 2026-11-02). Every mention of the integration target (R-34, D-14) means BidStimate; the GitHub repository is still `Bizzgrowth/bidflow`. BidCad does not modify BidStimate.
+- **R-37** · 2026-11-03 · The platform must be **left perfectly finished**, and that includes a **responsive** layout: BidCad must work properly on every screen size (phone, tablet, laptop, large desktop) and with touch input. Remaining errors found by QA are fixed before new feature phases.
+
 ---
 
 ## Derived operating rules (from the above, binding)

@@ -5,14 +5,29 @@
 > The agent named on each task defines the model (plan.md §8.1): haiku = research/mechanical · sonnet = standard · opus = complex.
 
 ## Current focus
-Phase 0 — Foundations, environment, governance.
+Phase Q — Owner priority: usability, QA-1 fixes and responsive layout (resumed 2026-11-03 after the owner's pause of 2026-10-22). Then Phase 6 output (print/export), then Phases 3–5 leftovers, then Phases 7–12 in order.
+
+---
+
+## Phase Q — Owner priority: usability, QA fixes, responsive (added 2026-11-03)
+Goal: a drafter can open BidCad and work without confusion on any screen size. Source: owner feedback 2026-10-22 and 2026-11-03, `docs/qa/qa-1-exploratory.md` §6 (issue ids QA1-xxx, specs in `e2e/specs/qa1/`). A QA1 issue is fixed only when its spec flips from `bug(...)` to `test(...)` and runs green.
+- [ ] Q.1 Renderer: QA1-001 (WebKit blank canvas: fallback or clear message), QA1-022 (pan tracks the pointer), safe-area Zoom Extents/Window — `gpu-renderer-engineer` (opus)
+- [ ] Q.2 Workbench UX: QA1-002 (command line docked, never covers the drawing), QA1-006 (empty state, dead shell after Close All), QA1-010/QA1-021 (layers dock geometry, tab strip), QA1-012, QA1-016, QA1-018, QA1-024, QA1-029; re-verify QA1-005 — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
+- [ ] Q.3 Command line and prompts: QA1-004 (interactive entries instead of JSON errors), QA1-008 (HATCH prompt), QA1-009 (MTEXT in-place editor), QA1-013, QA1-017, QA1-020 (browser-safe shortcuts), QA1-027, QA1-028 — `cad-interaction-engineer` (opus)
+- [~] Q.4 Engine defaults: QA1-007 (locale-aware units — metric for es, DIMDEC 2, scale-aware text/arrow/hatch sizes, metric template with a metre-consistent dimension style), QA1-017 engine side — `rust-core-engineer` (opus)
+- [ ] Q.5 File errors: QA1-014, QA1-015 (human-readable notices; drop NaN/negative-radius entities at load with a count) — `file-formats-engineer` (opus) · QA1-003 is covered by P6.1/P6.3/P5.7
+- [ ] Q.6 Geometry limits: QA1-023 (reject/clamp absurd coordinates; extents ignore non-finite), QA1-030 (text islands in hatch) — `cad-geometry-engineer` (opus)
+- [~] Q.7 Translations: QA1-011, QA1-019, QA1-026 — `i18n-engineer` (haiku)
+- [ ] Q.8 Onboarding: start page with sample drawings, interactive first-drawing tour, command hints/tooltips — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
+- [~] Q.9 Responsive QA pass: phone, tablet (portrait/landscape), small laptop and large desktop widths, touch input, browser zoom 200 %; ranked bug list `docs/qa/qa-2-responsive.md` + tracked specs `e2e/specs/qa2/` — `test-engineer` (sonnet)
+- [ ] Q.10 Responsive workbench: layout spec per breakpoint (`ui-designer`), then implementation — collapsible docks/drawers, command line and menus usable on narrow and touch screens, dialogs that fit the viewport, touch gestures for pan/zoom/select — `ui-designer` (sonnet) + `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus) for touch input
 
 ---
 
 ## Phase 0 — Foundations, environment, governance
-- [~] P0.1 Validate/install toolchain — orchestrator · Rust 1.99.1 + wasm32, wasm-bindgen 0.2.129, wasm-opt 133, nextest 0.9.149, cargo-deny 0.20.2, cargo-audit 0.22.2, cargo-machete 0.9.2, Node 24.21, pnpm 12.11, Docker 29.1.3 + Compose 2.40, psql 16 client installed and verified 2026-10-22. Pending: Playwright browsers (installed with the web scaffold, P4.1).
-- [~] P0.2 Governance files (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`) — written 2026-10-22, committed locally; `[x]` after first push
-- [~] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) — written 2026-10-22, committed locally; `[x]` after first push
+- [x] P0.1 Validate/install toolchain — orchestrator · Rust 1.99.1 + wasm32, wasm-bindgen 0.2.129, wasm-opt 133, nextest 0.9.149, cargo-deny 0.20.2, cargo-audit 0.22.2, cargo-machete 0.9.2, Node 24.21, pnpm 12.11, Docker 29.1.3 + Compose 2.40, psql 16 client installed and verified 2026-10-22. Playwright browsers installed with P4.1 · done 2026-10-22
+- [x] P0.2 Governance files (`plan.md`, `REGLAS.md`, `TAREAS.md`, `BITACORA.md`, `CLAUDE.md`) · done 2026-10-22
+- [x] P0.3 `.claude/agents/*` (22 agents) and `.claude/skills/*` (16 own + 7 vetted) · done 2026-10-22
 - [x] P0.4 Root workspace skeletons (Cargo, toolchain, deny, fmt, clippy, pnpm, biome, tsconfig, git attributes) — `devops-engineer` (sonnet) · done 2026-10-22
 - [~] P0.5 `scripts/gate.sh`, `scripts/test-scope.sh`, `scripts/cleanup.sh`, `scripts/new-worktree.sh` — orchestrator (initial versions), hardening by `devops-engineer` (sonnet)
 - [x] P0.6 `xtask` skeleton: layers, assets, branding, wasm, types — `rust-core-engineer` (opus) · layers/assets/branding/wasm done; `types` pending (Phase 2 agent) · done 2026-10-22

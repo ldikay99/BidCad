@@ -16,6 +16,17 @@
 
 ---
 
+## 2026-11-03
+
+### 2026-11-03 19:39 -05 — Work resumed by the owner; Phase Q added (QA fixes, onboarding, responsive)
+- **What:** Owner resumed BidCad after the pause of 2026-10-22 and reported remaining errors, among them the responsive layout, which was not tracked anywhere. Added Phase Q (Q.1-Q.10) to plan.md and TAREAS.md: QA-1 fixes grouped by owner agent, onboarding, a responsive QA pass and the responsive workbench. Recorded R-36 (BidFlow renamed BidStimate, integration target) and R-37 (platform finished and responsive on every screen size). Corrected stale board marks: current focus header, P0.1-P0.3 ticked (done and pushed 2026-10-22).
+- **Files:** plan.md, TAREAS.md, REGLAS.md, BITACORA.md
+- **Agents / models:** orchestrator
+- **Tests / gate:** n/a (governance only)
+- **Commit / push:** docs commit, pushed
+- **Cleanup:** cleanup.sh --check: only leak is a zombie child of an unrelated minio container (not BidCad). Root disk 9.1 GB free (other projects grew); stale targets/main removed; at most one Rust-building agent at a time on the Linux disk until space is recovered.
+- **Next:** Wave 1: Q.4 engine defaults (rust-core-engineer, opus), Q.9 responsive QA pass (test-engineer, sonnet), Q.7 translations (i18n-engineer, haiku).
+
 ## 2026-10-22
 
 ### 2026-10-22 22:17 -05 — Merge QA-1: exploratory QA report and tracked bug specs; work paused by the owner

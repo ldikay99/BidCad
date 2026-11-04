@@ -342,6 +342,13 @@ Facts verified on the host repository (2026-10-22): React 19.3.1 + Next.js 16 Ap
 
 Conventions: task ids `P<phase>.<n>`; each task lists its **agent** and therefore its **model** (see §8). "Done" means: code merged on `main`, scoped tests written and green, full gate green, `TAREAS.md` ticked, `BITACORA.md` entry written.
 
+### Phase Q — Owner priority: usability, QA fixes, responsive (added 2026-11-03, runs before new feature phases)
+Goal: a drafter can open BidCad and work without confusion on any screen size (REGLAS R-37). Input: `docs/qa/qa-1-exploratory.md` §6 and a responsive QA pass.
+- Q.1–Q.7 Fix the QA-1 issues by owner agent (renderer, workbench UX, command line/prompts, engine defaults, file errors, geometry limits, translations). Each fix flips its tracked spec in `e2e/specs/qa1/` from `bug` to `test`.
+- Q.8 Onboarding: start page with samples, first-drawing tour, command hints.
+- Q.9 Responsive QA pass (phone, tablet, small laptop, large desktop, touch, 200 % zoom) → `docs/qa/qa-2-responsive.md` + `e2e/specs/qa2/`.
+- Q.10 Responsive workbench: breakpoint layout spec, collapsible docks/drawers, command line and menus usable on narrow/touch screens, dialogs that fit the viewport, touch pan/zoom/select. E2E runs at the phone, tablet and desktop viewports.
+
 ### Phase 0 — Foundations, environment, governance
 Goal: a clean repository where agents can work safely in parallel and every change is gated.
 
