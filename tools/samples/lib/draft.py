@@ -195,5 +195,5 @@ def polar(c: Pt, r: float, deg: float) -> tuple[float, float]:
 
 
 def fmt_area(a: float) -> str:
-    """Area in m2 with a decimal comma."""
-    return f"{a:.2f}".replace(".", ",") + " m²"
+    """Area in m2 with two decimals."""
+    return f"{a:.2f} m²"

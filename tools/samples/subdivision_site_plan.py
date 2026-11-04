@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""urbanizacion.dxf: a residential development site plan (about 1.9 x 1.7 km), drawn with BidCad.
+"""subdivision-site-plan.dxf: a residential development site plan (about 1.9 x 1.7 km), drawn with BidCad.
 
 Plots, blocks and streets, curved avenues made with OFFSET, a river and a lake as splines, contour
 lines as splines, trees as blocks (MEASURE and polar/path arrays), parking stalls with ARRAY, hatched
 green areas, coordinate ticks at UTM-sized values, and text at several scales. Two paper-space layouts
 show the whole site at 1:5000 with a 1:1000 detail, and one block at 1:500.
-Units: metres (INSUNITS = 6). Labels are in Spanish; code and comments are in English.
+Units: meters (INSUNITS = 6). Every label, note and layer name is in English.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib
 import common  # noqa: E402
 from draft import Draft, polar  # noqa: E402
 
-OX, OY = float(os.environ.get("URB_OX", 438000.0)), float(os.environ.get("URB_OY", 4581000.0))  # UTM-like origin: large coordinates stress precision and zoom
+OX, OY = float(os.environ.get("SITE_OX", 438000.0)), float(os.environ.get("SITE_OY", 4581000.0))  # UTM-like origin: large coordinates stress precision and zoom
 ORIGIN = (OX, OY)
 
 # development grid (local metres)
@@ -34,47 +34,47 @@ def W(x: float, y: float):
 
 
 LAYERS = [
-    ("URB-LIMITE", 7, "DASHDOT", 0.50),
-    ("URB-MANZANAS", 7, None, 0.35),
-    ("URB-ACERAS", 8, None, 0.13),
-    ("URB-LOTES", 9, None, 0.18),
-    ("URB-LOTES-TXT", 7, None, 0.13),
-    ("URB-EDIFICIOS", 9, None, 0.13),
-    ("URB-EJES-VIA", 2, "CENTER", 0.13),
-    ("URB-VIAL-BORDE", 7, None, 0.35),
-    ("URB-VIAL-TXT", 6, None, 0.13),
-    ("URB-ARBOLES", 82, None, 0.13),
-    ("URB-VERDE", 82, None, 0.09),
-    ("URB-APARCAMIENTO", 5, None, 0.18),
-    ("URB-EQUIPAMIENTO", 30, None, 0.25),
-    ("URB-COMERCIAL", 1, None, 0.25),
-    ("URB-HIDROGRAFIA", 4, None, 0.35),
-    ("URB-CURVAS", 8, None, 0.09),
-    ("URB-CURVAS-MAESTRAS", 9, None, 0.25),
-    ("URB-CURVAS-TXT", 9, None, 0.09),
-    ("URB-COORDENADAS", 8, None, 0.13),
-    ("URB-ROTULOS", 7, None, 0.25),
-    ("URB-COTAS", 3, None, 0.13),
-    ("URB-LEYENDA", 7, None, 0.18),
-    ("URB-ALUMBRADO", 2, None, 0.13),
-    ("RTL-MARCO", 7, None, 0.35),
-    ("RTL-VIEWPORTS", 8, None, 0.09),
+    ("C-PROP-BNDY", 7, "DASHDOT", 0.50),
+    ("C-BLOCK", 7, None, 0.35),
+    ("C-SIDEWALK", 8, None, 0.13),
+    ("C-LOT", 9, None, 0.18),
+    ("C-LOT-TEXT", 7, None, 0.13),
+    ("C-BLDG", 9, None, 0.13),
+    ("C-ROAD-CNTR", 2, "CENTER", 0.13),
+    ("C-ROAD-EDGE", 7, None, 0.35),
+    ("C-ROAD-TEXT", 6, None, 0.13),
+    ("C-TREE", 82, None, 0.13),
+    ("C-GREEN", 82, None, 0.09),
+    ("C-PARKING", 5, None, 0.18),
+    ("C-CIVIC", 30, None, 0.25),
+    ("C-COMMERCIAL", 1, None, 0.25),
+    ("C-WATER", 4, None, 0.35),
+    ("C-CONTOUR", 8, None, 0.09),
+    ("C-CONTOUR-MAJOR", 9, None, 0.25),
+    ("C-TOPO-TEXT", 9, None, 0.09),
+    ("C-COORD", 8, None, 0.13),
+    ("C-ANNO", 7, None, 0.25),
+    ("C-ANNO-DIMS", 3, None, 0.13),
+    ("C-LEGEND", 7, None, 0.18),
+    ("C-LIGHT", 2, None, 0.13),
+    ("G-ANNO-TTLB", 7, None, 0.35),
+    ("G-ANNO-NPLT", 8, None, 0.09),
 ]
 
 
 def setup(d: Draft) -> None:
     e = d.e
     e.x("units", lunits=2, luprec=2, insunits=6)
-    e.x("style", name="URB", font="LiberationSans-Regular.ttf", current=True)
-    e.x("style", name="URB-B", font="LiberationSans-Bold.ttf")
+    e.x("style", name="SITE", font="LiberationSans-Regular.ttf", current=True)
+    e.x("style", name="SITE-B", font="LiberationSans-Bold.ttf")
     e.x("linetype", names=["CENTER", "DASHDOT", "HIDDEN", "PHANTOM"])
     e.x("ltscale", scale=6)
     e.x("layer.apply", create=[dict(name=n, color=c, lineweight=lw, **({"linetype": lt} if lt else {})) for n, c, lt, lw in LAYERS],
-        current="URB-MANZANAS")
-    d.layer = "URB-MANZANAS"
-    e.x("layer.set", name="RTL-VIEWPORTS", plot=False)
-    e.x("dimstyle", name="URB1000", current=True, DIMSCALE=1, DIMTSZ=1.5, DIMDEC=2, DIMEXO=1.0, DIMEXE=1.0, DIMTAD=1, DIMGAP=1.0,
-        DIMTXSTY="URB", DIMTXT=2.5, DIMDLE=1.0, DIMLUNIT=2, DIMZIN=8, DIMDSEP=",")
+        current="C-BLOCK")
+    d.layer = "C-BLOCK"
+    e.x("layer.set", name="G-ANNO-NPLT", plot=False)
+    e.x("dimstyle", name="SITE-1000", current=True, DIMSCALE=1, DIMTSZ=1.5, DIMDEC=2, DIMEXO=1.0, DIMEXE=1.0, DIMTAD=1, DIMGAP=1.0,
+        DIMTXSTY="SITE", DIMTXT=2.5, DIMDLE=1.0, DIMLUNIT=2, DIMZIN=8, DIMDSEP=".")
 
 
 def define_blocks(d: Draft) -> None:
@@ -86,25 +86,25 @@ def define_blocks(d: Draft) -> None:
                 a = math.radians(360 * k / spokes + 15)
                 d.line((r * 0.18 * math.cos(a), r * 0.18 * math.sin(a)), (r * 0.8 * math.cos(a), r * 0.8 * math.sin(a)))
         return build
-    d.define_block("ARBOL", (0, 0), tree(4.0, 8), "Street tree, crown 8 m")
-    d.define_block("ARBOL-GRANDE", (0, 0), tree(7.0, 12), "Park tree, crown 14 m")
+    d.define_block("TREE", (0, 0), tree(4.0, 8), "Street tree, crown 8 m")
+    d.define_block("TREE-LARGE", (0, 0), tree(7.0, 12), "Park tree, crown 14 m")
 
     def lamp():
         d.circle((0, 0), 0.9)
         d.line((-1.6, 0), (1.6, 0))
         d.line((0, -1.6), (0, 1.6))
-    d.define_block("FAROLA", (0, 0), lamp, "Street lamp")
+    d.define_block("STREET-LAMP", (0, 0), lamp, "Street lamp")
 
     def spot():
         d.line((-1.5, 0), (1.5, 0))
         d.line((0, -1.5), (0, 1.5))
-        d.attdef("COTA", (2.0, 0.5), 2.2, default="100,00")
-    d.define_block("COTA-PUNTO", (0, 0), spot, "Spot elevation")
+        d.attdef("ELEV", (2.0, 0.5), 2.2, default="100.00")
+    d.define_block("SPOT-ELEV", (0, 0), spot, "Spot elevation")
 
     def stall():
         d.rect((0, 0), (2.5, 5.0))
         d.line((0.2, 0.3), (2.3, 0.3))
-    d.define_block("PLAZA-APARCA", (0, 0), stall, "Parking stall 2,5 x 5 m")
+    d.define_block("PARKING-STALL", (0, 0), stall, "Parking stall 2.5 x 5 m")
 
     def title_block(name: str, w: int, h: int, strip: int):
         def build():
@@ -118,29 +118,29 @@ def define_blocks(d: Draft) -> None:
             d.line((c0, mid), (right, mid))
             for k in (1, 2):
                 d.line((c0 + fw * k, 10), (c0 + fw * k, top))
-            for k, (tag, lab) in enumerate((("ESCALA", "ESCALA"), ("FECHA", "FECHA"), ("HOJA", "HOJA"))):
+            for k, (tag, lab) in enumerate((("SCALE", "SCALE"), ("DATE", "DATE"), ("SHEET", "SHEET"))):
                 xx = c0 + fw * k + 2
                 d.text((xx, top - 5), lab, 1.8)
                 d.attdef(tag, (xx, top - 13), 3.5, default=lab)
-            for k, (tag, lab) in enumerate((("DIBUJADO", "DIBUJADO"), ("REVISADO", "REVISADO"), ("SISTEMA", "SISTEMA DE COORDENADAS"))):
+            for k, (tag, lab) in enumerate((("DRAWN_BY", "DRAWN BY"), ("CHECKED_BY", "CHECKED BY"), ("COORD_SYS", "COORDINATE SYSTEM"))):
                 xx = c0 + fw * k + 2
                 d.text((xx, mid - 5), lab, 1.8)
                 d.attdef(tag, (xx, mid - 13), 3.0, default=lab[:10])
             tx = c0 - 230
             d.line((tx, 10), (tx, top))
-            d.text((tx + 3, top - 5), "PLANO", 1.8)
-            d.attdef("TITULO", (tx + 3, top - 16), 6.0, default="TITULO")
+            d.text((tx + 3, top - 5), "DRAWING TITLE", 1.8)
+            d.attdef("TITLE", (tx + 3, top - 16), 6.0, default="TITLE")
             d.line((tx, mid), (c0, mid))
-            d.text((tx + 3, mid - 5), "PROMOTOR", 1.8)
-            d.attdef("PROMOTOR", (tx + 3, mid - 13), 3.5, default="PROMOTOR")
-            d.text((tx + 3 + 110, mid - 5), "UNIDADES", 1.8)
-            d.attdef("UNIDADES", (tx + 3 + 110, mid - 13), 3.5, default="metros")
+            d.text((tx + 3, mid - 5), "DEVELOPER", 1.8)
+            d.attdef("DEVELOPER", (tx + 3, mid - 13), 3.5, default="DEVELOPER")
+            d.text((tx + 3 + 110, mid - 5), "UNITS", 1.8)
+            d.attdef("UNITS", (tx + 3 + 110, mid - 13), 3.5, default="meters")
             ox = 20 + strip
             d.line((ox, 10), (ox, top))
-            d.text((ox + 4, top - 5), "URBANISMO", 1.8)
-            d.text((ox + 4, top - 12), "ESTUDIO EJEMPLO", 3.5, style="URB-B")
-            d.text((ox + 4, top - 20), "Avenida de Muestra 5", 2.2)
-            d.text((ox + 4, top - 36), "Proyecto: URBANIZACIÓN LAS ACACIAS", 2.2)
+            d.text((ox + 4, top - 5), "SITE PLANNING", 1.8)
+            d.text((ox + 4, top - 12), "SAMPLE PLANNING STUDIO", 3.5, style="SITE-B")
+            d.text((ox + 4, top - 20), "5 Sample Avenue, Anytown", 2.2)
+            d.text((ox + 4, top - 36), "Project: ACACIA GROVE SUBDIVISION", 2.2)
             # emblem: three plots in a block
             s = strip
             d.rect((20, 10), (20 + s, top))
@@ -148,7 +148,7 @@ def define_blocks(d: Draft) -> None:
                 d.rect((20 + s * 0.15 + k * s * 0.24, 10 + s * 0.2), (20 + s * 0.15 + k * s * 0.24 + s * 0.2, 10 + s * 0.8))
         d.define_block(name, (0, 0), build, f"Original title block for a {w} x {h} mm sheet")
 
-    title_block("ROTULO-URB-A1", 841, 594, 55)
+    title_block("TITLEBLOCK-SITE-A1", 841, 594, 55)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -209,73 +209,73 @@ def draw_terrain(d: Draft) -> None:
             elev = 100 + 5 * k
             pts = hill(cx, cy, r0, phi + 0.15 * k)
             master = k % 5 == 4
-            d.spline([W(*p) for p in pts], closed=True, layer="URB-CURVAS-MAESTRAS" if master else "URB-CURVAS")
+            d.spline([W(*p) for p in pts], closed=True, layer="C-CONTOUR-MAJOR" if master else "C-CONTOUR")
             # label at 45 degrees on the contour
             lp = pts[3]
-            d.text(W(*lp), f"{elev}", 6, "MC", rot=-30, layer="URB-CURVAS-TXT")
-        d.insert("COTA-PUNTO", W(cx, cy), layer="URB-CURVAS-TXT", COTA="130,00")
+            d.text(W(*lp), f"{elev}", 6, "MC", rot=-30, layer="C-TOPO-TEXT")
+        d.insert("SPOT-ELEV", W(cx, cy), layer="C-TOPO-TEXT", ELEV="130.00")
 
 
 def draw_hydrography(d: Draft) -> None:
     rp = river_points()
-    d.on("URB-HIDROGRAFIA")
-    center = d.spline([W(*p) for p in rp], layer="URB-HIDROGRAFIA")
+    d.on("C-WATER")
+    center = d.spline([W(*p) for p in rp], layer="C-WATER")
     north = offset_curve(rp, 22)
     south = offset_curve(rp, -22)
     # water: banks as splines, closed by short end caps, then hatched through a closed polyline outline
     poly = catmull(north, 6) + list(reversed(catmull(south, 6)))
-    h = d.handle(d.pline([W(*p) for p in poly], closed=True, layer="URB-HIDROGRAFIA"))
+    h = d.handle(d.pline([W(*p) for p in poly], closed=True, layer="C-WATER"))
     if h:
-        d.hatch(handles=[h], pattern="ZIGZAG", scale=3, layer="URB-VERDE")
+        d.hatch(handles=[h], pattern="ZIGZAG", scale=3, layer="C-GREEN")
     # lake east of the development
     lake = [(1440 + 70 * math.cos(t) * (1 + 0.2 * math.sin(3 * t)), 520 + 105 * math.sin(t) * (1 + 0.15 * math.cos(2 * t)))
             for t in [2 * math.pi * k / 20 for k in range(20)]]
-    lh = d.handle(d.spline([W(*p) for p in lake], closed=True, layer="URB-HIDROGRAFIA"))
+    lh = d.handle(d.spline([W(*p) for p in lake], closed=True, layer="C-WATER"))
     if lh:
-        d.hatch(handles=[lh], pattern="ZIGZAG", scale=3, layer="URB-VERDE")
-    d.text(W(1440, 520), "LAGO DEL SAUCE", 14, "MC", rot=90, layer="URB-ROTULOS", style="URB-B")
-    d.text(W(1000, -150), "RÍO CLARO", 22, "MC", rot=-4, layer="URB-ROTULOS", style="URB-B")
+        d.hatch(handles=[lh], pattern="ZIGZAG", scale=3, layer="C-GREEN")
+    d.text(W(1440, 520), "WILLOW LAKE", 14, "MC", rot=90, layer="C-ANNO", style="SITE-B")
+    d.text(W(1000, -150), "CLEAR RIVER", 22, "MC", rot=-4, layer="C-ANNO", style="SITE-B")
 
 
 def draw_curved_roads(d: Draft) -> dict:
     """Roads with arcs (polyline bulges) whose edges are made by OFFSET; returns handles for the array commands."""
     out = {}
-    # Avenida Perimetral Oeste: a gentle arc along the west side of the development
-    d.on("URB-EJES-VIA")
-    av = d.handle(d.pline([{"p": W(30, 80), "bulge": 0.18}, W(30, 940)], layer="URB-EJES-VIA"))
-    out["avenida"] = av
+    # West Perimeter Avenue: a gentle arc along the west side of the development
+    d.on("C-ROAD-CNTR")
+    av = d.handle(d.pline([{"p": W(30, 80), "bulge": 0.18}, W(30, 940)], layer="C-ROAD-CNTR"))
+    out["avenue"] = av
     if av:
         for dist in (6, 9.5):
             for side in (-1, 1):
-                d.on("URB-VIAL-BORDE" if dist == 6 else "URB-ACERAS")
+                d.on("C-ROAD-EDGE" if dist == 6 else "C-SIDEWALK")
                 d.x("offset", handle=av, distance=dist, side=list(W(30 + side * 100, 500)), layer="current")
-    d.on("URB-VIAL-TXT")
-    d.text(W(-8, 500), "AVENIDA PERIMETRAL OESTE", 9, "MC", rot=90, layer="URB-VIAL-TXT")
-    # Calle Perimetral Sur with a roundabout where the access road arrives
-    d.on("URB-EJES-VIA")
+    d.on("C-ROAD-TEXT")
+    d.text(W(-8, 500), "WEST PERIMETER AVENUE", 9, "MC", rot=90, layer="C-ROAD-TEXT")
+    # South Perimeter Road with a roundabout where the access road arrives
+    d.on("C-ROAD-CNTR")
     ps = d.handle(d.line(W(-100, 40), W(1500, 40)))
     if ps:
         for dist in (7,):
             for side in (-1, 1):
-                d.on("URB-VIAL-BORDE")
+                d.on("C-ROAD-EDGE")
                 d.x("offset", handle=ps, distance=dist, side=list(W(700, 40 + side * 20)), layer="current")
-    d.on("URB-VIAL-BORDE")
+    d.on("C-ROAD-EDGE")
     d.circle(W(700, 40), 24)
     d.circle(W(700, 40), 9)
-    d.on("URB-VERDE")
+    d.on("C-GREEN")
     ih = d.handle(d.circle(W(700, 40), 9))
     if ih:
         d.hatch(handles=[ih], pattern="GRASS", scale=1.2)
-    d.on("URB-EJES-VIA")
+    d.on("C-ROAD-CNTR")
     d.line(W(700, -180), W(700, 15))
-    d.on("URB-VIAL-BORDE")
+    d.on("C-ROAD-EDGE")
     for sx in (-7, 7):
         d.line(W(700 + sx, -180), W(700 + sx, 16))
-    d.text(W(715, -80), "ACCESO PRINCIPAL", 8, "ML", rot=90, layer="URB-VIAL-TXT")
-    d.text(W(260, 52), "CALLE PERIMETRAL SUR", 8, "MC", layer="URB-VIAL-TXT")
+    d.text(W(715, -80), "MAIN ENTRANCE ROAD", 8, "ML", rot=90, layer="C-ROAD-TEXT")
+    d.text(W(260, 52), "SOUTH PERIMETER ROAD", 8, "MC", layer="C-ROAD-TEXT")
     # lamp posts along the avenue with a path array
-    d.on("URB-ALUMBRADO")
-    lamp = d.handle(d.insert("FAROLA", W(18, 80), layer="URB-ALUMBRADO"))
+    d.on("C-LIGHT")
+    lamp = d.handle(d.insert("STREET-LAMP", W(18, 80), layer="C-LIGHT"))
     if lamp and av:
         d.x("arraypath", handles=[lamp], path=av, count=24, align=False)
     out["roundabout"] = W(700, 40)
@@ -285,7 +285,7 @@ def draw_curved_roads(d: Draft) -> dict:
 def draw_grid(d: Draft) -> dict:
     """Streets (as the gaps between blocks), blocks with their sidewalk line, centre lines, names."""
     blocks = {}
-    d.on("URB-EJES-VIA")
+    d.on("C-ROAD-CNTR")
     for x in VX:
         d.line(W(x, 40), W(x, 940))
     for y in HY:
@@ -294,19 +294,19 @@ def draw_grid(d: Draft) -> dict:
         for r in range(3):
             x0, x1 = VX[c] + HALF, VX[c + 1] - HALF
             y0, y1 = HY[r] + HALF, HY[r + 1] - HALF
-            d.on("URB-MANZANAS")
+            d.on("C-BLOCK")
             h = d.handle(d.rect(W(x0, y0), W(x1, y1), fillet=14))
-            d.on("URB-ACERAS")
+            d.on("C-SIDEWALK")
             d.rect(W(x0 + 3, y0 + 3), W(x1 - 3, y1 - 3), fillet=11)
             blocks[(c, r)] = (x0, y0, x1, y1, h)
     # street names
-    d.on("URB-VIAL-TXT")
+    d.on("C-ROAD-TEXT")
     for i, x in enumerate(VX):
         for r in range(3):
-            d.text(W(x, (HY[r] + HY[r + 1]) / 2), f"CALLE {i + 1}", 8, "MC", rot=90, layer="URB-VIAL-TXT")
+            d.text(W(x, (HY[r] + HY[r + 1]) / 2), f"STREET {i + 1}", 8, "MC", rot=90, layer="C-ROAD-TEXT")
     for j, y in enumerate(HY):
         for c in range(4):
-            d.text(W((VX[c] + VX[c + 1]) / 2, y), f"CARRERA {'ABCD'[j]}", 8, "MC", layer="URB-VIAL-TXT")
+            d.text(W((VX[c] + VX[c + 1]) / 2, y), f"AVENUE {'ABCD'[j]}", 8, "MC", layer="C-ROAD-TEXT")
     return blocks
 
 
@@ -331,81 +331,81 @@ def draw_plots(d: Draft, blocks) -> None:
             for ci in range(cols):
                 xa, xb = xs[ci], xs[ci + 1]
                 n += 1
-                d.on("URB-LOTES")
+                d.on("C-LOT")
                 d.rect(W(xa, ya), W(xb, yb))
                 area = (xb - xa) * (yb - ya)
-                d.on("URB-LOTES-TXT")
+                d.on("C-LOT-TEXT")
                 cx, cy = (xa + xb) / 2, (ya + yb) / 2
-                d.text(W(cx, cy + 3), f"L-{n:03d}", 3.2, "MC", layer="URB-LOTES-TXT")
-                d.text(W(cx, cy - 2), f"{area:,.0f} m²".replace(",", "."), 2.2, "MC", layer="URB-LOTES-TXT")
+                d.text(W(cx, cy + 3), f"L-{n:03d}", 3.2, "MC", layer="C-LOT-TEXT")
+                d.text(W(cx, cy - 2), f"{area:,.0f} m²", 2.2, "MC", layer="C-LOT-TEXT")
                 # house footprint
                 hw, hd = min(14, (xb - xa) * 0.5), min(11, (yb - ya) * 0.35)
-                d.rect(W(cx - hw / 2, cy - hd / 2 - 12), W(cx + hw / 2, cy + hd / 2 - 12), layer="URB-EDIFICIOS")
+                d.rect(W(cx - hw / 2, cy - hd / 2 - 12), W(cx + hw / 2, cy + hd / 2 - 12), layer="C-BLDG")
     print(f"  residential plots: {n}")
 
 
 def draw_special_blocks(d: Draft, blocks) -> None:
     # --- central park (block 1,1): grass, a pond, paths, a fountain with a polar array of trees
     x0, y0, x1, y1, _ = blocks[(1, 1)]
-    d.on("URB-VERDE")
-    ph = d.handle(d.rect(W(x0 + 6, y0 + 6), W(x1 - 6, y1 - 6), fillet=10, layer="URB-VERDE"))
+    d.on("C-GREEN")
+    ph = d.handle(d.rect(W(x0 + 6, y0 + 6), W(x1 - 6, y1 - 6), fillet=10, layer="C-GREEN"))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     pond = [(cx - 60 + 50 * math.cos(t) * (1 + 0.15 * math.sin(2 * t)), cy - 20 + 30 * math.sin(t) * (1 + 0.2 * math.cos(3 * t)))
             for t in [2 * math.pi * k / 16 for k in range(16)]]
-    pdh = d.handle(d.spline([W(*p) for p in pond], closed=True, layer="URB-HIDROGRAFIA"))
-    d.on("URB-VERDE")
+    pdh = d.handle(d.spline([W(*p) for p in pond], closed=True, layer="C-WATER"))
+    d.on("C-GREEN")
     if ph and pdh:
         d.hatch(handles=[ph, pdh], pattern="GRASS", scale=1.6)
     if pdh:
-        d.hatch(handles=[pdh], pattern="ZIGZAG", scale=1.5, layer="URB-HIDROGRAFIA")
+        d.hatch(handles=[pdh], pattern="ZIGZAG", scale=1.5, layer="C-WATER")
     # paths: two crossing diagonals and a ring around the fountain
-    d.on("URB-ACERAS")
+    d.on("C-SIDEWALK")
     d.line(W(x0 + 10, y0 + 10), W(x1 - 10, y1 - 10))
     d.line(W(x0 + 10, y1 - 10), W(x1 - 10, y0 + 10))
     d.circle(W(cx + 45, cy + 40), 30)
     d.circle(W(cx + 45, cy + 40), 6)
     # trees on a ring (polar array of one tree)
-    t = d.handle(d.insert("ARBOL-GRANDE", W(cx + 45 + 18, cy + 40), layer="URB-ARBOLES"))
+    t = d.handle(d.insert("TREE-LARGE", W(cx + 45 + 18, cy + 40), layer="C-TREE"))
     if t:
         d.x("arraypolar", handles=[t], center=list(W(cx + 45, cy + 40)), count=10, rotate=False)
     for k in range(40):
-        d.insert("ARBOL-GRANDE", W(rng_f(k, 1, x0 + 20, x1 - 20), rng_f(k, 2, y0 + 20, y1 - 20)), layer="URB-ARBOLES")
-    d.on("URB-ROTULOS")
-    d.text(W(cx - 60, cy - 70), "PARQUE CENTRAL", 12, "MC", layer="URB-ROTULOS", style="URB-B")
-    d.text(W(cx - 60, cy - 84), "superficie 4,6 ha", 5, "MC", layer="URB-ROTULOS")
+        d.insert("TREE-LARGE", W(rng_f(k, 1, x0 + 20, x1 - 20), rng_f(k, 2, y0 + 20, y1 - 20)), layer="C-TREE")
+    d.on("C-ANNO")
+    d.text(W(cx - 60, cy - 70), "CENTRAL PARK", 12, "MC", layer="C-ANNO", style="SITE-B")
+    d.text(W(cx - 60, cy - 84), "area 4.6 ha", 5, "MC", layer="C-ANNO")
 
     # --- shopping block (block 2,2): building, parking arrays on three sides
     x0, y0, x1, y1, _ = blocks[(2, 2)]
-    d.on("URB-COMERCIAL")
-    bh = d.handle(d.rect(W(x0 + 70, y0 + 70), W(x1 - 70, y1 - 70), layer="URB-COMERCIAL"))
+    d.on("C-COMMERCIAL")
+    bh = d.handle(d.rect(W(x0 + 70, y0 + 70), W(x1 - 70, y1 - 70), layer="C-COMMERCIAL"))
     if bh:
-        d.hatch(handles=[bh], pattern="ANSI31", scale=3, layer="URB-COMERCIAL")
-    d.text(W((x0 + x1) / 2, (y0 + y1) / 2), "CENTRO COMERCIAL", 12, "MC", layer="URB-ROTULOS", style="URB-B")
-    d.text(W((x0 + x1) / 2, (y0 + y1) / 2 - 14), "uso comercial · 3,1 ha", 5, "MC", layer="URB-ROTULOS")
-    st = d.handle(d.insert("PLAZA-APARCA", W(x0 + 10, y0 + 12), layer="URB-APARCAMIENTO"))
+        d.hatch(handles=[bh], pattern="ANSI31", scale=3, layer="C-COMMERCIAL")
+    d.text(W((x0 + x1) / 2, (y0 + y1) / 2), "SHOPPING CENTER", 12, "MC", layer="C-ANNO", style="SITE-B")
+    d.text(W((x0 + x1) / 2, (y0 + y1) / 2 - 14), "commercial use · 3.1 ha", 5, "MC", layer="C-ANNO")
+    st = d.handle(d.insert("PARKING-STALL", W(x0 + 10, y0 + 12), layer="C-PARKING"))
     if st:
         d.x("arrayrect", handles=[st], rows=2, cols=22, rowSpacing=5.0, colSpacing=2.5, associative=False)
-    st2 = d.handle(d.insert("PLAZA-APARCA", W(x0 + 10, y1 - 22), layer="URB-APARCAMIENTO"))
+    st2 = d.handle(d.insert("PARKING-STALL", W(x0 + 10, y1 - 22), layer="C-PARKING"))
     if st2:
         d.x("arrayrect", handles=[st2], rows=2, cols=22, rowSpacing=5.0, colSpacing=2.5, associative=False)
-    st3 = d.handle(d.insert("PLAZA-APARCA", W(x0 + 12, y0 + 25), rot=90, layer="URB-APARCAMIENTO"))
+    st3 = d.handle(d.insert("PARKING-STALL", W(x0 + 12, y0 + 25), rot=90, layer="C-PARKING"))
     if st3:
         d.x("arrayrect", handles=[st3], rows=18, cols=1, rowSpacing=2.5, colSpacing=5.0, axisAngle=0)
-    d.on("URB-APARCAMIENTO")
-    d.text(W(x0 + 40, y0 + 5), "APARCAMIENTO 88 PLAZAS", 4, "ML", layer="URB-ROTULOS")
+    d.on("C-PARKING")
+    d.text(W(x0 + 40, y0 + 5), "PARKING 88 STALLS", 4, "ML", layer="C-ANNO")
 
     # --- school (block 0,2): building, court with lines, grass
     x0, y0, x1, y1, _ = blocks[(0, 2)]
-    d.on("URB-EQUIPAMIENTO")
-    d.rect(W(x0 + 30, y0 + 20), W(x0 + 120, y0 + 60), layer="URB-EQUIPAMIENTO")
-    d.rect(W(x0 + 60, y0 + 100), W(x0 + 200, y0 + 180), layer="URB-EQUIPAMIENTO")
+    d.on("C-CIVIC")
+    d.rect(W(x0 + 30, y0 + 20), W(x0 + 120, y0 + 60), layer="C-CIVIC")
+    d.rect(W(x0 + 60, y0 + 100), W(x0 + 200, y0 + 180), layer="C-CIVIC")
     d.line(W(x0 + 130, y0 + 100), W(x0 + 130, y0 + 180))
     d.circle(W(x0 + 130, y0 + 140), 12)
-    d.text(W(x0 + 75, y0 + 40), "COLEGIO", 8, "MC", layer="URB-ROTULOS", style="URB-B")
-    d.text(W(x0 + 130, y0 + 190), "PISTA DEPORTIVA", 5, "MC", layer="URB-ROTULOS")
-    gh = d.handle(d.rect(W(x0 + 8, y0 + 8), W(x1 - 8, y1 - 8), fillet=8, layer="URB-VERDE"))
+    d.text(W(x0 + 75, y0 + 40), "SCHOOL", 8, "MC", layer="C-ANNO", style="SITE-B")
+    d.text(W(x0 + 130, y0 + 190), "SPORTS COURT", 5, "MC", layer="C-ANNO")
+    gh = d.handle(d.rect(W(x0 + 8, y0 + 8), W(x1 - 8, y1 - 8), fillet=8, layer="C-GREEN"))
     if gh:
-        d.hatch(handles=[gh], pattern="GRASS", scale=1.0, layer="URB-VERDE")
+        d.hatch(handles=[gh], pattern="GRASS", scale=1.0, layer="C-GREEN")
 
 
 def rng_f(k, salt, lo, hi):
@@ -414,90 +414,90 @@ def rng_f(k, salt, lo, hi):
 
 def draw_street_trees(d: Draft, blocks) -> None:
     """Trees every 18 m around each block, placed with MEASURE on the sidewalk outline."""
-    d.on("URB-ARBOLES")
+    d.on("C-TREE")
     for (c, r), (x0, y0, x1, y1, bh) in blocks.items():
-        h = d.handle(d.rect(W(x0 - 3.5, y0 - 3.5), W(x1 + 3.5, y1 + 3.5), fillet=17, layer="URB-ARBOLES"))
+        h = d.handle(d.rect(W(x0 - 3.5, y0 - 3.5), W(x1 + 3.5, y1 + 3.5), fillet=17, layer="C-TREE"))
         if h:
-            d.x("measure", handle=h, length=18, block="ARBOL")
+            d.x("measure", handle=h, length=18, block="TREE")
             d.x("erase", handles=[h])
 
 
 def draw_boundary_and_coords(d: Draft) -> None:
     bx0, by0, bx1, by1 = BOUNDARY
-    d.on("URB-LIMITE")
+    d.on("C-PROP-BNDY")
     d.rect(W(bx0, by0), W(bx1, by1))
-    d.text(W((bx0 + bx1) / 2, by1 + 14), "LÍMITE DEL ÁMBITO · 112,6 ha", 14, "MC", layer="URB-ROTULOS", style="URB-B")
+    d.text(W((bx0 + bx1) / 2, by1 + 14), "SITE BOUNDARY · 112.6 ha", 14, "MC", layer="C-ANNO", style="SITE-B")
     # coordinate crosses every 200 m and labels on the margins
-    d.on("URB-COORDENADAS")
+    d.on("C-COORD")
     for gx in range(-200, 1801, 200):
         for gy in range(-200, 1601, 200):
             d.line(W(gx - 12, gy), W(gx + 12, gy))
             d.line(W(gx, gy - 12), W(gx, gy + 12))
     for gx in range(-200, 1801, 200):
-        d.text(W(gx, -260), f"E {OX + gx:,.0f}".replace(",", " "), 12, "MC", layer="URB-COORDENADAS")
-        d.text(W(gx, 1660), f"E {OX + gx:,.0f}".replace(",", " "), 12, "MC", layer="URB-COORDENADAS")
+        d.text(W(gx, -260), f"E {OX + gx:,.0f}", 12, "MC", layer="C-COORD")
+        d.text(W(gx, 1660), f"E {OX + gx:,.0f}", 12, "MC", layer="C-COORD")
     for gy in range(-200, 1601, 200):
-        d.text(W(-250, gy), f"N {OY + gy:,.0f}".replace(",", " "), 12, "MC", rot=90, layer="URB-COORDENADAS")
-        d.text(W(1850, gy), f"N {OY + gy:,.0f}".replace(",", " "), 12, "MC", rot=90, layer="URB-COORDENADAS")
+        d.text(W(-250, gy), f"N {OY + gy:,.0f}", 12, "MC", rot=90, layer="C-COORD")
+        d.text(W(1850, gy), f"N {OY + gy:,.0f}", 12, "MC", rot=90, layer="C-COORD")
 
 
 def draw_annotations(d: Draft) -> None:
-    d.on("URB-ROTULOS")
-    d.text(W(800, 1580), "URBANIZACIÓN LAS ACACIAS", 60, "MC", layer="URB-ROTULOS", style="URB-B")
-    d.text(W(800, 1500), "PLANO GENERAL DE ORDENACIÓN", 28, "MC", layer="URB-ROTULOS")
-    d.text(W(800, 1448), "Sistema de coordenadas proyectado, huso 30N · unidades en metros", 9, "MC", layer="URB-ROTULOS")
+    d.on("C-ANNO")
+    d.text(W(800, 1580), "ACACIA GROVE SUBDIVISION", 60, "MC", layer="C-ANNO", style="SITE-B")
+    d.text(W(800, 1500), "MASTER SITE PLAN", 28, "MC", layer="C-ANNO")
+    d.text(W(800, 1448), "Projected coordinate system, UTM zone 30N · units in meters", 9, "MC", layer="C-ANNO")
     # north arrow
     c = W(1600, 1380)
-    d.circle(c, 70, layer="URB-ROTULOS")
-    d.solid([(c[0], c[1] + 120), (c[0] - 32, c[1] - 56), (c[0], c[1] - 24)], layer="URB-ROTULOS")
-    d.pline([(c[0], c[1] - 24), (c[0] + 32, c[1] - 56), (c[0], c[1] + 120)], layer="URB-ROTULOS")
-    d.text((c[0], c[1] + 148), "N", 36, "MC", layer="URB-ROTULOS", style="URB-B")
+    d.circle(c, 70, layer="C-ANNO")
+    d.solid([(c[0], c[1] + 120), (c[0] - 32, c[1] - 56), (c[0], c[1] - 24)], layer="C-ANNO")
+    d.pline([(c[0], c[1] - 24), (c[0] + 32, c[1] - 56), (c[0], c[1] + 120)], layer="C-ANNO")
+    d.text((c[0], c[1] + 148), "N", 36, "MC", layer="C-ANNO", style="SITE-B")
     # graphic scale bar: 0-100-200-500 m at the south margin
     sx, sy = W(1450, 1280)
-    d.on("URB-ROTULOS")
+    d.on("C-ANNO")
     for k, (a, b) in enumerate(((0, 100), (100, 200), (200, 500))):
         r = d.handle(d.rect((sx + a, sy), (sx + b, sy + 12)))
         if k % 2 == 0 and r:
             d.hatch(handles=[r], pattern="SOLID")
     for m in (0, 100, 200, 500):
         d.text((sx + m, sy - 18), str(m), 9, "MC")
-    d.text((sx + 250, sy + 28), "ESCALA GRÁFICA (m)", 10, "MC")
+    d.text((sx + 250, sy + 28), "GRAPHIC SCALE (m)", 10, "MC")
     # notes at a small scale
-    d.mtext(W(1500, 1240), "NOTAS\\P1. Curvas de nivel cada 5 m; maestras cada 25 m.\\P2. Parcelas numeradas de forma correlativa.\\P"
-            "3. Superficies medidas sobre plano.\\P4. Vegetación existente a mantener fuera del ámbito.", 6, width=330, layer="URB-ROTULOS")
+    d.mtext(W(1500, 1240), "NOTES\\P1. Contour interval 5 m; major contours every 25 m.\\P2. Lots are numbered consecutively.\\P"
+            "3. Areas are measured on plan.\\P4. Existing vegetation outside the site boundary is to be retained.", 6, width=330, layer="C-ANNO")
     # frontage dimensions on one block, drawn with a 1:1000 dimension style
-    d.on("URB-COTAS")
+    d.on("C-ANNO-DIMS")
     x0, y0, x1, y1 = 147, 147, 413, 373
     d.dim(W(x0, y0), W(x1, y0), W((x0 + x1) / 2, y0 - 20))
     d.dim(W(x0, y0), W(x0, y1), W(x0 - 20, (y0 + y1) / 2))
     d.dim(W(x1, y0 + 6), W(x1, y1 - 6), W(x1 + 17, (y0 + y1) / 2))
     # legend swatches and table
     lx, ly = W(1560, 1100)
-    d.on("URB-LEYENDA")
-    items = [("Parcela residencial", "URB-LOTES", None), ("Zona verde", "URB-VERDE", "GRASS"), ("Agua", "URB-HIDROGRAFIA", "ZIGZAG"),
-             ("Equipamiento", "URB-EQUIPAMIENTO", None), ("Comercial", "URB-COMERCIAL", "ANSI31"), ("Aparcamiento", "URB-APARCAMIENTO", None)]
-    d.text((lx, ly + 40), "LEYENDA", 22, "ML", layer="URB-LEYENDA", style="URB-B")
+    d.on("C-LEGEND")
+    items = [("Residential lot", "C-LOT", None), ("Green space", "C-GREEN", "GRASS"), ("Water", "C-WATER", "ZIGZAG"),
+             ("Public facility", "C-CIVIC", None), ("Commercial", "C-COMMERCIAL", "ANSI31"), ("Parking", "C-PARKING", None)]
+    d.text((lx, ly + 40), "LEGEND", 22, "ML", layer="C-LEGEND", style="SITE-B")
     for k, (txt, lay, pat) in enumerate(items):
         y = ly - k * 30
         r = d.handle(d.rect((lx, y - 18), (lx + 36, y + 2), layer=lay))
         if pat and r:
             d.hatch(handles=[r], pattern=pat, scale=2, layer=lay)
-        d.text((lx + 50, y - 8), txt, 12, "ML", layer="URB-LEYENDA")
-    d.x("tablestyle", name="URBANISMO", textHeight=11, current=True)
+        d.text((lx + 50, y - 8), txt, 12, "ML", layer="C-LEGEND")
+    d.x("tablestyle", name="SITE PLANNING", textHeight=11, current=True)
     for cs in ("Title", "Header", "Data"):
-        d.x("tablestyle.cellstyle", name=cs, textStyle="URB", align="MC")
-    data = [["Residencial", "62,4", "55,4"], ["Equipamiento", "4,8", "4,3"], ["Comercial", "3,1", "2,8"],
-            ["Zonas verdes", "12,6", "11,2"], ["Viario", "29,7", "26,3"]]
+        d.x("tablestyle.cellstyle", name=cs, textStyle="SITE", align="MC")
+    data = [["Residential", "62.4", "55.4"], ["Public facility", "4.8", "4.3"], ["Commercial", "3.1", "2.8"],
+            ["Green space", "12.6", "11.2"], ["Roads", "29.7", "26.3"]]
     # one width per column; the title row is merged across the table by default
-    d.x("table", at=list(W(1560, 880)), rows=len(data), rowHeight=24, colWidth=[130, 70, 70], title="CUADRO DE SUPERFICIES",
-        header=["USO", "SUP. (ha)", "%"], cells=data)
+    d.x("table", at=list(W(1560, 880)), rows=len(data), rowHeight=24, colWidth=[130, 70, 70], title="LAND USE SCHEDULE",
+        header=["USE", "AREA (ha)", "%"], cells=data)
 
 
 # ---------------------------------------------------------------------------------------------
 # Layouts
 # ---------------------------------------------------------------------------------------------
 def viewport(d: Draft, layout: str, p1, p2, center, scale: str):
-    d.on("RTL-VIEWPORTS")
+    d.on("G-ANNO-NPLT")
     res = d.x("mview", p1=list(p1), p2=list(p2), layout=layout)
     vh = res["viewports"][0] if res else None
     if vh:
@@ -508,27 +508,27 @@ def new_layout(d: Draft, name: str, attribs: dict) -> None:
     d.e.x("layout.new", name=name, viewport=False)
     d.e.x("layout.set", name=name)
     d.e.x("pagesetup", layout=name, paper="A1", landscape=True, margins=[0, 0, 0, 0], plotStyleTable="monochrome.ctb")
-    d.insert("ROTULO-URB-A1", (0, 0), layer="RTL-MARCO", **attribs)
+    d.insert("TITLEBLOCK-SITE-A1", (0, 0), layer="G-ANNO-TTLB", **attribs)
 
 
 def build_layouts(d: Draft) -> list[str]:
-    n1 = "A1-01 PLANO GENERAL"
-    new_layout(d, n1, dict(TITULO="PLANO GENERAL 1:5000", PROMOTOR="Cooperativa Las Acacias", UNIDADES="metros", ESCALA="1:5000 / 1:1000",
-                           FECHA="04/11/2026", HOJA="U-01 / 02", DIBUJADO="E. Ejemplo", REVISADO="R. Muestra", SISTEMA="UTM 30N"))
+    n1 = "A1-01 MASTER PLAN"
+    new_layout(d, n1, dict(TITLE="MASTER PLAN 1:5000", DEVELOPER="Acacia Grove Development Co.", UNITS="meters", SCALE="1:5000 / 1:1000",
+                           DATE="2026-11-04", SHEET="U-01 / 02", DRAWN_BY="A. Sample", CHECKED_BY="B. Reviewer", COORD_SYS="UTM 30N"))
     viewport(d, n1, (25, 75), (450, 584), (OX + 800, OY + 600), "1:5000")  # converted from metres to the millimetre sheet
     viewport(d, n1, (455, 75), (835, 584), (OX + 560, OY + 500), "1:1000")
-    d.on("URB-ROTULOS")
-    d.text((25, 70), "PLANO GENERAL  1:5000", 4, "L", layer="URB-ROTULOS", style="URB-B")
-    d.text((455, 70), "DETALLE DEL PARQUE CENTRAL  1:1000", 4, "L", layer="URB-ROTULOS", style="URB-B")
-    n2 = "A1-02 DETALLE MANZANA"
-    new_layout(d, n2, dict(TITULO="DETALLE DE MANZANA 1:500", PROMOTOR="Cooperativa Las Acacias", UNIDADES="metros", ESCALA="1:500",
-                           FECHA="04/11/2026", HOJA="U-02 / 02", DIBUJADO="E. Ejemplo", REVISADO="R. Muestra", SISTEMA="UTM 30N"))
+    d.on("C-ANNO")
+    d.text((25, 70), "MASTER PLAN  1:5000", 4, "L", layer="C-ANNO", style="SITE-B")
+    d.text((455, 70), "CENTRAL PARK DETAIL  1:1000", 4, "L", layer="C-ANNO", style="SITE-B")
+    n2 = "A1-02 BLOCK DETAIL"
+    new_layout(d, n2, dict(TITLE="BLOCK DETAIL 1:500", DEVELOPER="Acacia Grove Development Co.", UNITS="meters", SCALE="1:500",
+                           DATE="2026-11-04", SHEET="U-02 / 02", DRAWN_BY="A. Sample", CHECKED_BY="B. Reviewer", COORD_SYS="UTM 30N"))
     viewport(d, n2, (25, 75), (835, 584), (OX + 280, OY + 260), "1:500")
     return [n1, n2]
 
 
 def main() -> int:
-    args = common.parse_args("urbanizacion")
+    args = common.parse_args("subdivision-site-plan")
     e = common.open_engine(args)
     d = Draft(e)
     setup(d)
@@ -543,7 +543,7 @@ def main() -> int:
     draw_boundary_and_coords(d)
     draw_annotations(d)
     layouts = build_layouts(d)
-    common.finish(e, args, "urbanizacion", layouts)
+    common.finish(e, args, "subdivision-site-plan", layouts)
     e.close()
     return 0
 

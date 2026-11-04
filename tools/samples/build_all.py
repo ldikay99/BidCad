@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = ["edificio_residencial.py", "pieza_ensamblaje.py", "urbanizacion.py"]
+SCRIPTS = ["residential_building.py", "mechanical_assembly.py", "subdivision_site_plan.py"]
 
 
 def main() -> int:

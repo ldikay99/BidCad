@@ -6,8 +6,12 @@ itself and every build doubles as a probe of the command set: commands that fail
 each run instead of aborting it.
 
 Nothing here is derived from third-party drawings, templates, hatch libraries or title blocks; every
-symbol, block and title block is drawn from scratch by the scripts. Room names and notes are in Spanish,
-code and comments are in English.
+symbol, block and title block is drawn from scratch by the scripts. Everything a user can read in the
+drawings is English: layer, block, style and attribute names, room names, titles, title-block fields,
+schedules, notes, legends and the bill of materials. The company, project and street names are fictional
+(`example.invalid` addresses). Layer names follow a discipline-prefix scheme in the spirit of common
+public layer-naming practice (`A-` architecture, `S-` structure, `C-` civil and site, `M-` mechanical,
+`G-` general sheet items), always `DISCIPLINE-MAJOR[-MINOR]`.
 
 ## Build
 
@@ -15,7 +19,8 @@ code and comments are in English.
 # build the CLI once (private target dir), then:
 export BIDCAD_CLI="$HOME/.cache/bidcad/targets/<task>/debug/bidcad-cli"
 python3 tools/samples/build_all.py --out /some/output/dir     # all three
-python3 tools/samples/edificio_residencial.py --out ...       # or one at a time
+python3 tools/samples/residential_building.py --out ...       # or one at a time
+python3 tools/samples/check_english.py /some/output/dir       # no Spanish left in the generated DXF files
 ```
 
 Options: `--out DIR` (default `tools/samples/out`, git-ignored), `--cli PATH`, `--strict` (stop at the
@@ -23,32 +28,38 @@ first failing command), `--no-preview` (skip the PNG/PDF files). Output is deter
 build gives the same DXF. Previews need `pdftoppm` (poppler) for the layout PNGs.
 
 Per drawing the output directory receives `<name>.dxf`, `<name>.png` (model space, BidCad's own PNG
-export), `<name>-<layout>.pdf` and `<name>-<layout>.png` (each layout plotted by BidCad, rasterised with
-poppler) and `<name>.defects.json` (commands that failed).
+export), `<name>-<sheet>.pdf` and `<name>-<sheet>.png` (each layout plotted by BidCad, rasterised with
+poppler) and `<name>.defects.json` (commands that failed; `[]` when there are none). `<name>` is
+`residential-building`, `mechanical-assembly` or `subdivision-site-plan`.
+
+`check_english.py` is the language guard: it scans the generator sources and this README (no argument) or
+the given DXF files / output directories for Spanish words and accented letters. In a DXF only the
+text-bearing group codes are read (names, layers, styles, TEXT, MTEXT, ATTRIB, table cells), so handles and
+numbers never trigger it. Run it after every change to a generator.
 
 Layout of the code: `lib/bidcad.py` (stdio client), `lib/draft.py` (drawing helpers: entities, blocks,
 dimensions), `lib/rectunion.py` (union of rectangles into clean wall outlines), `lib/common.py`
 (arguments, previews).
 
-## edificio-residencial.dxf (millimetres)
+## residential-building.dxf (millimetres)
 
-Two-storey residential building, 12 x 20 m, two flats per floor around a central stair core.
+Two-storey residential building, 12 x 20 m, two apartments per floor around a central stair core.
 
 | Area | What it exercises |
 |---|---|
 | Structure | grid of axes A-E and 1-6 as CENTER-linetype lines with axis bubbles (block with attribute), 30 columns as closed polylines with SOLID hatch |
 | Walls | wall masses merged into clean closed outlines (exterior 300, party 200, partitions 100 mm) with the openings cut out, one ANSI31 hatch with islands |
-| Doors and windows | 8 BLOCKs (3 doors, 5 windows) with ATTRIBUTEs (TIPO, ANCHO, ALTO, MARCA, invisible), 52 references mirrored and rotated on insert (negative scales), mark bubbles |
-| Stair | U-shaped stair with 9 risers per flight, arrow, SUBE/BAJA, dashed upper flight |
+| Doors and windows | 8 BLOCKs (3 doors, 5 windows) with ATTRIBUTEs (TYPE, WIDTH, HEIGHT, MARK, invisible), 52 references mirrored and rotated on insert (negative scales), mark bubbles |
+| Stair | U-shaped stair with 9 risers per flight, arrow, UP/DOWN, dashed upper flight |
 | Fixtures and furniture | 22 block definitions: beds, wardrobes, sofa, dining set, kitchen run with hob and sink, bathroom set |
-| Rooms | room tag block with name and area attributes, levels as MARCA-NIVEL block |
+| Rooms | room tag block with name and area attributes, levels as LEVEL-MARK block |
 | Dimensions | three exterior tiers on two sides (DIMLINEAR + DIMCONTINUE), overall dimensions, interior clear dimensions |
 | Symbols | north arrow, section cut A-A with PHANTOM line, arrows and bubbles |
 | Section and elevation | longitudinal section through the stair (concrete solid poche, masonry hatch, stair cut by the plane, flights beyond), front elevation with BRICK hatch around window islands, EARTH hatch, level marks and dimension chains at 1:100 |
-| Layers | 27 layers by discipline (EST-, ARQ-, ANO-, SEC-, ALZ-, RTL-) with colours, linetypes (CENTER, HIDDEN, PHANTOM) and lineweights; viewport frames on a non-plotting layer |
-| Paper space | `A0-01 PLANTAS` (two viewports at 1:50, notes as numbered MTEXT, door and window schedule TABLE with counts taken from the drawing) and `A1-02 SECCION Y ALZADO` (viewports at 1:100 and two details at 1:50); original title block with attributes (project, sheet, scale, date, drawn by, checked by) |
+| Layers | 27 layers by discipline (`S-GRID`, `S-COLS`; `A-WALL`, `A-WALL-PATT`, `A-DOOR`, `A-GLAZ`, `A-STAIR`, `A-FURN`, `A-FIXT`, `A-CASE`, `A-HIDDEN`, `A-RAIL`; `A-ANNO-DIMS`, `-TEXT`, `-ROOM`, `-TAGS`, `-LEVL`, `-SYMB`, `-SECT`; `A-SECT-CUT`, `-PATT`, `-BYND`; `A-ELEV`, `A-ELEV-GRND`, `A-ELEV-GLAZ`; `G-ANNO-TTLB`, `G-ANNO-NPLT`) with colours, linetypes (CENTER, HIDDEN, PHANTOM) and lineweights; viewport frames on a non-plotting layer |
+| Paper space | `A0-01 FLOOR PLANS` (two viewports at 1:50, general notes as numbered MTEXT, door and window schedule TABLE with counts taken from the drawing; marks D1-D3 and W1-W6) and `A1-02 SECTION AND ELEVATION` (viewports at 1:100 and two details at 1:50); original title block with attributes (project, sheet, scale, date, drawn by, checked by) |
 
-## pieza-ensamblaje.dxf (millimetres)
+## mechanical-assembly.dxf (millimetres)
 
 A bearing housing (pillow block) with its assembly.
 
@@ -58,35 +69,36 @@ A bearing housing (pillow block) with its assembly.
 | Threads | M6 tapped holes drawn with the thread convention (continuous minor circle, thin 3/4 arc), thread depth in section B-B |
 | Sections | A-A (hatched, ANSI31 at 45 degrees) and B-B (plane through the tapped holes) |
 | Dimensions | ordinate dimensions from the plate corner (DIMORDINATE), baseline dimensions (DIMBASELINE), diameter dimensions with fit text, radius, tolerances (symmetric and unequal) through DIMOVERRIDE |
-| GD&T | flatness, perpendicularity to datum A and position with datums A, B and maximum material condition, using the `tolerance` command; datum and roughness symbols as blocks with attributes |
+| GD&T | flatness, perpendicularity to datum A and position with datums A, B and maximum material condition, using the `tolerance` command; datum and roughness symbols as blocks with attributes; layers `M-OUTLINE`, `M-HIDDEN`, `M-CENTER`, `M-THREAD`, `M-HATCH`, `M-DIM`, `M-TOLERANCE`, `M-TEXT`, `M-SYMBOL`, `M-SECTION`, `M-ISO`, `M-ISO-THIN`, `M-BALLOON`, `M-COMP-<part>` |
 | Assembly | front view, full section with bearing, cover, retaining ring and shaft in separate hatches, isometric view built from projected ellipses and splines, balloons as MLEADERs with block content, bill of materials TABLE (per-column widths, merged title) |
-| Paper space | `A1-01 PIEZA 2a1` (viewport at 2:1) and `A2-02 ENSAMBLAJE 1a1`; original title blocks with attributes and a first-angle projection symbol |
+| Paper space | `A1-01 PART DRAWING` (viewport at 2:1) and `A2-02 ASSEMBLY` (1:1); original title blocks with attributes and a first-angle projection symbol |
 
-## urbanizacion.dxf (metres, INSUNITS = 6)
+## subdivision-site-plan.dxf (meters, INSUNITS = 6)
 
-Site plan of a 112 ha residential development with UTM-sized coordinates (E about 438 000, N about
-4 581 000): about 1.9 x 1.7 km of extent.
+Site plan of a 112 ha residential subdivision (Acacia Grove, fictional) with UTM-sized coordinates (E about 438,000, N about
+4,581,000): about 1.9 x 1.7 km of extent.
 
 | Area | What it exercises |
 |---|---|
-| Precision and zoom | all geometry sits at 7-digit coordinates; zoom from the whole site down to a single plot label (set `URB_OX` / `URB_OY` to move the origin) |
-| Plots | 288 residential plots as closed polylines with area text and house footprints, blocks with rounded corners (RECTANG fillet) |
-| Roads | street centre lines (CENTER), a west avenue made of a polyline with an arc whose kerbs and verges come from OFFSET, a south road with a roundabout |
+| Precision and zoom | all geometry sits at 7-digit coordinates; zoom from the whole site down to a single lot label (set `SITE_OX` / `SITE_OY` to move the origin) |
+| Lots | 288 residential lots as closed polylines with area text and house footprints, blocks with rounded corners (RECTANG fillet) |
+| Roads | street centre lines (CENTER), a west perimeter avenue made of a polyline with an arc whose curbs and sidewalks come from OFFSET, a south perimeter road with a roundabout |
 | Splines | river, lake, pond and 21 contour lines (closed splines, master contours on a heavier layer) with elevation labels and spot elevations |
 | Blocks and arrays | trees as blocks placed with MEASURE every 18 m around each block, a polar array of park trees, rectangular arrays of parking stalls, a path array of lamp posts along the arc avenue |
 | Hatches | GRASS parks with the pond as an island, ZIGZAG water, ANSI31 commercial zone, SOLID scale bar |
-| Text at several scales | 60 m title, 28 m subtitle, 8-12 m street and zone names, 3 m plot numbers, 2 m areas, 1.5 m notes, all readable at their own plot scale |
-| Annotations | coordinate crosses and labels every 200 m, north arrow, graphic scale, legend with swatches, surface TABLE, frontage dimensions with a 1:1000 dimension style |
-| Paper space | `A1-01 PLANO GENERAL` (1:5000 overview plus a 1:1000 detail of the park) and `A1-02 DETALLE MANZANA` (1:500) |
+| Text at several scales | 60 m title, 28 m subtitle, 8-12 m street and zone names, 3 m lot numbers, 2 m areas, 1.5 m notes, all readable at their own plot scale |
+| Annotations | coordinate crosses and labels every 200 m, north arrow, graphic scale, legend with swatches, land use schedule TABLE, frontage dimensions with a 1:1000 dimension style |
+| Paper space | `A1-01 MASTER PLAN` (1:5000 overview plus a 1:1000 detail of the park) and `A1-02 BLOCK DETAIL` (1:500) |
+| Layers | 25 layers: `C-PROP-BNDY`, `C-BLOCK`, `C-SIDEWALK`, `C-LOT`, `C-LOT-TEXT`, `C-BLDG`, `C-ROAD-CNTR`, `C-ROAD-EDGE`, `C-ROAD-TEXT`, `C-TREE`, `C-GREEN`, `C-PARKING`, `C-CIVIC`, `C-COMMERCIAL`, `C-WATER`, `C-CONTOUR`, `C-CONTOUR-MAJOR`, `C-TOPO-TEXT`, `C-COORD`, `C-ANNO`, `C-ANNO-DIMS`, `C-LEGEND`, `C-LIGHT`, plus `G-ANNO-TTLB` and `G-ANNO-NPLT` |
 
 ## Engine behaviours worth knowing (used as workarounds here)
 
-* Tags and bubbles centre their attribute with `attdef {justify: "MC"}`; balloons are one GLOBO block whose
-  number is set per multileader with `mleader {block, attributes: {POS: n}}`; tables take one width per
+* Tags and bubbles centre their attribute with `attdef {justify: "MC"}`; balloons are one BALLOON block whose
+  number is set per multileader with `mleader {block, attributes: {ITEM: n}}`; tables take one width per
   column (`colWidth: [..]`) and merge their title row by default; layouts are made with
   `layout.new {viewport: false}` because the scripts place their own viewports.
 * `viewport.set` takes the scale as a ratio (`"1:5000"`) and converts it with the drawing's units and
-  the sheet's: in the metre site plan on a millimetre sheet it becomes 0.2 mm of paper per metre. A plain
+  the sheet's: in the meter site plan on a millimetre sheet it becomes 0.2 mm of paper per metre. A plain
   number is paper units per model unit, used as given (with a warning when the units differ).
 * `%%c`, `%%d`, `%%p` and `%%%` stay raw in the DXF and are drawn in every text font; a TrueType font
   without the diameter sign (U+2300) draws its own U+00D8 for `%%c`.
