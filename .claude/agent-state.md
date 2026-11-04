@@ -6,15 +6,18 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-03 19:40 -05 · owner resumed work · wave 1 dispatching (Phase Q)
+Last update: 2026-11-04 00:10 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.4b, Q.10a, Q.10a-fix) · gate red only on load/timing tests · see TAREAS Q.11/Q.12
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| (pending) | rust-core-engineer (opus) | Q.4 engine defaults (QA1-007, QA1-017 engine side) | harness worktree | dispatching |
-| (pending) | test-engineer (sonnet) | Q.9 responsive QA pass | harness worktree | dispatching |
-| (pending) | i18n-engineer (haiku) | Q.7 translations (QA1-011, QA1-019, QA1-026) | harness worktree | dispatching |
+| ae4e1818b4632a0c5 | cad-interaction-engineer (opus) | Q.10c touch input on the canvas | harness worktree | running |
+| ab36f4f9c622b94d4 | frontend-engineer (sonnet) | Q.fx (Q.11 a+b) deterministic recent order + shared lazy-dialog wait | harness worktree | running |
 
-Disk note: root filesystem had ~11 GB free on 2026-11-03; only ONE Rust-building agent at a time with its target on the Linux disk. A second Rust agent puts CARGO_TARGET_DIR on the data disk: /media/dikay/Disco F/.bidcad-targets/<task-id> (outside the repo).
+Next after Q.fx: gate --from ts (wait for load < 9), push, tick Q.4/Q.7/Q.9; then Q.10b shell restructure (frontend-engineer, sonnet) using ui-kit Drawer/Sheet/useBreakpoint per docs/design/responsive.md.
+
+Follow-ups collected: frontend — New actions (Ctrl+N, tab +, context New) must send {locale} via `new` instead of doc.new {metric:true}; locale should come from the UI language setting, not only navigator.language; New drawing setup dialog (units, scale). rust-core — LUPREC 4 → 2; metric grid/snap 0.5 mm at 1:1. Q.3 — start echo shows dotted ids (ERASE.SELECTION). test — interaction.spec window-select flaky under load. i18n — memory/es.json source-product row. Owner may reword QA1-026 label "Decimal (alternate)".
+
+Disk note: 2026-11-03 the owner approved growing the root filesystem into the SSD's unallocated space: / is now 440 GB with ~240 GB free. Rust targets go back to $HOME/.cache/bidcad/targets/<task-id> (D-16); up to 2 build-heavy agents (D-09). The gate target on the data disk (/media/dikay/Disco F/.bidcad-targets/gate) is used until the pending gate finishes, then deleted.
 
 ## Queue (next, in order)
 **2026-11-03: owner resumed work. Order: Phase Q in TAREAS.md (Q.1-Q.10), then Phase 6 output, then Phases 3-5 leftovers, then 7-12.**

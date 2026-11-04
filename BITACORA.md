@@ -16,7 +16,36 @@
 
 ---
 
+## 2026-11-04
+
+### 2026-11-04 00:09 -05 — Merge Q.10a-fix; gate red twice at Vitest under machine load; root disk expanded; Q.fx dispatched
+- **What:** Squash-merged Q.10a-fix (7d06389): the workbench stylesheet now imports ui-kit responsive.css (phone dialogs were unstyled sheets laid out below the viewport), Select value is a real box (Firefox clipping), Units dialog wider and stacks on phones, Hatch caption fix. Gate --from ts at 23:13 (load 18-26, another project running heavy benchmarks): workbench 2 files failed, rerun alone showed different real-engine 15 s timeouts each time. Waited for load < 9 and reran at 23:54: 73/75 files passed; failures recent.browser 'keeps the list across page loads, newest first' (expected [a,b] got [b,a]; failed in 3 of the last 4 full runs: a real product race, recency follows async completion order or equal Date.now() ties) and ContextMenus 'Options… opens the Options dialog' (lazy dialog not found within the 1 s default under load). Dispatched Q.fx to frontend-engineer (sonnet): deterministic recency in packages/workbench/src/recent with tests, one shared lazy-dialog wait helper for workbench browser tests. Owner approved growing the root filesystem: / is now 440 GB with about 240 GB free (growpart + online resize2fs, sdb3), so Rust targets return to the Linux disk and up to 2 build-heavy agents may run.
+- **Files:** packages/ui-kit/src/components/{Select,Sheet}, packages/workbench/src/styles, dialogs/units, dialogs/hatch
+- **Agents / models:** frontend-engineer (sonnet) Q.10a-fix and Q.fx; cad-interaction-engineer (opus) Q.10c still running
+- **Tests / gate:** red (vitest) — logs ~/.cache/bidcad/logs/gate-20261103-231358.log, gate-20261103-235411.log
+- **Commit / push:** not pushed (main ahead of origin until green)
+- **Cleanup:** Q.10a-fix worktree and branch removed.
+- **Next:** Merge Q.fx, rerun gate --from ts when load allows, push; then Q.10b workbench shell restructure.
+
 ## 2026-11-03
+
+### 2026-11-03 22:44 -05 — Merge Q.4b and Q.10a; gate red at Playwright (4 of 486), sent back as Q.10a-fix; Q.10c dispatched
+- **What:** Squash-merged Q.4b (test locale and viewport pinned to en-US 1440x900 in browser-mode Vitest; startup locale from the UI language) as 72a784f and Q.10a (ui-kit responsive tokens, Drawer, Sheet, Popover, OverflowMenu, BottomBar, useBreakpoint, coarse-pointer density, dialogs as sheets on small screens; docs/design/responsive.md) as 9e10ee1. Orchestrator integration fixes: icon count in docs/assets.md, workbench scope test allows .bidcad-root[data-ui-scale] overrides. Gate (--from xtask, then --from ts): xtask, supply, biome, typecheck, Vitest all green (workbench 718/718, ui-kit 259); Playwright 219 passed, 4 failed: qa2 phone dialogs guard on all three browsers (the new Sheet is laid out below the viewport) and QA1-019 Spanish Units dialog selects clipped on Firefox only.
+- **Files:** see commits
+- **Agents / models:** frontend-engineer (sonnet) Q.4b, ui-designer (sonnet) Q.10a, frontend-engineer (sonnet) Q.10a-fix, cad-interaction-engineer (opus) Q.10c touch input
+- **Tests / gate:** red (playwright) — log ~/.cache/bidcad/logs/gate-20261103-221445.log
+- **Commit / push:** not pushed (main ahead of origin until green)
+- **Cleanup:** Q.4b and Q.10a worktrees and branches removed.
+- **Next:** Merge Q.10a-fix, rerun gate --from ts, push; then Q.10b workbench shell restructure (frontend-engineer) and Q.10c touch.
+
+### 2026-11-03 21:38 -05 — Merge Q.7, Q.4, Q.9 on local main; gate red at vitest, sent back as Q.4b
+- **What:** Squash-merged Q.7 translations (3efe49e), Q.4 locale-aware new drawings with scaled annotation defaults (e11a48b), Q.9 responsive QA report docs/qa/qa-2-responsive.md + e2e/specs/qa2 (45e9a43); orchestrator formatting fix of the merged QA-1 i18n spec (b193e8c). Gate run 1: fmt, clippy, nextest 2038/2038, wasm, xtask, supply green; red at biome (merged spec formatting, fixed). Gate run 2 (--from xtask): red at vitest, packages/workbench 90 failed / 619 passed: the Q.4 startup NEW call reads navigator.language, which is 'es' on this machine, so it appears in every fake-engine call list. Q.4 agent no longer reachable (worktree removed); re-dispatched as Q.4b to frontend-engineer (sonnet): pin test locales to en-US, take the locale from the UI language, keep assertions intact.
+- **Files:** see commits
+- **Agents / models:** i18n-engineer (haiku), rust-core-engineer (opus), test-engineer (sonnet), frontend-engineer (sonnet) for Q.4b
+- **Tests / gate:** red (vitest) — logs ~/.cache/bidcad/logs/gate-20261103-205618.log, gate-20261103-213222.log
+- **Commit / push:** not pushed (main ahead of origin by 5 until the gate is green)
+- **Cleanup:** Q.7/Q.4/Q.9 worktrees and branches removed. Gate cargo target moved to the data disk (/media/dikay/Disco F/.bidcad-targets/gate) because the root disk fell below the D-15 limit (6.7 GB free, other projects).
+- **Next:** Q.4b fix, rerun gate --from ts, push; in parallel ui-designer starts the responsive pattern (Q.10 design part).
 
 ### 2026-11-03 19:39 -05 — Work resumed by the owner; Phase Q added (QA fixes, onboarding, responsive)
 - **What:** Owner resumed BidCad after the pause of 2026-10-22 and reported remaining errors, among them the responsive layout, which was not tracked anywhere. Added Phase Q (Q.1-Q.10) to plan.md and TAREAS.md: QA-1 fixes grouped by owner agent, onboarding, a responsive QA pass and the responsive workbench. Recorded R-36 (BidFlow renamed BidStimate, integration target) and R-37 (platform finished and responsive on every screen size). Corrected stale board marks: current focus header, P0.1-P0.3 ticked (done and pushed 2026-10-22).
