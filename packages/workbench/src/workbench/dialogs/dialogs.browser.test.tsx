@@ -1,6 +1,7 @@
 // The batch A dialogs on a fake engine: each one reads its values from the engine's answers, shows them,
 // and sends exactly the commands that follow from what was edited (OK and Apply), nothing when cancelled.
 import type { FakeEngine } from "@bidcad/engine-client/testing";
+import { assertNoNativeControls } from "@bidcad/ui-kit/testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -374,9 +375,14 @@ describe("Text Style", () => {
     );
     const dialog = await openDialog("Format", /Text Style/, "Text Style");
     const font = within(dialog).getByRole("combobox", { name: "Font" }) as HTMLInputElement;
-    const options = Array.from(
-      dialog.querySelectorAll<HTMLOptionElement>(`datalist[id="${font.getAttribute("list")}"] option`),
-    ).map((o) => [o.value, o.label]);
+    await userEvent.click(font);
+    await userEvent.keyboard("{ArrowDown}");
+    const options = within(await screen.findByRole("listbox"))
+      .getAllByRole("option")
+      .map((o) => [
+        o.querySelector(".bc-listbox-label")?.textContent,
+        o.querySelector(".bc-listbox-description")?.textContent,
+      ]);
     expect(options).toEqual([
       ["BidCad Stroke", "Built-in stroke font"],
       ["Sample Sans", "Registered font"],
@@ -386,15 +392,21 @@ describe("Text Style", () => {
     expect(engine.callsOf("cmd.execute").some((c) => (c.params as { id: string }).id === "fonts.list")).toBe(
       true,
     );
+    // Choosing a suggestion fills the field, and the dialog holds no native control (R-40).
+    await userEvent.click(screen.getByRole("option", { name: /Sample Sans/ }));
+    expect(font.value).toBe("Sample Sans");
+    assertNoNativeControls(dialog);
   });
 
   it("still opens when the engine cannot list fonts", async () => {
     await start((e) => serveCommands(e, { "style.list": () => STYLES }));
     const dialog = await openDialog("Format", /Text Style/, "Text Style");
     const font = within(dialog).getByRole("combobox", { name: "Font" }) as HTMLInputElement;
-    const values = Array.from(
-      dialog.querySelectorAll<HTMLOptionElement>(`datalist[id="${font.getAttribute("list")}"] option`),
-    ).map((o) => o.value);
+    await userEvent.click(font);
+    await userEvent.keyboard("{ArrowDown}");
+    const values = within(await screen.findByRole("listbox"))
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".bc-listbox-label")?.textContent);
     expect(values).toEqual(["BidCad Stroke", "Arial"]);
   });
 

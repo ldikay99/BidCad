@@ -1,5 +1,5 @@
 import type { DxfVersion } from "@bidcad/engine-client";
-import { Button, Dialog, DialogFooter } from "@bidcad/ui-kit";
+import { Button, Dialog, DialogFooter, Select } from "@bidcad/ui-kit";
 import { useId, useState } from "react";
 import { useI18n } from "../i18n/index.ts";
 import { useEngineSession, useEngineState, useFileActions } from "./EngineProvider.tsx";
@@ -41,6 +41,7 @@ function SaveAsForm({ index, closeAfter, initialName, onClose }: SaveAsFormProps
   const [version, setVersion] = useState<DxfVersion | typeof DRAWING_VERSION>(DRAWING_VERSION);
   const [busy, setBusy] = useState(false);
   const formId = useId();
+  const versionId = useId();
 
   const handleSave = async () => {
     if (name.trim() === "") return;
@@ -89,28 +90,26 @@ function SaveAsForm({ index, closeAfter, initialName, onClose }: SaveAsFormProps
             onChange={(event) => setName(event.currentTarget.value)}
           />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-text-dim">{t("DXF version")}</span>
-          <select
-            className="h-6 rounded-bc border border-field-border bg-field px-1 text-text"
+        <div className="flex flex-col gap-1">
+          <label htmlFor={versionId} className="text-text-dim">
+            {t("DXF version")}
+          </label>
+          <Select
+            id={versionId}
             value={version}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
+            onValueChange={(value) =>
               setVersion(
                 value === DRAWING_VERSION
                   ? DRAWING_VERSION
                   : (DXF_VERSIONS.find((v) => v === value) ?? DRAWING_VERSION),
-              );
-            }}
-          >
-            <option value={DRAWING_VERSION}>{t("Same as the drawing")}</option>
-            {DXF_VERSIONS.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
+              )
+            }
+            options={[
+              { value: DRAWING_VERSION, label: t("Same as the drawing") },
+              ...DXF_VERSIONS.map((v) => ({ value: v, label: v })),
+            ]}
+          />
+        </div>
       </form>
     </Dialog>
   );

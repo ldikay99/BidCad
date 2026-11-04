@@ -1,5 +1,15 @@
-import { Button, Field, FieldGroup, Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@bidcad/ui-kit";
-import { useId, useRef, useState } from "react";
+import {
+  Button,
+  Combobox,
+  Field,
+  FieldGroup,
+  Input,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@bidcad/ui-kit";
+import { useId, useMemo, useRef, useState } from "react";
 import { type EngineSession, useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
@@ -56,9 +66,18 @@ function AliasesForm({ initial, onClose }: { initial: AliasEntry[]; onClose: () 
   const [filter, setFilter] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const ids = { alias: useId(), command: useId(), commands: useId(), filter: useId() };
+  const ids = { alias: useId(), command: useId(), filter: useId() };
 
   const changes = aliasChanges(saved, aliases);
+  // Suggestions are built once per command list; the list itself mounts only while it is open.
+  const commandOptions = useMemo(
+    () => commands.map((c) => ({ value: c.id, label: c.id, description: c.label })),
+    [commands],
+  );
+  const commandHaystack = useMemo(
+    () => new Map(commands.map((c) => [c.id, [c.id, c.label, ...c.aliases].join("\n").toLowerCase()])),
+    [commands],
+  );
   const target = commandFromInput(command, commands);
   const clash = aliases.some((a) => a.alias === normalizeAlias(alias));
   const canAdd = validAlias(alias) && target !== undefined;
@@ -205,27 +224,25 @@ function AliasesForm({ initial, onClose }: { initial: AliasEntry[]; onClose: () 
               />
             </Field>
             <Field label={t("Command")} htmlFor={ids.command}>
-              <Input
+              <Combobox
                 id={ids.command}
-                list={ids.commands}
                 value={command}
-                spellCheck={false}
-                aria-invalid={command !== "" && target === undefined ? true : undefined}
-                onChange={(event) => setCommand(event.target.value)}
+                onValueChange={setCommand}
+                options={commandOptions}
+                filter={(option, query) =>
+                  (commandHaystack.get(option.value) ?? option.value).includes(query.trim().toLowerCase())
+                }
+                aria-invalid={command !== "" && target === undefined}
+                emptyText={t("No command matches.")}
+                toggleLabel={t("List")}
+                // Enter adds the alias, unless it picked a suggestion (the list marks that key as handled).
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+                  if (event.key === "Enter" && !event.defaultPrevented) {
                     event.preventDefault();
                     add();
                   }
                 }}
               />
-              <datalist id={ids.commands}>
-                {commands.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </datalist>
             </Field>
             <div>
               <Button disabled={!canAdd} onClick={add}>

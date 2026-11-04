@@ -1,4 +1,4 @@
-import { Button, Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@bidcad/ui-kit";
+import { Button, Input, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from "@bidcad/ui-kit";
 import { useState } from "react";
 import { type EngineSession, useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
@@ -258,9 +258,9 @@ function AttributeRowView({
   return (
     <>
       <span className="truncate text-ui">{attribute.tag}</span>
-      <span className="truncate text-ui text-text-dim" title={prompt}>
-        {prompt}
-      </span>
+      <Tooltip content={prompt} onlyWhenTruncated>
+        <span className="truncate text-ui text-text-dim">{prompt}</span>
+      </Tooltip>
       <Input
         aria-label={t("Value of {tag}", { tag: attribute.tag })}
         value={attribute.value}

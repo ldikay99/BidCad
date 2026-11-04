@@ -2,6 +2,7 @@
 // Reference lists the registry (searchable, with aliases and shortcuts) and starts the chosen command, F1
 // opens the reference and Keyboard Shortcuts opens the dialog that already exists.
 import type { CommandInfo } from "@bidcad/engine-client";
+import { assertNoNativeControls } from "@bidcad/ui-kit/testing";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -94,6 +95,7 @@ describe("Help > Command Reference", () => {
 
   it("lists every command with its id, aliases and shortcut, and says how many there are", async () => {
     const { dialog } = await open();
+    assertNoNativeControls(dialog);
     const list = within(dialog).getByRole("listbox", { name: "Commands" });
     const options = within(list).getAllByRole("option");
     expect(options.map((o) => o.getAttribute("data-command"))).toEqual([
@@ -168,7 +170,11 @@ describe("Help > Command Reference", () => {
     const { engine, dialog } = await open();
     const undo = within(dialog).getByRole("option", { name: /Undo/ });
     expect(undo.getAttribute("aria-disabled")).toBe("true");
-    expect(undo.getAttribute("title")).toBe("nothing to undo");
+    expect(undo.getAttribute("title")).toBeNull();
+    expect(undo.getAttribute("aria-description")).toBe("nothing to undo");
+    // The reason shows in the themed tooltip on hover, not as a native `title` tooltip.
+    await userEvent.hover(undo);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("nothing to undo");
     await userEvent.click(undo);
     expect(screen.getByRole("dialog", { name: "Command Reference" })).toBeTruthy();
     expect(engine.callsOf("cmd.start")).toEqual([]);

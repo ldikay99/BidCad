@@ -121,9 +121,9 @@ test("the Text Style dialog offers the fonts the engine lists", async ({ page })
   await openWorkbench(page);
   const style = await openFromMenu(page, ["Format", "Text Style..."], "Text Style");
   const font = style.getByRole("combobox", { name: "Font" });
-  const list = await font.getAttribute("list");
-  const options = page.locator(`datalist[id="${list}"] option`);
+  await font.click();
+  await page.keyboard.press("ArrowDown");
   // The built-in stroke font is always listed; registered and system fonts follow what the engine reports.
-  await expect(options.first()).toHaveAttribute("label", "Built-in stroke font");
+  await expect(page.getByRole("listbox").getByRole("option").first()).toContainText("Built-in stroke font");
   await style.getByRole("button", { name: "Cancel" }).click();
 });

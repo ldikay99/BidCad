@@ -1,6 +1,8 @@
+import { assertNoNativeControls } from "@bidcad/ui-kit/testing";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import "../../test/styles.ts";
 import { doc, workbenchEngine } from "../../test/engine.ts";
 import { findDialog, findMenuItem, resetStorage } from "../../test/helpers.ts";
@@ -17,9 +19,10 @@ beforeEach(() => {
   vi.stubGlobal("showOpenFilePicker", undefined);
   vi.stubGlobal("showSaveFilePicker", undefined);
 });
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  await page.viewport(1440, 900);
 });
 
 function fileInput(): HTMLInputElement {
@@ -95,7 +98,8 @@ describe("local files", () => {
     // Typing in the dialog stays in the dialog (the focus model leaves fields alone).
     await userEvent.clear(name);
     await userEvent.type(name, "site");
-    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "DXF version" }), "R2010");
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "DXF version" }));
+    await userEvent.click(await screen.findByRole("option", { name: "R2010" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(paramsOf(engine, "doc.save")).toEqual([{ name: "site.dxf", version: "R2010", binary: false }]),
@@ -104,6 +108,34 @@ describe("local files", () => {
     expect(downloads[0]?.href.startsWith("blob:")).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Command line" })).toHaveProperty("value", "");
+  });
+
+  it("picks the DXF version from its own list with the keyboard, inside the viewport, with no native control", async () => {
+    const engine = workbenchEngine();
+    engine.handle("doc.save", (p) => ({
+      value: { name: p.name ?? "x.dxf", mime: "application/dxf", byteLength: 3 },
+      bytes: new TextEncoder().encode("DXF").buffer,
+    }));
+    await renderWithEngine(engine);
+    captureDownloads();
+    await userEvent.click(screen.getByRole("menuitem", { name: "File" }));
+    await userEvent.click(await findMenuItem(/^Save$/));
+    await findDialog("Save Drawing As");
+    await page.viewport(360, 740);
+    const sheet = await screen.findByRole("dialog", { name: "Save Drawing As" });
+    assertNoNativeControls(sheet);
+    const version = within(sheet).getByRole("combobox", { name: "DXF version" });
+    version.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const list = await screen.findByRole("listbox");
+    const rect = list.getBoundingClientRect();
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.bottom).toBeLessThanOrEqual(740);
+    expect(rect.right).toBeLessThanOrEqual(360);
+    // Type-ahead picks the entry that starts with what was typed.
+    await userEvent.keyboard("R2007{Enter}");
+    expect(version.textContent).toContain("R2007");
+    assertNoNativeControls(sheet);
   });
 
   it("downloads what the SAVE command delivers", async () => {

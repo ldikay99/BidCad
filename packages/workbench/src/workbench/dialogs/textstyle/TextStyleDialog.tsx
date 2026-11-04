@@ -1,5 +1,5 @@
-import { Button, Checkbox, cx, Field, FieldGroup, Input } from "@bidcad/ui-kit";
-import { useId, useRef, useState } from "react";
+import { Button, Checkbox, Combobox, cx, Field, FieldGroup, Input } from "@bidcad/ui-kit";
+import { useId, useMemo, useRef, useState } from "react";
 import { type EngineSession, useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
@@ -70,12 +70,6 @@ function TextStyleForm({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const groupText: Record<FontGroup, string> = {
-    stroke: t("Built-in stroke font"),
-    registered: t("Registered font"),
-    system: t("System font"),
-    drawing: t("Used in this drawing"),
-  };
   const session = useEngineSession();
   const [engine, setEngine] = useState(list);
   const [drafts, setDrafts] = useState<StyleDraft[]>(() => draftsFromStyles(list.styles));
@@ -89,10 +83,21 @@ function TextStyleForm({
     height: useId(),
     width: useId(),
     oblique: useId(),
-    fonts: useId(),
   };
   const live = drafts.filter((d) => !d.deleted);
   const selected = live.find((d) => d.key === selectedKey) ?? live[0];
+  // The font suggestions only change with the font list or the fonts the styles name, not on every keystroke.
+  const usedFonts = live.map((d) => d.font).join("\n");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `usedFonts` stands for the fonts of `live`.
+  const fontSuggestions = useMemo(() => {
+    const groupText: Record<FontGroup, string> = {
+      stroke: t("Built-in stroke font"),
+      registered: t("Registered font"),
+      system: t("System font"),
+      drawing: t("Used in this drawing"),
+    };
+    return fontOptions(fonts, live).map((font) => ({ value: font.name, description: groupText[font.group] }));
+  }, [fonts, usedFonts, t]);
   const ops = styleOperations(drafts, engine.current, currentKey);
   const isStandard = selected?.original?.name.toLowerCase() === "standard";
   const nameClash =
@@ -200,18 +205,14 @@ function TextStyleForm({
                 />
               </Field>
               <Field label={t("Font")} htmlFor={ids.font}>
-                <Input
+                <Combobox
                   id={ids.font}
-                  list={ids.fonts}
                   value={selected.font}
-                  aria-invalid={selected.font.trim() === "" ? true : undefined}
-                  onChange={(event) => edit({ font: event.target.value })}
+                  options={fontSuggestions}
+                  aria-invalid={selected.font.trim() === ""}
+                  toggleLabel={t("List")}
+                  onValueChange={(font) => edit({ font })}
                 />
-                <datalist id={ids.fonts}>
-                  {fontOptions(fonts, live).map((font) => (
-                    <option key={font.name} value={font.name} label={groupText[font.group]} />
-                  ))}
-                </datalist>
               </Field>
               <Field label={t("Big font")} htmlFor={ids.big}>
                 <Input

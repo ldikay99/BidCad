@@ -61,6 +61,8 @@ export function Sheet({
         <DialogPrimitive.Content
           data-presentation={presentation}
           className="bc-sheet"
+          onEscapeKeyDown={focus.onEscapeKeyDown}
+          onInteractOutside={focus.onInteractOutside}
           onOpenAutoFocus={focus.onOpenAutoFocus}
           onCloseAutoFocus={focus.onCloseAutoFocus}
         >

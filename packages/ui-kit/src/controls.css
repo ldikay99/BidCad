@@ -84,6 +84,8 @@
 }
 
 .bidcad-root .bc-listbox {
+  /* A modal surface sets `pointer-events: none` on the body; the list is portaled there and must stay usable. */
+  pointer-events: auto;
   z-index: var(--bc-z-menu);
   width: max-content;
   padding: var(--bc-space-2);

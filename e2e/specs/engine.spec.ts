@@ -93,7 +93,8 @@ test("opens a DXF with the file input, saves it as a download and re-opens it", 
   await page.getByRole("menuitem", { name: /^Save As…/ }).click();
   const dialog = page.getByRole("dialog", { name: "Save Drawing As" });
   await dialog.getByRole("textbox", { name: "File name" }).fill("roundtrip.dxf");
-  await dialog.getByRole("combobox", { name: "DXF version" }).selectOption("R2018");
+  await dialog.getByRole("combobox", { name: "DXF version" }).click();
+  await page.getByRole("option", { name: "R2018" }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     dialog.getByRole("button", { name: "Save" }).click(),

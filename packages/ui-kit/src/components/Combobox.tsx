@@ -38,6 +38,14 @@ export interface ComboboxProps {
   id?: string;
   /** Accessible name when no `<label htmlFor>` points at the field. */
   "aria-label"?: string;
+  /**
+   * Called after the field's own key handling, so `event.defaultPrevented` tells whether the list used the
+   * key (Enter that picks a suggestion, arrows, Esc that closes the list). Enter that the list did not use is
+   * the host's to act on.
+   */
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  /** Marks the text as not valid (the field shows the error style and says so to assistive technology). */
+  "aria-invalid"?: boolean;
   placeholder?: string;
   disabled?: boolean;
   inputMode?: "text" | "numeric" | "decimal" | "search";
@@ -71,6 +79,7 @@ export function Combobox({
   disabled = false,
   inputMode,
   className,
+  onKeyDown: onKeyDownProp,
   ...rest
 }: ComboboxProps) {
   const generated = useId();
@@ -131,6 +140,11 @@ export function Combobox({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    handleKey(event);
+    onKeyDownProp?.(event);
+  };
+
+  const handleKey = (event: KeyboardEvent<HTMLInputElement>) => {
     switch (event.key) {
       case "ArrowDown":
       case "ArrowUp": {
@@ -176,6 +190,7 @@ export function Combobox({
         id={inputId}
         type="text"
         role="combobox"
+        data-bc-combobox=""
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}
@@ -184,6 +199,7 @@ export function Combobox({
         aria-controls={showList ? listId : undefined}
         aria-activedescendant={showList && activeOption !== undefined ? `${listId}-${active}` : undefined}
         aria-label={rest["aria-label"]}
+        aria-invalid={rest["aria-invalid"] === true ? true : undefined}
         className={cx(INPUT_CLASSES, "bc-combobox-input")}
         value={value}
         placeholder={placeholder}

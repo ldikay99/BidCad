@@ -88,6 +88,8 @@ export function Dialog({
       <DialogPrimitive.Portal container={container}>
         <DialogPrimitive.Overlay className="fixed inset-0 z-(--bc-z-dialog) bg-overlay" />
         <DialogPrimitive.Content
+          onEscapeKeyDown={focus.onEscapeKeyDown}
+          onInteractOutside={focus.onInteractOutside}
           onOpenAutoFocus={focus.onOpenAutoFocus}
           onCloseAutoFocus={focus.onCloseAutoFocus}
           data-presentation="dialog"

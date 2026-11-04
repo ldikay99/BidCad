@@ -1,5 +1,6 @@
-import { Button, cx, Field, FieldGroup, Input } from "@bidcad/ui-kit";
-import { type KeyboardEvent, useId, useState } from "react";
+import type { CommandInfo } from "@bidcad/engine-client";
+import { Button, Combobox, cx, Field, FieldGroup, Input } from "@bidcad/ui-kit";
+import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { useMenuText } from "../../menus/useMenuText.ts";
@@ -44,7 +45,8 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
   const [chord, setChord] = useState("");
   const [problem, setProblem] = useState<BindingProblem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const ids = { filter: useId(), action: useId(), chord: useId(), commands: useId() };
+  const ids = { filter: useId(), action: useId(), chord: useId() };
+  const { options: commandOptions, haystack } = useMemo(() => commandChoices(commands), [commands]);
 
   const text = useMenuText();
   /** The name typed into the Command field: the English registry name, which the command lookup accepts. */
@@ -182,28 +184,27 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
       </div>
       <FieldGroup legend={t("Assign a shortcut")}>
         <Field label={t("Command")} htmlFor={ids.action}>
-          <Input
+          <Combobox
             id={ids.action}
-            list={ids.commands}
             value={action}
             placeholder={t("Command name")}
-            onChange={(event) => {
-              setAction(event.target.value);
+            options={commandOptions}
+            filter={(option, query) =>
+              (haystack.get(option.value) ?? "").includes(query.trim().toLowerCase())
+            }
+            emptyText={t("No command matches.")}
+            toggleLabel={t("List")}
+            onValueChange={(value) => {
+              setAction(value);
               setPickedAction(null);
               setNotice(null);
               setProblem(null);
             }}
+            // Enter never submits the dialog from here.
             onKeyDown={(event) => {
               if (event.key === "Enter") event.preventDefault();
             }}
           />
-          <datalist id={ids.commands}>
-            {commands.map((c) => (
-              <option key={c.id} value={c.label}>
-                {c.id}
-              </option>
-            ))}
-          </datalist>
         </Field>
         <Field label={t("Press the keys")} htmlFor={ids.chord}>
           <Input
@@ -255,6 +256,23 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
       </FieldGroup>
     </DialogFrame>
   );
+}
+
+/**
+ * The suggestions of the Command field: one per command name (the first of a repeated name, as the lookup
+ * of a typed name finds it), and the lower-case text each one is searched in (id, name and aliases).
+ */
+function commandChoices(commands: readonly CommandInfo[]) {
+  const seen = new Set<string>();
+  const options: { value: string; description: string }[] = [];
+  const haystack = new Map<string, string>();
+  for (const c of commands) {
+    if (seen.has(c.label)) continue;
+    seen.add(c.label);
+    options.push({ value: c.label, description: c.id });
+    haystack.set(c.label, [c.label, c.id, ...c.aliases].join("\n").toLowerCase());
+  }
+  return { options, haystack };
 }
 
 function sourceText(row: ShortcutRow, t: ReturnType<typeof useI18n>["t"]): string {

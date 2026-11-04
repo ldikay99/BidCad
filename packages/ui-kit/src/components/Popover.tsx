@@ -3,6 +3,7 @@ import { type ReactElement, type ReactNode, useState } from "react";
 import { cx } from "../cx.ts";
 import { usePortalContainer } from "../portal.tsx";
 import { useBreakpoint } from "../useBreakpoint.tsx";
+import { keepEscapeForOpenList, keepPressOnList } from "./openerFocus.ts";
 import { Sheet } from "./Sheet.tsx";
 
 export type PopoverPresentation = "auto" | "popover" | "sheet";
@@ -85,6 +86,8 @@ export function Popover({
       <PopoverPrimitive.Portal container={container}>
         <PopoverPrimitive.Content
           aria-label={title}
+          onEscapeKeyDown={keepEscapeForOpenList}
+          onInteractOutside={keepPressOnList}
           side={side}
           align={align}
           sideOffset={6}

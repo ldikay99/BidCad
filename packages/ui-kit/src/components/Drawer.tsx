@@ -99,6 +99,8 @@ export function Drawer({
         <DialogPrimitive.Overlay className="bc-drawer-overlay" />
         <DialogPrimitive.Content
           data-mode="modal"
+          onEscapeKeyDown={focus.onEscapeKeyDown}
+          onInteractOutside={focus.onInteractOutside}
           onOpenAutoFocus={focus.onOpenAutoFocus}
           onCloseAutoFocus={focus.onCloseAutoFocus}
           data-side={side}

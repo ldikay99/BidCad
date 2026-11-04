@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a virtualized list cannot be a <select>: its rows are positioned absolutely, so the ARIA listbox roles carry the semantics.
-import { cx, Input } from "@bidcad/ui-kit";
+import { cx, Input, Tooltip } from "@bidcad/ui-kit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
@@ -139,7 +139,7 @@ export function CommandReferenceDialog({ onClose }: { onClose: () => void }) {
             {virtualizer.getVirtualItems().map((item) => {
               const row = shown[item.index];
               if (row === undefined) return null;
-              return (
+              const option = (
                 // biome-ignore lint/a11y/useKeyWithClickEvents: the search field owns the keyboard (arrows, Enter); an option is a pointer target.
                 <div
                   key={row.id}
@@ -148,7 +148,7 @@ export function CommandReferenceDialog({ onClose }: { onClose: () => void }) {
                   tabIndex={-1}
                   aria-selected={item.index === active}
                   aria-disabled={row.enabled ? undefined : true}
-                  title={row.enabled ? undefined : (row.disabledReason ?? undefined)}
+                  aria-description={row.enabled ? undefined : (row.disabledReason ?? undefined)}
                   data-command={row.id}
                   onClick={() => start(row)}
                   onMouseMove={() => item.index !== active && setActiveIndex(item.index)}
@@ -173,6 +173,14 @@ export function CommandReferenceDialog({ onClose }: { onClose: () => void }) {
                     {row.shortcut === null ? "" : normalizeChord(row.shortcut)}
                   </span>
                 </div>
+              );
+              // Only a disabled row that has a reason mounts a tooltip, and only while it is in the window.
+              return row.enabled || row.disabledReason === null ? (
+                option
+              ) : (
+                <Tooltip key={row.id} content={row.disabledReason}>
+                  {option}
+                </Tooltip>
               );
             })}
           </div>

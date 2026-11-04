@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { assertNoNativeControls } from "../testing/index.ts";
 import { Combobox, type ComboboxOption } from "./Combobox.tsx";
+import { Dialog } from "./Dialog.tsx";
 import { ResponsiveHarness } from "./responsiveHarness.tsx";
 
 afterEach(async () => {
@@ -50,6 +51,17 @@ function Harness({
           {...(openOnFocus === undefined ? {} : { openOnFocus })}
         />
       </div>
+    </ResponsiveHarness>
+  );
+}
+
+function ModalHarness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <ResponsiveHarness>
+      <Dialog open onOpenChange={onOpenChange} title="Style" description="Pick a font." presentation="dialog">
+        <Combobox aria-label="Font" value={value} onValueChange={setValue} options={FONTS} />
+      </Dialog>
     </ResponsiveHarness>
   );
 }
@@ -227,5 +239,73 @@ describe("Combobox", () => {
     const rect = list.getBoundingClientRect();
     expect(rect.top).toBeGreaterThanOrEqual(0);
     expect(rect.bottom).toBeLessThanOrEqual(300);
+  });
+
+  it("marks the field invalid for assistive technology when asked", async () => {
+    render(
+      <ResponsiveHarness>
+        <Combobox aria-label="Font" aria-invalid value="zz" onValueChange={() => {}} options={FONTS} />
+      </ResponsiveHarness>,
+    );
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("passes a key to the host after its own handling, with defaultPrevented set when the list used it", async () => {
+    const seen: { key: string; handled: boolean }[] = [];
+    render(
+      <ResponsiveHarness>
+        <Combobox
+          aria-label="Font"
+          value=""
+          onValueChange={() => {}}
+          options={FONTS}
+          onKeyDown={(event) => seen.push({ key: event.key, handled: event.defaultPrevented })}
+        />
+      </ResponsiveHarness>,
+    );
+    await userEvent.click(field());
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(seen).toEqual([
+      { key: "Enter", handled: false },
+      { key: "ArrowDown", handled: true },
+      { key: "ArrowDown", handled: true },
+      { key: "Enter", handled: true },
+    ]);
+  });
+
+  it("inside a dialog, Escape closes the list first and the dialog on the second press", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <ResponsiveHarness>
+        <Dialog
+          open
+          onOpenChange={onOpenChange}
+          title="Style"
+          description="Pick a font."
+          presentation="dialog"
+        >
+          <Combobox aria-label="Font" value="" onValueChange={() => {}} options={FONTS} />
+        </Dialog>
+      </ResponsiveHarness>,
+    );
+    await userEvent.click(field());
+    await userEvent.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("inside a modal dialog, a click on an option picks it and does not dismiss the dialog", async () => {
+    const onOpenChange = vi.fn();
+    render(<ModalHarness onOpenChange={onOpenChange} />);
+    await userEvent.click(field());
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.click(await screen.findByRole("option", { name: /Georgia/ }));
+    expect(field().value).toBe("Georgia");
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });
