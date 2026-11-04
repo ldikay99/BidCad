@@ -59,9 +59,11 @@ describe("compiled workbench stylesheet", () => {
 
   it("defines custom properties only on the scope element, never on bare selectors", () => {
     for (const rule of allRules(parse().cssRules)) {
-      // `--bc-drawer-from` is the one component-local variable: set on a drawer or a sheet, read by its keyframes.
+      // Component-local variables are allowed on component selectors: `--bc-drawer-from` (read by the drawer and
+      // sheet keyframes) and anything named `--bc-local-*`. Every other `--bc-*` token lives on the scope element.
+      const isLocal = (name: string) => name === "--bc-drawer-from" || name.startsWith("--bc-local-");
       const defines = [...rule.style].some(
-        (name) => (name.startsWith("--bc-") && name !== "--bc-drawer-from") || name === "--spacing",
+        (name) => (name.startsWith("--bc-") && !isLocal(name)) || name === "--spacing",
       );
       if (defines)
         expect(rule.selectorText).toMatch(

@@ -213,3 +213,7 @@ keyword (`Highlight`, `ButtonFace`, `Canvas`, ...) or `accent-color: auto`; `tok
 3. Keyboard, name and state first: roles, `aria-*`, roving focus; Esc closes; focus returns.
 4. Add a browser test: keyboard, both themes, 360x740 and 1440x900, `assertNoNativeControls`.
 5. Add the row to the tables above.
+
+## CSS variable scope
+
+Design tokens (`--bc-*`) are defined only on `.bidcad-root` (and its theme / UI-scale attribute variants). A variable that belongs to one component is named `--bc-local-*` (or the documented `--bc-drawer-from`) and may be set on that component's selector; the workbench stylesheet test enforces this.

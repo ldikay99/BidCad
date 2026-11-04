@@ -393,7 +393,7 @@
 
 /* Index grid: cells are squares that share the row width, so 24 columns fit a dock and 12 fit a phone. */
 .bidcad-root .bc-color-grid {
-  --bc-cell-gap: 1px;
+  --bc-local-cell-gap: 1px;
   display: flex;
   flex-direction: column;
   gap: var(--bc-space-3);
@@ -401,14 +401,14 @@
 
 @media (pointer: coarse) {
   .bidcad-root .bc-color-grid {
-    --bc-cell-gap: 2px;
+    --bc-local-cell-gap: 2px;
   }
 }
 
 .bidcad-root .bc-color-section {
   display: flex;
   flex-direction: column;
-  gap: var(--bc-cell-gap);
+  gap: var(--bc-local-cell-gap);
 }
 
 .bidcad-root .bc-color-caption {
@@ -419,13 +419,13 @@
 
 .bidcad-root .bc-color-row {
   display: flex;
-  gap: var(--bc-cell-gap);
+  gap: var(--bc-local-cell-gap);
 }
 
 .bidcad-root .bc-color-cell {
   position: relative;
   flex: none;
-  width: calc((100% - (var(--bc-grid-columns) - 1) * var(--bc-cell-gap)) / var(--bc-grid-columns));
+  width: calc((100% - (var(--bc-grid-columns) - 1) * var(--bc-local-cell-gap)) / var(--bc-grid-columns));
   aspect-ratio: 1;
   background: var(--bc-swatch);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 22%);
