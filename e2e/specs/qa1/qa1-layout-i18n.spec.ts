@@ -83,7 +83,7 @@ bug("QA1-018 the Hatch dialog names every pattern swatch in full", async ({ page
   expect(truncated).toEqual([]);
 });
 
-bug("QA1-007 dimension text of a new drawing uses at most two decimals", async ({ page }) => {
+test("QA1-007 dimension text of a new drawing uses at most two decimals", async ({ page }) => {
   await openWorkbench(page);
   await typeCommand(page, "dimlinear 0,0 10.5,0 5,-2");
   await expect(history(page)).toContainText("Dimension text =");
@@ -164,7 +164,7 @@ test.describe("Spanish UI", () => {
     }
   });
 
-  bug("QA1-007 a new drawing opened in a Spanish browser starts in metric units", async ({ page }) => {
+  test("QA1-007 a new drawing opened in a Spanish browser starts in metric units", async ({ page }) => {
     await openWorkbench(page);
     await expect(propertiesPalette(page)).toContainText("Unidades");
     await expect(propertiesPalette(page)).not.toContainText("Pulgadas");

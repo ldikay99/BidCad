@@ -41,5 +41,5 @@ fn exploded_dimension_text_matches_the_drawn_text() {
     // Aligned text (DIMTIH off) on a vertical dimension is drawn at 90° and stays there.
     let (_, a, m) = explode_vertical(&[("dimstyle", json!({"name": "Standard", "DIMTIH": 0}))]);
     assert!(near(a, std::f64::consts::FRAC_PI_2) && near(m.rotation, a), "drawn {a}, exploded {}", m.rotation);
-    assert_eq!(m.contents, "30.0000");
+    assert_eq!(m.contents, "30.00");
 }

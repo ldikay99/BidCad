@@ -1,7 +1,7 @@
 // QA-1 regression specs (command line, menus, help, empty state). Each asserts the EXPECTED behaviour of a bug
 // found by exploratory testing (docs/qa/qa-1-exploratory.md) and is tracked with `bug(...)` = test.fixme
 // until the issue is fixed (QA1_RUN_FIXME=1 runs them for real; they must fail until then).
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { canvas } from "../../support/canvas.ts";
 import { bug, clickMenu, historyText } from "../../support/qa1.ts";
 import { history, openWorkbench, typeCommand } from "../../support/workbench.ts";
@@ -117,15 +117,14 @@ bug("QA1-013 the prompt names the command, not its internal id (no ARC.SCE)", as
   await expect(promptLog(page)).not.toContainText("ARC.SCE");
 });
 
-bug(
-  "QA1-017 Delete with nothing selected is silent instead of printing an engine message",
-  async ({ page }) => {
-    await openWorkbench(page);
-    await canvas(page).focus();
-    await page.keyboard.press("Delete");
-    // The engine handles input in order: once ZOOM shows up, any answer to Delete is already in the history.
-    await typeCommand(page, "zoom e");
-    await expect(history(page)).toContainText("Command: ZOOM");
-    await expect(history(page)).not.toContainText("is not available right now");
-  },
-);
+test("QA1-017 Delete with nothing selected is silent instead of printing an engine message", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  await canvas(page).focus();
+  await page.keyboard.press("Delete");
+  // The engine handles input in order: once ZOOM shows up, any answer to Delete is already in the history.
+  await typeCommand(page, "zoom e");
+  await expect(history(page)).toContainText("Command: ZOOM");
+  await expect(history(page)).not.toContainText("is not available right now");
+});

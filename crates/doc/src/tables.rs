@@ -566,6 +566,31 @@ impl DimStyle {
         }
     }
 
+    /// The Standard style of a drawing BidCad starts (NEW): inch-sized, two decimals. The
+    /// `Default` keeps DIMDEC 4, which is what a file's dimension style means when it leaves
+    /// DIMDEC out.
+    pub fn imperial() -> Self {
+        DimStyle { decimals: 2, ..Default::default() }
+    }
+
+    /// The Standard style of a metric drawing BidCad starts (NEW): millimetre-sized like ISO-25,
+    /// two decimals, text centred on a horizontal dimension line as in the imperial Standard.
+    pub fn metric() -> Self {
+        let iso = DimStyle::iso25();
+        DimStyle {
+            arrow_size: iso.arrow_size,
+            ext_offset: iso.ext_offset,
+            ext_extend: iso.ext_extend,
+            text_height: iso.text_height,
+            text_gap: iso.text_gap,
+            center_mark: iso.center_mark,
+            baseline_spacing: iso.baseline_spacing,
+            decimals: 2,
+            zero_suppression: iso.zero_suppression,
+            ..Default::default()
+        }
+    }
+
     /// The ISO-25 style for metric drawings.
     pub fn iso25() -> Self {
         DimStyle {

@@ -160,8 +160,11 @@ pub struct CommandInfo {
 pub fn always(_: &Session) -> std::result::Result<(), String> {
     Ok(())
 }
+/// Why a command that needs a drawing is refused when none is open (see [`crate::EngineError::Disabled`]).
+pub const NO_DRAWING: &str = "no drawing is open";
+
 pub fn has_doc(s: &Session) -> std::result::Result<(), String> {
-    s.state().map(|_| ()).map_err(|_| "no drawing open".into())
+    s.state().map(|_| ()).map_err(|_| NO_DRAWING.into())
 }
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;

@@ -87,6 +87,7 @@ mod mtext_columns;
 mod mtext_options;
 mod multiline_attributes;
 mod named_views;
+mod new_drawing_setup;
 mod new_open_end_command;
 mod non_finite_edits;
 mod offset_closed_spline;

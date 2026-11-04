@@ -30,11 +30,14 @@ pub fn set_qnew_template(path: &str) {
 }
 
 /// The template a NEW call starts from: `template` ("" or "." for none), else the default
-/// template unless `metric` asks for a blank drawing in given units.
+/// template unless the call sets up a blank drawing (`metric`, `units`, `locale`, `scale` or
+/// `startup`).
 fn template_for(p: &Value) -> Result<Option<String>> {
     match p.get("template") {
         Some(Value::String(t)) => Ok(Some(t.trim().to_string()).filter(|t| !t.is_empty() && t != ".")),
-        Some(Value::Null) | None if p.get("metric").is_some_and(|m| !m.is_null()) => Ok(None),
+        Some(Value::Null) | None if ["metric", "units", "locale", "scale", "startup"].iter().any(|k| p.get(*k).is_some_and(|m| !m.is_null())) => {
+            Ok(None)
+        }
         Some(Value::Null) | None => Ok(Some(qnew_template()).filter(|t| !t.is_empty())),
         Some(_) => Err(bad("new", "`template` must be a file path")),
     }

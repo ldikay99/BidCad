@@ -40,7 +40,7 @@ fn linear_dimension_follows_line_endpoint() {
     // The dimension line stays where it was.
     assert!(near(dm.defpt.xy(), Vec2::new(5.0, -2.0)));
     let g = bidcad_render::dimension_in(s.doc().unwrap(), &dm);
-    assert_eq!(g.value, "12.0000");
+    assert_eq!(g.value, "12.00");
     // Undo restores both in one step.
     s.undo().unwrap();
     assert!(near(dim(&s, d).p14.xy(), Vec2::new(10.0, 0.0)));
@@ -72,7 +72,7 @@ fn moving_the_object_keeps_the_ordinate_datum() {
     assert!(near(dm.p13.xy(), Vec2::new(8.0, 5.0)) && near(dm.p14.xy(), Vec2::new(8.0, 8.0)), "{dm:?}");
     assert!(near(dm.defpt.xy(), Vec2::ZERO), "datum must stay at the origin: {:?}", dm.defpt);
     let g = bidcad_render::dimension_in(s.doc().unwrap(), &dm);
-    assert_eq!(g.value, "8.0000");
+    assert_eq!(g.value, "8.00");
 }
 
 #[test]
@@ -86,11 +86,11 @@ fn moving_the_line_keeps_a_free_continued_origin() {
     let dm = dim(&s, d);
     assert!(near(dm.p13.xy(), Vec2::new(13.0, 0.0)), "attached origin follows: {dm:?}");
     assert!(near(dm.p14.xy(), Vec2::new(25.0, 0.0)), "free origin stays: {dm:?}");
-    assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dm).value, "12.0000");
+    assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dm).value, "12.00");
     s.execute("move", &json!({ "handles": [l.hex()], "delta": [3, 0] })).unwrap();
     let dm = dim(&s, d);
     assert!(near(dm.p13.xy(), Vec2::new(16.0, 0.0)) && near(dm.p14.xy(), Vec2::new(25.0, 0.0)), "{dm:?}");
-    assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dm).value, "9.0000");
+    assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dm).value, "9.00");
 }
 
 #[test]
@@ -122,9 +122,9 @@ fn radius_and_diameter_follow_circle() {
     assert_eq!(dim(&s, dd).assoc.len(), 2);
     s.execute("properties.set", &json!({ "handles": [c.hex()], "radius": 3 })).unwrap();
     let g = bidcad_render::dimension_in(s.doc().unwrap(), &dim(&s, r));
-    assert_eq!(g.value, "R3.0000");
+    assert_eq!(g.value, "R3.00");
     let g = bidcad_render::dimension_in(s.doc().unwrap(), &dim(&s, dd));
-    assert_eq!(g.value, "⌀6.0000");
+    assert_eq!(g.value, "⌀6.00");
     s.execute("move", &json!({ "handles": [c.hex()], "from": [0, 0], "to": [10, 0] })).unwrap();
     assert!(near(dim(&s, r).defpt.xy(), Vec2::new(10.0, 0.0)));
 }

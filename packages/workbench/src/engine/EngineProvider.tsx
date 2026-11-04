@@ -46,6 +46,10 @@ export function EngineProvider({ host, factory, launch, children }: EngineProvid
     session.callbacks = {
       onDeliver: (event) => void files.deliver(event),
       onReady: () => {
+        // The engine's first drawing is in inches (en-US); any other browser locale lets the engine
+        // set up that untouched drawing in the units of the person's region (metric for es-ES).
+        const locale = navigator.language;
+        if (!/^en(-US)?$/i.test(locale)) void session.executeCommand("new", { startup: true, locale });
         if (!session.localFiles) void files.loadFromHost();
         // Files the operating system launched the app with open once the engine can take them.
         else if (launch !== undefined)

@@ -34,7 +34,7 @@ fn dimedit_modes() {
     let mut s = Session::new();
     let h = linear(&mut s);
     s.execute("dimedit", &json!({ "handles": [h], "mode": "new", "text": "<> TYP" })).unwrap();
-    assert_eq!(dim_of(&s, &h).1.value, "10.0000 TYP");
+    assert_eq!(dim_of(&s, &h).1.value, "10.00 TYP");
     s.execute("dimedit", &json!({ "handles": [h], "mode": "rotate", "angle": 30 })).unwrap();
     assert!((dim_of(&s, &h).1.text_angle - 30f64.to_radians()).abs() < 1e-9);
     s.execute("dimedit", &json!({ "handles": [h], "mode": "home" })).unwrap();
@@ -44,7 +44,7 @@ fn dimedit_modes() {
     s.execute("dimedit", &json!({ "handles": [h], "mode": "oblique", "angle": 60 })).unwrap();
     let (dm, g) = dim_of(&s, &h);
     assert!((dm.marks.oblique.unwrap() - 60f64.to_radians()).abs() < 1e-9);
-    assert_eq!(g.value, "10.0000 TYP");
+    assert_eq!(g.value, "10.00 TYP");
     for l in g.lines_of(LineRole::Ext) {
         let d = l[1] - l[0];
         assert!((d.y.atan2(d.x).to_degrees() - 60.0).abs() < 1e-6, "{l:?}");
@@ -98,7 +98,7 @@ fn jogged_radius() {
     let h = handle(&r);
     let (dm, g) = dim_of(&s, &h);
     let j = dm.marks.jogged.clone().unwrap();
-    assert_eq!(g.value, "R50.0000", "the true radius");
+    assert_eq!(g.value, "R50.00", "the true radius");
     assert!(j.center.xy().dist(Vec2::new(20.0, -10.0)) < 1e-9);
     // The line runs from the arrowhead on the circle to the override, with a 45° jog (DIMJOGANG).
     let tip = Vec2::new(1.0, 1.0).normalized() * 50.0;
@@ -207,7 +207,7 @@ fn inspection_dimensions() {
     s.execute("diminspect", &json!({ "handles": [h], "label": "A", "rate": "50%" })).unwrap();
     let (dm, g) = dim_of(&s, &h);
     assert_eq!(dm.marks.inspect.as_ref().unwrap().shape, 0);
-    assert_eq!(g.value, "A  10.0000  50%");
+    assert_eq!(g.value, "A  10.00  50%");
     // The frame: two long sides, two separators, two round ends.
     let plain = {
         let mut p = dm.clone();
@@ -217,7 +217,7 @@ fn inspection_dimensions() {
     assert_eq!(g.lines_of(LineRole::Dim).count(), plain.lines_of(LineRole::Dim).count() + 6);
     s.execute("diminspect", &json!({ "handles": [h], "shape": "none", "label": "", "rate": "" })).unwrap();
     let (_, g) = dim_of(&s, &h);
-    assert_eq!(g.value, "10.0000");
+    assert_eq!(g.value, "10.00");
     assert_eq!(g.lines_of(LineRole::Dim).count(), plain.lines_of(LineRole::Dim).count());
     s.execute("diminspect", &json!({ "handles": [h], "remove": true })).unwrap();
     assert_eq!(dim_of(&s, &h).0.marks.inspect, None);

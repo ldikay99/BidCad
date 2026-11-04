@@ -94,7 +94,7 @@ fn dimarc_partial_measures_part_of_the_arc() {
     let d = last_dim(&s);
     assert_eq!(d.kind, DimKind::ArcLength);
     assert!(near(d.p13.xy(), Vec2::new(0.0, -10.0)) && near(d.p14.xy(), Vec2::new(10.0, 0.0)), "{d:?}");
-    assert_eq!(value(&s, &d), "⌒15.7080");
+    assert_eq!(value(&s, &d), "⌒15.71");
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! no file system, saved files reach the user through the host's [`crate::cmd::file::set_deliver`].
 
 mod pgp;
+mod setup;
 mod template;
 
 use std::sync::OnceLock;
@@ -17,6 +18,7 @@ use crate::{Accept, Input, Prompt, Result, Session, Step};
 /// The rules the Command Aliases dialog checks before it sends an alias to ALIASEDIT.
 pub use pgp::{MAX_ALIASES, alias_name, command_id};
 pub(crate) use pgp::{specs as alias_specs, user_alias};
+pub use setup::units_for_locale;
 pub use template::{qnew_template, set_qnew_template};
 
 /// Largest script file SCRIPT reads.
@@ -159,7 +161,18 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["File", "New Drawing..."])
             .key("Cmd+N")
             .alias(&["qnew"])
-            .params("{metric?: bool, template?: path to a .dwt/.dxf template (\".\" for none; default QNEWTEMPLATE)}")
+            .params(
+                "{units?: \"metric\" (millimetres: INSUNITS 4, text, dimensions, multileaders, tables, linetypes and hatches \
+                 sized in millimetres) | \"imperial\" (inches, inch-sized annotation), metric?: bool (the same choice), \
+                 locale?: language tag whose region picks the units when neither is given (en-US, Liberia, Myanmar and US \
+                 territories: imperial; other regions: metric), scale?: drawing scale (\"1:50\", \"2:1\", a scale-list name \
+                 or a factor; default 1:1) that multiplies text height, DIMSCALE, multileader and table sizes, LTSCALE, \
+                 HPSCALE and the drawing limits, startup?: bool (rebuild the untouched first drawing in these units instead of \
+                 adding one, and make them the default of later NEW calls that name none), template?: path to a .dwt/.dxf \
+                 template (\".\" for none; default QNEWTEMPLATE; used only when no units, locale or scale are given)} → \
+                 {index, title, units}. Without units, metric or locale: MEASUREINIT (0 imperial, 1 metric). One unit \
+                 system per drawing: geometry and annotation are never mixed (no metre geometry with millimetre text)",
+            )
             .enabled(always)
             .noundo(),
         CommandSpec::new("open", "Open...", run_open)
@@ -240,8 +253,28 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(r) = template::run_new(s, p)? {
         return Ok(r);
     }
-    let i = s.new_drawing(bool_or(p, "metric", false));
-    Ok(json!({ "index": i, "title": s.docs.get(i).map(|d| d.title.clone()) }))
+    // Every parameter is read before anything changes.
+    let units = setup::units_param(p)?;
+    let scale = setup::scale_param(p)?;
+    let startup = match p.get("startup").filter(|v| !v.is_null()) {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("new", "`startup` must be true or false"))?,
+    };
+    let units = units.unwrap_or_else(|| s.settings.default_units());
+    let drawing_setup = bidcad_doc::Setup { units, scale };
+    let i = if startup {
+        s.settings.measureinit = u8::from(units == bidcad_doc::Units::Metric);
+        match s.restart_untouched_drawing(drawing_setup) {
+            Some(i) => i,
+            // A drawing already worked on is left alone: the startup call adds nothing.
+            None if !s.docs.is_empty() => s.active,
+            None => s.new_drawing_setup(drawing_setup),
+        }
+    } else {
+        s.new_drawing_setup(drawing_setup)
+    };
+    let units = s.docs.get(i).map_or(units, |d| d.doc.units());
+    Ok(json!({ "index": i, "title": s.docs.get(i).map(|d| d.title.clone()), "units": setup::units_name(units) }))
 }
 
 fn file_name(path: &str) -> String {

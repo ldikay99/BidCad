@@ -581,3 +581,66 @@ fn space_names_its_tab() {
     assert_eq!(p.layout(), Some("Sheet A"));
     assert_eq!(p.tab_name(), "Sheet A");
 }
+
+#[test]
+fn setup_imperial_drawing_is_inches_with_two_decimal_dimensions() {
+    let d = Drawing::with_setup(Setup::units(Units::Imperial));
+    assert_eq!((d.header.i64("INSUNITS", -1), d.header.i64("MEASUREMENT", -1)), (1, 0));
+    assert_eq!(d.units(), Units::Imperial);
+    let st = d.dim_style("Standard").unwrap();
+    assert_eq!((st.decimals, st.text_height, st.arrow_size, st.scale), (2, 0.18, 0.18, 1.0));
+    assert_eq!(d.header.f64("TEXTSIZE", 0.0), 0.2);
+    assert!(d.dim_overrides().is_empty(), "{:?}", d.dim_overrides());
+    // Readers still start from the file-format defaults (DIMDEC 4 when a file leaves it out).
+    assert_eq!(Drawing::new_imperial().dim_style("Standard").unwrap().decimals, 4);
+}
+
+#[test]
+fn setup_metric_drawing_is_millimetres_with_millimetre_annotation() {
+    let d = Drawing::with_setup(Setup::units(Units::Metric));
+    assert_eq!((d.header.i64("INSUNITS", -1), d.header.i64("MEASUREMENT", -1)), (4, 1));
+    assert_eq!(d.units(), Units::Metric);
+    assert_eq!(d.header.str("DIMSTYLE", ""), "ISO-25");
+    // Every dimension style is millimetre-sized and shows two decimals: no inch-sized Standard
+    // style left in a millimetre drawing.
+    for name in ["Standard", "ISO-25"] {
+        let st = d.dim_style(name).unwrap();
+        assert_eq!((st.decimals, st.text_height, st.arrow_size, st.scale), (2, 2.5, 2.5, 1.0), "{name}");
+    }
+    assert_eq!(d.header.f64("TEXTSIZE", 0.0), 2.5);
+    assert!(d.mleader_styles.iter().all(|s| s.text_height == 2.5 && s.arrow_size == 2.5));
+    assert!(d.table_styles.iter().all(|s| s.text_height == 2.5));
+    assert!(d.dim_overrides().is_empty(), "{:?}", d.dim_overrides());
+    let lim = d.header.point("LIMMAX").unwrap();
+    assert_eq!((lim.x, lim.y), (420.0, 297.0));
+}
+
+#[test]
+fn setup_drawing_scale_multiplies_annotation_sizes() {
+    let d = Drawing::with_setup(Setup { units: Units::Metric, scale: 50.0 });
+    assert_eq!(d.header.f64("DIMSCALE", 0.0), 50.0);
+    assert_eq!(d.header.f64("LTSCALE", 0.0), 50.0);
+    assert_eq!(d.header.f64("HPSCALE", 0.0), 50.0);
+    assert_eq!(d.header.f64("TEXTSIZE", 0.0), 125.0);
+    assert_eq!(d.header.str("CANNOSCALE", ""), "1:50");
+    assert!(d.dim_styles.iter().all(|s| s.scale == 50.0));
+    let ml = &d.mleader_styles[0];
+    assert_eq!((ml.text_height, ml.arrow_size), (125.0, 125.0));
+    assert_eq!(d.table_styles[0].text_height, 125.0);
+    let lim = d.header.point("LIMMAX").unwrap();
+    assert_eq!((lim.x, lim.y), (21_000.0, 14_850.0));
+    assert!(d.dim_overrides().is_empty(), "{:?}", d.dim_overrides());
+
+    // 2:1 enlarges the drawing: annotation half as big in drawing units.
+    let d = Drawing::with_setup(Setup { units: Units::Imperial, scale: 0.5 });
+    assert_eq!(d.header.f64("TEXTSIZE", 0.0), 0.1);
+    assert_eq!(d.header.str("CANNOSCALE", ""), "2:1");
+}
+
+#[test]
+fn setup_with_an_unusable_scale_is_one_to_one() {
+    for scale in [f64::NAN, f64::INFINITY, -50.0, 0.0, 1e300, 1e-300] {
+        let d = Drawing::with_setup(Setup { units: Units::Metric, scale });
+        assert_eq!(d, Drawing::with_setup(Setup::units(Units::Metric)), "{scale}");
+    }
+}

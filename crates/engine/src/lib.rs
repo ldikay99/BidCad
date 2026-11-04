@@ -53,17 +53,29 @@ pub use track::{ChangeTracker, Changes, Committed, DocSummary, TableFlags, Table
 pub enum EngineError {
     #[error("unknown command `{0}`")]
     UnknownCommand(String),
-    #[error("command `{0}` is not available right now: {1}")]
+    /// The command `.0` cannot run now, because of `.1` ([`cmd::NO_DRAWING`] when no drawing is
+    /// open). The message names the command as the person knows it, not by its id.
+    #[error("{}", disabled_message(.0, .1))]
     Disabled(String, String),
     #[error("invalid parameters for `{cmd}`: {msg}")]
     BadParams { cmd: String, msg: String },
-    #[error("no active document")]
+    #[error("No drawing is open: start a new drawing or open one first.")]
     NoDocument,
     #[error("{0}")]
     Other(String),
     /// A command panicked; the guard kept the drawing as it was (a bug: please report it).
     #[error("internal error in `{0}` (the drawing was kept as it was): {1}")]
     Internal(String, String),
+}
+
+/// What a refused command tells the person: the command by its name, and why.
+fn disabled_message(id: &str, why: &str) -> String {
+    let name = find_command(id).map_or(id, |c| c.label.trim_end_matches("...").trim_end_matches('…').trim());
+    if why == cmd::NO_DRAWING {
+        format!("{name} needs a drawing: start a new drawing or open one first.")
+    } else {
+        format!("{name} is not available right now: {why}")
+    }
 }
 
 impl From<bidcad_doc::DocError> for EngineError {
@@ -84,6 +96,20 @@ pub struct View {
 impl Default for View {
     fn default() -> Self {
         View { center: Vec2::new(6.0, 4.5), height: 10.0 }
+    }
+}
+
+/// The first view of a blank drawing: the default view of a 1:1 imperial drawing (as before
+/// drawings had a setup), else its drawing limits (the sheet at the drawing scale).
+fn setup_view(d: &Drawing, setup: bidcad_doc::Setup) -> View {
+    if setup.units == bidcad_doc::Units::Imperial && setup.factor() == 1.0 {
+        return View::default();
+    }
+    match (d.header.point("LIMMIN"), d.header.point("LIMMAX")) {
+        (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && hi.x > lo.x && hi.y > lo.y => {
+            View { center: Vec2::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0), height: hi.y - lo.y }
+        }
+        _ => View::default(),
     }
 }
 
@@ -457,6 +483,16 @@ pub struct Settings {
     pub polardist: f64,
     /// AUDITCTL: 1 creates an audit report (.adt) file when AUDIT is run (default: 0).
     pub auditctl: bool,
+    /// MEASUREINIT: the units of a new drawing when NEW names none: 0 inches, 1 millimetres.
+    /// The app's startup call (NEW `startup`) sets it from the person's locale.
+    pub measureinit: u8,
+}
+
+impl Settings {
+    /// The units MEASUREINIT gives a new drawing.
+    pub fn default_units(&self) -> bidcad_doc::Units {
+        if self.measureinit == 1 { bidcad_doc::Units::Metric } else { bidcad_doc::Units::Imperial }
+    }
 }
 
 impl Default for Settings {
@@ -518,6 +554,7 @@ impl Default for Settings {
             polarsnap: false,
             polardist: 0.0,
             auditctl: false,
+            measureinit: 0,
         }
     }
 }
@@ -716,6 +753,9 @@ pub struct Session {
     /// An answer to a prompt is being processed and was already echoed to the history (or must
     /// not be: inputs a LISP routine or the engine itself feeds); see [`Session::echo_answer`].
     answering: bool,
+    /// The person was told that no drawing is open; coordinates typed after it at `Command:`
+    /// (the rest of the refused command's input) are not reported again.
+    no_drawing_told: bool,
 }
 
 impl Default for Session {
@@ -772,19 +812,61 @@ impl Session {
             rec_depth: 0,
             log_seq: 0,
             answering: false,
+            no_drawing_told: false,
         }
     }
     pub fn new_drawing(&mut self, metric: bool) -> usize {
+        let units = if metric { bidcad_doc::Units::Metric } else { bidcad_doc::Units::Imperial };
+        self.new_drawing_setup(bidcad_doc::Setup::units(units))
+    }
+    /// Add a blank drawing set up in `setup`'s units and drawing scale, and make it active.
+    pub fn new_drawing_setup(&mut self, setup: bidcad_doc::Setup) -> usize {
         self.untitled_counter += 1;
-        let d = if metric { Drawing::new_metric() } else { Drawing::new_imperial() };
+        let d = Drawing::with_setup(setup);
+        let view = setup_view(&d, setup);
         let mut st = DocState::new(d, &format!("Drawing{}", self.untitled_counter), None);
-        st.set_view_quiet(if metric { View { center: Vec2::new(210.0, 148.5), height: 297.0 } } else { View::default() });
+        st.set_view_quiet(view);
         self.end_running();
+        self.no_drawing_told = false;
         self.docs.push(st);
         self.active = self.docs.len() - 1;
         self.active
     }
+    /// Rebuild the active drawing in `setup` when nobody has touched it yet (untitled, never
+    /// saved, no undo history, no command running, unchanged since it was made): the drawing a
+    /// session starts with takes the person's units. Its title and identity stay. `None` when
+    /// there is no such drawing.
+    pub fn restart_untouched_drawing(&mut self, setup: bidcad_doc::Setup) -> Option<usize> {
+        if self.running.is_some() || self.suspended.is_some() {
+            return None;
+        }
+        let i = self.active;
+        let st = self.docs.get_mut(i)?;
+        let untouched = st.path.is_none()
+            && st.undo.is_empty()
+            && st.redo.is_empty()
+            && st.block_edit.is_none()
+            && st.space == Space::Model
+            && Arc::ptr_eq(&st.doc, &st.saved)
+            && st.doc.model.is_empty();
+        if !untouched {
+            return None;
+        }
+        let d = Drawing::with_setup(setup);
+        if *st.doc != d {
+            let view = setup_view(&d, setup);
+            st.doc = Arc::new(d);
+            st.saved = st.doc.clone();
+            st.selection.clear();
+            st.views.clear();
+            st.view_history.clear();
+            st.set_view_quiet(view);
+            st.revision += 1;
+        }
+        Some(i)
+    }
     pub fn open_drawing(&mut self, d: Drawing, title: &str, path: Option<String>) -> usize {
+        self.no_drawing_told = false;
         let mut st = DocState::new(d, title, path);
         let ext = st.doc.extents(&Space::Model);
         if !ext.is_empty() {
@@ -1601,8 +1683,17 @@ impl Session {
                 if let Err(e) = self.lisp_eval(&src, true, false, Vec::new()) {
                     self.echo(e.to_string());
                 }
-            } else {
-                self.start(tok)?;
+            } else if self.state().is_err() && looks_like_input(tok) {
+                // Coordinates or numbers at `Command:` with no drawing open are the rest of a
+                // command that was refused: one message says why, not one per value.
+                if !std::mem::replace(&mut self.no_drawing_told, true) {
+                    return Err(EngineError::NoDocument);
+                }
+            } else if let Err(e) = self.start(tok) {
+                if matches!(&e, EngineError::NoDocument) || matches!(&e, EngineError::Disabled(_, why) if why == cmd::NO_DRAWING) {
+                    self.no_drawing_told = true;
+                }
+                return Err(e);
             }
             match more {
                 Some(more) => rest = more,
@@ -1955,6 +2046,13 @@ fn lisp_expression(t: &str) -> bool {
 
 /// The next command-line input in `rest` and what follows it: up to a space or tab, except that
 /// a LISP expression runs to its closing parenthesis (spaces and quoted strings inside it).
+/// A token that answers a prompt rather than names a command: a point (`0,0`, `@5<45`) or a
+/// number.
+fn looks_like_input(tok: &str) -> bool {
+    let t = tok.trim();
+    !t.is_empty() && (prompt::parse_point(t, Vec2::ZERO).is_some() || t.parse::<f64>().is_ok_and(f64::is_finite))
+}
+
 fn next_token(rest: &str) -> (&str, Option<&str>) {
     let lead = rest.len() - rest.trim_start_matches('!').len();
     if rest.get(lead..).is_some_and(|r| r.starts_with('(')) {

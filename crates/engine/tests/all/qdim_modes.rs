@@ -76,7 +76,7 @@ fn ordinate_radius_diameter_and_edit() {
     assert!(o.iter().all(|d| matches!(d.kind, DimKind::Ordinate { x_type: true }) && (d.p14.y - 5.0).abs() < 1e-9 && d.defpt.xy() == Vec2::ZERO));
     let r = s.execute("qdim", &json!({ "handles": hs, "at": [0, 5], "mode": "ordinate", "datum": [10, 0] })).unwrap();
     let v: Vec<String> = dims(&s, &r).iter().map(|d| bidcad_engine::render::dimension_in(s.doc().unwrap(), d).value).collect();
-    assert_eq!(v, vec!["10.0000", "0.0000", "20.0000", "50.0000"]);
+    assert_eq!(v, vec!["10.00", "0.00", "20.00", "50.00"]);
 
     // Edit: remove a point, add one.
     let r = s.execute("qdim", &json!({ "handles": hs, "at": [0, 5], "remove": [[30, 0]], "add": [[45, 0]] })).unwrap();

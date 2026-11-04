@@ -751,7 +751,7 @@ fn dimlinear_interactive_and_continue() {
     assert_eq!(dims.len(), 2);
     assert!(dims[1].p13.xy().near(Vec2::new(10.0, 0.0), 1e-9));
     assert!(dims[1].p14.xy().near(Vec2::new(25.0, 0.0), 1e-9));
-    assert!(s.log.iter().any(|l| l.contains("Dimension text = 10.0000")));
+    assert!(s.log.iter().any(|l| l.contains("Dimension text = 10.00") && !l.contains("10.000")));
 }
 
 #[test]

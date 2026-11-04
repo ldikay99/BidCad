@@ -55,7 +55,11 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{} (only into a drawing other than the one copied from)")
             .enabled(clipboard::can_paste_orig)
             .interactive(|_| Ok(Box::new(PasteM { mode: PasteMode::Orig }))),
-        CommandSpec::new("erase.selection", "Clear", run_clear).menu(&["Edit", "Clear"]).key("Delete").enabled(has_selection).params("{}"),
+        CommandSpec::new("erase.selection", "Clear", run_clear)
+            .menu(&["Edit", "Clear"])
+            .key("Delete")
+            .enabled(has_doc)
+            .params("{} (erases the selected objects; nothing selected: does nothing, like the Delete key) → {erased}"),
         CommandSpec::new("selectall", "Select All", run_selectall).menu(&["Edit", "Select All"]).key("Cmd+A").alias(&["ai_selall"]).noundo(),
         CommandSpec::new("ai_deselect", "Deselect All", run_deselect).params("{}").noundo(),
         CommandSpec::new("select", "Select", run_select)
@@ -505,6 +509,11 @@ fn run_pasteorig(s: &mut Session, _p: &Value) -> Result<Value> {
 fn run_clear(s: &mut Session, _p: &Value) -> Result<Value> {
     let mut hs = s.selection();
     hs.retain(|h| !super::curves::is_locked(s, *h));
+    // The Delete key with nothing selected does nothing (no message, no undo step).
+    if hs.is_empty() {
+        s.set_selection(Vec::new());
+        return Ok(json!({ "erased": 0 }));
+    }
     let d = s.doc_mut()?;
     let mut n = 0;
     for h in hs {

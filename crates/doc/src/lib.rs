@@ -16,6 +16,7 @@ pub mod library;
 mod plotstyle;
 mod plotter;
 mod refedit;
+mod setup;
 mod store;
 mod tables;
 
@@ -32,6 +33,7 @@ pub use header::{HVal, Header};
 pub use plotstyle::*;
 pub use plotter::*;
 pub use refedit::{RefEdit, WorkItem};
+pub use setup::{MAX_DRAWING_SCALE, MIN_DRAWING_SCALE, Setup, Units};
 pub use store::EntityStore;
 pub use tables::*;
 
