@@ -2,7 +2,7 @@
 // Shortcuts, Text Style, Save As): the suggestion list is BidCad's own, it works with the keyboard, it stays
 // inside the viewport, and the rendered dialogs hold no native control or `title` tooltip.
 import { assertNoNativeControls } from "@bidcad/ui-kit/testing";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -10,7 +10,7 @@ import "../../../test/styles.ts";
 import { BATCH_B_REGISTRY, batchWrites, openFromMenu, resetShortcuts } from "../../../test/batchb.ts";
 import { serveCommands } from "../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findSheet, resetStorage } from "../../../test/helpers.ts";
 import { renderWithEngine } from "../../../test/render.tsx";
 import { SHORTCUTS_STORAGE_KEY } from "../shortcuts/store.ts";
 
@@ -93,15 +93,7 @@ describe("Command Aliases: the Command field", () => {
     await openAliases();
     // On a phone the dialog is a full-screen sheet: it is a new element, so look it up again.
     await page.viewport(360, 740);
-    // Wait for the sheet itself, not the desktop dialog it replaces, or the click can land on a detached element.
-    const sheet = await waitFor(
-      () => {
-        const found = screen.getByRole("dialog", { name: "Command Aliases" });
-        expect(found.classList.contains("bc-sheet")).toBe(true);
-        return found;
-      },
-      { timeout: 5_000 },
-    );
+    const sheet = await findSheet("Command Aliases");
     await userEvent.click(within(sheet).getByRole("combobox", { name: "Command" }));
     await userEvent.keyboard("{ArrowDown}");
     const list = await screen.findByRole("listbox", {}, { timeout: 5_000 });

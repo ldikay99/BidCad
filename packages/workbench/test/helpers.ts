@@ -44,6 +44,21 @@ export async function findDialog(name?: string | RegExp): Promise<HTMLElement> {
 }
 
 /**
+ * Waits for a dialog shown as a phone sheet. Resizing to a phone replaces the desktop dialog with a new sheet
+ * element, so a plain lookup right after the resize can return the old, detached dialog.
+ */
+export async function findSheet(name: string | RegExp): Promise<HTMLElement> {
+  return waitFor(
+    () => {
+      const found = screen.getByRole("dialog", { name });
+      expect(found.classList.contains("bc-sheet")).toBe(true);
+      return found;
+    },
+    { timeout: DIALOG_TIMEOUT },
+  );
+}
+
+/**
  * Waits for the menu item that opens a dialog. Against the real engine the menus are built from the command
  * registry as it arrives, so the item can also take long to show on a busy machine.
  */
