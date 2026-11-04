@@ -15,6 +15,7 @@ use viewports::MviewM;
 
 mod plotstyle;
 mod prompts;
+mod scale;
 mod viewports;
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -66,7 +67,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{p1?, p2?, layout?}")
             .interactive(|s| Ok(super::view::model_vports(s, Some(4)).unwrap_or_else(|| Box::new(MviewM::new(4, false))))),
         CommandSpec::new("viewport.set", "Viewport Properties", run_viewport_set).params(
-            "{handle? (default: selected viewports), scale?: paper units per model unit | \"1:50\", viewHeight?, center?: [x,y], locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}}",
+            "{handle? (default: selected viewports), scale?: \"1:50\" (paper : model length, converted with INSUNITS and the sheet's units) | paper units per model unit, viewHeight?, center?: [x,y], locked?, freeze?: [layer], thaw?: [layer], colors?: {layer: color | null}} → the viewports, each with `warnings` when the units need a second look",
         ),
         CommandSpec::new("vplayer", "Viewport Layer Freeze", run_viewport_set)
             .params("{handle?, freeze?: [layer], thaw?: [layer], colors?: {layer: color (\"red\" | 1..255 | \"r,g,b\") | null to clear}} (typed: option prompts)")
@@ -582,7 +583,7 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "no viewport given (pass `handle` or select a viewport)"));
     }
     let scale = match p.get("scale") {
-        Some(v) => Some(parse_scale(v).ok_or_else(|| bad(cmd, "`scale` must be a positive number or \"a:b\""))?),
+        Some(v) => Some(scale::parse(v).ok_or_else(|| bad(cmd, "`scale` must be a positive number or \"a:b\""))?),
         None => None,
     };
     let view_height = match p.get("viewHeight") {
@@ -620,17 +621,23 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let changes_view = scale.is_some() || view_height.is_some() || center.is_some();
     let mut out = Vec::new();
+    let mut echoed: Vec<String> = Vec::new();
     for h in hs {
         let Some(EntityKind::Viewport(cur)) = s.doc()?.entity(h).map(|e| e.kind.clone()) else { continue };
         if changes_view && cur.locked && locked != Some(false) {
             return Err(bad(cmd, format!("viewport {} is locked", h.hex())));
         }
         let mut v = cur;
+        let mut warnings = Vec::new();
         if let Some(sc) = scale {
-            let vh = v.height / sc;
+            // A ratio is converted with the model's units and the units of the viewport's sheet.
+            let d = s.doc()?;
+            let (k, w) = scale::resolve(sc, d, bidcad_render::paper::unit_mm_of(d, h));
+            let vh = v.height / k;
             if vh.is_finite() && vh > 0.0 {
                 v.view_height = vh;
             }
+            warnings = w;
         }
         if let Some(vh) = view_height {
             v.view_height = vh;
@@ -653,7 +660,19 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
                 v.layer_colors.push((layer.clone(), *c));
             }
         }
-        out.push(viewport_json(h, &v));
+        let mut j = viewport_json(h, &v);
+        if !warnings.is_empty()
+            && let Some(o) = j.as_object_mut()
+        {
+            o.insert("warnings".into(), json!(warnings));
+        }
+        for w in warnings {
+            if !echoed.contains(&w) {
+                s.echo(format!("Warning: {w}"));
+                echoed.push(w);
+            }
+        }
+        out.push(j);
         s.doc_mut()?.modify_entity(h, |e| e.kind = EntityKind::Viewport(v)).map_err(|e| bad(cmd, e.to_string()))?;
     }
     Ok(Value::Array(out))
@@ -1078,6 +1097,41 @@ mod tests {
         ] {
             assert!(s.execute("viewport.set", &bad_p).is_err(), "{bad_p}");
         }
+    }
+
+    #[test]
+    fn viewport_ratio_scale_follows_model_and_paper_units() {
+        // Q.16 item 7: a site plan in metres on a millimetre sheet; 1:5000 is 0.2 mm of paper
+        // per metre, so a 100 mm tall viewport shows 500 m (it showed 500 km).
+        let mut s = Session::new();
+        s.execute("new", &json!({"units": "metric"})).unwrap();
+        s.execute("units", &json!({"insunits": 6})).unwrap();
+        s.cmdline("line 0,0 1000,0").unwrap();
+        s.cmdline("").unwrap();
+        s.execute("layout.set", &json!({"name": "Layout1"})).unwrap();
+        let r = s.execute("mview", &json!({"p1": [10, 10], "p2": [210, 110]})).unwrap();
+        let h = r["viewports"][0].as_str().unwrap().to_string();
+        let before = viewports(&s, "Layout1").into_iter().find(|(x, _)| x.hex() == h).unwrap().1.view_height;
+        let out = s.execute("viewport.set", &json!({"handle": h, "scale": "1:5000"})).unwrap();
+        assert!((out[0]["viewHeight"].as_f64().unwrap() - 500.0).abs() < 1e-9, "{out}");
+        assert!((out[0]["scale"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{out}");
+        assert!(out[0].get("warnings").is_none(), "consistent units: no warning: {out}");
+        // One undo step restores the view.
+        s.undo().unwrap();
+        let after = viewports(&s, "Layout1").into_iter().find(|(x, _)| x.hex() == h).unwrap().1.view_height;
+        assert!((after - before).abs() < 1e-9, "undo is one step: {after} vs {before}");
+
+        // A plain number is used as given, with a warning naming the ratio it gives.
+        let out = s.execute("viewport.set", &json!({"handle": h, "scale": 0.2})).unwrap();
+        assert!((out[0]["viewHeight"].as_f64().unwrap() - 500.0).abs() < 1e-9);
+        let w = out[0]["warnings"][0].as_str().unwrap_or_default();
+        assert!(w.contains("1:5000") && w.contains("metres") && w.contains("millimetres"), "{out}");
+
+        // A drawing without units: unit for unit, with a warning.
+        s.execute("units", &json!({"insunits": 0})).unwrap();
+        let out = s.execute("viewport.set", &json!({"handle": h, "scale": "1:50"})).unwrap();
+        assert!((out[0]["viewHeight"].as_f64().unwrap() - 5000.0).abs() < 1e-9);
+        assert!(out[0]["warnings"][0].as_str().unwrap_or_default().contains("no units"), "{out}");
     }
 
     #[test]

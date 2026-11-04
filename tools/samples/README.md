@@ -85,8 +85,10 @@ Site plan of a 112 ha residential development with UTM-sized coordinates (E abou
   number is set per multileader with `mleader {block, attributes: {POS: n}}`; tables take one width per
   column (`colWidth: [..]`) and merge their title row by default; layouts are made with
   `layout.new {viewport: false}` because the scripts place their own viewports.
-* `viewport.set` scale `"1:50"` means paper units per model unit: in a metre drawing a 1:5000 view is
-  the number `0.2` (mm of paper per metre).
-* In dimension text overrides use the diameter sign itself; `%%c` shows as a missing-glyph box with a
-  TrueType text style.
-* The PNG export of model space draws every lineweight as a hairline; the plotted PDF shows lineweights.
+* `viewport.set` takes the scale as a ratio (`"1:5000"`) and converts it with the drawing's units and
+  the sheet's: in the metre site plan on a millimetre sheet it becomes 0.2 mm of paper per metre. A plain
+  number is paper units per model unit, used as given (with a warning when the units differ).
+* `%%c`, `%%d`, `%%p` and `%%%` stay raw in the DXF and are drawn in every text font; a TrueType font
+  without the diameter sign (U+2300) draws its own U+00D8 for `%%c`.
+* The PNG and SVG exports of model space draw lineweights at the scale of the default plot of the
+  drawing, so heavier lineweights show heavier, as in the plotted PDF.

@@ -65,7 +65,7 @@ fn shape_chars(primary: Option<&Face>, chars: &[(char, bool, bool)], height: f64
     let wf = if width_factor.is_finite() && width_factor.abs() > 1e-6 { width_factor } else { 1.0 };
     let shear = oblique.tan().clamp(-10.0, 10.0);
     let sc = h / stroke::CAP;
-    let cs: Vec<char> = chars.iter().map(|c| c.0).collect();
+    let cs: Vec<char> = chars.iter().map(|c| primary.map_or(c.0, |f| ttf::font_char(f, c.0))).collect();
     let flags = |i: usize| chars.get(i).map(|c| (c.1, c.2)).unwrap_or((false, false));
     let mut out = Shaped::default();
     let mut spans: Vec<(f64, f64, bool, bool)> = Vec::new();

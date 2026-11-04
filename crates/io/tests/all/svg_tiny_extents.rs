@@ -44,5 +44,7 @@ fn small_drawing_has_a_non_zero_stroke_and_keeps_precision() {
 fn normal_drawing_keeps_six_decimals() {
     let s = export(EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(100.0, 50.0, 0.0) }));
     assert!(s.contains(r#"viewBox="0 0 104.000000 54.000000""#), "{s}");
-    assert!(s.contains(r#"stroke-width="0.069333""#), "{s}");
+    // The default lineweight (0.25 mm) at the scale of the default plot: the 100-unit line fits
+    // the A4 sheet's 284.3 mm printable width, 2.843 mm per unit.
+    assert!(s.contains(&format!(r#"stroke-width="{:.6}""#, 0.25 / 2.843)), "{s}");
 }

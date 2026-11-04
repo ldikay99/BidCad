@@ -166,10 +166,42 @@ pub fn png(d: &Drawing, space: &Space, width: u32, height: u32) -> Result<Vec<u8
 /// extents (5% margin) when `window` is `None`. Objects are drawn with their transparency, as on
 /// screen.
 pub fn png_framed(d: &Drawing, space: &Space, width: u32, height: u32, window: Option<Bounds2>) -> Result<Vec<u8>> {
-    let list = bidcad_render::build(d, space, &bidcad_render::Options { transparency: true, ..bidcad_render::Options::default() });
+    let lineweights = export_lineweights(d, space);
+    let list = bidcad_render::build(d, space, &bidcad_render::Options { transparency: true, lineweights, ..bidcad_render::Options::default() });
     let view = png_view(&list.bounds, width, height, window);
-    bidcad_render::raster::render_png(&list, &view, &bidcad_render::raster::RasterOptions::default())
-        .ok_or_else(|| IoError::Format("render failed".into()))
+    // Lineweights are millimetres of paper: as many pixels as the plot of this view would give.
+    let px_per_mm = if lineweights { view.scale / paper_mm_per_unit(d, space, &window.unwrap_or(list.bounds)) } else { 0.0 };
+    let px_per_mm = if px_per_mm.is_finite() && px_per_mm > 0.0 { px_per_mm.min(MAX_PX_PER_MM) as f32 } else { 0.0 };
+    let ro = bidcad_render::raster::RasterOptions { px_per_mm, ..bidcad_render::raster::RasterOptions::default() };
+    bidcad_render::raster::render_png(&list, &view, &ro).ok_or_else(|| IoError::Format("render failed".into()))
+}
+
+/// Upper bound of the lineweight scale of image exports (pixels per millimetre of paper, about
+/// 25 000 dpi): a degenerate view can't turn a lineweight into an image-sized stroke.
+const MAX_PX_PER_MM: f64 = 1000.0;
+
+/// Whether image and SVG exports of `space` draw object lineweights, as its plot does: the
+/// layout's page setup for a layout, always for model space.
+pub fn export_lineweights(d: &Drawing, space: &Space) -> bool {
+    match space.layout() {
+        Some(_) => pdf::page_for(d, space, &PdfOptions::default()).is_ok_and(|p| p.lineweights),
+        None => true,
+    }
+}
+
+/// Millimetres of paper per drawing unit in the default plot of `space` (the PDF path): a layout
+/// at 1:1 in its paper units, model space fitted to its default sheet so that `shown` fills
+/// the printable area. Image and SVG exports draw lineweights at this scale, so a 0.5 mm line
+/// keeps its weight next to a 0.18 mm one exactly as on the plotted sheet. Always finite and
+/// positive (1 when the space has no sheet).
+pub fn paper_mm_per_unit(d: &Drawing, space: &Space, shown: &Bounds2) -> f64 {
+    let Ok(page) = pdf::page_for(d, space, &PdfOptions::default()) else { return 1.0 };
+    let sheet = bidcad_render::Sheet::from_page(&page, bidcad_render::paper::page_unit_mm(d, &page));
+    let k = match space {
+        Space::Model => pdf::plot_scale(shown, &sheet, true, None) * sheet.unit_mm,
+        _ => sheet.unit_mm,
+    };
+    if k.is_finite() && k > 0.0 { k } else { 1.0 }
 }
 
 /// The raster view a PNG export uses.

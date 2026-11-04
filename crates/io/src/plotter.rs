@@ -128,7 +128,8 @@ fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let mut list = bidcad_render::build_plot(d, space, &ropts);
     let s = fit_scale(&window.unwrap_or(list.bounds), &sheet, &o);
     bidcad_render::pen::apply(&mut list, s * sheet.unit_mm);
-    Ok(crate::svg::export_list(&list, window).into_bytes())
+    let mm = lineweights.then_some(s * sheet.unit_mm);
+    Ok(crate::svg::export_list_weighted(&list, window, mm).into_bytes())
 }
 
 #[cfg(test)]

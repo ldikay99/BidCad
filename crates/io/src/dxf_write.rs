@@ -1051,13 +1051,26 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
         EntityKind::Leader(l) => {
             w.s(0, "LEADER");
             common(w, e, owner, paper, "AcDbLeader");
+            // Per the DXF reference (LEADER, AcDbLeader): 3 dimension style, 71 arrowhead flag,
+            // 72 path type, 73 creation flag (3 = no annotation: BidCad's leaders carry none),
+            // 74/75 hookline direction and flag, 40/41 annotation height and width, 76 vertex
+            // count, then the 10 vertices and 211 the horizontal direction. Readers that find
+            // 73/40/41 missing treat the leader as malformed and skip its arrowhead.
+            let height = d.dim_style(&l.style).map(|s| s.text_height * if s.scale > 0.0 { s.scale } else { 1.0 });
+            let height = height.filter(|h| h.is_finite() && *h > 0.0).unwrap_or(2.5);
             w.s(3, &l.style);
             w.i(71, i64::from(l.arrow));
             w.i(72, i64::from(l.spline));
+            w.i(73, 3);
+            w.i(74, 0);
+            w.i(75, 0);
+            w.f(40, height);
+            w.f(41, 0.0);
             w.i(76, l.vertices.len() as i64);
             for v in &l.vertices {
                 w.p(10, *v);
             }
+            w.p(211, Vec3::new(1.0, 0.0, 0.0));
         }
         EntityKind::Image(i) => {
             // Every image has its IMAGEDEF (planned in `write`); the fallback never happens.

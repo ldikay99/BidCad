@@ -345,12 +345,12 @@ def draw_sheet1_annotations(d: Draft) -> None:
     rd = d.x("dimdiameter", center=list(c), point=[pt_[0], pt_[1]])
     hd = d.handle(rd)
     if hd:
-        e.x("properties.set", handles=[hd], textOverride="Ø52 H7")
+        e.x("properties.set", handles=[hd], textOverride="%%c52 H7")
     pt2 = polar(c, BORE2, 55)
     rd2 = d.x("dimdiameter", center=list(c), point=[pt2[0], pt2[1]])
     hd2 = d.handle(rd2)
     if hd2:
-        e.x("properties.set", handles=[hd2], textOverride="Ø44")
+        e.x("properties.set", handles=[hd2], textOverride="%%c44")
     # top view: ordinate dimensions from the corner of the plate, overall size, corner radius, hole diameter
     for hx, hy in HOLES[:2]:
         d.x("dimordinate", feature=list(top(hx, hy)), leader=list(top(hx, -11)), xtype=True)
@@ -364,7 +364,7 @@ def draw_sheet1_annotations(d: Draft) -> None:
     rh = d.x("dimdiameter", center=list(top(106, 59)), point=list(polar(top(106, 59), 4.5, 45)))
     hh = d.handle(rh)
     if hh:
-        e.x("properties.set", handles=[hh], textOverride="4x Ø9 H12")
+        e.x("properties.set", handles=[hh], textOverride="4x %%c9 H12")
     # left view: depth of the boss with an unequal tolerance, depth of the seat, overall depth
     d.dim(left(BY2, PT), left(BY1, PT), (LX0 - 35, FY0 + ZC + RO + 10), rotation=0)
     hdep = d.handle(d.dim(left(PD, 0), left(0, 0), (LX0 - 35, FY0 - 9)))

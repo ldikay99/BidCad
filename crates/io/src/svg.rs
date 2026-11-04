@@ -19,10 +19,13 @@ pub fn export_window(d: &Drawing, space: &Space, window: Option<Bounds2>) -> Str
     export_window_with(d, space, window, true)
 }
 
-/// [`export_window`], drawing transparency only when `transparency` is on (plots).
+/// [`export_window`], drawing transparency only when `transparency` is on (plots). Lines carry
+/// their lineweights as the plot of the space prints them ([`crate::paper_mm_per_unit`]).
 pub fn export_window_with(d: &Drawing, space: &Space, window: Option<Bounds2>, transparency: bool) -> String {
-    let list = bidcad_render::build(d, space, &bidcad_render::Options { transparency, ..bidcad_render::Options::default() });
-    export_list(&list, window)
+    let lineweights = crate::export_lineweights(d, space);
+    let list = bidcad_render::build(d, space, &bidcad_render::Options { transparency, lineweights, ..bidcad_render::Options::default() });
+    let mm = lineweights.then(|| crate::paper_mm_per_unit(d, space, &window.filter(|w| !w.is_empty()).unwrap_or(list.bounds)));
+    export_list_weighted(&list, window, mm)
 }
 
 /// ` opacity="…"` for a transparent primitive (none for an opaque one or a wipeout's mask).
@@ -33,8 +36,15 @@ fn opacity(p: &bidcad_render::DPrim) -> String {
     format!(r#" opacity="{:.2}""#, f64::from(p.alpha()) / 255.0)
 }
 
-/// Write a display list (as [`export_window`] does for a space's own).
+/// Write a display list (as [`export_window`] does for a space's own), every line a hairline.
 pub fn export_list(list: &bidcad_render::DisplayList, window: Option<Bounds2>) -> String {
+    export_list_weighted(list, window, None)
+}
+
+/// [`export_list`] with lineweights: `paper_mm_per_unit` millimetres of paper per drawing unit
+/// turn each line's lineweight (mm) into a stroke width in drawing units, never thinner than
+/// the hairline. `None` draws every line as a hairline.
+pub fn export_list_weighted(list: &bidcad_render::DisplayList, window: Option<Bounds2>, paper_mm_per_unit: Option<f64>) -> String {
     let window = window.filter(|w| !w.is_empty());
     let b = window.unwrap_or(list.bounds);
     // A single point (or a zero-size window) has no extent: show a unit box centred on it.
@@ -57,6 +67,16 @@ pub fn export_list(list: &bidcad_render::DisplayList, window: Option<Bounds2>) -
     let vw = w + 2.0 * m;
     let vh = h + 2.0 * m;
     let stroke = vw.max(vh) / 1500.0;
+    let units_per_mm = paper_mm_per_unit.filter(|k| k.is_finite() && *k > 0.0).map(|k| 1.0 / k);
+    // A line's stroke width: its lineweight on paper, at least the hairline and at most a tenth
+    // of the view (a hostile lineweight or scale never floods the picture).
+    let line_width = |lw: f32| match units_per_mm {
+        Some(u) if lw > 0.0 => {
+            let w = f64::from(lw) * u;
+            if w.is_finite() { w.clamp(stroke, (vw.max(vh) / 10.0).max(stroke)) } else { stroke }
+        }
+        _ => stroke,
+    };
     // Decimals: at least 6, more when the stroke would otherwise lose its leading digits.
     let dp = (3.0 - stroke.log10().floor()).clamp(6.0, 15.0) as usize;
     let mut s = String::new();
@@ -75,9 +95,10 @@ pub fn export_list(list: &bidcad_render::DisplayList, window: Option<Bounds2>) -
         let pts = list.points(p);
         match p.kind {
             Kind::Polyline => {
+                let sw = line_width(p.lw);
                 let _ = write!(
                     s,
-                    r#"<polyline fill="none" stroke="{c}"{op} stroke-width="{stroke:.dp$}" stroke-linecap="round" stroke-linejoin="round" points=""#
+                    r#"<polyline fill="none" stroke="{c}"{op} stroke-width="{sw:.dp$}" stroke-linecap="round" stroke-linejoin="round" points=""#
                 );
                 for q in pts {
                     let _ = write!(s, "{:.dp$},{:.dp$} ", tx(q.x), ty(q.y));

@@ -856,6 +856,14 @@ fn glyph_or_fallback(face: &Face, c: char) -> Arc<GlyphOutline> {
     fallback_glyph(c).unwrap_or(g)
 }
 
+/// The character `face` draws for `c`. `%%c` decodes to U+2300 DIAMETER SIGN, which most text
+/// fonts do not map; nearly all of them map U+00D8 (capital O with stroke), the sign drafters
+/// type for a diameter, so a face without U+2300 draws that one in its own style instead of a
+/// fallback font's sign or the missing-glyph box.
+pub(crate) fn font_char(face: &Face, c: char) -> char {
+    if c == '\u{2300}' && !face.has_glyph(c) && face.has_glyph('\u{00D8}') { '\u{00D8}' } else { c }
+}
+
 /// The [`crate::TextGlyph`] of a glyph placed like [`place_glyph`] does (its outline index is
 /// set when it is added). `None` for the missing-glyph shape.
 pub(crate) fn text_glyph(g: &GlyphOutline, c: char, x: f64, h: f64, wf: f64, shear: f64) -> Option<crate::TextGlyph> {
@@ -920,6 +928,7 @@ pub fn shape(face: &Face, s: &str, height: f64, width_factor: f64, oblique: f64)
         if crate::bidi::is_format_control(c) {
             continue;
         }
+        let c = font_char(face, c);
         let g = glyph_or_fallback(face, c);
         if !c.is_whitespace() {
             let contours = place_glyph(&g, x, h, wf, shear);
@@ -950,7 +959,7 @@ pub fn width(face: &Face, s: &str, height: f64, width_factor: f64) -> Option<f64
             .iter()
             .filter(|(c, _, _)| !crate::bidi::is_format_control(*c))
             .map(|(c, _, _)| {
-                let g = glyph_or_fallback(face, *c);
+                let g = glyph_or_fallback(face, font_char(face, *c));
                 g.advance * height / g.cap * wf
             })
             .sum(),

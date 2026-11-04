@@ -496,7 +496,7 @@ def draw_annotations(d: Draft) -> None:
 # ---------------------------------------------------------------------------------------------
 # Layouts
 # ---------------------------------------------------------------------------------------------
-def viewport(d: Draft, layout: str, p1, p2, center, scale):
+def viewport(d: Draft, layout: str, p1, p2, center, scale: str):
     d.on("RTL-VIEWPORTS")
     res = d.x("mview", p1=list(p1), p2=list(p2), layout=layout)
     vh = res["viewports"][0] if res else None
@@ -515,15 +515,15 @@ def build_layouts(d: Draft) -> list[str]:
     n1 = "A1-01 PLANO GENERAL"
     new_layout(d, n1, dict(TITULO="PLANO GENERAL 1:5000", PROMOTOR="Cooperativa Las Acacias", UNIDADES="metros", ESCALA="1:5000 / 1:1000",
                            FECHA="04/11/2026", HOJA="U-01 / 02", DIBUJADO="E. Ejemplo", REVISADO="R. Muestra", SISTEMA="UTM 30N"))
-    viewport(d, n1, (25, 75), (450, 584), (OX + 800, OY + 600), 0.2)  # model units are metres: 0.2 mm of paper per metre = 1:5000
-    viewport(d, n1, (455, 75), (835, 584), (OX + 560, OY + 500), 1.0)  # 1 mm per metre = 1:1000
+    viewport(d, n1, (25, 75), (450, 584), (OX + 800, OY + 600), "1:5000")  # converted from metres to the millimetre sheet
+    viewport(d, n1, (455, 75), (835, 584), (OX + 560, OY + 500), "1:1000")
     d.on("URB-ROTULOS")
     d.text((25, 70), "PLANO GENERAL  1:5000", 4, "L", layer="URB-ROTULOS", style="URB-B")
     d.text((455, 70), "DETALLE DEL PARQUE CENTRAL  1:1000", 4, "L", layer="URB-ROTULOS", style="URB-B")
     n2 = "A1-02 DETALLE MANZANA"
     new_layout(d, n2, dict(TITULO="DETALLE DE MANZANA 1:500", PROMOTOR="Cooperativa Las Acacias", UNIDADES="metros", ESCALA="1:500",
                            FECHA="04/11/2026", HOJA="U-02 / 02", DIBUJADO="E. Ejemplo", REVISADO="R. Muestra", SISTEMA="UTM 30N"))
-    viewport(d, n2, (25, 75), (835, 584), (OX + 280, OY + 260), 2.0)  # 2 mm per metre = 1:500
+    viewport(d, n2, (25, 75), (835, 584), (OX + 280, OY + 260), "1:500")
     return [n1, n2]
 
 
