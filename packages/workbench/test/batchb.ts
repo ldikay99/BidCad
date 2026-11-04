@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { SHORTCUTS_STORAGE_KEY } from "../src/workbench/shortcuts/store.ts";
 import { DIALOG_REGISTRY, writes } from "./dialogs.ts";
 import { command } from "./engine.ts";
+import { findDialog } from "./helpers.ts";
 
 /** The registry entries of the commands whose desktop form is a dialog (batch B), with the engine's menu paths. */
 export const BATCH_B_REGISTRY: CommandInfo[] = [
@@ -83,7 +84,7 @@ export async function openFromMenu(path: readonly string[], title: string): Prom
     );
   }
   // The first opening of a dialog loads its chunk, which can take a while on a busy machine.
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return screen.getByRole("dialog", { name: title });
 }

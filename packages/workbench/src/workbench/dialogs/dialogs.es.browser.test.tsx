@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { DIALOG_REGISTRY, serveCommands, writes } from "../../../test/dialogs.ts";
 import { command, workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => resetStorage());
@@ -35,8 +35,8 @@ describe("in Spanish", () => {
   it("shows the Units dialog in Spanish and sends the same units command", async () => {
     const { engine } = await start();
     await userEvent.click(screen.getByRole("menuitem", { name: "Formato" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /Unidades/ }));
-    await screen.findByRole("dialog", { name: "Unidades de dibujo" }, { timeout: 15_000 });
+    await userEvent.click(await findMenuItem(/Unidades/));
+    await findDialog("Unidades de dibujo");
     await waitFor(() => expect(screen.queryByText("Cargando…")).toBeNull());
     const dialog = screen.getByRole("dialog", { name: "Unidades de dibujo" });
     const length = within(dialog).getByRole("group", { name: "Longitud" });

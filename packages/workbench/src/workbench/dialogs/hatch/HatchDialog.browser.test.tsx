@@ -15,7 +15,7 @@ import {
 } from "../../../../test/batchb.ts";
 import { serveCommands } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
@@ -119,7 +119,7 @@ describe("Hatch and Gradient", () => {
     clickCanvas();
     await waitFor(() => expect(within(bar).getByText("1 point picked")).toBeTruthy());
     await userEvent.click(within(bar).getByRole("button", { name: "Done" }));
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     expect(within(back).getByText("1 point and 0 objects")).toBeTruthy();
     await ok(back);
     await closed();
@@ -173,7 +173,7 @@ describe("Hatch and Gradient", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Select objects" }));
     await screen.findByRole("region", { name: "Pick in the drawing" });
     await userEvent.keyboard("{Escape}");
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     expect(within(back).getByRole("button", { name: "OK" })).toHaveProperty("disabled", true);
     expect(batchWrites(engine)).toEqual([]);
   });
@@ -190,7 +190,7 @@ describe("Hatch and Gradient", () => {
     engine.pushDelta({ selection: ["2A", "2B"] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeTruthy());
     await userEvent.keyboard("{Enter}");
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     expect(within(back).getByText("0 points and 2 objects")).toBeTruthy();
     await userEvent.click(within(back).getByRole("combobox", { name: "Draw order" }));
     await userEvent.click(await screen.findByRole("option", { name: "Bring to front" }));
@@ -226,7 +226,7 @@ describe("Hatch and Gradient", () => {
     engine.pushDelta({ selection: ["2C"] });
     await waitFor(() => expect(engine.callsOf("cmd.start")).toEqual([]));
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     await ok(back);
     await closed();
     expect(batchWrites(engine)).toEqual([
@@ -258,11 +258,11 @@ describe("Hatch and Gradient", () => {
     await screen.findByRole("region", { name: "Pick in the drawing" });
     engine.pushDelta({ selection: ["2A"] });
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     await userEvent.click(within(back).getByRole("button", { name: "Preview" }));
     const bar = await screen.findByRole("region", { name: "Pick in the drawing" });
     await userEvent.click(within(bar).getByRole("button", { name: "Back" }));
-    await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    await findDialog("Hatch and Gradient");
     expect(batchWrites(engine).map((c) => c.id)).toEqual(["hatch", "u"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -285,7 +285,7 @@ describe("Hatch and Gradient", () => {
     await screen.findByRole("region", { name: "Pick in the drawing" });
     engine.pushDelta({ selection: ["2A"] });
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    const back = await screen.findByRole("dialog", { name: "Hatch and Gradient" });
+    const back = await findDialog("Hatch and Gradient");
     await ok(back);
     expect((await screen.findByRole("alert")).textContent).toBe("Valid hatch boundary not found.");
     expect(screen.getByRole("dialog", { name: "Hatch and Gradient" })).toBeTruthy();

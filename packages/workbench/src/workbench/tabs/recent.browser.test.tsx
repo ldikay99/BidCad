@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../test/styles.ts";
 import { IDLE, workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { LOCAL_CONTEXT } from "../../host/index.ts";
 
@@ -75,9 +75,12 @@ describe("recent files", () => {
     await openFileMenu();
     await userEvent.click(screen.getByRole("menuitem", { name: /^Open…/ }));
     await waitFor(() => expect(openedNames(first.engine)).toHaveLength(3));
-    await waitFor(() =>
-      expect(JSON.parse(localStorage.getItem("bidcad:recent") ?? "{}").entries).toHaveLength(2),
-    );
+    // The list is written one open after the other: [b, a] is stored after the second open and only the
+    // third (a again) makes it [a, b], so wait for the list the three opens end in, not just for its length.
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem("bidcad:recent") ?? "{}").entries as { name: string }[];
+      expect(stored.map((e) => e.name)).toEqual(["a.dxf", "b.dxf"]);
+    });
     first.view.unmount();
 
     await renderWithEngine();
@@ -160,8 +163,8 @@ describe("recent files", () => {
     }));
     await renderWithEngine(engine);
     await userEvent.click(screen.getByRole("menuitem", { name: "File" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^Save$/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Save Drawing As" });
+    await userEvent.click(await findMenuItem(/^Save$/));
+    const dialog = await findDialog("Save Drawing As");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(JSON.parse(localStorage.getItem("bidcad:recent") ?? "{}").entries).toMatchObject([

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memoryRecentBackend, type RecentBackend, type RecentHandle } from "./backend.ts";
 import type { RecentEntry } from "./model.ts";
 import { RecentFiles } from "./RecentFiles.ts";
@@ -79,6 +79,71 @@ describe("RecentFiles", () => {
     const recent = new RecentFiles(memoryRecentBackend());
     await Promise.all(["a", "b", "c", "d"].map((n) => recent.note(`${n}.dxf`, "opened")));
     expect(names(recent).sort()).toEqual(["a.dxf", "b.dxf", "c.dxf", "d.dxf"]);
+  });
+
+  it("lists files in the order they were opened even when the clock does not move", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const recent = new RecentFiles(memoryRecentBackend());
+      await recent.note("a.dxf", "opened");
+      await recent.note("b.dxf", "opened");
+      await recent.note("a.dxf", "opened");
+      expect(names(recent)).toEqual(["a.dxf", "b.dxf"]);
+      await recent.note("c.dxf", "opened");
+      expect(names(recent)).toEqual(["c.dxf", "a.dxf", "b.dxf"]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("keeps the order the files were opened in when an earlier one is slower to store", async () => {
+    const backend = memoryRecentBackend();
+    const slow = new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const recent = new RecentFiles({
+      ...backend,
+      putHandle: async (id, h) => {
+        // The first file's handle takes the longest to reach IndexedDB.
+        if (h.name === "a.dxf") await slow;
+        return backend.putHandle(id, h);
+      },
+    });
+    // The three opens are requested one right after the other (as Open with several files does).
+    await Promise.all([
+      recent.note("a.dxf", "opened", handle("a.dxf")),
+      recent.note("b.dxf", "opened", handle("b.dxf")),
+      recent.note("c.dxf", "opened", handle("c.dxf")),
+    ]);
+    expect(names(recent)).toEqual(["c.dxf", "b.dxf", "a.dxf"]);
+    expect((await backend.readEntries()).map((e) => e.name)).toEqual(["c.dxf", "b.dxf", "a.dxf"]);
+  });
+
+  it("stamps an open with the moment it was requested, not the moment the queue got to it", async () => {
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const backend = memoryRecentBackend();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const recent = new RecentFiles({
+        ...backend,
+        putHandle: async (id, h) => {
+          if (h.name === "a.dxf") await gate;
+          return backend.putHandle(id, h);
+        },
+      });
+      clock.mockReturnValue(1_000);
+      const first = recent.note("a.dxf", "opened", handle("a.dxf"));
+      clock.mockReturnValue(2_000);
+      const second = recent.note("b.dxf", "opened");
+      clock.mockReturnValue(9_000);
+      release();
+      await Promise.all([first, second]);
+      const stamps = Object.fromEntries(recent.store.getState().entries.map((e) => [e.name, e.openedAt]));
+      expect(stamps).toEqual({ "a.dxf": 1_000, "b.dxf": 2_000 });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("forgets one file or all of them, with their handles", async () => {

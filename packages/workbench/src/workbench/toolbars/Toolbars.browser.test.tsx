@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { command, workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
@@ -129,7 +129,7 @@ describe("quick access toolbar", () => {
   it("opens the Save As dialog from its button", async () => {
     await start();
     await userEvent.click(quick().getByRole("button", { name: "Save As" }));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(await findDialog()).toBeTruthy();
   });
 
   it("disables Redo as the registry says and shows the reason", async () => {

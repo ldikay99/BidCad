@@ -1,3 +1,4 @@
+import { screen } from "@testing-library/react";
 import { STORAGE_KEY } from "../src/state/ui.ts";
 
 /** Forgets every stored preference (and the recent files) so a test starts from the defaults. */
@@ -20,4 +21,23 @@ export function resetStorage(): void {
 export function storedUi(): { version: number; state: Record<string, unknown> } | null {
   const raw = localStorage.getItem(STORAGE_KEY);
   return raw === null ? null : JSON.parse(raw);
+}
+
+/** How long a dialog may take to appear: its code is loaded the first time it opens, which is slow on a busy machine. */
+export const DIALOG_TIMEOUT = 15_000;
+
+/**
+ * Waits for a dialog to open. Every dialog is a lazily loaded chunk, so the first opening in a run can take
+ * far longer than Testing Library's default wait; every test that waits for a dialog uses this one helper.
+ */
+export function findDialog(name?: string | RegExp): Promise<HTMLElement> {
+  return screen.findByRole("dialog", name === undefined ? {} : { name }, { timeout: DIALOG_TIMEOUT });
+}
+
+/**
+ * Waits for the menu item that opens a dialog. Against the real engine the menus are built from the command
+ * registry as it arrives, so the item can also take long to show on a busy machine.
+ */
+export function findMenuItem(name: string | RegExp): Promise<HTMLElement> {
+  return screen.findByRole("menuitem", { name }, { timeout: DIALOG_TIMEOUT });
 }

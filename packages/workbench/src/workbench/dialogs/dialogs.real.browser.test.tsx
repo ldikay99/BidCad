@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => resetStorage());
@@ -29,8 +29,8 @@ async function start(): Promise<EngineApi> {
 /** Opens a menu item and waits until the dialog has what the engine holds (its loading message is gone). */
 async function openDialog(menu: string, item: RegExp, title: string): Promise<HTMLElement> {
   await userEvent.click(screen.getByRole("menuitem", { name: menu }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await userEvent.click(await findMenuItem(item));
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull(), { timeout: 15_000 });
   // The dialog is built again once the engine has answered: look it up now.
   return screen.getByRole("dialog", { name: title });

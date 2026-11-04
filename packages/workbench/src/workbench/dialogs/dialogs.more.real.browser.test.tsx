@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => resetStorage());
@@ -27,8 +27,8 @@ async function start(): Promise<EngineApi> {
 
 async function openDialog(menu: string, item: RegExp, title: string): Promise<HTMLElement> {
   await userEvent.click(screen.getByRole("menuitem", { name: menu }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await userEvent.click(await findMenuItem(item));
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull(), { timeout: 15_000 });
   return screen.getByRole("dialog", { name: title });
 }
@@ -47,7 +47,7 @@ describe("Format > Layers against the real engine", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "New layer" }));
     await userEvent.keyboard("{Enter}");
     await userEvent.click(within(dialog).getByRole("button", { name: "Color of Layer1" }));
-    const picker = await screen.findByRole("dialog", { name: "Select Color" }, { timeout: 15_000 });
+    const picker = await findDialog("Select Color");
     await userEvent.click(within(picker).getByRole("button", { name: "1" }));
     await userEvent.click(within(picker).getByRole("button", { name: "OK" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "OK" }));
@@ -106,7 +106,7 @@ describe("the other dialogs against the real engine", () => {
     const engine = await start();
     const manager = await openDialog("Dimension", /Dimension Style/, "Dimension Style Manager");
     await userEvent.click(within(manager).getByRole("button", { name: "New…" }));
-    await screen.findByRole("dialog", { name: "New Dimension Style" }, { timeout: 15_000 });
+    await findDialog("New Dimension Style");
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     const editor = screen.getByRole("dialog", { name: "New Dimension Style" });
     await userEvent.type(within(editor).getByRole("textbox", { name: "New style name" }), "Notes");

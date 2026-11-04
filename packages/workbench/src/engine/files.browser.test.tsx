@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../test/styles.ts";
 import { doc, workbenchEngine } from "../../test/engine.ts";
-import { resetStorage } from "../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../test/render.tsx";
 import type { HostBridge, HostDrawing } from "../host/index.ts";
 import { LOCAL_CONTEXT } from "../host/index.ts";
@@ -88,8 +88,8 @@ describe("local files", () => {
     await renderWithEngine(engine);
     const downloads = captureDownloads();
     await userEvent.click(screen.getByRole("menuitem", { name: "File" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^Save$/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Save Drawing As" });
+    await userEvent.click(await findMenuItem(/^Save$/));
+    const dialog = await findDialog("Save Drawing As");
     const name = within(dialog).getByRole("textbox", { name: "File name" });
     expect(name).toHaveProperty("value", "Drawing1.dxf");
     // Typing in the dialog stays in the dialog (the focus model leaves fields alone).
@@ -125,7 +125,7 @@ describe("local files", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close B.dxf" }));
     await waitFor(() => expect(paramsOf(engine, "doc.close")).toEqual([{ index: 1 }]));
     await userEvent.click(screen.getByRole("button", { name: "Close A.dxf" }));
-    const dialog = await screen.findByRole("dialog", { name: "Save changes?" });
+    const dialog = await findDialog("Save changes?");
     expect(dialog.textContent).toContain("A.dxf has unsaved changes.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Don't Save" }));
     await waitFor(() => expect(paramsOf(engine, "doc.close")).toEqual([{ index: 1 }, { index: 0 }]));

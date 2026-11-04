@@ -70,6 +70,43 @@ describe("record", () => {
   });
 });
 
+describe("record order and time", () => {
+  it("puts the file opened last in front when several are opened in the same millisecond", () => {
+    let list: RecentEntry[] = [];
+    for (const [id, name] of [
+      ["a", "a.dxf"],
+      ["b", "b.dxf"],
+      ["c", "c.dxf"],
+    ] as const) {
+      list = record(list, { name, handle: false, how: "opened", at: 100 }, id).entries;
+    }
+    expect(list.map((e) => e.name)).toEqual(["c.dxf", "b.dxf", "a.dxf"]);
+    // Opening a file that is already listed in that same millisecond still moves it to the front.
+    list = record(list, { name: "a.dxf", handle: false, how: "opened", at: 100 }).entries;
+    expect(list.map((e) => e.name)).toEqual(["a.dxf", "c.dxf", "b.dxf"]);
+  });
+
+  it("never stamps a file older than the files behind it when the clock went backwards", () => {
+    const list = [
+      entry("a", "a.dxf", { openedAt: 500 }),
+      entry("b", "b.dxf", { openedAt: 400, savedAt: 450 }),
+    ];
+    const { entries } = record(list, { name: "c.dxf", handle: false, how: "opened", at: 300 }, "c");
+    expect(entries.map((e) => e.name)).toEqual(["c.dxf", "a.dxf", "b.dxf"]);
+    expect(entries.map(lastUsed)).toEqual([500, 500, 450]);
+  });
+
+  it("keeps the real time when it is later than every other entry", () => {
+    const { entries } = record([entry("a", "a.dxf", { openedAt: 5 })], {
+      name: "b.dxf",
+      handle: false,
+      how: "saved",
+      at: 9,
+    });
+    expect(entries[0]).toMatchObject({ name: "b.dxf", savedAt: 9, openedAt: 9 });
+  });
+});
+
 describe("sanitizeEntries", () => {
   it("keeps valid entries and drops everything else", () => {
     const entries = sanitizeEntries({

@@ -75,7 +75,8 @@ export function lastUsed(entry: RecentEntry): number {
 
 /**
  * The list after `event`: the file moves to the front (a new entry, or the one it matches), keeping what
- * is known about it; the list is cut to `RECENT_LIMIT`. Returns the new list and the ids that dropped out
+ * is known about it; the list is cut to `RECENT_LIMIT`. The order is the position in the list, never the
+ * timestamps, so equal or backwards clocks cannot reorder it. Returns the new list and the ids that dropped out
  * (their handles can be deleted).
  */
 export function record(
@@ -84,18 +85,21 @@ export function record(
   id: string = newRecentId(event.at),
 ): { entries: RecentEntry[]; dropped: string[] } {
   const name = event.name.slice(0, MAX_NAME);
+  // The list is ordered by position, so the stamps follow it: never older than any entry behind it (a clock
+  // that went backwards must not make the newest file look older than the rest).
+  const at = entries.reduce((latest, e) => Math.max(latest, lastUsed(e)), event.at);
   const lower = name.toLowerCase();
   const same =
     (event.sameAs === undefined ? undefined : entries.find((e) => e.id === event.sameAs)) ??
     entries.find(
       (e) => e.name.toLowerCase() === lower && !(e.handle && event.handle && e.id !== event.sameAs),
     );
-  const base: RecentEntry = same ?? { id, name, openedAt: event.at, savedAt: null, handle: false };
+  const base: RecentEntry = same ?? { id, name, openedAt: at, savedAt: null, handle: false };
   const next: RecentEntry = {
     ...base,
     name,
-    openedAt: event.how === "opened" ? event.at : base.openedAt,
-    savedAt: event.how === "saved" ? event.at : base.savedAt,
+    openedAt: event.how === "opened" ? at : base.openedAt,
+    savedAt: event.how === "saved" ? at : base.savedAt,
     // A file that was found again through the picker (no handle) keeps the handle it already had.
     handle: event.handle || base.handle,
   };

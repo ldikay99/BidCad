@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { resetShortcuts } from "../../../test/batchb.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(() => {
@@ -66,7 +66,7 @@ async function openDialog(path: readonly string[], title: string): Promise<HTMLE
       found.find((f) => f.closest('[role="menubar"]') === null) ?? found[0] ?? screen.getByText(item),
     );
   }
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull(), { timeout: 15_000 });
   return screen.getByRole("dialog", { name: title });
 }
@@ -122,7 +122,7 @@ describe("Draw > Hatch against the real engine", () => {
     await clickWorld(50, 30);
     await waitFor(() => expect(within(bar).getByText("1 point picked")).toBeTruthy(), { timeout: 10_000 });
     await userEvent.click(within(bar).getByRole("button", { name: "Done" }));
-    await ok(await screen.findByRole("dialog", { name: "Hatch and Gradient" }, { timeout: 10_000 }));
+    await ok(await findDialog("Hatch and Gradient"));
     await closed();
     await waitFor(() => expect(entities()).toBe(2));
     const [hatch] = await handlesOf(engine, "Hatch");
@@ -165,7 +165,7 @@ describe("Draw > Hatch against the real engine", () => {
     await engine.call("selection.set", { handles: [String(rect.handle)] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeTruthy());
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    await ok(await screen.findByRole("dialog", { name: "Hatch and Gradient" }, { timeout: 10_000 }));
+    await ok(await findDialog("Hatch and Gradient"));
     await closed();
     await waitFor(() => expect(entities()).toBe(2));
     const [hatch] = await handlesOf(engine, "Hatch");

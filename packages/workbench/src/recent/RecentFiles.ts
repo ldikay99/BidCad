@@ -64,9 +64,10 @@ export class RecentFiles {
 
   /** A file was opened (`how: "opened"`) or saved from BidCad. */
   note(name: string, how: "opened" | "saved", handle?: RecentHandle): Promise<void> {
+    // The moment is the request's, not the moment the queue gets to it, so it follows the order of opening.
+    const at = Date.now();
     return this.#enqueue(async () => {
       await this.load();
-      const at = Date.now();
       const before = this.store.getState().entries;
       const sameAs = handle === undefined ? undefined : await this.#sameEntry(before, handle);
       const { entries, dropped } = record(before, { name, handle: handle !== undefined, how, at, sameAs });

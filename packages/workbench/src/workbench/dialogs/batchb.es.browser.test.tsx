@@ -7,7 +7,7 @@ import "../../../test/styles.ts";
 import { BATCH_B_REGISTRY, batchWrites, resetShortcuts } from "../../../test/batchb.ts";
 import { serveCommands } from "../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 /**
@@ -37,8 +37,8 @@ async function start(handlers: Parameters<typeof serveCommands>[1]) {
 
 async function openDialog(menu: string, item: string, title: string): Promise<HTMLElement> {
   await userEvent.click(screen.getByRole("menuitem", { name: menu }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await userEvent.click(await findMenuItem(item));
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Cargando…")).toBeNull());
   return screen.getByRole("dialog", { name: title });
 }

@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { serveCommands, writes } from "../../../../test/dialogs.ts";
 import { command, workbenchEngine } from "../../../../test/engine.ts";
-import { resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
@@ -53,7 +53,7 @@ describe("Help > About BidCad", () => {
   it("shows the product name and the version the command reports, and nothing else", async () => {
     const { engine } = await start();
     await openHelp(/About BidCad/);
-    const dialog = await screen.findByRole("dialog", { name: "About BidCad" }, { timeout: 15_000 });
+    const dialog = await findDialog("About BidCad");
     await within(dialog).findByText("Version 4.5.6");
     expect(within(dialog).getByText("BidCad")).toBeTruthy();
     expect(within(dialog).getByRole("img", { name: "BidCad" })).toBeTruthy();
@@ -78,7 +78,7 @@ describe("Help > About BidCad", () => {
   it("closes with Escape", async () => {
     await start();
     await openHelp(/About BidCad/);
-    await screen.findByRole("dialog", { name: "About BidCad" }, { timeout: 15_000 });
+    await findDialog("About BidCad");
     await userEvent.keyboard("{Escape}");
     await closed();
   });
@@ -88,7 +88,7 @@ describe("Help > Command Reference", () => {
   async function open() {
     const view = await start();
     await openHelp(/Command Reference/);
-    const dialog = await screen.findByRole("dialog", { name: "Command Reference" }, { timeout: 15_000 });
+    const dialog = await findDialog("Command Reference");
     return { ...view, dialog };
   }
 
@@ -159,7 +159,7 @@ describe("Help > Command Reference", () => {
     const { engine, dialog } = await open();
     await userEvent.click(within(dialog).getByRole("option", { name: /Units/ }));
     // Units is a dialog command: its dialog opens in place of the reference, no command starts.
-    await screen.findByRole("dialog", { name: "Drawing Units" }, { timeout: 15_000 });
+    await findDialog("Drawing Units");
     expect(engine.callsOf("cmd.start")).toEqual([]);
     expect(writes(engine)).toEqual([]);
   });
@@ -186,7 +186,7 @@ describe("Help > Command Reference", () => {
   it("opens with F1 from the drawing area", async () => {
     await start();
     fireEvent.keyDown(screen.getByTestId("canvas-host"), { key: "F1" });
-    await screen.findByRole("dialog", { name: "Command Reference" }, { timeout: 15_000 });
+    await findDialog("Command Reference");
   });
 });
 
@@ -194,7 +194,7 @@ describe("Help > Keyboard Shortcuts", () => {
   it("opens the Keyboard Shortcuts dialog", async () => {
     const { engine } = await start();
     await openHelp(/Keyboard Shortcuts/);
-    await screen.findByRole("dialog", { name: "Keyboard Shortcuts" }, { timeout: 15_000 });
+    await findDialog("Keyboard Shortcuts");
     expect(engine.callsOf("cmd.start")).toEqual([]);
   });
 

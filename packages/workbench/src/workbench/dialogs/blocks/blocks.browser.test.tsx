@@ -15,7 +15,7 @@ import {
 } from "../../../../test/batchb.ts";
 import { serveCommands } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
@@ -101,7 +101,7 @@ describe("Insert Block", () => {
     await screen.findByRole("region", { name: "Pick in the drawing" });
     expect(screen.queryByRole("dialog")).toBeNull();
     clickCanvas();
-    const back = await screen.findByRole("dialog", { name: "Insert Block" });
+    const back = await findDialog("Insert Block");
     const group = within(back).getByRole("group", { name: "Insertion point coordinates" });
     await waitFor(() =>
       expect(within(group).getByRole("textbox", { name: "X" })).toHaveProperty("value", "7.25"),
@@ -128,7 +128,7 @@ describe("Insert Block", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Pick scale" }));
     await screen.findByRole("region", { name: "Pick in the drawing" });
     clickCanvas();
-    const back = await screen.findByRole("dialog", { name: "Insert Block" });
+    const back = await findDialog("Insert Block");
     await waitFor(() =>
       expect(
         within(within(back).getByRole("group", { name: "Scale" })).getAllByRole("textbox")[0],
@@ -137,7 +137,7 @@ describe("Insert Block", () => {
     await userEvent.click(within(back).getByRole("button", { name: "Pick angle" }));
     await screen.findByRole("region", { name: "Pick in the drawing" });
     clickCanvas();
-    await screen.findByRole("dialog", { name: "Insert Block" });
+    await findDialog("Insert Block");
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Angle" })).toHaveProperty("value", "30"));
     await ok(screen.getByRole("dialog", { name: "Insert Block" }));
     await closed();
@@ -194,7 +194,7 @@ describe("Insert Block", () => {
     await ok(dialog);
     await screen.findByRole("region", { name: "Pick in the drawing" });
     await userEvent.keyboard("{Escape}");
-    const back = await screen.findByRole("dialog", { name: "Insert Block" });
+    const back = await findDialog("Insert Block");
     expect(within(back).getByRole("alert").textContent).toBe("The insertion was cancelled.");
     expect(batchWrites(engine)).toEqual([]);
   });
@@ -402,7 +402,7 @@ describe("Blocks palette", () => {
       ).toEqual(["Door", "Window"]),
     );
     await userEvent.dblClick(within(list).getByRole("option", { name: /Window/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Insert Block" }, { timeout: 15_000 });
+    const dialog = await findDialog("Insert Block");
     await waitFor(() =>
       expect(within(dialog).getByRole("option", { name: "Window" }).getAttribute("aria-selected")).toBe(
         "true",

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { DIALOG_REGISTRY, PROFILE, serveCommands, writes } from "../../../test/dialogs.ts";
 import { command, doc, prompt, workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { layer, tablesOf } from "../../../test/tables.ts";
 import { STORAGE_KEY } from "../../state/ui.ts";
@@ -140,8 +140,8 @@ describe("canvas, idle", () => {
   it("Options… opens the Options dialog", async () => {
     await start();
     rightClick(canvas());
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Options…" }));
-    expect(await screen.findByRole("dialog", { name: "Options" })).toBeTruthy();
+    await userEvent.click(await findMenuItem("Options…"));
+    expect(await findDialog("Options")).toBeTruthy();
   });
 
   it("starts Pan from the menu", async () => {
@@ -338,8 +338,8 @@ describe("file tabs", () => {
       engine.pushDelta({ docs: [doc(0, "Plan.dxf", { dirty: true })], activeDoc: 0 });
     });
     rightClick(await screen.findByRole("tab", { name: /Plan\.dxf/ }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Close" }));
-    expect(await screen.findByRole("dialog", { name: "Save changes?" })).toBeTruthy();
+    await userEvent.click(await findMenuItem("Close"));
+    expect(await findDialog("Save changes?")).toBeTruthy();
     expect(engine.callsOf("doc.close")).toEqual([]);
   });
 });
@@ -360,8 +360,8 @@ describe("layout tabs", () => {
       configure: (e) => serveCommands(e, { "layout.rename": () => ({}) }),
     });
     rightClick(await screen.findByRole("tab", { name: "Layout1" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Rename layout" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename layout" });
+    await userEvent.click(await findMenuItem("Rename layout"));
+    const dialog = await findDialog("Rename layout");
     const field = within(dialog).getByRole("textbox", { name: "Layout name" });
     await userEvent.clear(field);
     await userEvent.type(field, "Plan A{Enter}");
@@ -436,8 +436,8 @@ describe("palettes", () => {
     await start();
     await waitFor(() => expect(document.querySelector('[data-layer="Walls"]')).not.toBeNull());
     rightClick(row("Walls"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Layer properties manager…" }));
-    expect(await screen.findByRole("dialog", { name: "Layer Properties Manager" })).toBeTruthy();
+    await userEvent.click(await findMenuItem("Layer properties manager…"));
+    expect(await findDialog("Layer Properties Manager")).toBeTruthy();
   });
 
   it("Properties: Quick Select and Quick properties", async () => {

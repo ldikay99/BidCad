@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { DIALOG_REGISTRY, PROFILE, serveCommands, writes } from "../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage, storedUi } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage, storedUi } from "../../../test/helpers.ts";
 import { renderWithEngine } from "../../../test/render.tsx";
 import { layer, tablesOf } from "../../../test/tables.ts";
 
@@ -24,9 +24,9 @@ async function start(configure: (engine: FakeEngine) => void = () => undefined) 
 /** Opens a menu item and returns its dialog once the engine's values are in it. */
 async function openDialog(menu: string, item: RegExp, title: string): Promise<HTMLElement> {
   await userEvent.click(screen.getByRole("menuitem", { name: menu }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+  await userEvent.click(await findMenuItem(item));
   // The first opening of a dialog loads its chunk, which can take a while on a busy machine.
-  await screen.findByRole("dialog", { name: title }, { timeout: 15_000 });
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return screen.getByRole("dialog", { name: title });
 }

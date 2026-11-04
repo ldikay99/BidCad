@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import "../test/styles.ts";
+import { findDialog } from "../test/helpers.ts";
 import { BidCadScope } from "./scope/BidCadScope.tsx";
 
 function Harness() {
@@ -36,7 +37,7 @@ describe("overlays in the workbench scope", () => {
   it("renders dialogs inside the themed portal container and styles them from the tokens", async () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole("button", { name: "Units" }));
-    const dialog = await screen.findByRole("dialog", { name: "Drawing units" });
+    const dialog = await findDialog("Drawing units");
     const portal = dialog.closest<HTMLElement>(".bidcad-portal");
     expect(portal?.parentElement).toBe(document.body);
     expect(portal?.dataset.theme).toBe("light");
@@ -57,7 +58,7 @@ describe("overlays in the workbench scope", () => {
     render(<Harness />);
     const before = styleCount();
     await userEvent.click(screen.getByRole("button", { name: "Units" }));
-    await screen.findByRole("dialog", { name: "Drawing units" });
+    await findDialog("Drawing units");
     // react-remove-scroll-bar injects `body[data-scroll-locked]` rules; a CSP must allow it (nonce).
     expect(styleCount()).toBe(before + 1);
     expect(document.body.hasAttribute("data-scroll-locked")).toBe(true);
@@ -71,7 +72,7 @@ describe("overlays in the workbench scope", () => {
       render(<Harness />);
       const known = new Set(document.querySelectorAll("style"));
       await userEvent.click(screen.getByRole("button", { name: "Units" }));
-      await screen.findByRole("dialog", { name: "Drawing units" });
+      await findDialog("Drawing units");
       const added = [...document.querySelectorAll("style")].filter((element) => !known.has(element));
       expect(added.map((element) => element.nonce)).toEqual(["host-nonce"]);
       await userEvent.keyboard("{Escape}");

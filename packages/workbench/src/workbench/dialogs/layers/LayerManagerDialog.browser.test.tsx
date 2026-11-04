@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { DIALOG_REGISTRY, writes } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { layer, serveLayers } from "../../../../test/tables.ts";
 
@@ -25,8 +25,8 @@ async function start() {
   const served = serveLayers(engine, LAYERS);
   const view = await renderWithEngine(engine);
   await userEvent.click(screen.getByRole("menuitem", { name: "Format" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: /Layers/ }));
-  await screen.findByRole("dialog", { name: "Layer Properties Manager" });
+  await userEvent.click(await findMenuItem(/Layers/));
+  await findDialog("Layer Properties Manager");
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   const dialog = screen.getByRole("dialog", { name: "Layer Properties Manager" });
   await waitFor(() => expect(within(dialog).getAllByRole("row").length).toBeGreaterThan(1));
@@ -65,7 +65,7 @@ describe("Layer Properties Manager", () => {
     await userEvent.keyboard("{Enter}");
     expect(row(dialog, "Layer1")).toBeTruthy();
     await userEvent.click(within(row(dialog, "Layer1")).getByRole("button", { name: "Color of Layer1" }));
-    const picker = await screen.findByRole("dialog", { name: "Select Color" });
+    const picker = await findDialog("Select Color");
     // A layer's color is an index or a true color: no ByLayer or ByBlock.
     expect(within(picker).queryByRole("button", { name: "ByLayer" })).toBeNull();
     await userEvent.click(within(picker).getByRole("button", { name: "1" }));
@@ -131,7 +131,7 @@ describe("Layer Properties Manager", () => {
     await userEvent.click(
       within(row(dialog, "Windows")).getByRole("button", { name: "Lineweight of Windows" }),
     );
-    const picker = await screen.findByRole("dialog", { name: "Lineweight" });
+    const picker = await findDialog("Lineweight");
     await userEvent.click(within(picker).getByRole("radio", { name: "0.50 mm" }));
     await userEvent.click(within(picker).getByRole("button", { name: "OK" }));
     await userEvent.click(row(dialog, "Walls"));
@@ -225,8 +225,8 @@ describe("Layer Properties Manager", () => {
     serveLayers(engine, [layer("0"), layer("Orange", { color: { kind: "index", value: 30 } })]);
     await renderWithEngine(engine);
     await userEvent.click(screen.getByRole("menuitem", { name: "Format" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /Layers/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Layer Properties Manager" });
+    await userEvent.click(await findMenuItem(/Layers/));
+    const dialog = await findDialog("Layer Properties Manager");
     await waitFor(() => expect(dialog.querySelector('[data-layer="Orange"]')).not.toBeNull());
     const swatch = within(row(dialog, "Orange")).getByRole("img", { name: "30" });
     expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(255, 127, 0)");

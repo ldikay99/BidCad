@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { DIALOG_REGISTRY, serveCommands, writes } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { layer, tablesOf } from "../../../../test/tables.ts";
 import { EDITABLE_FIELDS } from "./model.ts";
@@ -59,14 +59,14 @@ async function start(extra?: Parameters<typeof serveCommands>[1]) {
   serve(engine, extra);
   const view = await renderWithEngine(engine);
   await userEvent.click(screen.getByRole("menuitem", { name: "Dimension" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: /Dimension Style/ }));
-  await screen.findByRole("dialog", { name: "Dimension Style Manager" }, { timeout: 15_000 });
+  await userEvent.click(await findMenuItem(/Dimension Style/));
+  await findDialog("Dimension Style Manager");
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return { ...view, engine, manager: screen.getByRole("dialog", { name: "Dimension Style Manager" }) };
 }
 
 async function openEditor(title: string): Promise<HTMLElement> {
-  await screen.findByRole("dialog", { name: title });
+  await findDialog(title);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   return screen.getByRole("dialog", { name: title });
 }
