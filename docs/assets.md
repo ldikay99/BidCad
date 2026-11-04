@@ -5,7 +5,7 @@ Every non-code file of the product (fonts, images, icons, data files) under `cra
 entry whose file no longer exists, and on an origin other than `original`, `OFL`, `CC0` or
 `permissive`. Source code, configuration, documentation and test fixtures need no entry.
 
-Assets defined in code need no row: the icon set v1 (`packages/ui-kit/src/icons/`, 133 original glyphs on a 24×24 grid) and the BidCad mark/wordmark (`packages/ui-kit/src/brand/BidCadLogo.tsx`).
+Assets defined in code need no row: the icon set v1 (`packages/ui-kit/src/icons/`, 137 original glyphs on a 24×24 grid) and the BidCad mark/wordmark (`packages/ui-kit/src/brand/BidCadLogo.tsx`).
 
 | path | kind | origin | author or source | licence | date added | notes |
 |---|---|---|---|---|---|---|
