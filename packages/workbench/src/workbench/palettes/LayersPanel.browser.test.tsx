@@ -43,7 +43,7 @@ describe("layers palette", () => {
     const walls = within(row("Walls"));
     expect(walls.getByText("Dashed")).toBeTruthy();
     expect(walls.getByText("0,25 mm".replace(",", ".")).textContent).toContain("0.25 mm");
-    expect(walls.getByRole("img", { name: "Red" })).toBeTruthy();
+    expect(walls.getByRole("button", { name: "Color of Walls: Index 1, Red" })).toBeTruthy();
     expect(screen.getByText("4 layers")).toBeTruthy();
   });
 
@@ -54,12 +54,14 @@ describe("layers palette", () => {
       layer("Orange", { color: { kind: "index", value: 30 } }),
       layer("Custom", { color: { kind: "rgb", value: "#12ab34" } }),
     ]);
-    const paint = (name: string, label: string) =>
-      getComputedStyle(within(row(name)).getByRole("img", { name: label })).backgroundColor;
-    expect(paint("Orange", "30")).toBe("rgb(255, 127, 0)");
-    expect(paint("Custom", "#12ab34")).toBe("rgb(18, 171, 52)");
+    const paint = (name: string, label: string) => {
+      const button = within(row(name)).getByRole("button", { name: `Color of ${name}: ${label}` });
+      return getComputedStyle(button.querySelector(".bc-swatch") as HTMLElement).backgroundColor;
+    };
+    expect(paint("Orange", "Index 30")).toBe("rgb(255, 127, 0)");
+    expect(paint("Custom", "Red 18, green 171, blue 52 (#12AB34)")).toBe("rgb(18, 171, 52)");
     // Index 7 is the engine's white, not the interface text colour.
-    expect(paint("0", "White")).toBe("rgb(255, 255, 255)");
+    expect(paint("0", "Index 7, White")).toBe("rgb(255, 255, 255)");
   });
 
   it("sends layer.set for each toggle (on, freeze, lock, plot)", async () => {

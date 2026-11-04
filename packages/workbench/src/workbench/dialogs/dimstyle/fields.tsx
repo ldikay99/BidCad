@@ -1,11 +1,10 @@
 import type { ColorInfo, JsonValue } from "@bidcad/engine-client";
 import { Button, Checkbox, Field, Input, Select, type SelectOption } from "@bidcad/ui-kit";
 import { useId, useState } from "react";
-import { swatchColor } from "../../palettes/format.ts";
 import { useValueText } from "../../palettes/useValueText.ts";
 import { asObject, bool, num, str } from "../common/json.ts";
 import { NumberInput } from "../common/NumberInput.tsx";
-import { SelectColorDialog } from "../pickers/SelectColorDialog.tsx";
+import { EngineColorSwatch } from "../pickers/EngineColorSwatch.tsx";
 import { SelectLineweightDialog } from "../pickers/SelectLineweightDialog.tsx";
 import type { DimFields } from "./model.ts";
 
@@ -127,31 +126,22 @@ function colorOf(value: JsonValue | undefined): ColorInfo {
   }
 }
 
-/** A colour: a button showing it that opens Select Color. */
+/** A colour: a swatch that opens the colour picker, and its name. The choice is a draft until OK or Apply. */
 export function ColorField({ label, field, fields, set }: FieldsProps & { label: string; field: string }) {
-  const id = useId();
   const words = useValueText();
-  const [open, setOpen] = useState(false);
   const color = colorOf(fields[field]);
-  const paint = swatchColor(color);
   return (
-    <Field label={label} htmlFor={id}>
-      <Button id={id} className="w-full justify-start" onClick={() => setOpen(true)}>
-        <span
-          className="block size-3.5 rounded-sm border border-field-border"
-          style={paint === null ? undefined : { backgroundColor: paint }}
-        />
-        <span className="truncate">{words.color(color)}</span>
-      </Button>
-      {open ? (
-        <SelectColorDialog
+    <Field label={label}>
+      <span className="flex min-w-0 items-center gap-2">
+        <EngineColorSwatch
+          label={label}
           value={color}
           allowByLayer
           allowByBlock
-          onSelect={(chosen) => set(field, { ...chosen })}
-          onClose={() => setOpen(false)}
+          onApply={(chosen) => set(field, { ...chosen })}
         />
-      ) : null}
+        <span className="truncate">{words.color(color)}</span>
+      </span>
     </Field>
   );
 }

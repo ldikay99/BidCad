@@ -46,16 +46,15 @@ describe("Format > Layers against the real engine", () => {
     const dialog = await openDialog("Format", /Layers/, "Layer Properties Manager");
     await userEvent.click(within(dialog).getByRole("button", { name: "New layer" }));
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Color of Layer1" }));
-    const picker = await findDialog("Select Color");
-    await userEvent.click(within(picker).getByRole("button", { name: "1" }));
-    await userEvent.click(within(picker).getByRole("button", { name: "OK" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /^Color of Layer1: / }));
+    const picker = await screen.findByRole("dialog", { name: "Color of Layer1" });
+    await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 1, Red" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "OK" }));
     await closed();
     const palette = await screen.findByRole("grid", { name: "Layers" });
     await waitFor(() => expect(palette.querySelector('[data-layer="Layer1"]')).not.toBeNull());
-    const swatch = within(palette.querySelector('[data-layer="Layer1"]') as HTMLElement).getByRole("img", {
-      name: "Red",
+    const swatch = within(palette.querySelector('[data-layer="Layer1"]') as HTMLElement).getByRole("button", {
+      name: "Color of Layer1: Index 1, Red",
     });
     expect(swatch).toBeTruthy();
   });

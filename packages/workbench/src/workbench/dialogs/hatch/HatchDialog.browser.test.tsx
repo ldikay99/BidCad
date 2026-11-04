@@ -248,6 +248,27 @@ describe("Hatch and Gradient", () => {
     ]);
   });
 
+  it("the two gradient colours are swatches that open the colour picker and go into the gradient command", async () => {
+    const { engine } = await start({ gradient: () => ({ handle: "42", handles: ["42"] }) });
+    const dialog = await openFromMenu(["Draw", "Gradient..."], "Hatch and Gradient");
+    const second = within(dialog).getByRole("button", { name: "Color 2: Index 7, White" });
+    await userEvent.click(second);
+    const picker = await screen.findByRole("dialog", { name: "Color 2" });
+    // A gradient colour is a real colour: ByLayer and ByBlock are not offered.
+    expect(within(picker).queryByRole("button", { name: "ByLayer" })).toBeNull();
+    await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 3, Green" }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Color 2: Index 3, Green" })).toBeTruthy(),
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Select objects" }));
+    await screen.findByRole("region", { name: "Pick in the drawing" });
+    engine.pushDelta({ selection: ["2C"] });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await ok(await findDialog("Hatch and Gradient"));
+    await closed();
+    expect(batchWrites(engine)[0]).toMatchObject({ id: "gradient", params: { color1: "5", color2: "3" } });
+  });
+
   it("previews the hatch in the drawing: Back takes it away with undo, Accept keeps it", async () => {
     const { engine } = await start(
       { hatch: () => ({ handle: "43", handles: ["43"] }), u: () => null, setvar: () => null },

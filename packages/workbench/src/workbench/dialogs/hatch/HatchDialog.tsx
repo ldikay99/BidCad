@@ -2,7 +2,6 @@ import type { ColorInfo } from "@bidcad/engine-client";
 import {
   Button,
   Checkbox,
-  cx,
   Field,
   FieldGroup,
   RadioGroup,
@@ -12,6 +11,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  Tooltip,
 } from "@bidcad/ui-kit";
 import { useId, useRef, useState } from "react";
 import { type EngineSession, useEngineSession, useEngineState } from "../../../engine/index.ts";
@@ -24,7 +24,7 @@ import { NumberInput } from "../common/NumberInput.tsx";
 import { usePick } from "../common/pick.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
 import { readVars } from "../common/vars.ts";
-import { SelectColorDialog } from "../pickers/SelectColorDialog.tsx";
+import { EngineColorSwatch } from "../pickers/EngineColorSwatch.tsx";
 import {
   type Boundary,
   createCommand,
@@ -129,7 +129,6 @@ function HatchForm({
   const [patterns, setPatterns] = useState(data.patterns);
   const [boundary, setBoundary] = useState<Boundary>({ points: [], handles: [] });
   const [hatches, setHatches] = useState(data.hatches);
-  const [colorPicker, setColorPicker] = useState<"color1" | "color2" | null>(null);
   const [before, setBefore] = useState(data.settings);
   const fileInput = useRef<HTMLInputElement>(null);
   const ids = {
@@ -251,7 +250,6 @@ function HatchForm({
   };
 
   const title = editing ? t("Hatch Edit") : t("Hatch and Gradient");
-  const color = colorPicker === null ? null : settings[colorPicker];
 
   return (
     <>
@@ -323,12 +321,7 @@ function HatchForm({
                 </div>
               </TabsContent>
               <TabsContent value="gradient" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3">
-                <GradientPanel
-                  settings={settings}
-                  onChange={edit}
-                  onPickColor={setColorPicker}
-                  angleId={ids.gangle}
-                />
+                <GradientPanel settings={settings} onChange={edit} angleId={ids.gangle} />
               </TabsContent>
             </Tabs>
             <div className="flex min-h-0 flex-col gap-3 overflow-auto">
@@ -408,15 +401,6 @@ function HatchForm({
           </div>
         </DialogFrame>
       )}
-      {color === null || colorPicker === null ? null : (
-        <SelectColorDialog
-          value={color}
-          allowByLayer={false}
-          allowByBlock={false}
-          onSelect={(chosen: ColorInfo) => edit({ [colorPicker]: chosen })}
-          onClose={() => setColorPicker(null)}
-        />
-      )}
     </>
   );
 }
@@ -470,9 +454,11 @@ function PatternPicker({
         className="min-h-0 flex-1 flex-row flex-wrap content-start gap-1 overflow-auto rounded-bc border border-field-border bg-field p-1"
       >
         {patterns.map((p) => (
-          <RadioTile key={p.name} value={p.name} aria-label={p.name} title={p.name} className="size-10">
-            <PatternSwatch pattern={p} />
-          </RadioTile>
+          <Tooltip key={p.name} content={p.name}>
+            <RadioTile value={p.name} aria-label={p.name} className="size-10">
+              <PatternSwatch pattern={p} />
+            </RadioTile>
+          </Tooltip>
         ))}
       </RadioGroup>
       <p aria-live="polite" className="truncate text-ui text-text-dim">
@@ -487,12 +473,10 @@ function PatternPicker({
 function GradientPanel({
   settings,
   onChange,
-  onPickColor,
   angleId,
 }: {
   settings: HatchSettings;
   onChange: (patch: Partial<HatchSettings>) => void;
-  onPickColor: (which: "color1" | "color2") => void;
   angleId: string;
 }) {
   const { t } = useI18n();
@@ -523,12 +507,14 @@ function GradientPanel({
           className="flex-row flex-wrap gap-2"
         >
           {GRADIENT_SHAPES.map((shape) => (
-            <RadioTile key={shape} value={shape} aria-label={shapeLabel[shape]} title={shapeLabel[shape]}>
-              <span
-                className="block size-7 rounded-sm border border-field-border"
-                style={{ background: background[shape] }}
-              />
-            </RadioTile>
+            <Tooltip key={shape} content={shapeLabel[shape]}>
+              <RadioTile value={shape} aria-label={shapeLabel[shape]}>
+                <span
+                  className="block size-7 rounded-sm border border-field-border"
+                  style={{ background: background[shape] }}
+                />
+              </RadioTile>
+            </Tooltip>
           ))}
         </RadioGroup>
         <Checkbox
@@ -540,22 +526,30 @@ function GradientPanel({
       </FieldGroup>
       <FieldGroup legend={t("Colors")}>
         <div className="flex gap-2">
-          <ColorButton label={t("Color 1")} color={settings.color1} onClick={() => onPickColor("color1")} />
-          <ColorButton label={t("Color 2")} color={settings.color2} onClick={() => onPickColor("color2")} />
+          <ColorChoice
+            label={t("Color 1")}
+            color={settings.color1}
+            onChoose={(color1) => onChange({ color1 })}
+          />
+          <ColorChoice
+            label={t("Color 2")}
+            color={settings.color2}
+            onChoose={(color2) => onChange({ color2 })}
+          />
         </div>
         <fieldset aria-label={t("Presets")} className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0 pt-1">
           {GRADIENT_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              aria-label={presetLabel(preset.id, t)}
-              title={presetLabel(preset.id, t)}
-              onClick={() => onChange({ color1: preset.color1, color2: preset.color2 })}
-              className="h-6 w-12 rounded-sm border border-field-border outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
-              style={{
-                background: `linear-gradient(90deg, ${swatchColor(preset.color1) ?? "gray"}, ${swatchColor(preset.color2) ?? "gray"})`,
-              }}
-            />
+            <Tooltip key={preset.id} content={presetLabel(preset.id, t)}>
+              <button
+                type="button"
+                aria-label={presetLabel(preset.id, t)}
+                onClick={() => onChange({ color1: preset.color1, color2: preset.color2 })}
+                className="h-6 w-12 rounded-sm border border-field-border outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
+                style={{
+                  background: `linear-gradient(90deg, ${swatchColor(preset.color1) ?? "gray"}, ${swatchColor(preset.color2) ?? "gray"})`,
+                }}
+              />
+            </Tooltip>
           ))}
         </fieldset>
       </FieldGroup>
@@ -593,15 +587,20 @@ function presetLabel(
   }
 }
 
-function ColorButton({ label, color, onClick }: { label: string; color: ColorInfo; onClick: () => void }) {
+/** A gradient colour: a swatch that opens the colour picker, with its name beside it. */
+function ColorChoice({
+  label,
+  color,
+  onChoose,
+}: {
+  label: string;
+  color: ColorInfo;
+  onChoose: (color: ColorInfo) => void;
+}) {
   return (
-    <Button onClick={onClick} className="gap-2">
-      <span
-        aria-hidden="true"
-        className={cx("block size-4 rounded-sm border border-field-border")}
-        style={{ background: swatchColor(color) ?? "transparent" }}
-      />
+    <span className="flex items-center gap-2 text-ui text-text">
+      <EngineColorSwatch label={label} value={color} onApply={onChoose} />
       {label}
-    </Button>
+    </span>
   );
 }

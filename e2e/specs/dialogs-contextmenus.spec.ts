@@ -64,16 +64,15 @@ test("Layer Properties Manager: a new red layer shows a red swatch in the Layers
   const manager = await openFromMenu(page, "Format", /Layers/, "Layer Properties Manager");
   await manager.getByRole("button", { name: "New layer" }).click();
   await page.keyboard.press("Enter");
-  await manager.getByRole("button", { name: "Color of Layer1" }).click();
-  const picker = dialog(page, "Select Color");
-  await picker.getByRole("button", { name: "1", exact: true }).click();
-  await picker.getByRole("button", { name: "OK" }).click();
+  await manager.getByRole("button", { name: /^Color of Layer1: / }).click();
+  const picker = dialog(page, "Color of Layer1");
+  await picker.getByRole("gridcell", { name: "Index 1, Red" }).click();
   await expect(picker).toBeHidden();
   await manager.getByRole("button", { name: "OK" }).click();
   await expect(manager).toBeHidden();
   const row = page.locator('[role="row"][data-layer="Layer1"]');
   await expect(row).toBeVisible();
-  await expect(row.getByRole("img", { name: "Red" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Color of Layer1: Index 1, Red" })).toBeVisible();
 });
 
 test("the shortcut menu of the canvas with a selection: Erase removes the object", async ({ page }) => {

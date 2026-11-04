@@ -1,11 +1,12 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a virtualized grid cannot be a <table>: its rows are positioned absolutely, so the ARIA grid roles carry the semantics.
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid is the one tab stop (aria-activedescendant); rows, cells and headers are reached with the arrow keys.
-import { EngineCrashed, type JsonValue } from "@bidcad/engine-client";
-import { cx, Icon, IconButton } from "@bidcad/ui-kit";
+import { type ColorInfo, EngineCrashed, type JsonValue } from "@bidcad/engine-client";
+import { cx, Icon, IconButton, Tooltip } from "@bidcad/ui-kit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { colorParam } from "../dialogs/pickers/colors.ts";
 import { PanelFrame } from "../shell/PanelFrame.tsx";
 import { layerCollator, nextLayerName } from "./format.ts";
 import {
@@ -32,6 +33,7 @@ export function LayersPanel({ className }: { className?: string }) {
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [colorFor, setColorFor] = useState<string | null>(null);
   const [reveal, setReveal] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -85,6 +87,10 @@ export function LayersPanel({ className }: { className?: string }) {
   const makeCurrent = (name: string) => void run("layer.current", { name });
   const toggle = (name: string, field: LayerToggleField, value: boolean) =>
     void run("layer.set", { name, [field]: value });
+  /** A colour chosen in a row's picker: one `layer.set`, one undo step. */
+  const setColor = (name: string, color: ColorInfo) =>
+    void run("layer.set", { name, color: colorParam(color) });
+  const changeColorOpen = (name: string, open: boolean) => setColorFor(open ? name : null);
   const rename = async (name: string, newName: string) => {
     setEditing(null);
     if (await run("layer.set", { name, newName })) {
@@ -133,6 +139,9 @@ export function LayersPanel({ className }: { className?: string }) {
         break;
       case "F2":
         action = () => selected && setEditing(selected.name);
+        break;
+      case " ":
+        action = () => selected && setColorFor(selected.name);
         break;
       case "Delete":
         action = () => selected && void remove(selected.name);
@@ -240,10 +249,13 @@ export function LayersPanel({ className }: { className?: string }) {
                       rowId={rowId(item.index)}
                       selected={layer.name === selectedName}
                       editing={layer.name === editing}
+                      colorOpen={layer.name === colorFor}
                       compact={compact}
                       onSelect={setSelectedName}
                       onMakeCurrent={makeCurrent}
                       onToggle={toggle}
+                      onColor={setColor}
+                      onColorOpenChange={changeColorOpen}
                       onRename={(name, next) => void rename(name, next)}
                       onCancelRename={() => setEditing(null)}
                     />
@@ -260,8 +272,10 @@ export function LayersPanel({ className }: { className?: string }) {
 
 function HeaderIcon({ icon, label }: { icon: "layer-on" | "freeze" | "lock" | "print"; label: string }) {
   return (
-    <div role="columnheader" aria-label={label} title={label} className="flex justify-center">
-      <Icon name={icon} size={14} />
-    </div>
+    <Tooltip content={label}>
+      <div role="columnheader" aria-label={label} className="flex justify-center">
+        <Icon name={icon} size={14} />
+      </div>
+    </Tooltip>
   );
 }

@@ -1,7 +1,7 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a virtualized grid cannot be a <table>: its rows are positioned absolutely, so the ARIA grid roles carry the semantics.
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid is the one tab stop (aria-activedescendant); rows, cells and headers are reached with the arrow keys.
-import type { ColorInfo, LayerInfo } from "@bidcad/engine-client";
-import { cx, Icon, IconButton, Input } from "@bidcad/ui-kit";
+import type { LayerInfo } from "@bidcad/engine-client";
+import { cx, Icon, IconButton, Input, Tooltip } from "@bidcad/ui-kit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { type EngineSession, useEngineSession } from "../../../engine/index.ts";
@@ -11,7 +11,6 @@ import { DialogFrame } from "../common/DialogFrame.tsx";
 import { errorText } from "../common/errors.ts";
 import { Loaded } from "../common/Loaded.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
-import { SelectColorDialog } from "../pickers/SelectColorDialog.tsx";
 import { SelectLinetypeDialog } from "../pickers/SelectLinetypeDialog.tsx";
 import { SelectLineweightDialog } from "../pickers/SelectLineweightDialog.tsx";
 import {
@@ -23,7 +22,6 @@ import {
 } from "./ManagerRow.tsx";
 import {
   applyPlan,
-  draftRgb,
   draftsFromLayers,
   editTargets,
   hasChanges,
@@ -376,6 +374,7 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
                       onMakeCurrent={makeCurrent}
                       onToggle={toggle}
                       onPick={(key, kind) => setPicker({ kind, key })}
+                      onColor={(key, color) => update(editTargets(selected, key), { color })}
                       onRename={rename}
                       onCancelRename={() => setEditing(null)}
                       onStartRename={(key) => setEditing(key)}
@@ -395,14 +394,6 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
       </DialogFrame>
       {picker !== null && pickerRow !== undefined ? (
         <>
-          {picker.kind === "color" ? (
-            <SelectColorDialog
-              value={pickerRow.color}
-              valueRgb={draftRgb(pickerRow)}
-              onSelect={(color: ColorInfo) => update(pickerTargets, { color })}
-              onClose={() => setPicker(null)}
-            />
-          ) : null}
           {picker.kind === "linetype" ? (
             <SelectLinetypeDialog
               value={pickerRow.linetype}
@@ -425,8 +416,10 @@ function LayerManagerForm({ tables, onClose }: { tables: Tables; onClose: () => 
 
 function HeaderIcon({ icon, label }: { icon: "layer-on" | "freeze" | "lock" | "print"; label: string }) {
   return (
-    <div role="columnheader" aria-label={label} title={label} className="flex justify-center">
-      <Icon name={icon} size={14} />
-    </div>
+    <Tooltip content={label}>
+      <div role="columnheader" aria-label={label} className="flex justify-center">
+        <Icon name={icon} size={14} />
+      </div>
+    </Tooltip>
   );
 }

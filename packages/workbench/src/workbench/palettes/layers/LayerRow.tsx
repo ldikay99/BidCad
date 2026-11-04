@@ -1,10 +1,10 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a virtualized grid cannot be a <table>: its rows are positioned absolutely, so the ARIA grid roles carry the semantics.
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid is the one tab stop (aria-activedescendant); rows and cells are reached with the arrow keys.
-import type { LayerInfo } from "@bidcad/engine-client";
-import { cx, Icon } from "@bidcad/ui-kit";
+import type { ColorInfo, LayerInfo } from "@bidcad/engine-client";
+import { cx, Icon, Tooltip } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
-import { swatchColor } from "../format.ts";
+import { EngineColorSwatch } from "../../dialogs/pickers/EngineColorSwatch.tsx";
 import { useValueText } from "../useValueText.ts";
 
 export const ROW_HEIGHT = 24;
@@ -27,11 +27,16 @@ export interface LayerRowProps {
   rowId: string;
   selected: boolean;
   editing: boolean;
+  /** The colour picker of this row is open (the grid opens it with Space). */
+  colorOpen: boolean;
   /** Leave out linetype and lineweight. */
   compact: boolean;
   onSelect: (name: string) => void;
   onMakeCurrent: (name: string) => void;
   onToggle: (name: string, field: LayerToggleField, value: boolean) => void;
+  /** A colour was chosen in the row's picker: one `layer.set`. */
+  onColor: (name: string, color: ColorInfo) => void;
+  onColorOpenChange: (name: string, open: boolean) => void;
   onRename: (name: string, newName: string) => void;
   onCancelRename: () => void;
 }
@@ -44,16 +49,18 @@ export function LayerRow({
   rowId,
   selected,
   editing,
+  colorOpen,
   compact,
   onSelect,
   onMakeCurrent,
   onToggle,
+  onColor,
+  onColorOpenChange,
   onRename,
   onCancelRename,
 }: LayerRowProps) {
   const { t } = useI18n();
   const words = useValueText();
-  const color = swatchColor(layer.color, layer.rgb);
   const { name } = layer;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the grid owns the keyboard (arrows, Enter, F2, Delete); a row is not a control.
@@ -81,12 +88,12 @@ export function LayerRow({
         {editing ? (
           <NameField name={name} onCommit={(next) => onRename(name, next)} onCancel={onCancelRename} />
         ) : (
-          <span
-            className="block truncate"
-            title={layer.description === "" ? name : `${name}: ${layer.description}`}
+          <Tooltip
+            content={layer.description === "" ? name : `${name}: ${layer.description}`}
+            onlyWhenTruncated={layer.description === ""}
           >
-            {name}
-          </span>
+            <span className="block truncate">{name}</span>
+          </Tooltip>
         )}
       </div>
       <Toggle
@@ -107,13 +114,26 @@ export function LayerRow({
         label={layer.locked ? t("Unlock {name}", { name }) : t("Lock {name}", { name })}
         onPress={() => onToggle(name, "locked", !layer.locked)}
       />
-      <div role="gridcell" className="flex justify-center">
-        <span
-          role="img"
-          aria-label={words.color(layer.color)}
-          title={words.color(layer.color)}
-          className="block size-3.5 rounded-sm border border-field-border"
-          style={color === null ? undefined : { backgroundColor: color }}
+      {/* The picker lives in a portal, but React events still bubble to the row: a click or double click
+          inside it must not select the row or make the layer current. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the swatch button inside takes the keyboard. */}
+      <div
+        role="gridcell"
+        className="flex justify-center"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        <EngineColorSwatch
+          label={t("Color of {name}", { name })}
+          value={layer.color}
+          rgb={layer.rgb}
+          size="sm"
+          // The grid keeps the keyboard (Space opens this picker); the swatch stays out of the tab order.
+          tabIndex={-1}
+          className="size-5! p-1!"
+          open={colorOpen}
+          onOpenChange={(open) => onColorOpenChange(name, open)}
+          onApply={(color) => onColor(name, color)}
         />
       </div>
       {compact ? null : (
@@ -152,26 +172,27 @@ function Toggle({
 }) {
   return (
     <div role="gridcell" className="flex justify-center">
-      <button
-        type="button"
-        tabIndex={-1}
-        title={label}
-        aria-label={label}
-        // The grid keeps the keyboard focus: pressing a toggle must not move it here.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.stopPropagation();
-          onPress();
-        }}
-        onDoubleClick={(event) => event.stopPropagation()}
-        className={cx(
-          "inline-flex size-5 items-center justify-center rounded-sm hover:bg-control-hover",
-          dimWhenOff && !pressed ? "opacity-40" : null,
-          dimWhenOff && pressed ? "opacity-100" : null,
-        )}
-      >
-        <Icon name={icon} size={14} />
-      </button>
+      <Tooltip content={label}>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={label}
+          // The grid keeps the keyboard focus: pressing a toggle must not move it here.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onPress();
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className={cx(
+            "inline-flex size-5 items-center justify-center rounded-sm hover:bg-control-hover",
+            dimWhenOff && !pressed ? "opacity-40" : null,
+            dimWhenOff && pressed ? "opacity-100" : null,
+          )}
+        >
+          <Icon name={icon} size={14} />
+        </button>
+      </Tooltip>
     </div>
   );
 }

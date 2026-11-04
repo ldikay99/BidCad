@@ -78,7 +78,7 @@ test("Layers palette: create a layer, make it current, turn it off", async ({ pa
   await page.keyboard.press("Enter");
   await expect(layerRow(page, "Walls")).toBeVisible();
 
-  await layerRow(page, "Walls").dblclick();
+  await layerRow(page, "Walls").getByText("Walls", { exact: true }).dblclick();
   await expect(layerRow(page, "Walls")).toHaveAttribute("data-current", "");
   await expect(layerRow(page, "0")).not.toHaveAttribute("data-current", "");
 
@@ -94,16 +94,17 @@ test("Properties palette shows the selected circle's layer and changes it", asyn
   await expect.poll(() => entities(page)).toBe(1);
   await page.keyboard.type("select l  ");
   await expect(properties(page)).toContainText("1 object selected");
-  await expect(properties(page).getByLabel("Layer")).toHaveValue("0");
+  await expect(properties(page).getByRole("combobox", { name: "Layer" })).toHaveText("0");
   await expect(properties(page).getByLabel("Radius")).toHaveValue("5");
 
   await page.getByRole("button", { name: "New layer" }).click();
   await expect(page.getByRole("textbox", { name: "Layer name" })).toBeFocused();
   await page.keyboard.type("Walls");
   await page.keyboard.press("Enter");
-  await expect(properties(page).getByLabel("Layer").locator("option", { hasText: "Walls" })).toHaveCount(1);
-  await properties(page).getByLabel("Layer").selectOption("Walls");
-  await expect(properties(page).getByLabel("Layer")).toHaveValue("Walls");
+  await properties(page).getByRole("combobox", { name: "Layer" }).click();
+  await expect(page.getByRole("option", { name: "Walls" })).toHaveCount(1);
+  await page.getByRole("option", { name: "Walls" }).click();
+  await expect(properties(page).getByRole("combobox", { name: "Layer" })).toHaveText("Walls");
   // The change reached the drawing: the palette reads it back from the engine.
   await page.keyboard.press("Escape");
 });

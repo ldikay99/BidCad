@@ -1,11 +1,13 @@
-import { EngineCrashed, type JsonValue } from "@bidcad/engine-client";
+import { type ColorInfo, EngineCrashed, type JsonValue } from "@bidcad/engine-client";
 import type { ReactNode } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { colorParam } from "../dialogs/pickers/colors.ts";
 import { PanelFrame } from "../shell/PanelFrame.tsx";
-import { colorText, STANDARD_LINEWEIGHTS_MM, swatchColor } from "./format.ts";
+import { colorText, STANDARD_LINEWEIGHTS_MM } from "./format.ts";
 import {
   CheckField,
+  ColorField,
   type Commit,
   FieldRow,
   type Option,
@@ -27,6 +29,7 @@ import {
   shared,
   TRANSPARENCY_STEPS,
 } from "./properties/model.ts";
+import { useCurrentColor } from "./properties/useCurrentColor.ts";
 import {
   type SelectionData,
   useDrawingInfo,
@@ -67,9 +70,21 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 function DrawingProperties() {
   const { t } = useI18n();
   const words = useValueText();
+  const session = useEngineSession();
   const info = useDrawingInfo();
+  const currentColor = useCurrentColor();
   // The colour new objects get: ByLayer is the current layer's colour, as the engine resolved it.
   const currentRgb = useEngineState((s) => s.layers.find((l) => l.current)?.rgb);
+  /** The colour new objects get: the `color` command; `null` when accepted, else the engine's refusal. */
+  const setCurrentColor = async (chosen: ColorInfo): Promise<string | null> => {
+    try {
+      await session.runCommand("color", { color: colorParam(chosen) });
+      return null;
+    } catch (e) {
+      if (e instanceof EngineCrashed) return null;
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
   if (info === null) {
     return <p className="mt-2 text-text-dim">{t("Select objects to see their properties.")}</p>;
   }
@@ -89,11 +104,7 @@ function DrawingProperties() {
   return (
     <Group title={t("Drawing")}>
       <ReadOnlyField label={t("Current layer")} value={info.layer} />
-      <ReadOnlyField
-        label={t("Color")}
-        value={words.engineName(info.color)}
-        swatch={info.color === "ByLayer" ? (currentRgb ?? null) : null}
-      />
+      <ColorField label={t("Color")} color={currentColor} rgb={currentRgb} onCommit={setCurrentColor} />
       <ReadOnlyField label={t("Linetype")} value={words.linetype(info.linetype)} />
       <ReadOnlyField label={t("Lineweight")} value={words.engineName(info.lineweight)} />
       <ReadOnlyField label={t("Text style")} value={info.textStyle} />
@@ -150,17 +161,6 @@ export function SelectionProperties({ data, compact = false }: { data: Selection
 
   const layerOptions: Option[] = layers.map((l) => ({ value: l.name, label: l.name }));
   const linetypeOptions: Option[] = linetypes.map((name) => ({ value: name, label: words.linetype(name) }));
-  const colorOptions: Option[] = [
-    { value: "ByLayer", label: t("ByLayer") },
-    { value: "ByBlock", label: t("ByBlock") },
-    { value: "1", label: t("Red") },
-    { value: "2", label: t("Yellow") },
-    { value: "3", label: t("Green") },
-    { value: "4", label: t("Cyan") },
-    { value: "5", label: t("Blue") },
-    { value: "6", label: t("Magenta") },
-    { value: "7", label: t("White") },
-  ];
   const lineweightOptions: Option[] = [
     { value: "ByLayer", label: t("ByLayer") },
     { value: "ByBlock", label: t("ByBlock") },
@@ -194,13 +194,11 @@ export function SelectionProperties({ data, compact = false }: { data: Selection
           options={layerOptions}
           onCommit={set("layer")}
         />
-        <SelectField
+        <ColorField
           label={t("Color")}
-          value={color.kind === "same" ? colorText(color.value) : null}
-          varies={color.kind === "varies"}
-          swatch={color.kind === "same" ? swatchColor(color.value, summary.common.rgb) : null}
-          options={colorOptions}
-          onCommit={set("color")}
+          color={color.kind === "same" ? color.value : null}
+          rgb={color.kind === "same" ? summary.common.rgb : null}
+          onCommit={(chosen) => set("color")(colorText(chosen))}
         />
         <SelectField
           label={t("Linetype")}

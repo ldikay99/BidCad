@@ -624,6 +624,30 @@ function SwatchHarness({
   );
 }
 
+function OpenControlled({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ResponsiveHarness>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open it
+      </button>
+      <ColorSwatchButton
+        label="Layer colour"
+        value={indexColor(30)}
+        paintColor={rgbColor({ r: 255, g: 127, b: 0 })}
+        valueText="Varies"
+        tabIndex={-1}
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next);
+          setOpen(next);
+        }}
+        onCommit={() => {}}
+      />
+    </ResponsiveHarness>
+  );
+}
+
 describe("ColorSwatchButton", () => {
   it("is a button named by its purpose and colour that opens the picker", async () => {
     await page.viewport(1440, 900);
@@ -749,5 +773,21 @@ describe("ColorSwatchButton", () => {
     const button = screen.getByRole("button", { name: "Locked colour: ByLayer" });
     expect(button.hasAttribute("disabled")).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("can be controlled, left out of the tab order, painted with another colour and named 'Varies'", async () => {
+    await page.viewport(1440, 900);
+    const onOpenChange = vi.fn();
+    render(<OpenControlled onOpenChange={onOpenChange} />);
+    const swatch = screen.getByRole("button", { name: "Layer colour: Varies" });
+    expect(swatch.getAttribute("tabindex")).toBe("-1");
+    expect(getComputedStyle(swatch.querySelector(".bc-swatch") as Element).backgroundColor).toBe(
+      "rgb(255, 127, 0)",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open it" }));
+    const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 });

@@ -229,7 +229,7 @@ describe("Color and Lineweight", () => {
     const { engine } = await start((e) => serveCommands(e, { color: () => null }));
     let dialog = await openDialog("Format", /Color/, "Select Color");
     expect(within(dialog).getByRole("button", { name: "ByLayer" }).getAttribute("aria-pressed")).toBe("true");
-    await userEvent.click(within(dialog).getByRole("button", { name: "3" }));
+    await userEvent.click(within(dialog).getByRole("gridcell", { name: "Index 3, Green" }));
     await ok(dialog);
     await closed();
     dialog = await openDialog("Format", /Color/, "Select Color");

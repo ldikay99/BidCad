@@ -1,6 +1,9 @@
-import { cx } from "@bidcad/ui-kit";
+import type { ColorInfo } from "@bidcad/engine-client";
+import { Checkbox, cx, Select, type SelectOption, Tooltip } from "@bidcad/ui-kit";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
+import { EngineColorSwatch } from "../../dialogs/pickers/EngineColorSwatch.tsx";
+import { useValueText } from "../useValueText.ts";
 
 /** What a field's commit answers: `null` when the engine took the value, else its refusal. */
 export type Commit = (value: string) => Promise<string | null>;
@@ -23,9 +26,11 @@ export function FieldRow({
 }) {
   return (
     <div className="grid grid-cols-[minmax(72px,38%)_1fr] items-center gap-x-2 gap-y-px py-px">
-      <label htmlFor={htmlFor} className="truncate text-ui text-text-dim" title={label}>
-        {label}
-      </label>
+      <Tooltip content={label} onlyWhenTruncated>
+        <label htmlFor={htmlFor} className="truncate text-ui text-text-dim">
+          {label}
+        </label>
+      </Tooltip>
       <div className="min-w-0">{children}</div>
       {error === null || error === undefined ? null : (
         <p role="alert" className="col-start-2 text-xs text-danger">
@@ -37,32 +42,12 @@ export function FieldRow({
 }
 
 /** A value that cannot be edited here. */
-export function ReadOnlyField({
-  label,
-  value,
-  swatch,
-}: {
-  label: string;
-  value: string;
-  /** A colour to show before the value (`#rrggbb`). */
-  swatch?: string | null;
-}) {
+export function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
     <FieldRow label={label}>
-      <span className="flex items-center gap-1">
-        {swatch === undefined || swatch === null ? null : (
-          <span
-            role="img"
-            aria-label={swatch}
-            data-swatch={swatch}
-            className="block size-3.5 shrink-0 rounded-sm border border-field-border"
-            style={{ backgroundColor: swatch }}
-          />
-        )}
-        <span className="block truncate text-ui text-text" title={value}>
-          {value}
-        </span>
-      </span>
+      <Tooltip content={value} onlyWhenTruncated>
+        <span className="block truncate text-ui text-text">{value}</span>
+      </Tooltip>
     </FieldRow>
   );
 }
@@ -134,13 +119,15 @@ export interface Option {
   label: string;
 }
 
+/** The value of the disabled "Varies" entry (a real value is never this). */
+const VARIES = "\u0000varies";
+
 /** A list of values; picking one sends it to the engine at once. `varies` shows the "varies" entry. */
 export function SelectField({
   label,
   value,
   options,
   varies,
-  swatch,
   onCommit,
 }: {
   label: string;
@@ -148,50 +135,73 @@ export function SelectField({
   value: string | null;
   options: readonly Option[];
   varies: boolean;
-  /** A colour to show beside the list (`#rrggbb`, or any CSS colour), when the value is a colour. */
-  swatch?: string | null;
   onCommit: Commit;
 }) {
   const { t } = useI18n();
   const id = useId();
   const [error, setError] = useState<string | null>(null);
   const known = value === null || options.some((o) => o.value === value);
+  const items: SelectOption[] = [
+    ...(varies ? [{ value: VARIES, label: t("Varies"), disabled: true }] : []),
+    ...(known || value === null ? [] : [{ value, label: value }]),
+    ...options,
+  ];
   return (
     <FieldRow label={label} htmlFor={id} error={error}>
-      <div className="flex items-center gap-1">
-        {swatch === undefined || swatch === null || varies ? null : (
-          <span
-            role="img"
-            aria-label={swatch}
-            data-swatch={swatch}
-            className="block size-3.5 shrink-0 rounded-sm border border-field-border"
-            style={{ backgroundColor: swatch }}
-          />
-        )}
-        <select
-          id={id}
-          value={varies ? "" : (value ?? "")}
-          aria-invalid={error === null ? undefined : true}
-          onChange={(event) => {
-            const next = event.currentTarget.value;
-            void onCommit(next).then(setError);
-          }}
-          onKeyDown={(event) => event.stopPropagation()}
-          className={INPUT}
-        >
-          {varies ? (
-            <option value="" disabled>
-              {t("Varies")}
-            </option>
-          ) : null}
-          {known || value === null ? null : <option value={value}>{value}</option>}
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      <Select
+        id={id}
+        value={varies ? VARIES : (value ?? "")}
+        options={items}
+        onValueChange={(next) => {
+          if (next === VARIES) return;
+          void onCommit(next).then(setError);
+        }}
+        className="h-5 w-full"
+      />
+    </FieldRow>
+  );
+}
+
+/**
+ * A colour: a swatch that opens the colour picker, and its name. Choosing a colour sends it to the engine
+ * once; the engine's refusal shows under the field. `color` is `null` while the selection varies.
+ */
+export function ColorField({
+  label,
+  color,
+  rgb,
+  allowByLayer = true,
+  allowByBlock = true,
+  onCommit,
+}: {
+  label: string;
+  color: ColorInfo | null;
+  /** `#rrggbb` that ByLayer and ByBlock resolve to, as the engine reported it. */
+  rgb?: string | null | undefined;
+  allowByLayer?: boolean;
+  allowByBlock?: boolean;
+  onCommit: (color: ColorInfo) => Promise<string | null>;
+}) {
+  const { t } = useI18n();
+  const words = useValueText();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FieldRow label={label} error={error}>
+      <span className="flex items-center gap-1">
+        <EngineColorSwatch
+          label={label}
+          value={color ?? { kind: "byLayer" }}
+          rgb={rgb}
+          varies={color === null}
+          size="sm"
+          allowByLayer={allowByLayer}
+          allowByBlock={allowByBlock}
+          onApply={(chosen) => void onCommit(chosen).then(setError)}
+        />
+        <span className="block min-w-0 truncate text-ui text-text">
+          {color === null ? t("Varies") : words.color(color)}
+        </span>
+      </span>
     </FieldRow>
   );
 }
@@ -210,14 +220,16 @@ export function CheckField({
   const [error, setError] = useState<string | null>(null);
   return (
     <FieldRow label={label} htmlFor={id} error={error}>
-      <input
+      <Checkbox
         id={id}
-        type="checkbox"
+        aria-label={label}
+        labelClassName="gap-0"
         checked={checked}
-        onChange={(event) => void onCommit(event.currentTarget.checked).then(setError)}
+        onCheckedChange={(next) => void onCommit(next === true).then(setError)}
         onKeyDown={(event) => event.stopPropagation()}
-        className="size-3.5 accent-accent"
-      />
+      >
+        {null}
+      </Checkbox>
     </FieldRow>
   );
 }

@@ -30,6 +30,17 @@ export interface ColorSwatchButtonProps
   presentation?: PopoverPresentation;
   size?: "sm" | "md";
   disabled?: boolean;
+  /** Controlled open state; leave out to let the button manage it. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Accessible name of the close button of the bottom sheet (already translated). */
+  closeLabel?: string;
+  /** `-1` takes the swatch out of the tab order (cells of a grid that owns the keyboard). */
+  tabIndex?: number;
+  /** Spoken in place of the colour's description, for a value that is not one colour ("Varies"). */
+  valueText?: string;
+  /** What to paint when the host knows the exact colour (the engine resolved an index to its own RGB): the swatch shows it, the name stays `value`. */
+  paintColor?: ColorValue;
   /** Draw the swatch only, without the frame (cells of a table that draw their own border). */
   bare?: boolean;
   side?: "top" | "right" | "bottom" | "left";
@@ -59,13 +70,24 @@ export function ColorSwatchButton({
   presentation = "auto",
   size = "md",
   disabled = false,
+  open: openProp,
+  onOpenChange,
+  closeLabel,
+  tabIndex,
+  valueText,
+  paintColor,
   bare = false,
   side = "bottom",
   align = "start",
   className,
 }: ColorSwatchButtonProps) {
   const labels = resolveLabels(labelOverrides);
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (next: boolean) => {
+    setInnerOpen(next);
+    onOpenChange?.(next);
+  };
   // The last value reported while open that was not applied yet: a close with it pending is a cancel.
   const pending = useRef<ColorValue | null>(null);
 
@@ -73,12 +95,13 @@ export function ColorSwatchButton({
     <button
       type="button"
       disabled={disabled}
-      aria-label={`${label}: ${describeColor(value, labels)}`}
+      tabIndex={tabIndex}
+      aria-label={`${label}: ${valueText ?? describeColor(value, labels)}`}
       className={cx("bc-swatch-button", className)}
       data-size={size}
       data-bare={bare ? "" : undefined}
     >
-      <Swatch value={value} resolved={resolvedColor} />
+      <Swatch value={paintColor ?? value} resolved={resolvedColor} />
     </button>
   );
 
@@ -88,6 +111,7 @@ export function ColorSwatchButton({
       title={label}
       description={label}
       presentation={presentation}
+      {...(closeLabel === undefined ? {} : { closeLabel })}
       open={open}
       onOpenChange={(next) => {
         if (!next && pending.current !== null) {
@@ -98,7 +122,8 @@ export function ColorSwatchButton({
       }}
       side={side}
       align={align}
-      className="bc-color-popover"
+      // Above a dialog it may be opened from (the popover layer is below the dialog layer): Select does the same.
+      className="bc-color-popover z-(--bc-z-tooltip)!"
     >
       <ColorPicker
         value={value}

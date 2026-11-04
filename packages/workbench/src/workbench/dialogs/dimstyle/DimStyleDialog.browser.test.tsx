@@ -113,6 +113,28 @@ describe("Dimension Style Manager", () => {
     ]);
   });
 
+  it("a colour of the style is a swatch that opens the colour picker; the choice is sent once on OK", async () => {
+    const { engine, manager } = await start();
+    await userEvent.click(within(manager).getByRole("button", { name: /ISO-25/ }));
+    await userEvent.click(within(manager).getByRole("button", { name: "Modify…" }));
+    const editor = await openEditor("Modify Dimension Style");
+    await userEvent.click(within(editor).getByRole("tab", { name: "Text" }));
+    await userEvent.click(within(editor).getByRole("button", { name: "Text color: ByBlock" }));
+    const picker = await screen.findByRole("dialog", { name: "Text color" });
+    // A dimension colour may follow the layer or the block.
+    expect(within(picker).getByRole("button", { name: "ByLayer" })).toBeTruthy();
+    await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 3, Green" }));
+    await waitFor(() =>
+      expect(within(editor).getByRole("button", { name: "Text color: Index 3, Green" })).toBeTruthy(),
+    );
+    expect(writes(engine)).toEqual([]);
+    await userEvent.click(within(editor).getByRole("button", { name: "OK" }));
+    await closed("Modify Dimension Style");
+    expect(writes(engine)).toEqual([
+      { id: "dimstyle", params: { name: "ISO-25", current: false, textColor: 3 } },
+    ]);
+  });
+
   it("makes a new style from the selected one with every editable field", async () => {
     const { engine, manager } = await start();
     await userEvent.click(within(manager).getByRole("button", { name: "New…" }));

@@ -525,7 +525,7 @@ describe("Quick Properties", () => {
     await startQp({ qp: true, selection: ["100"] });
     const panel = await screen.findByTestId("quick-properties");
     expect(within(panel).getByText("Quick Properties")).toBeTruthy();
-    expect((within(panel).getByLabelText("Layer") as HTMLSelectElement).value).toBe("0");
+    expect(within(panel).getByRole("combobox", { name: "Layer" }).textContent).toBe("0");
     expect(within(panel).getByLabelText("Radius")).toHaveProperty("value", "10");
     // The linetype scale, lineweight and transparency stay in the Properties palette.
     expect(within(panel).queryByLabelText("Lineweight")).toBeNull();
@@ -534,7 +534,8 @@ describe("Quick Properties", () => {
   it("paints the colour's swatch with the colour the engine resolved for the objects", async () => {
     await startQp({ qp: true, selection: ["100"] });
     const panel = await screen.findByTestId("quick-properties");
-    const swatch = await within(panel).findByRole("img", { name: "#12ab34" });
+    const button = await within(panel).findByRole("button", { name: /^Color: / });
+    const swatch = button.querySelector(".bc-swatch") as HTMLElement;
     expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(18, 171, 52)");
   });
 

@@ -1,11 +1,12 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a virtualized grid cannot be a <table>: its rows are positioned absolutely, so the ARIA grid roles carry the semantics.
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid is the one tab stop (aria-activedescendant); rows and cells are reached with the arrow keys.
-import { cx, Icon, Input } from "@bidcad/ui-kit";
+import type { ColorInfo } from "@bidcad/engine-client";
+import { cx, Icon, Input, Tooltip } from "@bidcad/ui-kit";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
-import { swatchColor } from "../../palettes/format.ts";
 import { useValueText } from "../../palettes/useValueText.ts";
 import { NumberInput } from "../common/NumberInput.tsx";
+import { EngineColorSwatch } from "../pickers/EngineColorSwatch.tsx";
 import { draftRgb, type LayerDraft } from "./model.ts";
 
 export const MANAGER_ROW_HEIGHT = 26;
@@ -15,7 +16,8 @@ export const MANAGER_COLUMNS =
   "grid-cols-[24px_minmax(140px,1.2fr)_28px_28px_28px_28px_108px_120px_96px_88px_minmax(120px,1fr)]";
 
 export type ToggleField = "on" | "frozen" | "locked" | "plot";
-export type PickerKind = "color" | "linetype" | "lineweight";
+/** The pickers that are dialogs of their own (the colour is a popover on its swatch). */
+export type PickerKind = "linetype" | "lineweight";
 
 export interface ManagerRowProps {
   draft: LayerDraft;
@@ -32,6 +34,8 @@ export interface ManagerRowProps {
   onMakeCurrent: (key: string) => void;
   onToggle: (key: string, field: ToggleField) => void;
   onPick: (key: string, kind: PickerKind) => void;
+  /** A colour was chosen in the row's picker: it becomes the draft's colour (applied with OK). */
+  onColor: (key: string, color: ColorInfo) => void;
   onRename: (key: string, name: string) => void;
   onCancelRename: () => void;
   onStartRename: (key: string) => void;
@@ -53,6 +57,7 @@ export function ManagerRow({
   onMakeCurrent,
   onToggle,
   onPick,
+  onColor,
   onRename,
   onCancelRename,
   onStartRename,
@@ -61,7 +66,6 @@ export function ManagerRow({
 }: ManagerRowProps) {
   const { t } = useI18n();
   const words = useValueText();
-  const paint = swatchColor(draft.color, draftRgb(draft));
   const { key, name } = draft;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the grid owns the keyboard (arrows, Enter, F2, Delete); a row is not a control.
@@ -92,17 +96,18 @@ export function ManagerRow({
         {editingName ? (
           <NameInput name={name} onCommit={(next) => onRename(key, next)} onCancel={onCancelRename} />
         ) : (
-          // biome-ignore lint/a11y/noStaticElementInteractions: renaming has its own key (F2); the double click is a pointer shortcut for it.
-          <span
-            className={cx("block truncate", refusal === null ? null : "text-danger")}
-            title={refusal ?? name}
-            onDoubleClick={(event) => {
-              event.stopPropagation();
-              onStartRename(key);
-            }}
-          >
-            {name}
-          </span>
+          <Tooltip content={refusal ?? name} onlyWhenTruncated={refusal === null}>
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: renaming has its own key (F2); the double click is a pointer shortcut for it. */}
+            <span
+              className={cx("block truncate", refusal === null ? null : "text-danger")}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                onStartRename(key);
+              }}
+            >
+              {name}
+            </span>
+          </Tooltip>
         )}
         {refusal === null ? null : (
           <span role="note" className="sr-only">
@@ -131,15 +136,27 @@ export function ManagerRow({
         label={draft.plot ? t("Do not plot {name}", { name }) : t("Plot {name}", { name })}
         onPress={() => onToggle(key, "plot")}
       />
-      <PickCell label={t("Color of {name}", { name })} onPress={() => onPick(key, "color")}>
-        <span
-          role="img"
-          aria-label={words.color(draft.color)}
-          className="block size-3.5 shrink-0 rounded-sm border border-field-border"
-          style={paint === null ? undefined : { backgroundColor: paint }}
+      {/* The picker lives in a portal, but React events still bubble to the row: a click or double click
+          inside it must not select the row or make the layer current. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the swatch button inside takes the keyboard. */}
+      <div
+        role="gridcell"
+        className="flex min-w-0 items-center gap-1 px-1"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        <EngineColorSwatch
+          label={t("Color of {name}", { name })}
+          value={draft.color}
+          rgb={draftRgb(draft)}
+          size="sm"
+          // The grid keeps the keyboard focus; the swatch stays out of its tab order, like the toggles.
+          tabIndex={-1}
+          className="size-5! p-1!"
+          onApply={(color) => onColor(key, color)}
         />
         <span className="truncate">{words.color(draft.color)}</span>
-      </PickCell>
+      </div>
       <PickCell label={t("Linetype of {name}", { name })} onPress={() => onPick(key, "linetype")}>
         <span className="truncate">{words.engineName(draft.linetype)}</span>
       </PickCell>
@@ -183,25 +200,26 @@ function Toggle({
 }) {
   return (
     <div role="gridcell" className="flex justify-center">
-      <button
-        type="button"
-        tabIndex={-1}
-        title={label}
-        aria-label={label}
-        // The grid keeps the keyboard focus: pressing a toggle must not move it here.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.stopPropagation();
-          onPress();
-        }}
-        onDoubleClick={(event) => event.stopPropagation()}
-        className={cx(
-          "inline-flex size-5 items-center justify-center rounded-sm hover:bg-control-hover",
-          dim ? "opacity-40" : null,
-        )}
-      >
-        <Icon name={icon} size={14} />
-      </button>
+      <Tooltip content={label}>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={label}
+          // The grid keeps the keyboard focus: pressing a toggle must not move it here.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onPress();
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className={cx(
+            "inline-flex size-5 items-center justify-center rounded-sm hover:bg-control-hover",
+            dim ? "opacity-40" : null,
+          )}
+        >
+          <Icon name={icon} size={14} />
+        </button>
+      </Tooltip>
     </div>
   );
 }
@@ -213,7 +231,6 @@ function PickCell({ label, onPress, children }: { label: string; onPress: () => 
         type="button"
         tabIndex={-1}
         aria-label={label}
-        title={label}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           event.stopPropagation();

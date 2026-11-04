@@ -179,7 +179,7 @@ describe("properties palette with the real engine", () => {
 
   it("shows the selected circle's layer and geometry, and edits them through the engine", async () => {
     const { properties } = await circleSelected();
-    await waitFor(() => expect((properties.getByLabelText("Layer") as HTMLSelectElement).value).toBe("0"), {
+    await waitFor(() => expect(properties.getByRole("combobox", { name: "Layer" }).textContent).toBe("0"), {
       timeout: 10_000,
     });
     await waitFor(() => expect((properties.getByLabelText("Radius") as HTMLInputElement).value).toBe("5"));
@@ -199,18 +199,17 @@ describe("properties palette with the real engine", () => {
     await userEvent.click(screen.getByRole("button", { name: "New layer" }));
     await screen.findByRole("textbox", { name: "Layer name" }, { timeout: 10_000 });
     await userEvent.keyboard("Walls{Enter}");
+    // The list is the kit's own, portaled out of the panel: open it and look for the new layer.
     await waitFor(
-      () =>
-        expect(
-          within(properties.getByLabelText("Layer")).queryByRole("option", { name: "Walls" }),
-        ).not.toBeNull(),
-      {
-        timeout: 10_000,
+      async () => {
+        await userEvent.click(properties.getByRole("combobox", { name: "Layer" }));
+        expect(await screen.findByRole("option", { name: "Walls" })).toBeTruthy();
       },
+      { timeout: 10_000 },
     );
-    await userEvent.selectOptions(properties.getByLabelText("Layer"), "Walls");
+    await userEvent.click(screen.getByRole("option", { name: "Walls" }));
     await waitFor(
-      () => expect((properties.getByLabelText("Layer") as HTMLSelectElement).value).toBe("Walls"),
+      () => expect(properties.getByRole("combobox", { name: "Layer" }).textContent).toBe("Walls"),
       {
         timeout: 10_000,
       },
@@ -219,17 +218,20 @@ describe("properties palette with the real engine", () => {
 
   it("changes colour and transparency of the selection", async () => {
     const { properties } = await circleSelected();
-    await properties.findByLabelText("Color");
-    await userEvent.selectOptions(properties.getByLabelText("Color"), "Red");
-    await waitFor(() => expect((properties.getByLabelText("Color") as HTMLSelectElement).value).toBe("1"), {
-      timeout: 10_000,
-    });
-    await userEvent.selectOptions(properties.getByLabelText("Transparency"), "40%");
+    await userEvent.click(await properties.findByRole("button", { name: /^Color: / }));
+    await userEvent.click(await screen.findByRole("gridcell", { name: "Index 1, Red" }));
     await waitFor(
-      () => expect((properties.getByLabelText("Transparency") as HTMLSelectElement).value).toBe("40"),
-      {
-        timeout: 10_000,
-      },
+      () =>
+        expect(properties.getByRole("button", { name: /^Color: / }).getAttribute("aria-label")).toBe(
+          "Color: Index 1, Red",
+        ),
+      { timeout: 10_000 },
+    );
+    await userEvent.click(properties.getByRole("combobox", { name: "Transparency" }));
+    await userEvent.click(await screen.findByRole("option", { name: "40%" }));
+    await waitFor(
+      () => expect(properties.getByRole("combobox", { name: "Transparency" }).textContent).toBe("40%"),
+      { timeout: 10_000 },
     );
   });
 

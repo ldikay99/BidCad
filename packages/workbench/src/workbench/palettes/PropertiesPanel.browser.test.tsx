@@ -156,6 +156,15 @@ async function start(setup: Setup = {}) {
 }
 
 const panel = () => within(screen.getByRole("region", { name: "Properties" }));
+/** What a list field shows: the text of its closed trigger. */
+const shown = (label: string) => panel().getByRole("combobox", { name: label }).textContent;
+/** Picks an entry of a list field (the list is the kit's own, portaled out of the panel). */
+async function choose(label: string, option: string) {
+  await userEvent.click(panel().getByRole("combobox", { name: label }));
+  await userEvent.click(await screen.findByRole("option", { name: option }));
+}
+/** The colour field: a swatch button whose name ends with the colour. */
+const colorField = () => panel().getByRole("button", { name: /^Color: / });
 const sets = (executed: Array<{ id: string; params: unknown }>) =>
   executed.filter((c) => c.id === "properties.set").map((c) => c.params);
 
@@ -173,12 +182,13 @@ describe("properties palette with a selection", () => {
 
   it("shows the shared layer, colour, linetype, lineweight and scale", async () => {
     await start();
-    expect(((await panel().findByLabelText("Layer")) as HTMLSelectElement).value).toBe("0");
-    expect((panel().getByLabelText("Color") as HTMLSelectElement).value).toBe("ByLayer");
-    expect((panel().getByLabelText("Linetype") as HTMLSelectElement).value).toBe("ByLayer");
-    expect((panel().getByLabelText("Lineweight") as HTMLSelectElement).value).toBe("ByLayer");
+    await panel().findByRole("combobox", { name: "Layer" });
+    expect(shown("Layer")).toBe("0");
+    expect(colorField().getAttribute("aria-label")).toBe("Color: ByLayer");
+    expect(shown("Linetype")).toBe("ByLayer");
+    expect(shown("Lineweight")).toBe("ByLayer");
     expect((panel().getByLabelText("Linetype scale") as HTMLInputElement).value).toBe("1");
-    expect((panel().getByLabelText("Transparency") as HTMLSelectElement).value).toBe("ByLayer");
+    expect(shown("Transparency")).toBe("ByLayer");
   });
 
   it("paints the colour swatch with the colour the engine resolved (ByLayer through the layer)", async () => {
@@ -194,7 +204,8 @@ describe("properties palette with a selection", () => {
         },
       }),
     });
-    const swatch = await panel().findByRole("img", { name: "#c8641e" });
+    await panel().findByRole("combobox", { name: "Layer" });
+    const swatch = colorField().querySelector(".bc-swatch") as HTMLElement;
     expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(200, 100, 30)");
   });
 
@@ -204,8 +215,10 @@ describe("properties palette with a selection", () => {
         common: { layer: "0", color: null, linetype: "ByLayer", lineweight: -1, ltscale: 1 },
       }),
     });
-    await panel().findByLabelText("Layer");
-    expect(panel().queryByRole("img")).toBeNull();
+    await panel().findByRole("combobox", { name: "Layer" });
+    // Nothing is painted for a colour that is not one colour: the swatch is the "no colour" checkerboard.
+    expect(colorField().getAttribute("aria-label")).toBe("Color: Varies");
+    expect(colorField().querySelector(".bc-swatch")?.hasAttribute("data-unresolved")).toBe(true);
   });
 
   it("shows 'Varies' where the objects differ", async () => {
@@ -215,32 +228,29 @@ describe("properties palette with a selection", () => {
       }),
       objects: [CIRCLE, { ...(LINE as object), transparency: 40 } as JsonValue],
     });
-    const layerSelect = (await panel().findByLabelText("Layer")) as HTMLSelectElement;
-    expect(layerSelect.selectedOptions[0]?.textContent).toBe("Varies");
-    expect((panel().getByLabelText("Color") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
-      "Varies",
-    );
-    expect((panel().getByLabelText("Lineweight") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
-      "Varies",
-    );
-    expect(
-      (panel().getByLabelText("Transparency") as HTMLSelectElement).selectedOptions[0]?.textContent,
-    ).toBe("Varies");
+    await panel().findByRole("combobox", { name: "Layer" });
+    expect(shown("Layer")).toBe("Varies");
+    expect(colorField().getAttribute("aria-label")).toBe("Color: Varies");
+    expect(shown("Lineweight")).toBe("Varies");
+    expect(shown("Transparency")).toBe("Varies");
     const scale = panel().getByLabelText("Linetype scale") as HTMLInputElement;
     expect(scale.value).toBe("");
     expect(scale.placeholder).toBe("Varies");
     // Linetype is the same for both: no "varies" there.
-    expect((panel().getByLabelText("Linetype") as HTMLSelectElement).value).toBe("ByLayer");
+    expect(shown("Linetype")).toBe("ByLayer");
   });
 
   it("changes a common property of the whole selection with one properties.set", async () => {
     const { executed } = await start();
-    await userEvent.selectOptions(await panel().findByLabelText("Layer"), "Walls");
+    await panel().findByRole("combobox", { name: "Layer" });
+    await choose("Layer", "Walls");
     await waitFor(() => expect(sets(executed)).toEqual([{ layer: "Walls" }]));
-    await userEvent.selectOptions(panel().getByLabelText("Color"), "Red");
-    await userEvent.selectOptions(panel().getByLabelText("Lineweight"), "0.25 mm");
-    await userEvent.selectOptions(panel().getByLabelText("Transparency"), "40%");
-    await userEvent.selectOptions(panel().getByLabelText("Linetype"), "Dashed");
+    await userEvent.click(colorField());
+    await userEvent.click(await screen.findByRole("gridcell", { name: "Index 1, Red" }));
+    await waitFor(() => expect(sets(executed)).toHaveLength(2));
+    await choose("Lineweight", "0.25 mm");
+    await choose("Transparency", "40%");
+    await choose("Linetype", "Dashed");
     await waitFor(() =>
       expect(sets(executed)).toEqual([
         { layer: "Walls" },
@@ -266,11 +276,12 @@ describe("properties palette with a selection", () => {
 
   it("shows the engine's refusal under the field and puts the old value back", async () => {
     const { executed } = await start({ refuse: "invalid parameters for `properties.set`: bad colour" });
-    const color = (await panel().findByLabelText("Color")) as HTMLSelectElement;
-    await userEvent.selectOptions(color, "Red");
+    await panel().findByRole("combobox", { name: "Layer" });
+    await userEvent.click(colorField());
+    await userEvent.click(await screen.findByRole("gridcell", { name: "Index 1, Red" }));
     expect(await panel().findByText(/bad colour/)).toBeTruthy();
     expect(sets(executed)).toEqual([{ color: "1" }]);
-    expect(color.value).toBe("ByLayer");
+    expect(colorField().getAttribute("aria-label")).toBe("Color: ByLayer");
   });
 
   it("refetches when the drawing changes (its revision moves)", async () => {
@@ -296,7 +307,8 @@ describe("properties palette with one object", () => {
   it("shows the circle's geometry and the selected layer", async () => {
     await start(one);
     expect(await panel().findByText("1 object selected")).toBeTruthy();
-    expect(((await panel().findByLabelText("Layer")) as HTMLSelectElement).value).toBe("0");
+    await panel().findByRole("combobox", { name: "Layer" });
+    expect(shown("Layer")).toBe("0");
     expect((panel().getByLabelText("Center") as HTMLInputElement).value).toBe("50, 25");
     expect((panel().getByLabelText("Radius") as HTMLInputElement).value).toBe("10");
     expect((panel().getByLabelText("Diameter") as HTMLInputElement).value).toBe("20");

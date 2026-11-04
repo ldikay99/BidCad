@@ -39,14 +39,16 @@ bug(
   },
 );
 
-bug(
-  "QA1-010 clicking a layer's colour swatch in the Layers palette opens the colour picker",
-  async ({ page }) => {
-    await openWorkbench(page);
-    await layerRow(page, "0").getByRole("img", { name: "White" }).click();
-    await expect(page.getByRole("dialog", { name: "Select Color" })).toBeVisible();
-  },
-);
+// Fixed by Q.13b: the swatch is a button that opens the colour picker (see e2e/specs/colour-picker.spec.ts).
+test("QA1-010 clicking a layer's colour swatch in the Layers palette opens the colour picker", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  await layerRow(page, "0")
+    .getByRole("button", { name: /^Color of 0: / })
+    .click();
+  await expect(page.getByRole("dialog", { name: "Color of 0" })).toBeVisible();
+});
 
 bug("QA1-012 the Units dialog updates the Units shown in the Properties palette", async ({ page }) => {
   await openWorkbench(page);

@@ -1,6 +1,7 @@
 // The Layer Properties Manager on a fake engine that keeps a layer table: edits are buffered until OK or
 // Apply, then sent as ONE layer.apply call ({ create, set, delete, current }); several selected rows are
-// edited at once; the color, linetype and lineweight pickers are sub-dialogs.
+// edited at once; the linetype and lineweight pickers are sub-dialogs (the colour picker is a popover on the
+// swatch, see LayerManagerColor.browser.test.tsx).
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -54,7 +55,7 @@ describe("Layer Properties Manager", () => {
     const walls = within(row(dialog, "Walls"));
     expect(walls.getByRole("button", { name: "Linetype of Walls" }).textContent).toBe("Dashed");
     expect(walls.getByRole("button", { name: "Lineweight of Walls" }).textContent).toBe("0.25 mm");
-    expect(walls.getByRole("img", { name: "Red" })).toBeTruthy();
+    expect(walls.getByRole("button", { name: "Color of Walls: Index 1, Red" })).toBeTruthy();
     expect(within(dialog).getByText(/4 layers/)).toBeTruthy();
   });
 
@@ -64,14 +65,15 @@ describe("Layer Properties Manager", () => {
     // The new row is in rename mode: Enter keeps the name it was given.
     await userEvent.keyboard("{Enter}");
     expect(row(dialog, "Layer1")).toBeTruthy();
-    await userEvent.click(within(row(dialog, "Layer1")).getByRole("button", { name: "Color of Layer1" }));
-    const picker = await findDialog("Select Color");
+    await userEvent.click(within(row(dialog, "Layer1")).getByRole("button", { name: /^Color of Layer1: / }));
+    const picker = await screen.findByRole("dialog", { name: "Color of Layer1" });
     // A layer's color is an index or a true color: no ByLayer or ByBlock.
     expect(within(picker).queryByRole("button", { name: "ByLayer" })).toBeNull();
-    await userEvent.click(within(picker).getByRole("button", { name: "1" }));
-    await userEvent.click(within(picker).getByRole("button", { name: "OK" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Select Color" })).toBeNull());
-    expect(within(row(dialog, "Layer1")).getByRole("img", { name: "Red" })).toBeTruthy();
+    await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 1, Red" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Color of Layer1" })).toBeNull());
+    expect(
+      within(row(dialog, "Layer1")).getByRole("button", { name: "Color of Layer1: Index 1, Red" }),
+    ).toBeTruthy();
     // Nothing has reached the engine yet.
     expect(writes(engine)).toEqual([]);
     await ok(dialog);
@@ -228,7 +230,8 @@ describe("Layer Properties Manager", () => {
     await userEvent.click(await findMenuItem(/Layers/));
     const dialog = await findDialog("Layer Properties Manager");
     await waitFor(() => expect(dialog.querySelector('[data-layer="Orange"]')).not.toBeNull());
-    const swatch = within(row(dialog, "Orange")).getByRole("img", { name: "30" });
+    const button = within(row(dialog, "Orange")).getByRole("button", { name: "Color of Orange: Index 30" });
+    const swatch = button.querySelector(".bc-swatch") as HTMLElement;
     expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(255, 127, 0)");
   });
 
