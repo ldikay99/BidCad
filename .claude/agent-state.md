@@ -14,8 +14,9 @@ Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 
 |---|---|---|---|---|
 | a49ef3234805291a6 | cad-geometry-engineer (opus) | W2 / Q.5-Q.6: QA1-015 invalid DXF entities dropped with counts, 014 engine error codes, 023 huge values/extents, 029 zero-length dimension, 030 text islands in hatch | harness worktree | running |
 
+Merged 17:50: W1 (862f0b5) commands ask step by step (ask.rs), readable command names, MTEXT in-place edit protocol + minimal editor, Alt+N/Alt+W, toggle echoes. Follow-ups: file.rs Cmd+N/Cmd+W at source; move fallback prompts into annotate/modify/utility specs; GETVAR prompt; F5 feedback; docs/protocol.md rows; richer MTEXT editor; Layer States Manager dialog; QA1-028 (in W3).
 Merged 16:45: Q.15 (90e4772) perf budgets + scripts/perf.sh + docs/performance.md + dialog idle preload; gate build stage now runs size budgets (306697d); follow-ups in TAREAS Q.19.
-| acd033d4648dfe746 | cad-interaction-engineer (opus) | W1 / Q.3 command line: QA1-004 interactive entries, 008 HATCH input, 009 MTEXT engine+protocol, 013 readable names, 020 browser-safe shortcuts, 027 toggle feedback | harness worktree | running |
+| ab96f4ddb51a9ec52 | frontend-engineer (sonnet) | W3 / Q.2+Q.12: QA1-005 Help + spec paths, 006, 010 layers columns, 012, 014 copy, 016, 018, 021, 024, 028, page title, New via `new {locale}` + New Drawing setup dialog | harness worktree | running |
 
 Merged 16:17: Q.11d (7c0158c) progress-aware startup, status card + Retry; root cause = slow wasm compile under load (Firefox 1.5-2.5x Chromium), plus 4 real startup bugs fixed. Follow-ups: smoke/csp/pwa specs still use their own 30 s engine waits (move to waitForEngineReady); Q.15: start the wasm compile earlier, register the service worker after engine ready, shrink the 24 MB dev module.
 
