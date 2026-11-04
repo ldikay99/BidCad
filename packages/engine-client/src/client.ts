@@ -172,6 +172,7 @@ const LONG: ReadonlySet<string> = new Set([
   "cmd.script",
   "cmd.start",
   "cmd.input",
+  "mtext.commit",
   "journal.replay",
   "fonts.register",
   "fonts.needs",

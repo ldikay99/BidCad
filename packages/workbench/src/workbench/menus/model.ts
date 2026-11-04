@@ -1,7 +1,7 @@
 import type { CommandInfo, DocSummary } from "@bidcad/engine-client";
 import { type IconName, iconNameFor } from "@bidcad/ui-kit";
 import type { RecentEntry } from "../../recent/model.ts";
-import { normalizeChord } from "../shortcuts/keymap.ts";
+import { browserSafeChord, normalizeChord } from "../shortcuts/keymap.ts";
 import { type FileActionName, type LayoutNode, MENU_LAYOUT, MENU_NAMES, type MenuName } from "./layout.ts";
 
 /** What selecting an item does. */
@@ -108,7 +108,7 @@ export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
 };
 
 export const FILE_SHORTCUT: Readonly<Partial<Record<FileActionName, string>>> = {
-  "new-metric": "Ctrl+N",
+  "new-metric": "Alt+N",
   open: "Ctrl+O",
   save: "Ctrl+S",
   "save-as": "Ctrl+Shift+S",
@@ -145,7 +145,8 @@ export function startsInteractively(info: CommandInfo): boolean {
 
 /** A registry shortcut (`Cmd+Shift+Z`) as shown (`Ctrl+Shift+Z`). */
 export function shortcutText(info: CommandInfo | undefined, fallback?: string): string | undefined {
-  if (info?.shortcut) return normalizeChord(info.shortcut);
+  // A chord the browser keeps (Ctrl+N, Ctrl+W) shows as the one the workbench binds instead.
+  if (info?.shortcut) return browserSafeChord(normalizeChord(info.shortcut));
   return fallback;
 }
 

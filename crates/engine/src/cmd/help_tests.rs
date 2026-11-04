@@ -44,7 +44,7 @@ fn shortcuts_list_function_keys_file_keys_and_registry_shortcuts() {
     assert_eq!(find("F8").unwrap()["target"], "ORTHO");
     assert_eq!(find("Ctrl+S").unwrap()["target"], "save");
     for c in command_specs().iter().filter(|c| c.shortcut.is_some()) {
-        let k = c.shortcut.unwrap_or_default();
+        let k = browser_safe(c.shortcut.unwrap_or_default());
         assert!(list.iter().any(|x| x["keys"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(k))), "{k} of {}", c.id);
     }
     // No key is listed twice.
@@ -71,4 +71,23 @@ fn fonts_list_has_the_stroke_font_and_registered_fonts() {
     assert_eq!(v["stroke"], bidcad_fonts::BUILTIN_FONT);
     assert!(v["registered"].is_array() && v["system"].is_array());
     assert!(v["message"].as_str().is_some_and(|m| m.starts_with("Fonts:")));
+}
+
+/// QA1-020: a browser tab never receives Ctrl+N or Ctrl+W, so the shortcuts list and the command
+/// reference show the browser-safe chords the workbench binds instead.
+#[test]
+fn shortcuts_never_advertise_browser_reserved_chords() {
+    let mut s = Session::new();
+    let v = s.execute("help.shortcuts", &json!({})).unwrap();
+    let list = v["shortcuts"].as_array().unwrap();
+    let keys: Vec<String> = list.iter().filter_map(|x| x["keys"].as_str()).map(str::to_ascii_lowercase).collect();
+    for reserved in ["ctrl+n", "cmd+n", "ctrl+w", "cmd+w"] {
+        assert!(!keys.iter().any(|k| k == reserved), "{reserved} listed: {keys:?}");
+    }
+    assert_eq!(list.iter().find(|x| x["keys"] == "Alt+N").unwrap()["target"], "new");
+    assert_eq!(list.iter().find(|x| x["keys"] == "Alt+W").unwrap()["target"], "close");
+    let reference = s.execute("help.commands", &json!({"filter": "close"})).unwrap();
+    let close = reference["commands"].as_array().unwrap().iter().find(|c| c["id"] == "close").unwrap().clone();
+    assert_eq!(close["shortcut"], "Alt+W");
+    assert_eq!(browser_safe("F8"), "F8");
 }

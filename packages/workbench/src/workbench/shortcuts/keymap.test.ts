@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS, command } from "../../../test/engine.ts";
 import { MODES, modeSpec, OSNAP_OFF } from "../statusbar/modes.ts";
 import {
+  BROWSER_SAFE_CHORDS,
   bind,
+  browserSafeChord,
   buildKeymap,
   checkBinding,
   chordOf,
@@ -12,8 +14,10 @@ import {
   isPrintable,
   listShortcuts,
   normalizeChord,
+  RESERVED_CHORDS,
   resolveShortcut,
 } from "./keymap.ts";
+import { MODE_LABEL, modeMessage } from "./modeFeedback.ts";
 
 function key(k: string, mods: Partial<{ ctrl: boolean; meta: boolean; shift: boolean; alt: boolean }> = {}) {
   return {
@@ -199,5 +203,57 @@ describe("drafting modes", () => {
     const osnap = modeSpec("OSNAP");
     expect(osnap.toggle(FAKE_DRAFTING)).toEqual({ osmode: FAKE_DRAFTING.osmode | OSNAP_OFF });
     expect(osnap.isOn({ ...FAKE_DRAFTING, osmode: FAKE_DRAFTING.osmode | OSNAP_OFF })).toBe(false);
+  });
+});
+
+describe("browser-safe shortcuts (QA1-020)", () => {
+  it("binds New to Alt+N, never to Ctrl+N, which a browser tab never receives", () => {
+    expect(resolveShortcut(key("n", { alt: true }), COMMANDS, null)).toEqual({ kind: "file", action: "new" });
+    expect(resolveShortcut(key("n", { ctrl: true }), COMMANDS, null)).toBeNull();
+    expect(RESERVED_CHORDS.has("Ctrl+N")).toBe(true);
+    expect(checkBinding(buildKeymap(COMMANDS), "Ctrl+N", "command:line")).toEqual({
+      kind: "reserved",
+      chord: "Ctrl+N",
+    });
+  });
+
+  it("moves registry shortcuts on browser-reserved chords to their browser-safe chord", () => {
+    const registry = [...COMMANDS, command("close", "Close", { shortcut: "Cmd+W", interactive: false })];
+    const map = buildKeymap(registry);
+    expect(map.get("Ctrl+W")).toBeUndefined();
+    expect(map.get("Alt+W")).toMatchObject({ action: "command:close", source: "registry" });
+    expect(resolveShortcut(key("w", { alt: true }), registry, null)).toEqual({
+      kind: "command",
+      id: "close",
+      interactive: false,
+    });
+    for (const [reserved, safe] of Object.entries(BROWSER_SAFE_CHORDS)) {
+      expect(RESERVED_CHORDS.has(reserved), reserved).toBe(true);
+      expect(RESERVED_CHORDS.has(safe), safe).toBe(false);
+      expect(browserSafeChord(reserved)).toBe(safe);
+    }
+    expect(browserSafeChord("Ctrl+S")).toBe("Ctrl+S");
+  });
+
+  it("names Alt chords by the physical key (Option+N on a Mac types another character)", () => {
+    expect(chordOf({ ...key("˜", { alt: true }), code: "KeyN" })).toBe("Alt+N");
+    expect(chordOf({ ...key("Dead", { alt: true }), code: "KeyN" })).toBe("Alt+N");
+    expect(chordOf({ ...key("¡", { alt: true }), code: "Digit1" })).toBe("Alt+1");
+    // Without Alt the typed character names the key (keyboard layouts move letters).
+    expect(chordOf({ ...key("z", { ctrl: true }), code: "KeyY" })).toBe("Ctrl+Z");
+  });
+
+  it("lists no browser-reserved chord among the shortcuts", () => {
+    const registry = [...COMMANDS, command("close", "Close", { shortcut: "Cmd+W" })];
+    const chords = listShortcuts(registry).map((b) => b.chord);
+    for (const reserved of RESERVED_CHORDS) expect(chords, reserved).not.toContain(reserved);
+  });
+});
+
+describe("drafting mode feedback (QA1-027)", () => {
+  it("says the new state the way the engine's toggles do", () => {
+    expect(modeMessage("ORTHO", true)).toBe("<Ortho on>");
+    expect(modeMessage("GRID", false)).toBe("<Grid off>");
+    for (const spec of MODES) expect(MODE_LABEL[spec.mode], spec.mode).toBeTruthy();
   });
 });

@@ -23,7 +23,7 @@ const DEFAULT_KEYS: &[(&str, &str, &str, &str)] = &[
     ("F10", "mode", "POLAR", "Polar Tracking"),
     ("F11", "mode", "OTRACK", "Object Snap Tracking"),
     ("F12", "mode", "DYN", "Dynamic Input"),
-    ("Ctrl+N", "action", "new", "New"),
+    ("Alt+N", "action", "new", "New"),
     ("Ctrl+O", "action", "open", "Open"),
     ("Ctrl+S", "action", "save", "Save"),
     ("Ctrl+Shift+S", "action", "saveAs", "Save As"),
@@ -32,6 +32,16 @@ const DEFAULT_KEYS: &[(&str, &str, &str, &str)] = &[
     ("Space", "action", "repeat", "Repeat the last command / end input"),
     ("Escape", "action", "cancel", "Cancel the command"),
 ];
+
+/// Chords a browser tab never receives (a new browser window, closing the tab) and the
+/// browser-safe chord the web workbench binds for them instead.
+pub const BROWSER_SAFE_KEYS: &[(&str, &str)] = &[("Cmd+N", "Alt+N"), ("Ctrl+N", "Alt+N"), ("Cmd+W", "Alt+W"), ("Ctrl+W", "Alt+W")];
+
+/// A registry shortcut as the workbench binds it: a browser-reserved chord becomes its
+/// browser-safe one ([`BROWSER_SAFE_KEYS`]).
+pub fn browser_safe(keys: &str) -> &str {
+    BROWSER_SAFE_KEYS.iter().find(|(k, _)| k.eq_ignore_ascii_case(keys)).map_or(keys, |(_, safe)| safe)
+}
 
 /// Most commands one HELP.COMMANDS answer describes.
 const MAX_LISTED: usize = 10_000;
@@ -100,7 +110,7 @@ fn run_commands(s: &mut Session, p: &Value) -> Result<Value> {
                 "id": c.id,
                 "label": c.label,
                 "menu": c.menu,
-                "shortcut": c.shortcut,
+                "shortcut": c.shortcut.map(browser_safe),
                 "aliases": c.aliases,
                 "params": c.params,
                 "interactive": c.interactive.is_some(),
@@ -116,7 +126,7 @@ fn run_commands(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn default_shortcuts() -> Vec<Value> {
     let mut out: Vec<Value> =
         DEFAULT_KEYS.iter().map(|(keys, kind, target, label)| json!({ "keys": keys, "kind": kind, "target": target, "label": label })).collect();
-    let mut from_registry: Vec<(&str, &CommandSpec)> = command_specs().iter().filter_map(|c| c.shortcut.map(|k| (k, c))).collect();
+    let mut from_registry: Vec<(&str, &CommandSpec)> = command_specs().iter().filter_map(|c| c.shortcut.map(|k| (browser_safe(k), c))).collect();
     from_registry.sort_by_key(|(k, c)| (k.to_ascii_lowercase(), c.id));
     for (keys, c) in from_registry {
         if DEFAULT_KEYS.iter().any(|(k, ..)| k.eq_ignore_ascii_case(keys)) {

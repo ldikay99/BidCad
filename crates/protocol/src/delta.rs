@@ -227,6 +227,26 @@ impl ErrorInfo {
     }
 }
 
+/// The in-place MTEXT editor the running command asks for: where the text box is and how the
+/// text looks, so the UI can place an editor over the drawing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MTextEdit {
+    /// The insertion point (the box corner given by `attachment`), in drawing units.
+    pub at: Point,
+    /// The box width in drawing units (`0`: no wrapping).
+    pub width: f64,
+    /// The character height in drawing units.
+    pub text_height: f64,
+    /// Rotation in degrees, counter-clockwise.
+    pub rotation: f64,
+    /// 1 top left … 9 bottom right (rows top, middle, bottom; columns left, center, right).
+    pub attachment: u32,
+    pub style: String,
+    /// The text so far as MTEXT contents (the last `mtext.update`).
+    pub contents: String,
+}
+
 /// What changed since the previous delta. Absent fields did not change; arrays are what is new
 /// (history lines, errors, committed records).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -281,4 +301,8 @@ pub struct StateDelta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cycling: Option<CyclingList>,
+    /// The in-place MTEXT editor when it opens or changes (`null`: it closed).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::double_option")]
+    #[ts(optional)]
+    pub mtext_edit: Option<Option<MTextEdit>>,
 }

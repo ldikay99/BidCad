@@ -23,18 +23,25 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("layer.current", "Make Current", run_current)
             .menu(&["Format", "Layer Tools", "Make Current"])
             .alias(&["clayer"])
-            .params("{name}"),
+            .params("{name}")
+            .interactive(|_| crate::ask::factory("layer.current")),
         CommandSpec::new("layer.delete", "Delete Layer", run_delete).params("{name}"),
         CommandSpec::new("layer.apply", "Apply Layer Changes", run_apply).params(
             "{create?: [{name, color?, linetype?, lineweight?, on?, frozen?, locked?, plot?, transparency?, description?, newVpFreeze?, plotStyle?}], set?: [{name, …layer.set fields, newName?}], delete?: [name], current?: name} → layers (all or nothing, one undo step)",
         ),
-        CommandSpec::new("laymcur", "Make Object's Layer Current", run_laymcur).params("{handles? | layers?: [names]}"),
-        CommandSpec::new("laymch", "Layer Match", run_laymch).menu(&["Format", "Layer Tools", "Layer Match"]).params("{handles?, layer}"),
+        CommandSpec::new("laymcur", "Make Object's Layer Current", run_laymcur)
+            .params("{handles? | layers?: [names]}")
+            .interactive(|_| crate::ask::factory("laymcur")),
+        CommandSpec::new("laymch", "Layer Match", run_laymch).menu(&["Format", "Layer Tools", "Layer Match"])
+            .params("{handles?, layer}")
+            .interactive(|_| crate::ask::factory("laymch")),
         CommandSpec::new("laycur", "Change to Current Layer", run_laycur)
             .menu(&["Format", "Layer Tools", "Change to Current Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::new("laycur", "LAYCUR")))),
-        CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"]).params("{handles? | layers?: [names]}"),
+        CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"])
+            .params("{handles? | layers?: [names]}")
+            .interactive(|_| crate::ask::factory("layiso")),
         CommandSpec::new("layuniso", "Unisolate Layer", run_layuniso).menu(&["Format", "Layer Tools", "Unisolate Layer"]),
         CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, "layfrz", |l| l.frozen = true))
             .menu(&["Format", "Layer Tools", "Freeze Layer"])
@@ -54,10 +61,13 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "Layer Tools", "Unlock Layer"])
             .params("{handles? | layers?: [names]}")
             .interactive(|_| Ok(Box::new(SelectRun::single("layulk", "LAYULK", "Select an object on the layer to be unlocked")))),
-        CommandSpec::new("layon", "Turn All Layers On", |s, _| all_layers(s, |l| l.on = true)),
-        CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, |l| l.frozen = false)),
+        CommandSpec::new("layon", "Turn All Layers On", |s, _| all_layers(s, |l| l.on = true, "All layers have been turned on.")),
+        CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, |l| l.frozen = false, "All layers have been thawed.")),
         CommandSpec::new("layerp", "Previous Layer", run_layerp).menu(&["Format", "Layer Tools", "Previous Layer"]),
-        CommandSpec::new("layerstate.save", "Save Layer State", run_state_save).menu(&["Format", "Layer States Manager..."]).params("{name}"),
+        CommandSpec::new("layerstate.save", "Save Layer State", run_state_save)
+            .menu(&["Format", "Layer States Manager..."])
+            .params("{name}")
+            .interactive(|_| crate::ask::factory("layerstate.save")),
         CommandSpec::new("layerstate.restore", "Restore Layer State", run_state_restore).params("{name}"),
         CommandSpec::new("layerstate.list", "List Layer States", run_state_list).params("{} → states").noundo(),
         CommandSpec::new("layerstate.delete", "Delete Layer State", run_state_delete).params("{name}"),
@@ -308,11 +318,13 @@ fn prev_push(d: &mut bidcad_doc::Drawing) {
 }
 
 fn run_layerp(s: &mut Session, _p: &Value) -> Result<Value> {
-    let d = s.doc_mut()?;
-    let snap = d.header.str("BIDCAD_LAYERP", "");
-    let layers: Vec<Layer> = serde_json::from_str(&snap).map_err(|_| bad("layerp", "No previous layer state."))?;
-    d.layers = layers;
-    Ok(json!({"message": "Restored previous layer states."}))
+    // Nothing to restore is an answer, not an error (and no undo step).
+    let snap = s.doc()?.header.str("BIDCAD_LAYERP", "");
+    let Ok(layers) = serde_json::from_str::<Vec<Layer>>(&snap) else {
+        return Ok(json!({ "restored": false, "message": "No previous layer state." }));
+    };
+    s.doc_mut()?.layers = layers;
+    Ok(json!({ "restored": true, "message": "Restored previous layer states." }))
 }
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
@@ -499,11 +511,16 @@ fn run_layiso(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
+    // Nothing isolated is an answer, not an error (and no undo step).
+    let snap = s.doc()?.header.str("BIDCAD_LAYISO", "");
+    let Ok(layers) = serde_json::from_str::<Vec<Layer>>(&snap) else {
+        return Ok(json!({ "restored": false, "message": "No isolated layers." }));
+    };
     let d = s.doc_mut()?;
-    let snap = d.header.str("BIDCAD_LAYISO", "");
-    let layers: Vec<Layer> = serde_json::from_str(&snap).map_err(|_| bad("layuniso", "No isolated layers."))?;
     d.layers = layers;
-    ok()
+    // Restored once: until the next LAYISO there is nothing isolated.
+    d.header.set_str("BIDCAD_LAYISO", "");
+    Ok(json!({ "restored": true, "message": "Layers isolated by LAYISO have been restored." }))
 }
 
 fn set_obj_layers(s: &mut Session, p: &Value, cmd: &str, f: fn(&mut Layer)) -> Result<Value> {
@@ -524,11 +541,11 @@ fn set_obj_layers(s: &mut Session, p: &Value, cmd: &str, f: fn(&mut Layer)) -> R
     Ok(json!({ "layers": ls }))
 }
 
-fn all_layers(s: &mut Session, f: fn(&mut Layer)) -> Result<Value> {
+fn all_layers(s: &mut Session, f: fn(&mut Layer), message: &str) -> Result<Value> {
     let d = s.doc_mut()?;
     prev_push(d);
     d.layers.iter_mut().for_each(f);
-    ok()
+    Ok(json!({ "message": message }))
 }
 
 fn run_state_save(s: &mut Session, p: &Value) -> Result<Value> {

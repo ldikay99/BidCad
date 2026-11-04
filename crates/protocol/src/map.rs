@@ -45,6 +45,21 @@ pub fn point(v: Vec2) -> Point {
     Point { x: v.x, y: v.y }
 }
 
+/// The in-place MTEXT edit as the UI places it (non-finite numbers, which JSON cannot carry,
+/// become 0).
+pub fn mtext_edit(m: &engine::doc::MText) -> MTextEdit {
+    let f = |v: f64| if v.is_finite() { v } else { 0.0 };
+    MTextEdit {
+        at: Point { x: f(m.insert.x), y: f(m.insert.y) },
+        width: f(m.width).max(0.0),
+        text_height: f(m.height).max(0.0),
+        rotation: f(m.rotation.to_degrees()),
+        attachment: u32::from(m.attach.clamp(1, 9)),
+        style: m.style.clone(),
+        contents: m.contents.clone(),
+    }
+}
+
 /// A finite point.
 pub fn vec2(p: Point) -> Result<Vec2, String> {
     if p.is_finite() { Ok(Vec2::new(p.x, p.y)) } else { Err("coordinates must be finite numbers".into()) }

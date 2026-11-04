@@ -35,7 +35,8 @@ const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "saveAs"];
 /**
  * The built-in keymap (the desktop drafting convention): function keys toggle the drafting modes, Ctrl
  * chords run the file actions and the edit commands, Delete erases the selection, Shift+Space cycles
- * through overlapping objects. The registry adds the shortcuts of its commands on free chords.
+ * through overlapping objects. The registry adds the shortcuts of its commands on free chords. New
+ * drawing is Alt+N: a browser tab never receives Ctrl+N (it opens a browser window).
  */
 export const DEFAULT_BINDINGS: Readonly<Record<string, ActionId>> = {
   F1: "command:help.commands",
@@ -47,7 +48,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<string, ActionId>> = {
   F10: "mode:POLAR",
   F11: "mode:OTRACK",
   F12: "mode:DYN",
-  "Ctrl+N": "file:new",
+  "Alt+N": "file:new",
   "Ctrl+O": "file:open",
   "Ctrl+S": "file:save",
   "Ctrl+Shift+S": "file:saveAs",
@@ -76,6 +77,7 @@ export const FIXED_KEYS: Readonly<Record<string, string>> = {
  * line needs for its own text: binding them would never work or would break typing.
  */
 export const RESERVED_CHORDS: ReadonlySet<string> = new Set([
+  "Ctrl+N",
   "Ctrl+W",
   "Ctrl+T",
   "Ctrl+Shift+N",
@@ -92,6 +94,20 @@ export const RESERVED_CHORDS: ReadonlySet<string> = new Set([
   "Backspace",
 ]);
 
+/**
+ * Where the desktop convention puts a command on a chord the browser keeps (Ctrl+N opens a browser window,
+ * Ctrl+W closes the tab), the workbench binds and shows this browser-safe chord instead.
+ */
+export const BROWSER_SAFE_CHORDS: Readonly<Record<string, string>> = {
+  "Ctrl+N": "Alt+N",
+  "Ctrl+W": "Alt+W",
+};
+
+/** A chord as the workbench binds and shows it: a browser-reserved chord becomes its browser-safe one. */
+export function browserSafeChord(chord: string): string {
+  return Object.hasOwn(BROWSER_SAFE_CHORDS, chord) ? (BROWSER_SAFE_CHORDS[chord] ?? chord) : chord;
+}
+
 /** Chords that always edit the text while a text field (the command line) has focus. */
 const TEXT_CLIPBOARD = new Set(["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Delete"]);
 /** Chords that edit the text only while it is not empty (empty: they undo and redo the drawing). */
@@ -102,6 +118,8 @@ export type TextFieldState = { empty: boolean } | null;
 
 interface KeyLike {
   key: string;
+  /** The physical key (`KeyN`): names the key when Alt (Option) turns `key` into another character. */
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
@@ -119,7 +137,9 @@ export function chordOf(e: KeyLike): string {
   if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
-  parts.push(keyName(e.key));
+  // Option+N on a Mac types "˜" (or a dead key): the chord is still Alt+N.
+  const physical = e.altKey && e.code !== undefined ? /^(?:Key([A-Z])|Digit(\d))$/.exec(e.code) : null;
+  parts.push(physical !== null ? (physical[1] ?? physical[2] ?? "") : keyName(e.key));
   return parts.join("+");
 }
 
@@ -183,7 +203,8 @@ export function buildKeymap(
   }
   for (const c of commands) {
     if (typeof c.shortcut !== "string" || c.shortcut === "") continue;
-    const chord = normalizeChord(c.shortcut);
+    const chord = browserSafeChord(normalizeChord(c.shortcut));
+    if (RESERVED_CHORDS.has(chord)) continue;
     if (!map.has(chord)) map.set(chord, { chord, action: `command:${c.id}`, source: "registry" });
   }
   for (const [chord, action] of Object.entries(overrides)) {

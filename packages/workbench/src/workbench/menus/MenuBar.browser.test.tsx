@@ -39,11 +39,12 @@ describe("menu bar generated from the registry", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
-  it("runs the JSON form of a command that has no prompts (Edit > Redo)", async () => {
+  it("starts a command that has no prompts as if typed, so the engine reports it (Edit > Redo)", async () => {
     const { engine } = await renderWithEngine(menuEngine());
     await openMenu("Edit");
     await userEvent.click(await screen.findByRole("menuitem", { name: /Redo/ }));
-    await waitFor(() => expect(paramsOf(engine, "cmd.execute")).toEqual([{ id: "redo", params: {} }]));
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "redo" }]));
+    expect(paramsOf(engine, "cmd.execute")).toEqual([]);
   });
 
   it("runs the file actions of the workbench: File > New Drawing (Metric)", async () => {

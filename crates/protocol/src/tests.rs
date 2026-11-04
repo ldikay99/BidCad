@@ -19,6 +19,9 @@ fn samples() -> Vec<Request> {
         Request::CmdScript(TextParams { text: "circle 0,0 1\n".into() }),
         Request::CmdInput(CmdInputParams { input: Input::Pick(vec!["2A".into()]) }),
         Request::CmdCancel,
+        Request::MTextUpdate(MTextContentsParams { contents: "Room\n101".into() }),
+        Request::MTextCommit(MTextCommitParams { contents: Some("Room\\P101".into()) }),
+        Request::MTextCancel,
         Request::InputPointer(PointerEvent {
             kind: PointerKind::Down,
             x: 10.0,

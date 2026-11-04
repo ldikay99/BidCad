@@ -6,8 +6,8 @@ import {
   useFileActions,
 } from "../../engine/index.ts";
 import { type DialogsApi, runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
-import { toggleMode } from "../statusbar/toggleMode.ts";
 import { isPrintable, resolveShortcut, type ShortcutAction } from "./keymap.ts";
+import { toggleModeFromKey } from "./modeFeedback.ts";
 import { shortcutStoreOf } from "./store.ts";
 
 /** The command line input carries this attribute; the focus model treats it apart from other fields. */
@@ -30,7 +30,7 @@ export function runShortcut(
 ): void {
   switch (action.kind) {
     case "mode":
-      void toggleMode(session, action.mode);
+      void toggleModeFromKey(session, action.mode);
       return;
     case "history":
       session.store.setState((s) => ({ historyExpanded: !s.historyExpanded }));
@@ -42,7 +42,7 @@ export function runShortcut(
       else files.requestSaveAs();
       return;
     case "command":
-      runCommandOrDialog(session, dialogs, action.id, action.interactive);
+      runCommandOrDialog(session, dialogs, action.id, action.interactive, { fromKey: true });
       return;
     case "cycle":
       void session.cycleUnderCursor();

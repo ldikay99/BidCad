@@ -34,12 +34,14 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("import", "Import...", run_import)
             .menu(&["File", "Import..."])
             .alias(&["imp"])
-            .params("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0,0), scale?: (default 1) → {imported, handles, layers, styles, blocks}"),
+            .params("{path | data: base64, name?: \"x.dwg\"} (DXF or DWG), at?: [x,y] (default 0,0), scale?: (default 1) → {imported, handles, layers, styles, blocks}")
+            .interactive(|_| crate::ask::factory("import")),
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
             .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension)} → {format, bytes, path? | data}")
-            .noundo(),
+            .noundo()
+            .interactive(|_| crate::ask::factory("export")),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
             .alias(&["pre"])
@@ -84,10 +86,13 @@ fn write_file(cmd: &str, path: &str, bytes: &[u8]) -> Result<()> {
         std::fs::rename(&tmp, path).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
         Ok(())
     }
+    // On the web there is no file system: the path names the file the browser downloads.
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (path, bytes);
-        Err(bad(cmd, "paths are not available on the web; omit `path` to get the file as base64 `data`"))
+        let name = path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path);
+        let deliver =
+            super::file::deliver().ok_or_else(|| bad(cmd, "paths are not available on the web; omit `path` to get the file as base64 `data`"))?;
+        deliver(name, "application/octet-stream", bytes).map_err(|e| bad(cmd, format!("{name}: {e}")))
     }
 }
 

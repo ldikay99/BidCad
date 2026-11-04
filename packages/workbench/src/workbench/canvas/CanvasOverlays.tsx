@@ -3,6 +3,7 @@ import { useI18n } from "../../i18n/index.ts";
 import { DynamicInput } from "../dyninput/DynamicInput.tsx";
 import { CyclingMenu } from "./CyclingMenu.tsx";
 import { GripMenu } from "./GripMenu.tsx";
+import { MTextEditor } from "./MTextEditor.tsx";
 import { useCanvasLabels } from "./useCanvasLabels.ts";
 import { viewAttribute, worldToScreen } from "./view.ts";
 
@@ -12,7 +13,7 @@ const TIP_OFFSET = 14;
 /**
  * What the interface draws over the canvas (the engine draws the rest: crosshair, snap markers, grips,
  * windows): tooltips naming the snap and the tracking path, the selection-cycling badge, the lasso
- * being drawn, the grip menu, the selection-cycling list and dynamic input. Placed from the engine's
+ * being drawn, the grip menu, the selection-cycling list, dynamic input and the in-place MTEXT editor. Placed from the engine's
  * view; only the cursor store (pointer rate) re-renders them.
  */
 export function CanvasOverlays() {
@@ -30,6 +31,7 @@ export function CanvasOverlays() {
       <GripMenu />
       <CyclingMenu />
       <DynamicInput />
+      <MTextEditor />
     </div>
   );
 }

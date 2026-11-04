@@ -122,8 +122,9 @@ describe("quick access toolbar", () => {
     await waitFor(() => expect(paramsOf(engine, "doc.new")).toEqual([{ metric: true }]));
     await userEvent.click(quick().getByRole("button", { name: "Undo" }));
     await userEvent.click(quick().getByRole("button", { name: "Plot" }));
-    await waitFor(() => expect(paramsOf(engine, "cmd.execute")).toEqual([{ id: "u", params: {} }]));
-    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "plot" }]));
+    // A command without prompts starts as if typed too, so the engine reports what it did.
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }, { name: "plot" }]));
+    expect(paramsOf(engine, "cmd.execute")).toEqual([]);
   });
 
   it("opens the Save As dialog from its button", async () => {

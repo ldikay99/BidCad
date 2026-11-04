@@ -8,6 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod ask;
 pub mod assoc;
 pub mod audit;
 pub mod autosave;
@@ -763,6 +764,11 @@ pub struct Session {
     /// The person was told that no drawing is open; coordinates typed after it at `Command:`
     /// (the rest of the refused command's input) are not reported again.
     no_drawing_told: bool,
+    /// The in-place MTEXT editor's text so far ([`Session::mtext_update`]): `(command start
+    /// serial, contents)`, so a draft never outlives the command it belongs to.
+    mtext_draft: Option<(u64, String)>,
+    /// Bumps each time a command starts (keys [`Self::mtext_draft`]).
+    start_serial: u64,
 }
 
 impl Default for Session {
@@ -821,6 +827,8 @@ impl Session {
             log_seq: 0,
             answering: false,
             no_drawing_told: false,
+            mtext_draft: None,
+            start_serial: 0,
         }
     }
     pub fn new_drawing(&mut self, metric: bool) -> usize {
@@ -1145,7 +1153,7 @@ impl Session {
         // Ctrl+Z / U / UNDO while a command's prompt offers its own Undo keyword (LINE, PLINE…)
         // takes back the last segment and keeps the command running, as the keyword does.
         if !nested && matches!(spec.id, "u" | "undo") && self.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "Undo")) {
-            self.echo(format!("Command: {}", spec.id.to_ascii_uppercase()));
+            self.echo(format!("Command: {}", command_name(spec.id)));
             return self.answering_with(|s| s.input(Input::Keyword("Undo".into())));
         }
         if !nested && self.running.is_some() {
@@ -1155,16 +1163,22 @@ impl Session {
         if let Some(why) = cmd::blocks::bedit::refused_in_editor(self, spec.id) {
             return Err(EngineError::Disabled(spec.id.into(), why));
         }
+        self.start_serial = self.start_serial.wrapping_add(1);
         if nested {
             // The outer command stays the one Enter repeats.
-            self.echo(format!(">>{}", spec.id.to_ascii_uppercase()));
+            self.echo(format!(">>{}", command_name(spec.id)));
         } else {
             self.last_command = Some(spec.id.to_string());
-            self.echo(format!("Command: {}", spec.id.to_ascii_uppercase()));
+            self.echo(format!("Command: {}", command_name(spec.id)));
         }
-        match spec.interactive {
-            Some(factory) => {
-                let machine = guard::Guarded::create(spec.id, factory, self)?;
+        // A command whose spec declares no prompts but whose JSON form needs parameters asks for
+        // them (ask.rs) instead of answering with a parameter error.
+        let machine = match spec.interactive {
+            Some(factory) => Some(guard::Guarded::create(spec.id, factory, self)?),
+            None => ask::machine(spec.id).map(guard::Guarded::wrap),
+        };
+        match machine {
+            Some(machine) => {
                 let st = self.state()?;
                 let before = st.doc.clone();
                 let selection_before = st.selection.clone();
@@ -1544,7 +1558,7 @@ impl Session {
 
     fn resume_suspended(&mut self) {
         if let Some(outer) = self.suspended.take() {
-            self.echo(format!("Resuming {} command.", outer.id.to_ascii_uppercase()));
+            self.echo(format!("Resuming {} command.", command_name(&outer.id)));
             self.running = Some(outer);
         }
     }
@@ -1580,6 +1594,59 @@ impl Session {
     /// ([`Interactive::editing_mtext`]).
     pub fn editing_mtext(&self) -> Option<bidcad_doc::MText> {
         self.running.as_ref().and_then(|r| r.machine.editing_mtext())
+    }
+
+    /// The in-place MTEXT edit in progress: the text box (with the draft of
+    /// [`Self::mtext_update`] as its contents), or `None` when no command asks for one.
+    pub fn mtext_edit(&self) -> Option<bidcad_doc::MText> {
+        let mut m = self.editing_mtext()?;
+        if let Some((serial, draft)) = &self.mtext_draft
+            && *serial == self.start_serial
+        {
+            m.contents.clone_from(draft);
+        }
+        Some(m)
+    }
+
+    /// The in-place MTEXT editor's text changed: keep it as the draft (MTEXT contents, `\P`
+    /// between paragraphs; typed line breaks count as paragraphs). Nothing is created yet.
+    pub fn mtext_update(&mut self, contents: &str) -> Result<()> {
+        if self.editing_mtext().is_none() {
+            return Err(EngineError::Other("No text is being edited.".into()));
+        }
+        let contents = mtext_contents(contents)?;
+        self.mtext_draft = Some((self.start_serial, contents));
+        Ok(())
+    }
+
+    /// End the in-place MTEXT edit: `contents` (default: the draft) become the text of the
+    /// command collecting it, which then finishes as one undo step. Empty contents end the
+    /// command without creating anything, as an empty text does at the command line.
+    pub fn mtext_commit(&mut self, contents: Option<&str>) -> Result<()> {
+        if self.editing_mtext().is_none() {
+            return Err(EngineError::Other("No text is being edited.".into()));
+        }
+        let contents = match contents {
+            Some(c) => mtext_contents(c)?,
+            None => self.mtext_edit().map(|m| m.contents).unwrap_or_default(),
+        };
+        self.mtext_draft = None;
+        if !contents.is_empty() {
+            self.input(Input::Text(contents))?;
+        }
+        // The editor closed: the text is complete (the command line's empty line).
+        if self.editing_mtext().is_some() {
+            self.answering_with(|s| s.input_unechoed(Input::Enter))?;
+        }
+        Ok(())
+    }
+
+    /// Dismiss the in-place MTEXT editor: the command collecting the text ends without it.
+    pub fn mtext_cancel(&mut self) {
+        self.mtext_draft = None;
+        if self.editing_mtext().is_some() {
+            self.cancel();
+        }
     }
 
     pub fn current_prompt(&self) -> Option<Prompt> {
@@ -1626,8 +1693,8 @@ impl Session {
             return p.display();
         }
         match &self.running {
-            Some(r) if self.suspended.is_some() => format!(">>{} {}", r.id.to_ascii_uppercase(), r.machine.prompt(self).display()),
-            Some(r) => format!("{} {}", r.id.to_ascii_uppercase(), r.machine.prompt(self).display()),
+            Some(r) if self.suspended.is_some() => format!(">>{} {}", command_name(&r.id), r.machine.prompt(self).display()),
+            Some(r) => format!("{} {}", command_name(&r.id), r.machine.prompt(self).display()),
             None => "Command:".into(),
         }
     }
@@ -2068,6 +2135,23 @@ impl Session {
             "settings": self.drafting_settings(),
         })
     }
+}
+
+/// Editor text as MTEXT contents: line breaks become paragraph codes; the length is capped.
+fn mtext_contents(text: &str) -> Result<String> {
+    if text.chars().count() > mtext_edit::MAX_CHARS {
+        return Err(EngineError::Other(format!("The text is too long (at most {} characters).", mtext_edit::MAX_CHARS)));
+    }
+    Ok(text.replace("\r\n", "\\P").replace(['\r', '\n'], "\\P"))
+}
+
+/// The name the command line shows for the command `id`: the command a person typed or picked,
+/// in upper case. Registry sub-forms (`arc.sce`, `zoom.window`, `erase.selection`) show as the
+/// command they belong to (`ARC`, `ZOOM`, `ERASE`), never as the internal id.
+pub fn command_name(id: &str) -> String {
+    let base = id.split_once('.').map_or(id, |(b, _)| b);
+    let base = if base.trim_matches(['-', '_', '\'']).is_empty() { id } else { base };
+    base.to_ascii_uppercase()
 }
 
 /// Typed text that is LISP: `(expression)` or `!variable`.

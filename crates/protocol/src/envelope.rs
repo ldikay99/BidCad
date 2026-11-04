@@ -83,6 +83,20 @@ pub struct TextParams {
     pub text: String,
 }
 
+/// The contents of the in-place MTEXT editor, as MTEXT contents (`\\P` between paragraphs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct MTextContentsParams {
+    pub contents: String,
+}
+
+/// Ends the in-place MTEXT edit: `contents` (default: the last `mtext.update`) become the text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct MTextCommitParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contents: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct CmdInputParams {
     pub input: Input,
@@ -213,6 +227,15 @@ pub enum Request {
     /// Esc.
     #[serde(rename = "cmd.cancel")]
     CmdCancel,
+    /// The in-place MTEXT editor's text changed (kept as the draft the delta reports).
+    #[serde(rename = "mtext.update")]
+    MTextUpdate(MTextContentsParams),
+    /// The in-place MTEXT editor is done: the text is created (one undo step with the command).
+    #[serde(rename = "mtext.commit")]
+    MTextCommit(MTextCommitParams),
+    /// The in-place MTEXT editor was dismissed: the command ends without creating the text.
+    #[serde(rename = "mtext.cancel")]
+    MTextCancel,
     #[serde(rename = "input.pointer")]
     InputPointer(PointerEvent),
     #[serde(rename = "input.wheel")]
@@ -280,6 +303,9 @@ pub const METHODS: &[(&str, &str)] = &[
     ("cmd.script", "none"),
     ("cmd.input", "none"),
     ("cmd.cancel", "none"),
+    ("mtext.update", "none"),
+    ("mtext.commit", "none"),
+    ("mtext.cancel", "none"),
     ("input.pointer", "none"),
     ("input.wheel", "none"),
     ("input.key", "none"),
@@ -322,6 +348,9 @@ impl Request {
             Request::CmdScript(_) => "cmd.script",
             Request::CmdInput(_) => "cmd.input",
             Request::CmdCancel => "cmd.cancel",
+            Request::MTextUpdate(_) => "mtext.update",
+            Request::MTextCommit(_) => "mtext.commit",
+            Request::MTextCancel => "mtext.cancel",
             Request::InputPointer(_) => "input.pointer",
             Request::InputWheel(_) => "input.wheel",
             Request::InputKey(_) => "input.key",

@@ -4,6 +4,7 @@ import type { Cursor } from "./Cursor";
 import type { CyclingList } from "./CyclingList";
 import type { DocSummary } from "./DocSummary";
 import type { ErrorInfo } from "./ErrorInfo";
+import type { MTextEdit } from "./MTextEdit";
 import type { PromptState } from "./PromptState";
 import type { TablesChanged } from "./TablesChanged";
 import type { View } from "./View";
@@ -58,4 +59,8 @@ view?: View,
 /**
  * A click on overlapping objects asks which one (selection cycling).
  */
-cycling?: CyclingList, };
+cycling?: CyclingList, 
+/**
+ * The in-place MTEXT editor when it opens or changes (`null`: it closed).
+ */
+mtextEdit?: MTextEdit | null, };

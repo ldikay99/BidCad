@@ -796,3 +796,44 @@ fn lisp_routines_are_pumped_by_ticks() {
     assert!(!f.busy());
     assert_eq!(entities(&f), 1);
 }
+
+/// QA1-009: the in-place MTEXT editor over the protocol: the delta opens it after the two corners,
+/// `mtext.update` keeps the draft, `mtext.commit` creates the text (one committed record, one undo
+/// step), `mtext.cancel` closes it without one, and the delta reports the editor closed.
+#[test]
+fn mtext_in_place_edit_opens_updates_commits_and_cancels() {
+    let mut f = Facade::default();
+    let (_, d) = ok(&mut f, line("mtext 0,10 40,0"));
+    let edit = d.mtext_edit.flatten().expect("the editor opens");
+    assert_eq!((edit.at.x, edit.at.y), (0.0, 10.0));
+    assert!((edit.width - 40.0).abs() < 1e-9);
+    assert!(edit.text_height > 0.0 && edit.contents.is_empty());
+    let (_, d) = ok(&mut f, Request::MTextUpdate(p::MTextContentsParams { contents: "Room\n101".into() }));
+    assert_eq!(d.mtext_edit.flatten().map(|e| e.contents), Some("Room\\P101".into()), "the draft is reported");
+    let before = entities(&f);
+    let (_, d) = ok(&mut f, Request::MTextCommit(p::MTextCommitParams::default()));
+    assert_eq!(d.mtext_edit, Some(None), "the editor closed");
+    assert_eq!(d.running, Some(None));
+    assert_eq!(d.committed.len(), 1, "one committed record");
+    assert_eq!(entities(&f), before + 1);
+    ok(&mut f, line("u"));
+    assert_eq!(entities(&f), before, "one undo step");
+
+    // Cancel: nothing is created.
+    ok(&mut f, line("mtext 0,10 40,0"));
+    let (_, d) = ok(&mut f, Request::MTextCancel);
+    assert_eq!(d.mtext_edit, Some(None));
+    assert_eq!(entities(&f), before);
+
+    // Without an editor (or with hostile text) the requests are refused, never a trap.
+    let e = fail(&mut f, Request::MTextCommit(p::MTextCommitParams { contents: Some("x".into()) }));
+    assert_eq!(e.code, ErrorCode::Other);
+    ok(&mut f, line("mtext 0,10 40,0"));
+    let huge = "x".repeat(bidcad_protocol::limits::MAX_TEXT_BYTES + 1);
+    let e = fail(&mut f, Request::MTextUpdate(p::MTextContentsParams { contents: huge }));
+    assert_eq!(e.code, ErrorCode::TooLarge);
+    // Through JSON, as the worker receives it.
+    let r: Request = serde_json::from_value(json!({"method": "mtext.commit", "params": {"contents": "Done"}})).unwrap();
+    ok(&mut f, r);
+    assert_eq!(entities(&f), before + 1);
+}

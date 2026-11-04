@@ -561,6 +561,22 @@ impl HatchM {
         add_hatches(s, &self.settings, std::mem::take(&mut self.loops))?;
         Ok(Step::Done)
     }
+    /// What the boundary prompt says about typed text that is neither an option nor a pattern.
+    fn unexpected_text(&self, t: &str) -> String {
+        let t = t.trim();
+        let what = if self.selecting { "Select objects" } else { "Pick an internal point" };
+        let options = if self.selecting {
+            "picK internal point, Undo, seTtings, sCale, Angle, Origin, sEparate"
+        } else {
+            "Select objects, Undo, seTtings, Pattern, sCale, Angle, Origin, sEparate"
+        };
+        if super::machines::number(t).is_some() {
+            format!("{t} is not a point. To set the pattern scale type C, for its angle type A, then the value.")
+        } else {
+            format!("Invalid option \"{t}\". {what}, or enter one of: {options}.")
+        }
+    }
+
     fn set_origin(&mut self, s: &mut Session, origin: Option<Vec2>, mode: OriginMode) -> Result<()> {
         let h = &mut s.doc_mut()?.header;
         if let Some(o) = origin.filter(|o| o.is_finite()) {
@@ -571,7 +587,13 @@ impl HatchM {
         h.set_i64("HPORIGINMODE", mode.index());
         Ok(())
     }
+    /// Answer the sub-prompt `a` with `t`. A value it cannot take is reported and the same
+    /// question is asked again (`Err` keeps the command running).
     fn answer(&mut self, s: &mut Session, a: HatchAsk, t: &str) -> Result<()> {
+        let again = |me: &mut Self, msg: String| {
+            me.asking = Some(a);
+            Err(EngineError::Other(msg))
+        };
         match a {
             HatchAsk::Pattern => {
                 let up = match patfile::typed_file(s, t.trim()) {
@@ -582,21 +604,31 @@ impl HatchM {
                 if bidcad_doc::library::pattern(&up).is_some() || patfile::user_pattern(&up).is_some() {
                     self.settings.pattern = up.clone();
                     s.doc_mut()?.header.set_str("HPNAME", &up);
+                } else if t.trim() == "?" {
+                    s.echo(format!("Patterns: {}", patfile::names().join(", ")));
+                    self.asking = Some(a);
                 } else {
-                    s.echo(format!("Unknown pattern {up}. Available: {}", patfile::names().join(", ")));
+                    return again(
+                        self,
+                        format!("Unknown pattern {up}. Type ? to list the patterns, or press Enter to keep {}.", self.settings.pattern),
+                    );
                 }
             }
-            HatchAsk::Scale => {
-                if let Some(v) = super::machines::number(t).filter(|v| v.is_finite() && *v > 0.0) {
+            HatchAsk::Scale => match super::machines::number(t).filter(|v| v.is_finite() && *v > 0.0) {
+                Some(v) => {
                     self.settings.scale = v;
                     s.doc_mut()?.header.set_f64("HPSCALE", v);
                 }
-            }
+                None => return again(self, "Value must be positive and nonzero.".into()),
+            },
             HatchAsk::Angle => {
                 // Turns the pattern from the X axis (not from ANGBASE), clockwise when ANGDIR is 1.
-                if let Some(a) = s.angle_settings().rotation(t).filter(|a| a.is_finite()) {
-                    self.settings.angle = a;
-                    s.doc_mut()?.header.set_f64("HPANG", a);
+                match s.angle_settings().rotation(t).filter(|a| a.is_finite()) {
+                    Some(a) => {
+                        self.settings.angle = a;
+                        s.doc_mut()?.header.set_f64("HPANG", a);
+                    }
+                    None => return again(self, "Requires a numeric angle.".into()),
                 }
             }
             HatchAsk::Origin => {
@@ -613,6 +645,13 @@ impl HatchM {
         }
         Ok(())
     }
+}
+
+/// Whether typed text names a hatch pattern (built in or loaded) or a `.pat` file.
+fn is_pattern_name(t: &str) -> bool {
+    let t = t.trim();
+    let up = t.to_ascii_uppercase();
+    t.to_ascii_lowercase().ends_with(".pat") || bidcad_doc::library::pattern(&up).is_some() || patfile::user_pattern(&up).is_some()
 }
 
 impl Interactive for HatchM {
@@ -725,10 +764,14 @@ impl Interactive for HatchM {
                 }
                 Ok(Step::Continue)
             }
-            // A pattern chosen in the picker while boundaries are picked.
-            Input::Text(t) if !self.gradient => {
-                self.answer(s, HatchAsk::Pattern, &t)?;
-                Ok(Step::Continue)
+            // A pattern chosen in the picker (or typed by name) while boundaries are picked; any
+            // other text says what this prompt takes instead of being read as a pattern name.
+            Input::Text(t) => {
+                if !self.gradient && is_pattern_name(&t) {
+                    self.answer(s, HatchAsk::Pattern, &t)?;
+                    return Ok(Step::Continue);
+                }
+                Err(EngineError::Other(self.unexpected_text(&t)))
             }
             // Enter ends boundary picking in either mode and creates the hatch.
             Input::Enter => self.finish(s),

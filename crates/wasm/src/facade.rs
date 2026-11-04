@@ -67,6 +67,8 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     grip_press: Option<Press>,
     /// A click on overlapping objects to report (selection cycling).
     cycling: Option<p::CyclingList>,
+    /// The in-place MTEXT edit the last delta reported.
+    sent_mtext: Option<p::MTextEdit>,
 }
 
 impl Default for Facade<NoopRenderer> {
@@ -135,6 +137,7 @@ impl<R: Renderer> Facade<R> {
             sent_view: None,
             grip_press: None,
             cycling: None,
+            sent_mtext: None,
         }
     }
 
@@ -206,7 +209,18 @@ impl<R: Renderer> Facade<R> {
             committed: c.committed.into_iter().map(p::Committed::from).collect(),
             view: view_out,
             cycling: self.cycling.take(),
+            mtext_edit: self.mtext_changed(),
         }
+    }
+
+    /// The in-place MTEXT edit when it differs from what the last delta reported.
+    fn mtext_changed(&mut self) -> Option<Option<p::MTextEdit>> {
+        let now = self.session.mtext_edit().map(|m| map::mtext_edit(&m));
+        if now == self.sent_mtext {
+            return None;
+        }
+        self.sent_mtext.clone_from(&now);
+        Some(now)
     }
 
     /// Files the engine delivered (SAVE, PLOT) since the last call.
@@ -295,6 +309,22 @@ impl<R: Renderer> Facade<R> {
             }
             Request::CmdCancel => {
                 s.cancel();
+                none
+            }
+            Request::MTextUpdate(prm) => {
+                text_ok(&prm.contents, limits::MAX_TEXT_BYTES, "text")?;
+                s.mtext_update(&prm.contents).map_err(engine_err)?;
+                none
+            }
+            Request::MTextCommit(prm) => {
+                if let Some(c) = &prm.contents {
+                    text_ok(c, limits::MAX_TEXT_BYTES, "text")?;
+                }
+                s.mtext_commit(prm.contents.as_deref()).map_err(engine_err)?;
+                none
+            }
+            Request::MTextCancel => {
+                s.mtext_cancel();
                 none
             }
             Request::InputPointer(e) => {

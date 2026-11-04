@@ -348,7 +348,7 @@ function fileTab(b: Builder, s: MenuSnapshot, index: number): ContextEntry[] {
       "new",
       { id: "newDrawing" },
       { type: "file", action: "new-metric" },
-      { icon: "new", shortcut: "Ctrl+N" },
+      { icon: "new", shortcut: "Alt+N" },
     ),
     b.item("open", { id: "open" }, { type: "file", action: "open" }, { icon: "open", shortcut: "Ctrl+O" }),
     SEP("s1"),

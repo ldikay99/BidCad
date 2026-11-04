@@ -3,22 +3,38 @@ import { readVar } from "./common/vars.ts";
 import type { DialogsApi } from "./DialogsProvider.tsx";
 import { dialogFor } from "./model.ts";
 
+/** How a command was asked for. */
+export interface RunOptions {
+  /**
+   * A keyboard shortcut: a command without prompts runs its JSON form silently (Delete with nothing
+   * selected says nothing), as the desktop convention does for its keys.
+   */
+  readonly fromKey?: boolean;
+}
+
+/** Where IMPORT puts the file the person chose before answering its prompt with that path. */
+const IMPORT_DIR = "imports";
+
 /**
  * Starts a command the way a person asking for it by name expects: the commands whose desktop form is a
  * dialog (Options, Units, Layer Properties Manager, Command Reference, …) open that dialog, whose OK sends
- * the command's JSON form; everything else is an engine command (`cmd.start` for interactive ones, the
- * JSON form otherwise; a running command is cancelled first). Hatch and Gradient honour HPDLGMODE: 0 keeps
- * them on the command line. Menus, tools, shortcuts and the Command Reference all start commands here.
+ * the command's JSON form; everything else starts in the engine as if typed (`cmd.start`: it prompts for
+ * what it needs and reports what it did on the command line; a running command is cancelled first).
+ * Shortcut keys run a prompt-less command's JSON form instead, and an interactive command they toggle at
+ * once (F5) too. Hatch and Gradient honour HPDLGMODE: 0 keeps them on the command line. IMPORT also offers
+ * the browser's file chooser. Menus, tools, shortcuts and the Command Reference all start commands here.
  */
 export function runCommandOrDialog(
   session: EngineSession,
   dialogs: DialogsApi,
   id: string,
   interactive: boolean,
+  options: RunOptions = {},
 ): void {
   const dialog = dialogFor(id);
   if (dialog === undefined) {
-    void session.shortcutCommand(id, interactive);
+    void session.shortcutCommand(id, startsAsTyped(session, id, interactive, options));
+    if (id === "import" && !(options.fromKey ?? false)) chooseImportFile(session);
   } else if (dialog.kind === "hatch") {
     void readVar(session, "HPDLGMODE").then((mode) => {
       if (mode === 0 || mode === false) void session.shortcutCommand(id, interactive);
@@ -27,4 +43,61 @@ export function runCommandOrDialog(
   } else {
     dialogs.open(dialog);
   }
+}
+
+/**
+ * Whether the command starts as if typed (`cmd.start`) rather than running its JSON form: interactive
+ * commands start unless the caller toggles them at once (function keys); a command with no prompts of its
+ * own starts too (the engine then reports its answer on the command line, and asks for the parameters
+ * its JSON form needs), except from a shortcut key.
+ */
+export function startsAsTyped(
+  session: EngineSession,
+  id: string,
+  interactive: boolean,
+  options: RunOptions = {},
+): boolean {
+  if (interactive) return true;
+  if (options.fromKey ?? false) return false;
+  const info = session.store.getState().commands.find((c) => c.id === id);
+  return info === undefined || !info.interactive;
+}
+
+/**
+ * IMPORT's prompt asks for a file name; in the browser the file comes from the file chooser instead: the
+ * chosen file is mounted in the engine's file system and its path answers the prompt (so the import is the
+ * engine's one command and one undo step). Dismissing the chooser leaves the prompt for a typed path or Esc.
+ */
+function chooseImportFile(session: EngineSession): void {
+  if (typeof document === "undefined") return;
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".dxf,.dwg";
+  input.style.display = "none";
+  input.addEventListener(
+    "change",
+    () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (file !== undefined) void importFile(session, file);
+    },
+    { once: true },
+  );
+  input.addEventListener("cancel", () => input.remove(), { once: true });
+  document.body.append(input);
+  input.click();
+}
+
+async function importFile(session: EngineSession, file: File): Promise<void> {
+  const engine = session.engine;
+  if (engine === null) return;
+  const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-128) || "import.dxf";
+  const path = `${IMPORT_DIR}/${safe}`;
+  try {
+    await engine.vfsPut(path, await file.arrayBuffer());
+  } catch {
+    return;
+  }
+  // Still at IMPORT's prompt: the path answers it (the person may have typed one meanwhile).
+  if (session.store.getState().running?.toUpperCase() === "IMPORT") await session.submit(path);
 }
