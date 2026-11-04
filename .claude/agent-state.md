@@ -6,16 +6,15 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-04 13:50 -05 · origin at f92df05; main ahead with Q.16a (9090336) + governance (R-43, Q.17 deferred, Q.18) + test-robustness commits · gate --from ts waits for load5 < 10 (BidStimate saturating CPU at load 24), script in the session scratchpad gate-when-quiet.sh, bounded 8 h
+Last update: 2026-11-04 15:42 -05 · origin = main 0a56a4c (Q.16a, Q.16b, Q.18, Q.8b merged and pushed) · gates wait for load5 < 10-12 via scratchpad gate-when-quiet.sh (bounded)
 
 Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 tests (0 failed) but never exited (WebKit teardown hang); the orchestrator waits only on notifications, so nothing moved for ~7 h. Fix: gate.sh wraps Playwright in `timeout` (BIDCAD_E2E_TIMEOUT, default 150m), playwright.config has globalTimeout, and every background wait the orchestrator starts is wrapped in `timeout` so a notification always arrives.
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a618d4135453f51d5 | file-formats-engineer (opus) | Q.16b %%c with TrueType, PNG lineweights, unit-aware viewport scale, LEADER 73/40/41 (branch built on Q.16a) | harness worktree | running |
-| aaf3e4d5b0c4e366a | frontend-engineer (sonnet) | Q.18 English-only product surface (default en, i18n check warns on es, drop es-only suites, audit; reports Rust/samples Spanish) | harness worktree | running |
+| a369a8324e81e8afe | performance-engineer (opus) | Q.15 performance budgets (perf/, scripts/perf.sh, docs/performance.md, e2e/perf; proposes gate.sh diff) | harness worktree | running |
+| ac51aa9324c0e88cc | wasm-bridge-engineer (opus) | Q.11d Firefox engine stays 'starting' > 30 s under load; startup status + retry UI; e2e dialog appearance waits | harness worktree | running |
 
-Q.16a branch worktree-agent-a49045786552c4c29 kept until Q.16b merges (Q.16b contains its commit). Q.16a-i18n closed: engine prompts stay English (R-43).
 Merged 11:29: Q.14b (2a312e7) and Q.13b (aeac09a). Follow-ups: move the colour popover z-index into controls.css (.bc-color-popover at --bc-z-tooltip; other popovers opened from dialogs may sit below the dialog layer); test/tables.ts serveLayers should convert layer.set colour params like the engine; i18n "Show suggestions" for the Combobox toggle; real-engine browser tests time out at 15 s under load; ColorPicker 40 ms open budget fails under load; Text Style dialog colour not checked; Layers palette grid loses arrow keys after the picker closes until clicked.
 Merge plan: Q.13b and Q.14b own disjoint files; each adds its own noNativeControls test (palettes/, dialogs/). Q.10b follow-ups to record: dock from 1280 px (useDesktopWidth), ui-kit may add a 1280 step; QA2-015/016 touch specs can be flipped; palettes in the drawer at 320 px; phone-dialog guard flaked once; corner status overlays canvas bottom-left on phones; real iOS/Android untested.
 Next after both merge + gate: Q.15 performance budgets (performance-engineer, opus); then Q.1, Q.3, Q.2 rest, Q.5, Q.6, Q.8 onboarding, Q.12, Q.16, Phase 6.
