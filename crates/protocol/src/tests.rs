@@ -28,6 +28,7 @@ fn samples() -> Vec<Request> {
             modifiers: Modifiers { shift: true, ..Modifiers::default() },
             world: Some(Point::new(1.0, 2.0)),
             time: 12.5,
+            pointer: Some(PointerType::Touch),
         }),
         Request::InputWheel(WheelEvent { x: 1.0, y: 2.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: Modifiers::default() }),
         Request::InputKey(KeyEvent {
@@ -107,7 +108,13 @@ fn envelopes_parse_as_the_client_writes_them() {
     assert_eq!(e.request, Request::CmdExecute(CmdExecuteParams { id: "regen".into(), params: serde_json::Value::Null }));
     let e: Envelope = serde_json::from_value(json!({"id": 4, "method": "input.pointer", "params": {"kind": "move", "x": 1, "y": 2}})).unwrap();
     match e.request {
-        Request::InputPointer(p) => assert_eq!((p.button, p.buttons, p.world), (-1, 0, None)),
+        Request::InputPointer(p) => assert_eq!((p.button, p.buttons, p.world, p.pointer), (-1, 0, None, None)),
+        other => panic!("{other:?}"),
+    }
+    let e: Envelope =
+        serde_json::from_value(json!({"id": 5, "method": "input.pointer", "params": {"kind": "down", "x": 1, "y": 2, "pointer": "touch"}})).unwrap();
+    match e.request {
+        Request::InputPointer(p) => assert_eq!(p.pointer, Some(PointerType::Touch)),
         other => panic!("{other:?}"),
     }
 }
@@ -123,6 +130,9 @@ fn malformed_requests_are_errors_not_panics() {
         json!({"id": 1, "method": "cmd.line"}),
         json!({"id": 1, "method": "view.set", "params": {"center": {"x": 0}, "height": 1}}),
         json!({"id": 1, "method": "cmd.input", "params": {"input": {"kind": "point", "value": {"x": "a", "y": 1}}}}),
+        json!({"id": 1, "method": "input.pointer", "params": {"kind": "down", "x": 1, "y": 2, "pointer": "finger"}}),
+        json!({"id": 1, "method": "input.pointer", "params": {"kind": "down", "x": 1, "y": 2, "pointer": 3}}),
+        json!({"id": 1, "method": "input.pointer", "params": {"kind": "down", "x": 1, "y": 2, "pointer": {"touch": true}}}),
         json!(null),
         json!([1, 2]),
     ] {

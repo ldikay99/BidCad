@@ -1,7 +1,7 @@
 // QA-2 regression specs, layout (shell, menus, docks, status bar, command line, canvas). Each asserts the
 // EXPECTED behaviour of a responsive defect (docs/qa/qa-2-responsive.md) and is tracked with `bug(...)` =
 // test.fixme until it is fixed (QA2_RUN_FIXME=1 runs them for real; they must fail until then).
-import { expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { canvas } from "../../support/canvas.ts";
 import {
   bug,
@@ -175,21 +175,20 @@ bug(
   },
 );
 
-bug(
-  "QA2-018 the dynamic input bubble stays inside the canvas when the pointer is near its right edge",
-  async ({ page }) => {
-    await openAt(page, LAPTOP);
-    await typeCommand(page, "zoom w -5,-5 15,15");
-    await typeCommand(page, "line 0,0");
-    await expect(history(page)).toContainText("Specify first point: 0,0");
-    const host = await rectOf(canvasHost(page));
-    await canvas(page).hover({ position: { x: host.width - 40, y: host.height * 0.4 } });
-    await page.mouse.move(host.right - 12, host.y + host.height * 0.4, { steps: 4 });
-    const bubble = page.getByTestId("canvas-overlays").locator("fieldset");
-    await expect(bubble).toBeVisible();
-    await expect.poll(async () => (await rectOf(bubble)).right).toBeLessThanOrEqual(host.right + 1);
-  },
-);
+test("QA2-018 the dynamic input bubble stays inside the canvas when the pointer is near its right edge", async ({
+  page,
+}) => {
+  await openAt(page, LAPTOP);
+  await typeCommand(page, "zoom w -5,-5 15,15");
+  await typeCommand(page, "line 0,0");
+  await expect(history(page)).toContainText("Specify first point: 0,0");
+  const host = await rectOf(canvasHost(page));
+  await canvas(page).hover({ position: { x: host.width - 40, y: host.height * 0.4 } });
+  await page.mouse.move(host.right - 12, host.y + host.height * 0.4, { steps: 4 });
+  const bubble = page.getByTestId("canvas-overlays").locator("fieldset");
+  await expect(bubble).toBeVisible();
+  await expect.poll(async () => (await rectOf(bubble)).right).toBeLessThanOrEqual(host.right + 1);
+});
 
 bug("QA2-019 on a 2560x1440 display the command history stays a readable width", async ({ page }) => {
   await openAt(page, { width: 2560, height: 1440 });

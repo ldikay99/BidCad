@@ -48,7 +48,7 @@ impl Session {
             return None;
         }
         let d = self.doc().ok()?;
-        let tol = self.pixel_size() * (self.settings.gripsize.clamp(1.0, 64.0) + 2.0);
+        let tol = self.grip_tolerance();
         let near = |g: Vec2| (g.x - p.x).abs() <= tol && (g.y - p.y).abs() <= tol;
         let mut best: Option<(f64, GripHit)> = None;
         let mut offer = |dist: f64, hit: GripHit| {

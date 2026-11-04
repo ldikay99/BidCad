@@ -99,6 +99,131 @@ describe("canvas host", () => {
   });
 });
 
+describe("touch and pen input", () => {
+  type Sent = { kind: string; x: number; y: number; button: number; pointer?: string };
+  const pointers = (engine: Awaited<ReturnType<typeof renderWithEngine>>["engine"]) =>
+    paramsOf(engine, "input.pointer") as Sent[];
+  /** A pointer event at (x, y) CSS px from the canvas corner. */
+  const at = (pointerType: string, pointerId: number, x: number, y: number, extra: object = {}) => {
+    const box = canvas().getBoundingClientRect();
+    return {
+      pointerType,
+      pointerId,
+      isPrimary: pointerId === 1,
+      clientX: box.left + x,
+      clientY: box.top + y,
+      button: 0,
+      buttons: 1,
+      ...extra,
+    };
+  };
+  const settle = () => new Promise((done) => setTimeout(done, 120));
+
+  it("keeps the mouse as it was: the press goes at once, with no pointer type", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("mouse", 1, 50, 60));
+    await waitFor(() => expect(pointers(engine).map((p) => p.kind)).toEqual(["down"]));
+    expect(pointers(engine)[0]).not.toHaveProperty("pointer");
+    fireEvent.pointerUp(canvas(), at("mouse", 1, 50, 60, { buttons: 0 }));
+    await waitFor(() => expect(pointers(engine).map((p) => p.kind)).toEqual(["down", "up"]));
+  });
+
+  it("sends a pen's press at once, as a mouse's, and names the pen", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("pen", 1, 50, 60));
+    await waitFor(() => expect(pointers(engine)).toHaveLength(1));
+    expect(pointers(engine)[0]).toMatchObject({ kind: "down", button: 0, pointer: "pen" });
+  });
+
+  it("replays a finger tap as a press and a release where it touched, only once it lifted", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("touch", 1, 80, 90));
+    await settle();
+    expect(pointers(engine)).toEqual([]);
+    fireEvent.pointerUp(canvas(), at("touch", 1, 83, 91, { buttons: 0 }));
+    await waitFor(() => expect(pointers(engine).map((p) => p.kind)).toEqual(["down", "up"]));
+    expect(pointers(engine)[0]).toMatchObject({ kind: "down", x: 80, y: 90, button: 0, pointer: "touch" });
+    expect(pointers(engine)[1]).toMatchObject({ kind: "up", x: 80, y: 90, pointer: "touch" });
+  });
+
+  it("replays a one-finger drag as a press at the touch point and the moves after it", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("touch", 1, 80, 90));
+    await settle();
+    fireEvent.pointerMove(canvas(), at("touch", 1, 140, 120));
+    fireEvent.pointerUp(canvas(), at("touch", 1, 160, 130, { buttons: 0 }));
+    await waitFor(() => expect(pointers(engine).map((p) => p.kind)).toContain("up"));
+    const sent = pointers(engine);
+    expect(sent[0]).toMatchObject({ kind: "down", x: 80, y: 90 });
+    expect(sent.at(-1)).toMatchObject({ kind: "up", x: 160, y: 130 });
+  });
+
+  it("never clicks for two fingers: a second finger cancels the first and the pair zooms", async () => {
+    const { engine } = await renderWithEngine();
+    act(() => {
+      engine.pushDelta({ running: "line", prompt: prompt("LINE", "Specify next point") });
+    });
+    fireEvent.pointerDown(canvas(), at("touch", 1, 200, 150));
+    fireEvent.pointerDown(canvas(), at("touch", 2, 280, 150));
+    for (let i = 1; i <= 4; i++) {
+      fireEvent.pointerMove(canvas(), at("touch", 1, 200 - i * 10, 150));
+      fireEvent.pointerMove(canvas(), at("touch", 2, 280 + i * 10, 150));
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+    fireEvent.pointerUp(canvas(), at("touch", 1, 160, 150, { buttons: 0 }));
+    fireEvent.pointerUp(canvas(), at("touch", 2, 320, 150, { buttons: 0 }));
+    await waitFor(() => expect(engine.callsOf("view.zoom").length).toBeGreaterThan(0));
+    await settle();
+    expect(pointers(engine).filter((p) => p.kind === "down" || p.kind === "up")).toEqual([]);
+    // Spread from 80 to 160 px: twice as close, in one or more steps.
+    const factors = (paramsOf(engine, "view.zoom") as { factor: number }[]).map((p) => p.factor);
+    expect(factors.reduce((a, b) => a * b, 1)).toBeCloseTo(2, 5);
+  });
+
+  it("pans with two fingers moving together", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("touch", 1, 200, 150));
+    fireEvent.pointerDown(canvas(), at("touch", 2, 280, 150));
+    for (let i = 1; i <= 3; i++) {
+      fireEvent.pointerMove(canvas(), at("touch", 1, 200 + i * 10, 150 + i * 5));
+      fireEvent.pointerMove(canvas(), at("touch", 2, 280 + i * 10, 150 + i * 5));
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+    fireEvent.pointerUp(canvas(), at("touch", 1, 230, 165, { buttons: 0 }));
+    fireEvent.pointerUp(canvas(), at("touch", 2, 310, 165, { buttons: 0 }));
+    await waitFor(() => expect(engine.callsOf("view.pan").length).toBeGreaterThan(0));
+    await settle();
+    const pans = paramsOf(engine, "view.pan") as { dx: number; dy: number }[];
+    expect(pans.reduce((a, p) => a + p.dx, 0)).toBeCloseTo(30, 5);
+    expect(pans.reduce((a, p) => a + p.dy, 0)).toBeCloseTo(15, 5);
+    expect(engine.callsOf("view.zoom")).toEqual([]);
+    expect(pointers(engine).filter((p) => p.kind === "down")).toEqual([]);
+  });
+
+  it("opens the shortcut menu for a finger held still", async () => {
+    const { engine } = await renderWithEngine();
+    fireEvent.pointerDown(canvas(), at("touch", 1, 120, 100));
+    expect(await screen.findByRole("menu", {}, { timeout: 2_000 })).toBeTruthy();
+    fireEvent.pointerUp(canvas(), at("touch", 1, 120, 100, { buttons: 0 }));
+    await settle();
+    expect(pointers(engine).filter((p) => p.kind === "down")).toEqual([]);
+    await userEvent.keyboard("{Escape}");
+  });
+
+  it("makes a long press Enter during a command, as a right click", async () => {
+    const { engine } = await renderWithEngine();
+    act(() => {
+      engine.pushDelta({ running: "line", prompt: prompt("LINE", "Specify next point") });
+    });
+    fireEvent.pointerDown(canvas(), at("touch", 1, 120, 100));
+    await waitFor(() => expect(paramsOf(engine, "cmd.line")).toEqual([{ text: "" }]), { timeout: 2_000 });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.pointerUp(canvas(), at("touch", 1, 120, 100, { buttons: 0 }));
+    await settle();
+    expect(pointers(engine).filter((p) => p.kind === "down")).toEqual([]);
+  });
+});
+
 describe("focus model", () => {
   it("sends printable keys pressed on the canvas to the command line", async () => {
     const { engine, input } = await renderWithEngine();

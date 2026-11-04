@@ -42,7 +42,17 @@ fn entities(f: &Facade) -> usize {
 }
 
 fn pointer(kind: p::PointerKind, x: f64, y: f64, button: i16) -> Request {
-    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time: 0.0 })
+    Request::InputPointer(p::PointerEvent {
+        kind,
+        x,
+        y,
+        button,
+        buttons: 0,
+        modifiers: p::Modifiers::default(),
+        world: None,
+        time: 0.0,
+        pointer: None,
+    })
 }
 
 #[test]
@@ -307,6 +317,45 @@ fn dragging_a_cold_grip_stretches_the_object_in_one_step() {
     assert!((x - 20.0).abs() < 1e-6 && y.abs() < 1e-6, "({x}, {y})");
 }
 
+fn touch(kind: p::PointerKind, x: f64, y: f64) -> Request {
+    Request::InputPointer(p::PointerEvent {
+        kind,
+        x,
+        y,
+        button: 0,
+        buttons: 0,
+        modifiers: p::Modifiers::default(),
+        world: None,
+        time: 0.0,
+        pointer: Some(p::PointerType::Touch),
+    })
+}
+
+#[test]
+fn a_finger_picks_and_grabs_grips_further_away_than_a_mouse() {
+    let mut f = framed();
+    ok(&mut f, exec("line", json!({"points": [[0, 0], [10, 0]]})));
+    let (mx, my) = px(5.0, 0.0);
+    // 12 px above the line: outside the mouse's pick box, inside a finger's.
+    ok(&mut f, pointer(p::PointerKind::Down, mx, my - 12.0, 0));
+    ok(&mut f, pointer(p::PointerKind::Up, mx, my - 12.0, 0));
+    assert!(f.session.selection().is_empty(), "a mouse 12 px away picks nothing");
+    // The click opened a two-click selection window; forget it.
+    f.session.pending_window = None;
+    let (_, d) = ok(&mut f, touch(p::PointerKind::Down, mx, my - 12.0));
+    ok(&mut f, touch(p::PointerKind::Up, mx, my - 12.0));
+    assert_eq!(d.selection.map(|s| s.len()), Some(1), "a finger 12 px away picks the line");
+    // 10 px diagonal from the end grip: a mouse misses it, a finger makes it hot.
+    let (gx, gy) = px(10.0, 0.0);
+    ok(&mut f, pointer(p::PointerKind::Move, gx + 10.0, gy - 10.0, -1));
+    assert!(f.session.grip_at(f.session.cursor).is_none(), "a mouse misses the grip");
+    let (_, d) = ok(&mut f, touch(p::PointerKind::Down, gx + 10.0, gy - 10.0));
+    assert!(d.prompt.as_ref().is_some_and(|p| p.text.contains("** STRETCH **")), "{:?}", d.prompt);
+    // A mouse event afterwards is back to the mouse's reach.
+    ok(&mut f, pointer(p::PointerKind::Move, gx, gy, -1));
+    assert!(!f.session.touch_pointer);
+}
+
 #[test]
 fn clicking_a_grip_leaves_it_hot_until_the_next_click() {
     let mut f = framed();
@@ -466,7 +515,7 @@ fn wheel_zoom_and_pan_change_the_view() {
 }
 
 fn timed(kind: p::PointerKind, x: f64, y: f64, button: i16, time: f64) -> Request {
-    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time })
+    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time, pointer: None })
 }
 
 fn view(f: &mut Facade) -> p::View {
@@ -617,6 +666,7 @@ fn hostile_params_are_errors_not_panics() {
             modifiers: p::Modifiers::default(),
             world: Some(p::Point::new(nan, 1.0)),
             time: 0.0,
+            pointer: Some(p::PointerType::Touch),
         }),
         Request::InputWheel(p::WheelEvent { x: 0.0, y: 0.0, delta_x: 0.0, delta_y: nan, delta_mode: 0, modifiers: p::Modifiers::default() }),
         Request::InputResize(p::ResizeEvent { width: -1.0, height: 10.0, dpr: 1.0 }),

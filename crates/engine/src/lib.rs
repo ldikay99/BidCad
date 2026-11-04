@@ -672,6 +672,10 @@ impl Default for MLeaderOptions {
     }
 }
 
+/// CSS pixels a finger's pick, grip and object snap reach at least (a fingertip covers about 24 px
+/// of the screen and hides what it touches).
+pub const TOUCH_APERTURE_PX: f64 = 14.0;
+
 /// The editor session: open drawings, settings, the running command and the command log.
 pub struct Session {
     pub docs: Vec<DocState>,
@@ -706,6 +710,9 @@ pub struct Session {
     /// change behavior on Ctrl — currently only ARC's "hold Ctrl to switch direction" — read
     /// this instead of receiving modifiers through `Input`, which stays free of UI state.
     pub ctrl_down: bool,
+    /// Whether the last pointer input came from a finger (from the UI, set with every pointer
+    /// event): picks, grips and object snaps then reach at least [`TOUCH_APERTURE_PX`].
+    pub touch_pointer: bool,
     /// Origin of the point currently being fed by `input_snapped`; never reused by typed points.
     picked_viewport: Option<snap::ViewportPoint>,
     /// The last drawing comparison (COMPARE), drawn over the drawing it was made for.
@@ -788,6 +795,7 @@ impl Session {
             cursor: Vec2::ZERO,
             cursor_deferred: None,
             ctrl_down: false,
+            touch_pointer: false,
             picked_viewport: None,
             compare: None,
             tracking: snap::tracking::Tracker::default(),
@@ -991,6 +999,30 @@ impl Session {
     pub fn pixel_size(&self) -> f64 {
         let v = self.state().map(|s| s.view()).unwrap_or_default();
         v.height / self.viewport_px.1.max(1.0)
+    }
+
+    /// `px` CSS pixels, or at least [`TOUCH_APERTURE_PX`] when a finger is pointing, in drawing units.
+    fn reach(&self, px: f64) -> f64 {
+        let px = if self.touch_pointer { px.max(TOUCH_APERTURE_PX) } else { px };
+        self.pixel_size() * px
+    }
+
+    /// How far a pick reaches from the cursor, in drawing units: half the pick box (PICKBOX x 1.5
+    /// pixels), at least [`TOUCH_APERTURE_PX`] under a finger.
+    pub fn pick_aperture(&self) -> f64 {
+        self.reach(self.settings.pickbox.max(1.0) * 1.5)
+    }
+
+    /// How far a grip reaches from the cursor (each way), in drawing units: GRIPSIZE + 2 pixels,
+    /// at least [`TOUCH_APERTURE_PX`] under a finger.
+    pub fn grip_tolerance(&self) -> f64 {
+        self.reach(self.settings.gripsize.clamp(1.0, 64.0) + 2.0)
+    }
+
+    /// How far object snaps reach from the cursor, in drawing units: APERTURE pixels, at least
+    /// [`TOUCH_APERTURE_PX`] under a finger.
+    pub fn snap_aperture(&self) -> f64 {
+        self.reach(self.settings.aperture.max(0.0))
     }
 
     // ---------------- programmatic execution ----------------
@@ -1298,7 +1330,7 @@ impl Session {
         let space = self.space();
         match input {
             Input::Point(p) => {
-                let ap = self.pixel_size() * self.settings.pickbox.max(1.0) * 1.5;
+                let ap = self.pick_aperture();
                 if let Some(pw) = self.pending_window.take() {
                     let crossing = p.x < pw.corner.x;
                     let hs = select::select_window(self.doc()?, &space, Bounds2::new(pw.corner, p), crossing);
@@ -1870,7 +1902,7 @@ impl Session {
             self.idle_window_result(hs, shift);
             return Ok(());
         }
-        let ap = self.pixel_size() * self.settings.pickbox.max(1.0) * 1.5;
+        let ap = self.pick_aperture();
         match select::pick(self.doc()?, &space, p, ap) {
             Some(h) => self.idle_pick(h, shift),
             None => self.pending_window = Some(PendingWindow { corner: p, during_command: false }),
@@ -1932,7 +1964,7 @@ impl Session {
         if !self.click_picks() {
             return Vec::new();
         }
-        let ap = self.pixel_size() * self.settings.pickbox.max(1.0) * 1.5;
+        let ap = self.pick_aperture();
         self.doc().map(|d| select::pick_all(d, &self.space(), p, ap)).unwrap_or_default()
     }
 

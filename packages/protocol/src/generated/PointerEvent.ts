@@ -2,6 +2,7 @@
 import type { Modifiers } from "./Modifiers";
 import type { Point } from "./Point";
 import type { PointerKind } from "./PointerKind";
+import type { PointerType } from "./PointerType";
 
 /**
  * A pointer event on the drawing canvas. The main thread coalesces moves to one per animation
@@ -28,4 +29,8 @@ world?: Point,
 /**
  * Event time in milliseconds on any steady clock (`performance.now()`), for tracking dwell.
  */
-time: number, };
+time: number, 
+/**
+ * What produced the event; absent means a mouse.
+ */
+pointer?: PointerType, };

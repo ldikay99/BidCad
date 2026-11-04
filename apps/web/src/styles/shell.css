@@ -12,6 +12,21 @@ body {
   margin: 0;
 }
 
+/*
+ * Touch policy: the workbench owns its gestures (pinch, two-finger pan and long press on the canvas, whose
+ * own touch-action is none). No pull-to-refresh or scroll chaining out of the page, and no double-tap zoom
+ * on the chrome; pinching the page still zooms it outside the canvas.
+ */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+.shell-page .bidcad-root,
+.shell-page .bidcad-root > * {
+  touch-action: manipulation;
+}
+
 /* The workbench fills its parent, so the page gives it the whole viewport. */
 .shell-page {
   width: 100%;

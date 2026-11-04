@@ -130,7 +130,7 @@ fn run_id(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn z_at(s: &Session, p: Vec2) -> f64 {
     let Ok(d) = s.doc() else { return 0.0 };
     let elevation = d.header.f64("ELEVATION", 0.0);
-    let ap = s.pixel_size() * s.settings.pickbox.max(1.0) * 1.5;
+    let ap = s.pick_aperture();
     let space = s.space();
     crate::select::pick(d, &space, p, ap)
         .and_then(|h| d.entity(h))

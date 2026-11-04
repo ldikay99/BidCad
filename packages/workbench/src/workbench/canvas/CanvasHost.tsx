@@ -2,15 +2,17 @@ import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-
 import { useEffect, useId, useRef } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUiStore } from "../../state/ui.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
+import { NudgeSender, nudgeOf, TouchGestures, type TouchSample } from "./touch.ts";
 
 /** Canvases already transferred to a worker (an element can transfer its control only once). */
 const transferred = new WeakSet<HTMLCanvasElement>();
 
 function pointerEvent(kind: PointerKind, e: PointerEvent): EnginePointer {
-  return {
+  const event: EnginePointer = {
     kind,
     x: e.offsetX,
     y: e.offsetY,
@@ -18,6 +20,34 @@ function pointerEvent(kind: PointerKind, e: PointerEvent): EnginePointer {
     buttons: e.buttons,
     modifiers: modifiersOf(e),
     time: e.timeStamp,
+  };
+  // The engine widens its pick, grip and snap reach for fingers; a mouse is the default.
+  if (e.pointerType === "pen" || e.pointerType === "touch") event.pointer = e.pointerType;
+  return event;
+}
+
+function touchSample(e: PointerEvent): TouchSample {
+  return {
+    id: e.pointerId,
+    x: e.offsetX,
+    y: e.offsetY,
+    clientX: e.clientX,
+    clientY: e.clientY,
+    t: e.timeStamp,
+  };
+}
+
+/** A finger replayed as the primary mouse button. */
+function touchPointer(kind: PointerKind, at: TouchSample, button: number, buttons: number): EnginePointer {
+  return {
+    kind,
+    x: at.x,
+    y: at.y,
+    button,
+    buttons,
+    modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+    time: at.t,
+    pointer: "touch",
   };
 }
 
@@ -30,13 +60,16 @@ interface GestureEvent extends UIEvent {
  * The drawing canvas. Its control is transferred to the engine worker once (the worker renders; a new
  * element replaces it when a new engine needs one); this component only forwards raw input: pointer
  * moves coalesced per animation frame, presses and releases with buttons and modifiers, wheel and
- * pinch zoom, middle-button pan (the engine pans), the right button as Enter during a command. The DOM
- * cursor is hidden over the canvas: the renderer draws the crosshair. Keys pressed here are routed by
- * the workbench's focus model (typing goes to the command line).
+ * pinch zoom, middle-button pan (the engine pans), the right button as Enter during a command. Fingers
+ * go through `TouchGestures`: one finger is the primary button (its press held back until it moves or
+ * lifts), two fingers pinch-zoom and pan, a long press is the secondary button. The DOM cursor is hidden
+ * over the canvas: the renderer draws the crosshair. Keys pressed here are routed by the workbench's
+ * focus model (typing goes to the command line).
  */
 export function CanvasHost() {
   const { t } = useI18n();
   const session = useEngineSession();
+  const uiStore = useUiStore();
   const files = useFileActions();
   const status = useEngineState((s) => s.status);
   const failure = useEngineState((s) => s.failure);
@@ -102,7 +135,7 @@ export function CanvasHost() {
     };
   }, [session, status, epoch]);
 
-  // Pointer, wheel and pinch input.
+  // Pointer, touch, wheel and pinch input.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` replaces the <canvas> element behind the ref.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -111,6 +144,13 @@ export function CanvasHost() {
       pointer: (e) => session.send("input.pointer", e),
       wheel: (e) => session.send("input.wheel", e),
     });
+    // Pinch zoom and two-finger pan: a zoom about the canvas centre, then a pan, one pair at a time.
+    const nudges = new NudgeSender((n) =>
+      Promise.all([
+        n.factor === 1 ? null : session.send("view.zoom", { factor: n.factor }),
+        n.dx === 0 && n.dy === 0 ? null : session.send("view.pan", { dx: n.dx, dy: n.dy }),
+      ]),
+    );
     // The selection gesture of the primary button: windows are the engine's; a press held still and
     // then dragged draws a lasso (outlined here, selected by the engine on release).
     const gesture = new SelectionGesture();
@@ -132,10 +172,11 @@ export function CanvasHost() {
       const s = session.store.getState();
       return s.running === null || s.prompt?.accept.select === true;
     };
-    const onMove = (e: PointerEvent) => {
-      cursor.setState({ pointer: { x: e.offsetX, y: e.offsetY } });
-      if (gesture.pressed && (e.buttons & 1) !== 0) {
-        const step = gesture.move({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
+    // The primary button (mouse, pen, or one finger replayed as a button): selection gesture + engine.
+    const primaryMove = (p: EnginePointer) => {
+      cursor.setState({ pointer: { x: p.x, y: p.y } });
+      if (gesture.pressed && (p.buttons & 1) !== 0) {
+        const step = gesture.move({ x: p.x, y: p.y, t: p.time });
         if (step.kind === "lassoStart") {
           cursor.setState({ lasso: { points: step.points, crossing: false } });
           const accepted = session.beginLasso();
@@ -147,18 +188,67 @@ export function CanvasHost() {
           cursor.setState({ lasso: { points: step.points, crossing: step.crossing } });
         }
       }
-      forwarder.move(pointerEvent("move", e));
+      forwarder.move(p);
+    };
+    /** `held`: the press already rested for the lasso hold time (a finger's press is replayed late). */
+    const primaryDown = (p: EnginePointer, held: boolean) => {
+      cursor.setState({ pointer: { x: p.x, y: p.y } });
+      if (p.button === 0 && selecting()) {
+        gesture.down({ x: p.x, y: p.y, t: p.time });
+        stopHold();
+        if (held) gesture.hold();
+        else {
+          holdTimer = setTimeout(() => {
+            holdTimer = null;
+            gesture.hold();
+          }, LASSO_HOLD_MS);
+        }
+      }
+      forwarder.button(p);
+    };
+    const primaryUp = (p: EnginePointer) => {
+      if (p.button === 0 && gesture.pressed) {
+        const accepted = lassoAccepted;
+        const end = gesture.up({ x: p.x, y: p.y, t: p.time });
+        endLasso();
+        if (end.kind === "lasso" && accepted !== null) {
+          const shift = p.modifiers.shift;
+          void accepted.then((ok) => (ok ? session.lasso(end.points, end.crossing, shift) : undefined));
+        }
+      }
+      forwarder.button(p);
+    };
+    // A long press is the secondary button: the shortcut menu, or Enter during a command unless the
+    // right-click setting always shows the menu (the menu applies that setting to the event too).
+    const longPress = (at: TouchSample) => {
+      if (session.store.getState().running !== null && uiStore.getState().rightClick !== "menu") {
+        void session.submit("");
+        return;
+      }
+      const init = { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY, button: 2 };
+      canvas.dispatchEvent(
+        typeof PointerEvent === "function"
+          ? new PointerEvent("contextmenu", { ...init, pointerType: "touch", pointerId: at.id })
+          : new MouseEvent("contextmenu", init),
+      );
+    };
+    const touches = new TouchGestures({
+      press: (at, held) => primaryDown(touchPointer("down", at, 0, 1), held),
+      drag: (at) => primaryMove(touchPointer("move", at, -1, 1)),
+      release: (at) => primaryUp(touchPointer("up", at, 0, 0)),
+      abort: (at) => {
+        endLasso();
+        primaryUp(touchPointer("up", at, 0, 0));
+      },
+      pinch: (step) => nudges.push(nudgeOf(step, { width: canvas.clientWidth, height: canvas.clientHeight })),
+      longPress,
+    });
+
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") touches.move(touchSample(e));
+      else primaryMove(pointerEvent("move", e));
     };
     const onDown = (e: PointerEvent) => {
-      cursor.setState({ pointer: { x: e.offsetX, y: e.offsetY } });
-      if (e.button === 0 && selecting()) {
-        gesture.down({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
-        stopHold();
-        holdTimer = setTimeout(() => {
-          holdTimer = null;
-          gesture.hold();
-        }, LASSO_HOLD_MS);
-      }
       // No text selection, no middle-button autoscroll; keys pressed next are the canvas's.
       e.preventDefault();
       canvas.focus({ preventScroll: true });
@@ -167,22 +257,23 @@ export function CanvasHost() {
       } catch {
         // Capture is a convenience (drags that leave the canvas); input works without it.
       }
-      forwarder.button(pointerEvent("down", e));
+      // Fingers go through the touch gestures: a second finger must be able to cancel the first.
+      if (e.pointerType === "touch") {
+        if (e.isPrimary) touches.reset();
+        touches.down(touchSample(e));
+      } else primaryDown(pointerEvent("down", e), false);
     };
     const onUp = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      if (e.button === 0 && gesture.pressed) {
-        const accepted = lassoAccepted;
-        const end = gesture.up({ x: e.offsetX, y: e.offsetY, t: e.timeStamp });
-        endLasso();
-        if (end.kind === "lasso" && accepted !== null) {
-          const shift = e.shiftKey;
-          void accepted.then((ok) => (ok ? session.lasso(end.points, end.crossing, shift) : undefined));
-        }
-      }
-      forwarder.button(pointerEvent("up", e));
+      if (e.pointerType === "touch") touches.up(touchSample(e));
+      else primaryUp(pointerEvent("up", e));
     };
     const onCancel = (e: PointerEvent) => {
+      if (e.pointerType === "touch") {
+        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+        touches.cancel(touchSample(e));
+        return;
+      }
       endLasso();
       onUp(e);
     };
@@ -230,6 +321,8 @@ export function CanvasHost() {
     canvas.addEventListener("auxclick", block);
     return () => {
       forwarder.dispose();
+      touches.reset();
+      nudges.dispose();
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
@@ -242,7 +335,7 @@ export function CanvasHost() {
       canvas.removeEventListener("contextmenu", block);
       canvas.removeEventListener("auxclick", block);
     };
-  }, [session, epoch]);
+  }, [session, uiStore, epoch]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the canvas area is a drop target for drawing files (File > Open is the keyboard path).

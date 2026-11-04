@@ -1,10 +1,11 @@
 import type { Point, Prompt } from "@bidcad/engine-client";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useCursorState, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { DYNAMIC_INPUT_ATTRIBUTE } from "../shortcuts/useWorkbenchKeys.ts";
 import {
   acceptsDynamicInput,
+  BUBBLE_OFFSET,
   composeEntry,
   type DynContext,
   type DynField,
@@ -12,12 +13,10 @@ import {
   formatLive,
   liveValues,
   nextField,
+  placeBubble,
   separatorTarget,
   type Typed,
 } from "./model.ts";
-
-/** How far from the pointer (CSS px) the fields sit. */
-const OFFSET = 18;
 
 /**
  * Dynamic input (DYN, F12): beside the cursor while a command asks for a point it shows the prompt and
@@ -69,7 +68,23 @@ function DynamicFields({ ctx, prompt, showPrompt, pointer, cursor }: DynamicFiel
   const inputs = useRef(new Map<DynField, HTMLInputElement>());
   const typedRef = useRef<Typed>({});
   const listId = useId();
+  const boxRef = useRef<HTMLFieldSetElement>(null);
   const first = fields[0] ?? "x";
+
+  // Inside the canvas: flipped to the left of or above the pointer near the right or bottom edge. Measured
+  // after every render (the prompt, the options list and the values change the size), before paint.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const area = box?.offsetParent;
+    if (box === null || !(area instanceof HTMLElement)) return;
+    const at = placeBubble(
+      pointer,
+      { width: box.offsetWidth, height: box.offsetHeight },
+      { width: area.clientWidth, height: area.clientHeight },
+    );
+    box.style.left = `${at.x}px`;
+    box.style.top = `${at.y}px`;
+  });
 
   const update = (next: Typed) => {
     typedRef.current = next;
@@ -180,8 +195,9 @@ function DynamicFields({ ctx, prompt, showPrompt, pointer, cursor }: DynamicFiel
     <fieldset
       aria-label={t("Dynamic input")}
       data-testid="dynamic-input"
+      ref={boxRef}
       className="pointer-events-auto absolute z-(--bc-z-overlay) m-0 flex min-w-0 flex-col gap-1 border-0 p-0 font-mono text-xs"
-      style={{ left: pointer.x + OFFSET, top: pointer.y + OFFSET }}
+      style={{ left: pointer.x + BUBBLE_OFFSET, top: pointer.y + BUBBLE_OFFSET }}
     >
       {showPrompt ? (
         <div className="max-w-80 truncate rounded-sm border border-field-border bg-chrome-alt px-2 py-0.5 text-text shadow">

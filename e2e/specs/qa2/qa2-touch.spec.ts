@@ -1,20 +1,27 @@
 // QA-2 regression specs, touch input (docs/qa/qa-2-responsive.md). Multi-touch is driven through the browser's
-// touch events (CDP), so these run on Chromium only. Each asserts the EXPECTED behaviour and is tracked with
-// `bug(...)` = test.fixme until it is fixed (QA2_RUN_FIXME=1 runs them for real; they must fail until then).
+// touch events (CDP), so those specs run on Chromium only; single taps (Playwright's touchscreen) and the page
+// policy also run on WebKit (Firefox has no mobile emulation). Each asserts the EXPECTED behaviour; the ones
+// still open are tracked with `bug(...)` = test.fixme (QA2_RUN_FIXME=1 runs them for real).
 import { expect, type Page, test } from "@playwright/test";
 import { canvas, properties, screenPoint } from "../../support/canvas.ts";
 import { bug, newTouch, openAt, rectOf, viewState } from "../../support/qa2.ts";
 import { canvasHost, entities, history, typeCommand } from "../../support/workbench.ts";
 
 const TABLET = { width: 1024, height: 768 };
+/** Specs that put several fingers down at once, which only the Chromium protocol can emulate. */
+const MULTI_TOUCH = /^QA2-01[1-4] /;
 
 test.use({ hasTouch: true, isMobile: true });
-test.beforeEach(({ browserName }) => {
-  test.skip(browserName !== "chromium", "multi-touch input is emulated through the Chromium protocol");
+test.beforeEach(({ browserName }, testInfo) => {
+  test.skip(browserName === "firefox", "Firefox has no mobile (touch) emulation");
+  test.skip(
+    browserName !== "chromium" && MULTI_TOUCH.test(testInfo.title),
+    "multi-touch input is emulated through the Chromium protocol",
+  );
 });
 
-/** A 100-unit horizontal line, the view fitted to it, and the touch handle. */
-async function drawingWithLine(page: Page) {
+/** A 100-unit horizontal line, the view fitted to it. */
+async function drawLine(page: Page): Promise<void> {
   await openAt(page, TABLET);
   await typeCommand(page, "line 0,0 100,0 ");
   await page.keyboard.press("Escape");
@@ -23,6 +30,11 @@ async function drawingWithLine(page: Page) {
   const before = await overlays.getAttribute("data-view");
   await typeCommand(page, "zoom e");
   await expect(overlays).not.toHaveAttribute("data-view", before ?? "");
+}
+
+/** The line of `drawLine`, and the multi-touch handle. */
+async function drawingWithLine(page: Page) {
+  await drawLine(page);
   return newTouch(page);
 }
 
@@ -31,7 +43,7 @@ async function canvasCentre(page: Page): Promise<{ x: number; y: number }> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 3 };
 }
 
-bug("QA2-011 spreading two fingers on the canvas zooms in", async ({ page }) => {
+test("QA2-011 spreading two fingers on the canvas zooms in", async ({ page }) => {
   const touch = await drawingWithLine(page);
   const before = await viewState(page);
   const c = await canvasCentre(page);
@@ -51,7 +63,7 @@ bug("QA2-011 spreading two fingers on the canvas zooms in", async ({ page }) => 
   await touch.dispose();
 });
 
-bug("QA2-011 pinching two fingers together on the canvas zooms out", async ({ page }) => {
+test("QA2-011 pinching two fingers together on the canvas zooms out", async ({ page }) => {
   const touch = await drawingWithLine(page);
   const before = await viewState(page);
   const c = await canvasCentre(page);
@@ -70,7 +82,7 @@ bug("QA2-011 pinching two fingers together on the canvas zooms out", async ({ pa
   await touch.dispose();
 });
 
-bug("QA2-012 dragging two fingers on the canvas pans the drawing", async ({ page }) => {
+test("QA2-012 dragging two fingers on the canvas pans the drawing", async ({ page }) => {
   const touch = await drawingWithLine(page);
   const before = await viewState(page);
   const c = await canvasCentre(page);
@@ -90,7 +102,7 @@ bug("QA2-012 dragging two fingers on the canvas pans the drawing", async ({ page
   await touch.dispose();
 });
 
-bug("QA2-013 pressing and holding a finger on the canvas opens the shortcut menu", async ({ page }) => {
+test("QA2-013 pressing and holding a finger on the canvas opens the shortcut menu", async ({ page }) => {
   const touch = await drawingWithLine(page);
   const c = await canvasCentre(page);
   await touch.start([c]);
@@ -99,7 +111,7 @@ bug("QA2-013 pressing and holding a finger on the canvas opens the shortcut menu
   await touch.dispose();
 });
 
-bug("QA2-014 a second finger touching the canvas during LINE does not place a point", async ({ page }) => {
+test("QA2-014 a second finger touching the canvas during LINE does not place a point", async ({ page }) => {
   await openAt(page, TABLET);
   await typeCommand(page, "line 0,0");
   await expect(history(page)).toContainText("Specify first point: 0,0");
@@ -123,23 +135,21 @@ bug("QA2-014 a second finger touching the canvas during LINE does not place a po
   await touch.dispose();
 });
 
-bug("QA2-017 tapping 12 px away from a line selects it (finger-sized pick radius)", async ({ page }) => {
-  const touch = await drawingWithLine(page);
+test("QA2-017 tapping 12 px away from a line selects it (finger-sized pick radius)", async ({ page }) => {
+  await drawLine(page);
   const p = await screenPoint(page, 50, 0);
   await page.touchscreen.tap(p.x, p.y - 12);
   await expect(properties(page)).toContainText("1 object selected");
-  await touch.dispose();
 });
 
-bug("QA2-017 tapping 12 px away from a grip of the selected line starts the stretch", async ({ page }) => {
-  const touch = await drawingWithLine(page);
+test("QA2-017 tapping 12 px away from a grip of the selected line starts the stretch", async ({ page }) => {
+  await drawLine(page);
   const middle = await screenPoint(page, 50, 0);
   await page.touchscreen.tap(middle.x, middle.y);
   await expect(properties(page)).toContainText("1 object selected");
   const end = await screenPoint(page, 100, 0);
   await page.touchscreen.tap(end.x - 9, end.y - 9);
   await expect(page.getByRole("log", { name: "Command prompt" })).toContainText("STRETCH");
-  await touch.dispose();
 });
 
 bug("QA2-015 on a touch screen the main controls are at least 44 x 44 px", async ({ page }) => {
@@ -187,19 +197,18 @@ bug("QA2-016 on a touch screen no control or splitter is smaller than 24 px", as
   expect(tiny, "controls smaller than 24x24 on a touch screen").toEqual([]);
 });
 
-bug(
-  "QA2-021 the page opts out of pull-to-refresh and double-tap zoom so the workbench owns its gestures",
-  async ({ page }) => {
-    await openAt(page, TABLET);
-    const policy = await page.evaluate(() => {
-      const root = document.querySelector("header")?.parentElement;
-      return {
-        overscroll: getComputedStyle(document.documentElement).overscrollBehaviorY,
-        touchAction: root ? getComputedStyle(root).touchAction : "missing",
-      };
-    });
-    expect(policy.overscroll).toBe("none");
-    expect(policy.touchAction).toMatch(/manipulation|none|pan/);
-    await expect(canvas(page)).toHaveCSS("touch-action", "none");
-  },
-);
+test("QA2-021 the page opts out of pull-to-refresh and double-tap zoom so the workbench owns its gestures", async ({
+  page,
+}) => {
+  await openAt(page, TABLET);
+  const policy = await page.evaluate(() => {
+    const root = document.querySelector("header")?.parentElement;
+    return {
+      overscroll: getComputedStyle(document.documentElement).overscrollBehaviorY,
+      touchAction: root ? getComputedStyle(root).touchAction : "missing",
+    };
+  });
+  expect(policy.overscroll).toBe("none");
+  expect(policy.touchAction).toMatch(/manipulation|none|pan/);
+  await expect(canvas(page)).toHaveCSS("touch-action", "none");
+});

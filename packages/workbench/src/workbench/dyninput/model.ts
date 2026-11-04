@@ -116,3 +116,26 @@ export function separatorTarget(field: DynField, char: string): DynField | null 
   if (char === "<" && field === "distance") return "angle";
   return null;
 }
+
+/** Pixels between the pointer and the dynamic input fields. */
+export const BUBBLE_OFFSET = 18;
+/** Pixels the fields keep from the canvas edges. */
+const BUBBLE_MARGIN = 4;
+
+/**
+ * Where the dynamic input fields go (their top-left corner, CSS px in the canvas): below and to the
+ * right of the pointer; flipped to the left or above when they would cross the canvas's right or bottom
+ * edge, and kept inside the canvas when it is smaller than that.
+ */
+export function placeBubble(
+  pointer: Point,
+  bubble: { width: number; height: number },
+  area: { width: number; height: number },
+): Point {
+  const axis = (at: number, size: number, room: number) => {
+    let start = at + BUBBLE_OFFSET;
+    if (start + size > room - BUBBLE_MARGIN) start = at - BUBBLE_OFFSET - size;
+    return Math.max(BUBBLE_MARGIN, Math.min(start, room - size - BUBBLE_MARGIN));
+  };
+  return { x: axis(pointer.x, bubble.width, area.width), y: axis(pointer.y, bubble.height, area.height) };
+}

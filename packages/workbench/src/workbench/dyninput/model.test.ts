@@ -10,6 +10,7 @@ import {
   liveValues,
   nextField,
   normalizeDegrees,
+  placeBubble,
   separatorTarget,
 } from "./model.ts";
 
@@ -117,5 +118,25 @@ describe("dynamic input entries", () => {
     expect(isRawEntry("5'6\"")).toBe(false);
     expect(composeEntry(POLAR, { distance: "C" }, live)).toBe("C");
     expect(composeEntry(POINTER, { x: "@3,4" }, live)).toBe("@3,4");
+  });
+});
+
+describe("dynamic input placement", () => {
+  const bubble = { width: 200, height: 50 };
+  const area = { width: 800, height: 600 };
+
+  it("sits below and to the right of the pointer when there is room", () => {
+    expect(placeBubble({ x: 100, y: 100 }, bubble, area)).toEqual({ x: 118, y: 118 });
+  });
+
+  it("flips to the left near the right edge and above near the bottom edge", () => {
+    expect(placeBubble({ x: 788, y: 100 }, bubble, area)).toEqual({ x: 570, y: 118 });
+    expect(placeBubble({ x: 100, y: 590 }, bubble, area)).toEqual({ x: 118, y: 522 });
+  });
+
+  it("stays inside a canvas too small to flip in", () => {
+    expect(placeBubble({ x: 150, y: 30 }, bubble, { width: 300, height: 70 })).toEqual({ x: 4, y: 4 });
+    expect(placeBubble({ x: 250, y: 30 }, bubble, { width: 300, height: 600 })).toEqual({ x: 32, y: 48 });
+    expect(placeBubble({ x: 10, y: 10 }, bubble, { width: 100, height: 40 })).toEqual({ x: 4, y: 4 });
   });
 });

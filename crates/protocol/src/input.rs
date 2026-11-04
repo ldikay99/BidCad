@@ -40,6 +40,17 @@ pub enum PointerKind {
     Leave,
 }
 
+/// What produced a pointer event (DOM `pointerType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PointerType {
+    #[default]
+    Mouse,
+    Pen,
+    /// A finger: picks, grips and snaps reach further (a finger hides what it touches).
+    Touch,
+}
+
 /// A pointer event on the drawing canvas. The main thread coalesces moves to one per animation
 /// frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -65,6 +76,10 @@ pub struct PointerEvent {
     /// Event time in milliseconds on any steady clock (`performance.now()`), for tracking dwell.
     #[serde(default)]
     pub time: f64,
+    /// What produced the event; absent means a mouse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pointer: Option<PointerType>,
 }
 
 fn no_button() -> i16 {

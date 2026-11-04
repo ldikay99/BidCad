@@ -343,7 +343,7 @@ impl Session {
                     // Snap the point with this mode alone, within the aperture.
                     let prompt = self.current_prompt();
                     let space = self.space();
-                    let aperture = self.pixel_size() * self.settings.aperture.max(1.0);
+                    let aperture = self.snap_aperture().max(self.pixel_size());
                     let hatch = if self.settings.osnaphatch { mode::HATCH } else { 0 };
                     let base = prompt.as_ref().and_then(|q| q.base);
                     let deferred = prompt.as_ref().is_some_and(|q| q.deferred);

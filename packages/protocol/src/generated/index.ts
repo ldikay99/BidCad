@@ -61,6 +61,7 @@ export type * from "./Picker";
 export type * from "./Point";
 export type * from "./PointerEvent";
 export type * from "./PointerKind";
+export type * from "./PointerType";
 export type * from "./Prompt";
 export type * from "./PromptState";
 export type * from "./QueryEntitiesParams";

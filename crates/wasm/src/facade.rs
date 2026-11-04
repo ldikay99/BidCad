@@ -577,7 +577,7 @@ impl<R: Renderer> Facade<R> {
             base: prompt.as_ref().and_then(|p| p.base),
             deferred: prompt.as_ref().is_some_and(|p| p.deferred),
             corner: prompt.as_ref().is_some_and(|p| p.corner),
-            aperture: s.settings.aperture * px,
+            aperture: s.snap_aperture(),
             tol: TRACK_TOL_PX * px,
             now: e.time / 1000.0,
             shift: e.modifiers.shift,
@@ -678,6 +678,7 @@ impl<R: Renderer> Facade<R> {
         };
         self.session.cursor = world;
         self.session.ctrl_down = e.modifiers.ctrl;
+        self.session.touch_pointer = e.pointer == Some(p::PointerType::Touch);
         match e.kind {
             p::PointerKind::Leave => {
                 self.pan = None;
