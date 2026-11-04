@@ -6,14 +6,16 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-04 15:42 -05 · origin = main 0a56a4c (Q.16a, Q.16b, Q.18, Q.8b merged and pushed) · gates wait for load5 < 10-12 via scratchpad gate-when-quiet.sh (bounded)
+Last update: 2026-11-04 15:42 -05 · origin = main 0a56a4c (Q.16a, Q.16b, Q.18, Q.8b merged and pushed) · gates wait for load5 < 10-12 via ~/.cache/bidcad/work/orchestrator/gate-when-quiet.sh <all|stage> <load> (bounded)
 
 Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 tests (0 failed) but never exited (WebKit teardown hang); the orchestrator waits only on notifications, so nothing moved for ~7 h. Fix: gate.sh wraps Playwright in `timeout` (BIDCAD_E2E_TIMEOUT, default 150m), playwright.config has globalTimeout, and every background wait the orchestrator starts is wrapped in `timeout` so a notification always arrives.
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
 | a369a8324e81e8afe | performance-engineer (opus) | Q.15 performance budgets (perf/, scripts/perf.sh, docs/performance.md, e2e/perf; proposes gate.sh diff) | harness worktree | running |
-| ac51aa9324c0e88cc | wasm-bridge-engineer (opus) | Q.11d Firefox engine stays 'starting' > 30 s under load; startup status + retry UI; e2e dialog appearance waits | harness worktree | running |
+| acd033d4648dfe746 | cad-interaction-engineer (opus) | W1 / Q.3 command line: QA1-004 interactive entries, 008 HATCH input, 009 MTEXT engine+protocol, 013 readable names, 020 browser-safe shortcuts, 027 toggle feedback | harness worktree | running |
+
+Merged 16:17: Q.11d (7c0158c) progress-aware startup, status card + Retry; root cause = slow wasm compile under load (Firefox 1.5-2.5x Chromium), plus 4 real startup bugs fixed. Follow-ups: smoke/csp/pwa specs still use their own 30 s engine waits (move to waitForEngineReady); Q.15: start the wasm compile earlier, register the service worker after engine ready, shrink the 24 MB dev module.
 
 Next wave (from the 2026-11-04 QA1 audit; dispatch as slots free, max 2 build-heavy, disjoint ownership):
 - W1 cad-interaction-engineer (opus): QA1-004 interactive forms (layer.current, laymcur, layiso, limits, base, datalink, import, export), QA1-008 HATCH typed numbers, QA1-009 MTEXT editor engine+protocol, QA1-013 + start echo internal ids, QA1-020 Ctrl+N reserved (keymap/menus/help), QA1-027 toggle feedback. Owns crates/engine/src/{lib.rs,cmd/layer*,cmd/hatch.rs,cmd/draw.rs,cmd/help.rs,cmd/exchange.rs,cmd/blocks.rs,cmd/table/breaks.rs,cmd/inquiry*,mtext_edit.rs}, crates/protocol/**, workbench shortcuts/keymap.ts, menus/model.ts, contextmenu/model.ts, dialogs/runCommand.ts, dialogs/model.ts. Flip qa1-commands specs.
