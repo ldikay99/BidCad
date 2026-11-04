@@ -6,15 +6,14 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-04 00:10 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.4b, Q.10a, Q.10a-fix) · gate red only on load/timing tests · see TAREAS Q.11/Q.12
+Last update: 2026-11-04 01:50 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.4b, Q.10a, Q.10a-fix, Q.10c, Q.fx, Q.8a) · last full gate red only at 2 e2e robustness specs
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| — | cad-interaction-engineer (opus) | Q.10c touch input | merged 5cacf3e | done, awaiting gate |
-| ab4de6776c217c517 | test-engineer (sonnet) | Q.8a advanced sample drawings (tools/samples) | harness worktree | running |
-| ab36f4f9c622b94d4 | frontend-engineer (sonnet) | Q.fx (Q.11 a+b) deterministic recent order + shared lazy-dialog wait | harness worktree | running |
+| ae1cd8dac143fa54b | test-engineer (sonnet) | Q.11c e2e robustness (qa2-dialogs loading wait, fonts 304, interaction dragFrom) | harness worktree | running |
+| a620dbc16a21da897 | ui-designer (sonnet) | Q.13a/Q.14a ColorPicker, Tooltip, scrollbars, Combobox, no-native check in ui-kit | harness worktree | running |
 
-Queued (start when a build-heavy slot frees, load permitting): Q.13a ColorPicker + Q.14 own Tooltip/scrollbars/no-native components in ui-kit (ui-designer, sonnet, one agent); then Q.10b shell restructure + Q.13b swatch wiring + Q.14 replacements (frontend-engineer, sonnet); Q.15 performance budgets (performance-engineer, opus); then Q.1, Q.3, Q.2 rest, Q.5, Q.6, Q.8, Q.12, Phase 6. Rules to brief every agent with: R-37..R-42 (responsive, vision, interactive swatches, no native UI, fits the view, performance).
+Queued: after Q.11c merge → gate --from ts → push. Then Q.10b shell restructure + Q.13b swatch wiring + Q.14 replacements (frontend-engineer, sonnet); Q.15 performance budgets (performance-engineer, opus); then Q.1, Q.3, Q.2 rest, Q.5, Q.6, Q.8, Q.12, Phase 6. Rules to brief every agent with: R-37..R-42 (responsive, vision, interactive swatches, no native UI, fits the view, performance).
 Next after Q.fx: gate --from ts (wait for load < 9), push, tick Q.4/Q.7/Q.9; then Q.10b shell restructure (frontend-engineer, sonnet) using ui-kit Drawer/Sheet/useBreakpoint per docs/design/responsive.md.
 
 Follow-ups collected: frontend — New actions (Ctrl+N, tab +, context New) must send {locale} via `new` instead of doc.new {metric:true}; locale should come from the UI language setting, not only navigator.language; New drawing setup dialog (units, scale). rust-core — LUPREC 4 → 2; metric grid/snap 0.5 mm at 1:1. Q.3 — start echo shows dotted ids (ERASE.SELECTION). test — interaction.spec window-select flaky under load. i18n — memory/es.json source-product row. Owner may reword QA1-026 label "Decimal (alternate)".
