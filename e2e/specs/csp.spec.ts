@@ -3,6 +3,7 @@
 // support/csp-server.ts serves apps/web/dist with that header. No violation may be reported, either as a
 // console error or as a `securitypolicyviolation` event.
 import { expect, type Page, test } from "@playwright/test";
+import { isConsoleError } from "../support/console.ts";
 import { CSP } from "../support/csp.ts";
 
 const ORIGIN = `http://127.0.0.1:${process.env.BIDCAD_CSP_PORT ?? 47313}`;
@@ -18,7 +19,7 @@ async function watch(page: Page): Promise<{
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") problems.push(message.text());
+    if (isConsoleError(message)) problems.push(message.text());
   });
   await page.addInitScript(() => {
     const seen: string[] = [];

@@ -2,6 +2,7 @@
 // once a drawing whose text styles name a sans and a bold serif family is opened, fetches the bold
 // serif face it lacks; no console errors on the way.
 import { expect, test } from "@playwright/test";
+import { isConsoleError } from "../support/console.ts";
 import { entities, history, openWorkbench, typeCommand } from "../support/workbench.ts";
 
 /** A synthetic drawing: two text styles (a sans family, a bold serif face) and a TEXT in each. */
@@ -66,7 +67,7 @@ test("opens a drawing whose text uses a sans family and registers its fonts", as
   const fonts: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error") problems.push(m.text());
+    if (isConsoleError(m)) problems.push(m.text());
   });
   // A font counts as obtained when the response is a success: 200 from the network, or 304 when the browser
   // revalidated a cached copy (which one depends on the browser and on earlier runs, not on the app).

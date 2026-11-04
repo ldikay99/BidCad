@@ -3,6 +3,7 @@
 // saves it back as a download and re-opens it, and toggles ORTHO with F8.
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { isConsoleError } from "../support/console.ts";
 import {
   canvasHost,
   commandLine,
@@ -20,7 +21,7 @@ test("the production build loads the engine worker and its wasm", async ({ page 
   const loaded: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error") problems.push(m.text());
+    if (isConsoleError(m)) problems.push(m.text());
   });
   page.on("response", (r) => {
     if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);

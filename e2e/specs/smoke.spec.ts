@@ -1,6 +1,7 @@
 // Smoke test of the production bundle: the shell loads with its engine, the 11 menus exist, the theme
 // toggle works and persists, cross-origin isolation headers are served, and nothing logs errors.
 import { expect, test } from "@playwright/test";
+import { isConsoleError } from "../support/console.ts";
 
 const MENUS = [
   "File",
@@ -30,7 +31,7 @@ test("loads the workbench shell without console errors", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") problems.push(message.text());
+    if (isConsoleError(message)) problems.push(message.text());
   });
   await page.goto("/");
   await expect(page).toHaveTitle("BidCad");
