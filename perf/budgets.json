@@ -1,0 +1,484 @@
+{
+  "$comment": "BidCad performance budgets (REGLAS R-42). size: deterministic, checked by the gate (node perf/sizes.ts). timing: wall clock, judged by scripts/perf.sh only when the run starts below maxLoad and each measurement stays below maxLoadDuring (the suite's own browser adds 2-3 to the one-minute load average while it measures); SKIP-LOADED otherwise. memory: measured with the timings. budget is the regression limit (a ceiling, or a floor for direction min); target is the plan.md section 1 goal when it differs; baseline is the last recorded measurement with the load average it was taken at. Never raise a budget in the change that exceeds it. Method: docs/performance.md.",
+  "maxLoad": 4,
+  "maxLoadDuring": 8,
+  "metrics": [
+    {
+      "id": "size.wasm.raw",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Engine wasm (release, wasm-opt -O3) as shipped",
+      "budget": 13631488,
+      "tolerance": 0,
+      "baseline": {
+        "value": 12711510,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.wasm.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Engine wasm, gzip -9",
+      "budget": 5242880,
+      "tolerance": 0,
+      "baseline": {
+        "value": 4990893,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.wasm.brotli",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Engine wasm, brotli 11",
+      "budget": 3670016,
+      "tolerance": 0,
+      "baseline": {
+        "value": 3447974,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.js.initial.raw",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "JavaScript index.html loads before the app runs (entry + modulepreloads), minified",
+      "budget": 890880,
+      "tolerance": 0,
+      "baseline": {
+        "value": 849154,
+        "date": "2026-11-04",
+        "note": "4 files"
+      }
+    },
+    {
+      "id": "size.js.initial.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "The same, gzip -9 (what the network carries)",
+      "budget": 286720,
+      "tolerance": 0,
+      "baseline": {
+        "value": 272259,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.js.entry.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Entry chunk alone, gzip -9",
+      "budget": 194560,
+      "tolerance": 0,
+      "baseline": {
+        "value": 183740,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.js.worker.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Engine worker module (wasm glue included), gzip -9",
+      "budget": 20480,
+      "tolerance": 0,
+      "baseline": {
+        "value": 17241,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.js.lazy.max.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Largest lazily loaded chunk (a dialog), gzip -9",
+      "budget": 20480,
+      "tolerance": 0,
+      "baseline": {
+        "value": 17604,
+        "date": "2026-11-04",
+        "note": "DimStyleDialog"
+      }
+    },
+    {
+      "id": "size.js.total.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "All JavaScript of the build, gzip -9",
+      "budget": 450560,
+      "tolerance": 0,
+      "baseline": {
+        "value": 419360,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "size.css.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "All CSS of the build, gzip -9",
+      "budget": 12288,
+      "tolerance": 0,
+      "baseline": {
+        "value": 10293,
+        "date": "2026-11-04"
+      }
+    },
+    {
+      "id": "startup.interactive.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Cold start (fresh context, no service worker) to the engine ready in the workbench",
+      "budget": 600,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 378.1,
+        "date": "2026-11-04",
+        "load": 3.88,
+        "note": "median of 5"
+      }
+    },
+    {
+      "id": "startup.firstFrame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Cold start to the renderer's first drawn frame",
+      "budget": 700,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 448.2,
+        "date": "2026-11-04",
+        "load": 3.88,
+        "note": "median of 5; GPU ready at 461 ms; webgpu"
+      }
+    },
+    {
+      "id": "open.large.reply.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Generated 20 MB DXF: file chosen to the engine's answer",
+      "budget": 2400,
+      "tolerance": 0.25,
+      "target": 3000,
+      "baseline": {
+        "value": 1569,
+        "date": "2026-11-04",
+        "load": 3.97,
+        "note": "20.0 MB, 230078 entities; median of 3; handoff to the worker 69 ms"
+      }
+    },
+    {
+      "id": "open.large.frame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Generated 20 MB DXF: file chosen to the first frame that shows it",
+      "budget": 3200,
+      "tolerance": 0.25,
+      "target": 3000,
+      "baseline": {
+        "value": 2115,
+        "date": "2026-11-04",
+        "load": 3.97,
+        "note": "20.0 MB, 230078 entities; median of 3"
+      }
+    },
+    {
+      "id": "open.large.settled.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Generated 20 MB DXF: file chosen until neither thread was busy for 1.5 s (recovery snapshot, index builds)",
+      "budget": 3200,
+      "tolerance": 0.25,
+      "target": 3000,
+      "baseline": {
+        "value": 2115,
+        "date": "2026-11-04",
+        "load": 3.97,
+        "note": "until neither thread was busy for 1.5 s (recovery snapshot and index builds included)"
+      }
+    },
+    {
+      "id": "zoom.frame.p95.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Worker frame time (95th percentile) while wheel-zooming the 20 MB drawing in and out",
+      "budget": 16,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 0.6,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "70 frames, p50 0.4, max 0.9"
+      }
+    },
+    {
+      "id": "pan.frame.p95.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Worker frame time (95th percentile) while panning the 20 MB drawing",
+      "budget": 16,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 0.9,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "90 frames, p50 0.4, max 1.0"
+      }
+    },
+    {
+      "id": "pan.framesPerMove",
+      "kind": "timing",
+      "unit": "ratio",
+      "description": "Panning the 20 MB drawing: share of pointer moves that got a drawn frame of their own (1 = every move shown)",
+      "budget": 0.8,
+      "direction": "min",
+      "tolerance": 0.25,
+      "target": 1,
+      "baseline": {
+        "value": 1,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "90 frames for 90 moves, 30.0 fps at the driver's pace"
+      }
+    },
+    {
+      "id": "pan.mainThread.longFrame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Longest main-thread animation frame of 50 ms or more while panning (0: none)",
+      "budget": 0,
+      "tolerance": 0.25,
+      "target": 8,
+      "baseline": {
+        "value": 0,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "0 long animation frames"
+      }
+    },
+    {
+      "id": "zoom.worker.longestTask.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Longest engine-worker task while wheel-zooming the 20 MB drawing (input waits that long)",
+      "budget": 50,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 0,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "none of 20 ms or more"
+      }
+    },
+    {
+      "id": "pan.worker.longestTask.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Longest engine-worker task while panning the 20 MB drawing (input waits that long)",
+      "budget": 50,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 0,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "none of 20 ms or more"
+      }
+    },
+    {
+      "id": "zoom.rest.longestTask.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Longest engine-worker task once the view rests after zooming in 4 steps on the 20 MB drawing (the rebuild for the new zoom band)",
+      "budget": 900,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 594.3,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "after zooming in 4 steps; 1 tasks of 20 ms or more; longest in requestAnimationFrame"
+      }
+    },
+    {
+      "id": "cmd.line.frame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "LINE on the 20 MB drawing: Enter of a point to the frame that shows the segment",
+      "budget": 720,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": {
+        "value": 475.4,
+        "date": "2026-11-04",
+        "load": 3.28,
+        "note": "median of 7 segments; reply 1.3 ms"
+      }
+    },
+    {
+      "id": "cmd.erase10k.frame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "ERASE of 10k entities: Enter to the frame that shows the empty drawing",
+      "budget": 300,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 193.8,
+        "date": "2026-11-04",
+        "load": 3.01,
+        "note": "median of 3; reply 195/4 ms, reply 191/4 ms, reply 156/4 ms"
+      }
+    },
+    {
+      "id": "cmd.undo10k.frame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "UNDO of that erase: Enter to the frame that shows the 10k entities again",
+      "budget": 75,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 46.6,
+        "date": "2026-11-04",
+        "load": 3.01,
+        "note": "median of 3"
+      }
+    },
+    {
+      "id": "ui.colorPicker.open.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Click on a layer's colour swatch to the picker painted (median of later opens)",
+      "budget": 40,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 27.4,
+        "date": "2026-11-04",
+        "load": 3.88,
+        "note": "first 79.9 ms"
+      }
+    },
+    {
+      "id": "ui.layerManager.first.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Format > Layers to the Layer Properties Manager painted, first open (loads its chunk)",
+      "budget": 120,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 67.1,
+        "date": "2026-11-04",
+        "load": 3.88,
+        "note": "first opening; its chunk was fetched in 16 ms"
+      }
+    },
+    {
+      "id": "ui.layerManager.open.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "The same, later opens (median)",
+      "budget": 80,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 47.8,
+        "date": "2026-11-04",
+        "load": 3.88,
+        "note": "median of 6"
+      }
+    },
+    {
+      "id": "bench.dxf_read_large.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: read a ~20 MB DXF written by BidCad (90k entities), native",
+      "budget": 950,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 635.9,
+        "date": "2026-11-04",
+        "load": 3.81
+      }
+    },
+    {
+      "id": "bench.render_build_100k.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: display list of 100k entities at zoom extents, native",
+      "budget": 75,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 47.1,
+        "date": "2026-11-04",
+        "load": 3.81
+      }
+    },
+    {
+      "id": "bench.osnap_100k_x100.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: 100 object snap queries on 100k entities, native",
+      "budget": 4.5,
+      "tolerance": 0.25,
+      "baseline": {
+        "value": 2.6,
+        "date": "2026-11-04",
+        "load": 3.81
+      }
+    },
+    {
+      "id": "memory.jsHeap.idle.bytes",
+      "kind": "memory",
+      "unit": "bytes",
+      "description": "Main-thread JS heap of the idle workbench (after GC)",
+      "budget": 10485760,
+      "tolerance": 0.1,
+      "baseline": {
+        "value": 6958780,
+        "date": "2026-11-04",
+        "load": 3.88
+      }
+    },
+    {
+      "id": "memory.wasm.idle.bytes",
+      "kind": "memory",
+      "unit": "bytes",
+      "description": "Engine wasm linear memory of the idle workbench",
+      "budget": 6291456,
+      "tolerance": 0.1,
+      "baseline": {
+        "value": 4063232,
+        "date": "2026-11-04",
+        "load": 3.88
+      }
+    },
+    {
+      "id": "memory.jsHeap.large.bytes",
+      "kind": "memory",
+      "unit": "bytes",
+      "description": "Main-thread JS heap with the 20 MB drawing open (after GC)",
+      "budget": 10485760,
+      "tolerance": 0.1,
+      "baseline": {
+        "value": 7708264,
+        "date": "2026-11-04",
+        "load": 3.97
+      }
+    },
+    {
+      "id": "memory.wasm.large.bytes",
+      "kind": "memory",
+      "unit": "bytes",
+      "description": "Engine wasm linear memory with the 20 MB drawing open (high-water mark)",
+      "budget": 671088640,
+      "tolerance": 0.1,
+      "baseline": {
+        "value": 604635136,
+        "date": "2026-11-04",
+        "load": 3.97
+      }
+    }
+  ]
+}

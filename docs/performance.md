@@ -1,0 +1,198 @@
+# Performance
+
+Performance is a top priority (REGLAS R-42): every change keeps or improves interaction latency, frame rate,
+load time and memory, and a regression is a defect. This page describes how BidCad measures that, the budgets
+it enforces, and the numbers measured so far.
+
+The product goals (plan.md §1) are: cursor to snapped preview on screen within one frame (16 ms) for drawings
+up to 100k entities; a 20 MB DXF open in 3 s or less on a mid-range laptop; the UI main thread never blocked
+for more than 8 ms.
+
+## What is measured
+
+Every metric lives in [`perf/budgets.json`](../perf/budgets.json) with its budget, the plan goal when it
+differs (`target`), and the last recorded baseline with the load average it was measured at.
+
+| Group | Metric | How |
+|---|---|---|
+| Size (deterministic) | engine wasm raw / gzip / brotli; JavaScript loaded before the app runs (raw, gzip); entry chunk; engine worker module; largest lazy chunk; all JavaScript; all CSS | `perf/sizes.ts` reads `apps/web/dist`: `index.html` names the entry and its modulepreloads ("initial"), the `worker-*` chunk is the engine worker (wasm glue included), everything else is lazy. gzip level 9, brotli quality 11. Every chunk is listed. |
+| Start | cold start to an interactive workbench (engine ready); cold start to the first frame the renderer drew | 5 cold loads, each in a fresh browser context without the service worker; median |
+| Large drawing | open a generated 20 MB DXF (about 230k entities): to the engine's answer, to the first frame showing it, and until it is settled (neither thread busy for 1.5 s: the crash-recovery snapshot and index builds that follow the first frame) | 3 opens in fresh pages; median. The handoff from the main thread to the worker is printed with it |
+| Frames | on the settled 20 MB drawing: worker frame time (95th percentile) while wheel-zooming in and out and while panning with the middle button; the longest worker task during each (input waits that long); the share of pan moves that got a frame of their own; the longest main-thread animation frame of 50 ms or more while panning | input paced at one event per displayed page frame (the driver's pace, about 30 per second, so frames per second would measure the driver) |
+| Commands | LINE on the 20 MB drawing (Enter of a point to the frame that shows the segment); ERASE of 10k entities; UNDO of it | median of 7 segments / 3 runs |
+| Interface | colour picker open (click on a layer swatch to painted); Layer Properties Manager first open and later opens | in-page timing, click to the second painted frame after the dialog is in the document with its content |
+| Memory | main-thread JS heap (after a forced GC) and engine wasm linear memory, idle and with the 20 MB drawing open | DevTools protocol `Performance.getMetrics`; the engine's own `heapBytes` |
+| Engine hot paths | read a ~20 MB DXF written by BidCad; display list of 100k entities at zoom extents; 100 object snap queries on 100k entities | criterion (`crates/engine/benches/hot_paths.rs`), native release build |
+
+The 10k- and 230k-entity drawings are generated on the fly by [`perf/gen-dxf.ts`](../perf/gen-dxf.ts) from a
+fixed seed (same seed and size, byte-identical file): lines, circles, arcs, polylines with bulges, text and
+block references over eight layers, at constant density. Nothing large is committed. To write one to disk:
+`node perf/gen-dxf.ts --out <file> [--mb 20 | --entities 10000] [--seed n]`.
+
+## How the browser measurements work
+
+The Playwright specs in [`e2e/perf/`](../e2e/perf) run against the production build served by the preview
+server, with their own config (`e2e/perf/perf.config.ts`, port 47318 by default) so the gate's E2E run never
+sees them. A probe (`e2e/perf/probe.ts`) only observes; nothing in the app changes:
+
+- In the page (init script): canvas-host attribute changes (engine ready, revision, entity count), key
+  presses, file-input changes, every message from the engine worker, and long animation frames with the
+  scripts that caused them.
+- In the engine worker (prepended to the worker module through a route): every task the worker runs
+  (animation frame, timer, message) is wrapped; the first WebGL draw/clear or WebGPU submit inside a task
+  opens a "drawn frame" record from the task's start to its end. Requests (method, id) and the worker's
+  replies are stamped too, so a step is timed from the user's input to the worker starting it, to its
+  answer, and to the end of the first frame drawn once the answer was ready.
+
+Both sides stamp `performance.timeOrigin + performance.now()`, so page and worker times compare directly.
+
+The renderer runs on the machine's GPU (Chromium flags `--use-angle=vulkan --enable-features=Vulkan
+--ignore-gpu-blocklist`; the first-frame metric prints the adapter in use). Headless Chromium otherwise
+rasterises in software, which turns each frame of a large drawing into seconds of CPU work and measures
+the emulator instead of BidCad. `BIDCAD_PERF_GPU=software` keeps the software path for machines without a
+usable GPU; baselines from such a run are not comparable.
+
+Unit tests keep only **structural** guards (element counts, DOM mutations per action, render counts), never
+wall-clock budgets: the colour picker's former "mount < 40 ms" unit assertion is `ui.colorPicker.open.ms`
+here, measured on the production build.
+
+## Running it
+
+```bash
+bash scripts/perf.sh                 # release engine + web build, sizes, then timings on a quiet machine
+bash scripts/perf.sh --sizes-only    # the deterministic size budgets only (what the gate runs)
+bash scripts/perf.sh --no-build      # reuse apps/web/dist and the engine wasm already built
+bash scripts/perf.sh --record        # store the measured values as the new baselines
+```
+
+Other options: `--no-e2e`, `--no-bench`, `--wait <minutes>` (default 20), `--keep` (keep the scratch
+directory). Environment: `CARGO_TARGET_DIR` (default `~/.cache/bidcad/targets/perf`),
+`BIDCAD_PREVIEW_PORT` (default 47318), `BIDCAD_PERF_RUNS` (fewer repetitions for a quick diagnostic run;
+never for baselines), `BIDCAD_PERF_GPU=software`.
+
+Steps: (1) `cargo xtask wasm` (release engine) and `pnpm --filter web build`, at the lowest CPU/IO priority;
+(2) `node perf/sizes.ts` — hard PASS/FAIL; (3) build the criterion benchmarks; (4) wait, bounded, for the
+one-minute load average to fall below `maxLoad` (4); (5) the Playwright specs, then (waiting for quiet
+again) the benchmarks, at normal priority; (6) `node perf/compare.ts` judges every timing and memory
+metric. Each metric prints `PASS`, `FAIL` or `SKIP-LOADED` (the machine was busy: neither a pass nor a
+failure) with its value, budget, baseline and the load it was measured at. Exit code 1 means a budget
+failed. Scratch files go to `~/.cache/bidcad/work/perf-<pid>` and are deleted at the end.
+
+The load rule has two limits. A run only **starts** its timings below `maxLoad` (4). Each measurement then
+records the load average when it began and is judged only below `maxLoadDuring` (8): the suite's own
+browser (GPU, renderer and worker processes) and preview server add 2-3 to the one-minute average while it
+measures, so a single limit of 4 would skip almost every measurement, while a machine that becomes busy
+in the middle of a run still yields `SKIP-LOADED` rather than a false failure. Memory metrics do not
+depend on the load and are always judged.
+
+Sizes of a development engine (test hooks, no wasm-opt) mean nothing: `perf/sizes.ts` detects it and prints
+`SKIP-DEV` for the wasm rows instead of judging them.
+
+## Budgets and how to change them
+
+- `budget` is the regression limit: a ceiling (or a floor for `direction: "min"`, the share of pan moves drawn).
+  Sizes have no tolerance; timings have 25 % (`tolerance`) on top of the budget because a shared machine is
+  noisy even below the load limit; memory 10 %.
+- Timing budgets sit above the baseline with headroom; where the baseline misses the plan goal, `target`
+  keeps the goal visible and the gap is a follow-up, not a reason to loosen the budget.
+- A budget is never raised in the change that exceeds it. Raising one needs the orchestrator's approval and
+  a reason in the commit (and an ADR when it is a design trade-off).
+- Baselines are recorded with `--record` from a run that started on a quiet machine (load below 4); the
+  load at each measurement (which includes the suite's own processes) is stored next to each value. Record again after a deliberate improvement so the next regression is caught early.
+
+## Gate
+
+The size budgets are deterministic, so the gate checks them as a hard step right after the web build
+(`node perf/sizes.ts --quiet`, exit 1 on any size over budget). For the wasm rows to be judged the build
+must contain the release engine (`cargo xtask wasm`); with the development engine they print `SKIP-DEV`.
+Timings are never part of the gate: they need a quiet machine and run in `scripts/perf.sh`.
+
+## Baseline
+
+Recorded on 2026-11-04 on the reference machine (8 cores, 16 GB RAM, AMD Radeon RX 560 through WebGPU on
+Vulkan, Chromium headless shell 1248), production build with the release engine, from a run that started
+at load 3.96; the load column is the one-minute load average when each measurement began. Sizes in KB and MB
+are 1024 and 1024² bytes. Every metric passed its budget.
+
+| Metric | Baseline | Budget | Goal | Load |
+|---|---:|---:|---:|---:|
+| `size.wasm.raw` | 12.12 MB | ≤ 13.00 MB |  | n/a |
+| `size.wasm.gzip` | 4.76 MB | ≤ 5.00 MB |  | n/a |
+| `size.wasm.brotli` | 3.29 MB | ≤ 3.50 MB |  | n/a |
+| `size.js.initial.raw` | 829.3 KB | ≤ 870.0 KB |  | n/a |
+| `size.js.initial.gzip` | 265.9 KB | ≤ 280.0 KB |  | n/a |
+| `size.js.entry.gzip` | 179.4 KB | ≤ 190.0 KB |  | n/a |
+| `size.js.worker.gzip` | 16.8 KB | ≤ 20.0 KB |  | n/a |
+| `size.js.lazy.max.gzip` | 17.2 KB | ≤ 20.0 KB |  | n/a |
+| `size.js.total.gzip` | 409.5 KB | ≤ 440.0 KB |  | n/a |
+| `size.css.gzip` | 10.1 KB | ≤ 12.0 KB |  | n/a |
+| `startup.interactive.ms` | 378.1 ms | ≤ 600 ms |  | 3.88 |
+| `startup.firstFrame.ms` | 448.2 ms | ≤ 700 ms |  | 3.88 |
+| `open.large.reply.ms` | 1569 ms | ≤ 2400 ms | 3000 ms | 3.97 |
+| `open.large.frame.ms` | 2115 ms | ≤ 3200 ms | 3000 ms | 3.97 |
+| `open.large.settled.ms` | 2115 ms | ≤ 3200 ms | 3000 ms | 3.97 |
+| `zoom.frame.p95.ms` | 0.6 ms | ≤ 16 ms | 16 ms | 3.28 |
+| `pan.frame.p95.ms` | 0.9 ms | ≤ 16 ms | 16 ms | 3.28 |
+| `pan.framesPerMove` | 1.00 | ≥ 0.80 | 1.00 | 3.28 |
+| `pan.mainThread.longFrame.ms` | 0 ms | ≤ 0 ms | 8 ms | 3.28 |
+| `zoom.worker.longestTask.ms` | 0 ms | ≤ 50 ms | 16 ms | 3.28 |
+| `pan.worker.longestTask.ms` | 0 ms | ≤ 50 ms | 16 ms | 3.28 |
+| `zoom.rest.longestTask.ms` | 594.3 ms | ≤ 900 ms | 16 ms | 3.28 |
+| `cmd.line.frame.ms` | 475.4 ms | ≤ 720 ms | 16 ms | 3.28 |
+| `cmd.erase10k.frame.ms` | 193.8 ms | ≤ 300 ms |  | 3.01 |
+| `cmd.undo10k.frame.ms` | 46.6 ms | ≤ 75 ms |  | 3.01 |
+| `ui.colorPicker.open.ms` | 27.4 ms | ≤ 40 ms |  | 3.88 |
+| `ui.layerManager.first.ms` | 67.1 ms | ≤ 120 ms |  | 3.88 |
+| `ui.layerManager.open.ms` | 47.8 ms | ≤ 80 ms |  | 3.88 |
+| `bench.dxf_read_large.ms` | 635.9 ms | ≤ 950 ms |  | 3.81 |
+| `bench.render_build_100k.ms` | 47.1 ms | ≤ 75 ms |  | 3.81 |
+| `bench.osnap_100k_x100.ms` | 2.6 ms | ≤ 4.5 ms |  | 3.81 |
+| `memory.jsHeap.idle.bytes` | 6.64 MB | ≤ 10.00 MB |  | 3.88 |
+| `memory.wasm.idle.bytes` | 3.88 MB | ≤ 6.00 MB |  | 3.88 |
+| `memory.jsHeap.large.bytes` | 7.35 MB | ≤ 10.00 MB |  | 3.97 |
+| `memory.wasm.large.bytes` | 576.63 MB | ≤ 640.00 MB |  | 3.97 |
+
+Read with the goals: interaction on the settled drawing is far inside one frame (worker frames under 1 ms at
+the 95th percentile, every pan move drawn, no long task, no long main-thread frame), the open of the 20 MB
+drawing meets the 3 s goal on this machine with little margin, and the rows whose goal is 16 ms but whose
+baseline is hundreds of milliseconds (`cmd.line.frame.ms`, `zoom.rest.longestTask.ms`) are the work left:
+see the findings below.
+
+## Findings
+
+Ranked by their effect on what a person feels.
+
+1. **Every edit rebuilds the whole drawing's display list, synchronously.** Drawing one LINE segment on the
+   230k-entity drawing takes about 0.5 s from Enter to the frame that shows it (the engine answers in 1-2 ms;
+   the rest is the display-list build over every entity inside one worker frame); the goal is one frame.
+   Fix: incremental rebuilds per `EntityStore` chunk keyed by its revision, and time slicing (plan §5.4;
+   `crates/render-gpu/src/scene.rs`, `ensure_list`).
+2. **A zoom band change rebuilds the whole list in one worker task.** Once the view rests after zooming,
+   the worker is busy for about 0.6 s (`zoom.rest.longestTask.ms`) and input waits. Fix: build it in the
+   background in slices and swap when done, keeping the scaled old list on screen.
+3. **The crash-recovery snapshot right after an open can stall both threads for seconds.** After an open the
+   client may ask the worker for `doc.snapshot` (serialising every drawing) and write it to IndexedDB; on
+   the 230k drawing some loaded runs showed 1.7-3.8 s of main-thread long animation frames in
+   `IDBRequest.onsuccess` with no frame drawn meanwhile (the quiet baseline run did not hit it: it depends on
+   when the snapshot is triggered). `open.large.settled.ms` catches it. Fix: no snapshot right after an open
+   (the opened bytes are already journaled), snapshots in slices or in another worker, never on the
+   interaction path (`packages/engine-client/src/client.ts`).
+4. **The 20 MB open meets the 3 s goal with little margin** (2.1 s here; 3.0-3.5 s on the loaded machine):
+   about 1.5 s parsing in the worker and 0.5 s for the first display list. Fix: faster parsing, and the first
+   list built in slices with the drawing shown progressively.
+5. **The engine takes about 577 MB of wasm memory for the 20 MB drawing** (about 29 times the file), and
+   wasm memory never shrinks. Fix: a leaner entity representation, parse buffers freed early.
+6. **ERASE of 10k entities** takes about 0.2 s in the worker before it answers. Fix: profile the erase path
+   (selection, undo record, spatial index updates).
+7. **Initial JavaScript is 266 KB gzip** (React DOM about 199 KB minified, the router and query libraries
+   about 95 KB). Dialogs, the Spanish catalog and the engine are already separate chunks; check whether the
+   standalone shell needs the router before the workbench shows.
+8. **The release engine is 12.1 MB raw / 3.3 MB brotli**, above the provisional 12 MB raw ceiling of the wasm
+   bridge notes and under their 3.5 MB brotli one; find the largest functions before it grows.
+
+Fixed with this suite: a dialog's **first opening** took about 380 ms although its code arrived in about
+20 ms. A lazily loaded component suspends on its first render even when its module is ready; React commits
+the Suspense fallback and then holds the content back for its reveal throttle. Dialog modules now load in
+idle time once the engine is up (production builds, not when the browser asks to save data) and render
+without suspending once loaded (`packages/workbench/src/workbench/dialogs/preload.ts`): the Layer Properties
+Manager's first opening went from about 380 ms to about 70-85 ms, close to its later openings.

@@ -1,107 +1,155 @@
-import { lazy, Suspense } from "react";
+import { Suspense, useEffect } from "react";
+import { useEngineState } from "../../engine/index.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { useCurrentDialog, useDialogs } from "./DialogsProvider.tsx";
+import { preloadAllowed, preloadable, preloadWhenIdle } from "./preload.ts";
 
 /*
- * Every dialog is its own chunk: it loads when it is first opened, never with the workbench shell.
+ * Every dialog is its own chunk, never part of the workbench shell. A production build loads them in idle
+ * time once the engine is up (most used first), so even a dialog's first opening shows it at once; until
+ * then (or when the browser saves data) a dialog loads when it is first opened.
  */
-const OptionsDialog = lazy(() =>
+const OptionsDialog = preloadable(() =>
   import("./options/OptionsDialog.tsx").then((m) => ({ default: m.OptionsDialog })),
 );
-const DraftingSettingsDialog = lazy(() =>
+const DraftingSettingsDialog = preloadable(() =>
   import("./drafting/DraftingSettingsDialog.tsx").then((m) => ({ default: m.DraftingSettingsDialog })),
 );
-const UnitsDialog = lazy(() => import("./units/UnitsDialog.tsx").then((m) => ({ default: m.UnitsDialog })));
-const LayerManagerDialog = lazy(() =>
+const UnitsDialog = preloadable(() =>
+  import("./units/UnitsDialog.tsx").then((m) => ({ default: m.UnitsDialog })),
+);
+const LayerManagerDialog = preloadable(() =>
   import("./layers/LayerManagerDialog.tsx").then((m) => ({ default: m.LayerManagerDialog })),
 );
-const LinetypeManagerDialog = lazy(() =>
+const LinetypeManagerDialog = preloadable(() =>
   import("./linetypes/LinetypeManagerDialog.tsx").then((m) => ({ default: m.LinetypeManagerDialog })),
 );
-const TextStyleDialog = lazy(() =>
+const TextStyleDialog = preloadable(() =>
   import("./textstyle/TextStyleDialog.tsx").then((m) => ({ default: m.TextStyleDialog })),
 );
-const DimStyleDialog = lazy(() =>
+const DimStyleDialog = preloadable(() =>
   import("./dimstyle/DimStyleDialog.tsx").then((m) => ({ default: m.DimStyleDialog })),
 );
-const PointStyleDialog = lazy(() =>
+const PointStyleDialog = preloadable(() =>
   import("./pointstyle/PointStyleDialog.tsx").then((m) => ({ default: m.PointStyleDialog })),
 );
-const CurrentColorDialog = lazy(() =>
+const CurrentColorDialog = preloadable(() =>
   import("./pickers/CurrentPropertyDialogs.tsx").then((m) => ({ default: m.CurrentColorDialog })),
 );
-const CurrentLineweightDialog = lazy(() =>
+const CurrentLineweightDialog = preloadable(() =>
   import("./pickers/CurrentPropertyDialogs.tsx").then((m) => ({ default: m.CurrentLineweightDialog })),
 );
 
-const HatchDialog = lazy(() => import("./hatch/HatchDialog.tsx").then((m) => ({ default: m.HatchDialog })));
-const InsertBlockDialog = lazy(() =>
+const HatchDialog = preloadable(() =>
+  import("./hatch/HatchDialog.tsx").then((m) => ({ default: m.HatchDialog })),
+);
+const InsertBlockDialog = preloadable(() =>
   import("./blocks/InsertBlockDialog.tsx").then((m) => ({ default: m.InsertBlockDialog })),
 );
-const AttributeManagerDialog = lazy(() =>
+const AttributeManagerDialog = preloadable(() =>
   import("./blocks/AttributeManagerDialog.tsx").then((m) => ({ default: m.AttributeManagerDialog })),
 );
-const EditAttributesDialog = lazy(() =>
+const EditAttributesDialog = preloadable(() =>
   import("./blocks/EditAttributesDialog.tsx").then((m) => ({ default: m.EditAttributesDialog })),
 );
-const InsertTableDialog = lazy(() =>
+const InsertTableDialog = preloadable(() =>
   import("./tables/InsertTableDialog.tsx").then((m) => ({ default: m.InsertTableDialog })),
 );
-const TableStyleDialog = lazy(() =>
+const TableStyleDialog = preloadable(() =>
   import("./tables/TableStyleDialog.tsx").then((m) => ({ default: m.TableStyleDialog })),
 );
-const MLeaderStyleDialog = lazy(() =>
+const MLeaderStyleDialog = preloadable(() =>
   import("./mleaderstyle/MLeaderStyleDialog.tsx").then((m) => ({ default: m.MLeaderStyleDialog })),
 );
-const QuickSelectDialog = lazy(() =>
+const QuickSelectDialog = preloadable(() =>
   import("./qselect/QuickSelectDialog.tsx").then((m) => ({ default: m.QuickSelectDialog })),
 );
-const FindDialog = lazy(() => import("./find/FindDialog.tsx").then((m) => ({ default: m.FindDialog })));
-const AliasesDialog = lazy(() =>
+const FindDialog = preloadable(() =>
+  import("./find/FindDialog.tsx").then((m) => ({ default: m.FindDialog })),
+);
+const AliasesDialog = preloadable(() =>
   import("./aliases/AliasesDialog.tsx").then((m) => ({ default: m.AliasesDialog })),
 );
-const KeyboardShortcutsDialog = lazy(() =>
+const KeyboardShortcutsDialog = preloadable(() =>
   import("./shortcuts/KeyboardShortcutsDialog.tsx").then((m) => ({ default: m.KeyboardShortcutsDialog })),
 );
 
-const AboutDialog = lazy(() => import("./help/AboutDialog.tsx").then((m) => ({ default: m.AboutDialog })));
-const CommandReferenceDialog = lazy(() =>
+const AboutDialog = preloadable(() =>
+  import("./help/AboutDialog.tsx").then((m) => ({ default: m.AboutDialog })),
+);
+const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
+
+/** Every dialog, most used first (the order they load in idle time). */
+const PRELOAD = [
+  LayerManagerDialog,
+  OptionsDialog,
+  DraftingSettingsDialog,
+  CurrentColorDialog,
+  CurrentLineweightDialog,
+  UnitsDialog,
+  TextStyleDialog,
+  DimStyleDialog,
+  HatchDialog,
+  InsertBlockDialog,
+  LinetypeManagerDialog,
+  PointStyleDialog,
+  QuickSelectDialog,
+  FindDialog,
+  AttributeManagerDialog,
+  EditAttributesDialog,
+  InsertTableDialog,
+  TableStyleDialog,
+  MLeaderStyleDialog,
+  AliasesDialog,
+  KeyboardShortcutsDialog,
+  AboutDialog,
+  CommandReferenceDialog,
+];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
   const { close } = useDialogs();
+  const engineReady = useEngineState((s) => s.status === "ready");
+  useEffect(() => {
+    if (!engineReady || !import.meta.env.PROD || !preloadAllowed()) return;
+    return preloadWhenIdle(PRELOAD);
+  }, [engineReady]);
   if (request === null) return null;
   const tab = request.tab;
   return (
     <ErrorBoundary>
       <Suspense fallback={null}>
-        {request.kind === "options" ? <OptionsDialog onClose={close} tab={tab} /> : null}
-        {request.kind === "draftingSettings" ? <DraftingSettingsDialog onClose={close} tab={tab} /> : null}
-        {request.kind === "units" ? <UnitsDialog onClose={close} /> : null}
-        {request.kind === "layerManager" ? <LayerManagerDialog onClose={close} /> : null}
-        {request.kind === "linetypeManager" ? <LinetypeManagerDialog onClose={close} /> : null}
-        {request.kind === "textStyle" ? <TextStyleDialog onClose={close} /> : null}
-        {request.kind === "dimStyle" ? <DimStyleDialog onClose={close} /> : null}
-        {request.kind === "pointStyle" ? <PointStyleDialog onClose={close} /> : null}
-        {request.kind === "selectColor" ? <CurrentColorDialog onClose={close} /> : null}
-        {request.kind === "lineweight" ? <CurrentLineweightDialog onClose={close} /> : null}
-        {request.kind === "hatch" ? <HatchDialog onClose={close} tab={tab} /> : null}
-        {request.kind === "hatchEdit" ? <HatchDialog onClose={close} mode="edit" /> : null}
-        {request.kind === "insertBlock" ? <InsertBlockDialog onClose={close} name={request.block} /> : null}
-        {request.kind === "attributeManager" ? <AttributeManagerDialog onClose={close} /> : null}
-        {request.kind === "editAttributes" ? <EditAttributesDialog onClose={close} /> : null}
-        {request.kind === "insertTable" ? <InsertTableDialog onClose={close} /> : null}
-        {request.kind === "tableStyle" ? <TableStyleDialog onClose={close} /> : null}
-        {request.kind === "mleaderStyle" ? <MLeaderStyleDialog onClose={close} /> : null}
-        {request.kind === "quickSelect" ? <QuickSelectDialog onClose={close} /> : null}
-        {request.kind === "find" ? <FindDialog onClose={close} /> : null}
-        {request.kind === "aliases" ? <AliasesDialog onClose={close} /> : null}
-        {request.kind === "shortcuts" ? <KeyboardShortcutsDialog onClose={close} /> : null}
-        {request.kind === "about" ? <AboutDialog onClose={close} /> : null}
-        {request.kind === "commandReference" ? <CommandReferenceDialog onClose={close} /> : null}
+        {request.kind === "options" ? <OptionsDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "draftingSettings" ? (
+          <DraftingSettingsDialog.Component onClose={close} tab={tab} />
+        ) : null}
+        {request.kind === "units" ? <UnitsDialog.Component onClose={close} /> : null}
+        {request.kind === "layerManager" ? <LayerManagerDialog.Component onClose={close} /> : null}
+        {request.kind === "linetypeManager" ? <LinetypeManagerDialog.Component onClose={close} /> : null}
+        {request.kind === "textStyle" ? <TextStyleDialog.Component onClose={close} /> : null}
+        {request.kind === "dimStyle" ? <DimStyleDialog.Component onClose={close} /> : null}
+        {request.kind === "pointStyle" ? <PointStyleDialog.Component onClose={close} /> : null}
+        {request.kind === "selectColor" ? <CurrentColorDialog.Component onClose={close} /> : null}
+        {request.kind === "lineweight" ? <CurrentLineweightDialog.Component onClose={close} /> : null}
+        {request.kind === "hatch" ? <HatchDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "hatchEdit" ? <HatchDialog.Component onClose={close} mode="edit" /> : null}
+        {request.kind === "insertBlock" ? (
+          <InsertBlockDialog.Component onClose={close} name={request.block} />
+        ) : null}
+        {request.kind === "attributeManager" ? <AttributeManagerDialog.Component onClose={close} /> : null}
+        {request.kind === "editAttributes" ? <EditAttributesDialog.Component onClose={close} /> : null}
+        {request.kind === "insertTable" ? <InsertTableDialog.Component onClose={close} /> : null}
+        {request.kind === "tableStyle" ? <TableStyleDialog.Component onClose={close} /> : null}
+        {request.kind === "mleaderStyle" ? <MLeaderStyleDialog.Component onClose={close} /> : null}
+        {request.kind === "quickSelect" ? <QuickSelectDialog.Component onClose={close} /> : null}
+        {request.kind === "find" ? <FindDialog.Component onClose={close} /> : null}
+        {request.kind === "aliases" ? <AliasesDialog.Component onClose={close} /> : null}
+        {request.kind === "shortcuts" ? <KeyboardShortcutsDialog.Component onClose={close} /> : null}
+        {request.kind === "about" ? <AboutDialog.Component onClose={close} /> : null}
+        {request.kind === "commandReference" ? <CommandReferenceDialog.Component onClose={close} /> : null}
       </Suspense>
     </ErrorBoundary>
   );

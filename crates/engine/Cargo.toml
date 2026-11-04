@@ -40,3 +40,8 @@ path = "tests/all/main.rs"
 [[bench]]
 name = "spatial"
 harness = false
+
+# Engine hot paths behind the interactive budgets (perf/budgets.json, scripts/perf.sh).
+[[bench]]
+name = "hot_paths"
+harness = false
