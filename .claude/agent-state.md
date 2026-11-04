@@ -12,7 +12,9 @@ Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a369a8324e81e8afe | performance-engineer (opus) | Q.15 performance budgets (perf/, scripts/perf.sh, docs/performance.md, e2e/perf; proposes gate.sh diff) | harness worktree | running |
+| a49ef3234805291a6 | cad-geometry-engineer (opus) | W2 / Q.5-Q.6: QA1-015 invalid DXF entities dropped with counts, 014 engine error codes, 023 huge values/extents, 029 zero-length dimension, 030 text islands in hatch | harness worktree | running |
+
+Merged 16:45: Q.15 (90e4772) perf budgets + scripts/perf.sh + docs/performance.md + dialog idle preload; gate build stage now runs size budgets (306697d); follow-ups in TAREAS Q.19.
 | acd033d4648dfe746 | cad-interaction-engineer (opus) | W1 / Q.3 command line: QA1-004 interactive entries, 008 HATCH input, 009 MTEXT engine+protocol, 013 readable names, 020 browser-safe shortcuts, 027 toggle feedback | harness worktree | running |
 
 Merged 16:17: Q.11d (7c0158c) progress-aware startup, status card + Retry; root cause = slow wasm compile under load (Firefox 1.5-2.5x Chromium), plus 4 real startup bugs fixed. Follow-ups: smoke/csp/pwa specs still use their own 30 s engine waits (move to waitForEngineReady); Q.15: start the wasm compile earlier, register the service worker after engine ready, shrink the 24 MB dev module.
