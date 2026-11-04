@@ -14,6 +14,7 @@ Last update: 2026-11-04 00:10 -05 · main has unpushed merges (Q.7, Q.4, Q.9, Q.
 | ab4de6776c217c517 | test-engineer (sonnet) | Q.8a advanced sample drawings (tools/samples) | harness worktree | running |
 | ab36f4f9c622b94d4 | frontend-engineer (sonnet) | Q.fx (Q.11 a+b) deterministic recent order + shared lazy-dialog wait | harness worktree | running |
 
+Queued (start when a build-heavy slot frees, load permitting): Q.13a ColorPicker component in ui-kit (ui-designer, sonnet); then Q.10b shell restructure + Q.13b swatch wiring (frontend-engineer, sonnet).
 Next after Q.fx: gate --from ts (wait for load < 9), push, tick Q.4/Q.7/Q.9; then Q.10b shell restructure (frontend-engineer, sonnet) using ui-kit Drawer/Sheet/useBreakpoint per docs/design/responsive.md.
 
 Follow-ups collected: frontend — New actions (Ctrl+N, tab +, context New) must send {locale} via `new` instead of doc.new {metric:true}; locale should come from the UI language setting, not only navigator.language; New drawing setup dialog (units, scale). rust-core — LUPREC 4 → 2; metric grid/snap 0.5 mm at 1:1. Q.3 — start echo shows dotted ids (ERASE.SELECTION). test — interaction.spec window-select flaky under load. i18n — memory/es.json source-product row. Owner may reword QA1-026 label "Decimal (alternate)".

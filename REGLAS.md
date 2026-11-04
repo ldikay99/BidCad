@@ -80,6 +80,11 @@
 - **R-36** · 2026-11-03 · The owner's product formerly called BidFlow is now named **BidStimate** (renamed 2026-11-02). Every mention of the integration target (R-34, D-14) means BidStimate; the GitHub repository is still `Bizzgrowth/bidflow`. BidCad does not modify BidStimate.
 - **R-37** · 2026-11-03 · The platform must be **left perfectly finished**, and that includes a **responsive** layout: BidCad must work properly on every screen size (phone, tablet, laptop, large desktop) and with touch input. Remaining errors found by QA are fixed before new feature phases.
 
+## 14. Product vision and friendliness (recorded 2026-11-04)
+
+- **R-38** · 2026-11-04 · **Product vision:** BidCad is Bizzgrowth's own CAD — **more advanced, friendlier and more powerful** than industry-standard desktop CAD (which is very manual and command-heavy), **operable by an AI**, and **fully customizable** by the person using it. It will be **sold as licences or memberships**: design every feature so it can be gated, measured and supported commercially.
+- **R-39** · 2026-11-04 · **Anything that looks interactive must be interactive.** Every colour swatch opens a colour picker (index colours, true colour, ByLayer/ByBlock, recent colours, eyedropper where the platform allows) and applies the change through engine commands; no control may look clickable and do nothing. Prefer direct manipulation and visible controls over typing commands, while keeping the command line for experts.
+
 ---
 
 ## Derived operating rules (from the above, binding)

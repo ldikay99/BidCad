@@ -497,6 +497,16 @@ Goal: drawings, versions, conversion and plotting served by a reusable Rust back
 
 ---
 
+### Phase 13 — Commercial product: licences, memberships, AI and customization (added 2026-11-04, REGLAS R-38)
+Goal: sell BidCad as licences or memberships; AI-operable; customizable end to end. Identity and billing come from the host (R-33, D-14); BidCad enforces signed entitlements.
+- P13.1 Licensing/membership ADR (tiers, host-issued signed entitlements, offline tolerance, feature flags, metering hooks, trial, safe expiry). — `software-architect`
+- P13.2 Entitlement enforcement in workbench, engine host and server. — `backend-engineer` + `frontend-engineer`, review `security-auditor`
+- P13.3 In-app AI assistant over MCP (preview + undo, tier-gated). — `mcp-engineer` + `frontend-engineer`
+- P13.4 Full customization (workspaces, toolbars, menus, shortcuts, themes, UI scale, profiles). — `frontend-engineer` + `ui-designer`
+- P13.5 Friendliness pass: direct manipulation for command-heavy workflows, usability tests. — `ui-designer` + `cad-interaction-engineer`
+
+Also in Phase Q: Q.13 colour picker for every swatch and an audit of controls that look interactive but are not (REGLAS R-39).
+
 ## 7. Quality gate
 
 ### 7.1 Full gate (`scripts/gate.sh`) — orchestrator only

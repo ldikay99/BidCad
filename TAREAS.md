@@ -23,6 +23,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [~] Q.9 Responsive QA pass: phone, tablet (portrait/landscape), small laptop and large desktop widths, touch input, browser zoom 200 %; ranked bug list `docs/qa/qa-2-responsive.md` + tracked specs `e2e/specs/qa2/` — `test-engineer` (sonnet)
 - [~] Q.10 Responsive workbench: layout spec per breakpoint (`ui-designer`), then implementation — collapsible docks/drawers, command line and menus usable on narrow and touch screens, dialogs that fit the viewport, touch gestures for pan/zoom/select — `ui-designer` (sonnet) + `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus) for touch input
 - [~] Q.11 Test stability: tests that fail only under machine load or by timing are defects. (a) recent files recency follows the order files were opened, not async completion order (`recent.browser.test.tsx`); (b) one shared wait helper for lazily loaded dialogs in workbench browser tests (`ContextMenus` Options and others); (c) `e2e/specs/interaction.spec.ts` window/crossing selection flaky under load — `frontend-engineer` (sonnet) for (a)(b) as Q.fx; (c) `test-engineer` (sonnet) pending
+- [ ] Q.13 Colour picker everywhere (R-39): own `ColorPicker` component in ui-kit (index palette, true colour RGB/HEX/HSL, ByLayer/ByBlock, recent colours, eyedropper when available, keyboard accessible); then every swatch in Layers palette, Layer Manager, Properties, Quick Properties, Text/Dim/Table/MLeader style dialogs, Hatch and status bar opens it and applies through engine commands; audit for any other control that looks interactive and is not — `ui-designer` (sonnet) for the component, `frontend-engineer` (sonnet) for the wiring
 - [ ] Q.12 Follow-ups from Q.4/Q.7/Q.10a: New actions (Ctrl+N, tab "+", context New) send the locale through `new` instead of `doc.new {metric:true}`; New drawing setup dialog (units, scale); LUPREC 2 and metric grid/snap defaults; start echo shows internal ids (`ERASE.SELECTION`, with Q.3); drop the source-product row in `packages/i18n/memory/es.json`; owner may reword the QA1-026 label "Decimal (alternate)"; permanent English variant of the QA1-019 clipping spec — owners per item: `frontend-engineer`, `rust-core-engineer`, `i18n-engineer`, `test-engineer`
 
 ---
@@ -158,6 +159,14 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [ ] P12.6 Release checklist, v1.0.0 — orchestrator
 
 ---
+
+## Phase 13 — Commercial product: licences, memberships, AI and customization (added 2026-11-04, R-38)
+Goal: BidCad can be sold as licences or memberships, is operable by an AI, and is customizable end to end. Identity and billing stay with the host (R-33, D-14); BidCad enforces entitlements it is given.
+- [ ] P13.1 ADR: licensing and membership model — plans/tiers, entitlement claims issued by the host (signed, offline-tolerant with expiry), feature flags per tier, seat/usage metering hooks, trial mode, behaviour when an entitlement expires (read-only, never data loss) — `software-architect` (opus)
+- [ ] P13.2 Entitlement enforcement in the workbench, engine host and server (feature gates, usage counters, clear upgrade prompts), with tests — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet), review `security-auditor` (opus)
+- [ ] P13.3 In-app AI assistant over the MCP surface (P8.4): natural-language drafting and editing through engine commands, with preview and undo, tier-gated — `mcp-engineer` (sonnet) + `frontend-engineer` (sonnet), design `software-architect` (opus)
+- [ ] P13.4 Full customization: workspaces (saved layouts), customizable toolbars/tool sets/menus, shortcut and alias editors (exist), themes and UI scale, per-user profiles stored locally and syncable through the host — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
+- [ ] P13.5 Friendliness pass: direct-manipulation alternatives for the most command-heavy workflows (contextual on-canvas toolbars, smart defaults, inline help), measured by usability tests — `ui-designer` (sonnet) + `cad-interaction-engineer` (opus)
 
 ## Carried follow-ups (from ADRs and agent reports; attach to the named task when it starts)
 - P2.1/P2.3 — `StateDelta.committed` records; explicit `panic = "abort"` wasm profile; ADR-0005 probe in the P2.4 spike.
