@@ -50,7 +50,10 @@ describe("compiled workbench stylesheet", () => {
   it("defines custom properties only on the scope element, never on bare selectors", () => {
     for (const rule of allRules(parse().cssRules)) {
       const defines = [...rule.style].some((name) => name.startsWith("--bc-") || name === "--spacing");
-      if (defines) expect(rule.selectorText).toMatch(/^\.bidcad-root(\[data-theme="(dark|light)"\])?(,|$)/);
+      if (defines)
+        expect(rule.selectorText).toMatch(
+          /^\.bidcad-root(\[data-(theme="(dark|light)"|ui-scale="(125|150|auto)")\])?(,|$)/,
+        );
     }
   });
 
