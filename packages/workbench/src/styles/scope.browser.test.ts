@@ -24,6 +24,16 @@ describe("compiled workbench stylesheet", () => {
     expect(css).toContain(".bidcad-root .flex");
   });
 
+  // Regression (Q.10a-fix): without the responsive stylesheet a phone-width dialog (a Sheet) is unstyled and
+  // lands below the viewport, off screen.
+  it("includes the responsive rules of the sheet, the drawer and the bottom bar", () => {
+    expect(css).toContain(".bidcad-root .bc-sheet");
+    expect(css).toContain(".bidcad-root .bc-sheet-footer");
+    expect(css).toContain(".bidcad-root .bc-drawer");
+    expect(css).toContain(".bidcad-root .bc-bottom-bar");
+    expect(css).toContain("@keyframes bidcad-bc-drawer-in");
+  });
+
   it("scopes every style rule under .bidcad-root", () => {
     const rules = allRules(parse().cssRules);
     expect(rules.length).toBeGreaterThan(100);
@@ -49,7 +59,10 @@ describe("compiled workbench stylesheet", () => {
 
   it("defines custom properties only on the scope element, never on bare selectors", () => {
     for (const rule of allRules(parse().cssRules)) {
-      const defines = [...rule.style].some((name) => name.startsWith("--bc-") || name === "--spacing");
+      // `--bc-drawer-from` is the one component-local variable: set on a drawer or a sheet, read by its keyframes.
+      const defines = [...rule.style].some(
+        (name) => (name.startsWith("--bc-") && name !== "--bc-drawer-from") || name === "--spacing",
+      );
       if (defines)
         expect(rule.selectorText).toMatch(
           /^\.bidcad-root(\[data-(theme="(dark|light)"|ui-scale="(125|150|auto)")\])?(,|$)/,

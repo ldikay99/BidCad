@@ -9,6 +9,7 @@
 @import "@bidcad/ui-kit/tokens.css";
 @import "@bidcad/ui-kit/theme.css";
 @import "@bidcad/ui-kit/base.css";
+@import "@bidcad/ui-kit/responsive.css";
 @import "tailwindcss/utilities.css" layer(utilities);
 
 /* Utility classes used by the workbench and by the shared UI kit components. */

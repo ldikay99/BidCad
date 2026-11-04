@@ -81,12 +81,12 @@ function UnitsForm({ initial, onClose }: { initial: UnitsValues; onClose: () => 
     <DialogFrame
       title={t("Drawing Units")}
       description={t("Set how lengths and angles are measured and shown in this drawing.")}
-      size="md"
+      size="lg"
       onClose={onClose}
       onApply={apply}
       unchanged={!unitsChanged(initial, values)}
     >
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FieldGroup legend={t("Length")}>
           <Field label={t("Type")} htmlFor={ids.lengthType}>
             <Select

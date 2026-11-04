@@ -170,6 +170,29 @@ describe("Dialog presentation", () => {
     );
   });
 
+  it("is fully inside a 360x740 phone viewport once open, also when the window shrinks under an open dialog", async () => {
+    await page.viewport(1440, 900);
+    render(<DialogHarness />);
+    const centred = await screen.findByRole("dialog", { name: "Units" });
+    expect(centred.getAttribute("data-presentation")).toBe("dialog");
+    await page.viewport(360, 740);
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Units" }).getAttribute("data-presentation")).toBe("full"),
+    );
+    const sheet = screen.getByRole("dialog", { name: "Units" });
+    await settled(sheet);
+    const box = sheet.getBoundingClientRect();
+    expect(getComputedStyle(sheet).position).toBe("fixed");
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(Math.round(box.right)).toBeLessThanOrEqual(360);
+    expect(Math.round(box.bottom)).toBeLessThanOrEqual(740);
+    expect(Math.round(box.height)).toBe(740);
+    expect(screen.getByRole("button", { name: "OK" }).getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      740,
+    );
+  });
+
   it("becomes a sheet on a short viewport, a phone held sideways", async () => {
     await page.viewport(740, 360);
     render(<DialogHarness />);

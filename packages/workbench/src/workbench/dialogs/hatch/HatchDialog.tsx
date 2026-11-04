@@ -476,7 +476,8 @@ function PatternPicker({
         ))}
       </RadioGroup>
       <p aria-live="polite" className="truncate text-ui text-text-dim">
-        <span className="font-medium text-text">{current?.name ?? value}</span>
+        {/* inline-block: an inline span has no client box in some engines, so a clipping check cannot judge it. */}
+        <span className="inline-block align-bottom font-medium text-text">{current?.name ?? value}</span>
         {current !== undefined && current.description !== "" ? ` — ${current.description}` : ""}
       </p>
     </div>

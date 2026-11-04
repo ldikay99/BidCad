@@ -37,9 +37,9 @@ export function Select({ value, onValueChange, options, id, disabled, className,
           className,
         )}
       >
-        <span className="min-w-0 truncate">
-          <SelectPrimitive.Value />
-        </span>
+        {/* The value is the flex item itself (blockified), so its box is real: an inline wrapper has no
+            client width in some engines, which hides real clipping in one and fakes it in another. */}
+        <SelectPrimitive.Value className="min-w-0 truncate" />
         <Icon name="chevron-down" size={12} className="shrink-0" />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal container={container}>
