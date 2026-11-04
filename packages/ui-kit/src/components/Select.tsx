@@ -31,7 +31,7 @@ export function Select({ value, onValueChange, options, id, disabled, className,
         id={id}
         aria-label={rest["aria-label"]}
         className={cx(
-          "inline-flex h-6 w-full min-w-0 items-center justify-between gap-2 rounded-bc border border-field-border",
+          "inline-flex h-(--bc-control-height) w-full min-w-0 items-center justify-between gap-2 rounded-bc border border-field-border",
           "bg-field px-2 text-ui text-text outline-none cursor-default select-none",
           "focus:border-focus-ring data-[disabled]:opacity-60",
           className,
@@ -59,7 +59,7 @@ export function Select({ value, onValueChange, options, id, disabled, className,
                 value={option.value}
                 disabled={option.disabled === true}
                 className={cx(
-                  "flex h-6 items-center rounded-sm px-2 outline-none cursor-default select-none",
+                  "flex h-(--bc-control-height) items-center rounded-sm px-2 outline-none cursor-default select-none",
                   "data-[highlighted]:bg-accent data-[highlighted]:text-text-on-accent data-[disabled]:text-text-faint",
                 )}
               >

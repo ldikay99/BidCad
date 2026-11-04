@@ -26,7 +26,7 @@ export function MenuBarMenu({ label, children }: MenuBarMenuProps) {
     <Menubar.Menu>
       <Menubar.Trigger
         className={cx(
-          "h-6 rounded-bc px-3 text-ui text-text cursor-default select-none",
+          "h-(--bc-control-height) rounded-bc px-3 text-ui text-text cursor-default select-none",
           "hover:bg-control-hover data-[state=open]:bg-control-active",
         )}
       >
@@ -42,7 +42,7 @@ export function MenuBarMenu({ label, children }: MenuBarMenuProps) {
 }
 
 const ITEM_CLASSES = cx(
-  "group flex h-6 items-center gap-2 rounded-sm px-2 outline-none cursor-default select-none",
+  "group flex h-(--bc-control-height) items-center gap-2 rounded-sm px-2 outline-none cursor-default select-none",
   "data-[highlighted]:bg-accent data-[highlighted]:text-text-on-accent",
 );
 

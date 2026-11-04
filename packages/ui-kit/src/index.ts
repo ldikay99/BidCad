@@ -1,4 +1,10 @@
 export { BidCadLogo, type BidCadLogoProps } from "./brand/BidCadLogo.tsx";
+export {
+  BottomBar,
+  BottomBarItem,
+  type BottomBarItemProps,
+  type BottomBarProps,
+} from "./components/BottomBar.tsx";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./components/Button.tsx";
 export { Checkbox, type CheckboxProps } from "./components/Checkbox.tsx";
 export {
@@ -11,7 +17,14 @@ export {
   type ContextMenuSubProps,
   ContextMenuTrigger,
 } from "./components/ContextMenu.tsx";
-export { Dialog, DialogFooter, type DialogProps, type DialogSize } from "./components/Dialog.tsx";
+export {
+  Dialog,
+  DialogFooter,
+  type DialogPresentation,
+  type DialogProps,
+  type DialogSize,
+} from "./components/Dialog.tsx";
+export { Drawer, type DrawerProps, type DrawerSide, type DrawerSize } from "./components/Drawer.tsx";
 export { Field, FieldGroup, type FieldGroupProps, type FieldProps } from "./components/FieldGroup.tsx";
 export { IconButton, type IconButtonProps } from "./components/IconButton.tsx";
 export { INPUT_CLASSES, Input, type InputProps } from "./components/Input.tsx";
@@ -25,6 +38,8 @@ export {
   MenuBarSub,
   type MenuBarSubProps,
 } from "./components/MenuBar.tsx";
+export { type OverflowItem, OverflowMenu, type OverflowMenuProps } from "./components/OverflowMenu.tsx";
+export { Popover, type PopoverPresentation, type PopoverProps } from "./components/Popover.tsx";
 export {
   Radio,
   RadioGroup,
@@ -33,6 +48,7 @@ export {
   type RadioTileProps,
 } from "./components/RadioGroup.tsx";
 export { Select, type SelectOption, type SelectProps } from "./components/Select.tsx";
+export { Sheet, type SheetPresentation, type SheetProps } from "./components/Sheet.tsx";
 export { Splitter, type SplitterProps } from "./components/Splitter.tsx";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/Tabs.tsx";
 export { Toggle, type ToggleProps } from "./components/Toggle.tsx";
@@ -44,10 +60,26 @@ export { IconGallery, type IconGalleryProps } from "./icons/IconGallery.tsx";
 export { iconFor, iconNameFor } from "./icons/iconFor.ts";
 export { PortalContainerProvider, usePortalContainer } from "./portal.tsx";
 export {
+  BREAKPOINTS,
   CANVAS_TOKENS,
   COLOR_TOKENS,
   type ColorTokenName,
   cssVar,
+  isAtLeast,
+  MEDIA_QUERIES,
   SCALE_TOKENS,
   type ScaleTokenName,
+  TOUCH_TARGET_PX,
+  WIDTH_CLASSES,
+  type WidthClass,
+  widthClassFor,
 } from "./tokens.ts";
+export {
+  type Breakpoint,
+  BreakpointProvider,
+  type BreakpointProviderProps,
+  type ShellLayout,
+  shellLayoutFor,
+  useAtLeast,
+  useBreakpoint,
+} from "./useBreakpoint.tsx";

@@ -34,7 +34,7 @@ export function ContextMenuContent({
 }
 
 const ITEM_CLASSES = cx(
-  "group flex h-6 items-center gap-2 rounded-sm px-2 outline-none cursor-default select-none",
+  "group flex h-(--bc-control-height) items-center gap-2 rounded-sm px-2 outline-none cursor-default select-none",
   "data-[highlighted]:bg-accent data-[highlighted]:text-text-on-accent",
   "data-[disabled]:text-text-faint data-[disabled]:pointer-events-none",
 );

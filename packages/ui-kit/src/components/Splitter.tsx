@@ -91,7 +91,7 @@ export function Splitter({
       onPointerCancel={handlePointerEnd}
       onKeyDown={handleKeyDown}
       className={cx(
-        "shrink-0 touch-none bg-panel-border hover:bg-accent focus-visible:bg-accent",
+        "bc-splitter shrink-0 touch-none bg-panel-border hover:bg-accent focus-visible:bg-accent",
         vertical ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize",
         className,
       )}

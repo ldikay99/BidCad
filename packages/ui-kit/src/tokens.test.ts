@@ -1,6 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CANVAS_TOKENS, COLOR_TOKENS, cssVar, SCALE_TOKENS } from "./tokens.ts";
+import {
+  BREAKPOINTS,
+  CANVAS_TOKENS,
+  COLOR_TOKENS,
+  cssVar,
+  isAtLeast,
+  MEDIA_QUERIES,
+  SCALE_TOKENS,
+  TOUCH_TARGET_PX,
+  type WIDTH_CLASSES,
+  widthClassFor,
+} from "./tokens.ts";
 
 const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -80,7 +91,10 @@ describe("design tokens", () => {
 
   it("defines tokens only on the scope element, never on the page", () => {
     for (const { selector } of rules) {
-      expect(selector, selector).toMatch(/^\.bidcad-root/);
+      // An at-rule block ("@media ...") only wraps the rules nested in it; those carry the scope.
+      if (selector.startsWith("@") && !selector.includes(" > ")) continue;
+      const innermost = selector.split(" > ").pop() ?? "";
+      expect(innermost, selector).toMatch(/^\.bidcad-root/);
       expect(selector).not.toMatch(/:root|html|body/);
     }
     expect(css).not.toMatch(/prefers-color-scheme/);
@@ -96,8 +110,10 @@ describe("design tokens", () => {
     for (const name of CANVAS_TOKENS) expect(COLOR_TOKENS).toContain(name);
   });
 
-  it("uses a dense desktop UI font size", () => {
-    expect(rule(SCOPE)["--bc-font-size-ui"]).toBe("12px");
+  it("uses a dense desktop UI font size, multiplied by the UI scale (1 by default)", () => {
+    expect(rule(SCOPE)["--bc-font-size-ui"]).toBe("calc(12px * var(--bc-ui-scale))");
+    expect(rule(SCOPE)["--bc-ui-scale"]).toBe("1");
+    expect(rule(SCOPE)["--bc-control-height"]).toBe("calc(24px * var(--bc-ui-scale))");
   });
 
   it("maps only existing tokens in the Tailwind theme", () => {
@@ -135,4 +151,87 @@ describe("design tokens", () => {
       }
     });
   }
+});
+
+describe("responsive tokens", () => {
+  const px = (value: string | undefined) => Number.parseFloat(value ?? "");
+
+  it("mirrors BREAKPOINTS as --bc-bp-* custom properties", () => {
+    const root = rule(SCOPE);
+    expect(px(root["--bc-bp-s"])).toBe(BREAKPOINTS.s);
+    expect(px(root["--bc-bp-m"])).toBe(BREAKPOINTS.m);
+    expect(px(root["--bc-bp-l"])).toBe(BREAKPOINTS.l);
+    expect(px(root["--bc-bp-xl"])).toBe(BREAKPOINTS.xl);
+    expect(px(root["--bc-bp-large"])).toBe(BREAKPOINTS.large);
+    expect(px(root["--bc-bp-short"])).toBe(BREAKPOINTS.short);
+  });
+
+  it("uses only breakpoint widths in the media queries of every stylesheet", () => {
+    const known = new Set<number>();
+    for (const value of Object.values(BREAKPOINTS)) {
+      known.add(value);
+      known.add(value - 1);
+    }
+    let found = 0;
+    for (const file of ["./tokens.css", "./base.css", "./responsive.css"]) {
+      const text = readFileSync(new URL(file, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const match of text.matchAll(/\((?:min|max)-(?:width|height):\s*(\d+)px\)/g)) {
+        found += 1;
+        expect(known.has(Number(match[1])), `${file}: ${match[0]}`).toBe(true);
+      }
+    }
+    expect(found).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps MEDIA_QUERIES consistent with the width classes", () => {
+    expect(MEDIA_QUERIES.m).toBe("(min-width: 768px)");
+    expect(MEDIA_QUERIES.short).toBe("(max-height: 479px)");
+    expect(MEDIA_QUERIES.coarse).toBe("(pointer: coarse)");
+  });
+
+  it("classifies widths at every boundary", () => {
+    const cases: readonly [number, (typeof WIDTH_CLASSES)[number]][] = [
+      [0, "xs"],
+      [360, "xs"],
+      [479, "xs"],
+      [480, "s"],
+      [767, "s"],
+      [768, "m"],
+      [1099, "m"],
+      [1100, "l"],
+      [1439, "l"],
+      [1440, "xl"],
+      [2560, "xl"],
+      [Number.NaN, "xs"],
+      [-5, "xs"],
+    ];
+    for (const [width, expected] of cases) expect(widthClassFor(width), String(width)).toBe(expected);
+    expect(isAtLeast("l", "m")).toBe(true);
+    expect(isAtLeast("s", "m")).toBe(false);
+    expect(isAtLeast("m", "m")).toBe(true);
+  });
+
+  it("raises control sizes to the 44 px touch minimum under a coarse pointer", () => {
+    expect(TOUCH_TARGET_PX).toBe(44);
+    expect(rule(SCOPE)["--bc-touch-target"]).toBe("44px");
+    const coarse = rule(`@media (pointer: coarse) > ${SCOPE}`);
+    expect(coarse["--bc-control-height"]).toContain("var(--bc-touch-target)");
+    for (const name of Object.keys(coarse)) {
+      expect(SCALE_TOKENS.map(cssVar), name).toContain(name);
+    }
+    expect(coarse["--bc-bar-height"]).toContain("48px");
+  });
+
+  it("offers a UI scale for large displays", () => {
+    expect(rule(`${SCOPE}[data-ui-scale="125"]`)["--bc-ui-scale"]).toBe("1.25");
+    expect(rule(`${SCOPE}[data-ui-scale="150"]`)["--bc-ui-scale"]).toBe("1.5");
+    const auto = rule(`@media (min-width: 1920px) > ${SCOPE}[data-ui-scale="auto"]`);
+    expect(auto["--bc-ui-scale"]).toBe("1.25");
+  });
+
+  it("puts drawers between the overlay and menu layers", () => {
+    const root = rule(SCOPE);
+    expect(Number(root["--bc-z-drawer"])).toBeGreaterThan(Number(root["--bc-z-overlay"]));
+    expect(Number(root["--bc-z-drawer"])).toBeLessThan(Number(root["--bc-z-menu"]));
+  });
 });

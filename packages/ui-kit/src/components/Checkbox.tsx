@@ -18,7 +18,7 @@ export function Checkbox({ children, className, labelClassName, id, ...rest }: C
       <CheckboxPrimitive.Root
         id={inputId}
         className={cx(
-          "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-field-border bg-field",
+          "inline-flex size-(--bc-check-size) shrink-0 items-center justify-center rounded-sm border border-field-border bg-field",
           "text-text outline-none focus-visible:outline-2 focus-visible:outline-focus-ring",
           "data-[state=checked]:border-accent data-[state=checked]:bg-accent",
           "data-[state=indeterminate]:border-accent",

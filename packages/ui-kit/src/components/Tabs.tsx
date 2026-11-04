@@ -14,7 +14,7 @@ export function TabsTrigger({ className, ...rest }: ComponentProps<typeof TabsPr
   return (
     <TabsPrimitive.Trigger
       className={cx(
-        "h-6 px-4 text-ui text-text-dim cursor-default select-none border-b-2 border-transparent",
+        "h-(--bc-control-height) px-4 text-ui text-text-dim cursor-default select-none border-b-2 border-transparent",
         "hover:text-text data-[state=active]:text-text data-[state=active]:border-accent",
         className,
       )}

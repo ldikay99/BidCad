@@ -3,11 +3,20 @@
  * Tokens live on the scope element `.bidcad-root` (the workbench root and its portal container), never on
  * `:root`, so embedding BidCad cannot change the host page. Dark is the default; light applies with
  * [data-theme="light"]. A "system" preference is resolved to dark/light in script, so the stylesheet needs no
- * media query. Both themes define exactly the same set of colour tokens (see tokens.test.ts).
+ * colour-scheme media query. Both themes define exactly the same set of colour tokens (see tokens.test.ts).
+ */
+
+/*
+ * Responsive model (docs/design/responsive.md). CSS cannot read custom properties inside a media query, so
+ * the breakpoint widths are written out in the @media rules of this package; `--bc-bp-*` below mirror them
+ * for scripts and tokens.test.ts keeps both in step with BREAKPOINTS in tokens.ts:
+ *   XS < 480 | S 480-767 | M 768-1099 | L 1100-1439 | XL >= 1440 | Large >= 1920 | Short: height < 480
+ *   Coarse pointer: (pointer: coarse)
  */
 
 /* Theme independent: spacing, radius, typography, sizes, layers. */
 .bidcad-root {
+  --bc-ui-scale: 1;
   --bc-space-1: 2px;
   --bc-space-2: 4px;
   --bc-space-3: 6px;
@@ -19,20 +28,75 @@
   --bc-radius-lg: 6px;
   --bc-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --bc-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --bc-font-size-xs: 11px;
-  --bc-font-size-ui: 12px;
-  --bc-font-size-lg: 13px;
-  --bc-font-size-title: 15px;
-  --bc-line-height-ui: 16px;
-  --bc-control-height: 24px;
-  --bc-control-height-lg: 28px;
-  --bc-icon-size: 16px;
-  --bc-icon-size-lg: 24px;
+  --bc-font-size-xs: calc(11px * var(--bc-ui-scale));
+  --bc-font-size-ui: calc(12px * var(--bc-ui-scale));
+  --bc-font-size-lg: calc(13px * var(--bc-ui-scale));
+  --bc-font-size-title: calc(15px * var(--bc-ui-scale));
+  --bc-line-height-ui: calc(16px * var(--bc-ui-scale));
+  --bc-control-height: calc(24px * var(--bc-ui-scale));
+  --bc-control-height-lg: calc(28px * var(--bc-ui-scale));
+  --bc-bar-height: calc(32px * var(--bc-ui-scale));
+  --bc-check-size: calc(16px * var(--bc-ui-scale));
+  --bc-icon-size: calc(16px * var(--bc-ui-scale));
+  --bc-icon-size-lg: calc(24px * var(--bc-ui-scale));
+  --bc-touch-target: 44px;
+  --bc-rail-width: 56px;
+  --bc-drawer-width-sm: 280px;
+  --bc-drawer-width: 320px;
+  --bc-drawer-width-lg: 400px;
+  --bc-bottom-bar-height: 56px;
+  --bc-safe-top: env(safe-area-inset-top, 0px);
+  --bc-safe-right: env(safe-area-inset-right, 0px);
+  --bc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --bc-safe-left: env(safe-area-inset-left, 0px);
+  --bc-keyboard-inset: 0px;
+  --bc-motion: 160ms;
+  --bc-bp-s: 480px;
+  --bc-bp-m: 768px;
+  --bc-bp-l: 1100px;
+  --bc-bp-xl: 1440px;
+  --bc-bp-large: 1920px;
+  --bc-bp-short: 480px;
   --bc-z-dock: 10;
   --bc-z-overlay: 20;
+  --bc-z-drawer: 30;
   --bc-z-menu: 40;
   --bc-z-dialog: 50;
   --bc-z-tooltip: 60;
+}
+
+/* Touch screens: every control reaches the 44 px minimum; desktop density is untouched. */
+@media (pointer: coarse) {
+  .bidcad-root {
+    --bc-control-height: max(var(--bc-touch-target), calc(24px * var(--bc-ui-scale)));
+    --bc-control-height-lg: max(48px, calc(28px * var(--bc-ui-scale)));
+    --bc-bar-height: max(48px, calc(32px * var(--bc-ui-scale)));
+    --bc-check-size: max(24px, calc(16px * var(--bc-ui-scale)));
+    --bc-icon-size: max(20px, calc(16px * var(--bc-ui-scale)));
+    --bc-icon-size-lg: max(28px, calc(24px * var(--bc-ui-scale)));
+  }
+}
+
+/* Short viewports (a phone held sideways, or with the on-screen keyboard up): leaner bottom bar. */
+@media (max-height: 479px) {
+  .bidcad-root {
+    --bc-bottom-bar-height: 48px;
+  }
+}
+
+/* UI scale for large displays: chosen in Options (125, 150) or `auto` (125 % from 1920 px wide). */
+.bidcad-root[data-ui-scale="125"] {
+  --bc-ui-scale: 1.25;
+}
+
+.bidcad-root[data-ui-scale="150"] {
+  --bc-ui-scale: 1.5;
+}
+
+@media (min-width: 1920px) {
+  .bidcad-root[data-ui-scale="auto"] {
+    --bc-ui-scale: 1.25;
+  }
 }
 
 /* Dark (default). */

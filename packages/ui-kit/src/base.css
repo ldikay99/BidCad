@@ -27,6 +27,19 @@
   -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* Touch policy: the workbench owns its gestures (no double-tap zoom, no pull-to-refresh, no tap flash). */
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Touch screens: text fields stay at 16 px so iOS does not zoom the page when one is focused. */
+@media (pointer: coarse) {
+  .bidcad-root input,
+  .bidcad-root select,
+  .bidcad-root textarea {
+    font-size: max(16px, 1em);
+  }
 }
 
 /* The portal container hosts menus, dialogs and tooltips; it takes no space of its own. */

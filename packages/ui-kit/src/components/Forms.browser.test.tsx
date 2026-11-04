@@ -162,6 +162,7 @@ describe("Dialog", () => {
         title="Layers"
         description="All layers."
         size="xl"
+        presentation="dialog"
         bodyClassName="h-40 p-0"
       >
         <p>Body</p>

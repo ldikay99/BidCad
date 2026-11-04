@@ -9,7 +9,7 @@ export function Toggle({ className, ...rest }: ToggleProps) {
   return (
     <TogglePrimitive.Root
       className={cx(
-        "inline-flex h-6 items-center justify-center rounded-bc border border-transparent px-3 text-xs",
+        "inline-flex h-(--bc-control-height) items-center justify-center rounded-bc border border-transparent px-3 text-xs",
         "font-semibold tracking-wide text-text-dim cursor-default select-none",
         "hover:bg-control-hover aria-pressed:text-accent aria-pressed:bg-control",
         "aria-pressed:border-field-border",

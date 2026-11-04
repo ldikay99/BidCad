@@ -99,13 +99,17 @@ import {
 } from "./modify.ts";
 import {
   BlocksPanelIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
   CommandLineIcon,
+  DraftingAidsIcon,
+  DrawingsIcon,
   HelpIcon,
   LayersPanelIcon,
+  MenuIcon,
   MinusIcon,
   MoonIcon,
   MoreIcon,
@@ -314,6 +318,10 @@ const PANELS = {
   sun: SunIcon,
   moon: MoonIcon,
   pin: PinIcon,
+  check: CheckIcon,
+  menu: MenuIcon,
+  drawings: DrawingsIcon,
+  "drafting-aids": DraftingAidsIcon,
 } as const satisfies Glyphs;
 
 /** Every icon by name. The name is the stable identifier used by toolbars, menus and `iconFor`. */

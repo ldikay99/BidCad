@@ -22,7 +22,7 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   const classes = cx(
-    "inline-flex size-6 items-center justify-center rounded-bc border border-transparent bg-transparent",
+    "inline-flex size-(--bc-control-height) items-center justify-center rounded-bc border border-transparent bg-transparent",
     "text-text hover:bg-control-hover active:bg-control-active cursor-default",
     "disabled:opacity-50 disabled:pointer-events-none",
     className,

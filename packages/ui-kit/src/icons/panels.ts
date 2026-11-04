@@ -108,3 +108,27 @@ export const PinIcon = defineIcon("PinIcon", [
   ["p", "M9 3.75h6l-.75 5.25 2.25 3.75h-9L9.75 9z"],
   ["p", "M12 12.75v7.5"],
 ]);
+
+/* Responsive shell controls: the "Menu", "Drawings" and "Drafting aids" buttons of narrow layouts. */
+
+export const CheckIcon = defineIcon("CheckIcon", [["p", "M5.25 12.75 9.75 17.25 18.75 6.75"]]);
+
+export const MenuIcon = defineIcon("MenuIcon", [["p", "M3.75 6.75h16.5M3.75 12h16.5M3.75 17.25h9.75"]]);
+
+export const DrawingsIcon = defineIcon("DrawingsIcon", [
+  ["r", 3.75, 7.5, 12.75, 12.75, 1.5],
+  ["p", "M7.5 7.5V5.25a1.5 1.5 0 0 1 1.5-1.5h9.75a1.5 1.5 0 0 1 1.5 1.5v10.5a1.5 1.5 0 0 1-1.5 1.5H16.5"],
+  ["p", "M7.5 12.75h5.25M7.5 16.5h3"],
+]);
+
+export const DraftingAidsIcon = defineIcon("DraftingAidsIcon", [
+  ["d", 6.75, 6.75],
+  ["d", 12, 6.75],
+  ["d", 17.25, 6.75],
+  ["d", 6.75, 12],
+  ["d", 17.25, 12],
+  ["d", 6.75, 17.25],
+  ["d", 12, 17.25],
+  ["d", 17.25, 17.25],
+  ["c", 12, 12, 2.25],
+]);

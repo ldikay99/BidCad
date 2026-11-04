@@ -20,7 +20,7 @@ export function Radio({ children, className, id, ...rest }: RadioProps) {
       <RadioGroupPrimitive.Item
         id={inputId}
         className={cx(
-          "inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-field-border bg-field",
+          "inline-flex size-(--bc-check-size) shrink-0 items-center justify-center rounded-full border border-field-border bg-field",
           "outline-none focus-visible:outline-2 focus-visible:outline-focus-ring",
           "data-[state=checked]:border-accent disabled:opacity-50",
           className,

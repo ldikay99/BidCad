@@ -141,6 +141,10 @@ const PANELS = [
   "sun",
   "moon",
   "pin",
+  "check",
+  "menu",
+  "drawings",
+  "drafting-aids",
 ];
 
 describe("icon set", () => {
