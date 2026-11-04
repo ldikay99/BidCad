@@ -575,8 +575,25 @@ describe("ColorPicker: eyedropper, cancel, native controls", () => {
       times.push(performance.now() - start);
       view.unmount();
     }
-    // Development build on a shared machine: the budget is a regression guard (a production build is several times faster).
-    expect(Math.min(...times)).toBeLessThan(40);
+    // Development build on a shared machine: the budget is a regression guard (a production build is several times
+    // faster). It is 40 ms on an idle machine and scales with a calibration render of 256 plain cells measured in the
+    // same moment, so a loaded machine slows both and only a real regression in the picker fails it.
+    const calibration: number[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      const start = performance.now();
+      const view = render(
+        <div>
+          {CALIBRATION_CELLS.map((cell) => (
+            <span key={cell} data-n={cell} />
+          ))}
+        </div>,
+      );
+      calibration.push(performance.now() - start);
+      view.unmount();
+    }
+    const budget = Math.max(40, Math.min(...calibration) * 8);
+    const measured = `picker ${Math.min(...times).toFixed(1)} ms, calibration ${Math.min(...calibration).toFixed(1)} ms`;
+    expect(Math.min(...times), measured).toBeLessThan(budget);
 
     render(<Controlled initial={indexColor(1)} />);
     const grid = screen.getByRole("grid", { name: "Index colours" });
@@ -591,6 +608,9 @@ describe("ColorPicker: eyedropper, cancel, native controls", () => {
     expect(mutations).toBeLessThan(12);
   });
 });
+
+/** Ids of the plain cells rendered to calibrate the mount budget against the machine's current speed. */
+const CALIBRATION_CELLS = Array.from({ length: 256 }, (_, n) => `cell-${n}`);
 
 function SwatchHarness({
   spy,
