@@ -33,6 +33,7 @@ import type {
 } from "./client.ts";
 import { EngineError } from "./errors.ts";
 import { fontNameKey } from "./fonts.ts";
+import type { StartupPhase, StartupStatus } from "./startup.ts";
 
 /** What a handler answers: a result, a partial delta, a file, or an engine error. */
 export interface FakeAnswer<M extends Method> {
@@ -75,6 +76,11 @@ export interface FakeEngineOptions {
   previousJournal?: boolean;
   /** Make `ready` reject with this error (the engine could not start). */
   startupError?: Error;
+  /**
+   * Keep `ready` pending (the engine is still starting) until `finishStartup` is called; the startup
+   * status stays in the `worker` phase until `emitStartup` moves it.
+   */
+  deferredStartup?: boolean;
   /** Fonts already registered (`registry.fonts`). */
   fonts?: string[];
   /** What `fonts.needs` answers. */
@@ -108,6 +114,16 @@ export interface FakeEngine extends EngineApi {
   emitDeliver(event: DeliverEvent): void;
   /** The drafting toggles the next `settings.get` reports. */
   setDrafting(drafting: Partial<DraftingSettings>): void;
+  /** Move the startup status to `phase` (and tell `onStartup` listeners). */
+  emitStartup(phase: StartupPhase): void;
+  /** A deferred startup ends: `ready` resolves, or rejects with `error`. */
+  finishStartup(error?: Error): void;
+  /**
+   * A deferred startup fails with `error` and is restarted, as the engine client does: a crash
+   * (`respawning`) is emitted, the old `ready` rejects and `ready` is a new pending start (end it with
+   * `finishStartup`; the restart's `onRecovered` is the test's to emit).
+   */
+  restartStartup(error: Error): void;
 }
 
 export const FAKE_DRAFTING: DraftingSettings = {
@@ -178,10 +194,38 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const recoveries = new Set<(e: RecoveredEvent) => void>();
   const deliveries = new Set<(e: DeliverEvent) => void>();
   const logs = new Set<(e: { level: string; message: string }) => void>();
-  const ready: Promise<Hello> = options.startupError
+  const hello: Hello = { protocolVersion: PROTOCOL_VERSION, engineVersion: "fake", testHooks: false };
+  let settleStartup: (error?: Error) => void = () => undefined;
+  const deferred = (): Promise<Hello> =>
+    new Promise<Hello>((resolve, reject) => {
+      settleStartup = (error) => (error ? reject(error) : resolve(hello));
+    });
+  let ready: Promise<Hello> = options.startupError
     ? Promise.reject(options.startupError)
-    : Promise.resolve({ protocolVersion: PROTOCOL_VERSION, engineVersion: "fake", testHooks: false });
+    : options.deferredStartup
+      ? deferred()
+      : Promise.resolve(hello);
   ready.catch(() => undefined);
+  /** Waits for the engine, following a restart (as the client's calls do). */
+  async function waitUp(): Promise<void> {
+    let up = ready;
+    for (;;) {
+      try {
+        await up;
+        return;
+      } catch (e) {
+        if (up === ready) throw e;
+        up = ready;
+      }
+    }
+  }
+  const startups = new Set<(s: StartupStatus) => void>();
+  let startup: StartupStatus = {
+    phase: options.startupError ? "failed" : options.deferredStartup ? "worker" : "ready",
+    attempt: 1,
+    startedAt: 0,
+    timings: {},
+  };
 
   const settings = (): SettingsInfo => ({ drafting: { ...drafting }, all: {}, theme: null });
 
@@ -240,7 +284,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     if (opts?.bytes) record.bytes = opts.bytes;
     calls.push(record);
     if (terminated) throw new Error("The fake engine was terminated.");
-    await ready;
+    await waitUp();
     if (method === "settings.set" && !handlers.has(method)) {
       // Without a handler, settings.set behaves like the engine for the drafting toggles.
       const values = (params as { values?: unknown } | undefined)?.values;
@@ -301,7 +345,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     if (opts?.bytes) record.bytes = opts.bytes;
     calls.push(record);
     if (terminated) throw new Error("The fake engine was terminated.");
-    await ready;
+    await waitUp();
     const handler = extHandlers.get(method) as unknown as FakeExtHandler<M> | undefined;
     const answer = (await handler?.(params as ExtParamsOf<M>, opts?.bytes)) ?? {};
     const delta = makeDelta(answer.delta);
@@ -333,6 +377,13 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     },
     get ready() {
       return ready;
+    },
+    get startup() {
+      return startup;
+    },
+    onStartup(l) {
+      startups.add(l);
+      return () => startups.delete(l);
     },
     get hasPreviousJournal() {
       return previous;
@@ -443,6 +494,23 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     emitDeliver: (e) => emit(deliveries, e),
     setDrafting(d) {
       drafting = { ...drafting, ...d };
+    },
+    emitStartup(phase) {
+      startup = { ...startup, phase, timings: { ...startup.timings, [phase]: 0 } };
+      emit(startups, startup);
+    },
+    finishStartup(error) {
+      fake.emitStartup(error ? "failed" : "ready");
+      settleStartup(error);
+    },
+    restartStartup(error) {
+      const failOld = settleStartup;
+      ready = deferred();
+      ready.catch(() => undefined);
+      startup = { phase: "worker", attempt: startup.attempt + 1, startedAt: 0, timings: { worker: 0 } };
+      emit(crashes, { reason: "startup", message: error.message, respawning: true });
+      emit(startups, startup);
+      failOld(error);
     },
   };
   return fake;

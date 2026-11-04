@@ -3,7 +3,7 @@
 // `test.fixme` by default: the suite stays green while the bug is tracked. Set QA1_RUN_FIXME=1 to run them
 // for real (they must fail until the named issue is fixed); remove `bug` in favour of `test` when it is.
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { canvasHost } from "./workbench.ts";
+import { DIALOG_LOADING_TIMEOUT_MS, waitForEngineReady } from "./workbench.ts";
 
 export const bug = process.env.QA1_RUN_FIXME === "1" ? test : test.fixme;
 
@@ -33,15 +33,18 @@ export function propertiesPalette(page: Page): Locator {
   return page.getByRole("region", { name: /^Properties$/ });
 }
 
-/** Waits for a dialog and for its engine-fed content ("Loading…" gone). */
+/**
+ * Waits for a dialog and for its engine-fed content ("Loading…" gone). The dialog itself may be a chunk loaded
+ * on first use, so it gets the same allowance to appear.
+ */
 export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/^Loading…$/)).toHaveCount(0);
+  await expect(dialog).toBeVisible({ timeout: DIALOG_LOADING_TIMEOUT_MS });
+  await expect(dialog.getByText(/^Loading…$/)).toHaveCount(0, { timeout: DIALOG_LOADING_TIMEOUT_MS });
   return dialog;
 }
 
 /** Waits until the engine has a document and the canvas host mirrors it. */
 export async function waitForEngine(page: Page): Promise<void> {
-  await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
+  await waitForEngineReady(page);
 }

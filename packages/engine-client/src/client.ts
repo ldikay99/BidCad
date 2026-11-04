@@ -28,6 +28,7 @@ import {
   journalDatabaseName,
   requestPersistentStorage,
 } from "./journal.ts";
+import { isBootMessage, type StartupStatus, StartupTracker } from "./startup.ts";
 
 /** The params a method takes (`undefined` when it takes none). */
 export type ParamsOf<M extends Method> =
@@ -131,8 +132,17 @@ export interface EngineOptions {
   snapshotEvery?: number;
   /** …or this many milliseconds after the first unsnapshotted one (default 120 000). */
   snapshotAfterMs?: number;
-  /** Watchdog: longest silence while a request runs, ms (default 60 000; 15 000 for cheap calls). */
+  /**
+   * Watchdog: longest silence while a request runs, ms (default 60 000; 15 000 for cheap calls). While
+   * the engine starts it is the longest time without startup progress (a phase or a heartbeat of the
+   * worker, see `worker.ts`).
+   */
   timeoutMs?: number;
+  /**
+   * Longest whole startup, ms, however steadily it progresses (default 300 000): a busy or slow device
+   * may take long to compile the engine, but a start that never ends must fail so it can be retried.
+   */
+  startupLimitMs?: number;
   /** Restart a crashed engine automatically (default true). */
   respawn?: boolean;
   /**
@@ -208,7 +218,7 @@ function gpuStatus(m: { type: "gpu" } & GpuStatus): GpuStatus {
  */
 export class EngineClient {
   readonly #options: Required<
-    Pick<EngineOptions, "snapshotEvery" | "snapshotAfterMs" | "timeoutMs" | "respawn">
+    Pick<EngineOptions, "snapshotEvery" | "snapshotAfterMs" | "timeoutMs" | "startupLimitMs" | "respawn">
   > &
     EngineOptions;
   #journal: Journal | null;
@@ -222,10 +232,15 @@ export class EngineClient {
   #closed = false;
   #crashes: number[] = [];
   #gpu: GpuStatus | null = null;
+  readonly #startup = new StartupTracker();
+  /** The deadline of the worker being started (reset by each startup phase it reports). */
+  #startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Journal state.
   #seq = 0;
   #journaling = false;
+  /** `#startJournal` ran (it runs once, after the first successful start). */
+  #journalStarted = false;
   #recovering = false;
   #opsSinceSnapshot = 0;
   #firstUnsnapshotted: number | null = null;
@@ -252,6 +267,7 @@ export class EngineClient {
       snapshotEvery: 50,
       snapshotAfterMs: 120_000,
       timeoutMs: 60_000,
+      startupLimitMs: 300_000,
       respawn: true,
       ...options,
     };
@@ -260,7 +276,9 @@ export class EngineClient {
     this.storagePersisted =
       options.journal === undefined ? requestPersistentStorage() : Promise.resolve(false);
     this.#up = this.#spawn().then(async (hello) => {
+      this.#startup.enter("journal");
       await this.#startJournal();
+      this.#startup.enter("ready");
       return hello;
     });
     // Callers see a failed start through `ready` and `call`; nothing else must report it.
@@ -270,6 +288,11 @@ export class EngineClient {
   /** Resolves when the engine is up (and restored, after a crash). */
   get ready(): Promise<Hello> {
     return this.#up;
+  }
+
+  /** How far the engine's startup (or its restart after a crash) got; see `StartupPhase`. */
+  get startup(): StartupStatus {
+    return this.#startup.status;
   }
 
   /** A journal from a previous page is waiting for `restoreFromJournal()` or `discardJournal()`. */
@@ -287,6 +310,10 @@ export class EngineClient {
     return this.#gpu;
   }
 
+  /** The startup status changed (a new phase, a restart, a failure). */
+  onStartup(l: Listener<StartupStatus>): () => void {
+    return this.#startup.subscribe(l);
+  }
   onDelta(l: Listener<StateDelta>): () => void {
     return on(this.#deltas, l);
   }
@@ -566,19 +593,37 @@ export class EngineClient {
         : new Worker(custom, { type: "module", name: "bidcad-engine" });
     this.#worker = worker;
     this.#gpu = null;
+    this.#startup.begin();
     return new Promise<Hello>((resolve, reject) => {
-      const startup = setTimeout(() => {
-        reject(new EngineCrashed("startup", "The engine did not start."));
-        this.#crash(worker, "startup", "The engine did not start in time.");
-      }, this.#options.timeoutMs);
+      // The deadline is the longest silence, not the whole startup: each phase or heartbeat the worker
+      // reports (see `worker.ts`) starts it again, so a slow start on a busy machine is not mistaken for a
+      // hang. The whole startup is still bounded (`startupLimitMs`).
+      const limit = Date.now() + this.#options.startupLimitMs;
+      const arm = () => {
+        this.#clearStartupTimer();
+        const wait = Math.max(0, Math.min(this.#options.timeoutMs, limit - Date.now()));
+        this.#startupTimer = setTimeout(() => {
+          this.#startupTimer = null;
+          reject(new EngineCrashed("startup", "The engine did not start."));
+          this.#crash(worker, "startup", "The engine did not start in time.");
+        }, wait);
+      };
+      arm();
       worker.onmessage = (e: MessageEvent) => {
         const data: unknown = e.data;
+        if (isBootMessage(data)) {
+          if (worker !== this.#worker) return;
+          this.#startup.enter(data.phase);
+          arm();
+          return;
+        }
         if (isMessage(data) && data.type === "ready") {
-          clearTimeout(startup);
+          this.#clearStartupTimer();
           if (data.protocolVersion !== PROTOCOL_VERSION) {
             const err = new ProtocolMismatch(PROTOCOL_VERSION, data.protocolVersion);
             this.#closed = true;
             worker.terminate();
+            this.#startup.fail();
             reject(err);
             return;
           }
@@ -592,13 +637,13 @@ export class EngineClient {
           return;
         }
         if (isMessage(data) && data.type === "crash") {
-          clearTimeout(startup);
+          this.#clearStartupTimer();
           reject(new EngineCrashed("startup", data.message));
           this.#crash(worker, "panic", data.message);
         }
       };
       worker.onerror = (e: ErrorEvent) => {
-        clearTimeout(startup);
+        this.#clearStartupTimer();
         reject(new EngineCrashed("startup", e.message || "The engine worker failed to load."));
         this.#crash(worker, "error", e.message || "worker error");
       };
@@ -608,6 +653,11 @@ export class EngineClient {
       if (this.#options.wasmUrl !== undefined) init.wasmUrl = String(this.#options.wasmUrl);
       worker.postMessage(init);
     });
+  }
+
+  #clearStartupTimer(): void {
+    if (this.#startupTimer !== null) clearTimeout(this.#startupTimer);
+    this.#startupTimer = null;
   }
 
   #onMessage(worker: Worker, data: unknown): void {
@@ -740,6 +790,7 @@ export class EngineClient {
   }
 
   async #startJournal(): Promise<void> {
+    this.#journalStarted = true;
     if (this.#options.journal === undefined && this.#journal === null && !this.#closed) {
       try {
         this.#claim = await claimInstance(this.#options.instanceId ?? defaultInstanceBase());
@@ -778,6 +829,7 @@ export class EngineClient {
   #kill(error: EngineCrashed): void {
     if (this.#watchdog) clearTimeout(this.#watchdog);
     this.#watchdog = null;
+    this.#clearStartupTimer();
     const pending = [...this.#pending.values()];
     this.#pending.clear();
     for (const p of pending) p.reject(error);
@@ -796,6 +848,7 @@ export class EngineClient {
     const respawning = this.#options.respawn && !this.#closed && this.#crashes.length <= MAX_RESPAWNS;
     emit(this.#crashListeners, { reason, message, respawning });
     if (!respawning) {
+      this.#startup.fail();
       this.#closed = true;
       this.#up = Promise.reject(new EngineCrashed(reason, message));
       this.#up.catch(() => undefined);
@@ -807,6 +860,15 @@ export class EngineClient {
 
   async #respawn(): Promise<Hello> {
     const hello = await this.#spawn();
+    this.#startup.enter("journal");
+    if (!this.#journalStarted) {
+      // The first start failed before the journal was opened: open it now (nothing to restore). Its
+      // canvas went to the worker that failed, so a new one is needed.
+      await this.#startJournal();
+      this.#startup.enter("ready");
+      emit(this.#recovered, { replayed: 0, skipped: [], needsCanvas: true });
+      return hello;
+    }
     const journal = this.#journal;
     let ev: RecoveredEvent = { replayed: 0, skipped: [], needsCanvas: true };
     if (journal && this.#journaling) {
@@ -815,6 +877,7 @@ export class EngineClient {
       ev = { ...(await this.#restore(contents)), needsCanvas: true };
       await this.#takeSnapshot();
     }
+    this.#startup.enter("ready");
     emit(this.#recovered, ev);
     return hello;
   }
@@ -924,6 +987,8 @@ function resultValue(ok: ResultValue | undefined): unknown {
 export type EngineApi = Pick<
   EngineClient,
   | "ready"
+  | "startup"
+  | "onStartup"
   | "hasPreviousJournal"
   | "instanceId"
   | "gpu"

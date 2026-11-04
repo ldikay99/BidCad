@@ -68,6 +68,24 @@ function message(e: unknown): string {
 }
 
 /**
+ * Resolves once the engine is up. A start that fails is restarted by the engine client, whose `ready`
+ * is then the restart's: this follows it, and rejects only when the engine gave up (or never restarts).
+ */
+async function upFollowingRestarts(engine: EngineApi): Promise<void> {
+  let up = engine.ready;
+  for (;;) {
+    try {
+      await up;
+      return;
+    } catch (e) {
+      const next = engine.ready;
+      if (next === up) throw e;
+      up = next;
+    }
+  }
+}
+
+/**
  * One workbench's connection to its engine: creates it, mirrors every `StateDelta` into the
  * per-instance stores, and offers the actions the UI needs. The constructor has no side effects (React
  * may create and discard it); `start` and `stop` bracket the engine's life.
@@ -80,6 +98,10 @@ export class EngineSession {
   readonly localFiles: boolean;
   callbacks: SessionCallbacks = {};
   #engine: EngineApi | null = null;
+  /** What `start` was last given (Retry starts it again). */
+  #factory: EngineFactory | null = null;
+  /** The running engine was ready once (a later recovery is a restart, not the first start). */
+  #wasReady = false;
   /** Registers the bundled fonts the drawings need (see `fonts.ts`). */
   #fonts: FontLoader | null = null;
   #generation = 0;
@@ -112,8 +134,9 @@ export class EngineSession {
 
   start(factory: EngineFactory): void {
     this.stop();
+    this.#factory = factory;
     const generation = ++this.#generation;
-    this.store.setState({ status: "starting", failure: null });
+    this.store.setState({ status: "starting", startupPhase: "worker", failure: null });
     let engine: EngineApi;
     try {
       engine = factory();
@@ -131,17 +154,20 @@ export class EngineSession {
       this.#canvasUsed = false;
       this.store.setState((st) => ({ canvasEpoch: st.canvasEpoch + 1 }));
     }
+    this.store.setState({ startupPhase: engine.startup.phase });
     this.#unsubscribe = [
+      engine.onStartup((s) => this.store.setState({ startupPhase: s.phase })),
       engine.onDelta((d) => this.#onDelta(d)),
       engine.onCrash((e) => this.#onCrash(e)),
       engine.onRecovered((e) => this.#onRecovered(e)),
       engine.onDeliver((e) => this.callbacks.onDeliver?.(e)),
     ];
     this.#fonts = startFonts(engine);
-    engine.ready.then(
+    upFollowingRestarts(engine).then(
       async () => {
         if (generation !== this.#generation) return;
-        this.store.setState({ status: "ready", previousJournal: engine.hasPreviousJournal });
+        this.#wasReady = true;
+        this.store.setState({ status: "ready", failure: null, previousJournal: engine.hasPreviousJournal });
         await this.refresh();
         if (generation === this.#generation) this.callbacks.onReady?.();
       },
@@ -152,8 +178,14 @@ export class EngineSession {
     );
   }
 
+  /** Start the engine again after it could not start (the Retry button). */
+  retry(): void {
+    if (this.#factory !== null) this.start(this.#factory);
+  }
+
   stop(): void {
     this.#generation += 1;
+    this.#wasReady = false;
     for (const u of this.#unsubscribe.splice(0)) u();
     this.#fonts?.stop();
     this.#fonts = null;
@@ -264,8 +296,10 @@ export class EngineSession {
   }
 
   #onCrash(e: CrashEvent): void {
+    // A first start that failed and is being retried is still starting: there is no drawing to recover.
+    const restarting = e.respawning ? (this.#wasReady ? "recovering" : "starting") : "failed";
     this.store.setState({
-      status: e.respawning ? "recovering" : "failed",
+      status: restarting,
       failure: e.respawning ? null : e.message,
       // A respawned worker counts revisions from 1 again.
       revision: 0,
@@ -274,6 +308,12 @@ export class EngineSession {
   }
 
   #onRecovered(e: RecoveredEvent): void {
+    if (!this.#wasReady) {
+      // The first start failed and the restart is up: nothing was lost, and the start itself
+      // (`upFollowingRestarts`) finishes the setup. Its canvas went to the worker that failed.
+      if (e.needsCanvas) this.store.setState((s) => ({ canvasEpoch: s.canvasEpoch + 1 }));
+      return;
+    }
     this.store.setState((s) => ({
       status: "ready",
       canvasEpoch: e.needsCanvas ? s.canvasEpoch + 1 : s.canvasEpoch,

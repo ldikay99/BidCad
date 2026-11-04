@@ -4,6 +4,7 @@ import { activeDocument, useEngineSession, useEngineState, useFileActions } from
 import { useI18n } from "../../i18n/index.ts";
 import { useUiStore } from "../../state/ui.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
+import { EngineStatus } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 import { NudgeSender, nudgeOf, TouchGestures, type TouchSample } from "./touch.ts";
@@ -72,7 +73,7 @@ export function CanvasHost() {
   const uiStore = useUiStore();
   const files = useFileActions();
   const status = useEngineState((s) => s.status);
-  const failure = useEngineState((s) => s.failure);
+  const phase = useEngineState((s) => s.startupPhase);
   const revision = useEngineState((s) => s.revision);
   const epoch = useEngineState((s) => s.canvasEpoch);
   const entities = useEngineState((s) => activeDocument(s)?.entities ?? 0);
@@ -343,6 +344,7 @@ export function CanvasHost() {
       ref={hostRef}
       data-testid="canvas-host"
       data-engine={status}
+      data-engine-phase={phase}
       data-revision={revision}
       data-entities={entities}
       className="absolute inset-0 bg-canvas"
@@ -372,18 +374,7 @@ export function CanvasHost() {
       <p id={hintId} hidden>
         {t("Type a command or coordinates to use the command line. Esc cancels; Enter or Space repeats.")}
       </p>
-      {status === "ready" ? null : (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <output className="max-w-[min(480px,90%)] rounded-bc border border-field-border bg-chrome-alt px-4 py-2 text-center text-lg text-text-dim">
-            {status === "starting" ? t("Starting the drawing engine…") : null}
-            {status === "recovering" ? t("Recovering the drawing…") : null}
-            {status === "failed" ? t("The drawing engine could not start.") : null}
-            {status === "failed" && failure !== null ? (
-              <span className="mt-1 block text-ui">{failure}</span>
-            ) : null}
-          </output>
-        </div>
-      )}
+      <EngineStatus />
     </div>
   );
 }

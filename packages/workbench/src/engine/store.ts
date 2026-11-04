@@ -1,3 +1,4 @@
+import type { StartupPhase } from "@bidcad/engine-client";
 import type {
   CommandInfo,
   CyclingList,
@@ -61,6 +62,8 @@ export type WorkbenchDialog =
 
 export interface EngineState {
   status: EngineStatus;
+  /** How far the engine's startup got (`starting`, `recovering`): the canvas shows it. */
+  startupPhase: StartupPhase;
   /** Why the engine is not running (`failed`). */
   failure: string | null;
   revision: number;
@@ -102,6 +105,7 @@ export interface EngineState {
 
 export const INITIAL_ENGINE_STATE: EngineState = {
   status: "starting",
+  startupPhase: "worker",
   failure: null,
   revision: 0,
   promptText: "Command:",

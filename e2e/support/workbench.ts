@@ -6,6 +6,57 @@ export function canvasHost(page: Page): Locator {
   return page.getByTestId("canvas-host");
 }
 
+/**
+ * How long a test waits for the engine to start, and for the workbench to fill in once it has. The worker
+ * fetches and compiles the whole wasm engine first; with the machine loaded by other work and the browser at
+ * the lowest priority that takes tens of seconds, longest in Firefox (measured for Q.11d: 20 s from the
+ * page's load event to a ready engine, with every startup phase progressing). Every engine readiness wait in
+ * e2e/support uses this one value.
+ */
+export const ENGINE_READY_TIMEOUT_MS = 45_000;
+
+/**
+ * How long a dialog may take to appear after the click that opens it, and then to show its engine-fed
+ * content ("Loading…" gone): dialogs are loaded on first use, and the worker answers late on a busy machine.
+ */
+export const DIALOG_LOADING_TIMEOUT_MS = 30_000;
+
+/**
+ * Waits until the engine is ready. A start that failed fails at once with what the canvas says (instead of
+ * waiting out the timeout); one that did not finish in time says which startup phase it was in and the
+ * engine's startup marks, so a slow start can be told apart from a hang.
+ */
+export async function waitForEngineReady(page: Page): Promise<void> {
+  const host = canvasHost(page);
+  try {
+    await expect(host).toHaveAttribute("data-engine", /^(ready|failed)$/, {
+      timeout: ENGINE_READY_TIMEOUT_MS,
+    });
+  } catch (e) {
+    const phase = await host.getAttribute("data-engine-phase", { timeout: 1_000 }).catch(() => null);
+    const marks = await page
+      .evaluate(() =>
+        performance
+          .getEntriesByType("mark")
+          .filter((m) => m.name.startsWith("bidcad-engine:"))
+          .map((m) => `${m.name.slice("bidcad-engine:".length)}@${Math.round(m.startTime)}ms`)
+          .join(" "),
+      )
+      .catch(() => "unavailable");
+    throw new Error(
+      `The engine was not ready after ${ENGINE_READY_TIMEOUT_MS} ms (startup phase: ${phase ?? "unknown"}; marks: ${marks || "none"}).`,
+      { cause: e },
+    );
+  }
+  if ((await host.getAttribute("data-engine")) === "failed") {
+    const said = await page
+      .getByTestId("engine-status")
+      .textContent({ timeout: 1_000 })
+      .catch(() => null);
+    throw new Error(`The engine could not start: ${(said ?? "").replace(/\s+/g, " ").trim()}`);
+  }
+}
+
 export function commandLine(page: Page): Locator {
   return page.getByRole("textbox", { name: "Command line" });
 }
@@ -17,8 +68,8 @@ export function history(page: Page): Locator {
 /** Opens the app and waits for the engine worker to answer. */
 export async function openWorkbench(page: Page): Promise<void> {
   await page.goto("/");
-  await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
-  await expect(page.getByRole("tab", { name: /Drawing/ })).toBeVisible();
+  await waitForEngineReady(page);
+  await expect(page.getByRole("tab", { name: /Drawing/ })).toBeVisible({ timeout: ENGINE_READY_TIMEOUT_MS });
 }
 
 export async function revision(page: Page): Promise<number> {

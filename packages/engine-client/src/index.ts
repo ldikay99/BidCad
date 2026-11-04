@@ -60,3 +60,4 @@ export {
   requestPersistentStorage,
   vfsKey,
 } from "./journal.ts";
+export { type BootPhase, type StartupPhase, type StartupStatus, StartupTracker } from "./startup.ts";

@@ -1,18 +1,21 @@
 // The production bundle connected to the engine worker: it loads the worker and the wasm (no 404s),
 // draws what is typed at the command line, undoes with Ctrl+Z, opens a DXF through the file input,
-// saves it back as a download and re-opens it, and toggles ORTHO with F8.
+// saves it back as a download and re-opens it, toggles ORTHO with F8, and shows the engine's startup status
+// (the phase while it starts, Retry when it could not).
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { isConsoleError } from "../support/console.ts";
 import {
   canvasHost,
   commandLine,
+  ENGINE_READY_TIMEOUT_MS,
   entities,
   history,
   openWorkbench,
   revision,
   SAMPLE_DXF,
   typeCommand,
+  waitForEngineReady,
 } from "../support/workbench.ts";
 
 test("the production build loads the engine worker and its wasm", async ({ page }) => {
@@ -137,4 +140,60 @@ test("toggles ORTHO with F8", async ({ page }) => {
   await page.keyboard.press("F8");
   await expect(ortho).toHaveAttribute("aria-pressed", "false");
   await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready");
+});
+
+// Startup status: the canvas never sits blank while the engine starts, and a start that fails offers Retry.
+// The engine's wasm request is held or refused through `page.route`; service workers are blocked so the
+// request reaches the network (and the route) on every attempt.
+test.describe("engine startup status", () => {
+  test.use({ serviceWorkers: "block" });
+  const WASM = /\/assets\/bidcad_wasm_bg-[\w-]+\.wasm$/;
+
+  test("names the startup phase while the engine is compiled, and records the startup marks", async ({
+    page,
+  }) => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(WASM, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/");
+    const status = page.getByTestId("engine-status");
+    await expect(status).toContainText("Starting the drawing engine…");
+    await expect(status).toContainText("Step 2 of 4: Preparing the engine");
+    await expect(canvasHost(page)).toHaveAttribute("data-engine", "starting");
+    await expect(canvasHost(page)).toHaveAttribute("data-engine-phase", "wasm");
+    release();
+    await waitForEngineReady(page);
+    await expect(status).toHaveCount(0);
+    const marks = await page.evaluate(() =>
+      performance
+        .getEntriesByType("mark")
+        .map((m) => m.name)
+        .filter((n) => n.startsWith("bidcad-engine:")),
+    );
+    expect(marks).toEqual(
+      ["worker", "wasm", "engine", "journal", "ready"].map((phase) => `bidcad-engine:${phase}`),
+    );
+  });
+
+  test("says the engine could not start and starts it again on Retry", async ({ page }) => {
+    // Every attempt (the first start and the engine client's own restarts) is refused the wasm.
+    await page.route(WASM, (route) => route.abort());
+    await page.goto("/");
+    const status = page.getByTestId("engine-status");
+    await expect(status).toContainText("The drawing engine could not start.", {
+      timeout: ENGINE_READY_TIMEOUT_MS,
+    });
+    await expect(canvasHost(page)).toHaveAttribute("data-engine", "failed");
+    await page.unroute(WASM);
+    await status.getByRole("button", { name: "Retry" }).click();
+    await waitForEngineReady(page);
+    await expect(status).toHaveCount(0);
+    await typeCommand(page, "circle 0,0 5");
+    await expect.poll(() => entities(page)).toBe(1);
+  });
 });

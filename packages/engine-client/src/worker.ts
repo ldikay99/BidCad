@@ -2,7 +2,12 @@
 // workers, so a strict CSP only needs `worker-src 'self'` and `script-src 'wasm-unsafe-eval'`).
 // It loads the wasm engine (`cargo xtask wasm` output) and hands the message loop to it:
 // from then on the Rust side (`startWorker`) answers every request.
+//
+// Before the engine can talk, this module reports how far startup got with `boot` messages (see
+// `BootMessage` in `startup.ts`): the main thread shows the phase and resets its startup deadline on
+// each one, so a slow start on a busy machine is told apart from a worker that stopped answering.
 import init, { startWorker } from "#wasm";
+import type { BootMessage, BootPhase } from "./startup.ts";
 
 /** The parts of `DedicatedWorkerGlobalScope` this module uses (no WebWorker lib in this package). */
 interface Scope {
@@ -15,19 +20,37 @@ const scope = globalThis as unknown as Scope;
 const early: unknown[] = [];
 let booting = false;
 
+function report(phase: BootPhase): void {
+  const message: BootMessage = { type: "boot", phase, at: performance.now() };
+  scope.postMessage(message);
+}
+
 function isInit(data: unknown): data is { type: "init"; wasmUrl?: string } {
   return typeof data === "object" && data !== null && (data as { type?: unknown }).type === "init";
 }
 
+/**
+ * How often the worker says it is still fetching and compiling the wasm. Compiling runs off this
+ * thread, so the worker stays free to report; on a starved CPU the phase can take tens of seconds, and
+ * the heartbeat keeps the client's startup deadline (its longest silence) from firing meanwhile.
+ */
+const HEARTBEAT_MS = 2_000;
+
 async function boot(wasmUrl: string | undefined): Promise<void> {
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   try {
+    report("wasm");
+    heartbeat = setInterval(() => report("wasm"), HEARTBEAT_MS);
     await init({ module_or_path: wasmUrl ?? new URL("../wasm/bidcad_wasm_bg.wasm", import.meta.url).href });
+    clearInterval(heartbeat);
+    report("engine");
     // Replaces `onmessage` and posts `ready`.
     startWorker();
     for (const data of early.splice(0)) {
       scope.dispatchEvent(new MessageEvent("message", { data }));
     }
   } catch (e) {
+    clearInterval(heartbeat);
     scope.postMessage({ type: "crash", message: `The engine could not start: ${String(e)}` });
   }
 }

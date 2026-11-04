@@ -4,7 +4,14 @@
 // tracked. Set QA2_RUN_FIXME=1 to run them for real (they must fail until the named issue is fixed); change
 // `bug` to `test` when it is. Specs that already hold on the current build use plain `test` as guards.
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { canvasHost } from "./workbench.ts";
+import {
+  canvasHost,
+  DIALOG_LOADING_TIMEOUT_MS,
+  ENGINE_READY_TIMEOUT_MS,
+  waitForEngineReady,
+} from "./workbench.ts";
+
+export { DIALOG_LOADING_TIMEOUT_MS };
 
 export const bug = process.env.QA2_RUN_FIXME === "1" ? test : test.fixme;
 
@@ -63,19 +70,21 @@ export const BREAKPOINTS: readonly Breakpoint[] = [
 export async function openAt(page: Page, size: Size): Promise<void> {
   await page.setViewportSize({ width: size.width, height: size.height });
   await page.goto("/");
-  await expect(canvasHost(page)).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
+  await waitForEngineReady(page);
   // The first drawing is a tab on wide screens and the name on the "Drawings" dropdown on narrow ones.
   await expect(
     page
       .getByRole("tab", { name: /^Drawing\d+$/ })
       .or(page.getByRole("button", { name: /^Drawings$/ }).filter({ hasText: /\d/ })),
-  ).toBeVisible({ timeout: 20_000 });
+  ).toBeVisible({ timeout: ENGINE_READY_TIMEOUT_MS });
   // The toolbars, menus and status bar fill in when the engine's command registry arrives; the layout is only
   // final after that (a measurement taken earlier reads a narrower shell). Undo exists once it has.
   await expect(page.getByText(/^Waiting for the drawing engine…$/)).toHaveCount(0, {
-    timeout: 20_000,
+    timeout: ENGINE_READY_TIMEOUT_MS,
   });
-  await expect(page.getByRole("button", { name: /^Undo$/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /^Undo$/ })).toBeVisible({
+    timeout: ENGINE_READY_TIMEOUT_MS,
+  });
 }
 
 /** The command line. */
@@ -280,13 +289,13 @@ export async function clickMenu(page: Page, path: readonly string[]): Promise<vo
   }
 }
 
-/** How long an engine-fed dialog may stay on "Loading…" (the worker answers late when the machine is busy). */
-export const DIALOG_LOADING_TIMEOUT_MS = 30_000;
-
-/** Waits for a dialog and for its engine-fed content ("Loading…" gone). */
+/**
+ * Waits for a dialog and for its engine-fed content ("Loading…" gone). The dialog itself may be a chunk loaded
+ * on first use, so it gets the same allowance to appear.
+ */
 export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name });
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeVisible({ timeout: DIALOG_LOADING_TIMEOUT_MS });
   await expect(dialog.getByText(/^Loading…$/)).toHaveCount(0, {
     timeout: DIALOG_LOADING_TIMEOUT_MS,
   });
