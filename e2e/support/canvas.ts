@@ -57,11 +57,16 @@ export async function clickAt(page: Page, x: number, y: number): Promise<void> {
   await page.mouse.up();
 }
 
-/** Presses at one drawing point and releases at another (press-and-drag). */
+/**
+ * Presses at one drawing point and releases at another (press-and-drag). Both page positions are computed
+ * before the button goes down, so the press is followed by the first move immediately: a page round trip
+ * between them (slow under machine load) would outlast the press-hold threshold and turn the press into a lasso.
+ */
 export async function dragFrom(page: Page, from: [number, number], to: [number, number]): Promise<void> {
-  await moveTo(page, from[0], from[1]);
+  const start = await screenPoint(page, from[0], from[1]);
+  const end = await screenPoint(page, to[0], to[1]);
+  await page.mouse.move(start.x, start.y, { steps: 4 });
   await page.mouse.down();
-  const p = await screenPoint(page, to[0], to[1]);
-  await page.mouse.move(p.x, p.y, { steps: 8 });
+  await page.mouse.move(end.x, end.y, { steps: 8 });
   await page.mouse.up();
 }

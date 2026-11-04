@@ -76,15 +76,17 @@ test.describe("Spanish", () => {
 // The contract per breakpoint: every dialog opened there is fully inside the viewport, or scrolls inside it
 // with its buttons reachable. `dialogsHold` marks the breakpoints where the current build already satisfies it.
 const SAMPLE = ["Layers", "Lineweight", "Keyboard Shortcuts", "Hatch", "Table Style"];
+// One test per breakpoint and dialog: a single slow dialog (the engine answers late on a busy machine) can
+// then only use its own test budget, never the budget of the other dialogs.
 for (const bp of BREAKPOINTS) {
   const run = bp.dialogsHold ? test : bug;
-  run(`QA2-BP ${bp.id} (${bp.width}x${bp.height}) dialogs fit the viewport`, async ({ page }) => {
-    await openAt(page, DESKTOP);
-    const problems: string[] = [];
-    for (const dialog of DIALOGS.filter((d) => SAMPLE.includes(d.name))) {
-      const found = await problemsAt(page, dialog, bp);
-      problems.push(...found.map((p) => `${dialog.name}: ${p}`));
-    }
-    expect(problems).toEqual([]);
-  });
+  for (const dialog of DIALOGS.filter((d) => SAMPLE.includes(d.name))) {
+    run(
+      `QA2-BP ${bp.id} (${bp.width}x${bp.height}) the ${dialog.name} dialog fits the viewport`,
+      async ({ page }) => {
+        await openAt(page, DESKTOP);
+        expect(await problemsAt(page, dialog, bp)).toEqual([]);
+      },
+    );
+  }
 }

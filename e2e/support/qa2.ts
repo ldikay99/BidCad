@@ -263,16 +263,38 @@ export async function clickMenu(page: Page, path: readonly string[]): Promise<vo
   }
 }
 
+/** How long an engine-fed dialog may stay on "Loading…" (the worker answers late when the machine is busy). */
+export const DIALOG_LOADING_TIMEOUT_MS = 30_000;
+
 /** Waits for a dialog and for its engine-fed content ("Loading…" gone). */
 export async function dialogReady(page: Page, name: string | RegExp): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/^(Loading…|Cargando…)$/)).toHaveCount(0);
+  await expect(dialog.getByText(/^(Loading…|Cargando…)$/)).toHaveCount(0, {
+    timeout: DIALOG_LOADING_TIMEOUT_MS,
+  });
   return dialog;
+}
+
+/**
+ * Waits until every finite CSS animation has finished. A dialog that turns into a bottom sheet when the window
+ * shrinks slides in from below the viewport; measuring it mid-slide (the slide outlasts two frames when the
+ * machine is busy) reports a box that is off screen. Endless animations (spinners) are not waited for.
+ */
+export async function settleAnimations(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
 }
 
 /** Why a dialog does not fit the viewport (empty when it does): its box, and the buttons nothing can scroll to. */
 export async function dialogProblems(page: Page): Promise<string[]> {
+  await settleAnimations(page);
   const size = viewportOf(page);
   const dialog = page.getByRole("dialog").last();
   const box = await rectOf(dialog);

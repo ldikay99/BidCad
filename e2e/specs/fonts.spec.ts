@@ -68,9 +68,12 @@ test("opens a drawing whose text uses a sans family and registers its fonts", as
   page.on("console", (m) => {
     if (m.type() === "error") problems.push(m.text());
   });
+  // A font counts as obtained when the response is a success: 200 from the network, or 304 when the browser
+  // revalidated a cached copy (which one depends on the browser and on earlier runs, not on the app).
+  const obtained = (status: number): boolean => status === 200 || status === 304;
   page.on("response", (r) => {
     const m = /\/fonts\/([\w-]+\.(?:ttf|otf))$/.exec(r.url());
-    if (m?.[1]) fonts.push(`${r.status()} ${m[1]}`);
+    if (m?.[1]) fonts.push(obtained(r.status()) ? `ok ${m[1]}` : `${r.status()} ${m[1]}`);
   });
   await openWorkbench(page);
   // The small Latin set, at startup.
@@ -78,9 +81,9 @@ test("opens a drawing whose text uses a sans family and registers its fonts", as
     .poll(() => fonts)
     .toEqual(
       expect.arrayContaining([
-        "200 LiberationSans-Regular.ttf",
-        "200 LiberationSerif-Regular.ttf",
-        "200 LiberationMono-Regular.ttf",
+        "ok LiberationSans-Regular.ttf",
+        "ok LiberationSerif-Regular.ttf",
+        "ok LiberationMono-Regular.ttf",
       ]),
     );
 
@@ -92,8 +95,8 @@ test("opens a drawing whose text uses a sans family and registers its fonts", as
   await expect(page.getByRole("tab", { name: "titles.dxf" })).toBeVisible();
   await expect.poll(() => entities(page)).toBe(2);
   // The bold serif face is fetched once the drawing asks for it; nothing else is.
-  await expect.poll(() => fonts).toContain("200 LiberationSerif-Bold.ttf");
-  expect(fonts.every((f) => f.startsWith("200 "))).toBe(true);
+  await expect.poll(() => fonts).toContain("ok LiberationSerif-Bold.ttf");
+  expect(fonts.every((f) => f.startsWith("ok "))).toBe(true);
   expect(fonts.some((f) => /Noto/.test(f))).toBe(false);
 
   // The engine reports the registered fonts.
