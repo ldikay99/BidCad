@@ -10,7 +10,7 @@
 
 Build **BidCad**: a complete, production-grade, browser-based 2D/3D computer-aided design and drafting application that fully replaces industry-standard desktop CAD tools — real, functional, fast, with no third-party branding.
 
-BidCad uses the source repository at `/media/dikay/Disco F/cadcraft` (≈190k lines of Rust) as a technical reference and starting point, takes its proven CAD core (geometry, document model, DXF/DWG, rendering, ~400 commands, constraints, AutoLISP), and turns it into a **web-native product**:
+BidCad uses the source repository at `/media/dikay/Disco F/cadcraft` (≈190k lines of Rust) as a technical reference and starting point, takes its proven CAD core (geometry, document model, DXF/DWG, rendering, ~400 commands, constraints, LISP), and turns it into a **web-native product**:
 
 - the CAD core compiled to **WebAssembly**, running in a **Web Worker**;
 - a **GPU renderer** (WebGPU with WebGL2 fallback) drawing into an **OffscreenCanvas** from that worker;
@@ -42,7 +42,7 @@ BidCad uses the source repository at `/media/dikay/Disco F/cadcraft` (≈190k li
 | `fonts` | 4.8k | Own stroke font, TrueType via skrifa + harfrust shaping, bidi | **Port** → `bidcad-fonts` (+ browser font registry) |
 | `render` | 9.5k | `DisplayList` (flat polylines/triangles, linetypes, hatches, text, dims), tiny-skia raster | **Port** → `bidcad-render` |
 | `io` | 23.1k | DXF/DWG/SVG read, DXF/DWG/SVG/PNG/PDF write, plotter | **Port** → `bidcad-io` |
-| `engine` | 97.3k | `Session`, ~400 `CommandSpec`s in 35 modules, prompt state machine, snaps/tracking, selection, undo, AutoLISP | **Port** → `bidcad-engine` |
+| `engine` | 97.3k | `Session`, ~400 `CommandSpec`s in 35 modules, prompt state machine, snaps/tracking, selection, undo, LISP | **Port** → `bidcad-engine` |
 | `mcp` | 1.1k | MCP tools over JSON-RPC stdio | **Port + rework** → `bidcad-mcp` (HTTP transport in server) |
 | `ui-egui` | 30.0k | egui desktop/web UI, wgpu canvas, panels, dialogs, i18n catalogs | **Drop** (mine for behaviour, i18n strings, WGSL, `MeshData`) |
 | `apps/cadcraft` | 2.8k | Desktop app (eframe) | **Drop** |
@@ -480,7 +480,7 @@ Goal: drawings, versions, conversion and plotting served by a reusable Rust back
 - P10.3 Hatch library expansion (own patterns), MPolygon, region boolean robustness. — `cad-geometry-engineer`
 - P10.4 SETVAR coverage to the full documented variable list. — `rust-core-engineer`
 - P10.5 Sheet sets, eTransmit-like project packaging, data extraction. — `backend-engineer` + `frontend-engineer`
-- P10.6 AutoLISP depth (file functions over the virtual FS, DCL dialogs rendered in React). — `rust-core-engineer` + `frontend-engineer`
+- P10.6 LISP depth (file functions over the virtual FS, DCL dialogs rendered in React). — `rust-core-engineer` + `frontend-engineer`
 
 ### Phase 11 — 3D
 - P11.1 3D kernel decision ADR (own B-rep vs. permissive-licence kernel; never GPL). — `software-architect`

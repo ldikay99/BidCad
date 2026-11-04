@@ -65,7 +65,7 @@ Drawing --dxf_write::dwg_bridge(d, version) (R2000 DXF text)--> bidcad_dwg::dxf_
 Public API (`crates/io/src/lib.rs`): `read(bytes, name) -> Result<Drawing>` (format by content: DWG magic `AC10dd`, else by extension:
 `svg|svgz` -> `svg_read`, `dxf|""` -> `dxf_read`; unknown extension with > 4 bytes is tried as DXF), `write(d, name)`,
 `write_with(d, name, &SaveOptions{version, binary})`, `write_framed(d, name, window)`, `read_dxf`, `write_dxf`, `save_version(d)`,
-`entity_groups`/`entity_from_groups` (the `EntityCodec` that AutoLISP `entget/entmake/entmod` use), `png`, `png_framed`, `png_view`,
+`entity_groups`/`entity_from_groups` (the `EntityCodec` that LISP `entget/entmake/entmod` use), `png`, `png_framed`, `png_view`,
 `pdf`, `pdf_sheets`, `pdf_items`, `plot` / `plotter::plot(d, space, &Value)`, `svg::export*`, `check_window`, `is_image`.
 `IoError::{Format(String), Unsupported(String)}` (thiserror).
 

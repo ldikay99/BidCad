@@ -29,7 +29,7 @@ allowed only where `xtask/src/layers.rs` declares an intra-layer order.
 | L2 | `bidcad-constraints` | `constraints` | geometric/dimensional constraints, LM solver, expressions |
 | L3 | `bidcad-dwg` | `dwg` | DWG <-> DXF **byte** bridge over `acadrust` (MPL-2.0, unmodified). **Native only** (server, CLI, tests); on wasm32 it compiles to stubs |
 | L3 | `bidcad-io` | `io` | DXF/DWG/SVG read; DXF/DWG/SVG/PNG/PDF write; plotter; `dxf_raw` preserves unmodelled data |
-| L4 | `bidcad-engine` | `engine` | `Session` (multi-document), ~400 `CommandSpec`s in ~35 modules, prompt state machines, snaps/tracking, selection, undo, AutoLISP, sysvars, `docpath` (virtual project filesystem rules, replaces the external docpath dependency) |
+| L4 | `bidcad-engine` | `engine` | `Session` (multi-document), ~400 `CommandSpec`s in ~35 modules, prompt state machines, snaps/tracking, selection, undo, LISP, sysvars, `docpath` (virtual project filesystem rules, replaces the external docpath dependency) |
 | L5 | `bidcad-protocol` | new | worker RPC envelopes, `StateDelta`, input events, DTOs; `serde` + `ts-rs` -> `packages/protocol` |
 | L5 | `bidcad-render-gpu` | `ui-egui/src/gpu.rs`, `canvas.rs`, `canvas/rebuild.rs` | `MeshData`, `build_mesh`, WGSL, wgpu pipelines, overlays, rebuild scheduler. No UI toolkit |
 | L6 | `bidcad-wasm` | new (ideas from the source repository's browser app, `apps/*-web`) | `wasm-bindgen` facade (`cdylib`) + worker entry; installs host hooks |

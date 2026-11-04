@@ -168,7 +168,7 @@ fn install_host_hooks() {
         bidcad_io::write_with(d, name, &bidcad_io::SaveOptions { version: o.version, binary: o.binary })
             .map_err(|e| e.to_string())
     });
-    // AutoLISP entget/entmake/entmod see entities as DXF groups
+    // LISP entget/entmake/entmod see entities as DXF groups
     file::set_entity_codec(EntityCodec { groups: bidcad_io::entity_groups, entity: bidcad_io::entity_from_groups });
     file::set_deliver(deliver_to_main_thread);            // see section 3
 }
