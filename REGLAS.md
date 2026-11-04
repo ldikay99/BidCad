@@ -84,6 +84,9 @@
 
 - **R-38** · 2026-11-04 · **Product vision:** BidCad is Bizzgrowth's own CAD — **more advanced, friendlier and more powerful** than industry-standard desktop CAD (which is very manual and command-heavy), **operable by an AI**, and **fully customizable** by the person using it. It will be **sold as licences or memberships**: design every feature so it can be gated, measured and supported commercially.
 - **R-39** · 2026-11-04 · **Anything that looks interactive must be interactive.** Every colour swatch opens a colour picker (index colours, true colour, ByLayer/ByBlock, recent colours, eyedropper where the platform allows) and applies the change through engine commands; no control may look clickable and do nothing. Prefer direct manipulation and visible controls over typing commands, while keeping the command line for experts.
+- **R-40** · 2026-11-04 · **Everything is custom-styled with BidCad's own palette; nothing native.** No browser/OS default controls or colours: no native `<select>`/`<datalist>` dropdowns, native menus, native `title` tooltips, native colour/date/number pickers or default scrollbars, and no system accent colour or `color-scheme` default bleeding into the UI. Every dropdown, menu, tooltip, scrollbar, focus ring and form control is BidCad's own component themed with its tokens (dark and light).
+- **R-41** · 2026-11-04 · **Everything fits the field of view.** Menus, popovers, tooltips, dropdowns, dialogs and panels always stay inside the visible viewport (flip/clamp/scroll inside), on every screen size.
+- **R-42** · 2026-11-04 · **Performance is top priority.** Every change keeps or improves interaction latency, frame rate, load time and memory; performance budgets are enforced, and a regression is a defect.
 
 ---
 
