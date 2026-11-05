@@ -13,7 +13,11 @@ fn v(x: f64, y: f64) -> Vec3 {
     Vec3::new(x, y, 0.0)
 }
 fn put(d: &mut Drawing, k: EntityKind) -> Handle {
-    d.add(&Space::Model, Common::default(), k).unwrap()
+    // Straight into the store: these hostile tests build objects beyond the safe range that `Drawing::add`
+    // refuses, because a drawing read from elsewhere may still hold them.
+    let h = d.new_handle();
+    d.model.push(bidcad_doc::Entity { handle: h, common: Common::default(), kind: k });
+    h
 }
 fn line(d: &mut Drawing, a: (f64, f64), b: (f64, f64)) -> Handle {
     put(d, EntityKind::Line(DLine { a: v(a.0, a.1), b: v(b.0, b.1) }))

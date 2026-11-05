@@ -139,7 +139,10 @@ fn hostile_scales_and_huge_fills_do_not_hang() {
     let mut d = Drawing::new_metric();
     let c = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1e12, 0.0, 0.0), Vec3::new(0.0, 1e12, 0.0), Vec3::new(1e12, 1e12, 0.0)];
     d.add(&Space::Model, red(), EntityKind::Solid(Solid { corners: c })).unwrap();
-    d.add(&Space::Model, red(), EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(1e300, 0.0, 0.0) })).unwrap();
+    // Straight into the store: a line out to 1e300 is beyond the range `Drawing::add` accepts.
+    let handle = d.new_handle();
+    let kind = EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(1e300, 0.0, 0.0) });
+    d.model.push(bidcad_doc::Entity { handle, common: red(), kind });
     let l = build_plot(&d, &Space::Model, &table(EndStyle::Diamond, JoinStyle::Diamond, FillStyle::Checkerboard));
     for mm in [1.0, 1e-300, 1e300, 0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut x = l.clone();

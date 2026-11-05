@@ -120,7 +120,10 @@ fn raster_rejects_bad_size() {
 fn layout_with_viewport(vp: bidcad_doc::Viewport) -> Drawing {
     let mut d = sample(); // line (0,0)-(10,0) and red circle at (5,5) r3
     let paper = Space::Paper("Layout1".into());
-    d.add(&paper, Common::default(), EntityKind::Viewport(vp)).unwrap();
+    // Straight into the store: the hostile viewports below reach beyond the range `Drawing::add` accepts.
+    let h = d.new_handle();
+    let store = d.space_mut(&paper).expect("layout");
+    store.push(bidcad_doc::Entity { handle: h, common: Common::default(), kind: EntityKind::Viewport(vp) });
     d
 }
 

@@ -38,7 +38,9 @@ fn draw(h: Hatch, layer: &str) -> DisplayList {
     let mut d = Drawing::new_imperial();
     d.layers.push(Layer { color: Color::Index(1), ..Layer::new("RED") });
     let common = Common { layer: layer.into(), ..Common::default() };
-    d.add(&Space::Model, common, EntityKind::Hatch(h)).expect("add");
+    // Straight into the store: the hostile hatches below reach beyond the range `Drawing::add` accepts.
+    let handle = d.new_handle();
+    d.model.push(bidcad_doc::Entity { handle, common, kind: EntityKind::Hatch(h) });
     build(&d, &Space::Model, &Options::default())
 }
 
