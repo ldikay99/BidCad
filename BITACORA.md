@@ -16,6 +16,17 @@
 
 ---
 
+## 2026-11-05
+
+### 2026-11-05 03:43 -05 — Merge W4, W5, Q.8, Q.19; three-browser gate green; push
+- **What:** W5 (5bdc690): file.* read error codes reach the UI (ErrorInfo.reason), rollback on any failed undoable command, NEW with paper/landscape, SYSVARS message, Alt+N/Alt+W at the source, fallback prompts moved into their specs, GETVAR prompt, F5 echo, hatch pattern lines, preview text islands. Q.8 (d70f722): three English samples on the Start page (lazy DXF, small WebP previews), seven-step 'Your first drawing' tour completed from real actions, idle command hints, Help > Getting Started, first-run offer once. W4 (aaa123c): Canvas 2D fallback when the worker has no GPU context (Playwright WebKit on Linux) and a clear message when nothing can draw; middle-button pan ends exactly under the pointer. Q.19 (5da7341): display list kept as per-chunk parts grouped into GPU pieces; an edit rebuilds only changed chunks (LINE on 230k entities 475 -> 5.9 ms); new zoom bands built in 8 ms slices (longest worker task 594 -> 0 ms); budgets tightened to 32 ms and 50 ms (e49e9bc). Orchestrator fixes: xtask layers allows browser bindings in render-gpu as plan §4.1 permits (a14842a), samples listed in docs/assets.md (d517b13), deterministic piece test (c6316ab), Firefox-safe submenu helper in e2e (d799a51), engine-client startup test margins (bf5db7a), unused e2e import (deec078). Owner note: freed resources at 01:53 (stopped a gate, cleared 3.3 GB of swap with the owner's permission).
+- **Files:** see commits
+- **Agents / models:** rust-core-engineer (opus) W5; frontend-engineer (sonnet) Q.8; gpu-renderer-engineer (opus) W4 and Q.19; file-formats-engineer (opus) P6.1 done, merging next
+- **Tests / gate:** three-browser gate 02:42 (load 5-6): fmt, clippy, nextest 2164/2164, release wasm 12.34 MB raw / 3.34 MB brotli within budget, xtask, supply, Vitest all green, Playwright chromium+firefox+webkit 604 passed / 101 skipped / 3 failed (Firefox submenu hover in the QA-1 helper); helper fixed and every spec using it rerun: firefox 9/9, chromium 107, webkit 107 passed. Log ~/.cache/bidcad/logs/gate-20261105-024252.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** W4, W5, Q.8, Q.19 worktrees and branches removed; last-green marker c6316ab (all browsers).
+- **Next:** Merge P6.1 export worker; win back JS size headroom (total gzip at budget); P5.7 Page Setup/Plot dialogs; P6.3 print + plot styles; Q.19 follow-ups (per-layer invalidation, sliced open, VpContent parts).
+
 ## 2026-11-04
 
 ### 2026-11-04 21:31 -05 — Merge W1 command line, W2 geometry/file limits, W3 workbench UX; gate green; push
