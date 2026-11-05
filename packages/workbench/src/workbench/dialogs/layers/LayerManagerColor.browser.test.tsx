@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { DIALOG_REGISTRY, writes } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { findDialog, findMenuItem, resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, pickerLoaded, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { layer, serveLayers } from "../../../../test/tables.ts";
 import { useRecentColors } from "../pickers/recentColors.ts";
@@ -46,7 +46,8 @@ const row = (dialog: HTMLElement, name: string) => {
 const swatch = (dialog: HTMLElement, name: string) =>
   within(row(dialog, name)).getByRole("button", { name: new RegExp(`^Color of ${name}: `) });
 
-const picker = (name: string) => screen.findByRole("dialog", { name: `Color of ${name}` });
+const picker = async (name: string) =>
+  pickerLoaded(await screen.findByRole("dialog", { name: `Color of ${name}` }));
 
 describe("Layer Manager colour swatch", () => {
   it("opens the colour picker as a popover on the row, not a dialog, without ByLayer or ByBlock", async () => {

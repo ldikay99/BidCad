@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Popover, type PopoverPresentation } from "../components/Popover.tsx";
 import { cx } from "../cx.ts";
-import { type ColorCommitReason, ColorPicker, type ColorPickerProps } from "./ColorPicker.tsx";
+import type { ColorCommitReason, ColorPickerProps } from "./ColorPicker.tsx";
 import { type ColorValue, colorsEqual } from "./colorModel.ts";
 import { describeColor, resolveLabels } from "./labels.ts";
+import { LazyColorPicker, preloadColorPicker, preloadColorPickerWhenIdle } from "./lazyPicker.ts";
 import { Swatch } from "./Swatch.tsx";
 
 export interface ColorSwatchButtonProps
@@ -52,7 +53,8 @@ export interface ColorSwatchButtonProps
  * A colour swatch that is a button: it shows the colour and opens the colour picker (R-39: no colour swatch
  * may look clickable and do nothing). The picker is a popover anchored to the swatch, or a bottom sheet on
  * phones; it stays inside the viewport. Its accessible name is `label` followed by the colour, for example
- * "Layer colour: Index 1, Red".
+ * "Layer colour: Index 1, Red". The swatch is drawn at once; the picker's code is its own chunk that loads on
+ * hover, focus or idle time (and at the latest when the popover opens), so it stays out of the first download.
  */
 export function ColorSwatchButton({
   value,
@@ -90,6 +92,7 @@ export function ColorSwatchButton({
   };
   // The last value reported while open that was not applied yet: a close with it pending is a cancel.
   const pending = useRef<ColorValue | null>(null);
+  useEffect(preloadColorPickerWhenIdle, []);
 
   const trigger = (
     <button
@@ -98,6 +101,8 @@ export function ColorSwatchButton({
       tabIndex={tabIndex}
       aria-label={`${label}: ${valueText ?? describeColor(value, labels)}`}
       className={cx("bc-swatch-button", className)}
+      onPointerEnter={preloadColorPicker}
+      onFocus={preloadColorPicker}
       data-size={size}
       data-bare={bare ? "" : undefined}
     >
@@ -125,24 +130,26 @@ export function ColorSwatchButton({
       // Above a dialog it may be opened from (the popover layer is below the dialog layer): Select does the same.
       className="bc-color-popover z-(--bc-z-tooltip)!"
     >
-      <ColorPicker
-        value={value}
-        onChange={(next) => {
-          pending.current = colorsEqual(next, value) ? null : next;
-          onChange?.(next);
-        }}
-        onCommit={(next, reason) => {
-          pending.current = null;
-          onCommit(next, reason);
-          if (closeOnPick && reason === "pick") setOpen(false);
-        }}
-        {...(recent === undefined ? {} : { recent })}
-        {...(resolvedColor === undefined ? {} : { resolvedColor })}
-        {...(allowByLayer === undefined ? {} : { allowByLayer })}
-        {...(allowByBlock === undefined ? {} : { allowByBlock })}
-        {...(eyeDropper === undefined ? {} : { eyeDropper })}
-        {...(labelOverrides === undefined ? {} : { labels: labelOverrides })}
-      />
+      <Suspense fallback={<div className="bc-color-picker" aria-busy="true" data-loading="" />}>
+        <LazyColorPicker
+          value={value}
+          onChange={(next) => {
+            pending.current = colorsEqual(next, value) ? null : next;
+            onChange?.(next);
+          }}
+          onCommit={(next, reason) => {
+            pending.current = null;
+            onCommit(next, reason);
+            if (closeOnPick && reason === "pick") setOpen(false);
+          }}
+          {...(recent === undefined ? {} : { recent })}
+          {...(resolvedColor === undefined ? {} : { resolvedColor })}
+          {...(allowByLayer === undefined ? {} : { allowByLayer })}
+          {...(allowByBlock === undefined ? {} : { allowByBlock })}
+          {...(eyeDropper === undefined ? {} : { eyeDropper })}
+          {...(labelOverrides === undefined ? {} : { labels: labelOverrides })}
+        />
+      </Suspense>
     </Popover>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsStartupSetup, startupLocale } from "./startup.ts";
+import { type FirstRunFacts, needsStartupSetup, showsStartPageOnFirstRun, startupLocale } from "./startup.ts";
 
 describe("startupLocale", () => {
   it("keeps the browser's region when it speaks the interface language", () => {
@@ -34,5 +34,34 @@ describe("needsStartupSetup", () => {
     expect(needsStartupSetup("es-ES")).toBe(true);
     expect(needsStartupSetup("en-GB")).toBe(true);
     expect(needsStartupSetup("en-ES")).toBe(true);
+  });
+});
+
+describe("showsStartPageOnFirstRun", () => {
+  const first: FirstRunFacts = {
+    localFiles: true,
+    automated: false,
+    visited: false,
+    recentFiles: 0,
+    recovered: false,
+    docs: [{ dirty: false }],
+  };
+
+  it("is the standalone app's first visit with only the engine's untouched drawing", () => {
+    expect(showsStartPageOnFirstRun(first)).toBe(true);
+  });
+
+  it("is not a later visit, automation, an embedding host or recovered work", () => {
+    expect(showsStartPageOnFirstRun({ ...first, visited: true })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, automated: true })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, localFiles: false })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, recovered: true })).toBe(false);
+  });
+
+  it("is not when there are recent files or the drawing has changes or company", () => {
+    expect(showsStartPageOnFirstRun({ ...first, recentFiles: 1 })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, docs: [{ dirty: true }] })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, docs: [{ dirty: false }, { dirty: false }] })).toBe(false);
+    expect(showsStartPageOnFirstRun({ ...first, docs: [] })).toBe(false);
   });
 });

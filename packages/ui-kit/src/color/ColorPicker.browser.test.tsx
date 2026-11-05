@@ -16,12 +16,17 @@ import {
   indexColor,
   rgbColor,
 } from "./colorModel.ts";
+import { loadColorPicker } from "./lazyPicker.ts";
 
 afterEach(async () => {
   await page.viewport(414, 896);
   // biome-ignore lint/suspicious/noExplicitAny: removes the stubbed platform API
   delete (window as any).EyeDropper;
 });
+
+/** The swatch's popover opens at once; the picker's code (its own chunk) fills it a moment later. */
+const loaded = (dialog: HTMLElement) =>
+  waitFor(() => expect(dialog.querySelector("[data-loading]")).toBeNull());
 
 function Controlled({
   initial,
@@ -660,6 +665,7 @@ describe("ColorSwatchButton", () => {
     );
     await userEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await loaded(dialog);
     expect(within(dialog).getByRole("grid", { name: "Index colours" })).toBeTruthy();
     assertNoNativeControls(document.body);
   });
@@ -715,6 +721,7 @@ describe("ColorSwatchButton", () => {
     render(<SwatchHarness position={{ right: 4, bottom: 4 }} />);
     await userEvent.click(screen.getByRole("button", { name: /Layer colour/ }));
     const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await loaded(dialog);
     await settled(dialog);
     const rect = dialog.getBoundingClientRect();
     expect(rect.left).toBeGreaterThanOrEqual(0);
@@ -729,6 +736,7 @@ describe("ColorSwatchButton", () => {
     await userEvent.click(screen.getByRole("button", { name: /Layer colour/ }));
     // Short viewports present a bottom sheet; either way it is inside.
     const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await loaded(dialog);
     await settled(dialog);
     const rect = dialog.getBoundingClientRect();
     expect(rect.top).toBeGreaterThanOrEqual(0);
@@ -741,6 +749,7 @@ describe("ColorSwatchButton", () => {
     render(<SwatchHarness position={{ left: 8, top: 8 }} />);
     await userEvent.click(screen.getByRole("button", { name: /Layer colour/ }));
     const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await loaded(dialog);
     await settled(dialog);
     const rect = dialog.getBoundingClientRect();
     expect(rect.left).toBeGreaterThanOrEqual(0);
@@ -752,6 +761,23 @@ describe("ColorSwatchButton", () => {
     expect(picker.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
     await userEvent.click(within(dialog).getByRole("gridcell", { name: "Index 3, Green" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("draws the swatch at once and loads the picker's code once, shared by every caller", async () => {
+    await page.viewport(1440, 900);
+    render(<SwatchHarness position={{ left: 100, top: 100 }} />);
+    // The swatch is there without any picker in the page.
+    const button = screen.getByRole("button", { name: "Layer colour: Index 1, Red" });
+    expect(screen.queryByRole("grid", { name: "Index colours" })).toBeNull();
+    // Hover and focus start the load; asking again gives the same request.
+    await userEvent.hover(button);
+    const first = loadColorPicker();
+    expect(loadColorPicker()).toBe(first);
+    expect(typeof (await first).ColorPicker).toBe("function");
+    // Loaded before the click: the picker is in the popover as soon as it opens.
+    await userEvent.click(button);
+    expect(await screen.findByRole("grid", { name: "Index colours" })).toBeTruthy();
+    expect(document.querySelector("[data-loading]")).toBeNull();
   });
 
   it("bare mode draws no frame", () => {
@@ -787,6 +813,7 @@ describe("ColorSwatchButton", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Open it" }));
     const dialog = await screen.findByRole("dialog", { name: "Layer colour" });
+    await loaded(dialog);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(dialog.isConnected).toBe(false));
     expect(onOpenChange).toHaveBeenLastCalledWith(false);

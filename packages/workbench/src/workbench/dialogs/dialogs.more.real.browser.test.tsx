@@ -5,7 +5,7 @@ import { configure, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
-import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
+import { findDialog, findMenuItem, pickerLoaded, resetStorage } from "../../../test/helpers.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 // Every wait here is a round trip through the real engine in a worker; on a loaded shared machine that can take
@@ -51,7 +51,7 @@ describe("Format > Layers against the real engine", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "New layer" }));
     await userEvent.keyboard("{Enter}");
     await userEvent.click(within(dialog).getByRole("button", { name: /^Color of Layer1: / }));
-    const picker = await screen.findByRole("dialog", { name: "Color of Layer1" });
+    const picker = await pickerLoaded(await screen.findByRole("dialog", { name: "Color of Layer1" }));
     await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 1, Red" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "OK" }));
     await closed();

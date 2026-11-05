@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { DIALOG_REGISTRY, writes } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { findDialog, findMenuItem, resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, pickerLoaded, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { layer, serveLayers } from "../../../../test/tables.ts";
 
@@ -66,7 +66,7 @@ describe("Layer Properties Manager", () => {
     await userEvent.keyboard("{Enter}");
     expect(row(dialog, "Layer1")).toBeTruthy();
     await userEvent.click(within(row(dialog, "Layer1")).getByRole("button", { name: /^Color of Layer1: / }));
-    const picker = await screen.findByRole("dialog", { name: "Color of Layer1" });
+    const picker = await pickerLoaded(await screen.findByRole("dialog", { name: "Color of Layer1" }));
     // A layer's color is an index or a true color: no ByLayer or ByBlock.
     expect(within(picker).queryByRole("button", { name: "ByLayer" })).toBeNull();
     await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 1, Red" }));

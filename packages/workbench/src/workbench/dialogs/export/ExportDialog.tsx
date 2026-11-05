@@ -24,13 +24,11 @@ import { cancelExport, type ExportTexts, runExport, useExportJobs } from "./jobs
 import {
   DPI_CHOICES,
   DXF_CHOICES,
-  type ExportTab,
+  EXPORT_FORMATS,
   type ExportValues,
-  formatsFor,
   initialValues,
   isModel,
   MODEL,
-  modeOf,
   optionsFrom,
   previewOptions,
   problem,
@@ -39,20 +37,17 @@ import {
   withLayout,
 } from "./model.ts";
 
-function asTab(tab: string | undefined): ExportTab {
-  return tab === "pdf" || tab === "plot" || tab === "preview" ? tab : undefined;
-}
-
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
 /**
- * Export (File > Export…, EXPORT) and Plot (Print…, PLOT, Plot Preview): the active drawing's model space or
- * a layout as PDF, PNG, SVG or DXF. The file is made in the export worker, so the drawing stays editable
- * while it runs: the dialog shows the progress with Cancel, and "Run in background" closes it while the
- * export goes on (the history says when the file is downloaded). Paper, orientation, scale and lineweights
- * default to the layout's page setup; Preview shows the sheet as it will come out.
+ * Export (File > Export…, EXPORT, EXPORTPDF): the active drawing's model space or a layout as PDF, PNG, SVG
+ * or DXF. The file is made in the export worker, so the drawing stays editable while it runs: the dialog
+ * shows the progress with Cancel, and "Run in background" closes it while the export goes on (the history
+ * says when the file is downloaded). Paper, orientation, scale and lineweights default to the layout's page
+ * setup; Preview shows the sheet as it will come out. Print, Plot and Plot Preview are the Plot dialog's.
+ * `tab` is the dialog host's request detail and does not change this dialog.
  */
-export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: string | undefined }) {
+export function ExportDialog({ onClose }: { onClose: () => void; tab?: string | undefined }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const files = useFileActions();
@@ -60,8 +55,6 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
   const layoutInfo = useEngineState((s) => s.layouts);
   const running = useExportJobs(session, (s) => s.running);
   const lastError = useExportJobs(session, (s) => s.error);
-  const exportTab = asTab(tab);
-  const mode = modeOf(exportTab);
   const [values, setValues] = useState<ExportValues>(() =>
     initialValues(doc?.layout ?? null, doc?.title ?? ""),
   );
@@ -90,7 +83,7 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
     failed: (name, why) => t("{name} could not be exported: {reason}", { name, reason: why }),
   };
 
-  const title = mode === "plot" ? t("Plot") : t("Export");
+  const title = t("Export");
   const formatLabel: Record<ExportFormat, string> = {
     pdf: t("PDF document"),
     png: t("PNG image"),
@@ -147,12 +140,6 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
       }
     }
   };
-
-  // Plot Preview opens the dialog showing the sheet.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the dialog opens as the preview.
-  useEffect(() => {
-    if (exportTab === "preview") void runPreview();
-  }, []);
 
   const start = () => {
     if (missing !== null || running !== null || noDrawing) return;
@@ -215,7 +202,7 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
               </Button>
             ) : null}
             <Button type="submit" form={formId} variant="primary" disabled={noDrawing || missing !== null}>
-              {mode === "plot" ? t("Plot") : t("Export")}
+              {t("Export")}
             </Button>
             <Button onClick={onClose}>{t("Cancel")}</Button>
           </>
@@ -234,11 +221,7 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
             if (!open) onClose();
           }}
           title={title}
-          description={
-            mode === "plot"
-              ? t("Plot the drawing to a PDF, PNG or SVG file.")
-              : t("Save a copy of the drawing as PDF, PNG, SVG or DXF.")
-          }
+          description={t("Save a copy of the drawing as PDF, PNG, SVG or DXF.")}
           size="lg"
           footer={footer}
         >
@@ -257,10 +240,10 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
                       value={values.format}
                       disabled={busy}
                       onValueChange={(v) => {
-                        const format = formatsFor(mode).find((f) => f === v);
+                        const format = EXPORT_FORMATS.find((f) => f === v);
                         if (format !== undefined) setValues((cur) => withFormat(cur, format));
                       }}
-                      options={formatsFor(mode).map((f) => ({ value: f, label: formatLabel[f] }))}
+                      options={EXPORT_FORMATS.map((f) => ({ value: f, label: formatLabel[f] }))}
                     />
                   </Field>
                   <Field

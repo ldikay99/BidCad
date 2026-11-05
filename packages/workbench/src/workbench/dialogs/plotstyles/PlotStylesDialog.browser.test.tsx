@@ -10,7 +10,7 @@ import { page } from "vitest/browser";
 import "../../../../test/styles.ts";
 import { serveCommands, writes } from "../../../../test/dialogs.ts";
 import { COMMANDS, command, doc, workbenchEngine } from "../../../../test/engine.ts";
-import { findDialog, findMenuItem, findSheet, resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, findSheet, pickerLoaded, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { useRecentColors } from "../pickers/recentColors.ts";
 
@@ -196,7 +196,7 @@ describe("Plot Style Tables dialog", () => {
     const swatches = within(dialog).getAllByRole("button", { name: /^Pen color of Color_1/ });
     expect(swatches).toHaveLength(2);
     await userEvent.click(swatches[1] as HTMLElement);
-    const popover = await screen.findByRole("dialog", { name: "Pen color of Color_1" });
+    const popover = await pickerLoaded(await screen.findByRole("dialog", { name: "Pen color of Color_1" }));
     await userEvent.click(within(popover).getByRole("tab", { name: "True Color" }));
     const hex = within(popover).getByRole("textbox", { name: "Hex" });
     await userEvent.clear(hex);
@@ -220,7 +220,7 @@ describe("Plot Style Tables dialog", () => {
     await userEvent.click(
       within(dialog).getAllByRole("button", { name: /^Pen color of Color_1/ })[1] as HTMLElement,
     );
-    const popover = await screen.findByRole("dialog", { name: "Pen color of Color_1" });
+    const popover = await pickerLoaded(await screen.findByRole("dialog", { name: "Pen color of Color_1" }));
     await userEvent.click(within(popover).getByRole("button", { name: /Use object color/ }));
     await waitFor(() =>
       expect(sets(engine)).toEqual([

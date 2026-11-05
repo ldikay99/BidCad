@@ -5,7 +5,13 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { canvas, clickAt } from "../support/canvas.ts";
 import { insideViewport, openAt, rectOf, type Size, viewportOf } from "../support/qa2.ts";
-import { canvasHost, commandLine, typeCommand } from "../support/workbench.ts";
+import {
+  canvasHost,
+  commandLine,
+  ENGINE_READY_TIMEOUT_MS,
+  typeCommand,
+  waitForEngineReady,
+} from "../support/workbench.ts";
 
 // Every test starts the engine (some twice, with a reload): a slow machine needs more than the 60 s default.
 test.describe.configure({ timeout: 150_000 });
@@ -29,6 +35,30 @@ const SAMPLES = [
 const startPage = (page: Page): Locator => page.getByTestId("start-page");
 const card = (page: Page): Locator => page.getByTestId("tour-card");
 const cardTitle = (page: Page): Locator => card(page).getByRole("heading");
+
+/** A driven browser reports `navigator.webdriver`, which keeps first-run behaviour off; this plays a person. */
+async function playAPerson(page: Page, options: { visited?: boolean } = {}): Promise<void> {
+  await page.addInitScript((visited) => {
+    Object.defineProperty(navigator, "webdriver", { get: () => false });
+    // A later visit remembers the earlier one (the key `bidcad:visited`).
+    if (visited && localStorage.getItem("bidcad:visited") === null)
+      localStorage.setItem("bidcad:visited", "1");
+  }, options.visited === true);
+}
+
+/** The first drawing's tab (a name on the "Drawings" dropdown on narrow screens). */
+const drawingTab = (page: Page): Locator =>
+  page
+    .getByRole("tab", { name: /^Drawing\d+$/ })
+    .or(page.getByRole("button", { name: /^Drawings$/ }).filter({ hasText: /\d/ }));
+
+/** Opens the app for a person who has never been here: the engine is ready and the Start page is showing. */
+async function openFirstVisit(page: Page, size: Size): Promise<void> {
+  await page.setViewportSize({ width: size.width, height: size.height });
+  await page.goto("/");
+  await waitForEngineReady(page);
+  await expect(startPage(page)).toBeVisible({ timeout: ENGINE_READY_TIMEOUT_MS });
+}
 
 /** Closes every drawing: the Start page shows. */
 async function showStartPage(page: Page): Promise<void> {
@@ -228,11 +258,34 @@ for (const layout of LAYOUTS) {
       await expect(card(page).getByRole("button", { name: "Close tour" })).toBeVisible();
     });
 
+    test("the first visit of a person starts on the Start page; later visits open a drawing", async ({
+      page,
+    }) => {
+      await playAPerson(page);
+      await openFirstVisit(page, layout);
+      // New, Open, the tour and the samples; no Drawing1 that nobody asked for.
+      for (const name of ["New Drawing (Metric)", "New Drawing (Imperial)", "Open…", "Take the tour"])
+        await expect(startPage(page).getByRole("button", { name })).toBeVisible();
+      await expect(startPage(page).getByTestId("sample-cards")).toBeVisible();
+      await expect(drawingTab(page)).toHaveCount(0);
+      // The Start page carries the tour's button, so no "New to BidCad?" card on top of it.
+      await page.waitForTimeout(1_000);
+      await expect(page.getByTestId("tour-offer")).toHaveCount(0);
+      // Starting a drawing is one click.
+      await startPage(page).getByRole("button", { name: "New Drawing (Metric)" }).click();
+      await expect(startPage(page)).toBeHidden({ timeout: 30_000 });
+      await expect(drawingTab(page)).toBeVisible();
+      // The next visit is a later visit: today's behaviour, a drawing to work in.
+      await page.reload();
+      await waitForEngineReady(page);
+      await expect(drawingTab(page)).toBeVisible({ timeout: ENGINE_READY_TIMEOUT_MS });
+      await page.waitForTimeout(1_000);
+      await expect(startPage(page)).toHaveCount(0);
+    });
+
     test("the first-run offer appears once, to a person", async ({ page }) => {
-      // A driven browser reports `navigator.webdriver`; this test plays a person.
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, "webdriver", { get: () => false });
-      });
+      // A later visit: the first one starts on the Start page, which has the tour's button itself.
+      await playAPerson(page, { visited: true });
       await openAt(page, layout);
       const offer = page.getByTestId("tour-offer");
       await expect(offer).toBeVisible();

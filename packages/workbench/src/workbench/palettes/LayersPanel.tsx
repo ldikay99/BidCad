@@ -257,6 +257,20 @@ export function LayersPanel({ className }: { className?: string }) {
               aria-activedescendant={selectedIndex >= 0 ? rowId(selectedIndex) : undefined}
               tabIndex={0}
               onKeyDown={handleKeyDown}
+              onFocus={(event) => {
+                // A closing colour picker hands focus back to its swatch, which is outside the tab order and
+                // not where the arrow keys are handled: the grid takes it, so the keyboard carries on
+                // from the selected row. (Opening a picker moves focus into it right after.)
+                const target = event.target;
+                if (
+                  colorFor === null &&
+                  target instanceof HTMLElement &&
+                  target !== event.currentTarget &&
+                  target.matches(".bc-swatch-button")
+                ) {
+                  event.currentTarget.focus({ preventScroll: true });
+                }
+              }}
               onBlur={(event) => {
                 // Focus left the grid for good (not into the name field it hands the typing to).
                 if (!event.currentTarget.contains(event.relatedTarget)) typedAhead.current = null;

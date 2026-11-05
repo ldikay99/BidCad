@@ -305,11 +305,6 @@ What moved:
 
 Evaluated and not done:
 
-- **A lazy colour picker.** The picker (about 45K of source with the controls only it uses) sits in the initial
-  chunks because `ColorSwatchButton` imports it. Loading it lazily alone changes nothing (the barrel export
-  keeps it in the entry graph); together with `"sideEffects": ["**/*.css"]` in `packages/ui-kit/package.json`
-  initial gzip fell to 229.9 KB but the build split into 12 initial files and the total rose by 6 KB, a
-  worse startup on a cold connection. Needs a barrel that tree-shakes (ui-kit owner) before it pays.
 - **Small lazy hosts** for the save-as and close prompts, the recovery banner and the selection-cycling list:
   1 KB for four new chunks and four gates over the engine state. Reverted.
 - **Dropping the router and query client** for the single page the app has would take another 32 KB from the
@@ -321,10 +316,41 @@ Evaluated and not done:
 - **Icons**: the registry's icons are used by the first screen's menus and tool sets and are plain data of about
   12 KB gzip in all; there is no lazy seam in them.
 
-Remaining ideas, by size: the colour picker behind a real lazy boundary (about 12 KB gzip of initial, once the
-ui-kit barrel tree-shakes), the exporter's client side in the engine client (2.5 KB, tried before and costs more
+Remaining ideas, by size: the exporter's client side in the engine client (2.5 KB, tried before and costs more
 in total today), the pop-up part of the grip menu and the in-place text editor (they hold state of their own
-and need a gate on engine state first).
+and need a gate on engine state first), the menu labels (3.3 KB gzip of plain data in the entry).
+
+### A tree-shaking ui-kit, a lazy colour picker and three initial files
+
+Measured on the same build before and after (`main` at the Page Setup, Plot and Plot Style Table dialogs, which
+had added about 16 KB of lazy JavaScript to the totals above; the first row is that build, not the table's):
+
+| Row | Before | After |
+|---|---:|---:|
+| `size.js.initial.gzip` | 233.2 KB (4 files) | 221.8 KB (3 files) |
+| `size.js.initial.raw` | 730.5 KB | 702.6 KB |
+| `size.js.entry.gzip` | 143.5 KB | 107.2 KB (the other two files: `vendor` 114.2 KB and a 0.4 KB runtime) |
+| `size.js.total.gzip` | 391.8 KB | 389.0 KB |
+
+1. **`"sideEffects": ["**/*.css"]` in `packages/ui-kit/package.json`** lets the bundler drop what the first
+   screen does not use from the barrel. Alone it made things worse: with no side-effect ordering to follow, the
+   default chunking split the first screen into 14 files (232.5 KB, total +8 KB), the same trap as the first
+   attempt (12 files).
+2. **The chunking is stated, not left to the heuristic** (`build.rolldownOptions.output.codeSplitting` in
+   `apps/web/vite.config.ts`): the third-party modules the first screen needs form one `vendor` file, the first
+   screen's own code stays in the entry (`tags: ["$initial"]`; the lazy dialogs import from these two). The initial load is
+   the entry, `vendor` and a 0.4 KB runtime: 3 files. One file for everything would be 226.0 KB but would make
+   `size.js.entry.gzip` meaningless, and gzip does better on one file than on fourteen (-6.5 KB for the same code).
+3. **The colour picker is its own chunk** (4.1 KB gzip, `packages/ui-kit/src/color/lazyPicker.ts`). The swatch
+   is drawn at once; the picker loads on pointer-enter or focus of any swatch, and 1.5 s after the first swatch
+   appeared in idle time, so a person opening one finds it loaded (the popover holds an empty frame of the
+   picker's width for the moment it is not). The picker was smaller than estimated: 12 KB of "initial" was the
+   whole 14-file split, not the picker.
+4. **More code left to run without the React Compiler** (`apps/web/vite/compiler.ts`): the shared surfaces that
+   open on demand (dialog, sheet, drawer, popover, combobox, radio group, select, overflow menu), the Blocks
+   palette (the tab that is not shown at start) and its drop target, the Properties palette and the file tabs.
+   They re-render on selection or document changes, a few times a second at most, never at pointer rate.
+   That is -3.8 KB initial and -3.9 KB total together, and what takes the first screen under 222 KB.
 
 ## Findings
 
@@ -353,8 +379,9 @@ Ranked by their effect on what a person feels.
    wasm memory never shrinks. Fix: a leaner entity representation, parse buffers freed early.
 6. **ERASE of 10k entities** takes about 0.2 s in the worker before it answers. Fix: profile the erase path
    (selection, undo record, spatial index updates).
-7. **Initial JavaScript was 266 KB gzip** (fixed by Q.19, see [JavaScript size](#javascript-size): 232.9 KB
-   after, all JavaScript 440 KB down to 375 KB). The standalone shell no longer loads the router and the query
+7. **Initial JavaScript was 266 KB gzip** (fixed by Q.19, see [JavaScript size](#javascript-size): 221.8 KB
+   after the tree-shaking ui-kit and the lazy colour picker, all JavaScript 440 KB down to 375 KB before the
+   plot dialogs). The standalone shell no longer loads the router and the query
    client for the workbench page, and the React Compiler no longer runs over code that is shown on demand.
 8. **The release engine is 12.1 MB raw / 3.3 MB brotli**, above the provisional 12 MB raw ceiling of the wasm
    bridge notes and under their 3.5 MB brotli one; find the largest functions before it grows.

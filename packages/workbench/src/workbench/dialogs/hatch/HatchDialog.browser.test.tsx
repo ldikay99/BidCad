@@ -15,7 +15,7 @@ import {
 } from "../../../../test/batchb.ts";
 import { serveCommands } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { findDialog, resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, pickerLoaded, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
@@ -261,7 +261,7 @@ describe("Hatch and Gradient", () => {
     const dialog = await openFromMenu(["Draw", "Gradient..."], "Hatch and Gradient");
     const second = within(dialog).getByRole("button", { name: "Color 2: Index 7, White" });
     await userEvent.click(second);
-    const picker = await screen.findByRole("dialog", { name: "Color 2" });
+    const picker = await pickerLoaded(await screen.findByRole("dialog", { name: "Color 2" }));
     // A gradient colour is a real colour: ByLayer and ByBlock are not offered.
     expect(within(picker).queryByRole("button", { name: "ByLayer" })).toBeNull();
     await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 3, Green" }));

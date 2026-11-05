@@ -60,7 +60,21 @@ export default defineConfig({
   },
   worker: { format: "es" },
   assetsInclude: ["**/*.wasm"],
-  build: { target: "es2023" },
+  build: {
+    target: "es2023",
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Everything third-party that the first screen needs in one file.
+            { name: "vendor", tags: ["$initial"], test: /[\\/]node_modules[\\/]/, priority: 2 },
+            // And the rest of the first screen's own code next to the entry.
+            { name: "app", tags: ["$initial"], priority: 1 },
+          ],
+        },
+      },
+    },
+  },
   test: {
     maxWorkers: 2,
     projects: [

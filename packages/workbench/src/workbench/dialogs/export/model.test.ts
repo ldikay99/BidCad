@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  EXPORT_FORMATS,
   formatsFor,
   initialValues,
-  modeOf,
   optionsFrom,
   previewOptions,
   problem,
+  SHEET_FORMATS,
   sizeText,
   validName,
   withExtension,
@@ -30,13 +31,11 @@ describe("Export dialog model", () => {
     expect(initialValues("model", "")).toMatchObject({ layout: "Model", name: "Drawing.pdf" });
   });
 
-  it("plot offers the sheet formats, export every format", () => {
-    expect(formatsFor("plot")).toEqual(["pdf", "png", "svg"]);
-    expect(formatsFor("export")).toEqual(["pdf", "png", "svg", "dxf"]);
-    expect(modeOf("plot")).toBe("plot");
-    expect(modeOf("preview")).toBe("plot");
-    expect(modeOf("pdf")).toBe("export");
-    expect(modeOf(undefined)).toBe("export");
+  it("a plotted sheet offers PDF, PNG and SVG; the export offers the drawing's DXF too", () => {
+    expect(SHEET_FORMATS).toEqual(["pdf", "png", "svg"]);
+    expect(EXPORT_FORMATS).toEqual(["pdf", "png", "svg", "dxf"]);
+    expect(formatsFor("plot")).toBe(SHEET_FORMATS);
+    expect(formatsFor("export")).toBe(EXPORT_FORMATS);
   });
 
   it("the file name follows the format", () => {

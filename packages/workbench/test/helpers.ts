@@ -18,6 +18,15 @@ export function resetStorage(): void {
   }
 }
 
+/**
+ * Waits for the colour picker's own chunk to fill the popover of a swatch (the popover itself opens at once,
+ * with an empty frame of the picker's width). Returns the popover.
+ */
+export async function pickerLoaded(popover: HTMLElement): Promise<HTMLElement> {
+  await waitFor(() => expect(popover.querySelector("[data-loading]")).toBeNull());
+  return popover;
+}
+
 /** The preferences as persisted by the workbench, or `null` when nothing was stored. */
 export function storedUi(): { version: number; state: Record<string, unknown> } | null {
   const raw = localStorage.getItem(STORAGE_KEY);

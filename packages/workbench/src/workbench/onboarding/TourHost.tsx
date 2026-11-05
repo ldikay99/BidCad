@@ -1,7 +1,8 @@
 import { usePortalContainer } from "@bidcad/ui-kit";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { useEngineState } from "../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../engine/index.ts";
+import { firstRunDecision, isAutomated } from "../../engine/startup.ts";
 import { useOnboarding } from "./OnboardingProvider.tsx";
 import { type Scope, scopeOf } from "./scope.ts";
 
@@ -16,10 +17,21 @@ export function TourHost() {
   const mode = useStore(store, (s) => s.mode);
   const ready = useEngineState((s) => s.status === "ready");
 
-  // Offered once per browser, to people (not to automation: a driven browser has no use for a card).
+  // Offered once per browser, to people (not to automation: a driven browser has no use for a card), and
+  // over a drawing: the first visit's Start page has the tour's button itself, and a later visit's drawing
+  // gets the offer then. It waits for the first-run decision, so it never shows over a drawing that is
+  // about to be closed.
+  const session = useEngineSession();
   useEffect(() => {
-    if (ready && !isAutomated()) store.getState().offerOnce();
-  }, [ready, store]);
+    if (!ready || isAutomated()) return;
+    let live = true;
+    void firstRunDecision(session).then(() => {
+      if (live && session.store.getState().docs.length > 0) store.getState().offerOnce();
+    });
+    return () => {
+      live = false;
+    };
+  }, [ready, session, store]);
 
   // The controls the cards point at are inside this workbench; its overlays are not (they live in the portal).
   const marker = useRef<HTMLSpanElement | null>(null);
@@ -41,9 +53,4 @@ export function TourHost() {
       )}
     </>
   );
-}
-
-/** A browser driven by a test or an agent (`navigator.webdriver`) is never shown the first-run offer. */
-function isAutomated(): boolean {
-  return typeof navigator !== "undefined" && navigator.webdriver === true;
 }

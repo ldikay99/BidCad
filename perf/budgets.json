@@ -44,12 +44,12 @@
       "kind": "size",
       "unit": "bytes",
       "description": "JavaScript index.html loads before the app runs (entry + modulepreloads), minified",
-      "budget": 792000,
+      "budget": 762880,
       "tolerance": 0,
       "baseline": {
-        "value": 747092,
+        "value": 719491,
         "date": "2026-11-05",
-        "note": "4 files"
+        "note": "3 files"
       }
     },
     {
@@ -57,10 +57,10 @@
       "kind": "size",
       "unit": "bytes",
       "description": "The same, gzip -9 (what the network carries)",
-      "budget": 253000,
+      "budget": 241664,
       "tolerance": 0,
       "baseline": {
-        "value": 238458,
+        "value": 227143,
         "date": "2026-11-05"
       }
     },
@@ -69,10 +69,10 @@
       "kind": "size",
       "unit": "bytes",
       "description": "Entry chunk alone, gzip -9",
-      "budget": 155000,
+      "budget": 116736,
       "tolerance": 0,
       "baseline": {
-        "value": 146552,
+        "value": 109773,
         "date": "2026-11-05"
       }
     },
@@ -84,7 +84,7 @@
       "budget": 20480,
       "tolerance": 0,
       "baseline": {
-        "value": 19440,
+        "value": 19441,
         "date": "2026-11-05"
       }
     },
@@ -93,7 +93,7 @@
       "kind": "size",
       "unit": "bytes",
       "description": "Largest lazily loaded chunk (a dialog), gzip -9",
-      "budget": 20480,
+      "budget": 17408,
       "tolerance": 0,
       "baseline": {
         "value": 16333,
@@ -109,7 +109,7 @@
       "budget": 35500,
       "tolerance": 0,
       "baseline": {
-        "value": 33255,
+        "value": 33278,
         "date": "2026-11-05"
       }
     },
@@ -121,7 +121,7 @@
       "budget": 410000,
       "tolerance": 0,
       "baseline": {
-        "value": 384280,
+        "value": 398346,
         "date": "2026-11-05"
       }
     },
@@ -133,7 +133,7 @@
       "budget": 12288,
       "tolerance": 0,
       "baseline": {
-        "value": 10994,
+        "value": 11110,
         "date": "2026-11-05"
       }
     },

@@ -114,8 +114,12 @@ const layerRow = (name: string) => {
 const swatchOf = (name: string, word = "Color of") =>
   within(layerRow(name)).getByRole("button", { name: new RegExp(`^${word} ${name}: `) });
 
-/** The open picker (a popover named after its swatch). */
-const picker = (name: string) => screen.findByRole("dialog", { name: `Color of ${name}` });
+/** The open picker (a popover named after its swatch), once the picker's own chunk has filled it. */
+const picker = async (name: string) => {
+  const popover = await screen.findByRole("dialog", { name: `Color of ${name}` });
+  await waitFor(() => expect(popover.querySelector("[data-loading]")).toBeNull());
+  return popover;
+};
 
 const paintOf = (button: HTMLElement) =>
   getComputedStyle(button.querySelector(".bc-swatch") as HTMLElement).backgroundColor;
@@ -195,6 +199,33 @@ describe("Layers palette colour swatch", () => {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(popover.isConnected).toBe(false));
     expect(commands(engine)).toEqual([]);
+  });
+
+  it("hands the focus back to the grid when the picker closes, so the arrow keys keep working", async () => {
+    const { engine } = await start();
+    const grid = await openLayersPalette();
+    await userEvent.click(layerRow("Walls"));
+    grid.focus();
+    await userEvent.keyboard(" ");
+    await picker("Walls");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Color of Walls" })).toBeNull());
+    // Not on the swatch the popover came from: the grid, where the arrows are handled.
+    await waitFor(() => expect(document.activeElement).toBe(grid));
+    const before = grid.getAttribute("aria-activedescendant");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(grid.getAttribute("aria-activedescendant")).not.toBe(before);
+    expect(commands(engine)).toEqual([]);
+  });
+
+  it("returns to the grid after a pick made with the mouse as well", async () => {
+    await start();
+    const grid = await openLayersPalette();
+    await userEvent.click(swatchOf("Walls"));
+    const popover = await picker("Walls");
+    await userEvent.click(within(popover).getByRole("gridcell", { name: "Index 3, Green" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Color of Walls" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(grid));
   });
 
   it("shares the recent colours between pickers, newest first", async () => {

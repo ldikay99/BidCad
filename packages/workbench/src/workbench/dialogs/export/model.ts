@@ -1,15 +1,6 @@
 import type { DxfVersion, ExportArea, ExportFormat, ExportOptions, ExportPoint } from "@bidcad/engine-client";
 import { RATIO_SCALES } from "../new/model.ts";
 
-/**
- * What the Export dialog is for: `export` (File > Export…, EXPORT: every format) or `plot` (Print…, PLOT
- * and Plot Preview: the sheet as PDF, PNG or SVG).
- */
-export type ExportMode = "export" | "plot";
-
-/** The dialog's tabs as menus and commands ask for them (`DialogRequest.tab`). */
-export type ExportTab = "pdf" | "plot" | "preview" | undefined;
-
 /** What the dialog edits. */
 export interface ExportValues {
   format: ExportFormat;
@@ -35,9 +26,18 @@ export interface ExportValues {
 
 export const MODEL = "Model";
 
-/** The formats each mode offers, in the order shown. */
-export function formatsFor(mode: ExportMode): readonly ExportFormat[] {
-  return mode === "plot" ? ["pdf", "png", "svg"] : ["pdf", "png", "svg", "dxf"];
+/** The formats the Export dialog offers, in the order shown. */
+export const EXPORT_FORMATS: readonly ExportFormat[] = ["pdf", "png", "svg", "dxf"];
+
+/** The formats of a plotted sheet (the Plot dialog): the drawing's own file format is not one. */
+export const SHEET_FORMATS: readonly ExportFormat[] = ["pdf", "png", "svg"];
+
+/**
+ * The formats a set offers. `plot` is the Plot dialog's call (`dialogs/plot/PlotDialog.tsx`); it should read
+ * `SHEET_FORMATS` directly and this function can then go.
+ */
+export function formatsFor(set: "export" | "plot"): readonly ExportFormat[] {
+  return set === "plot" ? SHEET_FORMATS : EXPORT_FORMATS;
 }
 
 /** PNG resolutions offered (dots per inch of paper). */
@@ -61,11 +61,6 @@ export function withExtension(name: string, format: ExportFormat): string {
     .replace(/\.(dxf|dwg|dwt|svg|pdf|png)$/i, "")
     .trim();
   return `${stem === "" ? "Drawing" : stem}.${format}`;
-}
-
-/** The mode a request opens the dialog in. */
-export function modeOf(tab: ExportTab): ExportMode {
-  return tab === "plot" || tab === "preview" ? "plot" : "export";
 }
 
 /** The dialog's opening values: the space shown, PDF, everything else as the page setup says. */

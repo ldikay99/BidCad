@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../../../../test/styles.ts";
 import { DIALOG_REGISTRY, serveCommands, writes } from "../../../../test/dialogs.ts";
 import { workbenchEngine } from "../../../../test/engine.ts";
-import { findDialog, findMenuItem, resetStorage } from "../../../../test/helpers.ts";
+import { findDialog, findMenuItem, pickerLoaded, resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { layer, tablesOf } from "../../../../test/tables.ts";
 import { EDITABLE_FIELDS } from "./model.ts";
@@ -120,7 +120,7 @@ describe("Dimension Style Manager", () => {
     const editor = await openEditor("Modify Dimension Style");
     await userEvent.click(within(editor).getByRole("tab", { name: "Text" }));
     await userEvent.click(within(editor).getByRole("button", { name: "Text color: ByBlock" }));
-    const picker = await screen.findByRole("dialog", { name: "Text color" });
+    const picker = await pickerLoaded(await screen.findByRole("dialog", { name: "Text color" }));
     // A dimension colour may follow the layer or the block.
     expect(within(picker).getByRole("button", { name: "ByLayer" })).toBeTruthy();
     await userEvent.click(within(picker).getByRole("gridcell", { name: "Index 3, Green" }));
