@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { initialValues } from "../export/model.ts";
 import type { UnitContext } from "../pagesetup/model.ts";
-import { layoutParams, pictureKey, pictureOptions, plotOptions, validScale, withApply } from "./model.ts";
+import {
+  layoutParams,
+  parseOffset,
+  pictureKey,
+  pictureOptions,
+  plotOptions,
+  plotProblem,
+  printOptions,
+  validScale,
+  withApply,
+} from "./model.ts";
 
 const MM: UnitContext = { insunits: 4, measurement: 1, paperMm: false };
 const METRES: UnitContext = { insunits: 6, measurement: 1, paperMm: false };
@@ -63,6 +73,95 @@ describe("apply to layout", () => {
       }),
     ).toEqual({ layout: "Sheet A1", paper: "A3", landscape: false, lineweights: true });
     expect(layoutParams({ ...sheet(), applyToLayout: true })).toEqual({});
+  });
+});
+
+describe("what a plot of a sheet can choose", () => {
+  it("sends the plot style table, upside-down and transparency only when they are chosen", () => {
+    const plain = plotOptions(model(), MM);
+    expect(plain).not.toHaveProperty("plotStyleTable");
+    expect(plain).not.toHaveProperty("upsideDown");
+    expect(plain).not.toHaveProperty("plotTransparency");
+    expect(
+      plotOptions(
+        { ...model(), plotStyleTable: "monochrome.ctb", upsideDown: "on", transparency: "off" },
+        MM,
+      ),
+    ).toMatchObject({ plotStyleTable: "monochrome.ctb", upsideDown: true, plotTransparency: false });
+    // "None" is a choice: no table, whatever the page setup says.
+    expect(plotOptions({ ...model(), plotStyleTable: "None" }, MM).plotStyleTable).toBe("None");
+  });
+
+  it("centring and an offset count in model space; a layout sends neither", () => {
+    expect(plotOptions({ ...model(), center: false, offsetX: "10", offsetY: "-5" }, MM)).toMatchObject({
+      center: false,
+      offset: [10, -5],
+    });
+    expect(plotOptions({ ...model(), center: true, offsetX: "10" }, MM)).not.toHaveProperty("offset");
+    expect(plotOptions({ ...sheet(), center: false, offsetX: "10" }, MM)).not.toHaveProperty("center");
+  });
+
+  it("a plotter is sent for a PDF only", () => {
+    expect(plotOptions({ ...model(), device: "BidCad PDF" }, MM).device).toBe("BidCad PDF");
+    expect(plotOptions({ ...model(), format: "svg", device: "BidCad PDF" }, MM)).not.toHaveProperty("device");
+    expect(pictureOptions({ ...model(), device: "BidCad PDF" }, MM, 72)).not.toHaveProperty("device");
+  });
+
+  it("a print is the plot as a PDF without the file format's own settings", () => {
+    const p = printOptions({ ...model(), format: "png", dpi: "600", upsideDown: "on" }, MM);
+    expect(p).toMatchObject({ layout: "Model", area: "extents", upsideDown: true, name: "Site plan.pdf" });
+    for (const key of ["format", "dpi", "version", "binary", "print"]) expect(p).not.toHaveProperty(key);
+  });
+
+  it("a layout keeps its plot area, and with Apply to layout the sheet's other choices", () => {
+    expect(layoutParams({ ...sheet(), layoutArea: "extents" })).toEqual({
+      layout: "Sheet A1",
+      plotArea: "extents",
+    });
+    expect(
+      layoutParams({
+        ...sheet(),
+        layoutArea: "window",
+        window: [
+          [1, 2],
+          [3, 4],
+        ],
+      }),
+    ).toEqual({
+      layout: "Sheet A1",
+      plotArea: "window",
+      window: [
+        [1, 2],
+        [3, 4],
+      ],
+    });
+    expect(
+      layoutParams({
+        ...sheet(),
+        applyToLayout: true,
+        plotStyleTable: "None",
+        upsideDown: "on",
+        transparency: "on",
+      }),
+    ).toEqual({
+      layout: "Sheet A1",
+      plotStyleTable: "None",
+      upsideDown: true,
+      plotTransparency: true,
+    });
+    expect(layoutParams({ ...model(), layoutArea: "extents" })).toEqual({});
+  });
+
+  it("says what is missing: a window for a layout area or model space, a scale, an offset", () => {
+    expect(plotProblem(model())).toBeNull();
+    expect(plotProblem({ ...sheet(), layoutArea: "window" })).toBe("window");
+    expect(plotProblem({ ...model(), area: "window" })).toBe("window");
+    expect(plotProblem({ ...model(), scale: "big" })).toBe("scale");
+    expect(plotProblem({ ...model(), center: false, offsetY: "far" })).toBe("offset");
+    expect(plotProblem({ ...model(), center: true, offsetY: "far" })).toBeNull();
+    expect(plotProblem({ ...model(), name: "a/b" })).toBe("name");
+    expect(parseOffset("1,5")).toBe(1.5);
+    expect(parseOffset("5000")).toBeNull();
   });
 });
 

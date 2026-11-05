@@ -129,6 +129,127 @@ export function downloadBlob(blob: Blob, name: string, parent: HTMLElement = doc
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+// ---------- printing ----------
+
+/** How a print-ready PDF reached the person: the browser's print dialog, a tab to print from, or a file. */
+export type PrintRoute = "frame" | "tab" | "download";
+
+/** Safari and the other WebKit browsers print the page around a PDF frame, not the PDF. */
+function isWebKit(userAgent: string): boolean {
+  return /safari/i.test(userAgent) && !/chrome|chromium|crios|fxios|edg|android/i.test(userAgent);
+}
+
+/**
+ * The browser can show a PDF in a frame and print that frame: it has a PDF viewer (Chromium, Firefox) and
+ * is not WebKit. Without it a tab (or the file) is the way to print.
+ */
+export function canPrintInFrame(nav: Pick<Navigator, "userAgent" | "pdfViewerEnabled"> = navigator): boolean {
+  return nav.pdfViewerEnabled !== false && !isWebKit(nav.userAgent);
+}
+
+/** How long a print frame waits for its PDF before the tab route is taken, ms. */
+const FRAME_TIMEOUT_MS = 10_000;
+/** How long the PDF viewer needs to settle after the frame loaded, ms. */
+const FRAME_SETTLE_MS = 300;
+const FRAME_LIFETIME_MS = 300_000;
+
+/**
+ * Prints `url` (a PDF) from a hidden frame of this page, which is same-origin, so its `print()` is
+ * allowed. Resolves `false` when the frame could not show the PDF (a security policy refused it, the viewer
+ * is missing, the frame never loaded).
+ */
+function printInFrame(url: string, parent: HTMLElement): Promise<boolean> {
+  return new Promise((resolve) => {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("data-print-frame", "");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.title = "Print";
+    // Not display:none: some browsers print nothing from a frame that is not rendered.
+    frame.style.cssText =
+      "position:fixed;inset-inline-end:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      document.removeEventListener("securitypolicyviolation", onViolation);
+      if (ok) setTimeout(() => frame.remove(), FRAME_LIFETIME_MS);
+      else frame.remove();
+      resolve(ok);
+    };
+    const onViolation = () => finish(false);
+    const timer = setTimeout(() => finish(false), FRAME_TIMEOUT_MS);
+    document.addEventListener("securitypolicyviolation", onViolation);
+    frame.addEventListener("load", () => {
+      setTimeout(() => {
+        try {
+          const view = frame.contentWindow;
+          if (view === null) {
+            finish(false);
+            return;
+          }
+          view.focus();
+          view.print();
+          finish(true);
+        } catch {
+          finish(false);
+        }
+      }, FRAME_SETTLE_MS);
+    });
+    frame.addEventListener("error", () => finish(false));
+    frame.src = url;
+    parent.append(frame);
+  });
+}
+
+/**
+ * Where a print-ready PDF goes. Made before the PDF is, in the click that asks for the print: a browser
+ * without a PDF frame opens its tab then (a tab opened later is taken for a pop-up and refused).
+ */
+export interface PrintTarget {
+  /** Hands the PDF to the print dialog, the tab or a download. */
+  deliver(blob: Blob, name: string): Promise<PrintRoute>;
+  /** The print was cancelled or failed: closes the tab opened for it. */
+  abandon(): void;
+}
+
+export function openPrintTarget(parent: HTMLElement = document.body): PrintTarget {
+  const inFrame = canPrintInFrame();
+  const tab = inFrame ? null : window.open("", "_blank");
+  return {
+    async deliver(blob, name) {
+      const url = URL.createObjectURL(blob);
+      const release = () => setTimeout(() => URL.revokeObjectURL(url), FRAME_LIFETIME_MS);
+      if (inFrame && (await printInFrame(url, parent))) {
+        release();
+        return "frame";
+      }
+      // The frame failed, or there is none: a tab, the one opened in the click or a new one.
+      try {
+        const view = tab ?? window.open(url, "_blank");
+        if (view !== null) {
+          if (tab !== null) view.location.href = url;
+          release();
+          return "tab";
+        }
+      } catch {
+        // A tab that cannot be navigated is as good as none: the file comes next.
+      }
+      downloadBlob(blob, name, parent);
+      URL.revokeObjectURL(url);
+      return "download";
+    },
+    abandon() {
+      try {
+        tab?.close();
+      } catch {
+        // Already closed.
+      }
+    },
+  };
+}
+
 /**
  * New, Open, Save, Save As and Close for one workbench. Standalone, files come from and go to the local
  * disk (File System Access API, else `<input type=file>` and downloads); embedded, the host bridge
@@ -477,6 +598,11 @@ export class FileActions {
   /** Downloads a file the workbench exported (PDF, PNG, SVG, DXF): never the drawing's own file. */
   downloadExport(blob: Blob, name: string): void {
     downloadBlob(blob, name, this.downloadParent ?? document.body);
+  }
+
+  /** Where a print-ready PDF goes (call it in the click that asks for the print). */
+  printTarget(): PrintTarget {
+    return openPrintTarget(this.downloadParent ?? document.body);
   }
 
   /**

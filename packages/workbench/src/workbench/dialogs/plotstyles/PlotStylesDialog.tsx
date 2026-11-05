@@ -14,6 +14,8 @@ import {
   FieldGroup,
   Input,
   parseHex,
+  Radio,
+  RadioGroup,
   rgbColor,
   Select,
   type SelectOption,
@@ -34,11 +36,18 @@ import {
   indexOfStyle,
   JOIN_STYLES,
   type JoinStyle,
+  type LayoutTable,
   LINEWEIGHTS_MM,
+  parseIndex,
+  parseLayoutTables,
+  parseMode,
   parseScreening,
   parseSummary,
   parseTable,
   parseTables,
+  parseWarnings,
+  penOfIndex,
+  type StyleMode,
   type StylePatch,
   type StyleRow,
   setParams,
@@ -82,6 +91,11 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
   const [newKind, setNewKind] = useState<"colorDependent" | "named">("colorDependent");
   const [copyFrom, setCopyFrom] = useState(OBJECT);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [layouts, setLayouts] = useState<LayoutTable[]>([]);
+  const [mode, setMode] = useState<StyleMode>("colorDependent");
+  /** A copy or a rename of the table shown, asking for the new name. */
+  const [renaming, setRenaming] = useState<{ kind: "copy" | "rename"; text: string } | null>(null);
+  const [indexText, setIndexText] = useState("");
   const [styleName, setStyleName] = useState("");
   const [screeningText, setScreeningText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -99,13 +113,18 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
     newKind: useId(),
     copy: useId(),
     styleName: useId(),
+    renameTo: useId(),
+    index: useId(),
   };
 
   const call = (params: Record<string, JsonValue>) => session.runCommand("stylesmanager", params);
 
   const loadTables = async (): Promise<TableSummary[]> => {
-    const list = parseTables(await call({ action: "list" }));
+    const answer = await call({ action: "list" });
+    const list = parseTables(answer);
     setTables(list);
+    setLayouts(parseLayoutTables(answer));
+    setMode(parseMode(answer));
     return list;
   };
 
@@ -237,6 +256,64 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
       setDetail(null);
       setSelectedTable(list[0]?.name ?? null);
     });
+  };
+
+  /** Copy or rename the table shown, as asked in the name field. */
+  const confirmRename = () => {
+    if (renaming === null || detail === null || tables === null) return;
+    if (!validTableName(renaming.text, tables)) return;
+    const { kind, text } = renaming;
+    const from = detail.name;
+    void run(async () => {
+      const made = parseSummary(await call({ action: kind, name: from, to: text.trim() }));
+      await loadTables();
+      setRenaming(null);
+      setSelectedTable(made.name);
+      setNotice(
+        kind === "copy"
+          ? t("Copied {from} to {to}.", { from, to: made.name })
+          : t("Renamed {from} to {to}.", { from, to: made.name }),
+      );
+    });
+  };
+
+  /** Give a layout's page setup a plot style table (`None` for no table). */
+  const assign = (layout: string, table: string) => {
+    void run(async () => {
+      const answer = await call({ action: "assign", name: table, layout });
+      await loadTables();
+      const warnings = parseWarnings(answer);
+      setNotice(
+        [
+          t("{layout} plots with {table}.", { layout, table: table === "None" ? t("no table") : table }),
+          ...warnings,
+        ].join(" "),
+      );
+    });
+  };
+
+  /** Switch the drawing's plot style mode. */
+  const changeMode = (next: StyleMode) => {
+    if (next === mode) return;
+    void run(async () => {
+      const answer = await call({ action: "mode", mode: next });
+      await loadTables();
+      setNotice(parseWarnings(answer).join(" ") || null);
+    });
+  };
+
+  /** Show the pen of an index colour (colour-dependent tables). */
+  const goToIndex = () => {
+    const n = parseIndex(indexText);
+    if (n === null) return;
+    const pen = penOfIndex(rows, n);
+    if (pen === undefined) {
+      setError(t("This table has no pen for index color {n}.", { n }));
+      return;
+    }
+    setError(null);
+    setSelectedStyle(pen.name);
+    virtualizer.scrollToIndex(rows.indexOf(pen));
   };
 
   const saveFile = () => {
@@ -391,6 +468,20 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
             <Button disabled={busy || tables === null} onClick={() => setCreating((c) => !c)}>
               {t("New Table…")}
             </Button>
+            <Button
+              disabled={busy || detail === null}
+              onClick={() =>
+                setRenaming({ kind: "copy", text: detail === null ? "" : `${stem(detail.name)} copy` })
+              }
+            >
+              {t("Copy…")}
+            </Button>
+            <Button
+              disabled={busy || !canDelete}
+              onClick={() => setRenaming({ kind: "rename", text: detail === null ? "" : stem(detail.name) })}
+            >
+              {t("Rename…")}
+            </Button>
             <Button disabled={busy || detail === null} onClick={saveFile}>
               {t("Save to File")}
             </Button>
@@ -487,6 +578,88 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
             </div>
           </FieldGroup>
         ) : null}
+        {renaming === null || tables === null ? null : (
+          <FieldGroup
+            legend={
+              renaming.kind === "copy" ? t("Copy the plot style table") : t("Rename the plot style table")
+            }
+          >
+            <Field
+              label={t("New name")}
+              htmlFor={ids.renameTo}
+              error={
+                renaming.text.trim() !== "" &&
+                !validTableName(
+                  renaming.text,
+                  renaming.kind === "rename" ? tables.filter((x) => x.name !== detail?.name) : tables,
+                )
+                  ? t(
+                      "Use a name that is not taken, without slashes, colons, quotes or * ? < > | characters.",
+                    )
+                  : null
+              }
+            >
+              <Input
+                id={ids.renameTo}
+                value={renaming.text}
+                spellCheck={false}
+                onChange={(e) => setRenaming({ ...renaming, text: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    confirmRename();
+                  }
+                }}
+              />
+            </Field>
+            <div className="flex gap-2">
+              <Button
+                variant="primary"
+                disabled={busy || !validTableName(renaming.text, tables)}
+                onClick={confirmRename}
+              >
+                {renaming.kind === "copy" ? t("Copy") : t("Rename")}
+              </Button>
+              <Button onClick={() => setRenaming(null)}>{t("Cancel")}</Button>
+            </div>
+          </FieldGroup>
+        )}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <FieldGroup legend={t("Plot style mode")}>
+            <RadioGroup
+              aria-label={t("Plot style mode")}
+              value={mode}
+              disabled={busy || tables === null}
+              onValueChange={(v) => changeMode(v === "named" ? "named" : "colorDependent")}
+            >
+              <Radio value="colorDependent">{t("Color-dependent (.ctb)")}</Radio>
+              <Radio value="named">{t("Named (.stb)")}</Radio>
+            </RadioGroup>
+          </FieldGroup>
+          <FieldGroup legend={t("Plot style table of each layout")}>
+            {layouts.length === 0 ? (
+              <p className="text-ui text-text-dim">{t("This drawing has no layouts.")}</p>
+            ) : (
+              layouts.map((l) => (
+                <Field key={l.layout} label={l.layout} htmlFor={`${ids.table}-${l.layout}`}>
+                  <Select
+                    id={`${ids.table}-${l.layout}`}
+                    value={l.table}
+                    disabled={busy || tables === null}
+                    onValueChange={(table) => assign(l.layout, table)}
+                    options={[
+                      { value: "None", label: t("None") },
+                      ...(tables ?? []).map((x) => ({ value: x.name, label: x.name })),
+                      ...(l.table !== "None" && !(tables ?? []).some((x) => x.name === l.table)
+                        ? [{ value: l.table, label: l.table }]
+                        : []),
+                    ]}
+                  />
+                </Field>
+              ))
+            )}
+          </FieldGroup>
+        </div>
         <div className="grid min-h-0 grid-cols-1 gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div className="flex min-w-0 flex-col gap-1">
             <span id={`${ids.list}-label`} className="text-ui text-text-dim">
@@ -531,6 +704,28 @@ export function PlotStylesDialog({ onClose, table }: { onClose: () => void; tabl
                 })}
               </div>
             </div>
+            {detail !== null && !named ? (
+              <div className="flex items-end gap-2">
+                <Field label={t("Go to index color (1-255)")} htmlFor={ids.index} className="min-w-0 flex-1">
+                  <Input
+                    id={ids.index}
+                    inputMode="numeric"
+                    value={indexText}
+                    aria-invalid={indexText.trim() !== "" && parseIndex(indexText) === null}
+                    onChange={(e) => setIndexText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        goToIndex();
+                      }
+                    }}
+                  />
+                </Field>
+                <Button disabled={parseIndex(indexText) === null} onClick={goToIndex}>
+                  {t("Go")}
+                </Button>
+              </div>
+            ) : null}
             {named ? (
               <div className="flex items-end gap-2">
                 <Field label={t("New pen")} htmlFor={ids.styleName} className="min-w-0 flex-1">

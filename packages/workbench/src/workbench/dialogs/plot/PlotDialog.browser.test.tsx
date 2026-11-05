@@ -82,11 +82,32 @@ async function start(layout: string | null = null) {
   serveCommands(engine, {
     pagesetup: (params) => {
       const p = params as Record<string, JsonValue>;
+      if (p.action === "list") {
+        return {
+          current: layout ?? "Model",
+          layouts: [{ name: "Sheet A1", page: SHEET_PAGE }],
+          model: { ...SHEET_PAGE, plotArea: "extents" },
+          named: [],
+          plotStyleTables: ["monochrome.ctb"],
+        };
+      }
       return {
         layout: String(p.layout),
         page: { ...SHEET_PAGE, ...(p.paper === undefined ? {} : { paper: p.paper }) },
       };
     },
+    plottermanager: (params) => {
+      const p = params as Record<string, JsonValue>;
+      return p.action === "get"
+        ? { name: String(p.name), output: "pdf", papers: [] }
+        : { devices: [{ name: "BidCad PDF", output: "pdf" }] };
+    },
+    stylesmanager: () => ({
+      tables: [
+        { name: "monochrome.ctb", kind: "colorDependent" },
+        { name: "grayscale.ctb", kind: "colorDependent" },
+      ],
+    }),
   });
   const view = await renderWithEngine(engine);
   return { ...view, engine };
@@ -219,6 +240,101 @@ describe("Plot dialog", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Plot" }));
     await waitFor(() => expect(engine.exports.some((o) => o.format === "pdf")).toBe(true));
     expect(pagesetups(engine).filter((p) => p.paper !== undefined)).toEqual([]);
+  });
+
+  it("Print… makes a print-ready PDF and hands it to a tab where the browser cannot print a PDF in a frame", async () => {
+    const { engine } = await start();
+    // The fake engine answers like the export worker: a print-ready PDF comes back with its paper.
+    const exportDrawing = engine.exportDrawing.bind(engine);
+    engine.exportDrawing = async (options, onProgress, signal) => ({
+      ...(await exportDrawing(options, onProgress, signal)),
+      paper: { widthMm: 297, heightMm: 210, landscape: true, pages: 1 },
+    });
+    vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+    const tab = { location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const dialog = await openPlot();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Print…" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Plot" })).toBeNull());
+    // The tab was opened in the click, and the PDF went to it.
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(tab.location.href.startsWith("blob:")).toBe(true);
+    const printed = engine.exports.filter((o) => o.print === true);
+    expect(printed).toEqual([
+      { format: "pdf", name: "Site plan.pdf", layout: "Model", area: "extents", scale: "fit", print: true },
+    ]);
+    expect(historyText()).toContain("Opened Site plan.pdf in a new tab");
+  });
+
+  it("Print… shows its progress and closes the tab it opened when the print fails", async () => {
+    const { engine } = await start();
+    vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+    const tab = { location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    engine.handleExport((options) =>
+      options.print === true ? new ExportError("failed", "no paper") : undefined,
+    );
+    const dialog = await openPlot();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Print…" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("no paper");
+    expect(tab.close).toHaveBeenCalled();
+    expect(historyText()).toContain("Site plan.pdf could not be printed: no paper");
+  });
+
+  it("a layout plot area other than the page setup's is kept in the layout when plotting, and a window needs its corners", async () => {
+    const { engine } = await start("Sheet A1");
+    captureDownloads();
+    const dialog = await openPlot();
+    const area = within(dialog).getByRole("radiogroup", { name: "Plot area" });
+    expect(
+      within(area).getByRole("radio", { name: "As in the page setup" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    await userEvent.click(within(area).getByRole("radio", { name: "Window" }));
+    expect(within(dialog).getByRole("button", { name: "Plot" })).toHaveProperty("disabled", true);
+    expect(within(dialog).getByRole("button", { name: "Print…" })).toHaveProperty("disabled", true);
+    await userEvent.click(within(area).getByRole("radio", { name: "Extents" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Plot" }));
+    await waitFor(() => expect(engine.exports.some((o) => o.format === "pdf")).toBe(true));
+    expect(pagesetups(engine).filter((p) => p.plotArea !== undefined)).toEqual([
+      { layout: "Sheet A1", plotArea: "extents" },
+    ]);
+  });
+
+  it("upside-down, a plot style table, transparency and an offset reach the plot", async () => {
+    const { engine } = await start();
+    captureDownloads();
+    const dialog = await openPlot();
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Upside-down" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Plot upside-down" }));
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Plot style table" }));
+    await userEvent.click(await screen.findByRole("option", { name: "monochrome.ctb" }));
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Transparency" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Plot transparency" }));
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Center the plot on the paper" }));
+    const x = within(dialog).getByRole("textbox", { name: "X offset (mm)" });
+    await userEvent.clear(x);
+    await userEvent.type(x, "12.5");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Plot" }));
+    await waitFor(() => expect(engine.exports.some((o) => o.format === "pdf")).toBe(true));
+    expect(engine.exports.find((o) => o.format === "pdf")).toMatchObject({
+      layout: "Model",
+      upsideDown: true,
+      plotStyleTable: "monochrome.ctb",
+      plotTransparency: true,
+      center: false,
+      offset: [12.5, 0],
+    });
+  });
+
+  it("an offset that is not a number refuses the plot", async () => {
+    await start();
+    const dialog = await openPlot();
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Center the plot on the paper" }));
+    const x = within(dialog).getByRole("textbox", { name: "X offset (mm)" });
+    await userEvent.clear(x);
+    await userEvent.type(x, "far");
+    expect(within(dialog).getByText(/Offsets are numbers of millimeters/)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Plot" })).toHaveProperty("disabled", true);
   });
 
   it("a layout on a plotter that makes SVG plots SVG, and has no picture preview", async () => {

@@ -50,9 +50,27 @@ const PAGE_A3: Page = {
   plotStyleTable: "monochrome.ctb",
 };
 
+const PAGE_MODEL: Page = {
+  ...PAGE_A4,
+  plotArea: "extents",
+  scaleToFit: true,
+  center: true,
+};
+
+interface Named {
+  name: string;
+  model: boolean;
+  page: Page;
+}
+
 /** The engine's `pagesetup`, `plottermanager` and `stylesmanager` list, as far as the dialog reads them. */
-function servePages(engine: FakeEngine): Record<string, Page> {
-  const pages: Record<string, Page> = { Layout1: { ...PAGE_A4 }, Layout2: { ...PAGE_A3 } };
+function servePages(engine: FakeEngine): { pages: Record<string, Page>; named: Named[] } {
+  const pages: Record<string, Page> = {
+    Layout1: { ...PAGE_A4 },
+    Layout2: { ...PAGE_A3 },
+    Model: { ...PAGE_MODEL },
+  };
+  const named: Named[] = [{ name: "Check plot", model: false, page: { ...PAGE_A3, name: "Check plot" } }];
   engine.handle("query.tables", () => ({
     value: {
       ...tablesOf([layer("0")]),
@@ -65,6 +83,58 @@ function servePages(engine: FakeEngine): Record<string, Page> {
   serveCommands(engine, {
     pagesetup: (params) => {
       const p = params as Record<string, JsonValue>;
+      const action = p.action ?? "set";
+      if (action === "list") {
+        return {
+          current: "Layout1",
+          layouts: [
+            { name: "Layout1", page: pages.Layout1 as Page },
+            { name: "Layout2", page: pages.Layout2 as Page },
+          ],
+          model: pages.Model as Page,
+          named: named as unknown as JsonValue,
+          papers: ["A4", "A3"],
+          plotStyleTables: ["monochrome.ctb", "default.ctb"],
+          devices: ["BidCad PDF"],
+          plotStyleMode: "colorDependent",
+        };
+      }
+      if (action === "save") {
+        const from = pages[String(p.layout ?? "Layout1")] as Page;
+        const i = named.findIndex((n) => n.name.toLowerCase() === String(p.name).toLowerCase());
+        if (i >= 0 && p.replace !== true)
+          return { refuse: `page setup \`${String(p.name)}\` already exists` };
+        const entry = {
+          name: String(p.name),
+          model: p.layout === "Model",
+          page: { ...from, name: String(p.name) },
+        };
+        if (i >= 0) named[i] = entry;
+        else named.push(entry);
+        return entry as unknown as JsonValue;
+      }
+      if (action === "apply") {
+        const n = named.find((x) => x.name === p.name);
+        if (n === undefined) return { refuse: "no such page setup" };
+        pages[String(p.layout)] = { ...n.page };
+        return { layout: String(p.layout), page: pages[String(p.layout)] as Page };
+      }
+      if (action === "rename") {
+        const n = named.find((x) => x.name === p.name);
+        if (n === undefined) return { refuse: "no such page setup" };
+        n.name = String(p.to);
+        return { name: n.name, from: String(p.name) };
+      }
+      if (action === "delete") {
+        const i = named.findIndex((x) => x.name === p.name);
+        if (i < 0) return { refuse: "no such page setup" };
+        named.splice(i, 1);
+        return { deleted: [String(p.name)] };
+      }
+      if (action === "import") {
+        named.push({ name: "Imported A1", model: false, page: { ...PAGE_A3, name: "Imported A1" } });
+        return { imported: ["Imported A1"], skipped: [], file: String(p.fileName) };
+      }
       const name = String(p.layout);
       const current = pages[name];
       if (current === undefined) return { refuse: `no layout ${name}` };
@@ -88,6 +158,8 @@ function servePages(engine: FakeEngine): Record<string, Page> {
         ["plotTransparency", "plotTransparency"],
         ["margins", "marginsMm"],
         ["device", "device"],
+        ["upsideDown", "upsideDown"],
+        ["plotArea", "plotArea"],
       ] as const) {
         const v = p[from];
         if (v !== undefined) next[to] = v;
@@ -111,7 +183,7 @@ function servePages(engine: FakeEngine): Record<string, Page> {
       ],
     }),
   });
-  return pages;
+  return { pages, named };
 }
 
 beforeEach(async () => {
@@ -130,9 +202,9 @@ async function start() {
       selection: [],
     },
   }));
-  const pages = servePages(engine);
+  const { pages, named } = servePages(engine);
   const view = await renderWithEngine(engine);
-  return { ...view, engine, pages };
+  return { ...view, engine, pages, named };
 }
 
 async function openManager(): Promise<HTMLElement> {
@@ -143,24 +215,33 @@ async function openManager(): Promise<HTMLElement> {
   return await waitFor(
     () => {
       const found = screen.getByRole("dialog", { name: "Page Setup Manager" });
-      expect(within(found).getAllByRole("option").length).toBe(2);
+      expect(within(found).getAllByRole("option").length).toBe(4);
       return found;
     },
     { timeout: 15_000 },
   );
 }
 
+/** The rows of "Current page setup of each space": every layout, then model space. */
+const spaceRows = (scope: HTMLElement) =>
+  within(within(scope).getByRole("listbox", { name: "Current page setup of each space" })).getAllByRole(
+    "option",
+  );
+
+const namedRows = (scope: HTMLElement) =>
+  within(within(scope).getByRole("listbox", { name: "Named page setups" })).getAllByRole("option");
+
 const pagesetups = (engine: FakeEngine) =>
   writes(engine)
     .filter((c) => c.id === "pagesetup")
     .map((c) => c.params as Record<string, JsonValue>)
-    .filter((p) => Object.keys(p).some((k) => k !== "layout"));
+    .filter((p) => p.action !== "list" && Object.keys(p).some((k) => k !== "layout"));
 
 describe("Page Setup Manager", () => {
   it("lists every layout with its plotter, paper, orientation, scale and plot style table", async () => {
     await start();
     const dialog = await openManager();
-    const [one, two] = within(dialog).getAllByRole("option");
+    const [one, two, model] = spaceRows(dialog);
     expect(one?.textContent).toContain("Layout1");
     expect(one?.textContent).toContain("(current)");
     expect(one?.textContent).toContain("A4 landscape");
@@ -169,7 +250,121 @@ describe("Page Setup Manager", () => {
     expect(two?.textContent).toContain("A3 landscape");
     expect(two?.textContent).toContain("1:100");
     expect(two?.textContent).toContain("monochrome.ctb");
+    // Model space has a page setup of its own, plotted by its extents.
+    expect(model?.textContent).toContain("Model space");
+    expect(model?.textContent).toContain("Extents area");
+    // The named page setups of the drawing are listed too.
+    expect(namedRows(dialog)[0]?.textContent).toContain("Check plot");
     assertNoNativeControls(dialog);
+  });
+
+  it("New… saves the selected layout's page setup under a name (and replaces one only when asked)", async () => {
+    const { engine, named } = await start();
+    const dialog = await openManager();
+    await userEvent.click(within(dialog).getByRole("button", { name: "New…" }));
+    const name = within(dialog).getByRole("textbox", { name: "Page setup name" });
+    await userEvent.type(name, "Sheet A4");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(1));
+    expect(pagesetups(engine)[0]).toEqual({
+      action: "save",
+      name: "Sheet A4",
+      layout: "Layout1",
+      replace: false,
+    });
+    expect(named.map((n) => n.name)).toEqual(["Check plot", "Sheet A4"]);
+    await waitFor(() => expect(namedRows(dialog).length).toBe(2));
+    // An existing name is replaced only through the Replace button.
+    await userEvent.click(within(dialog).getByRole("button", { name: "New…" }));
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Page setup name" }), "check plot");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(2));
+    expect(pagesetups(engine)[1]).toMatchObject({ action: "save", name: "check plot", replace: true });
+  });
+
+  it("keeps the selected space when its form closes, so New… saves the page setup just edited", async () => {
+    await start();
+    const dialog = await openManager();
+    // The tab shown (Layout1) is selected at first; select the second layout, edit it and come back.
+    await userEvent.click(spaceRows(dialog)[1] as HTMLElement);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Modify…" }));
+    const form = await findDialog("Page Setup: Layout2");
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    const back = await findDialog("Page Setup Manager");
+    await waitFor(() => expect(spaceRows(back)[1]?.getAttribute("aria-selected")).toBe("true"));
+    expect(spaceRows(back)[0]?.getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("Set Current applies the named page setup to the selected layout; a model space one only to model space", async () => {
+    const { engine, pages } = await start();
+    const dialog = await openManager();
+    await userEvent.click(spaceRows(dialog)[0] as HTMLElement);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Set Current" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(1));
+    expect(pagesetups(engine)[0]).toEqual({ action: "apply", name: "Check plot", layout: "Layout1" });
+    expect(pages.Layout1?.paper).toBe("ISO A3 (297.00 x 420.00 MM)");
+    // The list shows which page setup a layout came from.
+    await waitFor(() => expect(spaceRows(dialog)[0]?.textContent).toContain("Check plot"));
+    // A layout page setup cannot be applied to model space.
+    await userEvent.click(spaceRows(dialog)[2] as HTMLElement);
+    expect(within(dialog).getByRole("button", { name: "Set Current" })).toHaveProperty("disabled", true);
+    expect(within(dialog).getByText("This page setup is for layouts.")).toBeTruthy();
+  });
+
+  it("Rename… and Delete change the named page setups, Delete after a confirmation", async () => {
+    const { engine, named } = await start();
+    const dialog = await openManager();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename…" }));
+    const field = within(dialog).getByRole("textbox", { name: "Page setup name" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Final plot");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(1));
+    expect(pagesetups(engine)[0]).toEqual({ action: "rename", name: "Check plot", to: "Final plot" });
+    await waitFor(() => expect(namedRows(dialog)[0]?.textContent).toContain("Final plot"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(pagesetups(engine).length).toBe(1);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete the Page Setup" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(2));
+    expect(pagesetups(engine)[1]).toEqual({ action: "delete", name: "Final plot" });
+    expect(named).toEqual([]);
+    expect(await within(dialog).findByText(/No named page setups yet/)).toBeTruthy();
+  });
+
+  it("Import… sends a drawing file's bytes and lists what came in", async () => {
+    const { engine } = await start();
+    const dialog = await openManager();
+    const input = within(dialog).getByLabelText("Drawing file with page setups");
+    await userEvent.upload(input, new File(["0\nSECTION\n"], "Other.dxf", { type: "application/dxf" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(1));
+    expect(pagesetups(engine)[0]).toEqual({
+      action: "import",
+      data: btoa("0\nSECTION\n"),
+      fileName: "Other.dxf",
+      replace: false,
+    });
+    expect(await within(dialog).findByText(/Imported 1 page setups from Other\.dxf/)).toBeTruthy();
+    await waitFor(() => expect(namedRows(dialog).length).toBe(2));
+  });
+
+  it("Modify… on Model edits model space's page setup: its plot areas, with no layout sheet", async () => {
+    const { engine } = await start();
+    const dialog = await openManager();
+    await userEvent.click(spaceRows(dialog)[2] as HTMLElement);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Modify…" }));
+    const form = await findDialog("Page Setup: Model space");
+    const area = within(form).getByRole("radiogroup", { name: "Plot area" });
+    expect(within(area).queryByRole("radio", { name: /Layout/ })).toBeNull();
+    expect(within(area).getByRole("radio", { name: "Extents" }).getAttribute("aria-checked")).toBe("true");
+    // The window area needs its two corners before OK is possible.
+    await userEvent.click(within(area).getByRole("radio", { name: "Window" }));
+    expect(within(form).getByRole("button", { name: "OK" })).toHaveProperty("disabled", true);
+    expect(within(form).getByRole("button", { name: "Pick Window" })).toBeTruthy();
+    await userEvent.click(within(area).getByRole("radio", { name: "Limits" }));
+    await userEvent.click(within(form).getByRole("checkbox", { name: "Plot upside-down" }));
+    await userEvent.click(within(form).getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(pagesetups(engine).length).toBe(1));
+    expect(pagesetups(engine)[0]).toEqual({ layout: "Model", upsideDown: true, plotArea: "limits" });
   });
 
   it("typed PAGESETUP opens it", async () => {
@@ -195,7 +390,7 @@ describe("Page Setup Manager", () => {
     // Back to the list, which reads the setup again.
     const list = await findDialog("Page Setup Manager");
     await waitFor(() => {
-      const first = within(list).getAllByRole("option")[0];
+      const first = spaceRows(list)[0];
       expect(first?.textContent).toContain("A3 landscape");
       expect(first?.textContent).toContain("1:100");
     });
@@ -204,7 +399,7 @@ describe("Page Setup Manager", () => {
   it("the form offers the plotters, the plot style tables, margins, orientation and Fit to paper", async () => {
     const { engine } = await start();
     const dialog = await openManager();
-    await userEvent.dblClick(within(dialog).getAllByRole("option")[1] as HTMLElement);
+    await userEvent.dblClick(spaceRows(dialog)[1] as HTMLElement);
     const form = await findDialog("Page Setup: Layout2");
     await userEvent.click(within(form).getByRole("radio", { name: "Portrait" }));
     await userEvent.click(within(form).getByRole("checkbox", { name: "Fit to paper" }));
@@ -280,9 +475,7 @@ describe("Page Setup Manager", () => {
       plotStyleTable: "monochrome.ctb",
     });
     expect(await within(dialog).findByText(/Copied the page setup of Layout2 to Layout1/)).toBeTruthy();
-    await waitFor(() =>
-      expect(within(dialog).getAllByRole("option")[0]?.textContent).toContain("A3 landscape"),
-    );
+    await waitFor(() => expect(spaceRows(dialog)[0]?.textContent).toContain("A3 landscape"));
   });
 
   it("fits a phone: a sheet with nothing wider than the screen, for the manager and the form", async () => {
@@ -290,7 +483,7 @@ describe("Page Setup Manager", () => {
     await page.viewport(360, 740);
     await userEvent.type(input, "pagesetup{Enter}");
     const sheet = await findSheet("Page Setup Manager");
-    await waitFor(() => expect(within(sheet).getAllByRole("option").length).toBe(2));
+    await waitFor(() => expect(within(sheet).getAllByRole("option").length).toBe(4));
     await userEvent.click(within(sheet).getByRole("button", { name: "Modify…" }));
     const form = await findSheet("Page Setup: Layout1");
     await waitFor(() => {

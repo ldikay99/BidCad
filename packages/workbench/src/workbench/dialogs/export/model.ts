@@ -32,14 +32,6 @@ export const EXPORT_FORMATS: readonly ExportFormat[] = ["pdf", "png", "svg", "dx
 /** The formats of a plotted sheet (the Plot dialog): the drawing's own file format is not one. */
 export const SHEET_FORMATS: readonly ExportFormat[] = ["pdf", "png", "svg"];
 
-/**
- * The formats a set offers. `plot` is the Plot dialog's call (`dialogs/plot/PlotDialog.tsx`); it should read
- * `SHEET_FORMATS` directly and this function can then go.
- */
-export function formatsFor(set: "export" | "plot"): readonly ExportFormat[] {
-  return set === "plot" ? SHEET_FORMATS : EXPORT_FORMATS;
-}
-
 /** PNG resolutions offered (dots per inch of paper). */
 export const DPI_CHOICES: readonly string[] = ["72", "150", "300", "600"];
 
@@ -84,12 +76,12 @@ export function initialValues(layout: string | null, title: string): ExportValue
 }
 
 /** The values after choosing another format: the file name follows. */
-export function withFormat(values: ExportValues, format: ExportFormat): ExportValues {
+export function withFormat<T extends ExportValues>(values: T, format: ExportFormat): T {
   return { ...values, format, name: withExtension(values.name, format) };
 }
 
 /** The values after choosing another space: a layout exports its sheet at its page setup's scale. */
-export function withLayout(values: ExportValues, layout: string): ExportValues {
+export function withLayout<T extends ExportValues>(values: T, layout: string): T {
   const model = isModel(layout);
   return {
     ...values,

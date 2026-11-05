@@ -23,35 +23,49 @@ import { usePick } from "../common/pick.tsx";
 import { readVars } from "../common/vars.ts";
 import { useDialogs } from "../DialogsProvider.tsx";
 import { ExportProgress } from "../export/ExportProgress.tsx";
-import { cancelExport, type ExportTexts, runExport, useExportJobs } from "../export/jobs.ts";
+import {
+  cancelExport,
+  type ExportTexts,
+  type PrintTexts,
+  runExport,
+  runPrint,
+  useExportJobs,
+} from "../export/jobs.ts";
 import {
   DPI_CHOICES,
-  problem as exportProblem,
-  formatsFor,
   initialValues,
   isModel,
   MODEL,
+  SHEET_FORMATS,
   withFormat,
   withLayout,
 } from "../export/model.ts";
-import { describePage } from "../pagesetup/describe.ts";
+import { describePage, plotAreaLabel } from "../pagesetup/describe.ts";
 import {
   DEFAULT_UNITS,
+  type Device,
   NO_DEVICE,
+  NO_STYLE_TABLE,
   type Page,
+  PLOT_AREAS,
+  parseDevices,
   parseLayoutPage,
   SCALE_PRESETS,
   STANDARD_PAPERS,
   type UnitContext,
 } from "../pagesetup/model.ts";
+import { pickWindow } from "../pagesetup/pickWindow.ts";
+import { parseTables } from "../plotstyles/model.ts";
 import {
   layoutParams,
   type PlotValues,
   pictureKey,
   pictureOptions,
   plotOptions,
+  plotProblem,
+  printOptions,
   SHEET_DPI,
-  validScale,
+  type Tri,
   withApply,
 } from "./model.ts";
 
@@ -64,7 +78,10 @@ const PREVIEW_DELAY_MS = 450;
  * or SVG file. The settings start from the layout's page setup and can be kept in it ("Apply to layout"). A
  * small preview follows the settings (made in the export worker after a short pause, and cancelled when they
  * change again), Preview shows the sheet at full size, and Plot makes the file with progress and Cancel while
- * the drawing stays editable. There is no copies field: a browser tab has no print path of its own.
+ * the drawing stays editable. Print… makes a print-ready PDF the same way and opens the browser's print dialog
+ * for it (from a hidden frame, or in a tab where the browser cannot print a PDF in a frame). There is no
+ * copies field: the browser's print dialog has its own. A one-off plot can choose the plot style table,
+ * transparency, upside-down, centring or offset and the plotter; a layout's plot area is kept in its page setup.
  */
 export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string | undefined }) {
   const { t } = useI18n();
@@ -90,6 +107,13 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
     busy: false,
   });
   const [notice, setNotice] = useState<string | null>(null);
+  /** The two corners of a window are being picked. */
+  const [choosing, setChoosing] = useState(false);
+  /** The plotters and plot style tables a one-off plot can choose. */
+  const [choices, setChoices] = useState<{ devices: Device[]; tables: string[] }>({
+    devices: [],
+    tables: [],
+  });
   const sheetRun = useRef<AbortController | null>(null);
   const pick = usePick();
   const formId = useId();
@@ -101,6 +125,12 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
     dpi: useId(),
     lineweights: useId(),
     name: useId(),
+    upsideDown: useId(),
+    transparency: useId(),
+    style: useId(),
+    device: useId(),
+    offsetX: useId(),
+    offsetY: useId(),
   };
   const set = (patch: Partial<PlotValues>) => setValues((v) => ({ ...v, ...patch }));
 
@@ -108,6 +138,14 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
     exported: (name, size) => t("Exported {name} ({size}).", { name, size }),
     cancelled: (name) => t("The export of {name} was cancelled.", { name }),
     failed: (name, why) => t("{name} could not be exported: {reason}", { name, reason: why }),
+  };
+  const printTexts: PrintTexts = {
+    sent: (name) => t("Sent {name} to the print dialog.", { name }),
+    tab: (name) => t("Opened {name} in a new tab: print it from there.", { name }),
+    saved: (name) =>
+      t("{name} could not be shown for printing here and was saved instead: print the file.", { name }),
+    cancelled: (name) => t("The print of {name} was cancelled.", { name }),
+    failed: (name, why) => t("{name} could not be printed: {reason}", { name, reason: why }),
   };
   const formatLabel: Record<ExportFormat, string> = {
     pdf: t("PDF document"),
@@ -119,8 +157,23 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
   const model = isModel(values.layout);
   const noDrawing = doc === null;
   const fitLabel = t("Fit to paper");
-  const missing = exportProblem(values) ?? (model && !validScale(values.scale) ? ("scale" as const) : null);
+  const missing = plotProblem(values);
   const busy = running !== null;
+
+  // The plotters and plot style tables a plot can choose.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [devices, tables] = await Promise.all([
+        session.runCommand("plottermanager", { action: "list" }).then(parseDevices, () => []),
+        session.runCommand("stylesmanager", { action: "list" }).then(parseTables, () => []),
+      ]);
+      if (!cancelled) setChoices({ devices, tables: tables.map((x) => x.name) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
 
   // The drawing's units turn a scale ratio into the engine's paper units per drawing unit.
   useEffect(() => {
@@ -172,9 +225,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
         const out = asObject(v).output;
         const output: ExportFormat = out === "png" ? "png" : out === "svg" ? "svg" : "pdf";
         setPlotter({ name: deviceName, output });
-        setValues((cur) =>
-          cur.format === output ? cur : { ...withFormat(cur, output), applyToLayout: cur.applyToLayout },
-        );
+        setValues((cur) => (cur.format === output ? cur : withFormat(cur, output)));
       },
       () => {
         if (!cancelled) setPlotter(null);
@@ -288,21 +339,77 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
     void start();
   };
 
-  const pickWindow = async () => {
-    const first = await pick.start({ mode: "point", message: t("Specify the first corner of the window.") });
-    const a = first?.points[0];
-    if (a === undefined) return;
-    const second = await pick.start({ mode: "point", message: t("Specify the opposite corner.") });
-    const b = second?.points[0];
-    if (b === undefined) return;
-    set({
-      area: "window",
-      window: [
-        [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
-        [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
-      ],
-    });
+  /** Print: a print-ready PDF for the browser's print dialog (the tab, if one is needed, opens in this click). */
+  const startPrint = async () => {
+    if (missing !== null || busy || noDrawing) return;
+    const target = files.printTarget();
+    setNotice(null);
+    const keep = layoutParams(values);
+    if (Object.keys(keep).length > 0) {
+      try {
+        await session.runCommand("pagesetup", keep);
+      } catch (e) {
+        target.abandon();
+        setNotice(errorText(e));
+        return;
+      }
+    }
+    const printed = await runPrint(session, target, printOptions(values, layoutUnits), printTexts);
+    if (printed !== null) onClose();
   };
+
+  const chooseWindow = async () => {
+    // The dialog stays hidden from the first corner to the last: not for the instant between the two picks.
+    setChoosing(true);
+    try {
+      const w = await pickWindow(
+        session,
+        pick,
+        { first: t("Specify the first corner of the window."), opposite: t("Specify the opposite corner.") },
+        values.layout,
+        doc?.layout ?? MODEL,
+      );
+      if (w === null) return;
+      const corners = [
+        [w[0], w[1]],
+        [w[2], w[3]],
+      ] as const;
+      if (model) set({ area: "window", window: corners });
+      else set({ layoutArea: "window", window: corners });
+    } catch (e) {
+      setNotice(errorText(e));
+    } finally {
+      setChoosing(false);
+    }
+  };
+
+  const windowRow = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button disabled={busy} onClick={() => void chooseWindow()}>
+        {t("Pick Window")}
+      </Button>
+      <span className={missing === "window" ? "text-ui text-danger" : "text-ui text-text-dim"}>
+        {values.window === null
+          ? t("Pick the two corners of the area on the drawing.")
+          : `${round(values.window[0][0])}, ${round(values.window[0][1])} — ${round(values.window[1][0])}, ${round(values.window[1][1])}`}
+      </span>
+    </div>
+  );
+  const triOptions = (on: string, off: string): SelectOption[] => [
+    { value: "setup", label: t("As in the page setup") },
+    { value: "on", label: on },
+    { value: "off", label: off },
+  ];
+  const tri = (v: string): Tri | null => (v === "setup" || v === "on" || v === "off" ? v : null);
+  const tableOptions: SelectOption[] = [
+    { value: "", label: t("As in the page setup") },
+    { value: NO_STYLE_TABLE, label: t("None") },
+    ...choices.tables.map((name) => ({ value: name, label: name })),
+  ];
+  const deviceOptions: SelectOption[] = [
+    { value: "", label: model ? t("None (the built-in sheet)") : t("As in the page setup") },
+    ...choices.devices.filter((d) => d.name !== NO_DEVICE).map((d) => ({ value: d.name, label: d.name })),
+  ];
 
   const layoutOptions: SelectOption[] = [{ value: MODEL, label: t("Model space") }];
   const names = [...layoutInfo].sort((a, b) => a.tabOrder - b.tabOrder).map((l) => l.name);
@@ -343,6 +450,9 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                 {t("Preview…")}
               </Button>
             )}
+            <Button disabled={noDrawing || missing !== null} onClick={() => void startPrint()}>
+              {t("Print…")}
+            </Button>
             <Button type="submit" form={formId} variant="primary" disabled={noDrawing || missing !== null}>
               {t("Plot")}
             </Button>
@@ -356,7 +466,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
   return (
     <>
       {pick.bar}
-      {pick.picking || sheet.open ? null : (
+      {pick.picking || choosing || sheet.open ? null : (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -382,14 +492,10 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                       value={values.format}
                       disabled={busy || lockedFormat !== null}
                       onValueChange={(v) => {
-                        const format = formatsFor("plot").find((f) => f === v);
-                        if (format !== undefined)
-                          setValues((cur) => ({
-                            ...withFormat(cur, format),
-                            applyToLayout: cur.applyToLayout,
-                          }));
+                        const format = SHEET_FORMATS.find((f) => f === v);
+                        if (format !== undefined) setValues((cur) => withFormat(cur, format));
                       }}
-                      options={formatsFor("plot").map((f) => ({ value: f, label: formatLabel[f] }))}
+                      options={SHEET_FORMATS.map((f) => ({ value: f, label: formatLabel[f] }))}
                     />
                   </Field>
                   {lockedFormat === null || plotter === null ? null : (
@@ -428,9 +534,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                       id={ids.layout}
                       value={values.layout}
                       disabled={busy}
-                      onValueChange={(layout) =>
-                        setValues((cur) => ({ ...withLayout(cur, layout), applyToLayout: cur.applyToLayout }))
-                      }
+                      onValueChange={(layout) => setValues((cur) => withLayout(cur, layout))}
                       options={layoutOptions}
                     />
                   </Field>
@@ -450,20 +554,43 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                         <Radio value="limits">{t("Limits")}</Radio>
                         <Radio value="window">{t("Window")}</Radio>
                       </RadioGroup>
-                      {values.area === "window" ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button disabled={busy} onClick={() => void pickWindow()}>
-                            {t("Pick Window")}
-                          </Button>
-                          <span
-                            className={missing === "window" ? "text-ui text-danger" : "text-ui text-text-dim"}
-                          >
-                            {values.window === null
-                              ? t("Pick the two corners of the area on the drawing.")
-                              : `${round(values.window[0][0])}, ${round(values.window[0][1])} — ${round(values.window[1][0])}, ${round(values.window[1][1])}`}
-                          </span>
+                      {values.area === "window" ? windowRow : null}
+                      <Checkbox
+                        checked={values.center}
+                        disabled={busy}
+                        onCheckedChange={(c) => set({ center: c === true })}
+                      >
+                        {t("Center the plot on the paper")}
+                      </Checkbox>
+                      {values.center ? null : (
+                        <div className="grid grid-cols-2 gap-2">
+                          <Field label={t("X offset (mm)")} htmlFor={ids.offsetX}>
+                            <Input
+                              id={ids.offsetX}
+                              inputMode="decimal"
+                              value={values.offsetX}
+                              disabled={busy}
+                              aria-invalid={missing === "offset"}
+                              onChange={(e) => set({ offsetX: e.target.value })}
+                            />
+                          </Field>
+                          <Field label={t("Y offset (mm)")} htmlFor={ids.offsetY}>
+                            <Input
+                              id={ids.offsetY}
+                              inputMode="decimal"
+                              value={values.offsetY}
+                              disabled={busy}
+                              aria-invalid={missing === "offset"}
+                              onChange={(e) => set({ offsetY: e.target.value })}
+                            />
+                          </Field>
+                          {missing === "offset" ? (
+                            <p role="alert" className="col-span-2 text-ui text-danger">
+                              {t("Offsets are numbers of millimeters, -1000 to 1000.")}
+                            </p>
+                          ) : null}
                         </div>
-                      ) : null}
+                      )}
                     </>
                   ) : (
                     <div className="flex flex-col gap-2">
@@ -472,6 +599,29 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                           ? t("A layout plots its whole sheet.")
                           : t("Page setup: {summary}", { summary: describePage(page, layoutUnits, t) })}
                       </p>
+                      <RadioGroup
+                        aria-label={t("Plot area")}
+                        value={values.layoutArea}
+                        disabled={busy}
+                        onValueChange={(v) => {
+                          const area = PLOT_AREAS.find((a) => a === v);
+                          if (v === "setup") set({ layoutArea: "setup" });
+                          else if (area !== undefined) set({ layoutArea: area });
+                        }}
+                      >
+                        <Radio value="setup">{t("As in the page setup")}</Radio>
+                        {PLOT_AREAS.map((a) => (
+                          <Radio key={a} value={a}>
+                            {a === "layout" ? t("Layout (the whole sheet)") : plotAreaLabel(a, t)}
+                          </Radio>
+                        ))}
+                      </RadioGroup>
+                      {values.layoutArea === "window" ? windowRow : null}
+                      {values.layoutArea === "setup" ? null : (
+                        <p className="text-ui text-text-dim">
+                          {t("The plot area is kept in the layout's page setup when you plot.")}
+                        </p>
+                      )}
                       <div>
                         <Button
                           disabled={busy}
@@ -526,6 +676,50 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                       {t("The sheet plots at full size; the viewports on it set the scales of the drawing.")}
                     </p>
                   )}
+                  <Field label={t("Upside-down")} htmlFor={ids.upsideDown}>
+                    <Select
+                      id={ids.upsideDown}
+                      value={values.upsideDown}
+                      disabled={busy}
+                      onValueChange={(v) => {
+                        const next = tri(v);
+                        if (next !== null) set({ upsideDown: next });
+                      }}
+                      options={triOptions(t("Plot upside-down"), t("Plot right way up"))}
+                    />
+                  </Field>
+                  <Field label={t("Plot style table")} htmlFor={ids.style}>
+                    <Select
+                      id={ids.style}
+                      value={values.plotStyleTable}
+                      disabled={busy}
+                      onValueChange={(plotStyleTable) => set({ plotStyleTable })}
+                      options={tableOptions}
+                    />
+                  </Field>
+                  <Field label={t("Transparency")} htmlFor={ids.transparency}>
+                    <Select
+                      id={ids.transparency}
+                      value={values.transparency}
+                      disabled={busy}
+                      onValueChange={(v) => {
+                        const next = tri(v);
+                        if (next !== null) set({ transparency: next });
+                      }}
+                      options={triOptions(t("Plot transparency"), t("Ignore transparency"))}
+                    />
+                  </Field>
+                  {values.format === "pdf" && choices.devices.length > 0 ? (
+                    <Field label={t("Plotter")} htmlFor={ids.device}>
+                      <Select
+                        id={ids.device}
+                        value={values.device}
+                        disabled={busy}
+                        onValueChange={(device) => set({ device })}
+                        options={deviceOptions}
+                      />
+                    </Field>
+                  ) : null}
                   <Field label={t("Lineweights")} htmlFor={ids.lineweights}>
                     <Select
                       id={ids.lineweights}

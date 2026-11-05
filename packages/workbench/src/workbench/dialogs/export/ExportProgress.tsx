@@ -10,13 +10,16 @@ export function ExportProgress({ running }: { running: ExportJob }) {
     starting: t("Starting the exporter…"),
     reading: t("Reading the drawing…"),
     rendering: t("Making the file…"),
-    done: t("Downloading…"),
+    done: running.printing === true ? t("Opening the print dialog…") : t("Downloading…"),
   };
   const fraction = Math.round(Math.max(0, Math.min(1, running.fraction)) * 100);
   return (
     <div className="flex flex-col gap-1 border-t border-panel-border px-5 py-2" role="status">
       <span className="truncate text-ui">
-        {t("Exporting {name}", { name: running.name })} — {phaseLabel[running.phase]}
+        {running.printing === true
+          ? t("Preparing {name} for printing", { name: running.name })
+          : t("Exporting {name}", { name: running.name })}{" "}
+        — {phaseLabel[running.phase]}
       </span>
       <div
         role="progressbar"

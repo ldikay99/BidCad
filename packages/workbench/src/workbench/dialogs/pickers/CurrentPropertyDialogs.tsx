@@ -6,7 +6,7 @@ import { Loaded } from "../common/Loaded.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
 import { readVars } from "../common/vars.ts";
 import { colorParam } from "./colors.ts";
-import { currentColorFromVars } from "./currentColor.ts";
+import { currentColorFromVars, readCurrentColor } from "./currentColor.ts";
 import { lineweightParam } from "./lineweights.ts";
 import { SelectColorDialog } from "./SelectColorDialog.tsx";
 import { SelectLineweightDialog } from "./SelectLineweightDialog.tsx";
@@ -14,7 +14,7 @@ import { SelectLineweightDialog } from "./SelectLineweightDialog.tsx";
 export { currentColorFromVars };
 
 async function loadColor(session: EngineSession): Promise<ColorInfo> {
-  return currentColorFromVars(await readVars(session, ["CECOLOR", "CECOLOR_RGB"]));
+  return readCurrentColor(session);
 }
 
 async function loadLineweight(session: EngineSession): Promise<number> {

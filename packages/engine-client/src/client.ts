@@ -26,8 +26,16 @@ import {
   ProtocolMismatch,
   RequestAborted,
 } from "./errors.ts";
-import type { ExportFont, ExportOptions, ExportProgress, ExportResult, ExportSource } from "./export.ts";
-import { DrawingExporter } from "./exporter.ts";
+import type {
+  ExportFont,
+  ExportOptions,
+  ExportProgress,
+  ExportResult,
+  ExportSource,
+  PrintOptions,
+  PrintResult,
+} from "./export.ts";
+import { DrawingExporter, printDrawing as printWith } from "./exporter.ts";
 import { claimInstance, defaultInstanceBase, type InstanceClaim } from "./instance.ts";
 import {
   indexedDbJournal,
@@ -501,6 +509,19 @@ export class EngineClient {
       ...(this.#options.wasmUrl !== undefined ? { wasmUrl: this.#options.wasmUrl } : {}),
     });
     return this.#exporter.exportDrawing(options, onProgress, signal);
+  }
+
+  /**
+   * A print-ready PDF of the active drawing (see `printDrawing`), made in the export worker like any export:
+   * sized to the page setup with `options` overriding it, printed at 100 %. The file and the paper it is
+   * sized to are for the browser's print dialog. Rejects with `ExportError`.
+   */
+  printDrawing(
+    options: PrintOptions = {},
+    onProgress?: (p: ExportProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<PrintResult> {
+    return printWith(this, options, onProgress, signal);
   }
 
   #exportSource(): ExportSource {

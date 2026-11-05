@@ -149,8 +149,13 @@ describe("quick access toolbar", () => {
     await userEvent.click(quick().getByRole("button", { name: "Plot" }));
     expect(await findDialog("Plot")).toBeTruthy();
     expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }]);
-    // Only New ran as the engine's JSON form (see above); nothing else went through it.
-    expect((paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id)).toEqual(["new"]);
+    // Only New ran as the engine's JSON form (see above); nothing else went through it but the lists the Plot
+    // dialog reads to offer plotters and plot style tables.
+    expect((paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id)).toEqual([
+      "new",
+      "plottermanager",
+      "stylesmanager",
+    ]);
   });
 
   it("opens the Save As dialog from its button", async () => {

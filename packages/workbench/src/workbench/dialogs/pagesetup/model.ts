@@ -22,6 +22,31 @@ export interface Page {
   plotTransparency: boolean;
   /** The layout's paper units are millimetres whatever the drawing's measurement says. */
   paperMm: boolean;
+  /** The plot is turned 180 degrees on the paper. */
+  upsideDown: boolean;
+  /** The window of the `window` plot area: `[x1, y1, x2, y2]` in the space's units. */
+  window: PlotWindow | null;
+  /** The named page setup this one was last applied from (`""` when it was edited directly). */
+  name: string;
+}
+
+/** A plot window: left, bottom, right, top. */
+export type PlotWindow = readonly [number, number, number, number];
+
+/** What a plot covers (`layout` is a layout's whole sheet, not offered for model space). */
+export type PlotArea = "layout" | "extents" | "display" | "limits" | "window";
+export const PLOT_AREAS: readonly PlotArea[] = ["layout", "extents", "display", "limits", "window"];
+/** The areas model space can plot. */
+export const MODEL_PLOT_AREAS: readonly PlotArea[] = ["extents", "display", "limits", "window"];
+
+/** The name `pagesetup` takes for model space's own page setup. */
+export const MODEL_SPACE = "Model";
+
+export const isModelSpace = (name: string): boolean => name.toLowerCase() === "model";
+
+export function plotAreaOf(value: string, model: boolean): PlotArea {
+  const area = PLOT_AREAS.find((a) => a === value) ?? (model ? "extents" : "layout");
+  return model && area === "layout" ? "extents" : area;
 }
 
 export const NO_DEVICE = "None";
@@ -47,7 +72,17 @@ export function parsePage(value: JsonValue | undefined): Page {
     showPlotStyles: bool(o.showPlotStyles),
     plotTransparency: bool(o.plotTransparency),
     paperMm: bool(o.paperMm),
+    upsideDown: bool(o.upsideDown),
+    window: parseWindow(o.window),
+    name: str(o.name),
   };
+}
+
+function parseWindow(value: JsonValue | undefined): PlotWindow | null {
+  const [a, b, c, d] = asArray(value);
+  return typeof a === "number" && typeof b === "number" && typeof c === "number" && typeof d === "number"
+    ? [a, b, c, d]
+    : null;
 }
 
 /** A layout and its page setup (`pagesetup` with `layout`). */
@@ -59,6 +94,47 @@ export interface LayoutPage {
 export function parseLayoutPage(value: JsonValue | undefined, fallbackName: string): LayoutPage {
   const o = asObject(value);
   return { layout: str(o.layout, fallbackName), page: parsePage(o.page) };
+}
+
+/** A named page setup (saved in the drawing; `model` ones apply to model space only). */
+export interface NamedSetup {
+  name: string;
+  model: boolean;
+  page: Page;
+}
+
+/** Everything `pagesetup` `list` answers. */
+export interface SetupList {
+  /** The tab shown: a layout's name or `Model`. */
+  current: string;
+  layouts: LayoutPage[];
+  model: Page;
+  named: NamedSetup[];
+  /** The plot style tables the drawing can use (its own, then the built-in ones). */
+  tables: string[];
+}
+
+export function parseSetupList(value: JsonValue | undefined): SetupList {
+  const o = asObject(value);
+  return {
+    current: str(o.current, MODEL_SPACE),
+    layouts: asArray(o.layouts)
+      .map((v) => {
+        const l = asObject(v);
+        return { layout: str(l.name), page: parsePage(l.page) };
+      })
+      .filter((l) => l.layout !== ""),
+    model: parsePage(o.model),
+    named: asArray(o.named)
+      .map((v) => {
+        const n = asObject(v);
+        return { name: str(n.name), model: bool(n.model), page: parsePage(n.page) };
+      })
+      .filter((n) => n.name !== ""),
+    tables: asArray(o.plotStyleTables)
+      .map((v) => str(v))
+      .filter((n) => n !== ""),
+  };
 }
 
 // ---------- papers ----------
@@ -226,6 +302,9 @@ export interface PageValues {
   showPlotStyles: boolean;
   lineweights: boolean;
   plotTransparency: boolean;
+  plotArea: PlotArea;
+  window: PlotWindow | null;
+  upsideDown: boolean;
 }
 
 const mm = (n: number) => String(Math.round(n * 100) / 100);
@@ -235,6 +314,7 @@ export function valuesFromPage(
   page: Page,
   units: UnitContext,
   devicePapers: readonly DevicePaper[],
+  model = false,
 ): PageValues {
   const onDevice = devicePapers.find((p) => p.name.toLowerCase() === page.paper.toLowerCase());
   const std = standardPaperOf(page.widthMm, page.heightMm);
@@ -253,6 +333,9 @@ export function valuesFromPage(
     showPlotStyles: page.showPlotStyles,
     lineweights: page.lineweights,
     plotTransparency: page.plotTransparency,
+    plotArea: plotAreaOf(page.plotArea, model),
+    window: page.window,
+    upsideDown: page.upsideDown,
   };
 }
 
@@ -273,7 +356,7 @@ export function parseMargin(text: string): number | null {
 }
 
 /** What is wrong with the values, if anything. */
-export type PageProblem = "size" | "margins" | "scale" | null;
+export type PageProblem = "size" | "margins" | "scale" | "window" | null;
 
 export function pageProblem(values: PageValues, units: UnitContext): PageProblem {
   if (
@@ -283,6 +366,7 @@ export function pageProblem(values: PageValues, units: UnitContext): PageProblem
     return "size";
   }
   if (values.margins.some((m) => parseMargin(m) === null)) return "margins";
+  if (values.plotArea === "window" && values.window === null) return "window";
   if (!values.fit && scaleFromRatio(values.ratio, units) === null) return "scale";
   return null;
 }
@@ -337,7 +421,23 @@ export function changesFor(
   if (values.showPlotStyles !== before.showPlotStyles) p.displayPlotStyles = values.showPlotStyles;
   if (values.lineweights !== before.lineweights) p.lineweights = values.lineweights;
   if (values.plotTransparency !== before.plotTransparency) p.plotTransparency = values.plotTransparency;
+  if (values.upsideDown !== before.upsideDown) p.upsideDown = values.upsideDown;
+  if (values.window !== null && !sameWindow(values.window, before.window))
+    p.window = windowParam(values.window);
+  if (values.plotArea !== before.plotArea) p.plotArea = values.plotArea;
   return p;
+}
+
+function sameWindow(a: PlotWindow | null, b: PlotWindow | null): boolean {
+  return a === b || (a !== null && b !== null && a.every((v, i) => v === b[i]));
+}
+
+/** `pagesetup`'s `window` parameter: two corners. */
+export function windowParam(w: PlotWindow): JsonValue {
+  return [
+    [w[0], w[1]],
+    [w[2], w[3]],
+  ];
 }
 
 /** The settings another layout's page setup passes on when it is imported (the sheet, not the plotter's files). */
@@ -355,5 +455,23 @@ export function importParams(page: Page): Record<string, JsonValue> {
     displayPlotStyles: page.showPlotStyles,
     lineweights: page.lineweights,
     plotTransparency: page.plotTransparency,
+    upsideDown: page.upsideDown,
   };
+}
+
+/** The bytes of a file as base64 (what `pagesetup` import takes as `data`). */
+export function base64Of(bytes: ArrayBuffer): string {
+  const view = new Uint8Array(bytes);
+  let text = "";
+  for (let i = 0; i < view.length; i += 0x8000) {
+    text += String.fromCharCode(...view.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}
+
+/** A page setup name a person may give (the engine's own check: not empty, at most 255 characters, no `<>/\\":;?*|,=\``). */
+export function validSetupName(name: string): boolean {
+  const n = name.trim();
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
+  return n !== "" && n.length <= 255 && !/[<>/\\":;?*|,=`\u0000-\u001f\u007f]/.test(n);
 }

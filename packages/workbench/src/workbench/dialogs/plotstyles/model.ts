@@ -173,6 +173,49 @@ export function validStyleName(name: string, existing: readonly StyleRow[]): boo
   return n !== "" && n.length <= 255 && !existing.some((r) => r.name.toLowerCase() === n.toLowerCase());
 }
 
+/** The drawing's plot style mode: which kind of table its layouts are meant to use. */
+export type StyleMode = "colorDependent" | "named";
+
+export function parseMode(value: JsonValue | undefined): StyleMode {
+  return asObject(value).mode === "named" ? "named" : "colorDependent";
+}
+
+/** A layout and the plot style table its page setup uses (`None` for no table). */
+export interface LayoutTable {
+  layout: string;
+  table: string;
+}
+
+/** `stylesmanager` `list`'s layouts. */
+export function parseLayoutTables(value: JsonValue | undefined): LayoutTable[] {
+  return asArray(asObject(value).layouts)
+    .map((v) => {
+      const o = asObject(v);
+      return { layout: str(o.name), table: str(o.plotStyleTable, "None") || "None" };
+    })
+    .filter((l) => l.layout !== "");
+}
+
+/** The warnings an answer carries (a table of the other kind than the drawing's mode, …). */
+export function parseWarnings(value: JsonValue | undefined): string[] {
+  return asArray(asObject(value).warnings)
+    .map((w) => str(w))
+    .filter((w) => w !== "");
+}
+
+/** The pen of an index colour in a colour-dependent table (`Color_12`), if the table has one. */
+export function penOfIndex(rows: readonly StyleRow[], index: number): StyleRow | undefined {
+  return rows.find((r) => indexOfStyle(r) === index);
+}
+
+/** An index colour typed by a person (1 to 255), or `null`. */
+export function parseIndex(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d{1,3}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= 255 ? n : null;
+}
+
 /** A table name a person may create (the engine adds the extension). */
 export function validTableName(name: string, existing: readonly TableSummary[]): boolean {
   const n = stem(name.trim());

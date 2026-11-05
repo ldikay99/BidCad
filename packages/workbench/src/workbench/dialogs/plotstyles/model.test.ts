@@ -1,14 +1,52 @@
 import { describe, expect, it } from "vitest";
 import {
   indexOfStyle,
+  parseIndex,
+  parseLayoutTables,
+  parseMode,
   parseScreening,
   parseTable,
   parseTables,
+  parseWarnings,
+  penOfIndex,
   setParams,
   stem,
   validStyleName,
   validTableName,
 } from "./model.ts";
+
+describe("layouts, the mode and index colours", () => {
+  it("reads which table each layout plots with and the drawing's mode", () => {
+    const answer = {
+      mode: "named",
+      layouts: [
+        { name: "Layout1", plotStyleTable: "pens.stb", displayPlotStyles: true },
+        { name: "Layout2" },
+        { plotStyleTable: "x.ctb" },
+      ],
+    };
+    expect(parseMode(answer)).toBe("named");
+    expect(parseMode({})).toBe("colorDependent");
+    expect(parseLayoutTables(answer)).toEqual([
+      { layout: "Layout1", table: "pens.stb" },
+      { layout: "Layout2", table: "None" },
+    ]);
+    expect(parseLayoutTables(undefined)).toEqual([]);
+  });
+
+  it("collects the warnings of an answer", () => {
+    expect(parseWarnings({ warnings: ["a", 3, ""] })).toEqual(["a"]);
+    expect(parseWarnings({})).toEqual([]);
+  });
+
+  it("finds the pen of an index colour, and refuses an index that is not one", () => {
+    const rows = parseTable({ styles: [{ name: "Color_1" }, { name: "Color_12" }, { name: "Wall" }] }).rows;
+    expect(penOfIndex(rows, 12)?.name).toBe("Color_12");
+    expect(penOfIndex(rows, 2)).toBeUndefined();
+    expect(parseIndex(" 255 ")).toBe(255);
+    for (const bad of ["", "0", "256", "1.5", "-3", "abc", "1e2"]) expect(parseIndex(bad)).toBeNull();
+  });
+});
 
 describe("plot style tables", () => {
   it("lists the tables the engine knows", () => {

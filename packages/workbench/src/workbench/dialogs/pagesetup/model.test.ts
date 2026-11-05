@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  base64Of,
   CUSTOM_PAPER,
   changesFor,
   DEFAULT_UNITS,
@@ -9,10 +10,12 @@ import {
   parseMm,
   parsePage,
   parseRatio,
+  parseSetupList,
   ratioFromScale,
   scaleFromRatio,
   standardPaperOf,
   type UnitContext,
+  validSetupName,
   valuesFromPage,
 } from "./model.ts";
 
@@ -154,6 +157,87 @@ describe("the form", () => {
       scale: 0.01,
       plotStyleTable: "None",
     });
+  });
+});
+
+describe("plot area, window and upside-down", () => {
+  const units = METRIC_MM;
+  const before = valuesFromPage(PAGE, units, []);
+
+  it("reads the stored area, window, upside-down and the named page setup it came from", () => {
+    const page = parsePage({ plotArea: "window", window: [1, 2, 30, 40], upsideDown: true, name: "A3 plot" });
+    expect(page).toMatchObject({
+      plotArea: "window",
+      window: [1, 2, 30, 40],
+      upsideDown: true,
+      name: "A3 plot",
+    });
+    expect(parsePage({ window: [1, 2] }).window).toBeNull();
+    expect(valuesFromPage(PAGE, units, []).plotArea).toBe("layout");
+    // Model space has no sheet: a stored `layout` area reads as the extents.
+    expect(valuesFromPage(PAGE, units, [], true).plotArea).toBe("extents");
+  });
+
+  it("sends only what changed: upside-down, the window as two corners, then the area", () => {
+    expect(changesFor(before, { ...before, upsideDown: true }, units)).toEqual({ upsideDown: true });
+    expect(changesFor(before, { ...before, plotArea: "window", window: [10, 20, 30, 40] }, units)).toEqual({
+      window: [
+        [10, 20],
+        [30, 40],
+      ],
+      plotArea: "window",
+    });
+    expect(changesFor(before, { ...before, plotArea: "limits" }, units)).toEqual({ plotArea: "limits" });
+  });
+
+  it("a window area without its window is a problem", () => {
+    expect(pageProblem({ ...before, plotArea: "window", window: null }, units)).toBe("window");
+    expect(pageProblem({ ...before, plotArea: "window", window: [0, 0, 5, 5] }, units)).toBeNull();
+  });
+
+  it("a page imported from another layout keeps its upside-down", () => {
+    expect(importParams(parsePage({ upsideDown: true }))).toMatchObject({ upsideDown: true });
+  });
+});
+
+describe("the named page setup list", () => {
+  it("is read with the current tab, every layout, model space and the saved setups", () => {
+    const list = parseSetupList({
+      current: "Layout2",
+      layouts: [
+        { name: "Layout1", page: { paper: "A4" } },
+        { name: "", page: {} },
+      ],
+      model: { plotArea: "extents" },
+      named: [
+        { name: "Check", model: false, page: { scale: 0.5 } },
+        { name: "Model A4", model: true, page: {} },
+        { page: {} },
+      ],
+      plotStyleTables: ["monochrome.ctb", 3],
+    });
+    expect(list.current).toBe("Layout2");
+    expect(list.layouts.map((l) => l.layout)).toEqual(["Layout1"]);
+    expect(list.model.plotArea).toBe("extents");
+    expect(list.named.map((n) => [n.name, n.model])).toEqual([
+      ["Check", false],
+      ["Model A4", true],
+    ]);
+    expect(list.tables).toEqual(["monochrome.ctb"]);
+    expect(parseSetupList(undefined).current).toBe("Model");
+  });
+
+  it("page setup names are checked as the engine checks them", () => {
+    expect(validSetupName("  Plot A3 ")).toBe(true);
+    for (const bad of ["", "   ", "a/b", "x\ny", "q?", 'a"b', "n".repeat(256)]) {
+      expect(validSetupName(bad)).toBe(false);
+    }
+  });
+
+  it("a file's bytes become base64, in blocks that do not overflow the call stack", () => {
+    const bytes = new Uint8Array(100_000).fill(65);
+    expect(base64Of(bytes.buffer).startsWith("QUFB")).toBe(true);
+    expect(atob(base64Of(bytes.buffer)).length).toBe(100_000);
   });
 });
 
