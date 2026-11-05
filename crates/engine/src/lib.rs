@@ -166,6 +166,13 @@ fn usable_view(v: &View) -> bool {
     v.center.is_finite() && v.height.is_finite() && v.height > 1e-12
 }
 
+/// The true colour new objects get (CECOLOR_RGB as 0xRRGGBB), when one is set and in range; a
+/// value outside 0..=0xFFFFFF (from a file or a script) is no colour, so CECOLOR applies.
+pub(crate) fn current_true_color(h: &bidcad_doc::Header) -> Option<u32> {
+    let rgb = h.get("CECOLOR_RGB")?.as_i64()?;
+    u32::try_from(rgb).ok().filter(|v| *v <= 0xff_ffff)
+}
+
 /// Tiled model viewports (VPORTS): the session side of the drawing's `*Active` configuration.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelTiles {
@@ -1023,9 +1030,9 @@ impl Session {
         let h = &d.header;
         Common {
             layer: h.str("CLAYER", "0"),
-            color: bidcad_color::Color::from_aci(h.i64("CECOLOR", 256) as i16),
+            color: bidcad_color::Color::from_aci(i16::try_from(h.i64("CECOLOR", 256)).unwrap_or(256)),
             linetype: h.str("CELTYPE", "ByLayer"),
-            lineweight: bidcad_doc::Lineweight::from_dxf(h.i64("CELWEIGHT", -1) as i16),
+            lineweight: bidcad_doc::Lineweight::from_dxf(i16::try_from(h.i64("CELWEIGHT", -1)).unwrap_or(-1)),
             ltscale: h.f64("CELTSCALE", 1.0),
             plot_style: h.str("CPLOTSTYLE", "ByLayer"),
             ..Common::default()
@@ -1036,10 +1043,9 @@ impl Session {
     pub fn add_entity(&mut self, kind: EntityKind) -> Result<Handle> {
         let common = self.current_common();
         let space = self.space();
-        let true_color = self.doc()?.header.get("CECOLOR_RGB").and_then(|v| v.as_i64());
         let mut common = common;
-        if let Some(rgb) = true_color {
-            common.color = bidcad_color::Color::True(bidcad_color::Rgb::from_u32(rgb as u32));
+        if let Some(rgb) = current_true_color(&self.doc()?.header) {
+            common.color = bidcad_color::Color::True(bidcad_color::Rgb::from_u32(rgb));
         }
         // Text, dimensions, multileaders, hatches and block references of annotative styles are
         // annotative, supporting the current annotation scale.

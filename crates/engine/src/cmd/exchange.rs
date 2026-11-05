@@ -42,6 +42,11 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension)} → {format, bytes, path? | data}")
             .noundo()
             .interactive(|_| crate::ask::factory("export")),
+        // The command-line form: the workbench answers a typed EXPORT with the Export dialog.
+        CommandSpec::new("-export", "Export (command line)", run_export)
+            .params("as EXPORT: {path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf}")
+            .noundo()
+            .interactive(|_| crate::ask::factory("export")),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
             .alias(&["pre"])

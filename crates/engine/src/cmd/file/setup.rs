@@ -143,7 +143,7 @@ pub(super) fn paper_param(p: &Value) -> Result<Paper> {
     Ok(Paper { size, landscape })
 }
 
-/// Give the sheets of the drawing just made (`i`) the chosen paper. It stays an unchanged new
+/// Give the sheets of the drawing just made (`i`) and its model page the chosen paper. It stays an unchanged new
 /// drawing: nothing to save, no undo step.
 pub(super) fn apply_paper(s: &mut Session, i: usize, paper: Paper) {
     if paper == Paper::default() {
@@ -151,16 +151,24 @@ pub(super) fn apply_paper(s: &mut Session, i: usize, paper: Paper) {
     }
     let Some(st) = s.docs.get_mut(i) else { return };
     let d = std::sync::Arc::make_mut(&mut st.doc);
-    for l in &mut d.layouts {
+    let set = |page: &mut bidcad_doc::PageSetup| {
         if let Some(ps) = paper.size {
-            l.page.paper = ps.name.into();
-            l.page.width_mm = ps.width_mm;
-            l.page.height_mm = ps.height_mm;
+            page.paper = ps.name.into();
+            page.width_mm = ps.width_mm;
+            page.height_mm = ps.height_mm;
         }
         if let Some(landscape) = paper.landscape {
-            l.page.landscape = landscape;
+            page.landscape = landscape;
         }
+    };
+    for l in &mut d.layouts {
+        set(&mut l.page);
     }
+    // Model space plots on the same paper: its page setup (the template's, else the default
+    // model page) takes the paper and keeps the rest.
+    let mut model = d.model_page_or_default();
+    set(&mut model);
+    d.model_page = Some(model);
     st.saved = st.doc.clone();
     st.revision += 1;
 }

@@ -150,9 +150,9 @@ fn run_get(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The colour new objects get: the true colour in CECOLOR_RGB while one is set, else CECOLOR.
 fn current_color(h: &bidcad_doc::Header) -> Color {
-    match h.get("CECOLOR_RGB").and_then(|v| v.as_i64()).and_then(|rgb| u32::try_from(rgb).ok()) {
-        Some(rgb) if rgb <= 0xff_ffff => Color::True(bidcad_color::Rgb::from_u32(rgb)),
-        _ => Color::from_aci(h.i64("CECOLOR", 256) as i16),
+    match crate::current_true_color(h) {
+        Some(rgb) => Color::True(bidcad_color::Rgb::from_u32(rgb)),
+        None => Color::from_aci(i16::try_from(h.i64("CECOLOR", 256)).unwrap_or(256)),
     }
 }
 

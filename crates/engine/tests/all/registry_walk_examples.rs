@@ -119,6 +119,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("ellipse.arc", r#"{"center":[0,0],"major":[5,0],"ratio":0.5,"start":0,"end":90}"#),
     ("ellipse.axis", r#"{"p1":[0,0],"p2":[5,0],"distance":2}"#),
     ("export", r#"{"format":"svg"}"#),
+    ("-export", r#"{"format":"svg"}"#),
     ("extend", r#"{"handle":"$LINE","pick":[9,0],"edges":["$EDGE"]}"#),
     ("fillet", r#"{"h1":"$HL","p1":[5,-30],"h2":"$VL","p2":[0,-25],"radius":1}"#),
     ("find", r#"{"find":"Fixture"}"#),

@@ -558,8 +558,7 @@ fn current_layout(s: &Session, _: &Map<String, Value>) -> Option<String> {
 /// The current object colour as it is typed: ByLayer, ByBlock, an index or red,green,blue.
 fn current_color(s: &Session, _: &Map<String, Value>) -> Option<String> {
     let d = s.doc().ok()?;
-    if let Some(bidcad_doc::HVal::Int(rgb)) = d.header.get("CECOLOR_RGB") {
-        let rgb = u32::try_from(*rgb).ok()?;
+    if let Some(rgb) = crate::current_true_color(&d.header) {
         return Some(format!("{},{},{}", (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
     }
     Some(match d.header.i64("CECOLOR", 256) {

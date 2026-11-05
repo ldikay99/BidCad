@@ -177,6 +177,7 @@ mod vfs;
 mod viewport_clip;
 mod vplayer_prompts;
 mod vports;
+mod w8_engine_gaps;
 mod wblock_base;
 mod xdata_follows_entity;
 mod xref;

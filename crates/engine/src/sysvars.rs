@@ -164,10 +164,7 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         // The true colour new objects get, as 0xRRGGBB, beside the nearest index colour in CECOLOR; `null`
         // while CECOLOR alone is the colour (an index colour, ByLayer or ByBlock). Always defined, so a reader
         // can ask for both variables without a refused call.
-        "CECOLOR_RGB" => match s.doc().ok()?.header.get("CECOLOR_RGB").and_then(|v| v.as_i64()) {
-            Some(rgb) if (0..=0xff_ffff).contains(&rgb) => json!(rgb),
-            _ => Value::Null,
-        },
+        "CECOLOR_RGB" => crate::current_true_color(&s.doc().ok()?.header).map_or(Value::Null, |rgb| json!(rgb)),
         "EXTMIN" | "EXTMAX" => {
             let d = s.doc().ok()?;
             let e = d.extents(&s.space());

@@ -193,6 +193,13 @@ fn candidates(path: &str, host: Option<&Path>, chosen: bool) -> (Vec<PathBuf>, O
     } else {
         match docpath::resolve(path, host) {
             Ok(p) => out.push(p),
+            // A drawing without a file: a relative path is taken from where XATTACH took it (the
+            // virtual filesystem's root; native builds: the working folder), never above it.
+            Err(Refused::Invalid) if host.is_none() => {
+                if let Ok(p) = docpath::project_path(path, Some("")) {
+                    out.push(PathBuf::from(p));
+                }
+            }
             Err(Refused::Invalid) => {}
             Err(r) => refused = Some(r),
         }
@@ -518,8 +525,14 @@ mod tests {
         // Paths to other computers are only looked for beside the host.
         assert_eq!(c(r"\\192.0.2.1\share\x.dxf", false), (vec![dir.join("x.dxf")], Some(Refused::Network)));
         assert_eq!(c("file://192.0.2.1/s/x.dxf", false), (vec![dir.join("x.dxf")], Some(Refused::Network)));
-        // Without a host drawing a relative path names no file.
-        assert_eq!(candidates("a.dxf", None, false), (vec![], None));
+        // Without a host drawing (unsaved) a relative path is taken from where XATTACH took it,
+        // never above it, and a Windows drive path names no file here.
+        assert_eq!(candidates("a.dxf", None, false), (vec![PathBuf::from("a.dxf")], None));
+        assert_eq!(candidates("./lib\\a.dxf", None, false), (vec![PathBuf::from("lib/a.dxf")], None));
+        assert_eq!(candidates("../a.dxf", None, false), (vec![], None));
+        if !cfg!(windows) {
+            assert_eq!(candidates("C:\\jobs\\a.dxf", None, false), (vec![], None));
+        }
         assert_eq!(candidates("a.dxf", None, true), (vec![PathBuf::from("a.dxf")], None));
         assert_eq!(find(&Vfs::new(), "", Some(&host), false), Err(Missing::NotFound));
     }

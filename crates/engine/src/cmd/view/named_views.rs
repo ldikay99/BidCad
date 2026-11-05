@@ -24,7 +24,11 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(
                 "{option: save|window|restore|delete|list|settings, name? (save/window/restore), names?: \"a,b*\" | [names] (delete/list; wildcards), p1?, p2? (window), layerSnapshot?: bool (save: default the Layer snapshot setting; settings: change it)} (typed VIEW / -VIEW: option prompts)",
             )
-            .interactive(|_| Ok(Box::new(ViewM::default()))),
+            .interactive(|_| Ok(Box::new(ViewM::new("VIEW")))),
+        // The command-line form: the workbench answers a typed VIEW with the View Manager.
+        CommandSpec::new("-view", "Named Views (command line)", run_view)
+            .params("as VIEW: {option: save|window|restore|delete|list|settings, name?, names?, p1?, p2?, layerSnapshot?}")
+            .interactive(|_| Ok(Box::new(ViewM::new("-VIEW")))),
     ]
 }
 
@@ -250,10 +254,17 @@ enum Stage {
 }
 
 /// -VIEW: "Enter an option [?/Delete/Orthographic/Restore/Save/sEttings/Window]:".
-#[derive(Default)]
 struct ViewM {
+    /// The command's display name (VIEW or -VIEW).
+    cmd: &'static str,
     stage: Stage,
     name: String,
+}
+
+impl ViewM {
+    fn new(cmd: &'static str) -> Self {
+        ViewM { cmd, stage: Stage::Main, name: String::new() }
+    }
 }
 
 /// Run `f` and echo its message (an error re-prompts), ending the command.
@@ -269,7 +280,7 @@ fn report(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<Value>) -> Res
 
 impl Interactive for ViewM {
     fn name(&self) -> &'static str {
-        "VIEW"
+        self.cmd
     }
     fn prompt(&self, s: &Session) -> Prompt {
         match self.stage {
@@ -279,7 +290,7 @@ impl Interactive for ViewM {
             Stage::Restore => Prompt::new("Enter view name to restore", Accept::TEXT),
             Stage::Save | Stage::WindowName => Prompt::new("Enter view name to save", Accept::TEXT),
             Stage::WindowFirst => Prompt::new("Specify first corner", Accept::POINT),
-            Stage::WindowSecond(a) => Prompt::new("Specify opposite corner", Accept::POINT).base(a),
+            Stage::WindowSecond(a) => Prompt::new("Specify opposite corner", Accept::POINT).corner(a),
             Stage::Settings => Prompt::new("Enter an option", Accept::TEXT).kw(&["Layer snapshot"]),
             Stage::Snapshot => {
                 let on = if s.settings.view_layer_snapshot { "Yes" } else { "No" };

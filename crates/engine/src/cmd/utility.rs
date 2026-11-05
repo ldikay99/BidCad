@@ -10,7 +10,7 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("cal", "QuickCalc", run_cal)
-            .menu(&["Tools", "Inquiry", "Quick"])
+            .menu(&["Tools", "Inquiry", "QuickCalc"])
             .alias(&["quickcalc", "qc"])
             .params(
                 "{expr: \"(3+4)*2^2\" | \"dist([0,0],[3,4])\", vars?: {x: 1, p: [x, y]}} → {value} | {point} | \

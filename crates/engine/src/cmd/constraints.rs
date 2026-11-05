@@ -93,7 +93,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("parameters", "Parameters Manager", run_parameters)
             .menu(&["Tools", "Parametric", "Parameters Manager"])
             .alias(&["par", "parametersclose"])
-            .params("{} lists; {name, expr | value, description?} sets (new name = user parameter) and re-solves; {delete: name}; {name, rename: newName} renames it in every expression"),
+            .params("{} lists; {name, expr | value, description?} sets (new name = user parameter) and re-solves; {delete: name | [names] | \"a,b\"} deletes them together (a name still used by one that stays is refused, naming it) → {deleted}; {name, rename: newName} renames it in every expression"),
         CommandSpec::new("constraintsettings", "Constraint Settings", run_constraintsettings)
             .menu(&["Tools", "Parametric", "Constraint Settings"])
             .alias(&["csettings"])
@@ -859,20 +859,12 @@ fn run_delconstraint(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_parameters(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(name) = str_param(p, "delete") {
-        let d = s.doc()?;
-        if d.constraints.iter().any(|c| c.name == name) {
-            return Err(EngineError::Other(format!("`{name}` belongs to a dimensional constraint; delete the constraint instead")));
-        }
-        if !d.parametric.parameters.iter().any(|q| q.name == name) {
-            return Err(EngineError::Other(format!("no parameter `{name}`")));
-        }
-        let mut d = d.clone();
-        d.parametric.parameters.retain(|q| q.name != name);
-        if let Some(row) = cs::parameter_table(&d).into_iter().find(|r| r.error.is_some()) {
-            return Err(EngineError::Other(format!("`{name}` is used by `{}`", row.name)));
-        }
+    let mut deleted = None;
+    if let Some(v) = p.get("delete").filter(|v| !v.is_null()) {
+        let names = delete_names(v)?;
+        let d = delete_parameters(s.doc()?, &names)?;
         *s.doc_mut()? = d;
+        deleted = Some(names);
     } else if let (Some(old), Some(to)) = (str_param(p, "name"), str_param(p, "rename")) {
         let mut d = s.doc()?.clone();
         cs::rename_parameter(&mut d, old.trim(), to.trim()).map_err(err)?;
@@ -896,7 +888,85 @@ fn run_parameters(s: &mut Session, p: &Value) -> Result<Value> {
     let text: Vec<String> =
         rows.iter().map(|r| format!("{} = {} ({})", r.name, r.expr, r.value.map(cs::format_value).unwrap_or_else(|| "error".into()))).collect();
     let message = if text.is_empty() { "No parameters.".to_string() } else { text.join("; ") };
-    Ok(json!({ "parameters": rows, "message": message }))
+    let mut out = json!({ "parameters": rows, "message": message });
+    if let (Some(names), Some(o)) = (deleted, out.as_object_mut()) {
+        o.insert("deleted".into(), json!(names));
+    }
+    Ok(out)
+}
+
+/// Most names one PARAMETERS delete takes.
+const MAX_DELETE_NAMES: usize = 1000;
+
+/// The names of PARAMETERS' `delete`: one name, a comma-separated list or an array of names, in
+/// the order given, without repeats.
+fn delete_names(v: &Value) -> Result<Vec<String>> {
+    let raw: Vec<&str> = match v {
+        Value::String(t) => t.split(',').collect(),
+        Value::Array(a) => {
+            if a.len() > MAX_DELETE_NAMES {
+                return Err(bad("parameters", format!("`delete` takes at most {MAX_DELETE_NAMES} names")));
+            }
+            a.iter().map(|n| n.as_str().ok_or_else(|| bad("parameters", "`delete` names must be text"))).collect::<Result<_>>()?
+        }
+        _ => return Err(bad("parameters", "`delete` must be a name or a list of names")),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for n in raw.into_iter().map(str::trim).filter(|n| !n.is_empty()) {
+        if names.len() >= MAX_DELETE_NAMES {
+            return Err(bad("parameters", format!("`delete` takes at most {MAX_DELETE_NAMES} names")));
+        }
+        if !names.iter().any(|m| m == n) {
+            names.push(n.to_string());
+        }
+    }
+    if names.is_empty() {
+        return Err(bad("parameters", "`delete` names no parameter"));
+    }
+    Ok(names)
+}
+
+/// `d` without the user parameters `names`, deleted together (so one that uses another deleted
+/// with it is no obstacle). Refused, naming every blocking use (`a` is used by `b`), when a name
+/// is a dimensional constraint's, is no parameter, or is used by a parameter or constraint that
+/// stays.
+fn delete_parameters(d: &Drawing, names: &[String]) -> Result<Drawing> {
+    for name in names {
+        if d.constraints.iter().any(|c| c.kind.is_dimensional() && c.name == *name) {
+            return Err(EngineError::Other(format!("`{name}` belongs to a dimensional constraint; delete the constraint instead")));
+        }
+        if !d.parametric.parameters.iter().any(|q| q.name == *name) {
+            return Err(EngineError::Other(format!("no parameter `{name}`")));
+        }
+    }
+    let gone = |n: &str| names.iter().any(|m| m == n);
+    // The expressions that stay: dimensional constraints, then the parameters not deleted.
+    let staying = d
+        .constraints
+        .iter()
+        .filter(|c| c.kind.is_dimensional())
+        .map(|c| (if c.name.is_empty() { format!("#{}", c.id) } else { c.name.clone() }, c.expr.as_str()))
+        .chain(d.parametric.parameters.iter().filter(|q| !gone(&q.name)).map(|q| (q.name.clone(), q.expr.as_str())));
+    let mut blocks: Vec<String> = Vec::new();
+    for (user, expr) in staying {
+        let Ok(e) = cs::expr::parse(expr) else { continue };
+        let mut used = Vec::new();
+        cs::expr::names(&e, &mut used);
+        for n in used.iter().filter(|n| gone(n)) {
+            blocks.push(format!("`{n}` is used by `{user}`"));
+        }
+    }
+    if !blocks.is_empty() {
+        let total = blocks.len();
+        let mut msg = blocks.into_iter().take(20).collect::<Vec<_>>().join("; ");
+        if total > 20 {
+            msg.push_str(&format!("; and {} more", total - 20));
+        }
+        return Err(EngineError::Other(format!("Nothing was deleted: {msg}.")));
+    }
+    let mut out = d.clone();
+    out.parametric.parameters.retain(|q| !gone(&q.name));
+    Ok(out)
 }
 
 /// Show/hide constraint bars (`dims` = false) or dynamic dimensional constraints.
