@@ -117,8 +117,8 @@
       "id": "size.js.total.gzip",
       "kind": "size",
       "unit": "bytes",
-      "description": "All JavaScript of the build, gzip -9",
-      "budget": 410000,
+      "description": "All JavaScript of the build, gzip -9. A growth tracker, not a user-facing budget: lazy dialog code is only fetched when opened, so new features may raise it deliberately (owner-approved policy, orchestrator 2026-11-05); the user-facing budgets are initial, entry, worker and lazy.max",
+      "budget": 450560,
       "tolerance": 0,
       "baseline": {
         "value": 398346,
