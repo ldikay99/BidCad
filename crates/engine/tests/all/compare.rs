@@ -107,7 +107,7 @@ fn navigates_areas_and_closes() {
 #[test]
 fn compares_a_file_read_through_the_io_hooks() {
     // Test file format: the bytes are "x" — a drawing holding a line from 0,0 to x,0.
-    fn read(bytes: &[u8], _name: &str) -> Result<Drawing, String> {
+    fn read(bytes: &[u8], _name: &str) -> Result<Drawing, bidcad_engine::cmd::file::ReadFailure> {
         let x: f64 = String::from_utf8_lossy(bytes).trim().parse().map_err(|_| "bad test file")?;
         let mut d = Drawing::new_imperial();
         d.add(&Space::Model, Common::default(), line(0.0, 0.0, x, 0.0)).map_err(|e| e.to_string())?;

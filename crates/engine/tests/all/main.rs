@@ -116,6 +116,7 @@ mod props_bad_lineweight;
 mod props_insert_scale_attribs;
 mod purge_mlinestyles;
 mod purge_prompts;
+mod qa1_followups;
 mod qdim;
 mod qdim_modes;
 mod query_entities;

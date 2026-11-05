@@ -36,7 +36,7 @@ export const COMMANDS: CommandInfo[] = [
 export const MENU_COMMANDS: CommandInfo[] = [
   command("new", "New Drawing...", {
     menu: ["File", "New Drawing..."],
-    shortcut: "Cmd+N",
+    shortcut: "Alt+N",
     interactive: false,
   }),
   command("open", "Open...", { menu: ["File", "Open..."], shortcut: "Cmd+O", interactive: false }),

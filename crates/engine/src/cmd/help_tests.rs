@@ -44,7 +44,7 @@ fn shortcuts_list_function_keys_file_keys_and_registry_shortcuts() {
     assert_eq!(find("F8").unwrap()["target"], "ORTHO");
     assert_eq!(find("Ctrl+S").unwrap()["target"], "save");
     for c in command_specs().iter().filter(|c| c.shortcut.is_some()) {
-        let k = browser_safe(c.shortcut.unwrap_or_default());
+        let k = c.shortcut.unwrap_or_default();
         assert!(list.iter().any(|x| x["keys"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(k))), "{k} of {}", c.id);
     }
     // No key is listed twice.
@@ -89,5 +89,16 @@ fn shortcuts_never_advertise_browser_reserved_chords() {
     let reference = s.execute("help.commands", &json!({"filter": "close"})).unwrap();
     let close = reference["commands"].as_array().unwrap().iter().find(|c| c["id"] == "close").unwrap().clone();
     assert_eq!(close["shortcut"], "Alt+W");
-    assert_eq!(browser_safe("F8"), "F8");
+}
+
+/// QA1-020 at the source: the registry itself never names a chord the browser keeps, so every
+/// host (workbench, MCP, CLI) shows and binds the same keys without remapping them.
+#[test]
+fn registry_shortcuts_are_browser_safe() {
+    for c in command_specs() {
+        let Some(k) = c.shortcut else { continue };
+        assert!(!BROWSER_RESERVED_KEYS.iter().any(|r| r.eq_ignore_ascii_case(k)), "{}: {k}", c.id);
+    }
+    assert_eq!(find_command("new").and_then(|c| c.shortcut), Some("Alt+N"));
+    assert_eq!(find_command("close").and_then(|c| c.shortcut), Some("Alt+W"));
 }

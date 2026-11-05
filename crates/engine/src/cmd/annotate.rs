@@ -72,7 +72,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["mld"])
             .params("{points: [[arrow], ..., [landing]] ([location] with leaderType none), text?, leaderType?: straight|spline|none, block?: name, blockAttach?: center|insertion, attributes?: {TAG: value} (the block's attribute values; missing tags keep their defaults)} → {handle, unknownTags? (tags the block has no attribute for)}")
             .interactive(|s| Ok(Box::new(MLeaderM::new(s)))),
-        CommandSpec::new("leader", "Leader", run_leader).alias(&["lead"]).params("{points: [[x,y]...], text?}"),
+        CommandSpec::new("leader", "Leader", run_leader)
+            .alias(&["lead"])
+            .params("{points: [[x,y]...], text?}")
+            .interactive(|_| crate::ask::factory("leader")),
         CommandSpec::new("dimstyle.update", "Update", run_update)
             .menu(&["Dimension", "Update"])
             .params("{handles?}")
@@ -91,16 +94,26 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["dda"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::new("dimdisassociate", "DIMDISASSOCIATE")))),
-        CommandSpec::new("dimtedit.home", "Home", |s, p| run_tedit(s, p, "home")).menu(&["Dimension", "Align Text", "Home"]).params("{handles?}"),
+        CommandSpec::new("dimtedit.home", "Home", |s, p| run_tedit(s, p, "home"))
+            .menu(&["Dimension", "Align Text", "Home"])
+            .params("{handles?}")
+            .interactive(|_| crate::ask::factory("dimtedit.home")),
         CommandSpec::new("dimtedit.angle", "Angle", |s, p| run_tedit(s, p, "angle"))
             .menu(&["Dimension", "Align Text", "Angle"])
             .params("{handles?, angle: degrees}")
             .interactive(|_| Ok(Box::new(tedit::TEditM::angle()))),
-        CommandSpec::new("dimtedit.left", "Left", |s, p| run_tedit(s, p, "left")).menu(&["Dimension", "Align Text", "Left"]).params("{handles?}"),
+        CommandSpec::new("dimtedit.left", "Left", |s, p| run_tedit(s, p, "left"))
+            .menu(&["Dimension", "Align Text", "Left"])
+            .params("{handles?}")
+            .interactive(|_| crate::ask::factory("dimtedit.left")),
         CommandSpec::new("dimtedit.center", "Center", |s, p| run_tedit(s, p, "center"))
             .menu(&["Dimension", "Align Text", "Center"])
-            .params("{handles?}"),
-        CommandSpec::new("dimtedit.right", "Right", |s, p| run_tedit(s, p, "right")).menu(&["Dimension", "Align Text", "Right"]).params("{handles?}"),
+            .params("{handles?}")
+            .interactive(|_| crate::ask::factory("dimtedit.center")),
+        CommandSpec::new("dimtedit.right", "Right", |s, p| run_tedit(s, p, "right"))
+            .menu(&["Dimension", "Align Text", "Right"])
+            .params("{handles?}")
+            .interactive(|_| crate::ask::factory("dimtedit.right")),
         CommandSpec::new("dimtedit", "Dimension Text Edit", run_dimtedit)
             .alias(&["dimted"])
             .params("{handles?, at?: [x,y], mode?: home|angle|left|center|right, angle?}")

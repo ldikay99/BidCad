@@ -199,6 +199,37 @@ fn bad_files_are_errors() {
     assert_eq!(e.code, ErrorCode::BadParams);
 }
 
+/// QA1-014 end to end: a file the reader refuses reaches the UI as an `io` error with the
+/// reader's stable code as its `reason` and a plain sentence, never a parameter error.
+#[test]
+fn unreadable_files_carry_the_readers_stable_code() {
+    let mut f = Facade::default();
+    let open = |name: &str| Request::DocOpen(p::DocOpenParams { name: name.into(), title: None, restore: false, path: None });
+    let docs = f.session.docs.len();
+    for (name, bytes, reason) in [
+        ("empty.dxf", &b""[..], "file.empty"),
+        ("garbage.dxf", &b"this is not a drawing\nat all\n"[..], "file.not-drawing"),
+        ("cut.dxf", &b"0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n"[..], "file.truncated"),
+        ("notes.txt", &b"hello"[..], "file.unsupported-type"),
+    ] {
+        let e = f.handle(1, open(name), Some(bytes)).response.err.unwrap_or_else(|| panic!("{name} opened"));
+        assert_eq!(e.code, ErrorCode::Io, "{name}: {e:?}");
+        assert_eq!(e.reason.as_deref(), Some(reason), "{name}: {e:?}");
+        assert_eq!(e.command.as_deref(), Some("open"), "{name}");
+        assert!(!e.message.contains("invalid parameters"), "{name}: {}", e.message);
+        // The reason goes over the wire; an error without one leaves the key out.
+        let wire = serde_json::to_value(&e).unwrap();
+        assert_eq!(wire["reason"], reason);
+    }
+    assert_eq!(f.session.docs.len(), docs);
+    let e = fail(&mut f, open("a.dxf"));
+    assert!(serde_json::to_value(&e).unwrap().get("reason").is_none(), "{e:?}");
+    // Every code the readers define maps to a reason a person reads.
+    for code in bidcad_io::ReadError::ALL {
+        assert!(code.code().starts_with("file."), "{code:?}");
+    }
+}
+
 #[test]
 fn journal_records_replay_into_a_fresh_engine() {
     let mut f = Facade::default();

@@ -115,6 +115,22 @@ test("QA1-014 an empty file says it is empty", async ({ page }) => {
   await expect(page.locator("body")).not.toContainText("invalid parameters for");
 });
 
+test("QA1-014 a file cut short says so (the engine's stable file code reaches the notice)", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  await page.getByTestId("file-input").setInputFiles({
+    name: "cut.dxf",
+    mimeType: "application/dxf",
+    // A drawing that stops in the middle of an object, with no end of file.
+    buffer: Buffer.from(["0", "SECTION", "2", "ENTITIES", "0", "LINE", "8", "0", "10", ""].join("\n")),
+  });
+  await expect(page.getByRole("alert")).toContainText(
+    "This file could not be opened because it ends too early",
+  );
+  await expect(page.locator("body")).not.toContainText("invalid parameters for");
+});
+
 test("QA1-015 an invalid entity in a DXF (NaN centre, negative radius) is not loaded into the drawing", async ({
   page,
 }) => {

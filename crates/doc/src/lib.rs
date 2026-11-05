@@ -365,12 +365,10 @@ impl Drawing {
             return Err(DocError::Invalid(format!("no such space {space:?}")));
         }
         let e = Entity { handle: Handle(0), common, kind };
-        // Block references are left to the engine's check after each command (which puts the
-        // whole drawing back): ARRAY and BLOCK turn existing objects into a block before adding
-        // the reference, and refusing it here would leave that change half done.
-        if !matches!(e.kind, EntityKind::Insert(_)) {
-            self.check_range(&e)?;
-        }
+        // Block references too (their contents and insertion point): ARRAY and BLOCK turn
+        // existing objects into a block before adding the reference, and the engine puts the
+        // whole drawing back when a command fails, so a refusal here leaves nothing half done.
+        self.check_range(&e)?;
         let h = self.new_handle();
         self.ensure_layer(&e.common.layer);
         let store = self.space_mut(space).ok_or_else(|| DocError::Invalid(format!("no such space {space:?}")))?;

@@ -50,7 +50,7 @@ fn new_ends_the_command_of_the_previous_drawing() {
     first_drawing_keeps_its_line(&mut s);
 }
 
-fn two_circles(_: &[u8], _: &str) -> Result<Drawing, String> {
+fn two_circles(_: &[u8], _: &str) -> Result<Drawing, bidcad_engine::cmd::file::ReadFailure> {
     let mut s = Session::new();
     for x in [0, 10] {
         s.execute("circle", &json!({"center": [x, 0], "radius": 1})).unwrap();

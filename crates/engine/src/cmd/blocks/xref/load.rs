@@ -248,7 +248,7 @@ fn read(file: &Path, cx: &mut Ctx) -> Result<Drawing, String> {
         e => e.to_string(),
     })?;
     cx.bytes = cx.bytes.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-    (hooks.read)(&bytes, &name)
+    (hooks.read)(&bytes, &name).map_err(String::from)
 }
 
 /// Load every xref of `d` that isn't unloaded from the paths saved in it; `host` is the drawing's

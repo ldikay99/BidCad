@@ -8,4 +8,10 @@ export type ErrorInfo = { code: ErrorCode, message: string,
 /**
  * The command it concerns.
  */
-command: string | null, };
+command: string | null, 
+/**
+ * A finer, stable reason the UI can map to its own words. For files that could not be read
+ * (`code` is `io`): `file.empty`, `file.not-drawing`, `file.damaged`, `file.truncated`,
+ * `file.too-large`, `file.unsupported-type`, `file.dwg-unreadable` or `file.svg-invalid`.
+ */
+reason?: string, };

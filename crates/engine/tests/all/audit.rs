@@ -255,7 +255,7 @@ fn a_long_block_cycle_is_broken_without_deep_recursion() {
     assert_eq!(s.execute("audit", &json!({})).unwrap()["errors"], 0);
 }
 
-fn read_corrupt(_: &[u8], name: &str) -> Result<Drawing, String> {
+fn read_corrupt(_: &[u8], name: &str) -> Result<Drawing, bidcad_engine::cmd::file::ReadFailure> {
     if name.ends_with(".bad") {
         return Err("not a drawing".into());
     }

@@ -62,6 +62,11 @@ pub enum EngineError {
     BadParams { cmd: String, msg: String },
     #[error("No drawing is open: start a new drawing or open one first.")]
     NoDocument,
+    /// Command `cmd` could not read a file: the reader's plain sentence and its stable `code`
+    /// (`file.empty`, `file.not-drawing`, …; [`cmd::file::ReadFailure`]) for hosts to map to
+    /// their own words.
+    #[error("{message}")]
+    FileRead { cmd: String, code: Option<String>, message: String },
     #[error("{0}")]
     Other(String),
     /// A command panicked; the guard kept the drawing as it was (a bug: please report it).
@@ -1076,6 +1081,18 @@ impl Session {
             (Some(m), Ok(_)) => Err(EngineError::Other(m)),
             (_, r) => r,
         };
+        // A failed command leaves no partial change: whatever it did before it failed (ARRAY's
+        // blocks before the reference the drawing refused) is put back, with the selection.
+        if result.is_err()
+            && spec.undoable
+            && let Some((doc, sel, uid)) = &before
+            && let Some(st) = self.docs.iter_mut().find(|d| d.uid == *uid)
+            && st.block_edit.is_some() == editing
+            && !Arc::ptr_eq(doc, &st.doc)
+        {
+            st.doc = doc.clone();
+            st.selection = sel.clone();
+        }
         // Opening or closing the Block Editor swaps the whole drawing: nothing in it changed.
         if self.state().is_ok_and(|s| s.block_edit.is_some()) == editing {
             self.after_command(before.as_ref().map(|b| &b.0), before.as_ref().map(|b| b.2), spec.undoable && result.is_ok());
@@ -1171,12 +1188,9 @@ impl Session {
             self.last_command = Some(spec.id.to_string());
             self.echo(format!("Command: {}", command_name(spec.id)));
         }
-        // A command whose spec declares no prompts but whose JSON form needs parameters asks for
-        // them (ask.rs) instead of answering with a parameter error.
-        let machine = match spec.interactive {
-            Some(factory) => Some(guard::Guarded::create(spec.id, factory, self)?),
-            None => ask::machine(spec.id).map(guard::Guarded::wrap),
-        };
+        // Commands whose JSON form needs parameters declare their prompts in their spec (their own
+        // machine, or ask.rs's questions); the others run their JSON form at once.
+        let machine = spec.interactive.map(|factory| guard::Guarded::create(spec.id, factory, self)).transpose()?;
         match machine {
             Some(machine) => {
                 let st = self.state()?;
@@ -1425,6 +1439,8 @@ impl Session {
     fn feed(&mut self, input: Option<Input>) -> Result<()> {
         let base = if matches!(input, Some(Input::Point(_))) { self.current_prompt().and_then(|p| p.base) } else { None };
         let Some(mut run) = self.running.take() else { return Ok(()) };
+        // What an answer that is refused must leave as it was (a cheap pointer copy).
+        let before_input = self.state().ok().map(|st| (st.uid, st.doc.clone(), st.selection.clone(), st.block_edit.is_some()));
         let step = match input {
             Some(Input::Cancel) => Ok(Step::Cancel),
             Some(i) => {
@@ -1486,7 +1502,17 @@ impl Session {
                 Err(EngineError::Internal(id, m))
             }
             Err(e) => {
-                // Invalid input: report and keep prompting (desktop CAD re-prompts).
+                // Invalid input: report and keep prompting (desktop CAD re-prompts). What the
+                // refused answer had already changed goes back (a JSON form that failed midway).
+                if let Some((uid, doc, sel, editing)) = before_input
+                    && let Some(st) = self.docs.iter_mut().find(|d| d.uid == uid)
+                    && st.block_edit.is_some() == editing
+                    && !Arc::ptr_eq(&doc, &st.doc)
+                {
+                    st.doc = doc;
+                    st.selection = sel;
+                    st.revision += 1;
+                }
                 self.echo(e.to_string());
                 self.running = Some(run);
                 Ok(())

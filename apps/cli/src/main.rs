@@ -165,7 +165,7 @@ fn export_window(s: &Session, framing: Framing, before: Option<&[(u64, Option<Vi
 
 fn install_io() {
     bidcad_engine::cmd::file::set_io(bidcad_engine::cmd::file::IoHooks {
-        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string()),
+        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string().into()),
         write: |d, name| bidcad_io::write(d, name).map_err(|e| e.to_string()),
         plot: Some(|d, space, opts| bidcad_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
     });

@@ -19,16 +19,19 @@ afterEach(() => {
 
 const fileInput = () => screen.getByTestId("file-input") as HTMLInputElement;
 
-function refusing(message: string) {
+/** The engine refusing a file as it does (QA1-014): an `io` error with the reader's stable code as `reason`. */
+function refusing(message: string, reason?: string) {
   const engine = workbenchEngine();
-  engine.handle("doc.open", () => ({ error: { code: "badParams" as const, message, command: "open" } }));
+  engine.handle("doc.open", () => ({
+    error: { code: "io" as const, message, command: "open", ...(reason === undefined ? {} : { reason }) },
+  }));
   return engine;
 }
 
 describe("a file that cannot be opened", () => {
   it("says why in plain words and keeps the parser's text behind Details", async () => {
-    const parser = "invalid parameters for `open`: line 1: bad group code `\u0000%Jo\u0001`";
-    await renderWithEngine(refusing(parser));
+    const parser = "line 1: bad group code `\u0000%Jo\u0001`";
+    await renderWithEngine(refusing(parser, "file.not-drawing"));
     await userEvent.upload(fileInput(), new File(["garbage"], "plan.dxf"));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
@@ -56,14 +59,17 @@ describe("a file that cannot be opened", () => {
     expect(paramsOf(engine, "doc.open")).toEqual([]);
   });
 
-  it("picks a specific message from the stable error code the readers attach, else the general one", async () => {
-    await renderWithEngine(refusing("invalid parameters for `open`: [dxf.truncated] section ENTITIES"));
+  it("picks a specific message from the engine's stable file code, else the general one", async () => {
+    // The words alone ("ends unexpectedly") are not a known phrase: the code decides.
+    await renderWithEngine(
+      refusing("The DXF data ends unexpectedly: the file may be incomplete.", "file.truncated"),
+    );
     await userEvent.upload(fileInput(), new File(["0\nSECTION"], "cut.dxf"));
     expect((await screen.findByRole("alert")).textContent).toContain("it ends too early");
   });
 
   it("falls back to the general message for a code or text it does not know", async () => {
-    await renderWithEngine(refusing("invalid parameters for `open`: [dxf.brand_new_code] something odd"));
+    await renderWithEngine(refusing("something odd", "file.brand-new-code"));
     await userEvent.upload(fileInput(), new File(["0\nSECTION"], "odd.dxf"));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("damaged or uses something BidCad cannot read");

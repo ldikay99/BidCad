@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::sync::Once;
 
-use bidcad_engine::cmd::file::{self, EntityCodec, IoHooks};
+use bidcad_engine::cmd::file::{self, EntityCodec, IoHooks, ReadFailure};
 
 /// A file the engine delivered: its name, MIME type and bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,13 +45,18 @@ pub fn take_deliveries() -> Vec<Delivery> {
     OUTBOX.with(|o| o.try_borrow_mut().map(|mut o| std::mem::take(&mut *o)).unwrap_or_default())
 }
 
+/// A file the reader refused, with its stable code (`file.empty`, …) so the UI can explain it.
+pub fn read_failure(e: &bidcad_io::IoError) -> ReadFailure {
+    ReadFailure { code: e.read_code().map(|c| c.code().to_string()), message: e.to_string() }
+}
+
 static INSTALL: Once = Once::new();
 
 /// Install every host hook (once; later calls do nothing).
 pub fn install() {
     INSTALL.call_once(|| {
         file::set_io(IoHooks {
-            read: |bytes, name| bidcad_io::read(bytes, name).map_err(|e| e.to_string()),
+            read: |bytes, name| bidcad_io::read(bytes, name).map_err(|e| read_failure(&e)),
             write: |d, name| bidcad_io::write(d, name).map_err(|e| e.to_string()),
             plot: Some(|d, space, opts| bidcad_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
         });

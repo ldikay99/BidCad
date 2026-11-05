@@ -395,13 +395,14 @@ pub fn cursor(world: Vec2, s: &engine::snap::tracking::CursorSnap) -> Cursor {
 /// An engine error as the UI sees it.
 pub fn error(e: &engine::EngineError) -> ErrorInfo {
     use engine::EngineError as E;
-    let (code, command) = match e {
-        E::UnknownCommand(c) => (ErrorCode::UnknownCommand, Some(c.clone())),
-        E::Disabled(c, _) => (ErrorCode::Disabled, Some(c.clone())),
-        E::BadParams { cmd, .. } => (ErrorCode::BadParams, Some(cmd.clone())),
-        E::NoDocument => (ErrorCode::NoDocument, None),
-        E::Other(_) => (ErrorCode::Other, None),
-        E::Internal(c, _) => (ErrorCode::Internal, Some(c.clone())),
+    let (code, command, reason) = match e {
+        E::UnknownCommand(c) => (ErrorCode::UnknownCommand, Some(c.clone()), None),
+        E::Disabled(c, _) => (ErrorCode::Disabled, Some(c.clone()), None),
+        E::BadParams { cmd, .. } => (ErrorCode::BadParams, Some(cmd.clone()), None),
+        E::NoDocument => (ErrorCode::NoDocument, None, None),
+        E::FileRead { cmd, code, .. } => (ErrorCode::Io, Some(cmd.clone()), code.clone()),
+        E::Other(_) => (ErrorCode::Other, None, None),
+        E::Internal(c, _) => (ErrorCode::Internal, Some(c.clone()), None),
     };
-    ErrorInfo { code, message: e.to_string(), command }
+    ErrorInfo { code, message: e.to_string(), command, reason }
 }

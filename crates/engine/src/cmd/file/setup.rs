@@ -116,6 +116,55 @@ fn parse_scale(t: &str) -> Option<f64> {
     }
 }
 
+/// The paper NEW gives the new drawing's sheets (every layout's page setup), as PAGESETUP would.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Paper {
+    pub size: Option<&'static bidcad_render::PaperSize>,
+    pub landscape: Option<bool>,
+}
+
+/// NEW's `paper` (a paper name PAGESETUP knows: `A3`, `Letter`, `ANSI B`; absent, null or empty:
+/// the sheets the new drawing comes with) and `landscape` (true or false; absent: as made).
+pub(super) fn paper_param(p: &Value) -> Result<Paper> {
+    let size = match p.get("paper").filter(|v| !v.is_null()) {
+        None => None,
+        Some(Value::String(t)) if t.trim().is_empty() => None,
+        Some(Value::String(t)) => Some(bidcad_render::paper_size(t).ok_or_else(|| {
+            let known: Vec<&str> = bidcad_render::PAPER_SIZES.iter().filter_map(|p| p.aliases.first().copied()).collect();
+            let name: String = t.chars().take(40).collect();
+            bad("new", format!("unknown paper size `{name}` (known: {})", known.join(", ")))
+        })?),
+        Some(_) => return Err(bad("new", "`paper` must be a paper name such as \"A3\" or \"Letter\"")),
+    };
+    let landscape = match p.get("landscape").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad("new", "`landscape` must be true or false"))?),
+    };
+    Ok(Paper { size, landscape })
+}
+
+/// Give the sheets of the drawing just made (`i`) the chosen paper. It stays an unchanged new
+/// drawing: nothing to save, no undo step.
+pub(super) fn apply_paper(s: &mut Session, i: usize, paper: Paper) {
+    if paper == Paper::default() {
+        return;
+    }
+    let Some(st) = s.docs.get_mut(i) else { return };
+    let d = std::sync::Arc::make_mut(&mut st.doc);
+    for l in &mut d.layouts {
+        if let Some(ps) = paper.size {
+            l.page.paper = ps.name.into();
+            l.page.width_mm = ps.width_mm;
+            l.page.height_mm = ps.height_mm;
+        }
+        if let Some(landscape) = paper.landscape {
+            l.page.landscape = landscape;
+        }
+    }
+    st.saved = st.doc.clone();
+    st.revision += 1;
+}
+
 /// The units' name in NEW's result.
 pub(super) fn units_name(u: Units) -> &'static str {
     match u {

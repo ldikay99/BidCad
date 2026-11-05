@@ -10,7 +10,7 @@ use serde_json::json;
 
 fn io() {
     file::set_io(IoHooks {
-        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string()),
+        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string().into()),
         write: |d, name| bidcad_io::write(d, name).map_err(|e| e.to_string()),
         plot: None,
     });

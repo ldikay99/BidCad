@@ -5,6 +5,12 @@ export class EngineError extends Error {
   override readonly name = "EngineError";
   readonly code: ErrorCode;
   readonly command: string | null;
+  /**
+   * The engine's finer, stable reason, when it gives one: for a file that could not be opened (`code`
+   * `io`) `file.empty`, `file.not-drawing`, `file.damaged`, `file.truncated`, `file.too-large`,
+   * `file.unsupported-type`, `file.dwg-unreadable` or `file.svg-invalid`.
+   */
+  readonly reason: string | null;
   /** The delta that came with the error (already sent to `onDelta` listeners). */
   readonly delta: StateDelta | null;
 
@@ -12,6 +18,7 @@ export class EngineError extends Error {
     super(info.message);
     this.code = info.code;
     this.command = info.command;
+    this.reason = info.reason ?? null;
     this.delta = delta;
   }
 }

@@ -98,15 +98,13 @@ test("QA1-005 Help > Status prints the drawing status to the command history", a
     .not.toBe("");
 });
 
-// The engine's SYSVARS answers with a map and no report text, so cmd.start echoes only the command name: the
-// engine has to return a `message` like STATUS does (follow-up for the engine owner).
-bug("QA1-005 Help > List System Variables prints the variables to the command history", async ({ page }) => {
+test("QA1-005 Help > List System Variables prints the variables to the command history", async ({ page }) => {
   await openWorkbench(page);
   await clickMenu(page, ["Help", "List System Variables"]);
-  await expect(history(page)).toContainText("Command: SYSVARS");
-  await expect
-    .poll(async () => (await historyText(page)).split("Command: SYSVARS").pop()?.trim() ?? "")
-    .not.toBe("");
+  // One variable a line, `NAME  value`, sorted by name; the list is longer than the history keeps, so its
+  // end (and not the `Command: SYSVARS` echo above it) is what stays on screen.
+  await expect.poll(async () => historyText(page)).toMatch(/^ZOOMFACTOR\s+\d+$/m);
+  await expect.poll(async () => historyText(page)).toMatch(/^UNDOCTL\s+\d+$/m);
 });
 
 test("QA1-005 Help > About BidCad opens the About window", async ({ page }) => {

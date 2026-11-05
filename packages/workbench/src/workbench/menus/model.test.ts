@@ -114,7 +114,7 @@ describe("buildMenus", () => {
   it("shows browser-safe shortcuts: Alt+N for New, never Ctrl+N or Ctrl+W (QA1-020)", () => {
     const registry = [
       ...MENU_COMMANDS,
-      command("close", "Close", { menu: ["File", "Close"], shortcut: "Cmd+W", interactive: false }),
+      command("close", "Close", { menu: ["File", "Close"], shortcut: "Alt+W", interactive: false }),
     ];
     const file = menu(buildMenus(registry, READY), "File").entries;
     expect(item(file, "new").shortcut).toBe("Alt+N");
@@ -123,6 +123,15 @@ describe("buildMenus", () => {
     const shown = JSON.stringify(buildMenus(registry, READY));
     expect(shown).not.toContain("Ctrl+N");
     expect(shown).not.toContain("Ctrl+W");
+  });
+
+  it("never shows a browser-reserved chord, even if a registry named one", () => {
+    const registry = [
+      ...MENU_COMMANDS,
+      command("close", "Close", { menu: ["File", "Close"], shortcut: "Cmd+W", interactive: false }),
+    ];
+    const file = menu(buildMenus(registry, READY), "File").entries;
+    expect(item(file, "close").shortcut).toBeUndefined();
   });
 
   it("has no Recent Files submenu where files are not local (no list given)", () => {

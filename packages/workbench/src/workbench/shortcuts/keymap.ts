@@ -94,20 +94,6 @@ export const RESERVED_CHORDS: ReadonlySet<string> = new Set([
   "Backspace",
 ]);
 
-/**
- * Where the desktop convention puts a command on a chord the browser keeps (Ctrl+N opens a browser window,
- * Ctrl+W closes the tab), the workbench binds and shows this browser-safe chord instead.
- */
-export const BROWSER_SAFE_CHORDS: Readonly<Record<string, string>> = {
-  "Ctrl+N": "Alt+N",
-  "Ctrl+W": "Alt+W",
-};
-
-/** A chord as the workbench binds and shows it: a browser-reserved chord becomes its browser-safe one. */
-export function browserSafeChord(chord: string): string {
-  return Object.hasOwn(BROWSER_SAFE_CHORDS, chord) ? (BROWSER_SAFE_CHORDS[chord] ?? chord) : chord;
-}
-
 /** Chords that always edit the text while a text field (the command line) has focus. */
 const TEXT_CLIPBOARD = new Set(["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Delete"]);
 /** Chords that edit the text only while it is not empty (empty: they undo and redo the drawing). */
@@ -203,7 +189,9 @@ export function buildKeymap(
   }
   for (const c of commands) {
     if (typeof c.shortcut !== "string" || c.shortcut === "") continue;
-    const chord = browserSafeChord(normalizeChord(c.shortcut));
+    // The engine's registry names browser-safe chords (New is Alt+N, Close Alt+W); a reserved one would
+    // never reach the page, so it is never bound.
+    const chord = normalizeChord(c.shortcut);
     if (RESERVED_CHORDS.has(chord)) continue;
     if (!map.has(chord)) map.set(chord, { chord, action: `command:${c.id}`, source: "registry" });
   }

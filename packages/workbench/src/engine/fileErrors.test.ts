@@ -1,18 +1,42 @@
+import { EngineError } from "@bidcad/engine-client";
 import { describe, expect, it } from "vitest";
-import { FILE_ERROR_CODES, fileErrorCode, openFailureOf, printable } from "./fileErrors.ts";
+import { FILE_ERROR_CODES, fileErrorCode, openFailure, openFailureOf, printable } from "./fileErrors.ts";
+
+/** An open refused by the engine the way the worker reports it (QA1-014). */
+function refused(reason: string | undefined, message = "The file could not be read."): EngineError {
+  return new EngineError(
+    { code: "io", message, command: "open", ...(reason === undefined ? {} : { reason }) },
+    null,
+  );
+}
 
 describe("openFailureOf", () => {
-  it("picks the reason of a stable error code first", () => {
-    for (const [code, reason] of Object.entries(FILE_ERROR_CODES)) {
-      expect(openFailureOf(`invalid parameters for \`open\`: [${code}] whatever follows`)).toBe(reason);
+  it("maps every stable file code the engine gives", () => {
+    for (const code of [
+      "file.empty",
+      "file.not-drawing",
+      "file.damaged",
+      "file.truncated",
+      "file.too-large",
+      "file.unsupported-type",
+      "file.dwg-unreadable",
+      "file.svg-invalid",
+    ]) {
+      expect(FILE_ERROR_CODES[code], code).toBeDefined();
+      expect(openFailureOf("whatever the reader said", code)).toBe(FILE_ERROR_CODES[code]);
     }
+    expect(openFailureOf("x", "file.empty")).toBe("empty");
+    expect(openFailureOf("x", "file.not-drawing")).toBe("notDrawing");
+    expect(openFailureOf("x", "file.truncated")).toBe("truncated");
+    expect(openFailureOf("x", "file.too-large")).toBe("tooBig");
+    expect(openFailureOf("x", "file.damaged")).toBe("unreadable");
   });
 
-  it("lets a known code win over the words around it", () => {
-    expect(openFailureOf("[dxf.truncated] line 1: bad group code `x`")).toBe("truncated");
+  it("lets a known code win over the words of the message", () => {
+    expect(openFailureOf("line 1: bad group code `x`", "file.truncated")).toBe("truncated");
   });
 
-  it("knows the parser messages that carry no code yet", () => {
+  it("knows the messages that come without a code", () => {
     expect(openFailureOf("line 1: bad group code `\u0000%Jo`")).toBe("notDrawing");
     expect(openFailureOf("unexpected end of file in ENTITIES")).toBe("truncated");
     expect(openFailureOf("the file is empty")).toBe("empty");
@@ -21,16 +45,33 @@ describe("openFailureOf", () => {
 
   it("falls back to the general reason for anything else, including an unknown code", () => {
     expect(openFailureOf("something odd happened")).toBe("unreadable");
-    expect(openFailureOf("[dxf.brand_new_code] something odd")).toBe("unreadable");
+    expect(openFailureOf("something odd", "file.brand-new-code")).toBe("unreadable");
+    expect(openFailureOf("something odd", "toString")).toBe("unreadable");
     expect(openFailureOf("")).toBe("unreadable");
   });
 });
 
+describe("openFailure", () => {
+  it("reads the engine error's stable reason", () => {
+    expect(openFailure(refused("file.empty", "The file is empty."))).toBe("empty");
+    expect(openFailure(refused("file.not-drawing", "The file is not a DXF drawing."))).toBe("notDrawing");
+    expect(openFailure(refused("file.too-large"))).toBe("tooBig");
+  });
+
+  it("falls back to the message when the error has no reason", () => {
+    expect(openFailure(refused(undefined, "unexpected end of file"))).toBe("truncated");
+    expect(openFailure(new Error("the file is empty"))).toBe("empty");
+    expect(openFailure("nothing known")).toBe("unreadable");
+  });
+});
+
 describe("fileErrorCode", () => {
-  it("reads a dotted lower-case code in brackets", () => {
-    expect(fileErrorCode("failed [dxf.bad_group_code] at line 3")).toBe("dxf.bad_group_code");
-    expect(fileErrorCode("array[0] is not a code")).toBeNull();
-    expect(fileErrorCode("no code here")).toBeNull();
+  it("is the error's reason, else null", () => {
+    expect(fileErrorCode(refused("file.damaged"))).toBe("file.damaged");
+    expect(fileErrorCode(refused(undefined))).toBeNull();
+    expect(fileErrorCode({ reason: 5 })).toBeNull();
+    expect(fileErrorCode("file.empty")).toBeNull();
+    expect(fileErrorCode(null)).toBeNull();
   });
 });
 

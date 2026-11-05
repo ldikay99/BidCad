@@ -12,7 +12,7 @@ use crate::support::TempDir;
 
 /// A drawing file in a test format: its bytes are "x,y", the $INSBASE. Model space: a line from
 /// 10,10 to 20,10 on layer PARTS (colour 1), and a reference to block NUT (a circle) at 10,10.
-fn read(bytes: &[u8], _name: &str) -> Result<Drawing, String> {
+fn read(bytes: &[u8], _name: &str) -> Result<Drawing, bidcad_engine::cmd::file::ReadFailure> {
     let text = String::from_utf8_lossy(bytes);
     let (x, y) = text.trim().split_once(',').ok_or("bad test file")?;
     let (x, y): (f64, f64) = (x.parse().map_err(|_| "x")?, y.parse().map_err(|_| "y")?);

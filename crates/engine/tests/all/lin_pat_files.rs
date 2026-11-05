@@ -122,7 +122,9 @@ fn hatch_uses_a_pattern_from_a_pat_file_and_keeps_its_definition() {
     let list = s.execute("hatch.patterns", &json!({})).unwrap();
     let user: Vec<&str> = list["user"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
     assert!(user.contains(&"MYGRID") && user.contains(&"MYSTEPS"), "{list}");
-    assert!(list["standard"].as_array().unwrap().iter().any(|n| n == "ANSI31"));
+    assert!(list["standard"].as_array().unwrap().iter().any(|p| p["name"] == "ANSI31"));
+    let mygrid = list["user"].as_array().unwrap().iter().find(|p| p["name"] == "MYGRID").unwrap();
+    assert_eq!(mygrid["lines"].as_array().unwrap().len(), 2, "{mygrid}");
 
     // Another pattern from the list replaces the definition the hatch carries; a library one clears it.
     let hx = s.doc().unwrap().model.iter().find(|e| matches!(e.kind, EntityKind::Hatch(_))).unwrap().handle.hex();

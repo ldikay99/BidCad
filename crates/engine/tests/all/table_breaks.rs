@@ -129,7 +129,7 @@ fn data_links_fill_and_update() {
 #[test]
 fn data_links_saved_in_a_drawing_are_read_beside_it_or_on_this_computer_only() {
     bidcad_engine::cmd::file::set_io(bidcad_engine::cmd::file::IoHooks {
-        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string()),
+        read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string().into()),
         write: |d, name| bidcad_io::write(d, name).map_err(|e| e.to_string()),
         plot: None,
     });

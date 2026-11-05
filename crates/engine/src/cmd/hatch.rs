@@ -541,6 +541,8 @@ struct HatchM {
     asking: Option<HatchAsk>,
     /// "Select objects" mode instead of "Pick internal point"; the next HATCH starts in it again.
     selecting: bool,
+    /// What [`Interactive::preview`] shows (see `refresh_preview`).
+    preview: Vec<EntityKind>,
 }
 
 impl HatchM {
@@ -551,6 +553,7 @@ impl HatchM {
             loops: Vec::new(),
             asking: None,
             selecting: s.last_used.hatch_select,
+            preview: Vec::new(),
         }
     }
     fn set_mode(&mut self, s: &mut Session, selecting: bool) {
@@ -713,6 +716,34 @@ impl Interactive for HatchM {
         ]))
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let step = self.answer_input(s, i);
+        self.refresh_preview(s);
+        step
+    }
+    fn preview(&self, _s: &Session, _c: Vec2) -> Vec<EntityKind> {
+        self.preview.clone()
+    }
+}
+
+impl HatchM {
+    /// The preview, worked out when an answer changes the loops or the settings (not on every
+    /// pointer move): the hatch as it will be made, with the text islands it gets (QA1-030).
+    fn refresh_preview(&mut self, s: &Session) {
+        self.preview.clear();
+        if self.loops.is_empty() {
+            return;
+        }
+        let mut kind = self.settings.hatch(self.loops.iter().flatten().cloned().collect());
+        if let EntityKind::Hatch(h) = &mut kind
+            && let Ok(d) = s.doc()
+            && let Some(store) = d.space(&s.space())
+        {
+            assoc::text::add_islands(d, store, h);
+        }
+        self.preview.push(kind);
+    }
+
+    fn answer_input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         if let Some(a) = self.asking.take() {
             match &i {
                 Input::Point(p) if a == HatchAsk::Origin => self.set_origin(s, Some(*p), OriginMode::Current)?,
@@ -777,12 +808,6 @@ impl Interactive for HatchM {
             Input::Enter => self.finish(s),
             _ => Ok(Step::Continue),
         }
-    }
-    fn preview(&self, _s: &Session, _c: Vec2) -> Vec<EntityKind> {
-        if self.loops.is_empty() {
-            return Vec::new();
-        }
-        vec![self.settings.hatch(self.loops.iter().flatten().cloned().collect())]
     }
 }
 

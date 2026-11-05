@@ -17,7 +17,7 @@ beforeEach(async () => {
 
 async function start(handlers: Parameters<typeof serveCommands>[1] = {}) {
   const engine: FakeEngine = workbenchEngine({ commands: MENU_COMMANDS });
-  serveCommands(engine, { new: () => ({ index: 1 }), pagesetup: () => ({}), ...handlers });
+  serveCommands(engine, { new: () => ({ index: 1 }), ...handlers });
   const view = await renderWithEngine(engine);
   return { ...view, engine };
 }
@@ -47,7 +47,7 @@ describe("New Drawing setup dialog", () => {
     ]);
   });
 
-  it("sends the chosen units, scale and paper (the paper through the page setup of both sheets)", async () => {
+  it("sends the chosen units, scale and paper in one `new` (no page setup after it: nothing to save)", async () => {
     const { engine } = await start();
     const dialog = await openFromFileMenu();
     await userEvent.click(within(dialog).getByRole("radio", { name: "Metric (millimeters)" }));
@@ -58,9 +58,10 @@ describe("New Drawing setup dialog", () => {
     await ok(dialog);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(writes(engine)).toEqual([
-      { id: "new", params: { locale: expect.stringMatching(/^en/), units: "metric", scale: "1:50" } },
-      { id: "pagesetup", params: { layout: "Layout1", paper: "A3" } },
-      { id: "pagesetup", params: { layout: "Layout2", paper: "A3" } },
+      {
+        id: "new",
+        params: { locale: expect.stringMatching(/^en/), units: "metric", scale: "1:50", paper: "A3" },
+      },
     ]);
   });
 

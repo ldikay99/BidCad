@@ -145,10 +145,12 @@ fn add_refuses_objects_beyond_the_safe_range_and_changes_nothing() {
     d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(MAX_COORD, -MAX_COORD, 0.0) })).unwrap();
     d.add(&Space::Model, Common::default(), EntityKind::Circle(Circle { center: Vec3::new(10.0, 0.0, 0.0), radius: 2.0 })).unwrap();
     assert_eq!(d.model.len(), 2);
-    // Block references are left to the engine's check after the command (it restores the whole
-    // drawing), but `check_range` still measures them.
+    // Block references are refused too (the engine restores the whole drawing when a command
+    // fails, so ARRAY and BLOCK leave nothing half done); a near one is added.
     let far = Entity::new(Handle(0), EntityKind::Insert(insert("MISSING", Vec3::new(1e300, 0.0, 0.0))));
     assert!(matches!(d.check_range(&far), Err(DocError::OutOfRange { .. })));
-    d.add(&Space::Model, Common::default(), far.kind).unwrap();
+    assert!(matches!(d.add(&Space::Model, Common::default(), far.kind), Err(DocError::OutOfRange { .. })));
+    assert_eq!(d.model.len(), 2);
+    d.add(&Space::Model, Common::default(), EntityKind::Insert(insert("MISSING", Vec3::new(5.0, 5.0, 0.0)))).unwrap();
     assert_eq!(d.model.len(), 3);
 }

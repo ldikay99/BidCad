@@ -30,15 +30,15 @@ fn json_transforms_that_overflow_are_refused() {
     for (cmd, p) in cases {
         let mut s = Session::new();
         let h = circle(&mut s);
-        // Put it where the edit overflows: far out, then once more.
-        s.execute("move", &json!({"handles": [h], "delta": huge})).unwrap();
+        // Moving it far out first is refused too now (beyond the safe range, QA1-023).
+        assert!(s.execute("move", &json!({"handles": [h], "delta": huge})).is_err());
         let before = snapshot(&mut s);
         let mut p = p;
         p["handles"] = json!([h]);
         p["handle"] = json!(h);
         let r = s.execute(cmd, &p);
         let err = r.expect_err(&format!("{cmd} {p} must fail"));
-        // Overflow to infinity, or (for commands that add objects) beyond the safe range first.
+        // Overflow to infinity, or beyond the safe range first.
         assert!(err.to_string().contains("too large") || err.to_string().contains("±1e12 drawing units"), "{cmd}: {err}");
         assert_eq!(snapshot(&mut s), before, "{cmd} must leave the drawing and undo history unchanged");
     }
@@ -52,6 +52,6 @@ fn typed_move_that_overflows_is_refused() {
     let before = snapshot(&mut s);
     s.script("MOVE ALL\n\n0,0 1e308,1e308\n").unwrap();
     assert_eq!(snapshot(&mut s), before);
-    assert!(s.log.iter().any(|l| l.contains("too large")), "{:?}", s.log);
+    assert!(s.log.iter().any(|l| l.contains("±1e12 drawing units") && l.contains("Nothing was changed")), "{:?}", s.log);
     assert!(s.running.is_none());
 }

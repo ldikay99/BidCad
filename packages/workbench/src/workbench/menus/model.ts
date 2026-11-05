@@ -1,7 +1,7 @@
 import type { CommandInfo, DocSummary } from "@bidcad/engine-client";
 import { type IconName, iconNameFor } from "@bidcad/ui-kit";
 import type { RecentEntry } from "../../recent/model.ts";
-import { browserSafeChord, normalizeChord } from "../shortcuts/keymap.ts";
+import { normalizeChord, RESERVED_CHORDS } from "../shortcuts/keymap.ts";
 import { type FileActionName, type LayoutNode, MENU_LAYOUT, MENU_NAMES, type MenuName } from "./layout.ts";
 
 /** What selecting an item does. */
@@ -149,8 +149,11 @@ export function startsInteractively(info: CommandInfo): boolean {
 
 /** A registry shortcut (`Cmd+Shift+Z`) as shown (`Ctrl+Shift+Z`). */
 export function shortcutText(info: CommandInfo | undefined, fallback?: string): string | undefined {
-  // A chord the browser keeps (Ctrl+N, Ctrl+W) shows as the one the workbench binds instead.
-  if (info?.shortcut) return browserSafeChord(normalizeChord(info.shortcut));
+  // A chord the browser keeps (Ctrl+N, Ctrl+W) is never bound, so it is never shown either.
+  if (info?.shortcut) {
+    const chord = normalizeChord(info.shortcut);
+    return RESERVED_CHORDS.has(chord) ? fallback : chord;
+  }
   return fallback;
 }
 

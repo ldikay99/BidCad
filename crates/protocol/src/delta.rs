@@ -216,11 +216,21 @@ pub struct ErrorInfo {
     pub message: String,
     /// The command it concerns.
     pub command: Option<String>,
+    /// A finer, stable reason the UI can map to its own words. For files that could not be read
+    /// (`code` is `io`): `file.empty`, `file.not-drawing`, `file.damaged`, `file.truncated`,
+    /// `file.too-large`, `file.unsupported-type`, `file.dwg-unreadable` or `file.svg-invalid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
 }
 
 impl ErrorInfo {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        ErrorInfo { code, message: message.into(), command: None }
+        ErrorInfo { code, message: message.into(), command: None, reason: None }
+    }
+    /// The same error with a stable [`ErrorInfo::reason`].
+    pub fn with_reason(self, reason: impl Into<String>) -> Self {
+        ErrorInfo { reason: Some(reason.into()), ..self }
     }
     pub fn protocol(message: impl Into<String>) -> Self {
         ErrorInfo::new(ErrorCode::Protocol, message)

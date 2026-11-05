@@ -29,9 +29,49 @@ const MAX_OPEN_BYTES: usize = 1 << 30;
 /// Plot a space to PDF bytes with JSON options (`{paper?, landscape?, fit?, lineweights?, …}`).
 pub type PlotHook = fn(&Drawing, &bidcad_doc::Space, &Value) -> std::result::Result<Vec<u8>, String>;
 
+/// Why a file could not be read: a stable `code` a host maps to its own words (`file.empty`,
+/// `file.not-drawing`, … as the file readers define them; `None` when the reader gives none) and
+/// a plain sentence for the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadFailure {
+    pub code: Option<String>,
+    pub message: String,
+}
+
+impl ReadFailure {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        ReadFailure { code: Some(code.into()), message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ReadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for ReadFailure {
+    fn from(message: String) -> Self {
+        ReadFailure { code: None, message }
+    }
+}
+
+impl From<&str> for ReadFailure {
+    fn from(message: &str) -> Self {
+        ReadFailure { code: None, message: message.to_string() }
+    }
+}
+
+impl From<ReadFailure> for String {
+    fn from(f: ReadFailure) -> Self {
+        f.message
+    }
+}
+
 /// File format hooks (installed by the app so the engine stays I/O-agnostic and wasm-safe).
 pub struct IoHooks {
-    pub read: fn(&[u8], &str) -> std::result::Result<Drawing, String>,
+    /// Decode a drawing; a failure carries the reader's stable code ([`ReadFailure`]).
+    pub read: fn(&[u8], &str) -> std::result::Result<Drawing, ReadFailure>,
     pub write: fn(&Drawing, &str) -> std::result::Result<Vec<u8>, String>,
     /// PLOT / EXPORTPDF (optional: builds without a plotter report "not available").
     pub plot: Option<PlotHook>,
@@ -159,7 +199,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("new", "New Drawing...", run_new)
             .menu(&["File", "New Drawing..."])
-            .key("Cmd+N")
+            // Not Ctrl+N or Ctrl+W: a browser tab never receives them (a new window, closing the tab).
+            .key("Alt+N")
             .alias(&["qnew"])
             .params(
                 "{units?: \"metric\" (millimetres: INSUNITS 4, text, dimensions, multileaders, tables, linetypes and hatches \
@@ -167,7 +208,9 @@ pub fn specs() -> Vec<CommandSpec> {
                  locale?: language tag whose region picks the units when neither is given (en-US, Liberia, Myanmar and US \
                  territories: imperial; other regions: metric), scale?: drawing scale (\"1:50\", \"2:1\", a scale-list name \
                  or a factor; default 1:1) that multiplies text height, DIMSCALE, multileader and table sizes, LTSCALE, \
-                 HPSCALE and the drawing limits, startup?: bool (rebuild the untouched first drawing in these units instead of \
+                 HPSCALE and the drawing limits, paper?: the paper of every sheet (a PAGESETUP paper name: \"A3\", \
+                 \"Letter\", \"ANSI B\"; default: the sheets the drawing is made with), landscape?: bool (the sheets' \
+                 orientation), startup?: bool (rebuild the untouched first drawing in these units instead of \
                  adding one, and make them the default of later NEW calls that name none), template?: path to a .dwt/.dxf \
                  template (\".\" for none; default QNEWTEMPLATE; used only when no units, locale or scale are given)} → \
                  {index, title, units}. Without units, metric or locale: MEASUREINIT (0 imperial, 1 metric). One unit \
@@ -181,7 +224,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{path} | {data: base64, name} → {index, entities?, warnings: what reading left out}")
             .enabled(always)
             .noundo(),
-        CommandSpec::new("close", "Close", run_close).menu(&["File", "Close"]).key("Cmd+W").params("{index?}").noundo(),
+        CommandSpec::new("close", "Close", run_close).menu(&["File", "Close"]).key("Alt+W").params("{index?}").noundo(),
         CommandSpec::new("closeall", "Close All", run_closeall).menu(&["File", "Close All"]).enabled(always).noundo(),
         CommandSpec::new("qsave", "Save", run_qsave_reporting).menu(&["File", "Save"]).key("Cmd+S").alias(&["save"]).params("{path?}").noundo(),
         CommandSpec::new("saveas", "Save As...", run_saveas_reporting)
@@ -250,10 +293,14 @@ impl Interactive for ScriptM {
 }
 
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
+    // Every parameter is read before anything changes.
+    let paper = setup::paper_param(p)?;
     if let Some(r) = template::run_new(s, p)? {
+        if let Some(i) = r.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()) {
+            setup::apply_paper(s, i, paper);
+        }
         return Ok(r);
     }
-    // Every parameter is read before anything changes.
     let units = setup::units_param(p)?;
     let scale = setup::scale_param(p)?;
     let startup = match p.get("startup").filter(|v| !v.is_null()) {
@@ -262,17 +309,20 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let units = units.unwrap_or_else(|| s.settings.default_units());
     let drawing_setup = bidcad_doc::Setup { units, scale };
-    let i = if startup {
+    let (i, made) = if startup {
         s.settings.measureinit = u8::from(units == bidcad_doc::Units::Metric);
         match s.restart_untouched_drawing(drawing_setup) {
-            Some(i) => i,
+            Some(i) => (i, true),
             // A drawing already worked on is left alone: the startup call adds nothing.
-            None if !s.docs.is_empty() => s.active,
-            None => s.new_drawing_setup(drawing_setup),
+            None if !s.docs.is_empty() => (s.active, false),
+            None => (s.new_drawing_setup(drawing_setup), true),
         }
     } else {
-        s.new_drawing_setup(drawing_setup)
+        (s.new_drawing_setup(drawing_setup), true)
     };
+    if made {
+        setup::apply_paper(s, i, paper);
+    }
     let units = s.docs.get(i).map_or(units, |d| d.doc.units());
     Ok(json!({ "index": i, "title": s.docs.get(i).map(|d| d.title.clone()), "units": setup::units_name(units) }))
 }
@@ -292,7 +342,7 @@ pub struct ReadFile {
 }
 
 /// Read and decode `path` (the slow half of `OPEN {path}`). Needs no session; runs anywhere.
-pub fn read_file(path: &str) -> std::result::Result<ReadFile, String> {
+pub fn read_file(path: &str) -> Result<ReadFile> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let r = std::panic::catch_unwind(|| {
@@ -300,14 +350,14 @@ pub fn read_file(path: &str) -> std::result::Result<ReadFile, String> {
             read_bytes(&bytes, path, Some(path.to_string()))
         });
         match r {
-            Ok(r) => r.map_err(|e| e.to_string()),
-            Err(_) => Err(bad("open", format!("{path}: the file could not be read")).to_string()),
+            Ok(r) => r,
+            Err(_) => Err(bad("open", format!("{path}: the file could not be read"))),
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = path;
-        Err(bad("open", "paths are not available on the web; pass `data`").to_string())
+        Err(bad("open", "paths are not available on the web; pass `data`"))
     }
 }
 
@@ -322,8 +372,8 @@ pub fn finish_open(s: &mut Session, f: ReadFile) -> Result<Value> {
 /// Decode a drawing from bytes the host already has (a browser upload, a server blob): the slow
 /// half of opening it, like [`read_file`]. `name` gives the format by its extension and the
 /// title; the drawing gets no path (saving asks the host where to).
-pub fn read_data(bytes: &[u8], name: &str) -> std::result::Result<ReadFile, String> {
-    read_bytes(bytes, name, None).map_err(|e| e.to_string())
+pub fn read_data(bytes: &[u8], name: &str) -> Result<ReadFile> {
+    read_bytes(bytes, name, None)
 }
 
 /// The active drawing as file bytes (`name` gives the format), without saving it: it stays as
@@ -352,7 +402,8 @@ pub fn save_data(s: &mut Session, name: &str, opts: &SaveAs) -> Result<Vec<u8>> 
 
 fn read_bytes(bytes: &[u8], name: &str, path: Option<String>) -> Result<ReadFile> {
     let hooks = io().ok_or_else(|| bad("open", "file formats are not available in this build"))?;
-    let drawing = (hooks.read)(bytes, name).map_err(|e| bad("open", e))?;
+    // A file that can't be read is no parameter mistake: the reader's own sentence and code.
+    let drawing = (hooks.read)(bytes, name).map_err(|e| EngineError::FileRead { cmd: "open".into(), code: e.code, message: e.message })?;
     // A file that isn't a drawing (an imported SVG) gives the drawing no file name: QSAVE then
     // asks where to save instead of exporting over the original.
     let path = path.filter(|p| is_drawing_file(p));

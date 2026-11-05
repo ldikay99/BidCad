@@ -259,8 +259,9 @@ fn properties_set_circle_size_and_dim_style() {
         s.execute("properties.set", &json!({"handles": [c.hex()], "circumference": v, "area": v})).unwrap();
         assert!((radius(&s) - 3.0).abs() < 1e-12, "{v}");
     }
-    s.execute("properties.set", &json!({"handles": [c.hex()], "area": 1e308})).unwrap();
-    assert!(radius(&s).is_finite());
+    // A circle reaching beyond the safe coordinate range is refused and the circle stays (QA1-023).
+    assert!(s.execute("properties.set", &json!({"handles": [c.hex()], "area": 1e308})).is_err());
+    assert!((radius(&s) - 3.0).abs() < 1e-12);
 
     s.execute("dimstyle", &json!({"name": "Big", "current": false})).unwrap();
     s.execute("dimlinear", &json!({"p1": [0, 0], "p2": [3, 8], "at": [6, 4]})).unwrap();

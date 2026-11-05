@@ -17,8 +17,8 @@ import {
 /**
  * New Drawing: the units, the drawing scale and the paper of a new drawing, asked once. It opens with the
  * person's region and 1:1, so OK straight away gives the same drawing as the quick New (Alt+N), which
- * never asks. OK sends the `new` command with the choices (and the paper through `pagesetup`); there is
- * no Apply, as the dialog makes one drawing.
+ * never asks. OK sends the `new` command with every choice, the paper included, so the drawing starts
+ * with nothing to save; there is no Apply, as the dialog makes one drawing.
  */
 export function NewDrawingDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();

@@ -134,9 +134,19 @@ pub(crate) fn run_patterns(s: &mut Session, p: &Value) -> Result<Value> {
         Some((text, _)) => load(&text),
         None => (Vec::new(), Vec::new()),
     };
-    let user: Vec<Value> = store().iter().map(|p| json!({ "name": p.name, "description": p.description, "families": p.lines.len() })).collect();
+    let user: Vec<Value> =
+        store().iter().map(|p| json!({ "name": p.name, "description": p.description, "families": p.lines.len(), "lines": p.lines })).collect();
+    // Each library pattern with its line families as this drawing draws them (millimetre-sized
+    // in a metric drawing), so a pattern chooser can show what it looks like.
+    let standard: Vec<Value> = standard_patterns()
+        .iter()
+        .map(|p| {
+            let lines = s.doc().ok().and_then(|d| bidcad_doc::library::pattern_for(d, p.name)).map_or_else(|| p.lines.clone(), |q| q.lines);
+            json!({ "name": p.name, "description": p.description, "lines": lines })
+        })
+        .collect();
     Ok(json!({
-        "standard": standard_patterns().iter().map(|p| p.name).collect::<Vec<_>>(),
+        "standard": standard,
         "user": user,
         "added": added,
         "warnings": warnings,

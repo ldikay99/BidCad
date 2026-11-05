@@ -19,7 +19,7 @@ fn write(d: &Drawing, name: &str) -> Result<Vec<u8>, String> {
     Ok(format!("TEST {}", files.len() - 1).into_bytes())
 }
 
-fn read(bytes: &[u8], _name: &str) -> Result<Drawing, String> {
+fn read(bytes: &[u8], _name: &str) -> Result<Drawing, bidcad_engine::cmd::file::ReadFailure> {
     let text = String::from_utf8_lossy(bytes);
     let i: usize = text.strip_prefix("TEST ").and_then(|n| n.trim().parse().ok()).ok_or("not a drawing")?;
     FILES.lock().unwrap().get(i).map(|f| f.1.clone()).ok_or_else(|| "no such drawing".into())

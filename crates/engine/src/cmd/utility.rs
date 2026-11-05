@@ -30,8 +30,16 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{mode: distance|radius|angle|area, ...}")
             .noundo()
             .interactive(|_| Ok(Box::<MeasureM>::default())),
-        CommandSpec::new("radius.measure", "Radius", run_radius).menu(&["Tools", "Inquiry", "Radius"]).params("{handle}").noundo(),
-        CommandSpec::new("angle.measure", "Angle", run_angle).menu(&["Tools", "Inquiry", "Angle"]).params("{vertex, p1, p2} | {h1, h2}").noundo(),
+        CommandSpec::new("radius.measure", "Radius", run_radius)
+            .menu(&["Tools", "Inquiry", "Radius"])
+            .params("{handle}")
+            .noundo()
+            .interactive(|_| crate::ask::factory("radius.measure")),
+        CommandSpec::new("angle.measure", "Angle", run_angle)
+            .menu(&["Tools", "Inquiry", "Angle"])
+            .params("{vertex, p1, p2} | {h1, h2}")
+            .noundo()
+            .interactive(|_| crate::ask::factory("angle.measure")),
     ]
 }
 

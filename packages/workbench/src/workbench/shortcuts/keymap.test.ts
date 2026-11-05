@@ -3,9 +3,7 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS, command } from "../../../test/engine.ts";
 import { MODES, modeSpec, OSNAP_OFF } from "../statusbar/modes.ts";
 import {
-  BROWSER_SAFE_CHORDS,
   bind,
-  browserSafeChord,
   buildKeymap,
   checkBinding,
   chordOf,
@@ -217,8 +215,8 @@ describe("browser-safe shortcuts (QA1-020)", () => {
     });
   });
 
-  it("moves registry shortcuts on browser-reserved chords to their browser-safe chord", () => {
-    const registry = [...COMMANDS, command("close", "Close", { shortcut: "Cmd+W", interactive: false })];
+  it("binds the registry's browser-safe chords as they are (the engine names Alt+W for Close)", () => {
+    const registry = [...COMMANDS, command("close", "Close", { shortcut: "Alt+W", interactive: false })];
     const map = buildKeymap(registry);
     expect(map.get("Ctrl+W")).toBeUndefined();
     expect(map.get("Alt+W")).toMatchObject({ action: "command:close", source: "registry" });
@@ -227,12 +225,15 @@ describe("browser-safe shortcuts (QA1-020)", () => {
       id: "close",
       interactive: false,
     });
-    for (const [reserved, safe] of Object.entries(BROWSER_SAFE_CHORDS)) {
-      expect(RESERVED_CHORDS.has(reserved), reserved).toBe(true);
-      expect(RESERVED_CHORDS.has(safe), safe).toBe(false);
-      expect(browserSafeChord(reserved)).toBe(safe);
-    }
-    expect(browserSafeChord("Ctrl+S")).toBe("Ctrl+S");
+    expect(RESERVED_CHORDS.has("Alt+N")).toBe(false);
+    expect(RESERVED_CHORDS.has("Alt+W")).toBe(false);
+  });
+
+  it("never binds a registry shortcut on a browser-reserved chord", () => {
+    const registry = [...COMMANDS, command("close", "Close", { shortcut: "Cmd+W", interactive: false })];
+    const map = buildKeymap(registry);
+    expect(map.get("Ctrl+W")).toBeUndefined();
+    expect([...map.values()].some((b) => b.action === "command:close")).toBe(false);
   });
 
   it("names Alt chords by the physical key (Option+N on a Mac types another character)", () => {

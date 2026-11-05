@@ -102,8 +102,15 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{name, value}")
             .transparent()
             .interactive(|_| Ok(Box::new(SetvarM::default()))),
-        CommandSpec::new("getvar", "Get Variable", run_getvar).params("{name}").enabled(always).noundo(),
-        CommandSpec::new("sysvars", "List System Variables", |s, _| Ok(crate::sysvars::list(s))).enabled(always).noundo(),
+        CommandSpec::new("getvar", "Get Variable", run_getvar)
+            .params("{name} → {name, value, message}")
+            .enabled(always)
+            .noundo()
+            .interactive(|_| Ok(Box::new(GetvarM))),
+        CommandSpec::new("sysvars", "List System Variables", run_sysvars)
+            .params("{} → {NAME: value, …, message: the list as text, one variable a line}")
+            .enabled(always)
+            .noundo(),
     ]
 }
 
@@ -254,5 +261,49 @@ impl Interactive for SetvarM {
 fn run_getvar(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("getvar", "`name` is required"))?;
     let v = crate::sysvars::get(s, name).ok_or_else(|| bad("getvar", format!("unknown variable `{name}`")))?;
-    Ok(json!({ "name": name.to_ascii_uppercase(), "value": v }))
+    let name = name.to_ascii_uppercase();
+    let message = format!("{name} = {}", show_value(&v));
+    Ok(json!({ "name": name, "value": v, "message": message }))
+}
+
+/// GETVAR typed at the command line: "Enter variable name", then the value is echoed.
+struct GetvarM;
+
+impl Interactive for GetvarM {
+    fn name(&self) -> &'static str {
+        "GETVAR"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Enter variable name", Accept::TEXT)
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let t = match i {
+            Input::Text(t) | Input::Keyword(t) => t,
+            Input::Enter | Input::Cancel => return Ok(Step::Cancel),
+            _ => return Ok(Step::Continue),
+        };
+        let n = t.trim().to_ascii_uppercase();
+        if n.is_empty() {
+            return Ok(Step::Cancel);
+        }
+        match crate::sysvars::get(s, &n) {
+            Some(v) => s.echo(format!("{n} = {}", show_value(&v))),
+            None => s.echo(format!("Unknown variable {n}. Type SETVAR ? to list variables.")),
+        }
+        Ok(Step::Done)
+    }
+}
+
+/// SYSVARS: every variable and its value, and the same list as text for the command history
+/// (`NAME         value`, one a line, sorted by name, as SETVAR ? lists them).
+fn run_sysvars(s: &mut Session, _p: &Value) -> Result<Value> {
+    let mut v = crate::sysvars::list(s);
+    let lines: Vec<String> = match &v {
+        Value::Object(m) => m.iter().map(|(k, v)| format!("{k:<12} {}", show_value(v))).collect(),
+        _ => Vec::new(),
+    };
+    if let Value::Object(m) = &mut v {
+        m.insert("message".into(), json!(lines.join("\n")));
+    }
+    Ok(v)
 }

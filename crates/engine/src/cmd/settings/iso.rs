@@ -53,8 +53,12 @@ pub(super) fn run_isoplane(s: &mut Session, p: &Value) -> Result<Value> {
     s.settings.isoplane = pl;
     s.touch();
     let mut v = report(s);
+    let message = format!("<Isoplane {}>", pl.name());
+    // The new plane goes to the command history however it was switched (F5 runs this JSON form
+    // directly), as the drafting-mode keys F3 and F7-F12 report theirs.
+    s.echo(message.clone());
     if let Some(m) = v.get_mut("message") {
-        *m = json!(format!("<Isoplane {}>", pl.name()));
+        *m = json!(message);
     }
     Ok(v)
 }
@@ -107,10 +111,8 @@ impl Interactive for IsoplaneM {
             Input::Cancel => return Ok(Step::Cancel),
             _ => return Ok(Step::Continue),
         };
-        let v = run_isoplane(s, &p)?;
-        if let Some(m) = v.get("message").and_then(Value::as_str) {
-            s.echo(m.to_string());
-        }
+        // The JSON form reports the new plane itself.
+        run_isoplane(s, &p)?;
         Ok(Step::Done)
     }
 }

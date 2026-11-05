@@ -33,15 +33,9 @@ const DEFAULT_KEYS: &[(&str, &str, &str, &str)] = &[
     ("Escape", "action", "cancel", "Cancel the command"),
 ];
 
-/// Chords a browser tab never receives (a new browser window, closing the tab) and the
-/// browser-safe chord the web workbench binds for them instead.
-pub const BROWSER_SAFE_KEYS: &[(&str, &str)] = &[("Cmd+N", "Alt+N"), ("Ctrl+N", "Alt+N"), ("Cmd+W", "Alt+W"), ("Ctrl+W", "Alt+W")];
-
-/// A registry shortcut as the workbench binds it: a browser-reserved chord becomes its
-/// browser-safe one ([`BROWSER_SAFE_KEYS`]).
-pub fn browser_safe(keys: &str) -> &str {
-    BROWSER_SAFE_KEYS.iter().find(|(k, _)| k.eq_ignore_ascii_case(keys)).map_or(keys, |(_, safe)| safe)
-}
+/// Chords a browser tab never receives (a new browser window or tab, closing the tab): no
+/// command's `shortcut` may use one (NEW is Alt+N, CLOSE Alt+W).
+pub const BROWSER_RESERVED_KEYS: &[&str] = &["Cmd+N", "Ctrl+N", "Cmd+W", "Ctrl+W", "Cmd+T", "Ctrl+T"];
 
 /// Most commands one HELP.COMMANDS answer describes.
 const MAX_LISTED: usize = 10_000;
@@ -110,7 +104,7 @@ fn run_commands(s: &mut Session, p: &Value) -> Result<Value> {
                 "id": c.id,
                 "label": c.label,
                 "menu": c.menu,
-                "shortcut": c.shortcut.map(browser_safe),
+                "shortcut": c.shortcut,
                 "aliases": c.aliases,
                 "params": c.params,
                 "interactive": c.interactive.is_some(),
@@ -126,7 +120,7 @@ fn run_commands(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn default_shortcuts() -> Vec<Value> {
     let mut out: Vec<Value> =
         DEFAULT_KEYS.iter().map(|(keys, kind, target, label)| json!({ "keys": keys, "kind": kind, "target": target, "label": label })).collect();
-    let mut from_registry: Vec<(&str, &CommandSpec)> = command_specs().iter().filter_map(|c| c.shortcut.map(|k| (browser_safe(k), c))).collect();
+    let mut from_registry: Vec<(&str, &CommandSpec)> = command_specs().iter().filter_map(|c| c.shortcut.map(|k| (k, c))).collect();
     from_registry.sort_by_key(|(k, c)| (k.to_ascii_lowercase(), c.id));
     for (keys, c) in from_registry {
         if DEFAULT_KEYS.iter().any(|(k, ..)| k.eq_ignore_ascii_case(keys)) {

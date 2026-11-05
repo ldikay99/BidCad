@@ -3,8 +3,8 @@
 //! with the answers, so typing the command or picking it from a menu prompts the way the desktop
 //! convention does instead of answering with a parameter error. The JSON form itself never prompts.
 //!
-//! Commands of modules that declare no interactive machine of their own get one from
-//! [`fallback`]: [`Session::start`] asks there before running a JSON form with no parameters.
+//! A command uses it by declaring `.interactive(|_| crate::ask::factory("id"))` in its spec, with
+//! its questions listed in `PROMPTED` here.
 
 use bidcad_geom::Vec2;
 use serde_json::{Map, Value, json};
@@ -475,6 +475,16 @@ mod tests {
     fn every_prompted_command_exists() {
         for id in prompted_ids() {
             assert!(crate::cmd::find_command(id).is_some(), "{id}");
+        }
+    }
+
+    /// The questions are declared by each command's own spec (nothing falls back to them in
+    /// `Session::start`), so the registry tells every host the command prompts.
+    #[test]
+    fn every_prompted_command_declares_its_prompts() {
+        for id in prompted_ids() {
+            let spec = crate::cmd::find_command(id);
+            assert!(spec.is_some_and(|c| c.interactive.is_some()), "{id} has no `.interactive(...)`");
         }
     }
 

@@ -1,15 +1,17 @@
-//! Edits whose result has coordinates too large to represent (NaN or infinite) are refused.
+//! Edits whose result has coordinates too large to represent (NaN or infinite), or beyond the
+//! safe coordinate range (±[`bidcad_geom::MAX_COORD`]), are refused.
 //!
 //! Finite inputs can still overflow: moving by `[1e308, 1e308]` twice, scaling by a huge factor or
 //! offsetting by a huge distance. Infinite coordinates break extents, inspection and rendering, and
-//! are silently changed by a DXF save and reopen, so the command fails and the drawing stays as it
-//! was. Only objects the command changed are checked: every number in their serialized fields, and
-//! their extents.
+//! are silently changed by a DXF save and reopen; coordinates past the safe range lose their
+//! precision and freeze Zoom Extents (QA1-023). The command fails and the drawing stays as it was.
+//! Only objects the command changed are checked: every number in their serialized fields, and how
+//! far they reach ([`bidcad_doc::Drawing::reach`]).
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bidcad_doc::{Drawing, Entity, EntityStore, Handle, entity_bounds};
+use bidcad_doc::{Drawing, Entity, EntityStore, Handle};
 use serde::Serialize;
 use serde::ser;
 
@@ -25,19 +27,35 @@ impl Session {
             None => self.state_mut().ok(),
         };
         let Some(st) = st.filter(|st| !Arc::ptr_eq(before, &st.doc)) else { return Ok(()) };
-        let Some(h) = first_non_finite(before, &st.doc) else { return Ok(()) };
+        let Some(bad) = first_non_finite(before, &st.doc) else { return Ok(()) };
         st.doc = before.clone();
         st.selection = selection.to_vec();
-        Err(EngineError::BadParams {
-            cmd: cmd.into(),
-            msg: format!("the result is too large: object {} would get infinite or undefined coordinates. Nothing was changed", h.hex()),
+        Err(match bad {
+            Unsafe::NotFinite(h) => EngineError::BadParams {
+                cmd: cmd.into(),
+                msg: format!("the result is too large: object {} would get infinite or undefined coordinates. Nothing was changed", h.hex()),
+            },
+            Unsafe::OutOfRange(h, reach) => EngineError::Other(format!(
+                "Coordinates must stay within ±{:e} drawing units: object {} would reach {reach:e}. Nothing was changed.",
+                bidcad_geom::MAX_COORD,
+                h.hex()
+            )),
         })
     }
 }
 
-/// The first object changed between `before` and `after` that has a NaN or infinite number, or
-/// whose extents overflow.
-pub(crate) fn first_non_finite(before: &Drawing, after: &Drawing) -> Option<Handle> {
+/// What makes a changed object unsafe to keep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Unsafe {
+    /// A NaN or infinite number, or extents that overflow.
+    NotFinite(Handle),
+    /// Finite, but reaching beyond ±[`bidcad_geom::MAX_COORD`] (its largest coordinate magnitude).
+    OutOfRange(Handle, f64),
+}
+
+/// The first object changed between `before` and `after` that has a NaN or infinite number,
+/// whose extents overflow, or that reaches beyond the safe coordinate range.
+pub(crate) fn first_non_finite(before: &Drawing, after: &Drawing) -> Option<Unsafe> {
     let layouts = after.layouts.iter().map(|l| (&l.entities, before.layout(&l.name).map(|b| &b.entities)));
     let blocks = after
         .blocks
@@ -47,23 +65,32 @@ pub(crate) fn first_non_finite(before: &Drawing, after: &Drawing) -> Option<Hand
     std::iter::once((&after.model, Some(&before.model))).chain(layouts).chain(blocks).find_map(|(a, b)| changed_non_finite(after, b, a))
 }
 
-fn changed_non_finite(d: &Drawing, before: Option<&EntityStore>, after: &EntityStore) -> Option<Handle> {
+fn changed_non_finite(d: &Drawing, before: Option<&EntityStore>, after: &EntityStore) -> Option<Unsafe> {
     if before.is_some_and(|b| b.same_as(after)) {
         return None;
     }
     // Chunks shared with `before` hold only unchanged objects.
     let shared: HashSet<usize> = before.map(|b| b.chunk_slices().map(|(key, _)| key).collect()).unwrap_or_default();
-    let finite = |e: &Entity| {
-        let b = entity_bounds(d, e, 0);
-        is_finite(e) && (b.is_empty() || (b.min.is_finite() && b.max.is_finite()))
+    let check = |e: &Entity| {
+        if !is_finite(e) {
+            return Some(Unsafe::NotFinite(e.handle));
+        }
+        // The bounds (block contents included), an insertion point, an infinite line's base.
+        let reach = d.reach(e);
+        if !reach.is_finite() {
+            Some(Unsafe::NotFinite(e.handle))
+        } else if reach > bidcad_geom::MAX_COORD {
+            Some(Unsafe::OutOfRange(e.handle, reach))
+        } else {
+            None
+        }
     };
     after
         .chunk_slices()
         .filter(|(key, _)| !shared.contains(key))
         .flat_map(|(_, items)| items.iter())
         .filter(|e| before.and_then(|b| b.get(e.handle)).is_none_or(|old| !Arc::ptr_eq(old, e)))
-        .find(|e| !finite(e))
-        .map(|e| e.handle)
+        .find_map(|e| check(e))
 }
 
 /// Whether every number in `v` is finite.

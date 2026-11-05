@@ -58,7 +58,7 @@ export function scalesFor(units: NewUnits): readonly string[] {
 
 /** A paper offered by the dialog: the engine's name for it, and how it reads. */
 export interface PaperChoice {
-  /** The name `pagesetup` takes. */
+  /** The paper name `new` (and `pagesetup`) takes. */
   value: string;
   label: string;
   /** Which unit system customarily uses it. */
@@ -102,7 +102,10 @@ export function validRatio(text: string): boolean {
   );
 }
 
-/** The setup the values stand for. */
+/**
+ * The setup the values stand for: everything goes to the engine's `new` in one call (the paper of the
+ * sheets included, not a page setup afterwards), so the new drawing starts with nothing to save.
+ */
 export function setupFrom(values: NewDrawingValues): NewDrawingSetup {
   const custom = values.customScale.trim();
   const scale = custom === "" ? values.scale : custom.replace(/\s+/g, "");

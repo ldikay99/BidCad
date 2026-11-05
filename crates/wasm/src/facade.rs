@@ -476,13 +476,14 @@ impl<R: Renderer> Facade<R> {
             return Err(err(
                 ErrorCode::TooLarge,
                 format!("the file is too large to open here: {} MB (at most {} MB)", bytes.len() >> 20, limits::MAX_FILE_BYTES >> 20),
-            ));
+            )
+            .with_reason(bidcad_io::ReadError::TooLarge.code()));
         }
         text_ok(&prm.name, 1024, "file name")?;
         if let Some(path) = &prm.path {
             text_ok(path, p::MAX_VFS_PATH, "path")?;
         }
-        let f = file::read_data(bytes, &prm.name).map_err(|m| err(ErrorCode::Io, m))?;
+        let f = file::read_data(bytes, &prm.name).map_err(engine_err)?;
         self.session.finish_open(f).map_err(engine_err)?;
         let s = &mut self.session;
         let index = s.active;

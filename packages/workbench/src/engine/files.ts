@@ -2,7 +2,7 @@ import { type DeliverEvent, type DxfVersion, EngineCrashed, type JsonValue } fro
 import { NotAvailableYet } from "../host/index.ts";
 import type { RecentHandle } from "../recent/backend.ts";
 import { RecentFiles } from "../recent/RecentFiles.ts";
-import { type OpenFailure, openFailureOf, printable } from "./fileErrors.ts";
+import { fileErrorCode, type OpenFailure, openFailureOf, printable } from "./fileErrors.ts";
 import type { EngineSession } from "./session.ts";
 import { activeDocument, addNotice, pushHistory } from "./store.ts";
 
@@ -16,14 +16,18 @@ export interface NewDrawingSetup {
   landscape?: boolean;
 }
 
-const NEW_DRAWING_LAYOUTS = ["Layout1", "Layout2"] as const;
-
-/** The parameters of the engine's `new` command for a setup: the region always, units and scale when chosen. */
+/**
+ * The parameters of the engine's `new` command for a setup: the region always; units, scale, paper and
+ * orientation when chosen. The engine gives the sheets their paper as it makes the drawing, which stays
+ * an unchanged new drawing.
+ */
 export function newParams(setup: NewDrawingSetup, locale: string): { [key: string]: JsonValue } {
   return {
     locale,
     ...(setup.units === undefined ? {} : { units: setup.units }),
     ...(setup.scale === undefined || setup.scale === "" ? {} : { scale: setup.scale }),
+    ...(setup.paper === undefined || setup.paper === "" ? {} : { paper: setup.paper }),
+    ...(setup.landscape === undefined ? {} : { landscape: setup.landscape }),
   };
 }
 
@@ -147,7 +151,7 @@ export class FileActions {
       const technical = printable(message(e));
       addNotice(this.#store, {
         code,
-        reason: openFailureOf(technical),
+        reason: openFailureOf(technical, fileErrorCode(e)),
         technical,
         ...(name === undefined ? {} : { detail: name }),
         tone: "error",
@@ -183,19 +187,6 @@ export class FileActions {
   /** `newDrawing` for a caller that shows the engine's refusal itself (the New Drawing dialog). */
   async createDrawing(setup: NewDrawingSetup): Promise<void> {
     await this.#session.runCommand("new", newParams(setup, this.locale));
-    if (setup.paper !== undefined && setup.paper !== "") await this.#setPaper(setup);
-  }
-
-  /** The paper of the new drawing's sheets: the Page Setup of each of its layouts. */
-  async #setPaper(setup: NewDrawingSetup): Promise<void> {
-    // A new drawing always starts with these two sheets (the layout list reaches the store a moment later).
-    for (const layout of NEW_DRAWING_LAYOUTS) {
-      await this.#session.runCommand("pagesetup", {
-        layout,
-        paper: setup.paper ?? "",
-        ...(setup.landscape === undefined ? {} : { landscape: setup.landscape }),
-      });
-    }
   }
 
   /** File > Open: the host's drawing, the browser's file picker, or the file input. */
