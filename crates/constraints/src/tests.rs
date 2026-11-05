@@ -1,4 +1,4 @@
-use bidcad_doc::{Arc as DArc, Circle as DCircle, Common, DistAxis, EntityKind, Line as DLine, LwPolyline, Point as DPoint, Space, Sub};
+use bidcad_doc::{Arc as DArc, Circle as DCircle, Common, DistAxis, EntityKind, Line as DLine, LwPolyline, Point as DPoint, Sub};
 use bidcad_geom::{PolyVertex, Vec3};
 
 use super::*;

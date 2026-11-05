@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bidcad_constraints::{DofStatus, SolveError, SolveOptions, add, all_satisfied, dof, solve};
 use bidcad_doc::{
     Arc as DArc, Block, Circle as DCircle, Common, Constraint, ConstraintKind as K, DistAxis, Drawing, Ellipse as DEllipse, Entity, EntityKind,
-    GeomRef, Handle, Insert, Line as DLine, Point as DPoint, Space, Sub,
+    GeomRef, Handle, Insert, Line as DLine, Point as DPoint, Sub,
 };
 use bidcad_geom::{Spline as GSpline, Vec2, Vec3};
 
