@@ -79,6 +79,8 @@ export const VARS: Record<string, JsonValue> = {
   LTSCALE: 1,
   CELTSCALE: 1,
   CECOLOR: 256,
+  // null without a true colour, as the engine answers.
+  CECOLOR_RGB: null,
   CELWEIGHT: -1,
 };
 

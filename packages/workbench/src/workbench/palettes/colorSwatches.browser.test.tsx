@@ -93,8 +93,10 @@ async function start(options: { selection?: string[]; current?: JsonValue } = {}
       return { value: { count: 1, objects: [LINE] } };
     }
     if (id === "getvar") {
-      const value = p.name === "CECOLOR" ? 256 : 0;
-      return { value: { name: p.name ?? "", value: options.current ?? value } };
+      // As the engine answers: CECOLOR is an ACI number (256 ByLayer); CECOLOR_RGB is null without a true colour.
+      if (p.name === "CECOLOR_RGB") return { value: { name: p.name, value: null } };
+      const value = p.name === "CECOLOR" ? (options.current ?? 256) : 0;
+      return { value: { name: p.name ?? "", value } };
     }
     return { value: null };
   });
