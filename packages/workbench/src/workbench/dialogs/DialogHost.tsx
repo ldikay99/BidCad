@@ -2,6 +2,7 @@ import { Suspense, useEffect } from "react";
 import { useEngineState } from "../../engine/index.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { useCurrentDialog, useDialogs } from "./DialogsProvider.tsx";
+import { useExportTypedCommands } from "./export/typed.ts";
 import { preloadAllowed, preloadable, preloadWhenIdle } from "./preload.ts";
 
 /*
@@ -80,6 +81,9 @@ const KeyboardShortcutsDialog = preloadable(() =>
 const AboutDialog = preloadable(() =>
   import("./help/AboutDialog.tsx").then((m) => ({ default: m.AboutDialog })),
 );
+const ExportDialog = preloadable(() =>
+  import("./export/ExportDialog.tsx").then((m) => ({ default: m.ExportDialog })),
+);
 const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
@@ -110,12 +114,15 @@ const PRELOAD = [
   KeyboardShortcutsDialog,
   AboutDialog,
   CommandReferenceDialog,
+  ExportDialog,
 ];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
   const { close } = useDialogs();
+  // EXPORT, PLOT and PREVIEW typed at `Command:` open the Export dialog too.
+  useExportTypedCommands();
   const engineReady = useEngineState((s) => s.status === "ready");
   useEffect(() => {
     if (!engineReady || !import.meta.env.PROD || !preloadAllowed()) return;
@@ -155,6 +162,7 @@ export function DialogHost() {
         {request.kind === "shortcuts" ? <KeyboardShortcutsDialog.Component onClose={close} /> : null}
         {request.kind === "about" ? <AboutDialog.Component onClose={close} /> : null}
         {request.kind === "commandReference" ? <CommandReferenceDialog.Component onClose={close} /> : null}
+        {request.kind === "export" ? <ExportDialog.Component onClose={close} tab={tab} /> : null}
       </Suspense>
     </ErrorBoundary>
   );

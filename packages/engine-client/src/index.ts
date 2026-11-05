@@ -20,7 +20,30 @@ export {
   type RegisterFontOptions,
   type Reply,
 } from "./client.ts";
-export { type CrashReason, EngineCrashed, EngineError, ProtocolMismatch, RequestAborted } from "./errors.ts";
+export {
+  type CrashReason,
+  EngineCrashed,
+  EngineError,
+  ExportError,
+  type ExportErrorCode,
+  ProtocolMismatch,
+  RequestAborted,
+} from "./errors.ts";
+// Exports run through `EngineClient.exportDrawing`; the exporter's helpers (`exportCommand`, …) are in
+// `exporter.ts` for tests and tools that import it directly.
+export type {
+  ExportArea,
+  ExportCommand,
+  ExporterOptions,
+  ExportFont,
+  ExportFormat,
+  ExportOptions,
+  ExportPhase,
+  ExportPoint,
+  ExportProgress,
+  ExportResult,
+  ExportSource,
+} from "./export.ts";
 export {
   BUNDLED_FONTS,
   chooseFont,

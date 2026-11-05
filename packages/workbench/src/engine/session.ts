@@ -108,6 +108,7 @@ export class EngineSession {
   #unsubscribe: Array<() => void> = [];
   #queue: Promise<unknown> = Promise.resolve();
   #commandLine: CommandLineControls | null = null;
+  #typedCommand: ((id: string) => boolean) | null = null;
   #dynamicInput: DynamicInputControls | null = null;
   #lastDirty: boolean | null = null;
   #lastRunning: string | null = null;
@@ -429,9 +430,36 @@ export class EngineSession {
     return next;
   }
 
+  /**
+   * Commands typed at `Command:` that the workbench answers with a dialog of its own (EXPORT opens the
+   * Export dialog, whose files are made in the export worker). Answers whether it took the command.
+   */
+  setTypedCommandHandler(handler: ((id: string) => boolean) | null): void {
+    this.#typedCommand = handler;
+  }
+
+  /** The command a word typed at `Command:` names (its id or an alias), if it is one. */
+  #typedCommandId(text: string): string | null {
+    const word = text.trim().toLowerCase();
+    if (word === "" || /\s/.test(word)) return null;
+    const info = this.store
+      .getState()
+      .commands.find((c) => c.id === word || c.aliases.some((a) => a.toLowerCase() === word));
+    return info?.id ?? null;
+  }
+
   /** Text typed at the command line (empty: Enter). Coordinates and keywords are parsed by the engine. */
   submit(text: string): Promise<void> {
     remember(this.store, text);
+    const handler = this.#typedCommand;
+    if (handler !== null && this.store.getState().running === null) {
+      const id = this.#typedCommandId(text);
+      if (id !== null && handler(id)) {
+        // The command line shows what was asked for, as the engine echoes typed commands.
+        pushHistory(this.store, [{ text: `Command: ${text.trim().toUpperCase()}`, kind: "engine" }]);
+        return Promise.resolve();
+      }
+    }
     return this.#enqueue(() => this.call("cmd.line", { text }));
   }
 

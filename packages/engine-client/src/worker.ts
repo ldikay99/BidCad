@@ -6,13 +6,18 @@
 // Before the engine can talk, this module reports how far startup got with `boot` messages (see
 // `BootMessage` in `startup.ts`): the main thread shows the phase and resets its startup deadline on
 // each one, so a slow start on a busy machine is told apart from a worker that stopped answering.
-import init, { startWorker } from "#wasm";
+//
+// The same module is the export worker (`init` with `role: "export"`, see `export.ts`): it loads the
+// same wasm (already in the browser's cache) and answers export requests with the engine's `Exporter`
+// instead of starting the editing engine, so exports never need a second script or binary.
+import init, { Exporter, startWorker } from "#wasm";
+import { startExportLoop } from "./exportWorker.ts";
 import type { BootMessage, BootPhase } from "./startup.ts";
 
 /** The parts of `DedicatedWorkerGlobalScope` this module uses (no WebWorker lib in this package). */
 interface Scope {
   onmessage: ((e: MessageEvent) => void) | null;
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
   dispatchEvent(event: Event): boolean;
 }
 
@@ -25,7 +30,7 @@ function report(phase: BootPhase): void {
   scope.postMessage(message);
 }
 
-function isInit(data: unknown): data is { type: "init"; wasmUrl?: string } {
+function isInit(data: unknown): data is { type: "init"; wasmUrl?: string; role?: "engine" | "export" } {
   return typeof data === "object" && data !== null && (data as { type?: unknown }).type === "init";
 }
 
@@ -36,7 +41,7 @@ function isInit(data: unknown): data is { type: "init"; wasmUrl?: string } {
  */
 const HEARTBEAT_MS = 2_000;
 
-async function boot(wasmUrl: string | undefined): Promise<void> {
+async function boot(wasmUrl: string | undefined, role: "engine" | "export"): Promise<void> {
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   try {
     report("wasm");
@@ -44,6 +49,11 @@ async function boot(wasmUrl: string | undefined): Promise<void> {
     await init({ module_or_path: wasmUrl ?? new URL("../wasm/bidcad_wasm_bg.wasm", import.meta.url).href });
     clearInterval(heartbeat);
     report("engine");
+    if (role === "export") {
+      // Replaces `onmessage`, posts `ready` and answers what arrived meanwhile.
+      startExportLoop(scope, new Exporter(), early.splice(0));
+      return;
+    }
     // Replaces `onmessage` and posts `ready`.
     startWorker();
     for (const data of early.splice(0)) {
@@ -59,7 +69,7 @@ scope.onmessage = (e: MessageEvent) => {
   if (isInit(e.data)) {
     if (!booting) {
       booting = true;
-      void boot(e.data.wasmUrl);
+      void boot(e.data.wasmUrl, e.data.role === "export" ? "export" : "engine");
     }
     return;
   }

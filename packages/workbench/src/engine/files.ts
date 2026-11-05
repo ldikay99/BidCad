@@ -94,9 +94,31 @@ export function fileKind(name: string): "dxf" | "dwg" | null {
   return null;
 }
 
+/** The MIME type of a file by its extension (drawings, exports; anything else is plain bytes). */
+export function mimeOf(name: string): string {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  switch (ext) {
+    case "dxf":
+      return DXF_MIME;
+    case "pdf":
+      return "application/pdf";
+    case "png":
+      return "image/png";
+    case "svg":
+      return "image/svg+xml";
+    default:
+      return "application/octet-stream";
+  }
+}
+
 /** Downloads bytes as a file (the fallback where the browser cannot write files). */
 export function downloadFile(bytes: ArrayBuffer, name: string, parent: HTMLElement = document.body): void {
-  const url = URL.createObjectURL(new Blob([bytes], { type: DXF_MIME }));
+  downloadBlob(new Blob([bytes], { type: mimeOf(name) }), name, parent);
+}
+
+/** Downloads a file the workbench made (an export) under `name`. */
+export function downloadBlob(blob: Blob, name: string, parent: HTMLElement = document.body): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -452,8 +474,21 @@ export class FileActions {
     if (after && !after.dirty) await this.close(after.index);
   }
 
-  /** A file the engine delivered (the SAVE command typed at the command line). */
+  /** Downloads a file the workbench exported (PDF, PNG, SVG, DXF): never the drawing's own file. */
+  downloadExport(blob: Blob, name: string): void {
+    downloadBlob(blob, name, this.downloadParent ?? document.body);
+  }
+
+  /**
+   * A file the engine delivered: the SAVE command typed at the command line (the drawing), or a file a
+   * command made (EXPORT, PLOT with a file name), which is only downloaded and never replaces the drawing's
+   * own file or goes to the host as a drawing.
+   */
   async deliver(event: DeliverEvent): Promise<void> {
+    if (fileKind(event.name) === null) {
+      downloadFile(event.bytes, event.name, this.downloadParent ?? document.body);
+      return;
+    }
     if (!this.#session.localFiles) {
       try {
         await this.#session.host.saveDrawing({

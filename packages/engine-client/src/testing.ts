@@ -31,9 +31,21 @@ import type {
   RecoveredEvent,
   Reply,
 } from "./client.ts";
-import { EngineError } from "./errors.ts";
+import { EngineError, ExportError } from "./errors.ts";
+import type { ExportOptions, ExportProgress } from "./export.ts";
+import { EXPORT_MIME, exportCommand, exportFileName } from "./exporter.ts";
 import { fontNameKey } from "./fonts.ts";
 import type { StartupPhase, StartupStatus } from "./startup.ts";
+
+/** A fake export's file contents, or the error to reject with. */
+type FakeExportAnswer = string | Uint8Array<ArrayBuffer> | ExportError | undefined;
+
+/** What a fake export answers: the file's contents (`undefined`: a default), or an error to reject with. */
+export type FakeExportHandler = (
+  options: ExportOptions,
+  progress: (p: ExportProgress) => void,
+  signal: AbortSignal | undefined,
+) => FakeExportAnswer | Promise<FakeExportAnswer>;
 
 /** What a handler answers: a result, a partial delta, a file, or an engine error. */
 export interface FakeAnswer<M extends Method> {
@@ -112,6 +124,13 @@ export interface FakeEngine extends EngineApi {
   emitCrash(event: CrashEvent): void;
   emitRecovered(event: RecoveredEvent): void;
   emitDeliver(event: DeliverEvent): void;
+  /** Every `exportDrawing` call's options, in order. */
+  readonly exports: readonly ExportOptions[];
+  /**
+   * Answer `exportDrawing` with `handler` from now on: the file's contents (default `fake <format>`), or an
+   * `ExportError` to reject with; it may return a promise (a slow export) and report progress.
+   */
+  handleExport(handler: FakeExportHandler): void;
   /** The drafting toggles the next `settings.get` reports. */
   setDrafting(drafting: Partial<DraftingSettings>): void;
   /** Move the startup status to `phase` (and tell `onStartup` listeners). */
@@ -185,6 +204,11 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const extHandlers = new Map<ExtMethod, FakeExtHandler<ExtMethod>>();
   const registered = new Set<string>((options.fonts ?? []).map(fontNameKey));
   const files = new Map<string, ArrayBuffer>();
+  const exports: ExportOptions[] = [];
+  let exportHandler: FakeExportHandler = (_options, progress) => {
+    progress({ phase: "rendering", fraction: 0.5 });
+    return undefined;
+  };
   let fontNeeds: FontNeeds = { families: [], scripts: [], truncated: false, ...options.fontNeeds };
   let gpu: GpuStatus | null = null;
   const frames = new Set<(s: FrameStats) => void>();
@@ -452,6 +476,28 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       ext("vfs.list", dir === undefined ? { recursive } : { dir, recursive }),
     vfsRemove: (path) => ext("vfs.remove", { path }),
     vfsMkdir: (path) => ext("vfs.mkdir", { path }),
+    exports,
+    exportDrawing(options, onProgress, signal) {
+      exports.push(options);
+      if (signal?.aborted) return Promise.reject(new ExportError("aborted", "The export was cancelled."));
+      const layout = options.layout ?? "Model";
+      const answer = exportHandler(options, (p) => onProgress?.(p), signal);
+      return Promise.resolve(answer).then((r) => {
+        if (signal?.aborted) throw new ExportError("aborted", "The export was cancelled.");
+        if (r instanceof ExportError) throw r;
+        const mime = EXPORT_MIME[options.format];
+        return {
+          blob: new Blob([r ?? `fake ${options.format}`], { type: mime }),
+          name: options.name ?? exportFileName("Drawing", options.format),
+          mime,
+          layout: options.format === "dxf" ? "" : layout,
+          command: exportCommand(options, layout),
+        };
+      });
+    },
+    handleExport(handler) {
+      exportHandler = handler;
+    },
     callsOf: (method) => calls.filter((c) => c.method === method),
     handle(method, handler) {
       handlers.set(method, handler as unknown as FakeHandler<Method>);

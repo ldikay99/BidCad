@@ -9,10 +9,15 @@
 //!
 //! The engine is I/O-agnostic: [`hooks::install`] gives it file formats, plotting, the DXF
 //! entity codec and file delivery before the first session exists.
+//!
+//! The same module also serves the export worker ([`export`], the `Exporter` class): a second
+//! instance that makes DXF, SVG, PDF and PNG files from a snapshot of the drawing while the editing
+//! engine keeps answering.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+pub mod export;
 mod ext;
 mod facade;
 pub mod fonts;
@@ -22,7 +27,11 @@ pub mod render;
 #[cfg(target_arch = "wasm32")]
 mod bindings;
 #[cfg(target_arch = "wasm32")]
+mod export_bindings;
+#[cfg(target_arch = "wasm32")]
 pub use bindings::{Engine, start_worker};
+#[cfg(target_arch = "wasm32")]
+pub use export_bindings::Exporter;
 
 pub use facade::{Facade, Outcome};
 #[cfg(target_arch = "wasm32")]

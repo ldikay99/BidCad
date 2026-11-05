@@ -72,8 +72,9 @@ fn worker_scope() -> Option<DedicatedWorkerGlobalScope> {
 
 static PANIC_HOOK: Once = Once::new();
 
-/// Log panics to the console and tell the main thread before the instance traps.
-fn install_panic_hook() {
+/// Log panics to the console and tell the main thread before the instance traps (the engine
+/// worker and the export worker alike).
+pub(crate) fn install_panic_hook() {
     PANIC_HOOK.call_once(|| {
         std::panic::set_hook(Box::new(|info| {
             console_error_panic_hook::hook(info);

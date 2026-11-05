@@ -265,7 +265,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 │  │ pointer/keyboard capture│   StateDelta  │  OffscreenCanvas ◀──────┼─┼── <canvas> transferred once
 │  └─────────────────────────┘               └─────────────────────────┘ │
 │            │                               ┌─────────────────────────┐ │
-│            │                               │ Export Worker (WASM -Oz)│ │ PDF/PNG/SVG of big drawings
+│            │                               │ Export Worker (2nd inst)│ │ PDF/PNG/SVG of big drawings
 │            │                               └─────────────────────────┘ │
 │            │ IndexedDB journal (autosave, recovery) · Cache Storage (PWA)│
 └────────────┼───────────────────────────────────────────────────────────┘

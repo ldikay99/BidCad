@@ -144,9 +144,11 @@ describe("quick access toolbar", () => {
     await userEvent.click(quick().getByRole("button", { name: "New" }));
     await waitFor(() => expect(newCalls(engine)).toEqual([{ locale: expect.stringMatching(/^en/) }]));
     await userEvent.click(quick().getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }]));
+    // Plot opens the Plot dialog (its file is made in the export worker), not the command's JSON form.
     await userEvent.click(quick().getByRole("button", { name: "Plot" }));
-    // A command without prompts starts as if typed too, so the engine reports what it did.
-    await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }, { name: "plot" }]));
+    expect(await findDialog("Plot")).toBeTruthy();
+    expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }]);
     // Only New ran as the engine's JSON form (see above); nothing else went through it.
     expect((paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id)).toEqual(["new"]);
   });

@@ -53,3 +53,31 @@ export class ProtocolMismatch extends Error {
 }
 
 export type CrashReason = "error" | "messageerror" | "panic" | "watchdog" | "terminated" | "startup";
+
+export type ExportErrorCode =
+  /** The caller cancelled (its `AbortSignal`); the export worker was stopped. */
+  | "aborted"
+  /** The options were refused (the engine says why in the message). */
+  | "bad-params"
+  /** No drawing is open. */
+  | "no-drawing"
+  /** The drawing or the file is larger than the browser can make. */
+  | "too-large"
+  /** The export worker stopped (a crash, or it could not start). */
+  | "crashed"
+  /** Anything else (the message says what). */
+  | "failed";
+
+/** An export that did not produce a file. */
+export class ExportError extends Error {
+  override readonly name = "ExportError";
+  readonly code: ExportErrorCode;
+  /** The engine's own error, when it refused the export. */
+  readonly info: ErrorInfo | null;
+
+  constructor(code: ExportErrorCode, message: string, info: ErrorInfo | null = null) {
+    super(message);
+    this.code = code;
+    this.info = info;
+  }
+}

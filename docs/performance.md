@@ -208,6 +208,58 @@ both are recorded as the new baselines. In the same run the open stayed within n
 up by a similar 10 %: 1722 ms against 1569 ms), pan and zoom frames stayed under 1 ms at the 95th percentile,
 and `memory.wasm.large.bytes` was unchanged (576.63 MB).
 
+## Exports (export worker)
+
+DXF, SVG, PDF and PNG exports in the browser (`exportDrawing` in `packages/engine-client/src/export.ts`,
+the Export dialog, EXPORT / PLOT / PREVIEW) are made in a second worker so a large export never blocks
+editing:
+
+1. The editing engine writes the drawings as DXF (`doc.snapshot`). This is the **only step on the editing
+   worker**; its cost is a DXF write of the drawing (no rendering).
+2. The snapshot buffer is **moved** (transferred) to the export worker; the export worker gets a view of the
+   active drawing's part of it, so the bytes are never copied on the way.
+3. The export worker reads the snapshot into its own engine session and runs the engine's own commands
+   (`exportpdf`, `plot` with `output: png | svg`; DXF written at the version asked for). The file comes back as a
+   transferred buffer and becomes a `Blob`.
+4. Cancel terminates the export worker (the work stops at once). After 30 s without an export the worker is
+   closed too, so a large drawing's wasm memory (its high-water mark: wasm memory never shrinks) goes back to the
+   system instead of staying next to the editing engine's.
+
+**Same module, not an `-Oz` build.** The export worker is the engine worker module started with
+`init { role: "export" }`: the same script chunk and the same wasm file. A separate size-optimised (`-Oz`) module
+was considered and not built: an export needs the engine (its `plot`/`exportpdf` commands, so a file made in the
+browser is the file MCP, the CLI and `cmd.execute` make), the file formats and the CPU renderer, which is nearly
+the whole module; only the GPU renderer could be left out, and that needs feature gates through the renderer
+and facade modules. A second module would be **an additional download** of several megabytes on the first export
+and a second wasm build in every gate, and `-Oz` code runs slower than the `-O3` engine on exactly the large
+plots the worker exists for. Reusing the module costs nothing to download (the browser has it cached), adds a
+few hundred bytes to the worker chunk (the export message loop, `size.js.worker.gzip`) and no wasm
+(`size.wasm.*`); the export worker's compile is served by the browser's compiled-code cache after the first
+start. The rest of the JavaScript: the Export dialog is its own lazy chunk (4.3 KB gzip) and the exporter's
+client side about 2.5 KB gzip in the engine client's chunk. Loading the exporter lazily was tried and costs more
+in total (the modules it shares with the engine client become a chunk of their own). With it,
+`size.js.total.gzip` measures 439.9 KB of its 440 KB budget on the gate's development-engine build: the next
+JavaScript added anywhere needs savings first.
+
+Measured on the 20 MB drawing of `perf/gen-dxf.ts` (230k entities) with the development engine through the
+e2e spec `e2e/specs/export.spec.ts` (`a large drawing stays editable…`):
+
+| Step (2026-11-05, development engine) | Value | Load (1 / 5 / 15 min) | Verdict |
+|---|---:|---:|---|
+| Export pressed to the snapshot in the export worker (editing worker writes the DXF, export worker starts) | 3454 ms | 8.27 / 6.78 / 5.87 | SKIP-LOADED |
+| LINE typed while the PDF is being made: typing to the segment committed | 5409 ms | 8.27 / 6.78 / 5.87 | SKIP-LOADED |
+| Export pressed to the PDF downloaded | 18893 ms | 8.27 / 6.78 / 5.87 | SKIP-LOADED |
+
+The LINE committed before the PDF was ready in every run (the spec asserts it), so editing is not blocked by
+the export; the absolute numbers come from the unoptimised development engine on a machine loaded by another
+build and are not a baseline. Record them with the release engine on a quiet machine (load5 below 4).
+
+Not yet in `perf/budgets.json`: timing budgets need a producer in the performance suite (`e2e/perf/`), which
+belongs to the performance engineer. The metrics to add there are `export.large.snapshot.ms` (Export pressed to
+the snapshot in the export worker: the time the editing worker is busy), `export.large.pdf.ms` (Export pressed
+to the PDF downloaded) and `export.large.line.ms` (a LINE typed while the export runs: Enter to the segment
+committed); none of them may change `cmd.line.frame.ms`.
+
 ## Findings
 
 Ranked by their effect on what a person feels.

@@ -1,5 +1,6 @@
 import {
   type Committed,
+  type DocSummary,
   type ErrorInfo,
   type ExtMethod,
   type ExtRequest,
@@ -17,7 +18,16 @@ import {
   type StateDelta,
   type WorkerMessage,
 } from "@bidcad/protocol";
-import { type CrashReason, EngineCrashed, EngineError, ProtocolMismatch, RequestAborted } from "./errors.ts";
+import {
+  type CrashReason,
+  EngineCrashed,
+  EngineError,
+  ExportError,
+  ProtocolMismatch,
+  RequestAborted,
+} from "./errors.ts";
+import type { ExportFont, ExportOptions, ExportProgress, ExportResult, ExportSource } from "./export.ts";
+import { DrawingExporter } from "./exporter.ts";
 import { claimInstance, defaultInstanceBase, type InstanceClaim } from "./instance.ts";
 import {
   indexedDbJournal,
@@ -264,6 +274,14 @@ export class EngineClient {
   readonly #frames = new Set<Listener<FrameStats>>();
   readonly #gpus = new Set<Listener<GpuStatus>>();
 
+  // Exports (see `export.ts`).
+  #exporter: DrawingExporter | null = null;
+
+  /** The fonts registered so far, to register in the export worker too (by name). */
+  readonly #fonts = new Map<string, ExportFont>();
+  #docs: readonly DocSummary[] = [];
+  #activeDoc: number | null = null;
+
   /** Whether the browser granted persistent storage for the journal. */
   readonly storagePersisted: Promise<boolean>;
 
@@ -373,6 +391,7 @@ export class EngineClient {
   /** Stop the engine for good. */
   terminate(): void {
     this.#closed = true;
+    this.#exporter?.terminate();
     this.#kill(new EngineCrashed("terminated", "The engine was shut down."));
     this.#journal?.close();
     this.#claim?.release();
@@ -429,10 +448,15 @@ export class EngineClient {
             ? { kind: "font", name, aliases, url: options.url }
             : { kind: "font", name, aliases, bytes: bytes.slice(0) };
       }
-      return this.#send("fonts.register", { name, aliases }, { bytes }, entry).then((r) => ({
-        ...r,
-        value: r.value as ExtResults["fonts.register"],
-      }));
+      // The export worker registers the same fonts (from the URL again, else from a copy).
+      const record: ExportFont =
+        options.url !== undefined
+          ? { name, aliases, url: options.url }
+          : { name, aliases, bytes: bytes.slice(0) };
+      return this.#send("fonts.register", { name, aliases }, { bytes }, entry).then((r) => {
+        this.#fonts.set(name, record);
+        return { ...r, value: r.value as ExtResults["fonts.register"] };
+      });
     });
   }
   /** What the open drawings' text needs that no registered font provides (`fonts.needs`). */
@@ -456,6 +480,43 @@ export class EngineClient {
   }
   vfsMkdir(path: string) {
     return this.ext("vfs.mkdir", { path });
+  }
+
+  /**
+   * Export the active drawing as DXF, SVG, PDF or PNG (see `ExportOptions`). The file is made in the export
+   * worker (a second engine instance), so the editing engine stays responsive however long it takes: only
+   * the snapshot of the drawing is written here. `onProgress` follows the phases; aborting `signal` stops
+   * the export worker at once. Rejects with `ExportError`.
+   */
+  exportDrawing(
+    options: ExportOptions,
+    onProgress?: (p: ExportProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<ExportResult> {
+    if (this.#closed) return Promise.reject(new ExportError("aborted", "The engine was shut down."));
+    // The export worker itself starts on the first export. (The exporter's few kilobytes stay in this chunk: a
+    // lazily loaded one costs more in total, as the modules it shares with this one become a chunk of their own.)
+    this.#exporter ??= new DrawingExporter(this.#exportSource(), {
+      ...(this.#options.workerUrl !== undefined ? { workerUrl: this.#options.workerUrl } : {}),
+      ...(this.#options.wasmUrl !== undefined ? { wasmUrl: this.#options.wasmUrl } : {}),
+    });
+    return this.#exporter.exportDrawing(options, onProgress, signal);
+  }
+
+  #exportSource(): ExportSource {
+    const active = () => this.#docs.find((d) => d.index === this.#activeDoc);
+    return {
+      snapshot: () => this.call("doc.snapshot"),
+      view: async () => (await this.call("view.get")).value,
+      get currentLayout() {
+        const doc = active();
+        return doc === undefined ? undefined : doc.layout;
+      },
+      get currentTitle() {
+        return active()?.title;
+      },
+      fonts: () => [...this.#fonts.values()],
+    };
   }
 
   /** Test builds only: trap the engine on purpose. */
@@ -721,6 +782,9 @@ export class EngineClient {
   }
 
   #applyDelta(delta: StateDelta): void {
+    // What exports need to know: the active drawing, its title and the layout it shows.
+    if (delta.docs !== undefined) this.#docs = delta.docs;
+    if (delta.activeDoc !== undefined) this.#activeDoc = delta.activeDoc;
     emit(this.#deltas, delta);
   }
 
@@ -1027,6 +1091,7 @@ export type EngineApi = Pick<
   | "vfsList"
   | "vfsRemove"
   | "vfsMkdir"
+  | "exportDrawing"
 >;
 
 /** Start the engine worker. */
