@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 11:05 -05 — Merge W7 and Q.19b; three-browser gate green; push
+- **What:** W7 (1d7358a): CECOLOR_RGB always answers (null without a true colour), setvar CECOLOR clears a stale CECOLOR_RGB, properties reports the current true colour; model-space PREVIEW follows the model page setup; plotters read the model page's device and keep its paper; layouts accept one-off plot areas in exports; the service worker never fails a request it could serve from the network (cache read/write failures fall back, writes in waitUntil); new CSP export spec found that modal dialogs inject inline styles (follow-up agent dispatched). Q.19b (577bc85): per-layer invalidation (layer toggle 650 -> 7 ms), progressive first open in 40 ms slices (longest worker task 721 -> 43 ms, first frame earlier, total unchanged), layout-viewport content in parts; new perf rows (baselines to record on a quiet machine). Orchestrator test fixes: fakes answer CECOLOR_RGB as the engine (24f5e17), WebKit print route in plot.spec (80dc39b). wasm-opt capped to 2 threads in the gate after it took ~4.5 cores.
+- **Files:** see commits
+- **Agents / models:** wasm-bridge-engineer (opus) W7; gpu-renderer-engineer (opus) Q.19b; frontend-engineer (sonnet) CSP-clean UI and wasm-bridge-engineer (opus) wasm size running
+- **Tests / gate:** three-browser gate 09:45-11:02 (load 9-20): nextest 2269/2269, Vitest i18n 63, ui-kit 390, engine-client 68, workbench 1078, web 52, release wasm 12.68 MB raw / 4.96 MB gzip (budget 5.00) / 3.42 MB brotli, Playwright 678 passed / 89 skipped / 1 failed (WebKit print spec expected the frame route; spec fixed, passes in all three browsers). GitHub rejected two pushes with a server-side 'fatal error in commit_refs_rules'; the third succeeded.
+- **Commit / push:** pushed main to origin
+- **Cleanup:** W7 and Q.19b worktrees and branches removed.
+- **Next:** Merge the CSP-clean UI and the wasm size work; record perf baselines on a quiet machine; P5.7 remaining dialogs; P6.4 fonts/SHX; P9.8 content library.
+
 ### 2026-11-05 08:50 -05 — Merge W6 (69 command gaps) and P5.7c (print wiring, real printing); gates green; push
 - **What:** W6 (5fe1321): every command started without parameters asks for what it needs (ask.rs question types: number, text-or-keyword, yes/no, cell pick, JSON, conditional questions), EngineError::Refused for plain-English state refusals (ErrorCode::Disabled on the JSON side), sentence-style BadParams shown as written, bad answers re-asked in plain words, typed open works with no drawing; registry walk KNOWN_GAPS empty, examples for 3 more commands; menu walk gap list emptied (3c2c8a8). P5.7c (08b34fd): Page Setup Manager with named setups (new/replace/apply/rename/delete/import), Model space setup, plot areas with window pick, upside-down; Plot dialog one-off plot style table/transparency/plotter/centre/offset; real printing via a hidden same-origin frame with tab and download fallbacks; plot style tables assignable per layout, copy/rename, go to index colour; current-colour read without refused calls in the common cases.
 - **Files:** see commits
