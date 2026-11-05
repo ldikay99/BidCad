@@ -103,12 +103,12 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [x] P5.6 Dialogs batch B (Hatch, Blocks, BATTMAN, Attributes, MText editor, Table, MLeader style, Quick Properties) — `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus) · done 2026-10-22
 - [~] P5.7 Dialogs batch C (Page Setup, Plot, Plot styles, Parameters, Constraints, Aliases, QuickCalc, Xrefs, Views) — `frontend-engineer` (sonnet) · aliases/shortcuts/QSELECT/FIND done; page setup, plot, plot styles, parameters, constraints, QuickCalc, xrefs, views pending · page setup, plot and plot style managers done; parameters, constraints, QuickCalc, xrefs and views dialogs pending
 - [x] P5.8 Keyboard shortcut system — `cad-interaction-engineer` (opus) · done 2026-10-22
-- [ ] P5.9 Registry-walking command parity test — `test-engineer` (sonnet)
+- [x] P5.9 Registry-walking command parity test — `test-engineer` (sonnet) · done 2026-11-05 · 69 known gaps being fixed in W6
 
 ## Phase 6 — Files, output, fonts, offline
 - [x] P6.1 In-browser DXF/SVG/PDF/PNG in export worker — `file-formats-engineer` (opus) · done 2026-11-05 · follow-ups: export timings on a quiet machine into perf budgets; EXPORT version/binary params and real MIME types in the engine; xrefs/plotter configs not passed to the export worker
 - [ ] P6.2 DWG via server conversion — `file-formats-engineer` (opus) + `backend-engineer` (sonnet)
-- [ ] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus)
+- [x] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus) · done 2026-11-05 · named page setups done in P6.3b; UI wiring and real printing in P5.7c
 - [ ] P6.4 Local fonts, user font upload, SHX reader — `file-formats-engineer` (opus)
 - [x] P6.5 PWA (offline shell, install, file handling, background sync) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [-] P6.6 (paused until the end of the project, owner 2026-11-04) Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku) · part 1 (translation memory) merged; part 2 = catalogs per language when UI strings stabilize
