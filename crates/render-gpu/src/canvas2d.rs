@@ -278,10 +278,12 @@ mod web {
     use wasm_bindgen::{JsCast, JsValue};
     use web_sys::{CanvasWindingRule, OffscreenCanvas, OffscreenCanvasRenderingContext2d, Path2d};
 
+    use std::collections::HashMap;
+
     use super::{Group, Shape, affine, apply, css, dash_pattern, plan, unit};
     use crate::RenderError;
     use crate::gpu::{GpuInfo, Presented};
-    use crate::scene::{DRAW_ORDER, LAYERS, LayerDraw, Scene};
+    use crate::scene::{DRAW_ORDER, LAYER_DRAWING, LAYERS, LayerDraw, Scene};
     use crate::view::Stencil;
 
     /// The backend name the `gpu` event reports for this renderer.
@@ -317,6 +319,10 @@ mod web {
         ctx: OffscreenCanvasRenderingContext2d,
         canvas: OffscreenCanvas,
         layers: Vec<Option<Built>>,
+        /// The drawing layer's pieces (their own draw-order groups) and, for the shown order,
+        /// the members of each merged group.
+        pieces: HashMap<u64, Vec<BuiltGroup>>,
+        drawing: Option<(u64, Vec<Vec<(u64, usize)>>)>,
         pub info: GpuInfo,
     }
 
@@ -365,7 +371,7 @@ mod web {
             let mut layers = Vec::with_capacity(LAYERS);
             layers.resize_with(LAYERS, || None);
             let info = GpuInfo { backend: BACKEND, adapter: "Canvas 2D".into(), format: "rgba8unorm".into(), samples: 1 };
-            Ok(Canvas2d { ctx, canvas: canvas.clone(), layers, info })
+            Ok(Canvas2d { ctx, canvas: canvas.clone(), layers, pieces: HashMap::new(), drawing: None, info })
         }
 
         /// Draw the prepared `scene` (building the paths of what it changed).
@@ -374,6 +380,10 @@ mod web {
             let mut bytes = 0u64;
             for i in 0..LAYERS {
                 if !scene.pending.get(i).copied().unwrap_or(false) {
+                    continue;
+                }
+                if i == LAYER_DRAWING {
+                    bytes += self.build_drawing(scene);
                     continue;
                 }
                 let (Some(mesh), Some(key)) = (scene.meshes.get(i), scene.keys.get(i).copied().flatten()) else { continue };
@@ -397,6 +407,20 @@ mod web {
             // stencil's invert does).
             let mut mask: Option<([f64; 6], Path2d)> = None;
             for &i in &DRAW_ORDER {
+                if i == LAYER_DRAWING {
+                    if let (Some(d), Some((key, groups))) = (scene.draws.get(i), &self.drawing)
+                        && d.visible
+                        && scene.keys.get(i).copied().flatten() == Some(*key)
+                    {
+                        ctx.save();
+                        if self.clip(d, mask.as_ref()) {
+                            let pieces = &self.pieces;
+                            draw_layer(ctx, groups.iter().map(|g| g.iter().filter_map(|(k, j)| pieces.get(k).and_then(|p| p.get(*j)))), d);
+                        }
+                        ctx.restore();
+                    }
+                    continue;
+                }
                 let (Some(d), Some(Some(built)), Some(k)) = (scene.draws.get(i), self.layers.get(i), scene.keys.get(i)) else { continue };
                 if !d.visible || Some(built.key) != *k {
                     continue;
@@ -407,7 +431,7 @@ mod web {
                 }
                 ctx.save();
                 if self.clip(d, mask.as_ref()) {
-                    draw_layer(ctx, built, d);
+                    draw_layer(ctx, built.groups.iter().map(std::iter::once), d);
                 }
                 ctx.restore();
             }
@@ -416,6 +440,21 @@ mod web {
             scene.stats.encode_ms = t2 - t1;
             scene.stats.upload_bytes = bytes;
             Ok(Presented::Frame)
+        }
+
+        /// Build the paths of the drawing's new pieces, drop the ones the scene dropped, and merge
+        /// the shown pieces' draw-order groups.
+        fn build_drawing(&mut self, scene: &mut Scene) -> u64 {
+            let mut bytes = 0u64;
+            for (key, piece) in scene.drawing.pieces.iter().filter(|(_, p)| p.pending) {
+                bytes += piece.mesh.byte_len() as u64;
+                self.pieces.insert(*key, build(plan(&piece.mesh)));
+            }
+            self.pieces.retain(|k, _| scene.drawing.pieces.contains_key(k));
+            let groups = crate::drawing::merge_groups(scene.drawing.order.iter().map(|k| (*k, self.pieces.get(k).map_or(0, Vec::len))));
+            self.drawing = Some((scene.drawing.generation, groups));
+            scene.uploaded(LAYER_DRAWING);
+            bytes
         }
 
         /// Clip to the layer's scissor rectangle and, inside a viewport, to the mask. False when
@@ -451,7 +490,12 @@ mod web {
         Some(p)
     }
 
-    fn draw_layer(ctx: &OffscreenCanvasRenderingContext2d, built: &Built, d: &LayerDraw) {
+    /// Draw a layer's draw-order groups: each group's fills, then hairlines, wide lines and point
+    /// markers of all its members (one member per group, except the drawing's merged pieces).
+    fn draw_layer<'a, M>(ctx: &OffscreenCanvasRenderingContext2d, groups: impl Iterator<Item = M>, d: &LayerDraw)
+    where
+        M: Iterator<Item = &'a BuiltGroup> + Clone,
+    {
         let t = affine(&d.uniform);
         let k = unit(&t);
         if k == 0.0 || ctx.set_transform(t[0], t[1], t[2], t[3], t[4], t[5]).is_err() {
@@ -461,36 +505,38 @@ mod web {
         let dash = dash_pattern(&d.uniform, k).map(|[on, off]| js_sys::Array::of2(&JsValue::from_f64(on), &JsValue::from_f64(off)));
         let solid = js_sys::Array::new();
         ctx.set_line_join("miter");
-        for g in &built.groups {
-            for f in &g.fills {
-                ctx.set_fill_style_str(&f.style);
-                ctx.fill_with_path_2d(&f.path);
+        for members in groups {
+            for g in members.clone() {
+                for f in &g.fills {
+                    ctx.set_fill_style_str(&f.style);
+                    ctx.fill_with_path_2d(&f.path);
+                }
             }
-            if !g.lines.is_empty() {
+            if members.clone().any(|g| !g.lines.is_empty()) {
                 // One device pixel whatever the zoom, as the GPU's line primitives.
                 ctx.set_line_width(1.0 / k);
                 ctx.set_line_cap("butt");
                 let _ = ctx.set_line_dash(&solid);
-                for s in &g.lines {
+                for s in members.clone().flat_map(|g| &g.lines) {
                     ctx.set_stroke_style_str(&s.style);
                     ctx.stroke_with_path(&s.path);
                 }
             }
-            if !g.wide.is_empty() {
+            if members.clone().any(|g| !g.wide.is_empty()) {
                 ctx.set_line_cap("square");
                 let _ = ctx.set_line_dash(dash.as_ref().map_or(&solid, |a| a));
-                for s in &g.wide {
+                for s in members.clone().flat_map(|g| &g.wide) {
                     ctx.set_line_width(f64::from(s.width) * ppp / k);
                     ctx.set_stroke_style_str(&s.style);
                     ctx.stroke_with_path(&s.path);
                 }
             }
-            if !g.dots.is_empty() {
+            if members.clone().any(|g| !g.dots.is_empty()) {
                 // Squares of a fixed size on screen: placed in device pixels.
                 if ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).is_err() {
                     return;
                 }
-                for dots in &g.dots {
+                for dots in members.clone().flat_map(|g| &g.dots) {
                     let side = f64::from(dots.width) * ppp;
                     ctx.set_fill_style_str(&dots.style);
                     for &p in &dots.at {

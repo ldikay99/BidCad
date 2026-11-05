@@ -158,18 +158,69 @@ drawing meets the 3 s goal on this machine with little margin, and the rows whos
 baseline is hundreds of milliseconds (`cmd.line.frame.ms`, `zoom.rest.longestTask.ms`) are the work left:
 see the findings below.
 
+## Display-list rebuilds
+
+The drawing's display list is kept per entity-store chunk (`crates/render-gpu/src/drawing.rs`). The engine's
+`EntityStore` holds entities in copy-on-write chunks of up to 1024: an edit gives the chunks it touched a new
+identity and leaves the others shared with the drawing the renderer holds, so
+
+- **an edit** re-tessellates only the parts of the chunks it changed, at once (an edit is never drawn late),
+  when nothing else a tessellation reads changed (`bidcad_render::same_context`: tables, styles, blocks, header
+  variables other than a command's input memory, hidden objects, the fonts). A layer, block or style change,
+  a new font, LWDISPLAY or TRANSPARENCYDISPLAY still rebuild everything at once, as before;
+- **a rebuild only the view asks for** (a new zoom band, the view leaving the built area, a vertex origin too
+  far from the view) starts once the view has rested 120 ms and is built a part at a time, each part's piece
+  meshed as soon as its parts are ready, within `SLICE_MS` (8 ms) per frame; the old list stays on screen,
+  moved and scaled by the uniform, until the new one is complete. An edit meanwhile updates the old list at
+  once and the background build keeps every part of an unchanged chunk. Zooming back cancels it.
+
+Parts are grouped into **pieces** (runs of about four chunks, boundaries chosen by the chunks' identities so
+an edit moves only the boundaries next to it); a piece is one mesh and one set of GPU buffers. The drawing
+layer draws its pieces in order with their wipeout breaks merged, which is exactly the mesh of the whole list
+(tests compare the bytes); the 2D canvas fallback merges the pieces' draw-order groups the same way.
+Highlights are built from the parts holding the selected handles (same bytes as from one list). The vertex
+origin of a list is kept across edits (an edit that grows the drawing no longer re-meshes everything) and
+replaced by a background rebuild once the view is more than 256 view heights away from it (at once beyond
+4096).
+
+Measured with `crates/render-gpu/benches/scene.rs` (criterion, native release build, one thread as in the
+worker: `RAYON_NUM_THREADS=1`), 100k mixed entities at zoom extents on a 1600x900 canvas, the earlier
+renderer measured with the same file:
+
+| Frame | Before | After | Load (1 min) |
+|---|---:|---:|---:|
+| First frame after an open (build and mesh everything) | 232.6 ms | 195.1 ms | 3.6 / 1.7 |
+| One LINE segment: the frame after `execute` | 225.9 ms | 2.5 ms | 3.6 / 1.7 |
+| Longest frame after a zoom band change once the view rests (the worker's longest task) | 218.9 ms | 9.8 ms | 3.6 / 1.7 |
+| Rest to the new list on screen | 213 ms (one frame) | 189 ms (about 22 frames) | 3.6 / 1.7 |
+
+Memory: each part's arrays are trimmed to size once built (one large list kept up to half its size as
+growth slack), every part keeps its chunk's handles (8 bytes per entity), and the handle-to-chunk index the
+highlights use (about 16 bytes per entity, built on the first highlight and then updated per changed chunk)
+replaces the per-list primitive index that was rebuilt after every edit. While a background rebuild runs the
+old and new lists coexist, as they did for the moment of a synchronous rebuild.
+
+In the browser (`scripts/perf.sh`, release engine, WebGPU, 20 MB / 230k-entity drawing, 2026-11-05, run
+started at load 3.50, measurements at 3.67-3.77): `cmd.line.frame.ms` went from 475.4 ms to **5.9 ms** and
+`zoom.rest.longestTask.ms` from 594.3 ms to **0 ms** (no worker task of 20 ms or more once the view rests);
+both are recorded as the new baselines. In the same run the open stayed within noise of its baseline
+(`open.large.frame.ms` 2301 ms against 2115 ms, with the engine's own reply, which this change does not touch,
+up by a similar 10 %: 1722 ms against 1569 ms), pan and zoom frames stayed under 1 ms at the 95th percentile,
+and `memory.wasm.large.bytes` was unchanged (576.63 MB).
+
 ## Findings
 
 Ranked by their effect on what a person feels.
 
-1. **Every edit rebuilds the whole drawing's display list, synchronously.** Drawing one LINE segment on the
-   230k-entity drawing takes about 0.5 s from Enter to the frame that shows it (the engine answers in 1-2 ms;
-   the rest is the display-list build over every entity inside one worker frame); the goal is one frame.
-   Fix: incremental rebuilds per `EntityStore` chunk keyed by its revision, and time slicing (plan §5.4;
-   `crates/render-gpu/src/scene.rs`, `ensure_list`).
-2. **A zoom band change rebuilds the whole list in one worker task.** Once the view rests after zooming,
-   the worker is busy for about 0.6 s (`zoom.rest.longestTask.ms`) and input waits. Fix: build it in the
-   background in slices and swap when done, keeping the scaled old list on screen.
+1. **Every edit rebuilt the whole drawing's display list, synchronously** (fixed by Q.19, see
+   [Display-list rebuilds](#display-list-rebuilds)). Drawing one LINE segment on the 230k-entity drawing took
+   about 0.5 s from Enter to the frame that shows it (the engine answers in 1-2 ms; the rest was the
+   display-list build over every entity inside one worker frame); the goal is one frame. An edit now
+   tessellates only the entity-store chunks it changed.
+2. **A zoom band change rebuilt the whole list in one worker task** (fixed by Q.19). Once the view rested
+   after zooming, the worker was busy for about 0.6 s (`zoom.rest.longestTask.ms`) and input waited. The new
+   list is now built in slices of about 8 ms per frame and swapped in when complete, the scaled old list on
+   screen meanwhile.
 3. **The crash-recovery snapshot right after an open can stall both threads for seconds.** After an open the
    client may ask the worker for `doc.snapshot` (serialising every drawing) and write it to IndexedDB; on
    the 230k drawing some loaded runs showed 1.7-3.8 s of main-thread long animation frames in

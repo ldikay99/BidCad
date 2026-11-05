@@ -20,6 +20,7 @@
 #![warn(clippy::indexing_slicing)]
 
 pub mod canvas2d;
+pub mod drawing;
 pub mod gpu;
 pub mod mesh;
 pub mod overlay;
@@ -50,5 +51,8 @@ pub enum RenderError {
     Lost,
 }
 
+#[cfg(test)]
+#[path = "drawing_tests.rs"]
+mod drawing_tests;
 #[cfg(test)]
 mod tests;

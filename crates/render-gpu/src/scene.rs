@@ -6,20 +6,24 @@
 //! working viewport) or when the view leaves the area it was built for; panning and zooming
 //! inside a band only change uniforms. A rebuild only the view asks for waits until the view
 //! has rested [`VIEW_SETTLE_MS`] (the old list keeps being drawn, scaled by the uniform), so a
-//! wheel zoom through many bands builds once, where it stops. An edit rebuilds at once.
+//! wheel zoom through many bands builds once, where it stops, and is then built a few
+//! entity-store chunks per frame ([`SLICE_MS`]) and swapped in when complete, so input and
+//! frames go on meanwhile. An edit rebuilds at once, but only the chunks it changed
+//! ([`crate::drawing`]).
 
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use bidcad_engine::doc::color::Rgb;
-use bidcad_engine::doc::{Entity, Handle, Space, Viewport};
+use bidcad_engine::doc::{Entity, Handle, Viewport};
 use bidcad_engine::geom::{Bounds2, Vec2};
 use bidcad_engine::render::clip::PolyClip;
-use bidcad_engine::render::{DPrim, DisplayList, Kind, Options};
+use bidcad_engine::render::{DisplayList, Options};
 use bidcad_engine::{DocState, Drag, Session};
 
+use crate::drawing::{self, BuildKey, DrawingPieces, HandleIndex, ListSet, Pending, Source};
 use crate::mesh::{self, MeshData};
 use crate::overlay::{self, GridSpec, GripState};
 use crate::theme::{Rgba, Theme};
@@ -83,6 +87,14 @@ pub const VIEW_SETTLE_MS: f64 = 120.0;
 /// How long the view inside the working viewport rests before its contents are rebuilt at the
 /// exact zoom.
 pub const VP_SETTLE_MS: f64 = 150.0;
+/// Time a frame may spend on a rebuild that only the view asked for (building parts and meshing
+/// pieces), in milliseconds: the rest of the frame is left to input and drawing.
+pub const SLICE_MS: f64 = 8.0;
+/// A vertex origin farther from the view centre than this many view heights is replaced (the
+/// f32 positions around the view lose precision): by a rebuild once the view rests, and beyond
+/// [`ORIGIN_HARD`] at once.
+pub const ORIGIN_SOFT: f64 = 256.0;
+pub const ORIGIN_HARD: f64 = 4096.0;
 /// Dash period of the dashed overlay layers, in points (6 on, 4 off).
 pub const OVERLAY_DASH: f32 = 8.0;
 /// Dash period of a dashed selection highlight, in points.
@@ -116,12 +128,17 @@ pub struct LayerDraw {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub frames: u64,
-    /// Display-list builds and the time of the last one.
+    /// Display lists installed (a full build, an edit's update or a finished background
+    /// rebuild) and the build time of the last frame that built any.
     pub list_builds: u64,
     pub build_ms: f64,
-    /// Drawing mesh builds and the time of the last one.
+    /// Entity-store chunks tessellated.
+    pub part_builds: u64,
+    /// Drawing mesh updates (frames that meshed pieces of the shown list) and the time of the
+    /// last one; pieces meshed (shown or for a list being built).
     pub mesh_builds: u64,
     pub mesh_ms: f64,
+    pub piece_meshes: u64,
     /// CPU time of the last prepared frame (overlays included), and of the last GPU encode,
     /// upload and submit.
     pub prepare_ms: f64,
@@ -131,28 +148,6 @@ pub struct FrameStats {
     /// The drawing list's size.
     pub prims: u64,
     pub verts: u64,
-}
-
-/// What the drawing's display list was built from.
-#[derive(Clone, Debug, PartialEq)]
-struct ListKey {
-    uid: u64,
-    revision: u64,
-    band: i32,
-    lod: i32,
-    lwdisplay: bool,
-    transparency: bool,
-    doc: usize,
-    space: Space,
-    split: Option<Handle>,
-}
-
-impl ListKey {
-    /// The same drawing content (the keys may differ only in the view).
-    fn same_content(&self, o: &ListKey) -> bool {
-        (self.uid, self.revision, self.lwdisplay, self.transparency, self.doc, &self.space, self.split)
-            == (o.uid, o.revision, o.lwdisplay, o.transparency, o.doc, &o.space, o.split)
-    }
 }
 
 /// Model space seen through the working layout viewport, built for an area around it at one
@@ -225,13 +220,23 @@ pub struct Scene {
     /// The render target size (device pixels) and whether it is sRGB.
     target: (u32, u32),
     linear_out: bool,
-    list: Option<DisplayList>,
-    list_key: Option<ListKey>,
-    list_window: Option<Bounds2>,
+    /// The drawing's display list on screen, one part per entity-store chunk; a list being built
+    /// in the background to replace it.
+    shown: Option<ListSet>,
+    building: Option<Pending>,
+    /// Changes whenever the shown list does.
     list_gen: u64,
-    /// Primitive indices of each handle in `list` (built on demand, per `list_gen`).
-    prim_index: Option<(u64, HashMap<Handle, Vec<usize>>)>,
-    infinite: Vec<usize>,
+    serial: u64,
+    /// The chunk of each handle in the shown list (highlights).
+    handles: HandleIndex,
+    /// What the shown pieces were last planned for (list, origin, background, lineweights).
+    shown_pieces: Option<u64>,
+    /// Pieces may have lost their last user.
+    gc: bool,
+    /// The view rests: work on the list being built this frame.
+    build_now: bool,
+    /// The drawing layer: its pieces and the order they are drawn in.
+    pub drawing: DrawingPieces,
     vp: VpContent,
     /// The paper view on the previous frame and when it last changed.
     last_view: Option<(Vec2, f64)>,
@@ -284,12 +289,15 @@ impl Scene {
             canvas: Canvas::default(),
             target: (1, 1),
             linear_out: false,
-            list: None,
-            list_key: None,
-            list_window: None,
+            shown: None,
+            building: None,
             list_gen: 0,
-            prim_index: None,
-            infinite: Vec::new(),
+            serial: 0,
+            handles: HandleIndex::default(),
+            shown_pieces: None,
+            gc: false,
+            build_now: false,
+            drawing: DrawingPieces::default(),
             vp: VpContent::default(),
             last_view: None,
             view_moved_at: 0.0,
@@ -357,6 +365,11 @@ impl Scene {
     /// The GPU's buffers are gone (a new device): every layer is rebuilt and uploaded again.
     pub fn invalidate_gpu(&mut self) {
         self.keys = [None; LAYERS];
+        // The pieces' CPU copies are gone once uploaded: mesh the shown ones again, and start a
+        // background rebuild over.
+        self.drawing.clear();
+        self.shown_pieces = None;
+        self.building = None;
         self.dirty = true;
     }
 
@@ -366,6 +379,9 @@ impl Scene {
         if let Some(p) = self.pending.get_mut(i) {
             *p = false;
         }
+        if i == LAYER_DRAWING {
+            self.drawing.uploaded();
+        }
         if !DYNAMIC.get(i).copied().unwrap_or(false)
             && let Some(m) = self.meshes.get_mut(i)
         {
@@ -373,9 +389,29 @@ impl Scene {
         }
     }
 
-    /// The drawing's current display list.
-    pub fn list(&self) -> Option<&DisplayList> {
-        self.list.as_ref()
+    /// Primitives in the drawing's display list on screen.
+    pub fn list_prims(&self) -> usize {
+        self.shown.as_ref().map_or(0, ListSet::prims)
+    }
+
+    /// The paper sheet of the layout on screen.
+    pub fn sheet(&self) -> Option<bidcad_engine::render::Sheet> {
+        self.shown.as_ref().and_then(|s| s.sheet)
+    }
+
+    /// The drawing's display list on screen as one list (a copy: tests and diagnostics).
+    pub fn drawing_list(&self) -> Option<DisplayList> {
+        self.shown.as_ref().map(ListSet::concat)
+    }
+
+    /// The vertex origin of the drawing layer's positions.
+    pub fn drawing_origin(&self) -> Option<Vec2> {
+        self.shown.as_ref().map(|s| s.origin)
+    }
+
+    /// Whether a rebuild for the view is being built in the background.
+    pub fn rebuilding(&self) -> bool {
+        self.building.is_some()
     }
 
     fn set_mesh(&mut self, i: usize, key: u64, m: MeshData) {
@@ -401,10 +437,11 @@ impl Scene {
     }
 
     /// Plan the next frame from `session`. `now` is the frame time in milliseconds (rest
-    /// timers); `clock` reads a millisecond clock for statistics. False when there is nothing to
-    /// draw this frame.
+    /// timers); `clock` reads a millisecond clock for statistics and for the time a background
+    /// rebuild may take this frame ([`SLICE_MS`]). False when there is nothing to draw this frame.
     pub fn prepare(&mut self, session: &Session, now: f64, clock: &dyn Fn() -> f64) -> bool {
         let t0 = clock();
+        let deadline = t0 + SLICE_MS;
         self.dirty = false;
         self.again = false;
         self.draws = [HIDDEN; LAYERS];
@@ -426,28 +463,35 @@ impl Scene {
         }
         let split = split_viewport(st);
         self.ensure_list(session, st, &cam_paper, split.as_ref().map(|s| s.0), now, clock);
-        let sheet = self.list.as_ref().and_then(|l| l.sheet);
+        let sheet = self.shown.as_ref().and_then(|l| l.sheet);
         let bg = if sheet.is_some() { self.theme.paper.to_rgb() } else { self.theme.background.to_rgb() };
         self.clear = if sheet.is_some() { self.theme.paper_surround } else { self.theme.background };
         let lwdisplay = session.settings.lwdisplay;
+        self.advance_building(bg, lwdisplay, clock, deadline);
+        self.ensure_pieces(bg, lwdisplay, clock);
+        if self.gc {
+            self.gc = false;
+            let also: Vec<u64> = self.building.as_ref().map(|b| b.meshed.iter().flatten().copied().collect()).unwrap_or_default();
+            self.drawing.retain(&also);
+        }
 
         // The drawing.
-        let owned = self.list.take();
-        if let Some(list) = &owned {
-            let origin = mesh::choose_origin(&list.bounds, cam_paper.center, cam_paper.height);
-            let key = hash_of((self.list_gen, bits(origin), rgb_key(bg), lwdisplay));
-            if self.keys[LAYER_DRAWING] != Some(key) {
-                let t = clock();
-                let m = mesh::build_mesh(list, origin, bg, lwdisplay);
-                self.stats.mesh_ms = clock() - t;
-                self.stats.mesh_builds += 1;
-                self.set_mesh(LAYER_DRAWING, key, m);
+        let shown = self.shown.take();
+        if let Some(set) = &shown {
+            self.keys[LAYER_DRAWING] = Some(self.drawing.generation);
+            if self.drawing.dirty {
+                self.pending[LAYER_DRAWING] = true;
             }
-            self.set_draw(LAYER_DRAWING, LayerDraw { visible: true, uniform: self.world(&cam_paper, origin), stencil: Stencil::Off, scissor: None });
+            self.set_draw(
+                LAYER_DRAWING,
+                LayerDraw { visible: true, uniform: self.world(&cam_paper, set.origin), stencil: Stencil::Off, scissor: None },
+            );
             // Infinite lines, clipped to the view.
             let mut m = std::mem::take(&mut self.meshes[LAYER_INFINITE]);
             m.clear();
-            overlay::infinite_lines(&mut m, &cam_paper, list, &self.infinite, bg);
+            for part in set.parts.iter().filter(|p| !p.infinite.is_empty()) {
+                overlay::infinite_lines(&mut m, &cam_paper, &part.list, &part.infinite, bg);
+            }
             let key = hash_of((self.list_gen, bits(cam_paper.center), cam_paper.height.to_bits(), rgb_key(bg), self.target));
             let changed = self.keys[LAYER_INFINITE] != Some(key);
             self.meshes[LAYER_INFINITE] = m;
@@ -457,7 +501,7 @@ impl Scene {
             }
             self.set_draw(LAYER_INFINITE, LayerDraw { visible: true, uniform: self.screen(), stencil: Stencil::Off, scissor: None });
         }
-        self.list = owned;
+        self.shown = shown;
 
         // Grid and axes, or the sheet.
         self.under(session, st, &cam_paper, sheet.as_ref());
@@ -484,75 +528,255 @@ impl Scene {
         true
     }
 
+    /// The options the drawing's list is built with at zoom band `b`.
+    fn list_options(key: &BuildKey, view_height: f64, window: Option<Bounds2>) -> Options {
+        Options {
+            tolerance: 2f64.powi(key.band) * 0.5,
+            min_dash: 2f64.powi(key.lod) * 2.0,
+            text: true,
+            fill: true,
+            lineweights: key.lwdisplay,
+            view_height,
+            plot_style_table: None,
+            view: window,
+            transparency: key.transparency,
+            skip_viewport: key.split,
+            cancel: None,
+        }
+    }
+
+    /// A new list is on screen.
+    fn install(&mut self, set: ListSet) {
+        self.stats.list_builds += 1;
+        self.stats.prims = set.prims() as u64;
+        self.stats.verts = set.verts() as u64;
+        self.shown = Some(set);
+        self.list_gen = self.list_gen.wrapping_add(1);
+        self.gc = true;
+    }
+
+    /// Keep the drawing's list up to date: an edit rebuilds the chunks it changed at once; a new
+    /// zoom band, a view outside the built area or a vertex origin far from the view start a
+    /// background rebuild once the view rests ([`Scene::advance_building`] works on it).
     fn ensure_list(&mut self, session: &Session, st: &DocState, cam: &Camera, split: Option<Handle>, now: f64, clock: &dyn Fn() -> f64) {
-        let px = cam.pixel_size();
-        let b = band(px);
-        let (lwdisplay, transparency) = (session.settings.lwdisplay, session.settings.transparency_display);
-        let key = ListKey {
-            uid: st.uid,
-            revision: st.revision,
+        let b = band(cam.pixel_size());
+        let key = BuildKey {
             band: b,
             lod: b,
-            lwdisplay,
-            transparency,
-            doc: Arc::as_ptr(&st.doc) as usize,
+            lwdisplay: session.settings.lwdisplay,
+            transparency: session.settings.transparency_display,
             space: st.space.clone(),
             split,
         };
         let visible = cam.world_bounds();
-        let inside = self.list_window.is_none_or(|w| visible.is_empty() || w.contains_box(&visible));
-        if self.list.is_some() && self.list_key.as_ref() == Some(&key) && inside {
+        let source = |fonts: u64| Source { uid: st.uid, revision: st.revision, doc: Arc::clone(&st.doc), fonts };
+
+        // The drawing changed: what it changed is rebuilt now (an edit is never drawn late).
+        let mut full = true;
+        if let Some(set) = self.shown.as_mut()
+            && set.uid == st.uid
+            && set.key.same_content(&key)
+        {
+            full = false;
+            if !Arc::ptr_eq(&set.doc, &st.doc) || set.revision != st.revision {
+                let fonts = bidcad_engine::render::font_fingerprint();
+                if fonts != set.fonts || !bidcad_engine::render::same_context(&set.doc, &st.doc, &st.space) {
+                    full = true;
+                } else if Arc::ptr_eq(&set.doc, &st.doc) {
+                    // A new revision of the same drawing (`Session::touch`): nothing to rebuild.
+                    set.revision = st.revision;
+                } else {
+                    let t = clock();
+                    let built = set.update(source(fonts), &mut self.serial);
+                    self.stats.build_ms = clock() - t;
+                    self.stats.part_builds += built as u64;
+                    self.stats.list_builds += 1;
+                    self.stats.prims = set.prims() as u64;
+                    self.stats.verts = set.verts() as u64;
+                    self.list_gen = self.list_gen.wrapping_add(1);
+                    // A background rebuild keeps the parts of the chunks that did not change.
+                    if let Some(p) = self.building.as_mut() {
+                        p.follow(source(fonts));
+                    }
+                }
+            }
+        }
+        if full {
+            let window = build_window(&[visible]);
+            let opts = Self::list_options(&key, cam.height, window);
+            let t = clock();
+            let mut set = ListSet::build(source(bidcad_engine::render::font_fingerprint()), key, opts, &mut self.serial);
+            set.origin = mesh::choose_origin(&set.bounds, cam.center, cam.height);
+            self.stats.build_ms = clock() - t;
+            self.stats.part_builds += set.parts.len() as u64;
+            self.building = None;
+            // Everything was rebuilt (maybe another drawing): the index fills again on the next
+            // highlight instead of holding the old chunks' handles.
+            self.handles.clear();
+            self.install(set);
             return;
         }
-        // Only the view moved: keep drawing the current list until the view rests.
-        let view_only = self.list.is_some() && self.list_key.as_ref().is_some_and(|k| k.same_content(&key));
-        if view_only && now - self.view_moved_at < VIEW_SETTLE_MS {
+        let Some(set) = self.shown.as_mut() else { return };
+
+        // The view.
+        let inside = set.window().is_none_or(|w| visible.is_empty() || w.contains_box(&visible));
+        let fresh = mesh::choose_origin(&set.bounds, cam.center, cam.height);
+        let far = |origin: Vec2, reach: f64| fresh != origin && !near(origin, cam, reach);
+        if far(set.origin, ORIGIN_HARD) {
+            // Too far for f32 positions around the view: re-mesh now (no tessellation).
+            set.origin = fresh;
+        }
+        let origin_ok = !far(set.origin, ORIGIN_SOFT);
+        if set.key == key && inside && origin_ok {
+            if self.building.take().is_some() {
+                self.gc = true;
+            }
+            return;
+        }
+        if now - self.view_moved_at < VIEW_SETTLE_MS {
             self.again = true;
             return;
         }
-        let window = build_window(&[visible]);
-        let opts = Options {
-            tolerance: 2f64.powi(b) * 0.5,
-            min_dash: 2f64.powi(b) * 2.0,
-            text: true,
-            fill: true,
-            lineweights: lwdisplay,
-            view_height: cam.height,
-            plot_style_table: None,
-            view: window,
-            transparency,
-            skip_viewport: split,
-            cancel: None,
-        };
-        let t = clock();
-        let list = bidcad_engine::render::build(&st.doc, &st.space, &opts);
-        self.stats.build_ms = clock() - t;
-        self.stats.list_builds += 1;
-        self.stats.prims = list.prims.len() as u64;
-        self.stats.verts = (list.verts.len() + list.tris.len()) as u64;
-        self.infinite = list.prims.iter().enumerate().filter(|(_, p)| matches!(p.kind, Kind::Infinite { .. })).map(|(i, _)| i).collect();
-        self.list = Some(list);
-        self.list_key = Some(key);
-        self.list_window = window;
-        self.list_gen = self.list_gen.wrapping_add(1);
-        self.prim_index = None;
+        let stale =
+            self.building.as_ref().is_none_or(|p| p.set.key != key || !p.set.window().is_none_or(|w| visible.is_empty() || w.contains_box(&visible)));
+        if stale {
+            // Only the origin moved: the same parts, meshed again around the view.
+            let reuse = set.key == key && inside;
+            let opts = if reuse { set.opts.clone() } else { Self::list_options(&key, cam.height, build_window(&[visible])) };
+            let skeleton = ListSet {
+                uid: set.uid,
+                revision: set.revision,
+                doc: Arc::clone(&set.doc),
+                fonts: set.fonts,
+                key,
+                opts,
+                sheet: None,
+                parts: Vec::new(),
+                bounds: Bounds2::EMPTY,
+                origin: fresh,
+            };
+            self.building = Some(Pending::new(skeleton, reuse.then_some(&*set)));
+            self.gc = true;
+        }
+        // `advance_building` works on it this frame.
+        self.build_now = true;
     }
 
-    /// Primitive indices of `handles` in the drawing's list.
-    fn prims_of(&mut self, handles: &[Handle]) -> Vec<usize> {
-        let Some(list) = &self.list else { return Vec::new() };
-        if self.prim_index.as_ref().is_none_or(|(g, _)| *g != self.list_gen) {
-            let mut map: HashMap<Handle, Vec<usize>> = HashMap::new();
-            for (i, p) in list.prims.iter().enumerate() {
-                map.entry(p.handle).or_default().push(i);
-            }
-            self.prim_index = Some((self.list_gen, map));
+    /// Work on the list being built until `deadline` (only once the view rests): mesh each piece
+    /// as soon as its parts are built, else build the next part, so a frame overruns its slice by
+    /// one part or one piece at most. The list goes on screen once every piece is meshed.
+    fn advance_building(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64, deadline: f64) {
+        let Some(p) = self.building.as_mut() else { return };
+        self.again = true;
+        if !std::mem::take(&mut self.build_now) {
+            return;
         }
-        let Some((_, map)) = &self.prim_index else { return Vec::new() };
-        let mut out: Vec<usize> = handles.iter().filter_map(|h| map.get(h)).flatten().copied().collect();
-        out.sort_unstable();
-        out.dedup();
-        out
+        let t = clock();
+        let (mut built, mut meshed, mut mesh_ms) = (0u64, 0u64, 0.0);
+        'work: loop {
+            for i in 0..p.pieces.len() {
+                if p.meshed.get(i).copied().flatten().is_some() {
+                    continue;
+                }
+                let Some(parts) = p.piece_parts(i) else { continue };
+                let key = drawing::piece_key(&parts, p.set.origin, bg, lwdisplay);
+                // Pieces meshed before an edit re-planned the build are taken as they are.
+                if !self.drawing.pieces.contains_key(&key) {
+                    if built + meshed > 0 && clock() >= deadline {
+                        break 'work;
+                    }
+                    let tm = clock();
+                    self.drawing.insert(key, drawing::mesh_piece(&parts, p.set.origin, bg, lwdisplay));
+                    mesh_ms += clock() - tm;
+                    meshed += 1;
+                }
+                if let Some(slot) = p.meshed.get_mut(i) {
+                    *slot = Some(key);
+                }
+            }
+            if built + meshed > 0 && clock() >= deadline {
+                break;
+            }
+            if !p.build_next(&mut self.serial) {
+                break;
+            }
+            built += 1;
+        }
+        if built > 0 {
+            self.stats.build_ms = clock() - t - mesh_ms;
+            self.stats.part_builds += built;
+        }
+        if meshed > 0 {
+            self.stats.mesh_ms = mesh_ms;
+            self.stats.piece_meshes += meshed;
+        }
+        if p.parts_done() && p.meshed.iter().all(Option::is_some) {
+            self.again = false;
+            if let Some(set) = self.building.take().and_then(Pending::finish) {
+                self.install(set);
+            }
+        }
+    }
+
+    /// Make sure every piece of the shown list is meshed for `bg` and `lwdisplay`, and the
+    /// drawing layer draws them in order.
+    fn ensure_pieces(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64) {
+        let Some(set) = self.shown.as_ref() else {
+            if !self.drawing.order.is_empty() {
+                self.drawing.set_order(Vec::new());
+                self.gc = true;
+            }
+            return;
+        };
+        let plan = hash_of((self.list_gen, bits(set.origin), rgb_key(bg), lwdisplay));
+        if self.shown_pieces == Some(plan) {
+            return;
+        }
+        let t = clock();
+        let mut meshed = 0u64;
+        let mut order = Vec::new();
+        for r in drawing::partition(set.parts.iter().map(|p| p.key)) {
+            let parts = set.parts.get(r).unwrap_or(&[]);
+            let key = drawing::piece_key(parts, set.origin, bg, lwdisplay);
+            if !self.drawing.pieces.contains_key(&key) {
+                self.drawing.insert(key, drawing::mesh_piece(parts, set.origin, bg, lwdisplay));
+                meshed += 1;
+            }
+            order.push(key);
+        }
+        self.drawing.set_order(order);
+        if meshed > 0 {
+            self.stats.mesh_builds += 1;
+            self.stats.mesh_ms = clock() - t;
+            self.stats.piece_meshes += meshed;
+        }
+        self.shown_pieces = Some(plan);
+        self.gc = true;
+    }
+
+    /// The highlight of `handles` built from the parts of the shown list that draw them, in
+    /// drawing order (the same bytes as from one whole list).
+    fn parts_highlight(&mut self, handles: &[Handle], origin: Vec2, color: [u8; 4], look: Look) -> MeshData {
+        let mut m = MeshData::default();
+        let Some(set) = self.shown.as_ref() else { return m };
+        self.handles.sync(&set.parts);
+        let pos: HashMap<usize, usize> = set.parts.iter().enumerate().map(|(i, p)| (p.key, i)).collect();
+        let mut by_part: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &h in handles {
+            if let Some(&i) = self.handles.chunk_of(h).and_then(|k| pos.get(&k))
+                && let Some(part) = set.parts.get(i)
+            {
+                by_part.entry(i).or_default().extend_from_slice(part.prims_of(h));
+            }
+        }
+        for (i, mut prims) in by_part {
+            prims.sort_unstable();
+            prims.dedup();
+            if let Some(part) = set.parts.get(i) {
+                m.append(&mesh::build_highlight_mesh(&part.list, &prims, origin, color, look.width, look.dashed));
+            }
+        }
+        m
     }
 
     fn under(&mut self, session: &Session, st: &DocState, cam: &Camera, sheet: Option<&bidcad_engine::render::Sheet>) {
@@ -737,15 +961,12 @@ impl Scene {
     /// A highlight of `handles` from the drawing's own list, rebuilt only when the list, the
     /// handles, the vertex origin or the look change.
     fn list_highlight(&mut self, layer: usize, handles: &[Handle], cam: &Camera, color: [u8; 4], look: Look) {
-        let Some(bounds) = self.list.as_ref().map(|l| l.bounds) else { return };
-        let origin = mesh::choose_origin(&bounds, cam.center, cam.height);
+        // Drawn with the drawing layer's origin (the same f32 positions under the highlight).
+        let Some(origin) = self.shown.as_ref().map(|l| l.origin) else { return };
         let key = hash_of((self.list_gen, handles, bits(origin), color, look.width.to_bits(), look.dashed, layer));
         if self.keys.get(layer).copied().flatten() != Some(key) {
-            let prims = self.prims_of(handles);
-            if let Some(list) = &self.list {
-                let m = mesh::build_highlight_mesh(list, &prims, origin, color, look.width, look.dashed);
-                self.set_mesh(layer, key, m);
-            }
+            let m = self.parts_highlight(handles, origin, color, look);
+            self.set_mesh(layer, key, m);
         }
         let u = self.world(cam, origin).with_dash(if look.dashed { HIGHLIGHT_DASH } else { 0.0 });
         self.set_draw(layer, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
@@ -887,16 +1108,17 @@ impl Scene {
             overlay::viewport_border(&mut solid, cam_paper, &outline, theme.viewport_border);
         }
         // Selected infinite lines (their highlight follows the view).
-        if let (Some(look), false, Some(list)) = (Look::selection(s), split.is_some(), &self.list)
+        if let (Some(look), false, Some(shown)) = (Look::selection(s), split.is_some(), &self.shown)
             && !sel.is_empty()
-            && !self.infinite.is_empty()
+            && shown.parts.iter().any(|p| !p.infinite.is_empty())
         {
-            let prims: Vec<usize> = {
-                let set: std::collections::HashSet<&Handle> = sel.iter().collect();
-                self.infinite.iter().copied().filter(|&i| list.prims.get(i).is_some_and(|p: &DPrim| set.contains(&p.handle))).collect()
-            };
+            let picked: HashSet<&Handle> = sel.iter().collect();
             let target = if look.dashed { &mut dashed } else { &mut solid };
-            overlay::infinite_highlight(target, cam_paper, list, &prims, theme.selection.premul(), look.width);
+            for part in shown.parts.iter().filter(|p| !p.infinite.is_empty()) {
+                let prims: Vec<usize> =
+                    part.infinite.iter().copied().filter(|&i| part.list.prims.get(i).is_some_and(|p| picked.contains(&p.handle))).collect();
+                overlay::infinite_highlight(target, cam_paper, &part.list, &prims, theme.selection.premul(), look.width);
+            }
         }
         // Grips of the selected objects (idle, or while editing grips).
         let grip_edit = session.running.as_ref().is_some_and(|r| r.id == "grip");
@@ -954,6 +1176,13 @@ impl Scene {
         self.set_draw(LAYER_OVER, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
         self.set_draw(LAYER_OVER_DASHED, LayerDraw { visible: true, uniform: u.with_dash(OVERLAY_DASH), stencil: Stencil::Off, scissor: None });
     }
+}
+
+/// Whether `origin` is within `reach` view heights of the view centre.
+fn near(origin: Vec2, cam: &Camera, reach: f64) -> bool {
+    let d = cam.center - origin;
+    let r = d.x.abs().max(d.y.abs());
+    r.is_finite() && r <= reach * cam.height
 }
 
 /// The working layout viewport (MSPACE), drawn apart from the layout's list, with its clip

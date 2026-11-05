@@ -56,6 +56,18 @@ impl MeshData {
     pub fn byte_len(&self) -> usize {
         self.lines.len() + self.tris.len() + self.quads.len()
     }
+    /// Append `other` after this mesh's elements (drawn on top), its breaks moved past them.
+    pub fn append(&mut self, other: &MeshData) {
+        let off = [self.tri_vertices(), self.line_vertices(), self.quad_instances()];
+        self.breaks.extend(other.breaks.iter().map(|b| [b[0].saturating_add(off[0]), b[1].saturating_add(off[1]), b[2].saturating_add(off[2])]));
+        self.lines.extend_from_slice(&other.lines);
+        self.tris.extend_from_slice(&other.tris);
+        self.quads.extend_from_slice(&other.quads);
+    }
+    /// Element totals: fill vertices, line vertices, quad instances (the order of a break).
+    pub fn totals(&self) -> [usize; 3] {
+        [self.tri_vertices(), self.line_vertices(), self.quad_instances()]
+    }
     /// Empty it, keeping the allocations (per-frame overlay meshes are rebuilt in place).
     pub fn clear(&mut self) {
         self.lines.clear();
@@ -175,14 +187,29 @@ pub fn translucent(c: [u8; 4], alpha: f32) -> [u8; 4] {
 /// (the model-space canvas, or the paper for a layout). Infinite lines are not meshed: they are
 /// clipped to the view every frame.
 pub fn build_mesh(list: &DisplayList, origin: Vec2, bg: Rgb, lwdisplay: bool) -> MeshData {
-    /// Capacity reserved up front at most (the vectors still grow past it when needed).
+    let mut m = MeshData::default();
+    reserve_for(&mut m, std::iter::once(list));
+    build_mesh_into(&mut m, list, origin, bg, lwdisplay);
+    m
+}
+
+/// Reserve room in `m` for the hairlines and fills of `lists` (at most 64 MB per stream up
+/// front; the vectors still grow past it when needed).
+pub fn reserve_for<'a>(m: &mut MeshData, lists: impl IntoIterator<Item = &'a DisplayList>) {
     const RESERVE: usize = 64 << 20;
-    let mut m = MeshData {
-        lines: Vec::with_capacity(list.segment_count().saturating_mul(2 * VERTEX_SIZE).min(RESERVE)),
-        tris: Vec::with_capacity(list.tris.len().saturating_mul(VERTEX_SIZE).min(RESERVE)),
-        quads: Vec::new(),
-        breaks: Vec::new(),
-    };
+    let (mut lines, mut tris) = (0usize, 0usize);
+    for l in lists {
+        lines = lines.saturating_add(l.segment_count().saturating_mul(2 * VERTEX_SIZE));
+        tris = tris.saturating_add(l.tris.len().saturating_mul(VERTEX_SIZE));
+    }
+    m.lines.reserve(lines.min(RESERVE));
+    m.tris.reserve(tris.min(RESERVE));
+}
+
+/// [`build_mesh`] appending to `m`: the mesh of lists meshed one after another into one
+/// [`MeshData`] is the mesh of the lists appended into one display list (wipeout breaks count
+/// everything before them).
+pub fn build_mesh_into(m: &mut MeshData, list: &DisplayList, origin: Vec2, bg: Rgb, lwdisplay: bool) {
     for prim in &list.prims {
         let col = premultiplied(prim.display_rgb(bg), prim.alpha());
         let pts = prim_points(list, prim);
@@ -207,10 +234,10 @@ pub fn build_mesh(list: &DisplayList, origin: Vec2, bg: Rgb, lwdisplay: bool) ->
                     }
                 }
             },
-            Kind::Tris => push_tris(&mut m, pts, origin, col),
+            Kind::Tris => push_tris(m, pts, origin, col),
             Kind::Mask => {
                 m.breaks.push([m.tri_vertices(), m.line_vertices(), m.quad_instances()]);
-                push_tris(&mut m, pts, origin, [bg.0, bg.1, bg.2, 255]);
+                push_tris(m, pts, origin, [bg.0, bg.1, bg.2, 255]);
             }
             Kind::Point => {
                 if let Some(p) = pts.first().and_then(|q| rel(*q, origin)) {
@@ -220,7 +247,6 @@ pub fn build_mesh(list: &DisplayList, origin: Vec2, bg: Rgb, lwdisplay: bool) ->
             Kind::Infinite { .. } => {}
         }
     }
-    m
 }
 
 fn push_tris(m: &mut MeshData, pts: &[Vec2], origin: Vec2, col: [u8; 4]) {

@@ -6,13 +6,14 @@
 //! is tried with an adapter request that does not touch the canvas, because a canvas that has
 //! handed out a `webgpu` context can never give a `webgl2` one.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
 
 use crate::RenderError;
 use crate::mesh::{INSTANCE_SIZE, VERTEX_SIZE, chunk_len, for_each_batch_range};
-use crate::scene::{DRAW_ORDER, DYNAMIC, LAYERS, Scene};
+use crate::scene::{DRAW_ORDER, DYNAMIC, LAYER_DRAWING, LAYERS, Scene};
 use crate::view::{Stencil, UNIFORM_SIZE};
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -120,6 +121,7 @@ impl GpuFaults {
     }
 }
 
+#[derive(Clone)]
 struct Batch {
     buffer: wgpu::Buffer,
     count: u32,
@@ -137,6 +139,17 @@ struct Layer {
     quads: Vec<Batch>,
     counts: [Vec<u32>; 3],
     breaks: Vec<[usize; 3]>,
+}
+
+/// One piece of the drawing layer on the GPU: its buffers, its own draw-order breaks and its
+/// element totals (fill vertices, line vertices, quad instances).
+#[derive(Default)]
+struct PieceBuffers {
+    lines: Vec<Batch>,
+    tris: Vec<Batch>,
+    quads: Vec<Batch>,
+    breaks: Vec<[usize; 3]>,
+    totals: [usize; 3],
 }
 
 struct Pipelines {
@@ -173,6 +186,8 @@ pub struct Gpu {
     chunk_vertices: usize,
     chunk_instances: usize,
     max_side: u32,
+    /// The drawing layer's pieces by key (shown, or uploaded ahead for a list being built).
+    pieces: HashMap<u64, PieceBuffers>,
 }
 
 impl Drop for Gpu {
@@ -418,6 +433,7 @@ impl Gpu {
             chunk_vertices: chunk_len(VERTEX_SIZE, max_buffer),
             chunk_instances: chunk_len(INSTANCE_SIZE, max_buffer),
             max_side,
+            pieces: HashMap::new(),
         })
     }
 
@@ -498,6 +514,43 @@ impl Gpu {
         bytes
     }
 
+    /// Upload the drawing's new pieces, free the ones the scene dropped, and lay the shown ones
+    /// end to end as the drawing layer's batches (their breaks merged), so the layer draws as
+    /// one mesh: per draw-order group every piece's fills, then lines, then wide lines.
+    fn upload_drawing(&mut self, scene: &mut Scene) -> u64 {
+        let mut bytes = 0u64;
+        for (key, piece) in scene.drawing.pieces.iter().filter(|(_, p)| p.pending) {
+            let mut pb = PieceBuffers { breaks: piece.mesh.breaks.clone(), totals: piece.mesh.totals(), ..Default::default() };
+            let streams = [
+                (&mut pb.lines, &piece.mesh.lines, VERTEX_SIZE, self.chunk_vertices),
+                (&mut pb.tris, &piece.mesh.tris, VERTEX_SIZE, self.chunk_vertices),
+                (&mut pb.quads, &piece.mesh.quads, INSTANCE_SIZE, self.chunk_instances),
+            ];
+            for (batches, data, stride, chunk) in streams {
+                bytes += data.len() as u64;
+                write_stream(&self.device, &self.queue, batches, data, stride, chunk, false);
+            }
+            self.pieces.insert(*key, pb);
+        }
+        self.pieces.retain(|k, _| scene.drawing.pieces.contains_key(k));
+        if let Some(layer) = self.layers.get_mut(LAYER_DRAWING) {
+            let shown: Vec<&PieceBuffers> = scene.drawing.order.iter().filter_map(|k| self.pieces.get(k)).collect();
+            layer.lines = shown.iter().flat_map(|p| p.lines.iter().cloned()).collect();
+            layer.tris = shown.iter().flat_map(|p| p.tris.iter().cloned()).collect();
+            layer.quads = shown.iter().flat_map(|p| p.quads.iter().cloned()).collect();
+            for (k, batches) in [&layer.lines, &layer.tris, &layer.quads].into_iter().enumerate() {
+                if let Some(c) = layer.counts.get_mut(k) {
+                    c.clear();
+                    c.extend(batches.iter().map(|b| b.count));
+                }
+            }
+            layer.breaks = crate::drawing::global_breaks(shown.iter().map(|p| (p.breaks.as_slice(), p.totals)));
+            layer.key = Some(scene.drawing.generation);
+        }
+        scene.uploaded(LAYER_DRAWING);
+        bytes
+    }
+
     /// Draw the prepared `scene` (uploading what it changed) and present.
     pub fn render(&mut self, scene: &mut Scene, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
         if self.faults.is_lost() {
@@ -522,7 +575,7 @@ impl Gpu {
         let mut bytes = 0u64;
         for i in 0..LAYERS {
             if scene.pending.get(i).copied().unwrap_or(false) {
-                bytes += self.upload(i, scene);
+                bytes += if i == LAYER_DRAWING { self.upload_drawing(scene) } else { self.upload(i, scene) };
             }
         }
         for i in 0..LAYERS {

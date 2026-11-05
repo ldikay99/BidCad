@@ -28,3 +28,9 @@ web-sys = { version = "0.3.106", features = ["CanvasWindingRule", "OffscreenCanv
 # Validates the shader for WebGPU and translates it to GLSL ES 3.0 (the WebGL2 path).
 naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }
 serde_json = { workspace = true }
+# Frame-work benchmarks on a large drawing (`benches/scene.rs`, docs/performance.md).
+criterion = { workspace = true }
+
+[[bench]]
+name = "scene"
+harness = false

@@ -672,13 +672,13 @@ fn an_edit_rebuilds_at_once() {
     let mut s = session();
     let mut sc = new_scene();
     frame(&mut sc, &s, 0.0);
-    let prims = sc.list().unwrap().prims.len();
+    let prims = sc.list_prims();
     s.execute("line", &json!({"points": [[0, 0], [10, 10]]})).unwrap();
     // Even while the view is moving.
     set_view(&mut s, Vec2::new(5.0, 5.1), 120.0);
     frame(&mut sc, &s, 5.0);
     assert_eq!(sc.stats.list_builds, 2);
-    assert_eq!(sc.list().unwrap().prims.len(), prims + 1);
+    assert_eq!(sc.list_prims(), prims + 1);
     assert!(sc.stats.prims > 0 && sc.stats.verts > 0);
 }
 
@@ -769,7 +769,7 @@ fn layouts_draw_the_sheet_and_clip_the_working_viewport() {
     s.execute("layout.set", &json!({"name": "Layout1"})).unwrap();
     let mut sc = new_scene();
     sc.prepare(&s, 0.0, &clock);
-    assert!(sc.list().unwrap().sheet.is_some());
+    assert!(sc.sheet().is_some());
     assert_eq!(sc.clear, sc.theme.paper_surround);
     assert!(sc.meshes[LAYER_UNDER].tri_vertices() >= 12, "shadow and sheet");
     // A polygonal viewport, then work inside it: its contents are drawn apart, stencil-clipped.

@@ -16,6 +16,7 @@ mod linetype_text;
 mod mline;
 mod outline;
 pub mod paper;
+mod parts;
 pub mod pen;
 mod plotstyle;
 mod point;
@@ -34,6 +35,7 @@ pub use dim::{ArrowGeom, Arrowhead, DimGeometry, DimText, LineRole, arrowhead, d
 pub use fill::triangulate_evenodd;
 pub use hatch::{fill_loops as hatch_fill_loops, pattern_swatch};
 pub use paper::{PAPER_SIZES, PaperSize, Sheet, paper_size, sheet};
+pub use parts::{INPUT_MEMORY, SpaceBuild, font_fingerprint, same_context, viewports_in};
 pub use tolerance::{gdt_points, tolerance_in};
 
 /// Handle carried by model-space geometry drawn inside a paper-space viewport (it belongs to no
@@ -188,6 +190,12 @@ fn ink(c: Color, layer: Color, block: Color) -> Ink {
 }
 
 impl DisplayList {
+    /// Append `other` after this list's primitives (drawn on top of them): its primitives are
+    /// re-addressed into this list's vertex and triangle arrays. The parts of a store built
+    /// with [`SpaceBuild::part`] appended in drawing order give the whole space's list.
+    pub fn append(&mut self, other: DisplayList) {
+        append(self, other);
+    }
     pub fn segment_count(&self) -> usize {
         self.prims.iter().filter(|p| p.kind == Kind::Polyline).map(|p| p.len.saturating_sub(1) as usize).sum()
     }
@@ -602,7 +610,6 @@ fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore)
 }
 
 /// Append `src` to `dst`: its primitives index into `dst`'s vertex and triangle arrays.
-#[cfg(not(target_arch = "wasm32"))]
 fn append(dst: &mut DisplayList, src: DisplayList) {
     let offset = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let (verts, tris, prims) = (offset(dst.verts.len()), offset(dst.tris.len()), offset(dst.prims.len()));
