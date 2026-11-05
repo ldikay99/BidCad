@@ -45,7 +45,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
             .alias(&["pre"])
-            .params("{layout?: current|\"Model\", paper?, landscape?, fit?, scale?, lineweights?, plotTransparency?, width?: pixels (default 1200)} → {data: base64 PNG, width, height, layout, paper}")
+            .params("{layout?: current|\"Model\", paper?, landscape?, fit?, scale?, lineweights?, plotTransparency?, plotStyleTable?: table | \"None\" (default: the page setup's), upsideDown?: bool (default: the page setup's), width?: pixels (default 1200)} → {data: base64 PNG, width, height, layout, paper}")
             .noundo(),
         CommandSpec::new("publish", "Batch Publish...", run_publish)
             .menu(&["File", "Batch Publish..."])
@@ -320,6 +320,11 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(l) = p.get("landscape").and_then(Value::as_bool) {
         page.landscape = l;
     }
+    // The plot style table, as PLOT applies it: the `plotStyleTable` given, else the page setup's.
+    if let Some(t) = str_param(p, "plotStyleTable") {
+        page.plot_style_table = t.chars().take(260).collect();
+    }
+    let plot_style_table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(std::sync::Arc::new);
     let sheet = Sheet::from_page(&page, paper::page_unit_mm(d, &page));
     let lineweights = p.get("lineweights").and_then(Value::as_bool).unwrap_or(if space.is_paper() { page.lineweights } else { true });
     let transparency = super::plotters::plot_transparency(s, p).unwrap_or(page.plot_transparency);
@@ -339,9 +344,10 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
         fill: true,
         lineweights,
         transparency,
+        plot_style_table,
         ..Default::default()
     };
-    let list = bidcad_render::build_plot(d, &space, &ropts);
+    let mut list = bidcad_render::build_plot(d, &space, &ropts);
     let b = list.bounds;
     // Paper point q shows drawing point (q - to) / k + from.
     let (from, k, to) = if fit || space == Space::Model {
@@ -349,6 +355,26 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         (Vec2::ZERO, plot_scale(&b, &sheet, fit, scale), Vec2::ZERO)
     };
+    // The table's ends, joins and fill patterns at the plot scale, as the plot draws them.
+    bidcad_render::pen::apply(&mut list, k * sheet.unit_mm);
+    if p.get("upsideDown").and_then(Value::as_bool).unwrap_or(page.upside_down) {
+        // Plot upside-down: half a turn about the centre of the plot area, as PLOT turns it.
+        let centre = if fit || space == Space::Model { sheet.printable.center() } else { sheet.size * 0.5 };
+        let twice = ((centre - to) / k + from) * 2.0;
+        if twice.is_finite() {
+            for v in list.verts.iter_mut().chain(list.tris.iter_mut()) {
+                *v = twice - *v;
+            }
+            // An infinite line's second point is its direction: reversed, not mirrored.
+            for pr in list.prims.iter().filter(|pr| matches!(pr.kind, bidcad_render::Kind::Infinite { .. })) {
+                if let Some(i) = pr.range().filter(|r| r.len() >= 2).map(|r| r.start + 1)
+                    && let Some(v) = list.verts.get_mut(i)
+                {
+                    *v -= twice;
+                }
+            }
+        }
+    }
     let world = Bounds2::new((Vec2::ZERO - to) / k + from, (sheet.size - to) / k + from);
     if ![world.min.x, world.min.y, world.max.x, world.max.y].iter().all(|v| v.is_finite()) {
         return Err(bad("preview", "the drawing is too large to preview at this scale"));

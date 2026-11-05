@@ -15,7 +15,19 @@ import type {
   ExportSource,
   ExportWorkerMessage,
   ExportWorkerRequest,
+  PrintOptions,
+  PrintPaper,
+  PrintResult,
+  PrintSource,
 } from "./export.ts";
+
+/** What the export worker answers: the file, and a print job's paper. */
+interface WorkerFile {
+  bytes: ArrayBuffer;
+  mime: string;
+  layout: string;
+  paper: PrintPaper | null;
+}
 
 export const EXPORT_FORMATS: readonly ExportFormat[] = ["dxf", "pdf", "png", "svg"];
 
@@ -91,8 +103,43 @@ export function exportCommand(options: ExportOptions, layout: string): ExportCom
     params.scale = options.scale;
   }
   if (options.lineweights !== undefined) params.lineweights = options.lineweights;
+  if (options.plotStyleTable !== undefined && options.plotStyleTable !== "")
+    params.plotStyleTable = options.plotStyleTable;
+  if (options.plotTransparency !== undefined) params.plotTransparency = options.plotTransparency;
+  if (options.upsideDown !== undefined) params.upsideDown = options.upsideDown;
+  // A plotter's papers and margins size a PDF; an image keeps the format asked for (a plotter would
+  // replace it with its own output).
+  if (options.device !== undefined && options.device !== "") {
+    if (options.format !== "pdf")
+      throw new ExportError("bad-params", "A plotter can only be chosen for a PDF.");
+    params.device = options.device;
+  }
+  if (model && options.center !== undefined) params.center = options.center;
+  if (model && options.offset !== undefined) params.offset = [options.offset[0], options.offset[1]];
   if (options.format === "png" && options.dpi !== undefined) params.resolution = options.dpi;
+  if (options.print === true) {
+    if (options.format !== "pdf") throw new ExportError("bad-params", "Only a PDF can be printed.");
+    params.print = true;
+  }
   return { id: options.format === "pdf" ? "exportpdf" : "plot", params };
+}
+
+/**
+ * A print-ready PDF of the active drawing, made in the export worker: sized to the page setup (paper,
+ * orientation, plot area, scale, offsets, centring and plot style table, with `options` overriding
+ * them) and printed at 100 %. Resolves with the file and the paper it is sized to, for the browser's
+ * print dialog; rejects with `ExportError` as `exportDrawing` does.
+ */
+export async function printDrawing(
+  engine: PrintSource,
+  options: PrintOptions = {},
+  onProgress?: (p: ExportProgress) => void,
+  signal?: AbortSignal,
+): Promise<PrintResult> {
+  const r = await engine.exportDrawing({ ...options, format: "pdf", print: true }, onProgress, signal);
+  if (r.paper === undefined)
+    throw new ExportError("failed", "The print file came back without its paper size.");
+  return { blob: r.blob, paper: r.paper, name: r.name, layout: r.layout, command: r.command };
 }
 
 function codeOf(info: ErrorInfo): ExportErrorCode {
@@ -128,7 +175,7 @@ function isWorkerMessage(data: unknown): data is ExportWorkerMessage {
 
 interface Running {
   id: number;
-  resolve: (r: { bytes: ArrayBuffer; mime: string; layout: string }) => void;
+  resolve: (r: WorkerFile) => void;
   reject: (e: Error) => void;
   progress: (p: ExportProgress) => void;
 }
@@ -227,51 +274,52 @@ export class DrawingExporter {
     const worker = this.#worker;
     if (worker === null) throw new ExportError("crashed", "The export worker stopped.");
     const id = this.#nextId++;
-    const result = await new Promise<{ bytes: ArrayBuffer; mime: string; layout: string }>(
-      (resolve, reject) => {
-        const onAbort = () => this.#stop(new ExportError("aborted", "The export was cancelled."));
-        signal?.addEventListener("abort", onAbort, { once: true });
-        const done = () => signal?.removeEventListener("abort", onAbort);
-        this.#running = {
-          id,
-          resolve: (r) => {
-            done();
-            resolve(r);
-          },
-          reject: (e) => {
-            done();
-            reject(e);
-          },
-          progress: (p) => progress(p.phase, p.fraction),
-        };
-        const request: ExportWorkerRequest = {
-          type: "export",
-          id,
-          name: part.name,
-          bytes,
-          offset: part.offset,
-          length: part.length,
-          job: { format: options.format, params },
-        };
-        try {
-          // The snapshot is moved, not copied: the editing engine's buffer is detached here.
-          worker.postMessage(request, [bytes]);
-        } catch (e) {
-          this.#running = null;
+    const result = await new Promise<WorkerFile>((resolve, reject) => {
+      const onAbort = () => this.#stop(new ExportError("aborted", "The export was cancelled."));
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const done = () => signal?.removeEventListener("abort", onAbort);
+      this.#running = {
+        id,
+        resolve: (r) => {
           done();
-          reject(new ExportError("failed", e instanceof Error ? e.message : String(e)));
-        }
-      },
-    );
+          resolve(r);
+        },
+        reject: (e) => {
+          done();
+          reject(e);
+        },
+        progress: (p) => progress(p.phase, p.fraction),
+      };
+      const request: ExportWorkerRequest = {
+        type: "export",
+        id,
+        name: part.name,
+        bytes,
+        offset: part.offset,
+        length: part.length,
+        // A print-ready PDF is its own job: the worker answers with the paper too.
+        job: { format: params.print === true ? "print" : options.format, params },
+      };
+      try {
+        // The snapshot is moved, not copied: the editing engine's buffer is detached here.
+        worker.postMessage(request, [bytes]);
+      } catch (e) {
+        this.#running = null;
+        done();
+        reject(new ExportError("failed", e instanceof Error ? e.message : String(e)));
+      }
+    });
     progress("done", 1);
     this.#armIdle();
-    return {
+    const out: ExportResult = {
       blob: new Blob([result.bytes], { type: result.mime }),
       name,
       mime: result.mime,
       layout: result.layout,
       command,
     };
+    if (result.paper !== null) out.paper = result.paper;
+    return out;
   }
 
   /** Start the export worker (once until it stops). */
@@ -366,7 +414,12 @@ export class DrawingExporter {
       case "done":
         if (running?.id === data.id) {
           this.#running = null;
-          running.resolve({ bytes: data.bytes, mime: data.mime, layout: data.layout });
+          running.resolve({
+            bytes: data.bytes,
+            mime: data.mime,
+            layout: data.layout,
+            paper: data.paper ?? null,
+          });
         }
         break;
       case "failed":

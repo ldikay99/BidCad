@@ -11,8 +11,9 @@
 //! [`DEFAULT_STB`] offers `Normal`, `Black`, `Screened 50%` and `Thick`, and
 //! [`MONOCHROME_STB`] prints `Normal` black.
 //!
-//! Tables are saved as files in our own JSON format:
-//! [`PlotStyleTable::to_file_text`] and [`PlotStyleTable::from_file_text`].
+//! Tables are saved as files in our own JSON format ([`PlotStyleTable::to_file_text`] and
+//! [`PlotStyleTable::from_file_text`]) and are read and written in the industry-standard table
+//! file format, compressed or as readable text ([`crate::plotstyle_file`]).
 
 use bidcad_color::Rgb;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,27 @@ const FILE_VERSION: u64 = 1;
 
 /// Number of styles in a colour-dependent table (one per index colour 1..=255).
 pub const CTB_STYLES: usize = 255;
+/// Highest physical pen number of a style.
+pub const MAX_PHYSICAL_PEN: u16 = 32;
+/// Highest virtual pen number of a style.
+pub const MAX_VIRTUAL_PEN: u16 = 255;
+/// Most unmodelled values kept per style or table, and their longest key and value.
+pub const MAX_EXTRA_VALUES: usize = 64;
+const MAX_EXTRA_KEY: usize = 64;
+const MAX_EXTRA_VALUE: usize = 1024;
+
+/// Unmodelled values within their caps: well-formed keys, bounded values, at most
+/// [`MAX_EXTRA_VALUES`].
+fn sanitize_extra(extra: &mut std::collections::BTreeMap<String, String>) {
+    let ok_key = |k: &str| !k.is_empty() && k.len() <= MAX_EXTRA_KEY && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let kept: std::collections::BTreeMap<String, String> = std::mem::take(extra)
+        .into_iter()
+        .filter(|(k, _)| ok_key(k))
+        .take(MAX_EXTRA_VALUES)
+        .map(|(k, v)| (k, v.chars().filter(|c| *c != '\n' && *c != '\r').take(MAX_EXTRA_VALUE).collect()))
+        .collect();
+    *extra = kept;
+}
 
 /// Line end style of a plot style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +137,28 @@ pub struct PlotStyle {
     pub join: JoinStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub fill: FillStyle,
+    /// Dither colours the device cannot print exactly (on by default).
+    #[serde(skip_serializing_if = "is_true")]
+    pub dither: bool,
+    /// Physical pen number of a pen plotter, 1..=32; 0 picks the pen automatically.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pen: u16,
+    /// Virtual pen number for devices that take pen numbers, 1..=255; 0 = automatic.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub virtual_pen: u16,
+    /// Scale the linetype override so its pattern ends complete (on by default).
+    #[serde(skip_serializing_if = "is_true")]
+    pub adaptive: bool,
+    /// Values a table file holds that BidCad does not model, kept so they are written back.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra: std::collections::BTreeMap<String, String>,
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+fn is_zero(n: &u16) -> bool {
+    *n == 0
 }
 
 fn is_false(b: &bool) -> bool {
@@ -177,6 +221,11 @@ impl PlotStyle {
             end: EndStyle::Object,
             join: JoinStyle::Object,
             fill: FillStyle::Object,
+            dither: true,
+            pen: 0,
+            virtual_pen: 0,
+            adaptive: true,
+            extra: std::collections::BTreeMap::new(),
         }
     }
     /// Whether the style leaves the colour alone.
@@ -212,7 +261,7 @@ pub enum PlotStyleKind {
 }
 
 /// A plot style table.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlotStyleTable {
     /// File name, such as `monochrome.ctb`.
@@ -220,6 +269,32 @@ pub struct PlotStyleTable {
     pub description: String,
     pub kind: PlotStyleKind,
     pub styles: Vec<PlotStyle>,
+    /// Scale factor applied to non-ISO linetypes and fill patterns when `apply_factor` is on.
+    #[serde(skip_serializing_if = "is_one")]
+    pub scale_factor: f64,
+    #[serde(skip_serializing_if = "is_false")]
+    pub apply_factor: bool,
+    /// Table-level values a table file holds that BidCad does not model (written back).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra: std::collections::BTreeMap<String, String>,
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+impl Default for PlotStyleTable {
+    fn default() -> Self {
+        PlotStyleTable {
+            name: String::new(),
+            description: String::new(),
+            kind: PlotStyleKind::ColorDependent,
+            styles: Vec::new(),
+            scale_factor: 1.0,
+            apply_factor: false,
+            extra: std::collections::BTreeMap::new(),
+        }
+    }
 }
 
 impl PlotStyleTable {
@@ -234,14 +309,21 @@ impl PlotStyleTable {
                 s
             })
             .collect();
-        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::ColorDependent, styles }
+        PlotStyleTable {
+            name: name.into(),
+            description: description.into(),
+            kind: PlotStyleKind::ColorDependent,
+            styles,
+            ..PlotStyleTable::default()
+        }
     }
 
     /// A named table holding `Normal` (object properties) followed by `styles`.
     pub fn named(name: &str, description: &str, styles: Vec<PlotStyle>) -> PlotStyleTable {
         let mut all = vec![PlotStyle::object(NORMAL_STYLE)];
         all.extend(styles);
-        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::Named, styles: all }.sanitized()
+        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::Named, styles: all, ..PlotStyleTable::default() }
+            .sanitized()
     }
 
     /// A built-in table by name (case-insensitive; a `.ctb` extension may be left out).
@@ -307,12 +389,19 @@ impl PlotStyleTable {
         let cut = |s: &str| s.chars().take(255).collect::<String>();
         self.name = cut(self.name.trim());
         self.description = cut(&self.description);
+        if !(self.scale_factor.is_finite() && self.scale_factor > 0.0 && self.scale_factor <= 1e6) {
+            self.scale_factor = 1.0;
+        }
+        sanitize_extra(&mut self.extra);
         for s in &mut self.styles {
             s.name = cut(s.name.trim());
             s.description = cut(&s.description);
             s.screening = s.screening.min(100);
             s.lineweight = s.lineweight.map(|w| w.min(211));
             s.linetype = s.linetype.take().map(|l| cut(l.trim())).filter(|l| !l.is_empty());
+            s.pen = s.pen.min(MAX_PHYSICAL_PEN);
+            s.virtual_pen = s.virtual_pen.min(MAX_VIRTUAL_PEN);
+            sanitize_extra(&mut s.extra);
         }
         match self.kind {
             PlotStyleKind::ColorDependent => {

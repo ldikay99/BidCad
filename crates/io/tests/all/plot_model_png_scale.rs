@@ -5,7 +5,7 @@ use bidcad_geom::Vec3;
 use serde_json::{Value, json};
 
 /// The RGBA rows of an 8-bit RGBA PNG (the only kind the plotter writes).
-fn decode_rgba(png: &[u8]) -> (usize, Vec<Vec<u8>>) {
+pub(crate) fn decode_rgba(png: &[u8]) -> (usize, Vec<Vec<u8>>) {
     let be = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]) as usize;
     let (w, h) = (be(16), be(20));
     assert_eq!((png[24], png[25]), (8, 6), "8-bit RGBA");

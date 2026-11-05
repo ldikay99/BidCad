@@ -75,13 +75,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("pagesetup", "Page Setup Manager...", run_pagesetup)
             .menu(&["File", "Page Setup Manager..."])
             .params(
-                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, margins?: [l,b,r,t] mm, lineweights?, plotArea?, scale?, scaleToFit?, center?, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool}",
+                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, margins?: [l,b,r,t] mm, lineweights?, plotArea?: layout|extents|display|limits|window (stored; a layout plots its sheet), window?: [[x1,y1],[x2,y2]] | null, scale?, scaleToFit?, center?, upsideDown?: bool, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool} → {layout, page} (no layout in model space: {layouts: [{name, page}]}), always with {papers, plotStyleTables, devices, plotStyleMode}",
             ),
         CommandSpec::new("plot", "Print...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "plot")?, "plot"))
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]], plotStyleTable?: table | \"None\" (default: the page setup's), upsideDown?: bool (default: the page setup's), print?: bool (a print-ready PDF: printed at 100 %)} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
@@ -697,11 +697,28 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         "plotStyleTable",
         "displayPlotStyles",
         "plotTransparency",
+        "upsideDown",
+        "window",
     ];
     let changes = keys.iter().any(|k| p.get(k).is_some());
     let name = match str_param(p, "layout") {
         Some(n) => Some(layout_name(cmd, s.doc()?, n)?),
         None => s.space().layout().map(str::to_string),
+    };
+    // What a page setup can choose from, reported from any space: the papers, the plot style
+    // tables the drawing can use (its own, then the built-in ones) and the plotters.
+    let d = s.doc()?;
+    let choices = json!({
+        "papers": bidcad_render::PAPER_SIZES.iter().map(|p| p.name).collect::<Vec<_>>(),
+        "plotStyleTables": bidcad_doc::plot_style_table_names(d),
+        "devices": super::plotters::device_names(&s.vfs),
+        "plotStyleMode": if d.header.i64("PSTYLEMODE", 1) == 0 { "named" } else { "colorDependent" },
+    });
+    let with_choices = |mut v: Value| {
+        if let (Some(o), Some(c)) = (v.as_object_mut(), choices.as_object()) {
+            o.extend(c.clone());
+        }
+        v
     };
     let Some(name) = name else {
         if changes {
@@ -709,12 +726,9 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // Report every layout's page setup.
         let d = s.doc()?;
-        return Ok(json!({
+        return Ok(with_choices(json!({
             "layouts": d.layouts.iter().map(|l| json!({"name": l.name, "page": serde_json::to_value(&l.page).unwrap_or(Value::Null)})).collect::<Vec<_>>(),
-            "papers": bidcad_render::PAPER_SIZES.iter().map(|p| p.name).collect::<Vec<_>>(),
-            "plotStyleTables": bidcad_doc::BUILTIN_PLOT_STYLE_TABLES,
-            "devices": super::plotters::device_names(&s.vfs),
-        }));
+        })));
     };
     let mut page = s.doc()?.layout(&name).map(|l| l.page.clone()).unwrap_or_default();
     // A plotter's own papers (with their printable areas) come first.
@@ -761,16 +775,34 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = p.get("scale") {
         page.scale = parse_scale(v).ok_or_else(|| bad(cmd, "`scale` must be positive"))?;
     }
+    if let Some(w) = p.get("window") {
+        page.window = match w {
+            Value::Null => None,
+            w => {
+                let corner = |i: usize| point_value(w.get(i)?);
+                let (Some(a), Some(b)) = (corner(0), corner(1)) else {
+                    return Err(bad(cmd, "`window` must be [[x1, y1], [x2, y2]] or null"));
+                };
+                if (a.x - b.x).abs() <= 0.0 || (a.y - b.y).abs() <= 0.0 || a.x.abs().max(a.y.abs()).max(b.x.abs()).max(b.y.abs()) > 1e12 {
+                    return Err(bad(cmd, "`window` needs two corners with a width and a height"));
+                }
+                Some([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)])
+            }
+        };
+    }
     if let Some(v) = str_param(p, "plotArea") {
         let v = v.to_ascii_lowercase();
         if !["layout", "extents", "display", "window", "limits"].contains(&v.as_str()) {
             return Err(bad(cmd, "`plotArea` must be layout, extents, display, window or limits"));
         }
-        // Layout plotting always prints the whole sheet; the other areas are only stored for DXF round trips.
-        if v != "layout" && v != page.plot_area {
-            return Err(bad(cmd, format!("plot area `{v}` is not available yet; layouts plot the whole sheet (`layout`)")));
+        if v == "window" && page.window.is_none() {
+            return Err(bad(cmd, "the `window` plot area needs `window`: [[x1, y1], [x2, y2]]"));
         }
+        // Stored with the page setup (and in DXF); a layout plot still prints its whole sheet.
         page.plot_area = v;
+    }
+    if let Some(v) = p.get("upsideDown") {
+        page.upside_down = v.as_bool().ok_or_else(|| bad(cmd, "`upsideDown` must be true or false"))?;
     }
     if let Some(v) = str_param(p, "plotStyleTable") {
         page.plot_style_table = v.chars().take(260).collect();
@@ -787,7 +819,7 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         }
         s.touch();
     }
-    Ok(json!({ "layout": name, "page": serde_json::to_value(&page).unwrap_or(Value::Null) }))
+    Ok(with_choices(json!({ "layout": name, "page": serde_json::to_value(&page).unwrap_or(Value::Null) })))
 }
 
 // ---------- plotting ----------
@@ -1146,9 +1178,24 @@ mod tests {
         assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "margins": [1, 2]})).is_err());
         assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "width": 1e308, "height": 5})).is_err());
         assert!(s.execute("pagesetup", &json!({"paper": "A4"})).is_err(), "model tab needs a layout");
-        for area in ["extents", "display", "window", "limits"] {
-            let e = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": area})).unwrap_err();
-            assert!(e.to_string().contains("not available yet"), "{area}: {e}");
+        // Every plot area is stored with the page setup; a window needs its corners.
+        for area in ["extents", "display", "limits"] {
+            let r = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": area})).unwrap();
+            assert_eq!(r["page"]["plotArea"], area);
+        }
+        let e = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": "window"})).unwrap_err();
+        assert!(e.to_string().contains("needs `window`"), "{e}");
+        let r = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": "window", "window": [[10, 20], [1, 2]]})).unwrap();
+        assert_eq!((r["page"]["plotArea"].as_str(), r["page"]["window"].clone()), (Some("window"), json!([1.0, 2.0, 10.0, 20.0])));
+        for bad in [json!([[0, 0], [0, 5]]), json!([[0, 0]]), json!("x"), json!([[0, 0], [1e300, 1]])] {
+            assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "window": bad})).is_err(), "{bad}");
+        }
+        assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "upsideDown": "yes"})).is_err());
+        let r = s.execute("pagesetup", &json!({"layout": "Layout1", "upsideDown": true})).unwrap();
+        assert_eq!(r["page"]["upsideDown"], true);
+        // The choices come with every answer, from any space.
+        for k in ["papers", "plotStyleTables", "devices", "plotStyleMode"] {
+            assert!(r.get(k).is_some(), "{k}");
         }
         let r = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": "Layout"})).unwrap();
         assert_eq!(r["page"]["plotArea"], "layout");

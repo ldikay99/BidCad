@@ -14,6 +14,7 @@ mod gdt;
 mod header;
 pub mod library;
 mod plotstyle;
+pub mod plotstyle_file;
 mod plotter;
 mod refedit;
 mod setup;

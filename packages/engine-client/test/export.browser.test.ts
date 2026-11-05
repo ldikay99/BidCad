@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createEngine, type EngineClient } from "../src/client.ts";
 import { ExportError } from "../src/errors.ts";
 import type { ExportProgress } from "../src/export.ts";
+import { printDrawing } from "../src/exporter.ts";
 import { memoryJournal } from "../src/journal.ts";
 
 const clients: EngineClient[] = [];
@@ -137,5 +138,27 @@ describe("exportDrawing", () => {
     const display = await c.exportDrawing({ format: "svg", area: "display" });
     expect(display.command.params).toMatchObject({ plotArea: "display" });
     expect((await display.blob.text()).startsWith("<svg")).toBe(true);
+  });
+});
+
+describe("printDrawing", () => {
+  it("makes a print-ready PDF in the export worker and reports its paper", async () => {
+    const c = await engine();
+    const r = await printDrawing(c, { paper: "A3", landscape: true, plotStyleTable: "monochrome.ctb" });
+    expect(r.paper).toEqual({ widthMm: 420, heightMm: 297, landscape: true, pages: 1 });
+    expect(r.layout).toBe("Model");
+    expect(r.name).toMatch(/\.pdf$/);
+    expect(r.blob.type).toBe("application/pdf");
+    const text = new TextDecoder("latin1").decode(await bytesOf(r.blob));
+    expect(text.startsWith("%PDF-")).toBe(true);
+    expect(text).toContain("/PrintScaling /None");
+    expect(r.command).toMatchObject({
+      id: "exportpdf",
+      params: { print: true, plotStyleTable: "monochrome.ctb" },
+    });
+    // An export of the same drawing carries no paper.
+    expect((await c.exportDrawing({ format: "pdf" })).paper).toBeUndefined();
+    const e = await printDrawing(c, { paper: "Napkin" }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ExportError);
   });
 });

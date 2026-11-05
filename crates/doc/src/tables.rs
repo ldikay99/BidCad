@@ -792,6 +792,13 @@ pub struct PageSetup {
     /// The layout's paper units are millimetres (plot paper units 1 in DXF) whatever the
     /// drawing's MEASUREMENT says; otherwise paper units follow MEASUREMENT.
     pub paper_mm: bool,
+    /// Plot upside-down: the plot turned 180° on the paper (DXF plot rotation 2 and 3).
+    pub upside_down: bool,
+    /// The plot window of the `window` plot area: `[x1, y1, x2, y2]` in the space's units
+    /// (DXF plot window corners 48/49 and 140/141). Kept with the page setup; a layout plot
+    /// still prints its whole sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<[f64; 4]>,
 }
 
 impl Default for PageSetup {
@@ -812,6 +819,8 @@ impl Default for PageSetup {
             show_plot_styles: false,
             plot_transparency: false,
             paper_mm: false,
+            upside_down: false,
+            window: None,
         }
     }
 }

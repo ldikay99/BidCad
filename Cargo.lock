@@ -145,6 +145,8 @@ version = "0.1.0"
 dependencies = [
  "bidcad-color",
  "bidcad-geom",
+ "miniz_oxide 0.9.1",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror",

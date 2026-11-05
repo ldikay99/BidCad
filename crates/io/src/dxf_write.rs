@@ -292,6 +292,8 @@ const HEADER_VARS: &[(&str, i32)] = &[
     ("INSUNITS", 70),
     ("MEASUREMENT", 70),
     ("PSLTSCALE", 70),
+    // Plot style mode: 1 colour-dependent tables, 0 named tables.
+    ("PSTYLEMODE", 290),
 ];
 
 /// The current dimension style's variables as header variables (`$DIMTXT`, `$DIMDEC`…), after
@@ -2546,6 +2548,8 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
         // Plot scale: a standard scale when fitting or 1:1, otherwise custom (142 paper units
         // per 143 drawing units).
         let scale = if page.scale.is_finite() && page.scale > 0.0 { page.scale } else { 1.0 };
+        // The plot window's corners (0 when the page setup has none).
+        let win = page.window.filter(|w| w.iter().all(|v| v.is_finite())).unwrap_or([0.0; 4]);
         let standard = page.scale_to_fit || scale == 1.0;
         let plot_flags = 512
             | 32
@@ -2578,10 +2582,10 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
             (45, page.height_mm),
             (46, 0.0),
             (47, 0.0),
-            (48, 0.0),
-            (49, 0.0),
-            (140, 0.0),
-            (141, 0.0),
+            (48, win[0]),
+            (49, win[1]),
+            (140, win[2]),
+            (141, win[3]),
             (142, scale),
             (143, 1.0),
         ] {
@@ -2590,7 +2594,8 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
         w.i(70, plot_flags);
         // Plot paper units: 1 millimetres, 0 inches.
         w.i(72, i64::from(bidcad_render::paper::page_unit_mm(d, page) == 1.0));
-        w.i(73, i64::from(page.landscape));
+        // Plot rotation: 0 none, 1 a quarter turn (landscape), 2 and 3 the same upside-down.
+        w.i(73, i64::from(page.landscape) + if page.upside_down { 2 } else { 0 });
         w.i(74, plot_type);
         w.s(7, &page.plot_style_table);
         w.i(75, if page.scale_to_fit { 0 } else { 16 });

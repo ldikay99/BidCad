@@ -2306,6 +2306,16 @@ fn page_setup(t: &T) -> PageSetup {
     } else if t.i(73).is_some() {
         p.landscape = rotated;
     }
+    // Plot rotation 2 (180°) and 3 (270°) turn the plot upside-down.
+    p.upside_down = matches!(t.i(73), Some(2 | 3));
+    // The plot window's corners (48/49 lower left, 140/141 upper right), when set.
+    let corner = |c: i32| t.f(c).filter(|v| v.is_finite() && v.abs() <= 1e12);
+    if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (corner(48), corner(49), corner(140), corner(141))
+        && (x2 - x1).abs() > 0.0
+        && (y2 - y1).abs() > 0.0
+    {
+        p.window = Some([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)]);
+    }
     if let Some(name) = t.s(4).filter(|n| !n.is_empty()) {
         p.paper = name.replace('_', " ");
     }

@@ -3,8 +3,14 @@
 import type { Snapshot, View } from "@bidcad/protocol";
 import { describe, expect, it } from "vitest";
 import { ExportError } from "../src/errors.ts";
-import type { ExportSource } from "../src/export.ts";
-import { DrawingExporter, displayWindow, exportCommand, exportFileName } from "../src/exporter.ts";
+import type { ExportOptions, ExportResult, ExportSource } from "../src/export.ts";
+import {
+  DrawingExporter,
+  displayWindow,
+  exportCommand,
+  exportFileName,
+  printDrawing,
+} from "../src/exporter.ts";
 import { createFakeEngine } from "../src/testing.ts";
 
 describe("exportCommand", () => {
@@ -156,6 +162,104 @@ describe("DrawingExporter before the worker", () => {
     const x = new DrawingExporter(source());
     x.terminate();
     await expect(x.exportDrawing({ format: "pdf" })).rejects.toMatchObject({ code: "aborted" });
+  });
+});
+
+describe("plot styles, placement and printing as engine parameters", () => {
+  it("passes the plot style table, transparency, centring and offsets", () => {
+    expect(
+      exportCommand(
+        {
+          format: "pdf",
+          plotStyleTable: "monochrome.ctb",
+          plotTransparency: true,
+          center: false,
+          offset: [10, 20],
+        },
+        "Model",
+      ).params,
+    ).toEqual({
+      layout: "Model",
+      plotArea: "extents",
+      plotStyleTable: "monochrome.ctb",
+      plotTransparency: true,
+      center: false,
+      offset: [10, 20],
+    });
+    // A layout's sheet has no centring or offset of its own; an empty table name is left out.
+    expect(
+      exportCommand({ format: "svg", center: true, offset: [1, 2], plotStyleTable: "" }, "Layout1").params,
+    ).toEqual({ layout: "Layout1", output: "svg" });
+  });
+
+  it("passes upside-down and a plotter for PDF", () => {
+    expect(
+      exportCommand({ format: "pdf", upsideDown: true, device: "Office PDF" }, "Layout1").params,
+    ).toEqual({
+      layout: "Layout1",
+      upsideDown: true,
+      device: "Office PDF",
+    });
+    expect(exportCommand({ format: "pdf", device: "" }, "Layout1").params).toEqual({ layout: "Layout1" });
+    expect(() => exportCommand({ format: "png", device: "Office PDF" }, "Model")).toThrow(ExportError);
+  });
+
+  it("print is a PDF with print: true; other formats are refused", () => {
+    expect(exportCommand({ format: "pdf", print: true, paper: "A4" }, "Layout1")).toEqual({
+      id: "exportpdf",
+      params: { layout: "Layout1", paper: "A4", print: true },
+    });
+    expect(() => exportCommand({ format: "png", print: true }, "Model")).toThrow(ExportError);
+  });
+});
+
+describe("printDrawing", () => {
+  const paper = { widthMm: 297, heightMm: 210, landscape: true, pages: 1 };
+
+  function printer(withPaper: boolean) {
+    const calls: ExportOptions[] = [];
+    return {
+      calls,
+      exportDrawing: (options: ExportOptions) => {
+        calls.push(options);
+        const r: ExportResult = {
+          blob: new Blob(["%PDF-"], { type: "application/pdf" }),
+          name: "Plan.pdf",
+          mime: "application/pdf",
+          layout: "Model",
+          command: exportCommand(options, "Model"),
+        };
+        if (withPaper) r.paper = paper;
+        return Promise.resolve(r);
+      },
+    };
+  }
+
+  it("asks for a print-ready PDF and returns it with its paper", async () => {
+    const p = printer(true);
+    const r = await printDrawing(p, { paper: "A4", landscape: true, plotStyleTable: "grayscale.ctb" });
+    expect(p.calls).toEqual([
+      { paper: "A4", landscape: true, plotStyleTable: "grayscale.ctb", format: "pdf", print: true },
+    ]);
+    expect(r.paper).toEqual(paper);
+    expect(r.name).toBe("Plan.pdf");
+    expect(r.layout).toBe("Model");
+    expect(r.command).toEqual({
+      id: "exportpdf",
+      params: {
+        layout: "Model",
+        plotArea: "extents",
+        paper: "A4",
+        landscape: true,
+        plotStyleTable: "grayscale.ctb",
+        print: true,
+      },
+    });
+    expect(await r.blob.text()).toBe("%PDF-");
+  });
+
+  it("fails when the file comes back without its paper", async () => {
+    await expect(printDrawing(printer(false))).rejects.toMatchObject({ code: "failed" });
   });
 });
 

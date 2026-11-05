@@ -43,7 +43,14 @@ export type {
   ExportProgress,
   ExportResult,
   ExportSource,
+  PrintOptions,
+  PrintPaper,
+  PrintResult,
+  PrintSource,
 } from "./export.ts";
+// Printing: `printDrawing(engine, options)` makes a print-ready PDF in the export worker and returns it
+// with the paper it is sized to.
+export { printDrawing } from "./exporter.ts";
 export {
   BUNDLED_FONTS,
   chooseFont,

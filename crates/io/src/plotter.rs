@@ -3,7 +3,9 @@
 //!
 //! PDF goes to [`crate::pdf`]. PNG draws the sheet on white paper at the device resolution
 //! (capped at [`MAX_PNG_PIXELS`]), with the plot style table and lineweights as PDF uses them.
-//! SVG shows the sheet of a layout or the model-space extents.
+//! SVG shows the sheet of a layout or the model-space extents. Every output applies the plot
+//! style table (the `plotStyleTable` option, else the page setup's): pen colours, screening,
+//! lineweights, linetype overrides and end/join/fill styles.
 
 use std::sync::Arc;
 
@@ -93,13 +95,22 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     // Plot style ends, joins and fill patterns at the plot scale, as PDF draws them (a layout's
     // are already drawn).
     bidcad_render::pen::apply(&mut list, s * sheet.unit_mm);
-    let view = if fit {
-        let (from, to) = pdf::placement(space, &b, true, &sheet, &o);
-        // The world point at the image centre, mapped through the same paper origin as PDF.
-        let center = from + (half - to) / s;
-        raster::View { center, scale: k * s, width, height }
-    } else {
-        raster::View { center: half, scale: k, width, height }
+    let placed = fit.then(|| pdf::placement(space, &b, true, &sheet, &o));
+    if page.upside_down {
+        // Turned about the world point at the centre of the plot area, as PDF turns it.
+        let c = match placed {
+            Some((from, to)) => from + (sheet.printable.center() - to) / s,
+            None => half,
+        };
+        turn_upside_down(&mut list, c);
+    }
+    let view = match placed {
+        Some((from, to)) => {
+            // The world point at the image centre, mapped through the same paper origin as PDF.
+            let center = from + (half - to) / s;
+            raster::View { center, scale: k * s, width, height }
+        }
+        None => raster::View { center: half, scale: k, width, height },
     };
     let px_per_mm = if lineweights { (k / sheet.unit_mm) as f32 } else { 0.0 };
     let ro = raster::RasterOptions { background: Rgb(255, 255, 255), hairline: 1.0, px_per_mm, antialias: true };
@@ -109,9 +120,22 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
 fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let o = PdfOptions::from_json(opts);
     let Space::Model = space else {
+        // A layout's sheet at 1:1, as plotted: its plot style table (pens, ends, joins, fills),
+        // its lineweights and only the layers that plot.
         let (sheet, page) = sheet(d, space, &o)?;
         let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
-        return Ok(crate::svg::export_window_with(d, space, Some(sheet.bounds()), transparency).into_bytes());
+        let table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
+        let lineweights = o.lineweights.unwrap_or(page.lineweights);
+        let tolerance = (0.05 / sheet.unit_mm).max(1e-9);
+        let tolerance = if tolerance.is_finite() { tolerance } else { bidcad_render::Options::default().tolerance };
+        let ropts = bidcad_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..bidcad_render::Options::default() };
+        let mut list = bidcad_render::build_plot(d, space, &ropts);
+        bidcad_render::pen::apply(&mut list, sheet.unit_mm);
+        if page.upside_down {
+            turn_upside_down(&mut list, sheet.bounds().center());
+        }
+        let mm = lineweights.then_some(sheet.unit_mm);
+        return Ok(crate::svg::export_list_weighted(&list, Some(sheet.bounds()), mm).into_bytes());
     };
     // Model space as plotted: the plot style table, lineweights, and the table's ends, joins and
     // fills at the scale that fits the window (or the extents) on the device's paper.
@@ -128,8 +152,49 @@ fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let mut list = bidcad_render::build_plot(d, space, &ropts);
     let s = fit_scale(&window.unwrap_or(list.bounds), &sheet, &o);
     bidcad_render::pen::apply(&mut list, s * sheet.unit_mm);
+    if page.upside_down {
+        let shown = window.unwrap_or(list.bounds);
+        if !shown.is_empty() {
+            turn_upside_down(&mut list, shown.center());
+        }
+    }
     let mm = lineweights.then_some(s * sheet.unit_mm);
     Ok(crate::svg::export_list_weighted(&list, window, mm).into_bytes())
+}
+
+/// Turn a plot's display list half a turn about world point `c` (plot upside-down): every point
+/// mirrored through `c`, infinite lines' directions reversed, plotted glyphs turned with them.
+pub fn turn_upside_down(list: &mut bidcad_render::DisplayList, c: Vec2) {
+    if !c.is_finite() {
+        return;
+    }
+    let twice = c * 2.0;
+    let turn = |p: Vec2| twice - p;
+    for v in &mut list.verts {
+        *v = turn(*v);
+    }
+    for v in &mut list.tris {
+        *v = turn(*v);
+    }
+    // An infinite line's second point is its direction: reversed, not mirrored.
+    for p in list.prims.iter().filter(|p| matches!(p.kind, bidcad_render::Kind::Infinite { .. })) {
+        if let Some(i) = p.range().filter(|r| r.len() >= 2).map(|r| r.start + 1)
+            && let Some(v) = list.verts.get_mut(i)
+        {
+            *v -= twice;
+        }
+    }
+    for t in &mut list.texts {
+        t.glyph.origin = turn(t.glyph.origin);
+        t.glyph.x = Vec2::ZERO - t.glyph.x;
+        t.glyph.y = Vec2::ZERO - t.glyph.y;
+        if !t.bounds.is_empty() {
+            t.bounds = Bounds2::new(turn(t.bounds.max), turn(t.bounds.min));
+        }
+    }
+    if !list.bounds.is_empty() {
+        list.bounds = Bounds2::new(turn(list.bounds.max), turn(list.bounds.min));
+    }
 }
 
 #[cfg(test)]

@@ -201,6 +201,31 @@ fn fonts_register_in_the_exporters_own_registry() {
 }
 
 #[test]
+fn print_makes_a_print_ready_pdf_sized_to_the_paper() {
+    let mut x = loaded();
+    let r = x.render(&job("print", json!({ "layout": "Model", "paper": "A3", "landscape": true, "plotStyleTable": "monochrome.ctb" }))).unwrap();
+    assert!(r.bytes.starts_with(b"%PDF-"));
+    assert_eq!(r.mime, "application/pdf");
+    assert_eq!(r.layout, "Model");
+    let paper = r.paper.clone().unwrap();
+    assert_eq!((paper.width_mm, paper.height_mm, paper.landscape, paper.pages), (420.0, 297.0, true, 1));
+    let text = String::from_utf8_lossy(&r.bytes);
+    assert!(text.contains("/PrintScaling /None"), "printed at 100 %");
+    assert!(!text.contains("/OCProperties"), "no PDF layers unless asked");
+    // Portrait, and a layout sized by its own page setup.
+    let portrait = x.render(&job("print", json!({ "layout": "Model", "paper": "A4", "landscape": false }))).unwrap().paper.unwrap();
+    assert_eq!((portrait.width_mm, portrait.height_mm, portrait.landscape), (210.0, 297.0, false));
+    let layout = x.open(&snapshot(), "Plan.dxf").unwrap().layouts[1].clone();
+    let sheet = x.render(&job("print", json!({ "layout": layout }))).unwrap();
+    assert_eq!(sheet.layout, layout);
+    assert!(sheet.paper.unwrap().width_mm > 0.0);
+    // Exports carry no paper; a bad print job is refused like the command refuses it.
+    assert!(x.render(&job("pdf", json!({ "layout": "Model" }))).unwrap().paper.is_none());
+    assert_eq!(x.render(&job("print", json!({ "layout": "Model", "paper": "Napkin" }))).unwrap_err().code, ErrorCode::BadParams);
+    assert_eq!(PrintPaper::of_pdf(b"not a pdf"), None);
+}
+
+#[test]
 fn clear_drops_the_drawing() {
     let mut x = loaded();
     x.clear();

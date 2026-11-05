@@ -83,6 +83,11 @@ pub struct PdfOptions {
     /// Plot objects with their transparency (PDF alpha). `None` = the page setup's "Plot
     /// transparency" (off for model space).
     pub plot_transparency: Option<bool>,
+    /// A print-ready file: viewers are asked to print at the page's own size (no scaling to
+    /// fit) and to pick the paper tray by the page size.
+    pub print: bool,
+    /// Plot upside-down (turned 180° on the paper). `None` = the page setup's.
+    pub upside_down: Option<bool>,
 }
 
 impl Default for PdfOptions {
@@ -107,6 +112,8 @@ impl Default for PdfOptions {
             margins: None,
             hyperlinks: true,
             plot_transparency: None,
+            print: false,
+            upside_down: None,
         }
     }
 }
@@ -143,6 +150,8 @@ impl PdfOptions {
             margins: margins(v.get("margins")),
             hyperlinks: v.get("hyperlinks").and_then(Value::as_bool).unwrap_or(true),
             plot_transparency: v.get("plotTransparency").and_then(Value::as_bool),
+            print: v.get("print").and_then(Value::as_bool).unwrap_or(false),
+            upside_down: v.get("upsideDown").and_then(Value::as_bool),
         }
     }
 }
@@ -197,6 +206,28 @@ fn window(v: Option<&Value>) -> Option<Bounds2> {
     (w.width() > 0.0 && w.height() > 0.0).then_some(w)
 }
 
+/// The page sizes (width, height in points) of a PDF this module wrote, in page order (at most
+/// [`MAX_PAGES`]). Reads only the page dictionaries' `/MediaBox`.
+pub fn media_sizes(pdf: &[u8]) -> Vec<(f64, f64)> {
+    const KEY: &[u8] = b"/MediaBox [0 0 ";
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while out.len() < MAX_PAGES {
+        let Some(rest) = pdf.get(at..) else { break };
+        let Some(i) = rest.windows(KEY.len()).position(|w| w == KEY) else { break };
+        let start = at + i + KEY.len();
+        let tail = pdf.get(start..pdf.len().min(start + 64)).unwrap_or_default();
+        let end = tail.iter().position(|b| *b == b']').unwrap_or(0);
+        let text = String::from_utf8_lossy(tail.get(..end).unwrap_or_default()).into_owned();
+        let mut nums = text.split_ascii_whitespace().filter_map(|t| t.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+        if let (Some(w), Some(h)) = (nums.next(), nums.next()) {
+            out.push((w, h));
+        }
+        at = start;
+    }
+    out
+}
+
 /// Plot with JSON options (the engine's `plot` hook).
 pub fn plot(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     validate_plot_offset_json(opts)?;
@@ -217,7 +248,7 @@ pub fn plot(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
                 let mut po = PdfOptions::from_json(&serde_json::json!({
                     "paper": pg.get("paper"), "landscape": pg.get("landscape"), "scale": pg.get("scale"),
                     "plotStyleTable": opts.get("plotStyleTable"), "lineweights": opts.get("lineweights"),
-                    "margins": opts.get("margins"), "text": opts.get("text"),
+                    "margins": opts.get("margins"), "text": opts.get("text"), "upsideDown": opts.get("upsideDown"),
                 }));
                 po.window = Some(w);
                 po.fit = Some(true);
@@ -300,6 +331,9 @@ pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup>
     }
     if let Some(t) = &o.plot_style_table {
         page.plot_style_table = t.clone();
+    }
+    if let Some(u) = o.upside_down {
+        page.upside_down = u;
     }
     // The plot device's margins bound a model-space plot (a layout's come with its page setup).
     if let (Space::Model, Some(m)) = (space, o.margins) {
@@ -432,12 +466,16 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     // Plot style ends, joins and fill patterns at the plot scale (a layout's are already drawn).
     let mut list = list;
     bidcad_render::pen::apply(&mut list, map.s * unit_mm);
+    let placed = fit || matches!(space, Space::Model);
+    if page.upside_down {
+        // Half a turn about the centre of the plot area (the printable area of a placed plot,
+        // the sheet of a layout at 1:1), in world coordinates.
+        let centre = if placed { sheet.printable.center() } else { sheet.size * 0.5 };
+        let s = if map.s.is_finite() && map.s.abs() > 1e-300 { map.s } else { 1.0 };
+        crate::plotter::turn_upside_down(&mut list, (centre - map.to) / s + map.from);
+    }
     let media = sheet.size * k;
-    let clip_pt = if fit || matches!(space, Space::Model) {
-        Bounds2::new(sheet.printable.min * k, sheet.printable.max * k)
-    } else {
-        Bounds2::new(Vec2::ZERO, media)
-    };
+    let clip_pt = if placed { Bounds2::new(sheet.printable.min * k, sheet.printable.max * k) } else { Bounds2::new(Vec2::ZERO, media) };
     // The layers drawn on, in order of first use.
     let mut layers: Vec<u32> = Vec::new();
     if o.layers {
@@ -959,7 +997,13 @@ fn assemble(d: &Drawing, pages: &[SheetPage], fonts: &fonts::Fonts, o: &PdfOptio
         }
     }
     let labels: Vec<String> = pages.iter().enumerate().map(|(i, p)| format!("{i} << /P {} >>", pdf_string(&p.label))).collect();
-    let _ = write!(cat, " /PageLabels << /Nums [{}] >> >>", labels.join(" "));
+    let _ = write!(cat, " /PageLabels << /Nums [{}] >>", labels.join(" "));
+    if o.print {
+        // Print at 100 % on paper of the page's size (PDF 1.6 / 1.7 viewer preferences; older
+        // viewers ignore them).
+        cat.push_str(" /ViewerPreferences << /PrintScaling /None /PickTrayByPDFSize true >>");
+    }
+    cat.push_str(" >>");
     objs.set(catalog, cat);
     let info = objs.add(format!("<< /Producer (BidCad) /Creator (BidCad) /Title {} >>", pdf_string(title)));
     let size: usize = objs.bodies.iter().map(Vec::len).sum();

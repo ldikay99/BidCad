@@ -51,6 +51,26 @@ export interface ExportOptions {
   dpi?: number;
   /** Draw object lineweights (default: the page setup's, always in model space). */
   lineweights?: boolean;
+  /** Plot style table (`monochrome.ctb`, a drawing's own table, or `None`). Default: the page setup's. */
+  plotStyleTable?: string;
+  /** Model space: centre the plot on the paper (default true). */
+  center?: boolean;
+  /** Model space, when not centred: the plot's offset from the printable area's corner, mm. */
+  offset?: readonly [number, number];
+  /** Plot transparency (default: the page setup's). */
+  plotTransparency?: boolean;
+  /** Plot upside-down: turned 180° on the paper (default: the page setup's). */
+  upsideDown?: boolean;
+  /**
+   * A plotter configuration (`plottermanager`): its paper sizes and margins, and for `plot` its output.
+   * The export worker knows the built-in plotters; `None` plots without one.
+   */
+  device?: string;
+  /**
+   * PDF only: a print-ready file (printed at 100 % on paper of its own size); the result carries the
+   * paper. `printDrawing` sets it.
+   */
+  print?: boolean;
   /** DXF version (default: the drawing's own). */
   version?: DxfVersion;
   /** Binary DXF. */
@@ -82,6 +102,46 @@ export interface ExportResult {
   layout: string;
   /** The equivalent engine command (for scripts, automation and the history). */
   command: ExportCommand;
+  /** The paper a print-ready PDF (`print: true`) is sized to. */
+  paper?: PrintPaper;
+}
+
+/** The paper a print-ready PDF is sized to: its first page as it lies on the paper. */
+export interface PrintPaper {
+  /** Width and height in millimetres (a landscape page is wider than tall). */
+  widthMm: number;
+  heightMm: number;
+  landscape: boolean;
+  /** Pages in the file. */
+  pages: number;
+}
+
+/**
+ * What to print: the page setup of the layout (or model space) with these overrides. The plot area,
+ * scale, offsets and centring are those of the export options (`area`, `window`, `scale`, `offset`,
+ * `center`).
+ */
+export type PrintOptions = Omit<ExportOptions, "format" | "dpi" | "version" | "binary" | "print">;
+
+/** A print-ready PDF and the paper it is sized to (for the browser's print dialog). */
+export interface PrintResult {
+  blob: Blob;
+  paper: PrintPaper;
+  /** The file name (the drawing's title with `.pdf`). */
+  name: string;
+  /** The layout (or `Model`) it shows. */
+  layout: string;
+  /** The equivalent engine command (`exportpdf` with `print: true`). */
+  command: ExportCommand;
+}
+
+/** What `printDrawing` needs: the engine client (or anything that exports the way it does). */
+export interface PrintSource {
+  exportDrawing(
+    options: ExportOptions,
+    onProgress?: (p: ExportProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<ExportResult>;
 }
 
 /** A font the editing engine has registered, to register in the export worker too. */
@@ -126,7 +186,7 @@ export type ExportWorkerMessage =
   | { type: "boot"; phase: string }
   | { type: "ready" }
   | { type: "progress"; id: number; phase: ExportPhase; fraction: number }
-  | { type: "done"; id: number; bytes: ArrayBuffer; mime: string; layout: string }
+  | { type: "done"; id: number; bytes: ArrayBuffer; mime: string; layout: string; paper?: PrintPaper | null }
   | { type: "failed"; id: number; error: ErrorInfo }
   | { type: "crash"; message: string };
 
@@ -140,5 +200,6 @@ export type ExportWorkerRequest =
       bytes: ArrayBuffer;
       offset: number;
       length: number;
-      job: { format: ExportFormat; params: { [key: string]: unknown } };
+      /** `print`: a print-ready PDF (`exportpdf` with `print: true`) answered with its paper. */
+      job: { format: ExportFormat | "print"; params: { [key: string]: unknown } };
     };

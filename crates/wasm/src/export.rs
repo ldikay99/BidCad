@@ -13,6 +13,11 @@
 //! write. DXF is the drawing written at the version asked for (`version`, `binary`), as SAVEAS
 //! writes it, without the export worker's copy counting as saved anywhere.
 //!
+//! Printing is the job `print`: `exportpdf` with `print: true` makes a print-ready PDF sized to
+//! the page setup (paper, orientation, plot area, scale, offsets, centring and plot style table
+//! as the parameters or the layout's page setup say), and the job answers with the paper it is
+//! sized to ([`PrintPaper`]) so the browser's print dialog can be set up for it.
+//!
 //! Plain Rust (natively unit-tested); the wasm-bindgen class lives in `export_bindings`.
 
 use bidcad_engine::Session;
@@ -31,7 +36,7 @@ const MAX_NAME: usize = 1024;
 const MAX_PARAMS_JSON: usize = 64 << 10;
 
 /// What to export: the format, and the parameters of the engine command that makes it
-/// (`exportpdf` for `pdf`, `plot` for `png`/`svg`; for `dxf`, `{ version?, binary? }`).
+/// (`exportpdf` for `pdf` and `print`, `plot` for `png`/`svg`; for `dxf`, `{ version?, binary? }`).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportJob {
@@ -58,6 +63,31 @@ pub struct Rendered {
     pub mime: &'static str,
     /// The layout (or `Model`) it shows; empty for DXF.
     pub layout: String,
+    /// The paper a print job's PDF is sized to (`None` for exports).
+    pub paper: Option<PrintPaper>,
+}
+
+/// The paper of a print-ready PDF: its first page's size as it lies on the paper.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintPaper {
+    /// Page width and height in millimetres (as printed: a landscape page is wider than tall).
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub landscape: bool,
+    /// Pages in the file.
+    pub pages: u32,
+}
+
+impl PrintPaper {
+    /// The paper of a PDF the plotter wrote (`None` when it has no page size).
+    pub fn of_pdf(bytes: &[u8]) -> Option<PrintPaper> {
+        let sizes = bidcad_io::pdf::media_sizes(bytes);
+        let (w, h) = *sizes.first()?;
+        // Points to millimetres, to a hundredth.
+        let mm = |pt: f64| (pt * 25.4 / 72.0 * 100.0).round() / 100.0;
+        Some(PrintPaper { width_mm: mm(w), height_mm: mm(h), landscape: w > h, pages: map::to_u32(sizes.len()) })
+    }
 }
 
 /// The engine of the export worker: one session holding the snapshot being exported.
@@ -167,7 +197,17 @@ impl Exporter {
                 params.insert("output".into(), Value::String(format.clone()));
                 self.command("plot", params, if format == "png" { "png" } else { "svg" })
             }
-            other => Err(bad(format!("cannot export `{other}`: the format must be one of {}", FORMATS.join(", ")))),
+            "print" => {
+                // A print-ready PDF: sized to the page setup (or the paper asked for), printed at
+                // 100 %, without PDF layers unless asked; the paper comes back with it.
+                params.remove("output");
+                params.insert("print".into(), Value::Bool(true));
+                params.entry("layers").or_insert(Value::Bool(false));
+                let mut r = self.command("exportpdf", params, "pdf")?;
+                r.paper = Some(PrintPaper::of_pdf(&r.bytes).ok_or_else(|| err(ErrorCode::Internal, "the print file has no page size"))?);
+                Ok(r)
+            }
+            other => Err(bad(format!("cannot export `{other}`: the format must be one of {} (or `print`)", FORMATS.join(", ")))),
         }
     }
 
@@ -186,7 +226,7 @@ impl Exporter {
             Some(_) => return Err(bad("`binary` must be true or false")),
         };
         let bytes = file::drawing_bytes(&self.session, "export.dxf", &SaveAs { version, binary }).map_err(|e| map::error(&e))?;
-        Ok(Rendered { bytes, mime: mime("dxf"), layout: String::new() })
+        Ok(Rendered { bytes, mime: mime("dxf"), layout: String::new(), paper: None })
     }
 
     /// Run the engine command `id` (its JSON form) and take the file it answers with (base64
@@ -196,7 +236,7 @@ impl Exporter {
         let data = result.get("data").and_then(Value::as_str).ok_or_else(|| err(ErrorCode::Internal, format!("`{id}` gave no file to export")))?;
         let bytes = file::base64_decode(data).ok_or_else(|| err(ErrorCode::Internal, format!("`{id}` gave a file that could not be decoded")))?;
         let layout = result.get("layout").and_then(Value::as_str).unwrap_or_default().to_string();
-        Ok(Rendered { bytes, mime: mime(format), layout })
+        Ok(Rendered { bytes, mime: mime(format), layout, paper: None })
     }
 
     /// Drop the loaded drawing (its memory is reused by the next one).
