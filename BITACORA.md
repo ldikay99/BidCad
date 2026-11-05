@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 04:45 -05 — Merge JS size win-back; gate green; push
+- **What:** Q.19 (7) (b0c5cc5): the standalone shell renders the workbench page directly at '/' and loads the router/query/404 chunk only for other paths; React Compiler limited to hot UI (palettes, canvas, command line, status bar, tabs, tool sets, shared controls) and skipped for on-demand code (dialogs, tour, menus, colour picker, prompts) via apps/web/vite/compiler.ts; context-menu list in its own idle-preloaded chunk; perf/sizes.ts gains a route row. Initial JS gzip 278.7 -> 232.9 KB, total 440.0 -> 375.3 KB; budgets tightened ~6 % above (initial <= 247.1, total <= 400.4). Dispatched P6.3 print + plot styles (file-formats-engineer, opus).
+- **Files:** see commits
+- **Agents / models:** performance-engineer (sonnet) Q.19-7; frontend-engineer (sonnet) P5.7 and file-formats-engineer (opus) P6.3 running
+- **Tests / gate:** green 04:20-04:44 (load 7-8): Rust skipped (unchanged since c6316ab), Vitest i18n 63, ui-kit 389, engine-client 56, workbench 941, web 45, size budgets PASS with headroom, Playwright chromium 213 passed / 28 skipped. Log ~/.cache/bidcad/logs/gate-20261105-042047.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** Q.19-7 worktree and branch removed.
+- **Next:** Merge P5.7 and P6.3; ui-kit barrel tree-shaking + lazy colour picker (about -12 KB initial); Q.19 follow-ups; first-run Start page for new users.
+
 ### 2026-11-05 03:59 -05 — Merge P6.1 export worker; gate green; push
 - **What:** P6.1 (831b0a0): second instance of the engine worker (role 'export') renders DXF (any version, ASCII/binary), SVG, PDF and PNG from a transferred snapshot, with progress, cancel and a 30 s idle shutdown; EngineClient.exportDrawing returns the blob plus the equivalent cmd.execute call for AI parity; File > Export… dialog; typed EXPORT/EXPORTPDF/PLOT/PRINT/PREVIEW and Ctrl+P open it; non-drawing deliveries are downloaded instead of overwriting the drawing's file. No -Oz module (reuses the main module; plan §5.1 updated). Q.19 merge conflict in docs/performance.md resolved by keeping both sections. Dispatched Q.19 (7) JS size win-back and P5.7 Page Setup / Plot / Plot Style managers.
 - **Files:** see commits
