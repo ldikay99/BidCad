@@ -6,14 +6,16 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-05 03:50 -05 · origin = 3-browser-green main up to the e8 log; P6.1 merged after (831b0a0), chromium gate running · owner asleep; 40-min heartbeat running
+Last update: 2026-11-05 05:52 -05 · pushed up to the UI follow-ups (94eb50c, gate green 05:28); P6.3 merged after (9b51fe7), three-browser gate running · owner asleep; 40-min heartbeat running
 
 Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 tests (0 failed) but never exited (WebKit teardown hang); the orchestrator waits only on notifications, so nothing moved for ~7 h. Fix: gate.sh wraps Playwright in `timeout` (BIDCAD_E2E_TIMEOUT, default 150m), playwright.config has globalTimeout, and every background wait the orchestrator starts is wrapped in `timeout` so a notification always arrives.
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| aaf276a55670397b3 | performance-engineer (sonnet) | Q.19 (7) win back JS size headroom (apps/web, workbench entry/lazy boundaries, icons) | harness worktree | running |
-| abb4073ce806fba85 | frontend-engineer (sonnet) | P5.7 Page Setup / Plot / Plot Style managers + QA1-003 remainder | harness worktree | running |
+| a742633743c71eed3 | test-engineer (sonnet) | P5.9 registry-walking command test (engine + menu walk), known gaps list | harness worktree | running |
+| a3412d081c83a0676 | rust-core-engineer (opus) | P6.3b named page setups + model page + plot by stored area (+ render same_context) | harness worktree | running |
+
+Next UI task after P6.3b: wire upsideDown, plot area/window, device, plot style table in one-off plots, named page setups, print (browser print dialog on printDrawing PDF) into the Page Setup / Plot dialogs; PlotDialog uses SHEET_FORMATS directly; EngineClient.printDrawing wrapper.
 
 Merged 01:20 (2026-11-05): Q.8 (d70f722) samples on Start page + 7-step tour + idle hints + Help > Getting Started; W4 (aaa123c) Canvas 2D fallback when no GPU context in the worker + canvas-failed message, exact middle-button pan (pan_to on Up/Leave). Follow-ups: first-time users never see the Start page (auto Drawing1); ?gpu=canvas2d in apps/web canvasOptions; hand-check real Safari 16.4/17/26; safe-area Zoom Extents/Window; Q.19 (1)/(2) design notes in BITACORA; host must compress .dxf samples.
 Merged 22:48: W5 (5bdc690) file.* error codes end to end (ErrorInfo.reason), rollback on any failed undoable command, NEW paper/landscape, SYSVARS message, Alt+N/W at source, fallback prompts moved into specs, GETVAR prompt, F5 echo, hatch pattern lines, preview text islands. Dispatched Q.8 onboarding (af9178ef567a23ce9, frontend-engineer sonnet). W4 told to merge main (W5 touched facade.rs) and continue.
