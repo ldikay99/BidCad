@@ -294,7 +294,7 @@
       "kind": "timing",
       "unit": "ms",
       "description": "Longest engine-worker task once the view rests after zooming in 4 steps on the 20 MB drawing (the rebuild for the new zoom band)",
-      "budget": 900,
+      "budget": 50,
       "tolerance": 0.25,
       "target": 16,
       "baseline": {
@@ -309,7 +309,7 @@
       "kind": "timing",
       "unit": "ms",
       "description": "LINE on the 20 MB drawing: Enter of a point to the frame that shows the segment",
-      "budget": 720,
+      "budget": 32,
       "tolerance": 0.25,
       "target": 16,
       "baseline": {
