@@ -29,6 +29,7 @@ mod groups_roundtrip;
 mod hatch_assoc_roundtrip;
 mod hatch_pattern_def;
 mod helix_roundtrip;
+mod hostile_values;
 mod layout_paper_units;
 mod leader_groups;
 mod low_handseed;

@@ -51,9 +51,33 @@ pub enum DocError {
     NoEntity(Handle),
     #[error("{0}")]
     Invalid(String),
+    /// An object that would reach beyond the safe coordinate range ([`bidcad_geom::MAX_COORD`]):
+    /// `reach` is its largest coordinate magnitude (infinite when its geometry is not finite).
+    #[error("{}", out_of_range_message(.reach))]
+    OutOfRange { reach: f64 },
+}
+
+fn out_of_range_message(reach: &f64) -> String {
+    let limit = bidcad_geom::MAX_COORD;
+    if reach.is_finite() {
+        format!("Coordinates must stay within ±{limit:e} drawing units (this object would reach {reach:e}): it was not added.")
+    } else {
+        format!("This object's coordinates are not finite numbers (they must stay within ±{limit:e} drawing units): it was not added.")
+    }
 }
 
 pub type Result<T> = std::result::Result<T, DocError>;
+
+/// What [`Drawing::extents_report`] measured.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExtentsReport {
+    /// The extents: always finite (or empty) and within ±[`bidcad_geom::MAX_COORD`].
+    pub bounds: bidcad_geom::Bounds2,
+    /// Visible objects whose bounds are not finite numbers, left out.
+    pub ignored: usize,
+    /// Visible objects reaching beyond the safe range, counted only up to it.
+    pub clamped: usize,
+}
 
 /// Which entity collection: model space or a named layout's paper space.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -333,13 +357,47 @@ impl Drawing {
         self.space_mut(&sp)?.remove(h)
     }
 
-    /// Add an entity to a space with a new handle, using the given common properties.
+    /// Add an entity to a space with a new handle, using the given common properties. An object
+    /// that would reach beyond the safe coordinate range is refused ([`Drawing::check_range`]),
+    /// and nothing changes; block references are not checked here (see below).
     pub fn add(&mut self, space: &Space, common: Common, kind: EntityKind) -> Result<Handle> {
+        if self.space(space).is_none() {
+            return Err(DocError::Invalid(format!("no such space {space:?}")));
+        }
+        let e = Entity { handle: Handle(0), common, kind };
+        // Block references are left to the engine's check after each command (which puts the
+        // whole drawing back): ARRAY and BLOCK turn existing objects into a block before adding
+        // the reference, and refusing it here would leave that change half done.
+        if !matches!(e.kind, EntityKind::Insert(_)) {
+            self.check_range(&e)?;
+        }
         let h = self.new_handle();
-        self.ensure_layer(&common.layer);
+        self.ensure_layer(&e.common.layer);
         let store = self.space_mut(space).ok_or_else(|| DocError::Invalid(format!("no such space {space:?}")))?;
-        store.push(Entity { handle: h, common, kind });
+        store.push(Entity { handle: h, ..e });
         Ok(h)
+    }
+
+    /// The largest coordinate magnitude an object reaches as drawn here: its bounds (block
+    /// contents of a reference included), the insertion point of a block reference and the
+    /// base point of an infinite line (whose bounds are empty). Infinite when a coordinate is not
+    /// a finite number; 0 for an object that takes no room. (A NaN that leaves no bounds at all
+    /// is not seen here: the engine refuses NaN results after every command.)
+    pub fn reach(&self, e: &Entity) -> f64 {
+        let r = entity_bounds(self, e, 0).reach();
+        let point = |p: bidcad_geom::Vec3| if p.is_finite() { p.x.abs().max(p.y.abs()) } else { f64::INFINITY };
+        match &e.kind {
+            EntityKind::Insert(ins) => r.max(point(ins.insert)),
+            EntityKind::XLine(l) | EntityKind::Ray(l) => r.max(point(l.base)),
+            _ => r,
+        }
+    }
+
+    /// Refuse an object that would reach beyond ±[`bidcad_geom::MAX_COORD`] (QA1-023: a circle of
+    /// radius 1e308 made the extents infinite), with a message for the person who drew it.
+    pub fn check_range(&self, e: &Entity) -> Result<()> {
+        let reach = self.reach(e);
+        if reach <= bidcad_geom::MAX_COORD { Ok(()) } else { Err(DocError::OutOfRange { reach }) }
     }
 
     /// Effective visibility of an entity (its own flag, its layer on/thawed, not hidden by object
@@ -353,17 +411,38 @@ impl Drawing {
         !self.hidden_objects.is_empty() && self.hidden_objects.contains(&h)
     }
 
-    /// Bounds of all visible entities in a space.
+    /// Bounds of all visible entities in a space: always finite (or empty) and within
+    /// ±[`bidcad_geom::MAX_COORD`], so view fitting, hatch tolerances and exports can use their
+    /// width, height and centre as they are. See [`Drawing::extents_report`].
     pub fn extents(&self, space: &Space) -> bidcad_geom::Bounds2 {
-        let mut b = bidcad_geom::Bounds2::EMPTY;
-        if let Some(store) = self.space(space) {
-            for e in store.iter() {
-                if self.is_visible(e) {
-                    b = b.union(&entity_bounds(self, e, 0));
-                }
+        self.extents_report(space).bounds
+    }
+
+    /// [`Drawing::extents`], with how many objects did not fit: an object whose bounds are not
+    /// finite numbers is left out (`ignored`), and one reaching beyond the safe range counts only
+    /// up to it (`clamped`), so a stray far-away object still shows where it is (at the edge of
+    /// the range) without overflowing the extents (QA1-023).
+    pub fn extents_report(&self, space: &Space) -> ExtentsReport {
+        let mut r = ExtentsReport { bounds: bidcad_geom::Bounds2::EMPTY, ignored: 0, clamped: 0 };
+        let Some(store) = self.space(space) else { return r };
+        for e in store.iter().filter(|e| self.is_visible(e)) {
+            let b = entity_bounds(self, e, 0);
+            if b.is_empty() {
+                continue;
             }
+            if !b.is_finite() {
+                r.ignored += 1;
+                continue;
+            }
+            let b = if b.reach() > bidcad_geom::MAX_COORD {
+                r.clamped += 1;
+                b.clamped(bidcad_geom::MAX_COORD)
+            } else {
+                b
+            };
+            r.bounds = r.bounds.union(&b);
         }
-        b
+        r
     }
 
     /// Total entity count across model and paper space.

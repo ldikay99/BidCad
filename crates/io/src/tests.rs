@@ -979,7 +979,7 @@ fn oversized_dwg_and_dxf_are_rejected_early() {
     // Lines that aren't even group codes: the size is reported before anything is parsed.
     let text = "not a group code\nx\n".repeat(60);
     let e = bidcad_dxf::parse_with_limit(text.as_bytes(), 50).unwrap_err();
-    assert_eq!(e.to_string(), "drawing too large: 60 DXF group codes, more than the 50 BidCad reads");
+    assert_eq!(e.to_string(), "The drawing is too large to open: it has 60 DXF groups, more than the 50 BidCad reads.");
 }
 
 /// One unreadable object record doesn't fail the whole DWG. The reader skips it, the
@@ -1005,10 +1005,15 @@ fn damaged_dwg_opens_partially_and_says_what_it_left_out() {
         let mut b = dwg.clone();
         b[at..at + 6].iter_mut().for_each(|x| *x ^= 0xA5);
         let Ok(d) = read(&b, "damaged.dwg") else { continue };
+        // The converter's note, and the DXF reader's notes on objects whose damaged numbers
+        // it left out (not finite, or beyond the safe coordinate range).
+        let (dwg_notes, reader_notes): (Vec<&String>, Vec<&String>) = d.read_notes.iter().partition(|n| n.starts_with("DWG: "));
+        assert!(reader_notes.iter().all(|n| n.contains(" not loaded: ")), "{reader_notes:?}");
+        assert!(dwg_notes.len() <= 1, "{dwg_notes:?}");
         if d.entity_count() < 200 {
-            assert_eq!(d.read_notes.len(), 1, "{} lines read, no note", d.entity_count());
+            assert!(!d.read_notes.is_empty(), "{} lines read, no note", d.entity_count());
         }
-        if let [note] = d.read_notes.as_slice() {
+        if let [note] = dwg_notes.as_slice() {
             assert!(note.starts_with("DWG: ") && note.contains(" couldn't be read and "), "{note}");
             assert!(note.ends_with("saving over the original file would lose it") || note.ends_with("would lose them"), "{note}");
             partial += 1;

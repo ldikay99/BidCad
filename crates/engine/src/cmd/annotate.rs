@@ -153,9 +153,39 @@ fn linear_kind(p1: Vec2, p2: Vec2, at: Vec2, rotation: Option<f64>, aligned: boo
     if aligned { DimKind::Aligned } else { DimKind::Linear { rotation: rotation.unwrap_or_else(|| auto_rotation(p1, p2, at)) } }
 }
 
+/// What a linear (along its rotation) or aligned dimension measures; `None` for other kinds.
+fn linear_measure(dm: &Dimension) -> Option<f64> {
+    let (a, b) = (dm.p13.xy(), dm.p14.xy());
+    match dm.kind {
+        DimKind::Linear { rotation } => Some((b - a).dot(Vec2::from_angle(rotation)).abs()),
+        DimKind::Aligned => Some(a.dist(b)),
+        _ => None,
+    }
+}
+
+/// Said when a linear or aligned dimension would measure nothing (QA1-029).
+const ZERO_DIMENSION: &str =
+    "The dimension would measure 0: pick extension line origins that are apart along the dimension line (or choose Rotated, Horizontal or Vertical).";
+
+/// Refuse a linear or aligned dimension that measures zero (coincident origins, or origins in
+/// line across the dimension direction), relative to the size of the coordinates.
+fn check_measure(k: &EntityKind) -> Result<()> {
+    if let EntityKind::Dimension(dm) = k
+        && let Some(len) = linear_measure(dm)
+    {
+        let scale = dm.p13.xy().len().max(dm.p14.xy().len()).max(1.0);
+        if len.is_nan() || len <= bidcad_geom::EPS * scale {
+            return Err(EngineError::Other(ZERO_DIMENSION.into()));
+        }
+    }
+    Ok(())
+}
+
 /// Add a dimension. With DIMASSOC on, definition points that sit on object endpoints,
-/// vertices or centres are attached to them (associative dimensions).
+/// vertices or centres are attached to them (associative dimensions). A linear or aligned
+/// dimension that would measure zero is refused before anything changes.
 fn add_dim(s: &mut Session, k: EntityKind) -> Result<Handle> {
+    check_measure(&k)?;
     let mut k = k;
     if let EntityKind::Dimension(dm) = &mut k
         && dm.assoc.is_empty()
@@ -396,16 +426,31 @@ fn chain_run(s: &mut Session, p: &Value, baseline: bool) -> Result<Value> {
     // One snap index for the whole chain: looking up each new point's object by scanning the
     // drawing made long chains quadratic (the added dimensions are no snap targets).
     let snaps = if assoc_enabled(s) { Some(crate::assoc::SnapIndex::new(s.doc()?, &s.space())) } else { None };
+    // All or nothing: a point that makes a dimension measuring 0 (QA1-029) or reaching beyond the
+    // safe coordinate range puts the drawing back as it was before the call.
+    let (doc_before, last_before) = (s.state()?.doc.clone(), s.last_dim);
     let mut out = Vec::new();
     for q in pts {
-        let prev = last_linear(s).ok_or_else(|| bad(id, "no linear dimension to continue"))?;
-        let mut k = chained(s, &prev, q, baseline);
-        if let (Some(ix), EntityKind::Dimension(dm)) = (&snaps, &mut k) {
-            dm.assoc = ix.auto_assoc(&[("p13", dm.p13.xy()), ("p14", dm.p14.xy())]);
+        let added = (|| {
+            let prev = last_linear(s).ok_or_else(|| bad(id, "no linear dimension to continue"))?;
+            let mut k = chained(s, &prev, q, baseline);
+            if let (Some(ix), EntityKind::Dimension(dm)) = (&snaps, &mut k) {
+                dm.assoc = ix.auto_assoc(&[("p13", dm.p13.xy()), ("p14", dm.p14.xy())]);
+            }
+            check_measure(&k)?;
+            s.add_entity(k)
+        })();
+        match added {
+            Ok(h) => {
+                s.last_dim = Some(h);
+                out.push(h.hex());
+            }
+            Err(e) => {
+                s.state_mut()?.doc = doc_before;
+                s.last_dim = last_before;
+                return Err(e);
+            }
         }
-        let h = s.add_entity(k)?;
-        s.last_dim = Some(h);
-        out.push(h.hex());
     }
     Ok(json!({ "handles": out }))
 }
@@ -1059,6 +1104,10 @@ impl Interactive for LinearM {
                 Ok(Step::Continue)
             }
             (n, Input::Point(p)) if n < 2 => {
+                // The second origin on the first measures nothing in any direction (QA1-029).
+                if self.pts.first().is_some_and(|a| a.near(p, bidcad_geom::EPS * a.len().max(p.len()).max(1.0))) {
+                    return Err(EngineError::Other("Specify a point different from the first extension line origin.".into()));
+                }
                 self.pts.push(p);
                 Ok(Step::Continue)
             }

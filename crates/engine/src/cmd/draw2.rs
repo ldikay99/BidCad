@@ -1933,8 +1933,9 @@ fn run_helix(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("helix", "radii must be positive and turns in (0, 500]"));
     }
     let height = f64_or(p, "height", 1.0);
-    if height.abs() > 1e12 || rb > 1e12 || rt > 1e12 {
-        return Err(bad("helix", "sizes are out of range"));
+    let max = bidcad_geom::MAX_COORD;
+    if height.abs() > max || rb > max || rt > max {
+        return Err(bad("helix", format!("the height and radii must be at most {max:e} drawing units")));
     }
     added(s.add_entity(helix_kind(c, rb, rt, height, turns, bool_or(p, "ccw", true), f64_or(p, "startAngle", 0.0).to_radians()))?)
 }
@@ -1958,8 +1959,8 @@ impl HelixM {
     fn create(&self, s: &mut Session, height: f64) -> Result<Step> {
         let (Some(c), Some(rb)) = (self.center, self.rb) else { return Ok(Step::Cancel) };
         let rt = self.rt.unwrap_or(rb);
-        if !height.is_finite() || height.abs() > 1e12 {
-            return Err(other("Requires a distance."));
+        if !height.is_finite() || height.abs() > bidcad_geom::MAX_COORD {
+            return Err(other(format!("Requires a distance of at most {:e} drawing units.", bidcad_geom::MAX_COORD)));
         }
         s.add_entity(helix_kind(c, rb, rt, height, self.turns(), !self.cw, self.start.unwrap_or(0.0)))?;
         Ok(Step::Done)

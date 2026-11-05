@@ -981,6 +981,74 @@ struct Rx {
     block_arrays: HashMap<String, bidcad_doc::ArrayParams>,
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 341 frozen layers).
     layers: HashMap<String, String>,
+    /// Objects left out because their data is invalid, by reason (see [`Dropped`]).
+    dropped: std::collections::BTreeMap<Dropped, usize>,
+}
+
+/// Why an object of the file was left out of the drawing. Each reason is counted and reported
+/// in the read notes ("a partial read never passes for a complete one"); nothing is repaired
+/// by guessing (QA1-015: a circle with a NaN centre and radius -5 used to load at the origin).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Dropped {
+    /// A coordinate, size or angle that is not a finite number (`NaN`, `inf`, `1e999`, text
+    /// that is no number at all).
+    BadNumber,
+    /// A circle or arc with a zero or negative radius (its intended size is unknown).
+    BadRadius,
+    /// A coordinate beyond the safe range (±[`bidcad_geom::MAX_COORD`]).
+    OutOfRange,
+}
+
+impl Dropped {
+    /// The read note for `n` objects left out for this reason.
+    fn note(self, n: usize) -> String {
+        let one = n == 1;
+        let (count, verb) = if one { ("1 object was".to_string(), "it has") } else { (format!("{n} objects were"), "they have") };
+        match self {
+            Dropped::BadNumber => format!("{count} not loaded: {verb} a coordinate, size or angle that is not a finite number."),
+            Dropped::BadRadius => {
+                let what = if one { "1 circle or arc was".to_string() } else { format!("{n} circles or arcs were") };
+                format!("{what} not loaded: {verb} a zero or negative radius.")
+            }
+            Dropped::OutOfRange => format!(
+                "{count} not loaded: {} beyond ±{:e} drawing units, the largest coordinates BidCad works with.",
+                if one { "it lies" } else { "they lie" },
+                bidcad_geom::MAX_COORD
+            ),
+        }
+    }
+}
+
+/// Why an entity record cannot be loaded, if it cannot: a real group of its own data (codes
+/// below 1000; extended data belongs to other applications and reads as 0 when damaged) that is
+/// not a finite number, a point coordinate (groups 10–37) or circle/arc radius beyond the safe
+/// range, or a circle/arc radius that is zero or negative. Groups 40–59 and 110–149 also hold
+/// sizes that are not coordinates (pattern scales, knot values, table cell numbers), so only
+/// their finiteness is checked.
+fn invalid(kind: &str, tags: &[Tag]) -> Option<Dropped> {
+    // A hatch's pattern definition lines (angle 53, base point 43/44, offset 45/46, dashes 49)
+    // and pixel size (47) are repaired where they are read: a damaged line is left out of the
+    // pattern, the boundary stays meaningful.
+    let pattern_data = |code: i32| matches!(kind, "HATCH" | "MPOLYGON") && matches!(code, 43..=47 | 49 | 53);
+    let mut far = false;
+    for t in tags.iter().filter(|t| t.code < 1000 && bidcad_dxf::kind_of(t.code) == bidcad_dxf::Kind::Real && !pattern_data(t.code)) {
+        let Some(v) = t.finite() else { return Some(Dropped::BadNumber) };
+        far |= (10..=37).contains(&t.code) && v.abs() > bidcad_geom::MAX_COORD;
+    }
+    if matches!(kind, "CIRCLE" | "ARC")
+        && let Some(r) = T(tags).f(40)
+    {
+        if r <= 0.0 {
+            return Some(Dropped::BadRadius);
+        }
+        far |= r > bidcad_geom::MAX_COORD;
+    }
+    far.then_some(Dropped::OutOfRange)
+}
+
+fn count_dropped(rx: &mut Rx, why: Dropped) {
+    let n = rx.dropped.entry(why).or_insert(0);
+    *n = n.saturating_add(1);
 }
 
 /// The plot style names of a file: the entries of the `ACAD_PLOTSTYLENAME` dictionary of the
@@ -1108,6 +1176,8 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
         {
             c.plot_style = n;
         }
+        // A record whose own data is invalid is left out (its VERTEX or ATTRIB records with it).
+        let mut drop = invalid(kind, tags);
         // More entities from this record (the faces of a polyface or polygon mesh).
         let mut extra: Vec<EntityKind> = Vec::new();
         i += 1;
@@ -1119,6 +1189,8 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
                 let mut faces: Vec<[i64; 4]> = Vec::new();
                 while let Some((k2, t2)) = recs.get(i) {
                     if k2 == "VERTEX" {
+                        // One invalid vertex leaves the whole polyline's shape unknown.
+                        drop = drop.or_else(|| invalid(k2, t2));
                         let tt = T(t2);
                         let vflags = tt.i(70).unwrap_or(0);
                         if vflags & 128 != 0 && vflags & 64 == 0 {
@@ -1172,6 +1244,12 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
                     let ins_layer = kindent.as_ref().map(|(c, _)| c.layer.clone()).unwrap_or_default();
                     while let Some((k2, t2)) = recs.get(i) {
                         if k2 == "ATTRIB" {
+                            // An invalid attribute is left out on its own; the reference stays.
+                            if let Some(why) = invalid(k2, t2) {
+                                count_dropped(rx, why);
+                                i += 1;
+                                continue;
+                            }
                             let tt = T(t2);
                             // A multiline attribute has its text as embedded MTEXT after its own groups.
                             let (own, embedded) = split_embedded(t2);
@@ -1211,6 +1289,14 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
             }
             "SEQEND" => continue,
             _ => {}
+        }
+        // Objects of types BidCad doesn't model are kept as they are, for saving (their numbers
+        // read as 0 when damaged): only modelled objects are judged.
+        if let (Some(why), Some((_, k))) = (drop, &kindent)
+            && !matches!(k, EntityKind::Unknown(_))
+        {
+            count_dropped(rx, why);
+            continue;
         }
         if let Some((c, mut k)) = kindent {
             let h = match handle {
@@ -1322,6 +1408,8 @@ fn header(tags: &[Tag], d: &mut Drawing) {
                 [x, y, z] if x.code == 10 => HVal::Point(Vec3::new(x.f64(), y.f64(), z.f64())),
                 [x, y] if x.code == 10 => HVal::Point(Vec3::new(x.f64(), y.f64(), 0.0)),
                 [v] => match &v.value {
+                    // A value that is not a finite number leaves the variable at its default.
+                    bidcad_dxf::Value::Real(r) if !r.is_finite() => continue,
                     bidcad_dxf::Value::Real(r) => HVal::Real(*r),
                     bidcad_dxf::Value::Int(n) => HVal::Int(*n),
                     bidcad_dxf::Value::Bool(b) => HVal::Int(i64::from(*b)),
@@ -1647,10 +1735,10 @@ fn ltype_pattern(tags: &[Tag], styles: &HashMap<String, String>) -> Vec<DashElem
 
 /// Read a DXF file into a drawing.
 pub fn read(bytes: &[u8]) -> Result<Drawing> {
-    let tags = bidcad_dxf::parse(bytes).map_err(|e| IoError::Format(e.to_string()))?;
+    let tags = bidcad_dxf::parse(bytes).map_err(|e| crate::dxf_parse_error(&e, bytes))?;
     let secs = sections(&tags);
     if secs.is_empty() {
-        return Err(IoError::Format("no sections found".into()));
+        return Err(IoError::Read { code: crate::ReadError::NotDrawing, message: "The file has no DXF sections: it is not a DXF drawing.".into() });
     }
     let mut d = Drawing::new_imperial();
     d.layouts.clear();
@@ -1832,6 +1920,8 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     }
     crate::dxf_raw::read(&secs, &mut d);
     d.skipped_records = skipped;
+    // What was left out, one note per reason with its count.
+    d.read_notes.extend(rx.dropped.iter().map(|(why, n)| why.note(*n)));
     Ok(d)
 }
 

@@ -154,12 +154,18 @@ fn foreign_helix_reads() {
 #[test]
 fn hostile_helix_does_not_panic() {
     let mut t = String::from("0\nSECTION\n2\nENTITIES\n");
+    // Numbers that are not finite: these helices are left out, with a note (QA1-015).
     for (r, turns, th) in [("nan", "1e308", "inf"), ("-5", "-1", "0"), ("1e308", "0", "nan"), ("1", "1e9", "1e308")] {
         t.push_str(&format!("0\nHELIX\n100\nAcDbSpline\n72\n999999999\n73\n-4\n10\nnan\n20\n1e308\n100\nAcDbHelix\n10\ninf\n12\n0\n22\n0\n32\n0\n40\n{r}\n41\n{turns}\n42\n{th}\n290\n7\n280\n-9\n"));
     }
+    // Finite but hostile sizes, counts and flags: repaired by the helix itself.
+    for (r, turns, th) in [("-5", "-1", "0"), ("1e308", "0", "1e300"), ("1", "1e9", "-1e308")] {
+        t.push_str(&format!("0\nHELIX\n100\nAcDbSpline\n72\n999999999\n73\n-4\n10\n0\n20\n0\n100\nAcDbHelix\n10\n0\n12\n0\n22\n0\n32\n0\n40\n{r}\n41\n{turns}\n42\n{th}\n290\n7\n280\n-9\n"));
+    }
     t.push_str("0\nHELIX\n0\nENDSEC\n0\nEOF\n");
     let d = bidcad_io::read_dxf(t.as_bytes()).unwrap();
-    assert_eq!(helices(&d).len(), 5);
+    assert_eq!(helices(&d).len(), 4);
+    assert_eq!(d.read_notes, vec!["4 objects were not loaded: they have a coordinate, size or angle that is not a finite number.".to_string()]);
     for x in helices(&d) {
         assert!(x.turns > 0.0 && x.turns <= 500.0 && x.base_radius.is_finite() && x.height.is_finite());
     }

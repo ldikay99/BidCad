@@ -12,23 +12,34 @@ use std::fmt::Write as _;
 mod version;
 pub use version::Version;
 
+/// Why bytes could not be parsed as DXF. The messages are plain sentences for the person who
+/// opened the file: they never quote the file's own bytes (a damaged or binary file would put
+/// control characters on screen); the offending text stays in [`DxfError::BadCode`]'s `text`.
 #[derive(Debug, thiserror::Error)]
 pub enum DxfError {
-    #[error("not a DXF file")]
+    #[error("The file holds no DXF data.")]
     NotDxf,
-    #[error("line {line}: bad group code `{text}`")]
+    /// Line `line` (1-based) should hold a group code number; `text` is its first 40 characters,
+    /// for diagnostics only.
+    #[error("The DXF data is damaged at line {line}: a group code number was expected there.")]
     BadCode { line: usize, text: String },
-    #[error("unexpected end of file")]
+    #[error("The DXF data ends unexpectedly: the file may be incomplete.")]
     Eof,
     /// More group codes than [`MAX_TAGS`]: `tags` is the count found (or the count read when the
     /// limit was reached), `limit` the maximum.
-    #[error("drawing too large: {tags} DXF group codes, more than the {limit} BidCad reads")]
+    #[error("The drawing is too large to open: it has {tags} DXF groups, more than the {limit} BidCad reads.")]
     TooLarge { tags: usize, limit: usize },
 }
 
 pub type Result<T> = std::result::Result<T, DxfError>;
 
 /// A typed group value.
+///
+/// A real group whose text in the file is not a finite number (`NaN`, `inf`, `1e999`, `abc`, an
+/// empty line) is kept as `Real(NaN)`, and a binary file's real as it was stored, so a reader can
+/// tell a damaged value from a real 0 ([`Value::is_bad_number`], [`Value::finite`]). The plain
+/// accessors never return a non-finite number ([`Value::as_f64`] reads such a value as 0), and
+/// the writers write it as 0.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Str(String),
@@ -47,6 +58,21 @@ impl Value {
             Value::Int(i) => i.to_string(),
             Value::Bool(b) => i64::from(*b).to_string(),
         }
+    }
+    /// The value as a finite number, or `None` when it is not one: a real that was not a finite
+    /// number in the file, text that does not parse as one, or binary data.
+    pub fn finite(&self) -> Option<f64> {
+        match self {
+            Value::Real(r) => r.is_finite().then_some(*r),
+            Value::Int(i) => Some(*i as f64),
+            Value::Str(s) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+            Value::Bool(b) => Some(f64::from(u8::from(*b))),
+            Value::Hex(_) => None,
+        }
+    }
+    /// Whether this is a real group whose value was not a finite number in the file.
+    pub fn is_bad_number(&self) -> bool {
+        matches!(self, Value::Real(r) if !r.is_finite())
     }
     pub fn as_f64(&self) -> f64 {
         match self {
@@ -92,6 +118,10 @@ impl Tag {
     }
     pub fn f64(&self) -> f64 {
         self.value.as_f64()
+    }
+    /// [`Value::finite`] of the tag's value.
+    pub fn finite(&self) -> Option<f64> {
+        self.value.finite()
     }
     pub fn i64(&self) -> i64 {
         self.value.as_i64()
@@ -151,7 +181,8 @@ pub fn kind_of(code: i32) -> Kind {
 fn typed(code: i32, text: &str) -> Value {
     let t = text.trim();
     match kind_of(code) {
-        Kind::Real => t.parse::<f64>().ok().filter(|v| v.is_finite()).map(Value::Real).unwrap_or(Value::Real(0.0)),
+        // Not a finite number: kept as NaN, so readers can drop what it belongs to (see `Value`).
+        Kind::Real => Value::Real(t.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(f64::NAN)),
         Kind::Int16 | Kind::Int32 | Kind::Int64 => {
             t.parse::<i64>().map(Value::Int).unwrap_or_else(|_| Value::Int(t.parse::<f64>().map(|f| f as i64).unwrap_or(0)))
         }
@@ -627,6 +658,56 @@ mod tests {
         // Bad numbers become 0 rather than failing.
         let t = parse(b"10\nnotanumber\n0\nEOF\n").unwrap();
         assert_eq!(t[0].f64(), 0.0);
+    }
+
+    #[test]
+    fn non_finite_reals_stay_detectable_but_read_as_zero() {
+        for text in ["NaN", "nan", "inf", "-inf", "infinity", "1e999", "-1e400", "abc", "", "  "] {
+            let t = parse(format!("10\n{text}\n20\n2.5\n0\nEOF\n").as_bytes()).unwrap();
+            assert!(t[0].value.is_bad_number(), "{text:?}");
+            assert_eq!(t[0].finite(), None, "{text:?}");
+            assert_eq!(t[0].f64(), 0.0, "{text:?}");
+            assert_eq!(t[0].i64(), 0, "{text:?}");
+            assert!(!t[1].value.is_bad_number());
+            assert_eq!(t[1].finite(), Some(2.5));
+            // Written back as 0, never as NaN or inf, in ASCII and binary.
+            let text_out = write_ascii(&t);
+            assert!(!text_out.to_ascii_lowercase().contains("nan") && !text_out.contains("inf"), "{text_out}");
+            let back = parse(&write_binary(&t, true)).unwrap();
+            assert_eq!(back[0].finite(), Some(0.0));
+        }
+        // Binary reals are stored as they were: NaN and infinities are just as detectable.
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut b = BINARY_SENTINEL.to_vec();
+            b.extend_from_slice(&40i16.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+            b.extend_from_slice(&0i16.to_le_bytes());
+            b.extend_from_slice(b"EOF\0");
+            let t = parse(&b).unwrap();
+            assert!(t[0].value.is_bad_number());
+            assert_eq!(t[0].f64(), 0.0);
+        }
+        // Integers, strings and booleans are never "bad numbers".
+        let t = parse(b"70\nNaN\n1\nNaN\n290\n1\n0\nEOF\n").unwrap();
+        assert!(t.iter().all(|t| !t.value.is_bad_number()));
+        assert_eq!(t[1].finite(), None);
+    }
+
+    #[test]
+    fn error_messages_are_plain_sentences_without_file_bytes() {
+        let garbage = b"\x00%Jo\x01\x02\x7f\n\x1b[31mred\n";
+        let e = parse(garbage).unwrap_err();
+        assert!(matches!(e, DxfError::BadCode { line: 1, .. }), "{e:?}");
+        let msg = e.to_string();
+        assert_eq!(msg, "The DXF data is damaged at line 1: a group code number was expected there.");
+        assert!(msg.chars().all(|c| !c.is_control()));
+        for (bytes, want) in
+            [(&b""[..], "The file holds no DXF data."), (&b"0\nSECTION\n2\n"[..], "The DXF data ends unexpectedly: the file may be incomplete.")]
+        {
+            assert_eq!(parse(bytes).unwrap_err().to_string(), want);
+        }
+        let e = parse_with_limit(b"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", 2).unwrap_err();
+        assert!(e.to_string().starts_with("The drawing is too large to open: "), "{e}");
     }
 
     #[test]

@@ -24,6 +24,78 @@ fn near(a: Vec2, b: Vec2) -> bool {
     a.dist(b) < 1e-9
 }
 
+fn dimensions(s: &Session) -> usize {
+    s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Dimension(_))).count()
+}
+
+/// QA1-029: a linear or aligned dimension that measures nothing is refused, by the JSON form and
+/// at the prompts, and the drawing is left as it was.
+#[test]
+fn zero_length_linear_and_aligned_dimensions_are_refused() {
+    let mut s = Session::new();
+    for (cmd, p) in [
+        ("dimlinear", json!({ "p1": [5, 5], "p2": [5, 5], "at": [5, 8] })),
+        // In line across the dimension direction: a horizontal dimension of a vertical pair.
+        ("dimlinear", json!({ "p1": [5, 0], "p2": [5, 10], "at": [5, 20] })),
+        ("dimlinear", json!({ "p1": [0, 0], "p2": [10, 0], "at": [5, 3], "rotation": 90 })),
+        ("dimaligned", json!({ "p1": [3, 4], "p2": [3, 4], "at": [3, 6] })),
+        ("dim", json!({ "p1": [1e6, 1e6], "p2": [1e6, 1e6], "at": [1e6, 1e6 + 5.0] })),
+    ] {
+        let rev = s.state().unwrap().revision;
+        let err = s.execute(cmd, &p).unwrap_err().to_string();
+        assert!(err.contains("would measure 0"), "{cmd} {p}: {err}");
+        assert_eq!(dimensions(&s), 0, "{cmd} {p}");
+        assert_eq!(s.state().unwrap().revision, rev, "{cmd} {p}: nothing changed");
+    }
+    // A tiny but real length at large coordinates is still a dimension.
+    s.execute("dimlinear", &json!({ "p1": [1e6, 0], "p2": [1e6 + 0.01, 0], "at": [1e6, -1] })).unwrap();
+    s.execute("dimaligned", &json!({ "p1": [0, 0], "p2": [3, 4], "at": [0, 5] })).unwrap();
+    assert_eq!(dimensions(&s), 2);
+
+    // At the prompts: the second origin on the first is refused and asked again; a location
+    // that would measure 0 is refused and asked again; a good one then works.
+    let mut s = Session::new();
+    s.start("dimlinear").unwrap();
+    s.input(Input::Point(Vec2::new(5.0, 5.0))).unwrap();
+    s.input(Input::Point(Vec2::new(5.0, 5.0))).unwrap();
+    assert!(s.log.iter().any(|l| l.contains("different from the first extension line origin")), "{:?}", s.log);
+    assert!(s.running.is_some(), "still asking");
+    s.input(Input::Point(Vec2::new(5.0, 15.0))).unwrap();
+    // Above the pair, the dimension would be horizontal and measure 0.
+    s.input(Input::Point(Vec2::new(5.0, 30.0))).unwrap();
+    assert!(s.log.iter().any(|l| l.contains("would measure 0")), "{:?}", s.log);
+    assert!(s.running.is_some(), "still asking for the location");
+    assert_eq!(dimensions(&s), 0);
+    // Beside the pair: vertical, 10 long.
+    s.input(Input::Point(Vec2::new(12.0, 10.0))).unwrap();
+    assert!(s.running.is_none());
+    assert_eq!(dimensions(&s), 1);
+    assert!(s.log.iter().any(|l| l.starts_with("Dimension text = 10")), "{:?}", s.log);
+}
+
+/// DIMCONTINUE and DIMBASELINE add their whole chain or nothing: a point that measures 0 or lies
+/// beyond the safe coordinate range refuses the call and leaves the drawing as it was.
+#[test]
+fn chained_dimensions_are_all_or_nothing() {
+    let mut s = Session::new();
+    s.execute("dimlinear", &json!({ "p1": [0, 0], "p2": [10, 0], "at": [5, -3] })).unwrap();
+    for (cmd, pts, why) in [
+        ("dimcontinue", json!([[20, 0], [20, 0]]), "would measure 0"),
+        ("dimcontinue", json!([[20, 0], [1e300, 0]]), "±1e12"),
+        // Back to the base origin.
+        ("dimbaseline", json!([[20, 0], [0, 0]]), "would measure 0"),
+    ] {
+        let rev = s.state().unwrap().revision;
+        let undo = s.state().unwrap().undo.len();
+        let err = s.execute(cmd, &json!({ "points": pts })).unwrap_err().to_string();
+        assert!(err.contains(why), "{cmd} {pts}: {err}");
+        assert_eq!(dimensions(&s), 1, "{cmd} {pts}: nothing added");
+        assert_eq!((s.state().unwrap().revision, s.state().unwrap().undo.len()), (rev, undo), "{cmd} {pts}: no undo step");
+    }
+    s.execute("dimcontinue", &json!({ "points": [[20, 0], [35, 0]] })).unwrap();
+    assert_eq!(dimensions(&s), 3);
+}
+
 #[test]
 fn linear_dimension_follows_line_endpoint() {
     let mut s = Session::new();

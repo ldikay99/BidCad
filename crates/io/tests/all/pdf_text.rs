@@ -365,7 +365,10 @@ fn hostile_text_never_panics() {
             halign: Default::default(),
             valign: Default::default(),
         };
-        d.add(&Space::Model, Common::default(), EntityKind::Text(t)).unwrap();
+        // Straight into the store: `Drawing::add` refuses a 1e300-high text, but a drawing may
+        // still hold one (an old file), and plotting must not panic on it.
+        let h = d.new_handle();
+        d.model.push(bidcad_doc::Entity { handle: h, common: Common::default(), kind: EntityKind::Text(t) });
     }
     pdf(&d, &Space::Model, json!({}));
     pdf(&d, &Space::Model, json!({"compress": true}));

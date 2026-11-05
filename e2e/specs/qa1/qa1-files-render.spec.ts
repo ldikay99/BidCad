@@ -2,9 +2,51 @@
 // behaviour of a bug found by exploratory testing (docs/qa/qa-1-exploratory.md) and is tracked until the
 // issue is fixed (QA1_RUN_FIXME=1 runs the tracked ones for real; they must fail until then).
 import { expect, type Page, test } from "@playwright/test";
-import { canvas } from "../../support/canvas.ts";
+import { canvas, screenPoint } from "../../support/canvas.ts";
 import { bug } from "../../support/qa1.ts";
-import { entities, openWorkbench, typeCommand } from "../../support/workbench.ts";
+import { entities, history, openWorkbench, typeCommand } from "../../support/workbench.ts";
+
+/** The engine's view as the overlays carry it: centre, drawing units per pixel, canvas size. */
+async function view(page: Page): Promise<{ cx: number; cy: number; pixelSize: number }> {
+  const raw = (await page.getByTestId("canvas-overlays").getAttribute("data-view")) ?? "";
+  const [cx, cy, pixelSize] = raw.split(",").map(Number);
+  return { cx: cx ?? Number.NaN, cy: cy ?? Number.NaN, pixelSize: pixelSize ?? Number.NaN };
+}
+
+/** Zooms to a window of the drawing and waits until the overlays know the new view. */
+async function zoomWindow(page: Page, a: string, b: string): Promise<void> {
+  const overlays = page.getByTestId("canvas-overlays");
+  const before = await overlays.getAttribute("data-view");
+  await typeCommand(page, `zoom w ${a} ${b}`);
+  await expect(overlays).not.toHaveAttribute("data-view", before ?? "");
+}
+
+/** The brightness (0–255) of the canvas at drawing points, from one screenshot of the canvas. */
+async function lumaAt(page: Page, points: ReadonlyArray<readonly [number, number]>): Promise<number[]> {
+  const box = await canvas(page).boundingBox();
+  if (box === null) throw new Error("the canvas is not visible");
+  const at: Array<[number, number]> = [];
+  for (const [x, y] of points) {
+    const p = await screenPoint(page, x, y);
+    at.push([Math.round(p.x - box.x), Math.round(p.y - box.y)]);
+  }
+  const png = await canvas(page).screenshot();
+  return await page.evaluate(
+    async ({ base64, at }) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const scratch = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = scratch.getContext("2d");
+      if (ctx === null) return at.map(() => -1);
+      ctx.drawImage(bitmap, 0, 0);
+      return at.map(([x, y]) => {
+        const d = ctx.getImageData(x, y, 1, 1).data;
+        return 0.299 * (d[0] ?? 0) + 0.587 * (d[1] ?? 0) + 0.114 * (d[2] ?? 0);
+      });
+    },
+    { base64: png.toString("base64"), at },
+  );
+}
 
 /** How many pixels of the canvas differ clearly from its background colour. */
 async function drawnPixels(page: Page): Promise<number> {
@@ -58,32 +100,120 @@ bug("QA1-014 a file that cannot be opened is explained without engine error text
   await expect(page.locator("body")).not.toContainText("invalid parameters for");
 });
 
-bug(
-  "QA1-015 an invalid entity in a DXF (NaN centre, negative radius) is not loaded into the drawing",
-  async ({ page }) => {
-    await openWorkbench(page);
-    const dxf = [
-      ...DXF_HEADER,
-      "0",
-      "CIRCLE",
-      "8",
-      "0",
-      "10",
-      "NaN",
-      "20",
-      "inf",
-      "30",
-      "0",
-      "40",
-      "-5",
-      ...DXF_FOOTER,
-    ];
-    await page.getByTestId("file-input").setInputFiles({
-      name: "invalid.dxf",
-      mimeType: "application/dxf",
-      buffer: Buffer.from(dxf.join("\n")),
-    });
-    await expect(page.getByRole("tab", { name: /invalid\.dxf/ })).toBeVisible();
-    await expect.poll(() => entities(page)).toBe(0);
-  },
-);
+test("QA1-015 an invalid entity in a DXF (NaN centre, negative radius) is not loaded into the drawing", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  const dxf = [
+    ...DXF_HEADER,
+    "0",
+    "CIRCLE",
+    "8",
+    "0",
+    "10",
+    "NaN",
+    "20",
+    "inf",
+    "30",
+    "0",
+    "40",
+    "-5",
+    // A valid circle and a circle with only a negative radius: the first stays, the second is counted.
+    "0",
+    "CIRCLE",
+    "8",
+    "0",
+    "10",
+    "1",
+    "20",
+    "2",
+    "30",
+    "0",
+    "40",
+    "5",
+    "0",
+    "CIRCLE",
+    "8",
+    "0",
+    "10",
+    "0",
+    "20",
+    "0",
+    "30",
+    "0",
+    "40",
+    "-5",
+    ...DXF_FOOTER,
+  ];
+  await page.getByTestId("file-input").setInputFiles({
+    name: "invalid.dxf",
+    mimeType: "application/dxf",
+    buffer: Buffer.from(dxf.join("\n")),
+  });
+  await expect(page.getByRole("tab", { name: /invalid\.dxf/ })).toBeVisible();
+  await expect.poll(() => entities(page)).toBe(1);
+  // The open notice says what was left out, one count per reason.
+  const notice = page.getByRole("status").filter({ hasText: "The drawing opened with warnings." });
+  await expect(notice).toContainText(
+    "1 object was not loaded: it has a coordinate, size or angle that is not a finite number.",
+  );
+  await expect(notice).toContainText("1 circle or arc was not loaded: it has a zero or negative radius.");
+});
+
+test("QA1-023 huge values are refused and Zoom Extents keeps working", async ({ page }) => {
+  await openWorkbench(page);
+  await typeCommand(page, "circle 0,0 5");
+  await expect.poll(() => entities(page)).toBe(1);
+  // The values of the QA report: refused with a clear message, the drawing unchanged.
+  await typeCommand(page, "circle 0,0 1e308");
+  await expect(history(page)).toContainText("Coordinates must stay within ±1e12 drawing units");
+  await page.keyboard.press("Escape");
+  await typeCommand(page, "line 0,0 1e308,1e308");
+  await expect(history(page)).toContainText("this object would reach 1e308");
+  await page.keyboard.press("Escape");
+  expect(await entities(page)).toBe(1);
+  // Look elsewhere, then Zoom Extents comes back to the circle (it used to stay where it was).
+  await zoomWindow(page, "1000,1000", "1200,1100");
+  expect((await view(page)).cx).toBeGreaterThan(900);
+  const overlays = page.getByTestId("canvas-overlays");
+  const before = await overlays.getAttribute("data-view");
+  await typeCommand(page, "zoom e");
+  await expect(overlays).not.toHaveAttribute("data-view", before ?? "");
+  const v = await view(page);
+  expect(Math.abs(v.cx)).toBeLessThan(5);
+  expect(Math.abs(v.cy)).toBeLessThan(5);
+  expect(v.pixelSize).toBeGreaterThan(0);
+  expect(v.pixelSize).toBeLessThan(0.5);
+});
+
+test("QA1-030 a hatch leaves a gap around the text inside its boundary", async ({ page }) => {
+  await openWorkbench(page);
+  await typeCommand(page, "rectang 0,0 100,60");
+  await expect.poll(() => entities(page)).toBe(1);
+  // A room label 10 high starting at (30,25): its glyphs span about x 30..66, y 25..35.
+  await typeCommand(page, "text 30,25 10 0");
+  await typeCommand(page, "ROOM");
+  await expect.poll(() => entities(page)).toBe(2);
+  await typeCommand(page, "");
+  await zoomWindow(page, "-10,-10", "110,70");
+  // A solid fill makes the gap easy to see: picked inside the room, away from the label.
+  await typeCommand(page, "hatch");
+  await typeCommand(page, "SOLID");
+  await typeCommand(page, "10,10");
+  await expect(history(page)).toContainText("Analyzing the selected data");
+  await typeCommand(page, "");
+  await expect.poll(() => entities(page)).toBe(3);
+  // Filled away from the label; empty in the margin left of and below the glyphs (the island); the
+  // other side of the room filled again.
+  await expect
+    .poll(async () => {
+      const [fill, left, below, beyond] = await lumaAt(page, [
+        [10, 10],
+        [29, 30],
+        [48, 23.8],
+        [90, 50],
+      ]);
+      return (fill ?? 0) > 150 && (left ?? 255) < 100 && (below ?? 255) < 100 && (beyond ?? 0) > 150;
+    })
+    .toBe(true);
+});

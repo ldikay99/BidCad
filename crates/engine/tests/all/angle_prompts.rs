@@ -56,7 +56,8 @@ fn hatch_angle_is_a_rotation_in_aunits() {
 fn dimension_line_and_text_angles_are_directions() {
     let mut s = session();
     // Rotated 0 points at ANGBASE (north); the text angle a quarter turn clockwise from north is east.
-    s.script(&format!("DIMLINEAR 0,0 10,0 R 0 A {QUARTER} 5,5\n")).unwrap();
+    // The origins are apart along north too: a dimension measuring 0 is refused (QA1-029).
+    s.script(&format!("DIMLINEAR 0,0 10,10 R 0 A {QUARTER} 5,5\n")).unwrap();
     assert!(s.running.is_none(), "{}", s.prompt_text());
     match last(&s) {
         EntityKind::Dimension(d) => {

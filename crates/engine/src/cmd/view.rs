@@ -112,14 +112,75 @@ fn ext_bounds(s: &Session) -> Result<Bounds2> {
     Ok(s.doc()?.extents(&space))
 }
 
+/// The tallest view ZOOM and PAN produce: the whole safe coordinate range (±`MAX_COORD`, which
+/// clamped extents can span) with room to spare. Taller views lose all precision on screen.
+pub(crate) const MAX_VIEW_HEIGHT: f64 = 8.0 * bidcad_geom::MAX_COORD;
+/// The shortest view: far below any drawing's detail, and still a positive height.
+const MIN_VIEW_HEIGHT: f64 = 1e-9;
+
+/// A point a view is placed by (`key` of command `cmd`), refused outside the safe range
+/// (QA1-023: a view centred at 1e308 cannot be drawn).
+fn view_point(cmd: &str, key: &str, p: Vec2) -> Result<Vec2> {
+    if bidcad_geom::in_range(p.x) && bidcad_geom::in_range(p.y) {
+        Ok(p)
+    } else {
+        Err(bad(cmd, format!("`{key}` must lie within ±{:e} drawing units", bidcad_geom::MAX_COORD)))
+    }
+}
+
+/// An explicit view height, refused when it is not positive or taller than [`MAX_VIEW_HEIGHT`].
+fn view_height(cmd: &str, h: f64) -> Result<f64> {
+    if h.is_finite() && h > 0.0 && h <= MAX_VIEW_HEIGHT {
+        Ok(h.max(MIN_VIEW_HEIGHT))
+    } else {
+        Err(bad(cmd, format!("the view height must be positive and at most {MAX_VIEW_HEIGHT:e} drawing units")))
+    }
+}
+
+/// A height a relative zoom produced, kept within the views ZOOM shows.
+fn clamp_height(h: f64) -> f64 {
+    if h.is_nan() { MIN_VIEW_HEIGHT } else { h.clamp(MIN_VIEW_HEIGHT, MAX_VIEW_HEIGHT) }
+}
+
+/// ZOOM Extents, with a note when objects reach beyond the safe range: the extents stop at its
+/// edge (they are clamped, `Drawing::extents_report`), so the view shows the drawing as far as
+/// it can and says why it looks small. Only a view that tall is checked again, so ordinary
+/// drawings measure their extents once.
+fn zoom_extents_noted(s: &mut Session) -> Result<Value> {
+    s.zoom_extents()?;
+    if s.state()?.zoom_frame().height < bidcad_geom::MAX_COORD {
+        return Ok(Value::Null);
+    }
+    let space = s.space();
+    let rep = s.doc()?.extents_report(&space);
+    let n = rep.clamped + rep.ignored;
+    if n == 0 {
+        return Ok(Value::Null);
+    }
+    let what = if n == 1 { "1 object reaches".to_string() } else { format!("{n} objects reach") };
+    Ok(json!({ "message": format!(
+        "{what} beyond ±{:e} drawing units: the view stops at that range. Erase or move it to fit the rest of the drawing.",
+        bidcad_geom::MAX_COORD
+    ) }))
+}
+
+/// Echo the `message` of a zoom's result (the interactive ZOOM, whose replies are not echoed).
+fn echo_message(s: &mut Session, r: &Value) {
+    if let Some(m) = r.get("message").and_then(Value::as_str) {
+        s.echo(m.to_string());
+    }
+}
+
 fn fit(s: &mut Session, b: Bounds2) -> Result<()> {
-    if b.is_empty() {
+    if b.is_empty() || !b.is_finite() {
         return Ok(());
     }
+    // Objects reaching beyond the safe range (ZOOM Object, All) are shown up to its edge.
+    let b = b.clamped(bidcad_geom::MAX_COORD);
     let (w, h) = s.viewport_px;
     let st = s.state_mut()?;
     let aspect = st.zoom_aspect(w / h.max(1.0));
-    let height = b.height().max(b.width() / aspect.max(1e-6)).max(1e-9);
+    let height = clamp_height(b.height().max(b.width() / aspect.max(1e-6)));
     st.set_zoom_frame(View { center: b.center(), height });
     Ok(())
 }
@@ -127,14 +188,14 @@ fn fit(s: &mut Session, b: Bounds2) -> Result<()> {
 pub(crate) fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
     let mode = str_param(p, "mode").unwrap_or("extents").to_ascii_lowercase();
     match mode.as_str() {
-        "extents" | "e" => s.zoom_extents()?,
+        "extents" | "e" => return zoom_extents_noted(s),
         "all" | "a" => {
             let b = ext_bounds(s)?.union(&s.zoom_limits()?);
             fit(s, b.expand(b.height().max(b.width()) * 0.02))?;
         }
         "window" | "w" => {
-            let a = point_req("zoom", p, "p1")?;
-            let b = point_req("zoom", p, "p2")?;
+            let a = view_point("zoom", "p1", point_req("zoom", p, "p1")?)?;
+            let b = view_point("zoom", "p2", point_req("zoom", p, "p2")?)?;
             fit(s, Bounds2::new(a, b))?;
         }
         "previous" | "p" => {
@@ -149,17 +210,23 @@ pub(crate) fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
             let f = if mode == "in" { 2.0 } else { 0.5 };
             let st = s.state_mut()?;
             let v = st.zoom_frame();
-            st.set_zoom_frame(View { center: v.center, height: v.height / f });
+            st.set_zoom_frame(View { center: v.center, height: clamp_height(v.height / f) });
         }
         "center" | "c" | "dynamic" | "d" => {
-            let c = point_req("zoom", p, "center")?;
+            let c = view_point("zoom", "center", point_req("zoom", p, "center")?)?;
             let cur = s.state()?.zoom_frame().height;
-            let h = if p.get("factor").is_some() { factor_height(s, p, cur)? } else { f64_or(p, "height", cur) };
-            s.state_mut()?.set_zoom_frame(View { center: c, height: h.max(1e-9) });
+            let h = if p.get("factor").is_some() {
+                clamp_height(factor_height(s, p, cur)?)
+            } else if p.get("height").is_some_and(|v| !v.is_null()) {
+                view_height("zoom", f64_req("zoom", p, "height")?)?
+            } else {
+                cur
+            };
+            s.state_mut()?.set_zoom_frame(View { center: c, height: h.max(MIN_VIEW_HEIGHT) });
         }
         "scale" | "s" => {
             let v = s.state()?.zoom_frame();
-            let height = factor_height(s, p, v.height)?;
+            let height = clamp_height(factor_height(s, p, v.height)?);
             s.state_mut()?.set_zoom_frame(View { center: v.center, height });
         }
         "realtime" => {
@@ -168,7 +235,7 @@ pub(crate) fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
             if f <= 0.0 {
                 return Err(bad("zoom", "factor must be positive"));
             }
-            s.state_mut()?.set_zoom_frame(View { center: v.center, height: (v.height / f).clamp(1e-9, 1e12) });
+            s.state_mut()?.set_zoom_frame(View { center: v.center, height: clamp_height(v.height / f) });
         }
         "object" | "o" => {
             let hs = targets(s, p)?;
@@ -249,24 +316,28 @@ fn run_pan(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.state_mut()?;
     let v = st.view();
     let c = if let Some(c) = point_param(p, "center") {
-        c
+        view_point("pan", "center", c)?
     } else if let Some(d) = point_param(p, "delta") {
-        v.center - d
+        v.center - view_point("pan", "delta", d)?
     } else {
-        let a = point_req("pan", p, "from")?;
-        let b = point_req("pan", p, "to")?;
+        let a = view_point("pan", "from", point_req("pan", p, "from")?)?;
+        let b = view_point("pan", "to", point_req("pan", p, "to")?)?;
         v.center - (b - a)
     };
+    // The view centre itself stays in the range too (a pan repeated far enough).
+    let c =
+        view_point("pan", "center", c).map_err(|_| bad("pan", "the view would leave the drawing's safe coordinate range; nothing was changed"))?;
     st.set_view(View { center: c, height: v.height });
     ok()
 }
 
 fn run_view_set(s: &mut Session, p: &Value) -> Result<Value> {
-    let c = point_req("view.set", p, "center")?;
+    let c = view_point("view.set", "center", point_req("view.set", p, "center")?)?;
     let h = f64_req("view.set", p, "height")?;
     if h <= 0.0 {
         return Err(bad("view.set", "height must be positive"));
     }
+    let h = view_height("view.set", h)?;
     if !s.state_mut()?.set_view(View { center: c, height: h }) {
         return Err(bad("view.set", "the view is too large to show. Nothing was changed"));
     }
@@ -520,8 +591,12 @@ impl Interactive for ZoomM {
                     "Object" => "object",
                     _ => return Err(crate::EngineError::Other("Invalid option keyword.".into())),
                 };
-                zoom(s, &json!({ "mode": mode }))?;
+                let r = zoom(s, &json!({ "mode": mode }))?;
+                echo_message(s, &r);
                 Ok(Step::Done)
+            }
+            Input::Point(p) if !(bidcad_geom::in_range(p.x) && bidcad_geom::in_range(p.y)) => {
+                Err(crate::EngineError::Other(format!("Specify a point within ±{:e} drawing units.", bidcad_geom::MAX_COORD)))
             }
             Input::Point(p) => match self.first {
                 None => {
@@ -584,7 +659,7 @@ impl Session {
         let f = 2f64.powf((-dy / half).clamp(-16.0, 16.0));
         let st = self.state_mut()?;
         let v = st.view();
-        st.set_view_quiet(View { center: v.center, height: (v.height / f).clamp(1e-9, 1e12) });
+        st.set_view_quiet(View { center: v.center, height: clamp_height(v.height / f) });
         self.touch();
         Ok(())
     }

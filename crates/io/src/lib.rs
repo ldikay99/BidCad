@@ -49,6 +49,98 @@ pub enum IoError {
     Format(String),
     #[error("unsupported file type `{0}`")]
     Unsupported(String),
+    /// A file that could not be opened ([`read`], [`read_dxf`]): a stable `code` for hosts to map
+    /// to their own words, and a plain English sentence that never quotes the file's bytes.
+    #[error("{message}")]
+    Read { code: ReadError, message: String },
+}
+
+impl IoError {
+    /// The stable code of a file that could not be opened; `None` for writing and export errors.
+    pub fn read_code(&self) -> Option<ReadError> {
+        match self {
+            IoError::Read { code, .. } => Some(*code),
+            _ => None,
+        }
+    }
+    fn read(code: ReadError, message: impl Into<String>) -> Self {
+        IoError::Read { code, message: message.into() }
+    }
+}
+
+/// Why a file could not be opened, as a stable code ([`ReadError::code`]). The codes are part of
+/// the engine's contract with its hosts (web UI, MCP, CLI): a host shows its own text for a code
+/// and may fall back to the error's message, which is already a plain sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReadError {
+    /// `file.empty`: no bytes, or only blank lines.
+    Empty,
+    /// `file.not-drawing`: the content is not a drawing of the format its name says (plain text,
+    /// an image, a DXF without sections).
+    NotDrawing,
+    /// `file.damaged`: a DXF whose structure breaks partway through.
+    Damaged,
+    /// `file.truncated`: the data stops in the middle of a group (an incomplete copy or download).
+    Truncated,
+    /// `file.too-large`: more data than BidCad reads in one drawing.
+    TooLarge,
+    /// `file.unsupported-type`: an extension BidCad does not open.
+    UnsupportedType,
+    /// `file.dwg-unreadable`: the DWG converter could not read the file, or DWG is not available in
+    /// this build.
+    DwgUnreadable,
+    /// `file.svg-invalid`: an SVG or SVGZ file that cannot be read.
+    SvgInvalid,
+}
+
+impl ReadError {
+    /// Every code, for hosts that build a table of messages.
+    pub const ALL: [ReadError; 8] = [
+        ReadError::Empty,
+        ReadError::NotDrawing,
+        ReadError::Damaged,
+        ReadError::Truncated,
+        ReadError::TooLarge,
+        ReadError::UnsupportedType,
+        ReadError::DwgUnreadable,
+        ReadError::SvgInvalid,
+    ];
+    /// The stable code text, such as `file.damaged`.
+    pub fn code(self) -> &'static str {
+        match self {
+            ReadError::Empty => "file.empty",
+            ReadError::NotDrawing => "file.not-drawing",
+            ReadError::Damaged => "file.damaged",
+            ReadError::Truncated => "file.truncated",
+            ReadError::TooLarge => "file.too-large",
+            ReadError::UnsupportedType => "file.unsupported-type",
+            ReadError::DwgUnreadable => "file.dwg-unreadable",
+            ReadError::SvgInvalid => "file.svg-invalid",
+        }
+    }
+}
+
+/// A DXF parse failure as a read error with its code. `bytes` tells an empty file from one that
+/// is not DXF at all.
+fn dxf_parse_error(e: &bidcad_dxf::DxfError, bytes: &[u8]) -> IoError {
+    use bidcad_dxf::DxfError;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return IoError::read(ReadError::Empty, "The file is empty.");
+    }
+    match e {
+        // Nothing on the first line looks like DXF: some other kind of file.
+        DxfError::NotDxf | DxfError::BadCode { line: 0 | 1, .. } => IoError::read(ReadError::NotDrawing, "The file is not a DXF drawing."),
+        DxfError::BadCode { .. } => IoError::read(ReadError::Damaged, e.to_string()),
+        DxfError::Eof => IoError::read(ReadError::Truncated, e.to_string()),
+        DxfError::TooLarge { .. } => IoError::read(ReadError::TooLarge, e.to_string()),
+    }
+}
+
+/// Plain text of a detail BidCad's own readers produced, safe to show: control characters (a
+/// byte quoted from the file) become spaces and the text is cut at 160 characters.
+fn plain_detail(s: &str) -> String {
+    let t: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
+    t.trim().trim_end_matches('.').to_string()
 }
 
 pub type Result<T> = std::result::Result<T, IoError>;
@@ -58,20 +150,51 @@ fn ext(name: &str) -> String {
 }
 
 /// Read a drawing; the format comes from the content (DXF ASCII/binary, DWG) or the name
-/// (SVG and gzip-compressed SVGZ).
+/// (SVG and gzip-compressed SVGZ). Errors are [`IoError::Read`] with a [`ReadError`] code.
+/// What reading left out (objects with invalid numbers or beyond the safe coordinate range,
+/// records BidCad does not model, DWG records the converter skipped) is listed in
+/// [`Drawing::read_notes`], shown to the person after the drawing opens.
 pub fn read(bytes: &[u8], name: &str) -> Result<Drawing> {
     if bidcad_dwg::is_dwg(bytes) {
-        let (dxf, notes) = bidcad_dwg::dwg_to_dxf_noted(bytes, bidcad_dwg::Limits::DEFAULT).map_err(IoError::Format)?;
-        let mut d = dxf_read::read(&dxf).map_err(|e| IoError::Format(format!("{e} (in the DXF converted from this DWG)")))?;
-        d.read_notes = notes;
+        let (dxf, notes) = bidcad_dwg::dwg_to_dxf_noted(bytes, bidcad_dwg::Limits::DEFAULT).map_err(|e| dwg_error(&e))?;
+        let mut d = dxf_read::read(&dxf).map_err(|e| {
+            IoError::read(ReadError::DwgUnreadable, format!("The DWG file could not be converted: {}.", plain_detail(&e.to_string())))
+        })?;
+        // The converter's notes first, then what the DXF reader left out.
+        d.read_notes = notes.into_iter().chain(std::mem::take(&mut d.read_notes)).collect();
         return Ok(d);
     }
     match ext(name).as_str() {
-        "svg" | "svgz" => svg_read::read(bytes),
+        "svg" | "svgz" => svg_read::read(bytes).map_err(|e| match e {
+            IoError::Format(m) => {
+                IoError::read(ReadError::SvgInvalid, format!("The SVG file cannot be read: {}.", plain_detail(m.strip_prefix("SVG: ").unwrap_or(&m))))
+            }
+            other => other,
+        }),
         "dxf" | "" => dxf_read::read(bytes),
-        e if bytes.len() > 4 => dxf_read::read(bytes).map_err(|_| IoError::Unsupported(e.to_string())),
-        e => Err(IoError::Unsupported(e.to_string())),
+        e if bytes.len() > 4 => dxf_read::read(bytes).map_err(|_| unsupported_type(e)),
+        e => Err(unsupported_type(e)),
     }
+}
+
+fn unsupported_type(ext: &str) -> IoError {
+    let ext = plain_detail(ext);
+    IoError::read(ReadError::UnsupportedType, format!("Files of type .{ext} cannot be opened: open a DXF, DWG or SVG file."))
+}
+
+/// A DWG conversion failure: the size limit and the web build's message are kept, anything the
+/// third-party converter said is replaced by a plain sentence.
+fn dwg_error(e: &str) -> IoError {
+    if e.contains("larger than the") {
+        return IoError::read(
+            ReadError::TooLarge,
+            format!("{}.", plain_detail(e.strip_prefix("DWG: ").unwrap_or(e))).replacen("the file", "The DWG file", 1),
+        );
+    }
+    if e.contains("web build") {
+        return IoError::read(ReadError::DwgUnreadable, format!("{}.", plain_detail(e)));
+    }
+    IoError::read(ReadError::DwgUnreadable, "The DWG file could not be read: it may be damaged, or saved in a version BidCad does not read.")
 }
 
 /// Write a drawing in the format chosen by the name's extension. Images (PNG, SVG, PDF) show

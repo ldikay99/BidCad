@@ -140,6 +140,8 @@ enum LeftOut {
     Use,
     Style,
     RoundedCorners,
+    /// A shape whose transformed coordinates reach beyond the safe range (`bidcad_geom::MAX_COORD`).
+    OutOfRange,
 }
 
 impl LeftOut {
@@ -159,6 +161,7 @@ impl LeftOut {
             Self::Use => ("`<use>` copy", "`<use>` copies"),
             Self::Style => ("`<style>` sheet (its class rules aren't applied)", "`<style>` sheets (their class rules aren't applied)"),
             Self::RoundedCorners => ("rectangle with rounded corners (drawn square)", "rectangles with rounded corners (drawn square)"),
+            Self::OutOfRange => ("shape beyond ±1e12 drawing units", "shapes beyond ±1e12 drawing units"),
         };
         format!("{n} {}", if n == 1 { one } else { many })
     }
@@ -332,7 +335,15 @@ impl Parser {
             return Err(IoError::Format(format!("SVG: more than {MAX_ELEMENTS} elements")));
         }
         let common = Common { layer: self.layer.clone(), ..Common::default() };
-        self.drawing.add(&Space::Model, common, kind).map(|_| ()).map_err(parse_err)
+        match self.drawing.add(&Space::Model, common, kind) {
+            Ok(_) => Ok(()),
+            // A shape the drawing refuses (beyond the safe range) is left out with a note.
+            Err(bidcad_doc::DocError::OutOfRange { .. }) => {
+                self.left_out(LeftOut::OutOfRange);
+                Ok(())
+            }
+            Err(e) => Err(parse_err(e)),
+        }
     }
 
     // --- shapes -------------------------------------------------------------

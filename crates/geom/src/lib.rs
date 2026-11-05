@@ -23,7 +23,9 @@ pub use curve::{
     Arc, Circle, Ellipse, Line, PolyVertex, Polyline, Segment, arc_to_bulge, bulge_to_arc, point_in_polygon, polygon_centroid, shoelace,
 };
 pub use fillet::{CornerFit, TanCurve, tangent_circles};
-pub use intersect::{circle_circle, intersect_ext, intersect_segments, line_circle, line_line, line_line_infinite};
+pub use intersect::{
+    circle_circle, convex_polygons_overlap, intersect_ext, intersect_segments, line_circle, line_line, line_line_infinite, segments_touch,
+};
 pub use mat::{Mat3, Mat4};
 pub use spline::Spline;
 pub use spline_fit::{FitOptions, KnotParam};
@@ -31,6 +33,23 @@ pub use vec::{Vec2, Vec3};
 
 /// Geometric tolerance for coincidence tests in drawing units.
 pub const EPS: f64 = 1e-9;
+
+/// The safe range of drawing coordinates: BidCad works with coordinates (and sizes) up to this
+/// magnitude in drawing units, and commands refuse objects that would reach beyond it.
+///
+/// Why this bound: a double keeps 53 bits, so at 1e12 neighbouring values are about 1.2e-4
+/// apart, still sub-millimetre for a drawing in metres and sub-micrometre in millimetres, and
+/// sums, differences and squared distances of in-range values stay far from overflow (a 1e12
+/// square's diagonal squared is 2e24). Geodetic plans in millimetres reach about 1e10. Beyond the
+/// bound precision collapses quickly and products overflow to infinity (QA1-023: a circle of
+/// radius 1e308 made the extents infinite and froze Zoom Extents). Every engine guard that limits
+/// a coordinate, size or view uses this constant.
+pub const MAX_COORD: f64 = 1.0e12;
+
+/// Whether `v` is a finite number within the safe range (`|v| <= MAX_COORD`).
+pub fn in_range(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_COORD
+}
 pub const TAU: f64 = std::f64::consts::TAU;
 pub const PI: f64 = std::f64::consts::PI;
 

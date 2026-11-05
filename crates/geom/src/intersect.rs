@@ -126,3 +126,72 @@ pub fn intersect_segments_ext(s1: &Segment, s2: &Segment, extend: bool) -> Vec<V
 }
 
 pub use intersect_segments_ext as intersect_ext;
+
+/// Sign of an orientation value: `0` within `tol` (collinear for this purpose).
+fn side(o: f64, tol: f64) -> i8 {
+    if o > tol {
+        1
+    } else if o < -tol {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Whether the closed segments `a1`–`a2` and `b1`–`b2` share a point (crossing, touching at an
+/// end, or overlapping when collinear). A zero-length segment is a point. Non-finite input
+/// touches nothing.
+///
+/// Orientation predicates (signs of cross products) after a bounding-box rejection, with a
+/// tolerance of 1e-12 of the squared total length: inside overlapping boxes every distance is
+/// bounded by the two lengths, so near-collinear configurations count as touching instead of
+/// flipping sign with rounding.
+pub fn segments_touch(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2) -> bool {
+    if !(a1.is_finite() && a2.is_finite() && b1.is_finite() && b2.is_finite()) {
+        return false;
+    }
+    let (da, db) = (a2 - a1, b2 - b1);
+    let size = da.len() + db.len();
+    let pad = size * 1e-12;
+    let (amin, amax) = (a1.min(a2), a1.max(a2));
+    let (bmin, bmax) = (b1.min(b2), b1.max(b2));
+    if amin.x > bmax.x + pad || bmin.x > amax.x + pad || amin.y > bmax.y + pad || bmin.y > amax.y + pad {
+        return false;
+    }
+    let tol = (size * size * 1e-12).max(f64::MIN_POSITIVE);
+    let (s1, s2) = (side(da.cross(b1 - a1), tol), side(da.cross(b2 - a1), tol));
+    let (s3, s4) = (side(db.cross(a1 - b1), tol), side(db.cross(a2 - b1), tol));
+    // Both ends of one segment strictly on one side of the other: apart. Otherwise they cross,
+    // touch, or are collinear with overlapping boxes (for collinear segments: overlapping
+    // intervals).
+    s1 * s2 <= 0 && s3 * s4 <= 0
+}
+
+/// Whether two convex polygons (three or more vertices, either winding) overlap or touch, by
+/// the separating axis theorem: they are apart exactly when their projections on some edge
+/// normal of either polygon are disjoint. Polygons with fewer than three vertices, or with a
+/// non-finite one, overlap nothing.
+pub fn convex_polygons_overlap(a: &[Vec2], b: &[Vec2]) -> bool {
+    if a.len() < 3 || b.len() < 3 || !a.iter().chain(b).all(|p| p.is_finite()) {
+        return false;
+    }
+    let span = |poly: &[Vec2], axis: Vec2| {
+        poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            let t = p.dot(axis);
+            (lo.min(t), hi.max(t))
+        })
+    };
+    let separates = |p: Vec2, q: Vec2| {
+        let axis = (q - p).perp();
+        let len = axis.len();
+        if !(len > 0.0 && len.is_finite()) {
+            return false;
+        }
+        let axis = axis * (1.0 / len);
+        let ((alo, ahi), (blo, bhi)) = (span(a, axis), span(b, axis));
+        let tol = 1e-12 * (ahi - alo + bhi - blo).abs().max(f64::MIN_POSITIVE);
+        alo > bhi + tol || blo > ahi + tol
+    };
+    let edges = |poly: &'_ [Vec2]| poly.iter().copied().zip(poly.iter().copied().cycle().skip(1)).collect::<Vec<_>>();
+    !edges(a).into_iter().chain(edges(b)).any(|(p, q)| separates(p, q))
+}

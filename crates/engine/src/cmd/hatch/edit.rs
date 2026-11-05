@@ -422,8 +422,16 @@ pub(super) fn run_hatchedit(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(g) = &grad {
             g.apply(&mut h);
         }
+        let ignored_before = h.style == 2;
         if let Some(st) = style {
             h.style = st;
+        }
+        // New areas, or island detection turned back on: leave room for the text inside.
+        if !added.is_empty() || (ignored_before && h.style != 2) {
+            let d = s.doc()?;
+            if let Some(store) = d.space_of(*handle).and_then(|sp| d.space(&sp)) {
+                super::assoc::text::add_islands(d, store, &mut h);
+            }
         }
         if origin.is_some() || mode.is_some() {
             h.origin = mode.unwrap_or_default().origin(&h.loops, origin.unwrap_or(h.origin));

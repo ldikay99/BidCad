@@ -38,7 +38,8 @@ fn json_transforms_that_overflow_are_refused() {
         p["handle"] = json!(h);
         let r = s.execute(cmd, &p);
         let err = r.expect_err(&format!("{cmd} {p} must fail"));
-        assert!(err.to_string().contains("too large"), "{cmd}: {err}");
+        // Overflow to infinity, or (for commands that add objects) beyond the safe range first.
+        assert!(err.to_string().contains("too large") || err.to_string().contains("±1e12 drawing units"), "{cmd}: {err}");
         assert_eq!(snapshot(&mut s), before, "{cmd} must leave the drawing and undo history unchanged");
     }
 }

@@ -82,6 +82,30 @@ impl Bounds2 {
     pub fn corners(&self) -> [Vec2; 4] {
         [self.min, Vec2::new(self.max.x, self.min.y), self.max, Vec2::new(self.min.x, self.max.y)]
     }
+    /// A non-empty box whose four coordinates are all finite.
+    pub fn is_finite(&self) -> bool {
+        !self.is_empty() && self.min.is_finite() && self.max.is_finite()
+    }
+    /// The largest coordinate magnitude of the box (`+inf` when a coordinate is not finite, 0 for
+    /// an empty box).
+    pub fn reach(&self) -> f64 {
+        if self.is_empty() {
+            // NaN corners make a box empty too: they are not a reach of 0.
+            return if [self.min.x, self.min.y, self.max.x, self.max.y].iter().any(|v| v.is_nan()) { f64::INFINITY } else { 0.0 };
+        }
+        [self.min.x, self.min.y, self.max.x, self.max.y].iter().fold(0.0_f64, |m, v| if v.is_finite() { m.max(v.abs()) } else { f64::INFINITY })
+    }
+    /// The box with every coordinate clamped into `[-limit, limit]` (`limit` taken as its
+    /// magnitude; a non-finite limit leaves the box as it is). An empty box stays empty; infinite
+    /// coordinates clamp like huge ones.
+    pub fn clamped(&self, limit: f64) -> Bounds2 {
+        if self.is_empty() || !limit.is_finite() {
+            return *self;
+        }
+        let l = limit.abs();
+        let c = |v: f64| v.clamp(-l, l);
+        Bounds2 { min: Vec2::new(c(self.min.x), c(self.min.y)), max: Vec2::new(c(self.max.x), c(self.max.y)) }
+    }
 }
 
 #[cfg(test)]

@@ -12,6 +12,9 @@
 //!
 //! Only hatches whose own objects changed are traced again, so a command costs a scan of the
 //! hatches plus the work on the ones it touched.
+//!
+//! The same pass gives a hatch the command added the islands of the text inside it (see
+//! [`text`]); text islands follow their text like the other loops follow their objects.
 
 use std::sync::Arc;
 
@@ -19,6 +22,9 @@ use bidcad_doc::{Drawing, EntityKind, Handle, Hatch, HatchLoop, entity_bounds};
 use bidcad_geom::{Bounds2, PolyVertex, Polyline, Vec2, region, shoelace};
 
 use super::{closed_loop, gap_tolerance, object_polys};
+
+/// Text islands: the gap a hatch leaves around text inside it.
+pub(super) mod text;
 
 /// Upper bound on the source objects of one loop that are traced (hostile files).
 const MAX_SOURCES: usize = 4096;
@@ -76,6 +82,14 @@ fn refill(before: &Drawing, after: &Drawing, l: &HatchLoop) -> Refill {
     let live: Vec<Handle> = l.sources.iter().copied().filter(|h| exists(after, *h)).take(MAX_SOURCES).collect();
     if live.is_empty() {
         return Refill::Erased;
+    }
+    // A text island is the box of its text, not an outline traced from the glyphs.
+    if text::is_text_loop(l, before) {
+        let outlines = text::outlines_of_sources(after, &live);
+        return match outlines.iter().find(|o| same_shape(o, &l.vertices)).or(outlines.first()) {
+            Some(vs) => Refill::Loop(vs.clone()),
+            None => Refill::Open,
+        };
     }
     if let [h] = live.as_slice()
         && let Some(vs) = after.entity(*h).and_then(|e| closed_loop(after, e))
@@ -187,12 +201,20 @@ fn follow(before: &Drawing, after: &Drawing, handle: Handle, h: &Hatch, checked:
         }
     }
     let mut loops = Vec::with_capacity(h.loops.len());
+    let from = if prev.is_some() { before } else { after };
+    // Text islands are traced again last, around the other loops as they now are.
+    let mut text_sources: Vec<Handle> = Vec::new();
+    let mut had_text = false;
     for l in &h.loops {
         if l.sources.is_empty() {
             loops.push(l.clone());
             continue;
         }
-        let from = if prev.is_some() { before } else { after };
+        if text::is_text_loop(l, from) {
+            had_text = true;
+            text_sources.extend(l.sources.iter().copied().filter(|s| exists(after, *s)).take(MAX_SOURCES));
+            continue;
+        }
         match refill(from, after, l) {
             Refill::Loop(vertices) => {
                 let sources = l.sources.iter().copied().filter(|s| exists(after, *s)).take(MAX_SOURCES).collect();
@@ -210,6 +232,12 @@ fn follow(before: &Drawing, after: &Drawing, handle: Handle, h: &Hatch, checked:
     if !loops.iter().any(|l| l.outer) && h.loops.iter().any(|l| l.outer) {
         detach(&mut nh);
         return Some((nh, None));
+    }
+    // Erased text leaves no island (the hatch fills its area); text moved out of the hatch
+    // neither.
+    if had_text {
+        let islands = text::refill(after, &loops, nh.style, &text_sources);
+        loops.extend(islands);
     }
     nh.loops = loops;
     (nh != *h).then_some((nh, None))
@@ -236,12 +264,12 @@ pub fn update(after: &mut Arc<Drawing>, before: &Drawing) -> Vec<String> {
             }
         }
     }
-    if changes.is_empty() {
-        return notes;
+    if !changes.is_empty() {
+        let d = Arc::make_mut(after);
+        for (h, nh) in changes {
+            let _ = d.modify_entity(h, |e| e.kind = EntityKind::Hatch(nh));
+        }
     }
-    let d = Arc::make_mut(after);
-    for (h, nh) in changes {
-        let _ = d.modify_entity(h, |e| e.kind = EntityKind::Hatch(nh));
-    }
+    text::for_new_hatches(after, before);
     notes
 }

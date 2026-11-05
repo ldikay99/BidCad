@@ -387,6 +387,116 @@ fn bounds_union_contains_both_boxes() {
     assert!(b.contains_box(&b));
 }
 
+/// Clamping keeps every box finite and inside the limit, keeps boxes already inside unchanged,
+/// and `reach` / `is_finite` agree with it, for hostile coordinates (QA1-023).
+#[test]
+fn bounds_clamp_and_reach_are_total_and_consistent() {
+    let mut r = Rng::new(0xC1A3);
+    for i in 0..6000 {
+        let raw = |r: &mut Rng| if i % 3 == 0 { r.f64(1e6) } else { r.hostile() };
+        let b = Bounds2 { min: Vec2::new(raw(&mut r), raw(&mut r)), max: Vec2::new(raw(&mut r), raw(&mut r)) };
+        let reach = b.reach();
+        assert!(reach >= 0.0 && !reach.is_nan(), "{b:?}: reach {reach}");
+        let c = b.clamped(MAX_COORD);
+        if b.is_empty() {
+            assert!(c.is_empty(), "{b:?} -> {c:?}");
+            assert!(!b.is_finite());
+            continue;
+        }
+        // Non-empty: no NaN coordinate (a NaN makes a box empty).
+        assert!(c.is_finite(), "{b:?} -> {c:?}");
+        assert!(c.reach() <= MAX_COORD, "{b:?} -> {c:?}");
+        assert!(c.width().is_finite() && c.height().is_finite() && c.center().is_finite());
+        assert_eq!(b.is_finite(), reach.is_finite());
+        if reach <= MAX_COORD {
+            assert_eq!(c, b, "an in-range box is unchanged");
+        }
+        // Clamping is idempotent.
+        assert_eq!(c.clamped(MAX_COORD), c);
+    }
+    assert_eq!(Bounds2::EMPTY.reach(), 0.0);
+    assert!(Bounds2::EMPTY.clamped(1.0).is_empty());
+    let nan = Bounds2 { min: Vec2::new(f64::NAN, 0.0), max: Vec2::new(1.0, 1.0) };
+    assert_eq!(nan.reach(), f64::INFINITY);
+    let huge = Bounds2::new(Vec2::new(-1e308, 0.0), Vec2::new(1e308, 1.0));
+    assert_eq!(huge.width(), f64::INFINITY, "the overflow QA1-023 hit");
+    assert_eq!(huge.clamped(MAX_COORD).width(), 2.0 * MAX_COORD);
+    assert!(in_range(MAX_COORD) && in_range(-MAX_COORD) && !in_range(MAX_COORD * 1.000001) && !in_range(f64::NAN) && !in_range(f64::INFINITY));
+}
+
+/// `segments_touch` is symmetric, agrees with the segment intersection for well-separated
+/// cases, and never panics on hostile input.
+#[test]
+fn segments_touch_agrees_with_line_line_and_is_symmetric() {
+    let mut r = Rng::new(0x5E6);
+    let mut hits = 0;
+    for _ in 0..6000 {
+        let (a1, a2, b1, b2) = (r.vec(100.0), r.vec(100.0), r.vec(100.0), r.vec(100.0));
+        let t = segments_touch(a1, a2, b1, b2);
+        assert_eq!(t, segments_touch(b1, b2, a1, a2), "not symmetric");
+        assert_eq!(t, segments_touch(a2, a1, b2, b1), "depends on direction");
+        // Away from degenerate configurations both predicates must agree.
+        let (da, db) = (a2 - a1, b2 - b1);
+        let well_posed = da.len() > 1.0 && db.len() > 1.0 && da.normalized().cross(db.normalized()).abs() > 1e-3;
+        if well_posed
+            && let Some((_, s, u)) = line_line_infinite(a1, a2, b1, b2)
+            && (s - 0.5).abs() < 0.5 - 1e-6
+            && (u - 0.5).abs() < 0.5 - 1e-6
+        {
+            assert!(t, "crossing segments {a1:?}-{a2:?} / {b1:?}-{b2:?} reported apart");
+            hits += 1;
+        } else if well_posed
+            && let Some((_, s, u)) = line_line_infinite(a1, a2, b1, b2)
+            && (!(-0.01..=1.01).contains(&s) || !(-0.01..=1.01).contains(&u))
+        {
+            assert!(!t, "separate segments {a1:?}-{a2:?} / {b1:?}-{b2:?} reported touching");
+        }
+        // Hostile coordinates: total, and non-finite never touches.
+        let h = Vec2::new(r.hostile(), r.hostile());
+        let th = segments_touch(a1, h, b1, b2);
+        if !h.is_finite() {
+            assert!(!th);
+        }
+    }
+    assert!(hits > 100, "too few crossing cases exercised: {hits}");
+    // Known answers: end touching, collinear overlap, collinear apart, a point on a segment.
+    let (o, x, y) = (Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    assert!(segments_touch(o, x, x, x + y));
+    assert!(segments_touch(o, x * 2.0, x, x * 3.0));
+    assert!(!segments_touch(o, x, x * 2.0, x * 3.0));
+    assert!(segments_touch(x * 0.5, x * 0.5, o, x));
+    assert!(!segments_touch(x * 0.5 + y, x * 0.5 + y, o, x));
+}
+
+/// Convex overlap by separating axes matches a brute-force test (a vertex inside the other, or
+/// crossing edges) on random rotated rectangles, and is symmetric.
+#[test]
+fn convex_overlap_matches_brute_force_on_rotated_rectangles() {
+    let mut r = Rng::new(0xC0FE);
+    let rect = |r: &mut Rng| {
+        let c = r.vec(50.0);
+        let (w, h, a) = (r.range(0.5, 20.0), r.range(0.5, 20.0), r.range(0.0, TAU));
+        [Vec2::new(-w, -h), Vec2::new(w, -h), Vec2::new(w, h), Vec2::new(-w, h)].map(|p| c + p.rotate(a))
+    };
+    let (mut yes, mut no) = (0, 0);
+    for _ in 0..4000 {
+        let (a, b) = (rect(&mut r), rect(&mut r));
+        let got = convex_polygons_overlap(&a, &b);
+        assert_eq!(got, convex_polygons_overlap(&b, &a), "not symmetric");
+        let edges = |p: &[Vec2; 4]| [(p[0], p[1]), (p[1], p[2]), (p[2], p[3]), (p[3], p[0])];
+        let crossing = edges(&a).iter().any(|(p, q)| edges(&b).iter().any(|(s, t)| segments_touch(*p, *q, *s, *t)));
+        let inside = point_in_polygon(&b, a[0]) || point_in_polygon(&a, b[0]);
+        assert_eq!(got, crossing || inside, "{a:?} / {b:?}");
+        if got { yes += 1 } else { no += 1 }
+    }
+    assert!(yes > 200 && no > 200, "unbalanced cases: {yes} / {no}");
+    // Fewer than three vertices or non-finite: nothing.
+    let sq = [Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    assert!(!convex_polygons_overlap(&sq[..2], &sq));
+    assert!(!convex_polygons_overlap(&[Vec2::new(f64::NAN, 0.0), sq[1], sq[2]], &sq));
+    assert!(convex_polygons_overlap(&sq, &sq.map(|p| p + Vec2::new(1.0, 0.0))), "touching edges overlap");
+}
+
 // ---------- vectors ----------
 
 #[test]

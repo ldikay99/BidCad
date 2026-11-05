@@ -348,7 +348,14 @@ fn revcloud_json() {
     s.execute("revcloud", &json!({"handle": c, "arcLength": 0.5})).unwrap();
     assert_eq!(s.doc().unwrap().model.len(), n, "the circle is replaced");
     assert!(s.execute("revcloud", &json!({"points": [[0, 0], [1, 1], [2, 2]]})).is_err());
-    assert!(s.execute("revcloud", &json!({"p1": [0, 0], "p2": [1e300, 1e300], "arcLength": 1e-300})).is_ok());
+    // Beyond the safe coordinate range: refused with the range in the message, nothing added.
+    let n = s.doc().unwrap().model.len();
+    let e = s.execute("revcloud", &json!({"p1": [0, 0], "p2": [1e300, 1e300], "arcLength": 1e-300})).unwrap_err();
+    assert!(e.to_string().contains("±1e12"), "{e}");
+    assert_eq!(s.doc().unwrap().model.len(), n);
+    // Large but inside the range (the arcs bulge outward a little), with an absurd arc length, it
+    // still works.
+    assert!(s.execute("revcloud", &json!({"p1": [0, 0], "p2": [1e11, 1e11], "arcLength": 1e-300})).is_ok());
 }
 
 #[test]

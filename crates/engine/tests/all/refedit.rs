@@ -1,7 +1,7 @@
 //! REFEDIT, REFSET and REFCLOSE: editing a block reference in place.
 
 use bidcad_engine::Session;
-use bidcad_engine::doc::{Common, Drawing, EntityKind, Handle, Insert, Space};
+use bidcad_engine::doc::{Common, Drawing, Entity, EntityKind, Handle, Insert};
 use bidcad_engine::geom::Vec3;
 use serde_json::{Value, json};
 
@@ -21,7 +21,12 @@ fn insert(s: &mut Session, block: &str, at: (f64, f64), scale: f64, rot_deg: f64
         col_spacing: 0.0,
         row_spacing: 0.0,
     });
-    s.doc_mut().unwrap().add(&Space::Model, Common::default(), kind).unwrap().hex()
+    // Straight into the store: the hostile references below (NaN insertion point) are refused by
+    // `Drawing::add`, but a drawing may still hold them.
+    let d = s.doc_mut().unwrap();
+    let h = d.new_handle();
+    d.model.push(Entity { handle: h, common: Common::default(), kind });
+    h.hex()
 }
 
 /// Block B = a line (0,0)-(10,0) and a circle at (20,0) r2; references A (at 100,0) and C

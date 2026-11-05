@@ -8,13 +8,12 @@ fn add_line(d: &mut Drawing, a: Vec2, b: Vec2) {
     d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: a.to3(0.0), b: b.to3(0.0) })).unwrap();
 }
 
+/// Straight into the store: one case reaches 2e12, beyond what `Drawing::add` accepts, and snaps
+/// must still behave on a drawing that holds it.
 fn add_ellipse(d: &mut Drawing, center: Vec2, major: Vec2, ratio: f64) {
-    d.add(
-        &Space::Model,
-        Common::default(),
-        EntityKind::Ellipse(Ellipse { center: center.to3(0.0), major: major.to3(0.0), ratio, start: 0.0, end: std::f64::consts::TAU }),
-    )
-    .unwrap();
+    let h = d.new_handle();
+    let kind = EntityKind::Ellipse(Ellipse { center: center.to3(0.0), major: major.to3(0.0), ratio, start: 0.0, end: std::f64::consts::TAU });
+    d.model.push(bidcad_doc::Entity { handle: h, common: Common::default(), kind });
 }
 
 fn hit(d: &Drawing, cursor: Vec2, aperture: f64, osmode: u32) -> Option<SnapHit> {
