@@ -76,16 +76,17 @@ describe("engine startup", () => {
   });
 
   it("waits for a start that keeps progressing longer than the silence deadline (regression)", async () => {
-    // The worker reports the wasm phase for 5 s, twice the deadline: a compile on a starved CPU. The deadline is
-    // 50 heartbeats long so a busy test machine cannot starve the heartbeat past it.
+    // The worker reports the wasm phase for 12 s, twice the deadline: a compile on a starved CPU. The deadline is
+    // 120 heartbeats long because the gate runs the browser at the lowest priority on a shared machine, where a
+    // worker can be starved for seconds.
     // Before, the deadline counted from the spawn and killed (then restarted) a start that was only slow.
-    const c = engine({ workerUrl: bootWorker("mode=slow&ms=5000"), timeoutMs: 2_500, respawn: false });
+    const c = engine({ workerUrl: bootWorker("mode=slow&ms=12000"), timeoutMs: 6_000, respawn: false });
     const crashes: string[] = [];
     c.onCrash((e) => crashes.push(e.reason));
     await c.ready;
     expect(crashes).toEqual([]);
     expect(c.startup.phase).toBe("ready");
-    expect(c.startup.timings.journal).toBeGreaterThanOrEqual(4_900);
+    expect(c.startup.timings.journal).toBeGreaterThanOrEqual(11_900);
   });
 
   it("fails a worker that stops answering during startup, and says so", async () => {
@@ -97,13 +98,13 @@ describe("engine startup", () => {
   it("bounds the whole startup even while it reports progress", async () => {
     const c = engine({
       workerUrl: bootWorker("mode=endless"),
-      timeoutMs: 2_500,
-      startupLimitMs: 4_000,
+      timeoutMs: 6_000,
+      startupLimitMs: 9_000,
       respawn: false,
     });
     const t0 = performance.now();
     await expect(c.ready).rejects.toBeInstanceOf(EngineCrashed);
-    expect(performance.now() - t0).toBeGreaterThanOrEqual(3_900);
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(8_900);
     expect(c.startup.phase).toBe("failed");
   });
 
