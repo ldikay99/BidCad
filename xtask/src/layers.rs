@@ -92,7 +92,9 @@ pub const RESTRICTED: &[Restricted] = &[
         what: "browser binding",
         crates: &["wasm-bindgen", "wasm-bindgen-futures", "web-sys", "js-sys", "console_error_panic_hook", "serde-wasm-bindgen", "gloo*"],
         min_layer: None,
-        only: &["wasm"],
+        // The wasm facade, and the browser renderer (L5), which draws through wgpu or, without a GPU context
+        // in the worker, through the canvas 2D API (plan.md §4.1: nothing below L5 uses browser bindings).
+        only: &["wasm", "render-gpu"],
     },
     Restricted {
         what: "server runtime",
@@ -347,7 +349,7 @@ mod tests {
             ("bidcad-render", "naga"),
             ("bidcad-engine", "web-sys"),
             ("bidcad-protocol", "wasm-bindgen"),
-            ("bidcad-render-gpu", "js-sys"),
+            ("bidcad-protocol", "js-sys"),
             ("bidcad-io", "tokio"),
             ("bidcad-wasm", "axum"),
             ("bidcad-mcp", "sqlx"),
@@ -358,6 +360,7 @@ mod tests {
             assert!(matches!(v[..], [Violation::Restricted { .. }]), "{krate} -> {dep}: {v:?}");
         }
         assert!(check(&[c("bidcad-render-gpu", &[("wgpu", Normal, false)])]).is_empty());
+        assert!(check(&[c("bidcad-render-gpu", &[("web-sys", Normal, false), ("js-sys", Normal, false)])]).is_empty());
         assert!(check(&[c("bidcad-wasm", &[("wgpu", Normal, false), ("web-sys", Normal, false)])]).is_empty());
         assert!(check(&[c("bidcad-engine", &[("legui", Normal, false), ("tokenizer", Normal, false)])]).is_empty());
     }

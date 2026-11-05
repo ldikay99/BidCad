@@ -247,7 +247,7 @@ BidCad/
 ### 4.1 Layering (enforced by `cargo xtask layers`)
 `L0 geom, dxf → L1 color, doc → L2 fonts, render, constraints → L3 io, dwg → L4 engine → L5 protocol, render-gpu → L6 wasm, mcp, server-core → apps`.
 `bidcad-protocol` depends on `bidcad-engine` (it wraps the engine's serde types such as `Prompt`, `Input`, `CommandInfo`, `CursorSnap`); the engine never imports protocol types — it exposes its own change-tracking data that the protocol maps into `StateDelta`.
-Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` or `sqlx`. The engine never knows whether it runs in a browser worker, the server or the CLI.
+Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` or `sqlx`. Browser bindings are used only by `bidcad-wasm` and `bidcad-render-gpu` (its canvas 2D fallback when the worker has no GPU context). The engine never knows whether it runs in a browser worker, the server or the CLI.
 
 ---
 
