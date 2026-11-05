@@ -41,6 +41,9 @@ export default defineConfig({
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],
           setupFiles: ["./test/setup.browser.ts"],
+          // Several test runs share this machine (agents' worktrees, the gate): the browser server takes the
+          // next free port instead of failing when the default one is busy.
+          api: { strictPort: false },
           browser: {
             enabled: true,
             headless: true,
