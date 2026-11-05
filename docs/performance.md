@@ -238,8 +238,8 @@ few hundred bytes to the worker chunk (the export message loop, `size.js.worker.
 start. The rest of the JavaScript: the Export dialog is its own lazy chunk (4.3 KB gzip) and the exporter's
 client side about 2.5 KB gzip in the engine client's chunk. Loading the exporter lazily was tried and costs more
 in total (the modules it shares with the engine client become a chunk of their own). With it,
-`size.js.total.gzip` measures 439.9 KB of its 440 KB budget on the gate's development-engine build: the next
-JavaScript added anywhere needs savings first.
+`size.js.total.gzip` measured 439.9 KB of its 440 KB budget on the gate's development-engine build when it
+was added; [JavaScript size](#javascript-size) took it back to 375 KB.
 
 Measured on the 20 MB drawing of `perf/gen-dxf.ts` (230k entities) with the development engine through the
 e2e spec `e2e/specs/export.spec.ts` (`a large drawing stays editable…`):
@@ -259,6 +259,72 @@ belongs to the performance engineer. The metrics to add there are `export.large.
 the snapshot in the export worker: the time the editing worker is busy), `export.large.pdf.ms` (Export pressed
 to the PDF downloaded) and `export.large.line.ms` (a LINE typed while the export runs: Enter to the segment
 committed); none of them may change `cmd.line.frame.ms`.
+
+## JavaScript size
+
+Measured on the gate's build (`pnpm --filter web build` with the development engine's glue; sizes in KB are
+1024 bytes, gzip -9), same machine and inputs before and after. The deterministic rows of `perf/sizes.ts`:
+
+| Row | Before (Q.19-7 start) | After | Budget now |
+|---|---:|---:|---:|
+| `size.js.initial.gzip` (entry + modulepreloads) | 278.7 KB | 232.9 KB | ≤ 247.1 KB |
+| `size.js.initial.raw` | 865.8 KB | 729.6 KB | ≤ 773.4 KB |
+| `size.js.entry.gzip` | 188.6 KB | 143.1 KB | ≤ 151.4 KB |
+| `size.js.total.gzip` | 440.0 KB | 375.3 KB | ≤ 400.4 KB |
+| `size.js.lazy.max.gzip` (largest dialog) | 17.1 KB (DimStyleDialog) | 16.0 KB (the Spanish catalog; DimStyleDialog is 5.6 KB) | ≤ 20.0 KB |
+| `size.js.route.gzip` (new: router and query chunk) | in the entry | 32.5 KB | ≤ 34.7 KB |
+| `size.js.worker.gzip`, `size.css.gzip` | 19.0 KB, 10.7 KB | unchanged | unchanged |
+
+Cold start (`e2e/perf/startup.perf.ts`, production build, 5 cold loads per run, run twice per build, the two
+builds alternating; the machine was loaded at 6.6 to 8.5, so this is a comparison, not a baseline):
+`startup.interactive.ms` median 415 / 487 ms before and 435 / 379 ms after; `startup.firstFrame.ms` 486 / 560
+before and 522 / 433 after. No difference outside the noise of the load; less JavaScript to parse and run.
+
+What moved:
+
+1. **The router and the query client load only off the workbench page** (-31 KB initial gzip,
+   `apps/web/src/app/Shell.tsx`). The standalone app has one real page; the router decided that before showing
+   it, and the query client had no consumer yet. `main.tsx` now renders the workbench page directly for `/` and
+   loads `App.tsx` (router, query client, 404 page, and the future project and account pages) as its own chunk
+   for every other address. It stays in the total (the service worker precaches it, so the 404 page works
+   offline) but out of the first download; it has its own budget (`size.js.route.gzip`) so that
+   `size.js.lazy.max.gzip` keeps meaning "the largest dialog".
+2. **The React Compiler does not run over code that is shown on demand** (-11 KB initial gzip, about -65 KB total;
+   `apps/web/vite/compiler.ts`). The compiler wraps every component and hook in cache checks: with it off
+   everywhere the same build is 85 KB gzip smaller in total (initial 218.8 KB, total 356.5 KB), and a form
+   dialog compiles to two or three times its size (DimStyleDialog 17.5 KB, 5.8 KB without). It is kept for what
+   re-renders while the user works (palettes, canvas host and overlays, command line, status bar, tabs, tool
+   sets, shared controls) and skipped for every dialog, the onboarding tour, the start page, pop-up and
+   right-click menus, the grip and selection-cycling menus, the in-place text editor, the colour picker and the
+   engine's save and recovery prompts. The list is in one file with the reason for each entry; excluded code
+   works as written, so a component that needs the compiler for correctness is a bug.
+3. **The right-click menu's list is its own chunk** (-3.6 KB initial gzip,
+   `packages/workbench/src/workbench/contextmenu/ContextMenuBody.tsx`): the entries of every place, their
+   labels and actions load when the menu is first needed. A production build loads it in idle time once the
+   engine is up and a secondary click starts the load at once, the same way the dialogs preload.
+
+Evaluated and not done:
+
+- **A lazy colour picker.** The picker (about 45K of source with the controls only it uses) sits in the initial
+  chunks because `ColorSwatchButton` imports it. Loading it lazily alone changes nothing (the barrel export
+  keeps it in the entry graph); together with `"sideEffects": ["**/*.css"]` in `packages/ui-kit/package.json`
+  initial gzip fell to 229.9 KB but the build split into 12 initial files and the total rose by 6 KB, a
+  worse startup on a cold connection. Needs a barrel that tree-shakes (ui-kit owner) before it pays.
+- **Small lazy hosts** for the save-as and close prompts, the recovery banner and the selection-cycling list:
+  1 KB for four new chunks and four gates over the engine state. Reverted.
+- **Dropping the router and query client** for the single page the app has would take another 32 KB from the
+  total; kept because the project and account pages need them (stack decision), and they cost the first
+  download nothing now.
+- **Radix, floating-ui, TanStack Virtual, React DOM** (the bulk of the initial JavaScript) are used by the first
+  screen; the build holds one copy of each, and the production bundle has no development-only code (`__bidcad`
+  is absent, no React development build).
+- **Icons**: the registry's icons are used by the first screen's menus and tool sets and are plain data of about
+  12 KB gzip in all; there is no lazy seam in them.
+
+Remaining ideas, by size: the colour picker behind a real lazy boundary (about 12 KB gzip of initial, once the
+ui-kit barrel tree-shakes), the exporter's client side in the engine client (2.5 KB, tried before and costs more
+in total today), the pop-up part of the grip menu and the in-place text editor (they hold state of their own
+and need a gate on engine state first).
 
 ## Findings
 
@@ -287,9 +353,9 @@ Ranked by their effect on what a person feels.
    wasm memory never shrinks. Fix: a leaner entity representation, parse buffers freed early.
 6. **ERASE of 10k entities** takes about 0.2 s in the worker before it answers. Fix: profile the erase path
    (selection, undo record, spatial index updates).
-7. **Initial JavaScript is 266 KB gzip** (React DOM about 199 KB minified, the router and query libraries
-   about 95 KB). Dialogs, the Spanish catalog and the engine are already separate chunks; check whether the
-   standalone shell needs the router before the workbench shows.
+7. **Initial JavaScript was 266 KB gzip** (fixed by Q.19, see [JavaScript size](#javascript-size): 232.9 KB
+   after, all JavaScript 440 KB down to 375 KB). The standalone shell no longer loads the router and the query
+   client for the workbench page, and the React Compiler no longer runs over code that is shown on demand.
 8. **The release engine is 12.1 MB raw / 3.3 MB brotli**, above the provisional 12 MB raw ceiling of the wasm
    bridge notes and under their 3.5 MB brotli one; find the largest functions before it grows.
 

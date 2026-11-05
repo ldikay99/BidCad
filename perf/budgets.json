@@ -44,11 +44,11 @@
       "kind": "size",
       "unit": "bytes",
       "description": "JavaScript index.html loads before the app runs (entry + modulepreloads), minified",
-      "budget": 890880,
+      "budget": 792000,
       "tolerance": 0,
       "baseline": {
-        "value": 849154,
-        "date": "2026-11-04",
+        "value": 747092,
+        "date": "2026-11-05",
         "note": "4 files"
       }
     },
@@ -57,11 +57,11 @@
       "kind": "size",
       "unit": "bytes",
       "description": "The same, gzip -9 (what the network carries)",
-      "budget": 286720,
+      "budget": 253000,
       "tolerance": 0,
       "baseline": {
-        "value": 272259,
-        "date": "2026-11-04"
+        "value": 238458,
+        "date": "2026-11-05"
       }
     },
     {
@@ -69,11 +69,11 @@
       "kind": "size",
       "unit": "bytes",
       "description": "Entry chunk alone, gzip -9",
-      "budget": 194560,
+      "budget": 155000,
       "tolerance": 0,
       "baseline": {
-        "value": 183740,
-        "date": "2026-11-04"
+        "value": 146552,
+        "date": "2026-11-05"
       }
     },
     {
@@ -84,8 +84,8 @@
       "budget": 20480,
       "tolerance": 0,
       "baseline": {
-        "value": 17241,
-        "date": "2026-11-04"
+        "value": 19440,
+        "date": "2026-11-05"
       }
     },
     {
@@ -96,9 +96,21 @@
       "budget": 20480,
       "tolerance": 0,
       "baseline": {
-        "value": 17604,
-        "date": "2026-11-04",
-        "note": "DimStyleDialog"
+        "value": 16333,
+        "date": "2026-11-05",
+        "note": "es"
+      }
+    },
+    {
+      "id": "size.js.route.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "The router and query chunk, loaded only for a page other than the workbench, gzip -9",
+      "budget": 35500,
+      "tolerance": 0,
+      "baseline": {
+        "value": 33255,
+        "date": "2026-11-05"
       }
     },
     {
@@ -106,11 +118,11 @@
       "kind": "size",
       "unit": "bytes",
       "description": "All JavaScript of the build, gzip -9",
-      "budget": 450560,
+      "budget": 410000,
       "tolerance": 0,
       "baseline": {
-        "value": 419360,
-        "date": "2026-11-04"
+        "value": 384280,
+        "date": "2026-11-05"
       }
     },
     {
@@ -121,8 +133,8 @@
       "budget": 12288,
       "tolerance": 0,
       "baseline": {
-        "value": 10293,
-        "date": "2026-11-04"
+        "value": 10994,
+        "date": "2026-11-05"
       }
     },
     {

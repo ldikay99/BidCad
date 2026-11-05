@@ -70,11 +70,11 @@ async function start(options: { layouts?: boolean; configure?: (engine: FakeEngi
 /** The drawing canvas element, which is what receives the pointer. */
 const canvas = () => screen.getByRole("application", { name: "Drawing canvas" });
 const menu = () => screen.findByRole("menu");
-/** The labels of a menu's items (the shortcut shown at the end is not part of them). */
-const items = (m: HTMLElement) =>
-  within(m)
-    .getAllByRole("menuitem")
-    .map((i) => i.querySelector("span.truncate")?.textContent ?? i.textContent);
+/** The labels of a menu's items (the shortcut shown at the end is not part of them). The list loads apart from the workbench, so the first menu fills in a moment after it opens. */
+const items = async (m: HTMLElement) =>
+  (await within(m).findAllByRole("menuitem")).map(
+    (i) => i.querySelector("span.truncate")?.textContent ?? i.textContent,
+  );
 
 /** The secondary click: the press, then the system's `contextmenu` event at the same place. */
 function rightClick(element: Element): void {
@@ -104,7 +104,7 @@ describe("canvas, idle", () => {
     await start();
     rightClick(canvas());
     const m = await menu();
-    expect(items(m)).toEqual([
+    expect(await items(m)).toEqual([
       "Repeat last command",
       "Recent input",
       "Clipboard",
@@ -160,7 +160,7 @@ describe("canvas, with a selection", () => {
     });
     rightClick(canvas());
     const m = await menu();
-    expect(items(m)).toEqual([
+    expect(await items(m)).toEqual([
       "Erase",
       "Move",
       "Copy selection",
@@ -205,7 +205,7 @@ describe("canvas, during a command", () => {
     running(engine);
     rightClick(canvas());
     const m = await menu();
-    expect(items(m)).toEqual(["Enter", "Cancel", "Undo", "Close", "Snap overrides", "Pan", "Zoom"]);
+    expect(await items(m)).toEqual(["Enter", "Cancel", "Undo", "Close", "Snap overrides", "Pan", "Zoom"]);
     // The press did not reach the engine, which would have taken it for Enter.
     expect(pointerCalls(engine)).toEqual([]);
     await userEvent.click(within(m).getByRole("menuitem", { name: "Close" }));
@@ -265,7 +265,7 @@ describe("canvas, during a command", () => {
     fireEvent.contextMenu(surface, { button: 2, clientX: 60, clientY: 60 });
     expect(screen.queryByRole("menu")).toBeNull();
     const m = await menu();
-    expect(items(m)).toContain("Cancel");
+    expect(await items(m)).toContain("Cancel");
     fireEvent.pointerUp(surface, { button: 2, buttons: 0, pointerType: "mouse" });
     // Holding is not a click: no Enter was sent.
     expect(paramsOf(engine, "cmd.line")).toEqual([]);
@@ -279,7 +279,7 @@ describe("command line", () => {
     await userEvent.type(input, "line{Enter}");
     rightClick(input);
     const m = await menu();
-    expect(items(m)).toEqual(["Recent commands", "Copy history", "Options…"]);
+    expect(await items(m)).toEqual(["Recent commands", "Copy history", "Options…"]);
   });
 
   it("Copy history puts the history on the clipboard", async () => {
@@ -312,7 +312,15 @@ describe("file tabs", () => {
     const tab = await screen.findByRole("tab", { name: "Site.dxf" });
     rightClick(tab);
     const m = await menu();
-    expect(items(m)).toEqual(["New", "Open…", "Save", "Save As…", "Close", "Close all", "Close others"]);
+    expect(await items(m)).toEqual([
+      "New",
+      "Open…",
+      "Save",
+      "Save As…",
+      "Close",
+      "Close all",
+      "Close others",
+    ]);
     await userEvent.click(within(m).getByRole("menuitem", { name: "Close" }));
     await waitFor(() => expect(paramsOf(engine, "doc.close")).toEqual([{ index: 1 }]));
   });
@@ -349,7 +357,7 @@ describe("layout tabs", () => {
     const { engine } = await start({ layouts: true });
     rightClick(await screen.findByRole("tab", { name: "Layout1" }));
     const m = await menu();
-    expect(items(m)).toEqual(["New layout", "Rename layout", "Delete layout", "Page setup…"]);
+    expect(await items(m)).toEqual(["New layout", "Rename layout", "Delete layout", "Page setup…"]);
     await userEvent.click(within(m).getByRole("menuitem", { name: "New layout" }));
     await waitFor(() => expect(writes(engine)).toEqual([{ id: "layout.new", params: {} }]));
   });
@@ -404,7 +412,7 @@ describe("palettes", () => {
     await waitFor(() => expect(document.querySelector('[data-layer="Walls"]')).not.toBeNull());
     rightClick(row("Walls"));
     const m = await menu();
-    expect(items(m)).toEqual([
+    expect(await items(m)).toEqual([
       "New layer",
       "Delete layer",
       "Set current",
@@ -444,7 +452,7 @@ describe("palettes", () => {
     await start();
     rightClick(screen.getByRole("region", { name: "Properties" }));
     const m = await menu();
-    expect(items(m)).toEqual(["Quick Select…", "Quick properties"]);
+    expect(await items(m)).toEqual(["Quick Select…", "Quick properties"]);
   });
 });
 

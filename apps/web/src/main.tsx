@@ -1,7 +1,7 @@
 import "@bidcad/workbench/style.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./app/App.tsx";
+import { Shell } from "./app/Shell.tsx";
 import { browserEnvironment, pwa } from "./pwa/pwa.ts";
 import "./styles/shell.css";
 
@@ -14,6 +14,6 @@ void pwa.start(browserEnvironment());
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <Shell pathname={location.pathname} />
   </StrictMode>,
 );

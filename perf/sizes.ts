@@ -16,7 +16,7 @@ export interface Chunk {
   readonly file: string;
   /** The file name without its content hash (`index`, `worker`, `LayerManagerDialog`, ...). */
   readonly name: string;
-  readonly role: "entry" | "initial" | "worker" | "lazy" | "css" | "wasm";
+  readonly role: "entry" | "initial" | "worker" | "route" | "lazy" | "css" | "wasm";
   readonly raw: number;
   readonly gzip: number;
   readonly brotli: number;
@@ -28,6 +28,13 @@ export interface SizeReport {
   /** The wasm in the build is a development build (test hooks, no wasm-opt): its sizes mean nothing. */
   readonly devWasm: boolean;
 }
+
+/**
+ * Chunks that are not dialogs: the router and the query client, loaded only for a page other than the
+ * workbench (`apps/web/src/app/Shell.tsx`). They are measured on their own so that `size.js.lazy.max.gzip`
+ * keeps meaning "the largest dialog".
+ */
+const ROUTE_CHUNKS: ReadonlySet<string> = new Set(["App"]);
 
 const gz = (b: Buffer): number => gzipSync(b, { level: 9 }).length;
 const br = (b: Buffer): number =>
@@ -77,7 +84,9 @@ export function measureDist(dist: string): SizeReport {
               ? "initial"
               : name === "worker"
                 ? "worker"
-                : "lazy";
+                : ROUTE_CHUNKS.has(name)
+                  ? "route"
+                  : "lazy";
     // Development engines export the test hooks (`loseGpu`); release engines never do.
     const dev = role === "wasm" && bytes.includes("loseGpu");
     if (dev) devWasm = true;
@@ -114,7 +123,8 @@ export function measureDist(dist: string): SizeReport {
       value: largestLazy?.gzip ?? 0,
       ...(largestLazy ? { detail: largestLazy.name } : {}),
     },
-    { id: "size.js.total.gzip", value: sum(of("entry", "initial", "worker", "lazy"), "gzip") },
+    { id: "size.js.route.gzip", value: sum(of("route"), "gzip") },
+    { id: "size.js.total.gzip", value: sum(of("entry", "initial", "worker", "route", "lazy"), "gzip") },
     { id: "size.css.gzip", value: sum(of("css"), "gzip") },
   ];
   return { measured, chunks, devWasm };
@@ -126,7 +136,7 @@ function arg(argv: readonly string[], name: string): string | undefined {
 }
 
 function chunkTable(chunks: readonly Chunk[]): string {
-  const order = { entry: 0, initial: 1, worker: 2, css: 3, wasm: 4, lazy: 5 } as const;
+  const order = { entry: 0, initial: 1, worker: 2, css: 3, wasm: 4, route: 5, lazy: 6 } as const;
   const rows = [...chunks].sort((a, b) => order[a.role] - order[b.role] || b.gzip - a.gzip);
   const kb = (n: number): string => `${(n / 1024).toFixed(1)} KB`.padStart(12);
   const lines = rows.map(
