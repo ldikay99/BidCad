@@ -39,10 +39,7 @@ afterEach(() => {
  * walk fails when one of them starts to answer, so the list only shrinks. Real command bugs: they
  * are reported, not fixed, by the walk.
  */
-const KNOWN_GAPS: Readonly<Record<string, string>> = {
-  pdfbook:
-    "File > Sheet Books to PDF: in a drawing without sheet frames it shows the raw `invalid parameters for pdfbook` error instead of a plain sentence",
-};
+const KNOWN_GAPS: Readonly<Record<string, string>> = {};
 
 /** What a person must never read on the command line. */
 const RAW =
