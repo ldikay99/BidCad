@@ -101,7 +101,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [x] P5.4 Context menus — `frontend-engineer` (sonnet) · done 2026-10-22
 - [x] P5.5 Dialogs batch A (Options, Drafting Settings, Units, Layer Manager, Linetype, Text Style, Dim Style, Point Style) — `frontend-engineer` (sonnet) · done 2026-10-22
 - [x] P5.6 Dialogs batch B (Hatch, Blocks, BATTMAN, Attributes, MText editor, Table, MLeader style, Quick Properties) — `frontend-engineer` (sonnet) + `cad-interaction-engineer` (opus) · done 2026-10-22
-- [~] P5.7 Dialogs batch C (Page Setup, Plot, Plot styles, Parameters, Constraints, Aliases, QuickCalc, Xrefs, Views) — `frontend-engineer` (sonnet) · aliases/shortcuts/QSELECT/FIND done; page setup, plot, plot styles, parameters, constraints, QuickCalc, xrefs, views pending · page setup, plot and plot style managers done; parameters, constraints, QuickCalc, xrefs and views dialogs pending
+- [x] P5.7 Dialogs batch C (Page Setup, Plot, Plot styles, Parameters, Constraints, Aliases, QuickCalc, Xrefs, Views) — `frontend-engineer` (sonnet) · aliases/shortcuts/QSELECT/FIND done; page setup, plot, plot styles, parameters, constraints, QuickCalc, xrefs, views pending · page setup, plot and plot style managers done; parameters, constraints, QuickCalc, xrefs and views dialogs pending · done 2026-11-05 · all batch-C dialogs done; engine gaps (-view, cal menu path, parameter batch delete, relative xref reload) in W8; image/PDF underlays not in the engine yet
 - [x] P5.8 Keyboard shortcut system — `cad-interaction-engineer` (opus) · done 2026-10-22
 - [x] P5.9 Registry-walking command parity test — `test-engineer` (sonnet) · done 2026-11-05 · 69 known gaps being fixed in W6
 

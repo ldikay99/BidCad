@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 12:31 -05 — Merge batch-C dialogs and wasm size work; budget policy for total JS; gates
+- **What:** P5.7 last part (41c89c1): Parameters Manager, Constraint Settings + constraint list, QuickCalc (calculator, units, picks from the drawing, send to command line), External References palette (xref attach/reload/unload/detach/bind/path), View Manager and Viewports dialogs; ui-kit lint rule assertCspSafeSources bans Radix Dialog.Overlay/Select/modal menus/react-remove-scroll; controls.md §3.4 updated. Budget policy (85daf31): size.js.total.gzip is a growth tracker (lazy code fetched on open) and was raised to 440 KB for the new dialogs; initial, entry, worker and per-dialog budgets unchanged. Wasm size (a6a3c03): wasm-release builds cold crates for size and hot crates (engine, doc, geom, dxf, io, renderers, root) for speed; BoxTree keeps the R-tree at speed; single-lookup snap candidates; faster base64 (SVG plot ~15 % faster); wasm-opt capped at two threads; gzip 4.96 -> 4.70 MB, budgets tightened (raw 13.06, gzip 5.18, brotli 3.62 MB).
+- **Files:** see commits
+- **Agents / models:** frontend-engineer (sonnet) P5.7d; wasm-bridge-engineer (opus) wasm size; rust-core-engineer (opus) W8 running
+- **Tests / gate:** 12:08 gate green after the dialogs (Vitest ui-kit 418, workbench 1125, engine-client 68, web 52, i18n 63; Playwright chromium 241 passed / 24 skipped). Three-browser gate with the release engine running for the wasm size work.
+- **Commit / push:** pushed main up to the batch-C dialogs; wasm size work pending the three-browser gate
+- **Cleanup:** P5.7d and wasm worktrees and branches removed.
+- **Next:** Merge W8; record quiet-machine perf baselines; snap/selection core in its own crate (then engine for size, ~4.4 MB gzip); P6.4 fonts/SHX; P9.8 content library; image/PDF underlays (engine gap).
+
 ### 2026-11-05 11:27 -05 — Merge CSP-clean UI; gate green; push
 - **What:** CSP-clean UI (744021c): the only inline-style source was the Radix scroll lock (react-remove-scroll via react-style-singleton) in Dialog.Overlay, Select and modal menus; replaced with an own ModalOverlay + reference-counted CSSOM scroll lock, Select rebuilt on the non-modal Popover (combobox/listbox/option roles, full keyboard), ContextMenu and OverflowMenu non-modal with a transparent press catcher. csp.spec.ts walks 22 dialogs, a Select list, the colour picker, the context menu, a tooltip, the tour and phone sheets/drawers with no exemptions in Chromium, Firefox and WebKit. Initial JS 219.2 KB gzip. Orchestrator: dialogs-contextmenus spec waits for SELECT to end before the right-click (7e1561f, 8/8 repeats).
 - **Files:** see commits
