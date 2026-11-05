@@ -442,10 +442,10 @@ export class EngineSession {
   #typedCommandId(text: string): string | null {
     const word = text.trim().toLowerCase();
     if (word === "" || /\s/.test(word)) return null;
-    const info = this.store
-      .getState()
-      .commands.find((c) => c.id === word || c.aliases.some((a) => a.toLowerCase() === word));
-    return info?.id ?? null;
+    const { commands } = this.store.getState();
+    const info = commands.find((c) => c.id === word || c.aliases.some((a) => a.toLowerCase() === word));
+    // Typed before the registry has arrived: the word is tried as an id (the handler knows its dialogs).
+    return info?.id ?? (commands.length === 0 ? word : null);
   }
 
   /** Text typed at the command line (empty: Enter). Coordinates and keywords are parsed by the engine. */

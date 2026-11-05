@@ -138,7 +138,7 @@ test("PLOT, EXPORTPDF and PREVIEW typed at the command line open the dialog (QA1
   let dialog = page.getByRole("dialog", { name: "Plot" });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => historyText(page)).toContain("Command: PLOT");
-  await expect(dialog.getByRole("combobox", { name: "Format" })).toContainText("PDF");
+  await expect(dialog.getByRole("combobox", { name: "Printer or plotter" })).toContainText("PDF");
   const download = await runExport(page, dialog, "Plot");
   expect(download.suggestedFilename()).toMatch(/\.pdf$/);
   await check(page, "pdf", await readFile(await download.path()));
@@ -152,8 +152,8 @@ test("PLOT, EXPORTPDF and PREVIEW typed at the command line open the dialog (QA1
   await expect(dialog).toBeHidden();
 
   await typeCommand(page, "preview");
-  dialog = page.getByRole("dialog", { name: "Plot" });
-  const img = dialog.getByRole("img", { name: "Plot preview" });
+  dialog = page.getByRole("dialog", { name: "Plot Preview" });
+  const img = dialog.getByRole("img", { name: "Plot preview, full size" });
   await expect(img).toBeVisible({ timeout: EXPORT_TIMEOUT_MS });
   await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(100);
 });

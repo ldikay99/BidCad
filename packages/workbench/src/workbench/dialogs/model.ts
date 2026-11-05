@@ -25,7 +25,10 @@ export type DialogKind =
   | "shortcuts"
   | "about"
   | "commandReference"
-  | "export";
+  | "export"
+  | "plot"
+  | "pageSetup"
+  | "plotStyles";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
@@ -70,11 +73,15 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   "help.commands": { kind: "commandReference" },
   "help.shortcuts": { kind: "shortcuts" },
   // Files made in the export worker, so the editing engine stays free (typed at `Command:` they open the
-  // dialog too, see `dialogs/export/typed.ts`); the tab presets the format or shows the plot preview.
+  // dialog too, see `dialogs/export/typed.ts`); the tab presets the format.
   export: { kind: "export" },
   exportpdf: { kind: "export", tab: "pdf" },
-  plot: { kind: "export", tab: "plot" },
-  preview: { kind: "export", tab: "preview" },
+  // Plotting: the Plot dialog (settings from the layout's page setup, a live preview, progress and Cancel).
+  plot: { kind: "plot" },
+  preview: { kind: "plot", tab: "preview" },
+  pagesetup: { kind: "pageSetup" },
+  stylesmanager: { kind: "plotStyles" },
+  plotstyle: { kind: "plotStyles" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */

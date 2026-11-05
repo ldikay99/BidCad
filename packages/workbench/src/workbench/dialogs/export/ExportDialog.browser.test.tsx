@@ -192,37 +192,6 @@ describe("Export dialog", () => {
     expect(historyText()).toContain("could not be exported");
   });
 
-  it("Print... opens it as Plot (no DXF), and a layout exports its sheet with its page setup", async () => {
-    const { engine } = await start();
-    captureDownloads();
-    act(() => {
-      engine.pushDelta({ docs: [doc(0, "Site plan.dxf", { layout: "Sheet A1" })], activeDoc: 0 });
-    });
-    const dialog = await openFromMenu(/^Print\.\.\./, "Plot");
-    await userEvent.click(within(dialog).getByRole("combobox", { name: "Format" }));
-    const formats = (await screen.findAllByRole("option")).map((o) => o.textContent);
-    expect(formats).toEqual(["PDF document", "PNG image", "SVG drawing"]);
-    await userEvent.keyboard("{Escape}");
-    expect(within(dialog).getByRole("combobox", { name: "Space" }).textContent).toContain("Sheet A1");
-    expect(within(dialog).getByText("A layout exports its whole sheet.")).toBeTruthy();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Plot" }));
-    await waitFor(() => expect(engine.exports.length).toBe(1));
-    expect(engine.exports[0]).toEqual({
-      format: "pdf",
-      name: "Site plan.pdf",
-      layout: "Sheet A1",
-      area: "layout",
-    });
-  });
-
-  it("Plot Preview shows the sheet as a picture", async () => {
-    const { engine } = await start();
-    const dialog = await openFromMenu(/^Plot Preview/, "Plot");
-    const img = (await within(dialog).findByRole("img", { name: "Plot preview" })) as HTMLImageElement;
-    expect(img.src.startsWith("blob:")).toBe(true);
-    expect(engine.exports[0]).toMatchObject({ format: "png", dpi: 72 });
-  });
-
   it("EXPORT and PLOT typed at Command: open the dialog; with more on the line they go to the engine", async () => {
     const { engine, input } = await start();
     await userEvent.type(input, "exp{Enter}");

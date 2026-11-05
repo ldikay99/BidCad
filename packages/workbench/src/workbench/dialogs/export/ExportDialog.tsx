@@ -1,4 +1,4 @@
-import { ExportError, type ExportFormat, type ExportPhase } from "@bidcad/engine-client";
+import { ExportError, type ExportFormat } from "@bidcad/engine-client";
 import {
   Button,
   Checkbox,
@@ -19,6 +19,7 @@ import { useI18n } from "../../../i18n/index.ts";
 import { errorText } from "../common/errors.ts";
 import { usePick } from "../common/pick.tsx";
 import { PAPERS } from "../new/model.ts";
+import { ExportProgress } from "./ExportProgress.tsx";
 import { cancelExport, type ExportTexts, runExport, useExportJobs } from "./jobs.ts";
 import {
   DPI_CHOICES,
@@ -95,13 +96,6 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
     png: t("PNG image"),
     svg: t("SVG drawing"),
     dxf: t("DXF drawing"),
-  };
-  const phaseLabel: Record<ExportPhase, string> = {
-    snapshot: t("Taking a copy of the drawing…"),
-    starting: t("Starting the exporter…"),
-    reading: t("Reading the drawing…"),
-    rendering: t("Making the file…"),
-    done: t("Downloading…"),
   };
 
   const model = isModel(values.layout);
@@ -192,27 +186,10 @@ export function ExportDialog({ onClose, tab }: { onClose: () => void; tab?: stri
 
   const error = notice ?? lastError;
   const busy = running !== null;
-  const fraction = running === null ? 0 : Math.round(Math.max(0, Math.min(1, running.fraction)) * 100);
 
   const footer = (
     <>
-      {busy ? (
-        <div className="flex flex-col gap-1 border-t border-panel-border px-5 py-2" role="status">
-          <span className="truncate text-ui">
-            {t("Exporting {name}", { name: running.name })} — {phaseLabel[running.phase]}
-          </span>
-          <div
-            role="progressbar"
-            aria-label={t("Export progress")}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={fraction}
-            className="h-1.5 w-full overflow-hidden rounded-bc bg-chrome-alt"
-          >
-            <div className="h-full bg-accent transition-[width]" style={{ width: `${fraction}%` }} />
-          </div>
-        </div>
-      ) : null}
+      {busy ? <ExportProgress running={running} /> : null}
       {error === null || busy ? null : (
         <p role="alert" className="border-t border-panel-border px-5 py-2 text-ui text-danger">
           {error}

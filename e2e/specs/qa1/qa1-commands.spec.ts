@@ -3,7 +3,7 @@
 // until the issue is fixed (QA1_RUN_FIXME=1 runs them for real; they must fail until then).
 import { expect, type Page, test } from "@playwright/test";
 import { canvas } from "../../support/canvas.ts";
-import { bug, clickMenu, historyText } from "../../support/qa1.ts";
+import { clickMenu, historyText } from "../../support/qa1.ts";
 import { entities, history, openWorkbench, typeCommand } from "../../support/workbench.ts";
 
 const promptLog = (page: Page) => page.getByRole("log", { name: "Command prompt" });
@@ -59,28 +59,27 @@ for (const path of NEEDS_INPUT) {
 }
 
 for (const command of ["plot", "exportpdf", "pagesetup", "stylesmanager"]) {
-  bug(
-    `QA1-003 ${command.toUpperCase()} does something visible (dialog, prompt, download or a clear message)`,
-    async ({ page }) => {
-      await openWorkbench(page);
-      await typeCommand(page, command);
-      const echo = `Command: ${command.toUpperCase()}`;
-      await expect(history(page)).toContainText(echo);
-      await expect
-        .poll(
-          async () => {
-            if ((await page.getByRole("dialog").count()) > 0) return true;
-            const after = (await historyText(page)).split(echo).pop() ?? "";
-            if (after.trim() !== "") return true;
-            // The live prompt is the last paragraph of the prompt log ("Command:" when idle).
-            const lastPrompt = (await promptLog(page).locator("p").last().textContent()) ?? "";
-            return !/^Command:\s*$/.test(lastPrompt.trim());
-          },
-          { timeout: 3_000 },
-        )
-        .toBe(true);
-    },
-  );
+  test(`QA1-003 ${command.toUpperCase()} does something visible (dialog, prompt, download or a clear message)`, async ({
+    page,
+  }) => {
+    await openWorkbench(page);
+    await typeCommand(page, command);
+    const echo = `Command: ${command.toUpperCase()}`;
+    await expect(history(page)).toContainText(echo);
+    await expect
+      .poll(
+        async () => {
+          if ((await page.getByRole("dialog").count()) > 0) return true;
+          const after = (await historyText(page)).split(echo).pop() ?? "";
+          if (after.trim() !== "") return true;
+          // The live prompt is the last paragraph of the prompt log ("Command:" when idle).
+          const lastPrompt = (await promptLog(page).locator("p").last().textContent()) ?? "";
+          return !/^Command:\s*$/.test(lastPrompt.trim());
+        },
+        { timeout: 3_000 },
+      )
+      .toBe(true);
+  });
 }
 
 test("QA1-005 Help > Time prints the drawing time information to the command history", async ({ page }) => {

@@ -84,6 +84,15 @@ const AboutDialog = preloadable(() =>
 const ExportDialog = preloadable(() =>
   import("./export/ExportDialog.tsx").then((m) => ({ default: m.ExportDialog })),
 );
+const PlotDialog = preloadable(() =>
+  import("./plot/PlotDialog.tsx").then((m) => ({ default: m.PlotDialog })),
+);
+const PageSetupDialog = preloadable(() =>
+  import("./pagesetup/PageSetupDialog.tsx").then((m) => ({ default: m.PageSetupDialog })),
+);
+const PlotStylesDialog = preloadable(() =>
+  import("./plotstyles/PlotStylesDialog.tsx").then((m) => ({ default: m.PlotStylesDialog })),
+);
 const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
@@ -115,13 +124,16 @@ const PRELOAD = [
   AboutDialog,
   CommandReferenceDialog,
   ExportDialog,
+  PlotDialog,
+  PageSetupDialog,
+  PlotStylesDialog,
 ];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
   const { close } = useDialogs();
-  // EXPORT, PLOT and PREVIEW typed at `Command:` open the Export dialog too.
+  // EXPORT, PLOT, PREVIEW, PAGESETUP and STYLESMANAGER typed at `Command:` open their dialogs too.
   useExportTypedCommands();
   const engineReady = useEngineState((s) => s.status === "ready");
   useEffect(() => {
@@ -163,6 +175,9 @@ export function DialogHost() {
         {request.kind === "about" ? <AboutDialog.Component onClose={close} /> : null}
         {request.kind === "commandReference" ? <CommandReferenceDialog.Component onClose={close} /> : null}
         {request.kind === "export" ? <ExportDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "plot" ? <PlotDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "pageSetup" ? <PageSetupDialog.Component onClose={close} layout={tab} /> : null}
+        {request.kind === "plotStyles" ? <PlotStylesDialog.Component onClose={close} table={tab} /> : null}
       </Suspense>
     </ErrorBoundary>
   );
