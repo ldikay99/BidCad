@@ -6,14 +6,20 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-11-05 05:52 -05 · pushed up to the UI follow-ups (94eb50c, gate green 05:28); P6.3 merged after (9b51fe7), three-browser gate running · owner asleep; 40-min heartbeat running
+Last update: 2026-11-05 15:26 -05 · PAUSED for the owner's machine reboot. main = origin/main, final three-browser gate green at 14:35 (715 passed, 0 failed). No agents running, no worktrees.
+
+RESUME AFTER REBOOT:
+1. `cd "/media/dikay/Disco F/BidCad" && git status && git log --oneline -3` (expect clean, in sync with origin).
+2. Gate helper: ~/.cache/bidcad/work/orchestrator/gate-when-quiet.sh <all|stage> <load> [--browsers all] (bounded; BINARYEN_CORES=2). Last green marker ~/.cache/bidcad/gate-last-green.
+3. Optional: live dev server `pnpm --filter web dev` (port 47310) and the governor, only if the owner wants them.
+4. Keep a 40-min background heartbeat while agents/gates run (lesson of 2026-11-04).
+5. Next work (in order): record quiet-machine perf baselines (scripts/perf.sh --record when load5 < 4); renderer honours text styles' big font; export worker font unregister; snap/selection core crate split then engine built for size (~4.4 MB gzip); hypot/fma cost in snapping (geometry owner decision); Firefox journal-phase startup stall (seen once); image/PDF underlays; P9.8 content library; Phase 9 alpha features; Phase 7 backend when the owner wants BidStimate integration.
 
 Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 tests (0 failed) but never exited (WebKit teardown hang); the orchestrator waits only on notifications, so nothing moved for ~7 h. Fix: gate.sh wraps Playwright in `timeout` (BIDCAD_E2E_TIMEOUT, default 150m), playwright.config has globalTimeout, and every background wait the orchestrator starts is wrapped in `timeout` so a notification always arrives.
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a742633743c71eed3 | test-engineer (sonnet) | P5.9 registry-walking command test (engine + menu walk), known gaps list | harness worktree | running |
-| a3412d081c83a0676 | rust-core-engineer (opus) | P6.3b named page setups + model page + plot by stored area (+ render same_context) | harness worktree | running |
+| — | — | none running | — | paused for reboot |
 
 Next UI task after P6.3b: wire upsideDown, plot area/window, device, plot style table in one-off plots, named page setups, print (browser print dialog on printDrawing PDF) into the Page Setup / Plot dialogs; PlotDialog uses SHEET_FORMATS directly; EngineClient.printDrawing wrapper.
 
