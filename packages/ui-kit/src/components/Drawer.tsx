@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../cx.ts";
 import { Icon } from "../icons/Icon.tsx";
 import { usePortalContainer } from "../portal.tsx";
+import { ModalOverlay } from "./ModalOverlay.tsx";
 import { useOpenerFocus } from "./openerFocus.ts";
 
 export type DrawerSide = "left" | "right" | "bottom";
@@ -96,7 +97,7 @@ export function Drawer({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal container={container}>
-        <DialogPrimitive.Overlay className="bc-drawer-overlay" />
+        <ModalOverlay open={open} className="bc-drawer-overlay" />
         <DialogPrimitive.Content
           data-mode="modal"
           onEscapeKeyDown={focus.onEscapeKeyDown}

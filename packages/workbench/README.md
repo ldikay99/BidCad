@@ -102,11 +102,12 @@ violation, in Chromium, Firefox and WebKit. What the host must know:
   engine to answer under this policy).
 - No `<style>` elements and no `style="..."` attributes in markup. Sizes and positions (panel widths, Radix popper
   placement) are set through the CSSOM (`element.style`, React `style` props), which `style-src` does not govern.
-- One exception: while a **modal dialog** is open, Radix (`react-remove-scroll-bar`) adds one `<style>` element to
-  `<head>` for the scroll lock and removes it on close. Under `style-src 'self'` the dialog still works, but the page
-  behind it can scroll and the browser reports a violation. To allow it without `'unsafe-inline'`, send
-  `style-src 'self' 'nonce-<nonce>'` and set `window.__webpack_nonce__ = "<nonce>"` before mounting (a Next.js app that
-  uses nonces already does); the element then carries the nonce. Covered by `src/overlays.browser.test.tsx`.
+- No exceptions for overlays: modal dialogs, sheets and drawers lock the page's scroll through `document.body.style`
+  (CSSOM) and a `data-bc-scroll-locked` attribute, not through Radix's `react-remove-scroll`, which injects an inline
+  `<style>` element. Selects, context menus and drop-down menus are built on non-modal Radix primitives for the same
+  reason (a transparent catcher under an open menu takes the press that closes it). No `nonce` and no
+  `'unsafe-inline'` is needed. Covered by `src/overlays.browser.test.tsx`, the ui-kit `cspSafe` tests and the
+  dialog walk of `e2e/specs/csp.spec.ts`. New overlay code must not use Radix `Dialog.Overlay`, `Select` or a modal menu.
 - Lazy catalog chunks and workers are same-origin module files (`import()` resolves against the script's URL), so
   `script-src 'self'` and `worker-src 'self'` suffice; there are no `blob:` workers. API calls go to `apiBase`, a
   same-origin proxy path (`connect-src` falls back to `default-src 'self'`).

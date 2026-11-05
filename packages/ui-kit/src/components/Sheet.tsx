@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cx } from "../cx.ts";
 import { Icon } from "../icons/Icon.tsx";
 import { usePortalContainer } from "../portal.tsx";
+import { ModalOverlay } from "./ModalOverlay.tsx";
 import { useOpenerFocus } from "./openerFocus.ts";
 
 export type SheetPresentation = "full" | "bottom";
@@ -57,7 +58,7 @@ export function Sheet({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal container={container}>
-        <DialogPrimitive.Overlay className="bc-sheet-overlay" />
+        <ModalOverlay open={open} className="bc-sheet-overlay" />
         <DialogPrimitive.Content
           data-presentation={presentation}
           className="bc-sheet"

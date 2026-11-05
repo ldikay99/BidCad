@@ -2,9 +2,11 @@
 //   default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; img-src 'self' data:
 // support/csp-server.ts serves apps/web/dist with that header. No violation may be reported, either as a
 // console error or as a `securitypolicyviolation` event.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { isConsoleError } from "../support/console.ts";
 import { CSP } from "../support/csp.ts";
+import { clickMenu } from "../support/qa1.ts";
+import { DIALOG_LOADING_TIMEOUT_MS, waitForEngineReady } from "../support/workbench.ts";
 
 const ORIGIN = `http://127.0.0.1:${process.env.BIDCAD_CSP_PORT ?? 47313}`;
 
@@ -25,23 +27,15 @@ async function watch(page: Page): Promise<{
     const seen: string[] = [];
     Object.defineProperty(window, "__cspViolations", { value: seen });
     document.addEventListener("securitypolicyviolation", (event) => {
-      seen.push(`${event.violatedDirective} ${event.blockedURI}`);
+      const where = event.sourceFile ? ` at ${event.sourceFile}:${event.lineNumber}` : "";
+      const sample = event.sample ? ` [${event.sample.slice(0, 80)}]` : "";
+      seen.push(`${event.violatedDirective} ${event.blockedURI}${where}${sample}`);
     });
   });
   const violations = () =>
     page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations.slice());
   return { violations, problems };
 }
-
-/**
- * Inline styles the dialogs still use (known, reported for a fix of their own): a modal dialog's scroll
- * lock adds an inline <style> element, and WebKit also reports style attributes inside the dialogs. The
- * dialogs work without them. The export test below sets only these aside; the shell test above sets aside
- * nothing.
- */
-const DIALOG_INLINE_STYLE = /^style-src-(elem|attr) inline$/;
-/** How browsers log those blocked inline styles on the console. */
-const DIALOG_INLINE_STYLE_CONSOLE = /inline style|style-src-(elem|attr)|style-src/i;
 
 /** The fonts the engine registers on every start (engine-client's startup set, precached by the worker). */
 const STARTUP_FONTS = [
@@ -179,9 +173,155 @@ test("exports in the export worker with the service worker in the middle, and re
   await expect(host).toHaveAttribute("data-engine", "ready", { timeout: 30_000 });
   await fontsSettled(page);
   reported.push(...(await violations()));
-  // The dialogs' known inline styles are set aside (see DIALOG_INLINE_STYLE); anything else fails.
-  expect(reported.filter((v) => !DIALOG_INLINE_STYLE.test(v))).toEqual([]);
-  expect(problems.filter((p) => !DIALOG_INLINE_STYLE_CONSOLE.test(p))).toEqual([]);
-  // Above all, no font read the service worker answered failed.
-  expect(problems.filter((p) => /ServiceWorker|service worker/i.test(p))).toEqual([]);
+  expect(reported).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
+/** One dialog per family of the dialog model, opened the way a person does (File, Format, Tools, ... menus). */
+const DIALOGS: ReadonlyArray<{ family: string; path: readonly string[] }> = [
+  { family: "settings (tabs, selects)", path: ["Tools", "Options..."] },
+  { family: "drafting settings", path: ["Tools", "Drafting Settings..."] },
+  { family: "units", path: ["Format", "Units..."] },
+  { family: "layer manager (virtual grid)", path: ["Format", "Layers"] },
+  { family: "linetype manager", path: ["Format", "Linetype..."] },
+  { family: "text style (preview)", path: ["Format", "Text Style..."] },
+  { family: "dimension style", path: ["Format", "Dimension Style..."] },
+  { family: "colour (index grid, true colour)", path: ["Format", "Color..."] },
+  { family: "lineweight", path: ["Format", "Lineweight..."] },
+  { family: "hatch (pattern swatches)", path: ["Draw", "Hatch..."] },
+  { family: "insert block", path: ["Insert", "Block..."] },
+  { family: "quick select", path: ["Edit", "Quick Select..."] },
+  { family: "find and replace", path: ["Edit", "Find..."] },
+  { family: "keyboard shortcuts", path: ["Help", "Keyboard Shortcuts"] },
+  { family: "command reference (virtual list)", path: ["Help", "Command Reference"] },
+  { family: "about", path: ["Help", "About BidCad"] },
+  { family: "plot (preview, selects)", path: ["File", "Print..."] },
+  { family: "export (format tabs)", path: ["File", "Export..."] },
+  { family: "insert table", path: ["Draw", "Table..."] },
+  { family: "point style", path: ["Format", "Point Style..."] },
+  { family: "page setup manager", path: ["File", "Page Setup Manager..."] },
+  { family: "plot styles", path: ["Format", "Plot Style..."] },
+];
+
+/** The violations reported since the last call, labelled with what the page was doing. */
+function drain(violations: () => Promise<string[]>): (label: string) => Promise<string[]> {
+  let taken = 0;
+  return async (label) => {
+    const all = await violations();
+    const fresh = all.slice(taken).map((v) => `${label}: ${v}`);
+    taken = all.length;
+    return fresh;
+  };
+}
+
+async function openDialog(page: Page, name?: string): Promise<Locator> {
+  const dialog = name === undefined ? page.getByRole("dialog").first() : page.getByRole("dialog", { name });
+  await expect(dialog).toBeVisible({ timeout: DIALOG_LOADING_TIMEOUT_MS });
+  // The dialog is built again once the engine has answered with the drawing's values.
+  await expect(page.getByText("Loading…")).toHaveCount(0, { timeout: DIALOG_LOADING_TIMEOUT_MS });
+  return dialog;
+}
+
+test("every dialog family, a select, the colour picker, a tooltip and the tour run with no CSP violation", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const { violations, problems } = await watch(page);
+  const since = drain(violations);
+  const reported: string[] = [];
+  await page.goto("/");
+  await waitForEngineReady(page);
+
+  for (const { family, path } of DIALOGS) {
+    await test.step(family, async () => {
+      await clickMenu(page, path);
+      const dialog = await openDialog(page);
+      if (family.startsWith("settings")) {
+        // A select's popup inside a modal dialog (positioned through the CSSOM).
+        await dialog.getByRole("tab", { name: "User Preferences" }).click();
+        await dialog.getByRole("combobox", { name: "Language" }).click();
+        await expect(page.getByRole("option", { name: "English" })).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
+      reported.push(...(await since(family)));
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+  }
+
+  await test.step("colour picker popover on a layer swatch", async () => {
+    const grid = page.getByRole("grid", { name: "Layers" });
+    await expect(grid).toBeVisible();
+    await grid.getByRole("button", { name: /^Color of 0: / }).click();
+    const picker = page.getByRole("dialog", { name: "Color of 0" });
+    await expect(picker).toBeVisible();
+    await picker.getByRole("gridcell", { name: "Index 1, Red" }).click();
+    await expect(picker).toBeHidden();
+    reported.push(...(await since("colour picker")));
+  });
+
+  await test.step("context menu on the canvas", async () => {
+    await page.locator("canvas#bc-canvas").click({ button: "right", position: { x: 300, y: 200 } });
+    await expect(page.getByRole("menu")).toBeVisible();
+    reported.push(...(await since("context menu")));
+    // A press anywhere else closes it and goes no further.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  await test.step("tooltip", async () => {
+    await page.getByRole("button", { name: "Change language" }).hover();
+    await expect(page.getByRole("tooltip")).toBeVisible();
+    reported.push(...(await since("tooltip")));
+  });
+
+  await test.step("guided tour card and ring", async () => {
+    await clickMenu(page, ["Help", "Getting Started"]);
+    const dialog = page.getByRole("dialog", { name: "Getting Started" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Start the tour" }).click();
+    await expect(page.getByTestId("tour-card")).toBeVisible();
+    await expect(page.getByTestId("tour-ring")).toBeVisible();
+    reported.push(...(await since("tour")));
+    await page.keyboard.press("Escape");
+  });
+
+  expect(reported).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 360, height: 740 } });
+
+  test("the drawers, the colour sheet and a dialog run with no CSP violation", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { violations, problems } = await watch(page);
+    const since = drain(violations);
+    const reported: string[] = [];
+    await page.goto("/");
+    await waitForEngineReady(page);
+
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    reported.push(...(await since("menu drawer")));
+    await page.getByRole("menuitem", { name: "Format", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Units..." }).click();
+    // By name: the menu drawer is still leaving while the dialog opens, and it is a dialog too.
+    const units = await openDialog(page, "Drawing Units");
+    reported.push(...(await since("units dialog")));
+    await page.keyboard.press("Escape");
+    await expect(units).toBeHidden();
+
+    await page.getByRole("button", { name: "Layers", exact: true }).click();
+    const grid = page.getByRole("grid", { name: "Layers" });
+    await expect(grid).toBeVisible();
+    reported.push(...(await since("layers drawer")));
+    await grid.getByRole("button", { name: /^Color of 0: / }).click();
+    const picker = page.getByRole("dialog", { name: "Color of 0" });
+    await expect(picker).toBeVisible();
+    reported.push(...(await since("colour sheet")));
+
+    expect(reported).toEqual([]);
+    expect(problems).toEqual([]);
+  });
 });

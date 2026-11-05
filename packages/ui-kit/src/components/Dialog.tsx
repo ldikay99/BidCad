@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cx } from "../cx.ts";
 import { usePortalContainer } from "../portal.tsx";
 import { useBreakpoint } from "../useBreakpoint.tsx";
+import { ModalOverlay } from "./ModalOverlay.tsx";
 import { useOpenerFocus } from "./openerFocus.ts";
 import { Sheet } from "./Sheet.tsx";
 
@@ -86,7 +87,10 @@ export function Dialog({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal container={container}>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-(--bc-z-dialog) bg-overlay" />
+        <ModalOverlay
+          open={open}
+          className="pointer-events-auto fixed inset-0 z-(--bc-z-dialog) bg-overlay"
+        />
         <DialogPrimitive.Content
           onEscapeKeyDown={focus.onEscapeKeyDown}
           onInteractOutside={focus.onInteractOutside}

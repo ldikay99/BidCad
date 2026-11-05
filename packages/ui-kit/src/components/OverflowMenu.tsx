@@ -3,6 +3,7 @@ import { cx } from "../cx.ts";
 import { Icon, type IconName } from "../icons/Icon.tsx";
 import { usePortalContainer } from "../portal.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { MenuLayer } from "./MenuLayer.tsx";
 
 export interface OverflowItem {
   /** Stable key. */
@@ -78,57 +79,65 @@ export function OverflowMenu({
         ),
       )}
       {overflow.length === 0 ? null : (
-        <DropdownMenu.Root>
+        <DropdownMenu.Root modal={false}>
           <DropdownMenu.Trigger className="bc-overflow-button" aria-label={moreLabel}>
             <Icon name="more" size={16} />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal container={container}>
-            <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className="bc-menu">
-              {overflow.map((item) => {
-                const body = (
-                  <>
-                    <span aria-hidden="true" className="bc-menu-item-mark">
-                      {item.icon === undefined ? null : <Icon name={item.icon} size={16} />}
-                    </span>
-                    <span className="bc-menu-item-label">{item.label}</span>
-                    {item.shortcut === undefined ? null : (
-                      <span className="bc-menu-item-shortcut">{item.shortcut}</span>
-                    )}
-                  </>
-                );
-                if (item.checked === undefined) {
+            <MenuLayer>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                collisionPadding={8}
+                onFocusOutside={(event) => event.preventDefault()}
+                className="bc-menu"
+              >
+                {overflow.map((item) => {
+                  const body = (
+                    <>
+                      <span aria-hidden="true" className="bc-menu-item-mark">
+                        {item.icon === undefined ? null : <Icon name={item.icon} size={16} />}
+                      </span>
+                      <span className="bc-menu-item-label">{item.label}</span>
+                      {item.shortcut === undefined ? null : (
+                        <span className="bc-menu-item-shortcut">{item.shortcut}</span>
+                      )}
+                    </>
+                  );
+                  if (item.checked === undefined) {
+                    return (
+                      <DropdownMenu.Item
+                        key={item.id}
+                        className="bc-menu-item"
+                        disabled={item.disabled === true}
+                        onSelect={item.onSelect}
+                      >
+                        {body}
+                      </DropdownMenu.Item>
+                    );
+                  }
                   return (
-                    <DropdownMenu.Item
+                    <DropdownMenu.CheckboxItem
                       key={item.id}
                       className="bc-menu-item"
+                      checked={item.checked}
                       disabled={item.disabled === true}
-                      onSelect={item.onSelect}
+                      onCheckedChange={() => item.onSelect()}
                     >
-                      {body}
-                    </DropdownMenu.Item>
+                      <span aria-hidden="true" className="bc-menu-item-mark">
+                        <DropdownMenu.ItemIndicator>
+                          <Icon name="check" size={16} />
+                        </DropdownMenu.ItemIndicator>
+                      </span>
+                      <span className="bc-menu-item-label">{item.label}</span>
+                      {item.shortcut === undefined ? null : (
+                        <span className="bc-menu-item-shortcut">{item.shortcut}</span>
+                      )}
+                    </DropdownMenu.CheckboxItem>
                   );
-                }
-                return (
-                  <DropdownMenu.CheckboxItem
-                    key={item.id}
-                    className="bc-menu-item"
-                    checked={item.checked}
-                    disabled={item.disabled === true}
-                    onCheckedChange={() => item.onSelect()}
-                  >
-                    <span aria-hidden="true" className="bc-menu-item-mark">
-                      <DropdownMenu.ItemIndicator>
-                        <Icon name="check" size={16} />
-                      </DropdownMenu.ItemIndicator>
-                    </span>
-                    <span className="bc-menu-item-label">{item.label}</span>
-                    {item.shortcut === undefined ? null : (
-                      <span className="bc-menu-item-shortcut">{item.shortcut}</span>
-                    )}
-                  </DropdownMenu.CheckboxItem>
-                );
-              })}
-            </DropdownMenu.Content>
+                })}
+              </DropdownMenu.Content>
+            </MenuLayer>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       )}

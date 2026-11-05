@@ -73,6 +73,8 @@
 .bidcad-root .bc-drawer-overlay {
   position: fixed;
   inset: 0;
+  /* Radix switches pointer events off on the page behind a modal; a press on the backdrop dismisses. */
+  pointer-events: auto;
   z-index: var(--bc-z-drawer);
   background: var(--bc-overlay);
   animation: bc-fade-in var(--bc-motion) ease-out;
@@ -183,6 +185,7 @@
 .bidcad-root .bc-sheet-overlay {
   position: fixed;
   inset: 0;
+  pointer-events: auto;
   z-index: var(--bc-z-dialog);
   background: var(--bc-overlay);
   animation: bc-fade-in var(--bc-motion) ease-out;
@@ -317,6 +320,18 @@
   color: var(--bc-text);
   font-size: var(--bc-font-size-ui);
   box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+}
+
+/* What an open context or drop-down menu renders: the wrapper has no box, the catcher fills the viewport. */
+.bidcad-root .bc-menu-layer {
+  display: contents;
+}
+
+/* Under the menu: the press that closes it lands here and goes no further. */
+.bidcad-root .bc-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--bc-z-menu);
 }
 
 .bidcad-root .bc-popover {

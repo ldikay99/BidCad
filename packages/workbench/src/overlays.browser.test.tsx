@@ -1,7 +1,7 @@
-// Overlays (dialogs, tooltips) render into the scoped portal container, and their one inline <style>
-// is a known, documented requirement for a strict CSP (see README, "Content Security Policy").
+// Overlays (dialogs, tooltips) render into the scoped portal container and add no inline <style> element, so
+// they run under a strict CSP (see README, "Content Security Policy").
 import { Button, Dialog, DialogFooter, Tooltip } from "@bidcad/ui-kit";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -53,31 +53,17 @@ describe("overlays in the workbench scope", () => {
     expect(tip.closest(".bidcad-portal")).not.toBeNull();
   });
 
-  it("adds exactly one <style> element while a modal dialog is open (scroll lock)", async () => {
+  it("adds no <style> element while a modal dialog is open, and still locks the page's scroll", async () => {
     const styleCount = () => document.querySelectorAll("style").length;
     render(<Harness />);
     const before = styleCount();
     await userEvent.click(screen.getByRole("button", { name: "Units" }));
     await findDialog("Drawing units");
-    // react-remove-scroll-bar injects `body[data-scroll-locked]` rules; a CSP must allow it (nonce).
-    expect(styleCount()).toBe(before + 1);
-    expect(document.body.hasAttribute("data-scroll-locked")).toBe(true);
+    // A strict CSP (`style-src 'self'`) blocks inline <style> elements: the lock is set through the CSSOM.
+    expect(styleCount()).toBe(before);
+    expect(document.body.hasAttribute("data-bc-scroll-locked")).toBe(true);
+    expect(document.body.style.overflow).toBe("hidden");
     await userEvent.keyboard("{Escape}");
-  });
-
-  it("gives that <style> the host's CSP nonce when the host provides one the usual way", async () => {
-    const holder = globalThis as { __webpack_nonce__?: string };
-    holder.__webpack_nonce__ = "host-nonce";
-    try {
-      render(<Harness />);
-      const known = new Set(document.querySelectorAll("style"));
-      await userEvent.click(screen.getByRole("button", { name: "Units" }));
-      await findDialog("Drawing units");
-      const added = [...document.querySelectorAll("style")].filter((element) => !known.has(element));
-      expect(added.map((element) => element.nonce)).toEqual(["host-nonce"]);
-      await userEvent.keyboard("{Escape}");
-    } finally {
-      delete holder.__webpack_nonce__;
-    }
+    await waitFor(() => expect(document.body.hasAttribute("data-bc-scroll-locked")).toBe(false));
   });
 });

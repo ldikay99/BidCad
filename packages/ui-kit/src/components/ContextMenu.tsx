@@ -3,13 +3,17 @@ import type { ComponentProps, ReactNode } from "react";
 import { cx } from "../cx.ts";
 import { Icon } from "../icons/Icon.tsx";
 import { usePortalContainer } from "../portal.tsx";
+import { MenuLayer } from "./MenuLayer.tsx";
 
 /**
  * A shortcut menu opened with the secondary button (or the menu key). `ContextMenu` holds the open
  * state, `ContextMenuTrigger` marks the area that opens it, `ContextMenuContent` is the list (rendered in
  * the workbench scope's overlay container).
  */
-export const ContextMenu = ContextMenuPrimitive.Root;
+export function ContextMenu(props: ComponentProps<typeof ContextMenuPrimitive.Root>) {
+  // Non-modal: the modal form locks the page's scroll with an inline <style> element (see MenuBackdrop).
+  return <ContextMenuPrimitive.Root modal={false} {...props} />;
+}
 export const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 
 const CONTENT_CLASSES = cx(
@@ -24,11 +28,16 @@ export function ContextMenuContent({
   const container = usePortalContainer();
   return (
     <ContextMenuPrimitive.Portal container={container}>
-      <ContextMenuPrimitive.Content
-        collisionPadding={8}
-        className={cx(CONTENT_CLASSES, className)}
-        {...rest}
-      />
+      <MenuLayer>
+        <ContextMenuPrimitive.Content
+          collisionPadding={8}
+          // As a modal menu does: focus moving elsewhere (the workbench hands it back to the canvas or the
+          // command line) does not close the menu; a press outside, Esc or an item does.
+          onFocusOutside={(event) => event.preventDefault()}
+          className={cx(CONTENT_CLASSES, className)}
+          {...rest}
+        />
+      </MenuLayer>
     </ContextMenuPrimitive.Portal>
   );
 }

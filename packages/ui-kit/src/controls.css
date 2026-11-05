@@ -174,11 +174,14 @@
 
 .bidcad-root .bc-select-content {
   z-index: var(--bc-z-tooltip);
-  min-width: var(--radix-select-trigger-width);
+  display: flex;
+  flex-direction: column;
+  min-width: var(--radix-popover-trigger-width);
   max-width: calc(100vw - 16px);
-  max-height: var(--radix-select-content-available-height, 80dvh);
+  max-height: var(--radix-popover-content-available-height, 80dvh);
   padding: var(--bc-space-2);
   overflow: hidden;
+  outline: none;
   border: 1px solid var(--bc-field-border);
   border-radius: var(--bc-radius);
   background: var(--bc-chrome-alt);
@@ -188,9 +191,12 @@
 }
 
 .bidcad-root .bc-select-viewport {
+  flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  /* The primitive hides the viewport's scrollbar; a list that scrolls shows the themed one (base.css colours it). */
+  /* A list that scrolls shows the themed scrollbar (base.css colours it). */
   scrollbar-width: thin;
 }
 
