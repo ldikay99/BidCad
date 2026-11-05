@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod bounds;
+mod boxtree;
 mod curve;
 mod fillet;
 mod intersect;
@@ -19,6 +20,7 @@ mod spline_fit;
 mod vec;
 
 pub use bounds::Bounds2;
+pub use boxtree::BoxTree;
 pub use curve::{
     Arc, Circle, Ellipse, Line, PolyVertex, Polyline, Segment, arc_to_bulge, bulge_to_arc, point_in_polygon, polygon_centroid, shoelace,
 };

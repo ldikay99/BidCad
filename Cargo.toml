@@ -98,6 +98,56 @@ panic = "abort"
 strip = "debuginfo"
 debug = 0
 
+# Size versus speed in the browser engine (docs/performance.md, "Engine wasm size"). The root
+# crate (bidcad-wasm) stays at 3, so the whole-program (LTO) pipeline optimises for speed; crates
+# whose code runs once per command, file, request or GPU setup are compiled for size: their
+# functions carry LLVM's size attributes through LTO, which only bounds inlining and unrolling
+# inside them. Generic code takes the settings of the crate that instantiates it, so hot loops
+# live in crates left at 3: geom (also the R-tree behind the spatial index), doc, dxf, io, render,
+# render-gpu, the engine, and the raster and image-compression libraries listed below.
+# The engine stays at 3 because object snap and selection live in it: compiled for size it is
+# about 0.28 MiB gzip smaller but pointer moves with object snap get about 8 % slower.
+[profile.wasm-release.package."*"]
+opt-level = "z"
+
+# Text layout and the stroke font run for every text entity while a display list is built, the
+# constraint solver while constrained geometry is dragged: compiled for size, but not minimum size.
+[profile.wasm-release.package.bidcad-fonts]
+opt-level = "s"
+[profile.wasm-release.package.bidcad-constraints]
+opt-level = "s"
+[profile.wasm-release.package.bidcad-protocol]
+opt-level = "z"
+
+[profile.wasm-release.package.tiny-skia]
+opt-level = 3
+[profile.wasm-release.package.tiny-skia-path]
+opt-level = 3
+[profile.wasm-release.package.rstar]
+opt-level = 3
+[profile.wasm-release.package.lyon_tessellation]
+opt-level = 3
+[profile.wasm-release.package.lyon_geom]
+opt-level = 3
+[profile.wasm-release.package.lyon_path]
+opt-level = 3
+[profile.wasm-release.package.hashbrown]
+opt-level = 3
+[profile.wasm-release.package.miniz_oxide]
+opt-level = 3
+[profile.wasm-release.package.flate2]
+opt-level = 3
+[profile.wasm-release.package.png]
+opt-level = 3
+[profile.wasm-release.package.fdeflate]
+opt-level = 3
+[profile.wasm-release.package.simd-adler32]
+opt-level = 3
+[profile.wasm-release.package.crc32fast]
+opt-level = 3
+[profile.wasm-release.package.serde-wasm-bindgen]
+opt-level = 3
+
 # `cargo xtask wasm --dev`: quick builds for development and the browser tests.
 [profile.wasm-dev]
 inherits = "dev"

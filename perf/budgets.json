@@ -7,12 +7,13 @@
       "id": "size.wasm.raw",
       "kind": "size",
       "unit": "bytes",
-      "description": "Engine wasm (release, wasm-opt -O3) as shipped",
-      "budget": 13631488,
+      "description": "Engine wasm (release: per-crate opt-levels, wasm-opt -O3) as shipped",
+      "budget": 13056000,
       "tolerance": 0,
       "baseline": {
-        "value": 12711510,
-        "date": "2026-11-04"
+        "value": 12434613,
+        "date": "2026-11-05",
+        "note": "13300370 before the per-crate opt-levels"
       }
     },
     {
@@ -20,11 +21,12 @@
       "kind": "size",
       "unit": "bytes",
       "description": "Engine wasm, gzip -9",
-      "budget": 5242880,
+      "budget": 5175000,
       "tolerance": 0,
       "baseline": {
-        "value": 4990893,
-        "date": "2026-11-04"
+        "value": 4929191,
+        "date": "2026-11-05",
+        "note": "5202672 before the per-crate opt-levels"
       }
     },
     {
@@ -32,11 +34,12 @@
       "kind": "size",
       "unit": "bytes",
       "description": "Engine wasm, brotli 11",
-      "budget": 3670016,
+      "budget": 3618000,
       "tolerance": 0,
       "baseline": {
-        "value": 3447974,
-        "date": "2026-11-04"
+        "value": 3446003,
+        "date": "2026-11-05",
+        "note": "3589026 before the per-crate opt-levels"
       }
     },
     {

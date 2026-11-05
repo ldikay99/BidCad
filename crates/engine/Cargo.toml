@@ -22,8 +22,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
-# R-tree spatial index for picking, window selection and object snaps.
-rstar = { workspace = true }
 
 [dev-dependencies]
 # Reads and writes DXF in tests (io is a lower layer).

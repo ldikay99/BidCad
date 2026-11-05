@@ -169,7 +169,8 @@ pub(crate) fn candidates<'a>(
     if let Some(ix) = ix
         && let Some(c) = ix.query(query, infinite)
     {
-        let it = move |i: u32| ix.entity(i).map(|e| (e.as_ref(), Some(ix.bounds(i))));
+        let mut hint = 0;
+        let it = move |i: u32| ix.entity_and_bounds(i, &mut hint).map(|(e, b)| (e.as_ref(), Some(b)));
         return Some(if rev { Box::new(c.into_iter().rev().filter_map(it)) } else { Box::new(c.into_iter().filter_map(it)) });
     }
     let store = d.space(space)?;

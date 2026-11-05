@@ -25,18 +25,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use bidcad_doc::{Block, DimStyle, Drawing, Entity, EntityKind, EntityStore, Space, entity_bounds};
-use bidcad_geom::Bounds2;
-use rstar::primitives::{GeomWithData, Rectangle};
-use rstar::{AABB, Envelope, RTree, RTreeObject};
+use bidcad_geom::{Bounds2, BoxTree};
 
 /// Spaces with fewer entities than this are scanned directly (building an index costs more).
 pub const MIN_INDEXED: usize = 256;
 /// Indexes kept alive (open drawings × spaces, plus a few undo states).
 const CACHE_SIZE: usize = 4;
-
-/// Tree items carry the entity's index within its chunk; draw indices are derived at query time
-/// (chunk offset + local index) so editing one chunk never invalidates another chunk's tree.
-type Item = GeomWithData<Rectangle<[f64; 2]>, u32>;
 
 /// Whether the tree may hold these bounds: non-empty, finite corners and a finite extent (so no
 /// arithmetic inside the tree can produce NaN).
@@ -50,10 +44,11 @@ struct ChunkIx {
     key: usize,
     ents: Vec<Arc<Entity>>,
     bounds: Vec<Bounds2>,
-    /// Bulk-loaded once; never mutated (see the module docs).
-    tree: RTree<Item>,
-    /// Union of the indexed bounds (`None` when the tree is empty).
-    env: Option<AABB<[f64; 2]>>,
+    /// Bulk-loaded once; never mutated (see the module docs). Items carry the entity's index
+    /// within its chunk; draw indices are derived at query time (chunk offset + local index) so
+    /// editing one chunk never invalidates another chunk's tree. Its envelope is the union of the
+    /// indexed bounds.
+    tree: BoxTree,
     /// Local indices of xlines and rays (unbounded; candidates for pick and crossing).
     infinite: Vec<u32>,
     /// Local indices of entities whose bounds are not empty but not finite either: never in the
@@ -74,18 +69,14 @@ impl ChunkIx {
             }
             let b = entity_bounds(d, e, 0);
             if indexable(&b) {
-                tree_items.push(GeomWithData::new(Rectangle::from_corners([b.min.x, b.min.y], [b.max.x, b.max.y]), local));
+                tree_items.push(([b.min.x, b.min.y], [b.max.x, b.max.y], local));
             } else if !b.is_empty() {
                 unindexed.push(local);
             }
             bounds.push(b);
         }
-        let env = tree_items.iter().map(|it| it.envelope()).reduce(|mut a, b| {
-            a.merge(&b);
-            a
-        });
         let ents = items.get(..bounds.len()).unwrap_or(items).to_vec();
-        ChunkIx { key, ents, bounds, tree: RTree::bulk_load(tree_items), env, infinite, unindexed }
+        ChunkIx { key, ents, bounds, tree: BoxTree::bulk_load(tree_items), infinite, unindexed }
     }
 }
 
@@ -104,7 +95,7 @@ pub struct SpatialIndex {
     chunks: Vec<(u32, Arc<ChunkIx>)>,
     /// Chunk envelopes → position in `chunks`; bulk-loaded on every build (a few hundred items at
     /// most) and never mutated.
-    top: RTree<Item>,
+    top: BoxTree,
     /// Draw indices of xlines and rays.
     infinite: Vec<u32>,
     /// Draw indices of entities with non-finite bounds (always candidates).
@@ -147,11 +138,14 @@ impl SpatialIndex {
         let shifted = |off: u32, local: &[u32]| local.iter().map(move |i| off.saturating_add(*i)).collect::<Vec<_>>();
         let infinite = chunks.iter().flat_map(|(off, c)| shifted(*off, &c.infinite)).collect();
         let unindexed = chunks.iter().flat_map(|(off, c)| shifted(*off, &c.unindexed)).collect();
-        let top = RTree::bulk_load(
+        let top = BoxTree::bulk_load(
             chunks
                 .iter()
                 .enumerate()
-                .filter_map(|(pos, (_, c))| Some(GeomWithData::new(Rectangle::from_aabb(c.env?), u32::try_from(pos).ok()?)))
+                .filter_map(|(pos, (_, c))| {
+                    let (lo, hi) = c.tree.envelope()?;
+                    Some((lo, hi, u32::try_from(pos).ok()?))
+                })
                 .collect(),
         );
         SpatialIndex {
@@ -188,6 +182,7 @@ impl SpatialIndex {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
+    #[inline]
     fn locate(&self, i: u32) -> Option<(&ChunkIx, usize)> {
         let pos = self.chunks.partition_point(|(off, _)| *off <= i).checked_sub(1)?;
         let (off, c) = self.chunks.get(pos)?;
@@ -195,13 +190,31 @@ impl SpatialIndex {
         Some((c, local))
     }
     /// The entity at draw index `i`.
+    #[inline]
     pub fn entity(&self, i: u32) -> Option<&Arc<Entity>> {
         let (c, l) = self.locate(i)?;
         c.ents.get(l)
     }
     /// The bounds of the entity at draw index `i` (as [`entity_bounds`] computes them).
+    #[inline]
     pub fn bounds(&self, i: u32) -> Bounds2 {
         self.locate(i).and_then(|(c, l)| c.bounds.get(l).copied()).unwrap_or(Bounds2::EMPTY)
+    }
+    /// The entity at draw index `i` with its bounds: `(self.entity(i)?, self.bounds(i))` in one
+    /// lookup. `hint` remembers the chunk of the previous lookup, so a run of ascending or
+    /// descending draw indices (a query's candidates) costs no search.
+    #[inline]
+    pub fn entity_and_bounds(&self, i: u32, hint: &mut usize) -> Option<(&Arc<Entity>, Bounds2)> {
+        let in_hint = self
+            .chunks
+            .get(*hint)
+            .is_some_and(|(off, c)| i.checked_sub(*off).and_then(|l| usize::try_from(l).ok()).is_some_and(|l| l < c.ents.len()));
+        // The chunk holding `i` is the last one starting at or before it (as in `locate`).
+        let pos = if in_hint { *hint } else { self.chunks.partition_point(|(off, _)| *off <= i).checked_sub(1)? };
+        *hint = pos;
+        let (off, c) = self.chunks.get(pos)?;
+        let l = usize::try_from(i.checked_sub(*off)?).ok()?;
+        Some((c.ents.get(l)?, c.bounds.get(l).copied().unwrap_or(Bounds2::EMPTY)))
     }
 
     /// Draw indices (ascending) of entities whose bounds touch `b`, optionally with the infinite
@@ -226,11 +239,11 @@ impl SpatialIndex {
         if !lo.iter().chain(&hi).all(|v| v.is_finite()) {
             return None;
         }
-        let env = AABB::from_corners(lo, hi);
-        for hit in self.top.locate_in_envelope_intersecting(env) {
-            let Some((off, c)) = usize::try_from(hit.data).ok().and_then(|pos| self.chunks.get(pos)) else { continue };
-            out.extend(c.tree.locate_in_envelope_intersecting(env).map(|it| off.saturating_add(it.data)));
-        }
+        self.top.for_each_in(lo, hi, &mut |pos| {
+            if let Some((off, c)) = usize::try_from(pos).ok().and_then(|pos| self.chunks.get(pos)) {
+                c.tree.query_into(lo, hi, *off, &mut out);
+            }
+        });
         out.sort_unstable();
         out.dedup();
         Some(out)
@@ -676,5 +689,29 @@ mod tests {
             }
             prev = inc;
         }
+    }
+
+    /// The hinted lookup answers exactly what `entity` + `bounds` answer, whatever the order of
+    /// the indices and the hint left by the previous lookup (several store chunks).
+    #[test]
+    fn hinted_lookup_matches_entity_and_bounds() {
+        let d = drawing(5, 3000);
+        let ix = SpatialIndex::build(&d, &d.model);
+        assert!(ix.chunks.len() > 2, "the test needs several chunks ({})", ix.chunks.len());
+        let n = u32::try_from(ix.len()).unwrap();
+        let mut r = Rng(42);
+        let random: Vec<u32> = (0..2000).map(|_| (r.f() * f64::from(n + 20)) as u32).collect();
+        let orders: [Vec<u32>; 3] = [(0..n + 5).collect(), (0..n + 5).rev().collect(), random];
+        for order in orders {
+            let mut hint = 0;
+            for i in order {
+                let got = ix.entity_and_bounds(i, &mut hint);
+                let want = ix.entity(i).map(|e| (e, ix.bounds(i)));
+                assert_eq!(got.map(|(e, b)| (Arc::as_ptr(e), b)), want.map(|(e, b)| (Arc::as_ptr(e), b)), "index {i}");
+            }
+        }
+        // A stale hint past the end is ignored.
+        let mut hint = usize::MAX;
+        assert_eq!(ix.entity_and_bounds(0, &mut hint).map(|(e, _)| Arc::as_ptr(e)), ix.entity(0).map(Arc::as_ptr));
     }
 }

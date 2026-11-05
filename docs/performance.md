@@ -412,6 +412,90 @@ had added about 16 KB of lazy JavaScript to the totals above; the first row is t
    They re-render on selection or document changes, a few times a second at most, never at pointer rate.
    That is -3.8 KB initial and -3.9 KB total together, and what takes the first screen under 222 KB.
 
+## Engine wasm size
+
+The release engine had grown to 13.30 MB raw / 4.96 MB gzip, 99 % of its 5.00 MB gzip budget (sizes here are
+1024² bytes, measured as `perf/sizes.ts` measures them). It is now **11.86 MB raw / 4.70 MB gzip / 3.29 MB
+brotli** (-6.5 % / -5.3 % / -4.0 %) with no slower step, and the budgets are 5 % above that (12.45 / 4.94 /
+3.45 MB).
+
+### What the module is made of
+
+Measured on the release module of 2026-11-05 (wasm-opt output without names; per-crate figures from the same
+build's linker output, which keeps the function names):
+
+- **Code is 92 %** (12.2 MB), data 7.5 % (1.0 MB: about 0.55 MB of text such as messages, keywords, names and
+  shader snippets, 40 KB of it panic locations; the rest tables for code pages, fonts, Unicode and the shader
+  compiler). There is no name or debug section to strip: `wasm-bindgen` drops them already. Nothing large is
+  embedded (fonts and samples are fetched).
+- **Code by crate**: the engine 4.1 MB (about 80 % of it the command implementations, spread over about 150
+  commands; the largest family is under 0.25 MB), the standard library's generic code 2.0 MB (of which 0.48 MB
+  are 89 copies of the stable sort, one per sorted element type and comparison), the document model 1.0 MB,
+  the shader compiler (WGSL to GLSL for the WebGL2 fallback) 0.9 MB, file formats 0.8 MB, the WebGL2 path of
+  the GPU library 0.8 MB, font reading and shaping 1.0 MB, JSON and serialisation 0.7 MB, the raster library
+  0.3 MB.
+- **Largest functions**: the DXF writer's table and object writer (158 KB, one function), the protocol request
+  decoder (71 KB, instantiated in the facade), the DXF entity writer (62 KB) and reader (59 KB), the command
+  registry (51 KB).
+- Duplicated dependencies: only `miniz_oxide` (two versions, 38 KB together).
+
+### What was tried
+
+| Lever | gzip | Speed | Taken |
+|---|---:|---|---|
+| wasm-opt `-Oz` / `-Os` instead of `-O3` (same input) | -0.2 % / -0.1 % | | no: no gain |
+| wasm-opt `--converge` | -0.1 % | three times the optimisation time | no |
+| Every crate at `opt-level = "s"` | **-14.8 %** (4.23 MB) | object snap 10-20 % slower | no |
+| Cold crates for size, hot crates at 3 (below) | **-5.3 %** (4.70 MB) | no step slower | **yes** |
+| The same and the engine for size too | -10.9 % (4.42 MB) | pointer moves with snap about 8 % slower, LINE clicks 3-13 % | no (see below) |
+
+**Per-crate optimisation levels** (`[profile.wasm-release.package.*]` in the workspace `Cargo.toml`). The root
+crate stays at 3, so the link-time optimisation of the whole program is the speed pipeline; functions of a
+crate compiled for size keep LLVM's size attributes through it, which bounds inlining and unrolling inside
+those functions only. Dependencies default to `z` (the shader compiler, the WebGL2 path, JSON, serialisation,
+code pages, XML); the document model, geometry, DXF, file formats, both renderers, the engine and the raster,
+tessellation, R-tree, hash map and image compression libraries stay at 3; text layout, font reading and the
+constraint solver are at `s`. Generic code takes the settings of the crate that instantiates it, so the R-tree
+the spatial index uses now lives behind non-generic methods in the geometry crate (`bidcad_geom::BoxTree`):
+picking and snapping queries run at 3 whatever the engine is compiled with.
+
+**Why the engine stays at 3.** It would save another 0.28 MB gzip, but object snap, selection and the spatial
+index live in the engine crate, and the snap code compiled for size makes a snapped pointer move on the 20 MB
+drawing about 8 % slower on average (+2 to +14 % in four comparisons; the method's noise is about 4 %) and a
+LINE click 3-13 % slower. Moving the snap and selection core into a crate of its own would let the rest of the
+engine (the commands) be compiled for size: that, fewer copies of the sort and smaller cold paths are what
+stand between 4.70 MB and the 4.30 MB goal.
+
+Two speed fixes came out of the profiles and offset what the size settings could cost:
+
+- An object snap or pick looked each candidate up twice (its entity, then its bounds, each a binary search over
+  the store's chunks); it is now one lookup that remembers the previous chunk, so a query's candidates (in draw
+  order) need no search at all.
+- Plots and exports pass the file through base64 inside the engine; the encoder built it one `char` at a time
+  and the decoder matched each byte. With byte tables the SVG plot of the 20 MB drawing is about 15 % faster.
+
+### How speed was judged
+
+The browser timings need a quiet machine (load below 4), which this shared machine did not offer while the
+variants were built, so every variant was compared in Node 24 instead: both release modules loaded in one
+process, every step alternating between them, main-thread CPU time (not wall clock), V8's optimising compiler
+only (`--no-liftoff`), and each pair run in both loading orders (the module loaded second ran up to 8 % faster
+whatever it was). Steps: open of the 20 MB drawing, 360 pointer moves with object snap during LINE, 20 LINE
+clicks, ERASE all and UNDO on the 10k drawing, the SVG plot of the 20 MB drawing. Final against the previous
+release module (ratio new/old, mean of four runs, two in each order): open 1.01, pointer move 1.04, LINE click
+1.01, ERASE 1.00, SVG plot 0.85. Two copies of the same module compared the same way differed by 4 % on
+pointer moves, 9 % on ERASE and 20 % on LINE clicks (five rounds), so only the SVG plot moved beyond the noise.
+Startup can only gain: 5 % less wasm to download and 6.5 % less to compile.
+
+### Profiles worth acting on
+
+On the 20 MB drawing, **30-40 % of the CPU of a snapped pointer move or a LINE click is spent in two software
+math routines**, `hypot` and a fused multiply-add (`fma`): wasm has no instruction for either, and
+`Vec2::length` and `dist` use `f64::hypot`.
+And a plot or export passes the whole output through base64 and a JSON value inside the engine (for the 130 MB
+SVG of the 20 MB drawing, a third of the plot's time). Both are follow-ups (they change results in the last
+bit, or the engine's command results).
+
 ## Findings
 
 Ranked by their effect on what a person feels.
@@ -445,8 +529,9 @@ Ranked by their effect on what a person feels.
    after the tree-shaking ui-kit and the lazy colour picker, all JavaScript 440 KB down to 375 KB before the
    plot dialogs). The standalone shell no longer loads the router and the query
    client for the workbench page, and the React Compiler no longer runs over code that is shown on demand.
-8. **The release engine is 12.1 MB raw / 3.3 MB brotli**, above the provisional 12 MB raw ceiling of the wasm
-   bridge notes and under their 3.5 MB brotli one; find the largest functions before it grows.
+8. **The release engine is 11.9 MB raw / 4.7 MB gzip / 3.3 MB brotli** after the per-crate optimisation levels
+   (see [Engine wasm size](#engine-wasm-size)); the next 0.4 MB gzip need the snap core out of the engine crate
+   and fewer copies of the sort.
 
 Fixed with this suite: a dialog's **first opening** took about 380 ms although its code arrived in about
 20 ms. A lazily loaded component suspends on its first render even when its module is ready; React commits

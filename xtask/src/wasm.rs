@@ -23,6 +23,9 @@ const WASM_OPT_FEATURES: &[&str] = &[
     "--enable-multivalue",
 ];
 
+/// wasm-opt's thread count (`BINARYEN_CORES`) when the environment does not set one.
+const WASM_OPT_THREADS: &str = "2";
+
 /// The version `Cargo.lock` resolves for package `name`.
 fn locked_version(root: &Path, name: &str) -> Result<String, String> {
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).map_err(|e| format!("Cargo.lock: {e}"))?;
@@ -77,6 +80,11 @@ pub fn build(root: &Path, dev: bool) -> Result<(), String> {
         tool_version("wasm-opt")?;
         let tmp = out.join(format!("{NAME}_bg.opt.wasm"));
         let mut o = Command::new("wasm-opt");
+        // wasm-opt starts one thread per core; the machine is shared (REGLAS R-35), so cap it
+        // unless the caller already chose a number.
+        if std::env::var_os("BINARYEN_CORES").is_none() {
+            o.env("BINARYEN_CORES", WASM_OPT_THREADS);
+        }
         o.arg("-O3").args(WASM_OPT_FEATURES).arg(&wasm).arg("-o").arg(&tmp);
         super::run(o, "wasm-opt -O3")?;
         std::fs::rename(&tmp, &wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;

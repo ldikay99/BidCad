@@ -183,7 +183,6 @@ dependencies = [
  "criterion",
  "log",
  "proptest",
- "rstar",
  "serde",
  "serde_json",
  "thiserror",
@@ -203,6 +202,7 @@ dependencies = [
 name = "bidcad-geom"
 version = "0.1.0"
 dependencies = [
+ "rstar",
  "serde",
 ]
 
