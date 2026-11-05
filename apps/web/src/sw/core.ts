@@ -81,13 +81,24 @@ function never(ms: number): Promise<never> {
   return new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms));
 }
 
+/**
+ * Keeps the worker alive until `work` settles (the fetch event's `waitUntil`): a copy of an answer is
+ * cached after the answer was given. It may throw when the event can no longer be extended.
+ */
+export type KeepAlive = (work: Promise<unknown>) => void;
+
 export interface ShellWorker {
   /** Precaches the manifest into this build's cache. */
   install(): Promise<void>;
   /** Removes the caches of older builds. */
   activate(): Promise<void>;
-  /** The answer for a request, or `null` when the browser should handle it. */
-  respond(request: Request): Promise<Response> | null;
+  /**
+   * The answer for a request, or `null` when the browser should handle it. The cache only ever helps:
+   * when it cannot be opened or read the request goes to the network, and keeping a copy of an answer
+   * (in the background, under `keep`) never delays or fails it. The answer only fails when the network
+   * fails and the cache has nothing to give.
+   */
+  respond(request: Request, keep?: KeepAlive): Promise<Response> | null;
 }
 
 export function createShellWorker(deps: WorkerDeps): ShellWorker {
@@ -103,29 +114,52 @@ export function createShellWorker(deps: WorkerDeps): ShellWorker {
     await (await deps.caches.open(name)).put(absolute(url), response);
   }
 
-  async function navigate(request: Request): Promise<Response> {
-    const cache = await deps.caches.open(name);
+  /** This build's copy of `request`, or `undefined` when there is none or the cache cannot be read. */
+  async function cached(request: Request | string): Promise<Response | undefined> {
+    try {
+      // Precached by URL, with no request headers: a live request (Accept-Encoding, Origin) must still match.
+      return await (await deps.caches.open(name)).match(request, { ignoreVary: true });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Keep a copy of an answer, in the background: a cache that refuses it (quota, storage) changes nothing. */
+  function remember(key: Request | string, copy: Response, keep: KeepAlive | undefined): void {
+    const work = (async () => {
+      try {
+        await (await deps.caches.open(name)).put(key, copy);
+      } catch {
+        // The answer was given; only the offline copy is missing.
+      }
+    })();
+    try {
+      keep?.(work);
+    } catch {
+      // The event can no longer be extended: the copy is kept if the worker lives long enough.
+    }
+  }
+
+  async function navigate(request: Request, keep: KeepAlive | undefined): Promise<Response> {
     try {
       const response = await Promise.race([deps.fetch(request), timeout(NAVIGATION_TIMEOUT_MS)]);
       // The newest shell is what a later offline start shows.
       if (cacheable(response) && new URL(request.url).pathname === SHELL_URL) {
-        await cache.put(absolute(SHELL_URL), response.clone());
+        remember(absolute(SHELL_URL), response.clone(), keep);
       }
       return response;
     } catch (error) {
-      const shell = await cache.match(absolute(SHELL_URL));
+      const shell = await cached(absolute(SHELL_URL));
       if (shell !== undefined) return shell;
       throw error;
     }
   }
 
-  async function asset(request: Request): Promise<Response> {
-    const cache = await deps.caches.open(name);
-    // Precached by URL, with no request headers: a live request (Accept-Encoding, Origin) must still match.
-    const hit = await cache.match(request, { ignoreVary: true });
+  async function asset(request: Request, keep: KeepAlive | undefined): Promise<Response> {
+    const hit = await cached(request);
     if (hit !== undefined) return hit;
     const response = await deps.fetch(request);
-    if (cacheable(response)) await cache.put(request, response.clone());
+    if (cacheable(response)) remember(request, response.clone(), keep);
     return response;
   }
 
@@ -139,12 +173,12 @@ export function createShellWorker(deps: WorkerDeps): ShellWorker {
         if (key.startsWith(CACHE_PREFIX) && key !== name) await deps.caches.delete(key);
       }
     },
-    respond(request) {
+    respond(request, keep) {
       switch (route(request, deps.origin)) {
         case "navigate":
-          return navigate(request);
+          return navigate(request, keep);
         case "asset":
-          return asset(request);
+          return asset(request, keep);
         case "ignore":
           return null;
       }

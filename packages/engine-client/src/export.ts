@@ -23,9 +23,10 @@ import type { DxfVersion, ErrorInfo, Snapshot, View } from "@bidcad/protocol";
 export type ExportFormat = "dxf" | "svg" | "pdf" | "png";
 
 /**
- * What part of the space an image export shows: model space `extents` (everything), `display` (the view
- * on screen), `limits` (the drawing limits) or `window` (`window`'s corners); a layout shows its sheet
- * (`layout`).
+ * What part of the space an export shows: `extents` (everything), `display` (the view on screen),
+ * `limits` (the drawing limits) or `window` (`window`'s corners); a layout also has `layout` (its whole
+ * sheet). In the export worker a layout's `display` is the view the drawing saved for it, else its whole
+ * sheet (the worker has no view of the sheet being edited).
  */
 export type ExportArea = "extents" | "display" | "limits" | "window" | "layout";
 
@@ -35,9 +36,12 @@ export interface ExportOptions {
   format: ExportFormat;
   /** `Model` or a layout's name. Default: the space shown in the active drawing. */
   layout?: string;
-  /** Default: `extents` in model space, `layout` in a layout. */
+  /**
+   * Default: `extents` in model space; a layout plots its page setup's own area. An area given to a layout
+   * is for this export only: its page setup is not changed.
+   */
   area?: ExportArea;
-  /** The corners of the `window` area (drawing units). */
+  /** The corners of the `window` area (drawing units; a layout's in sheet units). */
   window?: readonly [ExportPoint, ExportPoint];
   /** A paper name (`A4`, `A3`, `Letter`, `ANSI B`, …). Default: the layout's page setup. */
   paper?: string;

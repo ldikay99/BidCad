@@ -226,7 +226,6 @@ describe("Plot dialog", () => {
       format: "pdf",
       name: "Site plan.pdf",
       layout: "Sheet A1",
-      area: "layout",
       paper: "A3",
     });
   });
@@ -243,13 +242,8 @@ describe("Plot dialog", () => {
   });
 
   it("Print… makes a print-ready PDF and hands it to a tab where the browser cannot print a PDF in a frame", async () => {
-    const { engine } = await start();
     // The fake engine answers like the export worker: a print-ready PDF comes back with its paper.
-    const exportDrawing = engine.exportDrawing.bind(engine);
-    engine.exportDrawing = async (options, onProgress, signal) => ({
-      ...(await exportDrawing(options, onProgress, signal)),
-      paper: { widthMm: 297, heightMm: 210, landscape: true, pages: 1 },
-    });
+    const { engine } = await start();
     vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
     const tab = { location: { href: "" }, close: vi.fn() };
     const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
@@ -281,7 +275,7 @@ describe("Plot dialog", () => {
     expect(historyText()).toContain("Site plan.pdf could not be printed: no paper");
   });
 
-  it("a layout plot area other than the page setup's is kept in the layout when plotting, and a window needs its corners", async () => {
+  it("a layout plot area other than the page setup's is for this plot only, and a window needs its corners", async () => {
     const { engine } = await start("Sheet A1");
     captureDownloads();
     const dialog = await openPlot();
@@ -295,9 +289,13 @@ describe("Plot dialog", () => {
     await userEvent.click(within(area).getByRole("radio", { name: "Extents" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Plot" }));
     await waitFor(() => expect(engine.exports.some((o) => o.format === "pdf")).toBe(true));
-    expect(pagesetups(engine).filter((p) => p.plotArea !== undefined)).toEqual([
-      { layout: "Sheet A1", plotArea: "extents" },
-    ]);
+    expect(engine.exports.find((o) => o.format === "pdf")).toMatchObject({
+      layout: "Sheet A1",
+      area: "extents",
+    });
+    // The page setup is left alone.
+    expect(pagesetups(engine).filter((p) => p.plotArea !== undefined)).toEqual([]);
+    expect(within(dialog).queryByText(/kept in the layout's page setup/)).toBeNull();
   });
 
   it("upside-down, a plot style table, transparency and an offset reach the plot", async () => {

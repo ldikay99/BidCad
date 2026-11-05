@@ -161,6 +161,13 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
             json!([v.center.x, v.center.y, 0.0])
         }
         "VIEWSIZE" => json!(s.state().ok()?.view().height),
+        // The true colour new objects get, as 0xRRGGBB, beside the nearest index colour in CECOLOR; `null`
+        // while CECOLOR alone is the colour (an index colour, ByLayer or ByBlock). Always defined, so a reader
+        // can ask for both variables without a refused call.
+        "CECOLOR_RGB" => match s.doc().ok()?.header.get("CECOLOR_RGB").and_then(|v| v.as_i64()) {
+            Some(rgb) if (0..=0xff_ffff).contains(&rgb) => json!(rgb),
+            _ => Value::Null,
+        },
         "EXTMIN" | "EXTMAX" => {
             let d = s.doc().ok()?;
             let e = d.extents(&s.space());
@@ -325,6 +332,13 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
             s.doc_mut()?.header.set_f64("ANGBASE", bidcad_geom::norm_angle(a));
         }
         "CONSTRAINTINFER" => s.doc_mut()?.parametric.settings.infer = as_bool(v).ok_or_else(bad)?,
+        // An index colour, ByLayer (256) or ByBlock (0) set directly replaces a true colour set before.
+        "CECOLOR" => {
+            let aci = as_i(v).filter(|i| (0..=256).contains(i)).ok_or_else(bad)?;
+            let d = s.doc_mut()?;
+            d.header.set_i64("CECOLOR", aci);
+            d.header.vars.remove("CECOLOR_RGB");
+        }
         _ => {
             if let Some(r) = table::set(s, &n, v) {
                 return r;

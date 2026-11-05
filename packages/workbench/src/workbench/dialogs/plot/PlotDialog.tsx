@@ -81,7 +81,8 @@ const PREVIEW_DELAY_MS = 450;
  * the drawing stays editable. Print… makes a print-ready PDF the same way and opens the browser's print dialog
  * for it (from a hidden frame, or in a tab where the browser cannot print a PDF in a frame). There is no
  * copies field: the browser's print dialog has its own. A one-off plot can choose the plot style table,
- * transparency, upside-down, centring or offset and the plotter; a layout's plot area is kept in its page setup.
+ * transparency, upside-down, centring or offset, the plotter and a layout's plot area, without changing the
+ * page setup.
  */
 export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string | undefined }) {
   const { t } = useI18n();
@@ -617,11 +618,6 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                         ))}
                       </RadioGroup>
                       {values.layoutArea === "window" ? windowRow : null}
-                      {values.layoutArea === "setup" ? null : (
-                        <p className="text-ui text-text-dim">
-                          {t("The plot area is kept in the layout's page setup when you plot.")}
-                        </p>
-                      )}
                       <div>
                         <Button
                           disabled={busy}

@@ -187,6 +187,8 @@ fn show_value(v: &Value) -> String {
     match v {
         Value::String(t) => t.clone(),
         Value::Array(a) => a.iter().map(show_value).collect::<Vec<_>>().join(","),
+        // A variable that is defined but has no value now (CECOLOR_RGB without a true colour).
+        Value::Null => "none".into(),
         other => other.to_string(),
     }
 }

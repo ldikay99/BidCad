@@ -167,7 +167,12 @@ describe("assets", () => {
   it("fetch a file that was not precached, keep a good answer and never keep a failure", async () => {
     const { worker, net } = setup({ ...FILES, "/assets/lazy.js": "lazy" });
     await worker.install();
-    expect(await (await worker.respond(get("/assets/lazy.js")))?.text()).toBe("lazy");
+    const kept: Promise<unknown>[] = [];
+    const keep = (work: Promise<unknown>) => void kept.push(work);
+    expect(await (await worker.respond(get("/assets/lazy.js"), keep))?.text()).toBe("lazy");
+    // The copy is written under the fetch event's waitUntil, after the answer.
+    expect(kept).toHaveLength(1);
+    await Promise.all(kept);
     net.state.requests.length = 0;
     expect(await (await worker.respond(get("/assets/lazy.js")))?.text()).toBe("lazy");
     expect(net.state.requests).toEqual([]);
@@ -193,8 +198,11 @@ describe("navigations", () => {
     await worker.install();
     net.state.requests.length = 0;
     files["/"] = "<html>v2</html>";
-    expect(await (await worker.respond(navigation("/")))?.text()).toBe("<html>v2</html>");
+    const kept: Promise<unknown>[] = [];
+    const keep = (work: Promise<unknown>) => void kept.push(work);
+    expect(await (await worker.respond(navigation("/"), keep))?.text()).toBe("<html>v2</html>");
     expect(net.state.requests).toEqual(["/"]);
+    await Promise.all(kept);
     net.state.offline = true;
     expect(await (await worker.respond(navigation("/")))?.text()).toBe("<html>v2</html>");
   });
@@ -239,6 +247,100 @@ describe("navigations", () => {
     const response = await worker.respond(navigation("/"));
     expect(response?.status).toBe(404);
     expect(caches.stores.get(cacheName("v1"))?.has(`${ORIGIN}/`) ?? false).toBe(false);
+  });
+});
+
+/** Caches that fail the way browser storage can (quota, a cache deleted by a newer build, I/O errors). */
+function brokenCaches(
+  inner: CacheStorageLike,
+  fail: { open?: boolean; match?: boolean; put?: boolean },
+): CacheStorageLike {
+  return {
+    async open(name) {
+      if (fail.open === true) throw new DOMException("The operation is insecure.", "SecurityError");
+      const cache = await inner.open(name);
+      return {
+        put: async (r, response) => {
+          if (fail.put === true) throw new DOMException("Quota exceeded", "QuotaExceededError");
+          return cache.put(r, response);
+        },
+        match: async (r, options) => {
+          if (fail.match === true) throw new DOMException("Cache read failed", "UnknownError");
+          return cache.match(r, options);
+        },
+      };
+    },
+    keys: () => inner.keys(),
+    delete: (name) => inner.delete(name),
+  };
+}
+
+describe("a cache that fails never fails a request the network can answer", () => {
+  const font = "/fonts/LiberationSerif-Regular.ttf";
+  const files = { ...FILES, [font]: "serif" };
+
+  for (const fail of [{ open: true }, { match: true }, { put: true }, { match: true, put: true }]) {
+    it(`assets and navigations go to the network (${Object.keys(fail).join(" + ")} fails)`, async () => {
+      const net = network(files);
+      const worker = createShellWorker({
+        caches: brokenCaches(fakeCaches(), fail),
+        fetch: net.fetch,
+        origin: ORIGIN,
+        manifest: MANIFEST,
+        timeout: () => new Promise<never>(() => undefined),
+      });
+      const kept: Promise<unknown>[] = [];
+      const keep = (work: Promise<unknown>) => void kept.push(work);
+      // A font asked for by a page and by a worker (the export worker fetches fonts by URL too).
+      const page = await worker.respond(get(font), keep);
+      const fromWorker = await worker.respond(get(font, { mode: "cors" }), keep);
+      expect(await page?.text()).toBe("serif");
+      expect(await fromWorker?.text()).toBe("serif");
+      expect(await (await worker.respond(navigation("/"), keep))?.text()).toBe("<html>v1</html>");
+      // Keeping the copies settles, whatever the cache did.
+      await expect(Promise.all(kept)).resolves.toBeDefined();
+    });
+  }
+
+  it("a copy that cannot be written does not delay the answer", async () => {
+    const net = network(files);
+    let release: () => void = () => undefined;
+    const slow: CacheStorageLike = {
+      ...fakeCaches(),
+      async open() {
+        return {
+          match: async () => undefined,
+          put: () => new Promise<void>((resolve) => (release = resolve)),
+        };
+      },
+    };
+    const worker = createShellWorker({ caches: slow, fetch: net.fetch, origin: ORIGIN, manifest: MANIFEST });
+    const kept: Promise<unknown>[] = [];
+    const response = await worker.respond(get(font), (work) => void kept.push(work));
+    expect(await response?.text()).toBe("serif");
+    expect(kept).toHaveLength(1);
+    release();
+    await Promise.all(kept);
+  });
+
+  it("an event that can no longer be extended does not fail the answer", async () => {
+    const { worker } = setup(files);
+    const keep = () => {
+      throw new DOMException("The event is no longer active.", "InvalidStateError");
+    };
+    expect(await (await worker.respond(get(font), keep))?.text()).toBe("serif");
+  });
+
+  it("only a failing network with nothing cached fails, as the network itself would", async () => {
+    const net = network(files);
+    net.state.offline = true;
+    const worker = createShellWorker({
+      caches: brokenCaches(fakeCaches(), { open: true }),
+      fetch: net.fetch,
+      origin: ORIGIN,
+      manifest: MANIFEST,
+    });
+    await expect(worker.respond(get(font))).rejects.toThrow("Failed to fetch");
   });
 });
 

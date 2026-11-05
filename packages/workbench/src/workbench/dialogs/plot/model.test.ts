@@ -35,13 +35,31 @@ describe("plot options", () => {
     expect(plotOptions({ ...model(), scale: "1:100" }, MM).scale).toBeCloseTo(0.01);
   });
 
-  it("a layout plots its whole sheet at the page setup's size: no scale is sent", () => {
+  it("a layout plots its page setup's area at the page setup's size: no area and no scale are sent", () => {
     expect(plotOptions({ ...sheet(), scale: "1:50" }, MM)).toEqual({
       format: "pdf",
       name: "Site plan.pdf",
       layout: "Sheet A1",
-      area: "layout",
     });
+  });
+
+  it("a layout's plot area chosen here is passed for this plot only", () => {
+    expect(plotOptions({ ...sheet(), layoutArea: "layout" }, MM).area).toBe("layout");
+    expect(plotOptions({ ...sheet(), layoutArea: "extents" }, MM)).toMatchObject({ area: "extents" });
+    expect(plotOptions({ ...sheet(), layoutArea: "display" }, MM)).toMatchObject({ area: "display" });
+    const corners = [
+      [1, 2],
+      [3, 4],
+    ] as const;
+    expect(plotOptions({ ...sheet(), layoutArea: "window", window: corners }, MM)).toMatchObject({
+      area: "window",
+      window: corners,
+    });
+    // A window not picked yet sends no area (the dialog asks for the corners first).
+    expect(plotOptions({ ...sheet(), layoutArea: "window" }, MM)).not.toHaveProperty("area");
+    // Model space's own area and window never leak into a layout's plot.
+    expect(plotOptions({ ...sheet(), area: "window", window: corners }, MM)).not.toHaveProperty("window");
+    expect(printOptions({ ...sheet(), layoutArea: "limits" }, MM)).toMatchObject({ area: "limits" });
   });
 
   it("paper, orientation and lineweights override the page setup for this plot only", () => {
@@ -113,28 +131,19 @@ describe("what a plot of a sheet can choose", () => {
     for (const key of ["format", "dpi", "version", "binary", "print"]) expect(p).not.toHaveProperty(key);
   });
 
-  it("a layout keeps its plot area, and with Apply to layout the sheet's other choices", () => {
-    expect(layoutParams({ ...sheet(), layoutArea: "extents" })).toEqual({
-      layout: "Sheet A1",
-      plotArea: "extents",
-    });
+  it("a layout never keeps its plot area; with Apply to layout it keeps the sheet's other choices", () => {
+    expect(layoutParams({ ...sheet(), layoutArea: "extents" })).toEqual({});
     expect(
       layoutParams({
         ...sheet(),
+        applyToLayout: true,
         layoutArea: "window",
         window: [
           [1, 2],
           [3, 4],
         ],
       }),
-    ).toEqual({
-      layout: "Sheet A1",
-      plotArea: "window",
-      window: [
-        [1, 2],
-        [3, 4],
-      ],
-    });
+    ).toEqual({});
     expect(
       layoutParams({
         ...sheet(),

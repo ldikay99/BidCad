@@ -1315,7 +1315,6 @@ export const MESSAGE_KEYS = [
   "The insertion was cancelled.",
   "The layers, blocks and properties of the drawing.",
   "The page you are looking for does not exist.",
-  "The plot area is kept in the layout's page setup when you plot.",
   "The preview appears here.",
   "The print of {name} was cancelled.",
   "The product and its version.",

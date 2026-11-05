@@ -32,10 +32,32 @@ import type {
   Reply,
 } from "./client.ts";
 import { EngineError, ExportError } from "./errors.ts";
-import type { ExportOptions, ExportProgress } from "./export.ts";
+import type { ExportOptions, ExportProgress, ExportResult, PrintPaper } from "./export.ts";
 import { EXPORT_MIME, exportCommand, exportFileName } from "./exporter.ts";
 import { fontNameKey } from "./fonts.ts";
 import type { StartupPhase, StartupStatus } from "./startup.ts";
+
+/** Paper sizes the fake engine knows by name (short side, long side, mm). */
+const FAKE_PAPERS: readonly (readonly [RegExp, number, number])[] = [
+  [/\bA0\b/i, 841, 1189],
+  [/\bA1\b/i, 594, 841],
+  [/\bA2\b/i, 420, 594],
+  [/\bA3\b/i, 297, 420],
+  [/\bA4\b/i, 210, 297],
+  [/\b(letter|ANSI A)\b/i, 215.9, 279.4],
+  [/\b(tabloid|ANSI B)\b/i, 279.4, 431.8],
+];
+
+/**
+ * The paper a fake print job is sized to: the paper asked for (A4 when it names none the fake knows), in
+ * the orientation asked for (landscape by default, like model space's default page setup), one page.
+ */
+export function fakePrintPaper(options: Pick<ExportOptions, "paper" | "landscape">): PrintPaper {
+  const name = options.paper ?? "";
+  const [, short, long] = FAKE_PAPERS.find(([re]) => re.test(name)) ?? [/A4/, 210, 297];
+  const landscape = options.landscape ?? true;
+  return { widthMm: landscape ? long : short, heightMm: landscape ? short : long, landscape, pages: 1 };
+}
 
 /** A fake export's file contents, or the error to reject with. */
 type FakeExportAnswer = string | Uint8Array<ArrayBuffer> | ExportError | undefined;
@@ -486,13 +508,16 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         if (signal?.aborted) throw new ExportError("aborted", "The export was cancelled.");
         if (r instanceof ExportError) throw r;
         const mime = EXPORT_MIME[options.format];
-        return {
+        const result: ExportResult = {
           blob: new Blob([r ?? `fake ${options.format}`], { type: mime }),
           name: options.name ?? exportFileName("Drawing", options.format),
           mime,
           layout: options.format === "dxf" ? "" : layout,
           command: exportCommand(options, layout),
         };
+        // A print job comes back with its paper, as from the export worker.
+        if (options.print === true && options.format === "pdf") result.paper = fakePrintPaper(options);
+        return result;
       });
     },
     handleExport(handler) {

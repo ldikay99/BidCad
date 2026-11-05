@@ -45,7 +45,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
             .alias(&["pre"])
-            .params("{layout?: current|\"Model\", paper?, landscape?, fit?, scale?, lineweights?, plotTransparency?, plotStyleTable?: table | \"None\" (default: the page setup's), upsideDown?: bool (default: the page setup's), width?: pixels (default 1200)} → {data: base64 PNG, width, height, layout, paper}")
+            .params("{layout?: current|\"Model\", paper?, landscape?, fit?, scale?, center?, offset?: [x, y] mm, lineweights?, plotTransparency?, plotStyleTable?: table | \"None\", upsideDown?: bool, plotArea?: extents|display|limits|window (model space), window?: [[x1, y1], [x2, y2]], width?: pixels (default 1200); what is not given comes from the page setup PLOT uses} → {data: base64 PNG, width, height, layout, paper}")
             .noundo(),
         CommandSpec::new("publish", "Batch Publish...", run_publish)
             .menu(&["File", "Batch Publish..."])
@@ -293,23 +293,83 @@ fn plot_scale(b: &Bounds2, sheet: &Sheet, fit: bool, scale: Option<f64>) -> f64 
     if s.is_finite() && s > 0.0 { s } else { 1.0 }
 }
 
+/// A rectangle with finite corners, a width and a height.
+fn sane_area(w: Bounds2) -> Option<Bounds2> {
+    let ok = !w.is_empty() && w.min.is_finite() && w.max.is_finite() && w.width() > 1e-9 && w.height() > 1e-9;
+    ok.then_some(w)
+}
+
+/// `[[x1, y1], [x2, y2]]` as a rectangle.
+fn corners_value(v: Option<&Value>) -> Option<Bounds2> {
+    let c = v?.as_array()?;
+    Some(Bounds2::new(point_value(c.first()?)?, point_value(c.get(1)?)?))
+}
+
+/// `offset: [x, y]` in millimetres, finite.
+fn offset_mm(p: &Value) -> Option<[f64; 2]> {
+    let a = p.get("offset")?.as_array()?;
+    let (x, y) = (a.first()?.as_f64()?, a.get(1)?.as_f64()?);
+    (x.is_finite() && y.is_finite()).then_some([x, y])
+}
+
+/// The part of model space a plot covers, as PLOT resolves it (`None`: the drawing extents).
+/// A `plotArea` given is resolved against this session (`display`: the model view on screen;
+/// `window`: the `window` corners, else the page setup's stored window); without one the page
+/// setup's own area is used (`display`: the view the drawing saved, as wide as the printable
+/// area) and an explicit `window` wins over it.
+fn model_plot_window(s: &Session, p: &Value, page: &PageSetup, sheet: &Sheet) -> Result<Option<Bounds2>> {
+    let d = s.doc()?;
+    let header_point = |k: &str| d.header.point(k).map(|p| p.xy()).filter(|p| p.is_finite());
+    let limits = || Bounds2::new(header_point("LIMMIN").unwrap_or(Vec2::ZERO), header_point("LIMMAX").unwrap_or(Vec2::new(12.0, 9.0)));
+    let stored_window = || page.window.map(|[x1, y1, x2, y2]| Bounds2::new(Vec2::new(x1, y1), Vec2::new(x2, y2)));
+    let around = |c: Vec2, h: f64, aspect: f64| {
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+        let half = Vec2::new(h * aspect / 2.0, h / 2.0);
+        Bounds2::new(c - half, c + half)
+    };
+    let need_window = || bad("preview", "`plotArea` window needs `window`: [[x1, y1], [x2, y2]]");
+    if let Some(area) = str_param(p, "plotArea").map(|a| a.trim().to_ascii_lowercase()) {
+        let w = match area.as_str() {
+            "extents" => return Ok(None),
+            "display" => {
+                let st = s.state()?;
+                let v = st.views.iter().find(|(sp, _)| *sp == Space::Model).map(|(_, v)| *v).unwrap_or_default();
+                let (px, py) = s.viewport_px;
+                around(v.center, v.height, px / py)
+            }
+            "limits" => limits(),
+            "window" => match p.get("window") {
+                None | Some(Value::Null) => stored_window().ok_or_else(need_window)?,
+                given => corners_value(given).ok_or_else(need_window)?,
+            },
+            _ => return Err(bad("preview", "`plotArea` must be extents, display, limits or window (layouts: layout)")),
+        };
+        return sane_area(w).map(Some).ok_or_else(|| bad("preview", "the plot area is empty"));
+    }
+    if let Some(w) = corners_value(p.get("window")).and_then(sane_area) {
+        return Ok(Some(w));
+    }
+    let w = match page.plot_area.trim().to_ascii_lowercase().as_str() {
+        "window" => stored_window(),
+        "limits" => Some(limits()),
+        "display" => {
+            let saved = d.vports.iter().find(|c| c.is_active()).and_then(|c| c.tiles.first()).map(|t| (t.center, t.height));
+            let view = saved.or_else(|| Some((header_point("VIEWCTR")?, d.header.f64("VIEWSIZE", 0.0))));
+            view.filter(|(c, h)| c.is_finite() && h.is_finite() && *h > 0.0)
+                .map(|(c, h)| around(c, h, sheet.printable.width() / sheet.printable.height().max(1e-12)))
+        }
+        _ => None,
+    };
+    Ok(w.and_then(sane_area))
+}
+
 fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let space = plot_space("preview", s, p)?;
     let d = s.doc()?;
+    // The page setup PLOT uses: the layout's, or model space's own (else its default page).
     let mut page = match space.layout() {
         Some(n) => d.layout(n).map(|l| l.page.clone()).unwrap_or_default(),
-        None => {
-            // Model space plots on A4 (metric) or ANSI A, like the PDF plotter.
-            let mut page = PageSetup::default();
-            if paper::paper_unit_mm(d) == 1.0
-                && let Some(a4) = paper::paper_size("A4")
-            {
-                page.paper = a4.name.into();
-                page.width_mm = a4.width_mm;
-                page.height_mm = a4.height_mm;
-            }
-            page
-        }
+        None => d.model_page_or_default(),
     };
     if let Some(name) = str_param(p, "paper") {
         let ps = paper::paper_size(name).ok_or_else(|| bad("preview", format!("unknown paper size `{name}`")))?;
@@ -326,16 +386,22 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let plot_style_table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(std::sync::Arc::new);
     let sheet = Sheet::from_page(&page, paper::page_unit_mm(d, &page));
-    let lineweights = p.get("lineweights").and_then(Value::as_bool).unwrap_or(if space.is_paper() { page.lineweights } else { true });
+    let model = space == Space::Model;
+    // Model space plots as its page setup says (scale or fit, centring, lineweights, plot area),
+    // like PLOT; a layout plots its sheet at 1:1 unless told otherwise.
+    let lineweights = p.get("lineweights").and_then(Value::as_bool).unwrap_or(page.lineweights);
     let transparency = super::plotters::plot_transparency(s, p).unwrap_or(page.plot_transparency);
-    let fit = p.get("fit").and_then(Value::as_bool).unwrap_or(matches!(space, Space::Model));
-    let scale = p.get("scale").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0);
+    let fit = p.get("fit").and_then(Value::as_bool).unwrap_or(model && page.scale_to_fit);
+    let page_scale = (model && !fit && page.scale.is_finite() && page.scale > 0.0).then_some(page.scale);
+    let scale = p.get("scale").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).or(page_scale);
+    let center = p.get("center").and_then(Value::as_bool).unwrap_or(!model || page.center);
+    let window = if model { model_plot_window(s, p, &page, &sheet)? } else { None };
     let width = p.get("width").and_then(Value::as_u64).unwrap_or(PREVIEW_PX).clamp(16, MAX_PREVIEW_PX);
     let height = ((width as f64) * sheet.size.y / sheet.size.x).round();
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };
     let px_per_paper_unit = width as f64 / sheet.size.x;
     // Curves are flattened to about half a pixel.
-    let est = plot_scale(&d.extents(&space), &sheet, fit, scale);
+    let est = plot_scale(&window.unwrap_or_else(|| d.extents(&space)), &sheet, fit, scale);
     let tol = 0.5 / (px_per_paper_unit * est);
     let ropts = bidcad_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
@@ -345,12 +411,24 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
         lineweights,
         transparency,
         plot_style_table,
+        // Relative point sizes follow the plotted window, as in the plot.
+        view_height: window.map(|w| w.height()).unwrap_or(0.0),
         ..Default::default()
     };
     let mut list = bidcad_render::build_plot(d, &space, &ropts);
-    let b = list.bounds;
+    let b = window.unwrap_or(list.bounds);
     // Paper point q shows drawing point (q - to) / k + from.
-    let (from, k, to) = if fit || space == Space::Model {
+    let (from, k, to) = if model {
+        // Centred on the printable area, or from its lower-left corner plus `offset` (mm).
+        let k = plot_scale(&b, &sheet, fit, scale);
+        if center {
+            (if b.is_empty() { Vec2::ZERO } else { b.center() }, k, sheet.printable.center())
+        } else {
+            let offset = offset_mm(p).unwrap_or([0.0, 0.0]);
+            let to = sheet.printable.min + Vec2::new(offset[0] / sheet.unit_mm, offset[1] / sheet.unit_mm);
+            (if b.is_empty() { Vec2::ZERO } else { b.min }, k, to)
+        }
+    } else if fit {
         (if b.is_empty() { Vec2::ZERO } else { b.center() }, plot_scale(&b, &sheet, fit, scale), sheet.printable.center())
     } else {
         (Vec2::ZERO, plot_scale(&b, &sheet, fit, scale), Vec2::ZERO)

@@ -134,7 +134,7 @@ fn run_get(s: &mut Session, p: &Value) -> Result<Value> {
         let h = &d.header;
         return Ok(json!({
             "selection": "No selection",
-            "color": Color::from_aci(h.i64("CECOLOR", 256) as i16).name(),
+            "color": current_color(h).name(),
             "layer": h.str("CLAYER", "0"),
             "linetype": h.str("CELTYPE", "ByLayer"),
             "linetypeScale": h.f64("CELTSCALE", 1.0),
@@ -146,6 +146,14 @@ fn run_get(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let ents: Vec<Value> = hs.iter().filter_map(|h| d.entity(*h).map(|e| entity_props(d, e))).collect();
     Ok(json!({ "count": ents.len(), "objects": ents }))
+}
+
+/// The colour new objects get: the true colour in CECOLOR_RGB while one is set, else CECOLOR.
+fn current_color(h: &bidcad_doc::Header) -> Color {
+    match h.get("CECOLOR_RGB").and_then(|v| v.as_i64()).and_then(|rgb| u32::try_from(rgb).ok()) {
+        Some(rgb) if rgb <= 0xff_ffff => Color::True(bidcad_color::Rgb::from_u32(rgb)),
+        _ => Color::from_aci(h.i64("CECOLOR", 256) as i16),
+    }
 }
 
 fn parse_color(v: &Value) -> Option<Color> {

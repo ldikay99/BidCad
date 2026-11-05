@@ -139,6 +139,34 @@ describe("exportDrawing", () => {
     expect(display.command.params).toMatchObject({ plotArea: "display" });
     expect((await display.blob.text()).startsWith("<svg")).toBe(true);
   });
+
+  it("plots a layout's area for one export only; a layout's display without a saved view is its sheet", async () => {
+    const c = await engine();
+    const tables = await c.call("query.tables");
+    const layout = tables.value.layouts.find((l) => l.name !== "Model")?.name ?? "";
+    expect(layout).not.toBe("");
+    const png = async (area?: "layout" | "display" | "extents") => {
+      const r = await c.exportDrawing({
+        format: "png",
+        dpi: 30,
+        layout,
+        ...(area === undefined ? {} : { area }),
+      });
+      return bytesOf(r.blob);
+    };
+    const setup = await png();
+    const sheet = await png("layout");
+    // The drawing saved no view for the layout and the export worker has none of its own: the whole sheet,
+    // the same file every time.
+    const display = await png("display");
+    expect(display).toEqual(sheet);
+    expect(await png("display")).toEqual(display);
+    expect(setup).toEqual(sheet);
+    // A one-off area leaves the page setup alone.
+    await png("extents");
+    const after = await c.execute("pagesetup", { layout });
+    expect((after.value as { page?: { plotArea?: string } }).page?.plotArea).toBe("layout");
+  });
 });
 
 describe("printDrawing", () => {

@@ -1,12 +1,6 @@
 import type { ExportOptions, JsonValue, PrintOptions } from "@bidcad/engine-client";
 import { type ExportValues, problem as exportProblem, isModel, optionsFrom } from "../export/model.ts";
-import {
-  type PlotArea,
-  parseRatio,
-  scaleFromRatio,
-  type UnitContext,
-  windowParam,
-} from "../pagesetup/model.ts";
+import { type PlotArea, parseRatio, scaleFromRatio, type UnitContext } from "../pagesetup/model.ts";
 
 /** A setting a plot can take from the page setup or override. */
 export type Tri = "setup" | "on" | "off";
@@ -15,7 +9,7 @@ export type Tri = "setup" | "on" | "off";
 export interface PlotValues extends ExportValues {
   /** Layouts only: after plotting, paper, orientation and lineweights are stored in the layout's page setup. */
   applyToLayout: boolean;
-  /** Layouts only: the plot area (`setup`: the page setup's own); another one is kept in the page setup. */
+  /** Layouts only: the plot area (`setup`: the page setup's own); another one is for this plot only. */
   layoutArea: "setup" | PlotArea;
   upsideDown: Tri;
   transparency: Tri;
@@ -67,15 +61,27 @@ export function parseOffset(text: string): number | null {
 }
 
 /**
- * The export the values ask for. A layout always plots its whole sheet (its page setup's area), so the
- * scale, centring and offset only count in model space, where a ratio is read in the drawing's units (the
- * same reading the Page Setup dialog uses).
+ * The export the values ask for. A layout plots its page setup's area, or the area chosen here for this
+ * plot only (its page setup is not changed), at its page setup's scale; the scale, centring and offset only
+ * count in model space, where a ratio is read in the drawing's units (the same reading the Page Setup
+ * dialog uses).
  */
 export function plotOptions(values: PlotValues, units: UnitContext): ExportOptions {
   const options = optionsFrom(values);
   delete options.scale;
   if (values.format === "dxf") return options;
   const model = isModel(values.layout);
+  if (!model) {
+    delete options.area;
+    delete options.window;
+    if (values.layoutArea !== "setup") {
+      if (values.layoutArea !== "window") options.area = values.layoutArea;
+      else if (values.window !== null) {
+        options.area = "window";
+        options.window = values.window;
+      }
+    }
+  }
   if (model) {
     const scale = engineScale(values.scale, units);
     if (scale !== undefined) options.scale = scale;
@@ -121,26 +127,14 @@ export function pictureKey(values: PlotValues, units: UnitContext): string {
 }
 
 /**
- * The settings a layout keeps (`pagesetup` parameters): a plot area other than the page setup's, and with
- * "Apply to layout" the sheet's paper, orientation, lineweights, plot style table, transparency and
- * upside-down. `{}` when nothing differs from the setup.
+ * The settings a layout keeps (`pagesetup` parameters): with "Apply to layout" the sheet's paper,
+ * orientation, lineweights, plot style table, transparency and upside-down. `{}` when nothing differs from
+ * the setup. The plot area is never kept: a plot passes it for itself (`plotOptions`).
  */
 export function layoutParams(values: PlotValues): Record<string, JsonValue> {
   if (isModel(values.layout)) return {};
   const p: Record<string, JsonValue> = { layout: values.layout };
   let changed = false;
-  if (values.layoutArea !== "setup") {
-    p.plotArea = values.layoutArea;
-    if (values.layoutArea === "window" && values.window !== null) {
-      p.window = windowParam([
-        values.window[0][0],
-        values.window[0][1],
-        values.window[1][0],
-        values.window[1][1],
-      ]);
-    }
-    changed = true;
-  }
   if (values.applyToLayout) {
     if (values.paper !== "") {
       p.paper = values.paper;

@@ -1,7 +1,7 @@
 // The export options as engine commands, file names, and what the exporter refuses before it starts a
 // worker (the real export worker runs in export.browser.test.ts).
 import type { Snapshot, View } from "@bidcad/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ExportError } from "../src/errors.ts";
 import type { ExportOptions, ExportResult, ExportSource } from "../src/export.ts";
 import {
@@ -10,6 +10,7 @@ import {
   exportCommand,
   exportFileName,
   printDrawing,
+  workerParams,
 } from "../src/exporter.ts";
 import { createFakeEngine } from "../src/testing.ts";
 
@@ -72,8 +73,47 @@ describe("exportCommand", () => {
     expect(exportCommand({ format: "pdf", area: "display" }, "Model").params.plotArea).toBe("display");
     expect(() => exportCommand({ format: "pdf", area: "window" }, "Model")).toThrow(ExportError);
     expect(() => exportCommand({ format: "pdf", area: "layout" }, "Model")).toThrow(ExportError);
-    expect(() => exportCommand({ format: "pdf", area: "extents" }, "Layout1")).toThrow(ExportError);
-    expect(exportCommand({ format: "pdf", area: "layout" }, "Layout1").params).toEqual({ layout: "Layout1" });
+  });
+
+  it("a layout plots its page setup's area, or an area given for this export only", () => {
+    // No area: the page setup's own (the command names none).
+    expect(exportCommand({ format: "pdf" }, "Layout1").params).toEqual({ layout: "Layout1" });
+    // One-off areas: the whole sheet, its extents, limits, display or a window of the sheet.
+    for (const area of ["layout", "extents", "limits", "display"] as const) {
+      expect(exportCommand({ format: "pdf", area }, "Layout1").params).toEqual({
+        layout: "Layout1",
+        plotArea: area,
+      });
+    }
+    expect(
+      exportCommand(
+        {
+          format: "png",
+          area: "window",
+          window: [
+            [10, 20],
+            [200, 150],
+          ],
+        },
+        "Layout1",
+      ).params,
+    ).toEqual({
+      layout: "Layout1",
+      output: "png",
+      plotArea: "window",
+      window: [
+        [10, 20],
+        [200, 150],
+      ],
+    });
+    expect(() => exportCommand({ format: "pdf", area: "window" }, "Layout1")).toThrow(ExportError);
+    // Centring and offsets stay model space's.
+    expect(
+      exportCommand({ format: "pdf", area: "extents", center: false, offset: [1, 2] }, "Layout1").params,
+    ).toEqual({
+      layout: "Layout1",
+      plotArea: "extents",
+    });
   });
 
   it("DXF is EXPORT with the version and binary", () => {
@@ -151,11 +191,57 @@ describe("DrawingExporter before the worker", () => {
     expect(x.active).toBe(false);
   });
 
-  it("the display of model space needs the view; a layout has none to export", async () => {
+  it("the display of model space needs the view", async () => {
     const x = new DrawingExporter(source({ currentLayout: "Layout1" }));
     await expect(x.exportDrawing({ format: "pdf", layout: "Model", area: "display" })).rejects.toMatchObject({
       code: "bad-params",
     });
+  });
+
+  it("a layout's display asks for no view: the export worker plots the layout's saved view", async () => {
+    const view = vi.fn(() => Promise.reject(new Error("no view")));
+    // Model space is shown and a layout's display is exported: its view is not the model view.
+    const src = source({ currentLayout: null, view });
+    const x = new DrawingExporter(src);
+    await expect(
+      x.exportDrawing({ format: "pdf", layout: "Layout1", area: "display" }),
+    ).rejects.toMatchObject({
+      code: "no-drawing",
+    });
+    expect(view).not.toHaveBeenCalled();
+    expect(src.snapshots).toBe(1);
+  });
+});
+
+describe("workerParams", () => {
+  const view: View = {
+    center: { x: 10, y: 20 },
+    height: 10,
+    viewportWidth: 200,
+    viewportHeight: 100,
+    dpr: 1,
+    pixelSize: 0.1,
+  };
+
+  it("model space's display becomes the window on screen", () => {
+    const command = exportCommand({ format: "pdf", area: "display" }, "Model");
+    expect(workerParams(command, view)).toEqual({
+      layout: "Model",
+      plotArea: "window",
+      window: [
+        [0, 15],
+        [20, 25],
+      ],
+    });
+    expect(command.params.plotArea).toBe("display");
+    expect(() => workerParams(command, null)).toThrow(ExportError);
+  });
+
+  it("a layout's display stays the display, with or without a view", () => {
+    const command = exportCommand({ format: "svg", area: "display" }, "Layout1");
+    const expected = { layout: "Layout1", output: "svg", plotArea: "display" };
+    expect(workerParams(command, null)).toEqual(expected);
+    expect(workerParams(command, view)).toEqual(expected);
   });
 
   it("is shut down for good by terminate", async () => {
@@ -276,5 +362,23 @@ describe("the fake engine's exports", () => {
     expect(fake.exports).toEqual([{ format: "png", dpi: 72 }]);
     fake.handleExport(() => new ExportError("too-large", "too big"));
     await expect(fake.exportDrawing({ format: "pdf" })).rejects.toMatchObject({ code: "too-large" });
+  });
+
+  it("answers a print job with its paper, as the export worker does", async () => {
+    const fake = createFakeEngine();
+    expect((await fake.exportDrawing({ format: "pdf" })).paper).toBeUndefined();
+    const printed = await printDrawing(fake, { paper: "ISO A3 (297.00 x 420.00 MM)", landscape: false });
+    expect(printed.paper).toEqual({ widthMm: 297, heightMm: 420, landscape: false, pages: 1 });
+    expect(printed.command.params).toMatchObject({ print: true });
+    expect((await printDrawing(fake)).paper).toEqual({
+      widthMm: 297,
+      heightMm: 210,
+      landscape: true,
+      pages: 1,
+    });
+    expect((await printDrawing(fake, { paper: "Letter" })).paper).toMatchObject({
+      widthMm: 279.4,
+      heightMm: 215.9,
+    });
   });
 });

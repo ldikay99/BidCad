@@ -333,25 +333,30 @@ pub fn page_device(vfs: &Vfs, cmd: &str, p: &Value, page: &mut PageSetup) -> Res
 }
 
 /// The options PLOT / EXPORTPDF hand the plotter with `device` and the device's papers
-/// resolved: `device` (else the layout's page setup device) picks the output (`output`: pdf,
-/// png or svg; EXPORTPDF always writes PDF) and `resolution`; a paper of the device becomes
-/// `width`/`height`/`margins` (mm) and, when not given, the device's orientation. Plots
+/// resolved: `device` (else the page setup's device: the layout's, or model space's own page
+/// setup) picks the output (`output`: pdf, png or svg; EXPORTPDF always writes PDF) and
+/// `resolution`; a paper of the device becomes `width`/`height`/`margins` (mm) and, when not
+/// given, the device's orientation. A page setup keeps its own paper and orientation: only
+/// model space without a page setup of its own takes the device's default paper. Plots
 /// without a device are unchanged.
 pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
     let vfs = &s.vfs;
     let given = str_param(p, "device").map(str::trim);
-    let layout = match str_param(p, "layout") {
-        Some(n) if n.eq_ignore_ascii_case("model") => None,
+    // The page setup of the plotted space, when the drawing has one: a layout's, or model
+    // space's own (`None`: model space plots with the default page, which names no device).
+    let model_page = || s.doc().map(|d| d.model_page.clone());
+    let page = match str_param(p, "layout") {
+        Some(n) if n.eq_ignore_ascii_case("model") => model_page()?,
         Some(n) => s.doc()?.layout(n).map(|l| l.page.clone()),
         None => match s.space().layout() {
             Some(n) => s.doc()?.layout(n).map(|l| l.page.clone()),
-            None => None,
+            None => model_page()?,
         },
     };
     let dev = match given {
         Some(n) if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) => None,
         Some(n) => Some(find_device(vfs, n).ok_or_else(|| unknown_device(vfs, cmd, n))?),
-        None => layout.as_ref().and_then(|pg| find_device(vfs, &pg.device)),
+        None => page.as_ref().and_then(|pg| find_device(vfs, &pg.device)),
     };
     let mut out = if p.is_object() { p.clone() } else { json!({}) };
     let (Some(dev), Some(o)) = (dev, out.as_object_mut()) else { return Ok(out) };
@@ -367,8 +372,8 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
                 return Err(bad(cmd, format!("plotter `{}` has no paper `{name}` (papers: {})", dev.name, known.join(", "))));
             }
         },
-        // A layout keeps its page setup's paper; model space takes the device's default.
-        None if layout.is_none() => dev.default_paper(),
+        // A page setup keeps its paper; model space without one takes the device's default.
+        None if page.is_none() => dev.default_paper(),
         None => None,
     };
     if let Some(pp) = paper {
@@ -376,7 +381,7 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         o.insert("width".into(), json!(pp.width));
         o.insert("height".into(), json!(pp.height));
         o.insert("margins".into(), json!(pp.margins));
-        if p.get("landscape").is_none() && layout.is_none() {
+        if p.get("landscape").is_none() && page.is_none() {
             o.insert("landscape".into(), json!(dev.orientation == Orientation::Landscape));
         }
     }

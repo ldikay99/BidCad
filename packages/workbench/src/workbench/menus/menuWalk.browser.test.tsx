@@ -46,8 +46,9 @@ const RAW =
   /invalid parameters for|internal error|\bundefined\b|\[object Object\]|TypeError|panicked|\bNaN\b/;
 
 /**
- * Reads the workbench makes on its own while it is open (the colour swatches ask for CECOLOR_RGB, which
- * the engine does not have): they are not the answer to a click, and their refusals are quiet.
+ * Reads the workbench makes on its own while it is open (the colour swatches read CECOLOR and
+ * CECOLOR_RGB, dialogs read `properties` of the selection): they are not the answer to a click, and a
+ * refusal of one would be quiet.
  */
 const BACKGROUND_READS = /`(getvar|properties)`/;
 

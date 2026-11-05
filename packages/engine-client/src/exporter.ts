@@ -65,8 +65,13 @@ export function displayWindow(view: View): [ExportPoint, ExportPoint] {
  * The engine command an export runs, with its JSON parameters: `exportpdf` for PDF, `plot` with
  * `output: png | svg` for images, `export` with `format: "dxf"` for DXF (plus `version` and `binary`,
  * which the export worker honours as SAVEAS does). `layout` must be resolved
- * (`Model` or a layout name). The `display` area stays `plotArea: "display"` here (the editing engine knows
- * its view); the export worker gets it as a window (`workerParams`).
+ * (`Model` or a layout name).
+ *
+ * The plot area: model space plots `area` (default `extents`). A layout given an `area` plots it for this
+ * export only (`layout`: the whole sheet; `extents`, `display`, `limits`, `window`: that part of the sheet),
+ * without changing its page setup; without one it plots its page setup's own area. The `display` area
+ * stays `plotArea: "display"` here (the editing engine knows its view); the export worker gets model
+ * space's display as a window (`workerParams`).
  */
 export function exportCommand(options: ExportOptions, layout: string): ExportCommand {
   if (options.format === "dxf") {
@@ -78,21 +83,19 @@ export function exportCommand(options: ExportOptions, layout: string): ExportCom
   const params: { [key: string]: unknown } = { layout };
   if (options.format !== "pdf") params.output = options.format;
   const model = isModel(layout);
-  const area = options.area ?? (model ? "extents" : "layout");
-  if (model) {
-    if (area === "layout")
-      throw new ExportError(
-        "bad-params",
-        "Model space has no sheet: export its extents, display, limits or a window.",
-      );
+  const area = options.area ?? (model ? "extents" : undefined);
+  if (model && area === "layout")
+    throw new ExportError(
+      "bad-params",
+      "Model space has no sheet: export its extents, display, limits or a window.",
+    );
+  if (area !== undefined) {
     params.plotArea = area;
     if (area === "window") {
       if (options.window === undefined)
         throw new ExportError("bad-params", "A window export needs the window's two corners.");
       params.window = options.window.map((p) => [p[0], p[1]]);
     }
-  } else if (area !== "layout") {
-    throw new ExportError("bad-params", "A layout exports its whole sheet.");
   }
   if (options.paper !== undefined && options.paper !== "") params.paper = options.paper;
   if (options.landscape !== undefined) params.landscape = options.landscape;
@@ -157,10 +160,16 @@ function codeOf(info: ErrorInfo): ExportErrorCode {
   }
 }
 
-/** What the export worker is asked for: the format, and the command's parameters with the view resolved. */
-function workerParams(command: ExportCommand, view: View | null): { [key: string]: unknown } {
+/**
+ * What the export worker is asked for: the format, and the command's parameters with model space's view
+ * resolved. A layout's `display` stays as it is: the export worker has no view of the editing engine's
+ * sheet, so it plots the view the drawing saved for that layout, or the whole sheet when it saved none
+ * (as PLOT does for a layout that was never shown).
+ */
+export function workerParams(command: ExportCommand, view: View | null): { [key: string]: unknown } {
   const params = { ...command.params };
-  if (params.plotArea === "display") {
+  const layout = typeof params.layout === "string" ? params.layout : "Model";
+  if (params.plotArea === "display" && isModel(layout)) {
     if (view === null)
       throw new ExportError("bad-params", "The display can only be exported while model space is shown.");
     params.plotArea = "window";
@@ -256,7 +265,7 @@ export class DrawingExporter {
 
     progress("snapshot", 0);
     let view: View | null = null;
-    if (command.params.plotArea === "display" && current === null) {
+    if (command.params.plotArea === "display" && current === null && isModel(layout)) {
       view = await this.#source.view();
     }
     const params = workerParams(command, view);

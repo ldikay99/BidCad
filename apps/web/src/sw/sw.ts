@@ -48,8 +48,10 @@ scope.addEventListener("activate", (event) => {
   event.waitUntil(worker.activate().then(() => scope.clients.claim()));
 });
 
+// A request the worker does not handle is left to the browser; one it handles is answered from the cache or
+// the network, and the copy it keeps of a network answer is written after answering (under `waitUntil`).
 scope.addEventListener("fetch", (event) => {
-  const response = worker.respond(event.request);
+  const response = worker.respond(event.request, (work) => event.waitUntil(work));
   if (response !== null) event.respondWith(response);
 });
 

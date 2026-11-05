@@ -279,7 +279,9 @@ test("a drawing plots upside-down and by window, and the PDFs differ from the pl
   expect(byWindow.equals(plain)).toBe(false);
 });
 
-test("a layout is plotted by a window kept in its page setup", async ({ page }) => {
+test("a layout is plotted by a window for this plot only; its page setup keeps its own area", async ({
+  page,
+}) => {
   test.setTimeout(300_000);
   await openWorkbench(page);
   await draw(page);
@@ -301,12 +303,13 @@ test("a layout is plotted by a window kept in its page setup", async ({ page }) 
   expect((await readFile(await download.path())).subarray(0, 5).toString("latin1")).toBe("%PDF-");
   await download.delete();
 
-  // The area is now the layout's: the Page Setup Manager says so.
+  // The window was for that plot: the layout's page setup still plots its own area.
   await clickMenu(page, ["File", "Page Setup Manager..."]);
   const manager = await dialogNamed(page, "Page Setup Manager");
-  await expect(
-    rowsOf(manager, "Current page setup of each space").filter({ hasText: "Layout1" }),
-  ).toContainText("Window area", { timeout: DIALOG_TIMEOUT_MS });
+  const layout1 = rowsOf(manager, "Current page setup of each space").filter({ hasText: "Layout1" });
+  // A layout plotting its whole sheet names no area.
+  await expect(layout1).toContainText(/Layout1/, { timeout: DIALOG_TIMEOUT_MS });
+  await expect(layout1).not.toContainText(/ area/);
 });
 
 /**
