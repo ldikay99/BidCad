@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 11:27 -05 — Merge CSP-clean UI; gate green; push
+- **What:** CSP-clean UI (744021c): the only inline-style source was the Radix scroll lock (react-remove-scroll via react-style-singleton) in Dialog.Overlay, Select and modal menus; replaced with an own ModalOverlay + reference-counted CSSOM scroll lock, Select rebuilt on the non-modal Popover (combobox/listbox/option roles, full keyboard), ContextMenu and OverflowMenu non-modal with a transparent press catcher. csp.spec.ts walks 22 dialogs, a Select list, the colour picker, the context menu, a tooltip, the tour and phone sheets/drawers with no exemptions in Chromium, Firefox and WebKit. Initial JS 219.2 KB gzip. Orchestrator: dialogs-contextmenus spec waits for SELECT to end before the right-click (7e1561f, 8/8 repeats).
+- **Files:** see commits
+- **Agents / models:** frontend-engineer (sonnet) CSP; wasm-bridge-engineer (opus) wasm size running
+- **Tests / gate:** green 11:13-11:27 (load 7-8): Rust skipped, Vitest i18n 63, ui-kit 405, engine-client 68, workbench 1077, web 52, size budgets PASS, Playwright chromium 234 passed / 24 skipped. Log ~/.cache/bidcad/logs/gate-20261105-111350.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** CSP worktree and branch removed.
+- **Next:** Merge the wasm size work and run the three-browser gate; docs/design/controls.md §3.4 (Select now on Popover); a ui-kit lint rule banning Dialog.Overlay/Select/modal menus; P5.7 remaining dialogs; P6.4 fonts/SHX; P9.8 content library.
+
 ### 2026-11-05 11:05 -05 — Merge W7 and Q.19b; three-browser gate green; push
 - **What:** W7 (1d7358a): CECOLOR_RGB always answers (null without a true colour), setvar CECOLOR clears a stale CECOLOR_RGB, properties reports the current true colour; model-space PREVIEW follows the model page setup; plotters read the model page's device and keep its paper; layouts accept one-off plot areas in exports; the service worker never fails a request it could serve from the network (cache read/write failures fall back, writes in waitUntil); new CSP export spec found that modal dialogs inject inline styles (follow-up agent dispatched). Q.19b (577bc85): per-layer invalidation (layer toggle 650 -> 7 ms), progressive first open in 40 ms slices (longest worker task 721 -> 43 ms, first frame earlier, total unchanged), layout-viewport content in parts; new perf rows (baselines to record on a quiet machine). Orchestrator test fixes: fakes answer CECOLOR_RGB as the engine (24f5e17), WebKit print route in plot.spec (80dc39b). wasm-opt capped to 2 threads in the gate after it took ~4.5 cores.
 - **Files:** see commits
