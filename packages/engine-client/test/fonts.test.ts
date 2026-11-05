@@ -14,6 +14,7 @@ import {
   isStrokeFont,
 } from "../src/fonts.ts";
 import { type EnvEntry, foldEnv, type JournalRecord, vfsKey } from "../src/journal.ts";
+import { memoryUserFonts, UserFontLibrary } from "../src/userFonts.ts";
 
 const FONTS_DIR = new URL("../../../apps/web/public/fonts/", import.meta.url);
 
@@ -204,6 +205,43 @@ describe("font loader", () => {
     needs = { families: [need("timesbd.ttf")], scripts: [], truncated: false };
     await loader.check();
     expect(fetched).toHaveLength(4);
+    loader.stop();
+  });
+
+  it("registers the person's library fonts after the startup set, and skips installed fonts without the API", async () => {
+    const registered: string[] = [];
+    const engine: FontEngine = {
+      ready: Promise.resolve({ protocolVersion: 2, engineVersion: "x", testHooks: false }),
+      onDelta: () => () => undefined,
+      onRecovered: () => () => undefined,
+      fontList: async () => ({ value: { stroke: "BidCad Stroke", registered: [], system: [] } }),
+      fontNeeds: async () => ({ value: { families: [need("Futura")], scripts: [], truncated: false } }),
+      registerFont: async (name) => {
+        registered.push(name);
+        return undefined;
+      },
+    };
+    const library = new UserFontLibrary(memoryUserFonts());
+    const shape = new Uint8Array(64);
+    shape.set([0x41, 0x75, 0x74, 0x6f, 0x43, 0x41, 0x44, 0x2d, 0x38, 0x36, 0x20]);
+    await library.add(
+      { registerFont: async () => undefined },
+      { name: "romans.shx", arrayBuffer: async () => shape.buffer },
+    );
+    const loader = new FontLoader(engine, {
+      baseUrl: "https://example.test/fonts/",
+      fetch: async () => new Response(new Uint8Array([0, 1, 0, 0])),
+      debounceMs: 1,
+      userFonts: library,
+    });
+    loader.start();
+    await loader.idle();
+    expect(registered).toEqual([
+      "LiberationSans-Regular.ttf",
+      "LiberationSerif-Regular.ttf",
+      "LiberationMono-Regular.ttf",
+      "romans.shx",
+    ]);
     loader.stop();
   });
 });

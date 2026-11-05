@@ -2,3 +2,5 @@
 
 mod diameter_sign;
 mod mtext_paragraphs;
+mod shx_build;
+mod shx_fonts;

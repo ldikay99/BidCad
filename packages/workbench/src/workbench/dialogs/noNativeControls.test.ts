@@ -20,6 +20,7 @@ const OWNED = [
   "drafting",
   "export",
   "find",
+  "fonts",
   "help",
   "linetypes",
   "options",

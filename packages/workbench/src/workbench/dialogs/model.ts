@@ -34,7 +34,8 @@ export type DialogKind =
   | "quickCalc"
   | "xrefs"
   | "views"
-  | "viewports";
+  | "viewports"
+  | "fonts";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
@@ -97,6 +98,8 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   xattach: { kind: "xrefs", tab: "attach" },
   view: { kind: "views" },
   vports: { kind: "viewports" },
+  // The Fonts manager: the drawing's fonts, the person's own fonts and the installed ones.
+  fonts: { kind: "fonts" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */

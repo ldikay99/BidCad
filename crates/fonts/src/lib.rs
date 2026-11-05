@@ -1,7 +1,8 @@
 //! BidCad text layout.
 //!
 //! Turns TEXT and MTEXT into stroke polylines with the built-in single-stroke font
-//! ("BidCad Stroke") or glyph outlines of installed TrueType fonts ([`ttf`]), with a
+//! ("BidCad Stroke"), registered compiled shape fonts ([`shx`]) or glyph outlines of installed
+//! TrueType fonts ([`ttf`]), with a
 //! per-character fallback to installed fonts for characters the chosen font lacks. Handles the
 //! `%%` control codes, alignment modes, width factor, obliquing, MTEXT inline formatting
 //! (paragraphs, stacking, height changes), word wrap and attachment points.
@@ -16,6 +17,8 @@
 pub mod bidi;
 mod complex;
 mod mtext;
+pub mod shx;
+mod shx_text;
 mod stroke;
 pub mod subset;
 pub mod ttf;
@@ -265,35 +268,110 @@ pub fn space_width(font: &TextFont, height: f64, width_factor: f64) -> f64 {
     {
         return w;
     }
+    if let TextFont::Shape(f) = font {
+        return shx_text::width(f, " ", height, width_factor);
+    }
     stroke_advance(' ', height, width_factor) + stroke::GAP / stroke::CAP * height * width_factor
 }
 
-/// The font a piece of text is set in: the built-in stroke font or an installed TrueType /
-/// OpenType face (outlines). Either way, characters the font lacks come from a fallback font.
+/// The font a piece of text is set in: the built-in stroke font, a registered compiled shape
+/// font or an installed TrueType / OpenType face (outlines). Either way, characters the font
+/// lacks come from a fallback font.
 #[derive(Clone, Debug, Default)]
 pub enum TextFont {
     #[default]
     Stroke,
     Outline(ttf::Face),
+    /// A compiled shape font (strokes), with the big font for double-byte characters.
+    Shape(shx::ShapeFont),
 }
 
 impl TextFont {
-    /// Resolve a text style font name: an installed TTF/OTF/TTC when found; else, for a font we
-    /// can't find (an SHX file, a missing TTF), the FONTALT font ([`ttf::font_alt`]) when set;
-    /// else the stroke font.
+    /// Resolve a text style font name: an installed TTF/OTF/TTC when found; else a registered
+    /// compiled shape font of that name; else, for a font we can't find (an SHX file nobody
+    /// registered, a missing TTF), the FONTALT font ([`ttf::font_alt`]) when set; else the
+    /// stroke font.
     pub fn resolve(name: &str) -> TextFont {
         if let Some(f) = ttf::find(name) {
             return TextFont::Outline(f);
+        }
+        if let Some(f) = shx::find(name) {
+            return TextFont::Shape(shx::ShapeFont { main: Some(f), big: None });
         }
         let n = name.trim();
         if n.is_empty() || n.eq_ignore_ascii_case(BUILTIN_FONT) {
             return TextFont::Stroke;
         }
-        ttf::find(&ttf::font_alt()).map(TextFont::Outline).unwrap_or(TextFont::Stroke)
+        let alt = ttf::font_alt();
+        if let Some(f) = ttf::find(&alt) {
+            return TextFont::Outline(f);
+        }
+        shx::find(&alt).map_or(TextFont::Stroke, |f| TextFont::Shape(shx::ShapeFont { main: Some(f), big: None }))
+    }
+    /// Resolve a text style's font and big font (DXF STYLE groups 3 and 4): a registered big font
+    /// draws the double-byte characters of a shape font, and of the stroke font that stands in
+    /// for a missing one.
+    pub fn resolve_with_big_font(name: &str, big_font: &str) -> TextFont {
+        let font = TextFont::resolve(name);
+        let Some(big) = shx::find(big_font) else { return font };
+        match font {
+            TextFont::Shape(f) => TextFont::Shape(shx::ShapeFont { big: Some(big), ..f }),
+            TextFont::Stroke => TextFont::Shape(shx::ShapeFont { main: None, big: Some(big) }),
+            other => other,
+        }
     }
     pub fn is_outline(&self) -> bool {
         matches!(self, TextFont::Outline(_))
     }
+    /// Whether the text is drawn with a compiled shape font.
+    pub fn is_shape(&self) -> bool {
+        matches!(self, TextFont::Shape(_))
+    }
+}
+
+/// Where a text style's font comes from once resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontSource {
+    /// The built-in stroke font.
+    Builtin,
+    /// A TrueType / OpenType font (registered, or installed on native builds).
+    Outline,
+    /// A registered compiled shape font.
+    Shape,
+}
+
+/// How a font name a drawing uses is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontResolution {
+    /// The font itself is available (or the name means the built-in font).
+    pub found: bool,
+    /// The kind of font that draws the text.
+    pub source: FontSource,
+    /// The font that draws it: the name itself when found, else the substitute (FONTALT or the
+    /// built-in stroke font).
+    pub drawn_with: String,
+}
+
+/// How text in font `name` is drawn: by the font itself, or by which substitute.
+pub fn font_resolution(name: &str) -> FontResolution {
+    let n = name.trim();
+    if n.is_empty() || n.eq_ignore_ascii_case(BUILTIN_FONT) {
+        return FontResolution { found: true, source: FontSource::Builtin, drawn_with: BUILTIN_FONT.into() };
+    }
+    if ttf::find(n).is_some() {
+        return FontResolution { found: true, source: FontSource::Outline, drawn_with: n.into() };
+    }
+    if shx::find(n).is_some() {
+        return FontResolution { found: true, source: FontSource::Shape, drawn_with: n.into() };
+    }
+    let alt = ttf::font_alt();
+    if ttf::find(&alt).is_some() {
+        return FontResolution { found: false, source: FontSource::Outline, drawn_with: alt };
+    }
+    if shx::find(&alt).is_some() {
+        return FontResolution { found: false, source: FontSource::Shape, drawn_with: alt };
+    }
+    FontResolution { found: false, source: FontSource::Builtin, drawn_with: BUILTIN_FONT.into() }
 }
 
 /// Shaped text in local or world coordinates: open strokes (stroke-font glyphs, underlines,
@@ -412,6 +490,9 @@ pub fn shape_line(font: &TextFont, s: &str, height: f64, width_factor: f64, obli
     {
         return sh;
     }
+    if let TextFont::Shape(f) = font {
+        return shx_text::shape(f, s, height, width_factor, oblique);
+    }
     shape_stroke(s, height, width_factor, oblique)
 }
 
@@ -421,6 +502,9 @@ pub fn text_width(font: &TextFont, s: &str, height: f64, width_factor: f64) -> f
         && let Some(w) = ttf::width(face, s, height, width_factor)
     {
         return w;
+    }
+    if let TextFont::Shape(f) = font {
+        return shx_text::width(f, s, height, width_factor);
     }
     line_width(s, height, width_factor)
 }

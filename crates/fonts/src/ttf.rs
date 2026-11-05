@@ -469,7 +469,7 @@ pub const MAX_REGISTERED_BYTES: usize = 96 << 20;
 pub enum RegisterError {
     /// The name is empty (after trimming) or names a stroke font.
     BadName,
-    /// The bytes are not a TrueType/OpenType font or collection.
+    /// The bytes are not a TrueType/OpenType font or collection, nor a usable compiled shape font.
     NotAFont,
     /// The file is larger than [`MAX_REGISTERED_BYTES`].
     TooLarge,
@@ -481,7 +481,7 @@ impl std::fmt::Display for RegisterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::BadName => write!(f, "a font needs a name that is not a stroke font name"),
-            Self::NotAFont => write!(f, "not a TrueType or OpenType font"),
+            Self::NotAFont => write!(f, "not a TrueType, OpenType or compiled shape font"),
             Self::TooLarge => write!(f, "the font file is larger than {} MB", MAX_REGISTERED_BYTES >> 20),
             Self::TooMany => write!(f, "more than {MAX_REGISTERED_FONTS} fonts are registered"),
         }
@@ -504,9 +504,20 @@ pub const MAX_ALIASES: usize = 64;
 /// the same font, such as a metric-compatible family's original name). All names share one copy
 /// of the bytes. Returns the lookup keys registered, `name`'s first, without duplicates. Nothing
 /// is registered when any name is refused.
+///
+/// Compiled shape font bytes (`.shx`) go to the shape font registry ([`crate::shx::registry`])
+/// instead; their names are returned as `key.shx`.
 pub fn register_with_aliases(name: &str, aliases: &[&str], bytes: Vec<u8>) -> Result<Vec<String>, RegisterError> {
     if aliases.len() > MAX_ALIASES {
         return Err(RegisterError::TooMany);
+    }
+    if crate::shx::is_shx(&bytes) {
+        return crate::shx::register_with_aliases(name, aliases, bytes).map_err(|e| match e {
+            crate::shx::registry::RegistryError::BadName => RegisterError::BadName,
+            crate::shx::registry::RegistryError::TooMany => RegisterError::TooMany,
+            crate::shx::registry::RegistryError::Font(crate::shx::ShxError::TooLarge) => RegisterError::TooLarge,
+            crate::shx::registry::RegistryError::Font(_) => RegisterError::NotAFont,
+        });
     }
     let mut keys: Vec<String> = Vec::with_capacity(aliases.len() + 1);
     for n in std::iter::once(&name).chain(aliases) {
@@ -538,13 +549,17 @@ pub fn register_with_aliases(name: &str, aliases: &[&str], bytes: Vec<u8>) -> Re
     Ok(keys)
 }
 
-/// Remove a font registered with [`register`]; true if one was registered under `name`.
-/// Installed system fonts are not affected.
+/// Remove a font registered with [`register`] (a TrueType / OpenType or compiled shape font);
+/// true if one was registered under `name`. Installed system fonts are not affected.
 pub fn unregister(name: &str) -> bool {
     let k = key(name);
+    if k.ends_with(".shx") {
+        return crate::shx::unregister(name);
+    }
     let mut g = lock();
     if !g.registered.remove(&k) {
-        return false;
+        drop(g);
+        return crate::shx::unregister(name);
     }
     g.files.remove(&k);
     g.forget_lookups();
@@ -554,9 +569,12 @@ pub fn unregister(name: &str) -> bool {
     true
 }
 
-/// The names (lookup keys) of the fonts registered with [`register`], sorted.
+/// The names (lookup keys) of the fonts registered with [`register`], sorted: TrueType /
+/// OpenType fonts, then compiled shape fonts (as `key.shx`).
 pub fn list() -> Vec<String> {
-    lock().registered.iter().cloned().collect()
+    let mut out: Vec<String> = lock().registered.iter().cloned().collect();
+    out.extend(crate::shx::list());
+    out
 }
 
 /// Most installed fonts [`installed`] lists.

@@ -123,6 +123,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("extend", r#"{"handle":"$LINE","pick":[9,0],"edges":["$EDGE"]}"#),
     ("fillet", r#"{"h1":"$HL","p1":[5,-30],"h2":"$VL","p2":[0,-25],"radius":1}"#),
     ("find", r#"{"find":"Fixture"}"#),
+    ("fonts.remove", r#"{"name":"no-such-font.ttf"}"#),
     ("gccoincident", r#"{"h1":"$LINE","p1":"end","h2":"$LINE3","p2":"start"}"#),
     ("gccollinear", r#"{"h1":"$LINE","h2":"$HL"}"#),
     ("gcconcentric", r#"{"h1":"$CIRCLE","h2":"$CIRCLE2"}"#),

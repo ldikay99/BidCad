@@ -193,7 +193,9 @@ name = "bidcad-fonts"
 version = "0.1.0"
 dependencies = [
  "bidcad-geom",
+ "encoding_rs",
  "harfrust",
+ "proptest",
  "skrifa",
  "unicode-bidi",
 ]

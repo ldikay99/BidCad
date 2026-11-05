@@ -3,6 +3,7 @@ import { useEngineState } from "../../engine/index.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { useCurrentDialog, useDialogs } from "./DialogsProvider.tsx";
 import { useExportTypedCommands } from "./export/typed.ts";
+import { FontsWatcher } from "./fonts/FontsWatcher.tsx";
 import { preloadAllowed, preloadable, preloadWhenIdle } from "./preload.ts";
 
 /*
@@ -111,6 +112,9 @@ const ViewsDialog = preloadable(() =>
 const ViewportsDialog = preloadable(() =>
   import("./views/ViewportsDialog.tsx").then((m) => ({ default: m.ViewportsDialog })),
 );
+const FontsDialog = preloadable(() =>
+  import("./fonts/FontsDialog.tsx").then((m) => ({ default: m.FontsDialog })),
+);
 const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
@@ -151,12 +155,13 @@ const PRELOAD = [
   XrefsDialog,
   ViewsDialog,
   ViewportsDialog,
+  FontsDialog,
 ];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
-  const { close } = useDialogs();
+  const { close, open } = useDialogs();
   // EXPORT, PLOT, PAGESETUP, PARAMETERS, CAL, XREF, VIEW, VPORTS... typed at `Command:` open their dialogs too.
   useExportTypedCommands();
   const engineReady = useEngineState((s) => s.status === "ready");
@@ -164,51 +169,57 @@ export function DialogHost() {
     if (!engineReady || !import.meta.env.PROD || !preloadAllowed()) return;
     return preloadWhenIdle(PRELOAD);
   }, [engineReady]);
-  if (request === null) return null;
+  // Missing-font notices and dropped font files, whatever dialog is open.
+  const watcher = <FontsWatcher onOpenManager={() => open({ kind: "fonts" })} />;
+  if (request === null) return watcher;
   const tab = request.tab;
   return (
-    <ErrorBoundary>
-      <Suspense fallback={null}>
-        {request.kind === "newDrawing" ? <NewDrawingDialog.Component onClose={close} /> : null}
-        {request.kind === "options" ? <OptionsDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "draftingSettings" ? (
-          <DraftingSettingsDialog.Component onClose={close} tab={tab} />
-        ) : null}
-        {request.kind === "units" ? <UnitsDialog.Component onClose={close} /> : null}
-        {request.kind === "layerManager" ? <LayerManagerDialog.Component onClose={close} /> : null}
-        {request.kind === "linetypeManager" ? <LinetypeManagerDialog.Component onClose={close} /> : null}
-        {request.kind === "textStyle" ? <TextStyleDialog.Component onClose={close} /> : null}
-        {request.kind === "dimStyle" ? <DimStyleDialog.Component onClose={close} /> : null}
-        {request.kind === "pointStyle" ? <PointStyleDialog.Component onClose={close} /> : null}
-        {request.kind === "selectColor" ? <CurrentColorDialog.Component onClose={close} /> : null}
-        {request.kind === "lineweight" ? <CurrentLineweightDialog.Component onClose={close} /> : null}
-        {request.kind === "hatch" ? <HatchDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "hatchEdit" ? <HatchDialog.Component onClose={close} mode="edit" /> : null}
-        {request.kind === "insertBlock" ? (
-          <InsertBlockDialog.Component onClose={close} name={request.block} />
-        ) : null}
-        {request.kind === "attributeManager" ? <AttributeManagerDialog.Component onClose={close} /> : null}
-        {request.kind === "editAttributes" ? <EditAttributesDialog.Component onClose={close} /> : null}
-        {request.kind === "insertTable" ? <InsertTableDialog.Component onClose={close} /> : null}
-        {request.kind === "tableStyle" ? <TableStyleDialog.Component onClose={close} /> : null}
-        {request.kind === "mleaderStyle" ? <MLeaderStyleDialog.Component onClose={close} /> : null}
-        {request.kind === "quickSelect" ? <QuickSelectDialog.Component onClose={close} /> : null}
-        {request.kind === "find" ? <FindDialog.Component onClose={close} /> : null}
-        {request.kind === "aliases" ? <AliasesDialog.Component onClose={close} /> : null}
-        {request.kind === "shortcuts" ? <KeyboardShortcutsDialog.Component onClose={close} /> : null}
-        {request.kind === "about" ? <AboutDialog.Component onClose={close} /> : null}
-        {request.kind === "commandReference" ? <CommandReferenceDialog.Component onClose={close} /> : null}
-        {request.kind === "export" ? <ExportDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "plot" ? <PlotDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "pageSetup" ? <PageSetupDialog.Component onClose={close} layout={tab} /> : null}
-        {request.kind === "plotStyles" ? <PlotStylesDialog.Component onClose={close} table={tab} /> : null}
-        {request.kind === "parameters" ? <ParametersDialog.Component onClose={close} /> : null}
-        {request.kind === "constraints" ? <ConstraintsDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "quickCalc" ? <QuickCalcDialog.Component onClose={close} /> : null}
-        {request.kind === "xrefs" ? <XrefsDialog.Component onClose={close} tab={tab} /> : null}
-        {request.kind === "views" ? <ViewsDialog.Component onClose={close} /> : null}
-        {request.kind === "viewports" ? <ViewportsDialog.Component onClose={close} tab={tab} /> : null}
-      </Suspense>
-    </ErrorBoundary>
+    <>
+      {watcher}
+      <ErrorBoundary>
+        <Suspense fallback={null}>
+          {request.kind === "newDrawing" ? <NewDrawingDialog.Component onClose={close} /> : null}
+          {request.kind === "options" ? <OptionsDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "draftingSettings" ? (
+            <DraftingSettingsDialog.Component onClose={close} tab={tab} />
+          ) : null}
+          {request.kind === "units" ? <UnitsDialog.Component onClose={close} /> : null}
+          {request.kind === "layerManager" ? <LayerManagerDialog.Component onClose={close} /> : null}
+          {request.kind === "linetypeManager" ? <LinetypeManagerDialog.Component onClose={close} /> : null}
+          {request.kind === "textStyle" ? <TextStyleDialog.Component onClose={close} /> : null}
+          {request.kind === "dimStyle" ? <DimStyleDialog.Component onClose={close} /> : null}
+          {request.kind === "pointStyle" ? <PointStyleDialog.Component onClose={close} /> : null}
+          {request.kind === "selectColor" ? <CurrentColorDialog.Component onClose={close} /> : null}
+          {request.kind === "lineweight" ? <CurrentLineweightDialog.Component onClose={close} /> : null}
+          {request.kind === "hatch" ? <HatchDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "hatchEdit" ? <HatchDialog.Component onClose={close} mode="edit" /> : null}
+          {request.kind === "insertBlock" ? (
+            <InsertBlockDialog.Component onClose={close} name={request.block} />
+          ) : null}
+          {request.kind === "attributeManager" ? <AttributeManagerDialog.Component onClose={close} /> : null}
+          {request.kind === "editAttributes" ? <EditAttributesDialog.Component onClose={close} /> : null}
+          {request.kind === "insertTable" ? <InsertTableDialog.Component onClose={close} /> : null}
+          {request.kind === "tableStyle" ? <TableStyleDialog.Component onClose={close} /> : null}
+          {request.kind === "mleaderStyle" ? <MLeaderStyleDialog.Component onClose={close} /> : null}
+          {request.kind === "quickSelect" ? <QuickSelectDialog.Component onClose={close} /> : null}
+          {request.kind === "find" ? <FindDialog.Component onClose={close} /> : null}
+          {request.kind === "aliases" ? <AliasesDialog.Component onClose={close} /> : null}
+          {request.kind === "shortcuts" ? <KeyboardShortcutsDialog.Component onClose={close} /> : null}
+          {request.kind === "about" ? <AboutDialog.Component onClose={close} /> : null}
+          {request.kind === "commandReference" ? <CommandReferenceDialog.Component onClose={close} /> : null}
+          {request.kind === "export" ? <ExportDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "plot" ? <PlotDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "pageSetup" ? <PageSetupDialog.Component onClose={close} layout={tab} /> : null}
+          {request.kind === "plotStyles" ? <PlotStylesDialog.Component onClose={close} table={tab} /> : null}
+          {request.kind === "parameters" ? <ParametersDialog.Component onClose={close} /> : null}
+          {request.kind === "constraints" ? <ConstraintsDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "quickCalc" ? <QuickCalcDialog.Component onClose={close} /> : null}
+          {request.kind === "xrefs" ? <XrefsDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "views" ? <ViewsDialog.Component onClose={close} /> : null}
+          {request.kind === "viewports" ? <ViewportsDialog.Component onClose={close} tab={tab} /> : null}
+          {request.kind === "fonts" ? <FontsDialog.Component onClose={close} tab={tab} /> : null}
+        </Suspense>
+      </ErrorBoundary>
+    </>
   );
 }

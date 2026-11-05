@@ -14,6 +14,7 @@ mod draworder;
 mod edit;
 mod exchange;
 pub mod file;
+pub mod fonts;
 mod gripcmds;
 mod griphot;
 pub(crate) mod groups;
@@ -212,6 +213,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(constraints::specs());
         v.extend(lisp::specs());
         v.extend(help::specs());
+        v.extend(fonts::specs());
         v
     })
 }

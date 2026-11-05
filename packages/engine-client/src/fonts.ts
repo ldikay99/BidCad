@@ -9,6 +9,7 @@
 // names to Noto Sans), and single-stroke drafting font names to the built-in stroke font.
 import type { FontList, FontNeed, FontNeeds, Hello, StateDelta, TextScript } from "@bidcad/protocol";
 import type { RecoveredEvent, RegisterFontOptions } from "./client.ts";
+import type { UserFontLibrary } from "./userFonts.ts";
 
 /** A writing system a font covers (`latin` is not reported by `fonts.needs`: the Latin set is always registered). */
 export type FontScript = "latin" | TextScript;
@@ -436,6 +437,17 @@ export interface FontLoaderOptions {
   debounceMs?: number;
   /** A file could not be fetched or registered (the text keeps the stroke font). */
   onError?: (file: string, error: unknown) => void;
+  /**
+   * The person's own fonts, registered when the engine starts (default: this browser's library;
+   * `null`: none).
+   */
+  userFonts?: UserFontLibrary | null;
+  /**
+   * Fonts installed on this computer (Local Font Access API): with `"auto"` (the default) a font a
+   * drawing names that no bundled file provides is taken from the installed fonts when the person
+   * has already allowed the access; the permission is never asked for here. `"off"` never looks.
+   */
+  localFonts?: "auto" | "off";
 }
 
 function defaultBase(): string {
@@ -474,6 +486,10 @@ export class FontLoader {
   #waiters: Array<() => void> = [];
   #stopped = false;
   #generation = 0;
+  readonly #userFonts: UserFontLibrary | null | undefined;
+  readonly #localMode: "auto" | "off";
+  /** Drawing font names already looked up among the installed fonts (by key). */
+  readonly #localTried = new Set<string>();
 
   constructor(engine: FontEngine, options: FontLoaderOptions = {}) {
     this.#engine = engine;
@@ -482,6 +498,8 @@ export class FontLoader {
     this.#fetch = options.fetch ?? ((url) => fetch(url));
     this.#debounce = options.debounceMs ?? 250;
     this.#onError = options.onError;
+    this.#userFonts = options.userFonts;
+    this.#localMode = options.localFonts ?? "auto";
   }
 
   /** The files registered so far in the current engine. */
@@ -507,6 +525,7 @@ export class FontLoader {
         this.#generation += 1;
         this.#registered.clear();
         this.#failed.clear();
+        this.#localTried.clear();
         this.#startupDue = true;
         void this.#schedule(0);
       }),
@@ -592,7 +611,7 @@ export class FontLoader {
     }
   }
 
-  /** Register the startup set (what the engine already has is kept). */
+  /** Register the startup set (what the engine already has is kept), then the person's own fonts. */
   async #startup(): Promise<void> {
     const have = new Set((await this.#engine.fontList()).value.registered);
     for (const family of this.manifest.families) {
@@ -601,6 +620,15 @@ export class FontLoader {
       if (!c) continue;
       if (have.has(fontNameKey(c.file))) this.#registered.add(c.file);
       else await this.#register(c);
+    }
+    if (this.#userFonts !== null && !this.#stopped) {
+      try {
+        // The library code loads only here (the default library is this browser's).
+        const library = this.#userFonts ?? (await import("./userFonts.ts")).userFontLibrary();
+        await library.registerAll(this.#engine);
+      } catch {
+        // The library could not be read: the drawings keep their substitutes.
+      }
     }
   }
 
@@ -619,6 +647,22 @@ export class FontLoader {
     for (const c of choices) {
       if (this.#stopped) return;
       if (!this.#registered.has(c.file) && !this.#failed.has(c.file)) await this.#register(c);
+    }
+    // Names no bundled file provides: an installed font of that name, when the person allows it.
+    const local = needs.families
+      .filter((n) => chooseFont(n, this.manifest) === null && !isStrokeFont(n.name, this.manifest))
+      .map((n) => n.name)
+      .filter((n) => !this.#localTried.has(fontNameKey(n)));
+    if (local.length > 0 && this.#localMode === "auto" && localFontsAvailable() && !this.#stopped) {
+      for (const n of local) this.#localTried.add(fontNameKey(n));
+      try {
+        const { localFontPermission, mapLocalFonts } = await import("./localFonts.ts");
+        if ((await localFontPermission()) === "granted") {
+          await mapLocalFonts(this.#engine, local, await queryLocalFonts());
+        }
+      } catch {
+        // An installed font that fails to register keeps its substitute.
+      }
     }
   }
 

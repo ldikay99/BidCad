@@ -206,6 +206,7 @@ const DIALOGS: ReadonlyArray<{ family: string; path: readonly string[] }> = [
   { family: "quickcalc (keypad, selects)", path: ["Tools", "Inquiry", "QuickCalc"] },
   { family: "external references", path: ["Window", "Reference Manager"] },
   { family: "view manager", path: ["View", "Named Views..."] },
+  { family: "fonts manager (tabs, lists)", path: ["Format", "Fonts..."] },
   { family: "viewports (tiles)", path: ["View", "Viewports", "New Viewports..."] },
 ];
 

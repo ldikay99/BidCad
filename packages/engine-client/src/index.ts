@@ -90,4 +90,25 @@ export {
   requestPersistentStorage,
   vfsKey,
 } from "./journal.ts";
+export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } from "./localFonts.ts";
 export { type BootPhase, type StartupPhase, type StartupStatus, StartupTracker } from "./startup.ts";
+export {
+  detectFontKind,
+  type FontFileInput,
+  type FontFileKind,
+  indexedDbUserFonts,
+  isFontFileName,
+  MAX_USER_FONT_BYTES,
+  MAX_USER_FONT_LIBRARY_BYTES,
+  MAX_USER_FONTS,
+  memoryUserFonts,
+  splitFontFiles,
+  type UserFont,
+  type UserFontEngine,
+  UserFontError,
+  UserFontLibrary,
+  type UserFontRefusal,
+  type UserFontStore,
+  userFontKey,
+  userFontLibrary,
+} from "./userFonts.ts";

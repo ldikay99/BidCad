@@ -166,6 +166,7 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     "ltscale",
     "-",
     "style",
+    "fonts",
     "dimstyle",
     "tablestyle",
     "mleaderstyle",
