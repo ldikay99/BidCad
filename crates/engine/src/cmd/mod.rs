@@ -39,6 +39,7 @@ mod selecttools;
 mod settings;
 mod spline_opts;
 mod table;
+pub(crate) use table::cell_under as table_cell_under;
 mod tolerance;
 mod trimextend;
 mod txt2mtxt;
@@ -237,6 +238,10 @@ pub fn resolve_alias(name: &str) -> String {
 
 pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
+}
+/// `cmd` cannot do it now (no comparison yet, nothing selected, the Model tab): a plain sentence.
+pub(crate) fn refused(cmd: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::Refused { cmd: cmd.into(), msg: msg.into() }
 }
 pub(crate) fn f64_or(p: &Value, key: &str, default: f64) -> f64 {
     p.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default)

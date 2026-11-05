@@ -871,6 +871,11 @@ impl Interactive for DimSpaceM {
     }
 }
 
+/// DIMOVERRIDE's prompts, for DIMSTYLE.OVERRIDE typed by name too.
+pub(super) fn override_machine(s: &Session) -> Result<Box<dyn Interactive>> {
+    Ok(Box::new(OverrideM::new(s)))
+}
+
 /// DIMOVERRIDE at the command line: variable, value (repeat), Enter, then select dimensions.
 struct OverrideM {
     vars: serde_json::Map<String, Value>,

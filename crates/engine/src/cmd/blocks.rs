@@ -45,27 +45,27 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(AttdefM::default()))),
         attedit::attedit_spec(),
         attedit::dash_attedit_spec(),
-        CommandSpec::new("wblock", "Write Block", run_wblock).alias(&["w"]).params("{path, name? | handles?, base?}"),
+        CommandSpec::new("wblock", "Write Block", run_wblock).interactive(|_| crate::ask::factory("wblock")).alias(&["w"]).params("{path, name? | handles?, base?}"),
         CommandSpec::new("base", "Base", run_base)
             .menu(&["Draw", "Block", "Base"])
             .params("{at: [x,y]}")
             .interactive(|_| crate::ask::factory("base")),
-        CommandSpec::new("blocks.dynamic", "Dynamic Block Data", run_dynamic)
+        CommandSpec::new("blocks.dynamic", "Dynamic Block Data", run_dynamic).interactive(|_| crate::ask::factory("blocks.dynamic"))
             .params("{name (a block, or \"*Model_Space\" for a drawing that is a dynamic block's own)} → {parameters, actions, other} | null (not a dynamic block)")
             .enabled(has_doc)
             .noundo(),
-        CommandSpec::new("blocks.reference", "Dynamic Block Reference", run_reference)
+        CommandSpec::new("blocks.reference", "Dynamic Block Reference", run_reference).interactive(|_| crate::ask::factory("blocks.reference"))
             .params("{handle (a block reference)} → {definition, values (by parameter graph id), properties: [{name, value, choices}]} | null (not a dynamic block reference)")
             .enabled(has_doc)
             .noundo(),
-        CommandSpec::new("blocks.reference.set", "Set Dynamic Property", run_reference_set)
+        CommandSpec::new("blocks.reference.set", "Set Dynamic Property", run_reference_set).interactive(|_| crate::ask::factory("blocks.reference.set"))
             .params("{handle (a dynamic block reference), name (a custom property as Properties names it: a visibility state, a lookup, a distance or \"Position1 X\"), value (lengths in drawing units)} → {properties}")
             .enabled(has_doc),
-        CommandSpec::new("blocks.reference.grips", "Dynamic Block Grips", dyngrip::run_grips)
+        CommandSpec::new("blocks.reference.grips", "Dynamic Block Grips", dyngrip::run_grips).interactive(|_| crate::ask::factory("blocks.reference.grips"))
             .params("{handle} → [{node, part: base|end|at, shape: linear|point|list, at: [x,y], dir: [x,y], property, choices?}] (empty: not a dynamic block reference)")
             .enabled(has_doc)
             .noundo(),
-        CommandSpec::new("blocks.reference.grip", "Drag Dynamic Grip", dyngrip::run_grip)
+        CommandSpec::new("blocks.reference.grip", "Drag Dynamic Grip", dyngrip::run_grip).interactive(|_| crate::ask::factory("blocks.reference.grip"))
             .params("{handle, node (the parameter's graph id), part: base|end|at, to: [x,y] (drawing coordinates)} → {properties}: a distance's arrow changes the distance (snapped to its values), a position's square moves it")
             .enabled(has_doc),
         CommandSpec::new("purge", "Purge", purge::run)

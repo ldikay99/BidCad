@@ -530,7 +530,10 @@ fn run_pdfbook(s: &mut Session, p: &Value) -> Result<Value> {
     let (frame_height, unit) = (num("frameHeight", 297.0), num("unit", 1.0));
     let (books, skipped) = frame_books(s.doc()?, frame_height, unit);
     if books.is_empty() {
-        return Err(bad("pdfbook", format!("no closed polylines {frame_height} mm high (sheet frames) in model space")));
+        return Err(refused(
+            "pdfbook",
+            format!("No sheet frames found: draw closed polylines {frame_height} mm high in model space first (one per page)."),
+        ));
     }
     let target = str_param(p, "path").map(str::to_string).or_else(|| s.state().ok().and_then(|st| st.path.clone()));
     let pb = target.as_deref().map(std::path::Path::new);

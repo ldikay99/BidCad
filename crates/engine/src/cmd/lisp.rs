@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{path: .lsp file} | {name, data: base64 | text} → {value?, error?}")
             .noundo()
             .interactive(|_| Ok(Box::new(ApploadM))),
-        CommandSpec::new("lisp", "Evaluate LISP", run_lisp)
+        CommandSpec::new("lisp", "Evaluate LISP", run_lisp).interactive(|_| crate::ask::factory("lisp"))
             .params(
                 "{code: LISP source, inputs?: [answers to get… calls: numbers, strings, [x,y] points]} → {value (printed as prin1), output: lines printed, error?}",
             )
@@ -24,9 +24,9 @@ pub fn specs() -> Vec<CommandSpec> {
         // them so each edit is a replayable record ([`crate::track`]) and part of the routine's
         // undo step. Entities are given in the engine's own JSON form, already decoded from the
         // entity list, so a replay does not need the DXF codec.
-        CommandSpec::new("lisp.entmake", "Make Entity", run_entmake).params("{common, kind, space?: \"model\" | {paper: layout}} → {handle}"),
-        CommandSpec::new("lisp.entmod", "Modify Entity", run_entmod).params("{handle, common, kind (same type as the entity)} → {handle}"),
-        CommandSpec::new("lisp.entdel", "Delete Entity", run_entdel)
+        CommandSpec::new("lisp.entmake", "Make Entity", run_entmake).interactive(|_| crate::ask::factory("lisp.entmake")).params("{common, kind, space?: \"model\" | {paper: layout}} → {handle}"),
+        CommandSpec::new("lisp.entmod", "Modify Entity", run_entmod).interactive(|_| crate::ask::factory("lisp.entmod")).params("{handle, common, kind (same type as the entity)} → {handle}"),
+        CommandSpec::new("lisp.entdel", "Delete Entity", run_entdel).interactive(|_| crate::ask::factory("lisp.entdel"))
             .params("{handle} | {restore: {entity: {handle, common, kind}, space}} (bring back an entity deleted before) → {handle}"),
     ]
 }

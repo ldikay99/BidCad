@@ -42,3 +42,33 @@ fn temp_dirs_are_unique_and_removed_on_drop() {
     assert!(!kept.exists());
     assert!(b.path().is_dir());
 }
+
+/// DXF text from lines of `code value`.
+pub fn dxf(src: &str) -> String {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (code, value) = l.split_once(' ').unwrap_or((l, ""));
+            format!("{code}\n{value}\n")
+        })
+        .collect()
+}
+
+/// The synthetic DOOR dynamic block of the io tests as `code value` lines, with grips added:
+/// Width's end grip 9 shown in the Open state, and the visibility grip 10.
+pub fn door_source() -> String {
+    let grip = "0 BLOCKLINEARGRIP\n5 68\n330 61\n100 AcDbEvalExpr\n90 9\n98 33\n99 232\n100 AcDbBlockElement\n300 End Grip\n98 33\n99 232\n1071 0\n";
+    include_str!("../../../io/tests/data/dynblock_door.txt")
+        .replace("\r\n", "\n")
+        .replace("170 4\n91 0\n91 0\n", "170 4\n91 8\n91 9\n")
+        .replace("1030 0\n93 0\n170 0\n171 0\n100 AcDbBlockVisibilityParameter", "1030 0\n93 10\n170 0\n171 0\n100 AcDbBlockVisibilityParameter")
+        .replace("91 5\n93 32\n95 6\n360 67", "91 5\n93 32\n95 6\n360 67\n92 -1\n92 -1\n92 -1\n92 -1\n91 6\n93 32\n95 9\n360 68")
+        .replace("95 1\n333 63\n", "95 2\n333 63\n333 68\n")
+        .replace("0 BLOCKFLIPGRIP", &format!("{grip}0 BLOCKFLIPGRIP"))
+}
+
+/// [`door_source`] with `edit` applied, read as a drawing.
+pub fn door_drawing(edit: impl Fn(String) -> String) -> bidcad_engine::doc::Drawing {
+    bidcad_io::read_dxf(dxf(&edit(door_source())).as_bytes()).unwrap()
+}

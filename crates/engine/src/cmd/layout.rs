@@ -29,9 +29,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Insert", "Layout", "New Layout"])
             .params("{name? (default: the next free LayoutN), viewport?: true (the default: one viewport over the printable area, zoomed to the model extents) | false (an empty sheet, for scripts that place their own viewports with MVIEW) | {p1: [x,y], p2: [x,y]} (one viewport with these corners on the sheet, in paper units)} → {name, viewport (its handle, or null)}")
             .interactive(|_| Ok(Box::new(NewLayoutM))),
-        CommandSpec::new("layout.delete", "Delete Layout", run_delete).params("{name}"),
-        CommandSpec::new("layout.rename", "Rename Layout", run_rename).params("{from?: current layout, to}"),
-        CommandSpec::new("layout.copy", "Copy Layout", run_copy).params("{from, to?}"),
+        CommandSpec::new("layout.delete", "Delete Layout", run_delete).interactive(|_| crate::ask::factory("layout.delete")).params("{name}"),
+        CommandSpec::new("layout.rename", "Rename Layout", run_rename).interactive(|_| crate::ask::factory("layout.rename")).params("{from?: current layout, to}"),
+        CommandSpec::new("layout.copy", "Copy Layout", run_copy).interactive(|_| crate::ask::factory("layout.copy")).params("{from, to?}"),
         CommandSpec::new("layout.list", "List Layouts", run_list).params("→ [{name, tabOrder, page, viewports}]").noundo(),
         CommandSpec::new("mview", "Viewports", run_mview)
             .alias(&["mv"])
@@ -102,7 +102,7 @@ pub fn specs() -> Vec<CommandSpec> {
 fn layout_viewports(s: &Session) -> Result<Vec<(Handle, Viewport)>> {
     let sp = s.layout_space();
     if sp == Space::Model {
-        return Err(bad("mspace", "** Command not allowed in Model Tab **"));
+        return Err(refused("mspace", "MSPACE works in a layout: switch to a layout tab first."));
     }
     let d = s.doc()?;
     Ok(d.space(&sp)
@@ -129,7 +129,7 @@ fn run_mspace(s: &mut Session, p: &Value) -> Result<Value> {
         let last = s.state()?.mspace;
         match last.filter(|h| vps.iter().any(|(x, _)| x == h)).or_else(|| vps.first().map(|(h, _)| *h)) {
             Some(h) => h,
-            None => return Err(bad("mspace", "There are no active model space viewports.")),
+            None => return Err(refused("mspace", "There are no active model space viewports.")),
         }
     };
     let st = s.state_mut()?;
@@ -142,7 +142,7 @@ fn run_mspace(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_pspace(s: &mut Session, _p: &Value) -> Result<Value> {
     if s.layout_space() == Space::Model {
-        return Err(bad("pspace", "** Command not allowed in Model Tab **"));
+        return Err(refused("pspace", "PSPACE works in a layout: switch to a layout tab first."));
     }
     let st = s.state_mut()?;
     st.mspace = None;
@@ -578,7 +578,7 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
         hs.push(h);
     }
     if hs.is_empty() {
-        return Err(bad(cmd, "no viewport given (pass `handle` or select a viewport)"));
+        return Err(refused(cmd, "No viewport is selected: select a viewport first (or pass its `handle`)."));
     }
     let scale = match p.get("scale") {
         Some(v) => Some(scale::parse(v).ok_or_else(|| bad(cmd, "`scale` must be a positive number or \"a:b\""))?),

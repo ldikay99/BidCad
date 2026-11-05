@@ -365,7 +365,8 @@ fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
 /// Zoom to the next (`dir` 1) or previous (-1) area with changes.
 fn step(s: &mut Session, dir: i64) -> Result<Value> {
     let uid = s.state()?.uid;
-    let c = s.compare.as_mut().filter(|c| c.uid == uid).ok_or_else(|| bad("compare", "no comparison: run COMPARE first"))?;
+    let id = if dir > 0 { "compare.next" } else { "compare.previous" };
+    let c = s.compare.as_mut().filter(|c| c.uid == uid).ok_or_else(|| refused(id, "There is no comparison: run COMPARE first."))?;
     let n = c.regions.len();
     if n == 0 {
         return Ok(json!({ "region": Value::Null, "of": 0, "message": "No differences." }));

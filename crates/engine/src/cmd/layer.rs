@@ -17,16 +17,16 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["la", "layers", "-layer"])
             .params("{} → layers, states (typed -LAYER: option prompts)")
             .interactive(|_| Ok(Box::new(prompts::LayerM::default()))),
-        CommandSpec::new("layer.new", "New Layer", run_new).params("{name, color?, linetype?, lineweight? (mm), current?: bool}"),
-        CommandSpec::new("layer.set", "Set Layer Properties", run_set)
+        CommandSpec::new("layer.new", "New Layer", run_new).interactive(|_| crate::ask::factory("layer.new")).params("{name, color?, linetype?, lineweight? (mm), current?: bool}"),
+        CommandSpec::new("layer.set", "Set Layer Properties", run_set).interactive(|_| Ok(Box::new(prompts::LayerM::default())))
             .params("{name, on?, frozen?, locked?, plot?, color?, linetype?, lineweight?, transparency?, description?, newVpFreeze?, plotStyle? (named plot style), newName?}"),
         CommandSpec::new("layer.current", "Make Current", run_current)
             .menu(&["Format", "Layer Tools", "Make Current"])
             .alias(&["clayer"])
             .params("{name}")
             .interactive(|_| crate::ask::factory("layer.current")),
-        CommandSpec::new("layer.delete", "Delete Layer", run_delete).params("{name}"),
-        CommandSpec::new("layer.apply", "Apply Layer Changes", run_apply).params(
+        CommandSpec::new("layer.delete", "Delete Layer", run_delete).interactive(|_| crate::ask::factory("layer.delete")).params("{name}"),
+        CommandSpec::new("layer.apply", "Apply Layer Changes", run_apply).interactive(|_| Ok(Box::new(prompts::LayerM::default()))).params(
             "{create?: [{name, color?, linetype?, lineweight?, on?, frozen?, locked?, plot?, transparency?, description?, newVpFreeze?, plotStyle?}], set?: [{name, …layer.set fields, newName?}], delete?: [name], current?: name} → layers (all or nothing, one undo step)",
         ),
         CommandSpec::new("laymcur", "Make Object's Layer Current", run_laymcur)
@@ -68,10 +68,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "Layer States Manager..."])
             .params("{name}")
             .interactive(|_| crate::ask::factory("layerstate.save")),
-        CommandSpec::new("layerstate.restore", "Restore Layer State", run_state_restore).params("{name}"),
+        CommandSpec::new("layerstate.restore", "Restore Layer State", run_state_restore).interactive(|_| crate::ask::factory("layerstate.restore")).params("{name}"),
         CommandSpec::new("layerstate.list", "List Layer States", run_state_list).params("{} → states").noundo(),
-        CommandSpec::new("layerstate.delete", "Delete Layer State", run_state_delete).params("{name}"),
-        CommandSpec::new("layerstate.rename", "Rename Layer State", run_state_rename).params("{from, to}"),
+        CommandSpec::new("layerstate.delete", "Delete Layer State", run_state_delete).interactive(|_| crate::ask::factory("layerstate.delete")).params("{name}"),
+        CommandSpec::new("layerstate.rename", "Rename Layer State", run_state_rename).interactive(|_| crate::ask::factory("layerstate.rename")).params("{from, to}"),
         CommandSpec::new("laymrg", "Layer Merge", merge::run_laymrg)
             .menu(&["Format", "Layer Tools", "Layer Merge"])
             .params("{from: [names], to} (the from layers' objects move to `to`, then the from layers are deleted)")

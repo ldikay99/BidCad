@@ -25,6 +25,7 @@ mod break_keeps_z;
 mod burst;
 mod change_tracking;
 mod clipboard;
+mod command_forms;
 mod command_prompts;
 mod compare;
 mod constraint_geometry;

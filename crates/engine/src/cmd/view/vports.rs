@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "{option: single|2|3|4|join|save|restore|delete|list, arrangement?: horizontal|vertical (2) | horizontal|vertical|above|below|left|right (3; default right), applyTo?: current|display (default current: split the current tile), name? (save/restore), names? (delete/list; wildcards), dominant?, join? (tile numbers from 1; dominant defaults to the current tile)} (model space; in a layout: MVIEW)",
             )
             .interactive(vports_factory),
-        CommandSpec::new("vports.activate", "Set Current Viewport", run_activate).params("{index: tile number from 1}").noundo(),
+        CommandSpec::new("vports.activate", "Set Current Viewport", run_activate).interactive(|_| crate::ask::factory("vports.activate")).params("{index: tile number from 1}").noundo(),
     ]
 }
 
@@ -279,7 +279,7 @@ fn run_vports(s: &mut Session, p: &Value) -> Result<Value> {
             let area = if display { (Vec2::ZERO, Vec2::new(1.0, 1.0)) } else { rect(&cur) };
             let arrangement = str_param(p, "arrangement").unwrap_or("");
             let parts = split(area, count, arrangement)
-                .ok_or_else(|| bad("-vports", format!("unknown arrangement `{arrangement}` for {count} viewports")))?;
+                .ok_or_else(|| bad("-vports", format!("There is no {count}-viewport arrangement called \"{arrangement}\".")))?;
             if parts.iter().any(|r| r.1.x - r.0.x < MIN_SIDE - EPS || r.1.y - r.0.y < MIN_SIDE - EPS) {
                 return Err(EngineError::Other("The current viewport is too small to divide.".into()));
             }

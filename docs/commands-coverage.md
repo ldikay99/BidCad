@@ -12,103 +12,30 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 439 |
-| With an interactive form (prompts) | 275 |
-| JSON form only | 164 |
+| Commands in the registry | 442 |
+| With an interactive form (prompts) | 331 |
+| JSON form only | 111 |
 | In a menu | 294 |
 | With a shortcut | 24 |
 | With aliases | 139 |
-| JSON form needs parameters | 265 |
-| Of those, with a documented example | 261 |
-| Of those, without an example yet | 4 |
-| Commands with an example (all) | 265 |
-| Known gaps (real defects, listed below) | 69 |
+| JSON form needs parameters | 256 |
+| Of those, with a documented example | 255 |
+| Of those, without an example yet | 1 |
+| Commands with an example (all) | 268 |
+| Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
 
 | Command | Why |
 |---|---|
-| `blocks.reference.grip` | needs a dynamic block reference; the fixture has no dynamic block |
-| `blocks.reference.set` | needs a dynamic block reference; the fixture has no dynamic block |
 | `grip` | interactive only: its JSON form is the grip.* commands |
-| `mleadercollect` | needs multileaders with block content; the fixture has none |
 
 ## Known gaps
 
 Real defects found by the walk. Each is reported, not fixed, by the test that found it; the walk fails
 when one stops happening, so the list only shrinks.
 
-| Check | Command | Symptom |
-|---|---|---|
-| json-empty | `pspace` | a Model-tab refusal is a BadParams error although the command documents no parameters |
-| start | `blocks.dynamic` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `blocks.reference` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `blocks.reference.grip` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `blocks.reference.grips` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `blocks.reference.set` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `color` | no prompts: starting it shows the raw `invalid parameters for` error (`color` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `compare.next` | a plain refusal is worded as `invalid parameters for` (no comparison: run COMPARE first) |
-| start | `compare.previous` | a plain refusal is worded as `invalid parameters for` (no comparison: run COMPARE first) |
-| start | `dimstyle` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `dimstyle.current` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `dimstyle.delete` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `dimstyle.dimension` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `dimstyle.override` | a plain refusal is worded as `invalid parameters for` (no valid dimension variables given (ignored: )) |
-| start | `dimstyle.rename` | no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking |
-| start | `document.switch` | no prompts: starting it shows the raw `invalid parameters for` error (`index` is required) instead of asking |
-| start | `find` | no prompts: starting it shows the raw `invalid parameters for` error (`find` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `grip.mirror` | no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking |
-| start | `grip.move` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `grip.option` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `grip.rotate` | no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking |
-| start | `grip.scale` | no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking |
-| start | `grip.stretch` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking |
-| start | `layer.apply` | no prompts: starting it shows the raw `invalid parameters for` error (expected {create?, set?, delete?, current?}) instead of asking |
-| start | `layer.delete` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layer.new` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layer.set` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layerstate.delete` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layerstate.rename` | no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking |
-| start | `layerstate.restore` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layout.copy` | no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking |
-| start | `layout.delete` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `layout.rename` | no prompts: starting it shows the raw `invalid parameters for` error (`from` is required in the Model tab) instead of asking |
-| start | `lisp` | no prompts: starting it shows the raw `invalid parameters for` error (`code` is required) instead of asking |
-| start | `lisp.entdel` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` (an object handle such as "1A") is required) instead of asking |
-| start | `lisp.entmake` | no prompts: starting it shows the raw `invalid parameters for` error (`kind` (an entity) is required: invalid type: null, expected internally tagged enum EntityKind) instead of asking |
-| start | `lisp.entmod` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` (an object handle such as "1A") is required) instead of asking |
-| start | `lweight` | no prompts: starting it shows the raw `invalid parameters for` error (`lineweight` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `mspace` | a plain refusal is worded as `invalid parameters for` (** Command not allowed in Model Tab **) |
-| start | `open` | no prompts: starting it shows the raw `invalid parameters for` error (`path` or `data` (base64) is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `pdfbook` | a plain refusal is worded as `invalid parameters for` (no closed polylines 297 mm high (sheet frames) in model space) (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `properties.set` | a plain refusal is worded as `invalid parameters for` (nothing selected) |
-| start | `pspace` | a plain refusal is worded as `invalid parameters for` (** Command not allowed in Model Tab **) |
-| start | `qsave` | a plain refusal is worded as `invalid parameters for` (drawing has no file name yet; use saveas {path}) (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `saveas` | no prompts: starting it shows the raw `invalid parameters for` error (`path` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `style` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk) |
-| start | `style.current` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `style.delete` | no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking |
-| start | `style.rename` | no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking |
-| start | `table.cellstyle` | no prompts: starting it shows the raw `invalid parameters for` error (`style` (cell style name) is required) instead of asking |
-| start | `table.deletecol` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.deleterow` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.formula` | no prompts: starting it shows the raw `invalid parameters for` error (`row` is required) instead of asking |
-| start | `table.insertcol` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.insertrow` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.merge` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.set` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `table.unmerge` | no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking |
-| start | `view.set` | no prompts: starting it shows the raw `invalid parameters for` error (`center` ([x, y]) is required) instead of asking |
-| start | `viewport.set` | a plain refusal is worded as `invalid parameters for` (no viewport given (pass `handle` or select a viewport)) |
-| start | `vports.activate` | no prompts: starting it shows the raw `invalid parameters for` error (`index` is required) instead of asking |
-| start | `wblock` | no prompts: starting it shows the raw `invalid parameters for` error (`path` is required) instead of asking |
-| start-input | `audit` | an unusable answer is echoed with the raw `invalid parameters for` prefix (answer Yes or No) |
-| start-input | `counttable` | an unusable answer is echoed with the raw `invalid parameters for` prefix (No block references in model space.) |
-| start-input | `isodraft` | an unusable answer is echoed with the raw `invalid parameters for` prefix (`plane` is left, top, right or orthographic) |
-| start-input | `isoplane` | an unusable answer is echoed with the raw `invalid parameters for` prefix (`plane` is left, top, right or orthographic) |
-| start-input | `recover` | an unusable answer is echoed with the raw `invalid parameters for` prefix (1: No such file or directory (os error 2)) |
-| start-input | `vports.2` | an unusable answer is echoed with the raw `invalid parameters for` prefix (unknown arrangement `1` for 2 viewports) |
-| start-input | `vports.3` | an unusable answer is echoed with the raw `invalid parameters for` prefix (unknown arrangement `1` for 3 viewports) |
+None.
 
 ## Every command
 
@@ -120,7 +47,10 @@ when one stops happening, so the list only shrinks.
 | `-block` | Create Block |  | yes | yes | yes |  |
 | `-group` | Group Options |  | yes | yes | yes |  |
 | `-linetype` | Linetype |  | yes | no | not needed |  |
+| `-pagesetup` | Page Setup (command line) |  | yes | no | not needed |  |
+| `-plotstyle` | Plot Style (command line) |  | yes | no | not needed |  |
 | `-plottermanager` | Plotter Manager |  | yes | no | not needed |  |
+| `-stylesmanager` | Plot Style Tables (command line) |  | yes | no | not needed |  |
 | `-vports` | Viewports |  | yes | no | not needed |  |
 | `-xref` | External References |  | yes | no | not needed |  |
 | `3dorbit` | Orbit |  | no | no | not needed |  |
@@ -160,7 +90,7 @@ when one stops happening, so the list only shrinks.
 | `attdisp` | Attribute Display |  | yes | yes | yes |  |
 | `attedit` | Single... | Modify > Object > Attribute > Single... | yes | yes | yes |  |
 | `attsync` | Synchronize Attributes | Modify > Object > Attribute > Synchronize Attributes | yes | yes | yes |  |
-| `audit` | Audit | File > Drawing Utilities > Audit | yes | no | not needed | start-input |
+| `audit` | Audit | File > Drawing Utilities > Audit | yes | no | not needed |  |
 | `autoconstrain` | AutoConstrain | Tools > Parametric > AutoConstrain | yes | yes | yes |  |
 | `base` | Base | Draw > Block > Base | yes | yes | yes |  |
 | `battman` | Block Attribute Manager... | Modify > Object > Attribute > Block Attribute Manager... | yes | yes | yes |  |
@@ -168,12 +98,12 @@ when one stops happening, so the list only shrinks.
 | `bedit` | Block Editor | Tools > Block Editor | yes | yes | yes |  |
 | `blend` | Blend | Modify > Blend | yes | yes | yes |  |
 | `block` | Make... | Draw > Block > Make... | yes | yes | yes |  |
-| `blocks.dynamic` | Dynamic Block Data |  | no | yes | yes | start |
+| `blocks.dynamic` | Dynamic Block Data |  | yes | yes | yes |  |
 | `blocks.list` | List Blocks |  | no | no | not needed |  |
-| `blocks.reference` | Dynamic Block Reference |  | no | yes | yes | start |
-| `blocks.reference.grip` | Drag Dynamic Grip |  | no | yes | missing | start |
-| `blocks.reference.grips` | Dynamic Block Grips |  | no | yes | yes | start |
-| `blocks.reference.set` | Set Dynamic Property |  | no | yes | missing | start |
+| `blocks.reference` | Dynamic Block Reference |  | yes | yes | yes |  |
+| `blocks.reference.grip` | Drag Dynamic Grip |  | yes | yes | yes |  |
+| `blocks.reference.grips` | Dynamic Block Grips |  | yes | yes | yes |  |
+| `blocks.reference.set` | Set Dynamic Property |  | yes | yes | yes |  |
 | `boundary` | Boundary... | Draw > Boundary... | yes | yes | yes |  |
 | `break` | Break | Modify > Break | yes | yes | yes |  |
 | `breakatpoint` | Break At Point | Modify > Break At Point | yes | yes | yes |  |
@@ -194,10 +124,10 @@ when one stops happening, so the list only shrinks.
 | `circle.ttt` | Tan, Tan, Tan | Draw > Circle > Tan, Tan, Tan | yes | yes | yes |  |
 | `close` | Close | File > Close | no | no | not needed |  |
 | `closeall` | Close All | File > Close All | no | no | not needed |  |
-| `color` | Color... | Format > Color... | no | yes | yes | start |
+| `color` | Color... | Format > Color... | yes | yes | yes |  |
 | `compare` | Compare Drawings... | Tools > Compare Drawings... | yes | yes | yes |  |
-| `compare.next` | Next Change |  | no | yes | yes | start |
-| `compare.previous` | Previous Change |  | no | yes | yes | start |
+| `compare.next` | Next Change |  | no | no | yes |  |
+| `compare.previous` | Previous Change |  | no | no | yes |  |
 | `compareclose` | Close Comparison |  | no | no | not needed |  |
 | `constraintbar` | Constraint Bars | Tools > Parametric > Constraint Bars > Select Objects | yes | yes | yes |  |
 | `constraintbar.hideall` | Hide All Constraint Bars | Tools > Parametric > Constraint Bars > Hide All | no | no | not needed |  |
@@ -211,7 +141,7 @@ when one stops happening, so the list only shrinks.
 | `copyclip` | Copy | Edit > Copy | yes | no | not needed |  |
 | `count` | Count | Tools > Count | yes | no | not needed |  |
 | `countlist` | Count List |  | no | no | not needed |  |
-| `counttable` | Count Table |  | yes | yes | yes | start-input |
+| `counttable` | Count Table |  | yes | yes | yes |  |
 | `cutclip` | Cut | Edit > Cut | yes | no | not needed |  |
 | `dataextraction` | Data Extraction... | Tools > Data Extraction... | yes | no | not needed |  |
 | `datalink` | Data Link... | Insert > Data Link... | yes | yes | yes |  |
@@ -249,13 +179,13 @@ when one stops happening, so the list only shrinks.
 | `dimradius` | Radius | Dimension > Radius | yes | yes | yes |  |
 | `dimreassociate` | Reassociate Dimensions | Dimension > Reassociate Dimensions | yes | no | not needed |  |
 | `dimspace` | Dimension Space | Dimension > Dimension Space | yes | yes | yes |  |
-| `dimstyle` | Dimension Style... | Format > Dimension Style... | no | yes | yes | start |
-| `dimstyle.current` | Set Current Dimension Style |  | no | yes | yes | start |
-| `dimstyle.delete` | Delete Dimension Style |  | no | yes | yes | start |
-| `dimstyle.dimension` | Dimension Style... | Dimension > Dimension Style... | no | yes | yes | start |
+| `dimstyle` | Dimension Style... | Format > Dimension Style... | yes | yes | yes |  |
+| `dimstyle.current` | Set Current Dimension Style |  | yes | yes | yes |  |
+| `dimstyle.delete` | Delete Dimension Style |  | yes | yes | yes |  |
+| `dimstyle.dimension` | Dimension Style... | Dimension > Dimension Style... | yes | yes | yes |  |
 | `dimstyle.list` | List Dimension Styles |  | no | no | not needed |  |
-| `dimstyle.override` | Dimension Style Override |  | no | yes | yes | start |
-| `dimstyle.rename` | Rename Dimension Style |  | no | yes | yes | start |
+| `dimstyle.override` | Dimension Style Override |  | yes | yes | yes |  |
+| `dimstyle.rename` | Rename Dimension Style |  | yes | yes | yes |  |
 | `dimstyle.update` | Update | Dimension > Update | yes | no | not needed |  |
 | `dimtedit` | Dimension Text Edit |  | yes | yes | yes |  |
 | `dimtedit.angle` | Angle | Dimension > Align Text > Angle | yes | yes | yes |  |
@@ -266,7 +196,7 @@ when one stops happening, so the list only shrinks.
 | `dist` | Distance | Tools > Inquiry > Distance | yes | yes | yes |  |
 | `divide` | Divide | Draw > Point > Divide | yes | yes | yes |  |
 | `document.bytes` | Drawing as bytes |  | no | no | yes |  |
-| `document.switch` | Switch Drawing |  | no | yes | yes | start |
+| `document.switch` | Switch Drawing |  | yes | yes | yes |  |
 | `donut` | Donut | Draw > Donut | yes | yes | yes |  |
 | `drawing.inspect` | Inspect Drawing |  | no | no | not needed |  |
 | `drawingrecovery` | Drawing Recovery Manager... | File > Drawing Utilities > Drawing Recovery Manager... | no | no | not needed |  |
@@ -289,7 +219,7 @@ when one stops happening, so the list only shrinks.
 | `exportpdf` | Export to PDF... | File > Export to PDF... | no | no | yes |  |
 | `extend` | Extend | Modify > Extend | yes | yes | yes |  |
 | `fillet` | Fillet | Modify > Fillet | yes | yes | yes |  |
-| `find` | Find... | Edit > Find... | no | yes | yes | start |
+| `find` | Find... | Edit > Find... | yes | yes | yes |  |
 | `flatten` | Flatten Objects | Modify > Flatten Objects | yes | no | not needed |  |
 | `fonts.list` | List Fonts |  | no | no | not needed |  |
 | `gccoincident` | Coincident | Tools > Parametric > Geometric Constraints > Coincident | yes | yes | yes |  |
@@ -309,12 +239,12 @@ when one stops happening, so the list only shrinks.
 | `gradient` | Gradient... | Draw > Gradient... | yes | no | not needed |  |
 | `grid` | Grid Display |  | no | no | not needed |  |
 | `grip` | Grip Edit |  | yes | yes | missing |  |
-| `grip.mirror` | Grip Mirror |  | no | yes | yes | start |
-| `grip.move` | Grip Stretch |  | no | yes | yes | start |
-| `grip.option` | Grip Option |  | no | yes | yes | start |
-| `grip.rotate` | Grip Rotate |  | no | yes | yes | start |
-| `grip.scale` | Grip Scale |  | no | yes | yes | start |
-| `grip.stretch` | Grip Stretch |  | no | yes | yes | start |
+| `grip.mirror` | Grip Mirror |  | yes | yes | yes |  |
+| `grip.move` | Grip Stretch |  | yes | yes | yes |  |
+| `grip.option` | Grip Option |  | yes | yes | yes |  |
+| `grip.rotate` | Grip Rotate |  | yes | yes | yes |  |
+| `grip.scale` | Grip Scale |  | yes | yes | yes |  |
+| `grip.stretch` | Grip Stretch |  | yes | yes | yes |  |
 | `group` | Group | Tools > Group | yes | yes | yes |  |
 | `groupedit` | Group Edit |  | yes | yes | yes |  |
 | `groups.list` | List Groups |  | no | no | not needed |  |
@@ -332,23 +262,23 @@ when one stops happening, so the list only shrinks.
 | `import` | Import... | File > Import... | yes | yes | yes |  |
 | `insert` | Block... | Insert > Block... | yes | yes | yes |  |
 | `intersect` | Intersect | Modify > Solid Editing > Intersect | yes | no | not needed |  |
-| `isodraft` | Isometric Drafting |  | yes | no | not needed | start-input |
+| `isodraft` | Isometric Drafting |  | yes | no | not needed |  |
 | `isolateobjects` | Isolate Objects | Tools > Isolate > Isolate Objects | yes | yes | yes |  |
-| `isoplane` | Isometric Plane |  | yes | no | not needed | start-input |
+| `isoplane` | Isometric Plane |  | yes | no | not needed |  |
 | `join` | Join | Modify > Join | yes | no | not needed |  |
 | `laycur` | Change to Current Layer | Format > Layer Tools > Change to Current Layer | yes | no | not needed |  |
 | `laydel` | Layer Delete | Format > Layer Tools > Layer Delete | yes | yes | yes |  |
 | `layer` | Layers | Format > Layers | yes | no | not needed |  |
-| `layer.apply` | Apply Layer Changes |  | no | no | not needed | start |
+| `layer.apply` | Apply Layer Changes |  | yes | no | not needed |  |
 | `layer.current` | Make Current | Format > Layer Tools > Make Current | yes | yes | yes |  |
-| `layer.delete` | Delete Layer |  | no | yes | yes | start |
-| `layer.new` | New Layer |  | no | yes | yes | start |
-| `layer.set` | Set Layer Properties |  | no | yes | yes | start |
+| `layer.delete` | Delete Layer |  | yes | yes | yes |  |
+| `layer.new` | New Layer |  | yes | yes | yes |  |
+| `layer.set` | Set Layer Properties |  | yes | yes | yes |  |
 | `layerp` | Previous Layer | Format > Layer Tools > Previous Layer | no | no | not needed |  |
-| `layerstate.delete` | Delete Layer State |  | no | yes | yes | start |
+| `layerstate.delete` | Delete Layer State |  | yes | yes | yes |  |
 | `layerstate.list` | List Layer States |  | no | no | not needed |  |
-| `layerstate.rename` | Rename Layer State |  | no | yes | yes | start |
-| `layerstate.restore` | Restore Layer State |  | no | yes | yes | start |
+| `layerstate.rename` | Rename Layer State |  | yes | yes | yes |  |
+| `layerstate.restore` | Restore Layer State |  | yes | yes | yes |  |
 | `layerstate.save` | Save Layer State | Format > Layer States Manager... | yes | yes | yes |  |
 | `layfrz` | Freeze Layer | Format > Layer Tools > Freeze Layer | yes | no | not needed |  |
 | `layiso` | Isolate Layer | Format > Layer Tools > Isolate Layer | yes | yes | yes |  |
@@ -359,11 +289,11 @@ when one stops happening, so the list only shrinks.
 | `layoff` | Layer Off | Format > Layer Tools > Layer Off | yes | no | not needed |  |
 | `layon` | Turn All Layers On |  | no | no | not needed |  |
 | `layout` | Layout |  | yes | no | not needed |  |
-| `layout.copy` | Copy Layout |  | no | yes | yes | start |
-| `layout.delete` | Delete Layout |  | no | yes | yes | start |
+| `layout.copy` | Copy Layout |  | yes | yes | yes |  |
+| `layout.delete` | Delete Layout |  | yes | yes | yes |  |
 | `layout.list` | List Layouts |  | no | no | not needed |  |
 | `layout.new` | New Layout | Insert > Layout > New Layout | yes | no | not needed |  |
-| `layout.rename` | Rename Layout |  | no | yes | yes | start |
+| `layout.rename` | Rename Layout |  | yes | yes | yes |  |
 | `layout.set` | Switch Layout |  | no | no | not needed |  |
 | `laythw` | Thaw All Layers |  | no | no | not needed |  |
 | `layulk` | Unlock Layer | Format > Layer Tools > Unlock Layer | yes | no | not needed |  |
@@ -373,14 +303,14 @@ when one stops happening, so the list only shrinks.
 | `limits` | Drawing Limits | Format > Drawing Limits | yes | yes | yes |  |
 | `line` | Line | Draw > Line | yes | yes | yes |  |
 | `linetype` | Linetype... | Format > Linetype... | no | no | not needed |  |
-| `lisp` | Evaluate LISP |  | no | yes | yes | start |
-| `lisp.entdel` | Delete Entity |  | no | yes | yes | start |
-| `lisp.entmake` | Make Entity |  | no | yes | yes | start |
-| `lisp.entmod` | Modify Entity |  | no | yes | yes | start |
+| `lisp` | Evaluate LISP |  | yes | yes | yes |  |
+| `lisp.entdel` | Delete Entity |  | yes | yes | yes |  |
+| `lisp.entmake` | Make Entity |  | yes | yes | yes |  |
+| `lisp.entmod` | Modify Entity |  | yes | yes | yes |  |
 | `list` | List | Tools > Inquiry > List | yes | no | not needed |  |
 | `ltscale` | Linetype Scale |  | yes | yes | yes |  |
 | `lwdisplay` | Show/Hide Lineweight |  | no | no | not needed |  |
-| `lweight` | Lineweight... | Format > Lineweight... | no | yes | yes | start |
+| `lweight` | Lineweight... | Format > Lineweight... | yes | yes | yes |  |
 | `massprop` | Region/Mass Properties | Tools > Inquiry > Region/Mass Properties | yes | no | not needed |  |
 | `matchprop` | Match Properties | Modify > Match Properties | yes | yes | yes |  |
 | `measure` | Measure | Draw > Point > Measure | yes | yes | yes |  |
@@ -388,7 +318,7 @@ when one stops happening, so the list only shrinks.
 | `mirror` | Mirror | Modify > Mirror | yes | yes | yes |  |
 | `mleader` | Multileader | Dimension > Multileader | yes | yes | yes |  |
 | `mleaderalign` | Align Multileaders | Modify > Object > Multileader > Align | yes | yes | yes |  |
-| `mleadercollect` | Collect Multileaders | Modify > Object > Multileader > Collect | yes | yes | missing |  |
+| `mleadercollect` | Collect Multileaders | Modify > Object > Multileader > Collect | yes | yes | yes |  |
 | `mleaderedit` | Edit Multileader |  | yes | yes | yes |  |
 | `mleaderedit.add` | Add Leader | Modify > Object > Multileader > Add Leader | yes | yes | yes |  |
 | `mleaderedit.remove` | Remove Leader | Modify > Object > Multileader > Remove Leader | yes | yes | yes |  |
@@ -399,7 +329,7 @@ when one stops happening, so the list only shrinks.
 | `mocoro` | Move/Copy/Rotate | Tools > Express Tools > Move/Copy/Rotate | yes | yes | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |
 | `mredo` | Redo |  | yes | no | not needed |  |
-| `mspace` | Model Space (in viewport) |  | no | yes | yes | start |
+| `mspace` | Model Space (in viewport) |  | no | no | yes |  |
 | `mtext` | Multiline Text | Draw > Text > Multiline Text... | yes | yes | yes |  |
 | `mview` | Viewports |  | yes | yes | yes |  |
 | `mview.polygonal` | Polygonal Viewport | View > Viewports > Polygonal Viewport | yes | yes | yes |  |
@@ -407,7 +337,7 @@ when one stops happening, so the list only shrinks.
 | `new` | New Drawing... | File > New Drawing... | no | no | not needed |  |
 | `objectscale` | Add/Delete Scales... | Modify > Annotative Object Scale > Add/Delete Scales... | yes | yes | yes |  |
 | `offset` | Offset | Modify > Offset | yes | yes | yes |  |
-| `open` | Open... | File > Open... | no | yes | yes | start |
+| `open` | Open... | File > Open... | yes | yes | yes |  |
 | `options` | Options... | Tools > Options... | no | no | not needed |  |
 | `ortho` | Ortho Mode |  | no | no | not needed |  |
 | `osnap` | Object Snap |  | no | no | not needed |  |
@@ -423,7 +353,7 @@ when one stops happening, so the list only shrinks.
 | `pasteblock` | Paste as Block | Edit > Paste as Block | yes | no | not needed |  |
 | `pasteclip` | Paste | Edit > Paste | yes | no | not needed |  |
 | `pasteorig` | Paste to Original Coordinates | Edit > Paste to Original Coordinates | yes | no | not needed |  |
-| `pdfbook` | Sheet Books to PDF... | File > Sheet Books to PDF... | no | yes | yes | start |
+| `pdfbook` | Sheet Books to PDF... | File > Sheet Books to PDF... | no | no | yes |  |
 | `pedit` | Polyline | Modify > Object > Polyline | yes | yes | yes |  |
 | `pickstyle` | Group Selection |  | yes | no | not needed |  |
 | `pline` | Polyline | Draw > Polyline | yes | yes | yes |  |
@@ -437,19 +367,19 @@ when one stops happening, so the list only shrinks.
 | `polygon` | Polygon | Draw > Polygon | yes | yes | yes |  |
 | `preview` | Plot Preview | File > Plot Preview | no | no | not needed |  |
 | `properties` | Properties | Modify > Properties | no | no | not needed |  |
-| `properties.set` | Set Properties |  | no | yes | yes | start |
-| `pspace` | Paper Space |  | no | yes | yes | json-empty, start |
+| `properties.set` | Set Properties |  | no | no | yes |  |
+| `pspace` | Paper Space |  | no | no | yes |  |
 | `publish` | Batch Publish... | File > Batch Publish... | no | no | yes |  |
 | `purge` | Purge |  | yes | no | not needed |  |
 | `qdim` | Quick Dimension | Dimension > Quick Dimension | yes | yes | yes |  |
 | `qpmode` | Quick Properties |  | no | no | not needed |  |
-| `qsave` | Save | File > Save | no | yes | yes | start |
+| `qsave` | Save | File > Save | no | no | yes |  |
 | `qselect` | Quick Select... | Edit > Quick Select... | no | no | not needed |  |
 | `qselect.info` | Quick Select Properties |  | no | no | not needed |  |
 | `quickcalc.pick` | QuickCalc Pick |  | yes | yes | yes |  |
 | `radius.measure` | Radius | Tools > Inquiry > Radius | yes | yes | yes |  |
 | `ray` | Ray | Draw > Ray | yes | yes | yes |  |
-| `recover` | Recover... | File > Drawing Utilities > Recover... | yes | yes | yes | start-input |
+| `recover` | Recover... | File > Drawing Utilities > Recover... | yes | yes | yes |  |
 | `rectang` | Rectangle | Draw > Rectangle | yes | yes | yes |  |
 | `redo` | Redo | Edit > Redo | no | no | not needed |  |
 | `redraw` | Redraw | View > Redraw | no | no | not needed |  |
@@ -466,7 +396,7 @@ when one stops happening, so the list only shrinks.
 | `revcloud.polygonal` | Polygonal | Draw > Revision Cloud > Polygonal | yes | yes | yes |  |
 | `reverse` | Reverse |  | yes | no | not needed |  |
 | `rotate` | Rotate | Modify > Rotate | yes | yes | yes |  |
-| `saveas` | Save As... | File > Save As... | no | yes | yes | start |
+| `saveas` | Save As... | File > Save As... | yes | yes | yes |  |
 | `scale` | Scale | Modify > Scale | yes | yes | yes |  |
 | `scalelistedit` | Scale List... | Format > Scale List... | yes | no | not needed |  |
 | `script` | Run Script... | Tools > Run Script... | yes | yes | yes |  |
@@ -483,26 +413,26 @@ when one stops happening, so the list only shrinks.
 | `splinedit` | Spline | Modify > Object > Spline | yes | yes | yes |  |
 | `status` | Status | Tools > Inquiry > Status | no | no | not needed |  |
 | `stretch` | Stretch | Modify > Stretch | yes | yes | yes |  |
-| `style` | Text Style... | Format > Text Style... | no | yes | yes | start |
-| `style.current` | Set Current Text Style |  | no | yes | yes | start |
-| `style.delete` | Delete Text Style |  | no | yes | yes | start |
+| `style` | Text Style... | Format > Text Style... | yes | yes | yes |  |
+| `style.current` | Set Current Text Style |  | yes | yes | yes |  |
+| `style.delete` | Delete Text Style |  | yes | yes | yes |  |
 | `style.list` | List Text Styles |  | no | no | not needed |  |
-| `style.rename` | Rename Text Style |  | no | yes | yes | start |
+| `style.rename` | Rename Text Style |  | yes | yes | yes |  |
 | `stylesmanager` | Plot Style Manager... | File > Plot Styles... | no | no | not needed |  |
 | `subtract` | Subtract | Modify > Solid Editing > Subtract | yes | yes | yes |  |
 | `sysvars` | List System Variables |  | no | no | not needed |  |
 | `table` | Table... | Draw > Table... | yes | yes | yes |  |
 | `table.break` | Table Breaks |  | yes | yes | yes |  |
-| `table.cellstyle` | Set Table Cell Style |  | no | yes | yes | start |
-| `table.deletecol` | Delete Column |  | no | yes | yes | start |
-| `table.deleterow` | Delete Row |  | no | yes | yes | start |
-| `table.formula` | Insert Table Formula |  | no | yes | yes | start |
-| `table.insertcol` | Insert Column |  | no | yes | yes | start |
-| `table.insertrow` | Insert Row |  | no | yes | yes | start |
-| `table.merge` | Merge Cells |  | no | yes | yes | start |
+| `table.cellstyle` | Set Table Cell Style |  | yes | yes | yes |  |
+| `table.deletecol` | Delete Column |  | yes | yes | yes |  |
+| `table.deleterow` | Delete Row |  | yes | yes | yes |  |
+| `table.formula` | Insert Table Formula |  | yes | yes | yes |  |
+| `table.insertcol` | Insert Column |  | yes | yes | yes |  |
+| `table.insertrow` | Insert Row |  | yes | yes | yes |  |
+| `table.merge` | Merge Cells |  | yes | yes | yes |  |
 | `table.recalc` | Recalculate Table Formulas |  | no | no | not needed |  |
-| `table.set` | Set Table Cell |  | no | yes | yes | start |
-| `table.unmerge` | Unmerge Cells |  | no | yes | yes | start |
+| `table.set` | Set Table Cell |  | yes | yes | yes |  |
+| `table.unmerge` | Unmerge Cells |  | yes | yes | yes |  |
 | `tabledit` | Edit Table Cell |  | yes | yes | yes |  |
 | `tableexport` | Export Table |  | yes | yes | yes |  |
 | `tablestyle` | Table Style... | Format > Table Style... | no | no | not needed |  |
@@ -528,17 +458,17 @@ when one stops happening, so the list only shrinks.
 | `units` | Units... | Format > Units... | no | no | not needed |  |
 | `view` | Named Views... | View > Named Views... | yes | no | not needed |  |
 | `view.get` | Get View |  | no | no | not needed |  |
-| `view.set` | Set View |  | no | yes | yes | start |
-| `viewport.set` | Viewport Properties |  | no | yes | yes | start |
+| `view.set` | Set View |  | yes | yes | yes |  |
+| `viewport.set` | Viewport Properties |  | no | no | yes |  |
 | `vpclip` | Clip Viewport | Modify > Clip > Viewport | yes | yes | yes |  |
-| `vplayer` | Viewport Layer Freeze |  | yes | yes | yes |  |
+| `vplayer` | Viewport Layer Freeze |  | yes | no | yes |  |
 | `vports` | New Viewports... | View > Viewports > New Viewports... | yes | yes | yes |  |
 | `vports.1` | 1 Viewport | View > Viewports > 1 Viewport | yes | no | not needed |  |
-| `vports.2` | 2 Viewports | View > Viewports > 2 Viewports | yes | no | not needed | start-input |
-| `vports.3` | 3 Viewports | View > Viewports > 3 Viewports | yes | no | not needed | start-input |
+| `vports.2` | 2 Viewports | View > Viewports > 2 Viewports | yes | no | not needed |  |
+| `vports.3` | 3 Viewports | View > Viewports > 3 Viewports | yes | no | not needed |  |
 | `vports.4` | 4 Viewports | View > Viewports > 4 Viewports | yes | no | not needed |  |
-| `vports.activate` | Set Current Viewport |  | no | yes | yes | start |
-| `wblock` | Write Block |  | no | yes | yes | start |
+| `vports.activate` | Set Current Viewport |  | yes | yes | yes |  |
+| `wblock` | Write Block |  | yes | yes | yes |  |
 | `wipeout` | Wipeout | Draw > Wipeout | yes | yes | yes |  |
 | `xattach` | DWG Reference... | Insert > DWG Reference... | yes | yes | yes |  |
 | `xbind` | Bind... | Modify > Object > External Reference > Bind... | yes | yes | yes |  |

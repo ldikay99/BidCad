@@ -232,6 +232,22 @@ fn engine_prompts_and_errors_map() {
     assert!(infos.iter().any(|c| c.id == "line" && c.interactive));
 }
 
+#[test]
+fn refusals_and_sentences_keep_their_codes_without_the_technical_prefix() {
+    let mut s = engine::Session::new();
+    // A state refusal: like a disabled command, the reason as a plain sentence.
+    let e = map::error(&s.execute("compare.next", &serde_json::json!({})).unwrap_err());
+    assert_eq!((e.code, e.command.as_deref()), (ErrorCode::Disabled, Some("compare.next")));
+    assert_eq!(e.message, "There is no comparison: run COMPARE first.");
+    // A parameter error that reads as a sentence keeps its code and drops the prefix.
+    let e = map::error(&s.execute("counttable", &serde_json::json!({"at": [0, 0]})).unwrap_err());
+    assert_eq!((e.code, e.message.as_str()), (ErrorCode::BadParams, "No block references in model space."));
+    // A technical one names the command.
+    let e = map::error(&s.execute("layer.new", &serde_json::json!({})).unwrap_err());
+    assert_eq!(e.code, ErrorCode::BadParams);
+    assert!(e.message.starts_with("invalid parameters for `layer.new`"), "{}", e.message);
+}
+
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("bidcad-protocol-{tag}-{}", std::process::id()))
 }

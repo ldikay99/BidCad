@@ -45,7 +45,9 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("-block", r#"{"name":"B2","base":[0,0],"handles":["$LINE"]}"#),
     ("blocks.dynamic", r#"{"name":"B1","_setup":["$BLOCKDEF"]}"#),
     ("blocks.reference", r#"{"handle":"$BLOCKREF"}"#),
+    ("blocks.reference.grip", r#"{"handle":"$DYNREF","node":2,"part":"end","to":[130.4,7]}"#),
     ("blocks.reference.grips", r#"{"handle":"$BLOCKREF"}"#),
+    ("blocks.reference.set", r#"{"handle":"$DYNREF","name":"Visibility1","value":"Closed"}"#),
     ("boundary", r#"{"points":[[5,5]]}"#),
     ("break", r#"{"handle":"$LINE","p1":[3,0],"p2":[6,0]}"#),
     ("breakatpoint", r#"{"handle":"$LINE","at":[5,0]}"#),
@@ -176,6 +178,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("measuregeom", r#"{"mode":"distance","p1":[0,0],"p2":[3,4]}"#),
     ("mirror", r#"{"handles":["$LINE"],"p1":[0,0],"p2":[0,10]}"#),
     ("mleader", r#"{"points":[[0,0],[5,5]],"text":"A"}"#),
+    ("mleadercollect", r#"{"handles":["$MLB1","$MLB2"],"at":[0,120]}"#),
     ("mleaderedit", r#"{"handle":"$MLEADER","points":[[8,8]]}"#),
     ("mleaderedit.add", r#"{"handle":"$MLEADER","points":[[8,8]]}"#),
     ("mline", r#"{"points":[[0,0],[10,0]]}"#),
@@ -277,218 +280,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
 ];
 
 /// Commands whose JSON form needs parameters and that have no example yet, with why.
-pub const NO_EXAMPLE_YET: &[(&str, &str)] = &[
-    ("blocks.reference.grip", "needs a dynamic block reference; the fixture has no dynamic block"),
-    ("blocks.reference.set", "needs a dynamic block reference; the fixture has no dynamic block"),
-    ("grip", "interactive only: its JSON form is the grip.* commands"),
-    ("mleadercollect", "needs multileaders with block content; the fixture has none"),
-];
+pub const NO_EXAMPLE_YET: &[(&str, &str)] = &[("grip", "interactive only: its JSON form is the grip.* commands")];
 
 /// `(check, command id, symptom)`: real defects the walk found. Each fails the walk when fixed.
-pub const KNOWN_GAPS: &[(&str, &str, &str)] = &[
-    ("json-empty", "pspace", "a Model-tab refusal is a BadParams error although the command documents no parameters"),
-    ("start", "blocks.dynamic", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "blocks.reference", "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking"),
-    (
-        "start",
-        "blocks.reference.grip",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking",
-    ),
-    (
-        "start",
-        "blocks.reference.grips",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking",
-    ),
-    (
-        "start",
-        "blocks.reference.set",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking",
-    ),
-    (
-        "start",
-        "color",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`color` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "compare.next", "a plain refusal is worded as `invalid parameters for` (no comparison: run COMPARE first)"),
-    ("start", "compare.previous", "a plain refusal is worded as `invalid parameters for` (no comparison: run COMPARE first)"),
-    (
-        "start",
-        "dimstyle",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "dimstyle.current", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "dimstyle.delete", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    (
-        "start",
-        "dimstyle.dimension",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "dimstyle.override", "a plain refusal is worded as `invalid parameters for` (no valid dimension variables given (ignored: ))"),
-    ("start", "dimstyle.rename", "no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking"),
-    ("start", "document.switch", "no prompts: starting it shows the raw `invalid parameters for` error (`index` is required) instead of asking"),
-    (
-        "start",
-        "find",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`find` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    (
-        "start",
-        "grip.mirror",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking",
-    ),
-    ("start", "grip.move", "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking"),
-    ("start", "grip.option", "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking"),
-    (
-        "start",
-        "grip.rotate",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking",
-    ),
-    (
-        "start",
-        "grip.scale",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`base` or `baseHandle` + `index` is required) instead of asking",
-    ),
-    ("start", "grip.stretch", "no prompts: starting it shows the raw `invalid parameters for` error (`handle` is required) instead of asking"),
-    (
-        "start",
-        "layer.apply",
-        "no prompts: starting it shows the raw `invalid parameters for` error (expected {create?, set?, delete?, current?}) instead of asking",
-    ),
-    ("start", "layer.delete", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "layer.new", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "layer.set", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "layerstate.delete", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "layerstate.rename", "no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking"),
-    ("start", "layerstate.restore", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "layout.copy", "no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking"),
-    ("start", "layout.delete", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    (
-        "start",
-        "layout.rename",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`from` is required in the Model tab) instead of asking",
-    ),
-    ("start", "lisp", "no prompts: starting it shows the raw `invalid parameters for` error (`code` is required) instead of asking"),
-    (
-        "start",
-        "lisp.entdel",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` (an object handle such as \"1A\") is required) instead of asking",
-    ),
-    (
-        "start",
-        "lisp.entmake",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`kind` (an entity) is required: invalid type: null, expected internally tagged enum EntityKind) instead of asking",
-    ),
-    (
-        "start",
-        "lisp.entmod",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` (an object handle such as \"1A\") is required) instead of asking",
-    ),
-    (
-        "start",
-        "lweight",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`lineweight` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "mspace", "a plain refusal is worded as `invalid parameters for` (** Command not allowed in Model Tab **)"),
-    (
-        "start",
-        "open",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`path` or `data` (base64) is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    (
-        "start",
-        "pdfbook",
-        "a plain refusal is worded as `invalid parameters for` (no closed polylines 297 mm high (sheet frames) in model space) (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "properties.set", "a plain refusal is worded as `invalid parameters for` (nothing selected)"),
-    ("start", "pspace", "a plain refusal is worded as `invalid parameters for` (** Command not allowed in Model Tab **)"),
-    (
-        "start",
-        "qsave",
-        "a plain refusal is worded as `invalid parameters for` (drawing has no file name yet; use saveas {path}) (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    (
-        "start",
-        "saveas",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`path` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    (
-        "start",
-        "style",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking (in a registry menu; the workbench opens a dialog for some of these, see the menu walk)",
-    ),
-    ("start", "style.current", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "style.delete", "no prompts: starting it shows the raw `invalid parameters for` error (`name` is required) instead of asking"),
-    ("start", "style.rename", "no prompts: starting it shows the raw `invalid parameters for` error (`from` is required) instead of asking"),
-    (
-        "start",
-        "table.cellstyle",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`style` (cell style name) is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.deletecol",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.deleterow",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    ("start", "table.formula", "no prompts: starting it shows the raw `invalid parameters for` error (`row` is required) instead of asking"),
-    (
-        "start",
-        "table.insertcol",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.insertrow",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.merge",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.set",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    (
-        "start",
-        "table.unmerge",
-        "no prompts: starting it shows the raw `invalid parameters for` error (`handle` of a table is required) instead of asking",
-    ),
-    ("start", "view.set", "no prompts: starting it shows the raw `invalid parameters for` error (`center` ([x, y]) is required) instead of asking"),
-    ("start", "viewport.set", "a plain refusal is worded as `invalid parameters for` (no viewport given (pass `handle` or select a viewport))"),
-    ("start", "vports.activate", "no prompts: starting it shows the raw `invalid parameters for` error (`index` is required) instead of asking"),
-    ("start", "wblock", "no prompts: starting it shows the raw `invalid parameters for` error (`path` is required) instead of asking"),
-    ("start-input", "audit", "an unusable answer is echoed with the raw `invalid parameters for` prefix (answer Yes or No)"),
-    ("start-input", "counttable", "an unusable answer is echoed with the raw `invalid parameters for` prefix (No block references in model space.)"),
-    (
-        "start-input",
-        "isodraft",
-        "an unusable answer is echoed with the raw `invalid parameters for` prefix (`plane` is left, top, right or orthographic)",
-    ),
-    (
-        "start-input",
-        "isoplane",
-        "an unusable answer is echoed with the raw `invalid parameters for` prefix (`plane` is left, top, right or orthographic)",
-    ),
-    (
-        "start-input",
-        "recover",
-        "an unusable answer is echoed with the raw `invalid parameters for` prefix (1: No such file or directory (os error 2))",
-    ),
-    (
-        "start-input",
-        "vports.2",
-        "an unusable answer is echoed with the raw `invalid parameters for` prefix (unknown arrangement `1` for 2 viewports)",
-    ),
-    (
-        "start-input",
-        "vports.3",
-        "an unusable answer is echoed with the raw `invalid parameters for` prefix (unknown arrangement `1` for 3 viewports)",
-    ),
-];
+pub const KNOWN_GAPS: &[(&str, &str, &str)] = &[];

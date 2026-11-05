@@ -398,6 +398,9 @@ pub fn error(e: &engine::EngineError) -> ErrorInfo {
     let (code, command, reason) = match e {
         E::UnknownCommand(c) => (ErrorCode::UnknownCommand, Some(c.clone()), None),
         E::Disabled(c, _) => (ErrorCode::Disabled, Some(c.clone()), None),
+        // The command cannot do it in this state (no comparison yet, nothing selected): like a
+        // disabled command, with the reason as the message.
+        E::Refused { cmd, .. } => (ErrorCode::Disabled, Some(cmd.clone()), None),
         E::BadParams { cmd, .. } => (ErrorCode::BadParams, Some(cmd.clone()), None),
         E::NoDocument => (ErrorCode::NoDocument, None, None),
         E::FileRead { cmd, code, .. } => (ErrorCode::Io, Some(cmd.clone()), code.clone()),

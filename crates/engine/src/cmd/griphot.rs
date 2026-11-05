@@ -55,9 +55,32 @@ pub(crate) struct GripEdit {
 
 /// The `GRIP` command's machine: select grips, then edit them.
 pub(crate) fn factory(s: &Session) -> Result<Box<dyn Interactive>> {
+    factory_in(s, GripMode::Stretch)
+}
+
+/// Typed GRIP.MOVE, GRIP.ROTATE, GRIP.SCALE, GRIP.MIRROR: select grips, then edit them in that
+/// mode (Space/Enter still cycles the modes).
+fn factory_in(s: &Session, mode: GripMode) -> Result<Box<dyn Interactive>> {
     let mut g = GripEdit::new(s, Vec::new())?;
     g.picking = true;
+    g.mode = mode;
     Ok(Box::new(g))
+}
+
+pub(crate) fn factory_move(s: &Session) -> Result<Box<dyn Interactive>> {
+    factory_in(s, GripMode::Move)
+}
+
+pub(crate) fn factory_rotate(s: &Session) -> Result<Box<dyn Interactive>> {
+    factory_in(s, GripMode::Rotate)
+}
+
+pub(crate) fn factory_scale(s: &Session) -> Result<Box<dyn Interactive>> {
+    factory_in(s, GripMode::Scale)
+}
+
+pub(crate) fn factory_mirror(s: &Session) -> Result<Box<dyn Interactive>> {
+    factory_in(s, GripMode::Mirror)
 }
 
 fn other(msg: &str) -> EngineError {

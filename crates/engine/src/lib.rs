@@ -58,8 +58,15 @@ pub enum EngineError {
     /// open). The message names the command as the person knows it, not by its id.
     #[error("{}", disabled_message(.0, .1))]
     Disabled(String, String),
-    #[error("invalid parameters for `{cmd}`: {msg}")]
+    /// The parameters of `cmd` are missing or unusable. A message that is already a sentence for
+    /// people ("No block references in model space.") is shown as it is; a technical one
+    /// ("`name` is required") names the command.
+    #[error("{}", bad_params_message(.cmd, .msg))]
     BadParams { cmd: String, msg: String },
+    /// `cmd` understood its parameters but cannot do it in this state of the session or drawing
+    /// ("Run COMPARE first.", "Nothing is selected."): a plain sentence, shown as it is.
+    #[error("{msg}")]
+    Refused { cmd: String, msg: String },
     #[error("No drawing is open: start a new drawing or open one first.")]
     NoDocument,
     /// Command `cmd` could not read a file: the reader's plain sentence and its stable `code`
@@ -72,6 +79,42 @@ pub enum EngineError {
     /// A command panicked; the guard kept the drawing as it was (a bug: please report it).
     #[error("internal error in `{0}` (the drawing was kept as it was): {1}")]
     Internal(String, String),
+}
+
+/// Whether `msg` reads as a sentence for people: a capital first letter and a final full stop,
+/// exclamation or question mark.
+pub(crate) fn is_sentence(msg: &str) -> bool {
+    let t = msg.trim();
+    t.chars().next().is_some_and(char::is_uppercase) && t.ends_with(['.', '!', '?'])
+}
+
+/// An engine message as a sentence: capital first letter, final full stop.
+pub(crate) fn as_sentence(msg: &str) -> String {
+    let t = msg.trim();
+    let mut c = t.chars();
+    let mut out = match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect::<String>(),
+        None => return "Invalid answer.".into(),
+    };
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
+fn bad_params_message(cmd: &str, msg: &str) -> String {
+    if is_sentence(msg) { msg.trim().to_string() } else { format!("invalid parameters for `{cmd}`: {msg}") }
+}
+
+impl EngineError {
+    /// What a running command's prompt shows when an answer is refused and the question is asked
+    /// again: the reason as a sentence, without the parameter-error prefix.
+    pub fn reprompt_message(&self) -> String {
+        match self {
+            EngineError::BadParams { msg, .. } => as_sentence(msg),
+            other => other.to_string(),
+        }
+    }
 }
 
 /// What a refused command tells the person: the command by its name, and why.
@@ -1193,9 +1236,12 @@ impl Session {
         let machine = spec.interactive.map(|factory| guard::Guarded::create(spec.id, factory, self)).transpose()?;
         match machine {
             Some(machine) => {
-                let st = self.state()?;
-                let before = st.doc.clone();
-                let selection_before = st.selection.clone();
+                // With no drawing open (OPEN or RECOVER typed after CLOSEALL; only commands
+                // enabled without a drawing get here) there is nothing to restore.
+                let (before, selection_before) = match self.state() {
+                    Ok(st) => (st.doc.clone(), st.selection.clone()),
+                    Err(_) => (Arc::new(Drawing::default()), Vec::new()),
+                };
                 // A transparent command run inside another one gets a record of its own (the
                 // settings or header variables it changes are not in the outer command's
                 // inputs); the outer command is then compared with the state after it.
@@ -1513,7 +1559,7 @@ impl Session {
                     st.selection = sel;
                     st.revision += 1;
                 }
-                self.echo(e.to_string());
+                self.echo(e.reprompt_message());
                 self.running = Some(run);
                 Ok(())
             }

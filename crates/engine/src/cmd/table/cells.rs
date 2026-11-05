@@ -20,9 +20,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("tablestyle.cellstyle", "Table Cell Style", run_cellstyle_def)
             .params(CELLSTYLE_PARAMS)
             .interactive(|s| Ok(Box::new(CellStyleM::new(s)))),
-        CommandSpec::new("table.cellstyle", "Set Table Cell Style", run_cellstyle_use)
+        CommandSpec::new("table.cellstyle", "Set Table Cell Style", run_cellstyle_use).interactive(|_| crate::ask::factory("table.cellstyle"))
             .params("{handle, style (cell style name; \"\" = by position), row?, col?, rows?, cols?} (rows without col: the row style)"),
-        CommandSpec::new("table.formula", "Insert Table Formula", run_formula).params(
+        CommandSpec::new("table.formula", "Insert Table Formula", run_formula).interactive(|_| crate::ask::factory("table.formula")).params(
             "{handle, row, col, function: sum|average|count|min|max|cell|equation, range?: \"A2:B5\" (default: the cells above), cell?: \"A1\", expression?: \"A1*2\"}",
         ),
         CommandSpec::new("table.recalc", "Recalculate Table Formulas", run_recalc).params("{handle?} (default: every table) → {changed}"),
@@ -398,7 +398,7 @@ fn run_recalc(s: &mut Session, p: &Value) -> Result<Value> {
 // ---------------------------------------------------------------- TABLEDIT
 
 /// The table and cell (row, col) under `p` in the current space.
-fn cell_under(s: &Session, p: Vec2) -> Option<(Handle, usize, usize)> {
+pub(super) fn cell_under(s: &Session, p: Vec2) -> Option<(Handle, usize, usize)> {
     let d = s.doc().ok()?;
     let space = d.space(&s.space())?;
     for e in space.iter() {

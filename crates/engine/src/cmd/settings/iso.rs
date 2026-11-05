@@ -83,7 +83,7 @@ impl Interactive for IsodraftM {
             Input::Cancel => return Ok(Step::Cancel),
             _ => return Ok(Step::Continue),
         };
-        let v = run_isodraft(s, &p)?;
+        let v = run_isodraft(s, &p).map_err(|_| EngineError::Other("Invalid option. Choose Orthographic, Left, Top or Right.".into()))?;
         if let Some(m) = v.get("message").and_then(Value::as_str) {
             s.echo(m.to_string());
         }
@@ -112,7 +112,7 @@ impl Interactive for IsoplaneM {
             _ => return Ok(Step::Continue),
         };
         // The JSON form reports the new plane itself.
-        run_isoplane(s, &p)?;
+        run_isoplane(s, &p).map_err(|_| EngineError::Other("Invalid option. Choose Left, Top or Right.".into()))?;
         Ok(Step::Done)
     }
 }

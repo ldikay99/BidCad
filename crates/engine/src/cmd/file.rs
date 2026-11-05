@@ -219,6 +219,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .enabled(always)
             .noundo(),
         CommandSpec::new("open", "Open...", run_open)
+            .interactive(|_| crate::ask::factory("open"))
             .menu(&["File", "Open..."])
             .key("Cmd+O")
             .params("{path} | {data: base64, name} → {index, entities?, warnings: what reading left out}")
@@ -228,11 +229,16 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("closeall", "Close All", run_closeall).menu(&["File", "Close All"]).enabled(always).noundo(),
         CommandSpec::new("qsave", "Save", run_qsave_reporting).menu(&["File", "Save"]).key("Cmd+S").alias(&["save"]).params("{path?}").noundo(),
         CommandSpec::new("saveas", "Save As...", run_saveas_reporting)
+            .interactive(|_| crate::ask::factory("saveas"))
             .menu(&["File", "Save As..."])
             .key("Cmd+Shift+S")
             .params("{path, version?: 2000|2004|2007|2010|2013|2018, binary?: bool}")
             .noundo(),
-        CommandSpec::new("document.switch", "Switch Drawing", run_switch).params("{index}").enabled(always).noundo(),
+        CommandSpec::new("document.switch", "Switch Drawing", run_switch)
+            .interactive(|_| crate::ask::factory("document.switch"))
+            .params("{index}")
+            .enabled(always)
+            .noundo(),
         CommandSpec::new("document.bytes", "Drawing as bytes", run_bytes)
             .params("{format?: dxf, version?: 2000…2018, binary?: bool} → {data: base64}")
             .noundo(),
@@ -555,7 +561,7 @@ fn saved(path: &str, bytes: usize) -> Value {
 fn run_save(s: &mut Session, p: &Value) -> Result<Value> {
     let path = match str_param(p, "path") {
         Some(p) => p.to_string(),
-        None => s.state()?.path.clone().ok_or_else(|| bad("qsave", "drawing has no file name yet; use saveas {path}"))?,
+        None => s.state()?.path.clone().ok_or_else(|| refused("qsave", "The drawing has no file name yet: save it with SAVEAS first."))?,
     };
     let n = save_to(s, &path)?;
     Ok(saved(&path, n))

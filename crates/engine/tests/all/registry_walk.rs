@@ -126,11 +126,24 @@ impl Fixture {
                 self.token("BLOCKDEF");
                 self.record(token, "insert", json!({"name": "B1", "at": [70, 0]}))
             }
+            // A reference to a dynamic block (the io tests' DOOR, with grips: Width's end grip is
+            // node 2): the drawing that has it is opened and becomes the active one, so an
+            // example naming it names no other fixture object.
+            "DYNREF" => {
+                self.session.open_drawing(crate::support::door_drawing(|src| src), "door", None);
+                self.record(token, "insert", json!({"name": "Door", "at": [100, 0]}))
+            }
             "GROUP" => {
                 let (a, b) = (self.tokens["LINE"].clone(), self.tokens["PLINE"].clone());
                 self.make("-group", json!({"option": "create", "name": "G1", "handles": [a, b]}));
                 self.tokens.insert(token.to_string(), "G1".into());
                 "G1".into()
+            }
+            // Multileaders with block content (block B1).
+            "MLB1" | "MLB2" => {
+                self.token("BLOCKDEF");
+                let x = if token == "MLB1" { 0 } else { 10 };
+                self.record(token, "mleader", json!({"points": [[x, 100], [x + 5, 105]], "block": "B1"}))
             }
             "MLINE2" => self.record(token, "mline", json!({"points": [[5, 35], [5, 45]]})),
             "MLEADER2" => self.record(token, "mleader", json!({"points": [[10, 50], [15, 55]], "text": "B"})),
@@ -796,9 +809,13 @@ fn coverage_markdown(w: &Walk) -> String {
     let _ = writeln!(o, "\n## Known gaps\n");
     let _ = writeln!(o, "Real defects found by the walk. Each is reported, not fixed, by the test that found it; the walk fails");
     let _ = writeln!(o, "when one stops happening, so the list only shrinks.\n");
-    let _ = writeln!(o, "| Check | Command | Symptom |\n|---|---|---|");
-    for (check, id, why) in KNOWN_GAPS {
-        let _ = writeln!(o, "| {check} | `{id}` | {} |", why.replace('|', "\\|"));
+    if KNOWN_GAPS.is_empty() {
+        let _ = writeln!(o, "None.");
+    } else {
+        let _ = writeln!(o, "| Check | Command | Symptom |\n|---|---|---|");
+        for (check, id, why) in KNOWN_GAPS {
+            let _ = writeln!(o, "| {check} | `{id}` | {} |", why.replace('|', "\\|"));
+        }
     }
     let _ = writeln!(o, "\n## Every command\n");
     let _ = writeln!(

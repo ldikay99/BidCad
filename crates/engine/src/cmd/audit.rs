@@ -152,7 +152,10 @@ fn write_audit_log(_: &Session, _: &crate::audit::Report) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_path(cmd: &str, path: &str) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| bad(cmd, format!("{path}: {e}")))
+    std::fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => bad(cmd, format!("Can't find the file \"{path}\".")),
+        _ => bad(cmd, format!("Can't read the file \"{path}\": {e}.")),
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -189,7 +192,7 @@ impl Interactive for Audit {
             Input::Keyword(k) | Input::Text(k) => match self.prompt(s).match_keyword(&k).as_deref() {
                 Some("Yes") => true,
                 Some(_) => false,
-                None => return Err(bad("audit", "answer Yes or No")),
+                None => return Err(EngineError::Other("Answer Yes or No.".into())),
             },
             _ => return Ok(Step::Continue),
         };

@@ -8,18 +8,6 @@ use bidcad_engine::geom::Vec2;
 use bidcad_engine::{Input, Session};
 use serde_json::{Value, json};
 
-/// DXF text from lines of `code value`.
-fn dxf(src: &str) -> String {
-    src.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let (code, value) = l.split_once(' ').unwrap_or((l, ""));
-            format!("{code}\n{value}\n")
-        })
-        .collect()
-}
-
 /// A session with DOOR (Width's end grip 9 shown in the Open state, the visibility grip 10) and
 /// a reference to it at (100, 0).
 fn session() -> (Session, Handle) {
@@ -28,15 +16,7 @@ fn session() -> (Session, Handle) {
 
 /// As [`session`], with the fixture's text changed by `edit` first.
 fn session_with(edit: impl Fn(String) -> String) -> (Session, Handle) {
-    let grip = "0 BLOCKLINEARGRIP\n5 68\n330 61\n100 AcDbEvalExpr\n90 9\n98 33\n99 232\n100 AcDbBlockElement\n300 End Grip\n98 33\n99 232\n1071 0\n";
-    let src = include_str!("../../../io/tests/data/dynblock_door.txt")
-        .replace("\r\n", "\n")
-        .replace("170 4\n91 0\n91 0\n", "170 4\n91 8\n91 9\n")
-        .replace("1030 0\n93 0\n170 0\n171 0\n100 AcDbBlockVisibilityParameter", "1030 0\n93 10\n170 0\n171 0\n100 AcDbBlockVisibilityParameter")
-        .replace("91 5\n93 32\n95 6\n360 67", "91 5\n93 32\n95 6\n360 67\n92 -1\n92 -1\n92 -1\n92 -1\n91 6\n93 32\n95 9\n360 68")
-        .replace("95 1\n333 63\n", "95 2\n333 63\n333 68\n")
-        .replace("0 BLOCKFLIPGRIP", &format!("{grip}0 BLOCKFLIPGRIP"));
-    let d = bidcad_io::read_dxf(dxf(&edit(src)).as_bytes()).unwrap();
+    let d = crate::support::door_drawing(edit);
     let mut s = Session::empty();
     s.open_drawing(d, "door", None);
     let r = s.execute("insert", &json!({ "name": "Door", "at": [100, 0] })).unwrap();

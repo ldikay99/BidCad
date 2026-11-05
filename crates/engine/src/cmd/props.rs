@@ -22,38 +22,38 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["ma", "painter"])
             .params("{source, targets?: [hex] (default: selection), properties?: [name] | {name: bool} (default: all; names: color, layer, linetype, ltscale, lineweight, transparency, thickness, plotStyle, dimension, text, hatch, polyline, viewport, table, multileader)} → {changed}")
             .interactive(|_| Ok(Box::new(matchprop::MatchPropM::new()))),
-        CommandSpec::new("color", "Color...", run_color).menu(&["Format", "Color..."]).alias(&["col", "colour"]).params("{color: \"ByLayer\" | \"red\" | 1..255 | \"r,g,b\"}"),
+        CommandSpec::new("color", "Color...", run_color).interactive(|_| crate::ask::factory("color")).menu(&["Format", "Color..."]).alias(&["col", "colour"]).params("{color: \"ByLayer\" | \"red\" | 1..255 | \"r,g,b\"}"),
         CommandSpec::new("linetype", "Linetype...", run_linetype).menu(&["Format", "Linetype..."]).alias(&["lt", "ltype"]).params("{current?: name, load?: name | \"*\" (with a file: comma-separated names, wildcards), names?: [name] (several at once, wildcards; → added, notFound), file?: path to a .lin file | text?: its contents, reload?: bool}"),
         CommandSpec::new("hatch.patterns", "Hatch Patterns", super::hatch::run_patterns)
             .params("{file?: path to a .pat file | text?: its contents, clear?: bool} → {standard: [{name, description, lines: [{angle, origin, delta, dashes}]}], user: [{name, description, families, lines}], added, warnings} (HATCH also takes patternFile | patternText)")
             .enabled(always)
             .noundo(),
         CommandSpec::new("-linetype", "Linetype", run_linetype).params("{current?, load?, names?, file? | text?, reload?} (as LINETYPE)").interactive(|_| Ok(Box::new(linfile::DashLinetype::new()))),
-        CommandSpec::new("lweight", "Lineweight...", run_lweight).menu(&["Format", "Lineweight..."]).alias(&["lw", "lineweight"]).params("{lineweight: mm | ByLayer}"),
+        CommandSpec::new("lweight", "Lineweight...", run_lweight).interactive(|_| crate::ask::factory("lweight")).menu(&["Format", "Lineweight..."]).alias(&["lw", "lineweight"]).params("{lineweight: mm | ByLayer}"),
         CommandSpec::new("ltscale", "Linetype Scale", run_ltscale).alias(&["lts"]).params("{scale}").interactive(|_| Ok(Box::new(LtscaleM))),
         CommandSpec::new("units", "Units...", run_units).menu(&["Format", "Units..."]).alias(&["un"]).params("{lunits?: 1..5, luprec?: 0..8, aunits?: 0..4, auprec?: 0..8, angbase?: degrees, angdir?: 0 | 1 (clockwise), insunits?: 0..24} → all of them (out-of-range values are refused)"),
         CommandSpec::new("limits", "Drawing Limits", run_limits)
             .menu(&["Format", "Drawing Limits"])
             .params("{min: [x,y], max: [x,y]}")
             .interactive(|_| crate::ask::factory("limits")),
-        CommandSpec::new("style", "Text Style...", run_style)
+        CommandSpec::new("style", "Text Style...", run_style).interactive(|_| crate::ask::factory("style"))
             .menu(&["Format", "Text Style..."])
             .alias(&["st"])
             .params("{name, font?, bigFont?, height?, widthFactor?, oblique? (degrees), backwards?, upsideDown?, vertical?, annotative?, current?} → styles"),
         CommandSpec::new("style.list", "List Text Styles", run_style_list).params("{} → text styles").noundo(),
-        CommandSpec::new("style.rename", "Rename Text Style", run_style_rename).params("{from, to}"),
-        CommandSpec::new("style.delete", "Delete Text Style", run_style_delete).params("{name} (not Standard, the current style or one in use)"),
-        CommandSpec::new("style.current", "Set Current Text Style", run_style_current).params("{name}"),
-        CommandSpec::new("dimstyle", "Dimension Style...", run_dimstyle)
+        CommandSpec::new("style.rename", "Rename Text Style", run_style_rename).interactive(|_| crate::ask::factory("style.rename")).params("{from, to}"),
+        CommandSpec::new("style.delete", "Delete Text Style", run_style_delete).interactive(|_| crate::ask::factory("style.delete")).params("{name} (not Standard, the current style or one in use)"),
+        CommandSpec::new("style.current", "Set Current Text Style", run_style_current).interactive(|_| crate::ask::factory("style.current")).params("{name}"),
+        CommandSpec::new("dimstyle", "Dimension Style...", run_dimstyle).interactive(|_| crate::ask::factory("dimstyle"))
             .menu(&["Format", "Dimension Style..."])
             .alias(&["d", "dst", "ddim"])
             .params("{name, current?, <style fields or DIM* variables, e.g. arrowSize / DIMASZ, DIMTSZ, DIMBLK, DIMTAD, DIMLUNIT…>} → styles"),
-        CommandSpec::new("dimstyle.dimension", "Dimension Style...", run_dimstyle).menu(&["Dimension", "Dimension Style..."]).params("same as `dimstyle`"),
+        CommandSpec::new("dimstyle.dimension", "Dimension Style...", run_dimstyle).interactive(|_| crate::ask::factory("dimstyle.dimension")).menu(&["Dimension", "Dimension Style..."]).params("same as `dimstyle`"),
         CommandSpec::new("dimstyle.list", "List Dimension Styles", run_dimstyle_list).params("{name?} → styles (with all variables for `name`)").noundo(),
-        CommandSpec::new("dimstyle.rename", "Rename Dimension Style", run_dimstyle_rename).params("{from, to}"),
-        CommandSpec::new("dimstyle.delete", "Delete Dimension Style", run_dimstyle_delete).params("{name} (not Standard, the current style or one in use)"),
-        CommandSpec::new("dimstyle.current", "Set Current Dimension Style", run_dimstyle_current).params("{name}"),
-        CommandSpec::new("dimstyle.override", "Dimension Style Override", dim_override)
+        CommandSpec::new("dimstyle.rename", "Rename Dimension Style", run_dimstyle_rename).interactive(|_| crate::ask::factory("dimstyle.rename")).params("{from, to}"),
+        CommandSpec::new("dimstyle.delete", "Delete Dimension Style", run_dimstyle_delete).interactive(|_| crate::ask::factory("dimstyle.delete")).params("{name} (not Standard, the current style or one in use)"),
+        CommandSpec::new("dimstyle.current", "Set Current Dimension Style", run_dimstyle_current).interactive(|_| crate::ask::factory("dimstyle.current")).params("{name}"),
+        CommandSpec::new("dimstyle.override", "Dimension Style Override", dim_override).interactive(super::annotate::override_machine)
             .params("{handles?, <style fields or DIM* variables: values>, clear?: bool} (per-dimension overrides)"),
         CommandSpec::new("tablestyle", "Table Style...", run_tablestyle)
             .menu(&["Format", "Table Style..."])
@@ -181,7 +181,7 @@ fn set_xy(p: &mut Vec3, v: &Value) {
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     if hs.is_empty() {
-        return Err(bad("properties.set", "nothing selected"));
+        return Err(refused("properties.set", "Nothing is selected: select the objects to change first."));
     }
     let color = p.get("color").map(|c| parse_color(c).ok_or_else(|| bad("properties.set", "bad colour"))).transpose()?;
     let transparency = p
@@ -459,7 +459,8 @@ fn set_text_look(t: &mut bidcad_doc::Text, p: &Value, justify: Option<(bidcad_do
 }
 
 fn run_color(s: &mut Session, p: &Value) -> Result<Value> {
-    let c = p.get("color").and_then(parse_color).ok_or_else(|| bad("color", "`color` is required"))?;
+    let v = p.get("color").filter(|v| !v.is_null()).ok_or_else(|| bad("color", "`color` is required"))?;
+    let c = parse_color(v).ok_or_else(|| bad("color", "Requires a color name, a number from 1 to 255, Red,Green,Blue, ByLayer or ByBlock."))?;
     let d = s.doc_mut()?;
     match c {
         Color::True(rgb) => {

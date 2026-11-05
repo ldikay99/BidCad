@@ -11,17 +11,17 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("grip.move", "Grip Stretch", run_grip_move).params(
+        CommandSpec::new("grip.move", "Grip Stretch", run_grip_move).interactive(super::griphot::factory_move).params(
             "{handle?, handles?, index, to} (stretch the grip) | {handles?, index, baseHandle?, to, mode: \"move\", copy?} (move about the grip)",
         ),
-        CommandSpec::new("grip.stretch", "Grip Stretch", run_grip_stretch).params(
+        CommandSpec::new("grip.stretch", "Grip Stretch", run_grip_stretch).interactive(super::griphot::factory).params(
             "{handle?, handles?, index, to} | {grips: [[handle, index], ...] (several hot grips), delta | to (+ base?), handles?, copy?}",
         ),
-        CommandSpec::new("grip.rotate", "Grip Rotate", run_grip_rotate).params("{handles?, base | baseHandle+index, angle (degrees) | to, copy?}"),
-        CommandSpec::new("grip.scale", "Grip Scale", run_grip_scale).params("{handles?, base | baseHandle+index, factor | to, copy?}"),
-        CommandSpec::new("grip.mirror", "Grip Mirror", run_grip_mirror)
+        CommandSpec::new("grip.rotate", "Grip Rotate", run_grip_rotate).interactive(super::griphot::factory_rotate).params("{handles?, base | baseHandle+index, angle (degrees) | to, copy?}"),
+        CommandSpec::new("grip.scale", "Grip Scale", run_grip_scale).interactive(super::griphot::factory_scale).params("{handles?, base | baseHandle+index, factor | to, copy?}"),
+        CommandSpec::new("grip.mirror", "Grip Mirror", run_grip_mirror).interactive(super::griphot::factory_mirror)
             .params("{handles?, base | baseHandle+index, to (second mirror point), copy?}"),
-        CommandSpec::new("grip.option", "Grip Option", run_grip_option).params(
+        CommandSpec::new("grip.option", "Grip Option", run_grip_option).interactive(super::griphot::factory).params(
             "{handle, index, option: addVertex|removeVertex|toArc|toLine|lengthen|radius, to? (point), value? (lengthen: length change; radius)}",
         ),
         CommandSpec::new("grip", "Grip Edit", run_grip)

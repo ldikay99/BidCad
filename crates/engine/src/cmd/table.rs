@@ -26,19 +26,24 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["tb"])
             .params("{at: [x,y], rows (data rows), cols? (default: the number of widths, else the longest row of cells), rowHeight?, colWidth?: width | [width per column] (also colWidths), cells?: [[text]], title?: text, header?: [text], mergeTitle?: bool (default true: the title row is one cell across the table, and stays so when columns are inserted or deleted)}")
             .interactive(|s| Ok(Box::new(TableM::new(s)))),
-        CommandSpec::new("table.set", "Set Table Cell", run_set)
+        CommandSpec::new("table.set", "Set Table Cell", run_set).interactive(|_| crate::ask::factory("table.set"))
             .params("{handle, row, col, text? (text starting with = is a formula), formula?: \"=Sum(A2:A5)\"}"),
-        CommandSpec::new("table.insertrow", "Insert Row", run_insert_row).params("{handle, row? (insert before; default: append), height?}"),
-        CommandSpec::new("table.deleterow", "Delete Row", run_delete_row).params("{handle, row}"),
-        CommandSpec::new("table.insertcol", "Insert Column", run_insert_col).params("{handle, col? (insert before; default: append), width?}"),
-        CommandSpec::new("table.deletecol", "Delete Column", run_delete_col).params("{handle, col}"),
-        CommandSpec::new("table.merge", "Merge Cells", run_merge).params("{handle, row, col, rows, cols}"),
-        CommandSpec::new("table.unmerge", "Unmerge Cells", run_unmerge).params("{handle, row, col}"),
+        CommandSpec::new("table.insertrow", "Insert Row", run_insert_row).interactive(|_| crate::ask::factory("table.insertrow")).params("{handle, row? (insert before; default: append), height?}"),
+        CommandSpec::new("table.deleterow", "Delete Row", run_delete_row).interactive(|_| crate::ask::factory("table.deleterow")).params("{handle, row}"),
+        CommandSpec::new("table.insertcol", "Insert Column", run_insert_col).interactive(|_| crate::ask::factory("table.insertcol")).params("{handle, col? (insert before; default: append), width?}"),
+        CommandSpec::new("table.deletecol", "Delete Column", run_delete_col).interactive(|_| crate::ask::factory("table.deletecol")).params("{handle, col}"),
+        CommandSpec::new("table.merge", "Merge Cells", run_merge).interactive(|_| crate::ask::factory("table.merge")).params("{handle, row, col, rows, cols}"),
+        CommandSpec::new("table.unmerge", "Unmerge Cells", run_unmerge).interactive(|_| crate::ask::factory("table.unmerge")).params("{handle, row, col}"),
     ]
     .into_iter()
     .chain(cells::specs())
     .chain(breaks::specs())
     .collect()
+}
+
+/// The table and cell (row, col) under `p` in the current space.
+pub(crate) fn cell_under(s: &Session, p: Vec2) -> Option<(Handle, usize, usize)> {
+    cells::cell_under(s, p)
 }
 
 fn usize_param(p: &Value, key: &str) -> Option<usize> {
