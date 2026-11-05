@@ -106,7 +106,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [ ] P5.9 Registry-walking command parity test — `test-engineer` (sonnet)
 
 ## Phase 6 — Files, output, fonts, offline
-- [ ] P6.1 In-browser DXF/SVG/PDF/PNG in export worker — `file-formats-engineer` (opus)
+- [x] P6.1 In-browser DXF/SVG/PDF/PNG in export worker — `file-formats-engineer` (opus) · done 2026-11-05 · follow-ups: export timings on a quiet machine into perf budgets; EXPORT version/binary params and real MIME types in the engine; xrefs/plotter configs not passed to the export worker
 - [ ] P6.2 DWG via server conversion — `file-formats-engineer` (opus) + `backend-engineer` (sonnet)
 - [ ] P6.3 Print + plot styles (CTB/STB readers) — `file-formats-engineer` (opus)
 - [ ] P6.4 Local fonts, user font upload, SHX reader — `file-formats-engineer` (opus)

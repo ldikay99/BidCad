@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 03:59 -05 — Merge P6.1 export worker; gate green; push
+- **What:** P6.1 (831b0a0): second instance of the engine worker (role 'export') renders DXF (any version, ASCII/binary), SVG, PDF and PNG from a transferred snapshot, with progress, cancel and a 30 s idle shutdown; EngineClient.exportDrawing returns the blob plus the equivalent cmd.execute call for AI parity; File > Export… dialog; typed EXPORT/EXPORTPDF/PLOT/PRINT/PREVIEW and Ctrl+P open it; non-drawing deliveries are downloaded instead of overwriting the drawing's file. No -Oz module (reuses the main module; plan §5.1 updated). Q.19 merge conflict in docs/performance.md resolved by keeping both sections. Dispatched Q.19 (7) JS size win-back and P5.7 Page Setup / Plot / Plot Style managers.
+- **Files:** see commits
+- **Agents / models:** file-formats-engineer (opus) P6.1; performance-engineer (sonnet) and frontend-engineer (sonnet) running
+- **Tests / gate:** green 03:43-03:59 (load 5-9): nextest 2176/2176, Vitest i18n 63, ui-kit 389, engine-client 56, workbench 941, web 41, size budgets PASS but at the limit (initial JS gzip 278.7/280 KB, total 440.0/440 KB), Playwright chromium 213 passed / 28 skipped. Log ~/.cache/bidcad/logs/gate-20261105-034323.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** P6.1 worktree and branch removed.
+- **Next:** Merge the JS size win-back first (budget headroom), then P5.7 dialogs; P6.3 print + plot styles; Q.19 follow-ups.
+
 ### 2026-11-05 03:43 -05 — Merge W4, W5, Q.8, Q.19; three-browser gate green; push
 - **What:** W5 (5bdc690): file.* read error codes reach the UI (ErrorInfo.reason), rollback on any failed undoable command, NEW with paper/landscape, SYSVARS message, Alt+N/Alt+W at the source, fallback prompts moved into their specs, GETVAR prompt, F5 echo, hatch pattern lines, preview text islands. Q.8 (d70f722): three English samples on the Start page (lazy DXF, small WebP previews), seven-step 'Your first drawing' tour completed from real actions, idle command hints, Help > Getting Started, first-run offer once. W4 (aaa123c): Canvas 2D fallback when the worker has no GPU context (Playwright WebKit on Linux) and a clear message when nothing can draw; middle-button pan ends exactly under the pointer. Q.19 (5da7341): display list kept as per-chunk parts grouped into GPU pieces; an edit rebuilds only changed chunks (LINE on 230k entities 475 -> 5.9 ms); new zoom bands built in 8 ms slices (longest worker task 594 -> 0 ms); budgets tightened to 32 ms and 50 ms (e49e9bc). Orchestrator fixes: xtask layers allows browser bindings in render-gpu as plan §4.1 permits (a14842a), samples listed in docs/assets.md (d517b13), deterministic piece test (c6316ab), Firefox-safe submenu helper in e2e (d799a51), engine-client startup test margins (bf5db7a), unused e2e import (deec078). Owner note: freed resources at 01:53 (stopped a gate, cleared 3.3 GB of swap with the owner's permission).
 - **Files:** see commits
