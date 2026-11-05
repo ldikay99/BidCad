@@ -390,6 +390,7 @@ test("Print… makes a print-ready PDF and opens a tab to print it where the bro
 
 test("Print… asks the browser's PDF frame to print where there is a viewer, and falls back to a tab when the frame cannot", async ({
   page,
+  browserName,
 }) => {
   test.setTimeout(240_000);
   await spyOnPrinting(page, true);
@@ -398,6 +399,12 @@ test("Print… asks the browser's PDF frame to print where there is a viewer, an
   await typeCommand(page, "plot");
   const plot = await dialogNamed(page, "Plot");
   await plot.getByRole("button", { name: "Print…" }).click();
+  if (browserName === "webkit") {
+    // WebKit cannot print a PDF from a frame: the tab is opened in the click itself, so no frame is used.
+    await expect.poll(async () => (await printed(page)).tabs.length, { timeout: PLOT_TIMEOUT_MS }).toBe(1);
+    expect((await printed(page)).frames).toEqual([]);
+    return;
+  }
   // A hidden same-origin frame holds the PDF.
   await expect.poll(async () => (await printed(page)).frames.length, { timeout: PLOT_TIMEOUT_MS }).toBe(1);
   const record = await printed(page);
