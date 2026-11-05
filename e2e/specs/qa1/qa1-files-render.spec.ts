@@ -3,7 +3,6 @@
 // issue is fixed (QA1_RUN_FIXME=1 runs the tracked ones for real; they must fail until then).
 import { expect, type Page, test } from "@playwright/test";
 import { canvas, screenPoint } from "../../support/canvas.ts";
-import { bug } from "../../support/qa1.ts";
 import { entities, history, openWorkbench, typeCommand } from "../../support/workbench.ts";
 
 /** The engine's view as the overlays carry it: centre, drawing units per pixel, canvas size. */
