@@ -148,6 +148,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "Fit Points": t("Fit Points"),
     Fix: t("Fix"),
     "Flatten Objects": t("Flatten Objects"),
+    Fonts: t("Fonts"),
     "Fonts...": t("Fonts..."),
     Format: t("Format"),
     Freehand: t("Freehand"),
