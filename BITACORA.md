@@ -18,6 +18,15 @@
 
 ## 2026-11-05
 
+### 2026-11-05 05:17 -05 — Merge P5.7 Page Setup / Plot / Plot Style dialogs; gate green; push
+- **What:** P5.7 (bc6490d): Page Setup Manager (per-layout setup: plotter, paper, orientation, margins, centre, fit or unit-aware ratio, plot style table, lineweights, transparency; Copy to <layout>), Plot dialog (PDF/PNG/SVG through the export worker, live throttled thumbnail, full-size preview, progress/cancel/run in background, Apply to layout), Plot Style Table manager (fully editable via stylesmanager; pen colours through the ui-kit colour picker), QA1-003 PLOT/EXPORTPDF/PAGESETUP/STYLESMANAGER specs live, typed dialog commands work before the registry arrives. Engine gaps forwarded to the running P6.3 agent (named page setups, upside-down/rotation, plot style in one-off plots, stylesmanager not touching the drawing, lists from any space, plotArea values). Dispatched UI follow-ups (lazy colour picker + tree-shakable ui-kit, first-run Start page, dead export plot mode, Layers grid focus).
+- **Files:** see commits
+- **Agents / models:** frontend-engineer (sonnet) P5.7; file-formats-engineer (opus) P6.3 and frontend-engineer (sonnet) UI follow-ups running
+- **Tests / gate:** green 04:52-05:17 (load 8-9): Rust skipped (unchanged), Vitest i18n 63, ui-kit 389, engine-client 56, workbench 1007, web 45, size budgets PASS (initial 233.2/247.1 KB, total 391.8/400.4 KB), Playwright chromium 223 passed / 24 skipped. Log ~/.cache/bidcad/logs/gate-20261105-045201.log
+- **Commit / push:** pushed main to origin
+- **Cleanup:** P5.7 worktree and branch removed.
+- **Next:** Merge P6.3 and the UI follow-ups; three-browser gate; then Phase 7 backend planning or P9 alpha features.
+
 ### 2026-11-05 04:45 -05 — Merge JS size win-back; gate green; push
 - **What:** Q.19 (7) (b0c5cc5): the standalone shell renders the workbench page directly at '/' and loads the router/query/404 chunk only for other paths; React Compiler limited to hot UI (palettes, canvas, command line, status bar, tabs, tool sets, shared controls) and skipped for on-demand code (dialogs, tour, menus, colour picker, prompts) via apps/web/vite/compiler.ts; context-menu list in its own idle-preloaded chunk; perf/sizes.ts gains a route row. Initial JS gzip 278.7 -> 232.9 KB, total 440.0 -> 375.3 KB; budgets tightened ~6 % above (initial <= 247.1, total <= 400.4). Dispatched P6.3 print + plot styles (file-formats-engineer, opus).
 - **Files:** see commits
