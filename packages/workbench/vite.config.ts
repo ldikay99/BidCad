@@ -70,6 +70,10 @@ export default defineConfig(({ mode }) => ({
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.{ts,tsx}"],
+          // A test may chain several 15 s waits on the real engine; on a busy shared machine the 15 s default for a
+          // whole browser test is too short (same allowance as engine-client's browser tests).
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
           setupFiles: ["./test/setup.browser.ts"],
           browser: {
             enabled: true,
