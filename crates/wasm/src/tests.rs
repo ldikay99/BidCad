@@ -609,6 +609,45 @@ fn navigation_keeps_the_point_under_the_cursor_and_redraws_each_step() {
     assert_eq!(view(&mut f).center, v4.center);
 }
 
+/// QA1-022: a middle-button drag keeps the grabbed drawing point under the pointer for the whole
+/// drag and at the release, even when the main thread coalesced the last moves away (the release
+/// then carries the only copy of the final position), at any pixel ratio and zoom.
+#[test]
+fn a_middle_drag_keeps_the_grabbed_point_under_the_pointer_to_the_release() {
+    for dpr in [1.0, 1.25, 2.0] {
+        for height in [0.01, 60.0, 2.5e6] {
+            let mut f = Facade::default();
+            ok(&mut f, Request::InputResize(p::ResizeEvent { width: 801.5, height: 603.25, dpr }));
+            ok(&mut f, Request::ViewSet(p::ViewSetParams { center: p::Point::new(1234.5, -987.25), height }));
+            let at = |v: &p::View, x: f64, y: f64, grab: (f64, f64), what: &str| {
+                let now = under(v, x, y);
+                let tol = 1e-9 * height.max(1.0);
+                assert!((now.0 - grab.0).abs() < tol && (now.1 - grab.1).abs() < tol, "dpr {dpr} height {height} {what}: {grab:?} {now:?}");
+            };
+            let grab = under(&view(&mut f), 210.25, 330.5);
+            ok(&mut f, timed(p::PointerKind::Down, 210.25, 330.5, 1, 1000.0));
+            // Fractional steps, the way a pointer at a fractional pixel ratio reports them.
+            let steps = [(230.75, 321.5), (262.5, 310.25), (301.0, 297.75)];
+            for (i, (x, y)) in steps.into_iter().enumerate() {
+                ok(&mut f, timed(p::PointerKind::Move, x, y, -1, 1016.0 + 16.0 * i as f64));
+                at(&view(&mut f), x, y, grab, "during the drag");
+            }
+            // Two more moves never reached the engine; the release is further on.
+            ok(&mut f, timed(p::PointerKind::Up, 352.5, 271.0, 1, 1100.0));
+            at(&view(&mut f), 352.5, 271.0, grab, "after the release");
+            // The pan is over: moving now does not pan.
+            let rest = view(&mut f);
+            ok(&mut f, timed(p::PointerKind::Move, 500.0, 100.0, -1, 1200.0));
+            assert_eq!(view(&mut f).center, rest.center);
+            // A pan that leaves the canvas follows the pointer to the edge.
+            let grab = under(&rest, 400.0, 300.0);
+            ok(&mut f, timed(p::PointerKind::Down, 400.0, 300.0, 1, 9000.0));
+            ok(&mut f, timed(p::PointerKind::Leave, 801.5, 250.0, -1, 9016.0));
+            at(&view(&mut f), 801.5, 250.0, grab, "after leaving");
+        }
+    }
+}
+
 #[test]
 fn selection_entities_and_tables_queries() {
     let mut f = Facade::default();

@@ -1,4 +1,4 @@
-import type { StartupPhase } from "@bidcad/engine-client";
+import type { GpuStatus, StartupPhase } from "@bidcad/engine-client";
 import { Button } from "@bidcad/ui-kit";
 import { useEffect, useState } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
@@ -10,12 +10,58 @@ export const SLOW_STARTUP_MS = 8_000;
 /** The startup phases a person is told about, in order (the others are too short to name). */
 const STEPS: readonly StartupPhase[] = ["worker", "wasm", "engine", "journal"];
 
+/** The renderer's connection as the canvas shows it. */
+export interface CanvasGpu {
+  /** The last reported state (`null` before the renderer reported one). */
+  state: GpuStatus["state"] | null;
+  /** What draws once ready: `webgpu`, `webgl2` or `canvas2d` (the fallback without a GPU context). */
+  backend: string | null;
+  /** Connecting failed and nothing has drawn since (the renderer keeps retrying). */
+  failed: boolean;
+}
+
+const NO_GPU: CanvasGpu = { state: null, backend: null, failed: false };
+
+/**
+ * The renderer's connection of the running engine (it reports `ready`, `lost`, `failed`, …); reset
+ * while an engine starts or restarts. A failure stays reported through the retries that follow it
+ * until something draws.
+ */
+export function useCanvasGpu(): CanvasGpu {
+  const session = useEngineSession();
+  const status = useEngineState((s) => s.status);
+  const [gpu, setGpu] = useState<CanvasGpu>(NO_GPU);
+  useEffect(() => {
+    const engine = session.engine;
+    setGpu(NO_GPU);
+    if (engine === null || status !== "ready") return;
+    const apply = (g: GpuStatus | null) => {
+      if (g === null) return;
+      setGpu((was) => ({
+        state: g.state,
+        backend: g.state === "ready" ? (g.backend ?? null) : was.backend,
+        failed: g.state === "failed" || (was.failed && g.state !== "ready"),
+      }));
+    };
+    apply(engine.gpu);
+    return engine.onGpu(apply);
+  }, [session, status]);
+  return gpu;
+}
+
 /**
  * What the canvas shows while the engine is not ready: the startup phase (and, when it takes long, that
  * the machine is probably busy), the recovery after a crash, or why the engine could not start with a
- * Retry button. Never a blank canvas.
+ * Retry button. Once it is ready, a canvas that cannot draw (`canvasFailed`: no GPU context and no 2D
+ * fallback, or a browser that cannot hand the canvas to the engine) says so. Never a blank canvas.
  */
-export function EngineStatus({ slowAfterMs = SLOW_STARTUP_MS }: { slowAfterMs?: number }) {
+export function EngineStatus({
+  slowAfterMs = SLOW_STARTUP_MS,
+  canvasFailed = false,
+}: {
+  slowAfterMs?: number;
+  canvasFailed?: boolean;
+}) {
   const { t } = useI18n();
   const session = useEngineSession();
   const status = useEngineState((s) => s.status);
@@ -31,7 +77,8 @@ export function EngineStatus({ slowAfterMs = SLOW_STARTUP_MS }: { slowAfterMs?: 
     return () => clearTimeout(timer);
   }, [starting, slowAfterMs]);
 
-  if (status === "ready") return null;
+  if (status === "ready" && !canvasFailed) return null;
+  const blank = status === "ready";
 
   const phases: Partial<Record<StartupPhase, string>> = {
     worker: t("Loading the engine"),
@@ -46,6 +93,7 @@ export function EngineStatus({ slowAfterMs = SLOW_STARTUP_MS }: { slowAfterMs?: 
     <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
       <div
         data-testid="engine-status"
+        data-reason={blank ? "canvas" : status}
         className="pointer-events-auto flex max-w-[min(480px,100%)] flex-col items-center gap-2 rounded-bc border border-field-border bg-chrome-alt px-4 py-3 text-center text-text-dim"
       >
         <output className="flex flex-col items-center gap-1">
@@ -67,6 +115,16 @@ export function EngineStatus({ slowAfterMs = SLOW_STARTUP_MS }: { slowAfterMs?: 
             <span className="text-lg text-text">{t("The drawing engine could not start.")}</span>
           ) : null}
           {status === "failed" && failure !== null ? <span className="block text-ui">{failure}</span> : null}
+          {blank ? (
+            <span className="text-lg text-text">{t("This browser cannot draw the canvas.")}</span>
+          ) : null}
+          {blank ? (
+            <span className="text-ui">
+              {t(
+                "Your drawing is safe and every command still works. Update the browser, or open the drawing in another one.",
+              )}
+            </span>
+          ) : null}
         </output>
         {status === "failed" ? (
           <Button variant="primary" onClick={() => session.retry()}>

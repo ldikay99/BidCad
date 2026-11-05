@@ -29,7 +29,8 @@ async function lumaAt(page: Page, points: ReadonlyArray<readonly [number, number
     const p = await screenPoint(page, x, y);
     at.push([Math.round(p.x - box.x), Math.round(p.y - box.y)]);
   }
-  const png = await canvas(page).screenshot();
+  // CSS scale: the points are CSS pixels (WebKit runs at a device pixel ratio of 2).
+  const png = await canvas(page).screenshot({ scale: "css" });
   return await page.evaluate(
     async ({ base64, at }) => {
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -73,10 +74,14 @@ async function drawnPixels(page: Page): Promise<number> {
 }
 
 test("QA1-001 the canvas draws the drawing in every browser", async ({ page, browserName }) => {
-  // WebKit (Playwright build): OffscreenCanvas WebGL is unavailable in workers; the canvas stays blank with
-  // no fallback and no message. The test runs (and passes) on Chromium and Firefox as a guard.
-  test.fixme(browserName === "webkit" && process.env.QA1_RUN_FIXME !== "1", "QA1-001 blank canvas in WebKit");
+  // WebKit (Playwright build on Linux) offers neither WebGPU nor WebGL in workers: the renderer falls back
+  // to the canvas's 2D context there instead of leaving it blank.
   await openWorkbench(page);
+  const host = page.getByTestId("canvas-host");
+  await expect(host).toHaveAttribute("data-gpu", "ready");
+  if (browserName === "webkit")
+    await expect(host).toHaveAttribute("data-gpu-backend", /^(webgpu|webgl2|canvas2d)$/);
+  await expect(page.getByTestId("engine-status")).toHaveCount(0);
   await typeCommand(page, "circle 0,0 5");
   await expect.poll(() => entities(page)).toBe(1);
   // Extents then a third of that: the circle's ring lies well inside the middle of the canvas.
@@ -84,6 +89,79 @@ test("QA1-001 the canvas draws the drawing in every browser", async ({ page, bro
   await typeCommand(page, "zoom 0.3x");
   await expect.poll(() => drawnPixels(page)).toBeGreaterThan(100);
 });
+
+/** The brightest pixel (luma 0–255) within `r` CSS pixels of each page position, from one canvas screenshot. */
+async function brightestNear(
+  page: Page,
+  points: ReadonlyArray<{ x: number; y: number }>,
+  r = 2,
+): Promise<number[]> {
+  const box = await canvas(page).boundingBox();
+  if (box === null) throw new Error("the canvas is not visible");
+  const png = await canvas(page).screenshot({ scale: "css" });
+  return await page.evaluate(
+    async ({ base64, at, r }) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const scratch = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = scratch.getContext("2d");
+      if (ctx === null) return at.map(() => -1);
+      ctx.drawImage(bitmap, 0, 0);
+      return at.map(([x, y]) => {
+        const d = ctx.getImageData(Math.round(x ?? 0) - r, Math.round(y ?? 0) - r, 2 * r + 1, 2 * r + 1).data;
+        let best = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          best = Math.max(best, 0.299 * (d[i] ?? 0) + 0.587 * (d[i + 1] ?? 0) + 0.114 * (d[i + 2] ?? 0));
+        }
+        return best;
+      });
+    },
+    { base64: png.toString("base64"), at: points.map((p) => [p.x - box.x, p.y - box.y]), r },
+  );
+}
+
+for (const dpr of [1, 1.25, 2]) {
+  test.describe(`at a device pixel ratio of ${dpr}`, () => {
+    test.use({ deviceScaleFactor: dpr });
+
+    test("QA1-022 a middle-button drag keeps the grabbed drawing point under the pointer", async ({
+      page,
+    }) => {
+      await openWorkbench(page);
+      await typeCommand(page, "circle 0,0 5");
+      await expect.poll(() => entities(page)).toBe(1);
+      const overlays = page.getByTestId("canvas-overlays");
+      // Each zoom must reach the overlays before the next step reads the view.
+      for (const zoom of ["zoom e", "zoom 0.5x"]) {
+        const was = await overlays.getAttribute("data-view");
+        await typeCommand(page, zoom);
+        await expect(overlays).not.toHaveAttribute("data-view", was ?? "");
+      }
+      const before = await overlays.getAttribute("data-view");
+      // Grab the circle's rightmost point and drag it in a few quick steps (moves the main thread
+      // coalesces), then release: the point must end exactly under the pointer.
+      const grab = await screenPoint(page, 5, 0);
+      const to = { x: grab.x + 137.5, y: grab.y + 61.25 };
+      await page.mouse.move(grab.x, grab.y, { steps: 2 });
+      await page.mouse.down({ button: "middle" });
+      await page.mouse.move(to.x, to.y, { steps: 5 });
+      await page.mouse.up({ button: "middle" });
+      await expect(overlays).not.toHaveAttribute("data-view", before ?? "");
+      await expect
+        .poll(async () => {
+          const p = await screenPoint(page, 5, 0);
+          return Math.hypot(p.x - to.x, p.y - to.y);
+        })
+        .toBeLessThan(1);
+      // The pixels agree: the ring is drawn under the release point (the pointer moves away first so the
+      // crosshair is not what is seen there).
+      const box = await canvas(page).boundingBox();
+      if (box === null) throw new Error("the canvas is not visible");
+      await page.mouse.move(box.x + 8, box.y + box.height - 8, { steps: 2 });
+      await expect.poll(async () => (await brightestNear(page, [to]))[0] ?? 0).toBeGreaterThan(100);
+    });
+  });
+}
 
 const DXF_HEADER = ["0", "SECTION", "2", "ENTITIES"];
 const DXF_FOOTER = ["0", "ENDSEC", "0", "EOF", ""];

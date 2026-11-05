@@ -590,6 +590,19 @@ impl<R: Renderer> Facade<R> {
         Ok(())
     }
 
+    /// A middle-button pan in progress follows the pointer to CSS pixel (`x`, `y`): the drawing
+    /// point grabbed at the press stays under it. The cursor becomes the point under the pointer
+    /// in the new view. Nothing happens without a pan.
+    fn pan_to(&mut self, x: f64, y: f64) -> Fallible<()> {
+        let Some((px0, py0)) = self.pan else { return Ok(()) };
+        if x != px0 || y != py0 {
+            self.pan_by(x - px0, y - py0)?;
+        }
+        self.pan = Some((x, y));
+        self.session.cursor = self.to_world(x, y)?;
+        Ok(())
+    }
+
     // ---------------- input ----------------
 
     /// The point a click at `world` gives, with the snap that produced it, at a point prompt.
@@ -712,14 +725,15 @@ impl<R: Renderer> Facade<R> {
         self.session.touch_pointer = e.pointer == Some(p::PointerType::Touch);
         match e.kind {
             p::PointerKind::Leave => {
+                // A pan that leaves the canvas follows the pointer to where it left.
+                self.pan_to(x, y)?;
                 self.pan = None;
                 self.renderer.overlay(&self.session, &Overlay::default());
                 return Ok(());
             }
             p::PointerKind::Move => {
-                if let Some((px0, py0)) = self.pan {
-                    self.pan_by(x - px0, y - py0)?;
-                    self.pan = Some((x, y));
+                if self.pan.is_some() {
+                    self.pan_to(x, y)?;
                     return Ok(());
                 }
             }
@@ -777,6 +791,9 @@ impl<R: Renderer> Facade<R> {
             },
             p::PointerKind::Up => {
                 if e.button == 1 {
+                    // The release carries the last position: the moves before it may have been
+                    // coalesced away on the main thread (QA1-022: the pan lagged by that step).
+                    self.pan_to(x, y)?;
                     self.pan = None;
                     return Ok(());
                 }

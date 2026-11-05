@@ -100,3 +100,46 @@ describe("engine startup status", () => {
     expect(screen.queryByText(/your work was restored/)).toBeNull();
   });
 });
+
+describe("canvas that cannot draw (QA1-001)", () => {
+  it("says so when no GPU context and no 2D fallback could be made, until something draws", async () => {
+    const engine = workbenchEngine();
+    render(<BidCadWorkbench locale="en" engine={() => engine} />);
+    await waitFor(() => expect(host().dataset.engine).toBe("ready"));
+    act(() => engine.emitGpu({ state: "connecting" }));
+    expect(screen.queryByTestId("engine-status")).toBeNull();
+    act(() => engine.emitGpu({ state: "failed", message: "no GPU adapter: none" }));
+    expect(await screen.findByText("This browser cannot draw the canvas.")).toBeTruthy();
+    expect(screen.getByText(/Your drawing is safe and every command still works/)).toBeTruthy();
+    expect(screen.getByTestId("engine-status").dataset.reason).toBe("canvas");
+    // The raw renderer error is not shown, and the retries that follow keep the message up.
+    expect(screen.queryByText(/no GPU adapter/)).toBeNull();
+    act(() => engine.emitGpu({ state: "connecting" }));
+    expect(screen.getByText("This browser cannot draw the canvas.")).toBeTruthy();
+    expect(host().dataset.gpu).toBe("connecting");
+    act(() => engine.emitGpu({ state: "ready", backend: "canvas2d", adapter: "Canvas 2D", samples: 1 }));
+    await waitFor(() => expect(screen.queryByTestId("engine-status")).toBeNull());
+    expect(host().dataset.gpu).toBe("ready");
+    expect(host().dataset.gpuBackend).toBe("canvas2d");
+  });
+
+  it("says so when the browser cannot hand the canvas to the engine", async () => {
+    const engine = workbenchEngine();
+    renderStatusCanvasFailed(engine);
+    expect(await screen.findByText("This browser cannot draw the canvas.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+function renderStatusCanvasFailed(engine: FakeEngine) {
+  const local = createLocalHost();
+  render(
+    <BidCadScope locale="en">
+      <HostProvider value={local}>
+        <EngineProvider host={local} factory={() => engine}>
+          <EngineStatus canvasFailed />
+        </EngineProvider>
+      </HostProvider>
+    </BidCadScope>,
+  );
+}

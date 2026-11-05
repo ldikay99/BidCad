@@ -47,7 +47,9 @@ describe("typed calls", () => {
     expectTypeOf<ExtParamsOf<"vfs.put">>().toEqualTypeOf<{ path: string }>();
     expectTypeOf<ExtParamsOf<"fonts.register">>().toEqualTypeOf<{ name: string; aliases: Array<string> }>();
     expectTypeOf<ExtCallArgs<"registry.fonts">[0]>().toEqualTypeOf<undefined>();
-    expectTypeOf<CanvasOptions["gpu"]>().toEqualTypeOf<"auto" | "webgpu" | "webgl" | undefined>();
+    expectTypeOf<CanvasOptions["gpu"]>().toEqualTypeOf<
+      "auto" | "webgpu" | "webgl" | "canvas2d" | undefined
+    >();
     expectTypeOf<CanvasOptions["msaa"]>().toEqualTypeOf<1 | 4 | undefined>();
   });
 });

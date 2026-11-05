@@ -17,6 +17,13 @@ thiserror = { workspace = true }
 # the renderer only runs in the engine worker; native tests cover the pure mesh code.
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
 
+# The Canvas 2D fallback (`canvas2d`) draws into the same OffscreenCanvas; the versions are the
+# ones wgpu already brings in on wasm32 (the wasm-bindgen pin must equal the installed CLI).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+js-sys = "0.3.106"
+web-sys = { version = "0.3.106", features = ["CanvasWindingRule", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "Path2d"] }
+
 [dev-dependencies]
 # Validates the shader for WebGPU and translates it to GLSL ES 3.0 (the WebGL2 path).
 naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }

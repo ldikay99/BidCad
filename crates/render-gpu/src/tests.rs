@@ -430,6 +430,138 @@ fn crosshair_hides_the_pick_box_gap() {
     assert_eq!(overlay::pickbox_half(3.0), Some(4.5));
 }
 
+// ---------------- canvas 2d fallback ----------------
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+fn area2(t: &[[f32; 2]]) -> f32 {
+    let [a, b, c] = [t[0], t[1], t[2]];
+    (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+}
+
+#[test]
+fn canvas2d_plan_joins_polylines_and_groups_by_colour() {
+    use crate::canvas2d::plan;
+    let mut m = MeshData::default();
+    // A two-segment red polyline, a green segment between, then a third red segment that
+    // continues the polyline: one red subpath of four points.
+    m.line([0.0, 0.0], [1.0, 0.0], RED);
+    m.line([5.0, 5.0], [6.0, 5.0], GREEN);
+    m.line([1.0, 0.0], [1.0, 1.0], RED);
+    m.line([1.0, 1.0], [0.0, 1.0], RED);
+    // A separate red segment: a new subpath.
+    m.line([9.0, 9.0], [9.0, 8.0], RED);
+    // Wide polyline (dash runs on) and a separate wide line sharing its end (a new subpath).
+    m.wide_polyline(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]], RED, 2.0);
+    m.wide([2.0, 2.0], [3.0, 3.0], RED, 2.0, 0.0);
+    m.wide([0.0, 0.0], [1.0, 0.0], RED, 4.0, 0.0);
+    // A point marker.
+    m.wide([7.0, 7.0], [7.0, 7.0], GREEN, POINT_SIZE, 0.0);
+    let g = plan(&m);
+    assert_eq!(g.len(), 1);
+    let g = &g[0];
+    assert_eq!(g.lines.len(), 2);
+    assert_eq!(g.lines[0].color, RED, "colours in order of first appearance");
+    let red: Vec<_> = g.lines[0].shape.subpaths().collect();
+    assert_eq!(red, vec![&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]][..], &[[9.0, 9.0], [9.0, 8.0]][..]]);
+    assert_eq!(g.wide.len(), 2, "one stroke per colour and width");
+    let w2: Vec<_> = g.wide[0].shape.subpaths().collect();
+    assert_eq!(w2, vec![&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]][..], &[[2.0, 2.0], [3.0, 3.0]][..]]);
+    assert_eq!((g.wide[1].width, g.wide[1].shape.subpaths().count()), (4.0, 1));
+    assert_eq!(g.dots.len(), 1);
+    assert_eq!((g.dots[0].color, g.dots[0].width, g.dots[0].at.clone()), (GREEN, POINT_SIZE, vec![[7.0, 7.0]]));
+}
+
+#[test]
+fn canvas2d_plan_keeps_fill_order_and_one_winding() {
+    use crate::canvas2d::plan;
+    let mut m = MeshData::default();
+    m.tri([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], RED);
+    // Clockwise: wound back so a nonzero fill does not cancel the overlap.
+    m.tri([0.0, 0.0], [0.0, 1.0], [1.0, 1.0], RED);
+    m.tri([0.0, 0.0], [2.0, 0.0], [0.0, 2.0], GREEN);
+    m.tri([0.0, 0.0], [3.0, 0.0], [0.0, 3.0], RED);
+    // Degenerate and transparent triangles draw nothing.
+    m.tri([0.0, 0.0], [1.0, 1.0], [2.0, 2.0], RED);
+    m.tri([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0, 0, 0, 0]);
+    let g = plan(&m);
+    let fills = &g[0].fills;
+    assert_eq!(fills.iter().map(|f| f.color).collect::<Vec<_>>(), vec![RED, GREEN, RED], "runs in draw order");
+    let first: Vec<_> = fills[0].shape.subpaths().collect();
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|t| t.len() == 3 && area2(t) > 0.0), "{first:?}");
+}
+
+#[test]
+fn canvas2d_plan_follows_wipeout_breaks_and_survives_hostile_meshes() {
+    use crate::canvas2d::plan;
+    let mut m = MeshData::default();
+    m.tri([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], RED);
+    m.line([0.0, 0.0], [1.0, 0.0], RED);
+    m.breaks.push([m.tri_vertices(), m.line_vertices(), m.quad_instances()]);
+    m.tri([5.0, 0.0], [6.0, 0.0], [5.0, 1.0], GREEN);
+    m.wide([0.0, 0.0], [1.0, 1.0], GREEN, 1.0, 0.0);
+    let g = plan(&m);
+    assert_eq!(g.len(), 2);
+    assert_eq!((g[0].fills.len(), g[0].lines.len(), g[0].wide.len()), (1, 1, 0));
+    assert_eq!((g[1].fills.len(), g[1].lines.len(), g[1].wide.len()), (1, 0, 1));
+    assert_eq!(g[1].fills[0].color, GREEN);
+    // Truncated streams, breaks past the end or backwards, non-finite values: skipped.
+    let mut h = m.clone();
+    h.tris.truncate(h.tris.len() - 5);
+    h.quads.extend_from_slice(&[1, 2, 3]);
+    h.breaks = vec![[usize::MAX, 7, 1], [0, 0, 0], [2, usize::MAX, usize::MAX]];
+    h.lines.extend_from_slice(&f32::NAN.to_le_bytes());
+    h.lines.extend_from_slice(&[0; 20]);
+    let _ = plan(&h);
+    assert!(plan(&MeshData::default()).iter().all(|g| g.fills.is_empty() && g.lines.is_empty()));
+}
+
+#[test]
+fn canvas2d_transform_matches_the_shader() {
+    use crate::canvas2d::{affine, apply, dash_pattern, unit};
+    let cam = Camera { center: Vec2::new(1_000_000.0, 2_000_000.0), height: 30.0, canvas: canvas() };
+    let origin = Vec2::new(1_000_010.0, 1_999_990.0);
+    let rot = [0.8f32, 0.6, -0.6, 0.8, 3.0, -2.0];
+    for u in [
+        ViewUniform::world(&cam, origin, (1600, 1200), false),
+        ViewUniform::world(&cam, origin, (1600, 1200), false).with_xform(rot),
+        ViewUniform::screen((1600, 1200), 2.0, false),
+    ] {
+        let t = affine(&u);
+        for p in [[0.0f32, 0.0], [12.5, -3.25], [-40.0, 17.0]] {
+            let want = shader_px(&u, p);
+            let got = apply(&t, p);
+            assert!((got[0] - f64::from(want[0])).abs() < 1e-3 && (got[1] - f64::from(want[1])).abs() < 1e-3, "{u:?} {p:?}: {got:?} {want:?}");
+        }
+        assert!((unit(&t) - f64::from(u.scale)).abs() < 1e-3 * f64::from(u.scale), "rotations keep the unit");
+    }
+    // The world uniform puts a world point where the camera does.
+    let u = ViewUniform::world(&cam, origin, (1600, 1200), false);
+    let p = Vec2::new(1_000_003.0, 2_000_004.0);
+    let got = apply(&affine(&u), rel(p, origin).unwrap());
+    let want = cam.to_px(p);
+    assert!((got[0] - want[0]).abs() < 1e-3 && (got[1] - want[1]).abs() < 1e-3, "{got:?} {want:?}");
+    // Dashes: 6 on, 4 off of the period in points, in position units.
+    let k = unit(&affine(&u));
+    let [on, off] = dash_pattern(&u.with_dash(10.0), k).unwrap();
+    assert!((on * k - 12.0).abs() < 1e-6 && (off * k - 8.0).abs() < 1e-6, "{on} {off}");
+    assert_eq!(dash_pattern(&u, k), None);
+    assert_eq!(unit(&[0.0; 6]), 0.0);
+    assert_eq!(unit(&[f64::NAN, 0.0, 0.0, 1.0, 0.0, 0.0]), 0.0);
+}
+
+#[test]
+fn canvas2d_colours_are_unpremultiplied_css() {
+    use crate::canvas2d::css;
+    assert_eq!(css([255, 128, 0, 255]).as_deref(), Some("rgb(255,128,0)"));
+    assert_eq!(css([128, 64, 0, 128]).as_deref(), Some("rgba(255,128,0,0.502)"));
+    assert_eq!(css([0, 0, 0, 0]), None);
+    // Hostile premultiplied bytes (colour above alpha) clamp.
+    assert_eq!(css([255, 255, 255, 1]).as_deref(), Some("rgba(255,255,255,0.004)"));
+}
+
 // ---------------- recovery ----------------
 
 #[test]

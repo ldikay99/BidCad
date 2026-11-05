@@ -73,8 +73,12 @@ export interface CallOptions {
 
 /** How the renderer uses the canvas. */
 export interface CanvasOptions {
-  /** `webgl` forces WebGL2; `webgpu` and `auto` (default) prefer WebGPU and fall back to WebGL2. */
-  gpu?: "auto" | "webgpu" | "webgl";
+  /**
+   * `webgl` forces WebGL2; `canvas2d` draws with the canvas's 2D context (the fallback of a worker
+   * without GPU contexts, forced for tests); `webgpu` and `auto` (default) prefer WebGPU and fall
+   * back to WebGL2, then to the 2D context.
+   */
+  gpu?: "auto" | "webgpu" | "webgl" | "canvas2d";
   /** Multisampling: 4 (default, when the adapter supports it) or 1 (off). */
   msaa?: 1 | 4;
 }

@@ -10,6 +10,8 @@
 //!   policy: zoom bands, build window, rest timers; pan and zoom only change uniforms).
 //! - [`gpu`]: the wgpu device on an `OffscreenCanvas` surface (WebGPU, else WebGL2), pipelines,
 //!   stencil clipping, MSAA, and device-loss reporting; [`recovery`] decides how to reconnect.
+//! - [`canvas2d`]: the last fallback, the same scene drawn with the Canvas 2D API when the worker
+//!   can give neither a WebGPU nor a WebGL2 context (pan and zoom still only change transforms).
 //!
 //! The pure parts are tested natively; the shader is validated for WebGPU and for its GLSL ES
 //! 3.0 translation (the WebGL2 path).
@@ -17,6 +19,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+pub mod canvas2d;
 pub mod gpu;
 pub mod mesh;
 pub mod overlay;

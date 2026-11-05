@@ -1,10 +1,10 @@
 import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-client";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUiStore } from "../../state/ui.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
-import { EngineStatus } from "./EngineStatus.tsx";
+import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 import { NudgeSender, nudgeOf, TouchGestures, type TouchSample } from "./touch.ts";
@@ -80,13 +80,19 @@ export function CanvasHost() {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hintId = useId();
+  const gpu = useCanvasGpu();
+  // The browser cannot hand the canvas to the engine's worker (no OffscreenCanvas transfer).
+  const [untransferable, setUntransferable] = useState(false);
 
   // Transfer the canvas to the engine (again with each new element).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` replaces the <canvas> element behind the ref.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null || transferred.has(canvas)) return;
-    if (typeof canvas.transferControlToOffscreen !== "function") return;
+    if (typeof canvas.transferControlToOffscreen !== "function") {
+      setUntransferable(true);
+      return;
+    }
     transferred.add(canvas);
     session.attachCanvas(canvas.transferControlToOffscreen());
   }, [session, epoch]);
@@ -347,6 +353,8 @@ export function CanvasHost() {
       data-engine-phase={phase}
       data-revision={revision}
       data-entities={entities}
+      data-gpu={gpu.state ?? undefined}
+      data-gpu-backend={gpu.backend ?? undefined}
       className="absolute inset-0 bg-canvas"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -374,7 +382,7 @@ export function CanvasHost() {
       <p id={hintId} hidden>
         {t("Type a command or coordinates to use the command line. Esc cancels; Enter or Space repeats.")}
       </p>
-      <EngineStatus />
+      <EngineStatus canvasFailed={untransferable || gpu.failed} />
     </div>
   );
 }

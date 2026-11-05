@@ -30,6 +30,9 @@ pub enum BackendChoice {
     Auto,
     /// WebGL2 only (`?gpu=webgl`, tests, and after repeated WebGPU device loss).
     WebGl,
+    /// No GPU pipeline: the Canvas 2D fallback ([`crate::canvas2d`]) at once (tests of the
+    /// fallback in any browser). [`connect`] refuses it.
+    Canvas2d,
 }
 
 /// What the renderer connected to (reported to the UI and in the logs).
@@ -198,6 +201,9 @@ pub async fn connect(
     size: (u32, u32),
     msaa: bool,
 ) -> Result<Gpu, RenderError> {
+    if choice == BackendChoice::Canvas2d {
+        return Err(RenderError::Adapter("the 2D canvas was asked for".into()));
+    }
     if choice == BackendChoice::Auto {
         match connect_webgpu(target, size, msaa).await {
             Ok(g) => return Ok(g),

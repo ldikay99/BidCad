@@ -262,10 +262,13 @@ name = "bidcad-render-gpu"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
+ "js-sys",
  "log",
  "naga",
  "serde_json",
  "thiserror",
+ "wasm-bindgen",
+ "web-sys",
  "wgpu",
 ]
 

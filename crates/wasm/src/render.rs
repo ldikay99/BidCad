@@ -8,7 +8,9 @@
 //!
 //! [`GpuRenderer`] (wasm32) draws with `bidcad-render-gpu` into the transferred
 //! `OffscreenCanvas`: WebGPU when the browser offers it, else WebGL2, reconnecting after a lost
-//! device. Until a canvas arrives it draws nothing. [`NoopRenderer`] counts calls (native tests).
+//! device; a worker that gives neither (WebKit without WebGL in workers, Safari before 17) draws
+//! with the canvas's 2D context instead of leaving it blank. Until a canvas arrives it draws
+//! nothing. [`NoopRenderer`] counts calls (native tests).
 
 use bidcad_engine::doc::Entity;
 use bidcad_engine::geom::Vec2;
@@ -105,12 +107,14 @@ pub fn theme_from(t: &CanvasTheme) -> Theme {
     theme
 }
 
-/// The backend a `canvas` message asks for: `"webgl"` (or `"webgl2"`) forces WebGL2; `"webgpu"`,
-/// `"auto"` or nothing prefer WebGPU and fall back to WebGL2 (the renderer has no WebGPU-only
-/// mode: a browser without it still gets a canvas).
+/// The backend a `canvas` message asks for: `"webgl"` (or `"webgl2"`) forces WebGL2; `"canvas2d"`
+/// (or `"2d"`) the Canvas 2D fallback; `"webgpu"`, `"auto"` or nothing prefer WebGPU and fall back
+/// to WebGL2, then to the 2D canvas (the renderer has no WebGPU-only mode: a browser without it
+/// still gets a canvas).
 pub fn backend_choice(gpu: Option<&str>) -> bidcad_render_gpu::BackendChoice {
     match gpu.map(|g| g.trim().to_ascii_lowercase()) {
         Some(g) if g == "webgl" || g == "webgl2" => bidcad_render_gpu::BackendChoice::WebGl,
+        Some(g) if g == "canvas2d" || g == "2d" => bidcad_render_gpu::BackendChoice::Canvas2d,
         _ => bidcad_render_gpu::BackendChoice::Auto,
     }
 }
@@ -190,6 +194,7 @@ mod gpu {
 
     use bidcad_engine::Session;
     use bidcad_protocol::{CanvasTheme, GpuState, GpuStatus};
+    use bidcad_render_gpu::canvas2d::Canvas2d;
     use bidcad_render_gpu::recovery::{Plan, Recovery};
     use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Presented, RenderError, Scene};
     use wasm_bindgen::JsCast;
@@ -204,11 +209,14 @@ mod gpu {
 
     type Slot = Rc<RefCell<Option<Result<Gpu, RenderError>>>>;
 
-    /// Draws the session with wgpu into the transferred canvas.
+    /// Draws the session with wgpu into the transferred canvas (or, without a GPU context, with
+    /// its 2D context).
     pub struct GpuRenderer {
         pub scene: Scene,
         canvas: Option<web_sys::OffscreenCanvas>,
         gpu: Option<Gpu>,
+        /// The Canvas 2D fallback, once the canvas could give no GPU context.
+        soft: Option<Canvas2d>,
         /// Where the connection task leaves its result.
         connecting: Slot,
         in_flight: bool,
@@ -231,6 +239,7 @@ mod gpu {
                 scene: Scene::new(),
                 canvas: None,
                 gpu: None,
+                soft: None,
                 connecting: Rc::new(RefCell::new(None)),
                 in_flight: false,
                 recovery: Recovery::new(BackendChoice::Auto),
@@ -250,13 +259,14 @@ mod gpu {
             self.canvas.is_some()
         }
 
+        /// Something draws: a GPU device or the 2D fallback.
         pub fn gpu_ready(&self) -> bool {
-            self.gpu.is_some()
+            self.gpu.is_some() || self.soft.is_some()
         }
 
         /// `"ready"`, `"connecting"`, `"waiting"` (for a canvas, a size or a retry).
         pub fn state(&self) -> &'static str {
-            if self.gpu.is_some() {
+            if self.gpu_ready() {
                 "ready"
             } else if self.in_flight {
                 "connecting"
@@ -276,7 +286,7 @@ mod gpu {
         /// The canvas waits for a GPU (a connection is due or retrying): the worker's slow timer
         /// calls [`Renderer::frame`] to move it on.
         pub fn needs_poll(&self) -> bool {
-            self.canvas.is_some() && self.gpu.is_none() && !self.in_flight && self.device_size().is_some()
+            self.canvas.is_some() && !self.gpu_ready() && !self.in_flight && self.device_size().is_some()
         }
 
         /// The backend to prefer (`gpu: "webgl"` in the canvas message forces WebGL2) and
@@ -336,7 +346,41 @@ mod gpu {
             self.scene.resize(canvas, (w, h));
         }
 
-        fn connect(&mut self, choice: BackendChoice) {
+        /// The last fallback: draw with the canvas's 2D context. False when the canvas cannot
+        /// give one (it already holds a GPU context, or the browser offers none).
+        fn fall_back_to_2d(&mut self, why: Option<&str>) -> bool {
+            let Some(canvas) = &self.canvas else { return false };
+            match Canvas2d::new(canvas) {
+                Ok(c) => {
+                    self.notes.push(match why {
+                        Some(w) => format!("No GPU context for the canvas ({w}); drawing with the 2D canvas"),
+                        None => "Drawing with the 2D canvas".to_string(),
+                    });
+                    self.info = Some(c.info.clone());
+                    self.soft = Some(c);
+                    self.scene.set_linear_out(false);
+                    self.scene.invalidate_gpu();
+                    self.apply_size();
+                    self.event(GpuState::Ready, None);
+                    true
+                }
+                Err(e) => {
+                    self.notes.push(format!("The 2D canvas is not available either: {e}"));
+                    false
+                }
+            }
+        }
+
+        fn connect(&mut self, choice: BackendChoice, now: f64) {
+            if choice == BackendChoice::Canvas2d {
+                if !self.fall_back_to_2d(None) {
+                    let why = "the canvas gives no 2D context".to_string();
+                    self.last_error = Some(why.clone());
+                    self.event(GpuState::Failed, Some(why));
+                    self.recovery.failed(now);
+                }
+                return;
+            }
             let Some(canvas) = self.canvas.clone() else { return };
             let size = self.device_size().unwrap_or((1, 1));
             let slot = Rc::clone(&self.connecting);
@@ -380,9 +424,13 @@ mod gpu {
                     }
                     Err(e) => {
                         self.last_error = Some(e.to_string());
-                        self.notes.push(format!("GPU connection failed: {e}"));
-                        self.event(GpuState::Failed, Some(e.to_string()));
-                        self.recovery.failed(now);
+                        // A canvas that holds no context yet can still draw in 2D (QA1-001: a
+                        // worker without WebGL left it blank).
+                        if !self.fall_back_to_2d(Some(&e.to_string())) {
+                            self.notes.push(format!("GPU connection failed: {e}"));
+                            self.event(GpuState::Failed, Some(e.to_string()));
+                            self.recovery.failed(now);
+                        }
                     }
                 }
             }
@@ -399,13 +447,13 @@ mod gpu {
                     self.last_error = Some(f.message);
                 }
             }
-            if self.gpu.is_none()
+            if !self.gpu_ready()
                 && self.canvas.is_some()
                 && !self.in_flight
                 && self.device_size().is_some()
                 && let Plan::Connect(choice) = self.recovery.plan(now)
             {
-                self.connect(choice);
+                self.connect(choice, now);
             }
         }
     }
@@ -422,6 +470,7 @@ mod gpu {
             self._listeners = vec![on_lost];
             self.canvas = Some(canvas);
             self.gpu = None;
+            self.soft = None;
             self.scene.mark_dirty();
             self.poll(now_ms());
         }
@@ -449,17 +498,21 @@ mod gpu {
         fn wants_frame(&self) -> bool {
             // A hidden (zero-size) canvas draws nothing until it is resized.
             self.canvas.is_some()
-                && (self.in_flight || self.context_lost.get() || (self.gpu.is_some() && self.scene.wants_frame() && self.device_size().is_some()))
+                && (self.in_flight || self.context_lost.get() || (self.gpu_ready() && self.scene.wants_frame() && self.device_size().is_some()))
         }
 
         fn frame(&mut self, session: &Session, now: f64) -> bool {
             self.poll(now);
-            let Some(gpu) = self.gpu.as_mut() else { return self.wants_frame() };
-            if !self.scene.wants_frame() || self.scene.canvas().device_size(gpu.max_side()).is_none() {
+            if !self.gpu_ready() || !self.scene.wants_frame() || self.device_size().is_none() {
                 return self.wants_frame();
             }
             self.scene.prepare(session, now, &now_ms);
-            match gpu.render(&mut self.scene, &now_ms) {
+            let drawn = match (self.gpu.as_mut(), self.soft.as_mut()) {
+                (Some(gpu), _) => gpu.render(&mut self.scene, &now_ms),
+                (None, Some(soft)) => soft.render(&mut self.scene, &now_ms),
+                (None, None) => return self.wants_frame(),
+            };
+            match drawn {
                 Ok(Presented::Frame) => {}
                 // No texture this time: draw again next frame.
                 Ok(Presented::Skipped) => self.scene.mark_dirty(),
