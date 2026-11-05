@@ -125,6 +125,8 @@ mod recent_commands;
 mod rectang_ortho;
 mod refedit;
 mod region;
+mod registry_walk;
+mod registry_walk_examples;
 mod rename_cmdline;
 mod rotate_reference;
 mod sample_defects;
