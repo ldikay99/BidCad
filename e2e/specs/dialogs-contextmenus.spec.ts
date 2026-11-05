@@ -83,6 +83,9 @@ test("the shortcut menu of the canvas with a selection: Erase removes the object
   // Select the last object (Space ends the selection), then ask for the menu on the canvas.
   await page.keyboard.type("select l  ");
   await expect(page.getByRole("region", { name: "Properties" })).toContainText("1 object selected");
+  // Wait for SELECT to end: a right-click while it still runs answers its prompt (Enter) instead of opening the menu.
+  const lastPrompt = page.getByRole("log", { name: "Command prompt" }).locator("p").last();
+  await expect(lastPrompt).toHaveText(/^\s*Command:\s*$/);
   await page.locator("canvas#bc-canvas").click({ button: "right", position: { x: 300, y: 200 } });
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
