@@ -162,7 +162,9 @@ fn assert_matches_full(sc: &Scene, s: &Session) {
 
 #[test]
 fn pieces_draw_exactly_the_whole_list_mesh() {
-    let s = open(6000);
+    // More than MAX_PIECE_PARTS chunks of 1024 entities, so there are always several pieces: with fewer, piece
+    // boundaries hash chunk identities (addresses) and the whole drawing could land in one piece.
+    let s = open(10_000);
     let mut sc = new_scene();
     frame(&mut sc, &s, 0.0);
     assert!(sc.drawing.order.len() > 1, "several pieces: {}", sc.drawing.order.len());
