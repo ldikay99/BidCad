@@ -419,7 +419,7 @@ function islandLabel(style: IslandStyle, t: ReturnType<typeof useI18n>["t"]): st
 function originLabel(origin: OriginMode, t: ReturnType<typeof useI18n>["t"]): string {
   switch (origin) {
     case "current":
-      return t("Use current origin");
+      return t("Current origin");
     case "bottomLeft":
       return t("Bottom left");
     case "bottomRight":

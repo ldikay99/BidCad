@@ -176,7 +176,8 @@ export function Select({ value, onValueChange, options, id, disabled, className,
               client width in some engines, which hides real clipping in one and fakes it in another. The
               text sits in an inner span, as it did under the Radix select primitive. */}
           <span className="min-w-0 truncate">
-            <span>{chosen?.label}</span>
+            {/* Block, so its client width is real: an inline span reports none in Firefox and reads as clipped. */}
+            <span className="block truncate">{chosen?.label}</span>
           </span>
           <Icon name="chevron-down" size={12} className="shrink-0" />
         </button>

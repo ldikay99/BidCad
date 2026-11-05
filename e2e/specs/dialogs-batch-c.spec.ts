@@ -340,6 +340,13 @@ test("typed commands open the dialogs, and every one fits a phone, a tablet and 
     for (const { command, title } of typed) {
       await typeCommand(page, command);
       const dialog = await dialogReady(page, title);
+      // On a phone the sheet slides up from below the screen: measure once it has arrived.
+      await expect
+        .poll(async () => {
+          const b = await dialog.boundingBox();
+          return b === null ? Number.POSITIVE_INFINITY : b.y + b.height;
+        })
+        .toBeLessThanOrEqual(size.height + 1);
       const box = await dialog.boundingBox();
       expect(box, `${title} at ${size.width}`).not.toBeNull();
       if (box !== null) {
