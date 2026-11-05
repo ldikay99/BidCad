@@ -135,6 +135,9 @@ pub fn same_context(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         layer_states: _,
         groups: _,
         plot_style_tables,
+        // Named page setups and model space's page setup only matter when plotting.
+        page_setups: _,
+        model_page: _,
         constraints: _,
         parametric: _,
         scales,
@@ -145,10 +148,13 @@ pub fn same_context(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         skipped_records: _,
     } = a;
     let same_blocks = blocks.len() == b.blocks.len() && blocks.iter().zip(&b.blocks).all(|((ka, va), (kb, vb))| ka == kb && Arc::ptr_eq(va, vb));
-    let same_layouts = layouts.len() == b.layouts.len()
-        && layouts.iter().zip(&b.layouts).all(|(x, y)| x.name == y.name && x.tab_order == y.tab_order && x.page == y.page);
-    // The space being built only decides which entity store the parts come from.
-    let _ = (model, space);
+    // Layouts (their sheets, plot styles shown, paper units) only draw in paper space: a model
+    // space part never reads them.
+    let same_layouts = matches!(space, Space::Model)
+        || (layouts.len() == b.layouts.len()
+            && layouts.iter().zip(&b.layouts).all(|(x, y)| x.name == y.name && x.tab_order == y.tab_order && x.page == y.page));
+    // The space being built decides which entity store the parts come from (not compared).
+    let _ = model;
     same_blocks
         && same_layouts
         && same_header(header, &b.header)

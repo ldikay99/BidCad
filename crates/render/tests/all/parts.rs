@@ -194,3 +194,24 @@ fn context_ignores_input_memory_but_not_what_draws() {
     c.layouts[0].page.show_plot_styles = !c.layouts[0].page.show_plot_styles;
     assert!(!same_context(&d, &c, &paper));
 }
+
+#[test]
+fn page_setups_are_not_context_and_layout_pages_only_in_paper_space() {
+    let d = varied(20);
+    let paper = Space::Paper("Layout1".into());
+    // Named page setups and model space's page setup only change plots.
+    let mut c = d.clone();
+    c.page_setups.push(bidcad_doc::NamedPageSetup::new("A3 check", false, bidcad_doc::PageSetup::default()));
+    c.model_page = Some(bidcad_doc::PageSetup { paper: "ISO A3".into(), ..bidcad_doc::PageSetup::default() });
+    assert!(same_context(&d, &c, &Space::Model));
+    assert!(same_context(&d, &c, &paper));
+    // A layout's paper draws its sheet: context for that layout, not for model space.
+    let mut c = d.clone();
+    c.layouts[0].page.width_mm = 420.0;
+    assert!(same_context(&d, &c, &Space::Model));
+    assert!(!same_context(&d, &c, &paper));
+    let mut c = d.clone();
+    c.layouts.push(bidcad_doc::Layout::new("Sheet 9", 9));
+    assert!(same_context(&d, &c, &Space::Model));
+    assert!(!same_context(&d, &c, &paper));
+}

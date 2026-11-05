@@ -13,6 +13,7 @@ use super::*;
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 use viewports::MviewM;
 
+mod pagesetup;
 mod plotstyle;
 mod prompts;
 mod scale;
@@ -72,16 +73,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("vplayer", "Viewport Layer Freeze", run_viewport_set)
             .params("{handle?, freeze?: [layer], thaw?: [layer], colors?: {layer: color (\"red\" | 1..255 | \"r,g,b\") | null to clear}} (typed: option prompts)")
             .interactive(|_| Ok(Box::new(vplayer::VplayerM::default()))),
-        CommandSpec::new("pagesetup", "Page Setup Manager...", run_pagesetup)
-            .menu(&["File", "Page Setup Manager..."])
-            .params(
-                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, margins?: [l,b,r,t] mm, lineweights?, plotArea?: layout|extents|display|limits|window (stored; a layout plots its sheet), window?: [[x1,y1],[x2,y2]] | null, scale?, scaleToFit?, center?, upsideDown?: bool, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool} → {layout, page} (no layout in model space: {layouts: [{name, page}]}), always with {papers, plotStyleTables, devices, plotStyleMode}",
-            ),
+        CommandSpec::new("pagesetup", "Page Setup Manager...", pagesetup::run).menu(&["File", "Page Setup Manager..."]).params(pagesetup::PARAMS),
         CommandSpec::new("plot", "Print...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "plot")?, "plot"))
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]], plotStyleTable?: table | \"None\" (default: the page setup's), upsideDown?: bool (default: the page setup's), print?: bool (a print-ready PDF: printed at 100 %)} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", paper?, landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (default: the page setup's; a layout also layout, its whole sheet), window?: [[x1,y1],[x2,y2]] (default for window: the page setup's), plotStyleTable?: table | \"None\" (default: the page setup's), upsideDown?: bool (default: the page setup's), print?: bool (a print-ready PDF: printed at 100 %)} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
@@ -94,6 +91,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("pspace", "Paper Space", run_pspace).alias(&["ps"]).noundo(),
     ]
     .into_iter()
+    .chain(pagesetup::specs())
     .chain(plotstyle::specs())
     .chain(super::plotters::specs())
     .collect()
@@ -678,150 +676,6 @@ fn run_viewport_set(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
-// ---------- page setup ----------
-
-fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "pagesetup";
-    let keys = [
-        "device",
-        "paper",
-        "width",
-        "height",
-        "landscape",
-        "margins",
-        "lineweights",
-        "plotArea",
-        "scale",
-        "scaleToFit",
-        "center",
-        "plotStyleTable",
-        "displayPlotStyles",
-        "plotTransparency",
-        "upsideDown",
-        "window",
-    ];
-    let changes = keys.iter().any(|k| p.get(k).is_some());
-    let name = match str_param(p, "layout") {
-        Some(n) => Some(layout_name(cmd, s.doc()?, n)?),
-        None => s.space().layout().map(str::to_string),
-    };
-    // What a page setup can choose from, reported from any space: the papers, the plot style
-    // tables the drawing can use (its own, then the built-in ones) and the plotters.
-    let d = s.doc()?;
-    let choices = json!({
-        "papers": bidcad_render::PAPER_SIZES.iter().map(|p| p.name).collect::<Vec<_>>(),
-        "plotStyleTables": bidcad_doc::plot_style_table_names(d),
-        "devices": super::plotters::device_names(&s.vfs),
-        "plotStyleMode": if d.header.i64("PSTYLEMODE", 1) == 0 { "named" } else { "colorDependent" },
-    });
-    let with_choices = |mut v: Value| {
-        if let (Some(o), Some(c)) = (v.as_object_mut(), choices.as_object()) {
-            o.extend(c.clone());
-        }
-        v
-    };
-    let Some(name) = name else {
-        if changes {
-            return Err(bad(cmd, "pass `layout` (model-space page setups are not stored yet)"));
-        }
-        // Report every layout's page setup.
-        let d = s.doc()?;
-        return Ok(with_choices(json!({
-            "layouts": d.layouts.iter().map(|l| json!({"name": l.name, "page": serde_json::to_value(&l.page).unwrap_or(Value::Null)})).collect::<Vec<_>>(),
-        })));
-    };
-    let mut page = s.doc()?.layout(&name).map(|l| l.page.clone()).unwrap_or_default();
-    // A plotter's own papers (with their printable areas) come first.
-    let device_paper = super::plotters::page_device(&s.vfs, cmd, p, &mut page)?;
-    if let Some(paper) = p.get("paper").filter(|_| !device_paper) {
-        let n = paper.as_str().ok_or_else(|| bad(cmd, "`paper` must be a paper name"))?;
-        let ps = bidcad_render::paper_size(n).ok_or_else(|| {
-            let known: Vec<&str> = bidcad_render::PAPER_SIZES.iter().filter_map(|p| p.aliases.first().copied()).collect();
-            bad(cmd, format!("unknown paper size `{n}` (known: {})", known.join(", ")))
-        })?;
-        page.paper = ps.name.into();
-        page.width_mm = ps.width_mm;
-        page.height_mm = ps.height_mm;
-    }
-    let mm = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 5080.0);
-    match (mm("width"), mm("height")) {
-        (Some(w), Some(h)) => {
-            page.paper = format!("User ({w:.2} x {h:.2} MM)");
-            page.width_mm = w.min(h);
-            page.height_mm = w.max(h);
-        }
-        (None, None) if p.get("width").is_none() && p.get("height").is_none() => {}
-        _ => return Err(bad(cmd, "`width` and `height` (mm, 0-5080) are both required for a custom size")),
-    }
-    if let Some(l) = p.get("landscape").and_then(Value::as_bool) {
-        page.landscape = l;
-    }
-    if let Some(m) = p.get("margins") {
-        let a: Vec<f64> = m.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
-        match a[..] {
-            [l, b, r, t] if a.iter().all(|v| v.is_finite() && (0.0..=1000.0).contains(v)) => page.margins_mm = [l, b, r, t],
-            _ => return Err(bad(cmd, "`margins` must be [left, bottom, right, top] in mm")),
-        }
-    }
-    if let Some(v) = p.get("lineweights").and_then(Value::as_bool) {
-        page.lineweights = v;
-    }
-    if let Some(v) = p.get("scaleToFit").and_then(Value::as_bool) {
-        page.scale_to_fit = v;
-    }
-    if let Some(v) = p.get("center").and_then(Value::as_bool) {
-        page.center = v;
-    }
-    if let Some(v) = p.get("scale") {
-        page.scale = parse_scale(v).ok_or_else(|| bad(cmd, "`scale` must be positive"))?;
-    }
-    if let Some(w) = p.get("window") {
-        page.window = match w {
-            Value::Null => None,
-            w => {
-                let corner = |i: usize| point_value(w.get(i)?);
-                let (Some(a), Some(b)) = (corner(0), corner(1)) else {
-                    return Err(bad(cmd, "`window` must be [[x1, y1], [x2, y2]] or null"));
-                };
-                if (a.x - b.x).abs() <= 0.0 || (a.y - b.y).abs() <= 0.0 || a.x.abs().max(a.y.abs()).max(b.x.abs()).max(b.y.abs()) > 1e12 {
-                    return Err(bad(cmd, "`window` needs two corners with a width and a height"));
-                }
-                Some([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)])
-            }
-        };
-    }
-    if let Some(v) = str_param(p, "plotArea") {
-        let v = v.to_ascii_lowercase();
-        if !["layout", "extents", "display", "window", "limits"].contains(&v.as_str()) {
-            return Err(bad(cmd, "`plotArea` must be layout, extents, display, window or limits"));
-        }
-        if v == "window" && page.window.is_none() {
-            return Err(bad(cmd, "the `window` plot area needs `window`: [[x1, y1], [x2, y2]]"));
-        }
-        // Stored with the page setup (and in DXF); a layout plot still prints its whole sheet.
-        page.plot_area = v;
-    }
-    if let Some(v) = p.get("upsideDown") {
-        page.upside_down = v.as_bool().ok_or_else(|| bad(cmd, "`upsideDown` must be true or false"))?;
-    }
-    if let Some(v) = str_param(p, "plotStyleTable") {
-        page.plot_style_table = v.chars().take(260).collect();
-    }
-    if let Some(v) = p.get("displayPlotStyles").and_then(Value::as_bool) {
-        page.show_plot_styles = v;
-    }
-    if let Some(v) = p.get("plotTransparency").and_then(Value::as_bool) {
-        page.plot_transparency = v;
-    }
-    if changes {
-        if let Some(l) = s.doc_mut()?.layouts.iter_mut().find(|l| l.name == name) {
-            l.page = page.clone();
-        }
-        s.touch();
-    }
-    Ok(with_choices(json!({ "layout": name, "page": serde_json::to_value(&page).unwrap_or(Value::Null) })))
-}
-
 // ---------- plotting ----------
 
 /// Most sheets in one plot (the PDF writer's own limit, `bidcad_io::pdf::MAX_PAGES`).
@@ -930,14 +784,37 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     }
 }
 
-/// The model-space rectangle a plot of `plotArea` covers: `extents` (default) plots everything,
-/// `display` the current model view, `limits` the drawing limits, `window` the `window` corners.
-/// Layouts plot their sheet (`layout`).
+/// The rectangle a plot of `plotArea` covers: in model space `extents` plots everything,
+/// `display` the current model view, `limits` the drawing limits, `window` the `window` corners;
+/// a layout plots its sheet (`layout`), its extents or limits (the plotter finds them), its
+/// current view (`display`) or a `window`. Without `plotArea` the page setup's plot area is
+/// used (by the plotter).
 fn plot_window(s: &Session, p: &Value, cmd: &str, space: &Space) -> Result<Option<Bounds2>> {
-    let area = str_param(p, "plotArea").map(str::to_ascii_lowercase);
+    let area = str_param(p, "plotArea").map(|a| a.trim().to_ascii_lowercase());
     let w = match (space, area.as_deref()) {
-        (_, None) | (Space::Model, Some("extents")) | (Space::Paper(_), Some("layout")) => return Ok(None),
-        (Space::Paper(_), Some(_)) => return Err(bad(cmd, "a layout plots its whole sheet: `plotArea` must be layout")),
+        (_, None) | (Space::Model, Some("extents")) | (Space::Paper(_), Some("layout" | "extents" | "limits")) => return Ok(None),
+        (Space::Paper(_), Some("display")) => {
+            // The layout's view on screen, else the plotter uses its saved view.
+            let st = s.state()?;
+            let Some(v) = st.views.iter().find(|(sp, _)| sp == space).map(|(_, v)| *v) else { return Ok(None) };
+            let (px, py) = s.viewport_px;
+            let aspect = if px.is_finite() && py.is_finite() && px > 0.0 && py > 0.0 { px / py } else { 1.0 };
+            let half = Vec2::new(v.height * aspect / 2.0, v.height / 2.0);
+            Bounds2::new(v.center - half, v.center + half)
+        }
+        (Space::Paper(_), Some("window")) => match p.get("window") {
+            // No corners: the page setup's stored window.
+            None | Some(Value::Null) => return Ok(None),
+            Some(w) => {
+                let a = w.get(0).and_then(point_value);
+                let b = w.get(1).and_then(point_value);
+                let (Some(a), Some(b)) = (a, b) else {
+                    return Err(bad(cmd, "`plotArea` window needs `window`: [[x1, y1], [x2, y2]]"));
+                };
+                Bounds2::new(a, b)
+            }
+        },
+        (Space::Paper(_), Some(_)) => return Err(bad(cmd, "`plotArea` must be layout, extents, display, limits or window")),
         (Space::Model, Some("display")) => {
             let st = s.state()?;
             let v = st.views.iter().find(|(sp, _)| *sp == Space::Model).map(|(_, v)| *v).unwrap_or_default();
@@ -951,6 +828,13 @@ fn plot_window(s: &Session, p: &Value, cmd: &str, space: &Space) -> Result<Optio
             let lo = d.header.point("LIMMIN").map(|p| p.xy()).unwrap_or(Vec2::ZERO);
             let hi = d.header.point("LIMMAX").map(|p| p.xy()).unwrap_or(Vec2::new(12.0, 9.0));
             Bounds2::new(lo, hi)
+        }
+        (Space::Model, Some("window")) if p.get("window").is_none_or(Value::is_null) => {
+            // No corners: model space's stored window, else an error.
+            match s.doc()?.model_page_or_default().window {
+                Some([x1, y1, x2, y2]) => Bounds2::new(Vec2::new(x1, y1), Vec2::new(x2, y2)),
+                None => return Err(bad(cmd, "`plotArea` window needs `window`: [[x1, y1], [x2, y2]]")),
+            }
         }
         (Space::Model, Some("window")) => {
             let corners = p.get("window").and_then(Value::as_array);
@@ -1177,7 +1061,10 @@ mod tests {
         assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "paper": "Z12"})).is_err());
         assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "margins": [1, 2]})).is_err());
         assert!(s.execute("pagesetup", &json!({"layout": "Layout1", "width": 1e308, "height": 5})).is_err());
-        assert!(s.execute("pagesetup", &json!({"paper": "A4"})).is_err(), "model tab needs a layout");
+        // In the Model tab: model space's own page setup.
+        let r = s.execute("pagesetup", &json!({"paper": "A4"})).unwrap();
+        assert_eq!(r["layout"], "Model");
+        assert!(s.doc().unwrap().model_page.as_ref().is_some_and(|p| p.width_mm == 210.0));
         // Every plot area is stored with the page setup; a window needs its corners.
         for area in ["extents", "display", "limits"] {
             let r = s.execute("pagesetup", &json!({"layout": "Layout1", "plotArea": area})).unwrap();
@@ -1244,7 +1131,13 @@ mod tests {
         assert!(s.execute("plot", &json!({"layout": "Model", "output": "svg", "center": false, "offset": [0, 0]})).is_err());
         assert!(opts(s.execute("plot", &json!({"layout": "Model", "plotArea": "limits"})).unwrap()).contains(r#""window":[[0.0,0.0],"#));
         assert!(s.execute("plot", &json!({"layout": "Model", "plotArea": "window"})).is_err(), "window needs corners");
-        assert!(s.execute("plot", &json!({"layout": "Layout1", "plotArea": "display"})).is_err(), "layouts plot their sheet");
+        // A layout plots part of its sheet: its view on screen, a window, or (found by the
+        // plotter) its extents or limits; other areas are refused.
+        assert!(s.execute("plot", &json!({"layout": "Layout1", "plotArea": "display"})).is_ok());
+        let text = opts(s.execute("plot", &json!({"layout": "Layout1", "plotArea": "window", "window": [[1, 1], [5, 4]]})).unwrap());
+        assert!(text.contains(r#""window":[[1.0,1.0],[5.0,4.0]]"#), "{text}");
+        assert!(s.execute("plot", &json!({"layout": "Layout1", "plotArea": "extents"})).is_ok());
+        assert!(s.execute("plot", &json!({"layout": "Layout1", "plotArea": "view"})).is_err());
         assert!(s.execute("plot", &json!({"layout": "Model", "scale": -1})).is_err());
         #[cfg(not(target_arch = "wasm32"))]
         {

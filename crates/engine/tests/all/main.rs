@@ -100,6 +100,7 @@ mod offset_move;
 mod open_svg;
 mod options_profile;
 mod overkill;
+mod page_setups;
 mod parallel_display_list;
 mod pedit_splinedit;
 mod pick_text;

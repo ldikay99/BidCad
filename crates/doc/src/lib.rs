@@ -13,6 +13,7 @@ mod extents;
 mod gdt;
 mod header;
 pub mod library;
+mod pagesetup;
 mod plotstyle;
 pub mod plotstyle_file;
 mod plotter;
@@ -31,6 +32,7 @@ pub use entity::*;
 pub use extents::{MAX_BLOCK_DEPTH, entity_bounds};
 pub use gdt::*;
 pub use header::{HVal, Header};
+pub use pagesetup::*;
 pub use plotstyle::*;
 pub use plotter::*;
 pub use refedit::{RefEdit, WorkItem};
@@ -134,6 +136,12 @@ pub struct Drawing {
     /// Plot style tables kept with the drawing (STYLESMANAGER); they shadow built-in tables of
     /// the same name.
     pub plot_style_tables: Vec<PlotStyleTable>,
+    /// Named page setups (PAGESETUP; DXF PLOTSETTINGS objects): saved settings a layout or
+    /// model space can apply.
+    pub page_setups: Vec<NamedPageSetup>,
+    /// Model space's own page setup (the Model layout's plot settings). `None`: plots of model
+    /// space use [`Drawing::default_model_page`].
+    pub model_page: Option<PageSetup>,
     /// Parametric constraints (GEOMCONSTRAINT / DIMCONSTRAINT).
     pub constraints: Vec<Constraint>,
     /// User parameters and parametric settings.
@@ -204,6 +212,8 @@ impl Drawing {
             layer_states: Vec::new(),
             groups: Vec::new(),
             plot_style_tables: Vec::new(),
+            page_setups: Vec::new(),
+            model_page: None,
             constraints: Vec::new(),
             parametric: Parametric::default(),
             scales: imperial_scales(),

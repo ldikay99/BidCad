@@ -29,6 +29,7 @@ const MODELLED_KEYS: &[&str] = &[
     "ACAD_LAYOUT",
     "ACAD_MLEADERSTYLE",
     "ACAD_MLINESTYLE",
+    "ACAD_PLOTSETTINGS",
     "ACAD_PLOTSTYLENAME",
     "ACAD_SCALELIST",
     "ACAD_TABLESTYLE",
@@ -66,13 +67,13 @@ fn norm(s: &str) -> String {
     Handle::parse_hex(s).map_or_else(|| up(s), Handle::hex)
 }
 
-fn raw(t: &Tag) -> RawTag {
+pub(crate) fn raw(t: &Tag) -> RawTag {
     RawTag { code: t.code, value: t.str() }
 }
 
 /// A kept group with the value type its code has (so binary output encodes it right); text that
 /// doesn't parse as that type stays text.
-fn tag(r: &RawTag) -> Tag {
+pub(crate) fn tag(r: &RawTag) -> Tag {
     use bidcad_dxf::{Kind, Value, kind_of};
     let v = r.value.trim();
     let value = match kind_of(r.code) {
@@ -91,7 +92,7 @@ fn handle(s: &str) -> Option<Handle> {
 }
 
 /// Group codes whose values are handles of other objects (DXF Reference, group code ranges).
-fn is_pointer(code: i32) -> bool {
+pub(crate) fn is_pointer(code: i32) -> bool {
     matches!(code, 320..=369 | 390..=399 | 480..=481 | 1005)
 }
 
@@ -762,7 +763,9 @@ pub(crate) fn finish(tags: &mut Vec<Tag>, d: &Drawing) {
     let f = d.foreign.as_ref();
     let unknown = unknown_handles(d);
     let xd: XdataOf = all_entities(d).filter(|e| !e.common.xdata.is_empty()).map(|e| (e.handle, e.common.xdata.as_slice())).collect();
-    if f.is_empty() && unknown.is_empty() && xd.is_empty() {
+    // Named page setups keep other applications' xdata too (their APPIDs are added below).
+    let setup_xdata = d.page_setups.iter().any(|p| p.extra.iter().any(|t| t.code == 1001));
+    if f.is_empty() && unknown.is_empty() && xd.is_empty() && !setup_xdata {
         return;
     }
     let recs = written_records(tags);

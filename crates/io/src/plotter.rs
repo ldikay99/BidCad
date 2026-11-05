@@ -53,9 +53,10 @@ pub fn plot(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
 }
 
 /// The sheet a plot draws on (a model-space plot's printable area inside the device margins).
-fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<(Sheet, bidcad_doc::PageSetup)> {
-    let page = pdf::page_for(d, space, o)?;
-    Ok((Sheet::from_page(&page, paper::page_unit_mm(d, &page)), page))
+/// The options come back completed from the page setup ([`pdf::resolve`]).
+fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<(Sheet, bidcad_doc::PageSetup, PdfOptions)> {
+    let (page, o) = pdf::resolve(d, space, o)?;
+    Ok((Sheet::from_page(&page, paper::page_unit_mm(d, &page)), page, o))
 }
 
 /// Paper units per drawing unit fitting `b` into the printable area; with `fit: false`, the
@@ -65,8 +66,7 @@ fn fit_scale(b: &Bounds2, sheet: &Sheet, o: &PdfOptions) -> f64 {
 }
 
 fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
-    let o = PdfOptions::from_json(opts);
-    let (sheet, page) = sheet(d, space, &o)?;
+    let (sheet, page, o) = sheet(d, space, &PdfOptions::from_json(opts))?;
     let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
     // Pixels per paper unit, lowered so the image stays within the caps.
     let mut k = sheet.unit_mm / 25.4 * dpi;
@@ -80,9 +80,10 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let (width, height) = (px(sheet.size.x), px(sheet.size.y));
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
     let table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
-    // Paper units per drawing unit: 1 for a layout at 1:1, the fitted scale for model space.
-    let fit = matches!(space, Space::Model) || o.fit == Some(true);
-    let window = o.window.filter(|w| matches!(space, Space::Model) && !w.is_empty());
+    // Paper units per drawing unit: 1 for a whole layout at 1:1, the fitted (or given) scale for
+    // model space and for part of a layout's sheet.
+    let window = o.window.filter(|w| !w.is_empty());
+    let fit = matches!(space, Space::Model) || o.fit == Some(true) || window.is_some();
     let est = if fit { fit_scale(&window.unwrap_or_else(|| d.extents(space)), &sheet, &o) } else { 1.0 };
     // Chord tolerance: a fifth of a pixel.
     let tolerance = (0.2 / (k * est)).max(1e-9);
@@ -95,7 +96,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     // Plot style ends, joins and fill patterns at the plot scale, as PDF draws them (a layout's
     // are already drawn).
     bidcad_render::pen::apply(&mut list, s * sheet.unit_mm);
-    let placed = fit.then(|| pdf::placement(space, &b, true, &sheet, &o));
+    let placed = fit.then(|| pdf::placement(space, &b, true, window.is_some(), &sheet, &o));
     if page.upside_down {
         // Turned about the world point at the centre of the plot area, as PDF turns it.
         let c = match placed {
@@ -118,11 +119,11 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
 }
 
 fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
-    let o = PdfOptions::from_json(opts);
-    let Space::Model = space else {
+    let (sheet, page, o) = sheet(d, space, &PdfOptions::from_json(opts))?;
+    let window = o.window.filter(|w| !w.is_empty());
+    if space.is_paper() && window.is_none() {
         // A layout's sheet at 1:1, as plotted: its plot style table (pens, ends, joins, fills),
         // its lineweights and only the layers that plot.
-        let (sheet, page) = sheet(d, space, &o)?;
         let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
         let table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
         let lineweights = o.lineweights.unwrap_or(page.lineweights);
@@ -136,11 +137,10 @@ fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
         }
         let mm = lineweights.then_some(sheet.unit_mm);
         return Ok(crate::svg::export_list_weighted(&list, Some(sheet.bounds()), mm).into_bytes());
-    };
-    // Model space as plotted: the plot style table, lineweights, and the table's ends, joins and
-    // fills at the scale that fits the window (or the extents) on the device's paper.
-    let (sheet, page) = sheet(d, space, &o)?;
-    let window = o.window.filter(|w| !w.is_empty());
+    }
+    // Model space (or part of a layout's sheet) as plotted: the plot style table, lineweights,
+    // and the table's ends, joins and fills at the scale that fits the window (or the extents)
+    // on the device's paper.
     let table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
     let lineweights = o.lineweights.unwrap_or(true);
     let est = fit_scale(&window.unwrap_or_else(|| d.extents(space)), &sheet, &o);
@@ -241,23 +241,32 @@ mod tests {
         let metric = drawing();
         let metric_sheet = Sheet::from_page(&pdf::page_for(&metric, &model, &PdfOptions::default()).unwrap(), 1.0);
         let centered = PdfOptions::from_json(&json!({"center": true}));
-        assert_eq!(pdf::placement(&model, &bounds, true, &metric_sheet, &PdfOptions::default()), (bounds.center(), metric_sheet.printable.center()));
-        assert_eq!(pdf::placement(&model, &bounds, true, &metric_sheet, &centered), (bounds.center(), metric_sheet.printable.center()));
+        assert_eq!(
+            pdf::placement(&model, &bounds, true, false, &metric_sheet, &PdfOptions::default()),
+            (bounds.center(), metric_sheet.printable.center())
+        );
+        assert_eq!(pdf::placement(&model, &bounds, true, false, &metric_sheet, &centered), (bounds.center(), metric_sheet.printable.center()));
         let moved = PdfOptions::from_json(&json!({"center": false, "offset": [10.0, 20.0]}));
-        assert_eq!(pdf::placement(&model, &bounds, true, &metric_sheet, &moved), (bounds.min, metric_sheet.printable.min + Vec2::new(10.0, 20.0)));
+        assert_eq!(
+            pdf::placement(&model, &bounds, true, false, &metric_sheet, &moved),
+            (bounds.min, metric_sheet.printable.min + Vec2::new(10.0, 20.0))
+        );
         let origin = PdfOptions::from_json(&json!({"center": false}));
-        assert_eq!(pdf::placement(&model, &bounds, true, &metric_sheet, &origin), (bounds.min, metric_sheet.printable.min));
+        assert_eq!(pdf::placement(&model, &bounds, true, false, &metric_sheet, &origin), (bounds.min, metric_sheet.printable.min));
         let negative = PdfOptions::from_json(&json!({"center": false, "offset": [-10.0, -20.0]}));
-        assert_eq!(pdf::placement(&model, &bounds, true, &metric_sheet, &negative), (bounds.min, metric_sheet.printable.min - Vec2::new(10.0, 20.0)));
+        assert_eq!(
+            pdf::placement(&model, &bounds, true, false, &metric_sheet, &negative),
+            (bounds.min, metric_sheet.printable.min - Vec2::new(10.0, 20.0))
+        );
 
         let imperial = Drawing::new_imperial();
         let imperial_sheet = Sheet::from_page(&pdf::page_for(&imperial, &model, &PdfOptions::default()).unwrap(), 25.4);
         assert_eq!(
-            pdf::placement(&model, &bounds, true, &imperial_sheet, &moved),
+            pdf::placement(&model, &bounds, true, false, &imperial_sheet, &moved),
             (bounds.min, imperial_sheet.printable.min + Vec2::new(10.0 / 25.4, 20.0 / 25.4))
         );
         assert_eq!(
-            pdf::placement(&model, &bounds, true, &imperial_sheet, &negative),
+            pdf::placement(&model, &bounds, true, false, &imperial_sheet, &negative),
             (bounds.min, imperial_sheet.printable.min - Vec2::new(10.0 / 25.4, 20.0 / 25.4))
         );
     }

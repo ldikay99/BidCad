@@ -2387,6 +2387,10 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     let groups: Vec<(&Group, String)> = d.groups.iter().filter(|g| !g.name.is_empty()).map(|g| (g, w.h())).collect();
     let mleader_dict = w.h();
     let mleader_handles: Vec<String> = cx.mleader_styles.iter().map(|(_, h)| h.clone()).collect();
+    // Named page setups: PLOTSETTINGS objects in the ACAD_PLOTSETTINGS dictionary, written only
+    // when the drawing has some (other drawings' handles do not move).
+    let setups: Vec<(&bidcad_doc::NamedPageSetup, String)> = d.page_setups.iter().filter(|p| !p.name.trim().is_empty()).map(|p| (p, w.h())).collect();
+    let setups_dict = (!setups.is_empty()).then(|| w.h());
     w.s(0, "SECTION");
     w.s(2, "OBJECTS");
     w.s(0, "DICTIONARY");
@@ -2408,6 +2412,10 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     w.s(350, mleader_dict.clone());
     w.s(3, "ACAD_MLINESTYLE");
     w.s(350, cx.mlines.dict.clone());
+    if let Some(sd) = &setups_dict {
+        w.s(3, "ACAD_PLOTSETTINGS");
+        w.s(350, sd.clone());
+    }
     w.s(3, dxf_ext::PLOT_STYLE_NAMES_KEY);
     w.s(350, pstyle_dict.clone());
     w.s(3, "ACAD_TABLESTYLE");
@@ -2446,6 +2454,26 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     }
     // Multiline styles.
     w.t.extend(crate::dxf_mline::objects(&cx.mlines, &root_dict));
+    // Named page setups.
+    if let Some(sd) = &setups_dict {
+        w.s(0, "DICTIONARY");
+        w.s(5, sd.clone());
+        w.group("ACAD_REACTORS", 330, &[&root_dict]);
+        w.s(330, root_dict.clone());
+        w.s(100, "AcDbDictionary");
+        w.i(281, 1);
+        for (p, h) in &setups {
+            w.s(3, p.name.trim());
+            w.s(350, h);
+        }
+        for (p, h) in &setups {
+            w.s(0, "PLOTSETTINGS");
+            w.s(5, h);
+            w.group("ACAD_REACTORS", 330, &[sd.as_str()]);
+            w.s(330, sd.clone());
+            w.t.extend(crate::dxf_pagesetup::plot_settings(d, p.name.trim(), &p.page, p.model, &p.extra));
+        }
+    }
     // Table styles.
     w.s(0, "DICTIONARY");
     w.s(5, table_style_dict.clone());
@@ -2545,63 +2573,12 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
         w.s(350, layout_handles.get(i).cloned().unwrap_or_default());
     }
     let layout_obj = |w: &mut W, h: &str, name: &str, tab: i64, brh: &str, flags: i64, page: &PageSetup, view: Option<(Vec2, f64)>| {
-        // Plot scale: a standard scale when fitting or 1:1, otherwise custom (142 paper units
-        // per 143 drawing units).
-        let scale = if page.scale.is_finite() && page.scale > 0.0 { page.scale } else { 1.0 };
-        // The plot window's corners (0 when the page setup has none).
-        let win = page.window.filter(|w| w.iter().all(|v| v.is_finite())).unwrap_or([0.0; 4]);
-        let standard = page.scale_to_fit || scale == 1.0;
-        let plot_flags = 512
-            | 32
-            | if standard { 16 } else { 0 }
-            | if page.lineweights { 128 } else { 0 }
-            | if page.center { 4 } else { 0 }
-            | if page.show_plot_styles { 2 } else { 0 };
-        let plot_type = match page.plot_area.as_str() {
-            "display" => 0,
-            "extents" => 1,
-            "limits" => 2,
-            "window" => 4,
-            _ => 5,
-        };
         w.s(0, "LAYOUT");
         w.s(5, h);
         w.s(330, layout_dict.clone());
-        w.s(100, "AcDbPlotSettings");
-        w.s(1, "");
-        let device = page.device.trim();
-        w.s(2, if device.is_empty() || device.eq_ignore_ascii_case("None") { "none_device" } else { device });
-        w.s(4, page.paper.replace(' ', "_"));
-        w.s(6, "");
-        for (c, v) in [
-            (40, page.margins_mm[0]),
-            (41, page.margins_mm[1]),
-            (42, page.margins_mm[2]),
-            (43, page.margins_mm[3]),
-            (44, page.width_mm),
-            (45, page.height_mm),
-            (46, 0.0),
-            (47, 0.0),
-            (48, win[0]),
-            (49, win[1]),
-            (140, win[2]),
-            (141, win[3]),
-            (142, scale),
-            (143, 1.0),
-        ] {
-            w.f(c, v);
-        }
-        w.i(70, plot_flags);
-        // Plot paper units: 1 millimetres, 0 inches.
-        w.i(72, i64::from(bidcad_render::paper::page_unit_mm(d, page) == 1.0));
-        // Plot rotation: 0 none, 1 a quarter turn (landscape), 2 and 3 the same upside-down.
-        w.i(73, i64::from(page.landscape) + if page.upside_down { 2 } else { 0 });
-        w.i(74, plot_type);
-        w.s(7, &page.plot_style_table);
-        w.i(75, if page.scale_to_fit { 0 } else { 16 });
-        w.f(147, scale);
-        w.f(148, 0.0);
-        w.f(149, 0.0);
+        // The plot settings; group 1 names the page setup last applied to the layout.
+        let model = name == "Model";
+        w.t.extend(crate::dxf_pagesetup::plot_settings(d, &page.name, page, model, &[]));
         w.s(100, "AcDbLayout");
         w.s(1, name);
         w.i(70, flags);
@@ -2627,11 +2604,11 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
             w.s(1002, "}");
         }
     };
-    // Model space has no page setup of its own: write what PLOT does for it, the drawing extents
-    // fitted to the paper (plot type 1, scaled to fit). The default page's "layout" area is
-    // plot type 5, "Layout information" (DXF Reference, PLOTSETTINGS group 74), which means
+    // Model space's page setup, or what PLOT does without one: the drawing extents fitted to
+    // the paper and centred (plot type 1, scaled to fit). The default layout page's "layout" area
+    // is plot type 5, "Layout information" (DXF Reference, PLOTSETTINGS group 74), which means
     // nothing for model space: another program's Plot dialog then shows no plot area or scale.
-    let model_page = PageSetup { plot_area: "extents".into(), scale_to_fit: true, ..PageSetup::default() };
+    let model_page = d.model_page_or_default();
     layout_obj(&mut w, &model_layout, "Model", 0, &ms_br, 1, &model_page, None);
     for (i, (_, brh, l)) in ps_brs.iter().enumerate() {
         let h = layout_handles.get(i).cloned().unwrap_or_default();

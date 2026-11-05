@@ -59,9 +59,13 @@ pub struct PdfOptions {
     /// Flate-compress the content stream.
     pub compress: bool,
     pub title: String,
-    /// Model space only: plot this rectangle (drawing units), fitted to the printable area,
-    /// instead of the extents. Ignored for layouts.
+    /// Plot this rectangle (drawing units; paper units in a layout) instead of the extents
+    /// (model space) or the whole sheet (a layout). A layout uses it only when its plot area
+    /// (`plot_area`, else its page setup's) is not `layout`.
     pub window: Option<Bounds2>,
+    /// The plot area: `layout` (a layout's whole sheet), `extents`, `display`, `limits` or
+    /// `window`. `None`: the page setup's ([`resolve`]).
+    pub plot_area: Option<String>,
     /// Drawing layers become PDF layers (optional content groups). Default on.
     pub layers: bool,
     /// With `layers`: objects on layers that are off are included on PDF layers that start
@@ -105,6 +109,7 @@ impl Default for PdfOptions {
             compress: false,
             title: String::new(),
             window: None,
+            plot_area: None,
             layers: true,
             include_off_layers: false,
             links: Vec::new(),
@@ -147,6 +152,7 @@ impl PdfOptions {
             compress: v.get("compress").and_then(Value::as_bool).unwrap_or(true),
             title: v.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
             window: window(v.get("window")),
+            plot_area: v.get("plotArea").and_then(Value::as_str).map(|a| a.trim().to_ascii_lowercase()),
             margins: margins(v.get("margins")),
             hyperlinks: v.get("hyperlinks").and_then(Value::as_bool).unwrap_or(true),
             plot_transparency: v.get("plotTransparency").and_then(Value::as_bool),
@@ -299,21 +305,12 @@ fn links_json(v: Option<&Value>) -> Vec<(Handle, String)> {
         .collect()
 }
 
-/// The page setup a plot of `space` uses, with overrides applied.
+/// The page setup a plot of `space` uses, with overrides applied: the layout's, or model
+/// space's own ([`Drawing::model_page_or_default`]).
 pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup> {
     let mut page = match space.layout() {
         Some(n) => d.layout(n).map(|l| l.page.clone()).ok_or_else(|| IoError::Format(format!("no layout `{n}`")))?,
-        None => {
-            let mut p = PageSetup::default();
-            if paper::paper_unit_mm(d) == 1.0
-                && let Some(a4) = paper::paper_size("A4")
-            {
-                p.paper = a4.name.into();
-                p.width_mm = a4.width_mm;
-                p.height_mm = a4.height_mm;
-            }
-            p
-        }
+        None => d.model_page_or_default(),
     };
     if let Some(name) = &o.paper {
         let ps = paper::paper_size(name).ok_or_else(|| IoError::Format(format!("unknown paper size `{name}`")))?;
@@ -342,6 +339,87 @@ pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup>
     page.width_mm = page.width_mm.clamp(1.0, MAX_SHEET_MM);
     page.height_mm = page.height_mm.clamp(1.0, MAX_SHEET_MM);
     Ok(page)
+}
+
+/// The page setup a plot of `space` uses ([`page_for`]) and the plot options completed from
+/// it where they say nothing:
+/// - model space plots its page setup's plot area (`extents`, `display`: the active view,
+///   `limits`, `window`), scale or fit, centring and lineweights;
+/// - a layout whose plot area is `extents`, `display` (its saved view), `limits` (PLIMMIN /
+///   PLIMMAX) or `window` plots that part of the sheet, at its page setup's scale (or fitted)
+///   and centring, instead of the whole sheet. An area that turns out empty plots the sheet.
+///
+/// An explicit `window` option wins over the stored area (the engine resolves `plotArea`
+/// against the session's own view first).
+pub fn resolve(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<(PageSetup, PdfOptions)> {
+    let page = page_for(d, space, o)?;
+    let mut r = o.clone();
+    let area = o.plot_area.clone().unwrap_or_else(|| page.plot_area.trim().to_ascii_lowercase());
+    let explicit = o.window.filter(sane_window);
+    match space {
+        Space::Model => {
+            r.window = explicit.or_else(|| stored_area(d, space, &area, &page));
+        }
+        Space::Paper(_) => {
+            r.window = match area.as_str() {
+                "extents" | "display" | "limits" | "window" => explicit.or_else(|| stored_area(d, space, &area, &page)),
+                // `layout` (or anything else): the whole sheet, as before.
+                _ => None,
+            };
+            if r.window.is_none() {
+                return Ok((page, r));
+            }
+        }
+    }
+    let fit = *r.fit.get_or_insert(page.scale_to_fit);
+    if !fit && r.scale.is_none() && page.scale.is_finite() && page.scale > 0.0 {
+        r.scale = Some(page.scale);
+    }
+    r.center.get_or_insert(page.center);
+    r.lineweights.get_or_insert(page.lineweights);
+    Ok((page, r))
+}
+
+/// A window to plot: finite corners, a width and a height.
+fn sane_window(w: &Bounds2) -> bool {
+    !w.is_empty() && w.min.is_finite() && w.max.is_finite() && w.width() > 1e-12 && w.height() > 1e-12
+}
+
+/// The rectangle a stored plot area covers (`None`: the extents in model space, the whole
+/// sheet in a layout).
+fn stored_area(d: &Drawing, space: &Space, area: &str, page: &PageSetup) -> Option<Bounds2> {
+    let corners = |lo: Option<Vec2>, hi: Option<Vec2>| Some(Bounds2::new(lo?, hi?)).filter(sane_window);
+    let header_point = |k: &str| d.header.point(k).map(|p| p.xy()).filter(|p| p.is_finite());
+    let w = match area {
+        "window" => page.window.and_then(|[x1, y1, x2, y2]| corners(Some(Vec2::new(x1, y1)), Some(Vec2::new(x2, y2)))),
+        "limits" => match space {
+            Space::Model => corners(header_point("LIMMIN").or(Some(Vec2::ZERO)), header_point("LIMMAX").or(Some(Vec2::new(12.0, 9.0)))),
+            Space::Paper(_) => corners(header_point("PLIMMIN"), header_point("PLIMMAX")),
+        },
+        "display" => {
+            // What the drawing remembers being shown: a layout's saved view, model space's
+            // active viewport (else VIEWCTR / VIEWSIZE). The width follows the sheet's shape.
+            let view = match space {
+                Space::Paper(n) => d.layout(n).and_then(|l| l.view),
+                Space::Model => d
+                    .vports
+                    .iter()
+                    .find(|c| c.is_active())
+                    .and_then(|c| c.tiles.first())
+                    .map(|t| (t.center, t.height))
+                    .or_else(|| Some((header_point("VIEWCTR")?, d.header.f64("VIEWSIZE", 0.0)))),
+            };
+            let (c, h) = view.filter(|(c, h)| c.is_finite() && h.is_finite() && *h > 0.0)?;
+            let sheet = Sheet::from_page(page, paper::page_unit_mm(d, page));
+            let aspect = sheet.printable.width() / sheet.printable.height().max(1e-12);
+            let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+            let half = Vec2::new(h * aspect / 2.0, h / 2.0);
+            corners(Some(c - half), Some(c + half))
+        }
+        "extents" if space.is_paper() => Some(d.extents(space)).filter(sane_window),
+        _ => None,
+    };
+    w.filter(|w| w.min.x.abs().max(w.min.y.abs()).max(w.max.x.abs()).max(w.max.y.abs()) <= 1e12)
 }
 
 /// World → paper-unit mapping: `p' = (p - from) * s + to`.
@@ -427,7 +505,8 @@ struct SheetPage {
 
 /// Plot one space.
 fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String)]) -> Result<SheetPage> {
-    let page = page_for(d, space, o)?;
+    let (page, o) = resolve(d, space, o)?;
+    let o = &o;
     let unit_mm = paper::page_unit_mm(d, &page);
     let sheet = Sheet::from_page(&page, unit_mm);
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
@@ -446,8 +525,10 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
         cancel: None,
     };
     let k = unit_mm * PT_PER_MM;
-    let window = o.window.filter(|w| matches!(space, Space::Model) && !w.is_empty());
-    let fit = o.fit.unwrap_or(window.is_some() || matches!(space, Space::Model));
+    // After `resolve`, a layout has a window only when it plots part of its sheet.
+    let window = o.window.filter(|w| !w.is_empty());
+    let windowed = window.is_some();
+    let fit = o.fit.unwrap_or(windowed || matches!(space, Space::Model));
     // Chord tolerance: about 0.05 mm on paper.
     let est = plot_scale(&window.unwrap_or_else(|| d.extents(space)), &sheet, fit, o.scale);
     let tol = 0.05 / unit_mm / est.max(1e-300);
@@ -457,8 +538,9 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     let list = bidcad_render::build_plot(d, space, &bidcad_render::Options { tolerance, view_height, ..ropts });
     let b = window.unwrap_or(list.bounds);
     let s = plot_scale(&b, &sheet, fit, o.scale);
-    let map = if fit || matches!(space, Space::Model) {
-        let (from, to) = placement(space, &b, fit, &sheet, o);
+    let placed = fit || windowed || matches!(space, Space::Model);
+    let map = if placed {
+        let (from, to) = placement(space, &b, fit, windowed, &sheet, o);
         Map { from, s, to, k }
     } else {
         Map { from: Vec2::ZERO, s, to: Vec2::ZERO, k }
@@ -466,7 +548,6 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     // Plot style ends, joins and fill patterns at the plot scale (a layout's are already drawn).
     let mut list = list;
     bidcad_render::pen::apply(&mut list, map.s * unit_mm);
-    let placed = fit || matches!(space, Space::Model);
     if page.upside_down {
         // Half a turn about the centre of the plot area (the printable area of a placed plot,
         // the sheet of a layout at 1:1), in world coordinates.
@@ -490,9 +571,11 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     Ok(SheetPage { media, list, map, clip_pt, layers, links, label: sheet_name(space) })
 }
 
-/// Source and destination origins for the shared model-space PDF/PNG placement behavior.
-pub(crate) fn placement(space: &Space, bounds: &Bounds2, fit: bool, sheet: &Sheet, o: &PdfOptions) -> (Vec2, Vec2) {
-    if matches!(space, Space::Model) {
+/// Source and destination origins for the shared PDF/PNG placement behavior: model space and
+/// a layout plotting part of its sheet (`windowed`) are centred (`center`, default on) or put
+/// at the printable area's corner plus `offset`; a whole layout fitted to the paper is centred.
+pub(crate) fn placement(space: &Space, bounds: &Bounds2, fit: bool, windowed: bool, sheet: &Sheet, o: &PdfOptions) -> (Vec2, Vec2) {
+    if matches!(space, Space::Model) || windowed {
         let from = if bounds.is_empty() {
             Vec2::ZERO
         } else if o.center.unwrap_or(true) {

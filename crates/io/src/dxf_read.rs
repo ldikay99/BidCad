@@ -1747,6 +1747,8 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     let mut rx = Rx { pstyles: plot_style_names(&secs), ..Rx::default() };
     let mut blocks: Vec<(String, Vec3, String, Vec<(Option<String>, bool, Entity)>, i64)> = Vec::new();
     let mut layout_objs: Vec<(String, u32, String, PageSetup)> = Vec::new();
+    // PLOTSETTINGS objects (named page setups), in file order.
+    let mut plot_settings: Vec<Vec<Tag>> = Vec::new();
     let mut entities = Vec::new();
     let mut objs = Objects::default();
     // Every handle another program's file already uses is taken before anything gets a new one:
@@ -1811,6 +1813,9 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
             "OBJECTS" => {
                 for (k, tg) in records(&s.tags) {
                     objs.add(&k, &tg);
+                    if k == "PLOTSETTINGS" && plot_settings.len() < bidcad_doc::MAX_PAGE_SETUPS {
+                        plot_settings.push(tg.clone());
+                    }
                     if k == "LAYOUT" {
                         // Fields after the AcDbLayout marker (AcDbPlotSettings also has a code 1).
                         let start = tg.iter().position(|x| x.code == 100 && x.str() == "AcDbLayout").unwrap_or(0);
@@ -1829,11 +1834,29 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     // A file BidCad wrote names its own next handle: its table records and objects
     // are numbered above it and rebuilt on save, so following $HANDSEED would drift every save.
     let own_seed = objs.xrecord_text(crate::dxf_ext::HANDSEED_KEY).and_then(|t| Handle::parse_hex(t.trim()));
+    // Named page setups (PLOTSETTINGS), each name once.
+    for tg in &plot_settings {
+        let key = T(tg).s(5).and_then(|h| objs.names.get(&h.trim().to_ascii_uppercase()).cloned());
+        if let Some(s) = crate::dxf_pagesetup::named(tg, key.as_deref(), page_setup(&T(tg)))
+            && d.page_setup(&s.name).is_none()
+        {
+            d.page_setups.push(s);
+        }
+    }
+    if plot_settings.len() >= bidcad_doc::MAX_PAGE_SETUPS {
+        d.read_notes.push(format!("Only the first {} page setups were read.", bidcad_doc::MAX_PAGE_SETUPS));
+    }
     // Layouts.
+    let mut model_seen = false;
     let mut paper_block_for: HashMap<String, String> = HashMap::new();
     layout_objs.sort_by_key(|l| l.1);
     for (name, order, br, page) in &layout_objs {
         if name.eq_ignore_ascii_case("Model") {
+            // The Model layout's plot settings: model space's page setup (the first Model).
+            if !model_seen {
+                d.model_page = crate::dxf_pagesetup::model_page(&d, page.clone());
+                model_seen = true;
+            }
             continue;
         }
         d.layouts.push(Layout { page: page.clone(), ..Layout::new(name, *order) });
@@ -2284,7 +2307,8 @@ fn infer_snap(d: &Drawing, osnap: i64, main: Handle, other: Option<Handle>, at: 
 
 /// Page setup from a LAYOUT object's AcDbPlotSettings fields (sizes and margins in mm).
 fn page_setup(t: &T) -> PageSetup {
-    let mut p = PageSetup::default();
+    // The named page setup last applied (AcDbPlotSettings group 1).
+    let mut p = PageSetup { name: t.s(1).map(|n| n.trim().to_string()).unwrap_or_default(), ..PageSetup::default() };
     let mm = |code: i32, d: f64| {
         let v = t.fd(code, d);
         if v.is_finite() && (0.0..=100_000.0).contains(&v) { v } else { d }

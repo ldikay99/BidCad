@@ -232,3 +232,18 @@ fn clear_drops_the_drawing() {
     assert!(!x.loaded());
     assert_eq!(x.render(&job("pdf", Value::Null)).unwrap_err().code, ErrorCode::NoDocument);
 }
+
+#[test]
+fn print_uses_the_model_page_setup_kept_in_the_snapshot() {
+    crate::hooks::install();
+    let mut s = Session::new();
+    s.execute("new", &json!({ "units": "metric" })).unwrap();
+    s.cmdline("line 0,0 100,0").unwrap();
+    s.cmdline("").unwrap();
+    s.execute("pagesetup", &json!({ "layout": "Model", "paper": "A3", "landscape": false })).unwrap();
+    let bytes = file::drawing_bytes(&s, "Plan.dxf", &SaveAs::default()).unwrap();
+    let mut x = Exporter::new();
+    x.open(&bytes, "Plan.dxf").unwrap();
+    let paper = x.render(&job("print", json!({ "layout": "Model" }))).unwrap().paper.unwrap();
+    assert_eq!((paper.width_mm, paper.height_mm, paper.landscape), (297.0, 420.0, false));
+}

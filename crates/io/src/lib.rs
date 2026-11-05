@@ -8,6 +8,8 @@ mod dxf_raw;
 mod dxf_ext;
 mod dxf_image;
 mod dxf_mleader;
+/// Named page setups (PLOTSETTINGS) and the plot settings of layouts.
+mod dxf_pagesetup;
 mod dxf_read;
 mod dxf_table;
 mod dxf_write;

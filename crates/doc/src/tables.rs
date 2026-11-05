@@ -768,6 +768,10 @@ impl Block {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PageSetup {
+    /// The named page setup this one was last applied from (DXF plot settings group 1); empty
+    /// when it was edited directly. Only a label: the settings below are what plots.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub device: String,
     pub paper: String,
     /// Paper size in millimetres (portrait width/height before rotation).
@@ -795,8 +799,7 @@ pub struct PageSetup {
     /// Plot upside-down: the plot turned 180° on the paper (DXF plot rotation 2 and 3).
     pub upside_down: bool,
     /// The plot window of the `window` plot area: `[x1, y1, x2, y2]` in the space's units
-    /// (DXF plot window corners 48/49 and 140/141). Kept with the page setup; a layout plot
-    /// still prints its whole sheet.
+    /// (DXF plot window corners 48/49 and 140/141).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<[f64; 4]>,
 }
@@ -804,6 +807,7 @@ pub struct PageSetup {
 impl Default for PageSetup {
     fn default() -> Self {
         PageSetup {
+            name: String::new(),
             device: "None".into(),
             paper: "ANSI A (8.50 x 11.00 Inches)".into(),
             width_mm: 215.9,
