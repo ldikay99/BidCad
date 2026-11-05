@@ -10,12 +10,13 @@ import { colorParam } from "../dialogs/pickers/colors.ts";
 import { PanelFrame } from "../shell/PanelFrame.tsx";
 import { layerCollator, nextLayerName } from "./format.ts";
 import {
-  COLUMNS,
-  COLUMNS_COMPACT,
+  columnsFor,
   FULL_WIDTH,
+  GRID_COLUMNS,
   LayerRow,
   type LayerToggleField,
   ROW_HEIGHT,
+  type TypedAhead,
 } from "./layers/LayerRow.tsx";
 
 /**
@@ -35,8 +36,13 @@ export function LayersPanel({ className }: { className?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [colorFor, setColorFor] = useState<string | null>(null);
   const [reveal, setReveal] = useState<string | null>(null);
-  const [compact, setCompact] = useState(false);
+  const [columns, setColumns] = useState(columnsFor(FULL_WIDTH));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  /** Text typed between pressing New layer and the engine's answer: it becomes the start of the name. */
+  const typedAhead = useRef<string | null>(null);
+  /** How the person ended the name before the engine answered: Enter keeps it, Escape leaves the default. */
+  const endedEarly = useRef<"enter" | "escape" | null>(null);
   const gridId = useId();
 
   const sorted = [...layers].sort((a, b) => layerCollator.compare(a.name, b.name));
@@ -60,14 +66,15 @@ export function LayersPanel({ className }: { className?: string }) {
     setReveal(null);
   }, [reveal, layers]);
 
-  // Linetype and lineweight need room: a narrow palette leaves them out (observed, not measured per frame).
+  // Linetype and lineweight need room to be read whole: a narrow palette leaves them out, lineweight first
+  // (observed, not measured per frame).
   // biome-ignore lint/correctness/useExhaustiveDependencies: the scroller exists only while a drawing is open.
   useEffect(() => {
     const scroller = scrollRef.current;
     if (scroller === null) return;
     const observer = new ResizeObserver((entries) => {
       const width = entries[entries.length - 1]?.contentBoxSize[0]?.inlineSize ?? FULL_WIDTH;
-      setCompact(width < FULL_WIDTH);
+      setColumns(columnsFor(width));
     });
     observer.observe(scroller);
     return () => observer.disconnect();
@@ -100,11 +107,39 @@ export function LayersPanel({ className }: { className?: string }) {
   };
   const create = async () => {
     const name = nextLayerName(layers.map((l) => l.name));
-    if (await run("layer.new", { name })) {
-      setSelectedName(name);
-      setEditing(name);
-      setReveal(name);
+    // The name field exists only once the engine has made the layer. Until then the grid holds the focus
+    // and keeps what is typed (it must not reach the command line), then hands it to the field (QA1-028).
+    typedAhead.current = "";
+    endedEarly.current = null;
+    gridRef.current?.focus({ preventScroll: true });
+    const made = await run("layer.new", { name });
+    const ended = endedEarly.current;
+    endedEarly.current = null;
+    if (!made) {
+      typedAhead.current = null;
+      return;
     }
+    setSelectedName(name);
+    setReveal(name);
+    if (ended === "escape") {
+      typedAhead.current = null;
+      return;
+    }
+    if (ended === "enter") {
+      // The name was typed and confirmed before the layer existed: name it at once, no field needed.
+      const early = takeTypedAhead().text.trim();
+      if (early !== "" && early !== name) await rename(name, early);
+      return;
+    }
+    // The grid keeps what is typed until the name field is on screen and takes it (see `NameField`): there is
+    // no moment in between when a key can reach the command line.
+    setEditing(name);
+  };
+  const takeTypedAhead = (): TypedAhead => {
+    const taken = { text: typedAhead.current ?? "", ended: endedEarly.current };
+    typedAhead.current = null;
+    endedEarly.current = null;
+    return taken;
   };
   const remove = async (name: string) => {
     const neighbour = sorted[selectedIndex + 1] ?? sorted[selectedIndex - 1];
@@ -120,6 +155,24 @@ export function LayersPanel({ className }: { className?: string }) {
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Keys typed in the rename field, or on a control inside the grid, are theirs.
     if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (typedAhead.current !== null) {
+      // New layer is waiting for the engine: keep the typing for the name.
+      if (event.key.length === 1) {
+        event.preventDefault();
+        typedAhead.current += event.key;
+        return;
+      }
+      if (event.key === "Backspace") {
+        event.preventDefault();
+        typedAhead.current = typedAhead.current.slice(0, -1);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Escape") {
+        event.preventDefault();
+        endedEarly.current = event.key === "Enter" ? "enter" : "escape";
+        return;
+      }
+    }
     let action: (() => void) | undefined;
     switch (event.key) {
       case "ArrowDown":
@@ -197,12 +250,17 @@ export function LayersPanel({ className }: { className?: string }) {
           )}
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
             <div
+              ref={gridRef}
               role="grid"
               aria-label={t("Layers")}
               aria-rowcount={sorted.length + 1}
               aria-activedescendant={selectedIndex >= 0 ? rowId(selectedIndex) : undefined}
               tabIndex={0}
               onKeyDown={handleKeyDown}
+              onBlur={(event) => {
+                // Focus left the grid for good (not into the name field it hands the typing to).
+                if (!event.currentTarget.contains(event.relatedTarget)) typedAhead.current = null;
+              }}
               className="outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring"
             >
               <div
@@ -210,7 +268,7 @@ export function LayersPanel({ className }: { className?: string }) {
                 aria-rowindex={1}
                 className={cx(
                   "sticky top-0 z-(--bc-z-dock) grid items-center border-b border-panel-border bg-chrome-alt text-xs text-text-dim",
-                  compact ? COLUMNS_COMPACT : COLUMNS,
+                  GRID_COLUMNS[columns],
                 )}
                 style={{ height: ROW_HEIGHT }}
               >
@@ -221,19 +279,25 @@ export function LayersPanel({ className }: { className?: string }) {
                 <HeaderIcon icon="layer-on" label={t("On")} />
                 <HeaderIcon icon="freeze" label={t("Freeze")} />
                 <HeaderIcon icon="lock" label={t("Lock")} />
-                <div role="columnheader" className="text-center">
-                  {t("Color")}
-                </div>
-                {compact ? null : (
-                  <>
-                    <div role="columnheader" className="px-1">
-                      {t("Linetype")}
-                    </div>
-                    <div role="columnheader" className="px-1">
-                      {t("Lineweight")}
-                    </div>
-                  </>
+                <Tooltip content={t("Color")}>
+                  <div role="columnheader" aria-label={t("Color")} className="flex justify-center">
+                    {/* A column of 22 px has no room for the word: a small colour wheel stands for it. */}
+                    <span
+                      aria-hidden="true"
+                      className="size-3 rounded-full bg-[conic-gradient(#e5484d,#f5d90a,#30a46c,#00a2c7,#3e63dd,#ab4aba,#e5484d)]"
+                    />
+                  </div>
+                </Tooltip>
+                {columns === "compact" ? null : (
+                  <div role="columnheader" className="px-1">
+                    {t("Linetype")}
+                  </div>
                 )}
+                {columns === "full" ? (
+                  <div role="columnheader" className="px-1">
+                    {t("Lineweight")}
+                  </div>
+                ) : null}
                 <HeaderIcon icon="print" label={t("Plot")} />
               </div>
               <div role="rowgroup" className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -250,7 +314,8 @@ export function LayersPanel({ className }: { className?: string }) {
                       selected={layer.name === selectedName}
                       editing={layer.name === editing}
                       colorOpen={layer.name === colorFor}
-                      compact={compact}
+                      columns={columns}
+                      takeTypedAhead={takeTypedAhead}
                       onSelect={setSelectedName}
                       onMakeCurrent={makeCurrent}
                       onToggle={toggle}

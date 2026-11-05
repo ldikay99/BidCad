@@ -10,7 +10,7 @@ export type MenuRun =
   | { readonly type: "command"; readonly id: string; readonly interactive: boolean }
   | { readonly type: "file"; readonly action: FileActionName }
   /** Opens a dialog of the workbench itself. */
-  | { readonly type: "dialog"; readonly kind: "shortcuts" }
+  | { readonly type: "dialog"; readonly kind: "shortcuts" | "newDrawing" }
   | { readonly type: "drawing"; readonly index: number }
   /** Opens a file of the recent list. */
   | { readonly type: "recent"; readonly id: string }
@@ -78,6 +78,7 @@ export const CLEAR_RECENT = "Clear Recent Files";
 
 /** Which registry command stands behind each file action (its shortcut comes from it). */
 const FILE_COMMAND: Readonly<Record<FileActionName, string>> = {
+  new: "new",
   "new-metric": "new",
   "new-imperial": "new",
   open: "open",
@@ -87,6 +88,7 @@ const FILE_COMMAND: Readonly<Record<FileActionName, string>> = {
 
 /** Source text of the file actions (the registry's labels are for the dialog forms). */
 export const FILE_LABEL: Readonly<Record<FileActionName, string>> = {
+  new: "New Drawing",
   "new-metric": "New Drawing (Metric)",
   "new-imperial": "New Drawing (Imperial)",
   open: "Open…",
@@ -95,11 +97,13 @@ export const FILE_LABEL: Readonly<Record<FileActionName, string>> = {
 };
 
 /** Source text of the items that open the workbench's own dialogs. */
-export const DIALOG_LABEL: Readonly<Record<"shortcuts", string>> = {
+export const DIALOG_LABEL: Readonly<Record<"shortcuts" | "newDrawing", string>> = {
   shortcuts: "Keyboard Shortcuts...",
+  newDrawing: "New Drawing...",
 };
 
 export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
+  new: "new",
   "new-metric": "new",
   "new-imperial": "new",
   open: "open",
@@ -108,7 +112,7 @@ export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
 };
 
 export const FILE_SHORTCUT: Readonly<Partial<Record<FileActionName, string>>> = {
-  "new-metric": "Alt+N",
+  new: "Alt+N",
   open: "Ctrl+O",
   save: "Ctrl+S",
   "save-as": "Ctrl+Shift+S",
@@ -303,7 +307,7 @@ export function buildMenus(commands: readonly CommandInfo[], context: MenuContex
           label: FILE_LABEL[n.file],
           verbatim: false,
           icon: FILE_ICON[n.file],
-          shortcut: shortcutText(n.file === "new-imperial" ? undefined : info, FILE_SHORTCUT[n.file]),
+          shortcut: shortcutText(n.file === "new" ? info : undefined, FILE_SHORTCUT[n.file]),
           enabled: context.ready && !blocked,
           reason: blocked ? "No drawing is open." : null,
           current: false,

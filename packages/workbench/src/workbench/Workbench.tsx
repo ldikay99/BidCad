@@ -27,6 +27,7 @@ import { useKeyboardInset } from "./shell/useKeyboardInset.ts";
 import { useWorkbenchKeys } from "./shortcuts/useWorkbenchKeys.ts";
 import { CornerStatus } from "./statusbar/CornerStatus.tsx";
 import { DraftingAids, StatusBar } from "./statusbar/StatusBar.tsx";
+import { DocumentTitle } from "./tabs/DocumentTitle.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { StartPage } from "./tabs/StartPage.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
@@ -89,6 +90,7 @@ function WorkbenchLayout() {
       style={{ gridTemplateRows: rows.join(" ") }}
       onKeyDown={handleKeyDown}
     >
+      <DocumentTitle />
       <Header layout={layout} width={bp.width} panel={panel} onOpen={setPanel} />
       {/* Always one grid row; empty unless a previous page left unsaved work. */}
       <div className="min-w-0">

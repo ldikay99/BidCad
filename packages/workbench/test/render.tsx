@@ -46,3 +46,10 @@ export function paramsOf(engine: FakeEngine, method: Parameters<FakeEngine["call
       return true;
     });
 }
+
+/** The params of every `new` command a person (or the test) ran after the engine's startup setup. */
+export function newCalls(engine: FakeEngine): unknown[] {
+  return (paramsOf(engine, "cmd.execute") as Array<{ id?: string; params?: { startup?: boolean } }>)
+    .filter((p) => p.id === "new" && p.params?.startup !== true)
+    .map((p) => p.params);
+}

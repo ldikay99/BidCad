@@ -1,9 +1,31 @@
-import { type DeliverEvent, type DxfVersion, EngineCrashed } from "@bidcad/engine-client";
+import { type DeliverEvent, type DxfVersion, EngineCrashed, type JsonValue } from "@bidcad/engine-client";
 import { NotAvailableYet } from "../host/index.ts";
 import type { RecentHandle } from "../recent/backend.ts";
 import { RecentFiles } from "../recent/RecentFiles.ts";
+import { type OpenFailure, openFailureOf, printable } from "./fileErrors.ts";
 import type { EngineSession } from "./session.ts";
 import { activeDocument, addNotice, pushHistory } from "./store.ts";
+
+/** What the person chose for a new drawing; everything left out follows their region. */
+export interface NewDrawingSetup {
+  units?: "metric" | "imperial";
+  /** A drawing scale such as `1:50`, or a name from the scale list. */
+  scale?: string;
+  /** A paper name for the sheets (`A3`, `Letter`); the engine's own default when left out. */
+  paper?: string;
+  landscape?: boolean;
+}
+
+const NEW_DRAWING_LAYOUTS = ["Layout1", "Layout2"] as const;
+
+/** The parameters of the engine's `new` command for a setup: the region always, units and scale when chosen. */
+export function newParams(setup: NewDrawingSetup, locale: string): { [key: string]: JsonValue } {
+  return {
+    locale,
+    ...(setup.units === undefined ? {} : { units: setup.units }),
+    ...(setup.scale === undefined || setup.scale === "" ? {} : { scale: setup.scale }),
+  };
+}
 
 /** DXF versions offered by Save As, newest first. */
 export const DXF_VERSIONS: readonly DxfVersion[] = ["R2018", "R2013", "R2010", "R2007", "R2004", "R2000"];
@@ -97,6 +119,11 @@ export class FileActions {
 
   /** The recently opened and saved local files (only used when files are local). */
   readonly recent: RecentFiles;
+  /**
+   * The locale tag whose region picks the units of a new drawing (`en-GB` is metric): the workbench keeps
+   * it current, see `startupLocale`.
+   */
+  locale = "en";
 
   constructor(session: EngineSession, recent: RecentFiles = new RecentFiles()) {
     this.#session = session;
@@ -115,6 +142,18 @@ export class FileActions {
 
   #fail(code: "openFailed" | "saveFailed", e: unknown, name?: string): void {
     if (e instanceof EngineCrashed) return;
+    if (code === "openFailed") {
+      // A person gets the reason and what to do; the engine's own text stays behind "Details".
+      const technical = printable(message(e));
+      addNotice(this.#store, {
+        code,
+        reason: openFailureOf(technical),
+        technical,
+        ...(name === undefined ? {} : { detail: name }),
+        tone: "error",
+      });
+      return;
+    }
     addNotice(this.#store, {
       code,
       detail: name === undefined ? message(e) : `${name}: ${message(e)}`,
@@ -122,11 +161,40 @@ export class FileActions {
     });
   }
 
-  async newDrawing(metric: boolean): Promise<void> {
+  #cannotOpen(name: string, reason: OpenFailure): void {
+    addNotice(this.#store, { code: "openFailed", reason, detail: name, tone: "error" });
+  }
+
+  /**
+   * A new drawing through the engine's `new` command. Without a setup it takes the person's region (the
+   * locale the workbench was given) for its units, as the first drawing does; a setup names units, a scale
+   * and a paper size. Resolves `true` when the drawing was made.
+   */
+  async newDrawing(setup: NewDrawingSetup = {}): Promise<boolean> {
     try {
-      await this.#session.call("doc.new", { metric });
+      await this.createDrawing(setup);
+      return true;
     } catch (e) {
       if (!(e instanceof EngineCrashed)) pushHistory(this.#store, [{ text: message(e), kind: "error" }]);
+      return false;
+    }
+  }
+
+  /** `newDrawing` for a caller that shows the engine's refusal itself (the New Drawing dialog). */
+  async createDrawing(setup: NewDrawingSetup): Promise<void> {
+    await this.#session.runCommand("new", newParams(setup, this.locale));
+    if (setup.paper !== undefined && setup.paper !== "") await this.#setPaper(setup);
+  }
+
+  /** The paper of the new drawing's sheets: the Page Setup of each of its layouts. */
+  async #setPaper(setup: NewDrawingSetup): Promise<void> {
+    // A new drawing always starts with these two sheets (the layout list reaches the store a moment later).
+    for (const layout of NEW_DRAWING_LAYOUTS) {
+      await this.#session.runCommand("pagesetup", {
+        layout,
+        paper: setup.paper ?? "",
+        ...(setup.landscape === undefined ? {} : { landscape: setup.landscape }),
+      });
     }
   }
 
@@ -202,6 +270,10 @@ export class FileActions {
     }
     if (kind === null) {
       addNotice(this.#store, { code: "unsupportedFile", detail: name, tone: "error" });
+      return;
+    }
+    if (bytes.byteLength === 0) {
+      this.#cannotOpen(name, "empty");
       return;
     }
     try {

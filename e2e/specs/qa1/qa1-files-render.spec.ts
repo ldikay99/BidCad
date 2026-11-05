@@ -89,14 +89,30 @@ test("QA1-001 the canvas draws the drawing in every browser", async ({ page, bro
 const DXF_HEADER = ["0", "SECTION", "2", "ENTITIES"];
 const DXF_FOOTER = ["0", "ENDSEC", "0", "EOF", ""];
 
-bug("QA1-014 a file that cannot be opened is explained without engine error text", async ({ page }) => {
+test("QA1-014 a file that cannot be opened is explained without engine error text", async ({ page }) => {
+  await openWorkbench(page);
+  await page.getByTestId("file-input").setInputFiles({
+    name: "garbage.dxf",
+    mimeType: "application/dxf",
+    buffer: Buffer.from("this is not a drawing\nat all\n"),
+  });
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("This file could not be opened because");
+  await expect(notice).toContainText("garbage.dxf");
+  await expect(page.locator("body")).not.toContainText("invalid parameters for");
+  // The parser's own words are one click away, not on the page.
+  await notice.getByRole("button", { name: "Details" }).click();
+  await expect(notice.locator("p.font-mono")).not.toBeEmpty();
+});
+
+test("QA1-014 an empty file says it is empty", async ({ page }) => {
   await openWorkbench(page);
   await page.getByTestId("file-input").setInputFiles({
     name: "empty.dxf",
     mimeType: "application/dxf",
     buffer: Buffer.from(""),
   });
-  await expect(page.getByText("The drawing could not be opened.")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("This file could not be opened because it is empty.");
   await expect(page.locator("body")).not.toContainText("invalid parameters for");
 });
 

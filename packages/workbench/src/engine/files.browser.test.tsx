@@ -6,7 +6,7 @@ import { page } from "vitest/browser";
 import "../../test/styles.ts";
 import { doc, workbenchEngine } from "../../test/engine.ts";
 import { findDialog, findMenuItem, findSheet, resetStorage } from "../../test/helpers.ts";
-import { paramsOf, renderWithEngine } from "../../test/render.tsx";
+import { newCalls, paramsOf, renderWithEngine } from "../../test/render.tsx";
 import type { HostBridge, HostDrawing } from "../host/index.ts";
 import { LOCAL_CONTEXT } from "../host/index.ts";
 import { dxfFileName, fileKind } from "./files.ts";
@@ -173,7 +173,14 @@ describe("local files", () => {
     await userEvent.click(screen.getByRole("button", { name: "New drawing" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "File" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "New Drawing (Imperial)" }));
-    await waitFor(() => expect(paramsOf(engine, "doc.new")).toEqual([{ metric: true }, { metric: false }]));
+    // New drawings go through the engine's `new` command with the region's locale, never `doc.new`.
+    await waitFor(() =>
+      expect(newCalls(engine)).toEqual([
+        { locale: expect.stringMatching(/^en/) },
+        { locale: expect.stringMatching(/^en/), units: "imperial" },
+      ]),
+    );
+    expect(paramsOf(engine, "doc.new")).toEqual([]);
   });
 });
 

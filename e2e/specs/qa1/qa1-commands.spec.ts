@@ -83,34 +83,54 @@ for (const command of ["plot", "exportpdf", "pagesetup", "stylesmanager"]) {
   );
 }
 
-bug("QA1-005 Help > Time prints the drawing time information to the command history", async ({ page }) => {
+test("QA1-005 Help > Time prints the drawing time information to the command history", async ({ page }) => {
   await openWorkbench(page);
   await clickMenu(page, ["Help", "Time"]);
   await expect(history(page)).toContainText("Drawing revision");
 });
 
-bug("QA1-005 Help > More > About BidCad opens the About window", async ({ page }) => {
+test("QA1-005 Help > Status prints the drawing status to the command history", async ({ page }) => {
   await openWorkbench(page);
-  await clickMenu(page, ["Help", "More", "About BidCad"]);
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await clickMenu(page, ["Help", "Status"]);
+  await expect(history(page)).toContainText("Command: STATUS");
+  await expect
+    .poll(async () => (await historyText(page)).split("Command: STATUS").pop()?.trim() ?? "")
+    .not.toBe("");
 });
 
-bug("QA1-005 Help > More > Keyboard Shortcuts opens the shortcuts dialog", async ({ page }) => {
+// The engine's SYSVARS answers with a map and no report text, so cmd.start echoes only the command name: the
+// engine has to return a `message` like STATUS does (follow-up for the engine owner).
+bug("QA1-005 Help > List System Variables prints the variables to the command history", async ({ page }) => {
   await openWorkbench(page);
-  await clickMenu(page, ["Help", "More", "Keyboard Shortcuts"]);
+  await clickMenu(page, ["Help", "List System Variables"]);
+  await expect(history(page)).toContainText("Command: SYSVARS");
+  await expect
+    .poll(async () => (await historyText(page)).split("Command: SYSVARS").pop()?.trim() ?? "")
+    .not.toBe("");
+});
+
+test("QA1-005 Help > About BidCad opens the About window", async ({ page }) => {
+  await openWorkbench(page);
+  await clickMenu(page, ["Help", "About BidCad"]);
+  await expect(page.getByRole("dialog", { name: /About/ })).toBeVisible();
+});
+
+test("QA1-005 Help > Keyboard Shortcuts opens the shortcuts dialog", async ({ page }) => {
+  await openWorkbench(page);
+  await clickMenu(page, ["Help", "Keyboard Shortcuts"]);
   await expect(page.getByRole("dialog", { name: "Keyboard Shortcuts" })).toBeVisible();
 });
 
-bug(
-  "QA1-006 closing the last drawing leaves the workbench usable (no 'no drawing open' cascade)",
-  async ({ page }) => {
-    await openWorkbench(page);
-    await clickMenu(page, ["File", "Close All"]);
-    await typeCommand(page, "line 0,0 5,5");
-    await somethingHappened(page);
-    expect(await historyText(page)).not.toMatch(/no drawing open|unknown command/);
-  },
-);
+test("QA1-006 closing the last drawing leaves the workbench usable (no 'no drawing open' cascade)", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  await clickMenu(page, ["File", "Close All"]);
+  await expect(page.getByRole("button", { name: /New Drawing/ }).first()).toBeVisible();
+  await typeCommand(page, "line 0,0 5,5");
+  await somethingHappened(page);
+  expect(await historyText(page)).not.toMatch(/no drawing open|unknown command/);
+});
 
 test("QA1-009 MTEXT opens an in-place text editor after the two corners", async ({ page }) => {
   await openWorkbench(page);

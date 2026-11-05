@@ -41,11 +41,14 @@ export function useRunAction(): (run: MenuRun) => void {
 
 function runFile(action: FileActionName, files: ReturnType<typeof useFileActions>): void {
   switch (action) {
+    case "new":
+      void files.newDrawing();
+      return;
     case "new-metric":
-      void files.newDrawing(true);
+      void files.newDrawing({ units: "metric" });
       return;
     case "new-imperial":
-      void files.newDrawing(false);
+      void files.newDrawing({ units: "imperial" });
       return;
     case "open":
       void files.open();

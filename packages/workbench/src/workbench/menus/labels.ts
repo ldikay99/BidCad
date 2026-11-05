@@ -224,6 +224,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "Multiline...": t("Multiline..."),
     "Multiple Point": t("Multiple Point"),
     "Named Views...": t("Named Views..."),
+    "New Drawing": t("New Drawing"),
     "New Drawing (Imperial)": t("New Drawing (Imperial)"),
     "New Drawing (Metric)": t("New Drawing (Metric)"),
     "New Drawing...": t("New Drawing..."),

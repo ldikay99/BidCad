@@ -57,6 +57,20 @@ describe("opening the dialogs", () => {
   });
 });
 
+describe("Escape in the Layer Properties Manager", () => {
+  it("closes it on the first press, with a tooltip showing on the focused button (QA1-016)", async () => {
+    const { engine } = await start();
+    await openDialog("Format", /Layers/, "Layer Properties Manager");
+    // Focus is on the first button of the toolbar, whose tooltip comes up for a keyboard user.
+    const first = screen.getByRole("button", { name: "New layer" });
+    first.focus();
+    await screen.findByRole("tooltip");
+    await userEvent.keyboard("{Escape}");
+    await closed();
+    expect(writes(engine)).toEqual([]);
+  });
+});
+
 describe("Drawing Units", () => {
   it("shows what the drawing holds and applies the units and the angle direction", async () => {
     const { engine } = await start((e) => serveCommands(e, { units: () => ({}), setvar: () => ({}) }));
@@ -83,6 +97,16 @@ describe("Drawing Units", () => {
       { id: "units", params: { lunits: 4, luprec: 4, aunits: 1, auprec: 0, insunits: 4 } },
       { id: "setvar", params: { name: "ANGDIR", value: 1 } },
     ]);
+  });
+
+  it("asks for the drawing's tables again once applied, so the Properties palette follows (QA1-012)", async () => {
+    const { engine } = await start((e) => serveCommands(e, { units: () => ({}), setvar: () => ({}) }));
+    const dialog = await openDialog("Format", /Units/, "Drawing Units");
+    const before = engine.callsOf("query.tables").length;
+    await choose(within(dialog).getAllByRole("combobox")[0] as HTMLElement, "Architectural");
+    await ok(dialog);
+    await closed();
+    await waitFor(() => expect(engine.callsOf("query.tables").length).toBeGreaterThan(before));
   });
 
   it("does nothing on OK when nothing was edited, and Cancel sends nothing", async () => {

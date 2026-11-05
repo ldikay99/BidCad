@@ -36,7 +36,7 @@ export function runShortcut(
       session.store.setState((s) => ({ historyExpanded: !s.historyExpanded }));
       return;
     case "file":
-      if (action.action === "new") void files.newDrawing(true);
+      if (action.action === "new") void files.newDrawing();
       else if (action.action === "open") void files.open();
       else if (action.action === "save") void files.save();
       else files.requestSaveAs();

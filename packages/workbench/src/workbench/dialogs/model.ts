@@ -1,6 +1,7 @@
 /** The dialogs of the workbench. Each one reads its values from the engine and applies them with commands. */
 export type DialogKind =
   | "options"
+  | "newDrawing"
   | "draftingSettings"
   | "units"
   | "layerManager"
@@ -39,6 +40,7 @@ export interface DialogRequest {
  * form (what the dialog calls on OK) and is never opened by programmatic calls.
  */
 export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
+  new: { kind: "newDrawing" },
   options: { kind: "options" },
   dsettings: { kind: "draftingSettings" },
   units: { kind: "units" },

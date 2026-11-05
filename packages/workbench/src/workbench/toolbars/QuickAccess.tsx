@@ -25,7 +25,7 @@ export function QuickAccess({ variant = "row" }: { variant?: QuickAccessVariant 
   const header = variant === "header";
   const byId = new Map(commands.map((c) => [c.id, c] as const));
   const fileLabel: Record<string, string> = {
-    "new-metric": t("New"),
+    new: t("New"),
     open: t("Open"),
     save: t("Save"),
     "save-as": t("Save As"),

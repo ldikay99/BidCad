@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { doc, IDLE, MENU_COMMANDS, workbenchEngine } from "../../../test/engine.ts";
-import { resetStorage } from "../../../test/helpers.ts";
-import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
+import { findDialog, resetStorage } from "../../../test/helpers.ts";
+import { newCalls, paramsOf, renderWithEngine } from "../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
 
@@ -51,7 +51,18 @@ describe("menu bar generated from the registry", () => {
     const { engine } = await renderWithEngine(menuEngine());
     await openMenu("File");
     await userEvent.click(await screen.findByRole("menuitem", { name: /New Drawing \(Metric\)/ }));
-    await waitFor(() => expect(paramsOf(engine, "doc.new")).toEqual([{ metric: true }]));
+    await waitFor(() => expect(newCalls(engine)).toEqual([expect.objectContaining({ units: "metric" })]));
+  });
+
+  it("File > New Drawing starts a drawing in the person's region, File > New Drawing... opens its setup dialog (Q.12)", async () => {
+    const { engine } = await renderWithEngine(menuEngine());
+    await openMenu("File");
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^New Drawing( Alt\+N)?$/ }));
+    await waitFor(() => expect(newCalls(engine)).toEqual([{ locale: expect.stringMatching(/^en/) }]));
+    await openMenu("File");
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^New Drawing\.\.\./ }));
+    expect(await findDialog("New Drawing")).toBeTruthy();
+    expect(newCalls(engine)).toHaveLength(1);
   });
 
   it("shows icon, label and shortcut on every command item", async () => {

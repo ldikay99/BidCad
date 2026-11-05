@@ -103,7 +103,7 @@ export function useContextActions(hooks: ContextActionHooks): (action: ContextAc
       }
       case "file":
         if (action.action === "open") void files.open();
-        else void files.newDrawing(true);
+        else void files.newDrawing();
         return;
       case "doc":
         void runOnDoc(session, files, action.op, action.index);

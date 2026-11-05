@@ -11,7 +11,7 @@ export {
   useRecentEntries,
 } from "./EngineProvider.tsx";
 export { FileInput } from "./FileInput.tsx";
-export { DXF_VERSIONS, dxfFileName, FileActions, fileKind } from "./files.ts";
+export { DXF_VERSIONS, dxfFileName, FileActions, fileKind, type NewDrawingSetup } from "./files.ts";
 export { availableFontFamilies, startFonts } from "./fonts.ts";
 export { Notices } from "./Notices.tsx";
 export { RecoveryBanner } from "./RecoveryBanner.tsx";

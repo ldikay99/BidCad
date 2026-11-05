@@ -155,7 +155,8 @@ test("is dark whatever the system prefers", async ({ browser }) => {
 
 test("typing a command still works with the focus in the layers grid", async ({ page }) => {
   await openWorkbench(page);
-  await layerRow(page, "0").click();
+  // Click the name: the middle of the row may be a control (the colour swatch opens its picker).
+  await layerRow(page, "0").getByRole("gridcell").nth(1).click();
   await page.keyboard.type("circle 0,0 3 ");
   await expect.poll(() => entities(page)).toBe(1);
   await typeCommand(page, "u");

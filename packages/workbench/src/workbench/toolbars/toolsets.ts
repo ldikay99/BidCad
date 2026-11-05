@@ -192,12 +192,10 @@ export const TOOL_SETS: readonly ToolSetLayout[] = [
 ];
 
 /** The quick-access toolbar: file actions the workbench runs itself, then registry commands. */
-export type QuickEntry =
-  | { readonly file: "new-metric" | "open" | "save" | "save-as" }
-  | { readonly id: string };
+export type QuickEntry = { readonly file: "new" | "open" | "save" | "save-as" } | { readonly id: string };
 
 export const QUICK_ACCESS: readonly (QuickEntry | "-")[] = [
-  { file: "new-metric" },
+  { file: "new" },
   { file: "open" },
   { file: "save" },
   { file: "save-as" },

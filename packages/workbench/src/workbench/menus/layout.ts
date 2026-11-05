@@ -28,7 +28,11 @@ export const MENU_NAMES = [
 export type MenuName = (typeof MENU_NAMES)[number];
 
 /** Actions the workbench runs itself (pickers, downloads, the host bridge) instead of engine commands. */
-export type FileActionName = "new-metric" | "new-imperial" | "open" | "save" | "save-as";
+/**
+ * `new` is the quick New (Alt+N: the region's units, nothing asked); `new-metric` and `new-imperial` name the
+ * units; the New Drawing... dialog is `{ dialog: "newDrawing" }`.
+ */
+export type FileActionName = "new" | "new-metric" | "new-imperial" | "open" | "save" | "save-as";
 
 export type LayoutNode =
   /** A separator. */
@@ -37,7 +41,7 @@ export type LayoutNode =
   | string
   | { readonly file: FileActionName }
   /** An item that opens a dialog of the workbench itself (one that is not an engine command). */
-  | { readonly dialog: "shortcuts" }
+  | { readonly dialog: "shortcuts" | "newDrawing" }
   /** A submenu with hand-placed items. */
   | { readonly sub: string; readonly items: readonly LayoutNode[] }
   /** A submenu built from every registry command whose menu path starts with `from` (nested as in the paths). */
@@ -49,6 +53,8 @@ export type LayoutNode =
 
 export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
   File: [
+    { file: "new" },
+    { dialog: "newDrawing" },
     { file: "new-metric" },
     { file: "new-imperial" },
     { file: "open" },

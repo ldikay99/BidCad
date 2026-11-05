@@ -52,7 +52,9 @@ export function EngineProvider({ host, factory, launch, browserLocale, children 
   const localeRef = useRef(locale);
   useEffect(() => {
     localeRef.current = locale;
-  }, [locale]);
+    // Every later New (Alt+N, the tab's +, the menus) takes the same region as the first drawing.
+    value.files.locale = locale;
+  }, [locale, value]);
 
   useEffect(() => {
     const { session, files } = value;

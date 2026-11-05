@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { command, workbenchEngine } from "../../../test/engine.ts";
 import { findDialog, resetStorage } from "../../../test/helpers.ts";
-import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
+import { newCalls, paramsOf, renderWithEngine } from "../../../test/render.tsx";
 
 beforeEach(() => resetStorage());
 
@@ -50,6 +51,28 @@ describe("tool sets", () => {
       "Utilities",
       "View",
     ]);
+  });
+
+  it("keeps the tabs on one row at a narrow width and scrolls the strip instead of wrapping (QA1-021)", async () => {
+    await page.viewport(1440, 900);
+    await start();
+    const list = screen.getByRole("tablist", { name: "Tool set" });
+    // Make the strip as narrow as the default dock (220 px): eight tabs cannot fit, so it has to scroll.
+    const panel = screen.getByRole("complementary", { name: "Tool sets" });
+    panel.style.width = "220px";
+    panel.style.flex = "none";
+    const tabs = within(list).getAllByRole("tab");
+    const tops = new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top)));
+    expect(tops.size).toBe(1);
+    expect(list.scrollWidth).toBeGreaterThan(list.clientWidth);
+    expect(getComputedStyle(list).overflowX).toBe("auto");
+    // A tab out of view scrolls in when it is chosen.
+    const last = tabs[tabs.length - 1] as HTMLElement;
+    await userEvent.click(last);
+    const box = last.getBoundingClientRect();
+    const strip = list.getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(strip.right + 1);
+    expect(box.left).toBeGreaterThanOrEqual(strip.left - 1);
   });
 
   it("starts the command of a tool", async () => {
@@ -119,12 +142,13 @@ describe("quick access toolbar", () => {
   it("runs the file actions and the commands", async () => {
     const { engine } = await start();
     await userEvent.click(quick().getByRole("button", { name: "New" }));
-    await waitFor(() => expect(paramsOf(engine, "doc.new")).toEqual([{ metric: true }]));
+    await waitFor(() => expect(newCalls(engine)).toEqual([{ locale: expect.stringMatching(/^en/) }]));
     await userEvent.click(quick().getByRole("button", { name: "Undo" }));
     await userEvent.click(quick().getByRole("button", { name: "Plot" }));
     // A command without prompts starts as if typed too, so the engine reports what it did.
     await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }, { name: "plot" }]));
-    expect(paramsOf(engine, "cmd.execute")).toEqual([]);
+    // Only New ran as the engine's JSON form (see above); nothing else went through it.
+    expect((paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id)).toEqual(["new"]);
   });
 
   it("opens the Save As dialog from its button", async () => {

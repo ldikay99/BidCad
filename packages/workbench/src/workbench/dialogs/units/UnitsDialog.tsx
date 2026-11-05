@@ -72,6 +72,8 @@ function UnitsForm({ initial, onClose }: { initial: UnitsValues; onClose: () => 
     const direction = angleDirectionParams(initial, values);
     if (direction !== null) await session.runCommand("setvar", direction);
     await refreshUnits();
+    // The Properties palette shows the insertion units: tell it the drawing changed (QA1-012).
+    await session.refreshTables();
   };
 
   const sampleLength = localizeDecimals(formatLength(1.5, values.lengthType, values.lengthPrecision), locale);

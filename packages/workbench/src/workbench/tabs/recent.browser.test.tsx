@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../test/styles.ts";
 import { IDLE, workbenchEngine } from "../../../test/engine.ts";
 import { findDialog, findMenuItem, resetStorage } from "../../../test/helpers.ts";
-import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
+import { newCalls, paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { LOCAL_CONTEXT } from "../../host/index.ts";
 
 const DXF = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
@@ -206,9 +206,14 @@ describe("Start page", () => {
     const list = await within(page).findByRole("button", { name: /plan\.dxf/ });
     expect(list).toBeTruthy();
     await userEvent.click(within(page).getByRole("button", { name: "New Drawing (Imperial)" }));
-    expect(paramsOf(engine, "doc.new")).toEqual([{ metric: false }]);
+    await waitFor(() => expect(newCalls(engine)).toEqual([expect.objectContaining({ units: "imperial" })]));
     await userEvent.click(within(page).getByRole("button", { name: "New Drawing (Metric)" }));
-    expect(paramsOf(engine, "doc.new")).toEqual([{ metric: false }, { metric: true }]);
+    await waitFor(() =>
+      expect(newCalls(engine)).toEqual([
+        expect.objectContaining({ units: "imperial" }),
+        expect.objectContaining({ units: "metric" }),
+      ]),
+    );
   });
 
   it("is not shown while a drawing is open", async () => {

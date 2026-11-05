@@ -10,6 +10,7 @@ import type {
   StateDelta,
 } from "@bidcad/protocol";
 import { createStore, type StoreApi } from "zustand/vanilla";
+import type { OpenFailure } from "./fileErrors.ts";
 
 /** The command history keeps at most this many lines (as the engine does). */
 export const HISTORY_LIMIT = 5000;
@@ -52,6 +53,10 @@ export interface Notice {
   code: NoticeCode;
   /** Untranslated detail (a file name or an engine message), shown with the message. */
   detail?: string;
+  /** Why a file could not be opened (`openFailed`): picks the sentence and what the person can do. */
+  reason?: OpenFailure;
+  /** The engine's own words, behind the notice's "Details" disclosure and never in the message itself. */
+  technical?: string;
   tone: "info" | "error";
 }
 

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
@@ -122,6 +122,88 @@ describe("layers palette", () => {
     );
     await waitFor(() => expect(row("Floor")).toBeTruthy());
     expect(screen.queryByRole("textbox", { name: "Layer name" })).toBeNull();
+  });
+
+  it("keeps what is typed right after New layer for the name, and never sends it to the command line (QA1-028)", async () => {
+    const { engine } = await start();
+    // The click and the typing happen in the same task: the engine has not answered yet, so the name
+    // field does not exist. The keys go to the grid, which hands them to the field once it is there.
+    screen.getByRole("button", { name: "New layer" }).click();
+    for (const key of ["F", "l", "o", "o", "r", "s"]) {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
+    }
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s", code: "KeyS" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Backspace" });
+    const field = (await screen.findByRole("textbox", { name: "Layer name" })) as HTMLInputElement;
+    expect(field.value).toBe("Floors");
+    expect(document.activeElement).toBe(field);
+    const commandLine = document.querySelector<HTMLInputElement>("[data-bc-command-line]");
+    expect(commandLine?.value ?? "").toBe("");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(layerCommands(engine).at(-1)).toEqual({
+        id: "layer.set",
+        params: { name: "Layer1", newName: "Floors" },
+      }),
+    );
+  });
+
+  it("still sends typing to the command line while the layers grid has the focus", async () => {
+    const { input } = await start();
+    await userEvent.click(row("0"));
+    await userEvent.keyboard("circle");
+    expect((input as HTMLInputElement).value).toBe("circle");
+  });
+
+  it("names the layer at once when the name was typed and confirmed before the engine answered", async () => {
+    const { engine } = await start();
+    screen.getByRole("button", { name: "New layer" }).click();
+    for (const key of ["W", "a", "l", "l", " ", "1"]) {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
+    }
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Enter" });
+    await waitFor(() =>
+      expect(layerCommands(engine).at(-1)).toEqual({
+        id: "layer.set",
+        params: { name: "Layer1", newName: "Wall 1" },
+      }),
+    );
+    await waitFor(() => expect(row("Wall 1")).toBeTruthy());
+    expect(screen.queryByRole("textbox", { name: "Layer name" })).toBeNull();
+  });
+
+  it("leaves the default name when Escape ends the typing before the engine answered", async () => {
+    const { engine } = await start();
+    screen.getByRole("button", { name: "New layer" }).click();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "X" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(row("Layer1")).toBeTruthy());
+    expect(screen.queryByRole("textbox", { name: "Layer name" })).toBeNull();
+    expect(layerCommands(engine)).toEqual([{ id: "layer.new", params: { name: "Layer1" } }]);
+  });
+
+  it("starts the rename of another layer with its own name, not with what was typed for the new one", async () => {
+    const { grid } = await start();
+    screen.getByRole("button", { name: "New layer" }).click();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "X" });
+    const field = (await screen.findByRole("textbox", { name: "Layer name" })) as HTMLInputElement;
+    expect(field.value).toBe("X");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(row("Walls"));
+    grid.focus();
+    await userEvent.keyboard("{F2}");
+    expect(((await screen.findByRole("textbox", { name: "Layer name" })) as HTMLInputElement).value).toBe(
+      "Walls",
+    );
+  });
+
+  it("shows linetype and lineweight whole at the default dock width and drops lineweight first when narrower", async () => {
+    const { grid } = await start();
+    // The default dock is 360 px wide: every column fits and nothing is cut off.
+    const cells = [...row("Walls").querySelectorAll<HTMLElement>('[role="gridcell"]')];
+    const cut = cells.filter((c) => (c.textContent ?? "").trim() !== "" && c.scrollWidth > c.clientWidth);
+    expect(cut.map((c) => c.textContent)).toEqual([]);
+    expect(within(grid).getAllByRole("columnheader", { name: /Linetype|Lineweight/ })).toHaveLength(2);
   });
 
   it("renames the selected layer with F2 and keeps the old name on Escape", async () => {

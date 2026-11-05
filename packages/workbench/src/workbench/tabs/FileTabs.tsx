@@ -131,7 +131,7 @@ export function FileTabs() {
         label={t("New drawing")}
         iconSize={14}
         disabled={!ready}
-        onClick={() => void files.newDrawing(true)}
+        onClick={() => void files.newDrawing()}
       />
     </Tabs>
   );

@@ -93,7 +93,7 @@ export type ContextAction =
   | { readonly type: "deselect" }
   | { readonly type: "focusProperties" }
   | { readonly type: "copyHistory" }
-  | { readonly type: "file"; readonly action: "new-metric" | "open" }
+  | { readonly type: "file"; readonly action: "new" | "open" }
   | { readonly type: "doc"; readonly op: "save" | "saveAs" | "close"; readonly index: number }
   | { readonly type: "docs"; readonly op: "closeAll" | "closeOthers"; readonly index: number }
   | { readonly type: "layout"; readonly op: "new" | "rename" | "delete"; readonly name: string | null }
@@ -344,12 +344,7 @@ function commandLine(b: Builder, s: MenuSnapshot): ContextEntry[] {
 function fileTab(b: Builder, s: MenuSnapshot, index: number): ContextEntry[] {
   const others = s.docs.some((d) => d.index !== index);
   return [
-    b.item(
-      "new",
-      { id: "newDrawing" },
-      { type: "file", action: "new-metric" },
-      { icon: "new", shortcut: "Alt+N" },
-    ),
+    b.item("new", { id: "newDrawing" }, { type: "file", action: "new" }, { icon: "new", shortcut: "Alt+N" }),
     b.item("open", { id: "open" }, { type: "file", action: "open" }, { icon: "open", shortcut: "Ctrl+O" }),
     SEP("s1"),
     b.item("save", { id: "save" }, { type: "doc", op: "save", index }, { icon: "save", shortcut: "Ctrl+S" }),

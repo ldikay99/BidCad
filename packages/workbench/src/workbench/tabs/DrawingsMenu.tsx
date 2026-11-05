@@ -90,7 +90,7 @@ export function DrawingsMenu() {
             className="flex h-(--bc-control-height) w-full items-center gap-2 rounded-bc px-2 text-start text-text cursor-default hover:bg-control-hover disabled:opacity-50"
             onClick={() => {
               setOpen(false);
-              void files.newDrawing(true);
+              void files.newDrawing();
             }}
           >
             <Icon name="plus" size={14} className="shrink-0" />

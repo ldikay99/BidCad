@@ -89,10 +89,18 @@ describe("Hatch and Gradient", () => {
     for (const l of horizontal) expect(l.getAttribute("y1")).toBe(l.getAttribute("y2"));
   });
 
-  it("shows the start of the name on a pattern the engine gave no definition of", async () => {
-    await start({ "hatch.patterns": () => ({ standard: ["SOLID", "AR-CONC"], user: [] }) });
+  it("names a pattern the engine gave no definition of in full, cut with an ellipsis where it does not fit (QA1-018)", async () => {
+    await start({
+      "hatch.patterns": () => ({ standard: ["SOLID", "AR-CONC", "ANSI31", "ANSI32"], user: [] }),
+    });
     const dialog = await openFromMenu(["Draw", "Hatch..."], "Hatch and Gradient");
-    expect(within(dialog).getByRole("radio", { name: "AR-CONC" }).textContent).toBe("AR-CO");
+    const tile = (name: string) => within(dialog).getByRole("radio", { name });
+    // The whole name is in the tile, so eight "ANSI3" tiles can no longer look alike.
+    expect(tile("AR-CONC").textContent).toBe("AR-CONC");
+    expect(tile("ANSI31").textContent).toBe("ANSI31");
+    expect(tile("ANSI32").textContent).toBe("ANSI32");
+    const label = tile("AR-CONC").querySelector('[data-testid="pattern-name"] > span') as HTMLElement;
+    expect(getComputedStyle(label).textOverflow).toBe("ellipsis");
   });
 
   it("picks an internal point on the drawing, then OK sends hatch with the chosen pattern, scale and angle", async () => {

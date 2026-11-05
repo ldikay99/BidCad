@@ -3,7 +3,7 @@
 // the issue is fixed (QA1_RUN_FIXME=1 runs them for real; they must fail until then).
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { screenPoint } from "../../support/canvas.ts";
-import { bug, clickMenu, dialogReady, propertiesPalette } from "../../support/qa1.ts";
+import { clickMenu, dialogReady, propertiesPalette } from "../../support/qa1.ts";
 import { history, openWorkbench, typeCommand } from "../../support/workbench.ts";
 
 const layerRow = (page: Page, name: string): Locator => page.locator(`[role="row"][data-layer="${name}"]`);
@@ -22,22 +22,21 @@ test("QA1-002 Zoom Extents keeps the whole drawing above the docked command line
   expect(bottomEdge.y).toBeLessThan(panel.y);
 });
 
-bug(
-  "QA1-010 the Layers palette shows linetype and lineweight names without truncating them",
-  async ({ page }) => {
-    await openWorkbench(page);
-    const row = layerRow(page, "0");
-    await expect(row).toContainText("Continuous");
-    const clipped = await row
-      .locator('[role="gridcell"]')
-      .evaluateAll((cells) =>
-        cells
-          .filter((c) => c.scrollWidth > c.clientWidth && (c.textContent ?? "").trim() !== "")
-          .map((c) => c.textContent),
-      );
-    expect(clipped).toEqual([]);
-  },
-);
+test("QA1-010 the Layers palette shows linetype and lineweight names without truncating them", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  const row = layerRow(page, "0");
+  await expect(row).toContainText("Continuous");
+  const clipped = await row
+    .locator('[role="gridcell"]')
+    .evaluateAll((cells) =>
+      cells
+        .filter((c) => c.scrollWidth > c.clientWidth && (c.textContent ?? "").trim() !== "")
+        .map((c) => c.textContent),
+    );
+  expect(clipped).toEqual([]);
+});
 
 // Fixed by Q.13b: the swatch is a button that opens the colour picker (see e2e/specs/colour-picker.spec.ts).
 test("QA1-010 clicking a layer's colour swatch in the Layers palette opens the colour picker", async ({
@@ -50,7 +49,7 @@ test("QA1-010 clicking a layer's colour swatch in the Layers palette opens the c
   await expect(page.getByRole("dialog", { name: "Color of 0" })).toBeVisible();
 });
 
-bug("QA1-012 the Units dialog updates the Units shown in the Properties palette", async ({ page }) => {
+test("QA1-012 the Units dialog updates the Units shown in the Properties palette", async ({ page }) => {
   await openWorkbench(page);
   await clickMenu(page, ["Format", "Units..."]);
   const dialog = await dialogReady(page, "Drawing Units");
@@ -61,7 +60,7 @@ bug("QA1-012 the Units dialog updates the Units shown in the Properties palette"
   await expect(propertiesPalette(page)).toContainText("Meters");
 });
 
-bug("QA1-016 Esc closes the Layer Properties Manager on the first press", async ({ page }) => {
+test("QA1-016 Esc closes the Layer Properties Manager on the first press", async ({ page }) => {
   await openWorkbench(page);
   await clickMenu(page, ["Format", "Layers"]);
   const dialog = await dialogReady(page, "Layer Properties Manager");
@@ -69,7 +68,7 @@ bug("QA1-016 Esc closes the Layer Properties Manager on the first press", async 
   await expect(dialog).toBeHidden({ timeout: 2_000 });
 });
 
-bug("QA1-018 the Hatch dialog names every pattern swatch in full", async ({ page }) => {
+test("QA1-018 the Hatch dialog names every pattern swatch in full", async ({ page }) => {
   await openWorkbench(page);
   await clickMenu(page, ["Draw", "Hatch..."]);
   const dialog = await dialogReady(page, "Hatch and Gradient");

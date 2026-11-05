@@ -62,6 +62,8 @@ describe("buildMenus", () => {
   it("places commands in the order, with the separators, of the curated layout", () => {
     expect(labels(menu(menus, "Edit").entries)).toEqual(["Undo", "Redo", "-", "Clear", "-", "Select All"]);
     expect(labels(menu(menus, "File").entries)).toEqual([
+      "New Drawing",
+      "New Drawing...",
       "New Drawing (Metric)",
       "New Drawing (Imperial)",
       "Open…",
@@ -115,7 +117,8 @@ describe("buildMenus", () => {
       command("close", "Close", { menu: ["File", "Close"], shortcut: "Cmd+W", interactive: false }),
     ];
     const file = menu(buildMenus(registry, READY), "File").entries;
-    expect(item(file, "new-metric").shortcut).toBe("Alt+N");
+    expect(item(file, "new").shortcut).toBe("Alt+N");
+    expect(item(file, "new-metric").shortcut).toBeUndefined();
     expect(item(file, "close").shortcut).toBe("Alt+W");
     const shown = JSON.stringify(buildMenus(registry, READY));
     expect(shown).not.toContain("Ctrl+N");
@@ -132,7 +135,9 @@ describe("buildMenus", () => {
       { id: "r1", name: "Plan.dxf", openedAt: 1, savedAt: 5, handle: false },
     ];
     const file = menu(buildMenus(MENU_COMMANDS, { ...READY, recent }), "File").entries;
-    expect(labels(file).slice(0, 4)).toEqual([
+    expect(labels(file).slice(0, 6)).toEqual([
+      "New Drawing",
+      "New Drawing...",
       "New Drawing (Metric)",
       "New Drawing (Imperial)",
       "Open…",

@@ -3,6 +3,7 @@ import type { DragEvent } from "react";
 import { useEngineState, useFileActions, useRecentEntries } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { lastUsed } from "../../recent/model.ts";
+import { useDialogs } from "../dialogs/index.ts";
 
 /**
  * What the drawing area shows while no drawing is open: new metric or imperial drawing, open a file, the
@@ -12,6 +13,7 @@ import { lastUsed } from "../../recent/model.ts";
 export function StartPage() {
   const { t, locale } = useI18n();
   const files = useFileActions();
+  const dialogs = useDialogs();
   const empty = useEngineState((s) => s.status === "ready" && s.docs.length === 0);
   const recent = useRecentEntries();
   if (!empty) return null;
@@ -46,10 +48,13 @@ export function StartPage() {
           </div>
         </header>
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" onClick={() => void files.newDrawing(true)}>
+          <Button variant="primary" onClick={() => void files.newDrawing({ units: "metric" })}>
             {t("New Drawing (Metric)")}
           </Button>
-          <Button onClick={() => void files.newDrawing(false)}>{t("New Drawing (Imperial)")}</Button>
+          <Button onClick={() => void files.newDrawing({ units: "imperial" })}>
+            {t("New Drawing (Imperial)")}
+          </Button>
+          <Button onClick={() => dialogs.open({ kind: "newDrawing" })}>{t("New Drawing...")}</Button>
           <Button onClick={() => void files.open()}>{t("Open…")}</Button>
         </div>
         {recent === null ? null : (

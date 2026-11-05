@@ -9,6 +9,9 @@ import { preloadAllowed, preloadable, preloadWhenIdle } from "./preload.ts";
  * time once the engine is up (most used first), so even a dialog's first opening shows it at once; until
  * then (or when the browser saves data) a dialog loads when it is first opened.
  */
+const NewDrawingDialog = preloadable(() =>
+  import("./new/NewDrawingDialog.tsx").then((m) => ({ default: m.NewDrawingDialog })),
+);
 const OptionsDialog = preloadable(() =>
   import("./options/OptionsDialog.tsx").then((m) => ({ default: m.OptionsDialog })),
 );
@@ -84,6 +87,7 @@ const CommandReferenceDialog = preloadable(() =>
 /** Every dialog, most used first (the order they load in idle time). */
 const PRELOAD = [
   LayerManagerDialog,
+  NewDrawingDialog,
   OptionsDialog,
   DraftingSettingsDialog,
   CurrentColorDialog,
@@ -122,6 +126,7 @@ export function DialogHost() {
   return (
     <ErrorBoundary>
       <Suspense fallback={null}>
+        {request.kind === "newDrawing" ? <NewDrawingDialog.Component onClose={close} /> : null}
         {request.kind === "options" ? <OptionsDialog.Component onClose={close} tab={tab} /> : null}
         {request.kind === "draftingSettings" ? (
           <DraftingSettingsDialog.Component onClose={close} tab={tab} />

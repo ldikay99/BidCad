@@ -2,6 +2,8 @@ import { type PatternEntry, swatchLines, swatchSize } from "./model.ts";
 
 /** Side of a swatch in CSS pixels. */
 const SIDE = 28;
+/** Width of the name tile of a pattern with no definition to draw: the whole 40 px radio tile but its border. */
+const NAME_WIDTH = 36;
 
 /**
  * A small picture of a hatch pattern, drawn from the line families the engine defines it with (the
@@ -17,23 +19,16 @@ export function PatternSwatch({ pattern }: { pattern: PatternEntry }) {
     );
   }
   if (families === undefined || families.length === 0) {
+    // No definition to draw yet: the whole name tells the tiles apart, cut with an ellipsis where it does
+    // not fit (the tile's own tooltip has it in full).
     return (
-      <svg width={SIDE} height={SIDE} viewBox="0 0 28 28" aria-hidden="true" focusable="false">
-        <rect
-          x="2.5"
-          y="2.5"
-          width="23"
-          height="23"
-          fill="none"
-          stroke="currentColor"
-          strokeDasharray="3 2"
-          opacity="0.6"
-        />
-        {/* No definition to draw yet: the start of the name tells the tiles apart. */}
-        <text x="14" y="17" fontSize="7" textAnchor="middle" fill="currentColor">
-          {pattern.name.slice(0, 5)}
-        </text>
-      </svg>
+      <span
+        data-testid="pattern-name"
+        style={{ width: NAME_WIDTH, height: SIDE }}
+        className="flex items-center justify-center rounded-sm border border-dashed border-current text-center text-[8px] leading-none tracking-tighter opacity-70"
+      >
+        <span className="block min-w-0 truncate">{pattern.name}</span>
+      </span>
     );
   }
   const size = swatchSize(families);

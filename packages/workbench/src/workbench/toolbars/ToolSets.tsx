@@ -1,4 +1,5 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@bidcad/ui-kit";
+import type { SyntheticEvent } from "react";
 import { useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { iconOf, shortcutText, startsInteractively } from "../menus/model.ts";
@@ -6,6 +7,11 @@ import { useMenuText } from "../menus/useMenuText.ts";
 import { useRunAction } from "../menus/useRunAction.ts";
 import { ToolButton } from "./ToolButton.tsx";
 import { TOOL_SETS, type ToolSetId } from "./toolsets.ts";
+
+/** A tab that is partly out of the strip scrolls fully into view when it is chosen or focused. */
+function showTab(event: SyntheticEvent<HTMLElement>): void {
+  event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
 
 export interface ToolSetsProps {
   /** Called after a tool was started: a drawer or flyout holding the tool sets closes to show the canvas. */
@@ -25,9 +31,20 @@ export function ToolSets({ onPick, initial = "draw" }: ToolSetsProps) {
   return (
     <aside aria-label={t("Tool sets")} className="min-h-0 min-w-0 flex-1 overflow-auto bg-panel">
       <Tabs defaultValue={initial} orientation="horizontal">
-        <TabsList aria-label={t("Tool set")} className="flex-wrap border-b border-panel-border">
+        {/* One row at any width: a narrow panel scrolls the strip sideways instead of wrapping it into
+            several rows (QA1-021); the focused or chosen tab scrolls into view by itself. */}
+        <TabsList
+          aria-label={t("Tool set")}
+          className="flex-nowrap overflow-x-auto overflow-y-hidden border-b border-panel-border"
+        >
           {TOOL_SETS.map((set) => (
-            <TabsTrigger key={set.id} value={set.id}>
+            <TabsTrigger
+              key={set.id}
+              value={set.id}
+              className="shrink-0 px-3! whitespace-nowrap"
+              onClick={showTab}
+              onFocus={showTab}
+            >
               {text(set.label)}
             </TabsTrigger>
           ))}

@@ -1,7 +1,37 @@
 import { IconButton } from "@bidcad/ui-kit";
+import { useState } from "react";
 import { useI18n } from "../i18n/index.ts";
 import { useEngineSession, useEngineState } from "./EngineProvider.tsx";
+import type { OpenFailure } from "./fileErrors.ts";
 import { dismissNotice, type Notice, type NoticeCode } from "./store.ts";
+
+/** What a person reads when a file cannot be opened: the reason, then what they can do about it. */
+function useOpenFailureText(): (reason: OpenFailure) => { because: string; todo: string } {
+  const { t } = useI18n();
+  const texts: Record<OpenFailure, { because: string; todo: string }> = {
+    empty: {
+      because: t("This file could not be opened because it is empty."),
+      todo: t("Open the original file again, or restore it from a backup."),
+    },
+    notDrawing: {
+      because: t("This file could not be opened because it does not look like a DXF drawing."),
+      todo: t("Check that it was saved as DXF from a drawing program, then open it again."),
+    },
+    truncated: {
+      because: t("This file could not be opened because it ends too early; it may have been cut short."),
+      todo: t("Copy it again from where it came from, or open a backup."),
+    },
+    tooBig: {
+      because: t("This file could not be opened because it is larger than BidCad can read."),
+      todo: t("Save a smaller drawing, or split it into several files."),
+    },
+    unreadable: {
+      because: t("This file could not be opened because it is damaged or uses something BidCad cannot read."),
+      todo: t("Open it in the program that made it and save it again as DXF."),
+    },
+  };
+  return (reason) => texts[reason];
+}
 
 function useNoticeText(): (code: NoticeCode) => string {
   const { t } = useI18n();
@@ -28,6 +58,7 @@ export function Notices() {
   const notices = useEngineState((s) => s.notices);
   const session = useEngineSession();
   const text = useNoticeText();
+  const failure = useOpenFailureText();
   return (
     <div className="pointer-events-none absolute inset-x-3 top-3 z-(--bc-z-overlay) flex flex-col items-end gap-2">
       <div role="alert" className="flex flex-col items-end gap-2">
@@ -37,7 +68,8 @@ export function Notices() {
             <NoticeItem
               key={n.id}
               notice={n}
-              text={text(n.code)}
+              text={n.reason === undefined ? text(n.code) : failure(n.reason).because}
+              hint={n.reason === undefined ? undefined : failure(n.reason).todo}
               onDismiss={() => dismissNotice(session.store, n.id)}
               closeLabel={t("Dismiss")}
             />
@@ -63,11 +95,15 @@ export function Notices() {
 interface NoticeItemProps {
   notice: Notice;
   text: string;
+  /** What the person can do about it. */
+  hint?: string | undefined;
   closeLabel: string;
   onDismiss: () => void;
 }
 
-function NoticeItem({ notice, text, closeLabel, onDismiss }: NoticeItemProps) {
+function NoticeItem({ notice, text, hint, closeLabel, onDismiss }: NoticeItemProps) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   return (
     <div
       className={
@@ -76,12 +112,33 @@ function NoticeItem({ notice, text, closeLabel, onDismiss }: NoticeItemProps) {
           : "pointer-events-auto flex max-w-[min(480px,100%)] items-start gap-2 rounded-bc border border-field-border bg-chrome-alt px-3 py-2 text-text shadow-lg"
       }
     >
-      <p className="min-w-0 flex-1">
-        {text}
-        {notice.detail === undefined ? null : (
-          <span className="block break-words text-text-dim">{notice.detail}</span>
+      <div className="min-w-0 flex-1">
+        <p>
+          {text}
+          {hint === undefined ? null : <span className="block text-text-dim">{hint}</span>}
+          {notice.detail === undefined ? null : (
+            <span className="block break-words text-text-dim">{notice.detail}</span>
+          )}
+        </p>
+        {notice.technical === undefined || notice.technical === "" ? null : (
+          <>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="mt-1 cursor-default text-xs text-text-dim underline hover:text-text focus-visible:outline-2 focus-visible:outline-focus-ring"
+            >
+              {t("Details")}
+            </button>
+            {/* The engine's own words appear only when asked for. */}
+            {open ? (
+              <p className="mt-1 max-h-24 overflow-auto font-mono text-xs break-words text-text-dim">
+                {notice.technical}
+              </p>
+            ) : null}
+          </>
         )}
-      </p>
+      </div>
       <IconButton
         icon="close"
         label={closeLabel}
