@@ -12,8 +12,9 @@ Incident 2026-11-04 03:27 → 10:19: the gate's Playwright run finished all 594 
 
 | Agent id | Type (model) | Task | Worktree / branch | Status |
 |---|---|---|---|---|
-| a49ef3234805291a6 | cad-geometry-engineer (opus) | W2 / Q.5-Q.6: QA1-015 invalid DXF entities dropped with counts, 014 engine error codes, 023 huge values/extents, 029 zero-length dimension, 030 text islands in hatch | harness worktree | running |
+| a1aaddb7b9789cd9b | gpu-renderer-engineer (opus) | W4 / Q.1: QA1-001 WebKit blank canvas (draw or clear message), QA1-022 pan tracking; notes on P3.6 incremental rebuilds | harness worktree | running |
 
+Merged 19:03: W2 (3cedd4a) invalid DXF objects dropped with counts, MAX_COORD 1e12 safe range, finite extents, zero-length dims refused, hatch text islands, io read error codes (file.*). Next W5 (after W3): QA1-014 end to end (cmd/file.rs read_bytes -> EngineError with code, ErrorInfo.reason, files.ts maps file.* codes), finite.rs range check for MOVE/SCALE/COPY, Session::execute rollback on any Err, HATCH preview islands, file.rs Cmd+N/W at source, fallback prompts into annotate/modify/utility specs.
 Merged 17:50: W1 (862f0b5) commands ask step by step (ask.rs), readable command names, MTEXT in-place edit protocol + minimal editor, Alt+N/Alt+W, toggle echoes. Follow-ups: file.rs Cmd+N/Cmd+W at source; move fallback prompts into annotate/modify/utility specs; GETVAR prompt; F5 feedback; docs/protocol.md rows; richer MTEXT editor; Layer States Manager dialog; QA1-028 (in W3).
 Merged 16:45: Q.15 (90e4772) perf budgets + scripts/perf.sh + docs/performance.md + dialog idle preload; gate build stage now runs size budgets (306697d); follow-ups in TAREAS Q.19.
 | ab96f4ddb51a9ec52 | frontend-engineer (sonnet) | W3 / Q.2+Q.12: QA1-005 Help + spec paths, 006, 010 layers columns, 012, 014 copy, 016, 018, 021, 024, 028, page title, New via `new {locale}` + New Drawing setup dialog | harness worktree | running |
