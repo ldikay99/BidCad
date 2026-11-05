@@ -13,9 +13,23 @@ export async function clickMenu(page: Page, path: readonly string[]): Promise<vo
   if (menu === undefined) throw new Error("empty menu path");
   await page.getByRole("menubar").getByRole("menuitem", { name: menu, exact: true }).click();
   for (const [i, item] of items.entries()) {
-    const entry = page.getByRole("menu").last().getByRole("menuitem", { name: item, exact: true });
-    if (i < items.length - 1) await entry.hover();
-    else await entry.click();
+    // Pin the menu by position: once a submenu opens, `last()` would point at the submenu instead.
+    await expect(page.getByRole("menu")).toHaveCount(i + 1);
+    const entry = page.getByRole("menu").nth(i).getByRole("menuitem", { name: item, exact: true });
+    if (i < items.length - 1) {
+      // A submenu opens on pointer movement; Firefox can take a single synthetic move while the parent menu is
+      // still opening and keep the submenu shut. A person moves again or uses the keyboard: do the latter.
+      await entry.hover();
+      const opened = await expect(entry)
+        .toHaveAttribute("aria-expanded", "true", { timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!opened) {
+        await entry.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(entry).toHaveAttribute("aria-expanded", "true");
+      }
+    } else await entry.click();
   }
 }
 
