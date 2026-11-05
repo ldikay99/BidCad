@@ -187,7 +187,16 @@ describe("buildMenus", () => {
       command("help.about", "About BidCad", { menu: ["Help", "About BidCad"], interactive: false }),
     ];
     const help = menu(buildMenus(registry, READY), "Help").entries;
-    expect(labels(help)).toEqual(["Command Reference", "Keyboard Shortcuts", "-", "About BidCad"]);
+    expect(labels(help)).toEqual([
+      "Getting Started",
+      "-",
+      "Command Reference",
+      "Keyboard Shortcuts",
+      "-",
+      "About BidCad",
+    ]);
+    // Getting Started is the workbench's own item (the tour and the samples), not an engine command.
+    expect(item(help, "guide:gettingStarted")).toMatchObject({ run: { type: "guide" }, enabled: true });
     // The reference answers to F1, which the keymap binds even though the registry gives it no shortcut.
     expect(item(help, "help.commands").shortcut).toBe("F1");
     expect(item(help, "help.about").run).toEqual({ type: "command", id: "help.about", interactive: false });
@@ -242,7 +251,8 @@ describe("buildMenus", () => {
     );
     expect(labels(menu(small, "Draw").entries)).toEqual(["Line"]);
     expect(menu(small, "Modify").entries).toEqual([]);
-    expect(menu(small, "Help").entries).toEqual([]);
+    // Only the workbench's own Getting Started stays in Help when the registry has no Help commands.
+    expect(labels(menu(small, "Help").entries)).toEqual(["Getting Started"]);
   });
 
   it("has unique keys inside a menu bar (React keys)", () => {

@@ -41,6 +41,29 @@ Layout of the code: `lib/bidcad.py` (stdio client), `lib/draft.py` (drawing help
 dimensions), `lib/rectunion.py` (union of rectangles into clean wall outlines), `lib/common.py`
 (arguments, previews).
 
+## Samples in the web app
+
+`export_web.py` builds the three drawings (or takes an earlier `build_all.py` output with `--from DIR`) and
+writes `apps/web/public/samples/<name>.dxf` plus a 320 x 240 `<name>.webp` preview of at most 60 KB (Pillow
+makes the preview from BidCad's own PNG export). The app serves them as static files and fetches nothing
+until a person opens a sample: the previews load lazily, the DXF only on the click.
+
+```bash
+export BIDCAD_CLI="$HOME/.cache/bidcad/targets/<task>/debug/bidcad-cli"
+python3 -I tools/samples/export_web.py
+```
+
+Where they show up: the Start page (no drawing open) and Help > Getting Started list the three as cards;
+a card opens its drawing as a new document named like the file (`Residential building.dxf`) with no file
+behind it, so Save asks for a name and the sample itself is never overwritten.
+
+For an AI or a script driving the web app, the same files are plain URLs of the app's origin:
+`/samples/residential-building.dxf`, `/samples/mechanical-assembly.dxf` and
+`/samples/subdivision-site-plan.dxf`. Fetch the bytes and hand them to the host file loader (`doc.open`
+with `{ name, restore: false }` and the bytes, which is what File > Open and drag and drop use), or open the
+file with the engine's `open` command from a headless session (`bidcad-cli mcp`) after generating it with
+`build_all.py`.
+
 ## residential-building.dxf (millimetres)
 
 Two-storey residential building, 12 x 20 m, two apartments per floor around a central stair core.

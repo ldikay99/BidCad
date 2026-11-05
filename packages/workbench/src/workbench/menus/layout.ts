@@ -42,6 +42,8 @@ export type LayoutNode =
   | { readonly file: FileActionName }
   /** An item that opens a dialog of the workbench itself (one that is not an engine command). */
   | { readonly dialog: "shortcuts" | "newDrawing" }
+  /** Help > Getting Started: the tour and the sample drawings (onboarding, not an engine command). */
+  | { readonly guide: "gettingStarted" }
   /** A submenu with hand-placed items. */
   | { readonly sub: string; readonly items: readonly LayoutNode[] }
   /** A submenu built from every registry command whose menu path starts with `from` (nested as in the paths). */
@@ -333,5 +335,16 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     "chspace",
   ],
   Window: ["xref", "-", { drawings: true }],
-  Help: ["help.commands", "help.shortcuts", "-", "status", "time", "sysvars", "-", "help.about"],
+  Help: [
+    { guide: "gettingStarted" },
+    "-",
+    "help.commands",
+    "help.shortcuts",
+    "-",
+    "status",
+    "time",
+    "sysvars",
+    "-",
+    "help.about",
+  ],
 };

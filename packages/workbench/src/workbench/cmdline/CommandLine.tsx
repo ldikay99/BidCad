@@ -2,6 +2,7 @@ import { IconButton } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { takesFreeText, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { CommandHint } from "../onboarding/CommandHint.tsx";
 import { isPrintable } from "../shortcuts/keymap.ts";
 import { COMMAND_LINE_ATTRIBUTE } from "../shortcuts/useWorkbenchKeys.ts";
 import { type Suggestion, suggest, suggestible } from "./autocomplete.ts";
@@ -196,6 +197,7 @@ export function CommandLine({ compact = false }: CommandLineProps) {
               className="min-h-[max(1rem,calc(var(--bc-control-height)-0.5rem))] min-w-24 flex-1 bg-transparent text-cmd-text outline-none placeholder:text-text-faint"
             />
             {compact ? <div className="flex shrink-0 gap-1">{tools}</div> : null}
+            <CommandHint idle={value === "" && running === null} compact={compact} />
             {open ? (
               <div
                 id={listId}

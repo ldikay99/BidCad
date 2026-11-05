@@ -1,19 +1,24 @@
 import { BidCadLogo, Button } from "@bidcad/ui-kit";
 import type { DragEvent } from "react";
+import { useStore } from "zustand";
 import { useEngineState, useFileActions, useRecentEntries } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { lastUsed } from "../../recent/model.ts";
 import { useDialogs } from "../dialogs/index.ts";
+import { useOnboarding } from "../onboarding/OnboardingProvider.tsx";
+import { SampleCards } from "../onboarding/SampleCards.tsx";
 
 /**
  * What the drawing area shows while no drawing is open: new metric or imperial drawing, open a file, the
- * recent files (standalone mode) and a hint that a DXF file can be dropped here. Every button is the same
- * file action the File menu runs; the canvas stays mounted underneath.
+ * guided tour, the sample drawings, the recent files (standalone mode) and a hint that a DXF file can be
+ * dropped here. Every button is the same file action the File menu runs; the canvas stays mounted underneath.
  */
 export function StartPage() {
   const { t, locale } = useI18n();
   const files = useFileActions();
   const dialogs = useDialogs();
+  const onboarding = useOnboarding();
+  const resumeStep = useStore(onboarding.store, (s) => (s.finished ? 0 : s.step));
   const empty = useEngineState((s) => s.status === "ready" && s.docs.length === 0);
   const recent = useRecentEntries();
   if (!empty) return null;
@@ -39,7 +44,7 @@ export function StartPage() {
       onDrop={handleDrop}
       className="absolute inset-0 flex overflow-auto bg-canvas p-4 text-text min-[640px]:p-6"
     >
-      <div className="m-auto flex w-full max-w-[560px] min-w-0 flex-col gap-6">
+      <div className="m-auto flex w-full max-w-[720px] min-w-0 flex-col gap-6">
         <header className="flex items-center gap-3">
           <BidCadLogo variant="mark" size={40} className="text-text" />
           <div>
@@ -56,7 +61,16 @@ export function StartPage() {
           </Button>
           <Button onClick={() => dialogs.open({ kind: "newDrawing" })}>{t("New Drawing...")}</Button>
           <Button onClick={() => void files.open()}>{t("Open…")}</Button>
+          <Button onClick={() => void onboarding.startTour()}>
+            {resumeStep > 0 ? t("Continue the tour") : t("Take the tour")}
+          </Button>
         </div>
+        <section aria-labelledby="bc-start-samples" className="flex flex-col gap-2">
+          <h2 id="bc-start-samples" className="text-xs font-semibold text-text-dim">
+            {t("Sample drawings")}
+          </h2>
+          <SampleCards />
+        </section>
         {recent === null ? null : (
           <section aria-labelledby="bc-start-recent" className="flex flex-col gap-2">
             <h2 id="bc-start-recent" className="text-xs font-semibold text-text-dim">

@@ -1,5 +1,6 @@
 import { useEngineSession, useFileActions } from "../../engine/index.ts";
 import { runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
+import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
 import type { FileActionName } from "./layout.ts";
 import type { MenuRun } from "./model.ts";
 
@@ -15,6 +16,7 @@ export function useRunAction(): (run: MenuRun) => void {
   const session = useEngineSession();
   const files = useFileActions();
   const dialogs = useDialogs();
+  const onboarding = useOnboardingOptional();
   return (run) => {
     switch (run.type) {
       case "command":
@@ -25,6 +27,9 @@ export function useRunAction(): (run: MenuRun) => void {
         return;
       case "dialog":
         dialogs.open({ kind: run.kind });
+        return;
+      case "guide":
+        onboarding?.store.getState().openGettingStarted();
         return;
       case "drawing":
         void session.send("doc.activate", { index: run.index });

@@ -152,6 +152,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     Freehand: t("Freehand"),
     "Freeze Layer": t("Freeze Layer"),
     "Geometric Constraints": t("Geometric Constraints"),
+    "Getting Started": t("Getting Started"),
     Global: t("Global"),
     "Gradient...": t("Gradient..."),
     "Grid Display": t("Grid Display"),

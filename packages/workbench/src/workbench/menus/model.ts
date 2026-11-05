@@ -12,6 +12,8 @@ export type MenuRun =
   /** Opens a dialog of the workbench itself. */
   | { readonly type: "dialog"; readonly kind: "shortcuts" | "newDrawing" }
   | { readonly type: "drawing"; readonly index: number }
+  /** Opens Help > Getting Started (the tour and the samples). */
+  | { readonly type: "guide" }
   /** Opens a file of the recent list. */
   | { readonly type: "recent"; readonly id: string }
   /** Empties the recent list. */
@@ -101,6 +103,9 @@ export const DIALOG_LABEL: Readonly<Record<"shortcuts" | "newDrawing", string>> 
   shortcuts: "Keyboard Shortcuts...",
   newDrawing: "New Drawing...",
 };
+
+/** Source text of Help > Getting Started (a catalog key, see `labels.ts`). */
+export const GUIDE_LABEL = "Getting Started";
 
 export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
   new: "new",
@@ -332,6 +337,23 @@ export function buildMenus(commands: readonly CommandInfo[], context: MenuContex
           reason: null,
           current: false,
           run: { type: "dialog", kind: n.dialog },
+        },
+      ];
+    }
+    if ("guide" in n) {
+      return [
+        {
+          kind: "item",
+          key: `${path}#guide:${n.guide}`,
+          id: `guide:${n.guide}`,
+          label: GUIDE_LABEL,
+          verbatim: false,
+          icon: undefined,
+          shortcut: undefined,
+          enabled: context.ready,
+          reason: null,
+          current: false,
+          run: { type: "guide" },
         },
       ];
     }

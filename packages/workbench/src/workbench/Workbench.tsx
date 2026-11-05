@@ -16,6 +16,9 @@ import { CommandLine } from "./cmdline/CommandLine.tsx";
 import { ContextMenus } from "./contextmenu/ContextMenus.tsx";
 import { DialogHost, DialogsProvider } from "./dialogs/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
+import { GettingStartedHost } from "./onboarding/GettingStartedHost.tsx";
+import { OnboardingProvider } from "./onboarding/OnboardingProvider.tsx";
+import { TourHost } from "./onboarding/TourHost.tsx";
 import { BlockDropTarget } from "./palettes/BlockDropTarget.tsx";
 import { QuickProperties } from "./quickprops/QuickProperties.tsx";
 import { Header } from "./shell/Header.tsx";
@@ -49,7 +52,9 @@ export function Workbench() {
   return (
     <DialogsProvider>
       <DrawingUnitsProvider>
-        <WorkbenchLayout />
+        <OnboardingProvider>
+          <WorkbenchLayout />
+        </OnboardingProvider>
       </DrawingUnitsProvider>
     </DialogsProvider>
   );
@@ -197,6 +202,8 @@ function WorkbenchLayout() {
       <SaveAsDialog />
       <CloseDrawingDialog />
       <DialogHost />
+      <GettingStartedHost />
+      <TourHost />
     </div>
   );
   // A secondary click anywhere in the workbench opens the shortcut menu of the place it was made in.
