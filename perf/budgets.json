@@ -211,6 +211,25 @@
       }
     },
     {
+      "id": "open.large.complete.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Generated 20 MB DXF: file chosen to the frame that completes it on screen (it is drawn piece by piece)",
+      "budget": 3200,
+      "tolerance": 0.25,
+      "target": 3000,
+      "baseline": null
+    },
+    {
+      "id": "open.large.longestTask.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Generated 20 MB DXF: the longest worker frame task from the engine's answer until the drawing is complete (input waits that long)",
+      "budget": 50,
+      "tolerance": 0.25,
+      "baseline": null
+    },
+    {
       "id": "zoom.frame.p95.ms",
       "kind": "timing",
       "unit": "ms",
@@ -332,6 +351,16 @@
       }
     },
     {
+      "id": "layer.toggle.frame.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "A layer with 3 objects turned off or on (-LAYER) on the 20 MB drawing: Enter of the name to the frame that shows it",
+      "budget": 32,
+      "tolerance": 0.25,
+      "target": 16,
+      "baseline": null
+    },
+    {
       "id": "cmd.erase10k.frame.ms",
       "kind": "timing",
       "unit": "ms",
@@ -426,6 +455,33 @@
         "date": "2026-11-04",
         "load": 3.81
       }
+    },
+    {
+      "id": "bench.scene_open_100k.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: the renderer's frames from an open to the whole drawing on screen, 100k mixed entities at zoom extents, native, one thread",
+      "budget": 300,
+      "tolerance": 0.25,
+      "baseline": null
+    },
+    {
+      "id": "bench.scene_edit_line_100k.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: one LINE segment on 100k entities to the frame that shows it (one chunk rebuilt), native, one thread",
+      "budget": 4,
+      "tolerance": 0.25,
+      "baseline": null
+    },
+    {
+      "id": "bench.scene_layer_toggle_100k.ms",
+      "kind": "timing",
+      "unit": "ms",
+      "description": "Criterion: a layer with 200 of 100k entities changes colour, to the frame that shows it, native, one thread",
+      "budget": 15,
+      "tolerance": 0.25,
+      "baseline": null
     },
     {
       "id": "bench.osnap_100k_x100.ms",

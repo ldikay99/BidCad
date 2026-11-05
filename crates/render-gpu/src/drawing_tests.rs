@@ -119,7 +119,7 @@ fn still() -> f64 {
 fn frame(sc: &mut Scene, s: &Session, now: f64) {
     assert!(sc.prepare(s, now, &still));
     for i in 0..LAYERS {
-        if sc.pending[i] && i != LAYER_DRAWING {
+        if sc.pending[i] && !PIECE_LAYERS.contains(&i) {
             sc.uploaded(i);
         }
     }
@@ -429,6 +429,258 @@ fn a_lost_device_meshes_the_shown_pieces_again() {
     assert!(sc.pending[LAYER_DRAWING]);
     assert!(sc.drawing.pieces.values().all(|p| p.pending));
     assert_matches_full(&sc, &s);
+}
+
+/// `open(n)` plus, in the last chunk, a few objects on layer "FEW": lines, and a reference to a
+/// block whose contents are on "FEWB".
+fn open_with_few(n: usize) -> Session {
+    let mut s = open(n);
+    s.execute("layer.new", &json!({"name": "FEW"})).unwrap();
+    s.execute("layer.new", &json!({"name": "FEWB"})).unwrap();
+    let st = s.state_mut().unwrap();
+    let doc = Arc::make_mut(&mut st.doc);
+    doc.linetypes.extend(bidcad_engine::doc::library::standard_linetypes());
+    let mut blk = Block::new("FB");
+    let mut line = Entity::new(doc.new_handle(), EntityKind::Line(d::Line { a: v3(0.0, 0.0), b: v3(2.0, 2.0) }));
+    line.common.layer = "FEWB".into();
+    blk.entities.push(line);
+    doc.blocks.insert("FB".into(), Arc::new(blk));
+    for k in 0..5 {
+        let x = f64::from(k) * 10.0;
+        doc.add(
+            &Space::Model,
+            Common { layer: "FEW".into(), ..Default::default() },
+            EntityKind::Line(d::Line { a: v3(x, 0.0), b: v3(x + 5.0, 9.0) }),
+        )
+        .unwrap();
+    }
+    let ins = d::Insert {
+        block: "FB".into(),
+        insert: v3(50.0, 50.0),
+        scale: Vec3::new(1.0, 1.0, 1.0),
+        rotation: 0.0,
+        attribs: Vec::new(),
+        cols: 1,
+        rows: 1,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+    };
+    doc.add(&Space::Model, Common::default(), EntityKind::Insert(ins)).unwrap();
+    st.revision += 1;
+    s
+}
+
+#[test]
+fn a_layer_change_rebuilds_only_the_chunks_drawing_on_it() {
+    let mut s = open_with_few(20_000);
+    let mut sc = new_scene();
+    frame(&mut sc, &s, 0.0);
+    let mut now = 16.0;
+    for (layer, change) in [
+        ("FEW", json!({"color": 1})),
+        ("FEW", json!({"on": false})),
+        ("FEW", json!({"on": true, "frozen": true})),
+        ("FEW", json!({"frozen": false, "linetype": "DASHED"})),
+        ("FEW", json!({"lineweight": 0.5})),
+        ("FEW", json!({"transparency": 50})),
+        ("FEWB", json!({"color": 5})),
+        ("FEWB", json!({"on": false})),
+    ] {
+        let mut p = change.clone();
+        p["name"] = json!(layer);
+        let (parts, lists) = (sc.stats.part_builds, sc.stats.list_builds);
+        if let Err(e) = s.execute("layer.set", &p) {
+            panic!("{p}: {e}");
+        }
+        frame(&mut sc, &s, now);
+        now += 16.0;
+        assert!(!sc.rebuilding(), "{layer} {change}: at once");
+        assert_eq!(sc.stats.part_builds - parts, 1, "{layer} {change}: one chunk rebuilt");
+        assert_eq!(sc.stats.list_builds - lists, 1);
+        assert_matches_full(&sc, &s);
+    }
+    // Locking a layer or a new layer draws nothing differently: nothing is rebuilt.
+    let parts = sc.stats.part_builds;
+    s.execute("layer.set", &json!({"name": "FEW", "locked": true})).unwrap();
+    s.execute("layer.new", &json!({"name": "EMPTY", "color": 4})).unwrap();
+    frame(&mut sc, &s, now);
+    assert_eq!(sc.stats.part_builds, parts);
+    assert_matches_full(&sc, &s);
+}
+
+/// Frames of a progressive build until it is done, with a clock moving `step` ms per reading;
+/// `each` runs after every frame. Returns the frames drawn.
+fn until_built(sc: &mut Scene, s: &mut Session, step: f64, each: &mut dyn FnMut(&Scene, &mut Session, usize)) -> usize {
+    let clock = Ticking(Cell::new(0.0), step);
+    let mut frames = 0;
+    let mut now = 5000.0;
+    loop {
+        assert!(sc.prepare(s, now, &|| clock.read()));
+        frames += 1;
+        each(sc, s, frames);
+        if !sc.rebuilding() {
+            return frames;
+        }
+        assert!(sc.wants_frame());
+        now += 16.0;
+        assert!(frames < 2000, "the build finishes");
+    }
+}
+
+#[test]
+fn an_open_is_drawn_piece_by_piece() {
+    let mut s = open(30_000);
+    let mut sc = new_scene();
+    let mut shown = Vec::new();
+    let frames = until_built(&mut sc, &mut s, 2.0, &mut |sc, _, _| {
+        shown.push(sc.drawing.order.len());
+        if sc.rebuilding() {
+            assert!(sc.progressive());
+            assert!(sc.draws[LAYER_DRAWING].visible, "what is built is drawn");
+        }
+    });
+    assert!(frames > 1, "built over several frames: {frames}");
+    assert!(shown.iter().take(3).any(|&n| n > 0), "the first frames draw something: {shown:?}");
+    assert!(shown.windows(2).all(|w| w[0] <= w[1]), "pieces only get added: {shown:?}");
+    assert_eq!(sc.stats.list_builds, 1);
+    assert_matches_full(&sc, &s);
+}
+
+#[test]
+fn edits_during_a_progressive_open_are_followed() {
+    let mut s = open(20_000);
+    let mut sc = new_scene();
+    let h = s.doc().unwrap().model.iter().nth(3_000).unwrap().handle;
+    let frames = until_built(&mut sc, &mut s, 5.0, &mut |_, s, frame| match frame {
+        2 => {
+            s.execute("line", &json!({"points": [[0, 0], [300, 300]]})).unwrap();
+        }
+        3 => {
+            s.execute("move", &json!({"handles": [h.hex()], "from": [0, 0], "to": [1, 1]})).unwrap();
+        }
+        4 => {
+            s.execute("layer.set", &json!({"name": "RED", "color": 4})).unwrap();
+        }
+        _ => {}
+    });
+    assert!(frames > 5, "the edits came while building: {frames}");
+    assert_matches_full(&sc, &s);
+    // A change beyond layers while building starts over, and still ends exact.
+    let mut s = open(20_000);
+    let mut sc = new_scene();
+    let frames = until_built(&mut sc, &mut s, 5.0, &mut |_, s, frame| {
+        if frame == 2 {
+            s.execute("setvar", &json!({"name": "LTSCALE", "value": 3})).unwrap();
+        }
+    });
+    assert!(frames > 2, "{frames}");
+    assert_matches_full(&sc, &s);
+}
+
+#[test]
+fn a_change_every_part_draws_keeps_the_old_pieces_until_replaced() {
+    let mut s = open(20_000);
+    let mut sc = new_scene();
+    frame(&mut sc, &s, 0.0);
+    let pieces = sc.drawing.order.len();
+    let builds = sc.stats.list_builds;
+    // Lineweight display: every part draws differently; the old pieces stay until replaced.
+    s.settings.lwdisplay = true;
+    let frames = until_built(&mut sc, &mut s, 5.0, &mut |sc, _, _| {
+        assert_eq!(sc.drawing.order.len(), pieces, "no piece goes blank");
+    });
+    assert!(frames > 3, "{frames}");
+    assert_eq!(sc.stats.list_builds, builds + 1);
+    assert_matches_full(&sc, &s);
+    // A layer on every chunk: built progressively too, the parts of other layers kept.
+    let parts = sc.stats.part_builds;
+    s.execute("layer.set", &json!({"name": "RED", "color": 3})).unwrap();
+    until_built(&mut sc, &mut s, 5.0, &mut |sc, _, _| {
+        assert_eq!(sc.drawing.order.len(), pieces, "no piece goes blank");
+    });
+    assert!(sc.stats.part_builds - parts > SYNC_LAYER_PARTS as u64);
+    assert_matches_full(&sc, &s);
+    // Undoing the change while it is being built: the shown list is current again.
+    s.execute("layer.set", &json!({"name": "RED", "color": 1})).unwrap();
+    let clock = Ticking(Cell::new(0.0), 5.0);
+    assert!(sc.prepare(&s, 9000.0, &|| clock.read()));
+    assert!(sc.progressive());
+    s.undo().unwrap();
+    frame(&mut sc, &s, 9016.0);
+    assert!(!sc.rebuilding());
+    assert_matches_full(&sc, &s);
+}
+
+#[test]
+fn a_lost_device_during_a_progressive_build_meshes_again() {
+    let mut s = open(20_000);
+    let mut sc = new_scene();
+    let clock = Ticking(Cell::new(0.0), 10.0);
+    assert!(sc.prepare(&s, 0.0, &|| clock.read()));
+    assert!(sc.progressive());
+    sc.invalidate_gpu();
+    assert!(sc.progressive(), "the parts built so far are kept");
+    until_built(&mut sc, &mut s, 5.0, &mut |_, _, _| {});
+    assert_matches_full(&sc, &s);
+}
+
+/// The working viewport's contents are exactly a fresh scene's, and its pieces their mesh.
+fn assert_viewport_matches_full(sc: &Scene, s: &Session) {
+    let mut fresh = new_scene();
+    frame(&mut fresh, s, 0.0);
+    let (ours, origin) = sc.viewport_list().unwrap();
+    let (theirs, _) = fresh.viewport_list().unwrap();
+    assert!(!ours.prims.is_empty());
+    assert_lists_equal(&ours, &theirs);
+    let mut m = MeshData::default();
+    for k in &sc.drawing.vp_order {
+        m.append(&sc.drawing.pieces[k].mesh);
+    }
+    assert!(m == build_mesh(&ours, origin, bg(sc), s.settings.lwdisplay), "the viewport's pieces are its list's mesh");
+}
+
+#[test]
+fn an_edit_seen_through_the_working_viewport_rebuilds_only_its_chunk() {
+    let mut s = open_with_few(12_000);
+    s.execute("layout.set", &json!({"name": "Layout1"})).unwrap();
+    const L: [[f64; 2]; 6] = [[10.0, 10.0], [200.0, 10.0], [200.0, 80.0], [120.0, 80.0], [120.0, 150.0], [10.0, 150.0]];
+    s.execute("mview", &json!({"option": "polygonal", "points": L})).unwrap();
+    s.execute("mspace", &json!({"at": [30, 100]})).unwrap();
+    let mut sc = new_scene();
+    frame(&mut sc, &s, 0.0);
+    assert!(sc.draws[LAYER_VIEWPORT].visible);
+    assert!(sc.drawing.vp_order.len() > 1, "pieces: {}", sc.drawing.vp_order.len());
+    assert_viewport_matches_full(&sc, &s);
+    // A model-space edit made in the viewport.
+    let vp = sc.stats.vp_part_builds;
+    s.execute("line", &json!({"points": [[0, 0], [300, 300]]})).unwrap();
+    frame(&mut sc, &s, 16.0);
+    assert_eq!(sc.stats.vp_part_builds - vp, 1, "one chunk");
+    assert_viewport_matches_full(&sc, &s);
+    let h = s.doc().unwrap().model.iter().nth(2_000).unwrap().handle;
+    let vp = sc.stats.vp_part_builds;
+    s.execute("move", &json!({"handles": [h.hex()], "from": [0, 0], "to": [3, 1]})).unwrap();
+    frame(&mut sc, &s, 32.0);
+    assert_eq!(sc.stats.vp_part_builds - vp, 1);
+    assert_viewport_matches_full(&sc, &s);
+    // A layer change: the chunks drawing on it.
+    let vp = sc.stats.vp_part_builds;
+    s.execute("layer.set", &json!({"name": "FEW", "color": 2})).unwrap();
+    frame(&mut sc, &s, 48.0);
+    assert_eq!(sc.stats.vp_part_builds - vp, 1);
+    assert_viewport_matches_full(&sc, &s);
+    // Anything else every part reads: all of them.
+    let vp = sc.stats.vp_part_builds;
+    s.execute("setvar", &json!({"name": "LTSCALE", "value": 2})).unwrap();
+    frame(&mut sc, &s, 64.0);
+    assert!(sc.stats.vp_part_builds - vp > 3);
+    assert_viewport_matches_full(&sc, &s);
+    // Back on paper the viewport layer is empty and its pieces are freed.
+    s.execute("pspace", &json!({})).unwrap();
+    frame(&mut sc, &s, 80.0);
+    frame(&mut sc, &s, 96.0);
+    assert!(sc.drawing.vp_order.is_empty() && !sc.draws[LAYER_VIEWPORT].visible);
+    assert_eq!(sc.drawing.pieces.len(), sc.drawing.order.len());
 }
 
 #[test]

@@ -8,22 +8,25 @@
 //! has rested [`VIEW_SETTLE_MS`] (the old list keeps being drawn, scaled by the uniform), so a
 //! wheel zoom through many bands builds once, where it stops, and is then built a few
 //! entity-store chunks per frame ([`SLICE_MS`]) and swapped in when complete, so input and
-//! frames go on meanwhile. An edit rebuilds at once, but only the chunks it changed
-//! ([`crate::drawing`]).
+//! frames go on meanwhile. An edit rebuilds at once, but only the chunks it changed, and so does
+//! a layer change for the chunks drawing on that layer (many of them: progressively). The first
+//! list after an open, and after a change every part draws, is built in [`OPEN_SLICE_MS`]
+//! slices and drawn piece by piece as it is built ([`crate::drawing`]).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::Arc;
 
 use bidcad_engine::doc::color::Rgb;
-use bidcad_engine::doc::{Entity, Handle, Viewport};
+use bidcad_engine::doc::{Drawing, Entity, EntityKind, Handle, Viewport};
 use bidcad_engine::geom::{Bounds2, Vec2};
 use bidcad_engine::render::clip::PolyClip;
-use bidcad_engine::render::{DisplayList, Options};
+use bidcad_engine::render::{ContextChange, DisplayList, Options, SpaceBuild, ViewportBuild, context_change};
 use bidcad_engine::{DocState, Drag, Session};
 
-use crate::drawing::{self, BuildKey, DrawingPieces, HandleIndex, ListSet, Pending, Source};
+use crate::drawing::{self, BuildKey, DrawingPieces, Fallback, HandleIndex, ListSet, Part, Pending, Source};
 use crate::mesh::{self, MeshData};
 use crate::overlay::{self, GridSpec, GripState};
 use crate::theme::{Rgba, Theme};
@@ -68,6 +71,10 @@ pub const DRAW_ORDER: [usize; LAYERS] = [
     LAYER_OVER_DASHED,
 ];
 
+/// Layers drawn from pieces ([`Scene::drawing`]): the drawing and the working viewport's
+/// contents.
+pub const PIECE_LAYERS: [usize; 2] = [LAYER_VIEWPORT, LAYER_DRAWING];
+
 /// Layers rebuilt often and small: their GPU buffers are reused (`queue.write_buffer`).
 pub const DYNAMIC: [bool; LAYERS] = {
     let mut d = [false; LAYERS];
@@ -90,6 +97,11 @@ pub const VP_SETTLE_MS: f64 = 150.0;
 /// Time a frame may spend on a rebuild that only the view asked for (building parts and meshing
 /// pieces), in milliseconds: the rest of the frame is left to input and drawing.
 pub const SLICE_MS: f64 = 8.0;
+/// Time a frame may spend on a progressive build (an open, a change every part draws): the
+/// pieces built so far are drawn every frame, input is answered between frames, and the build
+/// as a whole takes little longer than in one go (fewer frames, each with its own wait for the
+/// display). Below the 50 ms a task may take without delaying input noticeably.
+pub const OPEN_SLICE_MS: f64 = 40.0;
 /// A vertex origin farther from the view centre than this many view heights is replaced (the
 /// f32 positions around the view lose precision): by a rebuild once the view rests, and beyond
 /// [`ORIGIN_HARD`] at once.
@@ -132,8 +144,9 @@ pub struct FrameStats {
     /// rebuild) and the build time of the last frame that built any.
     pub list_builds: u64,
     pub build_ms: f64,
-    /// Entity-store chunks tessellated.
+    /// Entity-store chunks tessellated, for the drawing and for the working viewport's contents.
     pub part_builds: u64,
+    pub vp_part_builds: u64,
     /// Drawing mesh updates (frames that meshed pieces of the shown list) and the time of the
     /// last one; pieces meshed (shown or for a list being built).
     pub mesh_builds: u64,
@@ -152,17 +165,47 @@ pub struct FrameStats {
 
 /// Model space seen through the working layout viewport, built for an area around it at one
 /// view and drawn clipped to it, moved and scaled to the current view (`vp_motion`), so panning
-/// and zooming inside the viewport rebuild nothing.
+/// and zooming inside the viewport rebuild nothing. Kept as one part per model-space chunk, in
+/// pieces like the drawing, so an edit rebuilds only the chunks it changed.
 #[derive(Default)]
 struct VpContent {
-    list: DisplayList,
-    key: Option<(u64, u64, usize, Handle, i32, bool, bool)>,
+    parts: Vec<Arc<Part>>,
+    /// The drawing the parts were built from (holding it keeps their chunk identities unique).
+    doc: Option<Arc<Drawing>>,
+    uid: u64,
+    revision: u64,
+    fonts: u64,
+    /// What the parts are built for besides the drawing: viewport, zoom band, lineweight and
+    /// transparency display.
+    key: Option<(Handle, i32, bool, bool)>,
+    /// The viewport object as it was when the parts were built (its view decides the frame).
+    entity: Option<Arc<Entity>>,
+    opts: Options,
     view: (Vec2, f64),
     area: Bounds2,
+    /// The vertex origin of its pieces.
+    origin: Vec2,
     last_view: (Vec2, f64),
     moved_at: f64,
+    /// Changes whenever the parts do.
     builds: u64,
+    /// What its pieces were last planned for (parts, origin, background, lineweights).
+    planned: Option<u64>,
 }
+
+/// Whether viewport object `b` shows model space the way `a` did, its view aside (a pan or zoom
+/// inside the viewport moves the built contents instead).
+fn same_viewport_but_view(a: &Entity, b: &Entity) -> bool {
+    match (&a.kind, &b.kind) {
+        (EntityKind::Viewport(x), EntityKind::Viewport(y)) => {
+            a.common == b.common && Viewport { view_center: y.view_center, view_height: y.view_height, locked: y.locked, ..x.clone() } == *y
+        }
+        _ => false,
+    }
+}
+
+/// Above this many chunks a layer change is built progressively instead of at once.
+pub const SYNC_LAYER_PARTS: usize = 16;
 
 /// How a list built for view `built` (centre, height) of viewport `vp` maps to its current
 /// view, as `p = k p0 + b` on paper.
@@ -229,12 +272,17 @@ pub struct Scene {
     serial: u64,
     /// The chunk of each handle in the shown list (highlights).
     handles: HandleIndex,
-    /// What the shown pieces were last planned for (list, origin, background, lineweights).
+    /// What the shown pieces were last planned for (list, origin, background, lineweights), and
+    /// those pieces: their ranges of the shown list's parts and their keys.
     shown_pieces: Option<u64>,
+    shown_layout: Vec<(Range<usize>, u64)>,
     /// Pieces may have lost their last user.
     gc: bool,
     /// The view rests: work on the list being built this frame.
     build_now: bool,
+    /// What building one part and meshing one piece have recently cost (ms): a slice ends before
+    /// a step that would not fit.
+    costs: (f64, f64),
     /// The drawing layer: its pieces and the order they are drawn in.
     pub drawing: DrawingPieces,
     vp: VpContent,
@@ -295,8 +343,10 @@ impl Scene {
             serial: 0,
             handles: HandleIndex::default(),
             shown_pieces: None,
+            shown_layout: Vec::new(),
             gc: false,
             build_now: false,
+            costs: (0.0, 0.0),
             drawing: DrawingPieces::default(),
             vp: VpContent::default(),
             last_view: None,
@@ -369,7 +419,14 @@ impl Scene {
         // background rebuild over.
         self.drawing.clear();
         self.shown_pieces = None;
-        self.building = None;
+        self.shown_layout.clear();
+        self.vp.planned = None;
+        // A progressive build keeps its parts and meshes its pieces again; a rebuild for the
+        // view starts over.
+        match self.building.as_mut() {
+            Some(p) if p.progressive => p.forget_meshes(),
+            _ => self.building = None,
+        }
         self.dirty = true;
     }
 
@@ -379,7 +436,7 @@ impl Scene {
         if let Some(p) = self.pending.get_mut(i) {
             *p = false;
         }
-        if i == LAYER_DRAWING {
+        if PIECE_LAYERS.contains(&i) {
             self.drawing.uploaded();
         }
         if !DYNAMIC.get(i).copied().unwrap_or(false)
@@ -409,9 +466,26 @@ impl Scene {
         self.shown.as_ref().map(|s| s.origin)
     }
 
-    /// Whether a rebuild for the view is being built in the background.
+    /// Whether a list is being built over several frames (for the view, or progressively).
     pub fn rebuilding(&self) -> bool {
         self.building.is_some()
+    }
+
+    /// Whether the list being built is drawn as it is built (an open, or a change every part
+    /// draws).
+    pub fn progressive(&self) -> bool {
+        self.building.as_ref().is_some_and(|p| p.progressive)
+    }
+
+    /// The working viewport's contents as one list (a copy: tests and diagnostics) and the
+    /// vertex origin of its pieces.
+    pub fn viewport_list(&self) -> Option<(DisplayList, Vec2)> {
+        self.vp.key?;
+        let mut out = DisplayList::default();
+        for p in &self.vp.parts {
+            out.append(p.list.clone());
+        }
+        Some((out, self.vp.origin))
     }
 
     fn set_mesh(&mut self, i: usize, key: u64, m: MeshData) {
@@ -441,7 +515,6 @@ impl Scene {
     /// rebuild may take this frame ([`SLICE_MS`]). False when there is nothing to draw this frame.
     pub fn prepare(&mut self, session: &Session, now: f64, clock: &dyn Fn() -> f64) -> bool {
         let t0 = clock();
-        let deadline = t0 + SLICE_MS;
         self.dirty = false;
         self.again = false;
         self.draws = [HIDDEN; LAYERS];
@@ -463,36 +536,38 @@ impl Scene {
         }
         let split = split_viewport(st);
         self.ensure_list(session, st, &cam_paper, split.as_ref().map(|s| s.0), now, clock);
-        let sheet = self.shown.as_ref().and_then(|l| l.sheet);
+        // A progressive build draws for the sheet it is built for.
+        let sheet = match self.building.as_ref().filter(|p| p.progressive) {
+            Some(p) => p.set.sheet,
+            None => self.shown.as_ref().and_then(|l| l.sheet),
+        };
         let bg = if sheet.is_some() { self.theme.paper.to_rgb() } else { self.theme.background.to_rgb() };
         self.clear = if sheet.is_some() { self.theme.paper_surround } else { self.theme.background };
         let lwdisplay = session.settings.lwdisplay;
-        self.advance_building(bg, lwdisplay, clock, deadline);
+        self.advance_building(bg, lwdisplay, clock, t0);
         self.ensure_pieces(bg, lwdisplay, clock);
-        if self.gc {
-            self.gc = false;
-            let also: Vec<u64> = self.building.as_ref().map(|b| b.meshed.iter().flatten().copied().collect()).unwrap_or_default();
-            self.drawing.retain(&also);
-        }
 
-        // The drawing.
-        let shown = self.shown.take();
-        if let Some(set) = &shown {
+        // The drawing: the shown list, or what a progressive build draws so far.
+        let drawn = match self.building.as_ref().filter(|p| p.progressive) {
+            Some(p) => {
+                let live = |k: u64| self.drawing.pieces.contains_key(&k);
+                Some((p.set.origin, p.drawn_parts(&live).into_iter().filter(|q| !q.infinite.is_empty()).collect::<Vec<_>>()))
+            }
+            None => self.shown.as_ref().map(|s| (s.origin, s.parts.iter().filter(|q| !q.infinite.is_empty()).cloned().collect())),
+        };
+        if let Some((origin, infinite)) = drawn {
             self.keys[LAYER_DRAWING] = Some(self.drawing.generation);
             if self.drawing.dirty {
                 self.pending[LAYER_DRAWING] = true;
             }
-            self.set_draw(
-                LAYER_DRAWING,
-                LayerDraw { visible: true, uniform: self.world(&cam_paper, set.origin), stencil: Stencil::Off, scissor: None },
-            );
+            self.set_draw(LAYER_DRAWING, LayerDraw { visible: true, uniform: self.world(&cam_paper, origin), stencil: Stencil::Off, scissor: None });
             // Infinite lines, clipped to the view.
             let mut m = std::mem::take(&mut self.meshes[LAYER_INFINITE]);
             m.clear();
-            for part in set.parts.iter().filter(|p| !p.infinite.is_empty()) {
+            for part in &infinite {
                 overlay::infinite_lines(&mut m, &cam_paper, &part.list, &part.infinite, bg);
             }
-            let key = hash_of((self.list_gen, bits(cam_paper.center), cam_paper.height.to_bits(), rgb_key(bg), self.target));
+            let key = hash_of((self.list_gen, self.drawing.generation, bits(cam_paper.center), cam_paper.height.to_bits(), rgb_key(bg), self.target));
             let changed = self.keys[LAYER_INFINITE] != Some(key);
             self.meshes[LAYER_INFINITE] = m;
             if changed {
@@ -501,7 +576,6 @@ impl Scene {
             }
             self.set_draw(LAYER_INFINITE, LayerDraw { visible: true, uniform: self.screen(), stencil: Stencil::Off, scissor: None });
         }
-        self.shown = shown;
 
         // Grid and axes, or the sheet.
         self.under(session, st, &cam_paper, sheet.as_ref());
@@ -510,10 +584,19 @@ impl Scene {
         let clip_mode = match &split {
             Some((h, vp, clip)) => self.viewport(st, *h, vp, clip.as_ref(), &cam_paper, bg, lwdisplay, session.settings.transparency_display, now),
             None => {
-                self.vp = VpContent::default();
+                if self.vp.key.is_some() || !self.drawing.vp_order.is_empty() {
+                    self.vp = VpContent::default();
+                    self.drawing.set_vp_order(Vec::new());
+                    self.gc = true;
+                }
                 None
             }
         };
+        if self.gc {
+            self.gc = false;
+            let also: Vec<u64> = self.building.as_ref().map(|b| b.meshed.iter().chain(&b.fallback).flatten().copied().collect()).unwrap_or_default();
+            self.drawing.retain(&also);
+        }
 
         // Selection and hover highlights.
         let sel = st.selection.clone();
@@ -555,6 +638,47 @@ impl Scene {
         self.gc = true;
     }
 
+    /// Start building the whole list for `key` progressively, drawn piece by piece as it is
+    /// built: after an open, a switch to another drawing or space, or a change every part may
+    /// draw. `reuse`: parts still exact. For the same drawing the shown pieces stay on screen
+    /// until each new one is meshed.
+    fn start_progressive(&mut self, st: &DocState, key: BuildKey, cam: &Camera, visible: Bounds2, reuse: HashMap<usize, Arc<Part>>) {
+        let opts = Self::list_options(&key, cam.height, build_window(&[visible]));
+        let shown = self.shown.as_ref().filter(|s| s.uid == st.uid && s.key.space == key.space);
+        // The vertex origin is fixed before anything is built: the shown list's when it is near
+        // the view (its pieces then stand in, drawn with the same uniform), else the view's.
+        let origin = match shown {
+            Some(s) if near(s.origin, cam, ORIGIN_SOFT) => s.origin,
+            _ => mesh::choose_origin(&visible, cam.center, cam.height),
+        };
+        let fallback = shown.filter(|s| s.origin == origin && self.shown_pieces.is_some()).map(|s| Fallback::of(s, &self.shown_layout));
+        if shown.is_none() {
+            // Another drawing or space: nothing of the old one stays on screen.
+            self.shown = None;
+            self.shown_pieces = None;
+            self.shown_layout.clear();
+            self.handles.clear();
+            self.list_gen = self.list_gen.wrapping_add(1);
+        }
+        let doc = Arc::clone(&st.doc);
+        let sheet = SpaceBuild::new(&doc, &key.space, &opts).sheet();
+        let set = ListSet {
+            uid: st.uid,
+            revision: st.revision,
+            doc,
+            fonts: bidcad_engine::render::font_fingerprint(),
+            key,
+            opts,
+            sheet,
+            parts: Vec::new(),
+            bounds: Bounds2::EMPTY,
+            origin,
+        };
+        self.building = Some(Pending::progressive(set, &reuse, fallback, visible));
+        self.build_now = true;
+        self.gc = true;
+    }
+
     /// Keep the drawing's list up to date: an edit rebuilds the chunks it changed at once; a new
     /// zoom band, a view outside the built area or a vertex origin far from the view start a
     /// background rebuild once the view rests ([`Scene::advance_building`] works on it).
@@ -571,8 +695,37 @@ impl Scene {
         let visible = cam.world_bounds();
         let source = |fonts: u64| Source { uid: st.uid, revision: st.revision, doc: Arc::clone(&st.doc), fonts };
 
+        // A list drawn while it is built (an open, or a change every part draws) follows edits:
+        // the parts of chunks they did not change are kept, the others built (first) again.
+        if let Some(p) = self.building.as_mut().filter(|p| p.progressive)
+            && p.set.uid == st.uid
+            && p.set.key.same_content(&key)
+        {
+            let mut restart = false;
+            if !Arc::ptr_eq(&p.set.doc, &st.doc) || p.set.revision != st.revision {
+                let fonts = bidcad_engine::render::font_fingerprint();
+                if fonts != p.set.fonts {
+                    restart = true;
+                } else if Arc::ptr_eq(&p.set.doc, &st.doc) {
+                    p.set.revision = st.revision;
+                } else {
+                    match context_change(&p.set.doc, &st.doc, &st.space) {
+                        ContextChange::Same => p.follow(source(fonts), &|_, _| true),
+                        ContextChange::Layers(ch) => p.follow(source(fonts), &|part, ents| !ch.touches(part.deps(ents))),
+                        ContextChange::Other => restart = true,
+                    }
+                }
+            }
+            if !restart {
+                p.visible = visible;
+                self.build_now = true;
+                return;
+            }
+        }
+
         // The drawing changed: what it changed is rebuilt now (an edit is never drawn late).
         let mut full = true;
+        let mut reuse: HashMap<usize, Arc<Part>> = HashMap::new();
         if let Some(set) = self.shown.as_mut()
             && set.uid == st.uid
             && set.key.same_content(&key)
@@ -580,14 +733,33 @@ impl Scene {
             full = false;
             if !Arc::ptr_eq(&set.doc, &st.doc) || set.revision != st.revision {
                 let fonts = bidcad_engine::render::font_fingerprint();
-                if fonts != set.fonts || !bidcad_engine::render::same_context(&set.doc, &st.doc, &st.space) {
-                    full = true;
+                let change = if fonts == set.fonts { context_change(&set.doc, &st.doc, &st.space) } else { ContextChange::Other };
+                // A layer change rebuilds at once the chunks drawing on those layers, unless
+                // there are many (then it is drawn progressively, the others kept).
+                let (stale, layers) = match &change {
+                    ContextChange::Layers(ch) => {
+                        let (stale, fresh) = set.layer_stale(&st.doc, ch);
+                        if stale.len().saturating_add(fresh) > SYNC_LAYER_PARTS {
+                            reuse =
+                                set.parts.iter().filter(|p| p.viewports == 0 && !stale.contains(&p.key)).map(|p| (p.key, Arc::clone(p))).collect();
+                            full = true;
+                        }
+                        (stale, Some(ch))
+                    }
+                    ContextChange::Same => (HashSet::new(), None),
+                    ContextChange::Other => {
+                        full = true;
+                        (HashSet::new(), None)
+                    }
+                };
+                if full {
+                    // Built progressively below.
                 } else if Arc::ptr_eq(&set.doc, &st.doc) {
                     // A new revision of the same drawing (`Session::touch`): nothing to rebuild.
                     set.revision = st.revision;
                 } else {
                     let t = clock();
-                    let built = set.update(source(fonts), &mut self.serial);
+                    let built = set.update(source(fonts), &mut self.serial, &|p, _| stale.contains(&p.key));
                     self.stats.build_ms = clock() - t;
                     self.stats.part_builds += built as u64;
                     self.stats.list_builds += 1;
@@ -596,25 +768,23 @@ impl Scene {
                     self.list_gen = self.list_gen.wrapping_add(1);
                     // A background rebuild keeps the parts of the chunks that did not change.
                     if let Some(p) = self.building.as_mut() {
-                        p.follow(source(fonts));
+                        match layers {
+                            Some(ch) => p.follow(source(fonts), &|part, ents| !ch.touches(part.deps(ents))),
+                            None => p.follow(source(fonts), &|_, _| true),
+                        }
                     }
                 }
             }
         }
         if full {
-            let window = build_window(&[visible]);
-            let opts = Self::list_options(&key, cam.height, window);
-            let t = clock();
-            let mut set = ListSet::build(source(bidcad_engine::render::font_fingerprint()), key, opts, &mut self.serial);
-            set.origin = mesh::choose_origin(&set.bounds, cam.center, cam.height);
-            self.stats.build_ms = clock() - t;
-            self.stats.part_builds += set.parts.len() as u64;
-            self.building = None;
-            // Everything was rebuilt (maybe another drawing): the index fills again on the next
-            // highlight instead of holding the old chunks' handles.
-            self.handles.clear();
-            self.install(set);
+            self.start_progressive(st, key, cam, visible, reuse);
             return;
+        }
+        if self.building.as_ref().is_some_and(|p| p.progressive) {
+            // The change a progressive build was for was undone: the shown list is current.
+            self.building = None;
+            self.shown_pieces = None;
+            self.gc = true;
         }
         let Some(set) = self.shown.as_mut() else { return };
 
@@ -665,16 +835,18 @@ impl Scene {
     /// Work on the list being built until `deadline` (only once the view rests): mesh each piece
     /// as soon as its parts are built, else build the next part, so a frame overruns its slice by
     /// one part or one piece at most. The list goes on screen once every piece is meshed.
-    fn advance_building(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64, deadline: f64) {
+    fn advance_building(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64, t0: f64) {
         let Some(p) = self.building.as_mut() else { return };
         self.again = true;
         if !std::mem::take(&mut self.build_now) {
             return;
         }
+        let deadline = t0 + if p.progressive { OPEN_SLICE_MS } else { SLICE_MS };
         let t = clock();
         let (mut built, mut meshed, mut mesh_ms) = (0u64, 0u64, 0.0);
+        let order = p.order.clone();
         'work: loop {
-            for i in 0..p.pieces.len() {
+            for &i in &order {
                 if p.meshed.get(i).copied().flatten().is_some() {
                     continue;
                 }
@@ -682,24 +854,28 @@ impl Scene {
                 let key = drawing::piece_key(&parts, p.set.origin, bg, lwdisplay);
                 // Pieces meshed before an edit re-planned the build are taken as they are.
                 if !self.drawing.pieces.contains_key(&key) {
-                    if built + meshed > 0 && clock() >= deadline {
+                    if built + meshed > 0 && clock() + self.costs.1 >= deadline {
                         break 'work;
                     }
                     let tm = clock();
                     self.drawing.insert(key, drawing::mesh_piece(&parts, p.set.origin, bg, lwdisplay));
-                    mesh_ms += clock() - tm;
+                    let ms = clock() - tm;
+                    mesh_ms += ms;
+                    self.costs.1 = learn(self.costs.1, ms);
                     meshed += 1;
                 }
                 if let Some(slot) = p.meshed.get_mut(i) {
                     *slot = Some(key);
                 }
             }
-            if built + meshed > 0 && clock() >= deadline {
+            if built + meshed > 0 && clock() + self.costs.0 >= deadline {
                 break;
             }
+            let tb = clock();
             if !p.build_next(&mut self.serial) {
                 break;
             }
+            self.costs.0 = learn(self.costs.0, clock() - tb);
             built += 1;
         }
         if built > 0 {
@@ -709,8 +885,18 @@ impl Scene {
         if meshed > 0 {
             self.stats.mesh_ms = mesh_ms;
             self.stats.piece_meshes += meshed;
+            if p.progressive {
+                // The pieces just meshed go on screen now.
+                self.stats.mesh_builds += 1;
+            }
         }
-        if p.parts_done() && p.meshed.iter().all(Option::is_some) {
+        let done = p.parts_done() && p.meshed.iter().all(Option::is_some);
+        if p.progressive && !done {
+            let pieces = &self.drawing.pieces;
+            let order = p.drawn_order(&|k| pieces.contains_key(&k));
+            self.drawing.set_order(order);
+        }
+        if done {
             self.again = false;
             if let Some(set) = self.building.take().and_then(Pending::finish) {
                 self.install(set);
@@ -721,6 +907,10 @@ impl Scene {
     /// Make sure every piece of the shown list is meshed for `bg` and `lwdisplay`, and the
     /// drawing layer draws them in order.
     fn ensure_pieces(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64) {
+        if self.progressive() {
+            // The progressive build decides what is drawn.
+            return;
+        }
         let Some(set) = self.shown.as_ref() else {
             if !self.drawing.order.is_empty() {
                 self.drawing.set_order(Vec::new());
@@ -735,16 +925,19 @@ impl Scene {
         let t = clock();
         let mut meshed = 0u64;
         let mut order = Vec::new();
+        let mut layout = Vec::new();
         for r in drawing::partition(set.parts.iter().map(|p| p.key)) {
-            let parts = set.parts.get(r).unwrap_or(&[]);
+            let parts = set.parts.get(r.clone()).unwrap_or(&[]);
             let key = drawing::piece_key(parts, set.origin, bg, lwdisplay);
             if !self.drawing.pieces.contains_key(&key) {
                 self.drawing.insert(key, drawing::mesh_piece(parts, set.origin, bg, lwdisplay));
                 meshed += 1;
             }
             order.push(key);
+            layout.push((r, key));
         }
         self.drawing.set_order(order);
+        self.shown_layout = layout;
         if meshed > 0 {
             self.stats.mesh_builds += 1;
             self.stats.mesh_ms = clock() - t;
@@ -829,14 +1022,15 @@ impl Scene {
             None => overlay::viewport_rect(Vec2::new(vp.center.x, vp.center.y), vp.width, vp.height),
         };
         let b = band(cam_paper.pixel_size());
-        let key = (st.uid, st.revision, Arc::as_ptr(&st.doc) as usize, h, b, lwdisplay, transparency);
+        let key = (h, b, lwdisplay, transparency);
         let c = &mut self.vp;
         let view = (vp.view_center, vp.view_height);
         if view != c.last_view {
             c.last_view = view;
             c.moved_at = now;
         }
-        let rebuild = match vp_motion(vp, c.view).filter(|_| c.key == Some(key)) {
+        let built = c.key == Some(key) && c.uid == st.uid;
+        let rebuild = match vp_motion(vp, c.view).filter(|_| built) {
             Some((k, off)) => {
                 let visible = Bounds2::new((rect.min - off) / k, (rect.max - off) / k);
                 let zoomed = (k - 1.0).abs() > 1e-9;
@@ -848,6 +1042,30 @@ impl Scene {
             }
             None => true,
         };
+        let entity = st.doc.space(&st.space).and_then(|s| s.get(h)).cloned();
+        let mut rebuild = rebuild;
+        if !rebuild && (c.doc.as_ref().is_none_or(|d| !Arc::ptr_eq(d, &st.doc)) || c.revision != st.revision) {
+            // The drawing changed: rebuild the chunks it changed, or everything (at the current
+            // view) when what the viewport shows or how every part draws changed.
+            let fonts = bidcad_engine::render::font_fingerprint();
+            let same_vp = match (&c.entity, &entity) {
+                (Some(a), Some(e)) => same_viewport_but_view(a, e),
+                (None, None) => true,
+                _ => false,
+            };
+            let change = match &c.doc {
+                Some(old) if same_vp && fonts == c.fonts => context_change(old, &st.doc, &st.space),
+                _ => ContextChange::Other,
+            };
+            match change {
+                ContextChange::Same => self.update_vp(st, &|_, _| false),
+                ContextChange::Layers(ch) if !entity.as_ref().is_some_and(|e| ch.touches_layer(&e.common.layer)) => {
+                    self.update_vp(st, &|p, ents| ch.touches(p.deps(ents)))
+                }
+                _ => rebuild = true,
+            }
+        }
+        let c = &mut self.vp;
         if rebuild {
             let area = rect.expand(rect.width().max(rect.height()) * 0.5);
             let opts = Options {
@@ -859,18 +1077,37 @@ impl Scene {
                 transparency,
                 ..Options::default()
             };
-            c.list = bidcad_engine::render::viewport_content(&st.doc, &st.space, h, area, &opts);
             c.key = Some(key);
+            c.uid = st.uid;
             c.view = view;
             c.area = area;
-            c.builds = c.builds.wrapping_add(1);
+            c.opts = opts;
+            c.origin = if area.center().is_finite() { area.center() } else { Vec2::ZERO };
+            c.entity = entity;
+            c.parts.clear();
+            self.update_vp(st, &|_, _| true);
         }
+        let c = &self.vp;
         let (k, off) = vp_motion(vp, c.view)?;
-        let origin = if c.list.bounds.is_empty() { Vec2::ZERO } else { c.list.bounds.center() };
-        let mkey = hash_of((c.builds, bits(origin), rgb_key(bg), lwdisplay));
-        if self.keys[LAYER_VIEWPORT] != Some(mkey) {
-            let m = mesh::build_mesh(&self.vp.list, origin, bg, lwdisplay);
-            self.set_mesh(LAYER_VIEWPORT, mkey, m);
+        let origin = c.origin;
+        let plan = hash_of((c.builds, bits(origin), rgb_key(bg), lwdisplay));
+        if c.planned != Some(plan) {
+            let mut order = Vec::new();
+            for r in drawing::partition(c.parts.iter().map(|p| p.key)) {
+                let parts = c.parts.get(r).unwrap_or(&[]);
+                let key = drawing::piece_key(parts, origin, bg, lwdisplay);
+                if !self.drawing.pieces.contains_key(&key) {
+                    self.drawing.insert(key, drawing::mesh_piece(parts, origin, bg, lwdisplay));
+                }
+                order.push(key);
+            }
+            self.drawing.set_vp_order(order);
+            self.vp.planned = Some(plan);
+            self.gc = true;
+        }
+        self.keys[LAYER_VIEWPORT] = Some(self.drawing.vp_generation);
+        if self.drawing.dirty {
+            self.pending[LAYER_VIEWPORT] = true;
         }
         // Paper p = k p0 + off; positions are p0 - origin: p - origin = k (p0 - origin) + t.
         let t = origin * k + off - origin;
@@ -907,6 +1144,42 @@ impl Scene {
             LayerDraw { visible: true, uniform: self.world(cam_paper, origin).with_xform(xform), stencil: mode.0, scissor: mode.1 },
         );
         Some(mode)
+    }
+
+    /// Bring the working viewport's parts up to `st` (built for the stored viewport object, area
+    /// and options): parts of unchanged chunks are kept unless `stale` (given the part and its
+    /// chunk) says otherwise, the others are built now.
+    fn update_vp(&mut self, st: &DocState, stale: &dyn Fn(&Part, &[Arc<Entity>]) -> bool) {
+        let c = &mut self.vp;
+        // Chunk identities compare while the drawing the parts were built from is held (`c.doc`).
+        let old: HashMap<usize, Arc<Part>> = c.parts.iter().map(|p| (p.key, Arc::clone(p))).collect();
+        let mut parts = Vec::with_capacity(c.parts.len() + 1);
+        let mut built = 0u64;
+        if let Some(e) = &c.entity
+            && let Some(vb) = ViewportBuild::of_entity(&st.doc, &st.space, e, c.area, &c.opts)
+        {
+            let mut expanded = 0usize;
+            for (k, ents) in st.doc.model.chunk_slices() {
+                let p = match old.get(&k).filter(|p| p.reusable(expanded) && !stale(p, ents)) {
+                    Some(p) => Arc::clone(p),
+                    None => {
+                        built += 1;
+                        let serial = drawing::next_serial(&mut self.serial);
+                        Arc::new(Part::of_list(k, vb.part(ents, expanded), ents, 0, expanded, serial))
+                    }
+                };
+                expanded = expanded.saturating_add(p.list.expanded);
+                parts.push(p);
+            }
+        }
+        if built > 0 || parts.iter().map(|p| p.key).ne(c.parts.iter().map(|p| p.key)) {
+            c.builds = c.builds.wrapping_add(1);
+        }
+        c.parts = parts;
+        c.doc = Some(Arc::clone(&st.doc));
+        c.revision = st.revision;
+        c.fonts = bidcad_engine::render::font_fingerprint();
+        self.stats.vp_part_builds += built;
     }
 
     /// The device-pixel rectangle of a paper area, clamped to the target; `None` when empty.
@@ -1176,6 +1449,15 @@ impl Scene {
         self.set_draw(LAYER_OVER, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
         self.set_draw(LAYER_OVER_DASHED, LayerDraw { visible: true, uniform: u.with_dash(OVERLAY_DASH), stencil: Stencil::Off, scissor: None });
     }
+}
+
+/// A running estimate (ms) of a step's cost after one that took `ms`: rises at once, falls
+/// slowly, so a slice stops before a step that would overrun it.
+fn learn(estimate: f64, ms: f64) -> f64 {
+    if !ms.is_finite() || ms < 0.0 {
+        return estimate;
+    }
+    if ms > estimate { ms } else { estimate * 0.75 + ms * 0.25 }
 }
 
 /// Whether `origin` is within `reach` view heights of the view centre.

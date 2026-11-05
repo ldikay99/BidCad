@@ -283,7 +283,7 @@ mod web {
     use super::{Group, Shape, affine, apply, css, dash_pattern, plan, unit};
     use crate::RenderError;
     use crate::gpu::{GpuInfo, Presented};
-    use crate::scene::{DRAW_ORDER, LAYER_DRAWING, LAYERS, LayerDraw, Scene};
+    use crate::scene::{DRAW_ORDER, LAYERS, LayerDraw, PIECE_LAYERS, Scene};
     use crate::view::Stencil;
 
     /// The backend name the `gpu` event reports for this renderer.
@@ -319,10 +319,10 @@ mod web {
         ctx: OffscreenCanvasRenderingContext2d,
         canvas: OffscreenCanvas,
         layers: Vec<Option<Built>>,
-        /// The drawing layer's pieces (their own draw-order groups) and, for the shown order,
-        /// the members of each merged group.
+        /// The piece layers' pieces (their own draw-order groups) and, per piece layer, the
+        /// generation of its shown order and the members of each merged group.
         pieces: HashMap<u64, Vec<BuiltGroup>>,
-        drawing: Option<(u64, Vec<Vec<(u64, usize)>>)>,
+        drawing: HashMap<usize, (u64, Vec<Vec<(u64, usize)>>)>,
         pub info: GpuInfo,
     }
 
@@ -371,7 +371,7 @@ mod web {
             let mut layers = Vec::with_capacity(LAYERS);
             layers.resize_with(LAYERS, || None);
             let info = GpuInfo { backend: BACKEND, adapter: "Canvas 2D".into(), format: "rgba8unorm".into(), samples: 1 };
-            Ok(Canvas2d { ctx, canvas: canvas.clone(), layers, pieces: HashMap::new(), drawing: None, info })
+            Ok(Canvas2d { ctx, canvas: canvas.clone(), layers, pieces: HashMap::new(), drawing: HashMap::new(), info })
         }
 
         /// Draw the prepared `scene` (building the paths of what it changed).
@@ -382,8 +382,8 @@ mod web {
                 if !scene.pending.get(i).copied().unwrap_or(false) {
                     continue;
                 }
-                if i == LAYER_DRAWING {
-                    bytes += self.build_drawing(scene);
+                if PIECE_LAYERS.contains(&i) {
+                    bytes += self.build_pieces(scene, i);
                     continue;
                 }
                 let (Some(mesh), Some(key)) = (scene.meshes.get(i), scene.keys.get(i).copied().flatten()) else { continue };
@@ -407,8 +407,8 @@ mod web {
             // stencil's invert does).
             let mut mask: Option<([f64; 6], Path2d)> = None;
             for &i in &DRAW_ORDER {
-                if i == LAYER_DRAWING {
-                    if let (Some(d), Some((key, groups))) = (scene.draws.get(i), &self.drawing)
+                if PIECE_LAYERS.contains(&i) {
+                    if let (Some(d), Some((key, groups))) = (scene.draws.get(i), self.drawing.get(&i))
                         && d.visible
                         && scene.keys.get(i).copied().flatten() == Some(*key)
                     {
@@ -442,18 +442,20 @@ mod web {
             Ok(Presented::Frame)
         }
 
-        /// Build the paths of the drawing's new pieces, drop the ones the scene dropped, and merge
-        /// the shown pieces' draw-order groups.
-        fn build_drawing(&mut self, scene: &mut Scene) -> u64 {
+        /// Build the paths of the new pieces, drop the ones the scene dropped, and merge the
+        /// draw-order groups of piece layer `i`'s shown pieces.
+        fn build_pieces(&mut self, scene: &mut Scene, i: usize) -> u64 {
             let mut bytes = 0u64;
             for (key, piece) in scene.drawing.pieces.iter().filter(|(_, p)| p.pending) {
                 bytes += piece.mesh.byte_len() as u64;
                 self.pieces.insert(*key, build(plan(&piece.mesh)));
             }
             self.pieces.retain(|k, _| scene.drawing.pieces.contains_key(k));
-            let groups = crate::drawing::merge_groups(scene.drawing.order.iter().map(|k| (*k, self.pieces.get(k).map_or(0, Vec::len))));
-            self.drawing = Some((scene.drawing.generation, groups));
-            scene.uploaded(LAYER_DRAWING);
+            if let Some((order, generation)) = scene.drawing.layer(i) {
+                let groups = crate::drawing::merge_groups(order.iter().map(|k| (*k, self.pieces.get(k).map_or(0, Vec::len))));
+                self.drawing.insert(i, (generation, groups));
+            }
+            scene.uploaded(i);
             bytes
         }
 

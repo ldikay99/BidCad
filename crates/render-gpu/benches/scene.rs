@@ -73,10 +73,17 @@ fn synthetic(n: usize) -> (Drawing, f64) {
                 valign: d::VAlign::Baseline,
             }),
         };
-        let _ = dr.add(&Space::Model, Common::default(), kind);
+        // A run of objects drawn one after another on a layer of their own (a layer with few
+        // objects, toggled by `scene_layer_toggle_100k`).
+        let common = if (FEW_FROM..FEW_FROM + FEW).contains(&i) { Common { layer: "FEW".into(), ..Common::default() } } else { Common::default() };
+        let _ = dr.add(&Space::Model, common, kind);
     }
     (dr, side)
 }
+
+/// Objects on layer "FEW" and where they start in drawing order.
+const FEW: usize = 200;
+const FEW_FROM: usize = 50_000;
 
 const ENTITIES: usize = 100_000;
 
@@ -111,27 +118,41 @@ fn frame(sc: &mut Scene, s: &Session, now: f64, clock: &dyn Fn() -> f64) {
     }
 }
 
+/// Frames from a fresh scene until the whole drawing is on screen (one frame for a renderer
+/// that builds it at once): the frames, the longest one and when the first one ended (ms).
+fn open(s: &Session, clock: &dyn Fn() -> f64) -> (Scene, u32, f64, f64) {
+    let mut sc = scene();
+    let (t0, mut longest, mut first, mut frames) = (clock(), 0.0f64, 0.0f64, 0u32);
+    let mut now = 0.0;
+    loop {
+        let t = clock();
+        frame(&mut sc, s, now, clock);
+        let end = clock();
+        longest = longest.max(end - t);
+        if frames == 0 {
+            first = end - t0;
+        }
+        frames += 1;
+        now += 16.0;
+        if !sc.rebuilding() || frames > 100_000 {
+            return (sc, frames, longest, first);
+        }
+    }
+}
+
 fn bench(c: &mut Criterion) {
     let (mut s, side) = session();
     let start = Instant::now();
     let clock = move || start.elapsed().as_secs_f64() * 1000.0;
 
-    let mut g = c.benchmark_group("scene");
-    g.sample_size(10);
-    // Open: the first frame builds and meshes the whole drawing.
-    g.bench_function("first_frame_100k", |b| {
-        b.iter(|| {
-            let mut sc = scene();
-            frame(&mut sc, &s, 0.0, &clock);
-            black_box(sc.stats.prims)
-        })
-    });
+    // Open: build and mesh the whole drawing (in slices, drawn as it goes).
+    c.bench_function("scene_open_100k", |b| b.iter(|| black_box(open(&s, &clock).0.stats.prims)));
+    let (mut sc, frames, longest, first) = open(&s, &clock);
+    eprintln!("scene_open_100k: {frames} frames, longest {longest:.1} ms, first frame ends at {first:.1} ms");
 
     // One LINE segment on the drawing: Enter to the frame that shows it.
-    let mut sc = scene();
-    frame(&mut sc, &s, 0.0, &clock);
     let mut k = 0.0f64;
-    g.bench_function("edit_line_frame_100k", |b| {
+    c.bench_function("scene_edit_line_100k", |b| {
         b.iter(|| {
             k += 1.0;
             let _ = s.execute("line", &json!({"points": [[k, 0.0], [k, side]]}));
@@ -139,7 +160,17 @@ fn bench(c: &mut Criterion) {
             black_box(sc.stats.prims)
         })
     });
-    g.finish();
+
+    // A layer with few objects changes colour: the change to the frame that shows it.
+    let mut color = 1;
+    c.bench_function("scene_layer_toggle_100k", |b| {
+        b.iter(|| {
+            color = if color == 1 { 2 } else { 1 };
+            let _ = s.execute("layer.set", &json!({"name": "FEW", "color": color}));
+            frame(&mut sc, &s, 0.0, &clock);
+            black_box(sc.stats.prims)
+        })
+    });
 
     // A new zoom level once the view rests: the longest frame until the new list is on screen
     // (the worker's longest task) and the time to get there.
@@ -169,5 +200,9 @@ fn bench(c: &mut Criterion) {
     eprintln!("zoom_rest_100k: longest frame {longest:.1} ms, {:.1} ms to the new list on average, {frames} frames in 4 rests", total / 4.0);
 }
 
-criterion_group!(benches, bench);
+criterion_group! {
+    name = benches;
+    config = Criterion::default().sample_size(10);
+    targets = bench
+}
 criterion_main!(benches);

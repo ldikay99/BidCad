@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 
 use crate::RenderError;
 use crate::mesh::{INSTANCE_SIZE, VERTEX_SIZE, chunk_len, for_each_batch_range};
-use crate::scene::{DRAW_ORDER, DYNAMIC, LAYER_DRAWING, LAYERS, Scene};
+use crate::scene::{DRAW_ORDER, DYNAMIC, LAYERS, PIECE_LAYERS, Scene};
 use crate::view::{Stencil, UNIFORM_SIZE};
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -514,10 +514,10 @@ impl Gpu {
         bytes
     }
 
-    /// Upload the drawing's new pieces, free the ones the scene dropped, and lay the shown ones
-    /// end to end as the drawing layer's batches (their breaks merged), so the layer draws as
+    /// Upload the new pieces, free the ones the scene dropped, and lay piece layer `i`'s shown ones
+    /// end to end as the layer's batches (their breaks merged), so the layer draws as
     /// one mesh: per draw-order group every piece's fills, then lines, then wide lines.
-    fn upload_drawing(&mut self, scene: &mut Scene) -> u64 {
+    fn upload_pieces(&mut self, scene: &mut Scene, i: usize) -> u64 {
         let mut bytes = 0u64;
         for (key, piece) in scene.drawing.pieces.iter().filter(|(_, p)| p.pending) {
             let mut pb = PieceBuffers { breaks: piece.mesh.breaks.clone(), totals: piece.mesh.totals(), ..Default::default() };
@@ -533,8 +533,8 @@ impl Gpu {
             self.pieces.insert(*key, pb);
         }
         self.pieces.retain(|k, _| scene.drawing.pieces.contains_key(k));
-        if let Some(layer) = self.layers.get_mut(LAYER_DRAWING) {
-            let shown: Vec<&PieceBuffers> = scene.drawing.order.iter().filter_map(|k| self.pieces.get(k)).collect();
+        if let (Some(layer), Some((order, generation))) = (self.layers.get_mut(i), scene.drawing.layer(i)) {
+            let shown: Vec<&PieceBuffers> = order.iter().filter_map(|k| self.pieces.get(k)).collect();
             layer.lines = shown.iter().flat_map(|p| p.lines.iter().cloned()).collect();
             layer.tris = shown.iter().flat_map(|p| p.tris.iter().cloned()).collect();
             layer.quads = shown.iter().flat_map(|p| p.quads.iter().cloned()).collect();
@@ -545,9 +545,9 @@ impl Gpu {
                 }
             }
             layer.breaks = crate::drawing::global_breaks(shown.iter().map(|p| (p.breaks.as_slice(), p.totals)));
-            layer.key = Some(scene.drawing.generation);
+            layer.key = Some(generation);
         }
-        scene.uploaded(LAYER_DRAWING);
+        scene.uploaded(i);
         bytes
     }
 
@@ -575,7 +575,7 @@ impl Gpu {
         let mut bytes = 0u64;
         for i in 0..LAYERS {
             if scene.pending.get(i).copied().unwrap_or(false) {
-                bytes += if i == LAYER_DRAWING { self.upload_drawing(scene) } else { self.upload(i, scene) };
+                bytes += if PIECE_LAYERS.contains(&i) { self.upload_pieces(scene, i) } else { self.upload(i, scene) };
             }
         }
         for i in 0..LAYERS {

@@ -100,6 +100,7 @@ node perf/sizes.ts "${SIZE_ARGS[@]}" || FAILED=1
 if [[ $BENCH -eq 1 ]]; then
   step "build: engine benchmarks"
   "${LOW[@]}" cargo bench -p bidcad-engine --bench hot_paths --locked --no-run
+  "${LOW[@]}" cargo bench -p bidcad-render-gpu --bench scene --locked --no-run
 fi
 
 LOADED=0
@@ -124,6 +125,8 @@ if [[ $LOADED -eq 0 && $BENCH -eq 1 ]]; then
   export BIDCAD_BENCH_LOAD
   if [[ $BENCH_QUIET -eq 1 ]]; then
     cargo bench -p bidcad-engine --bench hot_paths --locked -- --noplot
+    # The renderer's frame work (bench.scene_* rows), on one thread as the engine worker runs it.
+    RAYON_NUM_THREADS=1 cargo bench -p bidcad-render-gpu --bench scene --locked -- --noplot
   else
     echo "load $BIDCAD_BENCH_LOAD: benchmarks SKIP-LOADED"
   fi
@@ -132,7 +135,7 @@ fi
 
 step "runtime budgets"
 SKIP=()
-[[ $E2E -eq 0 ]] && SKIP+=("startup." "open." "memory." "zoom." "pan." "cmd." "ui.")
+[[ $E2E -eq 0 ]] && SKIP+=("startup." "open." "memory." "zoom." "pan." "cmd." "layer." "ui.")
 [[ $BENCH -eq 0 ]] && SKIP+=("bench.")
 COMPARE=(--results "$RESULTS" "${CRIT_ARGS[@]}")
 [[ ${#SKIP[@]} -gt 0 ]] && COMPARE+=(--skip "$(IFS=,; echo "${SKIP[*]}")")

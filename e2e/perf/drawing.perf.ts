@@ -5,7 +5,16 @@
 import { type Page, test } from "@playwright/test";
 import { generateDxf } from "../../perf/gen-dxf.ts";
 import { typeCommand } from "../support/workbench.ts";
-import { messageAt, openDrawing, openMeasured, settledAfter, timedEnter } from "./drive.ts";
+import {
+  completeAfter,
+  longestFrameTask,
+  messageAt,
+  openDrawing,
+  openMeasured,
+  settledAfter,
+  timedEnter,
+  timedRevision,
+} from "./drive.ts";
 import {
   type Frame,
   installProbe,
@@ -27,6 +36,8 @@ const label = `${(dxf.bytes / 1048576).toFixed(1)} MB, ${dxf.entities} entities`
 const handoff: number[] = [];
 const reply: number[] = [];
 const frame: number[] = [];
+const complete: number[] = [];
+const openTask: { ms: number; detail: string }[] = [];
 const settled: number[] = [];
 let load = Number.NaN;
 
@@ -155,6 +166,44 @@ async function drawLines(page: Page, results: Results, at: number): Promise<void
   );
 }
 
+/**
+ * A layer with few objects (a few segments drawn on a new layer, so they share the drawing's last chunk) turned
+ * off and on with -LAYER: the Enter of the layer name to the frame that shows the change.
+ */
+async function toggleLayer(page: Page, results: Results, at: number): Promise<void> {
+  const s = dxf.side;
+  await typeCommand(page, "-layer");
+  await typeCommand(page, "Make");
+  await typeCommand(page, "FEW");
+  await page.keyboard.press("Enter");
+  await typeCommand(page, "line");
+  await typeCommand(page, `${s * 0.45},${s * 0.45}`);
+  for (let k = 1; k <= 3; k += 1) {
+    await timedEnter(page, `${s * 0.45 + k * 5},${s * 0.45 + (k % 2) * 5}`, dxf.entities + 7 + k);
+  }
+  await page.keyboard.press("Escape");
+  await typeCommand(page, "-layer");
+  await typeCommand(page, "Set");
+  await typeCommand(page, "0");
+  await page.keyboard.press("Enter");
+  const times: number[] = [];
+  const replies: number[] = [];
+  for (let k = 0; k < 6; k += 1) {
+    await typeCommand(page, "-layer");
+    await typeCommand(page, k % 2 === 0 ? "OFF" : "ON");
+    const step = await timedRevision(page, "FEW");
+    times.push(step.frame);
+    replies.push(step.reply);
+    await page.keyboard.press("Enter");
+  }
+  results.add(
+    "layer.toggle.frame.ms",
+    median(times),
+    at,
+    `median of ${times.length} toggles of a layer with 3 objects (-LAYER OFF/ON); reply ${median(replies).toFixed(1)} ms`,
+  );
+}
+
 for (let run = 1; run <= RUNS; run += 1) {
   test(`open ${label} ${run}/${RUNS}`, async ({ page }) => {
     test.setTimeout(10 * 60_000);
@@ -165,6 +214,12 @@ for (let run = 1; run <= RUNS; run += 1) {
     handoff.push(times.handoff);
     reply.push(times.reply);
     frame.push(times.frame);
+    // The renderer draws a large drawing piece by piece: when all of it is on screen, and the longest the
+    // worker was busy with a frame meanwhile (input waits that long).
+    const replied = times.t0 + times.reply;
+    const done = await completeAfter(page, replied);
+    complete.push(done - times.t0);
+    openTask.push(await longestFrameTask(page, replied, done));
     // Usable once the work that follows the first frame is over (and every later measurement starts there).
     settled.push(Math.max(times.frame, await settledAfter(page, times.t0)));
     if (run < RUNS) return;
@@ -177,6 +232,17 @@ for (let run = 1; run <= RUNS; run += 1) {
       `${label}; median of ${reply.length}; handoff to the worker ${median(handoff).toFixed(0)} ms`,
     );
     results.add("open.large.frame.ms", median(frame), load, `${label}; median of ${frame.length}`);
+    results.add("open.large.complete.ms", median(complete), load, `${label}; median of ${complete.length}`);
+    const tasks = [...openTask].sort((a, b) => a.ms - b.ms);
+    const mid = tasks[Math.floor(tasks.length / 2)];
+    if (mid !== undefined) {
+      results.add(
+        "open.large.longestTask.ms",
+        mid.ms,
+        load,
+        `median of ${tasks.length} opens; ${mid.detail}`,
+      );
+    }
     results.add(
       "open.large.settled.ms",
       median(settled),
@@ -195,5 +261,6 @@ for (let run = 1; run <= RUNS; run += 1) {
     const at = loadAverage();
     await zoomAndPan(page, results, at);
     await drawLines(page, results, at);
+    await toggleLayer(page, results, at);
   });
 }

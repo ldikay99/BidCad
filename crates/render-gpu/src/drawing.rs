@@ -6,9 +6,18 @@
 //! list of a space as one [`Part`] per chunk, so
 //!
 //! - an edit rebuilds only the parts of the chunks it changed ([`ListSet::update`]), as long as
-//!   nothing else the tessellation reads changed ([`bidcad_engine::render::same_context`]);
+//!   nothing else the tessellation reads changed ([`bidcad_engine::render::context_change`]);
+//!   a change of how some layers draw also rebuilds the parts whose chunks draw on them,
+//!   directly or through blocks ([`Part::deps`], [`ListSet::layer_stale`]);
 //! - a rebuild only the view asks for (a new zoom band, the view leaving the built area) is
-//!   built part by part over several frames ([`Pending`]) while the old set stays on screen.
+//!   built part by part over several frames ([`Pending::new`]) while the old set stays on screen;
+//! - the first list after an open and a change every part draws are built the same way but
+//!   drawn as they are built ([`Pending::progressive`]): each piece once meshed, the pieces
+//!   most in view first, and until then the piece of the list on screen drawing the same chunks
+//!   ([`Fallback`]), so nothing goes blank.
+//!
+//! The working layout viewport's contents (model space seen through it) are parts too, one per
+//! model-space chunk, drawn from the same piece store ([`DrawingPieces::vp_order`]).
 //!
 //! Parts are grouped into pieces (runs of about [`PIECE_PARTS`] chunks whose boundaries depend
 //! only on the chunks themselves, so an edit moves at most the boundaries next to it): a piece is
@@ -24,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 use bidcad_engine::doc::color::Rgb;
 use bidcad_engine::doc::{Drawing, Entity, Handle, Space};
 use bidcad_engine::geom::{Bounds2, Vec2};
-use bidcad_engine::render::{DisplayList, Kind, Options, Sheet, SpaceBuild};
+use bidcad_engine::render::{DisplayList, Kind, LayerChange, LayerDeps, Options, Sheet, SpaceBuild};
 
 use crate::mesh::{self, MeshData};
 
@@ -48,14 +57,23 @@ pub struct Part {
     /// Layout viewports among them (they show model space and are clipped by other objects, so
     /// their part is rebuilt whenever the drawing changes).
     pub viewports: usize,
+    /// Block expansions the parts before it had spent when it was built.
+    pub expanded_at: usize,
     index: OnceLock<HashMap<Handle, Vec<usize>>>,
+    /// The layers and blocks its chunk reads (per-layer invalidation), found on first need.
+    deps: OnceLock<LayerDeps>,
 }
 
 impl Part {
     /// Build chunk `key` holding `ents`; `expanded` and `viewports` count what the parts before
     /// it used (see [`SpaceBuild::part`]).
     pub fn build(sb: &SpaceBuild, key: usize, ents: &[Arc<Entity>], expanded: usize, viewports: usize, serial: u64) -> Part {
-        let mut list = sb.part(ents, expanded, viewports);
+        let list = sb.part(ents, expanded, viewports);
+        Part::of_list(key, list, ents, bidcad_engine::render::viewports_in(ents), expanded, serial)
+    }
+
+    /// The part of chunk `key` holding `ents` whose list is `list`.
+    pub fn of_list(key: usize, mut list: DisplayList, ents: &[Arc<Entity>], viewports: usize, expanded_at: usize, serial: u64) -> Part {
         // Parts live as long as their chunk does: give back the growth slack.
         list.prims.shrink_to_fit();
         list.verts.shrink_to_fit();
@@ -67,9 +85,22 @@ impl Part {
             list,
             infinite,
             handles: ents.iter().map(|e| e.handle).collect::<Vec<_>>().into(),
-            viewports: bidcad_engine::render::viewports_in(ents),
+            viewports,
+            expanded_at,
             index: OnceLock::new(),
+            deps: OnceLock::new(),
         }
+    }
+
+    /// The layers and blocks the part's chunk reads; `ents` is that chunk (the same identity).
+    pub fn deps(&self, ents: &[Arc<Entity>]) -> &LayerDeps {
+        self.deps.get_or_init(|| bidcad_engine::render::layer_deps(ents))
+    }
+
+    /// Whether the part is still exact after `start` block expansions (see
+    /// [`bidcad_engine::render::reusable_at`]).
+    pub fn reusable(&self, start: usize) -> bool {
+        bidcad_engine::render::reusable_at(self.expanded_at, self.list.expanded, start)
     }
 
     /// The primitives drawing top-level entity `h` (ascending).
@@ -135,7 +166,8 @@ fn chunks<'a>(doc: &'a Drawing, space: &Space) -> Vec<(usize, &'a [Arc<Entity>])
     doc.space(space).map(|s| s.chunk_slices().collect()).unwrap_or_default()
 }
 
-fn next_serial(serial: &mut u64) -> u64 {
+/// A new part serial.
+pub(crate) fn next_serial(serial: &mut u64) -> u64 {
     *serial = serial.wrapping_add(1);
     *serial
 }
@@ -187,15 +219,16 @@ impl ListSet {
         self.parts.iter().map(|p| p.list.verts.len() + p.list.tris.len()).sum()
     }
 
-    /// Bring the set up to `src` (same space, same context): parts of unchanged chunks are
-    /// kept, the others built now. Returns the parts built.
-    pub fn update(&mut self, src: Source, serial: &mut u64) -> usize {
+    /// Bring the set up to `src` (same space, same context but for what `stale` says): parts of
+    /// unchanged chunks are kept unless `stale` (given the part and its chunk) says otherwise,
+    /// the others built now. Returns the parts built.
+    pub fn update(&mut self, src: Source, serial: &mut u64, stale: &dyn Fn(&Part, &[Arc<Entity>]) -> bool) -> usize {
         let old: HashMap<usize, Arc<Part>> = self.parts.iter().map(|p| (p.key, Arc::clone(p))).collect();
         let sb = SpaceBuild::new(&src.doc, &self.key.space, &self.opts);
         let (mut expanded, mut viewports, mut built) = (0usize, 0usize, 0usize);
         let mut parts = Vec::with_capacity(self.parts.len() + 1);
         for (k, ents) in chunks(&src.doc, &self.key.space) {
-            let p = match old.get(&k).filter(|p| p.viewports == 0) {
+            let p = match old.get(&k).filter(|p| p.viewports == 0 && p.reusable(expanded) && !stale(p, ents)) {
                 Some(p) => Arc::clone(p),
                 None => {
                     built += 1;
@@ -217,6 +250,24 @@ impl ListSet {
         built
     }
 
+    /// The chunks of `doc` (a later revision of this set's drawing) whose parts a change of
+    /// layers `ch` makes stale, and how many chunks of `doc` have no part here (edited ones).
+    pub fn layer_stale(&self, doc: &Drawing, ch: &LayerChange) -> (HashSet<usize>, usize) {
+        let ours: HashMap<usize, &Arc<Part>> = self.parts.iter().map(|p| (p.key, p)).collect();
+        let (mut stale, mut fresh) = (HashSet::new(), 0usize);
+        for (k, ents) in chunks(doc, &self.key.space) {
+            match ours.get(&k) {
+                // The same identity while this set's drawing holds it: the same entities.
+                Some(p) if ch.touches(p.deps(ents)) => {
+                    stale.insert(k);
+                }
+                Some(_) => {}
+                None => fresh += 1,
+            }
+        }
+        (stale, fresh)
+    }
+
     /// The whole list as one [`DisplayList`] (tests and diagnostics: it copies every part).
     pub fn concat(&self) -> DisplayList {
         let mut out = DisplayList { sheet: self.sheet, ..Default::default() };
@@ -227,42 +278,165 @@ impl ListSet {
     }
 }
 
-/// A set being built a few parts per frame (a rebuild only the view asked for).
+/// The pieces of the list on screen, by the chunks they draw: what a progressive build shows
+/// for a piece until its own is meshed.
+#[derive(Debug)]
+pub struct Fallback {
+    /// The drawing the chunk identities below belong to (held so none can be reused).
+    _doc: Arc<Drawing>,
+    by_chunks: HashMap<Vec<usize>, (u64, Vec<Arc<Part>>)>,
+}
+
+impl Fallback {
+    /// The pieces of `set` as they are drawn: `pieces` gives each one's range of `set.parts`
+    /// and its key.
+    pub fn of(set: &ListSet, pieces: &[(Range<usize>, u64)]) -> Fallback {
+        let mut by_chunks = HashMap::with_capacity(pieces.len());
+        for (r, key) in pieces {
+            if let Some(parts) = set.parts.get(r.clone()) {
+                by_chunks.insert(parts.iter().map(|p| p.key).collect(), (*key, parts.to_vec()));
+            }
+        }
+        Fallback { _doc: Arc::clone(&set.doc), by_chunks }
+    }
+}
+
+/// A set being built a few parts per frame: a rebuild only the view asked for (the old set
+/// stays on screen until it is complete), or a progressive build (an open, or a change every
+/// part draws), whose pieces are drawn as they are meshed.
 #[derive(Debug)]
 pub struct Pending {
     pub set: ListSet,
     /// The chunks of `set.doc` in drawing order and the part of each built so far.
     chunks: Vec<usize>,
     built: Vec<Option<Arc<Part>>>,
+    /// Layout viewports in each chunk (the parts before a part count against `MAX_VIEWPORTS`).
+    viewports: Vec<usize>,
     /// Pieces (ranges of `chunks`) and the keys of those already meshed.
     pub pieces: Vec<Range<usize>>,
     pub meshed: Vec<Option<u64>>,
+    /// The order pieces are built in (indices into `pieces`).
+    pub order: Vec<usize>,
+    /// Drawn while built.
+    pub progressive: bool,
+    /// What a progressive build shows for each piece until its own is meshed.
+    fallback_from: Option<Fallback>,
+    pub fallback: Vec<Option<u64>>,
+    /// The view a progressive build serves first.
+    pub visible: Bounds2,
+}
+
+/// Entities of a chunk sampled to guess whether it shows in the view.
+const SAMPLES: usize = 16;
+
+/// A point of `e` cheap to find (no text shaping, no block walk), for the build order.
+fn anchor(e: &Entity) -> Option<Vec2> {
+    use bidcad_engine::doc::EntityKind as K;
+    let p = match &e.kind {
+        K::Line(l) => l.a.xy(),
+        K::Circle(c) => c.center.xy(),
+        K::Arc(a) => a.center.xy(),
+        K::Text(t) => t.insert.xy(),
+        K::MText(t) => t.insert.xy(),
+        K::Insert(i) => i.insert.xy(),
+        K::Point(p) => p.p.xy(),
+        K::LwPolyline(p) => p.vertices.first()?.p,
+        _ => return None,
+    };
+    p.is_finite().then_some(p)
 }
 
 impl Pending {
-    /// Start building `set` (its `parts` are ignored); parts of `reuse` are taken over where its
-    /// build options are the same (a set that only needs a new vertex origin re-meshes).
+    /// Start a rebuild for the view of `set` (its `parts` are ignored); parts of `reuse` are
+    /// taken over where its build options are the same (a set that only needs a new vertex
+    /// origin re-meshes).
     pub fn new(set: ListSet, reuse: Option<&ListSet>) -> Pending {
-        let mut p = Pending { set, chunks: Vec::new(), built: Vec::new(), pieces: Vec::new(), meshed: Vec::new() };
-        let same = reuse.filter(|r| r.key == p.set.key && options_equal(&r.opts, &p.set.opts) && Arc::ptr_eq(&r.doc, &p.set.doc));
+        let same = reuse.filter(|r| r.key == set.key && options_equal(&r.opts, &set.opts) && Arc::ptr_eq(&r.doc, &set.doc));
         let old: HashMap<usize, Arc<Part>> = same.map(|r| r.parts.iter().map(|q| (q.key, Arc::clone(q))).collect()).unwrap_or_default();
-        p.plan(&old);
+        Pending::start(set, &old, false, None, Bounds2::EMPTY)
+    }
+
+    /// Start a progressive build of `set`: `reuse` holds parts still exact for it (by chunk),
+    /// `fallback` the pieces on screen to show until each new piece is meshed; the pieces most
+    /// in `visible` (and those with nothing to show) are built first.
+    pub fn progressive(set: ListSet, reuse: &HashMap<usize, Arc<Part>>, fallback: Option<Fallback>, visible: Bounds2) -> Pending {
+        Pending::start(set, reuse, true, fallback, visible)
+    }
+
+    fn start(set: ListSet, old: &HashMap<usize, Arc<Part>>, progressive: bool, fallback_from: Option<Fallback>, visible: Bounds2) -> Pending {
+        let mut p = Pending {
+            set,
+            chunks: Vec::new(),
+            built: Vec::new(),
+            viewports: Vec::new(),
+            pieces: Vec::new(),
+            meshed: Vec::new(),
+            order: Vec::new(),
+            progressive,
+            fallback_from,
+            fallback: Vec::new(),
+            visible,
+        };
+        p.plan(old);
         p
     }
 
     fn plan(&mut self, old: &HashMap<usize, Arc<Part>>) {
-        let keys: Vec<usize> = chunks(&self.set.doc, &self.set.key.space).into_iter().map(|(k, _)| k).collect();
+        let slices = chunks(&self.set.doc, &self.set.key.space);
+        let keys: Vec<usize> = slices.iter().map(|(k, _)| *k).collect();
+        let paper = matches!(self.set.key.space, Space::Paper(_));
+        self.viewports = slices.iter().map(|(_, ents)| if paper { bidcad_engine::render::viewports_in(*ents) } else { 0 }).collect();
         self.built = keys.iter().map(|k| old.get(k).cloned()).collect();
         self.pieces = partition(keys.iter().copied());
         self.meshed = vec![None; self.pieces.len()];
+        self.fallback = match &self.fallback_from {
+            Some(f) => self.pieces.iter().map(|r| keys.get(r.clone()).and_then(|ks| f.by_chunks.get(ks)).map(|(k, _)| *k)).collect(),
+            None => vec![None; self.pieces.len()],
+        };
+        self.order = (0..self.pieces.len()).collect();
+        if self.progressive {
+            // Pieces with nothing on screen first, then those most in the view.
+            let score: Vec<(bool, usize)> = self
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let shown = self.fallback.get(i).copied().flatten().is_some();
+                    let seen = slices.get(r.clone()).unwrap_or(&[]).iter().map(|(_, ents)| self.sample(ents)).sum::<usize>();
+                    (shown, seen)
+                })
+                .collect();
+            self.order.sort_by_key(|&i| score.get(i).map(|&(shown, seen)| (shown, std::cmp::Reverse(seen))));
+        }
         self.chunks = keys;
     }
 
-    /// The drawing changed while building: keep the parts of chunks that did not change (the
-    /// context must be the same; the caller checks it). Parts holding viewports are rebuilt.
-    pub fn follow(&mut self, src: Source) {
-        let old: HashMap<usize, Arc<Part>> =
-            self.chunks.iter().zip(&self.built).filter_map(|(k, p)| p.as_ref().filter(|p| p.viewports == 0).map(|p| (*k, Arc::clone(p)))).collect();
+    /// How many of a few entities spread over `ents` lie in the view.
+    fn sample(&self, ents: &[Arc<Entity>]) -> usize {
+        if self.visible.is_empty() || ents.is_empty() {
+            return 0;
+        }
+        let step = ents.len().div_ceil(SAMPLES).max(1);
+        ents.iter().step_by(step).filter_map(|e| anchor(e)).filter(|p| self.visible.contains(*p)).count()
+    }
+
+    /// The drawing changed while building: keep the parts of chunks that did not change and
+    /// that `keep` (given the part and its chunk) keeps; the context besides that must be the
+    /// same (the caller checks it). Parts holding viewports are rebuilt.
+    pub fn follow(&mut self, src: Source, keep: &dyn Fn(&Part, &[Arc<Entity>]) -> bool) {
+        // Chunk identities of the old and the new drawing can be compared while both are held.
+        let ents: HashMap<usize, &[Arc<Entity>]> = chunks(&src.doc, &self.set.key.space).into_iter().collect();
+        let old: HashMap<usize, Arc<Part>> = self
+            .chunks
+            .iter()
+            .zip(&self.built)
+            .filter_map(|(k, p)| {
+                let p = p.as_ref().filter(|p| p.viewports == 0)?;
+                let e = ents.get(k)?;
+                keep(p, e).then(|| (*k, Arc::clone(p)))
+            })
+            .collect();
+        drop(ents);
         self.set.uid = src.uid;
         self.set.revision = src.revision;
         self.set.doc = src.doc;
@@ -275,9 +449,15 @@ impl Pending {
         self.built.iter().all(Option::is_some)
     }
 
+    /// The next chunk to build: the first unbuilt one of the first piece in build order that
+    /// has one.
+    fn next_chunk(&self) -> Option<usize> {
+        self.order.iter().filter_map(|&i| self.pieces.get(i)).find_map(|r| r.clone().find(|&c| self.built.get(c).is_some_and(Option::is_none)))
+    }
+
     /// Build the next part. False when there was none left.
     pub fn build_next(&mut self, serial: &mut u64) -> bool {
-        let Some(i) = self.built.iter().position(Option::is_none) else { return false };
+        let Some(i) = self.next_chunk() else { return self.revalidate() };
         let chunks = chunks(&self.set.doc, &self.set.key.space);
         let (Some(&(k, ents)), Some(&key)) = (chunks.get(i), self.chunks.get(i)) else { return false };
         if k != key {
@@ -285,11 +465,10 @@ impl Pending {
             self.plan(&HashMap::new());
             return true;
         }
-        let (mut expanded, mut viewports) = (0usize, 0usize);
-        for p in self.built.iter().take(i).flatten() {
-            expanded = expanded.saturating_add(p.list.expanded);
-            viewports = viewports.saturating_add(p.viewports);
-        }
+        // Out of drawing order the parts before it may not be built yet: their block expansions
+        // count as none, which `revalidate` checks once every part is built.
+        let expanded = self.built.iter().take(i).flatten().fold(0usize, |n, p| n.saturating_add(p.list.expanded));
+        let viewports = self.viewports.iter().take(i).fold(0usize, |n, v| n.saturating_add(*v));
         let sb = SpaceBuild::new(&self.set.doc, &self.set.key.space, &self.set.opts);
         let part = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial));
         if let Some(slot) = self.built.get_mut(i) {
@@ -298,10 +477,62 @@ impl Pending {
         true
     }
 
+    /// Every part is built: drop the first one built with a block budget that turned out
+    /// different (it is rebuilt next, now in drawing order). False when every part is exact.
+    fn revalidate(&mut self) -> bool {
+        let mut start = 0usize;
+        for (i, p) in self.built.iter().enumerate() {
+            let Some(p) = p else { return false };
+            if !p.reusable(start) {
+                if let Some(slot) = self.built.get_mut(i) {
+                    *slot = None;
+                }
+                if let Some(j) = self.pieces.iter().position(|r| r.contains(&i))
+                    && let Some(m) = self.meshed.get_mut(j)
+                {
+                    *m = None;
+                }
+                self.order = (0..self.pieces.len()).collect();
+                return true;
+            }
+            start = start.saturating_add(p.list.expanded);
+        }
+        false
+    }
+
     /// The parts of piece `i`, when all are built.
     pub fn piece_parts(&self, i: usize) -> Option<Vec<Arc<Part>>> {
         let r = self.pieces.get(i)?;
         self.built.get(r.clone())?.iter().cloned().collect()
+    }
+
+    /// The parts a progressive build draws now: each piece's own once meshed, else its
+    /// fallback's (when `live` says that piece is still there).
+    pub fn drawn_parts(&self, live: &dyn Fn(u64) -> bool) -> Vec<Arc<Part>> {
+        let mut out = Vec::new();
+        for (i, r) in self.pieces.iter().enumerate() {
+            if self.meshed.get(i).copied().flatten().is_some() {
+                out.extend(self.built.get(r.clone()).unwrap_or(&[]).iter().flatten().cloned());
+            } else if let (Some(Some(key)), Some(f)) = (self.fallback.get(i), &self.fallback_from)
+                && live(*key)
+                && let Some((_, parts)) = self.chunks.get(r.clone()).and_then(|ks| f.by_chunks.get(ks))
+            {
+                out.extend(parts.iter().cloned());
+            }
+        }
+        out
+    }
+
+    /// The pieces a progressive build draws now, in drawing order (see [`Pending::drawn_parts`]).
+    pub fn drawn_order(&self, live: &dyn Fn(u64) -> bool) -> Vec<u64> {
+        self.meshed.iter().zip(&self.fallback).filter_map(|(m, f)| m.or(f.filter(|k| live(*k)))).collect()
+    }
+
+    /// Forget every meshed piece and what the fallback showed (the GPU buffers are gone).
+    pub fn forget_meshes(&mut self) {
+        self.meshed.iter_mut().for_each(|m| *m = None);
+        self.fallback_from = None;
+        self.fallback.iter_mut().for_each(|f| *f = None);
     }
 
     /// The finished set (every part built).
@@ -386,16 +617,20 @@ pub struct Piece {
     pub pending: bool,
 }
 
-/// The drawing layer's pieces: every live one (shown, or prepared for a set still being built)
-/// and the order the shown ones are drawn in.
+/// The pieces of the layers drawn from parts (the drawing and the working viewport's contents):
+/// every live one (shown, or prepared for a set still being built) and the order each layer
+/// draws its shown ones in.
 #[derive(Clone, Debug, Default)]
 pub struct DrawingPieces {
     pub pieces: HashMap<u64, Piece>,
-    /// The shown pieces, back to front.
+    /// The drawing layer's shown pieces, back to front.
     pub order: Vec<u64>,
     /// Changes whenever `order` does.
     pub generation: u64,
-    /// A piece waits for upload or the order changed.
+    /// The working viewport's contents: its pieces, back to front, and their generation.
+    pub vp_order: Vec<u64>,
+    pub vp_generation: u64,
+    /// A piece waits for upload or an order changed.
     pub dirty: bool,
 }
 
@@ -413,9 +648,26 @@ impl DrawingPieces {
         }
     }
 
+    pub fn set_vp_order(&mut self, order: Vec<u64>) {
+        if order != self.vp_order {
+            self.vp_order = order;
+            self.vp_generation = self.vp_generation.wrapping_add(1);
+            self.dirty = true;
+        }
+    }
+
+    /// The shown pieces and their generation of piece layer `layer` (`None` for other layers).
+    pub fn layer(&self, layer: usize) -> Option<(&[u64], u64)> {
+        match layer {
+            crate::scene::LAYER_DRAWING => Some((&self.order, self.generation)),
+            crate::scene::LAYER_VIEWPORT => Some((&self.vp_order, self.vp_generation)),
+            _ => None,
+        }
+    }
+
     /// Drop every piece neither shown nor in `also`.
     pub fn retain(&mut self, also: &[u64]) {
-        let keep: HashSet<u64> = self.order.iter().chain(also).copied().collect();
+        let keep: HashSet<u64> = self.order.iter().chain(&self.vp_order).chain(also).copied().collect();
         self.pieces.retain(|k, _| keep.contains(k));
     }
 
@@ -434,7 +686,9 @@ impl DrawingPieces {
     pub fn clear(&mut self) {
         self.pieces.clear();
         self.order.clear();
+        self.vp_order.clear();
         self.generation = self.generation.wrapping_add(1);
+        self.vp_generation = self.vp_generation.wrapping_add(1);
         self.dirty = true;
     }
 }

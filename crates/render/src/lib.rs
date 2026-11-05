@@ -35,7 +35,10 @@ pub use dim::{ArrowGeom, Arrowhead, DimGeometry, DimText, LineRole, arrowhead, d
 pub use fill::triangulate_evenodd;
 pub use hatch::{fill_loops as hatch_fill_loops, pattern_swatch};
 pub use paper::{PAPER_SIZES, PaperSize, Sheet, paper_size, sheet};
-pub use parts::{INPUT_MEMORY, SpaceBuild, font_fingerprint, same_context, viewports_in};
+pub use parts::{
+    ContextChange, INPUT_MEMORY, LayerChange, LayerDeps, SpaceBuild, ViewportBuild, context_change, font_fingerprint, layer_deps, reusable_at,
+    same_context, viewports_in,
+};
 pub use tolerance::{gdt_points, tolerance_in};
 
 /// Handle carried by model-space geometry drawn inside a paper-space viewport (it belongs to no
@@ -731,31 +734,47 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
     b.list
 }
 
-/// Model space seen through `vp`, in paper units, appended to `b`'s list clipped to `clip`;
-/// `area` (the clip's bounds on paper) picks the model objects to draw.
-fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bounds2, clip: &Clip, unit_mm: f64) {
-    if b.list.expanded >= MAX_BLOCK_EXPANSION || !vp.on {
-        return;
+/// How model space maps onto a viewport's paper area: the model-to-paper transform, the model
+/// window whose objects can show in the area, and the linetype factor of model space seen
+/// through the viewport.
+struct VpFrame {
+    xf: Mat3,
+    win: Bounds2,
+    lt_factor: f64,
+}
+
+impl VpFrame {
+    /// `None` when the viewport is off or its size, centre or view are unusable (it shows nothing).
+    fn new(d: &Drawing, vp: &bidcad_doc::Viewport, area: Bounds2) -> Option<VpFrame> {
+        if !vp.on {
+            return None;
+        }
+        let center = vp.center.xy();
+        let ok = |v: f64| v.is_finite() && v > 0.0;
+        if !(ok(vp.width) && ok(vp.height) && ok(vp.view_height) && center.is_finite() && vp.view_center.is_finite()) {
+            return None;
+        }
+        let s = vp.height / vp.view_height;
+        if !ok(s) {
+            return None;
+        }
+        let xf = Mat3::translate(center).then_before(Mat3::scale(s, s)).then_before(Mat3::translate(-vp.view_center));
+        let mhalf = Vec2::new(area.width(), area.height()) / (2.0 * s);
+        let mcenter = vp.view_center + (area.center() - center) / s;
+        // Model window with slack: entity bounds are approximate (text, dimensions).
+        let win = Bounds2::new(mcenter - mhalf, mcenter + mhalf).expand(mhalf.x.max(mhalf.y) * 0.1);
+        // PSLTSCALE on: model-space dashes are scaled so they measure the same on paper as in
+        // paper space, whatever the viewport scale.
+        let lt_factor = if d.header.i64("PSLTSCALE", 1) != 0 { 1.0 / s } else { 1.0 };
+        Some(VpFrame { xf, win, lt_factor })
     }
-    let center = vp.center.xy();
-    let ok = |v: f64| v.is_finite() && v > 0.0;
-    if !(ok(vp.width) && ok(vp.height) && ok(vp.view_height) && center.is_finite() && vp.view_center.is_finite()) {
-        return;
+
+    fn ctx<'a>(&self, d: &'a Drawing, vp: &'a bidcad_doc::Viewport) -> Ctx<'a> {
+        Ctx { lt_factor: self.lt_factor, ..top_ctx(d, self.xf, VIEWPORT_CONTENT, &vp.frozen_layers, &vp.layer_colors) }
     }
-    let s = vp.height / vp.view_height;
-    if !ok(s) {
-        return;
-    }
-    let xf = Mat3::translate(center).then_before(Mat3::scale(s, s)).then_before(Mat3::translate(-vp.view_center));
-    let mhalf = Vec2::new(area.width(), area.height()) / (2.0 * s);
-    let mcenter = vp.view_center + (area.center() - center) / s;
-    // Model window with slack: entity bounds are approximate (text, dimensions).
-    let win = Bounds2::new(mcenter - mhalf, mcenter + mhalf).expand(mhalf.x.max(mhalf.y) * 0.1);
-    // PSLTSCALE on: model-space dashes are scaled so they measure the same on paper as in
-    // paper space, whatever the viewport scale.
-    let lt_factor = if d.header.i64("PSLTSCALE", 1) != 0 { 1.0 / s } else { 1.0 };
-    let ctx = || Ctx { lt_factor, ..top_ctx(d, xf, VIEWPORT_CONTENT, &vp.frozen_layers, &vp.layer_colors) };
-    let seen = |me: &Entity| {
+
+    /// Whether model object `me` is drawn through the viewport.
+    fn seen(&self, d: &Drawing, me: &Entity) -> bool {
         if matches!(me.kind, EntityKind::Viewport(_)) {
             return false;
         }
@@ -763,8 +782,17 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
             return true;
         }
         let eb = bidcad_doc::entity_bounds(d, me, 0);
-        eb.is_empty() || eb.intersects(&win)
-    };
+        eb.is_empty() || eb.intersects(&self.win)
+    }
+}
+
+/// Model space seen through `vp`, in paper units, appended to `b`'s list clipped to `clip`;
+/// `area` (the clip's bounds on paper) picks the model objects to draw.
+fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bounds2, clip: &Clip, unit_mm: f64) {
+    if b.list.expanded >= MAX_BLOCK_EXPANSION {
+        return;
+    }
+    let Some(frame) = VpFrame::new(d, vp, area) else { return };
     let mut sub = Builder {
         list: DisplayList::default(),
         opts: b.opts,
@@ -798,8 +826,8 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
                         shared_budget: Some(&budget),
                         transparency: 0,
                     };
-                    let c = ctx();
-                    for me in chunk.iter().filter(|me| seen(me)) {
+                    let c = frame.ctx(d, vp);
+                    for me in chunk.iter().filter(|me| frame.seen(d, me)) {
                         entity(&mut part, &c, me);
                     }
                     part.list
@@ -810,26 +838,31 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
             }
         }
     } else {
-        let c = ctx();
-        for me in d.model.iter().filter(|me| seen(me)) {
+        let c = frame.ctx(d, vp);
+        for me in d.model.iter().filter(|me| frame.seen(d, me)) {
             entity(&mut sub, &c, me);
         }
     }
+    finish_contents(&mut b.list, sub.list, clip, unit_mm);
+}
+
+/// Append viewport contents `sub` (model space drawn in paper units) to `dst`, clipped to `clip`.
+fn finish_contents(dst: &mut DisplayList, mut sub: DisplayList, clip: &Clip, unit_mm: f64) {
     // Plotted text glyphs move to the layout's list; their outlines carry the glyph's index there
     // in their handle's high half until clipped (see `take_viewport_layers`).
-    for t in std::mem::take(&mut sub.list.texts) {
-        let k = b.list.texts.len() as u64 + 1;
-        if let Some(p) = usize::try_from(t.prim).ok().and_then(|i| sub.list.prims.get_mut(i))
+    for t in std::mem::take(&mut sub.texts) {
+        let k = dst.texts.len() as u64 + 1;
+        if let Some(p) = usize::try_from(t.prim).ok().and_then(|i| sub.prims.get_mut(i))
             && k < u64::from(u32::MAX)
         {
             p.handle = Handle(p.handle.0 | (k << 32));
-            b.list.texts.push(PlotText { prim: PlotText::NONE, ..t });
+            dst.texts.push(PlotText { prim: PlotText::NONE, ..t });
         }
     }
     // The contents are in paper units now: draw their pens before clipping.
-    pen::apply(&mut sub.list, unit_mm);
-    b.list.expanded = b.list.expanded.saturating_add(sub.list.expanded);
-    append_clipped(&mut b.list, &sub.list, clip);
+    pen::apply(&mut sub, unit_mm);
+    dst.expanded = dst.expanded.saturating_add(sub.expanded);
+    append_clipped(dst, &sub, clip);
 }
 
 /// The clip region of a clipped viewport: the outline of its clip boundary entity, when that

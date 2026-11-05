@@ -780,7 +780,7 @@ fn layouts_draw_the_sheet_and_clip_the_working_viewport() {
     assert!(sc.draws[LAYER_MASK].visible && sc.draws[LAYER_MASK].stencil == Stencil::Mask);
     assert!(sc.draws[LAYER_VIEWPORT].visible && sc.draws[LAYER_VIEWPORT].stencil == Stencil::Inside);
     assert!(sc.meshes[LAYER_MASK].tri_vertices() >= 12, "a fan over the L outline");
-    assert!(!sc.meshes[LAYER_VIEWPORT].is_empty());
+    assert!(!sc.drawing.vp_order.is_empty() && sc.drawing.vp_order.iter().all(|k| !sc.drawing.pieces[k].mesh.is_empty()));
     assert!(matches!(s.state().unwrap().space, Space::Paper(_)));
 }
 

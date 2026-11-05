@@ -134,6 +134,62 @@ export async function openDrawing(
   return { ...(await stepAfter(page, t0, (m) => m === "doc.open", 180_000)), t0 };
 }
 
+/**
+ * When the renderer had the whole drawing on screen after `since`: the end of the last frame drawn before the
+ * first `frame` statistics message counting a new display list (the renderer draws a large drawing piece by
+ * piece over several frames and counts the list once it is complete). The statistics arrive with the
+ * worker's slow timer, so the frame before them, not the message, marks the moment.
+ */
+export async function completeAfter(page: Page, since: number, timeout = 180_000): Promise<number> {
+  const builds = (m: { listBuilds?: number }) => m.listBuilds ?? 0;
+  const before = (await pageProbe(page)).msgs.filter((m) => m.type === "frame" && m.t < since).at(-1);
+  const base = before === undefined ? 0 : builds(before);
+  const at = await until(
+    async () =>
+      (await pageProbe(page)).msgs.find((m) => m.type === "frame" && m.t >= since && builds(m) > base)?.t,
+    timeout,
+  );
+  const last = (await workerFrames(page, since)).filter((f) => f.s + f.d <= at).at(-1);
+  return last === undefined ? at : last.s + last.d;
+}
+
+/** The longest worker task between `from` and `to` that was not a message (the renderer's frames and timers). */
+export async function longestFrameTask(
+  page: Page,
+  from: number,
+  to: number,
+): Promise<{ ms: number; detail: string }> {
+  const tasks = (await workerLongTasks(page, from)).filter((t) => t.s <= to && t.kind !== "message");
+  const top = [...tasks].sort((a, b) => b.d - a.d)[0];
+  return {
+    ms: top?.d ?? 0,
+    detail: top
+      ? `${tasks.length} frame tasks of 20 ms or more; longest in ${top.kind}`
+      : "no frame task of 20 ms or more",
+  };
+}
+
+/**
+ * Types `text` at the command line, presses Enter and times that Enter until the canvas host shows a new
+ * revision and the renderer drew it (for changes that add no entity, such as a layer turned off).
+ */
+export async function timedRevision(page: Page, text: string): Promise<StepTimes> {
+  const input = commandLine(page);
+  if (!(await input.evaluate((el) => el === document.activeElement))) await input.click();
+  if (text) await page.keyboard.type(text);
+  const before =
+    (await pageProbe(page)).attrs.filter((a) => a.name === "data-revision").at(-1)?.value ?? null;
+  await page.keyboard.press("Enter");
+  const t0 = await lastKey(page, "Enter");
+  await until(
+    async () =>
+      (await pageProbe(page)).attrs.find((a) => a.t >= t0 && a.name === "data-revision" && a.value !== before)
+        ?.t,
+    120_000,
+  );
+  return stepAfter(page, t0, (m) => m.startsWith("cmd."));
+}
+
 /** The time of the last key press named `key` (on the page clock). */
 export async function lastKey(page: Page, key: string): Promise<number> {
   const keys = (await pageProbe(page)).keys.filter((k) => k.key === key);

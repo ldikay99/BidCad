@@ -17,12 +17,12 @@ differs (`target`), and the last recorded baseline with the load average it was 
 |---|---|---|
 | Size (deterministic) | engine wasm raw / gzip / brotli; JavaScript loaded before the app runs (raw, gzip); entry chunk; engine worker module; largest lazy chunk; all JavaScript; all CSS | `perf/sizes.ts` reads `apps/web/dist`: `index.html` names the entry and its modulepreloads ("initial"), the `worker-*` chunk is the engine worker (wasm glue included), everything else is lazy. gzip level 9, brotli quality 11. Every chunk is listed. |
 | Start | cold start to an interactive workbench (engine ready); cold start to the first frame the renderer drew | 5 cold loads, each in a fresh browser context without the service worker; median |
-| Large drawing | open a generated 20 MB DXF (about 230k entities): to the engine's answer, to the first frame showing it, and until it is settled (neither thread busy for 1.5 s: the crash-recovery snapshot and index builds that follow the first frame) | 3 opens in fresh pages; median. The handoff from the main thread to the worker is printed with it |
+| Large drawing | open a generated 20 MB DXF (about 230k entities): to the engine's answer, to the first frame showing it (drawn piece by piece), to the frame that completes it, the longest worker frame task until then, and until it is settled (neither thread busy for 1.5 s: the crash-recovery snapshot and index builds that follow the first frame) | 3 opens in fresh pages; median. The handoff from the main thread to the worker is printed with it |
 | Frames | on the settled 20 MB drawing: worker frame time (95th percentile) while wheel-zooming in and out and while panning with the middle button; the longest worker task during each (input waits that long); the share of pan moves that got a frame of their own; the longest main-thread animation frame of 50 ms or more while panning | input paced at one event per displayed page frame (the driver's pace, about 30 per second, so frames per second would measure the driver) |
-| Commands | LINE on the 20 MB drawing (Enter of a point to the frame that shows the segment); ERASE of 10k entities; UNDO of it | median of 7 segments / 3 runs |
+| Commands | LINE on the 20 MB drawing (Enter of a point to the frame that shows the segment); a layer with 3 objects turned off and on with -LAYER (Enter of the name to the frame); ERASE of 10k entities; UNDO of it | median of 7 segments / 3 runs |
 | Interface | colour picker open (click on a layer swatch to painted); Layer Properties Manager first open and later opens | in-page timing, click to the second painted frame after the dialog is in the document with its content |
 | Memory | main-thread JS heap (after a forced GC) and engine wasm linear memory, idle and with the 20 MB drawing open | DevTools protocol `Performance.getMetrics`; the engine's own `heapBytes` |
-| Engine hot paths | read a ~20 MB DXF written by BidCad; display list of 100k entities at zoom extents; 100 object snap queries on 100k entities | criterion (`crates/engine/benches/hot_paths.rs`), native release build |
+| Engine hot paths | read a ~20 MB DXF written by BidCad; display list of 100k entities at zoom extents; 100 object snap queries on 100k entities; the renderer's frames for an open, a LINE segment and a layer change on 100k entities (`bench.scene_*`) | criterion (`crates/engine/benches/hot_paths.rs`, `crates/render-gpu/benches/scene.rs` on one thread), native release build |
 
 The 10k- and 230k-entity drawings are generated on the fly by [`perf/gen-dxf.ts`](../perf/gen-dxf.ts) from a
 fixed seed (same seed and size, byte-identical file): lines, circles, arcs, polylines with bulges, text and
@@ -166,8 +166,23 @@ identity and leaves the others shared with the drawing the renderer holds, so
 
 - **an edit** re-tessellates only the parts of the chunks it changed, at once (an edit is never drawn late),
   when nothing else a tessellation reads changed (`bidcad_render::same_context`: tables, styles, blocks, header
-  variables other than a command's input memory, hidden objects, the fonts). A layer, block or style change,
-  a new font, LWDISPLAY or TRANSPARENCYDISPLAY still rebuild everything at once, as before;
+  variables other than a command's input memory, hidden objects, the fonts);
+- **a layer change** (colour, linetype, lineweight, on/off, freeze, transparency, plot style; or a new layer
+  named like objects that were on a missing one) re-tessellates only the chunks whose objects draw on that
+  layer, directly, through an attribute, or through a block reference, a dimension block or a multileader
+  block at any depth (`bidcad_render::context_change` tells it apart from other changes, `layer_deps` lists
+  what a chunk reads, found on first need and kept with its part). Up to `SYNC_LAYER_PARTS` (16) chunks are
+  rebuilt at once like an edit; more are rebuilt progressively (below) and the other chunks kept. Locking a
+  layer, its description or its plot flag rebuild nothing;
+- **the first list after an open, and after a change every part reads** (a block redefinition, a style, a
+  header variable, a new font, LWDISPLAY, TRANSPARENCYDISPLAY, another space) is built **progressively**: in
+  slices of `OPEN_SLICE_MS` (40 ms) per frame, each stopping before a step its recent cost says would not fit,
+  every piece drawn as soon as it is meshed, the pieces with the most objects in view (a cheap sample of 16
+  objects per chunk) and those with nothing on screen first. For a change to the drawing on screen the old
+  pieces stay drawn until each is replaced (same vertex origin, same chunks), so nothing goes blank. Edits
+  meanwhile are followed (unchanged chunks keep their parts, changed ones are built first); a change beyond
+  layers starts over. A part built out of drawing order counts the block expansions before it once all are
+  built and is rebuilt in the rare case the shared budget (`MAX_BLOCK_EXPANSION`) ran out differently;
 - **a rebuild only the view asks for** (a new zoom band, the view leaving the built area, a vertex origin too
   far from the view) starts once the view has rested 120 ms and is built a part at a time, each part's piece
   meshed as soon as its parts are ready, within `SLICE_MS` (8 ms) per frame; the old list stays on screen,
@@ -183,6 +198,14 @@ origin of a list is kept across edits (an edit that grows the drawing no longer 
 replaced by a background rebuild once the view is more than 256 view heights away from it (at once beyond
 4096).
 
+**The working layout viewport** (model space seen through a viewport after MSPACE) is kept the same way: one
+part per model-space chunk (`bidcad_render::ViewportBuild`, whose parts laid end to end are exactly
+`viewport_content`), grouped in pieces drawn from the same piece store as the drawing (its own order, its
+own vertex origin at the built area's centre). An edit seen through the viewport rebuilds the chunks it
+changed, a layer change the chunks drawing on that layer; a change of the viewport object itself (other than
+its view: frozen layers, colour overrides, size, clip) or of anything every part reads rebuilds all of it, as
+does a zoom inside the viewport once it rests (as before).
+
 Measured with `crates/render-gpu/benches/scene.rs` (criterion, native release build, one thread as in the
 worker: `RAYON_NUM_THREADS=1`), 100k mixed entities at zoom extents on a 1600x900 canvas, the earlier
 renderer measured with the same file:
@@ -193,6 +216,43 @@ renderer measured with the same file:
 | One LINE segment: the frame after `execute` | 225.9 ms | 2.5 ms | 3.6 / 1.7 |
 | Longest frame after a zoom band change once the view rests (the worker's longest task) | 218.9 ms | 9.8 ms | 3.6 / 1.7 |
 | Rest to the new list on screen | 213 ms (one frame) | 189 ms (about 22 frames) | 3.6 / 1.7 |
+
+Per-layer invalidation, the progressive first list and the viewport parts (Q.19 follow-ups), measured with the
+same bench file (now `scene_open_100k`, `scene_edit_line_100k`, `scene_layer_toggle_100k`: 200 of the 100k
+entities on their own layer, drawn one after another) on the renderer before and after, alternated. The
+machine was loaded by other builds (one-minute load 8.5-9.5, both runs at `nice 19`), so these are
+comparisons, not baselines; `scripts/perf.sh` records the `bench.scene_*` rows on a quiet machine:
+
+| Frame | Before | After | Load (1 min) |
+|---|---:|---:|---:|
+| Open to the whole drawing on screen (`scene_open_100k`, criterion mean of 3 alternated runs) | 220 / 236 / 270 ms, 1 frame | 239 / 253 / 264 ms, 5-8 frames | 8.5-9.5 |
+| Longest frame of the open (the worker's longest task) | 200-305 ms | 39.6-40.1 ms | 8.5-9.5 |
+| First frame of the open ends | 200-305 ms (the whole drawing) | 37.7-39.6 ms (the pieces most in view) | 8.5-9.5 |
+| A layer with 200 objects changes colour (`scene_layer_toggle_100k`) | 252.3 ms | 9.3 ms | 9.4 |
+| One LINE segment (`scene_edit_line_100k`) | 4.4 ms | 4.8 ms | 9.4 |
+
+The open's total stays within the noise of the one-frame build (the work is the same; the slices add a few
+per-frame checks); the longest worker task drops from the whole build to one slice.
+
+In the browser (`e2e/perf/drawing.perf.ts`, release engine, WebGPU, the 20 MB / 230k-entity drawing, median of
+3 opens per run, 2026-11-05; the machine was busy with other agents, so these compare two builds of the same
+tree measured minutes apart, not baselines):
+
+| Metric | Before (load 6.2) | After (load 7.0) | After, earlier run (load 4.7) |
+|---|---:|---:|---:|
+| `open.large.reply.ms` (the engine's answer; unchanged code) | 2081 ms | 2107 ms | 1837 ms |
+| `open.large.frame.ms` (first frame showing the drawing) | 2789 ms | **2153 ms** | **1876 ms** |
+| `open.large.complete.ms` (the whole drawing on screen) | 2789 ms | 2786 ms | 2445 ms |
+| Reply to complete | 708 ms | 679 ms | 608 ms |
+| `open.large.longestTask.ms` (longest worker frame task until complete) | 721 ms | **43 ms** | **45 ms** |
+| `layer.toggle.frame.ms` (-LAYER OFF/ON of a layer with 3 objects; reply 1.4-1.6 ms) | 650 ms | **7.1 ms** | 24.5 ms |
+| `cmd.line.frame.ms` | 6.9 ms | 7.4 ms | 4.4 ms |
+| `memory.wasm.large.bytes` | 576.6 MB | 576.6 MB | 576.8 MB |
+
+The first pixels arrive about 40 ms after the engine's answer instead of 700 ms later, the worker never runs a
+frame task over 50 ms while the drawing comes in (15 slices of about 40 ms), and the drawing is complete at
+the same moment as before. The engine wasm grows by about 50 KB raw / 20 KB gzip (12.68 MB / 4.96 MB gzip
+against budgets of 13.00 / 5.00 MB).
 
 Memory: each part's arrays are trimmed to size once built (one large list kept up to half its size as
 growth slack), every part keeps its chunk's handles (8 bytes per entity), and the handle-to-chunk index the
@@ -373,8 +433,10 @@ Ranked by their effect on what a person feels.
    (the opened bytes are already journaled), snapshots in slices or in another worker, never on the
    interaction path (`packages/engine-client/src/client.ts`).
 4. **The 20 MB open meets the 3 s goal with little margin** (2.1 s here; 3.0-3.5 s on the loaded machine):
-   about 1.5 s parsing in the worker and 0.5 s for the first display list. Fix: faster parsing, and the first
-   list built in slices with the drawing shown progressively.
+   about 1.5 s parsing in the worker and 0.5 s for the first display list. The first list is now built in
+   slices and drawn progressively (Q.19 follow-ups, see [Display-list rebuilds](#display-list-rebuilds)): the
+   first pixels arrive about 40 ms after the engine's answer and no frame task exceeds 50 ms; what remains is
+   faster parsing (one worker task of about 1.5 s).
 5. **The engine takes about 577 MB of wasm memory for the 20 MB drawing** (about 29 times the file), and
    wasm memory never shrinks. Fix: a leaner entity representation, parse buffers freed early.
 6. **ERASE of 10k entities** takes about 0.2 s in the worker before it answers. Fix: profile the erase path
