@@ -162,8 +162,12 @@ export function shortcutText(info: CommandInfo | undefined, fallback?: string): 
   return fallback;
 }
 
+/** Commands whose menu path ends in a shortened word: the menu shows the command's own name. */
+const OWN_LABEL: ReadonlySet<string> = new Set(["cal"]);
+
 /** The label a registry command shows in a menu: the last element of its menu path, else its own label. */
 export function menuLabel(info: CommandInfo): string {
+  if (OWN_LABEL.has(info.id)) return info.label;
   const leaf = info.menu.length >= 2 ? info.menu[info.menu.length - 1] : undefined;
   return leaf ?? info.label;
 }

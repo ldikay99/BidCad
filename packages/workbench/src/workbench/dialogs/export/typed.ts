@@ -4,11 +4,23 @@ import { useDialogs } from "../DialogsProvider.tsx";
 import { dialogFor } from "../model.ts";
 
 /** The dialogs whose commands open them when typed alone at `Command:`: files are made in the export worker; the managers have no prompts of their own. */
-const TYPED_KINDS: ReadonlySet<string> = new Set(["export", "plot", "pageSetup", "plotStyles"]);
+const TYPED_KINDS: ReadonlySet<string> = new Set([
+  "export",
+  "plot",
+  "pageSetup",
+  "plotStyles",
+  "parameters",
+  "constraints",
+  "quickCalc",
+  "xrefs",
+  "views",
+  "viewports",
+]);
 
 /**
  * EXPORT, EXPORTPDF, PLOT (PRINT) and PREVIEW typed alone at `Command:` open the Export or Plot dialog, and
- * PAGESETUP, STYLESMANAGER and PLOTSTYLE the page setup and plot style managers, as their menu items and
+ * PAGESETUP, STYLESMANAGER and PLOTSTYLE the page setup and plot style managers, and PARAMETERS, CONSTRAINTSETTINGS,
+ * CAL (QuickCalc), XREF, XATTACH, VIEW and VPORTS their dialogs, as their menu items and
  * tools do: the files are then made in the export worker and the editing engine stays free.
  * Anything typed after the name on the same line (`export pdf plan.pdf`) still goes to the engine's own
  * prompts, and scripts and automation keep the commands' JSON forms.

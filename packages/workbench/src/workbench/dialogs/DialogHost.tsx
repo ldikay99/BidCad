@@ -93,6 +93,24 @@ const PageSetupDialog = preloadable(() =>
 const PlotStylesDialog = preloadable(() =>
   import("./plotstyles/PlotStylesDialog.tsx").then((m) => ({ default: m.PlotStylesDialog })),
 );
+const ParametersDialog = preloadable(() =>
+  import("./parameters/ParametersDialog.tsx").then((m) => ({ default: m.ParametersDialog })),
+);
+const ConstraintsDialog = preloadable(() =>
+  import("./constraints/ConstraintsDialog.tsx").then((m) => ({ default: m.ConstraintsDialog })),
+);
+const QuickCalcDialog = preloadable(() =>
+  import("./quickcalc/QuickCalcDialog.tsx").then((m) => ({ default: m.QuickCalcDialog })),
+);
+const XrefsDialog = preloadable(() =>
+  import("./xrefs/XrefsDialog.tsx").then((m) => ({ default: m.XrefsDialog })),
+);
+const ViewsDialog = preloadable(() =>
+  import("./views/ViewsDialog.tsx").then((m) => ({ default: m.ViewsDialog })),
+);
+const ViewportsDialog = preloadable(() =>
+  import("./views/ViewportsDialog.tsx").then((m) => ({ default: m.ViewportsDialog })),
+);
 const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
@@ -127,13 +145,19 @@ const PRELOAD = [
   PlotDialog,
   PageSetupDialog,
   PlotStylesDialog,
+  ParametersDialog,
+  ConstraintsDialog,
+  QuickCalcDialog,
+  XrefsDialog,
+  ViewsDialog,
+  ViewportsDialog,
 ];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
 export function DialogHost() {
   const request = useCurrentDialog();
   const { close } = useDialogs();
-  // EXPORT, PLOT, PREVIEW, PAGESETUP and STYLESMANAGER typed at `Command:` open their dialogs too.
+  // EXPORT, PLOT, PAGESETUP, PARAMETERS, CAL, XREF, VIEW, VPORTS... typed at `Command:` open their dialogs too.
   useExportTypedCommands();
   const engineReady = useEngineState((s) => s.status === "ready");
   useEffect(() => {
@@ -178,6 +202,12 @@ export function DialogHost() {
         {request.kind === "plot" ? <PlotDialog.Component onClose={close} tab={tab} /> : null}
         {request.kind === "pageSetup" ? <PageSetupDialog.Component onClose={close} layout={tab} /> : null}
         {request.kind === "plotStyles" ? <PlotStylesDialog.Component onClose={close} table={tab} /> : null}
+        {request.kind === "parameters" ? <ParametersDialog.Component onClose={close} /> : null}
+        {request.kind === "constraints" ? <ConstraintsDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "quickCalc" ? <QuickCalcDialog.Component onClose={close} /> : null}
+        {request.kind === "xrefs" ? <XrefsDialog.Component onClose={close} tab={tab} /> : null}
+        {request.kind === "views" ? <ViewsDialog.Component onClose={close} /> : null}
+        {request.kind === "viewports" ? <ViewportsDialog.Component onClose={close} tab={tab} /> : null}
       </Suspense>
     </ErrorBoundary>
   );

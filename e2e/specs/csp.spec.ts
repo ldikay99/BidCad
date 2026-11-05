@@ -201,6 +201,12 @@ const DIALOGS: ReadonlyArray<{ family: string; path: readonly string[] }> = [
   { family: "point style", path: ["Format", "Point Style..."] },
   { family: "page setup manager", path: ["File", "Page Setup Manager..."] },
   { family: "plot styles", path: ["Format", "Plot Style..."] },
+  { family: "parameters manager (rows of fields)", path: ["Tools", "Parametric", "Parameters Manager"] },
+  { family: "constraint settings (tabs, list)", path: ["Tools", "Parametric", "Constraint Settings"] },
+  { family: "quickcalc (keypad, selects)", path: ["Tools", "Inquiry", "QuickCalc"] },
+  { family: "external references", path: ["Window", "Reference Manager"] },
+  { family: "view manager", path: ["View", "Named Views..."] },
+  { family: "viewports (tiles)", path: ["View", "Viewports", "New Viewports..."] },
 ];
 
 /** The violations reported since the last call, labelled with what the page was doing. */
@@ -241,6 +247,13 @@ test("every dialog family, a select, the colour picker, a tooltip and the tour r
         await dialog.getByRole("tab", { name: "User Preferences" }).click();
         await dialog.getByRole("combobox", { name: "Language" }).click();
         await expect(page.getByRole("option", { name: "English" })).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
+      if (family.startsWith("quickcalc")) {
+        // The unit selects' popups inside a modal dialog.
+        await dialog.getByRole("tab", { name: "Units" }).click();
+        await dialog.getByRole("combobox", { name: "From" }).click();
+        await expect(page.getByRole("option", { name: "mm", exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
       }
       reported.push(...(await since(family)));

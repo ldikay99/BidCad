@@ -27,9 +27,9 @@ accent colour or `color-scheme` default leaks into the UI.
 | system focus ring, selection, autofill, caret, accent colour | any | set in `base.css` from tokens; do not override with system colours |
 | `window.alert / confirm / prompt` | any | `Dialog` |
 
-Hidden form shims are not violations: inside a `<form>`, the underlying primitives add an invisible
-`<select aria-hidden tabindex="-1">` or `<input type="checkbox" aria-hidden tabindex="-1">`. The checks below
-ignore exactly those.
+Hidden form shims are not violations: inside a `<form>`, the Radix checkbox and radio add an invisible
+`<input type="checkbox" aria-hidden tabindex="-1">`. The checks below ignore exactly those. (`Select` adds none:
+it is built on the Popover, see 3.4.)
 
 ## 2. Checks
 
@@ -51,6 +51,24 @@ it("has no native controls", () => {
 `findNativeControlViolations(dir)` returns the list (file, line, rule, the replacement to use) for a custom
 report. `scanSourceForNativeControls(text, file)` checks one string. ui-kit runs it on its own `src` in
 `lint/nativeControls.test.ts`.
+
+**CSP source check** (`@bidcad/ui-kit/lint`, Node): the same walk for the primitives that need inline styles. It
+fails on a Radix `Dialog.Overlay` or alert dialog overlay (through `radix-ui` or a scoped package, however
+aliased), any use of the Radix `Select`, a Radix `DropdownMenu` or `ContextMenu` root without `modal={false}`,
+and an import of `react-remove-scroll`. A file that imports no Radix has nothing to report, so the UI kit
+components that wrap the primitives correctly pass without an allow-list.
+
+```ts
+import { assertCspSafeSources } from "@bidcad/ui-kit/lint";
+
+it("uses no primitive that needs inline styles", () => {
+  assertCspSafeSources(fileURLToPath(new URL("../src", import.meta.url)));
+});
+```
+
+`findCspViolations(dir)` returns the list (file, line, rule, fix) and `scanSourceForCspHazards(text, file)`
+checks one string. ui-kit runs it on its own `src` in `lint/cspSafe.test.ts`, and the workbench runs it on its
+whole `src` in `dialogs/noNativeControls.test.ts`.
 
 **DOM check** (`@bidcad/ui-kit/testing`, browser or jsdom): call it on a rendered container.
 
@@ -175,10 +193,19 @@ list and does not reach the dialog around it, Tab leaves. The list is portaled, 
 
 ### 3.4 Select
 
-Radix's select primitive with BidCad's own markup and styles: a button trigger, a portaled collision-aware
-list (`collisionPadding` 8, height limited to the room, scrolls inside), keyboard arrows and type-ahead. There
-is no native `<select>` in any presentation; inside a `<form>` the primitive adds an invisible, non-focusable
-shim that the checks ignore. Its list shows the themed thin scrollbar.
+A button trigger (`role="combobox"`) that opens a list built on the Popover (`Popover` from Radix, never the
+Radix select primitive): the list is portaled into the workbench's overlay container, collision-aware
+(`collisionPadding` 8, height limited to the room, scrolls inside), and keyboard operable (arrows, Home/End,
+PageUp/PageDown, type-ahead, Enter or Space picks, Esc closes). Why not Radix's select: it locks the page's
+scroll and measures through an inline `<style>` element and `style` attributes, which the strict content
+security policy of an embedding host forbids (see `packages/workbench/README.md`). There is no native
+`<select>` in any presentation and no hidden form shim either: a `Select` is a plain control, not a form
+field; read its `value` from state. Its list shows the themed thin scrollbar.
+
+The same reason bars three other Radix pieces in BidCad sources: `Dialog.Overlay` (use `ModalOverlay`, which
+`Dialog`, `Sheet` and `Drawer` already use), a modal `DropdownMenu` or `ContextMenu` (they must say
+`modal={false}`; the UI kit's `ContextMenu`, `MenuBar` and `OverflowMenu` do) and `react-remove-scroll`. The
+CSP source check (section 2) fails on all of them.
 
 ## 4. Scrollbars
 

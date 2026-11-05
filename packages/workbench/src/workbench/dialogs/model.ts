@@ -28,7 +28,13 @@ export type DialogKind =
   | "export"
   | "plot"
   | "pageSetup"
-  | "plotStyles";
+  | "plotStyles"
+  | "parameters"
+  | "constraints"
+  | "quickCalc"
+  | "xrefs"
+  | "views"
+  | "viewports";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
@@ -82,6 +88,15 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   pagesetup: { kind: "pageSetup" },
   stylesmanager: { kind: "plotStyles" },
   plotstyle: { kind: "plotStyles" },
+  // Parametric drawing: the Parameters Manager and the constraint options (both keep their JSON forms).
+  parameters: { kind: "parameters" },
+  constraintsettings: { kind: "constraints" },
+  // QuickCalc (CAL's palette form), the external references palette, named views and viewport arrangements.
+  cal: { kind: "quickCalc" },
+  xref: { kind: "xrefs" },
+  xattach: { kind: "xrefs", tab: "attach" },
+  view: { kind: "views" },
+  vports: { kind: "viewports" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */
