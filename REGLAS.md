@@ -101,6 +101,7 @@
 - **R-46** · 2026-12-22 · **Renders of images and videos are fast on any computer.** Any graphics card is used, whatever its maker or model: full focus on AMD and NVIDIA, AMD first, and the processor when there is no card. Users with a small card or without one count too. The goal is good quality in much less time than Blender, for making pictures and videos and for viewing them. Any language or technique may be used to get there.
 - **R-47** · 2026-12-22 · **Videos are exported at 24, 30 or 60 frames per second as the user chooses; the default is 30 fps at 1080p.** Exporting must be fast, also with few resources.
 - **R-48** · 2026-12-22 · **The 3D view has three or four viewing modes like Blender's**, from the lightest to the most realistic, so that each user picks how much the computer works.
+- **R-49** · 2026-12-22 · **Rendering is fast for the resolution and quality the person chooses, with or without a graphics card.** (Clarifies R-46: beating Blender is not the requirement; being fast in both cases is.)
 
 ## Derived operating rules (from the above, binding)
 
