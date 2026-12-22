@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bidcad_doc::{LightKind, Material3d, Pattern3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_raytrace::{
     Error, Film, Options, Renderer, Tile, TileSamples, exterior_camera, interior_camera, render, scene_from_bytes, scene_to_bytes,
 };
@@ -151,6 +151,7 @@ fn sample_scene() -> Scene {
     b.cuboid(v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0), m);
     b.light(LightKind::Spot, shift(0.0, 0.0, 3.0), 12.0, [0.1, 0.2]).blend = 0.3;
     b.scene.cameras.push(exterior_camera(&b.scene, 1.5));
+    b.scene.ground_openings = vec![vec![Vec2::new(-2.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(-1.5, 1.0)], Vec::new()];
     b.scene
 }
 

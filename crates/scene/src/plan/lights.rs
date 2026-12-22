@@ -1,23 +1,19 @@
-//! Lamps and cameras.
+//! Lamps: those of the plan, a layout for rooms without any, and their power.
 
-use bidcad_doc::{Category3d, OpeningKind, Shape3d};
-use bidcad_geom::{Bounds2, Vec2, Vec3, point_in_polygon};
+use std::collections::BTreeMap;
+
+use bidcad_geom::{Bounds2, Vec2};
 
 use super::{
     LayerRole, RoomKind,
-    emit::{Made, Place},
     flatten::Sheet,
     furnish::{Item, LampMark, plain},
     graph::{Face, Rooms},
     poly,
-    walls::Wall,
 };
 
-/// Eye height of an interior view.
-const EYE: f64 = 1.6;
-/// Least distance of a lamp from a wall, and of a camera.
+/// Least distance of a lamp from a wall.
 const LAMP_EDGE: f64 = 0.45;
-const CAMERA_EDGE: f64 = 0.35;
 
 /// Lamps on the ceiling from the plan's symbols: blocks on a lighting layer or called lamps, and
 /// loose circles on such a layer.
@@ -115,115 +111,51 @@ pub(super) fn layout(f: &Face, kind: Option<RoomKind>, items: &[Item], ceiling: 
     out
 }
 
-fn camera(name: String, at: Vec3, to: Vec3, fov: f64) -> Made {
-    let mut m = Made::new(name, Category3d::Generic, Shape3d::Camera { fov, ortho: 0.0, exposure: 0.0 }, at, "cameras");
-    m.place = Place::Look { at, to };
-    m
+/// Light wanted on the floor of a room, lux, and how white it is: 0 warm, 1 neutral.
+fn wanted(kind: Option<RoomKind>) -> (f64, f64) {
+    match kind {
+        Some(RoomKind::Kitchen) => (500.0, 0.8),
+        Some(RoomKind::Bathroom) => (450.0, 0.8),
+        Some(RoomKind::Study) => (500.0, 0.5),
+        Some(RoomKind::Laundry | RoomKind::Plant) => (400.0, 0.9),
+        Some(RoomKind::Garage | RoomKind::Storage) => (250.0, 0.9),
+        Some(RoomKind::Bedroom) => (300.0, 0.1),
+        Some(RoomKind::Hall) => (250.0, 0.2),
+        _ => (350.0, 0.15),
+    }
 }
 
-/// Height above the floor under which an object does not stand in the way of a view.
-fn blocks_view(i: &Item) -> bool {
-    i.z < 1.7 && !matches!(i.id, "rug") && i.top_height() > 1.35
-}
+/// Lumens of one watt of light, and the share of them that reaches the floor, walls helping.
+const LUMENS: f64 = 683.0;
+const ARRIVES: f64 = 0.65;
 
-/// One view of a room at eye height: from where the longest open view is, clear of furniture.
-pub(super) fn interior(f: &Face, name: &str, items: &[Item]) -> Option<Made> {
-    let near: Vec<&Item> = items.iter().filter(|i| f.contains(i.center()) || f.contains(i.at)).collect();
-    let b = Bounds2::from_points(f.clear.iter().copied());
-    let free = |p: Vec2| {
-        f.contains(p)
-            && std::iter::once(&f.clear).chain(&f.holes).filter_map(|r| poly::closest(r, p)).all(|q| q.dist(p) >= CAMERA_EDGE)
-            && !near.iter().any(|i| i.id != "rug" && (i.covers(p) || poly::closest(&i.outline(), p).is_some_and(|q| q.dist(p) < 0.12)))
+/// Give the lamps of each room the power it needs, shared out by their kind, and its colour.
+/// Lamps that stand on something or outdoors keep their own.
+pub(super) fn tune(rooms: &Rooms, kinds: &[Option<RoomKind>], items: &mut [Item]) {
+    let part = |id: &str| match id {
+        "lamp.downlight" | "lamp.pendant" => 1.0,
+        "lamp.ceiling" | "lamp.linear" => 2.5,
+        "lamp.chandelier" => 4.0,
+        "lamp.wall" => 0.6,
+        _ => 0.0,
     };
-    let sight = |p: Vec2, d: Vec2| -> f64 {
-        let wall = std::iter::once(&f.clear).chain(&f.holes).filter_map(|r| poly::ray(r, p, d)).fold(f64::INFINITY, f64::min);
-        let tall = near.iter().filter(|i| blocks_view(i)).filter_map(|i| poly::ray(&i.outline(), p, d)).fold(f64::INFINITY, f64::min);
-        wall.min(tall)
-    };
-    let mut best: Option<(f64, Vec2, Vec2)> = None;
-    let n = 14;
-    for i in 0..=n {
-        for j in 0..=n {
-            let p = Vec2::new(
-                b.min.x + CAMERA_EDGE + 0.02 + (b.width() - 2.0 * CAMERA_EDGE - 0.04) * f64::from(i) / f64::from(n),
-                b.min.y + CAMERA_EDGE + 0.02 + (b.height() - 2.0 * CAMERA_EDGE - 0.04) * f64::from(j) / f64::from(n),
-            );
-            if !free(p) {
-                continue;
-            }
-            let rays: Vec<f64> = (0..24).map(|k| sight(p, Vec2::from_angle(f64::from(k) * std::f64::consts::TAU / 24.0)).min(30.0)).collect();
-            for k in 0..24usize {
-                let at = |o: usize| rays.get((k + o) % 24).copied().unwrap_or(0.0);
-                // Straight ahead counts most; what fills the picture on both sides counts too.
-                let v = at(0) + 0.5 * (at(1) + at(23)) + 0.25 * (at(2) + at(22));
-                let blocked = at(1).min(at(23)) < 1.0;
-                if !blocked && best.is_none_or(|b| v > b.0 + 1e-9) {
-                    best = Some((v, p, Vec2::from_angle(k as f64 * std::f64::consts::TAU / 24.0)));
-                }
+    let mut by_room: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (k, i) in items.iter().enumerate().filter(|(_, i)| part(i.id) > 0.0) {
+        if let Some(r) = rooms.at(i.center()) {
+            by_room.entry(r).or_default().push(k);
+        }
+    }
+    for (r, lamps) in by_room {
+        let kind = kinds.get(r).copied().flatten();
+        let Some(f) = rooms.faces.get(r).filter(|_| !kind.is_some_and(RoomKind::outdoors)) else { continue };
+        let (lux, white) = wanted(kind);
+        let parts: f64 = lamps.iter().filter_map(|k| items.get(*k)).map(|i| part(i.id)).sum();
+        // One lamp alone in a large hall does not become a floodlight.
+        let each = (lux * f.area / (LUMENS * ARRIVES) / parts.max(1e-6)).clamp(0.4, 8.0);
+        for k in lamps {
+            if let Some(i) = items.get_mut(k) {
+                i.extra = vec![("power", (each * part(i.id) * 10.0).round() / 10.0), ("white", white)];
             }
         }
     }
-    let (_, p, d) = best?;
-    Some(camera(format!("Camera {name}"), p.to3(EYE), Vec3::new(d.x, d.y, -0.08), 74f64.to_radians()))
-}
-
-/// A view of the building from the side of its entrance, clear of trees.
-pub(super) fn exterior(walls: &[Wall], rooms: &Rooms, kinds: &[Option<RoomKind>], items: &[Item], height: f64) -> Option<Made> {
-    let outline = rooms.outlines.first()?;
-    let b = Bounds2::from_points(outline.iter().copied());
-    // The entrance: an outer door, best into a hall or a living room.
-    let mut entrance: Option<(f64, Vec2)> = None;
-    for (i, w) in walls.iter().enumerate() {
-        for o in w.opens.iter().filter(|o| matches!(o.kind, OpeningKind::Door | OpeningKind::DoubleDoor | OpeningKind::GarageDoor)) {
-            let s = (o.s0 + o.s1) / 2.0;
-            let (l, r) = rooms.beside(i, s);
-            let (room, out) = match (l, r) {
-                (Some(l), None) => (l, -w.c.tangent(s).perp()),
-                (None, Some(r)) => (r, w.c.tangent(s).perp()),
-                _ => continue,
-            };
-            let kind = match kinds.get(room).copied().flatten() {
-                Some(RoomKind::Hall) => 2.0,
-                Some(RoomKind::Living) => 1.5,
-                Some(RoomKind::Garage | RoomKind::Laundry | RoomKind::Plant | RoomKind::Storage) => 0.2,
-                _ => 1.0,
-            };
-            let v = kind + (o.s1 - o.s0);
-            if entrance.is_none_or(|e| v > e.0) {
-                entrance = Some((v, out));
-            }
-        }
-    }
-    let out = entrance.map_or(Vec2::new(0.0, -1.0), |e| e.1);
-    let c = b.center();
-    let fov = 56f64.to_radians();
-    let crowns: Vec<(Vec2, f64)> = items
-        .iter()
-        .filter(|i| i.id.starts_with("tree") || i.id == "car" || i.id == "carport")
-        .map(|i| (i.center(), i.outline()[0].dist(i.outline()[1]) / 2.0))
-        .collect();
-    let mut best: Option<(f64, Vec2)> = None;
-    for a in [32.0f64, -32.0, 24.0, -24.0, 40.0, -40.0, 15.0, -15.0, 48.0, -48.0, 0.0] {
-        let d = out.rotate(a.to_radians());
-        // Far enough for the whole outline to be in the picture.
-        let mut far = 0.0f64;
-        for p in outline {
-            let v = *p - c;
-            let side = v.dot(d.perp()).abs();
-            far = far.max(side / (fov * 0.46).tan() + v.dot(d));
-        }
-        let p = c + d * (far + 0.5);
-        let hidden = crowns.iter().filter(|(q, r)| poly::seg_dist(*q, p, c + d * (0.3 * far)) < *r + 0.4).count();
-        let v = -(hidden as f64) * 2.0 - (a.abs() - 32.0).abs() / 40.0;
-        if !point_in_polygon(outline, p) && best.is_none_or(|b| v > b.0 + 1e-9) {
-            best = Some((v, p));
-        }
-    }
-    let (_, p) = best?;
-    let to = c - p;
-    let at = p.to3(EYE + super::site::GROUND);
-    // Look at the middle of the walls: a little up from eye height.
-    let up = (height * 0.5 - at.z) / to.len().max(1.0);
-    let d = to.normalized();
-    Some(camera("Camera exterior".into(), at, Vec3::new(d.x, d.y, up), fov))
 }

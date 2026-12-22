@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bidcad_geom::Vec3;
 use bidcad_scene::{Scene, SceneMesh};
 
-use crate::bvh::{Aabb, Bvh, Stack};
+use crate::bvh::{Aabb, Bvh, GAP, Stack};
 use crate::material::Mat;
 use crate::math::{V3, Xf, placement, v3};
 
@@ -42,9 +42,30 @@ pub struct Tri {
     inst: u32,
 }
 
+/// Four triangles side by side, so that a processor can test them at once. Missing ones have no
+/// surface and are never hit.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pack {
+    v0: [[f32; 4]; 3],
+    e1: [[f32; 4]; 3],
+    e2: [[f32; 4]; 3],
+}
+
+/// What a triangle is, apart from its shape: see [`Tri`].
+#[derive(Clone, Copy, Debug)]
+struct Label {
+    id: u32,
+    mat: u32,
+    inst: u32,
+}
+
 struct Blas {
+    /// Its leaves are whole packs.
     bvh: Bvh,
-    tris: Vec<Tri>,
+    packs: Vec<Pack>,
+    labels: Vec<Label>,
+    /// Triangles, not counting the gaps.
+    count: usize,
 }
 
 pub struct Instance {
@@ -173,7 +194,7 @@ impl Accel {
             a.instances.push(Instance { blas: m.blas.unwrap_or(FIXED), mesh: mesh.clone(), to_world, to_local, special: m.special });
             match m.blas {
                 Some(b) => {
-                    a.triangle_count += a.blas.get(b as usize).map_or(0, |b| b.tris.len());
+                    a.triangle_count += a.blas.get(b as usize).map_or(0, |b| b.count);
                     // Rounding of the corners must not cut the box short.
                     let grow = V3::splat(2e-6) + bx.lo.map(f32::abs).max(bx.hi.map(f32::abs)) * 1e-6;
                     boxes.push(Aabb { lo: bx.lo - grow, hi: bx.hi + grow });
@@ -226,11 +247,10 @@ impl Accel {
             return V3::ZERO;
         }
         if let Some(top) = &self.top {
-            let mut tmax = tmax;
-            let blocked = top.walk(outer, o, d, &mut tmax, |a, b, tmax| {
+            let blocked = top.any(outer, o, d, tmax, |a, b| {
                 top.order[a..b].iter().any(|&i| {
                     let inst = &self.instances[self.placed[i as usize] as usize];
-                    self.blas[inst.blas as usize].blocks(inner, mats, inst.to_local.point(o), inst.to_local.dir(d), *tmax, rule, &mut left)
+                    self.blas[inst.blas as usize].blocks(inner, mats, inst.to_local.point(o), inst.to_local.dir(d), tmax, rule, &mut left)
                 })
             });
             if blocked {
@@ -244,7 +264,7 @@ impl Accel {
     pub fn point(&self, h: &Hit) -> Option<Point> {
         let fixed = h.place == FIXED;
         let blas = if fixed { self.fixed.as_ref()? } else { self.blas.get(self.instances.get(h.place as usize)?.blas as usize)? };
-        let t = blas.tris.get(h.tri as usize)?;
+        let t = &blas.tri(h.tri as usize)?;
         let id = if fixed { t.inst } else { h.place };
         let inst = self.instances.get(id as usize)?;
         let mesh = &inst.mesh;
@@ -339,7 +359,7 @@ fn triangles_of(mesh: &SceneMesh, mats: &[Mat]) -> Vec<Tri> {
     }
     let mut b = Blas::new(tris);
     b.find_panes(mats);
-    b.tris
+    (0..b.labels.len()).filter_map(|k| b.tri(k)).collect()
 }
 
 impl Blas {
@@ -352,18 +372,37 @@ impl Blas {
                 b
             })
             .collect();
-        let bvh = Bvh::build(&boxes, 4);
-        let tris = bvh.order.iter().filter_map(|i| tris.get(*i as usize).copied()).collect();
-        Blas { bvh, tris }
+        let bvh = Bvh::build(&boxes, 4).padded();
+        let mut packs = vec![Pack::default(); bvh.order.len().div_ceil(4)];
+        let gap = Label { id: GAP, mat: 0, inst: 0 };
+        let mut labels = vec![gap; bvh.order.len()];
+        for (k, (i, label)) in bvh.order.iter().zip(&mut labels).enumerate() {
+            let (Some(t), Some(p)) = (tris.get(*i as usize), packs.get_mut(k / 4)) else { continue };
+            *label = Label { id: t.id, mat: t.mat, inst: t.inst };
+            for (to, v) in [(&mut p.v0, t.v0), (&mut p.e1, t.e1), (&mut p.e2, t.e2)] {
+                for (to, x) in to.iter_mut().zip(<[f32; 3]>::from(v)) {
+                    to[k % 4] = x;
+                }
+            }
+        }
+        Blas { bvh, packs, labels, count: tris.len() }
+    }
+
+    /// The triangle at a place of the padded order.
+    fn tri(&self, k: usize) -> Option<Tri> {
+        let (p, l) = (self.packs.get(k / 4)?, self.labels.get(k)?);
+        let at = |v: &[[f32; 4]; 3]| v3(v[0][k % 4], v[1][k % 4], v[2][k % 4]);
+        (l.id != GAP).then(|| Tri { v0: at(&p.v0), e1: at(&p.e1), e2: at(&p.e2), id: l.id, mat: l.mat, inst: l.inst })
     }
 
     #[inline]
     fn closest(&self, stack: &mut Stack, o: V3, d: V3, tmax: &mut f32, place: u32, best: &mut Option<Hit>) {
-        self.bvh.walk(stack, o, d, tmax, |a, b, tmax| {
-            for (k, t) in self.tris[a..b].iter().enumerate() {
-                if let Some((dist, u, v)) = intersect(t, o, d, *tmax) {
-                    *tmax = dist;
-                    *best = Some(Hit { t: dist, place, tri: (a + k) as u32, u, v });
+        self.bvh.walk(stack, o, d, tmax, |a, _, tmax| {
+            let (t, u, v) = self.packs[a / 4].hit(o, d, *tmax);
+            for k in 0..4 {
+                if t[k] < *tmax {
+                    *tmax = t[k];
+                    *best = Some(Hit { t: t[k], place, tri: (a + k) as u32, u: u[k], v: v[k] });
                 }
             }
             false
@@ -372,19 +411,25 @@ impl Blas {
 
     /// Whether nothing is left of light along the ray; `left` is dimmed by what lets it through.
     #[inline]
-    fn blocks(&self, stack: &mut Stack, mats: &[Mat], o: V3, d: V3, mut tmax: f32, rule: Shadow, left: &mut V3) -> bool {
-        self.bvh.walk(stack, o, d, &mut tmax, |a, b, tmax| {
-            for t in &self.tris[a..b] {
-                if intersect(t, o, d, *tmax).is_none() || (rule.skip_emissive && t.mat & EMISSIVE != 0) {
+    #[allow(clippy::too_many_arguments)]
+    fn blocks(&self, stack: &mut Stack, mats: &[Mat], o: V3, d: V3, tmax: f32, rule: Shadow, left: &mut V3) -> bool {
+        self.bvh.any(stack, o, d, tmax, |a, _| {
+            let (dist, _, _) = self.packs[a / 4].hit(o, d, tmax);
+            for (k, dist) in dist.into_iter().enumerate() {
+                if dist == f32::INFINITY {
                     continue;
                 }
-                if t.mat & SEE_THROUGH == 0 {
+                let mat = self.labels[a + k].mat;
+                if rule.skip_emissive && mat & EMISSIVE != 0 {
+                    continue;
+                }
+                if mat & SEE_THROUGH == 0 {
                     return true;
                 }
-                let Some(m) = mats.get((t.mat & MATERIAL) as usize) else { return true };
+                let (Some(m), Some(t)) = (mats.get((mat & MATERIAL) as usize), self.tri(a + k)) else { return true };
                 // In local coordinates: right for placements that do not stretch.
                 let cos = t.e1.cross(t.e2).unit_or(-d).dot(d.unit_or(d)).abs();
-                *left *= m.shadow(cos, t.mat, rule.solid_blocks);
+                *left *= m.shadow(cos, mat, rule.solid_blocks);
                 if left.max_part() < 1e-4 {
                     return true;
                 }
@@ -395,7 +440,8 @@ impl Blas {
 
     /// Mark the glass triangles that are faces of a thin plate, or single sheets.
     fn find_panes(&mut self, mats: &[Mat]) {
-        let flag = |t: &Tri| -> u32 {
+        let flag = |k: usize| -> u32 {
+            let Some(t) = &self.tri(k) else { return 0 };
             let Some(m) = mats.get((t.mat & MATERIAL) as usize) else { return 0 };
             if t.mat & SEE_THROUGH == 0 || m.transmission <= 0.0 || m.water {
                 return 0;
@@ -404,11 +450,13 @@ impl Blas {
             let c = t.v0 + (t.e1 + t.e2) * (1.0 / 3.0);
             let o = c - n * 2e-5;
             let mut found: Option<(f32, f32)> = None;
-            self.bvh.walk(&mut Stack::new(), o, -n, &mut 1e6, |a, b, tmax| {
-                for x in &self.tris[a..b] {
-                    if x.id != t.id
+            self.bvh.walk(&mut Stack::new(), o, -n, &mut 1e6, |a, _, tmax| {
+                let (dist, _, _) = self.packs[a / 4].hit(o, -n, *tmax);
+                for (k, d) in dist.into_iter().enumerate() {
+                    if d < *tmax
+                        && let Some(x) = self.tri(a + k)
+                        && x.id != t.id
                         && (x.mat ^ t.mat) & MATERIAL == 0
-                        && let Some((d, _, _)) = intersect(x, o, -n, *tmax)
                     {
                         *tmax = d;
                         found = Some((d, x.e1.cross(x.e2).unit_or(V3::ZERO).dot(n)));
@@ -423,32 +471,33 @@ impl Blas {
                 _ => SHEET,
             }
         };
-        let flags: Vec<u32> = self.tris.iter().map(flag).collect();
-        for (t, f) in self.tris.iter_mut().zip(flags) {
+        let flags: Vec<u32> = (0..self.labels.len()).map(flag).collect();
+        for (t, f) in self.labels.iter_mut().zip(flags) {
             t.mat |= f;
         }
     }
 }
 
-/// Distance and barycentric coordinates where the ray crosses the triangle, from either side.
-#[inline(always)]
-fn intersect(t: &Tri, o: V3, d: V3, tmax: f32) -> Option<(f32, f32, f32)> {
-    let p = d.cross(t.e2);
-    let det = t.e1.dot(p);
-    if det == 0.0 {
-        return None;
+impl Pack {
+    /// Distance (infinite for a miss) and barycentric coordinates where the ray crosses each
+    /// triangle, from either side.
+    #[inline(always)]
+    fn hit(&self, o: V3, d: V3, tmax: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let (mut t, mut us, mut vs) = ([f32::INFINITY; 4], [0f32; 4], [0f32; 4]);
+        let ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) = (&self.v0, &self.e1, &self.e2);
+        for i in 0..4 {
+            let (px, py, pz) = (d.y * cz[i] - d.z * cy[i], d.z * cx[i] - d.x * cz[i], d.x * cy[i] - d.y * cx[i]);
+            // Without a surface this is 1 / 0, and no comparison below holds.
+            let inv = 1.0 / (bx[i] * px + by[i] * py + bz[i] * pz);
+            let (sx, sy, sz) = (o.x - ax[i], o.y - ay[i], o.z - az[i]);
+            let u = (sx * px + sy * py + sz * pz) * inv;
+            let (qx, qy, qz) = (sy * bz[i] - sz * by[i], sz * bx[i] - sx * bz[i], sx * by[i] - sy * bx[i]);
+            let v = (d.x * qx + d.y * qy + d.z * qz) * inv;
+            let dist = (cx[i] * qx + cy[i] * qy + cz[i] * qz) * inv;
+            let inside = (u >= -EDGE) & (v >= -EDGE) & (u + v <= 1.0 + 2.0 * EDGE);
+            t[i] = if inside & (dist > 0.0) & (dist < tmax) { dist } else { f32::INFINITY };
+            (us[i], vs[i]) = (u, v);
+        }
+        (t, us, vs)
     }
-    let inv = 1.0 / det;
-    let s = o - t.v0;
-    let u = s.dot(p) * inv;
-    if !(-EDGE..=1.0 + EDGE).contains(&u) {
-        return None;
-    }
-    let q = s.cross(t.e1);
-    let v = d.dot(q) * inv;
-    if !(v >= -EDGE && u + v <= 1.0 + 2.0 * EDGE) {
-        return None;
-    }
-    let dist = t.e2.dot(q) * inv;
-    (dist > 0.0 && dist < tmax).then_some((dist, u, v))
 }

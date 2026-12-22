@@ -1,6 +1,6 @@
 //! Pieces that many objects share: cabinet fronts, handles, legs, taps, basins, books, lamps.
 
-use super::kit::{Kit, Ring, Rng, Span, WARM, bend, count, lerp, mid, oval, rect, rx, rz, split, tr, v};
+use super::kit::{Glow, Kit, Ring, Rng, Span, bend, count, lerp, mid, oval, rect, rx, rz, split, tr, v};
 
 /// Half of the shadow gap between two fronts.
 const GAP: f64 = 0.0015;
@@ -182,7 +182,7 @@ pub fn book_pile(k: &mut Kit, x: f64, y: f64, z: f64, books: usize, size: (f64, 
 
 /// Lampshade from z[0] to z[1], its radius going from r.0 to r.1, on a stem that comes up from
 /// `foot` as far as the bulb; a wire goes round the bulb to hold the shade at its top.
-pub fn shade(k: &mut Kit, x: f64, y: f64, z: Span, r: (f64, f64), foot: (f64, f64), power: f64) {
+pub fn shade(k: &mut Kit, x: f64, y: f64, z: Span, r: (f64, f64), foot: (f64, f64), glow: Glow) {
     let (cz, b) = ((z[0] + z[1]) * 0.5, (r.1 * 0.3).min(0.03).min((z[1] - z[0]) * 0.2));
     let (stem, wire, top) = (foot.1, (b * 0.07).min(0.002), z[1] - (z[1] - z[0]) * 0.03);
     k.mat("metal", "brass");
@@ -201,15 +201,15 @@ pub fn shade(k: &mut Kit, x: f64, y: f64, z: Span, r: (f64, f64), foot: (f64, f6
     k.mat("shade", "lamp.shade");
     let t = 0.002f64.min(r.1 * 0.05);
     k.hoop(x, y, &[(r.0, z[0]), (r.1, z[1]), (r.1 - t, z[1]), (r.0 - t, z[0])], 32);
-    bulb(k, x, y, cz, b, power);
+    bulb(k, x, y, cz, b, glow);
 }
 
 /// Glowing bulb and its light.
-pub fn bulb(k: &mut Kit, x: f64, y: f64, z: f64, r: f64, power: f64) {
-    k.mat_soft("bulb", "lamp.warm");
+pub fn bulb(k: &mut Kit, x: f64, y: f64, z: f64, r: f64, glow: Glow) {
+    k.mat_soft("bulb", glow.material());
     ball(k, x, y, z, r, 12);
-    if power > 0.0 {
-        k.bulb(v(x, y, z), r, power, WARM);
+    if glow.power > 0.0 {
+        k.bulb(v(x, y, z), r, glow.power, glow.color());
     }
 }
 
@@ -225,7 +225,7 @@ pub fn ball(k: &mut Kit, x: f64, y: f64, z: f64, r: f64, sides: usize) {
 }
 
 /// Table lamp `h` high, its shade `r` wide from the middle.
-pub fn table_lamp(k: &mut Kit, x: f64, y: f64, z: f64, h: f64, r: f64, power: f64) {
+pub fn table_lamp(k: &mut Kit, x: f64, y: f64, z: f64, h: f64, r: f64, glow: Glow) {
     k.mat_soft("base", "ceramic");
     let b = r * 0.62;
     k.turned(
@@ -234,7 +234,7 @@ pub fn table_lamp(k: &mut Kit, x: f64, y: f64, z: f64, h: f64, r: f64, power: f6
         &[(b * 0.62, z), (b * 0.72, z + 0.006), (b, z + h * 0.16), (b * 0.86, z + h * 0.3), (b * 0.35, z + h * 0.42), (b * 0.2, z + h * 0.47)],
         32,
     );
-    shade(k, x, y, [z + h * 0.52, z + h * 0.969], (r, r * 0.74), (z + h * 0.45, 0.006f64.min(r * 0.1)), power);
+    shade(k, x, y, [z + h * 0.52, z + h * 0.969], (r, r * 0.74), (z + h * 0.45, 0.006f64.min(r * 0.1)), glow);
 }
 
 /// Pillow of a bed or sofa standing on (x, y, z), leaning back by `lean` degrees from upright and

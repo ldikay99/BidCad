@@ -399,6 +399,8 @@ fn hostile_component_parameters_give_plain_errors() {
             let mut bad = vec![-1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300];
             if *name == "sink_x" {
                 bad.push(1.3);
+            } else if *name == "white" {
+                bad.extend([-0.1, 1.1, 1e6]);
             } else if Component::is_length(name) {
                 bad.extend([0.0, -1.0, 1e-9, 1e6, f64::MIN_POSITIVE]);
             } else if !matches!(*name, "power" | "seed") {
@@ -496,4 +498,26 @@ fn component_lamps_give_their_power_and_are_not_in_their_own_way() {
             assert!(free as f64 >= least * all as f64, "{}: {free} of {all} directions are free", c.id);
         }
     }
+}
+
+#[test]
+fn cabinets_come_in_narrow_modules() {
+    for id in ["cabinet.base", "cabinet.wall", "cabinet.tall"] {
+        for w in [0.1, 0.3, 0.55, 3.5] {
+            let b = make(id, &[("w", w)]);
+            let x = b.parts.iter().flat_map(|p| &p.mesh.points).map(|p| p.x.abs()).fold(0.0, f64::max);
+            assert!(!b.parts.is_empty() && x <= w * 0.5 + 1e-6 && x > w * 0.4, "{id} {w}: {x}");
+        }
+        assert!(build(id, &std::iter::once(("w".to_string(), 0.05)).collect()).is_err());
+    }
+}
+
+#[test]
+fn lamps_are_as_white_as_asked() {
+    for c in catalogue().iter().filter(|c| c.default("white").is_some()) {
+        let blue = |w: f64| make(c.id, &[("white", w)]).lights.iter().map(|l| l.color[2]).fold(0.0, f32::max);
+        assert!(blue(0.0) < blue(0.4) && blue(0.4) < blue(1.0), "{}", c.id);
+        assert!(make(c.id, &[("white", 1.0)]).parts.iter().any(|p| p.material == "lamp.neutral"), "{}", c.id);
+    }
+    assert!(build("lamp.wall", &std::iter::once(("white".to_string(), 1.5)).collect()).is_err());
 }

@@ -93,7 +93,7 @@ function Found({ preview }: { preview: PlanPreview }) {
       )}
       {others.length === 0 ? null : (
         <Section title={t("Also added")}>
-          <p className="text-text-dim">{others.map(([k, v]) => `${v} ${k}`).join(", ")}</p>
+          <p className="text-text-dim">{others.map(([k, v]) => `${k} (${v})`).join(", ")}</p>
         </Section>
       )}
       {preview.warnings.length === 0 ? null : (

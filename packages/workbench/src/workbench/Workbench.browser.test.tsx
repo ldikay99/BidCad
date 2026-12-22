@@ -26,12 +26,13 @@ const MENUS = [
   "Draw",
   "Dimension",
   "Modify",
+  "3D",
   "Window",
   "Help",
 ];
 
 describe("Workbench shell", () => {
-  it("has the 11 top-level menus in order", () => {
+  it("has the 12 top-level menus in order", () => {
     renderWorkbench();
     const menubar = screen.getByRole("menubar", { name: "Main menu" });
     expect(
@@ -61,7 +62,7 @@ describe("Workbench shell", () => {
         .map((b) => b.getAttribute("aria-label")),
     ).toEqual(["New", "Open", "Save", "Save As", "Undo", "Redo"]);
     expect(screen.getByRole("complementary", { name: "Tool sets" })).toBeTruthy();
-    expect(within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab")).toHaveLength(8);
+    expect(within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab")).toHaveLength(9);
     expect(await screen.findByRole("tab", { name: "Drawing1.dwg" })).toBeTruthy();
     expect(screen.getByRole("contentinfo")).toBeTruthy();
     expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready");

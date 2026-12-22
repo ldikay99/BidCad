@@ -8,6 +8,7 @@ use bidcad_scene::Scene;
 use bidcad_scene::pattern::det;
 
 use crate::accel::{Accel, MATERIAL};
+use crate::cells::{Choice, Worth};
 use crate::material::Mat;
 use crate::math::{Frame, V3, placement, v3};
 use crate::sky::Sun;
@@ -65,10 +66,19 @@ pub struct Lights {
     pub suns: Vec<Sun>,
     /// Glowing parts: (object, material) to light.
     glow: BTreeMap<(u32, u32), u32>,
+    /// Lamps that have no surface in the scene: a ball around each.
+    bare: Vec<Ball>,
+}
+
+struct Ball {
+    center: V3,
+    radius: f32,
+    light: u32,
 }
 
 impl Lights {
-    pub fn new(scene: &Scene, accel: &Accel, mats: &[Mat], origin: Vec3, sun: Option<Sun>) -> Lights {
+    /// `dim` is how much of their watts the lamps give (suns always give all).
+    pub fn new(scene: &Scene, accel: &Accel, mats: &[Mat], origin: Vec3, sun: Option<Sun>, dim: f32) -> Lights {
         let mut out = Lights { suns: sun.into_iter().collect(), ..Lights::default() };
         let mut found: Vec<(Option<(u32, u32)>, Light)> = Vec::new();
         for l in &scene.lights {
@@ -77,7 +87,7 @@ impl Lights {
             if !(l.power.is_finite() && l.power > 0.0) || color.is_black() {
                 continue;
             }
-            let power = color * l.power.min(1e9) as f32;
+            let power = color * l.power.min(1e9) as f32 * if l.kind == LightKind::Sun { 1.0 } else { dim };
             let z = to_world.dir(v3(0.0, 0.0, 1.0));
             let axis = (-z).unit_or(v3(0.0, 0.0, -1.0));
             let size = l.size.map(|s| if s.is_finite() { s.abs().min(1e4) } else { 0.0 });
@@ -184,23 +194,31 @@ impl Lights {
             if let Some(k) = key {
                 out.glow.insert(k, out.list.len() as u32);
             }
+            if !matches!(l.shape, Shape::Mesh { .. }) {
+                out.bare.push(Ball { center: l.center, radius: l.radius, light: out.list.len() as u32 });
+            }
             out.list.push(l);
         }
         out
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
 
-    /// Rough light the lamp sends to `p`, to choose lamps by; `n` is the surface's normal.
+    /// Roughly the light the lamp sends to `p`, watts per square metre, to choose lamps by; `n` is
+    /// the surface's normal.
     fn weight(l: &Light, p: V3, n: V3) -> f32 {
         let to = l.center - p;
         let d2 = to.len2();
         let d = d2.sqrt().max(1e-6);
         let far = d > l.radius;
         let spread = (l.radius / d).min(1.0);
-        let mut w = l.power / d2.max(l.radius * l.radius).max(1e-6);
+        let mut w = l.power * (0.25 * std::f32::consts::FRAC_1_PI) / d2.max(l.radius * l.radius).max(1e-6);
         if far {
             let facing = to.dot(n) / d + spread;
             if facing <= 0.0 {
@@ -227,51 +245,61 @@ impl Lights {
         }
     }
 
-    /// Choose a lamp for the surface at `p` and a point on it.
-    pub fn sample(&self, p: V3, n: V3, pick: f32, uv: (f32, f32)) -> Option<Way> {
-        let total: f32 = self.list.iter().map(|l| Self::weight(l, p, n)).sum();
-        if !(total > 0.0 && total.is_finite()) {
-            return None;
-        }
-        let mut at = pick * total;
-        let mut chosen = None;
-        for l in &self.list {
-            let w = Self::weight(l, p, n);
-            if w > 0.0 {
-                chosen = Some((l, w));
-                if at < w {
-                    break;
-                }
-                at -= w;
-            }
-        }
-        let (l, w) = chosen?;
-        let again = (at / w).clamp(0.0, 0.999_999);
-        let mut way = l.sample(p, again, uv)?;
-        way.pdf *= w / total;
+    /// Work out what each lamp is worth for the surface at `p`; `n` is its normal, zero for one
+    /// that is lit from both sides.
+    pub fn weigh(&self, p: V3, n: V3, c: Option<&Choice>, worth: &mut Worth) {
+        worth.weigh(c, self.list.len(), |i| self.list.get(i).map_or(0.0, |l| Self::weight(l, p, n)));
+    }
+
+    /// Choose a lamp for the surface at `p` and a point on it. `worth` was worked out there.
+    pub fn sample(&self, p: V3, c: Option<&Choice>, worth: &Worth, pick: f32, uv: (f32, f32)) -> Option<Way> {
+        let (i, chance, again) = worth.pick(c, pick)?;
+        let mut way = self.list.get(i)?.sample(p, again, uv)?;
+        way.pdf *= chance;
         (way.pdf > 0.0 && way.pdf.is_finite() && !way.radiance.is_black()).then_some(way)
     }
 
-    fn share(&self, i: usize, p: V3, n: V3) -> f32 {
-        let total: f32 = self.list.iter().map(|l| Self::weight(l, p, n)).sum();
-        self.list.get(i).map_or(0.0, |l| Self::weight(l, p, n)) / total.max(1e-30)
+    /// Which lamps matter around `center` (`half` is how far the cell reaches), given how much of
+    /// each is seen: `looks` gets the number of the lamp.
+    pub fn choice(&self, center: V3, half: f32, looks: impl FnMut(usize) -> f32) -> Choice {
+        let power: Vec<f32> = self
+            .list
+            .iter()
+            .map(|l| {
+                let d = ((l.center - center).len() - half).max(0.5 * half).max(l.radius);
+                l.power / (d * d)
+            })
+            .collect();
+        Choice::new(&power, looks)
+    }
+
+    /// A way from `p` to lamp `i`.
+    pub fn look(&self, i: usize, p: V3, pick: f32, uv: (f32, f32)) -> Option<Way> {
+        self.list.get(i)?.sample(p, pick, uv).filter(|w| !w.radiance.is_black())
     }
 
     /// Lamps without a surface in the scene that a ray crosses before `tmax`: light and density.
     /// `from` is where the density counts from, `None` for no density.
-    pub fn crossed(&self, o: V3, d: V3, tmax: f32, from: Option<(V3, V3)>, mut found: impl FnMut(V3, f32)) {
-        for (i, l) in self.list.iter().enumerate() {
+    pub fn crossed(&self, o: V3, d: V3, tmax: f32, from: Option<(V3, Option<&Choice>, &Worth)>, mut found: impl FnMut(V3, f32)) {
+        for b in &self.bare {
+            let to = b.center - o;
+            let along = to.dot(d);
+            // A little larger: this only sorts out what is far from the ray.
+            if along < -b.radius || to.len2() - along * along > 1.01 * b.radius * b.radius + 1e-4 {
+                continue;
+            }
+            let Some(l) = self.list.get(b.light as usize) else { continue };
             let Some((radiance, at)) = l.hit(o, d, tmax) else { continue };
-            let pdf = from.map_or(0.0, |(p, n)| l.pdf(p, d, at) * self.share(i, p, n));
+            let pdf = from.map_or(0.0, |(p, c, worth)| l.pdf(p, d, at) * worth.chance(c, b.light as usize));
             found(radiance, pdf);
         }
     }
 
     /// Density of choosing the point `at` of a glowing surface; 0 when it is never chosen.
-    pub fn glow_pdf(&self, inst: u32, mat: u32, from: (V3, V3), at: V3, cos: f32) -> f32 {
+    pub fn glow_pdf(&self, inst: u32, mat: u32, (p, c, worth): (V3, Option<&Choice>, &Worth), at: V3, cos: f32) -> f32 {
         let Some(i) = self.glow.get(&(inst, mat & MATERIAL)) else { return 0.0 };
         let Some(l) = self.list.get(*i as usize) else { return 0.0 };
-        (at - from.0).len2() / (l.area * cos.abs().max(1e-6)) * self.share(*i as usize, from.0, from.1)
+        (at - p).len2() / (l.area * cos.abs().max(1e-6)) * worth.chance(c, *i as usize)
     }
 }
 
@@ -381,14 +409,100 @@ impl Light {
     }
 }
 
+/// A rectangle of glass: centre, half sides and normal.
+struct Pane {
+    center: V3,
+    u: V3,
+    /// The side that leads upwards, if one does.
+    v: V3,
+    n: V3,
+}
+
+impl Pane {
+    fn area(&self) -> f32 {
+        4.0 * self.u.len() * self.v.len()
+    }
+
+    /// The part in which the sky is seen from `p` rather than the ground: what is above it.
+    fn above(&self, p: V3) -> Option<(V3, V3)> {
+        let up = self.v.z;
+        if up < 0.2 * self.v.len() {
+            return Some((self.center, self.v));
+        }
+        let top = self.center.z + up;
+        let low = (self.center.z - up).max(p.z);
+        let k = (top - low) / (2.0 * up);
+        (k > 0.01).then(|| (self.center + self.v * (1.0 - k), self.v * k))
+    }
+
+    fn weight(&self, whole: bool, p: V3, n: V3) -> f32 {
+        let Some((center, v)) = (if whole { Some((self.center, self.v)) } else { self.above(p) }) else { return 0.0 };
+        let to = center - p;
+        // Not from the pane itself.
+        if to.dot(self.n).abs() < 0.03 {
+            return 0.0;
+        }
+        let area = 4.0 * self.u.len() * v.len();
+        let d = to.len().max(1e-4);
+        let spread = ((self.u.len2() + v.len2()).sqrt() / d).min(1.0);
+        let facing = to.dot(n) / d + spread;
+        if facing <= 0.0 {
+            return 0.0;
+        }
+        let seen = (to.dot(self.n).abs() / d).max(0.1 * spread) * area;
+        (seen / (d * d).max(area)) * facing.min(1.0)
+    }
+}
+
 /// Panes of glass towards which rooms look for the sky.
 #[derive(Default)]
 pub struct Portals {
-    list: Vec<Light>,
+    list: Vec<Pane>,
+    /// Light also comes from below the horizon.
+    whole: bool,
+}
+
+/// A pane with the open air behind it.
+pub struct Outlook(Pane);
+
+impl Outlook {
+    /// Whether a ray leaves the building through it before it has gone `far`.
+    pub fn crossed(&self, o: V3, d: V3, far: f32) -> bool {
+        let p = &self.0;
+        let toward = d.dot(p.n);
+        if toward < 1e-4 {
+            return false;
+        }
+        let t = (p.center - o).dot(p.n) / toward;
+        let q = o + d * t - p.center;
+        t > 0.0 && t < far + 0.02 && q.dot(p.u).abs() <= 1.01 * p.u.len2() && q.dot(p.v).abs() <= 1.01 * p.v.len2()
+    }
 }
 
 impl Portals {
-    pub fn new(accel: &Accel) -> Portals {
+    /// The windows in outer walls: panes that see far on one side and hardly on the other.
+    /// `free`: whether a ray meets nothing for so many metres.
+    pub fn outlooks(&self, free: impl Fn(V3, V3, f32) -> bool) -> Vec<Outlook> {
+        // Up to sixty degrees to the sides; to the ground, low, half and high, each as far as
+        // nothing in a room is.
+        const SIDES: [(f32, f32); 5] = [(1.0, 0.0), (0.87, -0.5), (0.94, 0.34), (0.5, 0.87), (0.5, -0.87)];
+        const UP: [(f32, f32, f32); 4] = [(0.98, -0.2, 12.0), (0.99, 0.14, 12.0), (0.9, 0.44, 5.0), (0.64, 0.77, 3.5)];
+        let count = |p: &Pane, n: V3| {
+            let flat = v3(n.x, n.y, 0.0).unit_or(v3(1.0, 0.0, 0.0));
+            let side = v3(-flat.y, flat.x, 0.0);
+            let rays = SIDES.iter().flat_map(|a| UP.iter().map(move |b| ((flat * a.0 + side * a.1) * b.0 + v3(0.0, 0.0, b.1), b.2)));
+            rays.filter(|(d, far)| free(p.center + n * 0.03, *d, *far)).count()
+        };
+        let outer = |p: &Pane| {
+            let (a, b) = (count(p, p.n), count(p, -p.n));
+            // Of twenty. (Through a room one may see out of another window.)
+            (a.max(b) >= 5 && a.min(b) * 2 <= a.max(b)).then(|| Outlook(Pane { n: if a > b { p.n } else { -p.n }, ..*p }))
+        };
+        self.list.iter().filter(|p| p.n.z.abs() < 0.9).filter_map(outer).collect()
+    }
+
+    /// `whole`: there is no ground, so light comes from below as well.
+    pub fn new(accel: &Accel, whole: bool) -> Portals {
         let mut list = Vec::new();
         for inst in &accel.instances {
             let mut parts: BTreeMap<u32, (V3, V3, f32)> = BTreeMap::new();
@@ -419,82 +533,74 @@ impl Portals {
                 if !(area > 1e-3 && area.is_finite()) || u.dot(v).abs() > 1e-3 * u.len() * v.len() {
                     continue;
                 }
-                list.push(Light {
-                    shape: Shape::Rect { u, v, n: n.unit_or(v3(0.0, 0.0, 1.0)) },
-                    center: inst.to_world.point(c),
-                    radius: (u.len2() + v.len2()).sqrt(),
-                    area,
-                    radiance: V3::ONE,
-                    power: area,
-                    cone: None,
-                });
+                let (u, v) = if u.z.abs() > v.z.abs() { (v, u) } else { (u, v) };
+                list.push(Pane { center: inst.to_world.point(c), u, v: if v.z < 0.0 { -v } else { v }, n: n.unit_or(v3(0.0, 0.0, 1.0)) });
             }
         }
-        Portals { list }
+        Portals { list, whole }
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
 
-    fn weight(l: &Light, p: V3, n: V3) -> f32 {
-        let Shape::Rect { n: ln, .. } = &l.shape else { return 0.0 };
-        let to = l.center - p;
-        // Not from the pane itself.
-        if to.dot(*ln).abs() < 0.03 {
-            return 0.0;
-        }
-        let d = to.len().max(1e-4);
-        let spread = (l.radius / d).min(1.0);
-        let facing = to.dot(n) / d + spread;
-        if facing <= 0.0 {
-            return 0.0;
-        }
-        let seen = (to.dot(*ln).abs() / d).max(0.1 * spread) * l.area;
-        (seen / (d * d).max(l.area)) * facing.min(1.0)
+    /// Work out how much light each pane may send to the surface at `p`, for a sky of radiance 1.
+    pub fn weigh(&self, p: V3, n: V3, c: Option<&Choice>, worth: &mut Worth) {
+        worth.weigh(c, self.list.len(), |i| self.list.get(i).map_or(0.0, |l| l.weight(self.whole, p, n)));
+    }
+
+    fn part(&self, l: &Pane, p: V3) -> Option<(V3, V3)> {
+        if self.whole { Some((l.center, l.v)) } else { l.above(p) }
     }
 
     /// A direction through one of the panes.
-    pub fn sample(&self, p: V3, n: V3, pick: f32, (u, v): (f32, f32)) -> Option<V3> {
-        let total: f32 = self.list.iter().map(|l| Self::weight(l, p, n)).sum();
-        let mut at = pick * total;
-        let mut chosen = None;
-        for l in &self.list {
-            let w = Self::weight(l, p, n);
-            if w > 0.0 {
-                chosen = Some(l);
-                if at < w {
-                    break;
-                }
-                at -= w;
-            }
-        }
-        let l = chosen?;
-        let Shape::Rect { u: a, v: b, .. } = &l.shape else { return None };
-        let to = l.center + *a * (2.0 * u - 1.0) + *b * (2.0 * v - 1.0) - p;
-        (to.len2() > 1e-8).then(|| to.unit_or(n))
+    pub fn sample(&self, p: V3, c: Option<&Choice>, worth: &Worth, pick: f32, uv: (f32, f32)) -> Option<V3> {
+        self.look(worth.pick(c, pick)?.0, p, uv)
     }
 
     /// Density of choosing direction `d`, over all panes it crosses.
-    pub fn pdf(&self, p: V3, n: V3, d: V3) -> f32 {
-        let (mut total, mut sum) = (0.0, 0.0);
-        for l in &self.list {
-            let w = Self::weight(l, p, n);
-            total += w;
-            if w <= 0.0 {
-                continue;
-            }
-            let Shape::Rect { u, v, n: ln } = &l.shape else { continue };
-            let cos = d.dot(*ln);
+    pub fn pdf(&self, p: V3, c: Option<&Choice>, worth: &Worth, d: V3) -> f32 {
+        let mut sum = 0.0;
+        for (i, l) in self.list.iter().enumerate() {
+            let cos = d.dot(l.n);
             if cos.abs() < 1e-6 {
                 continue;
             }
-            let t = (l.center - p).dot(*ln) / cos;
-            let r = p + d * t - l.center;
-            if t > 0.0 && r.dot(*u).abs() <= u.len2() && r.dot(*v).abs() <= v.len2() {
-                sum += w * t * t / (l.area * cos.abs());
+            let t = (l.center - p).dot(l.n) / cos;
+            if t <= 0.0 || (p + d * t - l.center).dot(l.u).abs() > l.u.len2() {
+                continue;
+            }
+            let Some((center, v)) = self.part(l, p) else { continue };
+            if (p + d * t - center).dot(v).abs() <= v.len2() {
+                sum += worth.chance(c, i) * t * t / (4.0 * l.u.len() * v.len() * cos.abs());
             }
         }
-        if total > 0.0 { sum / total } else { 0.0 }
+        sum
+    }
+
+    /// Which windows matter around `center`.
+    pub fn choice(&self, center: V3, half: f32, looks: impl FnMut(usize) -> f32) -> Choice {
+        let power: Vec<f32> = self
+            .list
+            .iter()
+            .map(|l| {
+                let d = ((l.center - center).len() - half).max(0.5 * half);
+                l.area() / (d * d).max(l.area())
+            })
+            .collect();
+        Choice::new(&power, looks)
+    }
+
+    /// Direction from `p` to a point of pane `i`, of its part before the sky.
+    pub fn look(&self, i: usize, p: V3, (u, v): (f32, f32)) -> Option<V3> {
+        let l = self.list.get(i)?;
+        let (center, b) = self.part(l, p)?;
+        let to = center + l.u * (2.0 * u - 1.0) + b * (2.0 * v - 1.0) - p;
+        let d = to.len();
+        (d > 1e-4).then(|| to * (1.0 / d))
     }
 }

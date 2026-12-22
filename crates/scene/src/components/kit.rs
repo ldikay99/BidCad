@@ -34,6 +34,31 @@ const SAME: f64 = 1e-9;
 pub const WARM: [f32; 3] = [1.0, 0.8, 0.58];
 pub const NEUTRAL: [f32; 3] = [1.0, 0.91, 0.79];
 
+/// What a lamp gives: watts of light, and its colour from warm (0) to neutral white (1).
+#[derive(Clone, Copy, Debug)]
+pub struct Glow {
+    pub power: f64,
+    pub white: f64,
+}
+
+impl Glow {
+    pub fn warm(power: f64) -> Glow {
+        Glow { power, white: 0.0 }
+    }
+    /// One of `n` equal bulbs.
+    pub fn share(self, n: f64) -> Glow {
+        Glow { power: self.power / n, ..self }
+    }
+    pub fn color(self) -> [f32; 3] {
+        let t = self.white.clamp(0.0, 1.0) as f32;
+        std::array::from_fn(|i| WARM[i] + (NEUTRAL[i] - WARM[i]) * t)
+    }
+    /// Of its bulb.
+    pub fn material(self) -> &'static str {
+        if self.white > 0.5 { "lamp.neutral" } else { "lamp.warm" }
+    }
+}
+
 pub fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }

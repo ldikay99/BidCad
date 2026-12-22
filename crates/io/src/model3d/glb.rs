@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{Scene, SceneCamera, SceneLight, SceneMesh};
 use serde_json::{Map, Value, json};
 
@@ -496,22 +496,28 @@ pub(super) fn aspect(s: &bidcad_doc::Scene3d) -> f64 {
 fn ground(scene: &Scene, materials: &mut Vec<Material3d>) -> SceneMesh {
     let s = &scene.settings;
     let material = materials.iter().position(|m| m.name.eq_ignore_ascii_case(s.ground_material.trim())).unwrap_or_else(|| {
-        let own = |name: &str| bidcad_scene::library::materials().into_iter().find(|m| m.name.eq_ignore_ascii_case(name.trim()));
-        materials.push(own(&s.ground_material).or_else(|| own("grass")).unwrap_or_default());
+        materials.push(Material3d { name: named(&s.ground_material, "ground").to_string(), ..bidcad_scene::ground::material(scene) });
         materials.len() - 1
     });
     let (lo, hi) = scene.bounds.unwrap_or((Vec3::ZERO, Vec3::ZERO));
     let c = (lo + hi) * 0.5;
     let half = (diagonal(scene) * 12.0).clamp(60.0, 1.0e5);
     let z = if s.ground_level.is_finite() { s.ground_level } else { 0.0 } - GROUND_GAP;
-    let corner = |u: f64, v: f64| to_f32(Vec3::new(c.x + u * half, c.y + v * half, z));
-    let positions = vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+    let reach = Vec2::new(half, half);
+    let (points, tris) = bidcad_scene::ground::plate(&scene.ground_openings, c.xy() - reach, c.xy() + reach);
+    let positions: Vec<[f32; 3]> = points.iter().map(|p| to_f32(p.to3(z))).collect();
+    let indices = tris.concat();
     SceneMesh {
         uvs: positions.iter().map(|p| [p[0], p[1]]).collect(),
-        normals: vec![[0.0, 0.0, 1.0]; 4],
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
         positions,
-        indices: vec![0, 1, 2, 0, 2, 3],
-        parts: vec![bidcad_scene::MeshPart { name: String::new(), start: 0, count: 6, material: u32::try_from(material).unwrap_or(u32::MAX) }],
+        parts: vec![bidcad_scene::MeshPart {
+            name: String::new(),
+            start: 0,
+            count: u32::try_from(indices.len()).unwrap_or(0),
+            material: u32::try_from(material).unwrap_or(u32::MAX),
+        }],
+        indices,
         edges: Vec::new(),
     }
 }

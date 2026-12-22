@@ -124,20 +124,6 @@ pub fn fresnel(cos: f32, eta: f32) -> f32 {
     (0.5 * a * a * (1.0 + b * b)).min(1.0)
 }
 
-/// The colour of a daylight-lit lawn, for a ground whose material is not in the scene.
-pub fn default_ground() -> Material3d {
-    Material3d {
-        name: "grass".into(),
-        color: [0.33, 0.45, 0.19],
-        color2: [0.22, 0.31, 0.11],
-        roughness: 0.9,
-        pattern: Pattern3d::Grass,
-        pattern_size: [2.0, 2.0],
-        bump: 1.0,
-        ..Material3d::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

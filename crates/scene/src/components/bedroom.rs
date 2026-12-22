@@ -2,7 +2,7 @@
 
 use super::build::Args;
 use super::fittings::{Pull, book_pile, fronts, legs, pillow, table_lamp};
-use super::kit::{Kit, Rng, count, mid, smooth, split, tr, v};
+use super::kit::{Glow, Kit, Rng, count, mid, smooth, split, tr, v};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
@@ -92,7 +92,7 @@ fn nightstand(a: &Args, k: &mut Kit) {
         k.block(mid(0.0, 0.1f64.min(w * 0.4)), [d - 0.004, d], mid(z + high * 0.28, 0.006), 0.001);
     }
     let r = 0.12f64.min(w * 0.3).min(d * 0.33);
-    table_lamp(k, -hw * 0.38, d * 0.4, h, 0.4, r, 4.0);
+    table_lamp(k, -hw * 0.38, d * 0.4, h, 0.4, r, Glow::warm(1.2));
     book_pile(k, hw * 0.48, d * 0.5, h, 2, (w * 0.3, d * 0.5), 0.028, &mut Rng::new(3.0));
 }
 

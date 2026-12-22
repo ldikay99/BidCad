@@ -13,6 +13,7 @@ const MENUS = [
   "Draw",
   "Dimension",
   "Modify",
+  "3D",
   "Window",
   "Help",
 ];

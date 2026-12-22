@@ -1,8 +1,8 @@
 //! Paths of light, followed from the camera.
 //!
-//! At every matte or glossy surface the sun, one lamp and, in rooms, one window are looked at
-//! directly, and one direction is followed further; what both ways find is weighted by how likely
-//! each was to find it. Window glass lets the direct looks through, so sunlight enters rooms
+//! At every matte or glossy surface the sun and a few lamps and windows are looked at directly,
+//! as many of each as they are likely to matter there, and one direction is followed further; what
+//! both ways find is weighted by how likely each was to find it. Window glass lets the direct looks through, so sunlight enters rooms
 //! without noise. Thick glass bends the followed paths, but its shadows are straight and tinted.
 
 use bidcad_geom::Vec3;
@@ -10,23 +10,34 @@ use bidcad_scene::Scene;
 use bidcad_scene::pattern::Sample as Surface;
 
 use crate::accel::{Accel, Hit, MATERIAL, PANE, Point, SEE_THROUGH, SHEET, Shadow, Stacks};
-use crate::bsdf::{Body, Bsdf, Look, visible_normal};
+use crate::bsdf::{Body, Bsdf, Look, cosine_direction, visible_normal};
 use crate::camera::reachable;
+use crate::cells::{Cell, Cells, RAYS, Worth};
+use crate::ground::Ground;
 use crate::lights::{Lights, Portals};
-use crate::material::{Mat, default_ground, fresnel};
+use crate::material::{Mat, fresnel};
 use crate::math::{Frame, V3, v3};
 use crate::sampler::Sampler;
 use crate::sky::{Sky, Sun};
-use crate::{Environment, Options};
+use crate::{Environment, LAMPS_BY_DAY, Lamps, Options};
 
 /// Surfaces a path may cross without scattering.
 const MAX_PASSES: u32 = 64;
 /// Microfacet roughness used at least after a matte surface: sharp caustics turn into soft ones.
 const CALM_ALPHA: f32 = 0.10;
-/// The ground lies this far below its level, so floors at the same height hide it.
-const GROUND_DROP: f64 = 0.003;
+/// Lamps and windows looked at in all from the first surface of a path, where nothing else gives
+/// light, and from each later one.
+const FIRST_LOOKS: f32 = 4.0;
+const LATER_LOOKS: f32 = 1.0;
+/// Most looks at one kind from one surface.
+const MOST_LOOKS: u32 = 4;
+/// Direct light below this share of the picture's brightness is looked for only now and then.
+const FAINT: f32 = 0.03;
 /// Distance at which the ground fades into the haze of the horizon, metres.
 const GROUND_HAZE: f32 = 900.0;
+
+/// Radiance of the sky from which on it is day.
+const DAY_SKY: f32 = 0.12;
 
 pub struct World {
     pub origin: Vec3,
@@ -34,9 +45,11 @@ pub struct World {
     mats: Vec<Mat>,
     lights: Lights,
     portals: Portals,
+    cells: Cells,
     sky: Sky,
-    /// Height and material.
-    ground: Option<(f32, u32)>,
+    /// Usual radiance of the sky above the horizon.
+    sky_level: f32,
+    ground: Option<Ground>,
     max_bounces: u32,
 }
 
@@ -52,18 +65,49 @@ pub struct Path {
 pub struct Limits {
     pub direct: f32,
     pub bounced: f32,
+    /// Usual brightness of the picture, 0 if it is not known yet.
+    pub level: f32,
 }
 
 impl Limits {
-    pub const NONE: Limits = Limits { direct: f32::MAX, bounced: f32::MAX };
+    pub const NONE: Limits = Limits { direct: f32::MAX, bounced: f32::MAX, level: 0.0 };
 }
 
 /// Where the last scattering happened, for weighing lights that are found by chance.
 #[derive(Clone, Copy)]
-struct From {
+struct From<'a> {
     p: V3,
-    n: V3,
     pdf: f32,
+    cell: Option<&'a Cell>,
+    /// How many looks at lamps and at windows are taken there, on average.
+    looks: (f32, f32),
+}
+
+/// Working memory of paths, kept from one to the next.
+pub struct Work {
+    stacks: Stacks,
+    /// What lamps and windows are worth where the path last scattered.
+    lamps: Worth,
+    windows: Worth,
+}
+
+impl Work {
+    pub fn new() -> Work {
+        Work { stacks: Stacks::new(), lamps: Worth::default(), windows: Worth::default() }
+    }
+}
+
+/// The surface that light is gathered for.
+struct Place<'a> {
+    bsdf: &'a Bsdf,
+    p: V3,
+    ng: V3,
+    n: V3,
+    frosted: bool,
+    bounced: bool,
+    /// What the path carries, and the brightness below which its light hardly matters.
+    through: V3,
+    faint: f32,
 }
 
 enum Found {
@@ -89,6 +133,10 @@ fn leave(p: V3, ng: V3, d: V3) -> V3 {
     p + ng * if ng.dot(d) >= 0.0 { e } else { -e }
 }
 
+fn local(p: Vec3) -> V3 {
+    v3(p.x as f32, p.y as f32, p.z as f32)
+}
+
 impl World {
     pub fn new(scene: &Scene, o: &Options) -> World {
         let origin = match scene.bounds {
@@ -96,38 +144,96 @@ impl World {
             _ => Vec3::ZERO,
         };
         let s = &scene.settings;
-        let mut mats: Vec<Mat> = scene.materials.iter().map(Mat::new).collect();
-        if mats.is_empty() {
-            mats.push(Mat::new(&bidcad_doc::Material3d::default()));
-        }
-        let accel = Accel::build(scene, &mats, origin);
         let (sky, sun) = match o.environment {
             Environment::Daylight => Sky::daylight(s),
             Environment::Uniform(c) => (Sky::uniform(V3::from(c.map(|x| if x.is_finite() { x.clamp(0.0, 1e6) } else { 0.0 }))), None),
         };
-        let ground = (s.ground && s.ground_level.is_finite()).then(|| {
-            let m = scene.materials.iter().position(|m| m.name == s.ground_material).unwrap_or_else(|| {
-                mats.push(Mat::new(&default_ground()));
-                mats.len() - 1
-            });
-            ((s.ground_level - GROUND_DROP - origin.z) as f32, m as u32)
-        });
-        let lights = Lights::new(scene, &accel, &mats, origin, sun);
+        let sky_level =
+            [v3(0.8, 0.0, 0.6), v3(-0.8, 0.0, 0.6), v3(0.0, 0.8, 0.6), v3(0.0, -0.8, 0.6)].map(|d| sky.radiance(d).lum()).iter().sum::<f32>() / 4.0;
+        let lamps = match (o.lamps, o.environment) {
+            (Lamps::Balanced, Environment::Daylight) => 1.0 - (1.0 - LAMPS_BY_DAY) * (sky_level / DAY_SKY).clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        let mut mats: Vec<Mat> = scene.materials.iter().map(Mat::new).collect();
+        if mats.is_empty() {
+            mats.push(Mat::new(&bidcad_doc::Material3d::default()));
+        }
+        for m in &mut mats {
+            m.emission = m.emission * lamps;
+        }
+        let accel = Accel::build(scene, &mats, origin);
+        mats.push(Mat::new(&bidcad_scene::ground::material(scene)));
+        let ground = Ground::new(scene, origin, mats.len() as u32 - 1);
+        let lights = Lights::new(scene, &accel, &mats, origin, sun, lamps);
         // At night there is nothing to look for in the windows.
-        let portals = if sky.radiance(v3(0.0, 0.0, 1.0)).lum() > 0.004 || lights.is_empty() { Portals::new(&accel) } else { Portals::default() };
-        World { origin, accel, mats, lights, portals, sky, ground, max_bounces: o.max_bounces.clamp(1, 64) }
+        let portals = if sky.radiance(v3(0.0, 0.0, 1.0)).lum() > 0.004 || lights.is_empty() {
+            Portals::new(&accel, ground.is_none())
+        } else {
+            Portals::default()
+        };
+        // With a single light there is nothing to choose.
+        let cells = match scene.bounds {
+            Some((a, b)) if (lights.len() > 1 || portals.len() > 1) && reachable(a) && reachable(b) => {
+                Cells::new(local(a - origin), local(b - origin))
+            }
+            _ => Cells::default(),
+        };
+        World { origin, accel, mats, lights, portals, cells, sky, sky_level, ground, max_bounces: o.max_bounces.clamp(1, 64) }
+    }
+
+    /// What the part of the scene around `p` sees of the lamps and windows.
+    fn cell(&self, p: V3) -> Option<&Cell> {
+        self.cells.at(p, |number, low| {
+            let mut st = Stacks::new();
+            let side = self.cells.side;
+            let center = low + V3::splat(side * 0.5);
+            let spots: Vec<(V3, (f32, f32), f32)> = (0..RAYS)
+                .map(|k| {
+                    let mut s = Sampler::new(number, 0x51ed, k, 0);
+                    let (a, b) = s.pair();
+                    (low + v3(a, b, s.one()) * side, s.pair(), s.one())
+                })
+                .collect();
+            let half = side * 0.87;
+            let lamps = self.lights.choice(center, half, |i| {
+                let mut seen = 0.0;
+                for (p, uv, pick) in &spots {
+                    if let Some(w) = self.lights.look(i, *p, *pick, *uv) {
+                        let rule = Shadow { skip_emissive: true, solid_blocks: false };
+                        seen += self.visible(&mut st, *p, w.dir, w.dist * 0.999_9 - 1e-4, rule).lum().min(1.0);
+                    }
+                }
+                seen / RAYS as f32
+            });
+            let mut sees = |p: V3, d: V3| {
+                let rule = Shadow { skip_emissive: false, solid_blocks: true };
+                self.visible(&mut st, p, d, f32::INFINITY, rule).lum().min(1.0) / RAYS as f32
+            };
+            let windows =
+                self.portals.choice(center, half, |i| spots.iter().filter_map(|(p, uv, _)| Some(sees(*p, self.portals.look(i, *p, *uv)?))).sum());
+            let open = spots.iter().map(|(p, uv, _)| sees(*p, cosine_direction(uv.0, uv.1))).sum();
+            let sunny = self.lights.suns.first().map_or(0.0, |sun| spots.iter().map(|(p, ..)| sees(*p, sun.dir)).sum());
+            Cell { lamps, windows, open, sunny }
+        })
+    }
+
+    /// Whether there is something above a point: a room, or a deep porch.
+    pub fn covered(&self, p: Vec3) -> bool {
+        let up = v3(0.0, 0.0, 1.0);
+        self.accel.closest(&mut Stacks::new(), local(p - self.origin), up, 12.0).is_some()
+    }
+
+    /// The windows of the building.
+    pub fn outlooks(&self) -> Vec<crate::lights::Outlook> {
+        self.portals.outlooks(|p, d, far| self.accel.closest(&mut Stacks::new(), p, d, far).is_none())
     }
 
     fn find(&self, st: &mut Stacks, o: V3, d: V3) -> Found {
         let hit = self.accel.closest(st, o, d, f32::INFINITY);
-        if let Some((z, _)) = self.ground
-            && d.z < -1e-6
-            && o.z > z
+        if let Some(t) = self.ground.as_ref().and_then(|g| g.hit(o, d))
+            && hit.is_none_or(|h| t < h.t)
         {
-            let t = (z - o.z) / d.z;
-            if hit.is_none_or(|h| t < h.t) {
-                return Found::Ground(t);
-            }
+            return Found::Ground(t);
         }
         hit.map_or(Found::Nothing, Found::Mesh)
     }
@@ -166,58 +272,105 @@ impl World {
     }
 
     fn visible(&self, st: &mut Stacks, o: V3, d: V3, tmax: f32, rule: Shadow) -> V3 {
-        if let Some((z, _)) = self.ground
-            && d.z < 0.0
-            && o.z > z
-            && (z - o.z) / d.z < tmax
-        {
+        if self.ground.as_ref().and_then(|g| g.hit(o, d)).is_some_and(|t| t < tmax) {
             return V3::ZERO;
         }
         self.accel.transmittance(st, &self.mats, o, d, tmax, rule)
     }
 
-    /// Light that reaches a surface straight from the sun, a lamp and the sky behind a window.
-    fn direct(&self, st: &mut Stacks, b: &Bsdf, pt: &Point, n: V3, frosted: bool, bounced: bool, s: &mut Sampler, mut add: impl FnMut(V3)) {
-        let useful = |d: V3| frosted || d.dot(pt.ng) > 0.0;
+    /// Light that reaches a surface straight from the sun, lamps and the sky behind windows.
+    /// Returns where the path goes on from; the density of its direction is still to be set.
+    fn direct(&self, work: &mut Work, at: &Place, s: &mut Sampler, mut add: impl FnMut(V3)) -> From<'_> {
+        let Work { stacks, lamps, windows } = work;
+        let &Place { bsdf, p, n, .. } = at;
+        // Looking at what adds little is left to chance, and counts for more when done.
+        let mut look = |s: &mut Sampler, d: V3, dist: f32, rule: Shadow, light: V3| {
+            let light = at.through * light;
+            let most = light.max_part();
+            let mut k = 1.0;
+            if most <= 0.0 || !(at.frosted || d.dot(at.ng) > 0.0) {
+                return;
+            }
+            if most < at.faint {
+                if s.loose() * at.faint >= most {
+                    return;
+                }
+                k = at.faint / most;
+            }
+            add(light * self.visible(stacks, leave(p, at.ng, d), d, dist, rule) * k);
+        };
         for sun in &self.lights.suns {
             let d = sun.sample(s.pair());
-            let (f, pdf) = b.eval(d);
-            if f.is_black() || !useful(d) {
-                continue;
-            }
-            let k = weigh(sun.pdf(), pdf) / sun.pdf();
-            let seen = self.visible(st, leave(pt.p, pt.ng, d), d, f32::INFINITY, Shadow::default());
-            add(f * sun.radiance() * seen * k);
+            let (f, pdf) = bsdf.eval(d);
+            look(s, d, f32::INFINITY, Shadow::default(), f * sun.radiance() * (weigh(sun.pdf(), pdf) / sun.pdf()));
         }
-        // Bounced light looks at a lamp or at a window, not at both.
-        let both = !self.lights.is_empty() && !self.portals.is_empty() && bounced;
-        let (lamp, window, k) = if both { if s.one() < 0.5 { (true, false, 2.0) } else { (false, true, 2.0) } } else { (true, true, 1.0) };
-        if lamp && !self.lights.is_empty() {
-            let (pick, uv) = (s.one(), s.pair());
-            // A frosted plate is lit from behind too: choose as if it faced the lamp.
-            let toward = if frosted { V3::ZERO } else { n };
-            if let Some(w) = self.lights.sample(pt.p, toward, pick, uv) {
-                let (f, pdf) = b.eval(w.dir);
-                if !f.is_black() && useful(w.dir) {
-                    let o = leave(pt.p, pt.ng, w.dir);
-                    let seen = self.visible(st, o, w.dir, w.dist * 0.999_9 - 1e-4, Shadow { skip_emissive: true, solid_blocks: false });
-                    add(f * w.radiance * seen * (k * weigh(w.pdf, pdf) / w.pdf));
+        let cell = self.cell(p);
+        // A frosted plate is lit from behind too: choose as if it faced the lamp.
+        let toward = if at.frosted { V3::ZERO } else { n };
+        let (some_lamps, some_windows) = (!self.lights.is_empty(), !self.portals.is_empty());
+        if some_lamps {
+            self.lights.weigh(p, toward, cell.map(|c| &c.lamps), lamps);
+        }
+        if some_windows {
+            self.portals.weigh(p, toward, cell.map(|c| &c.windows), windows);
+        }
+        // How many of each: by the light they are likely to bring, compared with the open sky and
+        // the sun, which are found without them.
+        let l = if some_lamps { lamps.total() } else { 0.0 };
+        let w = if some_windows { windows.total() * self.sky_level } else { 0.0 };
+        let (open, sunny) = match cell {
+            Some(c) => (c.open, c.sunny),
+            None if self.cells.is_empty() => (0.0, 0.0),
+            None => (1.0, 1.0),
+        };
+        let sun = self.lights.suns.first().map_or(0.0, |s| s.irradiance.lum() * s.dir.dot(n).max(0.0));
+        let all = l + w + 0.5 * (open * self.sky_level * std::f32::consts::PI + sunny * sun);
+        let in_all = if at.bounced { LATER_LOOKS } else { FIRST_LOOKS };
+        let count = |some: bool, part: f32| {
+            if !some {
+                return 0.0;
+            }
+            let share = if all > 0.0 { part / all } else { 0.5 };
+            (share * in_all).clamp(0.1, MOST_LOOKS as f32)
+        };
+        let looks = (count(some_lamps, l), count(some_windows, w));
+        // A fraction is the chance of one more.
+        let whole = |s: &mut Sampler, x: f32| ((x + s.one()) as u32).min(MOST_LOOKS);
+        if some_lamps {
+            let (many, first) = (whole(s, looks.0), s.one());
+            for k in 0..many {
+                // One look in each equal part of the choice.
+                let pick = (k as f32 + first) / many as f32;
+                let Some(w) = self.lights.sample(p, cell.map(|c| &c.lamps), lamps, pick, s.pair()) else { continue };
+                let (f, pdf) = bsdf.eval(w.dir);
+                let density = w.pdf * looks.0;
+                let rule = Shadow { skip_emissive: true, solid_blocks: false };
+                look(s, w.dir, w.dist * 0.999_9 - 1e-4, rule, f * w.radiance * (weigh(density, pdf) / density));
+            }
+            if !at.bounced {
+                s.skip(MOST_LOOKS - many);
+            }
+        }
+        if some_windows {
+            let (many, first) = (whole(s, looks.1), s.one());
+            for k in 0..many {
+                let pick = (k as f32 + first) / many as f32;
+                let Some(d) = self.portals.sample(p, cell.map(|c| &c.windows), windows, pick, s.pair()) else { continue };
+                let (f, pdf) = bsdf.eval(d);
+                if f.is_black() {
+                    continue;
+                }
+                let density = self.portals.pdf(p, cell.map(|c| &c.windows), windows, d) * looks.1;
+                if density > 1e-6 {
+                    let rule = Shadow { skip_emissive: false, solid_blocks: true };
+                    look(s, d, f32::INFINITY, rule, f * self.sky.radiance(d) * (weigh(density, pdf) / density));
                 }
             }
-        }
-        if window && !self.portals.is_empty() {
-            let (pick, uv) = (s.one(), s.pair());
-            let toward = if frosted { V3::ZERO } else { n };
-            if let Some(d) = self.portals.sample(pt.p, toward, pick, uv) {
-                let (f, pdf) = b.eval(d);
-                let p = self.portals.pdf(pt.p, toward, d);
-                if !f.is_black() && useful(d) && p > 1e-6 {
-                    let light = self.sky.radiance(d);
-                    let seen = self.visible(st, leave(pt.p, pt.ng, d), d, f32::INFINITY, Shadow { skip_emissive: false, solid_blocks: true });
-                    add(f * light * seen * (k * weigh(p, pdf) / p));
-                }
+            if !at.bounced {
+                s.skip(MOST_LOOKS - many);
             }
         }
+        From { p, pdf: 0.0, cell, looks }
     }
 
     fn sun_disc(&self, s: &Sun, d: V3, from: Option<From>, matte: bool) -> V3 {
@@ -232,10 +385,9 @@ impl World {
         }
     }
 
-    pub fn path(&self, mut o: V3, mut d: V3, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
+    pub fn path(&self, work: &mut Work, mut o: V3, mut d: V3, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
         let mut out = Path { color: V3::ZERO, albedo: V3::ONE, normal: V3::ZERO, depth: 0.0 };
         let mut guided = false;
-        let mut st = Stacks::new();
         let mut through = V3::ONE;
         let mut light = V3::ZERO;
         let mut from: Option<From> = None;
@@ -252,16 +404,16 @@ impl World {
             }
         };
         while o.is_finite() && d.is_finite() {
-            let found = self.find(&mut st, o, d);
+            let found = self.find(&mut work.stacks, o, d);
             let dist = match &found {
                 Found::Mesh(h) => h.t,
                 Found::Ground(t) => *t,
                 Found::Nothing => f32::INFINITY,
             };
             if !camera && !self.lights.is_empty() && !(bent && matte) {
-                let known = from.map(|f| (f.p, f.n));
+                let known = from.map(|f| (f.p, f.cell.map(|c| &c.lamps), &work.lamps));
                 self.lights.crossed(o, d, dist, known, |c, pdf| {
-                    let w = from.map_or(1.0, |f| weigh(f.pdf, pdf));
+                    let w = from.map_or(1.0, |f| weigh(f.pdf, pdf * f.looks.0));
                     add(&mut light, through * c * w, bounces > 1);
                 });
             }
@@ -273,7 +425,9 @@ impl World {
             let (pt, haze) = match found {
                 Found::Nothing => {
                     let w = match from {
-                        Some(f) if !self.portals.is_empty() => weigh(f.pdf, self.portals.pdf(f.p, f.n, d)),
+                        Some(f) if !self.portals.is_empty() => {
+                            weigh(f.pdf, self.portals.pdf(f.p, f.cell.map(|c| &c.windows), &work.windows, d) * f.looks.1)
+                        }
                         _ => 1.0,
                     };
                     let mut c = self.sky.radiance(d) * w;
@@ -290,7 +444,7 @@ impl World {
                     None => break,
                 },
                 Found::Ground(t) => {
-                    let m = self.ground.map_or(0, |g| g.1);
+                    let m = self.ground.as_ref().map_or(0, |g| g.mat);
                     (self.ground_point(o, d, t, m), 1.0 - bidcad_scene::pattern::det::exp(-t / GROUND_HAZE))
                 }
             };
@@ -312,7 +466,10 @@ impl World {
             }
             if !m.emission.is_black() {
                 let w = match from {
-                    Some(f) => weigh(f.pdf, self.lights.glow_pdf(pt.inst, pt.mat, (f.p, f.n), pt.p, pt.ng.dot(d))),
+                    Some(f) => {
+                        let known = (f.p, f.cell.map(|c| &c.lamps), &work.lamps);
+                        weigh(f.pdf, self.lights.glow_pdf(pt.inst, pt.mat, known, pt.p, pt.ng.dot(d)) * f.looks.0)
+                    }
                     None if bent && matte => 0.0,
                     None => 1.0,
                 };
@@ -414,8 +571,9 @@ impl World {
                     min_alpha: if matte { CALM_ALPHA } else { 0.0 },
                 });
                 guide(&mut out, &mut guided, b.albedo);
-                let here = Point { ng, ..pt };
-                self.direct(&mut st, &b, &here, n, frosted, bounces > 0, s, |c| add(&mut light, through * c, bounces > 0));
+                let faint = limits.level * FAINT;
+                let here = Place { bsdf: &b, p: pt.p, ng, n, frosted, bounced: bounces > 0, through, faint };
+                let left = self.direct(work, &here, s, |c| add(&mut light, c, bounces > 0));
                 if bounces >= self.max_bounces {
                     break;
                 }
@@ -425,7 +583,7 @@ impl World {
                 }
                 through *= w.weight;
                 d = w.wi.unit_or(n);
-                from = Some(From { p: pt.p, n: if frosted { V3::ZERO } else { n }, pdf: w.pdf });
+                from = Some(From { pdf: w.pdf, ..left });
                 matte |= w.wide;
                 (camera, bent) = (false, false);
             }

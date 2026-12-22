@@ -6,13 +6,13 @@
 use std::sync::Arc;
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Pattern3d, Scene3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 
 use crate::Error;
 
 const MAGIC: [u8; 4] = *b"BCRS";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 const CATEGORIES: [Category3d; 29] = [
     Category3d::Generic,
@@ -164,6 +164,11 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
     [t.width, t.height, t.samples].into_iter().for_each(|v| w.u32(v));
     if let Some((a, b)) = s.bounds {
         w.f64s(&[a.x, a.y, a.z, b.x, b.y, b.z]);
+    }
+    w.count(s.ground_openings.len());
+    for o in &s.ground_openings {
+        w.count(o.len());
+        o.iter().for_each(|p| w.f64s(&[p.x, p.y]));
     }
     w.0
 }
@@ -322,8 +327,9 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     } else {
         None
     };
+    let ground_openings = r.list(4, |r| r.list(16, |r| r.f64s().map(|[x, y]| Vec2::new(x, y))))?;
     if r.0.is_empty() {
-        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, problems: Vec::new() })
+        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, ground_openings, problems: Vec::new() })
     } else {
         Err(Error::Bytes("extra data after the scene"))
     }

@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use bidcad_doc::{LightKind, Material3d, Pattern3d, Scene3d};
-use bidcad_geom::Mat4;
+use bidcad_doc::{Category3d, LightKind, Material3d, Pattern3d, Scene3d};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_raytrace::{Image, Options, interior_camera, look_at, render, scene_to_bytes};
-use bidcad_scene::Scene;
+use bidcad_scene::{Scene, SceneCamera};
 
 use crate::util::*;
 
@@ -236,8 +236,8 @@ fn at(i: &Image, x: f32, y: f32) -> [f32; 3] {
     sum
 }
 
-/// Pixels that stand out from all their neighbours.
-fn specks(i: &Image) -> usize {
+/// Pixels that stand out from all their neighbours by more than `by`.
+fn specks(i: &Image, by: i32) -> usize {
     let l = |x: u32, y: u32| {
         let p = ((y * i.width + x) * 4) as usize;
         i.rgba[p..p + 3].iter().map(|c| i32::from(*c)).sum::<i32>() / 3
@@ -248,7 +248,7 @@ fn specks(i: &Image) -> usize {
             let around = [(0, 1), (2, 1), (1, 0), (1, 2), (0, 0), (2, 2), (0, 2), (2, 0)].map(|(a, b)| l(x + a - 1, y + b - 1));
             let (lo, hi) = (around.iter().min().unwrap(), around.iter().max().unwrap());
             let c = l(x, y);
-            n += usize::from(c > hi + 40 || c < lo - 40);
+            n += usize::from(c > hi + by || c < lo - by);
         }
     }
     n
@@ -259,7 +259,7 @@ fn a_room_is_bright_and_clean_by_day_and_by_lamplight() {
     for (name, s) in [("day", room(true, false)), ("lamps", room(false, true))] {
         let o = Options { width: 160, height: 90, samples: 32, threads: 2, ..Options::default() };
         let i = render(Arc::new(s), o, &|_| true).unwrap();
-        assert!(specks(&i) < 8, "{name}: {} specks", specks(&i));
+        assert!(specks(&i, 40) < 8, "{name}: {} specks", specks(&i, 40));
         let ceiling = at(&i, 0.6, 0.0);
         assert!(ceiling.iter().all(|c| *c > 95.0), "{name}: the ceiling is lit: {ceiling:?}");
         let dark = i.rgba.chunks(4).filter(|p| p[..3].iter().all(|c| *c < 12)).count();
@@ -267,4 +267,120 @@ fn a_room_is_bright_and_clean_by_day_and_by_lamplight() {
         let mean = i.rgba.chunks(4).map(|p| f64::from(p[1])).sum::<f64>() / f64::from(160 * 90);
         assert!((80.0..190.0).contains(&mean), "{name}: mean {mean}");
     }
+}
+
+/// Every joint of a room is a pixel that belongs to two surfaces, which no neighbour resembles.
+#[test]
+fn joints_between_walls_and_ceiling_have_no_dots() {
+    let mut b = Build::dark();
+    let white = b.paint([0.85, 0.85, 0.84], 0.9);
+    let floor = b.paint([0.5, 0.36, 0.24], 0.6);
+    b.cuboid(v(0.0, 0.0, -0.1), v(4.0, 4.0, 0.0), floor);
+    b.cuboid(v(0.0, 0.0, 2.6), v(4.0, 4.0, 2.7), white);
+    for (lo, hi) in [((-0.1, 0.0), (0.0, 4.0)), ((4.0, 0.0), (4.1, 4.0)), ((0.0, -0.1), (4.0, 0.0)), ((0.0, 4.0), (4.0, 4.1))] {
+        b.cuboid(v(lo.0, lo.1, 0.0), v(hi.0, hi.1, 2.6), white);
+    }
+    b.light(LightKind::Point, shift(1.2, 1.6, 2.1), 20.0, [0.05, 0.05]);
+    b.light(LightKind::Point, shift(3.2, 0.5, 0.6), 6.0, [0.05, 0.05]);
+    let camera = look_at("Corner", v(0.5, 0.4, 1.5), v(3.1, 3.9, 1.5), 1.5);
+    let o = Options { width: 240, height: 150, samples: 24, threads: 2, camera: Some(camera), ..Options::default() };
+    let i = render(Arc::new(b.scene), o, &|_| true).unwrap();
+    assert!(specks(&i, 6) < 2, "{} dots", specks(&i, 6));
+}
+
+/// The lamps of a room do not decide what colour the garden behind its window has.
+#[test]
+fn a_view_through_a_window_keeps_its_own_colours() {
+    let mut b = Build::default();
+    let white = b.paint([0.85; 3], 0.9);
+    let grey = b.paint([0.6; 3], 0.9);
+    let glass = b.material(Material3d { color: [1.0; 3], transmission: 1.0, roughness: 0.0, ..Material3d::default() });
+    b.cuboid(v(0.0, 0.0, -0.1), v(4.0, 4.0, 0.0), white);
+    b.cuboid(v(-0.1, -0.1, 2.6), v(4.1, 4.1, 2.7), white);
+    for (lo, hi) in [((-0.1, 0.0), (0.0, 4.0)), ((4.0, 0.0), (4.1, 4.0)), ((0.0, -0.1), (4.0, 0.0))] {
+        b.cuboid(v(lo.0, lo.1, 0.0), v(hi.0, hi.1, 2.6), white);
+    }
+    // The north wall around a window, and a wall in the garden behind it.
+    for (x0, x1, z0, z1) in [(0.0, 1.2, 0.0, 2.6), (2.8, 4.0, 0.0, 2.6), (1.2, 2.8, 0.0, 0.8), (1.2, 2.8, 2.2, 2.6)] {
+        b.cuboid(v(x0, 4.0, z0), v(x1, 4.1, z1), white);
+    }
+    b.cuboid(v(1.2, 4.04, 0.8), v(2.8, 4.06, 2.2), glass);
+    b.cuboid(v(-6.0, 12.0, 0.0), v(10.0, 12.2, 9.0), grey);
+    b.light(LightKind::Point, shift(2.0, 1.5, 2.2), 30.0, [0.05, 0.05]);
+    if let Some(l) = b.scene.lights.last_mut() {
+        l.color = [1.0, 0.62, 0.3];
+    }
+    let camera = look_at("Room", v(2.0, 0.5, 1.5), v(2.0, 4.0, 1.5), 1.4);
+    let o = Options { width: 120, height: 75, samples: 24, threads: 2, camera: Some(camera), ..Options::default() };
+    let s = Arc::new(b.scene);
+    let warmth = |i: &Image, x: f32, y: f32| {
+        let c = at(i, x, y);
+        c[0] / c[2]
+    };
+    let plain = render(s.clone(), Options { white_balance: 0.0, ..o.clone() }, &|_| true).unwrap();
+    let done = render(s, o, &|_| true).unwrap();
+    assert!(warmth(&plain, 0.1, 0.5) > 1.4, "{}", warmth(&plain, 0.1, 0.5));
+    assert!((1.0..1.2).contains(&warmth(&done, 0.1, 0.5)), "the wall is nearly white: {:?}", at(&done, 0.1, 0.5));
+    assert!((0.9..1.1).contains(&warmth(&done, 0.5, 0.45)), "the garden wall is grey: {:?}", at(&done, 0.5, 0.45));
+    assert!(at(&done, 0.5, 0.45)[1] < 250.0, "and not burnt out: {:?}", at(&done, 0.5, 0.45));
+}
+
+#[test]
+fn a_pool_below_the_ground_is_seen_and_lit() {
+    let picture = |open: bool| {
+        let mut b = Build::default();
+        b.scene.settings.ground_level = 0.0;
+        b.scene.settings.ground_material = "lawn".into();
+        b.scene.materials.push(Material3d { name: "Lawn".into(), color: [0.1, 0.5, 0.1], roughness: 1.0, ..Material3d::default() });
+        let blue = b.paint([0.1, 0.2, 0.8], 0.9);
+        b.cuboid(v(-2.0, -2.0, -1.3), v(2.0, 2.0, -1.2), blue);
+        for (lo, hi) in [((-2.1, -2.0), (-2.0, 2.0)), ((2.0, -2.0), (2.1, 2.0)), ((-2.0, -2.1), (2.0, -2.0)), ((-2.0, 2.0), (2.0, 2.1))] {
+            b.cuboid(v(lo.0, lo.1, -1.3), v(hi.0, hi.1, -0.01), blue);
+        }
+        if open {
+            b.scene.ground_openings = vec![[(-2.05, -2.05), (2.05, -2.05), (2.05, 2.05), (-2.05, 2.05)].map(|(x, y)| Vec2::new(x, y)).to_vec()];
+        }
+        let camera = look_at("Above", v(0.0, -0.01, 9.0), v(0.0, 0.0, 0.0), 1.1);
+        let o = Options { width: 80, height: 60, samples: 16, threads: 2, camera: Some(camera), ..Options::from_scene(&b.scene) };
+        render(Arc::new(b.scene), o, &|_| true).unwrap()
+    };
+    let (shut, open) = (picture(false), picture(true));
+    let (lawn, water, edge) = (at(&shut, 0.5, 0.5), at(&open, 0.5, 0.5), at(&open, 0.05, 0.5));
+    assert!(lawn[1] > lawn[2] * 1.3, "{lawn:?}");
+    assert!(edge[1] > edge[2] * 1.3, "the ground around stays: {edge:?}");
+    assert!(water[2] > water[1] * 1.3 && water[2] > 90.0, "{water:?}");
+}
+
+/// A tree in the garden is no ceiling, a pendant lamp is something to stay clear of.
+#[test]
+fn the_view_of_a_room_is_from_inside_and_past_the_lamps() {
+    let at = |c: &SceneCamera| Vec3::new(c.transform.m[0][3], c.transform.m[1][3], c.transform.m[2][3]);
+    let mut b = Build::default();
+    let white = b.paint([0.8; 3], 0.9);
+    let put = |b: &mut Build, lo, hi, c| {
+        b.cuboid(lo, hi, white);
+        b.scene.nodes.last_mut().unwrap().category = c;
+    };
+    // A garden with a crown six metres across, wider than the room of the small house beside it.
+    put(&mut b, v(-14.0, -7.0, -0.1), v(-1.0, 7.0, 0.0), Category3d::Floor);
+    put(&mut b, v(-13.0, -6.0, 2.6), v(-2.0, 6.0, 5.0), Category3d::Vegetation);
+    assert!(interior_camera(&b.scene).is_none(), "under a tree is not in a room");
+    put(&mut b, v(0.0, 0.0, -0.1), v(5.0, 4.0, 0.0), Category3d::Floor);
+    put(&mut b, v(0.0, 0.0, 2.6), v(5.0, 4.0, 2.7), Category3d::Ceiling);
+    for (lo, hi) in [((-0.1, 0.0), (0.0, 4.0)), ((5.0, 0.0), (5.1, 4.0)), ((0.0, -0.1), (5.0, 0.0)), ((0.0, 4.0), (5.0, 4.1))] {
+        put(&mut b, v(lo.0, lo.1, 0.0), v(hi.0, hi.1, 2.6), Category3d::Wall);
+    }
+    let inside = |c: &SceneCamera| (0.0..5.0).contains(&at(c).x) && (0.0..4.0).contains(&at(c).y);
+    let free = interior_camera(&b.scene).unwrap();
+    assert!(inside(&free), "{:?}", at(&free));
+    // Hang a lamp just above eye height a step in front of the view it chose.
+    let (eye, m) = (at(&free), free.transform.m);
+    let ahead = Vec3::new(-m[0][2], -m[1][2], 0.0);
+    let lamp = eye + ahead * 0.9;
+    put(&mut b, v(lamp.x - 0.2, lamp.y - 0.2, 1.6), v(lamp.x + 0.2, lamp.y + 0.2, 1.85), Category3d::Lighting);
+    let clear = interior_camera(&b.scene).unwrap();
+    assert!(inside(&clear), "{:?}", at(&clear));
+    let (to, m) = (lamp - at(&clear), clear.transform.m);
+    let (along, dist) = (to.x * -m[0][2] + to.y * -m[1][2], to.xy().len());
+    assert!(along < dist * 0.8 || dist > 2.0, "the lamp hangs in front of the lens: {dist} m away");
 }

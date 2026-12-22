@@ -13,9 +13,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use bidcad_engine::cmd::{Render3d, Shot, set_render3d};
-use bidcad_engine::doc::{Category3d, Drawing};
-use bidcad_engine::geom::{Mat4, Vec3};
-use bidcad_scene::{Scene, SceneMesh};
+use bidcad_engine::doc::Drawing;
 
 /// What one picture may cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,30 +156,6 @@ fn check(what: &Render3d, l: &RenderLimits) -> Result<(), String> {
     Ok(())
 }
 
-/// Height above which a plant is a tree rather than something that stands in a room, metres.
-const TREE_HEIGHT: f64 = 2.0;
-
-/// The scene a place to stand in a room is looked for in: without terrain, vehicles and trees,
-/// whose foliage would pass for a ceiling and put the camera in the garden.
-fn without_outdoors(scene: &Scene) -> Scene {
-    let tall = |mesh: &SceneMesh, transform: &Mat4| {
-        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-        for p in &mesh.positions {
-            let [x, y, z] = p.map(f64::from);
-            let z = transform.apply(Vec3::new(x, y, z)).z;
-            (low, high) = (low.min(z), high.max(z));
-        }
-        high - low > TREE_HEIGHT
-    };
-    let mut indoors = scene.clone();
-    indoors.nodes.retain(|n| match n.category {
-        Category3d::Site | Category3d::Vehicle => false,
-        Category3d::Vegetation => scene.meshes.get(n.mesh as usize).is_some_and(|m| !tall(m, &n.transform)),
-        _ => true,
-    });
-    indoors
-}
-
 /// The hook of `render3d`.
 fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
     let limits = limits();
@@ -196,7 +170,7 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
     let camera = match &what.shot {
         Shot::Active => bidcad_raytrace::active_camera(&scene, aspect),
         Shot::Exterior => bidcad_raytrace::exterior_camera(&scene, aspect),
-        Shot::Interior => bidcad_raytrace::interior_camera(&without_outdoors(&scene))
+        Shot::Interior => bidcad_raytrace::interior_camera(&scene)
             .ok_or("There is no roofed room to stand in: give the building a ceiling or a roof, or use the view exterior or a camera.")?,
         Shot::Camera(c) => c.clone(),
     };
@@ -259,25 +233,6 @@ mod tests {
         assert!(ask(4000, 100, 1).unwrap_err().contains("2048"));
         assert!(ask(2048, 2048, 1).unwrap_err().contains("2.1 million"));
         assert!(ask(64, 64, 257).unwrap_err().contains("at most 256"));
-    }
-
-    #[test]
-    fn trees_are_not_taken_for_a_ceiling() {
-        let mut s = bidcad_engine::Session::new();
-        s.execute("new", &serde_json::json!({"metric": true})).unwrap();
-        let document = serde_json::json!({"units": "m", "furniture": [
-            {"id": "tree", "component": "tree", "center": [1, 1]},
-            {"id": "pot", "component": "plant.indoor", "center": [3, 1]},
-            {"id": "sofa", "component": "sofa", "center": [5, 1]}
-        ]});
-        let r = s.execute("model3d.apply", &serde_json::json!({"document": document})).unwrap();
-        assert_eq!(r["ok"], true, "{r}");
-        let scene = bidcad_scene::build(s.doc().unwrap(), &bidcad_scene::BuildOptions::default());
-        let indoors = without_outdoors(&scene);
-        let count = |scene: &Scene, c: Category3d| scene.nodes.iter().filter(|n| n.category == c).count();
-        assert!(count(&indoors, Category3d::Vegetation) < count(&scene, Category3d::Vegetation));
-        assert!(count(&indoors, Category3d::Vegetation) > 0, "the plant of the room stays");
-        assert_eq!(count(&indoors, Category3d::Furniture), count(&scene, Category3d::Furniture));
     }
 
     #[test]

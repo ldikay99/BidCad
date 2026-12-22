@@ -4,7 +4,7 @@ use bidcad_doc::{Arc, Block, Common, Entity, EntityKind, Handle, Insert, Layer, 
 use bidcad_geom::{PolyVertex, Vec2, Vec3};
 use serde_json::{Value, json};
 
-use crate::model3d::{Rig, at, close, text};
+use crate::model3d::{Rig, at, text};
 
 /// Draws in metres into a drawing of any unit.
 struct Pen<'a> {
@@ -133,8 +133,11 @@ fn a_plan_becomes_a_house_in_one_step() {
         let of = |f: &dyn Fn(&Shape3d) -> bool| list.iter().filter(|(_, m)| f(&m.shape)).count();
         assert!(of(&|s| matches!(s, Shape3d::Wall { .. })) >= 2);
         assert!(of(&|s| matches!(s, Shape3d::Component { id, .. } if id == "bed.double")) == 1, "{v:#}");
-        let tall = list.iter().filter_map(|(_, m)| if let Shape3d::Wall { height, .. } = &m.shape { Some(*height) } else { None });
-        close(tall.fold(0.0, f64::max), 2.7 * u);
+        // Walls inside end at the ceiling; those of the facade go on to the edge of the flat roof.
+        let tall: Vec<f64> =
+            list.iter().filter_map(|(_, m)| if let Shape3d::Wall { height, .. } = &m.shape { Some(*height) } else { None }).collect();
+        let of_height = |h: f64| tall.iter().filter(|t| (**t - h * u).abs() < 1e-6 * u).count();
+        assert_eq!((of_height(2.7), of_height(3.35)), (1, 4), "{units} {tall:?}");
         // The plan is still there, on its layers; the model has its own, in colour.
         let d = r.0.doc().unwrap();
         assert_eq!(d.model.iter().count(), flat + made);

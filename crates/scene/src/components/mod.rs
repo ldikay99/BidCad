@@ -54,8 +54,8 @@ pub use build::{Built, BuiltLight, BuiltPart, build};
 
 /// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
 /// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are
-/// lengths in metres; the others are counts, watts of light, seeds, or 1 for yes (`sink`,
-/// `mirror`).
+/// lengths in metres; the others are counts, watts of light, how white it is (0
+/// warm, 1 neutral), seeds, or 1 for yes (`sink`, `mirror`).
 pub type Param = (&'static str, f64);
 
 /// One entry of the catalogue.
@@ -171,16 +171,16 @@ static CATALOGUE: &[Component] = &[
     c("smoke.alarm", "Smoke and CO alarm", Category3d::Electrical, "services", &[("w", 0.13), ("d", 0.13), ("h", 0.04)]),
     c("shelf.steel", "Steel shelving", Category3d::Furniture, "services", &[("w", 1.0), ("d", 0.45), ("h", 1.9)]),
     // Lamps (they give light)
-    c("lamp.downlight", "Recessed downlight", Category3d::Lighting, "lamps", &[("w", 0.1), ("d", 0.1), ("h", 0.03), ("power", 8.0)]),
-    c("lamp.pendant", "Pendant lamp", Category3d::Lighting, "lamps", &[("w", 0.3), ("d", 0.3), ("h", 1.2), ("power", 10.0)]),
-    c("lamp.chandelier", "Chandelier", Category3d::Lighting, "lamps", &[("w", 0.8), ("d", 0.8), ("h", 1.0), ("power", 30.0)]),
-    c("lamp.floor", "Floor lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 0.4), ("h", 1.6), ("power", 9.0)]),
-    c("lamp.table", "Table lamp", Category3d::Lighting, "lamps", &[("w", 0.26), ("d", 0.26), ("h", 0.45), ("power", 6.0)]),
-    c("lamp.wall", "Wall lamp", Category3d::Lighting, "lamps", &[("w", 0.12), ("d", 0.15), ("h", 0.25), ("power", 8.0)]),
-    c("lamp.wall.outdoor", "Outdoor wall lamp", Category3d::Lighting, "lamps", &[("w", 0.1), ("d", 0.12), ("h", 0.25), ("power", 8.0)]),
-    c("lamp.linear", "Linear light", Category3d::Lighting, "lamps", &[("w", 1.2), ("d", 0.08), ("h", 0.06), ("power", 20.0)]),
-    c("lamp.ceiling", "Ceiling lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 0.4), ("h", 0.1), ("power", 18.0)]),
-    c("lamp.street", "Street lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 1.2), ("h", 5.0), ("power", 60.0)]),
+    c("lamp.downlight", "Recessed downlight", Category3d::Lighting, "lamps", &[("w", 0.1), ("d", 0.1), ("h", 0.03), ("power", 4.0), ("white", 0.0)]),
+    c("lamp.pendant", "Pendant lamp", Category3d::Lighting, "lamps", &[("w", 0.3), ("d", 0.3), ("h", 1.2), ("power", 5.0), ("white", 0.0)]),
+    c("lamp.chandelier", "Chandelier", Category3d::Lighting, "lamps", &[("w", 0.8), ("d", 0.8), ("h", 1.0), ("power", 15.0), ("white", 0.0)]),
+    c("lamp.floor", "Floor lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 0.4), ("h", 1.6), ("power", 3.0), ("white", 0.0)]),
+    c("lamp.table", "Table lamp", Category3d::Lighting, "lamps", &[("w", 0.26), ("d", 0.26), ("h", 0.45), ("power", 2.0), ("white", 0.0)]),
+    c("lamp.wall", "Wall lamp", Category3d::Lighting, "lamps", &[("w", 0.12), ("d", 0.15), ("h", 0.25), ("power", 2.5), ("white", 0.0)]),
+    c("lamp.wall.outdoor", "Outdoor wall lamp", Category3d::Lighting, "lamps", &[("w", 0.1), ("d", 0.12), ("h", 0.25), ("power", 3.0), ("white", 0.0)]),
+    c("lamp.linear", "Linear light", Category3d::Lighting, "lamps", &[("w", 1.2), ("d", 0.08), ("h", 0.06), ("power", 10.0), ("white", 1.0)]),
+    c("lamp.ceiling", "Ceiling lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 0.4), ("h", 0.1), ("power", 10.0), ("white", 0.0)]),
+    c("lamp.street", "Street lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 1.2), ("h", 5.0), ("power", 20.0), ("white", 1.0)]),
     // Decoration
     c("rug", "Rug", Category3d::Decoration, "decoration", &[("w", 2.0), ("d", 3.0), ("h", 0.015)]),
     c("curtain", "Curtains", Category3d::Decoration, "decoration", &[("w", 2.4), ("d", 0.12), ("h", 2.5)]),

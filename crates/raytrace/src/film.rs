@@ -151,6 +151,36 @@ impl Film {
         Ok(())
     }
 
+    /// How uncertain the tones of a part of the image still are: 1 is the whole way from black to
+    /// white. The worst of small blocks counts, so that a noisy corner is not lost in a calm wall.
+    pub(crate) fn noise(&self, t: &Tile) -> f32 {
+        const BLOCK: usize = 8;
+        let (x0, y0, w) = (t.x as usize, t.y as usize, self.width as usize);
+        let mut worst = 0f64;
+        for y in (0..t.height as usize).step_by(BLOCK) {
+            for x in (0..t.width as usize).step_by(BLOCK) {
+                let (mut sum, mut count) = (0.0, 0.0);
+                for py in y0 + y..(y0 + y + BLOCK).min(y0 + t.height as usize) {
+                    for px in x0 + x..(x0 + x + BLOCK).min(x0 + t.width as usize) {
+                        let i = py * w + px;
+                        let (Some(s), Some(c)) = (self.sums.get(i * SUMS..(i + 1) * SUMS), self.counts.get(i)) else { return f32::MAX };
+                        if c[0] < 2 {
+                            return f32::MAX;
+                        }
+                        let n = f64::from(c[0]);
+                        let mean = (0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]) / n;
+                        // Of the mean; and as much as the tone x / (1 + x) changes with it.
+                        let variance = (s[3] / n - mean * mean).max(0.0) / (n - 1.0);
+                        sum += variance / (1.0 + mean).powi(4);
+                        count += 1.0;
+                    }
+                }
+                worst = worst.max(sum / f64::max(count, 1.0));
+            }
+        }
+        worst.sqrt() as f32
+    }
+
     /// Fewest samples any pixel has.
     pub fn samples(&self) -> u32 {
         self.counts.iter().map(|c| c[0]).min().unwrap_or(0)

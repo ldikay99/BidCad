@@ -104,7 +104,9 @@ async function start(options: { selection?: string[]; current?: JsonValue } = {}
   return { ...view, engine };
 }
 
-const commands = (engine: Awaited<ReturnType<typeof start>>["engine"]) => paramsOf(engine, "cmd.execute");
+// Without the missing-fonts check, a read that runs by itself a moment after a drawing opens.
+const commands = (engine: Awaited<ReturnType<typeof start>>["engine"]) =>
+  (paramsOf(engine, "cmd.execute") as { id: string }[]).filter((c) => c.id !== "fonts");
 
 const layerRow = (name: string) => {
   const found = document.querySelector<HTMLElement>(`[role="row"][data-layer="${name}"]`);
@@ -253,6 +255,10 @@ describe("Properties palette colour field", () => {
   const field = () =>
     within(screen.getByRole("region", { name: "Properties" })).getByRole("button", { name: /^Color: / });
 
+  // A selection is also asked for its 3D properties: reads, which change nothing.
+  const changes = (engine: Parameters<typeof commands>[0]) =>
+    commands(engine).filter((c) => !/^(model3d\.|level$)/.test(c.id));
+
   it("with a selection: opens the picker, offers ByLayer and ByBlock and sends one properties.set", async () => {
     const { engine } = await start({ selection: ["101"] });
     await waitFor(() => expect(field().getAttribute("aria-label")).toBe("Color: ByLayer"));
@@ -263,7 +269,7 @@ describe("Properties palette colour field", () => {
     );
     expect(within(popover).getByRole("button", { name: "ByBlock" })).toBeTruthy();
     await userEvent.click(within(popover).getByRole("gridcell", { name: "Index 1, Red" }));
-    await waitFor(() => expect(commands(engine)).toEqual([{ id: "properties.set", params: { color: "1" } }]));
+    await waitFor(() => expect(changes(engine)).toEqual([{ id: "properties.set", params: { color: "1" } }]));
   });
 
   it("with a selection: ByBlock is sent by name and Escape sends nothing", async () => {
@@ -273,12 +279,12 @@ describe("Properties palette colour field", () => {
     let popover = await screen.findByRole("dialog", { name: "Color" });
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(popover.isConnected).toBe(false));
-    expect(commands(engine)).toEqual([]);
+    expect(changes(engine)).toEqual([]);
     await userEvent.click(field());
     popover = await screen.findByRole("dialog", { name: "Color" });
     await userEvent.click(within(popover).getByRole("button", { name: "ByBlock" }));
     await waitFor(() =>
-      expect(commands(engine)).toEqual([{ id: "properties.set", params: { color: "ByBlock" } }]),
+      expect(changes(engine)).toEqual([{ id: "properties.set", params: { color: "ByBlock" } }]),
     );
   });
 

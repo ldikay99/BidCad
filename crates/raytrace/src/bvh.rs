@@ -3,6 +3,8 @@
 
 use crate::math::{V3, v3};
 
+/// In a padded [`Bvh::order`]: nothing.
+pub const GAP: u32 = u32::MAX;
 const BINS: usize = 16;
 /// Below this depth boxes are split in halves, so the tree never gets deeper than the walk's stack.
 const SAH_DEPTH: usize = 32;
@@ -64,8 +66,8 @@ struct Node {
 /// Up to four children, by axis so that a processor can test them at once.
 #[derive(Clone, Copy, Debug)]
 struct Wide {
-    lo: [[f32; 4]; 3],
-    hi: [[f32; 4]; 3],
+    /// Per axis: the lower sides, then the upper sides.
+    sides: [[[f32; 4]; 2]; 3],
     child: [u32; 4],
     count: [u32; 4],
 }
@@ -123,12 +125,28 @@ impl Bvh {
         Bvh { nodes: fold(&nodes), order }
     }
 
+    /// Let every leaf begin at a multiple of four, filling up with [`GAP`].
+    pub fn padded(mut self) -> Bvh {
+        let mut order = Vec::with_capacity(self.order.len() * 2);
+        for n in &mut self.nodes {
+            for (child, count) in n.child.iter_mut().zip(n.count) {
+                if count > 0 {
+                    let from = *child as usize;
+                    *child = order.len() as u32;
+                    order.extend(self.order.iter().skip(from).take(count as usize));
+                    order.resize(order.len().next_multiple_of(4), GAP);
+                }
+            }
+        }
+        self.order = order;
+        self
+    }
+
     /// Visit the leaves the ray may touch before `tmax`, nearest first. `leaf` gets a range of
     /// `order`, may shorten `tmax`, and returns true to stop.
     #[inline]
     pub fn walk(&self, stack: &mut Stack, o: V3, d: V3, tmax: &mut f32, mut leaf: impl FnMut(usize, usize, &mut f32) -> bool) -> bool {
-        let inv = d.map(|x| 1.0 / if x.abs() < 1e-20 { 1e-20f32.copysign(x) } else { x });
-        let ray: ([f32; 3], [f32; 3]) = (o.into(), inv.into());
+        let ray = Ray::new(o, d);
         let stack = &mut stack.0;
         let mut sp = 0;
         let mut at = 0usize;
@@ -181,20 +199,68 @@ impl Bvh {
             }
         }
     }
+
+    /// Like [`Bvh::walk`] in no particular order, for rays that only ask whether something is in
+    /// the way.
+    #[inline]
+    pub fn any(&self, stack: &mut Stack, o: V3, d: V3, tmax: f32, mut leaf: impl FnMut(usize, usize) -> bool) -> bool {
+        let ray = Ray::new(o, d);
+        let stack = &mut stack.0;
+        let mut sp = 0;
+        let mut at = 0usize;
+        loop {
+            let n = &self.nodes[at];
+            let near = n.enter(&ray, tmax);
+            for (i, near) in near.into_iter().enumerate() {
+                if near < f32::INFINITY {
+                    let (child, count) = (n.child[i], n.count[i]);
+                    if count > 0 {
+                        if leaf(child as usize, child as usize + count as usize) {
+                            return true;
+                        }
+                    } else if sp < STACK && child != 0 {
+                        stack[sp].0 = child;
+                        sp += 1;
+                    }
+                }
+            }
+            if sp == 0 {
+                return false;
+            }
+            sp -= 1;
+            at = stack[sp].0 as usize;
+        }
+    }
 }
 
-const NOTHING: Wide = Wide { lo: [[f32::INFINITY; 4]; 3], hi: [[f32::INFINITY; 4]; 3], child: [0; 4], count: [0; 4] };
+/// A ray made ready for boxes.
+struct Ray {
+    o: [f32; 3],
+    inv: [f32; 3],
+    /// Per axis: which side of a box is entered first.
+    first: [usize; 3],
+}
+
+impl Ray {
+    #[inline(always)]
+    fn new(o: V3, d: V3) -> Ray {
+        let inv: [f32; 3] = d.map(|x| 1.0 / if x.abs() < 1e-20 { 1e-20f32.copysign(x) } else { x }).into();
+        Ray { o: o.into(), inv, first: inv.map(|x| usize::from(x < 0.0)) }
+    }
+}
+
+const NOTHING: Wide = Wide { sides: [[[f32::INFINITY; 4]; 2]; 3], child: [0; 4], count: [0; 4] };
 
 impl Wide {
     /// Where the ray enters each box, infinity where it does not.
     #[inline(always)]
-    fn enter(&self, (o, inv): &([f32; 3], [f32; 3]), tmax: f32) -> [f32; 4] {
+    fn enter(&self, r: &Ray, tmax: f32) -> [f32; 4] {
         let (mut near, mut far) = ([0f32; 4], [tmax; 4]);
         for a in 0..3 {
-            let (lo, hi, o, inv) = (&self.lo[a], &self.hi[a], o[a], inv[a]);
+            let (o, inv, first) = (r.o[a], r.inv[a], r.first[a] & 1);
+            let (x, y) = (&self.sides[a][first], &self.sides[a][first ^ 1]);
             for i in 0..4 {
-                let (x, y) = ((lo[i] - o) * inv, (hi[i] - o) * inv);
-                let (x, y) = if x < y { (x, y) } else { (y, x) };
+                let (x, y) = ((x[i] - o) * inv, (y[i] - o) * inv);
                 near[i] = if x > near[i] { x } else { near[i] };
                 far[i] = if y < far[i] { y } else { far[i] };
             }
@@ -227,7 +293,7 @@ fn fold(pairs: &[Node]) -> Vec<Wide> {
         let mut w = NOTHING;
         for (i, (lo, hi, child, count)) in have.into_iter().take(4).enumerate() {
             for (a, (l, h)) in <[f32; 3]>::from(lo).into_iter().zip(<[f32; 3]>::from(hi)).enumerate() {
-                (w.lo[a][i], w.hi[a][i]) = (l, h);
+                (w.sides[a][0][i], w.sides[a][1][i]) = (l, h);
             }
             (w.child[i], w.count[i]) = (child, count);
             if count == 0 {

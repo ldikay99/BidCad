@@ -29,6 +29,13 @@ pub(super) struct Region {
     overhead: bool,
 }
 
+impl Region {
+    /// What a view of the garden is made for.
+    pub fn shown_from_outside(&self) -> bool {
+        !self.overhead && matches!(self.kind, RoomKind::Pool | RoomKind::Terrace)
+    }
+}
+
 /// Closed outlines outside the walls that are labelled or drawn on a site layer.
 pub(super) fn regions(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<Region> {
     let mut list: Vec<(f64, Vec<Vec2>, u32, LayerRole)> = Vec::new();

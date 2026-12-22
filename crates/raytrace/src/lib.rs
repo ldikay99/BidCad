@@ -21,12 +21,15 @@
 #![forbid(unsafe_code)]
 
 mod accel;
+mod balance;
 mod bsdf;
 mod bvh;
 mod bytes;
 mod camera;
+mod cells;
 mod denoise;
 mod film;
+mod ground;
 mod lights;
 mod material;
 mod math;
@@ -75,6 +78,20 @@ pub enum Exposure {
     Fixed,
 }
 
+/// How bright lamps and glowing surfaces are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lamps {
+    /// As a photographer sets them: by day dimmed to [`LAMPS_BY_DAY`] of their watts, so that the
+    /// light of the windows still shapes the room; from dusk on in full.
+    #[default]
+    Balanced,
+    /// Always their watts.
+    Exact,
+}
+
+/// Share of their light that [`Lamps::Balanced`] leaves the lamps under a bright sky.
+pub const LAMPS_BY_DAY: f32 = 0.4;
+
 /// What surrounds the scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Environment {
@@ -98,7 +115,16 @@ pub struct Options {
     pub camera: Option<SceneCamera>,
     pub exposure: Exposure,
     pub environment: Environment,
+    pub lamps: Lamps,
+    /// White balance: the share of the light's colour that is taken away, 0 (none) to 1 (white
+    /// walls are exactly white). Outdoors much less of it is used. Measured from the picture.
+    pub white_balance: f32,
+    /// Bring the brightness of what is seen through windows closer to that of the room, keeping
+    /// its contrast. Never with a fixed exposure.
+    pub even_light: bool,
     pub denoise: bool,
+    /// Take no more samples where the picture is already clean: see [`Renderer::needed`].
+    pub adaptive: bool,
     /// Limit what a single path may add, against bright specks; costs a little energy.
     pub clamp: bool,
     /// Cores that [`render`] uses on native targets.

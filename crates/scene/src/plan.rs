@@ -58,9 +58,11 @@ mod lights;
 mod openings;
 mod orient;
 mod poly;
+mod rims;
 mod services;
 mod site;
 mod symbols;
+mod views;
 mod walls;
 mod words;
 

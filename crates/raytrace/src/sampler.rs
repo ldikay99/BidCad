@@ -48,11 +48,12 @@ pub struct Sampler {
     seed: u32,
     index: u32,
     dim: u32,
+    loose: u32,
 }
 
 impl Sampler {
     pub fn new(x: u32, y: u32, index: u32, seed: u32) -> Sampler {
-        Sampler { seed: combine(combine(mix(seed ^ 0x5bf0_3635), x), y), index, dim: 0 }
+        Sampler { seed: combine(combine(mix(seed ^ 0x5bf0_3635), x), y), index, dim: 0, loose: 0 }
     }
 
     /// A point of the unit square.
@@ -69,6 +70,19 @@ impl Sampler {
     #[inline]
     pub fn one(&mut self) -> f32 {
         self.pair().0
+    }
+
+    /// A number that is not spread evenly over the samples, for decisions of little weight.
+    #[inline]
+    pub fn loose(&mut self) -> f32 {
+        self.loose += 1;
+        unit(combine(combine(self.seed ^ 0x3c6e_f372, self.index), self.loose))
+    }
+
+    /// Leave out the next `n` numbers.
+    #[inline]
+    pub fn skip(&mut self, n: u32) {
+        self.dim += n;
     }
 }
 

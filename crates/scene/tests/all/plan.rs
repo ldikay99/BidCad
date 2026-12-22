@@ -591,13 +591,15 @@ fn a_house_in_four_units() {
         let r = p.run();
         is_the_house(&p, &r, ENGLISH, KINDS, 1e-6);
         assert!(near(r.report.metres_per_unit * p.k, 1.0, 1e-9));
-        // One camera outside and one in each main room, inside its room.
+        // Two cameras outside (the glass is on the sides away from the door) and one in each main room, inside its room.
         let cameras: Vec<&PlanObject> = r.objects.iter().filter(|o| matches!(o.model.shape, Shape3d::Camera { .. })).collect();
-        assert_eq!(cameras.len(), 7, "{:?}", cameras.iter().map(|c| &c.model.name).collect::<Vec<_>>());
-        for c in cameras.iter().skip(1) {
+        let names: Vec<&str> = cameras.iter().map(|c| c.model.name.as_str()).collect();
+        assert_eq!((names.len(), names[0], names[1]), (8, "Camera exterior", "Camera garden"), "{names:?}");
+        for c in cameras.iter().skip(2) {
             let e = at(c, Vec2::ZERO) / p.k;
-            assert!(e.x > 0.4 && e.x < 11.6 && e.y > 0.4 && e.y < 7.6);
-            assert!(near(c.model.origin().z / p.k, 1.6, 1e-9));
+            assert!(e.x > 0.25 && e.x < 11.75 && e.y > 0.25 && e.y < 7.75, "{e:?}");
+            assert!((1.19..=1.61).contains(&(c.model.origin().z / p.k)));
+            assert!(view(&r, &c.model.name, p.k).1.z.abs() < 1e-9, "verticals stay vertical");
         }
         let e = at(cameras[0], Vec2::ZERO) / p.k;
         assert!(e.x < -2.0, "the entrance is in the west wall: {e:?}");
@@ -1107,6 +1109,230 @@ fn roofs() {
     assert_eq!(count(RoofChoice::Flat { parapet: 0.4 }), 2);
     assert_eq!(count(RoofChoice::Gable { angle: 0.5, overhang: 0.4 }), 3);
     assert_eq!(count(RoofChoice::Hip { angle: 0.5, overhang: 0.4 }), 1);
+}
+
+/// Where a camera of the result stands (metres), which way it looks and how wide (tangent of half).
+fn view(r: &PlanResult, name: &str, k: f64) -> (Vec3, Vec3, f64) {
+    let c = r.objects.iter().find(|o| o.model.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let Shape3d::Camera { fov, .. } = c.model.shape else { panic!("{name} is no camera") };
+    let look = c.model.placement.apply(Vec3::new(0.0, 0.0, -1.0)) - c.model.origin();
+    (c.model.origin() * (1.0 / k), look.normalized(), (fov / 2.0).tan())
+}
+
+/// How far from the middle of the picture a place is: 1 at its left and right edges.
+fn aside(v: &(Vec3, Vec3, f64), p: Vec2) -> f64 {
+    let (d, u) = (p - v.0.xy(), v.1.xy().normalized());
+    if d.dot(u) <= 0.0 { f64::INFINITY } else { (d.cross(u) / (d.dot(u) * v.2)).abs() }
+}
+
+#[test]
+fn cameras_show_what_is_in_the_room() {
+    // A narrow bathroom with everything along one wall, and a door in a corner.
+    let mut p = Pen::new(4);
+    let (w, d) = (2.7, 1.6);
+    p.rect("WALLS", v(-0.2, -0.2), v(w + 0.2, d + 0.2));
+    p.rect("WALLS", v(0.0, 0.0), v(w, d));
+    p.text("NOTES", v(w / 2.0, 0.3), 0.15, "Bathroom");
+    p.block("WC-01", vec![boxed(v(-0.2, 0.0), v(0.2, 0.18)), EntityKind::Circle(Circle { center: Vec3::new(0.0, 0.42, 0.0), radius: 0.2 })]);
+    p.block("SHOWER", vec![boxed(v(-0.45, 0.0), v(0.45, 0.9))]);
+    p.block("LAVATORY", vec![boxed(v(-0.3, 0.0), v(0.3, 0.45))]);
+    let turned = std::f64::consts::PI;
+    for (name, x) in [("WC-01", 1.3), ("SHOWER", 0.5), ("LAVATORY", 2.2)] {
+        p.insert("PLUMB", name, v(x, d), turned, v(1.0, 1.0), &[]);
+    }
+    let r = p.run();
+    let c = view(&r, "Camera Bathroom", p.k);
+    assert!(c.1.z.abs() < 1e-9 && c.0.x > 0.05 && c.0.x < w - 0.05 && c.0.y > 0.05 && c.0.y < d - 0.05, "{c:?}");
+    for (x, y) in [(1.3, d - 0.3), (0.5, d - 0.45), (2.2, d - 0.22)] {
+        assert!(
+            aside(&c, v(x, y)) < 1.0,
+            "the thing at {x} is outside the picture of {c:?}: {:?}",
+            components(&r, "").iter().map(|o| (&o.model.shape, stands(o))).collect::<Vec<_>>()
+        );
+    }
+    assert!(c.2 > 40f64.to_radians().tan(), "a small room needs a wide lens");
+
+    // A bedroom: the bed is seen whole, and the camera is not in the wardrobe.
+    let mut p = Pen::new(4);
+    room(&mut p, 4.0, 3.6, "Bedroom");
+    p.block("BED", vec![boxed(v(-0.8, 0.0), v(0.8, 2.0)), boxed(v(-0.7, 0.1), v(-0.05, 0.5)), boxed(v(0.05, 0.1), v(0.7, 0.5))]);
+    p.insert("FURN", "BED", v(2.0, 0.0), 0.0, v(1.0, 1.0), &[]);
+    p.block("WARDROBE", vec![boxed(v(-1.0, 0.0), v(1.0, 0.6))]);
+    p.insert("FURN", "WARDROBE", v(1.2, 3.6), turned, v(1.0, 1.0), &[]);
+    let r = p.run();
+    let c = view(&r, "Camera Bedroom", p.k);
+    assert!(!(c.0.x < 2.2 && c.0.y > 3.0) && !(c.0.x > 1.2 && c.0.x < 2.8 && c.0.y < 2.0), "{c:?}");
+    for q in [v(1.2, 0.0), v(2.8, 0.0), v(1.2, 2.0), v(2.8, 2.0)] {
+        assert!(aside(&c, q) < 1.0, "{q:?} is outside the picture of {c:?}");
+    }
+}
+
+#[test]
+fn outside_views_show_the_house_over_the_garden_wall() {
+    let mut p = Pen::new(4);
+    p.rect("WALLS", v(-0.2, -0.2), v(10.2, 8.2));
+    p.rect("WALLS", v(0.0, 0.0), v(10.0, 8.0));
+    p.text("NOTES", v(5.0, 4.0), 0.2, "Living");
+    // A door in the south, a terrace and a pool in the north, a wall around everything.
+    p.arc("DOORS", v(4.0, 0.0), 1.0, 0.0, std::f64::consts::FRAC_PI_2);
+    p.line("DOORS", v(4.0, 0.0), v(4.0, 1.0));
+    p.rect("TERRACE", v(1.0, 8.2), v(9.0, 11.0));
+    p.text("NOTES", v(5.0, 9.5), 0.2, "TERRACE");
+    p.rect("POOL", v(2.0, 12.0), v(8.0, 15.0));
+    for (a, b) in [(v(-6.0, -6.0), v(16.0, -5.8)), (v(-6.0, 20.0), v(16.0, 20.2)), (v(-6.0, -5.8), v(-5.8, 20.0)), (v(15.8, -5.8), v(16.0, 20.0))] {
+        p.rect("SITE", a, b);
+    }
+    let r = p.run();
+    let k = p.k;
+    let mut sides = Vec::new();
+    for name in ["Camera exterior", "Camera garden"] {
+        let c = view(&r, name, k);
+        for q in [v(-0.2, -0.2), v(10.2, -0.2), v(10.2, 8.2), v(-0.2, 8.2)] {
+            assert!(aside(&c, q) < 1.0, "{name}: {q:?} is outside the picture of {c:?}");
+        }
+        let inside = c.0.x > -5.8 && c.0.x < 15.8 && c.0.y > -5.8 && c.0.y < 20.0;
+        assert!(inside || c.0.z > 1.65 + 0.3, "{name} looks at the garden wall: {c:?}");
+        sides.push(c.0.y);
+    }
+    assert!(sides[1] > 8.2 && sides[0] < sides[1], "{sides:?}");
+}
+
+/// The outline of a plate as placed, and its height span.
+fn plate(o: &PlanObject) -> (Vec<Vec2>, [f64; 2]) {
+    let Shape3d::Slab { profile, thickness } = &o.model.shape else { panic!("{} is no slab", o.model.name) };
+    let top = o.model.origin().z;
+    (profile.outer.iter().map(|p| at(o, p.p)).collect(), [top - thickness, top])
+}
+
+/// Whether a wall stands over `p` and reaches from its foot to `z`.
+fn wall_at(r: &PlanResult, p: Vec2, z: f64) -> bool {
+    r.objects.iter().filter(|o| o.model.name.starts_with("Wall") || o.model.name.starts_with("Parapet")).any(|o| {
+        let Shape3d::Wall { path, closed, thickness, height, .. } = &o.model.shape else { return false };
+        let foot = o.model.origin().z;
+        let mut line: Vec<Vec2> = path.iter().map(|q| at(o, q.p)).collect();
+        if *closed {
+            line.push(line[0]);
+        }
+        let inside = line.windows(2).any(|w| {
+            let (d, l) = ((w[1] - w[0]).normalized(), w[0].dist(w[1]));
+            let s = (p - w[0]).dot(d);
+            // (Rings have mitred corners: their pieces reach a little further.)
+            let more = if *closed { thickness / 2.0 } else { 0.0 };
+            s > -more && s < l + more && d.cross(p - w[0]).abs() < thickness / 2.0
+        });
+        inside && z >= foot && z < foot + height
+    })
+}
+
+#[test]
+fn outer_walls_run_up_around_the_roof() {
+    // An L: the wall between its arms goes on inside as the wall between two rooms.
+    let mut p = Pen::new(4);
+    let ring = [v(0.0, 0.0), v(9.0, 0.0), v(9.0, 4.0), v(5.0, 4.0), v(5.0, 8.0), v(0.0, 8.0)];
+    p.poly("WALLS", &ring, true, 0.0);
+    p.rect("WALLS", v(0.2, 0.2), v(8.8, 3.8));
+    p.rect("WALLS", v(0.2, 4.0), v(4.8, 7.8));
+    p.text("NOTES", v(4.0, 2.0), 0.2, "Living");
+    p.text("NOTES", v(2.5, 6.0), 0.2, "Bedroom");
+    let o = PlanOptions::default();
+    let r = p.run();
+    let k = p.k;
+    let named = |n: &str| r.objects.iter().filter(|o| o.model.name.starts_with(n)).collect::<Vec<_>>();
+    let [roof] = named("Roof slab")[..] else { panic!("{:?}", r.report.counts) };
+    let (edge, [low, top]) = plate(roof);
+    let parapet = (o.wall_height + o.slab_thickness + 0.4) * k;
+    assert!(near(low / k, o.wall_height, 1e-9) && near(top / k, o.wall_height + o.slab_thickness, 1e-9));
+    // All around: the facade is wall from the ground to the parapet, and the slab ends behind it.
+    let n = ring.len();
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let into = (b - a).normalized().perp();
+        for s in 0..=40 {
+            let q = a.lerp(b, 0.004 + 0.992 * f64::from(s) / 40.0) + into * 0.03;
+            let q = v(q.x.clamp(0.03, 8.97), q.y.clamp(0.03, 7.97)) * k;
+            for z in [0.5 * o.wall_height * k, (low + top) / 2.0, parapet - 1.0] {
+                assert!(wall_at(&r, q, z), "no wall at {q:?}, {z}");
+            }
+            assert!(!wall_at(&r, q, parapet + 1.0));
+            assert!(!bidcad_geom::point_in_polygon(&edge, q), "the slab reaches into the wall at {q:?}");
+        }
+    }
+    // Where the slab is, no wall reaches into it, and it covers everything between them.
+    for i in 0..60 {
+        for j in 0..60 {
+            let q = v(9.0 * (f64::from(i) + 0.43) / 60.0, 8.0 * (f64::from(j) + 0.43) / 60.0);
+            if !bidcad_geom::point_in_polygon(&ring, q) {
+                continue;
+            }
+            let (slab, wall) = (bidcad_geom::point_in_polygon(&edge, q * k), wall_at(&r, q * k, (low + top) / 2.0));
+            assert!(slab != wall, "at {q:?} slab {slab}, wall {wall}");
+        }
+    }
+    assert_eq!((named("Coping").len(), named("Parapet").len()), (1, 0));
+    // The wall inside ends at the ceiling.
+    assert!(!wall_at(&r, v(2.0, 3.9) * k, (low + top) / 2.0) && wall_at(&r, v(2.0, 3.9) * k, 0.5 * low));
+}
+
+#[test]
+fn the_edge_of_a_round_house_is_wall_too() {
+    let mut p = Pen::new(4);
+    for r in [3.0, 2.8] {
+        p.circle("WALLS", v(3.0, 3.0), r);
+    }
+    p.text("NOTES", v(3.0, 3.0), 0.2, "Hall");
+    let r = p.run();
+    let z = (PlanOptions::default().wall_height + 0.1) * p.k;
+    if !r.report.rooms.is_empty() {
+        for i in 0..24 {
+            let q = v(3.0, 3.0) + Vec2::from_angle(f64::from(i) * 0.26) * 2.93;
+            let slab = r.objects.iter().filter(|o| o.model.name == "Roof slab").any(|o| bidcad_geom::point_in_polygon(&plate(o).0, q * p.k));
+            assert!(!slab, "the slab shows at {q:?} {z}");
+        }
+    }
+}
+
+#[test]
+fn a_kitchen_sink_is_part_of_its_cabinets() {
+    let mut p = Pen::new(4);
+    room(&mut p, 4.0, 3.0, "COCINA");
+    p.rect("CABINETS", v(0.0, 2.4), v(3.6, 3.0));
+    // A bowl with its tap, off the middle.
+    p.rect("FIXTURES", v(2.3, 2.5), v(3.1, 2.9));
+    p.rect("FIXTURES", v(2.35, 2.55), v(2.7, 2.85));
+    p.circle("FIXTURES", v(2.7, 2.87), 0.02);
+    let r = p.run();
+    assert!(components(&r, "kitchen.sink").is_empty(), "a sink inside closed cabinets is not seen");
+    let base = components(&r, "cabinet.base");
+    let with: Vec<_> = base
+        .iter()
+        .filter_map(|o| match &o.model.shape {
+            Shape3d::Component { params, .. } if params.get("sink") == Some(&1.0) => Some((at(o, v(params["sink_x"], 0.0)), params["w"])),
+            _ => None,
+        })
+        .collect();
+    assert!(with.len() == 1 && near(with[0].0.x / p.k, 2.7, 0.03) && near(with[0].1 / p.k, 3.6, 1e-6), "{with:?}");
+}
+
+#[test]
+fn rooms_get_the_light_they_need() {
+    let (mut p, area) = (Pen::new(4), 5.0 * 4.0);
+    room(&mut p, 5.0, 4.0, "Kitchen");
+    let lamps = |r: &PlanResult| -> (f64, f64) {
+        let list = components(r, "lamp");
+        let get = |o: &PlanObject, k: &str| match &o.model.shape {
+            Shape3d::Component { params, .. } => params.get(k).copied().unwrap_or_default(),
+            _ => 0.0,
+        };
+        (list.iter().map(|o| get(o, "power")).sum(), list.iter().map(|o| get(o, "white")).sum::<f64>() / list.len() as f64)
+    };
+    let kitchen = lamps(&p.run());
+    let mut p = Pen::new(4);
+    room(&mut p, 5.0, 4.0, "Bedroom");
+    let bedroom = lamps(&p.run());
+    // About 65 % of 683 lumens per watt reach the floor.
+    let lux = |w: f64| w * 683.0 * 0.65 / area;
+    assert!((450.0..=550.0).contains(&lux(kitchen.0)) && (260.0..=340.0).contains(&lux(bedroom.0)), "{} {}", lux(kitchen.0), lux(bedroom.0));
+    assert!(kitchen.1 > 0.6 && bedroom.1 < 0.3);
 }
 
 #[test]

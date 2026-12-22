@@ -6,6 +6,9 @@
 //! With it a sunlit house and a room lit by lamps both come out right; the exposure in stops of
 //! the scene and the factor of the camera are applied on top.
 //!
+//! In a **room** the light on things is measured instead of their brightness, and what is seen
+//! through the windows is left out.
+//!
 //! **Fixed exposure** multiplies light by [`FIXED`] and the same corrections: comparable pictures
 //! of one scene, bright for sunlit exteriors at 0 stops.
 //!
@@ -19,6 +22,10 @@ use crate::math::V3;
 
 /// Brightness the measured average is brought to.
 const KEY: f32 = 0.34;
+/// How bright a white wall in the average light of a room becomes, before the curve.
+const ROOM: f32 = 0.76;
+/// The light in a room that needs no correction.
+const LAMPLIGHT: f32 = 0.4;
 /// Linear multiplier of a fixed exposure at 0 stops: white in full sun is just below white.
 pub const FIXED: f32 = 0.62;
 /// How strongly brightness differences between scenes are evened out; 1 would make night day.
@@ -41,6 +48,29 @@ pub(crate) fn automatic(light: &[V3]) -> f32 {
     let sum: f64 = mid.iter().map(|x| f64::from(det::ln(x.max(1e-7)))).sum();
     let mean = det::exp((sum / mid.len() as f64) as f32);
     (KEY / NORMAL) * det::pow(NORMAL / mean, ADAPT)
+}
+
+/// Multiplier for the picture of a room, as a light meter held into the room finds it: from the
+/// light on things and not from how bright they are, so that a white room is white and a dark one
+/// dark. `outside`: how much of a pixel looks out of a window. `None` when there is little to
+/// measure.
+pub(crate) fn for_a_room(light: &[V3], surfaces: &[Option<V3>], outside: &[f32]) -> Option<f32> {
+    let mut l: Vec<f32> = light
+        .iter()
+        .zip(surfaces)
+        .enumerate()
+        .filter(|(i, _)| outside.get(*i).is_none_or(|o| *o < 0.5))
+        // (Dark surfaces show reflections rather than the light on them.)
+        .filter_map(|(_, (c, s))| s.filter(|s| s.lum() > 0.08).map(|s| c.lum() / s.lum()))
+        .filter(|l| l.is_finite() && *l > 0.0)
+        .collect();
+    if l.len() * 20 < light.len() {
+        return None;
+    }
+    l.sort_unstable_by(f32::total_cmp);
+    let mid = l.get(l.len() / 10..l.len() - l.len() / 8)?;
+    let mean = det::exp((mid.iter().map(|x| f64::from(det::ln(x.max(1e-7)))).sum::<f64>() / mid.len().max(1) as f64) as f32);
+    Some((ROOM / LAMPLIGHT) * det::pow(LAMPLIGHT / mean, ADAPT))
 }
 
 pub(crate) fn curve(c: V3, exposure: f32) -> [u8; 4] {
@@ -98,5 +128,21 @@ mod tests {
         let night = automatic(&[V3::splat(0.001); 100]) * 0.001;
         assert!(night < automatic(&[V3::splat(0.5); 100]) * 0.5 * 0.7);
         assert!(automatic(&[]).is_finite());
+    }
+
+    #[test]
+    fn a_white_room_is_white_and_a_dark_one_dark() {
+        let room = |own: f32| {
+            let mut light = vec![V3::splat(own * 0.3); 700];
+            // A window.
+            light.extend([V3::splat(6.0); 300]);
+            let outside: Vec<f32> = (0..1000).map(|i| if i < 700 { 0.0 } else { 1.0 }).collect();
+            let k = for_a_room(&light, &vec![Some(V3::splat(own)); 1000], &outside).unwrap();
+            curve(light[0], k)[0]
+        };
+        assert!((195..=235).contains(&room(0.8)), "{}", room(0.8));
+        assert!(room(0.2) < 135 && room(0.2) > 80, "{}", room(0.2));
+        assert!(for_a_room(&[V3::ONE; 100], &[None; 100], &[]).is_none() && for_a_room(&[], &[], &[]).is_none_or(f32::is_finite));
+        assert!(for_a_room(&[V3::splat(f32::NAN); 100], &[Some(V3::ONE); 100], &[f32::NAN; 100]).is_none());
     }
 }

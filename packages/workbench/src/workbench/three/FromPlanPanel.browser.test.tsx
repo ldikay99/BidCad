@@ -14,7 +14,7 @@ beforeEach(async () => {
 });
 
 const FOUND: JsonValue = {
-  counts: { walls: 9, doors: 3, windows: 4, sofa: 1 },
+  counts: { walls: 9, doors: 3, windows: 4, sofas: 1, "kitchen units": 3 },
   rooms: [{ name: "Kitchen", area: 12.5, at: [2000, 1500] }],
   plans: [{ title: "Ground floor", walls: 9, rooms: 1 }],
   assumptions: ["Walls are 2.7 m high."],
@@ -78,6 +78,11 @@ describe("3D from Plan", () => {
     expect(calls.map((c) => c.id)).toEqual(
       expect.arrayContaining(["view3d", "view3d.standard", "view3d.fit"]),
     );
+  });
+
+  it("lists what else is added so that it reads for one as for many", async () => {
+    const { panel } = await open(FOUND);
+    expect(await within(panel).findByText("sofas (1), kitchen units (3)")).toBeTruthy();
   });
 
   it("says why nothing can be built", async () => {

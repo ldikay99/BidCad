@@ -118,8 +118,8 @@ pub(super) fn plate(
     Some(Made::new(name, category, Shape3d::Slab { profile, thickness }, o.to3(top), count))
 }
 
-/// A wall path with its openings.
-pub(super) fn wall(p: &Path, walls: &[Wall], options: &PlanOptions) -> Option<Made> {
+/// A wall path with its openings, `rise` higher than the ceiling.
+pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -> Option<Made> {
     let o = p.verts.first()?.p;
     let verts: Vec<PolyVertex> = p.verts.iter().map(|v| PolyVertex::with_bulge(v.p - o, v.bulge)).collect();
     let mut openings = Vec::new();
@@ -149,7 +149,8 @@ pub(super) fn wall(p: &Path, walls: &[Wall], options: &PlanOptions) -> Option<Ma
             mark: x.mark.clone(),
         });
     }
-    let shape = Shape3d::Wall { path: verts, closed: p.closed, thickness: p.t, height: options.wall_height, side: Default::default(), openings };
+    let shape =
+        Shape3d::Wall { path: verts, closed: p.closed, thickness: p.t, height: options.wall_height + rise, side: Default::default(), openings };
     let mut src: Vec<u32> =
         p.walls.iter().filter_map(|w| walls.get(*w)).flat_map(|w| w.src.iter().chain(w.opens.iter().flat_map(|o| &o.src))).copied().collect();
     src.sort_unstable();

@@ -147,6 +147,7 @@ pub fn scene() -> Scene {
         ],
         settings: Scene3d { camera: "30".into(), width: 320, height: 180, samples: 16, ground_level: -0.2, ..Scene3d::default() },
         bounds: Some((Vec3::new(0.0, 0.0, -0.2), Vec3::new(6.0, 5.0, 2.8))),
+        ground_openings: Vec::new(),
         problems: Vec::new(),
     }
 }

@@ -151,3 +151,27 @@ fn large_coordinates_do_not_matter() {
     let off = a.rgba.iter().zip(&b.rgba).filter(|(a, b)| a.abs_diff(**b) > 12).count();
     assert!(off < a.rgba.len() / 50, "{off} of {}", a.rgba.len());
 }
+
+#[test]
+fn clean_tiles_need_no_more_samples() {
+    let scene = Arc::new(furnished(false));
+    let o = Options { samples: 64, width: 96, height: 80, ..small() };
+    let r = Renderer::new(scene.clone(), o.clone()).unwrap();
+    // As a browser would: decide before each round, with everything of the earlier ones.
+    let (mut film, mut done, mut all) = (Film::new(96, 80).unwrap(), 0, 0);
+    for round in r.jobs().chunk_by(|a, b| a.samples == b.samples) {
+        all += round.len();
+        let needed: Vec<_> = round.iter().filter(|j| r.needed(&film, j)).collect();
+        assert!(needed.len() == round.len() || round[0].samples.start >= 16);
+        for j in needed.into_iter().rev() {
+            film.merge(&r.render_tile(j.tile, j.samples.clone()).unwrap()).unwrap();
+            done += 1;
+        }
+    }
+    assert!(done < all * 9 / 10, "{done} of {all}");
+    let quick = r.finish(&film).unwrap();
+    assert_eq!(quick, bidcad_raytrace::render(scene.clone(), o.clone(), &|_| true).unwrap());
+    let whole = bidcad_raytrace::render(scene, Options { adaptive: false, ..o }, &|_| true).unwrap();
+    let off = quick.rgba.iter().zip(&whole.rgba).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    assert!(off < whole.rgba.len() / 100, "{off} of {}", whole.rgba.len());
+}

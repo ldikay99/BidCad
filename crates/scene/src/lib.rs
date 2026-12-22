@@ -5,6 +5,7 @@
 
 mod build;
 pub mod components;
+pub mod ground;
 pub mod hidden_line;
 pub mod library;
 pub mod pattern;

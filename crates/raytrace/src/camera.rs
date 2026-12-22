@@ -3,7 +3,7 @@
 use bidcad_doc::{Category3d, Handle};
 use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::pattern::det::sincos_turn;
-use bidcad_scene::{Scene, SceneCamera};
+use bidcad_scene::{Node, Scene, SceneCamera};
 
 use crate::accel::{Accel, Stacks};
 use crate::material::Mat;
@@ -138,19 +138,55 @@ pub fn exterior_camera(scene: &Scene, aspect: f64) -> SceneCamera {
     cam
 }
 
+/// Whether a thing can be the floor, the ceiling or a wall of a room: built, and not put into it.
+fn encloses(c: Category3d) -> bool {
+    use Category3d as C;
+    matches!(c, C::Generic | C::Wall | C::Door | C::Window | C::Floor | C::Ceiling | C::Roof | C::Stair | C::Structure | C::Foundation)
+}
+
+/// The middle of a node's top, relative to `origin`.
+fn top_of(scene: &Scene, n: &Node, origin: Vec3) -> Option<V3> {
+    let mesh = scene.meshes.get(n.mesh as usize)?;
+    let mut b: Option<(Vec3, Vec3)> = None;
+    for p in mesh.positions.iter().filter(|p| p.iter().all(|x| x.is_finite())) {
+        let p = n.transform.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+        let (l, h) = b.unwrap_or((p, p));
+        b = Some((Vec3::new(l.x.min(p.x), l.y.min(p.y), l.z.min(p.z)), Vec3::new(h.x.max(p.x), h.y.max(p.y), h.z.max(p.z))));
+    }
+    let (l, h) = b.filter(|(l, h)| reachable(*l) && reachable(*h))?;
+    let p = Vec3::new((l.x + h.x) * 0.5, (l.y + h.y) * 0.5, h.z) - origin;
+    Some(v3(p.x as f32, p.y as f32, p.z as f32))
+}
+
 /// The longest view inside a room, from standing height; `None` when nothing is roofed over.
+///
+/// Only what is built makes a room: a tree is no ceiling and a table no floor. Furniture, lamps
+/// and plants of the room are in the way, above and below eye height too, so that no pendant
+/// lamp hangs in front of the lens.
 pub fn interior_camera(scene: &Scene) -> Option<SceneCamera> {
     let (lo, hi) = built_bounds(scene)?;
     let origin = (lo + hi) * 0.5;
     let mats: Vec<Mat> = scene.materials.iter().map(Mat::new).collect();
-    let accel = Accel::build(scene, &mats, origin);
     let mut stacks = Stacks::new();
+    let mut part = scene.clone();
+    part.nodes.retain(|n| encloses(n.category));
+    let shell = Accel::build(&part, &mats, origin);
+    // Plants count where they stand under a roof; a garden is not part of a room.
+    part.nodes = scene.nodes.clone();
+    part.nodes.retain(|n| match n.category {
+        Category3d::Site | Category3d::Vehicle => false,
+        Category3d::Vegetation => top_of(scene, n, origin).is_some_and(|p| shell.closest(&mut stacks, p, v3(0.0, 0.0, 1.0), 12.0).is_some()),
+        _ => true,
+    });
+    let accel = Accel::build(&part, &mats, origin);
     let half = (hi - lo) * 0.5;
     let (hx, hy, hz) = (half.x as f32, half.y as f32, half.z as f32);
     const GRID: i32 = 16;
     const DIRS: usize = 32;
     /// Rays of the fan that a picture shows.
     const FAN: usize = 6;
+    /// Steepness of the rays that look for things below and above eye height.
+    const TILTS: [f32; 2] = [-0.27, 0.23];
     let mut best: Option<(f32, V3, V3)> = None;
     for i in 0..GRID * GRID {
         let at = |k: i32, h: f32| ((k as f32 + 0.5) / GRID as f32 * 2.0 - 1.0) * h;
@@ -159,21 +195,29 @@ pub fn interior_camera(scene: &Scene) -> Option<SceneCamera> {
         let mut z = hz + 0.1;
         let mut roof: Option<f32> = None;
         for _ in 0..64 {
-            let Some(h) = accel.closest(&mut stacks, v3(x, y, z), v3(0.0, 0.0, -1.0), 2.0 * hz + 1.0) else { break };
+            let down = v3(0.0, 0.0, -1.0);
+            let Some(h) = shell.closest(&mut stacks, v3(x, y, z), down, 2.0 * hz + 1.0) else { break };
             let floor = z - h.t;
-            if roof.is_some_and(|r| (1.9..12.0).contains(&(r - floor))) {
-                let eye = v3(x, y, floor + EYE);
-                let mut d = [0f32; DIRS];
-                for (k, d) in d.iter_mut().enumerate() {
+            let eye = v3(x, y, floor + EYE);
+            // Not on or in the furniture: only something low, like a rug, may be underfoot.
+            if roof.is_some_and(|r| (1.9..12.0).contains(&(r - floor)))
+                && accel.closest(&mut stacks, eye, down, 2.0 * EYE).is_some_and(|h| h.t > EYE - 0.25)
+            {
+                // How far one sees, and how near the nearest thing is at any height.
+                let mut far = [0f32; DIRS];
+                let mut near = [0f32; DIRS];
+                for (k, (far, near)) in far.iter_mut().zip(&mut near).enumerate() {
                     let (s, c) = sincos_turn(k as f32 / DIRS as f32);
                     // A ray that leaves the building shows no room.
-                    *d = accel.closest(&mut stacks, eye, v3(c, s, 0.0), 40.0).map_or(1.0, |h| h.t.min(9.0));
+                    *far = accel.closest(&mut stacks, eye, v3(c, s, 0.0), 40.0).map_or(1.0, |h| h.t.min(9.0));
+                    let tilted = TILTS.map(|t| accel.closest(&mut stacks, eye, v3(c, s, t), 3.0).map_or(3.0, |h| h.t));
+                    *near = tilted.into_iter().fold(*far, f32::min);
                 }
-                if d.iter().all(|d| *d > 0.45) {
+                if near.iter().all(|d| *d > 0.45) {
                     for k in 0..DIRS {
-                        let fan = (0..FAN).map(|j| d[(k + DIRS + j - FAN / 2) % DIRS]);
+                        let fan = |of: &[f32; DIRS]| (0..FAN).map(|j| of[(k + DIRS + j - FAN / 2) % DIRS]).collect::<Vec<f32>>();
                         // Nothing close may fill the picture.
-                        let score = fan.clone().sum::<f32>() / FAN as f32 + 1.5 * fan.fold(f32::INFINITY, f32::min).min(3.0);
+                        let score = fan(&far).iter().sum::<f32>() / FAN as f32 + 1.5 * fan(&near).into_iter().fold(3.0, f32::min);
                         if best.is_none_or(|b| score > b.0) {
                             let (s, c) = sincos_turn((k as f32 - 0.5) / DIRS as f32);
                             best = Some((score, eye, v3(c, s, -0.05)));

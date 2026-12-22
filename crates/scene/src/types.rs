@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Scene3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 
 /// Triangles ready to draw.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,6 +84,9 @@ pub struct Scene {
     pub settings: Scene3d,
     /// Lowest and highest corner in metres; `None` for an empty scene.
     pub bounds: Option<(Vec3, Vec3)>,
+    /// Where the ground plane is left out (pools, light wells, basements): closed outlines in
+    /// metres, counter-clockwise, that do not overlap.
+    pub ground_openings: Vec<Vec<Vec2>>,
     /// Objects that could not be evaluated, with the reason in plain English.
     pub problems: Vec<(Handle, String)>,
 }

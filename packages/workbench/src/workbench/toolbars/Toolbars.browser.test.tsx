@@ -152,11 +152,9 @@ describe("quick access toolbar", () => {
     expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "u" }]);
     // Only New ran as the engine's JSON form (see above); nothing else went through it but the lists the Plot
     // dialog reads to offer plotters and plot style tables.
-    expect((paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id)).toEqual([
-      "new",
-      "plottermanager",
-      "stylesmanager",
-    ]);
+    // The missing-fonts check runs by itself a moment after a drawing opens: not this toolbar's doing.
+    const ran = (paramsOf(engine, "cmd.execute") as Array<{ id: string }>).map((c) => c.id);
+    expect(ran.filter((id) => id !== "fonts")).toEqual(["new", "plottermanager", "stylesmanager"]);
   });
 
   it("opens the Save As dialog from its button", async () => {

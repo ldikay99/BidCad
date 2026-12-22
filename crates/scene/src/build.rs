@@ -76,7 +76,8 @@ pub fn build_with(d: &Drawing, options: &BuildOptions, cache: Option<&mut Cache>
     let mut own = Cache::default();
     let cache = cache.unwrap_or(&mut own);
     cache.begin();
-    let scene = walk::scene(d, options, cache);
+    let mut scene = walk::scene(d, options, cache);
+    scene.ground_openings = crate::ground::openings(&scene);
     cache.sweep();
     scene
 }

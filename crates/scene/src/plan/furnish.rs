@@ -177,6 +177,7 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
         out.items.append(&mut made);
     }
     rugs(set, &mut out.items);
+    sinks(&mut out.items);
     settle(&mut out.items);
     out
 }
@@ -871,6 +872,50 @@ fn rugs(set: &Setting, out: &mut Vec<Item>) {
 
 pub(super) fn plain(id: &'static str, at: Vec2, front: Vec2, src: u32) -> Item {
     Item { id, at, front, w: 0.0, d: 0.0, h: 0.0, z: 0.0, extra: Vec::new(), name: String::new(), src: vec![src], sure: 1.0, doubt: String::new() }
+}
+
+/// A sink drawn in a worktop is part of its cabinets, which leave room for the bowls. Cabinets
+/// with several sinks are divided between them.
+fn sinks(items: &mut Vec<Item>) {
+    let (sinks, mut rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(|i| i.id == "kitchen.sink");
+    for s in sinks {
+        let c = s.center();
+        let Some(k) = rest.iter().position(|i| matches!(i.id, "cabinet.base" | "kitchen.island") && i.covers(c)) else {
+            // Without cabinets under it nothing would hold it.
+            let (w, d) = s.size();
+            let mut base = plain("cabinet.base", s.at - s.front * 0.08, s.front, 0);
+            (base.w, base.d) = ((w + 0.16).max(0.6), (d + 0.15).max(0.5));
+            (base.src, base.name, base.sure, base.doubt) = (s.src, s.name, s.sure, s.doubt);
+            base.extra = vec![("sink", 1.0), ("sink_x", 0.0)];
+            rest.push(base);
+            continue;
+        };
+        let Some(base) = rest.get_mut(k) else { continue };
+        let x = -base.front.perp();
+        let (w, off) = (base.size().0, (c - base.center()).dot(x));
+        base.src.extend(s.src.iter().filter(|i| !base.src.contains(i)).copied().collect::<Vec<_>>());
+        let Some(other) = base.extra.iter().find(|e| e.0 == "sink_x").map(|e| e.1) else {
+            base.extra.extend([("sink", 1.0), ("sink_x", off)]);
+            continue;
+        };
+        if base.id != "cabinet.base" || (off - other).abs() < 0.6 {
+            continue;
+        }
+        // Two runs, each with its own sink in it.
+        let cut = (off + other) / 2.0;
+        let mut second = base.clone();
+        let (left, right) = (cut + w / 2.0, w / 2.0 - cut);
+        let at = base.at;
+        let place = |i: &mut Item, from: f64, wide: f64, sink: f64| {
+            let middle = from + wide / 2.0;
+            (i.at, i.w) = (at + x * middle, wide);
+            i.extra = vec![("sink", 1.0), ("sink_x", sink - middle)];
+        };
+        place(base, -w / 2.0, left, off.min(other));
+        place(&mut second, cut, right, off.max(other));
+        rest.push(second);
+    }
+    *items = rest;
 }
 
 /// Relations between the pieces: chairs at tables, nightstands at beds, things on tables.

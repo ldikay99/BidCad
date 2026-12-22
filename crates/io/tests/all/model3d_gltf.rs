@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use bidcad_doc::{Category3d, LightKind, Model3d, Shape3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_io::MeshDetail;
 use bidcad_io::model3d::{BakedTextures, GlbOptions, Image, ImportOptions, UpAxis, read_3d, read_gltf, write_glb, write_glb_with};
 use bidcad_scene::Scene;
@@ -213,6 +213,31 @@ fn a_scene_is_a_valid_glb_with_shared_meshes_and_a_hierarchy() {
     assert_eq!([&m[6]["alphaMode"], &m[4]["alphaMode"]], ["BLEND", "OPAQUE"]);
     // Linear colours: sRGB 0.9 is 0.787.
     assert!((m[1]["pbrMetallicRoughness"]["baseColorFactor"][0].as_f64().unwrap() - 0.7874).abs() < 1e-3);
+}
+
+/// The ground is a flat square with a hole where a pool or a basement is open to the sky.
+#[test]
+fn the_ground_is_open_where_the_scene_says() {
+    let area = |s: &Scene| {
+        let bytes = write_glb(s, &GlbOptions { name: "House", ground: true, ..GlbOptions::default() }).unwrap();
+        let (doc, bin) = strict(&bytes);
+        let node = list(&doc, "nodes").iter().find(|n| n["name"] == "Ground").unwrap();
+        let part = &doc["meshes"][u(&node["mesh"])]["primitives"][0];
+        let start = |a: &Value| u(&doc["bufferViews"][u(&a["bufferView"])]["byteOffset"]) + a.get("byteOffset").map_or(0, u);
+        let (p, i) = (&doc["accessors"][u(&part["attributes"]["POSITION"])], &doc["accessors"][u(&part["indices"])]);
+        let float = |k: usize| f64::from(f32::from_le_bytes(bin[start(p) + k * 4..][..4].try_into().unwrap()));
+        let index = |k: usize| match u(&i["componentType"]) {
+            5123 => usize::from(u16::from_le_bytes(bin[start(i) + k * 2..][..2].try_into().unwrap())),
+            _ => u32::from_le_bytes(bin[start(i) + k * 4..][..4].try_into().unwrap()) as usize,
+        };
+        let corner = |k: usize| Vec3::new(float(index(k) * 3), float(index(k) * 3 + 1), float(index(k) * 3 + 2));
+        (0..u(&i["count"]) / 3).map(|t| (corner(3 * t + 1) - corner(3 * t)).cross(corner(3 * t + 2) - corner(3 * t)).len() / 2.0).sum::<f64>()
+    };
+    let mut s = scene();
+    let whole = area(&s);
+    s.ground_openings = vec![[(8.0, 1.0), (13.0, 1.0), (13.0, 4.0), (8.0, 4.0)].map(|(x, y)| Vec2::new(x, y)).to_vec()];
+    let open = area(&s);
+    assert!((whole - open - 15.0).abs() < 0.05, "{whole} {open}");
 }
 
 #[test]

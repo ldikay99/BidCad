@@ -89,15 +89,21 @@ impl Args {
     }
 }
 
+/// Kitchen cabinets come in modules down to this width, metres; it also takes the filler between
+/// two appliances.
+const NARROWEST: f64 = 0.1;
+
 /// Sizes run from a quarter of the usual to six times it: beyond that nothing is recognisable.
 fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Result<(), String> {
     let (what, low, high, unit) = match name {
+        "w" if c.id.starts_with("cabinet.") => ("width", NARROWEST, default * 6.0, " m"),
         "w" => ("width", default * 0.25, default * 6.0, " m"),
         "d" => ("depth", default * 0.25, default * 6.0, " m"),
         "h" => ("height", default * 0.25, default * 6.0, " m"),
         "chaise" => ("length of the chaise", default * 0.25, default * 3.0, " m"),
         "sink_x" => ("place of the sink from the middle", width * -0.5, width * 0.5, " m"),
         "power" => ("light output", 0.0, 10_000.0, " W"),
+        "white" => ("whiteness of the light", 0.0, 1.0, ""),
         "seed" => ("seed", -1e12, 1e12, ""),
         "seats" => ("number of seats", 0.0, 40.0, ""),
         "basins" => ("number of basins", 0.0, 6.0, ""),
@@ -107,7 +113,7 @@ fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Res
     if !(low..=high).contains(&value) {
         return Err(format!("{}: the {what} must be between {} and {}{unit}, not {value}.", c.name, round(low), round(high)));
     }
-    if value.fract() != 0.0 && !Component::is_length(name) && !matches!(name, "power" | "seed") {
+    if value.fract() != 0.0 && !Component::is_length(name) && !matches!(name, "power" | "white" | "seed") {
         return Err(format!("{}: the {what} must be a whole number, not {value}.", c.name));
     }
     Ok(())
