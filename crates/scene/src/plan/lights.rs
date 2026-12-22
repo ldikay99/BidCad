@@ -14,6 +14,8 @@ use super::{
 
 /// Least distance of a lamp from a wall.
 const LAMP_EDGE: f64 = 0.45;
+/// A length that is right at a limit goes over it, whatever the last digit of a calculation says.
+const ROUNDING: f64 = 1e-6;
 
 /// Lamps on the ceiling from the plan's symbols: blocks on a lighting layer or called lamps, and
 /// loose circles on such a layer.
@@ -86,14 +88,15 @@ pub(super) fn layout(f: &Face, kind: Option<RoomKind>, items: &[Item], ceiling: 
         let o = t.outline();
         let (w, d) = (o[0].dist(o[1]), o[1].dist(o[2]));
         let along = if d >= w { t.front } else { t.front.perp() };
-        let n = ((w.max(d) / 0.8).floor() as usize).clamp(1, 3);
+        let n = ((w.max(d) / 0.8 + ROUNDING).floor() as usize).clamp(1, 3);
         for k in 0..n {
             let s = (k as f64 - (n as f64 - 1.0) / 2.0) * 0.6;
             put("lamp.pendant", t.center() + along * s, t.front);
         }
         tables.push(t.center());
     }
-    let (nx, ny) = (((b.width() / 2.2).round() as usize).clamp(1, 12), ((b.height() / 2.2).round() as usize).clamp(1, 12));
+    let rows = |l: f64| ((l / 2.2 + ROUNDING).round() as usize).clamp(1, 12);
+    let (nx, ny) = (rows(b.width()), rows(b.height()));
     let before = tables.len();
     let mut n = 0;
     for i in 0..nx {

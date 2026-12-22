@@ -23,7 +23,9 @@ pub const HELP_3D: &str = "usage:
   bidcad-cli 3d PLAN.dxf [PLAN OPTIONS] [OUTPUTS]
   bidcad-cli 3d apply MODEL.json [BASE.dxf] [--dry-run] [--all-or-none] [OUTPUTS]
 
-The first form turns a 2D floor plan into a 3D model. The second makes or changes a model from a
+The first form turns a 2D floor plan into a 3D model. When the drawing already has a model made from
+its plan, only what changed in the plan is changed in it: what was edited, added or erased by hand
+stays. The second makes or changes a model from a
 building document (see `bidcad-cli run --metric --cmd 'model3d.help {}'`), in a new metric
 drawing or in BASE.
 
@@ -31,6 +33,9 @@ plan options:
   --roof flat|gable|hip|none   kind of roof (default flat)
   --wall-height H              wall height, metres or with a unit such as 270cm
   --plan-options JSON          any other option of model3d.fromPlan, such as '{\"furniture\":false}'
+  --preview                    only tell what would be made or changed
+  --again                      make the model again from the start: changes by hand are lost
+  --restore-erased             bring back what was erased from the model by hand
 
 outputs (any number of them):
   --out MODEL.dxf              save the drawing with its 3D objects (.dxf or .dwg)
@@ -50,6 +55,7 @@ outputs (any number of them):
 
 examples:
   bidcad-cli 3d house.dxf --out house-3d.dxf --render house.png --view exterior --view interior
+  bidcad-cli 3d house-3d.dxf --out house-3d.dxf --report json
   bidcad-cli 3d house.dxf --roof gable --render draft.png --size 960x540 --samples 48
   bidcad-cli 3d apply house.json --out house.dxf --render house.png --view all
   bidcad-cli 3d apply changes.json house.dxf --out house.dxf --report json
@@ -118,6 +124,9 @@ struct Options {
     format: Option<String>,
     dry_run: bool,
     all_or_none: bool,
+    preview: bool,
+    again: bool,
+    restore: bool,
     report: Report,
 }
 
@@ -136,7 +145,7 @@ const OUTPUT_FLAGS: &[&str] = &[
     "--blender-path",
     "--report",
 ];
-const PLAN_FLAGS: &[&str] = &["--roof", "--wall-height", "--plan-options"];
+const PLAN_FLAGS: &[&str] = &["--roof", "--wall-height", "--plan-options", "--preview", "--again", "--restore-erased"];
 
 /// Read the arguments of a command that accepts the flags of `known`.
 fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Failure> {
@@ -157,6 +166,18 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
             }
             "--all-or-none" => {
                 o.all_or_none = true;
+                continue;
+            }
+            "--preview" => {
+                o.preview = true;
+                continue;
+            }
+            "--again" => {
+                o.again = true;
+                continue;
+            }
+            "--restore-erased" => {
+                o.restore = true;
                 continue;
             }
             _ => {}
@@ -548,6 +569,15 @@ fn report_text(model: &Value, done: &Done) -> String {
     findings(&mut out, "To look at", &model["doubtful"], |v| {
         format!("{} {}: {} {}", field(v, "handle"), field(v, "name"), field(v, "doubt"), field(v, "suggestion"))
     });
+    let change = |v: &Value| {
+        let what: Vec<&str> = v["what"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let what = if what.is_empty() { String::new() } else { format!(": {}", what.join(", ")) };
+        format!("{} {} {}{what}", field(v, "change"), field(v, "handle"), field(v, "name")).replace("  ", " ")
+    };
+    findings(&mut out, "Changed with the plan", &model["changes"], change);
+    findings(&mut out, "To look at", &model["conflicts"], |v| {
+        format!("{} {} {}", field(v, "handle"), field(v, "message"), field(v, "suggestion")).trim_start().to_string()
+    });
     findings(&mut out, "Left out of the plan", &model["leftOut"], |v| {
         format!("{} {}: {} {}", field(v, "handle"), field(v, "what"), field(v, "reason"), field(v, "suggestion"))
     });
@@ -650,15 +680,24 @@ fn from_plan(args: &[String]) -> Result<u8, Failure> {
     let [plan] = o.files.as_slice() else { return Err(usage("3d needs one floor plan (a DXF or DWG file)", HELP_3D)) };
     let mut s = session(&o);
     open(&mut s, plan)?;
-    say("Making 3D from the plan ...");
+    let has_model = execute(&mut s, "model3d.status", &json!({}))?["model"] == true;
+    let update = has_model && !o.again;
+    say(if update { "Updating the 3D model from its plan ..." } else { "Making 3D from the plan ..." });
     let t = Instant::now();
-    let mut model = execute(&mut s, "model3d.fromplan", &Value::Object(o.plan.clone()))?;
+    let mut params = o.plan.clone();
+    if o.preview {
+        params.insert("preview".into(), json!(true));
+    }
+    if update && o.restore {
+        params.insert("restore".into(), json!(true));
+    }
+    let mut model = execute(&mut s, if update { "model3d.update" } else { "model3d.fromplan" }, &Value::Object(params))?;
     if let Some(m) = model.as_object_mut() {
         m.insert("seconds".into(), json!((t.elapsed().as_secs_f64() * 100.0).round() / 100.0));
     }
     say(model["message"].as_str().unwrap_or_default());
     let mut done = Done::default();
-    let later = outputs(&mut s, &o, plan, &mut done)?;
+    let later = if o.preview { None } else { outputs(&mut s, &o, plan, &mut done)? };
     finish(&o, plan, model, done, later, start)
 }
 

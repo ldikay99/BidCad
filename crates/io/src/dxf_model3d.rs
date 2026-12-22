@@ -22,6 +22,10 @@
 //! **Large definitions** that several objects share are also written once: `MODEL3DREF` then names
 //! the shape and goes on with the rest of the object as JSON.
 //!
+//! **What came from the floor plan** ([`bidcad_doc::FromPlan3d`]) is part of the scene settings
+//! (the `BIDCAD_SCENE3D` XRECORD). What the plan gave is written only for the objects that were
+//! changed since; for the others the object itself says it.
+//!
 //! **Triangles are only for other programs**: they are lighter than the object BidCad draws
 //! ([`MeshDetail`]) and their numbers are as long as their size deserves.
 
@@ -29,6 +33,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use bidcad_doc::{
     Block, Category3d, Drawing, Entity, EntityKind, EntityStore, Handle, Insert, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, Material3d, MeshData3d,
@@ -1038,14 +1043,26 @@ pub(crate) fn parse_materials(text: &str) -> Option<Vec<Material3d>> {
 
 /// JSON chunks of the drawing's sun, sky and render settings, or `None` when they are those of
 /// a new drawing.
-pub(crate) fn scene_chunks(s: &Scene3d) -> Option<Vec<String>> {
+pub(crate) fn scene_chunks(d: &Drawing) -> Option<Vec<String>> {
+    let s = &d.scene3d;
     if *s == Scene3d::default() {
         return None;
     }
-    Some(json_chunks(&serde_json::to_string(&ScenePayload { version: 1, scene: s.clone() }).ok()?))
+    let mut scene = s.clone();
+    scene.from_plan = s.from_plan.as_ref().map(|l| Arc::new(l.packed(d)));
+    Some(json_chunks(&serde_json::to_string(&ScenePayload { version: 1, scene }).ok()?))
 }
 
-pub(crate) fn parse_scene(text: &str) -> Option<Scene3d> {
-    let p: ScenePayload = serde_json::from_str(text).ok()?;
+/// The settings of a file; `d` has its objects already.
+pub(crate) fn parse_scene(text: &str, d: &Drawing) -> Option<Scene3d> {
+    let mut p: ScenePayload = serde_json::from_str(text).ok().or_else(|| {
+        // What the model comes from cannot be read: the settings are worth keeping without it.
+        let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+        v.get_mut("scene")?.as_object_mut()?.remove("fromPlan")?;
+        serde_json::from_value(v).ok()
+    })?;
+    if let Some(l) = p.scene.from_plan.take() {
+        p.scene.from_plan = Some(Arc::new(Arc::unwrap_or_clone(l).unpacked(d)));
+    }
     (p.version == 1).then_some(p.scene)
 }

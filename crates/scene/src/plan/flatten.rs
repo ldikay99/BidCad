@@ -1,9 +1,9 @@
 //! The drawing's plan as plain pieces in metres: lines, arcs, circles, closed outlines, texts and
 //! block references.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use bidcad_doc::{Drawing, Entity, EntityKind, Handle, Insert, Layer};
+use bidcad_doc::{Drawing, Entity, EntityKind, EntityStore, Handle, Insert, Layer};
 use bidcad_geom::{Bounds2, Ellipse, Mat3, PolyVertex, Polyline, Segment, Vec2};
 
 use super::{LayerRole, MAX_PIECES, PlanOptions, Work, words};
@@ -295,6 +295,72 @@ fn rows(t: &bidcad_doc::Table) -> Rows {
     t.cells.iter().take(500).map(|r| r.iter().take(50).map(|c| words::plain_mtext(&c.text)).collect()).collect()
 }
 
+/// Whether an object can say anything about the building. Dimensions, leaders, tolerances,
+/// points, construction lines and masks do not, and 3D objects are what is made.
+pub(super) fn readable(k: &EntityKind) -> bool {
+    use EntityKind as K;
+    matches!(
+        k,
+        K::Line(_)
+            | K::Arc(_)
+            | K::Polyline3d(_)
+            | K::Region(_)
+            | K::LwPolyline(_)
+            | K::Circle(_)
+            | K::Ellipse(_)
+            | K::Spline(_)
+            | K::Text(_)
+            | K::MText(_)
+            | K::Hatch(_)
+            | K::Solid(_)
+            | K::Trace(_)
+            | K::MLine(_)
+            | K::Insert(_)
+            | K::Table(_)
+            // Counted as not read.
+            | K::Image(_)
+            | K::Face3d(_)
+            | K::Unknown(_)
+            | K::Helix(_)
+    )
+}
+
+/// [`super::same_plan`].
+pub(super) fn same_plan(a: &Drawing, b: &Drawing) -> bool {
+    if std::ptr::eq(a, b) {
+        return true;
+    }
+    // The layers of the 3D objects come and go with them.
+    let made = |l: &Layer| l.name.starts_with("3D-") && super::is_model_layer(&l.name);
+    let layers = |d: &Drawing| d.layers.iter().filter(|l| !made(l)).map(|l| (l.name.clone(), l.visible())).collect::<Vec<_>>();
+    layers(a) == layers(b)
+        && crate::metres_per_unit(a) == crate::metres_per_unit(b)
+        && a.hidden_objects == b.hidden_objects
+        && a.blocks.len() == b.blocks.len()
+        && a.blocks.iter().zip(&b.blocks).all(|((n, x), (m, y))| n == m && std::sync::Arc::ptr_eq(x, y))
+        && same_objects(&a.model, &b.model, readable)
+        && a.layouts.len() == b.layouts.len()
+        && a.layouts.iter().zip(&b.layouts).all(|(x, y)| same_objects(&x.entities, &y.entities, |k| matches!(k, EntityKind::Table(_))))
+}
+
+/// Whether two stores have the same objects of some kinds in the same order. Only parts of them
+/// that are not shared are looked at.
+fn same_objects(a: &EntityStore, b: &EntityStore, of: fn(&EntityKind) -> bool) -> bool {
+    if a.same_as(b) {
+        return true;
+    }
+    let keys = |s: &EntityStore| s.chunk_slices().map(|c| c.0).collect::<BTreeSet<usize>>();
+    let (in_a, in_b) = (keys(a), keys(b));
+    let own = |s: &'_ EntityStore, other: &BTreeSet<usize>| -> Vec<std::sync::Arc<Entity>> {
+        s.chunk_slices().filter(|c| !other.contains(&c.0)).flat_map(|c| c.1).filter(|e| of(&e.kind)).cloned().collect()
+    };
+    let (x, y) = (own(a, &in_b), own(b, &in_a));
+    // Of what every object has, only this is looked at.
+    let common = |p: &Entity, q: &Entity| p.common.layer == q.common.layer && p.common.visible == q.common.visible;
+    let same = |p: &Entity, q: &Entity| p.handle == q.handle && common(p, q) && p.kind == q.kind;
+    x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| std::sync::Arc::ptr_eq(p, q) || same(p, q))
+}
+
 struct Reader<'a> {
     d: &'a Drawing,
     sheet: Sheet,
@@ -332,17 +398,22 @@ pub(super) fn read(d: &Drawing, options: &PlanOptions, work: &mut Work) -> Sheet
         if options.only.as_ref().is_some_and(|s| !s.contains(&e.handle)) {
             continue;
         }
-        if matches!(e.kind, EntityKind::Model3d(_) | EntityKind::Viewport(_)) {
+        if !readable(&e.kind) {
             continue;
         }
-        if !e.common.visible || d.is_hidden_object(e.handle) || !r.shown(&e.common.layer) {
+        let hidden = !e.common.visible || d.is_hidden_object(e.handle);
+        // Known then and hidden now: the plan has not changed for that.
+        let known = options.unseen.as_ref().is_some_and(|u| !u.objects.contains(&e.handle));
+        if hidden && !known || !r.shown(&e.common.layer) {
             r.sheet.hidden += 1;
             continue;
         }
-        if matches!(e.kind, EntityKind::XLine(_) | EntityKind::Ray(_)) {
-            continue;
-        }
-        let b = bidcad_doc::entity_bounds(d, e, 0);
+        let b = match &e.kind {
+            // (A curve stays within its control points, and following it takes longer than reading
+            // the rest of the plan.)
+            EntityKind::Spline(s) if window.is_none() => Bounds2::from_points(s.control.iter().copied()),
+            _ => bidcad_doc::entity_bounds(d, e, 0),
+        };
         if !b.is_empty() && !(b.is_finite() && b.reach() < MAX_COORDINATE) {
             *r.sheet.skipped.entry("objects with coordinates out of range".into()).or_default() += 1;
             continue;
@@ -356,9 +427,12 @@ pub(super) fn read(d: &Drawing, options: &PlanOptions, work: &mut Work) -> Sheet
         chosen.push(e);
     }
     if !all.is_empty() && all.is_finite() {
-        // A whole number keeps the coordinates of a tidy drawing tidy.
+        // A whole number keeps the coordinates of a tidy drawing tidy, and one that is a multiple
+        // of the size of the plan stays the same when something is drawn at its edge: what was
+        // not touched then comes out the same to the last digit.
         let c = all.center();
-        r.sheet.origin = Vec2::new(c.x.round(), c.y.round());
+        let step = all.width().max(all.height()).max(1.0).log2().ceil().exp2();
+        r.sheet.origin = Vec2::new((c.x / step).round() * step, (c.y / step).round() * step);
     }
     let to = Mat3::translate(-r.sheet.origin);
     for e in chosen {
@@ -394,7 +468,9 @@ impl Reader<'_> {
     }
 
     fn shown(&self, layer: &str) -> bool {
-        self.options.hidden_layers || self.layer_of.get(&layer.to_lowercase()).is_none_or(|l| l.visible())
+        let name = layer.to_lowercase();
+        let known = || self.options.unseen.as_ref().is_some_and(|u| !u.layers.contains(&name));
+        self.options.hidden_layers || self.layer_of.get(&name).is_none_or(|l| l.visible()) || known()
     }
 
     fn layer(&mut self, name: &str) -> u32 {

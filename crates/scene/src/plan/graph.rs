@@ -50,6 +50,10 @@ impl Rooms {
             .min_by(|a, b| (a.0 - s).max(s - a.1).total_cmp(&(b.0 - s).max(s - b.1)))
             .map_or((None, None), |x| (x.2, x.3))
     }
+    /// The walls around a room.
+    pub fn walls_of(&self, room: usize) -> Vec<usize> {
+        self.along.iter().filter(|(_, l)| l.iter().any(|x| x.2 == Some(room) || x.3 == Some(room))).map(|(w, _)| *w).collect()
+    }
     /// The room a point is in.
     pub fn at(&self, p: Vec2) -> Option<usize> {
         self.faces.iter().position(|f| f.contains(p))

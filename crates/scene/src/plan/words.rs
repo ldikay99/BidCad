@@ -4,6 +4,9 @@
 //! Portuguese and Italian words as input data. They are compared after [`fold`]: lower case,
 //! accents removed.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use bidcad_doc::OpeningKind;
 
 use super::{LayerRole, RoomKind};
@@ -61,7 +64,8 @@ pub fn words(s: &str) -> Vec<String> {
 /// compound word, a longer one anywhere inside a word.
 fn has(words: &[String], joined: &str, key: &str) -> bool {
     if key.contains(' ') {
-        return joined.contains(&format!(" {key} "));
+        let alone = |i: usize| joined.get(..i).is_some_and(|b| b.ends_with(' ')) && joined.get(i + key.len()..).is_some_and(|a| a.starts_with(' '));
+        return joined.match_indices(key).any(|(i, _)| alone(i));
     }
     words.iter().any(|w| match key.len() {
         0 => false,
@@ -150,7 +154,28 @@ static LAYERS: &[(&str, LayerRole, u8)] = &[
 ];
 
 /// Library component or role of a block, by name. Roles start with `@`.
+///
+/// It is asked over and over about the few names a drawing has, so the answers are kept.
 pub fn block_kind(name: &str) -> Option<&'static str> {
+    static KNOWN: Mutex<BTreeMap<String, Option<&'static str>>> = Mutex::new(BTreeMap::new());
+    const MOST: usize = 2000;
+    const LONGEST: usize = 200;
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(k) = known().get(name) {
+        return *k;
+    }
+    let kind = find_block_kind(name);
+    let mut l = known();
+    if l.len() >= MOST {
+        l.clear();
+    }
+    if name.len() <= LONGEST {
+        l.insert(name.to_string(), kind);
+    }
+    kind
+}
+
+fn find_block_kind(name: &str) -> Option<&'static str> {
     // "BATHROOM SINK" is a sink: the room's name says nothing about the object.
     const ROOMS: &[&str] = &[
         "bathroom",

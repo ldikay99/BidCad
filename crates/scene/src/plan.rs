@@ -194,7 +194,7 @@ pub enum RoofChoice {
 }
 
 /// Which plans of a sheet are used.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlanChoice {
     /// Every floor plan found, stacked as storeys by title ("Ground floor", "Level 2"), or in
@@ -204,6 +204,10 @@ pub enum PlanChoice {
     All,
     /// These plans of [`PlanReport::plans`], by index, stacked from the first up.
     Pick(Vec<usize>),
+    /// The plans that lie in these areas (two opposite corners, **drawing units**), stacked from
+    /// the first up. The indices of `Pick` count what is on the sheet and change when another plan
+    /// is drawn; where a plan is does not.
+    Areas(Vec<[Vec2; 2]>),
 }
 
 /// Materials given to what is made, by name (a material of the drawing or of the library).
@@ -261,6 +265,10 @@ pub struct PlanOptions {
     pub window: Option<[Vec2; 2]>,
     /// Also read layers that are off or frozen.
     pub hidden_layers: bool,
+    /// Read what is hidden now, except what was hidden already when this was noted ([`unseen`]):
+    /// turning a layer off is no change of the plan. `None`: only what is seen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unseen: Option<Unseen>,
     /// Metres per drawing unit, when the drawing's own unit is known to be wrong; `None`: the
     /// drawing's unit, checked against the width of the doors.
     pub metres_per_unit: Option<f64>,
@@ -304,6 +312,7 @@ impl Default for PlanOptions {
             only: None,
             window: None,
             hidden_layers: false,
+            unseen: None,
             metres_per_unit: None,
             layers: Vec::new(),
             plans: PlanChoice::All,
@@ -375,6 +384,17 @@ impl PlanOptions {
     }
 }
 
+/// What was hidden in a drawing when its plan was read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Unseen {
+    /// Lower-case names of layers that were off or frozen.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub layers: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub objects: BTreeSet<Handle>,
+}
+
 /// What a room is for: it chooses the floor finish, the lamps and the height of the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -420,8 +440,18 @@ pub struct PlanObject {
     pub model: Model3d,
     /// Index in [`PlanResult::levels`]; `None` outside the building and for cameras.
     pub level: Option<usize>,
-    /// The plan objects it was made from.
+    /// The plan objects it was made from. What is made for a room (its floor, its ceiling, the
+    /// lamps laid out in it, its camera) has the text that names the room, or without one the
+    /// first of the lines around it. Slabs and roofs, which come from the whole plan, have none.
     pub sources: Vec<Handle>,
+    /// Its name without the number that tells it from others of the same kind. Those numbers
+    /// count what was found, so they change when something is drawn elsewhere.
+    #[serde(default)]
+    pub called: String,
+    /// The plan objects each opening of a wall was made from, in the order of the openings; a
+    /// plain gap has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<Vec<Handle>>,
 }
 
 /// Scene settings found on the plan, to put in the drawing's `Scene3d`.
@@ -537,9 +567,54 @@ pub fn layer_of(category: Category3d) -> &'static str {
 /// The layer cameras are put on.
 pub const CAMERA_LAYER: &str = "3D-Cameras";
 
+/// Whether a layer is one the objects made here are put on.
+fn is_model_layer(name: &str) -> bool {
+    const NAMES: [&str; 19] = [
+        "3D-Decoration",
+        "3D-Walls",
+        "3D-Openings",
+        "3D-Floors",
+        "3D-Ceilings",
+        "3D-Roof",
+        "3D-Stairs",
+        "3D-Structure",
+        "3D-Furniture",
+        "3D-Fixtures",
+        "3D-Appliances",
+        "3D-Lighting",
+        "3D-Plumbing",
+        "3D-Air",
+        "3D-Electrical",
+        "3D-Site",
+        "3D-Planting",
+        "3D-Vehicles",
+        CAMERA_LAYER,
+    ];
+    NAMES.contains(&name)
+}
+
 /// Turn the floor plan of a drawing into 3D objects. See the module documentation.
 pub fn recognise(d: &Drawing, options: &PlanOptions) -> PlanResult {
     layout::run(d, &options.sane())
+}
+
+/// What is hidden in a drawing, for [`PlanOptions::unseen`]. With `before`, only what was hidden
+/// then too.
+pub fn unseen(d: &Drawing, before: Option<&Unseen>) -> Unseen {
+    let layers = d.layers.iter().filter(|l| !l.visible()).map(|l| l.name.to_lowercase());
+    let hidden = |e: &bidcad_doc::Entity| !e.common.visible || d.is_hidden_object(e.handle);
+    let objects = d.model.iter().filter(|e| flatten::readable(&e.kind) && hidden(e)).map(|e| e.handle);
+    Unseen {
+        layers: layers.filter(|l| before.is_none_or(|b| b.layers.contains(l))).collect(),
+        objects: objects.filter(|h| before.is_none_or(|b| b.objects.contains(h))).collect(),
+    }
+}
+
+/// Whether two states of a drawing show the same plan: what differs between them is nothing
+/// [`recognise`] reads. Quick when they share most of their objects, as a drawing does with what
+/// it was before a command.
+pub fn same_plan(a: &Drawing, b: &Drawing) -> bool {
+    flatten::same_plan(a, b)
 }
 
 /// The work allowance of a recognition: loops over pairs of objects take from it and stop when it

@@ -428,6 +428,9 @@ impl Session {
                 self.echo(text);
             }
         }
+        if let Some((doc, _)) = &run.before {
+            crate::cmd::model3d::follow::after_command(self, Some(doc), Some(run.uid), true);
+        }
         if let Some((doc, sel)) = run.before
             && let Some(st) = self.docs.iter_mut().find(|d| d.uid == run.uid)
             && !Arc::ptr_eq(&doc, &st.doc)

@@ -34,7 +34,7 @@ const OVERVIEW: &[&str] = &[
     "The answer has `ok`, `ids` (your id and the handle of the object), `problems` (what was not done: {path, message, suggestion}) and `advice` (what was done but looks wrong: a door that is blocked, a chair that faces away). Correct the entries they name and send only those again.",
     "Send {\"dryRun\": true} to only hear what would happen, and {\"allOrNone\": true} to change nothing when anything is wrong.",
     "Order of work: levels, walls with their doors and windows, rooms, stairs, roof, furniture, lights, cameras. A document can have all of them, or one at a time.",
-    "Next: model3d.help {\"topic\": \"examples\"} for whole documents, {\"topic\": \"document\", \"schema\": true} for the JSON schema, or a list by its name. A 2D floor plan in the drawing becomes a model with model3d.fromPlan; pictures come from render3d and drawings from model3d.views.",
+    "Next: model3d.help {\"topic\": \"examples\"} for whole documents, {\"topic\": \"document\", \"schema\": true} for the JSON schema, or a list by its name. A 2D floor plan in the drawing becomes a model with model3d.fromPlan and follows its changes with model3d.update; pictures come from render3d and drawings from model3d.views.",
 ];
 
 fn notes(topic: &str) -> &'static [&'static str] {

@@ -317,9 +317,10 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         width: r.u32()?,
         height: r.u32()?,
         samples: r.u32()?,
-        // Levels are for drawing, not for the picture: they are not sent.
+        // Levels and the plan are for drawing, not for the picture: they are not sent.
         levels: Vec::new(),
         current_level: String::new(),
+        from_plan: None,
     };
     let bounds = if flags & 4 != 0 {
         let [a, b, c, d, e, f] = r.f64s()?;

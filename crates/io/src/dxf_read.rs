@@ -2246,7 +2246,7 @@ impl Objects {
         if let Some(m) = self.xrecord_text(crate::dxf_model3d::MATERIALS_KEY).and_then(|t| crate::dxf_model3d::parse_materials(&t)) {
             d.materials3d = m;
         }
-        if let Some(s) = self.xrecord_text(crate::dxf_model3d::SCENE_KEY).and_then(|t| crate::dxf_model3d::parse_scene(&t)) {
+        if let Some(s) = self.xrecord_text(crate::dxf_model3d::SCENE_KEY).and_then(|t| crate::dxf_model3d::parse_scene(&t, d)) {
             d.scene3d = s;
         }
         // Multileader styles (named by their ACAD_MLEADERSTYLE dictionary entries).

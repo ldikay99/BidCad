@@ -11,7 +11,7 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 | Tool | What it does |
 |---|---|
 | `model_help` | The rules, fields, examples, JSON schema and component library, by topic |
-| `model_from_plan` | The 2D floor plan of the drawing becomes a model |
+| `model_from_plan` | The 2D floor plan of the drawing becomes a model; with `update` the model follows what changed in the plan |
 | `model_apply` | Makes or changes the building from one document; `dryRun` first |
 | `model_read` | The model as the same document, whole or in parts |
 | `model_list` | One line per 3D object, filtered and paged |
@@ -44,6 +44,10 @@ sets the cancel flag of `bidcad_mcp::render::watched` when its client goes away.
 # A floor plan to a model, two pictures, a GLB and a Blender package
 bidcad-cli 3d house.dxf --out house-3d.dxf --render house.png --view exterior --view interior \
     --glb house.glb --blender house-blender
+
+# After the plan was changed in it: only what differs changes, edits made by hand stay
+bidcad-cli 3d house-3d.dxf --preview
+bidcad-cli 3d house-3d.dxf --out house-3d.dxf
 
 # A building document to a model, with a picture from every camera
 bidcad-cli 3d apply house.json --out house.dxf --render house.png --view all

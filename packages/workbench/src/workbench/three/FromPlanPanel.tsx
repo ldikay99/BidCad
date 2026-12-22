@@ -9,13 +9,17 @@ import { OptionalNumberInput } from "../dialogs/common/OptionalNumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
 import { is3d, show3d } from "./actions.ts";
 import {
+  conflictsOf,
   DEFAULT_CHOICES,
   loadPreview,
   type PlanChoices,
+  type PlanConflict,
   type PlanPreview,
   planParams,
 } from "./fromPlanData.ts";
+import { ModelUpdate } from "./ModelUpdate.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
+import { usePlanStatus } from "./planStatus.ts";
 
 const ITEM =
   "block w-full rounded-sm px-1 py-0.5 text-start hover:bg-control-hover focus-visible:bg-control-hover";
@@ -162,8 +166,11 @@ export default function FromPlanPanel() {
   const [chosenObjects] = useState(selection);
   const params = JSON.stringify(planParams(choices, chosenObjects));
   const { state } = useEngineLoad(loadPreview, params);
-  const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState<"create" | "update" | null>(null);
+  const busy = working !== null;
   const [error, setError] = useState<string | null>(null);
+  const { status, refresh } = usePlanStatus(true);
+  const [conflicts, setConflicts] = useState<readonly PlanConflict[]>([]);
   const heightId = useId();
   const change = (patch: Partial<PlanChoices>) => {
     setChoices((c) => ({ ...c, ...patch }));
@@ -172,8 +179,31 @@ export default function FromPlanPanel() {
   const preview = state.status === "ready" ? state.data : null;
   const walls = preview?.counts.walls ?? 0;
 
+  /** The model follows the plan, now or from here on; the panel stays to say how it went. */
+  const bringUp = async (id: string, params: JsonValue) => {
+    setWorking("update");
+    setError(null);
+    try {
+      const answer = await session.runCommand(id, params);
+      setConflicts(conflictsOf(answer));
+      pushHistory(session.store, [{ text: str(asObject(answer).message), kind: "engine" }]);
+      await refresh();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setWorking(null);
+    }
+  };
+  const showConflict = async (c: PlanConflict) => {
+    const handles = c.handle === "" ? [...c.sources] : [c.handle];
+    if (handles.length === 0) return;
+    await session.send("selection.set", { handles });
+    if (is3d(session.store.getState())) await session.executeCommand("view3d.fit", { handles });
+    else await session.executeCommand("zoom", { mode: "object", handles });
+  };
+
   const create = async () => {
-    setBusy(true);
+    setWorking("create");
     setError(null);
     const before = is3d(session.store.getState());
     const execute = (id: string, params: JsonValue) => session.call("cmd.execute", { id, params });
@@ -195,7 +225,7 @@ export default function FromPlanPanel() {
       setError(errorText(e));
       if (!before) await show3d(session, false);
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
 
@@ -212,12 +242,29 @@ export default function FromPlanPanel() {
           )}
           {preview !== null && preview.existing > 0 ? (
             <p className="text-xs text-text-dim">
-              {t("Objects made from the plan before are replaced; what you added yourself stays.")}
+              {status?.model === true
+                ? t(
+                    "Create makes the whole model again: changes made to it by hand are lost. What you added yourself stays.",
+                  )
+                : t("Objects made from the plan before are replaced; what you added yourself stays.")}
             </p>
           ) : null}
-          <div className="flex justify-end gap-2">
-            <Button variant="primary" disabled={busy || walls === 0} onClick={() => void create()}>
-              {busy ? t("Creating…") : t("Create 3D model")}
+          <div className="flex flex-wrap justify-end gap-2">
+            {status?.model === true ? (
+              <Button
+                variant="primary"
+                disabled={busy || status.problem !== "" || (status.known && !status.behind)}
+                onClick={() => void bringUp("model3d.update", {})}
+              >
+                {t("Update 3D model")}
+              </Button>
+            ) : null}
+            <Button
+              variant={status?.model === true ? "default" : "primary"}
+              disabled={busy || walls === 0}
+              onClick={() => void create()}
+            >
+              {working === "create" ? t("Creating…") : t("Create 3D model")}
             </Button>
             <Button onClick={() => session.three.setState({ panel: null })}>{t("Cancel")}</Button>
           </div>
@@ -228,6 +275,15 @@ export default function FromPlanPanel() {
         <p className="text-text-dim">
           {t("Builds walls, doors, windows, floors and furniture from the drawing.")}
         </p>
+        {status?.model === true ? (
+          <ModelUpdate
+            status={status}
+            conflicts={conflicts}
+            busy={busy}
+            onFollow={(on) => void bringUp("model3d.follow", { on })}
+            onShow={(c) => void showConflict(c)}
+          />
+        ) : null}
         <details className="rounded-bc border border-panel-border px-2 py-1">
           <summary className="cursor-default font-semibold">{t("Choices")}</summary>
           <div className="flex flex-col gap-2 py-2">

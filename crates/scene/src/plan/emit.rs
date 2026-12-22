@@ -18,6 +18,8 @@ use crate::components::{self, Component};
 #[derive(Clone, Debug)]
 pub(super) struct Made {
     pub name: String,
+    /// Its name without what only counts rooms ([`PlanObject::called`]).
+    pub called: String,
     pub category: Category3d,
     pub shape: Shape3d,
     pub place: Place,
@@ -26,6 +28,8 @@ pub(super) struct Made {
     /// Position in the list of storeys; heights are above its floor.
     pub level: Option<usize>,
     pub src: Vec<u32>,
+    /// What each opening of a wall was drawn with, in their order.
+    pub openings: Vec<Vec<u32>>,
     /// Its line in the report's counts.
     pub count: &'static str,
 }
@@ -40,8 +44,10 @@ pub(super) enum Place {
 
 impl Made {
     pub fn new(name: impl Into<String>, category: Category3d, shape: Shape3d, at: Vec3, count: &'static str) -> Made {
+        let name = name.into();
         Made {
-            name: name.into(),
+            called: name.clone(),
+            name,
             category,
             shape,
             place: Place::Stand { at, front: Vec2::Y },
@@ -49,8 +55,13 @@ impl Made {
             info: BTreeMap::new(),
             level: None,
             src: Vec::new(),
+            openings: Vec::new(),
             count,
         }
+    }
+    pub fn called(mut self, name: String) -> Made {
+        self.called = name;
+        self
     }
     pub fn facing(mut self, front: Vec2) -> Made {
         if let Place::Stand { front: f, .. } = &mut self.place {
@@ -122,7 +133,7 @@ pub(super) fn plate(
 pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -> Option<Made> {
     let o = p.verts.first()?.p;
     let verts: Vec<PolyVertex> = p.verts.iter().map(|v| PolyVertex::with_bulge(v.p - o, v.bulge)).collect();
-    let mut openings = Vec::new();
+    let (mut openings, mut drawn) = (Vec::new(), Vec::new());
     for on in &p.opens {
         let Some((w, x)) = walls.get(on.wall).and_then(|w| Some((w, w.opens.get(on.open)?))) else { continue };
         let (sill, head) = (x.sill.unwrap_or(0.0), x.head.unwrap_or(2.1).min(options.wall_height));
@@ -148,6 +159,7 @@ pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -
             panels: 0,
             mark: x.mark.clone(),
         });
+        drawn.push(x.src.clone());
     }
     let shape =
         Shape3d::Wall { path: verts, closed: p.closed, thickness: p.t, height: options.wall_height + rise, side: Default::default(), openings };
@@ -156,6 +168,7 @@ pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -
     src.sort_unstable();
     src.dedup();
     let mut m = Made::new("Wall", Category3d::Wall, shape, o.to3(0.0), "walls").of(&options.materials.wall).from(&src);
+    m.openings = drawn;
     let doubts: Vec<&str> = p.opens.iter().filter_map(|on| walls.get(on.wall)?.opens.get(on.open)?.doubt).collect();
     if let Some(d) = doubts.first() {
         m = m.doubt(0.7, &format!("an opening of this wall: {d}"));
@@ -273,7 +286,8 @@ pub(super) fn object(m: Made, s: &Sheet, floor: f64, moved: Vec2, level: Option<
     }
     let layer = if matches!(shape, Shape3d::Camera { .. }) { super::CAMERA_LAYER } else { layer_of(m.category) };
     let model = Model3d { name: m.name, category: m.category, shape, placement, material: m.material, parts: BTreeMap::new(), info: m.info };
-    Some(PlanObject { layer: layer.to_string(), model, level, sources: s.handles(&m.src) })
+    let openings = m.openings.iter().map(|o| s.handles(o)).collect();
+    Some(PlanObject { layer: layer.to_string(), model, level, sources: s.handles(&m.src), called: m.called, openings })
 }
 
 #[cfg(test)]

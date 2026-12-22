@@ -6,6 +6,7 @@ import { useI18n } from "../../i18n/index.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { is3d } from "./actions.ts";
 import { acceptDrops } from "./drop.ts";
+import { usePlanStatus } from "./planStatus.ts";
 import { ViewSwitch } from "./ViewSwitch.tsx";
 
 const View3dOverlay = lazy(() => import("./View3dOverlay.tsx"));
@@ -23,6 +24,7 @@ export function ThreeLayer() {
   const on = useEngineState(is3d);
   const drawn = useEngineState((s) => (activeDocument(s)?.entities ?? 0) > 0);
   const panel = useStore(session.three, (s) => s.panel);
+  const behind = usePlanStatus().status?.behind === true;
   useEffect(() => {
     if (!ready) session.three.setState({ panel: null });
   }, [ready, session]);
@@ -51,10 +53,15 @@ export function ThreeLayer() {
         </ErrorBoundary>
       ) : null}
       <div className="absolute top-2 right-2 z-(--bc-z-dock) flex items-center gap-1">
-        {!on && drawn ? (
+        {(!on && drawn) || behind ? (
           <Button onClick={() => session.three.setState({ panel: "fromPlan" })}>
             <Icon name="from-plan" size={16} />
             <span className="sr-only sm:not-sr-only">{t("3D from Plan")}</span>
+            {behind ? (
+              <span className="size-2 shrink-0 rounded-full bg-warn">
+                <span className="sr-only">{t("The plan changed after the model was made.")}</span>
+              </span>
+            ) : null}
           </Button>
         ) : null}
         <ViewSwitch />

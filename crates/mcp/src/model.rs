@@ -88,13 +88,18 @@ pub fn definitions() -> Vec<Value> {
             "model_from_plan",
             "3D from a floor plan",
             "Turn the 2D floor plan of the drawing (open it with `open`) into walls, doors, windows, floors, a roof and furniture, \
-             in one undo step. The plan stays. Running it again replaces what it made before, unless keep is true. Read \
+             in one undo step. The plan stays. After the plan changed, send update: true: only what differs in the plan is \
+             changed in the model, and what was changed, added or erased by hand stays; read `changes` and `conflicts`. Without \
+             it, running again replaces what it made before, unless keep is true. Read \
              `warnings`, `doubtful` and `leftOut`, then look with model_render and correct with model_apply. \
-             Examples: {\"preview\": true}; {\"roof\": \"gable\", \"wallHeight\": 2.7}.",
+             Examples: {\"preview\": true}; {\"roof\": \"gable\", \"wallHeight\": 2.7}; {\"update\": true}.",
             object(
                 json!({
                     "preview": flag("Only report what would be made."),
                     "keep": flag("Do not replace what an earlier run made."),
+                    "update": flag("Carry the changes of the plan over to the model that was made from it, with the settings it was made with."),
+                    "restore": flag("With update: also bring back what was erased from the model by hand."),
+                    "follow": flag("Keep the model up to date by itself from here on, whenever the plan changes."),
                     "units": {"type": "string", "enum": ["m", "cm", "mm", "ft", "in", "drawing"], "description": "Unit of the lengths here; default m."},
                     "wallHeight": length("Height of the walls; default from the levels of the plan, else 2.7 m."),
                     "roof": {"type": ["string", "object", "boolean"], "description": "flat, gable, hip or none; or {kind, angle, overhang, parapet}. false: none."},
@@ -506,7 +511,17 @@ fn help(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
     Ok(json!({"content": [{"type": "text", "text": trim_text(text)}]}))
 }
 
-fn from_plan(b: &mut dyn Backend, args: Value) -> Result<Value, String> {
+fn from_plan(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
+    let mut take = |k: &str| args.as_object_mut().and_then(|o| o.remove(k));
+    if take("update").is_some_and(|v| v == true) {
+        take("keep");
+        let follow = match take("follow") {
+            None => None,
+            Some(v) => Some(v.as_bool().ok_or("`follow` must be true or false")?),
+        };
+        return update(b, args, follow);
+    }
+    take("restore");
     let mut data = execute(b, "model3d.fromplan", args)?;
     let mut text = field(&data, "message").to_string();
     if let Some(c) = data.get("counts").filter(|c| c.as_object().is_some_and(|o| !o.is_empty())) {
@@ -523,6 +538,31 @@ fn from_plan(b: &mut dyn Backend, args: Value) -> Result<Value, String> {
         format!("{} {}: {} -> {}", field(v, "handle"), field(v, "what"), field(v, "reason"), field(v, "suggestion"))
     });
     for key in ["rooms", "doubtful", "leftOut", "handles"] {
+        trim_list(&mut data, key, MAX_ROWS);
+    }
+    Ok(answer(text, data))
+}
+
+/// The model follows what changed in the plan.
+fn update(b: &mut dyn Backend, args: Value, follow: Option<bool>) -> Result<Value, String> {
+    let preview = args.get("preview").is_some_and(|v| *v == true);
+    let mut data = execute(b, "model3d.update", args)?;
+    if let Some(on) = follow.filter(|_| !preview) {
+        let set = execute(b, "model3d.follow", json!({ "on": on }))?;
+        if let (Some(o), Some(f)) = (data.as_object_mut(), set.get("follow")) {
+            o.insert("follow".into(), f.clone());
+        }
+    }
+    let mut text = field(&data, "message").to_string();
+    section(&mut text, "Changed with the plan", items(&data, "changes"), |v| {
+        let what = v.get("what").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())).map_or_else(String::new, |w| format!(": {}", words(w)));
+        format!("{} {} {}{what}", field(v, "change"), field(v, "handle"), field(v, "name"))
+    });
+    section(&mut text, "To look at", items(&data, "conflicts"), |v| {
+        format!("{} {} -> {}", field(v, "handle"), field(v, "message"), field(v, "suggestion"))
+    });
+    section(&mut text, "Warnings", items(&data, "warnings"), |v| v.as_str().map_or_else(|| words(v), str::to_string));
+    for key in ["changes", "conflicts"] {
         trim_list(&mut data, key, MAX_ROWS);
     }
     Ok(answer(text, data))

@@ -263,6 +263,15 @@ impl Fixture {
                 self.tokens.insert(token.to_string(), "plan".into());
                 "plan".into()
             }
+            // A plan that changed after its model was made.
+            "MODEL3" => {
+                self.token("PLAN3");
+                let area = json!([[1990, -10], [2270, 220]]);
+                self.make("model3d.fromplan", json!({"units": "in", "wallHeight": 100, "roof": "none", "window": area, "layers": {"*": "wall"}}));
+                self.make("stretch", json!({"window": [[2200, -10], [2270, 220]], "delta": [5, 0]}));
+                self.tokens.insert(token.to_string(), "model".into());
+                "model".into()
+            }
             "DOORWALL" => {
                 let h = self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100}));
                 self.make("door", json!({"wall": h, "offset": 50, "width": 36, "height": 80}));

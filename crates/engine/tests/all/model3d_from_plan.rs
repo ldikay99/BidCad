@@ -7,25 +7,25 @@ use serde_json::{Value, json};
 use crate::model3d::{Rig, at, text};
 
 /// Draws in metres into a drawing of any unit.
-struct Pen<'a> {
-    r: &'a mut Rig,
-    k: f64,
+pub struct Pen<'a> {
+    pub r: &'a mut Rig,
+    pub k: f64,
 }
 
 impl Pen<'_> {
-    fn add(&mut self, layer: &str, kind: EntityKind) {
+    pub fn add(&mut self, layer: &str, kind: EntityKind) {
         let d = self.r.0.doc_mut().unwrap();
         if d.layer(layer).is_none() {
             d.layers.push(Layer::new(layer));
         }
         d.add(&Space::Model, Common { layer: layer.into(), ..Common::default() }, kind).unwrap();
     }
-    fn line(&mut self, layer: &str, a: (f64, f64), b: (f64, f64)) {
+    pub fn line(&mut self, layer: &str, a: (f64, f64), b: (f64, f64)) {
         let p = |p: (f64, f64)| Vec3::new(p.0 * self.k, p.1 * self.k, 0.0);
         let l = EntityKind::Line(Line { a: p(a), b: p(b) });
         self.add(layer, l);
     }
-    fn text(&mut self, at: (f64, f64), t: &str) {
+    pub fn text(&mut self, at: (f64, f64), t: &str) {
         let k = self.k;
         let t = Text {
             insert: Vec3::new(at.0 * k, at.1 * k, 0.0),
@@ -41,7 +41,7 @@ impl Pen<'_> {
         };
         self.add("A-TEXT", EntityKind::Text(t));
     }
-    fn block(&mut self, layer: &str, name: &str, w: f64, d: f64, at: (f64, f64)) {
+    pub fn block(&mut self, layer: &str, name: &str, w: f64, d: f64, at: (f64, f64)) {
         let k = self.k;
         let v = |x: f64, y: f64| PolyVertex::new(Vec2::new(x * k, y * k));
         let mut b = Block::new(name);
@@ -70,7 +70,7 @@ impl Pen<'_> {
 }
 
 /// Two rooms of 5 by 4 and 3 by 4 metres, with doors, a window, names and a bed.
-fn plan(units: &str) -> Rig {
+pub fn plan(units: &str) -> Rig {
     let mut r = Rig::new();
     r.run("new", json!({ "units": units }));
     let k = if units == "metric" { 1000.0 } else { 1.0 / 0.0254 };

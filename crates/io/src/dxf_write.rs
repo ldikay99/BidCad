@@ -2033,7 +2033,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, detail: MeshDetail, 
     if let Some(chunks) = dxf_model3d::material_chunks(&d.materials3d) {
         xrecords.push((dxf_model3d::MATERIALS_KEY, w.h(), chunks));
     }
-    if let Some(chunks) = dxf_model3d::scene_chunks(&d.scene3d) {
+    if let Some(chunks) = dxf_model3d::scene_chunks(d) {
         xrecords.push((dxf_model3d::SCENE_KEY, w.h(), chunks));
     }
     // Definitions of 3D objects too large for xdata: keys (3) and text (1) in one record.

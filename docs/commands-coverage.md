@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 529 |
-| With an interactive form (prompts) | 405 |
-| JSON form only | 124 |
-| In a menu | 367 |
+| Commands in the registry | 532 |
+| With an interactive form (prompts) | 407 |
+| JSON form only | 125 |
+| In a menu | 369 |
 | With a shortcut | 24 |
-| With aliases | 159 |
+| With aliases | 161 |
 | JSON form needs parameters | 303 |
 | Of those, with a documented example | 302 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 355 |
+| Commands with an example (all) | 358 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -371,6 +371,7 @@ None.
 | `model3d.add` | Add 3D Objects |  | no | no | yes |  |
 | `model3d.apply` | Building from a Document |  | no | no | yes |  |
 | `model3d.components` | Component Library |  | no | no | yes |  |
+| `model3d.follow` | Keep 3D Up to Date | 3D > Keep 3D Up to Date | yes | no | yes |  |
 | `model3d.fromplan` | 3D from Plan | 3D > 3D from Plan | yes | no | yes |  |
 | `model3d.get` | Get 3D Objects |  | no | no | yes |  |
 | `model3d.help` | Help for Building Documents |  | no | no | yes |  |
@@ -381,6 +382,8 @@ None.
 | `model3d.scene` | 3D Scene Report |  | no | no | yes |  |
 | `model3d.schedule` | Schedule | 3D > Building > Schedule | yes | no | yes |  |
 | `model3d.set` | Change 3D Objects |  | no | no | yes |  |
+| `model3d.status` | 3D Status |  | no | no | yes |  |
+| `model3d.update` | Update 3D from Plan | 3D > Update 3D from Plan | yes | no | yes |  |
 | `model3d.views` | Drawings from the Model | 3D > Drawings from the Model | yes | no | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |
 | `mredo` | Redo |  | yes | no | not needed |  |

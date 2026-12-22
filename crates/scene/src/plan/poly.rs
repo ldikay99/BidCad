@@ -10,6 +10,12 @@ pub(super) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     p.dist(a + d * t)
 }
 
+/// A length for comparing: lengths that are equal on the plan are equal here, wherever on the sheet
+/// it is. The last digits of a coordinate must not decide what comes first.
+pub(super) fn even(v: f64) -> f64 {
+    (v * 1e6).round()
+}
+
 /// The edges of a closed polygon.
 pub(super) fn edges(poly: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     poly.iter().copied().zip(poly.iter().copied().cycle().skip(1)).take(poly.len())

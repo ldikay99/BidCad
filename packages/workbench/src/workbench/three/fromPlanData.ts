@@ -125,6 +125,28 @@ export function previewOf(value: JsonValue | undefined, existing: number): PlanP
   };
 }
 
+/** Something an update left for a person to look at. */
+export interface PlanConflict {
+  /** The 3D object, and the objects of the plan it comes from. */
+  handle: string;
+  sources: readonly string[];
+  message: string;
+  suggestion: string;
+}
+
+/** What `model3d.update` and `model3d.follow` leave to look at. */
+export function conflictsOf(value: JsonValue | undefined): PlanConflict[] {
+  return asArray(asObject(value).conflicts).map((c) => {
+    const item = asObject(c);
+    return {
+      handle: str(item.handle),
+      sources: texts(item.sources),
+      message: str(item.message),
+      suggestion: str(item.suggestion),
+    };
+  });
+}
+
 /** `arg` is the command's parameters as JSON text, so the preview follows the choices. */
 export async function loadPreview(session: EngineSession, arg: string): Promise<PlanPreview> {
   const params = JSON.parse(arg) as { [key: string]: JsonValue };

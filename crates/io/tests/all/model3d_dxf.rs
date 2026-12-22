@@ -247,6 +247,104 @@ fn materials_and_scene_settings_come_back() {
     }
 }
 
+/// The link to the floor plan of everything in model space: the second object was changed by hand
+/// since, the third erased.
+fn from_plan(d: &mut Drawing) {
+    let of = |h: Handle, m: Model3d| PlanMade3d {
+        handle: h,
+        sources: vec![Handle(0x2A), Handle(0x2B)],
+        called: "Object".into(),
+        layer: "A-WALL-3D".into(),
+        base: Some(Arc::new(m)),
+        ..PlanMade3d::default()
+    };
+    let mut made: Vec<PlanMade3d> =
+        d.model.iter().filter_map(|e| if let EntityKind::Model3d(m) = &e.kind { Some(of(e.handle, m.as_ref().clone())) } else { None }).collect();
+    let (changed, erased) = (made[1].handle, made[2].handle);
+    made[2].gone = d.model.get(erased).cloned();
+    d.modify_entity(changed, |e| {
+        if let EntityKind::Model3d(m) = &mut e.kind {
+            m.material = "Walnut".into();
+        }
+    })
+    .unwrap();
+    d.remove_entity(erased).unwrap();
+    let run = PlanRun3d {
+        options: serde_json::json!({ "wallHeight": 2.7, "ceilings": true }),
+        scene: PlanGave3d { north: Some(1.0 / 3.0), sun: true, ..PlanGave3d::default() },
+        made,
+        ..PlanRun3d::default()
+    };
+    d.scene3d.from_plan = Some(Arc::new(FromPlan3d { follow: true, runs: vec![run] }));
+}
+
+#[test]
+fn what_the_model_comes_from_comes_back() {
+    let mut d = drawing(shapes());
+    let without = save(&d, Version::R2018, false).len();
+    from_plan(&mut d);
+    for (version, binary) in [(Version::R2000, false), (Version::R2007, false), (Version::R2018, false), (Version::R2018, true)] {
+        let bytes = save(&d, version, binary);
+        let back = read(&bytes, "x.dxf").unwrap();
+        assert_eq!(back.scene3d, d.scene3d, "{version} binary={binary}");
+        assert!(back.read_notes.is_empty());
+    }
+    // Little more than the handles for what nobody changed.
+    let more = save(&d, Version::R2018, false).len() - without;
+    assert!(more < 300 * d.model.iter().count() + 2000, "{more} bytes");
+}
+
+#[test]
+fn a_damaged_link_to_the_plan_costs_only_the_link() {
+    let mut d = drawing(shapes());
+    d.scene3d.exposure = -0.5;
+    from_plan(&mut d);
+    let bytes = save(&d, Version::R2018, false);
+    let text = String::from_utf8(bytes).unwrap();
+    let with = |a: &str, b: &str| {
+        assert!(text.contains(a), "{a}");
+        read(text.replace(a, b).as_bytes(), "x.dxf").unwrap()
+    };
+    // Of another type, or nonsense where a handle should be: the settings and the objects stay.
+    for (a, b) in [("\"runs\":[", "\"runs\":7,\"x\":["), ("\"sources\":[", "\"sources\":[[],")] {
+        let back = with(a, b);
+        assert_eq!((back.scene3d.exposure, back.scene3d.from_plan.is_none()), (-0.5, true), "{b}");
+        assert_eq!(models(&back), models(&d));
+    }
+    // Values out of range are bounded or harmless.
+    for (a, b) in [("\"check\":", "\"check\":1"), ("\"follow\":true", "\"follow\":false"), ("\"place\":[", "\"place\":[1,2,3,4,")] {
+        let back = with(a, b);
+        assert_eq!(models(&back), models(&d), "{b}");
+        let again = read(&save(&back, Version::R2018, false), "x.dxf").unwrap();
+        assert_eq!(again.scene3d, back.scene3d, "{b}");
+    }
+}
+
+#[test]
+fn an_object_another_program_changed_counts_as_changed_by_hand() {
+    let mut d = drawing(shapes());
+    from_plan(&mut d);
+    let first = d.model.iter().next().unwrap().handle;
+    let bytes = save(&d, Version::R2018, false);
+    // Moved with everything on it: what the plan gave is still known, where it was.
+    let text = String::from_utf8(bytes).unwrap();
+    let back = read(text.as_bytes(), "x.dxf").unwrap();
+    let made = |d: &Drawing| d.scene3d.from_plan.as_ref().unwrap().made().find(|m| m.handle == first).cloned().unwrap();
+    assert_eq!(made(&back), made(&d));
+    // Its definition is another now: only that it is from the plan is known.
+    let mut other = back.clone();
+    other
+        .modify_entity(first, |e| {
+            if let EntityKind::Model3d(m) = &mut e.kind {
+                m.shape = Shape3d::Sphere { radius: 2.0 };
+            }
+        })
+        .unwrap();
+    let packed = back.scene3d.from_plan.as_ref().unwrap().packed(&back).unpacked(&other);
+    let one = packed.made().find(|m| m.handle == first).unwrap();
+    assert!(one.base.is_none() && one.sources.len() == 2);
+}
+
 /// Other programs get the evaluated triangles, placed in the world and facing out.
 #[test]
 fn evaluated_triangles_are_what_other_programs_read() {

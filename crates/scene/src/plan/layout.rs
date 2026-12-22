@@ -40,6 +40,24 @@ struct Label {
     name: String,
     kind: Option<RoomKind>,
     written: Option<f64>,
+    /// The texts of the name.
+    src: Vec<u32>,
+}
+
+/// Most lines around a room that stand for it when no text names it.
+const MAX_SIGNS: usize = 12;
+
+/// What tells a room from the others whatever else is drawn: the texts that name it, or some of
+/// the lines around it.
+fn signs(rooms: &Rooms, walls: &[Wall], labels: &[Label], room: usize) -> Vec<u32> {
+    if let Some(l) = labels.get(room).filter(|l| !l.src.is_empty()) {
+        return l.src.clone();
+    }
+    let mut src: Vec<u32> = rooms.walls_of(room).into_iter().filter_map(|w| walls.get(w)).flat_map(|w| w.src.iter().copied()).collect();
+    src.sort_unstable();
+    src.dedup();
+    src.truncate(MAX_SIGNS);
+    src
 }
 
 /// A plan on the sheet.
@@ -69,7 +87,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     openings::marks(&sheet, &mut walls, &mut work);
 
     let mut plans = plans(&sheet, &walls, &rooms, &mut work);
-    choose(&mut plans, &o.plans, &mut report);
+    choose(&mut plans, &o.plans, &sheet, &mut report);
     stack(&mut plans, &walls, &mut work);
     let storey = if o.height_from_levels { storey_height(&sheet, &rooms, &plans, &mut report) } else { None };
     let o = &PlanOptions { wall_height: storey.map_or(o.wall_height, |h| h - o.slab_thickness), ..o.clone() };
@@ -143,7 +161,8 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     if !stairs.is_empty() && count_levels < 2 {
         report.assumptions.push(format!("The stairs climb {rise:.2} m, one storey, although no plan of the storey above was found."));
     }
-    shell(&plans, &rooms, &kinds, &labels, &slabs, &holes, o, &mut made, &mut report);
+    let signs: Vec<Vec<u32>> = (0..rooms.faces.len()).map(|i| signs(&rooms, &walls, &labels, i)).collect();
+    shell(&plans, &rooms, &kinds, &labels, &signs, &slabs, &holes, o, &mut made, &mut report);
     made.extend(site::columns(&sheet, &things.others, o, &inside).into_iter().map(|m| {
         let l = at_of(&m).and_then(level_of);
         m.on(l)
@@ -184,7 +203,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         }));
         report.assumptions.extend(note);
     }
-    lamps(&sheet, &rooms, &kinds, &mut things, &plans, &plan_of, o, &inside, &mut report);
+    lamps(&sheet, &rooms, &kinds, &signs, &mut things, &plans, &plan_of, o, &inside, &mut report);
     for i in &mut things.items {
         let c = i.center();
         if matches!(i.id, "diffuser.supply" | "grille.return" | "fan.exhaust" | "smoke.alarm") {
@@ -225,7 +244,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             door_open: o.door_open,
             sun: Vec2::from_angle(north - sun),
         };
-        cameras(&plans, &ground, &labels, &mut made, &plan_of);
+        cameras(&plans, &ground, &labels, &signs, &mut made, &plan_of);
         camera = (made.len() > first).then_some(first);
     }
 
@@ -593,6 +612,7 @@ fn labels(s: &Sheet, rooms: &Rooms, work: &mut Work) -> Vec<Label> {
                     // The same name again, on another layer.
                     if !names.contains(&n) && (beside || std::ptr::eq(*t, *first)) {
                         names.push(n);
+                        l.src.push(t.tag.src);
                     }
                 }
                 l.name = names.join(" ");
@@ -613,6 +633,7 @@ fn labels(s: &Sheet, rooms: &Rooms, work: &mut Work) -> Vec<Label> {
                 .max_by(|a, b| a.h.total_cmp(&b.h));
             if let Some(t) = text {
                 l.name = plain(t);
+                l.src = vec![t.tag.src];
             }
             l
         })
@@ -708,11 +729,29 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
 }
 
 /// Give the plans that are used their storey, from the bottom up.
-fn choose(plans: &mut [Plan], choice: &PlanChoice, report: &mut PlanReport) {
+fn choose(plans: &mut [Plan], choice: &PlanChoice, s: &Sheet, report: &mut PlanReport) {
     let order: Vec<usize> = match choice {
         PlanChoice::Pick(list) => {
             let mut seen = BTreeSet::new();
             list.iter().copied().filter(|i| *i < plans.len() && seen.insert(*i)).collect()
+        }
+        PlanChoice::Areas(list) => {
+            let mut left: Vec<(usize, Bounds2)> =
+                plans.iter().enumerate().map(|(i, p)| (i, Bounds2::from_points([s.out(p.bounds.min), s.out(p.bounds.max)]))).collect();
+            let size = |b: &Bounds2| b.width().max(0.0) * b.height().max(0.0);
+            let common = |a: &Bounds2, b: &Bounds2| {
+                let (lo, hi) = (Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y)), Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y)));
+                if hi.x > lo.x && hi.y > lo.y { (hi.x - lo.x) * (hi.y - lo.y) } else { 0.0 }
+            };
+            list.iter()
+                .filter_map(|[a, b]| {
+                    let area = Bounds2::from_points([*a, *b]);
+                    let share = |p: &Bounds2| common(&area, p) / (size(&area) + size(p) - common(&area, p));
+                    let best = left.iter().enumerate().map(|(k, (_, p))| (share(p), k)).filter(|x| x.0 > 0.0);
+                    let (_, k) = best.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
+                    Some(left.remove(k).0)
+                })
+                .collect()
         }
         PlanChoice::All => {
             let used: Vec<usize> = (0..plans.len()).filter(|i| plans.get(*i).is_some_and(|p| !p.other)).collect();
@@ -913,6 +952,7 @@ fn shell(
     rooms: &Rooms,
     kinds: &[Option<RoomKind>],
     labels: &[Label],
+    signs: &[Vec<u32>],
     slabs: &[Slab],
     holes: &BTreeMap<usize, Vec<Vec<Vec2>>>,
     o: &PlanOptions,
@@ -957,19 +997,28 @@ fn shell(
         let Some(p) = plan_near(plans, &f.clear) else { continue };
         let Some(l) = p.level else { continue };
         let kind = kinds.get(i).copied().flatten().unwrap_or_default();
-        let name = labels.get(i).map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", i + 1));
+        let own = labels.get(i).map(|l| l.name.clone()).unwrap_or_default();
+        let name = if own.is_empty() { format!("Room {}", i + 1) } else { own.clone() };
+        let src = signs.get(i).map(Vec::as_slice).unwrap_or_default();
         let m = &o.materials;
         if o.floors {
             let finish = m.floors.get(&kind).or_else(|| m.floors.get(&RoomKind::Other)).cloned().unwrap_or_default();
             let floor =
                 emit::plate(&format!("Floor {name}"), Category3d::Floor, &f.axis, &cut(l.checked_sub(1), p.moved, &f.axis), 0.0, FINISH, "floors");
-            made.extend(floor.map(|m| m.of(&finish).on(Some(l)).note("room", name.clone()).note("area", format!("{:.2} m2", f.area))));
+            made.extend(floor.map(|m| {
+                m.of(&finish)
+                    .on(Some(l))
+                    .note("room", name.clone())
+                    .note("area", format!("{:.2} m2", f.area))
+                    .from(src)
+                    .called(format!("Floor {own}"))
+            }));
         }
         if o.ceilings && !kind.outdoors() {
             let mut open = f.holes.clone();
             open.extend(cut(Some(l).filter(|l| Some(*l) != last), p.moved, &f.clear));
             let ceiling = emit::plate(&format!("Ceiling {name}"), Category3d::Ceiling, &f.clear, &open, o.wall_height, CEILING, "ceilings");
-            made.extend(ceiling.map(|x| x.of(&m.ceiling).on(Some(l)).note("room", name.clone())));
+            made.extend(ceiling.map(|x| x.of(&m.ceiling).on(Some(l)).note("room", name.clone()).from(src).called(format!("Ceiling {own}"))));
         }
     }
 }
@@ -1079,6 +1128,7 @@ fn lamps(
     s: &Sheet,
     rooms: &Rooms,
     kinds: &[Option<RoomKind>],
+    signs: &[Vec<u32>],
     things: &mut furnish::Furnished,
     plans: &[Plan],
     plan_of: &dyn Fn(Vec2) -> Option<usize>,
@@ -1099,7 +1149,8 @@ fn lamps(
             continue;
         }
         dark += 1;
-        more.extend(lights::layout(f, kind, &things.items, o.wall_height - CEILING));
+        let src = signs.get(i).cloned().unwrap_or_default();
+        more.extend(lights::layout(f, kind, &things.items, o.wall_height - CEILING).into_iter().map(|l| Item { src: src.clone(), ..l }));
     }
     if dark > 0 {
         report
@@ -1112,7 +1163,7 @@ fn lamps(
 }
 
 /// The views of the outside and one of each main room.
-fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], made: &mut Vec<Made>, plan_of: &dyn Fn(Vec2) -> Option<usize>) {
+fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], signs: &[Vec<u32>], made: &mut Vec<Made>, plan_of: &dyn Fn(Vec2) -> Option<usize>) {
     let ground = ground_storey(plans);
     if plans.iter().any(|p| p.level == Some(ground)) {
         made.extend(views::exterior(g, site::GROUND));
@@ -1130,8 +1181,10 @@ fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], made: &mut Vec<M
             continue;
         }
         left -= 1;
-        let name = labels.get(i).map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", i + 1));
-        made.extend(views::interior(g, i, &name).into_iter().map(|m| m.on(Some(level))));
+        let own = labels.get(i).map(|l| l.name.clone()).unwrap_or_default();
+        let name = if own.is_empty() { format!("Room {}", i + 1) } else { own.clone() };
+        let src = signs.get(i).map(Vec::as_slice).unwrap_or_default();
+        made.extend(views::interior(g, i, &name).into_iter().map(|m| m.on(Some(level)).from(src).called(format!("Camera {own}"))));
     }
 }
 

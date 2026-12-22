@@ -91,6 +91,7 @@ mod model3d;
 mod model3d_building;
 mod model3d_document;
 mod model3d_evaluated;
+mod model3d_follow;
 mod model3d_from_plan;
 mod model3d_pictures;
 mod model3d_prompts;

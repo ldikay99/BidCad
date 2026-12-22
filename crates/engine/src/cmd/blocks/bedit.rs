@@ -196,6 +196,7 @@ fn close(s: &mut Session, save: bool) -> Result<Value> {
     if saved {
         s.echo(format!("Block \"{name}\" saved."));
     }
+    crate::cmd::model3d::follow::after_block_editor(s);
     Ok(json!({ "block": name, "saved": saved }))
 }
 

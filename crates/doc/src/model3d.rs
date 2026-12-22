@@ -11,6 +11,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use bidcad_geom::{Mat3, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+mod from_plan;
+pub use from_plan::*;
+
 /// Deepest nesting of boolean operands that is read, evaluated or written.
 pub const MAX_SHAPE_DEPTH: usize = 24;
 /// Most triangles one stored mesh may have.
@@ -498,6 +501,9 @@ pub struct Scene3d {
     /// Name of the level new objects stand on; empty: elevation 0.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub current_level: String,
+    /// What was made from the floor plan of the drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_plan: Option<Arc<FromPlan3d>>,
 }
 
 impl Default for Scene3d {
@@ -519,6 +525,7 @@ impl Default for Scene3d {
             samples: 128,
             levels: Vec::new(),
             current_level: String::new(),
+            from_plan: None,
         }
     }
 }

@@ -11,6 +11,9 @@ sequence of calls.
 | `model3d.apply` | Makes or changes a building from a document, in one undo step |
 | `model3d.read` | Gives the document of what is in the drawing |
 | `model3d.fromPlan` | Turns a 2D floor plan in the drawing into a furnished model |
+| `model3d.update` | Carries what changed in that plan over to the model |
+| `model3d.follow` | Does so by itself after every change of the plan |
+| `model3d.status` | Tells whether the model is behind the plan, and by how many objects |
 | `render3d` | Makes a picture |
 | `model3d.views` | Makes 2D drawings: plans, elevations, sections, axonometric views, sheets |
 
@@ -155,6 +158,31 @@ drawing, and puts the model on layers of its own; the plan stays. `{"preview": t
 The report has `counts`, `rooms`, `assumptions`, `warnings`, `doubtful` objects and what was
 `leftOut`, each with a handle and a suggestion. Running it again replaces what it made before,
 unless `"keep": true`. Lengths among its options are metres unless `units` says otherwise.
+
+### When the plan changes
+
+The drawing keeps, for each object made from the plan, the plan objects it comes from and what was
+made then. `model3d.update {}` reads the plan again with the settings of the first time and changes
+only what is different:
+
+- What was changed by hand wins, property by property: a wall whose material was changed by hand
+  and whose lines moved in the plan moves and keeps its material. A door is a thing by itself in
+  its wall.
+- Objects added by hand are never touched, and what was erased by hand from the model stays erased
+  (`{"restore": true}` brings it back).
+- What is gone from the plan goes from the model. If it had been changed by hand it is reported,
+  and it comes back with those changes when the plan has it again.
+- A plan moved as a whole takes its model along.
+
+`{"preview": true}` only reports. The answer has `changes` (`changed`, `new`, `gone`, `back`, with
+handle, name, what and the plan objects) and `conflicts`: what changed on both sides, or could not
+be done, in plain words. Any option of `model3d.fromPlan` given here replaces the remembered one.
+It is one undo step, and none when there is nothing to do.
+
+`model3d.follow {"on": true}` keeps the model up to date by itself, in the undo step of the command
+that changed the plan. It is kept in the drawing and off at first. A model made before drawings
+kept these data is taken over by its first update: what is in it stays as it is and follows the
+plan from there on.
 
 ## Pictures and drawings
 

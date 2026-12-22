@@ -122,6 +122,33 @@ fn a_plan_becomes_a_model_pictures_and_files() {
 }
 
 #[test]
+fn a_drawing_with_a_model_is_updated_from_its_plan() {
+    let f = Folder::new("update");
+    let dir = f.0.as_path();
+    plan(dir);
+    expect(&cli(dir, &["3d", "plan.dxf", "--roof", "none", "--out", "m.dxf"]), 0);
+    let report = |args: &[&str]| -> Value { serde_json::from_str(&expect(&cli(dir, args), 0).0).unwrap() };
+    let same = report(&["3d", "m.dxf", "--report", "json"]);
+    assert_eq!((&same["model"]["changed"], &same["model"]["added"], &same["model"]["removed"]), (&0.into(), &0.into(), &0.into()), "{same}");
+    // Another material by hand, and a longer room in the plan.
+    let wall = expect(&cli(dir, &["run", "m.dxf", "--cmd", r#"model3d.list {"category":"wall"}"#]), 0).0;
+    let at = wall.find("\"handle\"").unwrap();
+    let handle = wall[at..].split('"').nth(3).unwrap().to_string();
+    let paint = format!(r#"model3d.set {{"handles":["{handle}"],"patch":{{"material":"brick"}}}}"#);
+    let longer = r#"stretch {"window":[[4000,-1000],[6000,5000]],"delta":[1000,0]}"#;
+    expect(&cli(dir, &["run", "m.dxf", "--cmd", &paint, "--cmd", longer, "--save", "n.dxf"]), 0);
+    let told = report(&["3d", "n.dxf", "--preview", "--out", "none.dxf", "--report", "json"]);
+    assert!(told["model"]["changed"].as_u64().unwrap() > 0 && told["model"]["preview"] == true, "{told}");
+    assert!(!dir.join("none.dxf").exists());
+    let (text, said) = expect(&cli(dir, &["3d", "n.dxf", "--out", "n.dxf"]), 0);
+    assert!(said.contains("Updating the 3D model") && text.contains("Changed with the plan:"), "{said} {text}");
+    let after = expect(&cli(dir, &["run", "n.dxf", "--cmd", &format!(r#"model3d.get {{"handles":["{handle}"]}}"#)]), 0).0;
+    assert!(after.contains("brick"), "{after}");
+    let again = report(&["3d", "n.dxf", "--again", "--report", "json"]);
+    assert!(again["model"]["made"].as_u64().unwrap() > 0, "{again}");
+}
+
+#[test]
 fn a_building_document_is_applied_and_problems_have_their_own_exit_code() {
     let f = Folder::new("apply");
     let dir = f.0.as_path();

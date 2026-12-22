@@ -11,6 +11,7 @@ use super::{
     bands::Band,
     carrier::{Carrier, wrap},
     openings::{Hint, Spot},
+    poly,
 };
 
 /// Pieces this far apart sideways can be one wall.
@@ -111,7 +112,7 @@ pub(super) struct Wall {
 
 /// Put wall pieces together into runs.
 pub(super) fn runs(mut bands: Vec<Band>, work: &mut Work) -> Vec<Run> {
-    bands.sort_by(|a, b| b.len().total_cmp(&a.len()));
+    bands.sort_by(|a, b| poly::even(b.len()).total_cmp(&poly::even(a.len())));
     clean(&mut bands, work);
     let mut out: Vec<Run> = Vec::new();
     for b in bands {

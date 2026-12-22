@@ -7,7 +7,7 @@ use bidcad_doc::{
     MLineStyle, OpeningKind, Shape3d, Space, Table, TableCell, Text,
 };
 use bidcad_geom::{PolyVertex, Vec2, Vec3, shoelace};
-use bidcad_scene::plan::{LayerRole, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice, RoomKind, recognise};
+use bidcad_scene::plan::{LayerRole, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice, RoomKind, recognise, same_plan};
 
 fn v(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
@@ -781,6 +781,12 @@ fn two_storeys_side_by_side() {
     let ground = r.report.plans.iter().position(|p| p.title == "GROUND FLOOR").unwrap();
     let r = p.with(&PlanOptions { plans: PlanChoice::Pick(vec![ground]), ..PlanOptions::default() });
     assert_eq!((r.levels.len(), r.report.rooms.len()), (1, 7));
+    // By where they are, in the order that is asked for; an area without a plan is no storey.
+    let area = |x: f64| [v(x - 500.0, -400.0), v(x + 12_000.0, 8_500.0)];
+    let r = p.with(&PlanOptions { plans: PlanChoice::Areas(vec![area(0.0), area(60_000.0), area(20_000.0)]), ..PlanOptions::default() });
+    assert_eq!(r.levels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["LEVEL 2", "GROUND FLOOR"]);
+    let odd = [v(f64::NAN, 0.0), v(f64::INFINITY, 1.0)];
+    assert!(p.with(&PlanOptions { plans: PlanChoice::Areas(vec![odd]), ..PlanOptions::default() }).levels.len() < 2);
     // Or a window round it.
     let r = p.with(&PlanOptions { window: Some([v(18_000.0, -3_000.0), v(34_000.0, 10_000.0)]), ..PlanOptions::default() });
     assert_eq!((r.levels.len(), r.report.rooms.len()), (1, 7));
@@ -1678,4 +1684,77 @@ fn a_block_with_a_base_point_far_from_its_origin_lands_where_it_is_drawn() {
             assert!(here.0.near(there.0, 1e-3) && here.1.near(there.1, 1e-6), "nested {nested} turn {turn}: {here:?} {there:?}");
         }
     }
+}
+
+// ---- What the 3D is kept up to date with ------------------------------------------------------
+
+#[test]
+fn only_a_change_of_the_plan_makes_another_plan() {
+    let mut p = Pen::new(4);
+    house(&mut p, None, ENGLISH);
+    let first = p.d.clone();
+    assert!(same_plan(&first, &p.d));
+    // The model and its layers, dimensions and the look of things are not the plan.
+    p.add(
+        "3D-Walls",
+        EntityKind::Model3d(Box::new(bidcad_doc::Model3d::new("Box", bidcad_doc::Category3d::Generic, Shape3d::Sphere { radius: 1.0 }))),
+    );
+    let h = p.d.model.iter().next().unwrap().handle;
+    p.d.modify_entity(h, |e| e.common.lineweight = bidcad_doc::Lineweight::Mm100(35)).unwrap();
+    p.d.layers.iter_mut().find(|l| l.name == "A-WALL").unwrap().plot = false;
+    assert!(same_plan(&first, &p.d));
+    // Everything the recognition reads is.
+    let seen = |what: &str, f: &dyn Fn(&mut Pen)| {
+        let mut p = Pen { d: first.clone(), k: p.k, at: p.at };
+        f(&mut p);
+        assert!(!same_plan(&first, &p.d), "{what}");
+    };
+    seen("a line", &|p| p.line("A-WALL", v(0.0, 0.0), v(1.0, 0.0)));
+    seen("moved", &|p| p.d.modify_entity(h, |e| e.kind = EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(1.0, 0.0, 0.0) })).unwrap());
+    seen("another layer", &|p| p.d.modify_entity(h, |e| e.common.layer = "0".into()).unwrap());
+    seen("erased", &|p| {
+        p.d.remove_entity(h).unwrap();
+    });
+    seen("a layer that is off", &|p| p.d.layers.iter_mut().find(|l| l.name == "A-DOOR").unwrap().on = false);
+    seen("a block", &|p| p.block("DOOR", vec![seg(v(0.0, 0.0), v(0.0, 0.9))]));
+    seen("the units", &|p| p.d.header.set_i64("INSUNITS", 6));
+}
+
+#[test]
+fn a_moved_plan_gives_the_same_model_moved() {
+    // Whole drawings stand far from the origin; what the plan gives may not depend on where.
+    let far = v(1234.5, -987.25);
+    let run = |at: Vec2| {
+        let mut p = Pen::new(4);
+        p.at = at;
+        house(&mut p, None, ENGLISH);
+        p.run()
+    };
+    let (a, b) = (run(Vec2::ZERO), run(far));
+    let names = |r: &PlanResult| r.objects.iter().map(|o| (o.model.name.clone(), o.sources.clone())).collect::<Vec<_>>();
+    assert_eq!(names(&a), names(&b));
+    for (x, y) in a.objects.iter().zip(&b.objects) {
+        let (p, q) = (at(x, Vec2::ZERO), at(y, Vec2::ZERO));
+        assert!((q - p).near(far * 1000.0, 1e-3), "{}: {p:?} {q:?}", x.model.name);
+    }
+}
+
+#[test]
+fn the_plan_says_what_each_thing_comes_from() {
+    let mut p = Pen::new(4);
+    house(&mut p, None, ENGLISH);
+    let r = p.run();
+    let of = |o: &PlanObject| o.sources.iter().filter_map(|h| p.d.entity(*h)).map(|e| e.common.layer.clone()).collect::<BTreeSet<_>>();
+    for o in r.objects.iter().filter(|o| matches!(o.model.shape, Shape3d::Wall { .. }) && o.model.name.starts_with("Wall")) {
+        assert!(of(o).contains("A-WALL"), "{}: {:?}", o.model.name, of(o));
+        let Shape3d::Wall { openings, .. } = &o.model.shape else { continue };
+        assert_eq!(openings.len(), o.openings.len(), "{}", o.model.name);
+        for (q, from) in openings.iter().zip(&o.openings) {
+            let layers: BTreeSet<_> = from.iter().filter_map(|h| p.d.entity(*h)).map(|e| e.common.layer.as_str()).collect();
+            let want = if is_window(q.kind) { "A-GLAZ" } else { "A-DOOR" };
+            assert!(q.kind == OpeningKind::Hole || layers.contains(want), "{:?}: {layers:?}", q.kind);
+        }
+    }
+    let rooms = r.objects.iter().filter(|o| o.model.name.starts_with("Floor ") && o.model.name != "Floor slab");
+    assert!(rooms.clone().count() >= 7 && rooms.clone().all(|o| !o.sources.is_empty()));
 }

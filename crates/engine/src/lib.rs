@@ -1629,8 +1629,9 @@ impl Session {
 
     /// The post-command passes, in order, run after every command — by [`Session::execute`] and
     /// when an interactive command finishes — so their edits land in the command's own undo step:
-    /// group membership is pruned, constraints are inferred, purged and re-solved, and
-    /// associative dimensions and hatches follow their sources. A new pass is added here, once.
+    /// group membership is pruned, constraints are inferred, purged and re-solved,
+    /// associative dimensions and hatches follow their sources, and the 3D model the plan it was
+    /// made from. A new pass is added here, once.
     ///
     /// `before` is the drawing the command started from; `uid` (when known) is the document it
     /// started in, so associativity is not applied across a document switch; `ok` is false for a
@@ -1639,6 +1640,7 @@ impl Session {
         cmd::groups::after_command(self, before);
         cmd::constraints::after_command(self, before, ok);
         assoc::after_command(self, before, uid);
+        cmd::model3d::follow::after_command(self, before, uid, ok);
     }
 
     fn resume_suspended(&mut self) {

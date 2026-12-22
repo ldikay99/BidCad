@@ -4,6 +4,8 @@
 //! Places are compared by the plan's outlines and the heights of things alone: what is seen from
 //! a place is what the lines of sight reach.
 
+use std::sync::{Mutex, PoisonError};
+
 use bidcad_doc::{Category3d, OpeningKind, Shape3d};
 use bidcad_geom::{Bounds2, Vec2, Vec3, point_in_polygon};
 
@@ -45,12 +47,19 @@ const STEPS: usize = 16;
 /// Something that can be seen, or be in the way.
 struct Thing {
     outline: Vec<Vec2>,
+    around: Bounds2,
     low: f64,
     high: f64,
     /// Up to where it stands in the way itself, without what is on the wall over it.
     solid: f64,
     /// How much a view gains by it.
     weight: f64,
+}
+
+impl Thing {
+    fn new(outline: Vec<Vec2>, low: f64, high: f64, weight: f64) -> Thing {
+        Thing { around: Bounds2::from_points(outline.iter().copied()), outline, low, high, solid: high, weight }
+    }
 }
 
 /// What the views are chosen from.
@@ -104,7 +113,7 @@ fn thing(i: &Item) -> Thing {
         "tv.unit" => high + 0.7,
         _ => high,
     };
-    Thing { outline: i.outline().to_vec(), low, high, solid, weight: worth(i) }
+    Thing { solid, ..Thing::new(i.outline().to_vec(), low, high, worth(i)) }
 }
 
 /// The leaves of the doors as they stand, as thin outlines.
@@ -121,7 +130,7 @@ fn leaves(g: &Ground) -> Vec<Thing> {
             let (s, c) = (g.door_open * std::f64::consts::FRAC_PI_2).sin_cos();
             let end = h + ((far - h).normalized() * c + to.normalized() * s) * wide;
             let side = (end - h).normalized().perp() * 0.02;
-            out.push(Thing { outline: vec![h - side, end - side, end + side, h + side], low: 0.0, high: 2.1, solid: 2.1, weight: 0.0 });
+            out.push(Thing::new(vec![h - side, end - side, end + side, h + side], 0.0, 2.1, 0.0));
         }
     }
     out
@@ -134,8 +143,10 @@ fn sees(eye: Vec3, to: Vec3, things: &[Thing], own: usize) -> bool {
     if far < 1e-6 {
         return false;
     }
+    let way = Bounds2::new(p, q);
     !things.iter().enumerate().any(|(k, t)| {
         k != own
+            && way.intersects(&t.around)
             && crossing(&t.outline, p, q).is_some_and(|(a, b)| {
                 let z = |s: f64| eye.z + (to.z - eye.z) * s;
                 (a * far < far - 0.02) && z(a).max(z(b)) > t.low && z(a).min(z(b)) < t.high
@@ -204,7 +215,8 @@ fn visible(eye: Vec3, things: &[Thing]) -> Vec<Vec<(Vec3, bool)>> {
     things.iter().enumerate().map(look).collect()
 }
 
-/// How good a picture of the room `f` is.
+/// How good a picture of the room `f` is, in steps far above the last digits of a coordinate: which
+/// of two equal places is taken must not depend on where on the sheet the plan is.
 fn rate(s: &Shot, f: &Face, things: &[Thing], seen: &[Vec<(Vec3, bool)>], openings: &[Vec2]) -> f64 {
     let (p, ahead) = (s.eye.xy(), s.dir);
     let mut score = 0.0;
@@ -253,7 +265,7 @@ fn rate(s: &Shot, f: &Face, things: &[Thing], seen: &[Vec<(Vec3, bool)>], openin
     score -= SCREENED * (screened(s, free) - SLIVER).max(0.0);
     // Daylight and the view out.
     let windows = openings.iter().filter(|w| s.holds(w.to3(s.eye.z))).count();
-    score + 0.6 * (windows as f64).min(2.0)
+    ((score + 0.6 * (windows as f64).min(2.0)) * 1e6).round() / 1e6
 }
 
 /// How much of the picture's width is taken by what comes in from its left or right edge and stands
@@ -291,6 +303,66 @@ fn lens(area: f64) -> f64 {
     (95.0 - (area.max(0.0).sqrt() - 2.2) * 6.0).clamp(68.0, 95.0).to_radians()
 }
 
+/// What the views of a room are chosen from.
+struct Inside<'a> {
+    f: &'a Face,
+    /// The weightiest first, then the doors.
+    things: Vec<Thing>,
+    windows: Vec<Vec2>,
+    ways: Vec<Vec2>,
+    /// Height of the eyes.
+    z: f64,
+}
+
+impl Inside<'_> {
+    /// Everything the choice depends on, to the last bit.
+    fn key(&self) -> Vec<u64> {
+        let mut k = vec![self.z.to_bits(), self.f.area.to_bits(), self.f.holes.len() as u64];
+        points_key(&mut k, &[self.f.at]);
+        points_key(&mut k, &self.f.clear);
+        self.f.holes.iter().for_each(|h| points_key(&mut k, h));
+        points_key(&mut k, &self.windows);
+        points_key(&mut k, &self.ways);
+        things_key(&mut k, &self.things);
+        k
+    }
+}
+
+/// The views chosen last, by everything the choice depended on. Choosing them takes far longer than
+/// everything else in a room, and most changes of a plan leave most of them as they were.
+struct Known<T>(Mutex<Vec<(Vec<u64>, T)>>);
+
+static ROOMS: Known<Vec<Shot>> = Known(Mutex::new(Vec::new()));
+static OUTSIDE: Known<Option<View>> = Known(Mutex::new(Vec::new()));
+const MAX_KNOWN: usize = 256;
+
+impl<T: Clone> Known<T> {
+    fn get(&self, key: Vec<u64>, choose: impl FnOnce() -> T) -> T {
+        let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(v) = known().iter().find(|(k, _)| *k == key).map(|x| x.1.clone()) {
+            return v;
+        }
+        let v = choose();
+        let mut l = known();
+        if l.len() >= MAX_KNOWN {
+            l.drain(..MAX_KNOWN / 2);
+        }
+        l.push((key, v.clone()));
+        v
+    }
+}
+
+fn points_key(k: &mut Vec<u64>, l: &[Vec2]) {
+    k.push(l.len() as u64);
+    k.extend(l.iter().flat_map(|p| [p.x.to_bits(), p.y.to_bits()]));
+}
+
+fn things_key(k: &mut Vec<u64>, l: &[Thing]) {
+    k.push(l.len() as u64);
+    l.iter().for_each(|t| points_key(k, &t.outline));
+    k.extend(l.iter().flat_map(|t| [t.low, t.high, t.solid, t.weight].map(f64::to_bits)));
+}
+
 /// The best view of a room; of a large one also the best views of what the first does not show.
 pub(super) fn interior(g: &Ground, room: usize, name: &str) -> Vec<Made> {
     let Some(f) = g.rooms.faces.get(room) else { return Vec::new() };
@@ -315,8 +387,16 @@ pub(super) fn interior(g: &Ground, room: usize, name: &str) -> Vec<Made> {
             }
         }
     }
-    let ring = || std::iter::once(&f.clear).chain(&f.holes);
     let z = eye(g.kinds.get(room).copied().flatten(), g.ceiling);
+    let inside = Inside { f, things, windows, ways, z };
+    let shots = ROOMS.get(inside.key(), || best_views(inside));
+    let named = |i: usize| if i == 0 { format!("Camera {name}") } else { format!("Camera {name} {}", i + 1) };
+    shots.into_iter().enumerate().map(|(i, s)| camera(named(i), s.eye, s.dir.to3(0.0), s.fov)).collect()
+}
+
+fn best_views(i: Inside) -> Vec<Shot> {
+    let Inside { f, mut things, windows, ways, z } = i;
+    let ring = || std::iter::once(&f.clear).chain(&f.holes);
     // Room for a person with a camera: not in something that reaches up to it, nor in a door.
     let free = |p: Vec2, edge: f64| {
         f.contains(p)
@@ -345,14 +425,9 @@ pub(super) fn interior(g: &Ground, room: usize, name: &str) -> Vec<Made> {
     // (Every mark is compared with every side of every outline: fewer places in very full rooms.)
     let every = places.len() * things.len() * things.len() * 36 / MAX_CHECKS + 1;
     let all: f64 = things.iter().map(|t| t.weight).sum();
-    let mut out: Vec<Made> = Vec::new();
+    let mut out: Vec<Shot> = Vec::new();
     while let Some(s) = best(f, &things, &windows, places.iter().copied().step_by(every), z, fov) {
-        out.push(camera(
-            if out.is_empty() { format!("Camera {name}") } else { format!("Camera {name} {}", out.len() + 1) },
-            s.eye,
-            s.dir.to3(0.0),
-            s.fov,
-        ));
+        out.push(s);
         // What has been shown counts for little now.
         let seen = visible(s.eye, &things);
         for (t, marks) in things.iter_mut().zip(seen) {
@@ -470,8 +545,11 @@ pub(super) fn exterior(g: &Ground, ground: f64) -> Vec<Made> {
     out
 }
 
+/// Where the eye is, where it looks and how wide.
+type View = (Vec3, Vec3, f64);
+
 /// A view of the whole house from about the side `front`, over whatever is in the way.
-fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -> Option<(Vec3, Vec3, f64)> {
+fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -> Option<View> {
     let c = Bounds2::from_points(house.iter().copied()).center();
     let mut near: Vec<&Item> = g.items.iter().filter(|i| !g.rooms.indoors(i.center())).collect();
     near.sort_by(|a, b| a.center().dist(c).total_cmp(&b.center().dist(c)));
@@ -487,7 +565,7 @@ fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -
                 Some("tree") => {
                     let r = (0.05 * i.w).max(0.1);
                     let outline = [(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| c + Vec2::new(x, y)).to_vec();
-                    trunk = Some(Thing { outline, low: t.low, high: t.high, solid: t.high, weight: 0.0 });
+                    trunk = Some(Thing::new(outline, t.low, t.high, 0.0));
                     0.3 * tall
                 }
                 Some("carport" | "pergola" | "umbrella") => 0.85 * tall,
@@ -495,8 +573,22 @@ fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -
             };
             std::iter::once(t).chain(trunk)
         })
-        .chain(g.fences.iter().map(|(p, h)| Thing { outline: p.clone(), low: ground - 0.1, high: *h, solid: *h, weight: 0.0 }).take(MAX_THINGS))
+        .chain(g.fences.iter().map(|(p, h)| Thing::new(p.clone(), ground - 0.1, *h, 0.0)).take(MAX_THINGS))
         .collect();
+    let mut key = vec![u64::from(garden), ground.to_bits(), g.height.to_bits(), g.fences.len() as u64];
+    points_key(&mut key, &[front, g.sun]);
+    points_key(&mut key, house);
+    things_key(&mut key, &around);
+    g.fences.iter().for_each(|(p, h)| {
+        points_key(&mut key, p);
+        key.push(h.to_bits());
+    });
+    g.outdoors.iter().for_each(|p| points_key(&mut key, p));
+    OUTSIDE.get(key, || best_outside(g, house, front, ground, garden, &around))
+}
+
+fn best_outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool, around: &[Thing]) -> Option<View> {
+    let c = Bounds2::from_points(house.iter().copied()).center();
     // The points of the walls that show whether the house is seen.
     let mut face: Vec<(Vec2, Vec2)> = Vec::new();
     let turn = if bidcad_geom::shoelace(house) > 0.0 { -1.0 } else { 1.0 };
@@ -549,7 +641,7 @@ fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -
                     continue;
                 }
                 all += facing;
-                let part = [0.15, 0.4, 0.75].iter().filter(|k| sees(eye, q.to3(g.height * **k), &around, usize::MAX)).count() as f64 / 3.0;
+                let part = [0.15, 0.4, 0.75].iter().filter(|k| sees(eye, q.to3(g.height * **k), around, usize::MAX)).count() as f64 / 3.0;
                 seen += facing * part;
                 lit += facing * part * n.dot(g.sun).max(0.0);
             }
@@ -579,7 +671,7 @@ fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -
             v -= 0.6 * covered.count() as f64;
             if garden {
                 let n = g.outdoors.iter().flatten().count().max(1) as f64;
-                let open = g.outdoors.iter().flatten().filter(|q| sees(eye, q.to3(ground + 0.1), &around, usize::MAX)).count() as f64;
+                let open = g.outdoors.iter().flatten().filter(|q| sees(eye, q.to3(ground + 0.1), around, usize::MAX)).count() as f64;
                 v += 1.5 * open / n + 0.12 * (tall - 1.6);
             }
             if best.as_ref().is_none_or(|b| v > b.0 + 1e-9) {
@@ -599,12 +691,8 @@ mod tests {
 
     #[test]
     fn a_table_hides_what_is_low_behind_it() {
-        let square = |x: f64, low: f64, high: f64| Thing {
-            outline: vec![Vec2::new(x, -1.0), Vec2::new(x + 1.0, -1.0), Vec2::new(x + 1.0, 1.0), Vec2::new(x, 1.0)],
-            low,
-            high,
-            solid: high,
-            weight: 1.0,
+        let square = |x: f64, low: f64, high: f64| {
+            Thing::new(vec![Vec2::new(x, -1.0), Vec2::new(x + 1.0, -1.0), Vec2::new(x + 1.0, 1.0), Vec2::new(x, 1.0)], low, high, 1.0)
         };
         let eye = Vec3::new(0.0, 0.0, 1.4);
         let list = [square(1.0, 0.0, 0.8), square(3.0, 0.0, 0.5)];

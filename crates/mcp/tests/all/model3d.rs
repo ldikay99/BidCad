@@ -190,6 +190,18 @@ fn a_floor_plan_becomes_a_model() {
     assert!(made["structuredContent"]["made"].as_u64().unwrap() > 0, "{made}");
     let walls = ok(&mut s, "model_list", json!({"category": "wall"}));
     assert!(walls["structuredContent"]["count"].as_u64().unwrap() > 0);
+
+    // The plan grows and the model follows it, first when asked and then by itself.
+    let longer = json!({"command": "stretch", "params": {"window": [[4000, -1000], [6000, 5000]], "delta": [1000, 0]}});
+    ok(&mut s, "execute", longer.clone());
+    let told = ok(&mut s, "model_from_plan", json!({"update": true, "preview": true, "follow": true}));
+    assert!(text(&told).starts_with("The 3D model is behind the plan") && told["structuredContent"]["follow"] == false, "{told}");
+    let done = ok(&mut s, "model_from_plan", json!({"update": true, "follow": true}));
+    assert!(done["structuredContent"]["changed"].as_u64().unwrap() > 0 && done["structuredContent"]["follow"] == true, "{done}");
+    assert!(text(&done).contains("Changed with the plan"), "{done}");
+    ok(&mut s, "execute", longer);
+    let same = ok(&mut s, "model_from_plan", json!({"update": true}));
+    assert!(text(&same).starts_with("The 3D model is up to date"), "{same}");
 }
 
 #[test]

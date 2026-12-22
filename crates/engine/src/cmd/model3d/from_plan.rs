@@ -6,18 +6,18 @@ use crate::order::Arrange as _;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use bidcad_doc::{Drawing, EntityKind, Handle, Model3d};
+use bidcad_doc::{Drawing, EntityKind, FromPlan3d, Handle, Model3d, PlanRun3d};
 use bidcad_geom::Vec2;
 use bidcad_scene::plan::{self, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, point};
 use super::measure::{Unit, closest};
-use super::{check, complete, flag, in_model_space, layers3d, per_metre, pick};
+use super::{check, flag, in_model_space, layers3d, per_metre, pick};
 use crate::cmd::{CommandSpec, bad, refused};
 use crate::{Result, Session};
 
-const CMD: &str = "model3d.fromplan";
+pub const CMD: &str = "model3d.fromplan";
 /// `info` entry that says where an object comes from.
 pub const FROM: &str = "from";
 /// Its value for objects this command made.
@@ -25,9 +25,8 @@ pub const PLAN: &str = "plan";
 /// Most objects of each list in the answer.
 const LISTED: usize = 500;
 
+/// What says how the plan is read.
 const FIELDS: &[&str] = &[
-    "preview",
-    "keep",
     "units",
     "drawingUnits",
     "handles",
@@ -82,6 +81,9 @@ fn within(key: &str, v: f64, lo: f64, hi: f64) -> Result<()> {
     if (lo..=hi).contains(&v) { Ok(()) } else { Err(bad(CMD, format!("`{key}` must be from {lo} to {hi} metres: it is {v:.3}"))) }
 }
 
+/// What says what to do with it.
+const OWN: &[&str] = &["preview", "keep", "follow"];
+
 fn unknown(at: &str, key: &str, known: &[&str]) -> crate::EngineError {
     let near = closest(key, known.iter().copied()).map(|n| format!(" Did you mean `{n}`?")).unwrap_or_default();
     bad(CMD, format!("There is no option `{at}{key}`.{near} Use {}.", known.join(", ")))
@@ -119,7 +121,10 @@ fn rules(p: &Value) -> Result<Vec<LayerRule>> {
     }
 }
 
-fn roof(p: &Value, l: &Lengths) -> Result<RoofChoice> {
+fn roof(p: &Value, l: &Lengths, base: RoofChoice) -> Result<RoofChoice> {
+    if ["roof", "roofAngle", "overhang", "parapet"].iter().all(|k| p.get(*k).is_none_or(Value::is_null)) {
+        return Ok(base);
+    }
     // Everything about the roof in one object, or the kind alone with its measures beside it.
     let r = p.get("roof").filter(|v| !v.is_null());
     let (kind, own) = match r {
@@ -156,11 +161,25 @@ fn roof(p: &Value, l: &Lengths) -> Result<RoofChoice> {
     }
 }
 
-/// The options of the recognition from the parameters of the command.
-fn options(s: &Session, p: &Value) -> Result<PlanOptions> {
-    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !FIELDS.contains(&k.as_str()))) {
-        return Err(unknown("", k, FIELDS));
+/// Refuse parameters that do not exist: `own` are those of the command besides the options.
+pub fn known_only(p: &Value, own: &[&str]) -> Result<()> {
+    let all: Vec<&str> = own.iter().chain(FIELDS).copied().collect();
+    match p.as_object().and_then(|o| o.keys().find(|k| !all.contains(&k.as_str()))) {
+        Some(k) => Err(unknown("", k, &all)),
+        None => Ok(()),
     }
+}
+
+/// Whether there is any option of the recognition among the parameters.
+pub fn has_options(p: &Value) -> bool {
+    p.as_object().is_some_and(|o| {
+        o.iter().any(|(k, v)| !v.is_null() && FIELDS.contains(&k.as_str()) && !["units", "drawingUnits", "area"].contains(&k.as_str()))
+    })
+}
+
+/// The options of the recognition from the parameters of the command; what is not said is as in
+/// `base`.
+pub fn options(s: &Session, p: &Value, base: PlanOptions) -> Result<PlanOptions> {
     let u = per_metre(s);
     let unit = match p.get("units").filter(|v| !v.is_null()) {
         _ if flag(CMD, p, "drawingUnits", false)? => Unit::named("drawing", u),
@@ -169,7 +188,10 @@ fn options(s: &Session, p: &Value) -> Result<PlanOptions> {
     };
     let unit = unit.ok_or_else(|| bad(CMD, "`units` must be one of: m, cm, mm, ft, in, drawing"))?;
     let l = Lengths(unit);
-    let mut o = PlanOptions { layers: rules(p)?, roof: roof(p, &l)?, ..PlanOptions::default() };
+    let mut o = PlanOptions { roof: roof(p, &l, base.roof)?, ..base };
+    if p.get("layers").is_some_and(|v| !v.is_null()) {
+        o.layers = rules(p)?;
+    }
     if p.get("handles").is_some_and(|v| !v.is_null()) {
         o.only = Some(crate::cmd::targets(s, p)?.into_iter().collect::<BTreeSet<Handle>>());
     }
@@ -193,7 +215,7 @@ fn options(s: &Session, p: &Value) -> Result<PlanOptions> {
     }
     match p.get("plans") {
         None | Some(Value::Null) => {}
-        Some(Value::String(t)) if t.eq_ignore_ascii_case("all") => {}
+        Some(Value::String(t)) if t.eq_ignore_ascii_case("all") => o.plans = PlanChoice::default(),
         Some(v) => {
             let list = v.as_array().and_then(|a| a.iter().take(100).map(|n| usize::try_from(n.as_u64()?).ok()).collect::<Option<Vec<_>>>());
             o.plans = PlanChoice::Pick(
@@ -206,7 +228,7 @@ fn options(s: &Session, p: &Value) -> Result<PlanOptions> {
     within("wallHeight", o.wall_height, 1.0, 20.0)?;
     // A height that was asked for wins over the levels written on the plans.
     let asked = p.get("wallHeight").is_some_and(|v| !v.is_null());
-    o.height_from_levels = flag(CMD, p, "heightFromLevels", !asked)?;
+    o.height_from_levels = flag(CMD, p, "heightFromLevels", o.height_from_levels && !asked)?;
     if let Some(v) = p.get("wallThickness").filter(|v| !v.is_null()) {
         let Some([a, b]) = v.as_array().map(Vec::as_slice) else {
             return Err(bad(CMD, "`wallThickness` must be the thinnest and the thickest wall to look for: [0.05, 0.5]"));
@@ -315,10 +337,31 @@ fn materials(s: &Session, p: &Value, o: &mut PlanOptions) -> Result<()> {
     Ok(())
 }
 
-/// Objects an earlier run made.
-fn earlier(s: &Session) -> Result<Vec<Handle>> {
+/// Objects marked as made from the plan. A copy somebody made of one is marked as well.
+pub fn marked(d: &Drawing) -> impl Iterator<Item = Handle> + '_ {
     let from = |m: &Model3d| m.info.get(FROM).is_some_and(|v| v == PLAN);
-    Ok(s.doc()?.model.iter().filter(|e| matches!(&e.kind, EntityKind::Model3d(m) if from(m))).map(|e| e.handle).collect())
+    d.model.iter().filter(move |e| matches!(&e.kind, EntityKind::Model3d(m) if from(m))).map(|e| e.handle)
+}
+
+/// Objects an earlier run made, that are still there.
+fn earlier(d: &Drawing) -> Vec<Handle> {
+    match &d.scene3d.from_plan {
+        Some(l) if !l.runs.is_empty() => l.made().map(|m| m.handle).filter(|h| super::follow::model_of(d, *h).is_some()).collect(),
+        // Made before the drawing kept what they come from.
+        _ => marked(d).collect(),
+    }
+}
+
+/// There is nothing to update.
+pub fn none_yet() -> crate::EngineError {
+    refused(super::follow::UPDATE, "There is no 3D model made from the plan yet: run 3D from Plan first.")
+}
+
+pub fn several() -> crate::EngineError {
+    refused(
+        super::follow::UPDATE,
+        "This model was made in several times, each with its own settings: update it without options, or make it again with 3D from Plan.",
+    )
 }
 
 /// What the answer says about the result, with handles as the drawing shows them.
@@ -376,29 +419,51 @@ struct Seen {
     found: Arc<PlanResult>,
 }
 
-static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+/// Most of them kept: a drawing seldom has more than one plan converted by itself.
+const MAX_SEEN: usize = 4;
 
-/// The plan of the drawing, and whether it was known. `keep` it for the next call, which mostly
-/// asks for the same.
-fn recognised(doc: &Arc<Drawing>, options: PlanOptions, keep: bool) -> (Arc<PlanResult>, bool) {
+/// The plan of the drawing, and whether it was known: it is as long as nothing the recognition
+/// reads has changed. `keep` it for the next call, which mostly asks for the same.
+pub fn recognised(doc: &Arc<Drawing>, options: PlanOptions, keep: bool) -> (Arc<PlanResult>, bool) {
     let seen = || SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let same = |x: &Seen| x.options == options && x.doc.upgrade().is_some_and(|d| Arc::ptr_eq(&d, doc));
-    let known = seen().take_if(|x| !keep || same(x)).filter(same).map(|x| x.found);
+    let same = |x: &Seen| x.options == options && x.doc.upgrade().is_some_and(|d| Arc::ptr_eq(&d, doc) || plan::same_plan(&d, doc));
+    let known = {
+        let mut l = seen();
+        l.retain(|x| x.doc.strong_count() > 0);
+        let at = l.iter().position(same);
+        at.map(|i| l.remove(i).found)
+    };
     let (found, was) = match known {
         Some(f) => (f, true),
         None => (Arc::new(plan::recognise(doc, &options)), false),
     };
     if keep {
-        *seen() = Some(Seen { doc: Arc::downgrade(doc), options, found: found.clone() });
+        let mut l = seen();
+        if l.len() >= MAX_SEEN {
+            l.remove(0);
+        }
+        l.push(Seen { doc: Arc::downgrade(doc), options, found: found.clone() });
     }
     (found, was)
 }
 
+/// The drawing `doc` has the plan another one had, of which `known` is what was read: only its
+/// model changed.
+pub fn still_seen(doc: &Arc<Drawing>, options: PlanOptions, known: Arc<PlanResult>) {
+    let mut l = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    l.retain(|x| x.options != options && x.doc.strong_count() > 0);
+    if l.len() < MAX_SEEN {
+        l.push(Seen { doc: Arc::downgrade(doc), options, found: known });
+    }
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     in_model_space(CMD, s)?;
-    let o = options(s, p)?;
+    known_only(p, OWN)?;
+    let o = options(s, p, PlanOptions::default())?;
     let (preview, keep) = (flag(CMD, p, "preview", false)?, flag(CMD, p, "keep", false)?);
-    let (r, _) = recognised(&s.state()?.doc, o, preview);
+    let (r, _) = recognised(&s.state()?.doc, o.clone(), preview);
     let mut answer = report(&r);
     answer.insert("preview".into(), json!(preview));
     if preview {
@@ -410,10 +475,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if r.objects.is_empty() {
         return Err(nothing(&r));
     }
-    let old = if keep { Vec::new() } else { earlier(s)? };
+    let before = s.doc()?.scene3d.from_plan.clone().unwrap_or_default();
+    let follow = flag(CMD, p, "follow", before.follow)?;
+    if keep && before.runs.len() >= bidcad_doc::MAX_PLAN_RUNS {
+        return Err(refused(CMD, "There are too many models made one beside the other: make this one without keeping the others."));
+    }
+    let old = if keep { Vec::new() } else { earlier(s.doc()?) };
     for h in &old {
         super::unlocked(CMD, s, *h)?;
     }
+    let (settings, newer) = super::follow::keep_settings(s.doc()?, &o);
     let d = s.doc_mut()?;
     for h in &old {
         d.remove_entity(*h);
@@ -422,18 +493,19 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let mut handles: Vec<Option<Handle>> = Vec::with_capacity(r.objects.len());
     let mut warnings = r.report.warnings.clone();
     let mut unsure = Vec::new();
+    let mut record = Vec::with_capacity(r.objects.len());
     for x in &r.objects {
-        let mut m = x.model.clone();
-        m.info.insert(FROM.into(), PLAN.into());
+        let mut m = super::follow::prepared(s, x);
         ids.name(&mut m);
-        complete(s, &mut m);
         if let Err(e) = check::model(&m) {
             warnings.push(format!("{} could not be made: {}", if m.name.is_empty() { m.shape.type_name() } else { &m.name }, e.message));
             handles.push(None);
             continue;
         }
+        let base = Arc::new(m.clone());
         let h = s.add_entity(EntityKind::Model3d(Box::new(m)))?;
         layers3d::put(s, h, &x.layer)?;
+        record.push(super::follow::record(x, h, base));
         if unsure.len() < LISTED {
             unsure.extend(doubtful(x, Some(&h.hex())));
         }
@@ -467,6 +539,12 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     } else if gone {
         sc.camera.clear();
     }
+    let known = serde_json::from_value(settings.clone()).unwrap_or(o);
+    let mut runs = if keep { before.runs.clone() } else { Vec::new() };
+    runs.push(PlanRun3d { options: settings, newer, scene: super::follow::gave(&r), made: record });
+    sc.from_plan = Some(Arc::new(FromPlan3d { follow, runs }));
+    still_seen(&s.state()?.doc, known, r.clone());
+    answer.insert("follow".into(), json!(follow));
     answer.insert("warnings".into(), json!(warnings));
     answer.insert("doubtful".into(), json!(unsure));
     answer.insert("made".into(), json!(made.len()));
@@ -531,7 +609,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "3D from Plan"])
             .alias(&["planto3d", "3dfromplan"])
             .params(
-                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, counts, rooms, plans, levels, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], camera, handles, message}. The 2D plan stays as it is",
+                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), follow? (true: keep the model up to date with the plan from here on), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, follow, counts, rooms, plans, levels, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], camera, handles, message}. The 2D plan stays as it is",
             )
             .interactive(|_| guide::run(&FROM_PLAN)),
     ]
@@ -543,7 +621,7 @@ mod tests {
 
     #[test]
     fn a_plan_is_read_once_until_it_changes() {
-        let mut doc = Arc::new(Drawing::new_metric());
+        let doc = Arc::new(Drawing::new_metric());
         let thick = PlanOptions { max_gap: 9.0, ..PlanOptions::default() };
         let known = |doc: &Arc<Drawing>, o: &PlanOptions, keep: bool| recognised(doc, o.clone(), keep).1;
         let plain = PlanOptions::default();
@@ -552,9 +630,14 @@ mod tests {
         assert!(!known(&doc, &thick, true), "other options");
         assert!(known(&doc, &thick, false), "creating after the preview");
         assert!(!known(&doc, &thick, true), "kept for one creation only");
-        Arc::make_mut(&mut doc).scene3d.ground = true;
-        assert!(!known(&doc, &thick, true), "the drawing changed");
-        let same = Arc::new((*doc).clone());
-        assert!(!known(&same, &thick, false), "another drawing");
+        let mut next = (*doc).clone();
+        next.scene3d.ground = true;
+        let next = Arc::new(next);
+        assert!(known(&next, &thick, true), "the plan is as it was");
+        let mut next = (*next).clone();
+        let line = EntityKind::Line(bidcad_doc::Line { a: bidcad_geom::Vec3::ZERO, b: bidcad_geom::Vec3::new(1.0, 0.0, 0.0) });
+        next.add(&bidcad_doc::Space::Model, bidcad_doc::Common::default(), line).unwrap();
+        assert!(!known(&Arc::new(next), &thick, false), "the plan changed");
+        drop(doc);
     }
 }

@@ -7,6 +7,7 @@ use super::{
     Work,
     carrier::{Carrier, wrap},
     flatten::{ArcP, LineP, Sheet, Tag},
+    poly,
 };
 
 /// Faces drawn in pieces are joined when they are this close sideways...
@@ -194,7 +195,7 @@ pub(super) fn faces(lines: &[LineP], work: &mut Work) -> Vec<Face> {
     let mut out = Vec::new();
     for g in groups(&mut parent) {
         let mut left: Vec<(Vec2, Vec2, u32, bool)> = g.iter().filter_map(|i| items.get(*i).copied()).collect();
-        left.sort_by(|a, b| b.0.dist(b.1).total_cmp(&a.0.dist(a.1)));
+        left.sort_by(|a, b| poly::even(b.0.dist(b.1)).total_cmp(&poly::even(a.0.dist(a.1))));
         // A chain can bend slowly (a curve drawn as short lines): keep to the longest piece.
         while let Some(first) = left.first().copied() {
             let d = (first.1 - first.0).normalized();
