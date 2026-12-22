@@ -10,9 +10,24 @@
 
 use crate::film::{Film, GUIDES, SUMS};
 use crate::math::{V3, v3};
+use crate::simd::F4;
 
 /// Number of passes; pass `i` looks `2 << i` pixels away.
-const PASSES: u32 = 5;
+const PASSES: u32 = 4;
+/// Rows above and below a part of the picture that make a difference to it: what the passes and the
+/// steps before (single bright pixels, slopes) and after them (edges) reach.
+pub(crate) const REACH: u32 = after(0) as u32 + 2;
+
+/// Rows above and below that the passes from `pass` on and the edges need.
+const fn after(pass: u32) -> usize {
+    let (mut rows, mut i) = (AROUND as usize, pass);
+    while i < PASSES {
+        // The filter looks two steps away, the average it judges by one pixel more.
+        rows += (2 << i) + 1;
+        i += 1;
+    }
+    rows
+}
 /// How many times the noise a difference in light may be and still be smoothed.
 const LIGHT: f32 = 3.5;
 /// Pixels with less company than the first number in the first pass are made from what is around
@@ -123,42 +138,53 @@ fn calm_fireflies(color: &mut [V3], var: &mut [f32], g: &Grid, lamp: impl Fn(usi
 }
 
 /// The denoised average colour of every pixel.
-pub(crate) fn denoise(film: &Film) -> Vec<V3> {
-    let g = Grid { w: film.width as i32, h: film.height as i32 };
-    let width = film.width as usize;
-    let mut color = colors(film);
-    let mut var: Vec<f32> = film
-        .sums
-        .as_chunks::<SUMS>()
-        .0
-        .iter()
-        .zip(&film.counts)
-        .zip(&color)
-        .map(|((s, c), m)| {
-            let n = f64::from(c[0].max(1));
-            let l = f64::from(m.lum());
-            let mean2 = s.get(3).copied().unwrap_or(0.0) / n;
-            // Too few samples to know: assume the light itself is the noise.
-            if c[0] < 2 { (l * l) as f32 } else { ((mean2 - l * l).max(0.0) / (n - 1.0)) as f32 }
-        })
-        .collect();
-    let shown = |i: usize| film.guides.get(i * GUIDES..i * GUIDES + 3).map_or(0.0, |a| a.iter().copied().fold(0.0, f32::max));
-    calm_fireflies(&mut color, &mut var, &g, |i| shown(i) > LAMP * film.counts.get(i).map_or(1, |c| c[1].max(1)) as f32);
+#[cfg(test)]
+fn denoise(film: &Film) -> Vec<V3> {
+    Noisy::of(film, 0..film.height).cleaned(0..film.height as usize)
+}
 
-    let mut guide: Vec<Guide> = film
-        .guides
-        .as_chunks::<GUIDES>()
-        .0
-        .iter()
-        .zip(film.sums.as_chunks::<SUMS>().0.iter())
-        .zip(&film.counts)
-        .map(|((a, s), c)| {
-            let k = 1.0 / c[1].max(1) as f32;
-            let [r, gr, b, x, y, z] = [0, 1, 2, 3, 4, 5].map(|i| a.get(i).copied().unwrap_or(0.0) * k);
-            let depth = (s.get(4).copied().unwrap_or(0.0) / f64::from(c[0].max(1))) as f32;
-            Guide { albedo: v3(r, gr, b), normal: v3(x, y, z), depth, slope: 0.0 }
-        })
-        .collect();
+/// Some rows of a picture, with all that the filter needs to know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Noisy {
+    pub(crate) width: usize,
+    /// Of each pixel: colour, how uncertain its brightness is, and the colour, direction and
+    /// distance of what it shows.
+    pub(crate) pixels: Vec<[f32; 11]>,
+}
+
+impl Noisy {
+    pub(crate) fn of(film: &Film, rows: std::ops::Range<u32>) -> Noisy {
+        let width = film.width as usize;
+        let rows = rows.start as usize * width..rows.end as usize * width;
+        let all = film.sums.as_chunks::<SUMS>().0.iter().zip(film.guides.as_chunks::<GUIDES>().0).zip(&film.counts);
+        let one = |((s, a), c): ((&[f64; SUMS], &[f32; GUIDES]), &[u32; 2])| {
+            let k = 1.0 / f64::from(c[0].max(1));
+            let m = v3((s[0] * k) as f32, (s[1] * k) as f32, (s[2] * k) as f32);
+            let (n, l) = (f64::from(c[0].max(1)), f64::from(m.lum()));
+            // Too few samples to know: assume the light itself is the noise.
+            let var = if c[0] < 2 { (l * l) as f32 } else { ((s[3] / n - l * l).max(0.0) / (n - 1.0)) as f32 };
+            let g = 1.0 / c[1].max(1) as f32;
+            [m.x, m.y, m.z, var, a[0] * g, a[1] * g, a[2] * g, a[3] * g, a[4] * g, a[5] * g, (s[4] / n) as f32]
+        };
+        Noisy { width, pixels: all.skip(rows.start).take(rows.len()).map(one).collect() }
+    }
+
+    /// The denoised colours of some of the rows. They are the same whatever else there is, if that
+    /// is `REACH` rows on both sides or the end of the picture.
+    pub(crate) fn cleaned(self, rows: std::ops::Range<usize>) -> Vec<V3> {
+        cleaned(self, rows)
+    }
+}
+
+fn cleaned(p: Noisy, part: std::ops::Range<usize>) -> Vec<V3> {
+    let width = p.width;
+    let g = Grid { w: width as i32, h: (p.pixels.len() / width.max(1)) as i32 };
+    let mut color: Vec<V3> = p.pixels.iter().map(|p| v3(p[0], p[1], p[2])).collect();
+    let mut var: Vec<f32> = p.pixels.iter().map(|p| p[3]).collect();
+    calm_fireflies(&mut color, &mut var, &g, |i| p.pixels.get(i).is_some_and(|p| p[4].max(p[5]).max(p[6]) > LAMP));
+    let guide = |p: &[f32; 11]| Guide { albedo: v3(p[4], p[5], p[6]), normal: v3(p[7], p[8], p[9]), depth: p[10], slope: 0.0 };
+    let mut guide: Vec<Guide> = p.pixels.iter().map(guide).collect();
+    drop(p);
     let depth: Vec<f32> = guide.iter().map(|g| g.depth).collect();
     rows(&mut guide, width, |y, row| {
         for (x, p) in row.iter_mut().enumerate() {
@@ -171,87 +197,18 @@ pub(crate) fn denoise(film: &Film) -> Vec<V3> {
     });
 
     // Light without the surface's own colour.
-    let mut light: Vec<(V3, f32)> = color
-        .iter()
-        .zip(&var)
-        .zip(&guide)
-        .map(|((c, v), g)| {
-            let b = body(g);
-            let l = b.lum();
-            (over(*c, b), v / (l * l))
-        })
-        .collect();
-
-    let kernel = [0.375f32, 0.25, 0.0625];
-    let mut company = vec![0f32; light.len()];
-    for pass in 0..PASSES {
-        let step = 1i32 << pass;
-        let from = light.clone();
-        // Brightness and noise of single pixels are noisy themselves: differences are judged by
-        // averages over the nearest pixels of the same surface.
-        let mut calm = vec![(0f32, 0f32); from.len()];
-        rows(&mut calm, width, |y, row| {
-            for (x, out) in row.iter_mut().enumerate() {
-                let (x, y) = (x as i32, y as i32);
-                let Some((c, p)) = g.at(x, y).and_then(|i| from.get(i).zip(guide.get(i))) else { continue };
-                let (mut lum, mut noise, mut total) = (0.0, 0.0, 0.0);
-                for dy in -2..=2i32 {
-                    for dx in -2..=2i32 {
-                        let Some((q, qg)) = g.at(x + dx, y + dy).and_then(|j| from.get(j).zip(guide.get(j))) else { continue };
-                        let near = [1.0f32, 0.6, 0.15][dx.unsigned_abs() as usize] * [1.0f32, 0.6, 0.15][dy.unsigned_abs() as usize];
-                        let w = near * alike(p, qg, 0.0);
-                        lum += w * q.0.lum();
-                        noise += w * q.1;
-                        total += w;
-                    }
-                }
-                *out = if total > 1e-3 { (lum / total, noise / total) } else { (c.0.lum(), c.1) };
-            }
-        });
-        let first = pass == 0;
-        let mut next: Vec<(V3, f32, f32)> = vec![(V3::ZERO, 0.0, 0.0); from.len()];
-        rows(&mut next, width, |y, row| {
-            for (x, out) in row.iter_mut().enumerate() {
-                let (x, y) = (x as i32, y as i32);
-                let Some((i, c)) = g.at(x, y).and_then(|i| from.get(i).map(|c| (i, *c))) else { continue };
-                let (Some(p), Some(&(lum, noise))) = (guide.get(i), calm.get(i)) else { continue };
-                let tolerance = LIGHT * noise.max(0.0).sqrt() + 1e-4 + 0.003 * lum;
-                let w0 = kernel[0] * kernel[0];
-                let (mut sum, mut var, mut total, mut near) = (c.0 * w0, c.1 * w0 * w0, w0, 0.0);
-                for dy in -2..=2i32 {
-                    for dx in -2..=2i32 {
-                        if (dx, dy) == (0, 0) {
-                            continue;
-                        }
-                        let Some(j) = g.at(x + dx * step, y + dy * step) else { continue };
-                        let (Some(q), Some(qg), Some(ql)) = (from.get(j), guide.get(j), calm.get(j)) else { continue };
-                        let far = ((dx * dx + dy * dy) as f32).sqrt() * step as f32;
-                        let k = kernel[dx.unsigned_abs() as usize] * kernel[dy.unsigned_abs() as usize];
-                        let w = k * alike(p, qg, far);
-                        if w < 1e-6 {
-                            continue;
-                        }
-                        near += w;
-                        let w = w * bidcad_scene::pattern::det::exp(-(lum - ql.0).abs() / tolerance);
-                        sum += q.0 * w;
-                        var += q.1 * w * w;
-                        total += w;
-                    }
-                }
-                // Neighbours already share samples, so they are less certain than independent ones.
-                *out = (sum * (1.0 / total), SHARED * var / (total * total), near / (1.0 - w0));
-            }
-        });
-        for ((l, c), n) in light.iter_mut().zip(&mut company).zip(next) {
-            *l = (n.0, n.1);
-            if first {
-                *c = n.2;
-            }
-        }
-    }
-    let clean: Vec<V3> = light.iter().zip(&guide).map(|(l, g)| l.0 * body(g)).collect();
-    let mut out = clean.clone();
+    let light = color.iter().zip(&var).zip(&guide).map(|((c, v), g)| {
+        let b = body(g);
+        let l = b.lum();
+        (over(*c, b), v / (l * l))
+    });
+    let (light, company) = widened(light, &guide, width, &part);
+    let clean: Vec<V3> = light.into_iter().zip(&guide).map(|(l, g)| l * body(g)).collect();
+    let part = (part.start * width).min(clean.len())..(part.end * width).min(clean.len());
+    let first = part.start / width.max(1);
+    let mut out = clean.get(part).unwrap_or_default().to_vec();
     rows(&mut out, width, |y, row| {
+        let y = y + first;
         for (x, out) in row.iter_mut().enumerate() {
             let (x, y) = (x as i32, y as i32);
             let Some(c) = g.at(x, y).and_then(|i| company.get(i)) else { continue };
@@ -266,6 +223,20 @@ pub(crate) fn denoise(film: &Film) -> Vec<V3> {
     out
 }
 
+/// A pixel around one that is mended.
+struct Near<'a> {
+    far2: i32,
+    guide: &'a Guide,
+    /// Its light without noise, or its own where that is better, and its own.
+    clean: V3,
+    own: V3,
+    noise: f32,
+    company: f32,
+    /// What it shows, seen from the pixel, and how much it counts.
+    row: [f64; 8],
+    weight: f64,
+}
+
 /// A pixel read off the linear function of colour, direction and distance that fits the pixels
 /// around it best. Where its own light differs by more than its noise and others beside it do
 /// too, it is kept: gaps and wires thinner than a pixel stay, and lamps always.
@@ -273,41 +244,55 @@ fn mended(g: &Grid, (x, y): (i32, i32), guide: &[Guide], clean: &[V3], company: 
     const N: usize = 8;
     let i = g.at(x, y)?;
     let (p, own) = (guide.get(i)?, *raw.0.get(i)?);
-    let near = || {
-        (-AROUND..=AROUND).flat_map(|dy| (-AROUND..=AROUND).map(move |dx| (dx, dy))).filter_map(|(dx, dy)| {
-            let j = g.at(x + dx, y + dy)?;
-            Some((dx * dx + dy * dy, guide.get(j)?, *clean.get(j)?, *raw.0.get(j)?, *raw.1.get(j)?, *company.get(j)?))
-        })
-    };
-    let far = near().map(|q| q.1.depth).fold(1e-3, f32::max);
+    const SIDE: usize = 2 * AROUND as usize + 1;
+    let mut found: [Option<Near>; SIDE * SIDE] = [const { None }; SIDE * SIDE];
+    let places = (-AROUND..=AROUND).flat_map(|dy| (-AROUND..=AROUND).map(move |dx| (dx, dy)));
+    for (into, (dx, dy)) in found.iter_mut().zip(places) {
+        *into = g.at(x + dx, y + dy).and_then(|j| {
+            let (own, noise) = (*raw.0.get(j)?, *raw.1.get(j)?);
+            Some(Near {
+                far2: dx * dx + dy * dy,
+                guide: guide.get(j)?,
+                clean: *clean.get(j)?,
+                own,
+                noise,
+                company: *company.get(j)?,
+                row: [0.0; N],
+                weight: 0.0,
+            })
+        });
+    }
+    let far = found.iter().flatten().map(|q| q.guide.depth).fold(1e-3, f32::max);
     // What a pixel shows, seen from this one.
     let row = |q: &Guide| {
         let (a, n) = (q.albedo - p.albedo, q.normal - p.normal);
         [1.0, a.x, a.y, a.z, n.x, n.y, n.z, (q.depth - p.depth) / far].map(f64::from)
     };
-    // Clean pixels count fully, those on edges by how sure their own light is.
-    let level = near().map(|q| q.2.lum()).sum::<f32>() / near().count().max(1) as f32;
-    let use_of = |far2: i32, clean: V3, own: V3, noise: f32, company: f32| {
-        let place = f64::from(1.0 / (1.0 + 0.25 * far2 as f32));
-        let good = ((company - LONELY.0) / (LONELY.1 - LONELY.0)).clamp(0.0, 1.0);
-        let sure = 0.0004 * level * level / (0.0004 * level * level + noise + 1e-12);
-        (place * f64::from(good + (1.0 - good) * sure.max(0.02)), own.lerp(clean, good))
-    };
+    let level = found.iter().flatten().map(|q| q.clean.lum()).sum::<f32>() / found.iter().flatten().count().max(1) as f32;
     let (mut m, mut light) = ([[0f64; N]; N], [0f64; N]);
     let mut all = 0.0;
-    for (far2, q, c, own, noise, company) in near() {
-        let (w, c) = use_of(far2, c, own, noise, company);
-        let f = row(q);
-        light.iter_mut().zip(&f).for_each(|(l, a)| *l += w * a * f64::from(c.lum()));
-        for (r, a) in m.iter_mut().zip(&f) {
-            for (r, b) in r.iter_mut().zip(&f) {
-                *r += w * a * b;
-            }
+    for q in found.iter_mut().flatten() {
+        // Clean pixels count fully, those on edges by how sure their own light is.
+        let place = f64::from(1.0 / (1.0 + 0.25 * q.far2 as f32));
+        let good = ((q.company - LONELY.0) / (LONELY.1 - LONELY.0)).clamp(0.0, 1.0);
+        let sure = 0.0004 * level * level / (0.0004 * level * level + q.noise + 1e-12);
+        q.weight = place * f64::from(good + (1.0 - good) * sure.max(0.02));
+        q.clean = q.own.lerp(q.clean, good);
+        q.row = row(q.guide);
+        let l = f64::from(q.clean.lum());
+        // (The other half of the matrix is the same.)
+        for (k, (r, a)) in m.iter_mut().zip(&q.row).enumerate() {
+            let a = q.weight * a;
+            r.iter_mut().zip(&q.row).skip(k).for_each(|(r, b)| *r += a * b);
         }
-        all += w;
+        light.iter_mut().zip(&q.row).for_each(|(s, a)| *s += q.weight * a * l);
+        all += q.weight;
     }
-    // Where the surroundings do not tell, no slope.
-    for (k, r) in m.iter_mut().enumerate().skip(1) {
+    for k in 1..N {
+        let (above, r) = m.split_at_mut(k);
+        let Some(r) = r.first_mut() else { continue };
+        r.iter_mut().zip(above).for_each(|(a, b)| *a = b.get(k).copied().unwrap_or(0.0));
+        // Where the surroundings do not tell, no slope.
         if let Some(d) = r.get_mut(k) {
             *d += 0.002 * all;
         }
@@ -315,21 +300,21 @@ fn mended(g: &Grid, (x, y): (i32, i32), guide: &[Guide], clean: &[V3], company: 
     let mut first = [0.0; N];
     first[0] = 1.0;
     let (shares, slopes) = (solved(m, first)?, solved(m, light)?);
+    let near = || found.iter().flatten();
     let (mut fit, mut kept, mut low, mut high) = (V3::ZERO, 0.0, V3::splat(f32::INFINITY), V3::ZERO);
-    for (far2, q, c, own, noise, company) in near() {
-        let (w, c) = use_of(far2, c, own, noise, company);
-        let h = (w * row(q).iter().zip(&shares).map(|(a, b)| a * b).sum::<f64>()) as f32;
-        fit += c * h;
-        kept += h * h * noise * (1.0 - company).max(0.0);
-        (low, high) = (low.min(c), high.max(c));
+    for q in near() {
+        let h = (q.weight * q.row.iter().zip(&shares).map(|(a, b)| a * b).sum::<f64>()) as f32;
+        fit += q.clean * h;
+        kept += h * h * q.noise * (1.0 - q.company).max(0.0);
+        (low, high) = (low.min(q.clean), high.max(q.clean));
     }
     let fit = fit.max(low).min(high);
     if !fit.is_finite() {
         return None;
     }
     let (mut sum, mut n) = (0.0, 0.0f32);
-    for q in near().filter(|q| q.0 <= 2) {
-        (sum, n) = (sum + q.4, n + 1.0);
+    for q in near().filter(|q| q.far2 <= 2) {
+        (sum, n) = (sum + q.noise, n + 1.0);
     }
     let usual = sum / n.max(1.0);
     if p.albedo.max_part() > LAMP {
@@ -401,25 +386,211 @@ fn over(a: V3, b: V3) -> V3 {
     v3(a.x / b.x, a.y / b.y, a.z / b.z)
 }
 
-/// How much two pixels look like one surface, 0..=1, `far` pixels apart.
-#[inline]
-fn alike(p: &Guide, q: &Guide, far: f32) -> f32 {
-    // Sky has no normal: it only mixes with sky.
-    let same = if p.normal.len2() < 0.01 && q.normal.len2() < 0.01 {
-        1.0
-    } else {
-        let n = (p.normal.dot(q.normal).max(0.0) / (p.normal.len() * q.normal.len()).max(1e-3)).min(1.0);
-        let n2 = n * n;
-        let n4 = n2 * n2;
-        let n16 = n4 * n4 * n4 * n4;
-        n16 * n16 * n16
-    };
-    if same < 1e-3 {
-        return 0.0;
+/// Pixels of nothing on both sides of the rows, so that no neighbour has to be looked for.
+const MARGIN: usize = 2 << (PASSES - 1);
+
+/// One number per pixel, in rows with margins, whole fours of pixels.
+struct Plane {
+    list: Vec<f32>,
+    row: usize,
+    fours: usize,
+}
+
+impl Plane {
+    fn new(width: usize, outside: f32, values: impl ExactSizeIterator<Item = f32>) -> Plane {
+        let fours = width.div_ceil(4);
+        let row = fours * 4 + 2 * MARGIN;
+        let mut list = vec![outside; values.len() / width.max(1) * row];
+        let mut values = values;
+        for r in list.chunks_mut(row) {
+            r.iter_mut().skip(MARGIN).take(width).zip(&mut values).for_each(|(a, b)| *a = b);
+        }
+        Plane { list, row, fours }
     }
-    let dz = (p.depth - q.depth).abs() / (p.slope * far.max(1.0) * 1.5 + 0.004 * p.depth + 1e-4);
-    let dc = (p.albedo - q.albedo).map(f32::abs).max_part() * 2.5;
-    same * bidcad_scene::pattern::det::exp(-dz - dc)
+
+    /// The pixels of row `y`, or those `dx` beside them.
+    #[inline]
+    fn fours(&self, y: usize, dx: i32) -> &[[f32; 4]] {
+        let from = (y * self.row + MARGIN).saturating_add_signed(dx as isize);
+        self.list.get(from..from + self.fours * 4).unwrap_or_default().as_chunks().0
+    }
+
+    fn rows_mut(&mut self) -> impl Iterator<Item = &mut [[f32; 4]]> {
+        let n = self.fours * 4;
+        self.list.chunks_mut(self.row).map(move |r| r.get_mut(MARGIN..MARGIN + n).unwrap_or_default().as_chunks_mut().0)
+    }
+}
+
+/// What tells surfaces apart, by pixel: direction and whether it is the sky, which has none and
+/// only mixes with itself; colour; distance.
+struct Looks([Plane; 8]);
+
+impl Looks {
+    fn new(guide: &[Guide], width: usize) -> Looks {
+        let one = |outside: f32, f: fn(&Guide) -> f32| Plane::new(width, outside, guide.iter().map(f));
+        fn unit(g: &Guide) -> V3 {
+            if g.normal.len2() < 0.01 { V3::ZERO } else { g.normal.unit_or(V3::ZERO) }
+        }
+        Looks([
+            one(0.0, |g| unit(g).x),
+            one(0.0, |g| unit(g).y),
+            one(0.0, |g| unit(g).z),
+            one(0.0, |g| if g.normal.len2() < 0.01 { 1.0 } else { 0.0 }),
+            one(0.0, |g| g.albedo.x),
+            one(0.0, |g| g.albedo.y),
+            one(0.0, |g| g.albedo.z),
+            one(f32::INFINITY, |g| g.depth),
+        ])
+    }
+
+    /// The pixels `dx` beside those of a row.
+    #[inline]
+    fn row(&self, y: usize, dx: i32) -> [&[[f32; 4]]; 8] {
+        self.0.each_ref().map(|p| p.fours(y, dx))
+    }
+}
+
+/// How much two times four pixels look like one surface, 0..=1. `depth` is what a difference in
+/// distance is divided by.
+#[inline(always)]
+fn alike(p: &[F4; 8], q: &[F4; 8], depth: F4) -> F4 {
+    let n = (p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]).max(F4::splat(0.0)).min(F4::splat(1.0));
+    let n2 = n * n;
+    let n4 = n2 * n2;
+    let n16 = n4 * n4 * n4 * n4;
+    let same = n16 * n16 * n16;
+    let dc = (p[4] - q[4]).abs().max((p[5] - q[5]).abs()).max((p[6] - q[6]).abs());
+    same * (F4::splat(0.0) - (p[7] - q[7]).abs() * depth - dc * F4::splat(2.5)).exp()
+}
+
+/// The passes of the filter over light and its noise. Gives the light and how much company each
+/// pixel had in the first pass, for the rows `part` and those that [`mended`] needs around them.
+fn widened(
+    light: impl ExactSizeIterator<Item = (V3, f32)> + Clone,
+    guide: &[Guide],
+    width: usize,
+    part: &std::ops::Range<usize>,
+) -> (Vec<V3>, Vec<f32>) {
+    let height = guide.len() / width.max(1);
+    let looks = Looks::new(guide, width);
+    let slope = Plane::new(width, 0.0, guide.iter().map(|g| g.slope));
+    let mut planes = [0, 1, 2, 3].map(|k| Plane::new(width, 0.0, light.clone().map(move |(c, v)| [c.x, c.y, c.z, v][k])));
+    let mut calm = [0, 1].map(|_| Plane::new(width, 0.0, guide.iter().map(|_| 0.0)));
+    let fours = slope.fours;
+    let mut company = vec![[0f32; 4]; fours * height];
+    let kernel = [0.375f32, 0.25, 0.0625];
+    let mut next = vec![[F4::default(); 5]; fours * height];
+    let looked = |r: &[&[[f32; 4]]; 8], x: usize| r.map(|p| F4::new(p[x]));
+    for pass in 0..PASSES {
+        let step = 1i32 << pass;
+        // What nobody needs any more is left as it is.
+        let needed = |more: usize| {
+            let around = after(pass + 1) + more;
+            part.start.saturating_sub(around)..part.end.saturating_add(around)
+        };
+        // Brightness and noise of single pixels are noisy themselves: differences are judged by
+        // averages over the nearest pixels of the same surface.
+        let (judged, made) = (needed(2 * step as usize), needed(0));
+        rows(&mut next, fours, |y, out| {
+            if !judged.contains(&y) {
+                return;
+            }
+            out.fill([F4::default(); 5]);
+            let own = looks.row(y, 0);
+            for (dx, dy) in taps(y, height, 1).filter(|(dx, dy)| dx.abs() < 2 && dy.abs() < 2) {
+                let near = F4::splat([1.0f32, 0.6][dx.unsigned_abs() as usize] * [1.0f32, 0.6][dy.unsigned_abs() as usize]);
+                let other = y.saturating_add_signed(dy as isize);
+                let (there, slope) = (looks.row(other, dx), slope.fours(y, 0));
+                let [r, g, b, v] = planes.each_ref().map(|p| p.fours(other, dx));
+                for (x, out) in out.iter_mut().enumerate() {
+                    let p = looked(&own, x);
+                    let depth = F4::splat(1.0) / (F4::new(slope[x]) * F4::splat(1.5) + F4::splat(0.004) * p[7] + F4::splat(1e-4));
+                    let w = near * alike(&p, &looked(&there, x), depth);
+                    let w = F4::splat(0.0).le(w).pick(w, F4::splat(0.0));
+                    out[0] = out[0] + w * lum(F4::new(r[x]), F4::new(g[x]), F4::new(b[x]));
+                    out[1] = out[1] + w * F4::new(v[x]);
+                    out[2] = out[2] + w;
+                }
+            }
+            let [r, g, b, v] = planes.each_ref().map(|p| p.fours(y, 0));
+            for (x, out) in out.iter_mut().enumerate() {
+                let some = F4::splat(1e-3).lt(out[2]);
+                out[0] = some.pick(out[0] / out[2], lum(F4::new(r[x]), F4::new(g[x]), F4::new(b[x])));
+                out[1] = some.pick(out[1] / out[2], F4::new(v[x]));
+            }
+        });
+        for (k, p) in calm.iter_mut().enumerate() {
+            for (to, from) in p.rows_mut().zip(next.chunks(fours)) {
+                to.iter_mut().zip(from).for_each(|(a, b)| *a = b[k].array());
+            }
+        }
+        rows(&mut next, fours, |y, out| {
+            if !made.contains(&y) {
+                return;
+            }
+            let own = looks.row(y, 0);
+            let (lum, noise) = (calm[0].fours(y, 0), calm[1].fours(y, 0));
+            let w0 = F4::splat(kernel[0] * kernel[0]);
+            let [r, g, b, v] = planes.each_ref().map(|p| p.fours(y, 0));
+            let mut totals = vec![(w0, F4::default()); fours];
+            for (x, out) in out.iter_mut().enumerate() {
+                *out = [F4::new(r[x]) * w0, F4::new(g[x]) * w0, F4::new(b[x]) * w0, F4::new(v[x]) * w0 * w0, F4::default()];
+                let sure = F4::splat(LIGHT) * F4::new(noise[x]).max(F4::splat(0.0)).sqrt() + F4::splat(1e-4) + F4::splat(0.003) * F4::new(lum[x]);
+                totals[x].1 = F4::splat(1.0) / sure;
+            }
+            for (dx, dy) in taps(y, height, step).filter(|t| *t != (0, 0)) {
+                let k = F4::splat(kernel[dx.unsigned_abs() as usize] * kernel[dy.unsigned_abs() as usize]);
+                let far = F4::splat(((dx * dx + dy * dy) as f32).sqrt() * step as f32 * 1.5);
+                let (dx, other) = (dx * step, y.saturating_add_signed((dy * step) as isize));
+                let (there, slope) = (looks.row(other, dx), slope.fours(y, 0));
+                let [r, g, b, v] = planes.each_ref().map(|p| p.fours(other, dx));
+                let light = calm[0].fours(other, dx);
+                for (x, (out, (total, sure))) in out.iter_mut().zip(&mut totals).enumerate() {
+                    let p = looked(&own, x);
+                    let depth = F4::splat(1.0) / (F4::new(slope[x]) * far + F4::splat(0.004) * p[7] + F4::splat(1e-4));
+                    let w = k * alike(&p, &looked(&there, x), depth);
+                    let w = F4::splat(1e-6).le(w).pick(w, F4::splat(0.0));
+                    out[4] = out[4] + w;
+                    let w = w * (F4::splat(0.0) - (F4::new(lum[x]) - F4::new(light[x])).abs() * *sure).exp();
+                    out[0] = out[0] + F4::new(r[x]) * w;
+                    out[1] = out[1] + F4::new(g[x]) * w;
+                    out[2] = out[2] + F4::new(b[x]) * w;
+                    out[3] = out[3] + F4::new(v[x]) * w * w;
+                    *total = *total + w;
+                }
+            }
+            for (out, (total, _)) in out.iter_mut().zip(&totals) {
+                let k = F4::splat(1.0) / *total;
+                // Neighbours already share samples, so they are less certain than independent ones.
+                *out = [out[0] * k, out[1] * k, out[2] * k, out[3] * F4::splat(SHARED) * k * k, out[4]];
+            }
+        });
+        for (k, p) in planes.iter_mut().enumerate() {
+            for (to, from) in p.rows_mut().zip(next.chunks(fours)) {
+                to.iter_mut().zip(from).for_each(|(a, b)| *a = b[k].array());
+            }
+        }
+        if pass == 0 {
+            let k = F4::splat(1.0 / (1.0 - kernel[0] * kernel[0]));
+            company.iter_mut().zip(&next).for_each(|(c, n)| *c = (n[4] * k).array());
+        }
+    }
+    let unpadded = |r: usize| (0..width).map(move |x| (r * fours + x / 4, x % 4));
+    let light = (0..height).flat_map(unpadded).map(|(i, k)| next.get(i).map_or(V3::ZERO, |n| V3::from([0, 1, 2].map(|c| n[c].array()[k])))).collect();
+    let company = (0..height).flat_map(unpadded).map(|(i, k)| company.get(i).map_or(0.0, |c| c[k])).collect();
+    (light, company)
+}
+
+#[inline(always)]
+fn lum(r: F4, g: F4, b: F4) -> F4 {
+    F4::splat(0.2126) * r + F4::splat(0.7152) * g + F4::splat(0.0722) * b
+}
+
+/// The places around a pixel of row `y` that the filter looks at, `step` pixels apart.
+fn taps(y: usize, height: usize, step: i32) -> impl Iterator<Item = (i32, i32)> {
+    (-2..=2i32)
+        .filter(move |dy| y.checked_add_signed((dy * step) as isize).is_some_and(|y| y < height))
+        .flat_map(|dy| (-2..=2i32).map(move |dx| (dx, dy)))
 }
 
 #[cfg(test)]
@@ -506,6 +677,28 @@ mod tests {
             (all, truly) = (all + lost, truly + real);
         }
         assert!((0.68..1.1).contains(&(all / truly)) && least > 0.3, "{all} of {truly}, {least} at least");
+    }
+
+    /// The noise may be removed band by band, by different workers.
+    #[test]
+    fn bands_make_the_same_picture() {
+        let noise = |i: u32, k: u32| (i.wrapping_mul(2_654_435_761).wrapping_add(k.wrapping_mul(40_503)) >> 12) as f32 / (1u32 << 20) as f32;
+        let (w, h) = (24u32, 3 * REACH);
+        let pixel = |i: u32| {
+            let side = f32::from(u8::from((i % w + i / w) % 37 < 19));
+            let [r, g, b] = [0, 1, 2].map(|k| side * 0.5 + noise(i, k));
+            [r, g, b, 0.1 * noise(i, 3), 0.3 + 0.5 * side, 0.5, 0.6, side, 0.0, 1.0 - side, 3.0 + side]
+        };
+        let all = Noisy { width: w as usize, pixels: (0..w * h).map(pixel).collect() };
+        let whole = all.clone().cleaned(0..h as usize);
+        let mut bands = Vec::new();
+        for (from, to) in [(0, 5), (5, REACH + 9), (REACH + 9, h)] {
+            let (first, end) = (from.max(REACH) - REACH, (to + REACH).min(h));
+            let part = Noisy { width: w as usize, pixels: all.pixels[(first * w) as usize..(end * w) as usize].to_vec() };
+            bands.extend(part.cleaned((from - first) as usize..(to - first) as usize));
+        }
+        assert!(whole == bands);
+        assert!(whole.iter().zip(&all.pixels).any(|(a, b)| a.x != b[0]));
     }
 
     #[test]

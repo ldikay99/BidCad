@@ -1,14 +1,17 @@
 //! The scene as the rays see it: one hierarchy per mesh, stored once, and one over the placed
 //! objects.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 use bidcad_geom::Vec3;
 use bidcad_scene::{Scene, SceneMesh};
 
+use crate::Error;
 use crate::bvh::{Aabb, Bvh, GAP, Stack};
+use crate::flat::{Reader, Writer, four, words};
 use crate::material::Mat;
 use crate::math::{V3, Xf, placement, v3};
+use crate::simd::F4;
 
 /// Light goes through this triangle, wholly or in part.
 pub const SEE_THROUGH: u32 = 1 << 24;
@@ -46,17 +49,17 @@ pub struct Tri {
 /// surface and are never hit.
 #[derive(Clone, Copy, Debug, Default)]
 struct Pack {
-    v0: [[f32; 4]; 3],
-    e1: [[f32; 4]; 3],
-    e2: [[f32; 4]; 3],
+    v0: [F4; 3],
+    e1: [F4; 3],
+    e2: [F4; 3],
 }
 
-/// What a triangle is, apart from its shape: see [`Tri`].
+/// What a triangle is, apart from its shape: its number in its mesh, and the place of its material
+/// and object in [`Blas::kinds`].
 #[derive(Clone, Copy, Debug)]
 struct Label {
     id: u32,
-    mat: u32,
-    inst: u32,
+    kind: u32,
 }
 
 struct Blas {
@@ -64,14 +67,28 @@ struct Blas {
     bvh: Bvh,
     packs: Vec<Pack>,
     labels: Vec<Label>,
+    /// Material with flags, and object.
+    kinds: Vec<[u32; 2]>,
     /// Triangles, not counting the gaps.
     count: usize,
+}
+
+/// What shading needs of a mesh.
+#[derive(Default)]
+struct Looks {
+    /// The corners of its triangles.
+    indices: Vec<u32>,
+    /// Their directions, see [`packed`].
+    normals: Vec<u32>,
+    /// Their places in the pattern; none when all its materials are plain.
+    uvs: Vec<[f32; 2]>,
 }
 
 pub struct Instance {
     /// Its tree, unless its triangles are among the fixed ones.
     blas: u32,
-    pub mesh: Arc<SceneMesh>,
+    /// Its mesh in [`Accel::looks`].
+    look: u32,
     pub to_world: Xf,
     to_local: Xf,
     /// Index of its glowing and glass triangles.
@@ -128,6 +145,7 @@ impl Stacks {
 pub struct Accel {
     fixed: Option<Blas>,
     blas: Vec<Blas>,
+    looks: Vec<Looks>,
     pub instances: Vec<Instance>,
     /// The object of each item of `top`.
     placed: Vec<u32>,
@@ -138,7 +156,8 @@ pub struct Accel {
 }
 
 impl Accel {
-    pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3) -> Accel {
+    /// `done` hears now and then which share of the work is behind.
+    pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3, done: &mut dyn FnMut(f32)) -> Accel {
         let mut uses = vec![0usize; scene.meshes.len()];
         let placed: Vec<_> = scene
             .nodes
@@ -155,6 +174,7 @@ impl Accel {
             tris: Vec<Tri>,
             blas: Option<u32>,
             special: Option<u32>,
+            look: u32,
             bounds: Aabb,
         }
         let mut made: Vec<Option<Made>> = scene.meshes.iter().map(|_| None).collect();
@@ -169,11 +189,13 @@ impl Accel {
                 });
                 let mut bounds = Aabb::EMPTY;
                 tris.iter().flat_map(Tri::corners).for_each(|p| bounds.add(p));
+                a.looks.push(Looks::new(mesh, mats));
+                let look = a.looks.len() as u32 - 1;
                 if *uses == 1 || tris.len().saturating_mul(*uses) <= SMALL {
-                    return Made { tris, blas: None, special, bounds };
+                    return Made { tris, blas: None, special, look, bounds };
                 }
-                a.blas.push(Blas::new(tris));
-                Made { tris: Vec::new(), blas: Some(a.blas.len() as u32 - 1), special, bounds }
+                a.blas.push(Blas::new(&tris, &mut |_| ()));
+                Made { tris: Vec::new(), blas: Some(a.blas.len() as u32 - 1), special, look, bounds }
             });
             if m.bounds.is_empty() {
                 continue;
@@ -191,7 +213,7 @@ impl Accel {
                 continue;
             }
             let inst = a.instances.len() as u32;
-            a.instances.push(Instance { blas: m.blas.unwrap_or(FIXED), mesh: mesh.clone(), to_world, to_local, special: m.special });
+            a.instances.push(Instance { blas: m.blas.unwrap_or(FIXED), look: m.look, to_world, to_local, special: m.special });
             match m.blas {
                 Some(b) => {
                     a.triangle_count += a.blas.get(b as usize).map_or(0, |b| b.count);
@@ -207,9 +229,89 @@ impl Accel {
                 }
             }
         }
-        a.fixed = (!fixed.is_empty()).then(|| Blas::new(fixed));
-        a.top = (!boxes.is_empty()).then(|| Bvh::build(&boxes, 1));
+        drop(made);
+        done(0.08);
+        a.fixed = (!fixed.is_empty()).then(|| Blas::new(&fixed, &mut |k| done(0.08 + 0.92 * k)));
+        a.top = (!boxes.is_empty()).then(|| Bvh::build(boxes.into_iter(), 1, &mut |_| ()));
         a
+    }
+
+    pub(crate) fn write(&self, w: &mut Writer) {
+        w.count(self.triangle_count);
+        w.count(self.looks.len());
+        for l in &self.looks {
+            w.count(l.indices.len());
+            w.u32s(&l.indices);
+            w.count(l.normals.len());
+            w.u32s(&l.normals);
+            w.count(l.uvs.len());
+            l.uvs.iter().for_each(|v| w.f32s(v));
+        }
+        w.count(self.special.len());
+        for s in &self.special {
+            w.count(s.len());
+            for t in s {
+                [t.v0, t.e1, t.e2].iter().for_each(|v| w.f32s(&<[f32; 3]>::from(*v)));
+                w.u32s(&[t.id, t.mat]);
+            }
+        }
+        w.count(self.instances.len());
+        for i in &self.instances {
+            w.u32s(&[i.blas, i.look, i.special.unwrap_or(u32::MAX)]);
+            for x in [&i.to_world, &i.to_local] {
+                x.r.iter().chain([&x.t]).for_each(|v| w.f32s(&<[f32; 3]>::from(*v)));
+            }
+        }
+        w.count(self.placed.len());
+        w.u32s(&self.placed);
+        w.count(self.blas.len());
+        self.blas.iter().for_each(|b| b.write(w));
+        w.u32(u32::from(self.fixed.is_some()));
+        self.fixed.iter().for_each(|b| b.write(w));
+        w.u32(u32::from(self.top.is_some()));
+        self.top.iter().for_each(|t| t.write(w));
+    }
+
+    pub(crate) fn read(r: &mut Reader) -> Result<Accel, Error> {
+        let mut a = Accel { triangle_count: r.count()?, ..Accel::default() };
+        for _ in 0..r.count()? {
+            let n = r.count()?;
+            let indices = r.list::<4, _>(n, |b| u32::from_le_bytes(*b))?;
+            let n = r.count()?;
+            let normals = r.list::<4, _>(n, |b| u32::from_le_bytes(*b))?;
+            let n = r.count()?;
+            let uvs = r.list::<8, _>(n, |b| words::<2, 8>(b).map(f32::from_bits))?;
+            a.looks.push(Looks { indices, normals, uvs });
+        }
+        let point = |w: &[f32]| v3(w[0], w[1], w[2]);
+        for _ in 0..r.count()? {
+            let n = r.count()?;
+            a.special.push(r.list::<44, _>(n, |b| {
+                let w: [u32; 11] = words(b);
+                let f = w.map(f32::from_bits);
+                Tri { v0: point(&f[..3]), e1: point(&f[3..6]), e2: point(&f[6..9]), id: w[9], mat: w[10], inst: 0 }
+            })?);
+        }
+        let n = r.count()?;
+        a.instances = r.list::<108, _>(n, |b| {
+            let w: [u32; 27] = words(b);
+            let f = w.map(f32::from_bits);
+            let xf = |k: usize| Xf { r: [point(&f[k..]), point(&f[k + 3..]), point(&f[k + 6..])], t: point(&f[k + 9..]) };
+            Instance { blas: w[0], look: w[1], special: (w[2] != u32::MAX).then_some(w[2]), to_world: xf(3), to_local: xf(15) }
+        })?;
+        let n = r.count()?;
+        a.placed = r.list::<4, _>(n, |b| u32::from_le_bytes(*b))?;
+        for _ in 0..r.count()? {
+            a.blas.push(Blas::read(r)?);
+        }
+        a.fixed = if r.u32()? == 1 { Some(Blas::read(r)?) } else { None };
+        a.top = if r.u32()? == 1 { Some(Bvh::read(r, a.placed.len())?) } else { None };
+        let placed = |i: &u32| a.instances.get(*i as usize).is_some_and(|i| (i.blas as usize) < a.blas.len());
+        let listed = |t: &Bvh| t.order.len() == a.placed.len() && t.order.iter().all(|i| (*i as usize) < a.placed.len());
+        if !a.placed.iter().all(placed) || !a.top.as_ref().is_none_or(listed) {
+            return Err(Error::Bytes("the objects of the scene are broken"));
+        }
+        Ok(a)
     }
 
     /// The glowing and glass triangles of an object: as modelled, and in the scene.
@@ -267,7 +369,7 @@ impl Accel {
         let t = &blas.tri(h.tri as usize)?;
         let id = if fixed { t.inst } else { h.place };
         let inst = self.instances.get(id as usize)?;
-        let mesh = &inst.mesh;
+        let mesh = self.looks.get(inst.look as usize)?;
         let (p, e1, e2) = (t.v0 + t.e1 * h.u + t.e2 * h.v, t.e1, t.e2);
         let (p, e1, e2) = if fixed { (p, e1, e2) } else { (inst.to_world.point(p), inst.to_world.dir(e1), inst.to_world.dir(e2)) };
         let up = v3(0.0, 0.0, 1.0);
@@ -281,7 +383,7 @@ impl Accel {
         let mut n = V3::ZERO;
         for (i, w) in idx.iter().zip(w) {
             if let Some(a) = mesh.normals.get(*i as usize) {
-                n += V3::from(*a) * w;
+                n += unpacked(*a) * w;
             }
         }
         let ns = if n.is_finite() { inst.to_local.normal(n).unit_or(ng) } else { ng };
@@ -323,6 +425,48 @@ impl Tri {
     }
 }
 
+/// A direction in 32 bits: folded onto a square, right to some thousandths of a degree.
+fn packed(n: V3) -> u32 {
+    let k = n.x.abs() + n.y.abs() + n.z.abs();
+    if !(k > 0.0 && k.is_finite()) {
+        return NO_DIRECTION;
+    }
+    let (x, y) = (n.x / k, n.y / k);
+    let sign = |x: f32| if x < 0.0 { -1.0f32 } else { 1.0 };
+    let (x, y) = if n.z < 0.0 { ((1.0 - y.abs()) * sign(x), (1.0 - x.abs()) * sign(y)) } else { (x, y) };
+    let whole = |x: f32| u32::from((x * 32767.0).round() as i16 as u16);
+    whole(x) | whole(y) << 16
+}
+/// (A number no direction has.)
+const NO_DIRECTION: u32 = 0x8000_8000;
+
+#[inline]
+fn unpacked(p: u32) -> V3 {
+    if p == NO_DIRECTION {
+        return V3::ZERO;
+    }
+    let part = |p: u32| f32::from(p as u16 as i16) * (1.0 / 32767.0);
+    let (x, y) = (part(p), part(p >> 16));
+    let z = 1.0 - x.abs() - y.abs();
+    let under = (-z).max(0.0);
+    let off = |x: f32| if x < 0.0 { x + under } else { x - under };
+    v3(off(x), off(y), z).unit_or(V3::ZERO)
+}
+
+impl Looks {
+    fn new(mesh: &SceneMesh, mats: &[Mat]) -> Looks {
+        // What no part covers, and unknown materials, count as the first material.
+        let covered = mesh.parts.iter().map(|p| p.count as usize).sum::<usize>() >= mesh.indices.len();
+        let mut used = mesh.parts.iter().map(|p| p.material as usize).chain((!covered).then_some(0));
+        let plain = used.all(|m| mats.get(m).or(mats.first()).is_none_or(|m| m.pattern.is_plain()));
+        Looks {
+            indices: mesh.indices.clone(),
+            normals: mesh.normals.iter().map(|n| packed(V3::from(*n))).collect(),
+            uvs: if plain { Vec::new() } else { mesh.uvs.clone() },
+        }
+    }
+}
+
 /// The usable triangles of a mesh, with their materials and flags.
 fn triangles_of(mesh: &SceneMesh, mats: &[Mat]) -> Vec<Tri> {
     let mut part_of = vec![0u32; mesh.indices.len() / 3];
@@ -357,50 +501,102 @@ fn triangles_of(mesh: &SceneMesh, mats: &[Mat]) -> Vec<Tri> {
     if !tris.iter().any(|t| t.mat & SEE_THROUGH != 0) {
         return tris;
     }
-    let mut b = Blas::new(tris);
+    let mut b = Blas::new(&tris, &mut |_| ());
     b.find_panes(mats);
     (0..b.labels.len()).filter_map(|k| b.tri(k)).collect()
 }
 
 impl Blas {
-    fn new(tris: Vec<Tri>) -> Blas {
-        let boxes: Vec<Aabb> = tris
-            .iter()
-            .map(|t| {
-                let mut b = Aabb::EMPTY;
-                t.corners().into_iter().for_each(|p| b.add(p));
-                b
-            })
-            .collect();
-        let bvh = Bvh::build(&boxes, 4).padded();
-        let mut packs = vec![Pack::default(); bvh.order.len().div_ceil(4)];
-        let gap = Label { id: GAP, mat: 0, inst: 0 };
-        let mut labels = vec![gap; bvh.order.len()];
-        for (k, (i, label)) in bvh.order.iter().zip(&mut labels).enumerate() {
-            let (Some(t), Some(p)) = (tris.get(*i as usize), packs.get_mut(k / 4)) else { continue };
-            *label = Label { id: t.id, mat: t.mat, inst: t.inst };
-            for (to, v) in [(&mut p.v0, t.v0), (&mut p.e1, t.e1), (&mut p.e2, t.e2)] {
-                for (to, x) in to.iter_mut().zip(<[f32; 3]>::from(v)) {
-                    to[k % 4] = x;
+    fn new(tris: &[Tri], done: &mut dyn FnMut(f32)) -> Blas {
+        let boxes = tris.iter().map(|t| {
+            let mut b = Aabb::EMPTY;
+            t.corners().into_iter().for_each(|p| b.add(p));
+            b
+        });
+        let mut bvh = Bvh::build(boxes, 4, done).padded();
+        let mut packs = Vec::with_capacity(bvh.order.len().div_ceil(4));
+        let mut labels = Vec::with_capacity(bvh.order.len());
+        let mut kinds = Vec::new();
+        let mut known = BTreeMap::new();
+        for four in bvh.order.chunks(4) {
+            // Per corner and edge, by axis.
+            let mut parts = [[[0f32; 4]; 3]; 3];
+            for (k, i) in four.iter().enumerate() {
+                let t = tris.get(*i as usize);
+                let Some(t) = t else {
+                    labels.push(Label { id: GAP, kind: 0 });
+                    continue;
+                };
+                let kind = *known.entry([t.mat, t.inst]).or_insert_with(|| {
+                    kinds.push([t.mat, t.inst]);
+                    kinds.len() as u32 - 1
+                });
+                labels.push(Label { id: t.id, kind });
+                for (part, v) in parts.iter_mut().zip([t.v0, t.e1, t.e2]) {
+                    for (to, x) in part.iter_mut().zip(<[f32; 3]>::from(v)) {
+                        to[k] = x;
+                    }
                 }
             }
+            let [v0, e1, e2] = parts.map(|p| p.map(F4::new));
+            packs.push(Pack { v0, e1, e2 });
         }
-        Blas { bvh, packs, labels, count: tris.len() }
+        // The packs are in the order of the leaves: nobody asks for it again.
+        bvh.order = Vec::new();
+        Blas { bvh, packs, labels, kinds, count: tris.len() }
+    }
+
+    fn write(&self, w: &mut Writer) {
+        w.count(self.count);
+        w.count(self.packs.len());
+        self.packs.iter().for_each(|p| [&p.v0, &p.e1, &p.e2].into_iter().for_each(|v| w.f4s(v)));
+        self.labels.iter().for_each(|l| w.u32s(&[l.id, l.kind]));
+        w.count(self.kinds.len());
+        self.kinds.iter().for_each(|k| w.u32s(k));
+        self.bvh.write(w);
+    }
+
+    fn read(r: &mut Reader) -> Result<Blas, Error> {
+        let (count, n) = (r.count()?, r.count()?);
+        let packs = r.list::<144, _>(n, |b| {
+            let w: [u32; 36] = words(b);
+            let part = |k: usize| [0, 4, 8].map(|a| four(&w, k + a));
+            Pack { v0: part(0), e1: part(12), e2: part(24) }
+        })?;
+        let labels = r.list::<8, _>(n.saturating_mul(4), |b| {
+            let [id, kind] = words(b);
+            Label { id, kind }
+        })?;
+        let n = r.count()?;
+        let kinds = r.u32s::<2, 8>(n)?;
+        let bvh = Bvh::read(r, labels.len())?;
+        Ok(Blas { bvh, packs, labels, kinds, count })
+    }
+
+    /// Material with flags, and object, of the triangle at a place of the padded order.
+    #[inline]
+    fn kind(&self, k: usize) -> [u32; 2] {
+        self.labels.get(k).and_then(|l| self.kinds.get(l.kind as usize)).copied().unwrap_or([0, u32::MAX])
     }
 
     /// The triangle at a place of the padded order.
     fn tri(&self, k: usize) -> Option<Tri> {
         let (p, l) = (self.packs.get(k / 4)?, self.labels.get(k)?);
-        let at = |v: &[[f32; 4]; 3]| v3(v[0][k % 4], v[1][k % 4], v[2][k % 4]);
-        (l.id != GAP).then(|| Tri { v0: at(&p.v0), e1: at(&p.e1), e2: at(&p.e2), id: l.id, mat: l.mat, inst: l.inst })
+        let at = |v: &[F4; 3]| V3::from(v.map(|x| x.array()[k % 4]));
+        let [mat, inst] = self.kind(k);
+        (l.id != GAP).then(|| Tri { v0: at(&p.v0), e1: at(&p.e1), e2: at(&p.e2), id: l.id, mat, inst })
     }
 
     #[inline]
     fn closest(&self, stack: &mut Stack, o: V3, d: V3, tmax: &mut f32, place: u32, best: &mut Option<Hit>) {
         self.bvh.walk(stack, o, d, tmax, |a, _, tmax| {
-            let (t, u, v) = self.packs[a / 4].hit(o, d, *tmax);
+            let (hit, t, u, v) = self.packs[a / 4].hit(o, d, *tmax);
+            if hit == 0 {
+                return false;
+            }
+            let (t, u, v) = (t.array(), u.array(), v.array());
             for k in 0..4 {
-                if t[k] < *tmax {
+                if hit >> k & 1 != 0 && t[k] < *tmax {
                     *tmax = t[k];
                     *best = Some(Hit { t: t[k], place, tri: (a + k) as u32, u: u[k], v: v[k] });
                 }
@@ -414,12 +610,11 @@ impl Blas {
     #[allow(clippy::too_many_arguments)]
     fn blocks(&self, stack: &mut Stack, mats: &[Mat], o: V3, d: V3, tmax: f32, rule: Shadow, left: &mut V3) -> bool {
         self.bvh.any(stack, o, d, tmax, |a, _| {
-            let (dist, _, _) = self.packs[a / 4].hit(o, d, tmax);
-            for (k, dist) in dist.into_iter().enumerate() {
-                if dist == f32::INFINITY {
-                    continue;
-                }
-                let mat = self.labels[a + k].mat;
+            let (mut hit, ..) = self.packs[a / 4].hit(o, d, tmax);
+            while hit != 0 {
+                let k = hit.trailing_zeros() as usize;
+                hit &= hit - 1;
+                let [mat, _] = self.kind(a + k);
                 if rule.skip_emissive && mat & EMISSIVE != 0 {
                     continue;
                 }
@@ -451,9 +646,10 @@ impl Blas {
             let o = c - n * 2e-5;
             let mut found: Option<(f32, f32)> = None;
             self.bvh.walk(&mut Stack::new(), o, -n, &mut 1e6, |a, _, tmax| {
-                let (dist, _, _) = self.packs[a / 4].hit(o, -n, *tmax);
-                for (k, d) in dist.into_iter().enumerate() {
-                    if d < *tmax
+                let (hit, dist, ..) = self.packs[a / 4].hit(o, -n, *tmax);
+                for (k, d) in dist.array().into_iter().enumerate() {
+                    if hit >> k & 1 != 0
+                        && d < *tmax
                         && let Some(x) = self.tri(a + k)
                         && x.id != t.id
                         && (x.mat ^ t.mat) & MATERIAL == 0
@@ -472,32 +668,35 @@ impl Blas {
             }
         };
         let flags: Vec<u32> = (0..self.labels.len()).map(flag).collect();
-        for (t, f) in self.labels.iter_mut().zip(flags) {
-            t.mat |= f;
+        for (l, f) in self.labels.iter_mut().zip(flags).filter(|(_, f)| *f != 0) {
+            let [mat, inst] = self.kinds.get(l.kind as usize).copied().unwrap_or_default();
+            let new = [mat | f, inst];
+            l.kind = self.kinds.iter().position(|k| *k == new).unwrap_or_else(|| {
+                self.kinds.push(new);
+                self.kinds.len() - 1
+            }) as u32;
         }
     }
 }
 
 impl Pack {
-    /// Distance (infinite for a miss) and barycentric coordinates where the ray crosses each
-    /// triangle, from either side.
+    /// One bit for each triangle the ray crosses before `tmax`, from either side; the distance
+    /// and the barycentric coordinates there.
     #[inline(always)]
-    fn hit(&self, o: V3, d: V3, tmax: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
-        let (mut t, mut us, mut vs) = ([f32::INFINITY; 4], [0f32; 4], [0f32; 4]);
-        let ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) = (&self.v0, &self.e1, &self.e2);
-        for i in 0..4 {
-            let (px, py, pz) = (d.y * cz[i] - d.z * cy[i], d.z * cx[i] - d.x * cz[i], d.x * cy[i] - d.y * cx[i]);
-            // Without a surface this is 1 / 0, and no comparison below holds.
-            let inv = 1.0 / (bx[i] * px + by[i] * py + bz[i] * pz);
-            let (sx, sy, sz) = (o.x - ax[i], o.y - ay[i], o.z - az[i]);
-            let u = (sx * px + sy * py + sz * pz) * inv;
-            let (qx, qy, qz) = (sy * bz[i] - sz * by[i], sz * bx[i] - sx * bz[i], sx * by[i] - sy * bx[i]);
-            let v = (d.x * qx + d.y * qy + d.z * qz) * inv;
-            let dist = (cx[i] * qx + cy[i] * qy + cz[i] * qz) * inv;
-            let inside = (u >= -EDGE) & (v >= -EDGE) & (u + v <= 1.0 + 2.0 * EDGE);
-            t[i] = if inside & (dist > 0.0) & (dist < tmax) { dist } else { f32::INFINITY };
-            (us[i], vs[i]) = (u, v);
-        }
-        (t, us, vs)
+    fn hit(&self, o: V3, d: V3, tmax: f32) -> (u32, F4, F4, F4) {
+        let (o, d) = (<[f32; 3]>::from(o).map(F4::splat), <[f32; 3]>::from(d).map(F4::splat));
+        let cross = |a: &[F4; 3], b: &[F4; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let dot = |a: &[F4; 3], b: &[F4; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let p = cross(&d, &self.e2);
+        // Without a surface this is 1 / 0, and no comparison below holds.
+        let inv = F4::splat(1.0) / dot(&self.e1, &p);
+        let s = [o[0] - self.v0[0], o[1] - self.v0[1], o[2] - self.v0[2]];
+        let u = dot(&s, &p) * inv;
+        let q = cross(&s, &self.e1);
+        let v = dot(&d, &q) * inv;
+        let dist = dot(&self.e2, &q) * inv;
+        let least = F4::splat(-EDGE);
+        let inside = least.le(u) & least.le(v) & (u + v).le(F4::splat(1.0 + 2.0 * EDGE));
+        ((inside & F4::splat(0.0).lt(dist) & dist.lt(F4::splat(tmax))).bits(), dist, u, v)
     }
 }

@@ -24,14 +24,17 @@ struct Module {
     profile: &'static str,
     /// Features of development builds.
     dev_features: &'static [&'static str],
+    /// Release builds use vector instructions (simd128), which every browser with an
+    /// `OffscreenCanvas` in workers has; development builds do without and give the same results.
+    vectors: bool,
     /// Largest gzip size of a release build, in bytes.
     max_gzip: Option<u64>,
 }
 
 const MODULES: &[Module] = &[
-    Module { package: "bidcad-wasm", profile: "wasm-release", dev_features: &["test-hooks"], max_gzip: None },
-    Module { package: "bidcad-wasm-render", profile: "wasm-render", dev_features: &[], max_gzip: Some(400 << 10) },
-    Module { package: "bidcad-wasm-trace", profile: "wasm-render", dev_features: &[], max_gzip: Some(250 << 10) },
+    Module { package: "bidcad-wasm", profile: "wasm-release", dev_features: &["test-hooks"], vectors: false, max_gzip: None },
+    Module { package: "bidcad-wasm-render", profile: "wasm-render", dev_features: &[], vectors: true, max_gzip: Some(400 << 10) },
+    Module { package: "bidcad-wasm-trace", profile: "wasm-render", dev_features: &[], vectors: true, max_gzip: Some(250 << 10) },
 ];
 
 impl Module {
@@ -96,6 +99,10 @@ fn build_module(root: &Path, dev: bool, module: &Module) -> Result<(), String> {
     if dev && !module.dev_features.is_empty() {
         c.args(["--features", &module.dev_features.join(",")]);
     }
+    let vectors = module.vectors && !dev;
+    if vectors {
+        c.env("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS", "-C target-feature=+simd128");
+    }
     super::run(c, &format!("cargo build -p {package} --target wasm32-unknown-unknown --profile {profile}"))?;
     let input = target_dir(root).join("wasm32-unknown-unknown").join(profile).join(format!("{name}.wasm"));
     let out = root.join(OUT);
@@ -119,7 +126,7 @@ fn build_module(root: &Path, dev: bool, module: &Module) -> Result<(), String> {
         if std::env::var_os("BINARYEN_CORES").is_none() {
             o.env("BINARYEN_CORES", WASM_OPT_THREADS);
         }
-        o.arg("-O3").args(WASM_OPT_FEATURES).arg(&wasm).arg("-o").arg(&tmp);
+        o.arg("-O3").args(WASM_OPT_FEATURES).args(vectors.then_some("--enable-simd")).arg(&wasm).arg("-o").arg(&tmp);
         super::run(o, "wasm-opt -O3")?;
         std::fs::rename(&tmp, &wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
     }

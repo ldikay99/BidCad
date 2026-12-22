@@ -14,6 +14,7 @@ import { type CanvasOptions, createEngine, type EngineClient } from "../src/clie
 import { export3d, import3d, packFiles } from "../src/files3d.ts";
 import { memoryJournal } from "../src/journal.ts";
 import { Render3dError, type Render3dOptions, type RenderSource, render3d } from "../src/render3d.ts";
+import { estimateRender3d, forgetRenderSpeed } from "../src/renderSpeed.ts";
 
 const [W, H] = [640, 400];
 const clients: EngineClient[] = [];
@@ -244,7 +245,9 @@ describe("realistic renders", () => {
     const seen: number[] = [];
     const job = render3d(engine, { workers: 1, samples: 4000, previewEveryMs: 1, previewSize: 24 });
     job.onPreview((p) => {
-      expect([p.image.width, p.image.height]).toEqual([24, 16]);
+      // (The first is a sketch.)
+      expect(p.image.width / p.image.height).toBeCloseTo(1.5, 1);
+      expect(p.image.width).toBeLessThanOrEqual(24);
       p.image.close();
       seen.push(p.samples);
     });
@@ -271,12 +274,25 @@ describe("realistic renders", () => {
     made.length = 0;
     const job = render3d(engine, options);
     await until("work", () => job.progress.fraction > 0.1);
-    const victim = made[1] as Worker;
+    // The first made the scene ready, the second has the picture.
+    const victim = made[2] as Worker;
     victim.terminate();
     victim.dispatchEvent(new ErrorEvent("error", { message: "gone" }));
     const r = await job.result;
-    expect(made).toHaveLength(4);
+    expect(made).toHaveLength(5);
     expect(hash(await pixels(r.blob))).toBe(hash(await pixels(whole.blob)));
+  });
+
+  it("say how long they will take, from a test and then from what they took", async () => {
+    forgetRenderSpeed();
+    const size = { width: 640, height: 360, samples: 8, workers: 2 };
+    const guess = await estimateRender3d(size);
+    expect(guess.fromRenders).toBe(false);
+    expect(guess.totalMs).toBeGreaterThan(100);
+    await render3d(engine, { workers: 2, samples: 4000 }).result;
+    const known = await estimateRender3d(size);
+    expect(known.fromRenders).toBe(true);
+    expect((await estimateRender3d({ ...size, samples: 16 })).tracingMs).toBeGreaterThan(known.tracingMs);
   });
 
   it("take what the 3D view shows", async () => {

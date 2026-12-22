@@ -18,6 +18,8 @@ import { SizeFields } from "./SizeFields.tsx";
 import { shapeName } from "./shapeLabels.ts";
 
 const SAMPLES: Readonly<Record<Quality, number>> = { draft: 16, good: 64, best: 256 };
+/** The processor's drafts: as clean as they need to be, in half the time. */
+const PROCESSOR_DRAFT = 8;
 
 const CURRENT = "";
 
@@ -92,6 +94,7 @@ export default function RenderPanel() {
         options: {
           ...size,
           samples: samples ?? SAMPLES[quality],
+          ...(samples === null && quality === "draft" ? { processorSamples: PROCESSOR_DRAFT } : {}),
           device,
           denoise,
           hidden,

@@ -2,9 +2,9 @@
 
 use bidcad_doc::{Category3d, Handle, Material3d, Scene3d};
 use bidcad_geom::{Mat4, Vec3};
-use bidcad_raytrace::{Error, Options, Tile, exterior_camera, look_at, render, scene_to_bytes};
+use bidcad_raytrace::{Error, Options, exterior_camera, look_at, render, scene_to_bytes};
 use bidcad_scene::{MeshPart, Node, Scene, SceneMesh};
-use bidcad_wasm_render::{Session, Settings, View};
+use bidcad_wasm_render::{Measure, Picture, Prepared, Settings, Tracer, View};
 
 fn scene() -> Scene {
     let mut s = Scene { settings: Scene3d { width: 70, height: 40, samples: 3, ..Scene3d::default() }, ..Scene::default() };
@@ -14,42 +14,78 @@ fn scene() -> Scene {
     s
 }
 
+fn prepared(scene: &Scene, s: &Settings) -> Result<(Vec<u8>, Settings), Error> {
+    let mut heard = Vec::new();
+    let p = Prepared::new(scene_to_bytes(scene), s, &mut |k| heard.push(k))?;
+    assert!(heard.is_sorted() && heard.last() == Some(&1.0), "{heard:?}");
+    let mut file = Vec::new();
+    p.write(&mut |b| file.extend(b));
+    assert_eq!(p.len(), file.len());
+    Ok((file, p.settings))
+}
+
+/// Two workers by turns, out of order.
+fn make(scene: &Scene, s: &Settings) -> Picture {
+    let (file, s) = prepared(scene, s).unwrap();
+    let mut workers = [0, 1].map(|_| Tracer::open(&mut &file[..], &s).unwrap());
+    let mut picture = Picture::open(&mut &file[..], &s).unwrap();
+    assert_eq!(picture.image(true).2.len(), (s.width * s.height * 4) as usize);
+    let mut shares = 0.0;
+    while let n @ 1.. = picture.next_round().unwrap() {
+        if let Some(l) = picture.light() {
+            workers.iter_mut().for_each(|w| w.remember(&l).unwrap());
+        }
+        if picture.last() {
+            workers.iter_mut().for_each(Tracer::forget);
+        }
+        for i in (0..n).rev() {
+            shares += picture.share(i);
+            let part = workers[i % 2].work(picture.task(i)).unwrap();
+            picture.merge(&part).unwrap();
+        }
+        assert_eq!(picture.brings(n), 0);
+    }
+    assert!(shares <= 1.001 && picture.progress() > 0.999, "{shares} {}", picture.progress());
+    picture
+}
+
 #[test]
 fn workers_make_the_picture_the_native_render_makes() {
-    let bytes = scene_to_bytes(&scene());
-    let settings = Settings::default();
-    let workers = [Session::new(&bytes, &settings).unwrap(), Session::new(&bytes, &settings).unwrap()];
-    let mut merger = Session::new(&bytes, &settings).unwrap();
-    assert_eq!((merger.width(), merger.height(), merger.samples()), (70, 40, 0));
-    assert_eq!(merger.image(true).unwrap().len(), 70 * 40 * 4);
-    let jobs = merger.jobs();
-    // Out of order, by turns.
-    for (i, j) in jobs.chunks(6).enumerate().rev() {
-        let tile = Tile { x: j[0], y: j[1], width: j[2], height: j[3] };
-        let part = workers[i % 2].render_tile(tile, j[4], j[5]).unwrap();
-        merger.merge(&part).unwrap();
-    }
-    assert_eq!(merger.samples(), 3);
-    let native = render(scene().into(), Options::from_scene(&scene()), &|_| true).unwrap();
-    assert_eq!(merger.image(true).unwrap(), native.rgba);
-    merger.clear();
-    assert_eq!(merger.samples(), 0);
+    let native = |o: Options| render(scene().into(), o, &|_| true).unwrap();
+    let own = Options::from_scene(&scene());
+    assert_eq!(make(&scene(), &Settings::default()).image(true), (70, 40, native(own.clone()).rgba));
+    // Large enough for a sketch and remembered light.
+    let s = Settings { width: 160, height: 100, samples: 32, denoise: false, ..Settings::default() };
+    let o = Options { width: 160, height: 100, samples: 32, denoise: false, ..own };
+    assert!(make(&scene(), &s).image(false).2 == native(o).rgba);
 }
 
 #[test]
 fn bad_input_is_an_error() {
-    let bytes = scene_to_bytes(&scene());
-    let start = |s: Settings| Session::new(&bytes, &s).map(|_| ());
-    assert!(matches!(Session::new(&[1, 2, 3], &Settings::default()).map(|_| ()), Err(Error::Bytes(_))));
+    let start = |s: Settings| prepared(&scene(), &s).map(|_| ());
+    assert!(matches!(Prepared::new(vec![1, 2, 3], &Settings::default(), &mut |_| ()).map(|_| ()), Err(Error::Bytes(_))));
     assert!(matches!(start(Settings { width: 1 << 30, ..Settings::default() }), Err(Error::Size { .. })));
     assert!(matches!(start(Settings { samples: u32::MAX, ..Settings::default() }), Err(Error::Samples(_))));
     for view in [View::Interior, View::Exterior] {
         assert!(start(Settings { view, fixed_exposure: true, ..Settings::default() }).is_ok());
     }
-    let mut s = Session::new(&bytes, &Settings::default()).unwrap();
-    assert!(s.render_tile(Tile { x: 60, y: 0, width: 32, height: 32 }, 0, 1).is_err());
-    assert!(s.merge(&[0; 24]).is_ok(), "an empty part changes nothing");
-    assert!(s.merge(&[7; 100]).is_err());
+    let (file, s) = prepared(&scene(), &Settings::default()).unwrap();
+    assert!(Tracer::open(&mut &file[..file.len() / 2], &s).is_err() && Picture::open(&mut &file[..20], &s).is_err());
+    let mut t = Tracer::open(&mut &file[..], &s).unwrap();
+    assert!(t.work(vec![9; 40]).is_err() && t.work(Vec::new()).is_err() && t.remember(&[1, 2]).is_err());
+    let mut p = Picture::open(&mut &file[..], &s).unwrap();
+    assert!(p.merge(&[7; 100]).is_err() && p.merge(&[]).is_err());
+    assert!(p.task(5).is_empty() && p.share(5) == 0.0);
+    // Without the scene nothing can be traced.
+    p.next_round().unwrap();
+    t.forget();
+    assert!(t.work(p.task(0)).is_err() && t.remember(&[1, 2]).is_ok());
+}
+
+#[test]
+fn speed_is_measured_in_small_steps() {
+    let mut m = Measure::new().unwrap();
+    assert_eq!((0..20).map(|_| m.step().unwrap()).sum::<u32>(), 20 * 512);
 }
 
 /// A box and the floor under it, seen from above the corner.
@@ -92,14 +128,7 @@ fn hash(bytes: &[u8]) -> u32 {
 fn the_picture_the_browser_must_make() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny.json");
     let bytes = scene_to_bytes(&boxed());
-    let native = |denoise| {
-        let mut s = Session::new(&bytes, &Settings::default()).unwrap();
-        for j in s.jobs().chunks(6) {
-            let part = s.render_tile(Tile { x: j[0], y: j[1], width: j[2], height: j[3] }, j[4], j[5]).unwrap();
-            s.merge(&part).unwrap();
-        }
-        s.image(denoise).unwrap()
-    };
+    let native = |denoise| make(&boxed(), &Settings { denoise, ..Settings::default() }).image(denoise).2;
     let (plain, clean) = (native(false), native(true));
     let lit = plain.chunks(4).filter(|p| p[0] > 40).count();
     assert!(lit > 300 && plain != clean, "there is something to see: {lit}");

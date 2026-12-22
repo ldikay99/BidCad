@@ -141,7 +141,13 @@ describe("render panel", () => {
     const { panel } = await open();
     await userEvent.click(await within(panel).findByRole("button", { name: "Render picture" }));
     await waitFor(() => expect(jobs).toHaveLength(1));
-    expect(jobs[0]?.options).toMatchObject({ width: 640, height: 360, samples: 16, denoise: true });
+    expect(jobs[0]?.options).toMatchObject({
+      width: 640,
+      height: 360,
+      samples: 16,
+      processorSamples: 8,
+      denoise: true,
+    });
   });
 
   it("follows the job: progress, pause, then the picture to download", async () => {

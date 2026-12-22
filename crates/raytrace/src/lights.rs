@@ -410,6 +410,7 @@ impl Light {
 }
 
 /// A rectangle of glass: centre, half sides and normal.
+#[derive(Clone)]
 struct Pane {
     center: V3,
     u: V3,
@@ -591,9 +592,22 @@ pub struct Portals {
 }
 
 /// A pane with the open air behind it.
+#[derive(Clone)]
 pub struct Outlook(Pane);
 
 impl Outlook {
+    pub(crate) fn numbers(&self) -> [f32; 12] {
+        let mut out = [0.0; 12];
+        let all = [self.0.center, self.0.u, self.0.v, self.0.n].into_iter().flat_map(<[f32; 3]>::from);
+        out.iter_mut().zip(all).for_each(|(a, b)| *a = b);
+        out
+    }
+
+    pub(crate) fn from_numbers(n: [f32; 12]) -> Outlook {
+        let at = |k: usize| v3(n[k], n[k + 1], n[k + 2]);
+        Outlook(Pane { center: at(0), u: at(3), v: at(6), n: at(9) })
+    }
+
     /// Whether a ray leaves the building through it before it has gone `far`.
     pub fn crossed(&self, o: V3, d: V3, far: f32) -> bool {
         let p = &self.0;

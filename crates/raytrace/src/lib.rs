@@ -2,9 +2,11 @@
 //! CPU, the same in the browser, the CLI and the server.
 //!
 //! - Whole image, native: [`render`] with a thread limit, progress and cancel.
-//! - Progressive, in workers: every worker makes a [`Renderer`] from the same scene (sent with
-//!   [`scene_to_bytes`]) and [`Options`], and renders [`Job`]s; one [`Film`] merges the
-//!   [`TileSamples`] and [`Renderer::finish`] makes the picture. To cancel, stop asking for tiles.
+//! - Progressive, in workers: one worker makes a [`Renderer`] from the scene (sent with
+//!   [`scene_to_bytes`]) and [`Options`] and writes it out with [`Renderer::write`]; the others
+//!   [`Renderer::open`] that and do [`Task`]s; a [`Conductor`] says which, merges what comes back
+//!   and makes the picture. To cancel, stop asking for tasks.
+//! - By hand, sample by sample: [`Renderer::render_tile`], [`Film`] and [`Renderer::finish`].
 //!
 //! The result depends only on the scene, the options and the seed, bit for bit: not on the
 //! platform, the number of workers, or how tiles were split.
@@ -27,14 +29,18 @@ mod bvh;
 mod bytes;
 mod camera;
 mod cells;
+mod conduct;
 mod denoise;
 mod film;
+mod flat;
 mod ground;
 mod lights;
 mod material;
 mod math;
+mod memory;
 mod render;
 mod sampler;
+mod simd;
 mod sky;
 mod tonemap;
 mod tracer;
@@ -43,8 +49,11 @@ use bidcad_scene::SceneCamera;
 
 pub use bytes::{scene_from_bytes, scene_to_bytes};
 pub use camera::{exterior_camera, interior_camera, look_at};
+pub use conduct::{Conductor, Part, Round, Task};
+pub use denoise::Noisy;
 pub use film::{Film, MAX_PIXELS, MAX_SAMPLES, MAX_SIDE, Tile, TileSamples};
-pub use render::{Job, Renderer, TILE, active_camera, render};
+pub use flat::Source;
+pub use render::{Developer, Job, Renderer, TILE, active_camera, render};
 pub use sky::{SKY_IRRADIANCE, SUN_IRRADIANCE};
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
@@ -125,6 +134,10 @@ pub struct Options {
     pub denoise: bool,
     /// Take no more samples where the picture is already clean: see [`Renderer::needed`].
     pub adaptive: bool,
+    /// Light the surroundings first and let the paths of the picture end there, when it has enough
+    /// of them: many times less noise for the same time. Exact but for shadows finer than a
+    /// hand's breadth in light that was scattered twice.
+    pub remember: bool,
     /// Limit what a single path may add, against bright specks; costs a little energy.
     pub clamp: bool,
     /// Cores that [`render`] uses on native targets.

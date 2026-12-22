@@ -1,36 +1,70 @@
-// Realistic renders: the engine sends the scene once, a pool of workers traces it in tiles, and one more
-// worker gathers them into the picture. The page and the engine stay free; everything ends with the render.
+// Realistic renders: the engine sends the scene once and one worker makes it ready for all; a pool of workers
+// traces it in small tasks, and one more says which and gathers them into the picture. The page and the engine
+// stay free; everything ends with the render.
 import type { ExtMethod } from "@bidcad/protocol";
 import type { EngineClient } from "./client.ts";
 import { EngineError } from "./errors.ts";
+import { learn, loading, newWorker, work } from "./renderSpeed.ts";
 
-/** What the workers are told. */
+/** What the workers are told. `scene`: made ready, in memory of all where the page may have that. */
 export type RenderWorkerRequest =
-  | { type: "open"; scene: ArrayBuffer; options: TraceOptions; jobs: boolean; wasmUrl?: string }
-  | { type: "tile"; id: number; job: Tile }
+  | { type: "load"; module?: WebAssembly.Module; wasmUrl?: string }
+  | { type: "prepare"; scene: ArrayBuffer; options: TraceOptions; shared: boolean }
+  | { type: "open"; picture: boolean; scene: ArrayBufferLike; options: TraceOptions }
+  | { type: "remember"; light: ArrayBuffer }
+  /** Nothing is traced any more: the scene can go. */
+  | { type: "forget" }
+  | { type: "task"; id: number; task: ArrayBuffer }
+  /** Bring task `index` of the last round, for the task `id`. */
+  | { type: "bring"; index: number; id: number }
   | { type: "merge"; part: ArrayBuffer }
-  | { type: "preview"; side: number }
-  | { type: "finish"; denoise: boolean };
+  /** Everything given out is merged: what is next? `last`: no more samples, whatever there is. */
+  | { type: "next"; last: boolean }
+  /** `samples`: those every pixel has by now, of so many. */
+  | { type: "preview"; side: number; samples: number; of: number }
+  | { type: "finish"; denoise: boolean }
+  | { type: "measure"; ms: number };
 
 export type RenderWorkerMessage =
-  /** The path tracer is there; reading the scene, which takes longer, comes next. */
-  | { type: "loaded" }
-  | { type: "open"; width: number; height: number; jobs: Uint32Array }
+  /** The path tracer is there; the first worker passes it on to the others. */
+  | { type: "loaded"; module?: WebAssembly.Module }
+  | { type: "preparing"; share: number }
+  | { type: "prepared"; scene: ArrayBufferLike }
+  | { type: "open" }
   | { type: "refused"; message: string }
-  | { type: "tile"; id: number; part: ArrayBuffer }
+  | {
+      type: "round";
+      tasks: RoundTask[];
+      /** For every tracer to remember before it begins. */
+      light: ArrayBuffer | null;
+      /** The finished share of the work. */
+      progress: number;
+      /** All samples are taken: what is left only removes noise. */
+      last: boolean;
+    }
+  | { type: "brought"; id: number; task: ArrayBuffer }
+  | { type: "part"; id: number; part: ArrayBuffer }
   | { type: "preview"; samples: number; image: ImageBitmap | null }
-  | { type: "finish"; samples: number; blob: Blob; image: ImageBitmap | null }
+  | { type: "finish"; blob: Blob; image: ImageBitmap | null }
+  | { type: "speed"; paths: number; ms: number }
   | { type: "crash"; message: string };
 
-/** x, y, width, height, first sample, end sample. */
-type Tile = [number, number, number, number, number, number];
+export interface RoundTask {
+  /** `null`: large, so it is brought when a worker is free. */
+  task: ArrayBuffer | null;
+  /** Its part of the whole work. */
+  share: number;
+  /** Samples every pixel has when it and all before it are done; 0: it prepares the picture. */
+  brings: number;
+}
 
-interface TraceOptions {
+export interface TraceOptions {
   width: number;
   height: number;
   samples: number;
   seed: number;
   fixedExposure: boolean;
+  denoise: boolean;
 }
 
 export interface Render3dOptions {
@@ -65,7 +99,7 @@ export interface Render3dOptions {
 }
 
 export type Render3dState =
-  /** The engine makes the scene and the workers read it. */
+  /** The engine makes the scene, and it is made ready for the workers. */
   | "preparing"
   | "rendering"
   | "paused"
@@ -79,10 +113,7 @@ export interface Render3dProgress {
   state: Render3dState;
   /** 0 to 1: the tracing. */
   fraction: number;
-  /**
-   * How far preparing is: the scene made, then every worker with its path tracer loaded and with the
-   * scene read. `total` is 0 while the engine makes the scene.
-   */
+  /** How far preparing is, in hundredths. `total` is 0 while the engine makes the scene. */
   prepared: { done: number; total: number };
   /** Samples every pixel has, of `samples`. */
   samplesDone: number;
@@ -99,6 +130,7 @@ export interface Render3dProgress {
 export interface Render3dPreview {
   /** The caller closes it (`image.close()`) when it is drawn. */
   image: ImageBitmap;
+  /** Samples per pixel; 0 for the first one, a sketch. */
   samples: number;
 }
 
@@ -143,10 +175,10 @@ export interface RenderJob {
   onProgress(l: (p: Render3dProgress) => void): () => void;
   /** The picture so far, sharper every time. Without a listener no previews are made. */
   onPreview(l: (p: Render3dPreview) => void): () => void;
-  /** Tiles being traced are finished; nothing new starts. */
+  /** What is being traced is finished; nothing new starts. */
   pause(): void;
   resume(): void;
-  /** Finish now with the samples there are. */
+  /** Finish with the samples there are, or with the first of every pixel. */
   stop(): void;
   /** Throw it away. */
   cancel(): void;
@@ -162,12 +194,15 @@ const MAX_SAMPLES = 65_536;
 const PIXEL_BYTES = 176;
 /** What a wasm module may use of its 4 GB, with room for the scene. */
 const MAX_PICTURE_BYTES = 2.6e9;
-/** Memory of a scene in a worker, per byte sent (the search tree over its triangles). */
-const SCENE_FACTOR = 5;
+/** Memory of a worker: per byte of the scene sent, and the rest. */
+const SCENE_FACTOR = 1.6;
+const WORKER_BYTES = 24e6;
 const MAX_WORKERS = 8;
 /** Restarts of workers before the render goes on with fewer. */
 const MAX_RESTARTS = 4;
-/** A worker this long silent over one tile is dead, ms. */
+/** Of preparing, how much is making the scene ready; the rest is the workers taking it. */
+const PREPARING = 0.85;
+/** A worker this long silent over one task is dead, ms. */
 const STALLED_MS = 300_000;
 const TICK_MS = 250;
 
@@ -182,7 +217,7 @@ export function defaultRenderWorkers(sceneBytes = 0, cores?: number, memory = de
   const n = cores ?? globalThis.navigator?.hardwareConcurrency ?? 4;
   const small = memory <= 2 * 2 ** 30 ? 1 : memory <= 4 * 2 ** 30 ? 2 : MAX_WORKERS;
   // The copies of the scene together take a quarter of the memory at most.
-  const fit = Math.floor(memory / 4 / Math.max(1, sceneBytes * SCENE_FACTOR + 8e6));
+  const fit = Math.floor(memory / 4 / (sceneBytes * SCENE_FACTOR + WORKER_BYTES));
   return Math.max(1, Math.min(n - 2, small, fit, MAX_WORKERS));
 }
 
@@ -213,14 +248,24 @@ export function renderSize(
   return { width, height };
 }
 
+interface Task extends RoundTask {
+  id: number;
+  /** Its place in the round. */
+  index: number;
+  /** Times a worker was lost over it. */
+  failures: number;
+}
+
 interface Tracer {
   worker: Worker;
-  loaded: boolean;
   ready: boolean;
-  /** Index of the tile it works on, and since when. */
-  tile: number | null;
+  /** What it works on, and since when. */
+  task: Task | null;
   since: number;
 }
+
+/** The path tracer of the last render. */
+let compiled: { url: string; module: WebAssembly.Module | undefined } | null = null;
 
 /** Start a realistic render of the 3D model. */
 export function render3d(engine: RenderSource, options: Render3dOptions = {}): RenderJob {
@@ -236,34 +281,44 @@ class Job implements RenderJob {
   #reject: (e: Render3dError) => void = () => undefined;
   #state: Render3dState = "preparing";
 
-  #scene: ArrayBuffer = new ArrayBuffer(0);
+  /** The scene made ready, once it is. */
+  #scene: ArrayBufferLike | null = null;
+  #module: WebAssembly.Module | undefined;
+  #triangles = 0;
   #camera = "";
-  #trace: TraceOptions = { width: 0, height: 0, samples: 0, seed: 1, fixedExposure: false };
+  #trace: TraceOptions = { width: 0, height: 0, samples: 0, seed: 1, fixedExposure: false, denoise: true };
+  #builder: Worker | null = null;
   #tracers = new Set<Tracer>();
   #film: Worker | null = null;
-  /** Steps of the film's worker that are done (of 2), and how many workers were asked for. */
-  #filmSteps = 0;
-  #asked = 0;
+  #filmReady = false;
   #filmBusy = false;
   #filmRestarted = false;
+  /** Workers asked for, and how far the scene is, 0 to 1. */
+  #asked = 0;
+  #built = 0;
   #restarts = 0;
   #lastCrash = "";
 
-  #tiles: Tile[] = [];
-  /** Tiles to do, the next one last. */
-  #todo: number[] = [];
-  readonly #failures = new Map<number, number>();
-  /** Pixel samples: merged, and of the whole render. */
-  #done = 0;
-  #total = 0;
-  /** Tiles missing from each pass, and the samples each brings the picture to. */
+  /** The round: tasks to do, the next one last; those not merged yet, and its passes over the picture. */
+  #todo: Task[] = [];
+  #left = 0;
   #passes: { end: number; left: number }[] = [];
+  #serial = 0;
+  #light: ArrayBuffer | null = null;
+  /** The finished share of the work. */
+  #done = 0;
+  /** There is a sketch to show; samples every pixel has. */
+  #sketched = false;
   #samplesDone = 0;
+  #stopping = false;
+  /** The film was asked what is next. */
+  #asking = false;
 
   #active = 0;
+  #finishingAt = 0;
   #startedAt: number | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
-  #previewed = { samples: 0, at: 0, took: 0 };
+  #previewed = { samples: -1, at: 0, took: 0 };
   readonly #abort = () => this.cancel();
 
   constructor(engine: RenderSource, options: Render3dOptions) {
@@ -284,7 +339,7 @@ class Job implements RenderJob {
 
   get progress(): Render3dProgress {
     const elapsedMs = this.#elapsed();
-    const fraction = this.#total === 0 ? 0 : Math.min(1, this.#done / this.#total);
+    const fraction = Math.min(1, this.#done);
     const known = fraction > 0 && elapsedMs > 500 && this.#state !== "done";
     return {
       state: this.#state,
@@ -294,7 +349,7 @@ class Job implements RenderJob {
       samples: this.#trace.samples,
       width: this.#trace.width,
       height: this.#trace.height,
-      workers: [...this.#tracers].filter((t) => t.tile !== null).length,
+      workers: [...this.#tracers].filter((t) => t.task !== null).length,
       elapsedMs,
       remainingMs: known ? (elapsedMs * (1 - fraction)) / fraction : null,
     };
@@ -302,11 +357,10 @@ class Job implements RenderJob {
 
   #prepared(): { done: number; total: number } {
     if (this.#asked === 0) return { done: 0, total: 0 };
-    const total = 1 + 2 * (this.#asked + 1);
-    if (this.#total > 0) return { done: total, total };
-    let done = 1 + this.#filmSteps;
-    for (const t of this.#tracers) done += Number(t.loaded) + Number(t.ready);
-    return { done: Math.min(done, total), total };
+    if (this.#state !== "preparing") return { done: 100, total: 100 };
+    const ready = Number(this.#filmReady) + [...this.#tracers].filter((t) => t.ready).length;
+    const share = PREPARING * this.#built + ((1 - PREPARING) * ready) / (this.#asked + 1);
+    return { done: Math.min(99, Math.round(100 * share)), total: 100 };
   }
 
   onProgress(l: (p: Render3dProgress) => void): () => void {
@@ -333,7 +387,11 @@ class Job implements RenderJob {
   }
 
   stop(): void {
-    if (this.#state === "rendering" || this.#state === "paused") this.#finish();
+    if (this.#state !== "rendering" && this.#state !== "paused") return;
+    // A picture with holes is none: the first sample of every pixel is taken yet.
+    this.#stopping = true;
+    this.resume();
+    this.#halt();
   }
 
   cancel(): void {
@@ -366,28 +424,52 @@ class Job implements RenderJob {
       samples,
       seed: Math.max(0, Math.round(o.seed ?? 1)) % 2 ** 32,
       fixedExposure: o.fixedExposure ?? false,
+      denoise: o.denoise ?? true,
     };
     this.#camera = file.camera;
-    this.#scene = reply.bytes;
-    const n = Math.min(
-      32,
-      Math.max(1, Math.round(o.workers ?? defaultRenderWorkers(this.#scene.byteLength))),
-    );
-    this.#asked = n;
+    this.#triangles = file.triangles;
+    const n = o.workers ?? defaultRenderWorkers(reply.bytes.byteLength);
+    this.#asked = Math.min(32, Math.max(1, Math.round(n)));
     this.#emit();
-    this.#openFilm();
-    for (let i = 0; i < n; i++) this.#openTracer();
+    this.#build(reply.bytes);
     this.#timer = setInterval(() => this.#tick(), TICK_MS);
   }
 
+  /** One worker makes the scene ready while the others start. */
+  #build(scene: ArrayBuffer): void {
+    const from = performance.now();
+    const builder = this.#worker(
+      (m) => {
+        if (m.type === "loaded") {
+          // (Kept for the next render: by then the browser has made it fast.)
+          this.#module = m.module ?? this.#module;
+          compiled = { url: String(this.#options.wasmUrl ?? ""), module: this.#module };
+          this.#openFilm();
+          for (let i = 0; i < this.#asked; i++) this.#openTracer();
+        } else if (m.type === "preparing") this.#built = m.share;
+        else if (m.type === "prepared") {
+          this.#built = 1;
+          learn({ building: (performance.now() - from) / Math.max(1, this.#triangles) });
+          builder.terminate();
+          this.#builder = null;
+          this.#scene = m.scene;
+          if (this.#film) this.#open(this.#film, true);
+          for (const t of this.#tracers) this.#open(t.worker, false);
+        }
+        this.#emit();
+      },
+      (message) => this.#fail(new Render3dError("crashed", `The render stopped: ${message}`)),
+    );
+    this.#builder = builder;
+    if (compiled?.url === String(this.#options.wasmUrl ?? "")) this.#module = compiled.module;
+    builder.postMessage(loading(this.#options.wasmUrl, this.#module));
+    const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
+    const message: RenderWorkerRequest = { type: "prepare", scene, options: this.#trace, shared };
+    builder.postMessage(message, [scene]);
+  }
+
   #worker(onMessage: (m: RenderWorkerMessage) => void, onCrash: (message: string) => void): Worker {
-    const custom = this.#options.workerUrl;
-    // The literal form, so bundlers emit the worker (see `client.ts`).
-    const worker =
-      this.#options.createWorker?.() ??
-      (custom === undefined
-        ? new Worker(new URL("./renderWorker.ts", import.meta.url), { type: "module", name: "bidcad-render" })
-        : new Worker(custom, { type: "module", name: "bidcad-render" }));
+    const worker = newWorker(this.#options);
     let dead = false;
     const crashed = (message: string) => {
       if (dead || this.#over) return;
@@ -409,32 +491,30 @@ class Job implements RenderJob {
     return worker;
   }
 
-  #open(worker: Worker, jobs: boolean): void {
-    // Every worker gets a copy.
-    const scene = this.#scene.slice(0);
-    const wasmUrl = this.#options.wasmUrl;
+  /** Give a worker the scene, if it is ready; else it gets it when it is. */
+  #open(worker: Worker, picture: boolean): void {
+    if (this.#scene === null) return;
     const message: RenderWorkerRequest = {
       type: "open",
-      scene,
+      picture,
+      scene: this.#scene,
       options: this.#trace,
-      jobs,
-      ...(wasmUrl !== undefined ? { wasmUrl: String(wasmUrl) } : {}),
     };
-    worker.postMessage(message, [scene]);
+    worker.postMessage(message);
   }
 
   #openTracer(): void {
     const t: Tracer = {
-      loaded: false,
       ready: false,
-      tile: null,
+      task: null,
       since: performance.now(),
       worker: this.#worker(
         (m) => {
           t.since = performance.now();
-          if (m.type === "loaded") t.loaded = true;
-          else if (m.type === "open") t.ready = true;
-          else if (m.type === "tile") this.#arrived(t, m);
+          if (m.type === "open") {
+            t.ready = true;
+            if (this.#light) this.#remember(t, this.#light);
+          } else if (m.type === "part") this.#arrived(t, m);
           if (this.#state === "preparing") this.#emit();
           this.#feed();
         },
@@ -442,120 +522,194 @@ class Job implements RenderJob {
       ),
     };
     this.#tracers.add(t);
+    t.worker.postMessage(loading(this.#options.wasmUrl, this.#module));
     this.#open(t.worker, false);
   }
 
+  #remember(t: Tracer, light: ArrayBuffer): void {
+    const message: RenderWorkerRequest = { type: "remember", light };
+    t.worker.postMessage(message);
+  }
+
   #openFilm(): void {
-    this.#filmSteps = 0;
+    this.#filmReady = false;
     const film = this.#worker(
       (m) => {
-        if (m.type === "loaded") {
-          this.#filmSteps = 1;
+        if (m.type === "open") {
+          this.#filmReady = true;
           this.#emit();
-        } else if (m.type === "open") this.#plan(m.jobs);
+          this.#next();
+        } else if (m.type === "round") this.#plan(m);
+        else if (m.type === "brought") this.#brought(m);
         else if (m.type === "preview") this.#showPreview(m);
         else if (m.type === "finish") {
           const { width, height } = this.#trace;
-          const { samples, blob, image } = m;
-          this.#samplesDone = samples;
+          const { blob, image } = m;
+          const samples = this.#samplesDone;
           const elapsedMs = this.#elapsed();
+          learn({ finishing: (performance.now() - this.#finishingAt) / (width * height) });
           this.#resolve({ blob, image, width, height, samples, elapsedMs, camera: this.#camera });
           this.#end("done");
         }
       },
       (message) => {
         // The picture so far is gone: once more from the start.
-        if (this.#filmRestarted) {
+        if (this.#filmRestarted || this.#state === "finishing") {
           this.#fail(new Render3dError("crashed", `The render stopped: ${message}`));
           return;
         }
         this.#filmRestarted = true;
         this.#filmBusy = false;
-        this.#tiles = [];
+        this.#asking = false;
         this.#todo = [];
+        this.#left = 0;
+        this.#passes = [];
+        this.#light = null;
+        this.#sketched = false;
+        this.#samplesDone = 0;
+        this.#done = 0;
+        for (const t of this.#tracers) t.task = null;
+        this.#previewed = { samples: -1, at: 0, took: 0 };
         this.#openFilm();
       },
     );
     this.#film = film;
+    film.postMessage(loading(this.#options.wasmUrl, this.#module));
     this.#open(film, true);
   }
 
-  /** The film is ready: its list of tiles is the work to do. */
-  #plan(list: Uint32Array): void {
-    const tiles: Tile[] = [];
-    for (let i = 0; i + 6 <= list.length; i += 6) tiles.push([...list.subarray(i, i + 6)] as unknown as Tile);
-    this.#tiles = tiles;
-    this.#todo = tiles.map((_, i) => i).reverse();
-    this.#done = 0;
-    this.#samplesDone = 0;
-    this.#total = tiles.reduce((n, t) => n + weight(t), 0);
-    const passes = new Map<number, number>();
-    for (const t of tiles) passes.set(t[5], (passes.get(t[5]) ?? 0) + 1);
-    this.#passes = [...passes].sort((a, b) => a[0] - b[0]).map(([end, left]) => ({ end, left }));
-    this.#previewed = { samples: 0, at: 0, took: 0 };
-    if (this.#state === "preparing") {
-      this.#clock(true);
-      this.#set("rendering");
-    } else if (this.#state === "finishing") {
+  #next(last = false): void {
+    this.#asking = true;
+    const message: RenderWorkerRequest = { type: "next", last };
+    this.#film?.postMessage(message);
+  }
+
+  /** What there is to do now. */
+  #plan(m: Extract<RenderWorkerMessage, { type: "round" }>): void {
+    this.#asking = false;
+    this.#done = Math.max(this.#done, m.progress);
+    if (m.last) {
+      if (!this.#stopping) this.#samplesDone = this.#trace.samples;
+      this.#finishing();
+    } else if (this.#state !== "rendering" && this.#state !== "paused") {
       this.#clock(true);
       this.#set("rendering");
     }
+    if (m.light) {
+      this.#light = m.light;
+      for (const t of this.#tracers) if (t.ready) this.#remember(t, m.light);
+    }
+    this.#todo = m.tasks.map((t, index) => ({ ...t, id: ++this.#serial, index, failures: 0 })).reverse();
+    this.#left = m.tasks.length;
+    const passes = new Map<number, number>();
+    for (const { brings } of m.tasks) if (brings > 0) passes.set(brings, (passes.get(brings) ?? 0) + 1);
+    this.#passes = [...passes].sort((a, b) => a[0] - b[0]).map(([end, left]) => ({ end, left }));
+    if (this.#left === 0 && m.last) this.#write();
+    else if (this.#stopping && !m.last) this.#halt();
     this.#feed();
   }
 
   /** Give idle workers something to do. */
   #feed(): void {
-    if (this.#state !== "rendering") return;
+    if (this.#state !== "rendering" && this.#state !== "finishing") return;
     for (const t of this.#tracers) {
-      if (!t.ready || t.tile !== null) continue;
-      const next = this.#todo.pop();
-      const job = next === undefined ? undefined : this.#tiles[next];
-      if (next === undefined || job === undefined) break;
-      t.tile = next;
+      if (!t.ready || t.task !== null) continue;
+      const task = this.#todo.pop();
+      if (task === undefined) break;
+      t.task = task;
       t.since = performance.now();
-      const message: RenderWorkerRequest = { type: "tile", id: next, job };
+      if (task.task === null) {
+        const bring: RenderWorkerRequest = { type: "bring", index: task.index, id: task.id };
+        this.#film?.postMessage(bring);
+        continue;
+      }
+      // A copy, so that another worker can do it if this one is lost.
+      const message: RenderWorkerRequest = { type: "task", id: task.id, task: task.task };
       t.worker.postMessage(message);
+    }
+    if (this.#state !== "finishing" || this.#todo.length > 0) return;
+    // Nothing is left for these: their memory serves the picture.
+    for (const t of this.#tracers) {
+      if (t.task !== null) continue;
+      t.worker.terminate();
+      this.#tracers.delete(t);
     }
   }
 
+  /** A large task goes to the worker that waits for it, if it is still there. */
+  #brought(m: { id: number; task: ArrayBuffer }): void {
+    const t = [...this.#tracers].find((t) => t.task?.id === m.id);
+    const message: RenderWorkerRequest = { type: "task", id: m.id, task: m.task };
+    t?.worker.postMessage(message, [m.task]);
+  }
+
   #arrived(t: Tracer, m: { id: number; part: ArrayBuffer }): void {
-    const expected = t.tile === m.id;
-    t.tile = null;
-    const tile = this.#tiles[m.id];
-    // Late: the render finishes, or started over (its tiles are asked for again).
-    if (!expected || !tile || (this.#state !== "rendering" && this.#state !== "paused")) return;
+    const task = t.task;
+    // Late: the picture was started over, and the worker has something else to do.
+    if (task?.id !== m.id) return;
+    t.task = null;
     const merge: RenderWorkerRequest = { type: "merge", part: m.part };
     this.#film?.postMessage(merge, [m.part]);
-    this.#done += weight(tile);
-    const pass = this.#passes.find((p) => p.end === tile[5]);
+    this.#done += task.share;
+    this.#left -= 1;
+    const pass = this.#passes.find((p) => p.end === task.brings);
     if (pass) pass.left -= 1;
     for (let p = this.#passes[0]; p !== undefined && p.left <= 0; p = this.#passes[0]) {
       this.#samplesDone = p.end;
       this.#passes.shift();
     }
-    if (this.#passes.length === 0) this.#finish();
-    else this.#preview();
+    this.#merged();
+  }
+
+  /** One task less: what now? */
+  #merged(): void {
+    if (this.#state === "finishing") {
+      if (this.#left === 0) this.#write();
+      return;
+    }
+    this.#sketched ||= this.#left === 0;
+    if (this.#stopping) this.#halt();
+    else if (this.#left === 0) this.#next();
+    this.#preview();
+  }
+
+  /** Stopped: go on when every pixel has something, with what is given out already. */
+  #halt(): void {
+    if (this.#asking) return;
+    if (this.#samplesDone > 0) {
+      this.#left -= this.#todo.length;
+      this.#todo = [];
+    }
+    if (this.#left === 0) this.#next(this.#samplesDone > 0);
   }
 
   #lost(t: Tracer, message: string): void {
     this.#tracers.delete(t);
     this.#lastCrash = message;
-    if (t.tile !== null && this.#tiles[t.tile] !== undefined) {
-      const n = (this.#failures.get(t.tile) ?? 0) + 1;
-      this.#failures.set(t.tile, n);
-      if (n >= 3) {
+    if (this.#state === "finishing") {
+      // Its part of the noise is left to the worker with the picture, and all of it when nobody is left.
+      if (this.#tracers.size === 0) this.#left = 0;
+      else if (t.task !== null) this.#left -= 1;
+      else return;
+      this.#merged();
+      return;
+    }
+    if (t.task !== null) {
+      t.task.failures += 1;
+      if (t.task.failures >= 3) {
         this.#fail(new Render3dError("crashed", `The render stopped: ${message}`));
         return;
       }
-      this.#todo.push(t.tile);
+      this.#todo.push(t.task);
     }
-    if (this.#state === "finishing") return;
     if (this.#restarts < MAX_RESTARTS) {
       this.#restarts += 1;
       this.#openTracer();
     } else if (this.#tracers.size === 0) {
       this.#fail(new Render3dError("crashed", `The render stopped: ${this.#lastCrash}`));
+      return;
     }
+    this.#feed();
   }
 
   #preview(): void {
@@ -563,11 +717,17 @@ class Job implements RenderJob {
     if (this.#filmBusy || side <= 0 || this.#previewListeners.size === 0) return;
     const { samples, at, took } = this.#previewed;
     const wait = Math.max(this.#options.previewEveryMs ?? 700, took * 6);
-    // Not before every pixel has something to show, and only when there is more to see.
+    // A sketch first, then only when there is more to see.
+    if (this.#samplesDone === 0 && !this.#sketched) return;
     if (this.#samplesDone <= samples || performance.now() - at < wait) return;
     this.#filmBusy = true;
     this.#previewed = { samples: this.#samplesDone, at: performance.now(), took };
-    const message: RenderWorkerRequest = { type: "preview", side };
+    const message: RenderWorkerRequest = {
+      type: "preview",
+      side,
+      samples: this.#samplesDone,
+      of: this.#trace.samples,
+    };
     this.#film?.postMessage(message);
   }
 
@@ -580,23 +740,34 @@ class Job implements RenderJob {
     else for (const l of listeners) quietly(() => l({ image: m.image as ImageBitmap, samples: m.samples }));
   }
 
-  #finish(): void {
-    if (this.#samplesDone === 0 && this.#done === 0 && this.#passes.length > 0) {
-      this.cancel();
-      return;
-    }
+  /** Nothing is traced any more. */
+  #finishing(): void {
+    if (this.#state === "finishing") return;
     this.#clock(false);
+    this.#finishingAt = performance.now();
+    this.#scene = null;
+    const forget: RenderWorkerRequest = { type: "forget" };
+    for (const t of this.#tracers) t.worker.postMessage(forget);
+    const { width, height, samples } = this.#trace;
+    const taken = work(width * height, samples) * Math.min(1, this.#done);
+    // (Nothing to learn from what is over at once.)
+    if (this.#elapsed() > 300 && taken > 0)
+      learn({ tracing: (this.#elapsed() * this.#tracers.size) / taken });
     this.#set("finishing");
+  }
+
+  /** The noise is gone: the file. */
+  #write(): void {
     for (const t of this.#tracers) t.worker.terminate();
     this.#tracers.clear();
-    const message: RenderWorkerRequest = { type: "finish", denoise: this.#options.denoise ?? true };
+    const message: RenderWorkerRequest = { type: "finish", denoise: this.#trace.denoise };
     this.#film?.postMessage(message);
   }
 
   #tick(): void {
     const now = performance.now();
     for (const t of [...this.#tracers]) {
-      if ((t.tile !== null || !t.ready) && now - t.since > STALLED_MS) {
+      if ((t.task !== null || (!t.ready && this.#scene !== null)) && now - t.since > STALLED_MS) {
         t.worker.terminate();
         this.#lost(t, "A render worker stopped answering.");
       }
@@ -639,20 +810,19 @@ class Job implements RenderJob {
     if (this.#timer !== null) clearInterval(this.#timer);
     for (const t of this.#tracers) t.worker.terminate();
     this.#tracers.clear();
+    this.#builder?.terminate();
+    this.#builder = null;
     this.#film?.terminate();
     this.#film = null;
-    this.#scene = new ArrayBuffer(0);
-    this.#tiles = [];
+    this.#scene = null;
+    this.#light = null;
+    this.#module = undefined;
     this.#todo = [];
     if (error) this.#reject(error);
     this.#set(state);
     this.#progressListeners.clear();
     this.#previewListeners.clear();
   }
-}
-
-function weight(t: Tile): number {
-  return t[2] * t[3] * (t[5] - t[4]);
 }
 
 function quietly(f: () => void): void {

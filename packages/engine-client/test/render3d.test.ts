@@ -13,10 +13,17 @@ import {
 
 const GB = 2 ** 30;
 
-/** 2 passes over 3 tiles of 10 x 10. */
-const JOBS = [0, 10, 20]
-  .flatMap((x) => [[x, 0, 10, 10, 0, 1]])
-  .concat([0, 10, 20].map((x) => [x, 0, 10, 10, 1, 4]));
+/** What the worker with the picture wants done, as `[share, brings]`: a sketch, two passes over three tiles,
+ * and the noise in two bands. */
+const ROUNDS: [number, number][][] = [
+  [[0.1, 0]],
+  [1, 1, 1, 4, 4, 4].map((brings) => [0.15, brings]),
+  [
+    [0, 0],
+    [0, 0],
+  ],
+];
+const TASKS = 9;
 
 class FakeWorker {
   static all: FakeWorker[] = [];
@@ -27,6 +34,7 @@ class FakeWorker {
   onmessageerror: (() => void) | null = null;
   terminated = false;
   merged = 0;
+  round = 0;
   readonly seen: RenderWorkerRequest[] = [];
   constructor() {
     FakeWorker.all.push(this);
@@ -49,26 +57,35 @@ class FakeWorker {
   postMessage(m: RenderWorkerRequest) {
     this.seen.push(m);
     if (FakeWorker.script(this, m)) return;
-    if (m.type === "open") {
-      this.say({ type: "loaded" });
+    if (m.type === "load") this.say({ type: "loaded" });
+    else if (m.type === "prepare") {
+      this.say({ type: "preparing", share: 0.5 });
+      this.say({ type: "prepared", scene: new ArrayBuffer(8) });
+    } else if (m.type === "open") this.say({ type: "open" });
+    else if (m.type === "next") {
+      const at = m.last ? ROUNDS.length - 1 : this.round++;
       this.say({
-        type: "open",
-        width: 30,
-        height: 10,
-        jobs: m.jobs ? Uint32Array.from(JOBS.flat()) : new Uint32Array(0),
+        type: "round",
+        tasks: (ROUNDS[at] ?? []).map(([share, brings]) => ({
+          task: at === ROUNDS.length - 1 ? null : new ArrayBuffer(4),
+          share,
+          brings,
+        })),
+        light: at === 1 ? new ArrayBuffer(4) : null,
+        progress: at > 1 && !m.last ? 1 : 0,
+        last: at === ROUNDS.length - 1,
       });
-    } else if (m.type === "tile") this.say({ type: "tile", id: m.id, part: new ArrayBuffer(4) });
+    } else if (m.type === "bring") this.say({ type: "brought", id: m.id, task: new ArrayBuffer(4) });
+    else if (m.type === "task") this.say({ type: "part", id: m.id, part: new ArrayBuffer(4) });
     else if (m.type === "merge") this.merged += 1;
-    else if (m.type === "finish") {
-      this.say({
-        type: "finish",
-        samples: this.merged === JOBS.length ? 4 : 1,
-        blob: new Blob(["x"]),
-        image: null,
-      });
-    }
+    else if (m.type === "finish") this.say({ type: "finish", blob: new Blob(["x"]), image: null });
   }
 }
+
+/** The worker with the picture. */
+const film = () => FakeWorker.all.filter((w) => w.seen.some((m) => m.type === "open" && m.picture)).at(-1);
+const finishing = () =>
+  film()?.round === ROUNDS.length || film()?.seen.some((m) => m.type === "next" && m.last) === true;
 
 afterEach(() => {
   FakeWorker.all = [];
@@ -87,7 +104,7 @@ const start = (options: Render3dOptions = {}, engine = source()) =>
   render3d(engine, { workers: 2, createWorker: () => new FakeWorker() as unknown as Worker, ...options });
 
 describe("render3d", () => {
-  it("traces every tile once, reports progress and frees its workers", async () => {
+  it("does every task once, reports progress and frees its workers", async () => {
     const engine = source();
     const job = start({ camera: "front" }, engine);
     const states = new Set<string>();
@@ -102,52 +119,56 @@ describe("render3d", () => {
     expect([...states]).toEqual(["preparing", "rendering", "finishing", "done"]);
     expect(fractions).toEqual([...fractions].sort((a, b) => a - b));
     expect(job.progress).toMatchObject({ state: "done", fraction: 1, samplesDone: 4 });
-    expect(FakeWorker.all).toHaveLength(3);
+    // One makes the scene ready and leaves, one has the picture, two trace.
+    expect(FakeWorker.all).toHaveLength(4);
     expect(FakeWorker.all.every((w) => w.terminated)).toBe(true);
-    const tiles = FakeWorker.all.flatMap((w) => w.seen.flatMap((m) => (m.type === "tile" ? [m.id] : [])));
-    expect(tiles.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    const kinds = FakeWorker.all.map((w) => w.seen.map((m) => m.type));
+    expect(kinds[0]).toEqual(["load", "prepare"]);
+    const done = FakeWorker.all.flatMap((w) => w.seen.flatMap((m) => (m.type === "task" ? [m.id] : [])));
+    expect(done.sort((a, b) => a - b)).toEqual(Array.from({ length: TASKS }, (_, i) => i + 1));
+    expect(film()?.merged).toBe(TASKS);
+    // Both remember the light before they trace the picture.
+    for (const k of kinds.slice(2)) expect(k).toContain("remember");
   });
 
   it("says how far preparing is, never backwards", async () => {
-    // The worker with the picture is the last to have read the scene.
-    FakeWorker.script = (w, m) => {
-      if (m.type !== "open" || !m.jobs) return false;
-      w.say({ type: "loaded" });
-      setTimeout(
-        () => w.say({ type: "open", width: 30, height: 10, jobs: Uint32Array.from(JOBS.flat()) }),
-        5,
-      );
-      return true;
-    };
     const job = start();
-    const seen: string[] = [`${job.progress.prepared.done}/${job.progress.prepared.total}`];
-    job.onProgress((p) => {
-      if (p.state === "preparing" || p.state === "rendering")
-        seen.push(`${p.prepared.done}/${p.prepared.total}`);
-    });
+    const seen = [job.progress.prepared];
+    job.onProgress((p) => seen.push(p.prepared));
     await job.result;
-    // The scene, then two steps for the worker with the picture and for each of the two others.
-    expect([...new Set(seen)]).toEqual(["0/0", "1/7", "2/7", "3/7", "4/7", "5/7", "6/7", "7/7"]);
+    expect(seen[0]).toEqual({ done: 0, total: 0 });
+    const shares = seen.filter((p) => p.total > 0).map((p) => p.done);
+    expect(shares).toEqual([...shares].sort((a, b) => a - b));
+    // Half of the scene, all of it, the workers one by one, and the end.
+    expect(shares).toEqual(expect.arrayContaining([0, 43, 85, 90, 95, 100]));
   });
 
-  it("gives the tile of a crashed worker to another", async () => {
+  it("gives the task of a crashed worker to another", async () => {
     let crashes = 0;
     FakeWorker.script = (w, m) => {
-      if (m.type !== "tile" || crashes >= 2) return false;
+      if (m.type !== "task" || crashes >= 2) return false;
       crashes += 1;
       w.crash();
       return true;
     };
     const r = await start().result;
     expect(r.samples).toBe(4);
-    expect(FakeWorker.all).toHaveLength(5);
+    expect(FakeWorker.all).toHaveLength(6);
+    expect(film()?.merged).toBe(TASKS);
+  });
+
+  it("finishes the picture though the workers are lost at the end", async () => {
+    FakeWorker.script = (w, m) => m.type === "task" && finishing() && w.crash();
+    expect((await start({ workers: 1 }).result).samples).toBe(4);
+    expect((await start({ workers: 2 }).result).samples).toBe(4);
+    expect(FakeWorker.all.at(-1)?.terminated).toBe(true);
   });
 
   it("starts over when the worker with the picture crashes, once", async () => {
-    let film = 0;
+    let lost = 0;
     FakeWorker.script = (w, m) => {
-      if (m.type !== "merge" || film > 0) return false;
-      film += 1;
+      if (m.type !== "merge" || lost > 0) return false;
+      lost += 1;
       w.crash();
       return true;
     };
@@ -159,7 +180,7 @@ describe("render3d", () => {
   });
 
   it("gives up on workers that never start", async () => {
-    FakeWorker.script = (w, m) => m.type === "open" && !m.jobs && w.crash();
+    FakeWorker.script = (w, m) => m.type === "open" && !m.picture && w.crash();
     await expect(start().result).rejects.toMatchObject({ code: "crashed" });
     expect(FakeWorker.all.length).toBeLessThan(10);
   });
@@ -167,8 +188,8 @@ describe("render3d", () => {
   it("pauses, goes on, and stops with what there is", async () => {
     const waiting: (() => void)[] = [];
     FakeWorker.script = (w, m) => {
-      if (m.type !== "tile") return false;
-      waiting.push(() => w.say({ type: "tile", id: m.id, part: new ArrayBuffer(4) }));
+      if (m.type !== "task" || finishing()) return false;
+      waiting.push(() => w.say({ type: "part", id: m.id, part: new ArrayBuffer(4) }));
       return true;
     };
     const job = start({ workers: 1 });
@@ -180,8 +201,15 @@ describe("render3d", () => {
     expect(waiting).toHaveLength(0);
     job.resume();
     await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    // The first sample of every pixel is taken yet, and nothing after it.
     job.stop();
+    for (let i = 0; i < 3; i++) {
+      await vi.waitFor(() => expect(waiting).toHaveLength(1));
+      waiting.shift()?.();
+    }
     expect((await job.result).samples).toBe(1);
+    // The sketch, one pass, and the noise.
+    expect(film()?.merged).toBe(1 + 3 + 2);
     expect(FakeWorker.all.every((w) => w.terminated)).toBe(true);
   });
 
@@ -211,7 +239,8 @@ describe("render3d", () => {
     }
     expect(FakeWorker.all).toHaveLength(0);
     FakeWorker.script = (w, m) =>
-      m.type === "open" && w.say({ type: "refused", message: "the scene has too many triangles to render" });
+      m.type === "prepare" &&
+      w.say({ type: "refused", message: "the scene has too many triangles to render" });
     await expect(start().result).rejects.toMatchObject({ code: "too-large" });
   });
 });
@@ -223,7 +252,8 @@ describe("limits", () => {
     expect(defaultRenderWorkers(1e6, 2, 8 * GB)).toBe(1);
     expect(defaultRenderWorkers(1e6, 8, 4 * GB)).toBe(2);
     expect(defaultRenderWorkers(1e6, 8, 1 * GB)).toBe(1);
-    expect(defaultRenderWorkers(200e6, 16, 8 * GB)).toBe(2);
+    expect(defaultRenderWorkers(200e6, 16, 8 * GB)).toBe(6);
+    expect(defaultRenderWorkers(1.5e9, 16, 8 * GB)).toBe(1);
   });
 
   it("follows the drawing's shape and says what fits", () => {

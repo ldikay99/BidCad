@@ -79,6 +79,11 @@ impl Sampler {
         unit(combine(combine(self.seed ^ 0x3c6e_f372, self.index), self.loose))
     }
 
+    /// The numbers of one of `n` branches of the path, spread evenly over them as well.
+    pub fn branch(&self, i: u32, n: u32) -> Sampler {
+        Sampler { index: self.index.wrapping_mul(n).wrapping_add(i), ..*self }
+    }
+
     /// Leave out the next `n` numbers.
     #[inline]
     pub fn skip(&mut self, n: u32) {

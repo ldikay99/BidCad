@@ -60,18 +60,14 @@ const onCard = (script: (w: CardWorker, m: CardRequest) => void) => ({
     return card as unknown as Worker;
   },
 });
-/** The processor's workers: one tile, done at once. */
+/** The processor's workers: one round without tasks, done at once. */
 const processor = () =>
   new Pretend<RenderWorkerRequest, RenderWorkerMessage>((w, m) => {
-    if (m.type === "open")
-      w.say({
-        type: "open",
-        width: 30,
-        height: 10,
-        jobs: Uint32Array.from(m.jobs ? [0, 0, 30, 10, 0, 4] : []),
-      });
-    if (m.type === "tile") w.say({ type: "tile", id: m.id, part: new ArrayBuffer(4) });
-    if (m.type === "finish") w.say({ type: "finish", samples: 4, blob: new Blob(["cpu"]), image: null });
+    if (m.type === "load") w.say({ type: "loaded" });
+    if (m.type === "prepare") w.say({ type: "prepared", scene: new ArrayBuffer(8) });
+    if (m.type === "open") w.say({ type: "open" });
+    if (m.type === "next") w.say({ type: "round", tasks: [], light: null, progress: 1, last: true });
+    if (m.type === "finish") w.say({ type: "finish", blob: new Blob(["cpu"]), image: null });
   }) as unknown as Worker;
 
 const engine = (): RenderSource => ({
@@ -135,6 +131,13 @@ describe("renderPicture", () => {
       expect(states).not.toContain("failed");
       expect(card?.terminated).toBe(true);
     }
+  });
+
+  it("takes the samples meant for the processor only when the processor makes the picture", async () => {
+    const onIt = start((w) => w.crash(), { samples: 16, processorSamples: 8 });
+    expect((await onIt.result).samples).toBe(8);
+    const byCard = start(good, { samples: 16, processorSamples: 8 });
+    expect((await byCard.result).samples).toBe(16);
   });
 
   it("does what it was told about the device", async () => {

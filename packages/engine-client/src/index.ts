@@ -140,6 +140,7 @@ export {
   render3d,
   renderSize,
 } from "./render3d.ts";
+export { estimateRender3d, type RenderEstimate, type RenderEstimateOptions } from "./renderSpeed.ts";
 export { type BootPhase, type StartupPhase, type StartupStatus, StartupTracker } from "./startup.ts";
 export {
   detectFontKind,

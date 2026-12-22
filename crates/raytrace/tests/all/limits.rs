@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bidcad_doc::{LightKind, Material3d, Pattern3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_raytrace::{
-    Error, Film, Options, Renderer, Tile, TileSamples, exterior_camera, interior_camera, render, scene_from_bytes, scene_to_bytes,
+    Developer, Error, Film, Options, Part, Renderer, Task, Tile, TileSamples, exterior_camera, interior_camera, render, scene_from_bytes,
+    scene_to_bytes,
 };
 use bidcad_scene::{MeshPart, Scene, SceneMesh};
 
@@ -197,4 +198,86 @@ fn hostile_bytes_are_errors() {
     let mut nan = good.clone();
     nan[24..32].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(TileSamples::from_bytes(&nan).is_err());
+}
+
+/// A furnished corner with everything a prepared scene holds: things placed once and often, a
+/// window, a lamp, patterns.
+fn prepared_scene() -> bidcad_scene::Scene {
+    let mut b = Build { scene: sample_scene() };
+    let wood = b.material(Material3d { pattern: Pattern3d::WoodPlanks, ..Material3d::default() });
+    let glass = b.material(Material3d { transmission: 1.0, roughness: 0.0, ..Material3d::default() });
+    let ball = b.mesh(sphere(0.2, 40), wood);
+    for i in 0..3 {
+        b.place(ball, shift(f64::from(i) - 1.0, 0.6, 0.4));
+    }
+    b.cuboid(v(-1.0, -1.0, 0.0), v(1.0, -0.99, 1.0), glass);
+    b.scene
+}
+
+#[test]
+fn a_prepared_scene_gives_the_same_picture_and_broken_ones_are_errors() {
+    let o = || Options { samples: 2, ..tiny() };
+    let r = Renderer::prepare(&prepared_scene(), o(), &mut |_| ()).unwrap();
+    let mut good = Vec::new();
+    r.write(&mut |b| good.extend(b));
+    let whole = Tile { x: 0, y: 0, width: o().width, height: o().height };
+    let made = r.render_tile(whole, 0..2).unwrap();
+    let opened = Renderer::open(&mut &good[..], o()).unwrap();
+    assert_eq!(opened.render_tile(whole, 0..2).unwrap(), made);
+    let mut film = Film::new(whole.width, whole.height).unwrap();
+    film.merge(&made).unwrap();
+    let developer = Developer::open(&mut &good[..], o()).unwrap();
+    assert_eq!(developer.finish(&film).unwrap(), r.finish(&film).unwrap());
+
+    for n in (0..good.len()).step_by(97) {
+        assert!(Renderer::open(&mut &good[..n], o()).is_err(), "cut at {n}");
+    }
+    let mut h = 7u32;
+    for i in 0..200 {
+        let mut b = good.clone();
+        for _ in 0..=i % 4 {
+            h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = (h >> 8) as usize % b.len();
+            b[at] = if i % 3 == 0 { 0xff } else { b[at] ^ (1 << (h & 7)) };
+        }
+        if let Ok(r) = Renderer::open(&mut &b[..], o()) {
+            let _ = r.render_tile(whole, 0..1);
+        }
+    }
+}
+
+#[test]
+fn broken_tasks_and_parts_are_errors() {
+    let r = Renderer::new(Arc::new(sample_scene()), Options { width: 400, height: 300, ..tiny() }).unwrap();
+    let mut c = bidcad_raytrace::Conductor::new(r.developer().clone()).unwrap();
+    let sketch = c.next_round().unwrap().tasks;
+    let parts: Vec<_> = sketch.iter().map(|t| r.work(t.clone()).unwrap()).collect();
+    parts.iter().for_each(|p| c.merge(p.clone()).unwrap());
+    let lit = c.next_round().unwrap().tasks;
+    let samples = Task::Samples(r.jobs()[0].clone());
+    let mut h = 7u32;
+    let mut broken = |good: &[u8], i: usize| {
+        let mut b = good.to_vec();
+        for _ in 0..=i % 3 {
+            h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = (h >> 8) as usize % b.len().min(200);
+            b[at] = if i.is_multiple_of(3) { 0xff } else { b[at] ^ (1 << (h & 7)) };
+        }
+        b
+    };
+    let clean = c.last_round().unwrap().tasks;
+    let clean = [c.filled(&clean[0])];
+    for t in [&sketch[0], &lit[0], &samples, &clean[0]] {
+        let (task, part) = (t.to_bytes(), r.work(t.clone()).unwrap().to_bytes());
+        assert!(Task::from_bytes(&task[..task.len() - 1]).is_err() && Part::from_bytes(&part[..part.len() - 1]).is_err());
+        for i in 0..200 {
+            if let Ok(Task::Light { patches, first, paths }) = Task::from_bytes(&broken(&task, i)) {
+                let _ = r.work(Task::Light { patches, first, paths: paths.min(2) });
+            }
+            if let Ok(p) = Part::from_bytes(&broken(&part, i)) {
+                let _ = c.merge(p);
+            }
+        }
+    }
+    let _ = c.image(true);
 }

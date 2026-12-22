@@ -16,7 +16,14 @@ declare module "#wasm" {
 
 // The path tracer's module (`crates/wasm-render`), loaded by the workers of realistic renders only.
 declare module "#wasm-render" {
-  export default function init(options?: { module_or_path: string | URL }): Promise<unknown>;
+  export default function init(options?: {
+    module_or_path: string | URL | WebAssembly.Module;
+  }): Promise<unknown>;
+  /** Memory of the page that the module reads and writes piece by piece. */
+  export interface Shared {
+    read(at: number, into: Uint8Array): boolean;
+    write(at: number, bytes: Uint8Array): void;
+  }
   export class RenderOptions {
     constructor();
     width: number;
@@ -26,16 +33,45 @@ declare module "#wasm-render" {
     interior: boolean;
     exterior: boolean;
     fixedExposure: boolean;
+    denoise: boolean;
+  }
+  export class PreparedScene {
+    constructor(scene: Uint8Array, options: RenderOptions, listener: { progress(share: number): void });
+    readonly length: number;
+    write(to: Shared): void;
+    free(): void;
   }
   export class PathTracer {
-    constructor(scene: Uint8Array, options: RenderOptions);
+    constructor(scene: Shared, options: RenderOptions);
+    remember(light: Uint8Array): void;
+    forget(): void;
+    work(task: Uint8Array): Uint8Array;
+  }
+  export class PictureMaker {
+    constructor(scene: Shared, options: RenderOptions);
     readonly width: number;
     readonly height: number;
-    readonly samples: number;
-    jobs(): Uint32Array;
-    renderTile(x: number, y: number, width: number, height: number, first: number, end: number): Uint8Array;
+    /** The finished share of the work. */
+    readonly progress: number;
+    /** The round only removes noise. */
+    readonly last: boolean;
+    nextRound(): number;
+    lastRound(): number;
+    task(i: number): Uint8Array;
+    share(i: number): number;
+    brings(i: number): number;
+    light(): Uint8Array | undefined;
     merge(part: Uint8Array): void;
-    image(denoise: boolean): Uint8ClampedArray;
-    clear(): void;
+    image(denoise: boolean): Pixels;
+  }
+  export class Pixels {
+    readonly width: number;
+    readonly height: number;
+    take(): Uint8ClampedArray;
+    free(): void;
+  }
+  export class SpeedTest {
+    constructor();
+    step(): number;
   }
 }

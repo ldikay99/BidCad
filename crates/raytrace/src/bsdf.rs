@@ -195,6 +195,24 @@ impl Bsdf {
         Bsdf { frame, wo, matte, through, f0, gain: gain * under, alpha, coat, coat_alpha, p, albedo: spec + body + V3::splat(coat_total) }
     }
 
+    /// A perfectly white, matte surface, whatever side it is seen from.
+    pub fn white(n: V3) -> Bsdf {
+        let (none, up) = (V3::ZERO, v3(0.0, 0.0, 1.0));
+        Bsdf {
+            frame: Frame::new(n),
+            wo: up,
+            matte: V3::ONE,
+            through: none,
+            f0: none,
+            gain: none,
+            alpha: 1.0,
+            coat: 0.0,
+            coat_alpha: 1.0,
+            p: [0.0, 0.0, 1.0],
+            albedo: V3::ONE,
+        }
+    }
+
     /// Share of light from `wi` (times cosine) sent to the viewer, and the density of sampling it.
     pub fn eval(&self, wi: V3) -> (V3, f32) {
         let wi = self.frame.local(wi);

@@ -1,7 +1,10 @@
 //! A bounding volume hierarchy over boxes, built in halves with the surface area heuristic and
 //! then folded so that every node has up to four children, whose boxes are tested together.
 
+use crate::Error;
+use crate::flat::{Reader, Writer, four, words};
 use crate::math::{V3, v3};
+use crate::simd::F4;
 
 /// In a padded [`Bvh::order`]: nothing.
 pub const GAP: u32 = u32::MAX;
@@ -35,10 +38,6 @@ impl Aabb {
         self.lo = self.lo.min(p);
         self.hi = self.hi.max(p);
     }
-    pub fn join(&mut self, o: &Aabb) {
-        self.lo = self.lo.min(o.lo);
-        self.hi = self.hi.max(o.hi);
-    }
     pub fn is_empty(&self) -> bool {
         self.lo.x > self.hi.x || self.lo.y > self.hi.y || self.lo.z > self.hi.z
     }
@@ -48,9 +47,6 @@ impl Aabb {
         }
         let d = self.hi - self.lo;
         d.x * d.y + d.y * d.z + d.z * d.x
-    }
-    pub fn center(&self) -> V3 {
-        (self.lo + self.hi) * 0.5
     }
 }
 
@@ -67,7 +63,7 @@ struct Node {
 #[derive(Clone, Copy, Debug)]
 struct Wide {
     /// Per axis: the lower sides, then the upper sides.
-    sides: [[[f32; 4]; 2]; 3],
+    sides: [[F4; 2]; 3],
     child: [u32; 4],
     count: [u32; 4],
 }
@@ -88,12 +84,46 @@ struct Task {
     side: usize,
 }
 
+/// A box to put into the tree, with its number in the fourth place of `lo`.
+#[derive(Clone, Copy)]
+struct Item {
+    lo: F4,
+    hi: F4,
+}
+
+impl Item {
+    const EMPTY: ([f32; 4], [f32; 4]) = ([f32::INFINITY; 4], [f32::NEG_INFINITY; 4]);
+
+    fn empty() -> Item {
+        Item { lo: F4::new(Item::EMPTY.0), hi: F4::new(Item::EMPTY.1) }
+    }
+    fn new(b: &Aabb, i: u32) -> Item {
+        Item { lo: F4::new([b.lo.x, b.lo.y, b.lo.z, f32::from_bits(i)]), hi: F4::new([b.hi.x, b.hi.y, b.hi.z, 0.0]) }
+    }
+    fn number(&self) -> u32 {
+        self.lo.array()[3].to_bits()
+    }
+    #[inline(always)]
+    fn join(&mut self, o: &Item) {
+        self.lo = self.lo.min(o.lo);
+        self.hi = self.hi.max(o.hi);
+    }
+    #[inline(always)]
+    fn center(&self) -> F4 {
+        (self.lo + self.hi) * F4::splat(0.5)
+    }
+    fn outside(&self) -> Aabb {
+        let ([ax, ay, az, _], [bx, by, bz, _]) = (self.lo.array(), self.hi.array());
+        Aabb { lo: v3(ax, ay, az), hi: v3(bx, by, bz) }
+    }
+}
+
 impl Bvh {
-    /// `leaf` is the most boxes one leaf may hold.
-    pub fn build(boxes: &[Aabb], leaf: usize) -> Bvh {
-        let n = boxes.len().min(u32::MAX as usize - 1);
-        let mut order: Vec<u32> = (0..n as u32).collect();
-        let centers: Vec<V3> = boxes.iter().map(Aabb::center).collect();
+    /// `leaf` is the most boxes one leaf may hold. `done` hears now and then which share of the
+    /// work is behind.
+    pub fn build(boxes: impl ExactSizeIterator<Item = Aabb>, leaf: usize, done: &mut dyn FnMut(f32)) -> Bvh {
+        let n = boxes.len().min(1 << 30);
+        let mut items: Vec<Item> = boxes.take(n).zip(0..).map(|(b, i)| Item::new(&b, i)).collect();
         let empty = Node { lo: [Aabb::EMPTY.lo; 2], hi: [Aabb::EMPTY.hi; 2], child: [0; 2], count: [0; 2] };
         // The first node holds the whole tree as its only child.
         let mut nodes = vec![empty];
@@ -101,14 +131,23 @@ impl Bvh {
         if n > 0 {
             tasks.push(Task { lo: 0, hi: n, depth: 0, parent: 0, side: 0 });
         }
+        // Every level of the tree goes through all the boxes once.
+        let (levels, mut work, mut told) = ((n.max(2) as f32 / leaf.max(1) as f32).log2().max(1.0) + 2.0, 0usize, 0usize);
         while let Some(t) = tasks.pop() {
-            let (mut bx, mut cb) = (Aabb::EMPTY, Aabb::EMPTY);
-            for &i in &order[t.lo..t.hi] {
-                bx.join(&boxes[i as usize]);
-                cb.add(centers[i as usize]);
-            }
             let count = t.hi - t.lo;
-            let split = if count <= 1 { None } else { split(boxes, &centers, &mut order[t.lo..t.hi], &bx, &cb, t.depth, leaf.max(1)) };
+            work += count;
+            if work - told > 1 << 18 {
+                told = work;
+                done((work as f32 / (levels * n as f32)).min(0.99));
+            }
+            let (mut bx, mut cb) = (Item::empty(), Item::empty());
+            for i in &items[t.lo..t.hi] {
+                bx.join(i);
+                let c = i.center();
+                cb.join(&Item { lo: c, hi: c });
+            }
+            let (bx, cb) = (bx.outside(), cb.outside());
+            let split = if count <= 1 { None } else { split(&mut items[t.lo..t.hi], &cb, t.depth, leaf.max(1)) };
             let here = nodes.len();
             let p = &mut nodes[t.parent];
             (p.lo[t.side], p.hi[t.side]) = (bx.lo, bx.hi);
@@ -122,7 +161,7 @@ impl Bvh {
                 None => (p.child[t.side], p.count[t.side]) = (t.lo as u32, count as u32),
             }
         }
-        Bvh { nodes: fold(&nodes), order }
+        Bvh { nodes: fold(&nodes), order: items.iter().map(Item::number).collect() }
     }
 
     /// Let every leaf begin at a multiple of four, filling up with [`GAP`].
@@ -142,6 +181,40 @@ impl Bvh {
         self
     }
 
+    pub(crate) fn write(&self, w: &mut Writer) {
+        w.count(self.nodes.len());
+        for n in &self.nodes {
+            n.sides.iter().for_each(|s| w.f4s(s));
+            w.u32s(&n.child);
+            w.u32s(&n.count);
+        }
+        w.count(self.order.len());
+        w.u32s(&self.order);
+    }
+
+    /// `items`: how many the leaves may speak of.
+    pub(crate) fn read(r: &mut Reader, items: usize) -> Result<Bvh, Error> {
+        let count = r.count()?;
+        let nodes = r.list::<128, _>(count, |b| {
+            let w: [u32; 32] = words(b);
+            let four_of = |k: usize| [0, 1, 2, 3].map(|i| w.get(k + i).copied().unwrap_or(0));
+            Wide { sides: [0, 1, 2].map(|a| [four(&w, a * 8), four(&w, a * 8 + 4)]), child: four_of(24), count: four_of(28) }
+        })?;
+        // Whatever the bytes say, no walk may leave the lists or go in circles: children come
+        // after their parents.
+        let inside = |(i, n): (usize, &Wide)| {
+            n.child.iter().zip(&n.count).all(|(c, k)| {
+                let c = *c as usize;
+                if *k > 0 { c.saturating_add(*k as usize) <= items } else { c == 0 || (c > i && c < count) }
+            })
+        };
+        if nodes.is_empty() || !nodes.iter().enumerate().all(inside) {
+            return Err(Error::Bytes("the tree of the scene is broken"));
+        }
+        let n = r.count()?;
+        Ok(Bvh { nodes, order: r.u32s::<1, 4>(n)?.into_iter().map(|[i]| i).collect() })
+    }
+
     /// Visit the leaves the ray may touch before `tmax`, nearest first. `leaf` gets a range of
     /// `order`, may shorten `tmax`, and returns true to stop.
     #[inline]
@@ -152,20 +225,21 @@ impl Bvh {
         let mut at = 0usize;
         loop {
             let n = &self.nodes[at];
-            let near = n.enter(&ray, *tmax);
+            let (near, mut left) = n.enter(&ray, *tmax);
             // The boxes that are hit, nearest first.
             let mut hits = [(0f32, 0usize); 4];
             let mut found = 0;
-            for (i, t) in near.into_iter().enumerate() {
-                if t < f32::INFINITY {
-                    let mut k = found;
-                    while k > 0 && hits[k - 1].0 > t {
-                        hits[k] = hits[k - 1];
-                        k -= 1;
-                    }
-                    hits[k] = (t, i);
-                    found += 1;
+            while left != 0 {
+                let i = left.trailing_zeros() as usize & 3;
+                left &= left - 1;
+                let t = near[i];
+                let mut k = found;
+                while k > 0 && hits[k - 1].0 > t {
+                    hits[k] = hits[k - 1];
+                    k -= 1;
                 }
+                hits[k] = (t, i);
+                found += 1;
             }
             let first = sp;
             for (t, i) in &hits[..found] {
@@ -210,18 +284,18 @@ impl Bvh {
         let mut at = 0usize;
         loop {
             let n = &self.nodes[at];
-            let near = n.enter(&ray, tmax);
-            for (i, near) in near.into_iter().enumerate() {
-                if near < f32::INFINITY {
-                    let (child, count) = (n.child[i], n.count[i]);
-                    if count > 0 {
-                        if leaf(child as usize, child as usize + count as usize) {
-                            return true;
-                        }
-                    } else if sp < STACK && child != 0 {
-                        stack[sp].0 = child;
-                        sp += 1;
+            let (_, mut left) = n.enter(&ray, tmax);
+            while left != 0 {
+                let i = left.trailing_zeros() as usize & 3;
+                left &= left - 1;
+                let (child, count) = (n.child[i], n.count[i]);
+                if count > 0 {
+                    if leaf(child as usize, child as usize + count as usize) {
+                        return true;
                     }
+                } else if sp < STACK && child != 0 {
+                    stack[sp].0 = child;
+                    sp += 1;
                 }
             }
             if sp == 0 {
@@ -235,8 +309,8 @@ impl Bvh {
 
 /// A ray made ready for boxes.
 struct Ray {
-    o: [f32; 3],
-    inv: [f32; 3],
+    o: [F4; 3],
+    inv: [F4; 3],
     /// Per axis: which side of a box is entered first.
     first: [usize; 3],
 }
@@ -245,28 +319,28 @@ impl Ray {
     #[inline(always)]
     fn new(o: V3, d: V3) -> Ray {
         let inv: [f32; 3] = d.map(|x| 1.0 / if x.abs() < 1e-20 { 1e-20f32.copysign(x) } else { x }).into();
-        Ray { o: o.into(), inv, first: inv.map(|x| usize::from(x < 0.0)) }
+        Ray { o: <[f32; 3]>::from(o).map(F4::splat), inv: inv.map(F4::splat), first: inv.map(|x| usize::from(x < 0.0)) }
     }
 }
 
-const NOTHING: Wide = Wide { sides: [[[f32::INFINITY; 4]; 2]; 3], child: [0; 4], count: [0; 4] };
+/// A child without items at the root's place is an absent one.
+fn nothing() -> Wide {
+    Wide { sides: [[F4::splat(f32::INFINITY); 2]; 3], child: [0; 4], count: [0; 4] }
+}
 
 impl Wide {
-    /// Where the ray enters each box, infinity where it does not.
+    /// Where the ray enters each box, and one bit for each that it does enter.
     #[inline(always)]
-    fn enter(&self, r: &Ray, tmax: f32) -> [f32; 4] {
-        let (mut near, mut far) = ([0f32; 4], [tmax; 4]);
+    fn enter(&self, r: &Ray, tmax: f32) -> ([f32; 4], u32) {
+        let (mut near, mut far) = (F4::splat(0.0), F4::splat(tmax));
         for a in 0..3 {
             let (o, inv, first) = (r.o[a], r.inv[a], r.first[a] & 1);
-            let (x, y) = (&self.sides[a][first], &self.sides[a][first ^ 1]);
-            for i in 0..4 {
-                let (x, y) = ((x[i] - o) * inv, (y[i] - o) * inv);
-                near[i] = if x > near[i] { x } else { near[i] };
-                far[i] = if y < far[i] { y } else { far[i] };
-            }
+            near = near.max((self.sides[a][first] - o) * inv);
+            far = far.min((self.sides[a][first ^ 1] - o) * inv);
         }
         // Slightly wider, so rounding never loses a flat box. An absent child is infinitely far.
-        std::array::from_fn(|i| if near[i] <= far[i] * 1.000_000_5 { near[i] } else { f32::INFINITY })
+        let hit = near.le(far * F4::splat(1.000_000_5)) & near.lt(F4::splat(f32::INFINITY));
+        (near.array(), hit.bits())
     }
 }
 
@@ -278,7 +352,7 @@ fn fold(pairs: &[Node]) -> Vec<Wide> {
         // The first node is nobody's child: 0 without items marks an absent side.
         [0, 1].map(|k| n.map(|n| (n.lo[k], n.hi[k], n.child[k], n.count[k])).filter(|c| c.2 != 0 || c.3 != 0))
     };
-    let mut out = vec![NOTHING];
+    let mut out = vec![nothing()];
     // A pair to fold and where it goes. The first node only wraps the root.
     let mut todo = vec![(u32::from(pairs.len() > 1), 0usize)];
     while let Some((pair, at)) = todo.pop() {
@@ -290,26 +364,33 @@ fn fold(pairs: &[Node]) -> Vec<Wide> {
             let c = have.swap_remove(i);
             have.extend(kids(c.2).into_iter().flatten());
         }
-        let mut w = NOTHING;
+        let mut sides = [[[f32::INFINITY; 4]; 2]; 3];
+        let mut w = nothing();
         for (i, (lo, hi, child, count)) in have.into_iter().take(4).enumerate() {
             for (a, (l, h)) in <[f32; 3]>::from(lo).into_iter().zip(<[f32; 3]>::from(hi)).enumerate() {
-                (w.sides[a][0][i], w.sides[a][1][i]) = (l, h);
+                (sides[a][0][i], sides[a][1][i]) = (l, h);
             }
             (w.child[i], w.count[i]) = (child, count);
             if count == 0 {
                 w.child[i] = out.len() as u32;
                 todo.push((child, out.len()));
-                out.push(NOTHING);
+                out.push(nothing());
             }
         }
+        w.sides = sides.map(|s| s.map(F4::new));
         out[at] = w;
     }
     out
 }
 
 /// Order `items` into two groups and return the size of the first, or `None` for a leaf.
-fn split(boxes: &[Aabb], centers: &[V3], items: &mut [u32], bx: &Aabb, cb: &Aabb, depth: usize, leaf: usize) -> Option<usize> {
+fn split(items: &mut [Item], cb: &Aabb, depth: usize, leaf: usize) -> Option<usize> {
     let n = items.len();
+    // The items of a leaf are tested together, so that a full leaf costs no more than a single item.
+    if n <= leaf {
+        return None;
+    }
+    let tests = |count: u32| count.div_ceil(leaf as u32) as f32;
     let size = cb.hi - cb.lo;
     let axis = if size.x >= size.y && size.x >= size.z {
         0
@@ -318,56 +399,52 @@ fn split(boxes: &[Aabb], centers: &[V3], items: &mut [u32], bx: &Aabb, cb: &Aabb
     } else {
         2
     };
-    let halves = |items: &mut [u32]| {
-        let key = |i: &u32| centers[*i as usize].axis(axis);
-        items.select_nth_unstable_by(n / 2, |a, b| key(a).total_cmp(&key(b)).then(a.cmp(b)));
+    let halves = |items: &mut [Item]| {
+        let key = |i: &Item| i.center().array()[axis];
+        items.select_nth_unstable_by(n / 2, |a, b| key(a).total_cmp(&key(b)).then(a.number().cmp(&b.number())));
         Some(n / 2)
     };
     if size.max_part() <= 0.0 || depth >= SAH_DEPTH {
-        return if n <= leaf { None } else { halves(items) };
+        return halves(items);
     }
-    let mut best = (f32::INFINITY, 0usize, 0usize);
-    for a in 0..3 {
-        let (lo, ext) = (cb.lo.axis(a), size.axis(a));
-        if ext <= 0.0 {
-            continue;
-        }
-        let k = BINS as f32 / ext * 0.999_99;
-        let mut bin = [(Aabb::EMPTY, 0u32); BINS];
-        for &i in items.iter() {
-            let b = &mut bin[(((centers[i as usize].axis(a) - lo) * k) as usize).min(BINS - 1)];
-            b.0.join(&boxes[i as usize]);
+    let used = [0, 1, 2].map(|a| size.axis(a) > 0.0);
+    let k = [0, 1, 2].map(|a| if used[a] { BINS as f32 / size.axis(a) * 0.999_99 } else { 0.0 });
+    let (low, scale) = (F4::new([cb.lo.x, cb.lo.y, cb.lo.z, 0.0]), F4::new([k[0], k[1], k[2], 0.0]));
+    let place = |i: &Item| ((i.center() - low) * scale).array().map(|x| (x as usize).min(BINS - 1));
+    let mut bins = [[(Item::empty(), 0u32); BINS]; 3];
+    for i in items.iter() {
+        for (bins, at) in bins.iter_mut().zip(place(i)) {
+            let b = &mut bins[at & (BINS - 1)];
+            b.0.join(i);
             b.1 += 1;
         }
+    }
+    let mut best = (f32::INFINITY, 0usize, 0usize);
+    for (a, bin) in bins.iter().enumerate().filter(|(a, _)| used[*a]) {
         let mut right = [0f32; BINS];
-        let (mut acc, mut count) = (Aabb::EMPTY, 0);
+        let (mut acc, mut count) = (Item::empty(), 0);
         for i in (1..BINS).rev() {
             acc.join(&bin[i].0);
             count += bin[i].1;
-            right[i] = if count == 0 { f32::INFINITY } else { acc.half_area() * count as f32 };
+            right[i] = if count == 0 { f32::INFINITY } else { acc.outside().half_area() * tests(count) };
         }
-        let (mut acc, mut count) = (Aabb::EMPTY, 0);
+        let (mut acc, mut count) = (Item::empty(), 0);
         for i in 0..BINS - 1 {
             acc.join(&bin[i].0);
             count += bin[i].1;
-            let cost = acc.half_area() * count as f32 + right[i + 1];
+            let cost = acc.outside().half_area() * tests(count) + right[i + 1];
             if count > 0 && cost < best.0 {
                 best = (cost, a, i);
             }
         }
     }
-    let area = bx.half_area().max(1e-30);
-    if n <= leaf && best.0 / area + 1.2 >= n as f32 {
-        return None;
-    }
     if best.0 == f32::INFINITY {
-        return if n <= leaf { None } else { halves(items) };
+        return halves(items);
     }
     let (_, a, at) = best;
-    let (lo, k) = (cb.lo.axis(a), BINS as f32 / size.axis(a) * 0.999_99);
     let mut mid = 0;
     for i in 0..n {
-        if (((centers[items[i] as usize].axis(a) - lo) * k) as usize).min(BINS - 1) <= at {
+        if place(&items[i])[a] <= at {
             items.swap(i, mid);
             mid += 1;
         }
@@ -393,7 +470,7 @@ mod tests {
                 Aabb { lo: c, hi: c + v3(r(), r(), if i % 3 == 0 { 0.0 } else { r() }) }
             })
             .collect();
-        let bvh = Bvh::build(&boxes, 4);
+        let bvh = Bvh::build(boxes.iter().copied(), 4, &mut |_| ());
         let mut sorted = bvh.order.clone();
         sorted.sort_unstable();
         assert!(sorted.iter().copied().eq(0..500));
@@ -406,7 +483,7 @@ mod tests {
             });
             for (i, b) in boxes.iter().enumerate() {
                 // Through the middle of the box's face at the height of its centre.
-                let p = o + d * (b.center().z - o.z);
+                let p = o + d * ((b.lo.z + b.hi.z) * 0.5 - o.z);
                 let inside = p.x > b.lo.x && p.x < b.hi.x && p.y > b.lo.y && p.y < b.hi.y;
                 assert!(!inside || seen.contains(&(i as u32)));
             }
@@ -416,6 +493,6 @@ mod tests {
             let mut far = f32::INFINITY;
             bvh.walk(&mut Stack::new(), o, d, &mut far, |_, _, _| false);
         }
-        assert!(!Bvh::build(&[], 4).walk(&mut Stack::new(), V3::ZERO, v3(0.0, 0.0, 1.0), &mut 1.0, |_, _, _| true));
+        assert!(!Bvh::build([].into_iter(), 4, &mut |_| ()).walk(&mut Stack::new(), V3::ZERO, v3(0.0, 0.0, 1.0), &mut 1.0, |_, _, _| true));
     }
 }

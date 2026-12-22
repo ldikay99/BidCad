@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bidcad_doc::{LightKind, Material3d, Scene3d};
 use bidcad_geom::Mat4;
-use bidcad_raytrace::{Film, Options, Renderer, Tile, TileSamples, scene_from_bytes, scene_to_bytes};
+use bidcad_raytrace::{Conductor, Developer, Film, Options, Part, Renderer, Task, Tile, TileSamples, scene_from_bytes, scene_to_bytes};
 use bidcad_scene::Scene;
 
 use crate::util::*;
@@ -155,7 +155,7 @@ fn large_coordinates_do_not_matter() {
 #[test]
 fn clean_tiles_need_no_more_samples() {
     let scene = Arc::new(furnished(false));
-    let o = Options { samples: 64, width: 96, height: 80, ..small() };
+    let o = Options { samples: 64, width: 96, height: 80, remember: false, ..small() };
     let r = Renderer::new(scene.clone(), o.clone()).unwrap();
     // As a browser would: decide before each round, with everything of the earlier ones.
     let (mut film, mut done, mut all) = (Film::new(96, 80).unwrap(), 0, 0);
@@ -174,4 +174,46 @@ fn clean_tiles_need_no_more_samples() {
     let whole = bidcad_raytrace::render(scene, Options { adaptive: false, ..o }, &|_| true).unwrap();
     let off = quick.rgba.iter().zip(&whole.rgba).filter(|(a, b)| a.abs_diff(**b) > 8).count();
     assert!(off < whole.rgba.len() / 100, "{off} of {}", whole.rgba.len());
+}
+
+/// Light worked out beforehand changes how fast the picture gets clean, not the picture; and it is
+/// the same picture whoever does the tasks, in any order, sent as bytes.
+#[test]
+fn remembered_light_is_the_light_there_is() {
+    let scene = furnished(false);
+    let o = Options { samples: 64, width: 96, height: 80, denoise: false, ..small() };
+    let first = Renderer::new(Arc::new(scene.clone()), o.clone()).unwrap();
+    let mut file = Vec::new();
+    first.write(&mut |b| file.extend(b));
+    let mut workers = [first, Renderer::open(&mut &file[..], o.clone()).unwrap()];
+    let mut c = Conductor::new(Developer::open(&mut &file[..], o.clone()).unwrap()).unwrap();
+    let (mut rounds, mut last) = (0, 0.0);
+    loop {
+        let round = c.next_round().unwrap();
+        if round.tasks.is_empty() {
+            break;
+        }
+        rounds += 1;
+        for w in workers.iter_mut() {
+            round.light.iter().for_each(|l| w.remember(l).unwrap());
+        }
+        for (i, t) in round.tasks.iter().enumerate().rev() {
+            let t = Task::from_bytes(&t.to_bytes()).unwrap();
+            let part = workers[i % 2].work(c.filled(&t)).unwrap().to_bytes();
+            c.merge(Part::from_bytes(&part).unwrap()).unwrap();
+        }
+        assert!(c.progress() > last, "{} after {last}", c.progress());
+        last = c.progress();
+    }
+    assert!(rounds > 3 && last > 0.999, "{rounds} {last}");
+    let picture = c.image(false);
+    assert_eq!(picture, bidcad_raytrace::render(Arc::new(scene.clone()), o.clone(), &|_| true).unwrap());
+    let exact = bidcad_raytrace::render(Arc::new(scene), Options { remember: false, adaptive: false, samples: 256, ..o }, &|_| true).unwrap();
+    // Blocks of eight pixels, on average.
+    let block = |i: &bidcad_raytrace::Image, x: usize, y: usize| {
+        (0..64).map(|k| f64::from(i.rgba[((y * 8 + k / 8) * 96 + x * 8 + k % 8) * 4 + 1])).sum::<f64>() / 64.0
+    };
+    let off = (0..120).map(|k| (block(&picture, k % 12, k / 12) - block(&exact, k % 12, k / 12)).abs());
+    let (worst, sum) = off.fold((0f64, 0.0), |(m, s), x| (m.max(x), s + x));
+    assert!(worst < 12.0 && sum / 120.0 < 2.5, "{worst} {}", sum / 120.0);
 }

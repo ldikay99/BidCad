@@ -30,6 +30,8 @@ export type RenderDevice =
 export interface PictureOptions extends Render3dOptions {
   /** `auto` (default): the card, and the processor when that fails. */
   device?: "auto" | "card" | "processor";
+  /** Samples when the processor makes it, if not the same: it is much slower. */
+  processorSamples?: number;
   /** The card's worker (tests, other places of the files). */
   card?: CardStageOptions;
   /** Keeps the scene on the card for the next picture. Without it the card is given back at once. */
@@ -327,8 +329,8 @@ class Job implements PictureJob {
   #onProcessor(why: string): void {
     this.#leave();
     this.#clock(false);
-    const { device: _, card: __, keep: ___, ...options } = this.#options;
-    const job = render3d(this.#engine, options);
+    const { device: _, card: __, keep: ___, processorSamples: samples, ...options } = this.#options;
+    const job = render3d(this.#engine, samples === undefined ? options : { ...options, samples });
     this.#other = job;
     for (const l of this.#progressListeners) job.onProgress(l);
     for (const l of this.#previewListeners) job.onPreview(l);

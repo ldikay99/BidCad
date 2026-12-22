@@ -18,6 +18,7 @@ use crate::ground::Ground;
 use crate::lights::{Lights, Portals};
 use crate::material::{Mat, fresnel};
 use crate::math::{Frame, V3, v3};
+use crate::memory::{Memory, Spot};
 use crate::sampler::Sampler;
 use crate::sky::{Sky, Sun};
 use crate::{Environment, LAMPS_BY_DAY, Lamps, Options};
@@ -30,6 +31,9 @@ const CALM_ALPHA: f32 = 0.10;
 /// light, and from each later one.
 const FIRST_LOOKS: f32 = 4.0;
 const LATER_LOOKS: f32 = 1.0;
+/// Into how many a path divides at its first surface: in a room, whose light comes from all around, and
+/// in the open, where edges and leaves are the noise and more paths serve better.
+pub const BRANCHES: (u32, u32) = (3, 2);
 /// Most looks at one kind from one surface.
 const MOST_LOOKS: u32 = 4;
 /// Direct light below this share of the picture's brightness is looked for only now and then.
@@ -52,6 +56,11 @@ pub struct World {
     sky_level: f32,
     ground: Option<Ground>,
     max_bounces: u32,
+    /// Where the camera is, and what is known of the light around.
+    pub eye: V3,
+    /// Into how many a path divides at its first surface.
+    pub branches: u32,
+    pub memory: Memory,
 }
 
 pub struct Path {
@@ -72,6 +81,20 @@ pub struct Limits {
 
 impl Limits {
     pub const NONE: Limits = Limits { direct: f32::MAX, bounced: f32::MAX, level: 0.0 };
+
+    /// Adds what a path brings, and no more than it may.
+    fn add(&self, light: &mut V3, c: V3, bounced: bool) {
+        let top = if bounced { self.bounced } else { self.direct };
+        let l = c.max_part();
+        if l.is_finite() && c.min_part() >= 0.0 {
+            *light += if l > top { c * (top / l) } else { c };
+        }
+    }
+
+    /// For a picture of this brightness.
+    pub fn of(level: f32) -> Limits {
+        Limits { direct: 80.0 * level, bounced: 14.0 * level, level }
+    }
 }
 
 /// Lawns and gravel reach far: larger, turned copies of the pattern hide its repeats.
@@ -91,17 +114,39 @@ struct From<'a> {
     looks: (f32, f32),
 }
 
+/// Where a path is and what it has been through.
+struct Walk<'a> {
+    o: V3,
+    d: V3,
+    from: Option<From<'a>>,
+    through: V3,
+    /// Into how many the path was divided.
+    parts: f32,
+    /// Scatterings so far; a matte one among them.
+    bounces: u32,
+    matte: bool,
+    camera: bool,
+    guided: bool,
+    travelled: f32,
+}
+
 /// Working memory of paths, kept from one to the next.
 pub struct Work {
     stacks: Stacks,
     /// What lamps and windows are worth where the path last scattered.
     lamps: Worth,
     windows: Worth,
+    /// `lamps` and `windows` were worked out since this was last reset.
+    moved: bool,
+    /// Paths may end where the light is remembered.
+    pub remember: bool,
+    /// While a sketch is made: where paths could have ended.
+    pub spots: Option<Vec<Spot>>,
 }
 
 impl Work {
     pub fn new() -> Work {
-        Work { stacks: Stacks::new(), lamps: Worth::default(), windows: Worth::default() }
+        Work { stacks: Stacks::new(), lamps: Worth::default(), windows: Worth::default(), moved: false, remember: false, spots: None }
     }
 }
 
@@ -116,6 +161,8 @@ struct Place<'a> {
     /// What the path carries, and the brightness below which its light hardly matters.
     through: V3,
     faint: f32,
+    /// Directions that are tried from here.
+    parts: f32,
 }
 
 enum Found {
@@ -146,11 +193,17 @@ fn local(p: Vec3) -> V3 {
 }
 
 impl World {
-    pub fn new(scene: &Scene, o: &Options) -> World {
-        let origin = match scene.bounds {
+    /// The middle of the scene, which positions count from.
+    pub fn origin(scene: &Scene) -> Vec3 {
+        match scene.bounds {
             Some((a, b)) if reachable(a) && reachable(b) => (a + b) * 0.5,
             _ => Vec3::ZERO,
-        };
+        }
+    }
+
+    /// With the triangles in `made`, or those of the scene; `done` hears how far these are.
+    pub fn new(scene: &Scene, o: &Options, made: Option<Accel>, done: &mut dyn FnMut(f32)) -> World {
+        let origin = World::origin(scene);
         let s = &scene.settings;
         let (sky, sun) = match o.environment {
             Environment::Daylight => Sky::daylight(s),
@@ -169,7 +222,7 @@ impl World {
         for m in &mut mats {
             m.emission = m.emission * lamps;
         }
-        let accel = Accel::build(scene, &mats, origin);
+        let accel = made.unwrap_or_else(|| Accel::build(scene, &mats, origin, done));
         mats.push(Mat::new(&bidcad_scene::ground::material(scene)));
         let ground = Ground::new(scene, origin, mats.len() as u32 - 1);
         let lights = Lights::new(scene, &accel, &mats, origin, sun, lamps);
@@ -186,7 +239,21 @@ impl World {
             }
             _ => Cells::default(),
         };
-        World { origin, accel, mats, lights, portals, cells, sky, sky_level, ground, max_bounces: o.max_bounces.clamp(1, 64) }
+        World {
+            origin,
+            accel,
+            mats,
+            lights,
+            portals,
+            cells,
+            sky,
+            sky_level,
+            ground,
+            max_bounces: o.max_bounces.clamp(1, 64),
+            eye: V3::ZERO,
+            branches: BRANCHES.0,
+            memory: Memory::default(),
+        }
     }
 
     /// What the part of the scene around `p` sees of the lamps and windows.
@@ -286,11 +353,25 @@ impl World {
         self.accel.transmittance(st, &self.mats, o, d, tmax, rule)
     }
 
+    /// Work out what lamps and windows are worth at a point.
+    fn weigh(&self, work: &mut Work, p: V3, toward: V3, cell: Option<&Cell>) {
+        if !self.lights.is_empty() {
+            self.lights.weigh(p, toward, cell.map(|c| &c.lamps), &mut work.lamps);
+        }
+        if !self.portals.is_empty() {
+            self.portals.weigh(p, toward, cell.map(|c| &c.windows), &mut work.windows);
+        }
+    }
+
     /// Light that reaches a surface straight from the sun, lamps and the sky behind windows.
     /// Returns where the path goes on from; the density of its direction is still to be set.
     fn direct(&self, work: &mut Work, at: &Place, s: &mut Sampler, mut add: impl FnMut(V3)) -> From<'_> {
-        let Work { stacks, lamps, windows } = work;
         let &Place { bsdf, p, n, .. } = at;
+        let cell = self.cell(p);
+        // A frosted plate is lit from behind too: choose as if it faced the lamp.
+        self.weigh(work, p, if at.frosted { V3::ZERO } else { n }, cell);
+        work.moved = true;
+        let Work { stacks, lamps, windows, .. } = work;
         // Looking at what adds little is left to chance, and counts for more when done.
         let mut look = |s: &mut Sampler, d: V3, dist: f32, rule: Shadow, light: V3| {
             let light = at.through * light;
@@ -310,18 +391,9 @@ impl World {
         for sun in &self.lights.suns {
             let d = sun.sample(s.pair());
             let (f, pdf) = bsdf.eval(d);
-            look(s, d, f32::INFINITY, Shadow::default(), f * sun.radiance() * (weigh(sun.pdf(), pdf) / sun.pdf()));
+            look(s, d, f32::INFINITY, Shadow::default(), f * sun.radiance() * (weigh(sun.pdf(), pdf * at.parts) / sun.pdf()));
         }
-        let cell = self.cell(p);
-        // A frosted plate is lit from behind too: choose as if it faced the lamp.
-        let toward = if at.frosted { V3::ZERO } else { n };
         let (some_lamps, some_windows) = (!self.lights.is_empty(), !self.portals.is_empty());
-        if some_lamps {
-            self.lights.weigh(p, toward, cell.map(|c| &c.lamps), lamps);
-        }
-        if some_windows {
-            self.portals.weigh(p, toward, cell.map(|c| &c.windows), windows);
-        }
         // How many of each: by the light they are likely to bring, compared with the open sky and
         // the sun, which are found without them.
         let l = if some_lamps { lamps.total() } else { 0.0 };
@@ -353,7 +425,7 @@ impl World {
                 let (f, pdf) = bsdf.eval(w.dir);
                 let density = w.pdf * looks.0;
                 let rule = Shadow { skip_emissive: true, solid_blocks: false };
-                look(s, w.dir, w.dist * 0.999_9 - 1e-4, rule, f * w.radiance * (weigh(density, pdf) / density));
+                look(s, w.dir, w.dist * 0.999_9 - 1e-4, rule, f * w.radiance * (weigh(density, pdf * at.parts) / density));
             }
             if !at.bounced {
                 s.skip(MOST_LOOKS - many);
@@ -371,7 +443,7 @@ impl World {
                 let density = self.portals.pdf(p, cell.map(|c| &c.windows), windows, d) * looks.1;
                 if density > 1e-6 {
                     let rule = Shadow { skip_emissive: false, solid_blocks: true };
-                    look(s, d, f32::INFINITY, rule, f * self.sky.radiance(d) * (weigh(density, pdf) / density));
+                    look(s, d, f32::INFINITY, rule, f * self.sky.radiance(d) * (weigh(density, pdf * at.parts) / density));
                 }
             }
             if !at.bounced {
@@ -438,24 +510,47 @@ impl World {
         }
     }
 
-    pub fn path(&self, work: &mut Work, mut o: V3, mut d: V3, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
-        let mut out = Path { color: V3::ZERO, albedo: V3::ONE, normal: V3::ZERO, depth: 0.0 };
-        let mut guided = false;
-        let mut through = V3::ONE;
+    /// The light that a white surface gives back at a spot, from one path.
+    pub fn light_at(&self, work: &mut Work, at: &Spot, pixel: f32, limits: Limits, s: &mut Sampler) -> V3 {
+        let b = Bsdf::white(at.n);
         let mut light = V3::ZERO;
-        let mut from: Option<From> = None;
-        // Scatterings so far; a matte one among them; a bend through thick glass since the last.
-        let (mut bounces, mut matte, mut bent, mut camera) = (0u32, false, false, true);
+        let here =
+            Place { bsdf: &b, p: at.p, ng: at.ng, n: at.n, frosted: false, bounced: true, through: V3::ONE, faint: limits.level * FAINT, parts: 1.0 };
+        let left = self.direct(work, &here, s, |c| limits.add(&mut light, c, true));
+        if let Some(w) = b.sample(s.one(), s.pair()).filter(|w| w.wi.dot(at.ng) > 0.0) {
+            let walk = Walk {
+                o: leave(at.p, at.ng, w.wi),
+                d: w.wi.unit_or(at.n),
+                from: Some(From { pdf: w.pdf, ..left }),
+                through: V3::ONE,
+                parts: 1.0,
+                bounces: 2,
+                matte: true,
+                camera: false,
+                guided: true,
+                travelled: 0.0,
+            };
+            light += self.follow(work, walk, pixel, limits, s).color;
+        }
+        light
+    }
+
+    pub fn path(&self, work: &mut Work, o: V3, d: V3, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
+        let walk = Walk { o, d, from: None, through: V3::ONE, parts: 1.0, bounces: 0, matte: false, camera: true, guided: false, travelled: 0.0 };
+        self.follow(work, walk, pixel, limits, s)
+    }
+
+    fn follow(&self, work: &mut Work, walk: Walk, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
+        let Walk { mut o, mut d, mut from, mut through, mut parts, mut bounces, mut matte, mut camera, mut guided, mut travelled } = walk;
+        let mut out = Path { color: V3::ZERO, albedo: V3::ONE, normal: V3::ZERO, depth: 0.0 };
+        let mut light = V3::ZERO;
+        // A bend through thick glass since the last scattering.
+        let mut bent = false;
         let mut water: Option<u32> = None;
-        let mut travelled = 0.0;
         let mut passes = 0;
-        let add = |light: &mut V3, c: V3, bounced: bool| {
-            let top = if bounced { limits.bounced } else { limits.direct };
-            let l = c.max_part();
-            if l.is_finite() && c.min_part() >= 0.0 {
-                *light += if l > top { c * (top / l) } else { c };
-            }
-        };
+        // Of this path, the sketch knows where it could have ended.
+        let mut told = false;
+        let add = |light: &mut V3, c: V3, bounced: bool| limits.add(light, c, bounced);
         while o.is_finite() && d.is_finite() {
             let found = self.find(&mut work.stacks, o, d);
             let dist = match &found {
@@ -627,11 +722,64 @@ impl World {
                     min_alpha: if matte { CALM_ALPHA } else { 0.0 },
                 });
                 guide(&mut out, &mut guided, b.albedo);
+                // How light it is here is known already, or will be.
+                if matte
+                    && !frosted
+                    && (m.metallic < 0.5 || look.roughness > 0.2)
+                    && (work.spots.is_some() || work.remember)
+                    && Memory::may_end(pt.p, self.eye, dist)
+                {
+                    let spot = Spot { p: pt.p, ng, n };
+                    match &mut work.spots {
+                        Some(list) if !told => {
+                            list.push(spot);
+                            told = true;
+                        }
+                        Some(_) => {}
+                        None => {
+                            if let Some(l) = self.memory.at(&spot, (s.loose(), s.loose())) {
+                                add(&mut light, through * b.albedo * l, true);
+                                break;
+                            }
+                        }
+                    }
+                }
                 let faint = limits.level * FAINT;
-                let here = Place { bsdf: &b, p: pt.p, ng, n, frosted, bounced: bounces > 0, through, faint };
+                let branches = if bounces == 0 && !frosted { self.branches } else { 1 };
+                let here = Place { bsdf: &b, p: pt.p, ng, n, frosted, bounced: bounces > 0, through, faint, parts: branches as f32 };
                 let left = self.direct(work, &here, s, |c| add(&mut light, c, bounces > 0));
                 if bounces >= self.max_bounces {
                     break;
+                }
+                // Light from all around is what is found least easily: several branches look for it.
+                if branches > 1 {
+                    through = through * (1.0 / branches as f32);
+                    parts *= branches as f32;
+                    work.moved = false;
+                    for i in 1..branches {
+                        let mut s = s.branch(i, branches);
+                        let Some(w) = b.sample(s.one(), s.pair()).filter(|w| w.wi.dot(ng) > 0.0) else { continue };
+                        if std::mem::take(&mut work.moved) {
+                            self.weigh(work, pt.p, n, left.cell);
+                        }
+                        let walk = Walk {
+                            o: leave(pt.p, pt.ng, w.wi.unit_or(n)),
+                            d: w.wi.unit_or(n),
+                            from: Some(From { pdf: w.pdf * branches as f32, ..left }),
+                            through: through * w.weight,
+                            parts,
+                            bounces: 1,
+                            matte: matte || w.wide,
+                            camera: false,
+                            guided: true,
+                            travelled,
+                        };
+                        light += self.follow(work, walk, pixel, limits, &mut s).color;
+                    }
+                    *s = s.branch(0, branches);
+                    if std::mem::take(&mut work.moved) {
+                        self.weigh(work, pt.p, n, left.cell);
+                    }
                 }
                 let Some(w) = b.sample(s.one(), s.pair()) else { break };
                 if !frosted && w.wi.dot(ng) <= 0.0 {
@@ -639,7 +787,7 @@ impl World {
                 }
                 through *= w.weight;
                 d = w.wi.unit_or(n);
-                from = Some(From { pdf: w.pdf, ..left });
+                from = Some(From { pdf: w.pdf * branches as f32, ..left });
                 matte |= w.wide;
                 (camera, bent) = (false, false);
             }
@@ -649,7 +797,7 @@ impl World {
             }
             if bounces > 1 {
                 // Paths that carry little end sooner; the others stand in for them.
-                let keep = (through.max_part() * 1.15).clamp(0.0, 0.95);
+                let keep = (through.max_part() * parts * 1.15).clamp(0.0, 0.95);
                 if keep <= 0.0 || s.one() >= keep {
                     break;
                 }

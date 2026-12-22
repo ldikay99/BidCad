@@ -628,6 +628,104 @@ And a plot or export passes the whole output through base64 and a JSON value ins
 SVG of the 20 MB drawing, a third of the plot's time). Both are follow-ups (they change results in the last
 bit, or the engine's command results).
 
+## Realistic renders without a graphics card (December 2026)
+
+A render runs on the processor in up to 8 workers of the page (`packages/engine-client/src/render3d.ts`,
+`crates/wasm-render`, `crates/raytrace`). Measured in headless Chromium with 6 workers, on the owner's machine
+(8 cores, 16 GB) while other builds kept it busy. The model is the furnished house (550,000 triangles) with its
+own daylight and lamps, seen from outside and in the living room. The workers have the lowest priority, so the
+wall time depends on what else runs; the seconds of processor time are what compares the versions. Memory is
+what the page's process gained at most. One run each where nothing else is said.
+
+Draft (16 samples), measured. "After, 8" is the same with 8 samples, which now look better than the 16 did in a
+room; it is what a draft should ask for.
+
+| Draft | Version | Wall time, s | Processor, s | First picture, s | Memory, MB | Load |
+|---|---|---:|---:|---:|---:|---:|
+| Exterior 1280 x 720 | before | 77.8 | 200 | 13.6 | +1541 | 13-14 |
+| | after | 52.5 | 164 | 3.9 | +620 | 10-11 |
+| | after, 8 | 40.3 | 93 | 3.1 | +611 | 11-14 |
+| Living room 1280 x 720 | before | 170.2 | 438 | 19.4 | +1539 | 16-18 |
+| | after | 108.2 | 279 | 4.9 | +583 | 14-18 |
+| | after, 8 | 54.2 | 148 | 5.0 | +614 | 15-18 |
+| Exterior 1920 x 1080 | before | 169.8 | 429 | 29.0 | +1763 | 14-18 |
+| | after | 126.3 | 346 | 3.5 | +826 | 15 |
+| | after, 8 | 69.5 | 199 | 4.1 | +806 | 14-15 |
+| Living room 1920 x 1080 | before, two runs | 250.7, 420.4 | 906, 961 | 23.9, 36.8 | +1748, +1605 | 10-14 |
+| | after, three runs | 206.7, 270.3, 291.8 | 605, 614, 636 | 3.0-6.5 | +838 | 14-20 |
+| | after, 8 | 132.4 | 325 | 7.2 | +828 | 16-20 |
+
+Good (64 samples) and best (256), processor seconds. Only the two numbers in bold were measured; the others are
+computed from the cost of a sample in the measured runs. "After" is then an upper bound, as the clean part of a
+picture only grows. These runs got about 3 seconds of processor time in a second.
+
+| | Good, before | Good, after | Best, before | Best, after |
+|---|---:|---:|---:|---:|
+| Exterior 1280 x 720 | 690 | **429** | 2700 | 1500 |
+| Living room 1280 x 720 | 1600 | **968** | 6400 | 3700 |
+| Exterior 1920 x 1080 | 1600 | 940 | 6000 | 3300 |
+| Living room 1920 x 1080 | 3500 | 2200 | 14000 | 8400 |
+
+The two measured ones took 157 and 265 s (load 15-18). At 640 x 360 a page gains about 500 MB.
+
+**Read the table with the quality in mind.** Error is the difference to a reference with 1024 samples (living
+room) or 512 (exterior), without noise removal: root mean square in steps of 255, at 640 x 360.
+
+| Samples | Living room, before | after | Exterior, before | after |
+|---:|---:|---:|---:|---:|
+| 4 | | 10.4 | | 12.8 |
+| 6 | | | | 10.3 |
+| 8 | 11.7 | 8.8 | 9.9 | 8.8 |
+| 16 | 9.6 | 7.9 | 7.6 | 6.7 |
+
+In the living room 8 samples are now better than 16 were, for a third of the processor time. Outside the gain is
+smaller: what is noisy there are leaves, edges and grass, and only more paths help against those. The same error
+(between 8 and 16 samples now) costs about a third less in the browser.
+
+**What changed, by what it gave**
+
+- **Vector instructions** (`simd.rs`): the boxes of four children and four triangles of a leaf are tested at
+  once, and noise removal works on four pixels at once. The render module alone is built with `simd128`
+  (`xtask/src/wasm.rs`); a sample costs 28.5 -> 16.0 us in wasm. All lanes do plain IEEE operations, none of the
+  relaxed ones, so a build gives the same picture, bit for bit, with vectors or without (tested in Chromium and
+  natively, `tiny.json`; other browsers follow the same rules). There is **no second module without them**:
+  every browser that has `OffscreenCanvas` in workers, which the drawing itself needs, has them too (Safari
+  since 16.4). Elsewhere the render says so.
+- **One scene** (`flat.rs`): one worker reads the scene, builds the tree and writes both as one flat file into
+  shared memory; the others copy it into their lists without parsing (0.1 s each). Before, every worker parsed
+  the scene and built the same tree. Preparing takes 4-8 -> 1.3-3 s.
+- **Remembered light** (`memory.rs`): a sketch of 57,600 paths finds the patches of surfaces that bounced light
+  comes from, their light is traced once (15 % of the paths), and the paths of the picture end there from the
+  second matte surface on. It is what makes rooms cheap.
+- **Branches**: at its first surface a path divides, into three in a room and two in the open, each weighed with
+  what the looks at lamps and windows would have found.
+- **Samples where they are needed**: after 16 samples only the tiles that are still noisy get more
+  (`conduct.rs`), so "good" and "best" cost less than their numbers say.
+- **Noise removal on all workers**, in bands of 64 rows that only look at the rows that matter. 3.9 -> 2.1 s of
+  processor time at 640 x 360, on six workers instead of one.
+
+**Memory.** Every worker has its own copy of the scene (44 MB for this house, 65 MB with the rest of a worker).
+At 1920 x 1080 the picture itself and the bands of noise removal come on top. Wasm threads would share one
+scene, but they need a standard library built with atomics, which the stable toolchain does not have, and
+`unsafe`. What was possible: the scene is sent once, forgotten before noise is removed, and the last tasks are
+made when a worker is free. A page that is not cross-origin isolated has no shared memory and sends every worker
+a copy: about 400 MB more.
+
+**Progress.** Preparing is told in hundredths from the first second on. The sketch, a small picture of one
+sample, is the first to be shown ("first picture" in the table; before it was the first pass), then every pass
+sharpens it. `estimateRender3d` says how long a size and quality will take before anything starts: the first
+time from a test of a quarter of a second on all workers, later from what the last render of the session took.
+Tried with 8 samples: before any render it said 24.8 s for the living room at 640 x 360 and it took 23.2 s, and
+17.9 s for the exterior, which took 12.3 s. After that one render it said 63.1 s at 1280 x 720 (took 65.8 s) and
+33.6 s (took 38.3 s).
+
+**Tried and not taken.** Blue-noise order of the samples over the pixels: 1 % less error. Five branches: less
+noise for each sample, more for each second. Fewer looks at lamps from the first surface: no difference beyond
+the noise of the measurement. A fifth pass of the noise filter: 1-2 % more error than four.
+
+**Size.** The render module is 496,198 bytes (197,647 gzip, 158,141 brotli). It was above its budgets in
+`perf/budgets.json` before (361,767 bytes, 145,589 gzip, 117,968 brotli); they are not raised here.
+
 ## Findings
 
 Ranked by their effect on what a person feels.

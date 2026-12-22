@@ -15,16 +15,14 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
+bidcad-doc = { workspace = true }
+bidcad-geom = { workspace = true }
 bidcad-raytrace = { workspace = true }
 bidcad-scene = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The same version as the engine's module and the installed `wasm-bindgen` CLI.
 wasm-bindgen = "=0.2.129"
-
-[dev-dependencies]
-bidcad-doc = { workspace = true }
-bidcad-geom = { workspace = true }
 
 [[test]]
 name = "all"
