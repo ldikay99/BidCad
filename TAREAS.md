@@ -177,9 +177,9 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.20 Picture formats: vertical, horizontal, square and paper shapes, own saved sizes, PNG/JPEG/WebP, the frame shown in the 3D view (owner request 2026-12-22) — `frontend-engineer` (sonnet) · after P11.15 · merged e15ebef, gate pending
 - [~] P11.21 Camera tours: a path of cameras stored in the drawing, played in the 3D view, exported as video from the browser and as an animated camera to Blender (owner request 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
 - [~] P11.22 Path tracer on the graphics card, any maker (R-46): compute shaders, measured against our processor renderer and Blender on the same machine — `gpu-renderer-engineer` (opus) · started 2026-12-22; engine merged (P11.22a) and connected to the render panel (P11.22b, `frontend-engineer`, sonnet), gate pending
-- [ ] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · after P11.15 and P11.22
+- [~] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · started 2026-12-22
 - [ ] P11.24 3D view details: a vertical picture takes the middle of the view instead of adding sky and ground (engine keeps the width today), the pool shows its water in the 3D view as in the render, clicks wait for commands already sent, 3D export time (25 s) — `rust-core-engineer` (opus) · after P11.16
-- [~] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · started 2026-12-22
+- [~] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · started 2026-12-22 · merged, gate pending
 - [~] P11.26 Storeys that are decided, not guessed (R-51): corrected by the person or an AI, checked after every build, proven with houses of several floors — `cad-geometry-engineer` (opus), panel `frontend-engineer` (sonnet) · started 2026-12-22
 
 ## Phase 12 — Hardening and release
