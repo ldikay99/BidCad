@@ -503,6 +503,8 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - P11.17 Layers by group: search, multi-selection, isolate, saved views. — `frontend-engineer`
 - P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand. — `cad-geometry-engineer`
 - P11.19 Browser renders with less memory and time. — `performance-engineer`
+- P11.20 Picture formats: ready-made vertical, horizontal, square and paper shapes, sizes saved by the person, PNG/JPEG/WebP, and the frame of the picture shown in the 3D view before rendering. — `frontend-engineer`
+- P11.21 Camera tours: stops with position, target, lens and time, stored in the drawing; made by hand, by recording a walk, or ready-made (orbit, tour of the rooms); smooth and never through walls; played and scrubbed in the 3D view; exported as MP4 or WebM (shape, resolution, frame rate, quality) in slices with progress and cancel, from the 3D view with improved light, or path traced frame by frame; an animated camera in the GLB and Blender files; the same through commands, CLI and MCP. — `cad-interaction-engineer`
 
 ### Phase 12 — Hardening and release
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`

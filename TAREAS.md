@@ -174,6 +174,8 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.17 Layers by group: search, multi-selection, isolate, saved views (owner feedback 2026-12-22) — `frontend-engineer` (sonnet) · started 2026-12-22
 - [ ] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus)
 - [ ] P11.19 Browser renders with less memory and time: shared scene, clean tiles stop early, faster tracing in wasm — `performance-engineer` (opus)
+- [ ] P11.20 Picture formats: vertical, horizontal, square and paper shapes, own saved sizes, PNG/JPEG/WebP, the frame shown in the 3D view (owner request 2026-12-22) — `frontend-engineer` (sonnet) · after P11.15
+- [ ] P11.21 Camera tours: a path of cameras stored in the drawing, played in the 3D view, exported as video from the browser and as an animated camera to Blender (owner request 2026-12-22) — `cad-interaction-engineer` (opus) · after P11.15 and P11.16
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
