@@ -18,6 +18,15 @@
 
 ## 2026-12-22
 
+### 2026-12-22 03:55 -05 — 3D engine: mesh kernel, 3D commands, scene evaluation and plan recognition merged; no gate yet
+- **What:** Mesh kernel (ea56e84, fixes 7137a88): solids, booleans, sweeps, lofts, sections, shading; 16,000 random boolean cases on the final code without a failure. Material library and component interface (5c550ee). 3D commands (aefa887): about 80, in JSON, prompts and command line. Scene evaluation checkpoint (walls with openings and joints, slabs, roofs, stairs, railings, services). Plan recognition (62c763a): the furnished house drawing gives 14 of 14 wall runs, 23 of 23 openings, 11 of 11 rooms, 63 of 64 furnishings (the missing one is on a layer switched off), no wrong orientation.
+- **Files:** see commits
+- **Agents / models:** cad-geometry-engineer (opus) P11.2 and P11.8, rust-core-engineer (opus) P11.7: finished. Running: cad-geometry-engineer (opus) P11.3 and P11.4, wasm-bridge-engineer (opus) P11.10b, rust-core-engineer (opus) P11.9a
+- **Tests / gate:** scoped only: scene 119/119, engine model3d filter with the four evaluation tests switched on (one had a wrong size guess and now compares exact vertices), clippy clean on the workspace before the last two merges. The full gate has NOT run on any 3D commit.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** P11.2, P11.7 and P11.8 worktrees, branches and targets removed.
+- **Next:** P11.3 rest (hidden line, plan symbols), P11.4, P11.10b, P11.9a merges; then MCP and CLI, UI, end-to-end proof, full gate.
+
 ### 2026-12-22 02:48 -05 — 3D engine under way: rules R-44 and R-45, foundation, interchange, 3D view and path tracer merged; no gate yet
 - **What:** Owner rules recorded: R-44 (specialists never run complete suites; only the orchestrator runs the final one) and R-45 (the whole 3D engine, from a plan to its render). Foundation (eee8e83): ADR-0007, object definitions, mesh/scene/raytrace crates. Merged on top: 3D interchange and 3D objects in DXF (4b19eeb), interactive 3D view renderer (8f629c8), path tracer with its own browser module and procedural patterns (061aba1), component catalogue (3a54d66), building levels (bb2cef7), scene entry points (b13a5d2). Fix cf0717a: architectural dimensions write 59'-0 1/2", not 59'-1/2". Behaviour change: polyface and polygon meshes of other programs open as one 3D mesh instead of loose faces.
 - **Files:** see commits
