@@ -129,6 +129,8 @@ pub struct CursorOverlay {
     pub drag: Option<(Drag, Vec<Entity>)>,
     /// The cursor picks objects (draw the pick box).
     pub pickbox: bool,
+    /// What the pointer is over in the 3D view beside the plan, while it is there.
+    pub hover: Option<Handle>,
 }
 
 /// One layer's draw this frame.
@@ -392,6 +394,11 @@ impl Scene {
             self.theme_gen = self.theme_gen.wrapping_add(1);
             self.dirty = true;
         }
+    }
+
+    /// The colour between the plan and the 3D view.
+    pub fn gap_color(&self) -> Rgba {
+        self.theme.background
     }
 
     pub fn canvas(&self) -> Canvas {
@@ -1330,7 +1337,7 @@ impl Scene {
     fn hover_pick(&mut self, session: &Session, st: &DocState, cam: &Camera) -> Option<Handle> {
         let (Some(_), Some(p)) = (self.overlay.cursor, self.overlay.pointer) else {
             self.hover = None;
-            return None;
+            return self.overlay.hover;
         };
         if !session.previews_selection() || session.pending_window.is_some() {
             return None;
@@ -1341,10 +1348,7 @@ impl Scene {
         {
             return h;
         }
-        let aperture = session.settings.pickbox.max(1.0) * 1.5 * cam.pixel_size();
-        let filter = session.settings.previewfilter;
-        let h = bidcad_engine::select::pick(&st.doc, &st.edit_space(), p, aperture)
-            .filter(|h| st.doc.entity(*h).is_none_or(|e| !bidcad_engine::select::preview_filtered(&st.doc, e, filter)));
+        let h = hovered(session, st, p, cam.pixel_size());
         self.hover = Some((k, h));
         h
     }
@@ -1489,6 +1493,15 @@ impl Scene {
         self.set_draw(LAYER_OVER, LayerDraw { visible: true, uniform: u, stencil: Stencil::Off, scissor: None });
         self.set_draw(LAYER_OVER_DASHED, LayerDraw { visible: true, uniform: u.with_dash(OVERLAY_DASH), stencil: Stencil::Off, scissor: None });
     }
+}
+
+/// The object a click at `p` would choose, `pixel` being the size of a CSS pixel in drawing units: what
+/// the plan marks under the cursor.
+pub fn hovered(session: &Session, st: &DocState, p: Vec2, pixel: f64) -> Option<Handle> {
+    let aperture = session.settings.pickbox.max(1.0) * 1.5 * pixel;
+    let filter = session.settings.previewfilter;
+    bidcad_engine::select::pick(&st.doc, &st.edit_space(), p, aperture)
+        .filter(|h| st.doc.entity(*h).is_none_or(|e| !bidcad_engine::select::preview_filtered(&st.doc, e, filter)))
 }
 
 /// A running estimate (ms) of a step's cost after one that took `ms`: rises at once, falls

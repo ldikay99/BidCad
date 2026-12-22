@@ -302,11 +302,14 @@ export interface ViewNudge {
 /**
  * The pinch step as a zoom about the canvas centre and a pan: the drawing point under the old midpoint
  * ends under the new one. Zooming about the centre by f moves a point at offset o from it to o·f, so the
- * pan is (to − from) + o·(1 − f).
+ * pan is (to − from) + o·(1 − f). `plan`: the part of the canvas the plan is on.
  */
-export function nudgeOf(step: PinchStep, size: { width: number; height: number }): ViewNudge {
-  const ox = step.from.x - size.width / 2;
-  const oy = step.from.y - size.height / 2;
+export function nudgeOf(
+  step: PinchStep,
+  plan: { x?: number; y?: number; width: number; height: number },
+): ViewNudge {
+  const ox = step.from.x - (plan.x ?? 0) - plan.width / 2;
+  const oy = step.from.y - (plan.y ?? 0) - plan.height / 2;
   return {
     factor: step.factor,
     dx: step.to.x - step.from.x + ox * (1 - step.factor),

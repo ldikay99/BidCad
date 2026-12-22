@@ -12,13 +12,15 @@
 //! with the canvas's 2D context instead of leaving it blank. Until a canvas arrives it draws
 //! nothing. [`NoopRenderer`] counts calls (native tests).
 
-use bidcad_engine::doc::Entity;
+use bidcad_engine::doc::{Entity, Handle};
 use bidcad_engine::geom::Vec2;
 use bidcad_engine::snap::SnapHit;
 use bidcad_engine::{Drag, Session};
 use bidcad_protocol::CanvasTheme;
 use bidcad_render_gpu::view3d::{Stats3d, View3d};
 use bidcad_render_gpu::{CursorOverlay, Theme};
+
+use crate::split::Layout;
 
 /// What the cursor shows right now: crosshair position, snap marker and the running command's
 /// rubber band (as entities) or drag transform.
@@ -31,6 +33,8 @@ pub struct Overlay {
     pub drag: Option<(Drag, Vec<Entity>)>,
     /// The cursor picks objects (draw the pick box).
     pub pickbox: bool,
+    /// What the pointer is over in the 3D view beside the plan.
+    pub hover: Option<Handle>,
 }
 
 impl Overlay {
@@ -44,6 +48,7 @@ impl Overlay {
             preview: self.preview.clone(),
             drag: self.drag.clone(),
             pickbox: self.pickbox,
+            hover: self.hover,
         }
     }
 }
@@ -75,6 +80,12 @@ pub trait Renderer {
     fn frame3d(&mut self, _view: &mut View3d, _now: f64) -> Option<Stats3d> {
         None
     }
+    /// The plan and the 3D view get a part of the canvas each, or (none) the canvas is one again.
+    /// [`Renderer::frame`] and [`Renderer::frame3d`] then draw a part each, only when it changed,
+    /// and [`Renderer::compose`] shows them.
+    fn divide(&mut self, _halves: Option<&Layout>) {}
+    /// Show the parts, if one of them changed.
+    fn compose(&mut self) {}
     /// It can draw now.
     fn ready(&self) -> bool {
         false
@@ -205,11 +216,37 @@ pub struct NoopRenderer {
     /// Pretend to draw the 3D view, and how often it was.
     pub draws3d: bool,
     pub frames3d: u32,
+    /// The same for the plan: changes since it was drawn, and how often it was.
+    pub stale: bool,
+    pub frames2d: u32,
+    pub halves: Option<Layout>,
+    /// The parts were shown together so often; one of them changed since.
+    pub composed: u32,
+    due: bool,
+    pub last_hover: Option<Handle>,
 }
 
 impl Renderer for NoopRenderer {
     fn ready(&self) -> bool {
         self.draws3d
+    }
+    fn wants_frame(&self) -> bool {
+        self.draws3d && (self.stale || self.due)
+    }
+    fn frame(&mut self, _session: &Session, _now: f64) -> bool {
+        if self.draws3d && std::mem::take(&mut self.stale) {
+            self.frames2d = self.frames2d.saturating_add(1);
+            self.due = self.halves.is_some();
+        }
+        self.wants_frame()
+    }
+    fn divide(&mut self, halves: Option<&Layout>) {
+        (self.halves, self.stale, self.due) = (halves.copied(), true, halves.is_some());
+    }
+    fn compose(&mut self) {
+        if std::mem::take(&mut self.due) {
+            self.composed = self.composed.saturating_add(1);
+        }
     }
     fn frame3d(&mut self, view: &mut View3d, now: f64) -> Option<Stats3d> {
         if !self.draws3d || !view.needs_redraw() {
@@ -218,6 +255,7 @@ impl Renderer for NoopRenderer {
         self.frames3d = self.frames3d.saturating_add(1);
         view.camera_mut().tick(now);
         view.drawn_elsewhere();
+        self.due = self.halves.is_some();
         Some(Stats3d::default())
     }
     #[cfg(target_arch = "wasm32")]
@@ -229,11 +267,14 @@ impl Renderer for NoopRenderer {
     }
     fn scene_changed(&mut self, _session: &Session) {
         self.scene_changes = self.scene_changes.saturating_add(1);
+        self.stale = true;
     }
     fn overlay(&mut self, _session: &Session, overlay: &Overlay) {
         self.overlays = self.overlays.saturating_add(1);
         self.last_preview = overlay.preview.len() + overlay.drag.as_ref().map_or(0, |(_, extra)| extra.len());
         self.last_cursor = overlay.cursor;
+        self.last_hover = overlay.hover;
+        self.stale = true;
     }
     fn set_theme(&mut self, theme: &CanvasTheme) {
         self.theme = Some(theme.clone());
@@ -253,11 +294,12 @@ mod gpu {
     use bidcad_render_gpu::canvas2d::Canvas2d;
     use bidcad_render_gpu::recovery::{Plan, Recovery};
     use bidcad_render_gpu::view3d::{Stats3d, View3d};
-    use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Presented, RenderError, Scene};
+    use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Part, Presented, RenderError, Scene};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::Closure;
 
     use super::{Overlay, Renderer, theme_from};
+    use crate::split::Layout;
 
     /// The worker's millisecond clock (`performance.now()`), 0 when unavailable.
     pub fn now_ms() -> f64 {
@@ -271,9 +313,19 @@ mod gpu {
     pub struct GpuRenderer {
         pub scene: Scene,
         canvas: Option<web_sys::OffscreenCanvas>,
+        /// The canvas, all of it.
+        size: Canvas,
+        /// The parts it is divided into.
+        halves: Option<Layout>,
+        /// A part changed since they were shown together.
+        due: bool,
+        /// The 3D view has no picture (another size, another device).
+        redraw3d: bool,
         gpu: Option<Gpu>,
         /// The Canvas 2D fallback, once the canvas could give no GPU context.
         soft: Option<Canvas2d>,
+        /// The pictures of the halves without a GPU.
+        soft_halves: Option<[Canvas2d; 2]>,
         /// Where the connection task leaves its result.
         connecting: Slot,
         in_flight: bool,
@@ -299,6 +351,11 @@ mod gpu {
                 canvas: None,
                 gpu: None,
                 soft: None,
+                soft_halves: None,
+                size: Canvas::default(),
+                halves: None,
+                due: false,
+                redraw3d: false,
                 connecting: Rc::new(RefCell::new(None)),
                 in_flight: false,
                 devices: 0,
@@ -388,7 +445,7 @@ mod gpu {
 
         fn device_size(&self) -> Option<(u32, u32)> {
             let max = self.gpu.as_ref().map_or(bidcad_render_gpu::view::MAX_DEVICE_PX, |g| g.max_side());
-            self.scene.canvas().device_size(max)
+            self.size.device_size(max)
         }
 
         fn apply_size(&mut self) {
@@ -402,8 +459,58 @@ mod gpu {
             if let Some(g) = &mut self.gpu {
                 g.resize((w, h));
             }
-            let canvas = self.scene.canvas();
-            self.scene.resize(canvas, (w, h));
+            self.lay_out((w, h));
+        }
+
+        /// Give the plan and the 3D view their parts of a canvas of `w` x `h` device pixels.
+        fn lay_out(&mut self, (w, h): (u32, u32)) {
+            let Some(l) = self.halves else {
+                if self.gpu.as_mut().is_some_and(|g| g.divide(None).contains(&true)) || self.soft_halves.take().is_some() {
+                    (self.redraw3d, self.due) = (true, false);
+                    self.scene.mark_dirty();
+                    if self.soft.is_some() {
+                        // The paths of the plan were kept with its half.
+                        self.scene.invalidate_gpu();
+                    }
+                }
+                self.scene.resize(self.size, (w, h));
+                return;
+            };
+            // A canvas larger than the device takes is drawn smaller: so are its parts.
+            let whole = self.size.device_size(u32::MAX).unwrap_or((1, 1));
+            let scale = |v: u32, to: u32, of: u32| {
+                if to == of { v } else { (f64::from(v) * f64::from(to) / f64::from(of.max(1))).floor() as u32 }
+            };
+            let rects = l.device.map(|[x, y, rw, rh]| {
+                let (x, y) = (scale(x, w, whole.0), scale(y, h, whole.1));
+                [x, y, scale(rw, w, whole.0).max(1), scale(rh, h, whole.1).max(1)]
+            });
+            let [plan, _] = rects;
+            let mut fresh = [false; 2];
+            if let Some(g) = &mut self.gpu {
+                fresh = g.divide(Some(rects));
+            } else if self.soft.is_some() {
+                fresh = self.lay_out_soft(rects);
+            }
+            if fresh[0] {
+                self.scene.mark_dirty();
+            }
+            self.redraw3d |= fresh[1];
+            self.due = true;
+            self.scene.resize(Canvas::new(l.plan.width, l.plan.height, self.size.dpr), (plan[2], plan[3]));
+        }
+
+        fn lay_out_soft(&mut self, [a, b]: [[u32; 4]; 2]) -> [bool; 2] {
+            if let Some([p, m]) = &mut self.soft_halves {
+                return [p.resize(a[2], a[3]), m.resize(b[2], b[3])];
+            }
+            match (Canvas2d::half(a[2], a[3]), Canvas2d::half(b[2], b[3])) {
+                (Ok(p), Ok(m)) => self.soft_halves = Some([p, m]),
+                (Err(e), _) | (_, Err(e)) => self.last_error = Some(e.to_string()),
+            }
+            // Another canvas has none of the paths of the plan.
+            self.scene.invalidate_gpu();
+            [true; 2]
         }
 
         /// The last fallback: draw with the canvas's 2D context. False when the canvas cannot
@@ -533,16 +640,41 @@ mod gpu {
             self.canvas = Some(canvas);
             self.gpu = None;
             self.soft = None;
+            self.soft_halves = None;
             self.scene.mark_dirty();
             self.poll(now_ms());
         }
 
         fn resize(&mut self, width: f64, height: f64, dpr: f64) {
-            let canvas = Canvas::new(width, height, dpr);
-            let target = canvas.device_size(bidcad_render_gpu::view::MAX_DEVICE_PX).unwrap_or((1, 1));
-            self.scene.resize(canvas, target);
-            self.apply_size();
+            self.size = Canvas::new(width, height, dpr);
+            // The parts are laid out for the new size before the next frame ([`Renderer::divide`]).
+            if self.halves.is_none() || self.device_size().is_none() {
+                let target = self.size.device_size(bidcad_render_gpu::view::MAX_DEVICE_PX).unwrap_or((1, 1));
+                self.scene.resize(self.size, target);
+                self.apply_size();
+            }
             self.poll(now_ms());
+        }
+
+        fn divide(&mut self, halves: Option<&Layout>) {
+            self.halves = halves.copied();
+            self.apply_size();
+            self.scene.mark_dirty();
+        }
+
+        fn compose(&mut self) {
+            let Some(l) = self.halves.filter(|_| self.due && self.device_size().is_some()) else { return };
+            let gap = self.scene.gap_color();
+            if let Some(g) = self.gpu.as_mut() {
+                match g.compose(gap) {
+                    Ok(p) => self.due = p == Presented::Skipped,
+                    Err(e) => self.lost(now_ms(), &e.to_string()),
+                }
+            } else if let (Some(c), Some([a, b])) = (self.soft.as_mut(), self.soft_halves.as_ref()) {
+                let [p, m] = l.device;
+                c.compose([(a, p[0], p[1]), (b, m[0], m[1])], gap);
+                self.due = false;
+            }
         }
 
         fn scene_changed(&mut self, _session: &Session) {
@@ -560,7 +692,9 @@ mod gpu {
         fn wants_frame(&self) -> bool {
             // A hidden (zero-size) canvas draws nothing until it is resized.
             self.canvas.is_some()
-                && (self.in_flight || self.context_lost.get() || (self.gpu_ready() && self.scene.wants_frame() && self.device_size().is_some()))
+                && (self.in_flight
+                    || self.context_lost.get()
+                    || (self.gpu_ready() && (self.scene.wants_frame() || self.due) && self.device_size().is_some()))
         }
 
         fn frame(&mut self, session: &Session, now: f64) -> bool {
@@ -569,13 +703,14 @@ mod gpu {
                 return self.wants_frame();
             }
             self.scene.prepare(session, now, &now_ms);
-            let drawn = match (self.gpu.as_mut(), self.soft.as_mut()) {
-                (Some(gpu), _) => gpu.render(&mut self.scene, &now_ms),
+            let part = self.halves.map(|_| Part::Plan);
+            let drawn = match (self.gpu.as_mut(), self.soft_halves.as_mut().map(|[p, _]| p).or(self.soft.as_mut())) {
+                (Some(gpu), _) => gpu.render(&mut self.scene, part, &now_ms),
                 (None, Some(soft)) => soft.render(&mut self.scene, &now_ms),
                 (None, None) => return self.wants_frame(),
             };
             match drawn {
-                Ok(Presented::Frame) => {}
+                Ok(Presented::Frame) => self.due = self.halves.is_some(),
                 // No texture this time: draw again next frame.
                 Ok(Presented::Skipped) => self.scene.mark_dirty(),
                 Err(e) => {
@@ -589,19 +724,23 @@ mod gpu {
         fn frame3d(&mut self, view: &mut View3d, now: f64) -> Option<Stats3d> {
             let before = self.devices;
             self.poll(now);
-            if self.devices != before {
+            if self.devices != before || std::mem::take(&mut self.redraw3d) {
                 view.mark_dirty();
             }
             if self.device_size().is_none() || !view.needs_redraw() {
                 return None;
             }
-            let drawn = match (self.gpu.as_mut(), self.soft.as_mut()) {
-                (Some(gpu), _) => view.draw(gpu, now),
+            let part = self.halves.map(|_| Part::Model);
+            let drawn = match (self.gpu.as_mut(), self.soft_halves.as_mut().map(|[_, m]| m).or(self.soft.as_mut())) {
+                (Some(gpu), _) => view.draw(gpu, part, now),
                 (None, Some(soft)) => Ok(view.draw_2d(soft, now)),
                 (None, None) => return None,
             };
             match drawn {
-                Ok(s) => (s.presented == Presented::Frame).then_some(s),
+                Ok(s) => (s.presented == Presented::Frame).then(|| {
+                    self.due = self.halves.is_some();
+                    s
+                }),
                 Err(e) => {
                     self.lost(now, &e.to_string());
                     None

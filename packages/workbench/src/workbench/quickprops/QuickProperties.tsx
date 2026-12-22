@@ -32,8 +32,9 @@ export function panelPosition(
 ): { left: number; top: number } {
   const topRight: Point = worldToScreen(view, { x: bounds[1][0], y: bounds[1][1] });
   const topLeft: Point = worldToScreen(view, { x: bounds[0][0], y: bounds[1][1] });
-  const maxLeft = Math.max(GAP, view.viewportWidth - WIDTH - GAP);
-  const maxTop = Math.max(GAP, view.viewportHeight - MAX_HEIGHT - GAP);
+  const { x: x0, y: y0 } = view.origin ?? { x: 0, y: 0 };
+  const maxLeft = Math.max(GAP, x0 + view.viewportWidth - WIDTH - GAP);
+  const maxTop = Math.max(GAP, y0 + view.viewportHeight - MAX_HEIGHT - GAP);
   // Right of the objects; on the left when there is no room.
   const right = topRight.x + GAP;
   const left = right <= maxLeft ? right : Math.max(GAP, topLeft.x - WIDTH - GAP);

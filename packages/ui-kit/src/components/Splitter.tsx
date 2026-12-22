@@ -13,6 +13,8 @@ export interface SplitterProps {
   label: string;
   /** Set when dragging towards the start (left / up) makes the panel larger, e.g. a right-hand dock. */
   invert?: boolean;
+  /** Double click: back to the size it starts with. */
+  onReset?: () => void;
   className?: string;
 }
 
@@ -32,6 +34,7 @@ export function Splitter({
   onValueChange,
   label,
   invert = false,
+  onReset,
   className,
 }: SplitterProps) {
   const drag = useRef<{ start: number; origin: number } | null>(null);
@@ -89,6 +92,7 @@ export function Splitter({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
+      onDoubleClick={onReset}
       onKeyDown={handleKeyDown}
       className={cx(
         "bc-splitter shrink-0 touch-none bg-panel-border hover:bg-accent focus-visible:bg-accent",

@@ -1,4 +1,5 @@
 import type { CommandInfo, DocSummary, LayerInfo, LayoutInfo, Prompt } from "@bidcad/engine-client";
+import type { Half3d } from "@bidcad/protocol";
 import type { IconName } from "@bidcad/ui-kit";
 import type { DialogRequest } from "../dialogs/model.ts";
 import { iconOf, shortcutText } from "../menus/model.ts";
@@ -7,7 +8,8 @@ import { SNAP_MODES, SNAP_NONE_WORD } from "../snap/modes.ts";
 
 /** Where the shortcut menu was asked for. */
 export type ContextTarget =
-  | { readonly kind: "canvas" }
+  /** `half`: which view, with the plan and the 3D view side by side. */
+  | { readonly kind: "canvas"; readonly half?: Half3d }
   | { readonly kind: "commandLine" }
   | { readonly kind: "fileTab"; readonly index: number }
   /** A model or layout tab (`name` is the engine's: `Model` or a layout's name), or the empty tab strip. */
@@ -79,6 +81,9 @@ export type LabelId =
   | "hideLayers"
   | "onlyLayers"
   | "showAllLayers"
+  | "showIn3d"
+  | "showInPlan"
+  | "swapSides"
   | "none";
 
 /** What choosing an item does. Everything is a command or a workbench action; nothing is CAD logic. */
@@ -95,6 +100,9 @@ export type ContextAction =
   /** Something typed at the command line again (a recent command). */
   | { readonly type: "type"; readonly text: string }
   | { readonly type: "deselect" }
+  /** The selected objects brought into view in this half; the sides of the halves changed. */
+  | { readonly type: "showIn"; readonly half: Half3d }
+  | { readonly type: "swapSides" }
   | { readonly type: "focusProperties" }
   | { readonly type: "copyHistory" }
   | { readonly type: "file"; readonly action: "new" | "open" }
@@ -307,6 +315,23 @@ function selectionCanvas(b: Builder, s: MenuSnapshot): ContextEntry[] {
   ];
 }
 
+/** What there is to do with the other view, with both on the canvas. */
+function halves(b: Builder, s: MenuSnapshot, half: Half3d | undefined): ContextEntry[] {
+  if (half === undefined) return [];
+  const other = half === "plan" ? "model" : "plan";
+  const show = b.item(
+    "showIn",
+    { id: other === "model" ? "showIn3d" : "showInPlan" },
+    { type: "showIn", half: other },
+    { icon: other === "model" ? "cube" : "view-2d" },
+  );
+  return [
+    SEP("halves"),
+    ...(s.selection > 0 ? [show] : []),
+    b.item("swapSides", { id: "swapSides" }, { type: "swapSides" }, { icon: "swap-sides" }),
+  ];
+}
+
 function runningCanvas(b: Builder, s: MenuSnapshot): ContextEntry[] {
   const keywords = s.prompt?.keywords ?? [];
   const canPoint = s.prompt?.accept.point === true;
@@ -466,7 +491,7 @@ export function buildContextMenu(target: ContextTarget, s: MenuSnapshot): Contex
   switch (target.kind) {
     case "canvas":
       if (s.running !== null) return runningCanvas(b, s);
-      return s.selection > 0 ? selectionCanvas(b, s) : idleCanvas(b, s);
+      return [...(s.selection > 0 ? selectionCanvas(b, s) : idleCanvas(b, s)), ...halves(b, s, target.half)];
     case "commandLine":
       return commandLine(b, s);
     case "fileTab":

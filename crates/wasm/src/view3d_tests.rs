@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 
 use crate::Facade;
 
-const W: f64 = 800.0;
-const H: f64 = 600.0;
+pub(crate) const W: f64 = 800.0;
+pub(crate) const H: f64 = 600.0;
 
-fn ok(f: &mut Facade, r: Request) -> (ResultValue, StateDelta) {
+pub(crate) fn ok(f: &mut Facade, r: Request) -> (ResultValue, StateDelta) {
     let m = r.method();
     let out = f.handle(1, r, None).response;
     match out.ok {
@@ -22,14 +22,14 @@ fn ok(f: &mut Facade, r: Request) -> (ResultValue, StateDelta) {
     }
 }
 
-fn exec(f: &mut Facade, id: &str, params: Value) -> Value {
+pub(crate) fn exec(f: &mut Facade, id: &str, params: Value) -> Value {
     match ok(f, Request::CmdExecute(p::CmdExecuteParams { id: id.into(), params })).0 {
         ResultValue::Json(v) => v,
         other => panic!("{other:?}"),
     }
 }
 
-fn ext(f: &mut Facade, r: ExtRequest) -> Result<Value, p::ErrorInfo> {
+pub(crate) fn ext(f: &mut Facade, r: ExtRequest) -> Result<Value, p::ErrorInfo> {
     let out = f.handle_ext(1, r, None).response;
     match (out.ok, out.err) {
         (Some(ResultValue::Json(v)), None) => Ok(v),
@@ -38,12 +38,12 @@ fn ext(f: &mut Facade, r: ExtRequest) -> Result<Value, p::ErrorInfo> {
     }
 }
 
-fn status(f: &mut Facade, r: ExtRequest) -> p::View3dStatus {
+pub(crate) fn status(f: &mut Facade, r: ExtRequest) -> p::View3dStatus {
     serde_json::from_value(ext(f, r).unwrap()).unwrap()
 }
 
 /// Two boxes in metres seen from the south west: a table (3 x 2, 1 high) and a tower at (10, 0).
-fn facade() -> (Facade, [String; 2]) {
+pub(crate) fn facade() -> (Facade, [String; 2]) {
     let mut f = Facade::default();
     f.renderer.draws3d = true;
     ok(&mut f, Request::InputResize(p::ResizeEvent { width: W, height: H, dpr: 1.0 }));
@@ -58,7 +58,7 @@ fn facade() -> (Facade, [String; 2]) {
     (f, [a, b])
 }
 
-fn event(kind: p::PointerKind, at: [f64; 2], button: i16) -> p::PointerEvent {
+pub(crate) fn event(kind: p::PointerKind, at: [f64; 2], button: i16) -> p::PointerEvent {
     p::PointerEvent {
         kind,
         x: at[0],
@@ -73,39 +73,39 @@ fn event(kind: p::PointerKind, at: [f64; 2], button: i16) -> p::PointerEvent {
     }
 }
 
-fn send(f: &mut Facade, e: p::PointerEvent) -> StateDelta {
+pub(crate) fn send(f: &mut Facade, e: p::PointerEvent) -> StateDelta {
     ok(f, Request::InputPointer(e)).1
 }
 
-fn pointer(f: &mut Facade, kind: p::PointerKind, at: [f64; 2], button: i16) -> StateDelta {
+pub(crate) fn pointer(f: &mut Facade, kind: p::PointerKind, at: [f64; 2], button: i16) -> StateDelta {
     send(f, event(kind, at, button))
 }
 
-fn click(f: &mut Facade, at: [f64; 2]) -> StateDelta {
+pub(crate) fn click(f: &mut Facade, at: [f64; 2]) -> StateDelta {
     pointer(f, p::PointerKind::Down, at, 0);
     pointer(f, p::PointerKind::Up, at, 0)
 }
 
-fn drag(f: &mut Facade, button: i16, a: [f64; 2], b: [f64; 2]) {
+pub(crate) fn drag(f: &mut Facade, button: i16, a: [f64; 2], b: [f64; 2]) {
     pointer(f, p::PointerKind::Down, a, button);
     pointer(f, p::PointerKind::Move, b, -1);
     pointer(f, p::PointerKind::Up, b, button);
 }
 
 /// Where a point of the scene (metres) shows.
-fn px(f: &Facade, x: f64, y: f64, z: f64) -> [f64; 2] {
+pub(crate) fn px(f: &Facade, x: f64, y: f64, z: f64) -> [f64; 2] {
     f.view3d.view.camera().project(Vec3::new(x, y, z)).unwrap().0
 }
 
-fn near(a: [f64; 2], b: [f64; 2], tolerance: f64) -> bool {
+pub(crate) fn near(a: [f64; 2], b: [f64; 2], tolerance: f64) -> bool {
     (a[0] - b[0]).hypot(a[1] - b[1]) < tolerance
 }
 
-fn selection(f: &Facade) -> Vec<String> {
+pub(crate) fn selection(f: &Facade) -> Vec<String> {
     f.session.selection().iter().map(|h| h.hex()).collect()
 }
 
-fn entity(f: &mut Facade, handle: &str) -> Value {
+pub(crate) fn entity(f: &mut Facade, handle: &str) -> Value {
     let q = p::QueryEntitiesParams { handles: Some(vec![handle.to_string()]), limit: None };
     match ok(f, Request::QueryEntities(q)).0 {
         ResultValue::Entities(e) => e.entities[0].fields.clone(),
@@ -114,7 +114,7 @@ fn entity(f: &mut Facade, handle: &str) -> Value {
 }
 
 /// The corner of the newest object, drawing units.
-fn newest_corner(f: &Facade) -> [f64; 3] {
+pub(crate) fn newest_corner(f: &Facade) -> [f64; 3] {
     let e = f.session.doc().unwrap().model.iter().last().unwrap().clone();
     match &e.kind {
         bidcad_engine::doc::EntityKind::Model3d(m) => [m.placement.m[0][3], m.placement.m[1][3], m.placement.m[2][3]],
@@ -254,7 +254,14 @@ fn view3d_picks_windows_and_highlights() {
     assert_eq!(selection(&f).len(), 2);
     // Escape drops an open window and nothing else.
     click(&mut f, [2.0, 2.0]);
-    let esc = p::KeyEvent { kind: p::KeyKind::Down, key: "Escape".into(), code: "Escape".into(), modifiers: p::Modifiers::default(), repeat: false };
+    let esc = p::KeyEvent {
+        kind: p::KeyKind::Down,
+        key: "Escape".into(),
+        code: "Escape".into(),
+        modifiers: p::Modifiers::default(),
+        repeat: false,
+        half: None,
+    };
     ok(&mut f, Request::InputKey(esc));
     assert_eq!(selection(&f).len(), 2);
     pointer(&mut f, p::PointerKind::Move, on_table, -1);
@@ -338,7 +345,7 @@ fn view3d_walks_with_keys_and_stops() {
     let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
     assert!(s.view.walking && (s.camera.eye.z - 1.6).abs() < 1e-6 && s.camera.elevation == 0.0, "{:?}", s.camera);
     let key = |kind, code: &str| {
-        Request::InputKey(p::KeyEvent { kind, key: "w".into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false })
+        Request::InputKey(p::KeyEvent { kind, key: "w".into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false, half: None })
     };
     f.frame(2000.0);
     ok(&mut f, key(p::KeyKind::Down, "KeyW"));
@@ -351,7 +358,14 @@ fn view3d_walks_with_keys_and_stops() {
     let gone = (f.view3d.view.camera().eye() - from).len();
     assert!((gone - 1.8 * 0.467).abs() < 0.02, "nine frames of 50 ms and a first short one at 1.8 m/s: {gone}");
     // Escape ends the walk; so does a view a command asks for.
-    let esc = p::KeyEvent { kind: p::KeyKind::Down, key: "Escape".into(), code: "Escape".into(), modifiers: p::Modifiers::default(), repeat: false };
+    let esc = p::KeyEvent {
+        kind: p::KeyKind::Down,
+        key: "Escape".into(),
+        code: "Escape".into(),
+        modifiers: p::Modifiers::default(),
+        repeat: false,
+        half: None,
+    };
     let (_, d) = ok(&mut f, Request::InputKey(esc));
     assert!(!d.view3d.unwrap().walking);
     f.frame(2600.0);
@@ -482,7 +496,7 @@ fn view3d_exports_every_file_of_a_format() {
 
 fn key(kind: p::KeyKind, key: &str, code: &str, shift: bool) -> Request {
     let modifiers = p::Modifiers { shift, ..p::Modifiers::default() };
-    Request::InputKey(p::KeyEvent { kind, key: key.into(), code: code.into(), modifiers, repeat: false })
+    Request::InputKey(p::KeyEvent { kind, key: key.into(), code: code.into(), modifiers, repeat: false, half: None })
 }
 
 fn tap(f: &mut Facade, name: &str, code: &str, shift: bool) {
@@ -773,7 +787,7 @@ thread_local! {
 }
 
 /// A table, a tower, a wall, 50 different boxes and 50 equal trees, turned on in 3D but not drawn yet.
-fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
+pub(crate) fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
     let (mut f, _) = facade();
     exec(&mut f, "view3d", json!({"on": false}));
     f.frame(1100.0);
@@ -823,7 +837,7 @@ fn view3d_large_scenes_arrive_in_parts_and_say_so() {
     let whole = bidcad_scene::build(f.session.doc().unwrap(), &bidcad_scene::BuildOptions::default());
     let names = |s: &bidcad_scene::Scene| s.nodes.iter().map(|n| (n.handle, s.meshes[n.mesh as usize].indices.len())).collect::<Vec<_>>();
     assert_eq!(names(f.view3d.view.scene()), names(&whole));
-    assert!(!f.view3d.info(&f.session, &f.renderer).building);
+    assert!(!f.view3d.info(&f.session, &f.renderer, true, None).building);
 }
 
 #[test]

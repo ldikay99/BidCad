@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { show3d } from "../three/actions.ts";
+import { useHalfBox } from "../three/split.ts";
 import { SLOW_STARTUP_MS } from "./EngineStatus.tsx";
 
 /** Work shorter than this is not worth a message. */
@@ -95,6 +96,7 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
   const what = useStageText();
   const loading = useShown(useNow(), delayMs);
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
+  const model = useHalfBox("model");
   const visible = loading !== null;
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -106,6 +108,8 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
   if (loading === null) return null;
 
   const { stage, done, total } = loading;
+  // The plan beside the 3D view can be used meanwhile.
+  const box = stage === "scene" || BESIDE.has(stage) ? model : undefined;
   const known = total > 0;
   const part = known ? Math.min(1, done / total) : null;
   const count = known ? t("{done} of {total}", { done, total }) : null;
@@ -114,17 +118,16 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
   // The model can already be used: a note in the corner.
   if (BESIDE.has(stage) || (stage === "scene" && done > 0)) {
     return (
-      <div
-        className={cx(
-          "pointer-events-none absolute z-(--bc-z-dock)",
-          // Where the arrows for walking are not.
-          walking ? "top-44 right-2" : "bottom-24 left-2 sm:bottom-14",
-        )}
-      >
+      <div className="pointer-events-none absolute inset-0 z-(--bc-z-dock)" style={box}>
         <output
           data-testid="loading"
           data-stage={stage}
-          className="flex w-56 flex-col gap-1.5 rounded-bc border border-field-border bg-chrome-alt/95 px-2.5 py-1.5 text-xs text-text-dim"
+          className={cx(
+            "absolute flex w-56 flex-col gap-1.5 rounded-bc border border-field-border bg-chrome-alt/95 px-2.5 py-1.5 text-xs text-text-dim",
+            // Where the arrows for walking are not, nor the tools on their rows.
+            walking ? "top-44 right-2" : "left-2",
+            walking ? "" : box === undefined ? "bottom-24 sm:bottom-14" : "bottom-24",
+          )}
         >
           <span className="flex justify-between gap-2">
             <span>{what(stage)}</span>
@@ -136,7 +139,10 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
     );
   }
   return (
-    <div className="pointer-events-none absolute inset-0 z-(--bc-z-dock) flex items-center justify-center p-4">
+    <div
+      className="pointer-events-none absolute inset-0 z-(--bc-z-dock) flex items-center justify-center p-4"
+      style={box}
+    >
       <div className="flex w-[min(22rem,100%)] flex-col items-center gap-3 rounded-bc border border-field-border bg-chrome-alt px-4 py-3 text-center text-text-dim shadow-lg">
         <output data-testid="loading" data-stage={stage} className="flex w-full flex-col items-center gap-2">
           <span className="text-lg text-text">{what(stage)}</span>

@@ -1,4 +1,4 @@
-import { Button, Icon, type IconName } from "@bidcad/ui-kit";
+import { Button, cx, Icon, type IconName } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
@@ -9,14 +9,25 @@ const touches = () => typeof matchMedia === "function" && matchMedia("(pointer: 
 
 /**
  * How to move in 3D, in a few lines: shown the first time there is a model in the 3D view and not again
- * once closed (remembered with the other onboarding), and whenever its "?" button is pressed.
+ * once closed (remembered with the other onboarding), and whenever its "?" button is pressed. `under`: below
+ * the switch of the views, which reaches over it in a narrow view.
  */
-export function NavHints() {
+export function NavHints({ under = false }: { under?: boolean }) {
   const onboarding = useOnboardingOptional();
-  return onboarding === null ? <AskedFor /> : <FirstTime store={onboarding.store} />;
+  return onboarding === null ? (
+    <AskedFor under={under} />
+  ) : (
+    <FirstTime store={onboarding.store} under={under} />
+  );
 }
 
-function FirstTime({ store }: { store: NonNullable<ReturnType<typeof useOnboardingOptional>>["store"] }) {
+function FirstTime({
+  store,
+  under,
+}: {
+  store: NonNullable<ReturnType<typeof useOnboardingOptional>>["store"];
+  under: boolean;
+}) {
   const session = useEngineSession();
   const seen = useStore(store, (s) => s.view3dHintsOff);
   const help = useStore(session.three, (s) => s.help);
@@ -24,6 +35,7 @@ function FirstTime({ store }: { store: NonNullable<ReturnType<typeof useOnboardi
   if (!help && (seen || !drawn)) return null;
   return (
     <Card
+      under={under}
       onClose={() => {
         session.three.setState({ help: false });
         store.getState().dismissView3dHints();
@@ -32,13 +44,13 @@ function FirstTime({ store }: { store: NonNullable<ReturnType<typeof useOnboardi
   );
 }
 
-function AskedFor() {
+function AskedFor({ under }: { under: boolean }) {
   const session = useEngineSession();
   const help = useStore(session.three, (s) => s.help);
-  return help ? <Card onClose={() => session.three.setState({ help: false })} /> : null;
+  return help ? <Card under={under} onClose={() => session.three.setState({ help: false })} /> : null;
 }
 
-function Card({ onClose }: { onClose: () => void }) {
+function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const finger = touches();
   const lines: readonly [IconName, string, string][] = finger
@@ -56,8 +68,12 @@ function Card({ onClose }: { onClose: () => void }) {
       ];
   return (
     <section
+      data-hints=""
       aria-label={t("How to move in 3D")}
-      className="pointer-events-auto absolute top-2 left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg"
+      className={cx(
+        "pointer-events-auto absolute left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg",
+        under ? "top-11" : "top-2",
+      )}
     >
       <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-0.5">
         {lines.map(([icon, what, does]) => (

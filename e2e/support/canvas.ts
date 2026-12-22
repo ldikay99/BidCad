@@ -16,12 +16,15 @@ interface ViewInfo {
   pixelSize: number;
   width: number;
   height: number;
+  /** Where the plan begins on the canvas, with the 3D view beside it. */
+  x: number;
+  y: number;
 }
 
 async function viewOf(page: Page): Promise<ViewInfo> {
   const overlays = page.getByTestId("canvas-overlays");
   await expect(overlays).toHaveAttribute("data-view", /,/);
-  const [cx, cy, pixelSize, width, height] = ((await overlays.getAttribute("data-view")) ?? "")
+  const [cx, cy, pixelSize, width, height, x, y] = ((await overlays.getAttribute("data-view")) ?? "")
     .split(",")
     .map(Number);
   return {
@@ -30,6 +33,8 @@ async function viewOf(page: Page): Promise<ViewInfo> {
     pixelSize: pixelSize ?? 1,
     width: width ?? 0,
     height: height ?? 0,
+    x: x ?? 0,
+    y: y ?? 0,
   };
 }
 
@@ -39,8 +44,8 @@ export async function screenPoint(page: Page, x: number, y: number): Promise<{ x
   const box = await canvas(page).boundingBox();
   if (box === null) throw new Error("the canvas is not visible");
   return {
-    x: box.x + v.width / 2 + (x - v.cx) / v.pixelSize,
-    y: box.y + v.height / 2 - (y - v.cy) / v.pixelSize,
+    x: box.x + v.x + v.width / 2 + (x - v.cx) / v.pixelSize,
+    y: box.y + v.y + v.height / 2 - (y - v.cy) / v.pixelSize,
   };
 }
 

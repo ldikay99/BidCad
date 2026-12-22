@@ -503,8 +503,19 @@ impl Camera3d {
         let e = self.eye();
         let gap = |v: f64, a: f64, b: f64| (a - v).max(v - b).max(0.0);
         let away = Vec3::new(gap(e.x, lo.x, hi.x), gap(e.y, lo.y, hi.y), gap(e.z, lo.z, hi.z)).len();
-        let (tx, ty) = self.half_tangents();
-        let near = (away * 0.9 / (1.0 + tx * tx + ty * ty).sqrt()).max(MIN_NEAR);
+        let near = self.nearest(away);
         (near, (d1 + pad).max(near * 2.0))
+    }
+
+    /// Near depth for the ground at a level: it goes on under the eye, closer than a scene seen from
+    /// far away.
+    pub fn ground_near(&self, level: f64) -> f64 {
+        self.nearest((self.eye().z - level).abs())
+    }
+
+    /// The least depth of what is `away` metres from the eye or farther, up to the corners of the view.
+    fn nearest(&self, away: f64) -> f64 {
+        let (tx, ty) = self.half_tangents();
+        (away * 0.9 / (1.0 + tx * tx + ty * ty).sqrt()).max(MIN_NEAR)
     }
 }

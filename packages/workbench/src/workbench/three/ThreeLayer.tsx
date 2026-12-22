@@ -3,19 +3,22 @@ import { lazy, Suspense, useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { activeDocument, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUiStore } from "../../state/ui.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { is3d } from "./actions.ts";
 import { acceptDrops } from "./drop.ts";
 import { usePlanStatus } from "./planStatus.ts";
+import { keepSplit, wantsSplit } from "./split.ts";
 import { ViewSwitch } from "./ViewSwitch.tsx";
 
 const View3dOverlay = lazy(() => import("./View3dOverlay.tsx"));
+const SplitLayer = lazy(() => import("./SplitLayer.tsx"));
 const PanelHost = lazy(() => import("./PanelHost.tsx"));
 const RenderFrame = lazy(() => import("./RenderFrame.tsx"));
 
 /**
  * The 3D layer of the canvas: the 2D / 3D switch in its corner and, when asked for, the 3D view's
- * controls and the floating palettes. Their code is loaded only when first used.
+ * controls (over its half when the plan is beside it), the divider and the floating palettes. Their code is loaded only when first used.
  */
 export function ThreeLayer() {
   const { t } = useI18n();
@@ -23,7 +26,10 @@ export function ThreeLayer() {
   const ready = useEngineState((s) => s.status === "ready" && s.activeDoc !== null);
   const on = useEngineState(is3d);
   const drawn = useEngineState((s) => (activeDocument(s)?.entities ?? 0) > 0);
+  const both = useEngineState(wantsSplit);
   const panel = useStore(session.three, (s) => s.panel);
+  const ui = useUiStore();
+  useEffect(() => keepSplit(session, ui), [session, ui]);
   const behind = usePlanStatus().status?.behind === true;
   useEffect(() => {
     if (!ready) session.three.setState({ panel: null });
@@ -49,6 +55,13 @@ export function ThreeLayer() {
         <ErrorBoundary>
           <Suspense fallback={null}>
             <View3dOverlay />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {both ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <SplitLayer />
           </Suspense>
         </ErrorBoundary>
       ) : null}

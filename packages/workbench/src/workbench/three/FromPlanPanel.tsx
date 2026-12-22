@@ -20,6 +20,7 @@ import {
 import { ModelUpdate } from "./ModelUpdate.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
 import { usePlanStatus } from "./planStatus.ts";
+import { shownSplit } from "./split.ts";
 
 const ITEM =
   "block w-full rounded-sm px-1 py-0.5 text-start hover:bg-control-hover focus-visible:bg-control-hover";
@@ -46,7 +47,8 @@ function Found({ preview }: { preview: PlanPreview }) {
   const others = Object.entries(preview.counts).filter(([k, v]) => !main.includes(k) && v > 0);
   const show = async (handles: readonly string[], at?: readonly [number, number]) => {
     // These are lines of the plan: they are looked at in the 2D drawing.
-    if (is3d(session.store.getState())) await show3d(session, false);
+    const state = session.store.getState();
+    if (is3d(state) && shownSplit(state) === null) await show3d(session, false);
     if (handles.length > 0) {
       await session.send("selection.set", { handles: [...handles] });
       await session.executeCommand("zoom", { mode: "object", handles: [...handles] });
@@ -213,7 +215,8 @@ export default function FromPlanPanel() {
         Promise.all([
           execute("model3d.fromplan", planParams(choices, chosenObjects)),
           session.send("selection.set", { handles: [] }),
-          execute("view3d", { on: true }),
+          // The plan may stay beside it.
+          before ? null : execute("view3d", { on: true }),
           execute("view3d.standard", { view: "southWest", parallel: false }),
           execute("view3d.fit", {}),
         ]),

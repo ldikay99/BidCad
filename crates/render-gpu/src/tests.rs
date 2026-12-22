@@ -5,7 +5,7 @@ use bidcad_engine::render::{DPrim, DisplayList, Kind};
 use bidcad_engine::{Input, Session, View};
 use serde_json::json;
 
-use crate::gpu::{BackendChoice, SHADER};
+use crate::gpu::{BackendChoice, COMPOSE_SHADER, SHADER};
 use crate::mesh::*;
 use crate::overlay;
 use crate::recovery::{Plan, Recovery};
@@ -230,6 +230,15 @@ fn shader_is_valid_for_webgpu_and_webgl2() {
         let mut w = naga::back::glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default()).unwrap();
         w.write().unwrap();
         assert!(out.contains("#version 300 es"), "{entry}");
+    }
+    let module = naga::front::wgsl::parse_str(COMPOSE_SHADER).unwrap();
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap();
+    for (stage, entry) in [(naga::ShaderStage::Vertex, "vs_compose"), (naga::ShaderStage::Fragment, "fs_compose")] {
+        let options = naga::back::glsl::Options { version: naga::back::glsl::Version::new_gles(300), ..Default::default() };
+        let pipeline = naga::back::glsl::PipelineOptions { shader_stage: stage, entry_point: entry.into(), multiview: None };
+        let mut out = String::new();
+        let mut w = naga::back::glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default()).unwrap();
+        w.write().unwrap();
     }
     // Only a uniform buffer: no storage buffers or textures (the WebGL2 limits).
     assert!(!SHADER.contains("var<storage"));

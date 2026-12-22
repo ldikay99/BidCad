@@ -7,6 +7,7 @@ import {
 import { useDialogs } from "../dialogs/index.ts";
 import { useRunAction } from "../menus/useRunAction.ts";
 import { visibilityPlan } from "../palettes/layers/switches.ts";
+import { shownSplit, showSplit } from "../three/split.ts";
 import type { ContextAction } from "./model.ts";
 
 export interface ContextActionHooks {
@@ -90,6 +91,16 @@ export function useContextActions(hooks: ContextActionHooks): (action: ContextAc
         return;
       case "deselect":
         void session.send("selection.set", { handles: [] });
+        return;
+      case "showIn":
+        if (action.half === "model") void session.executeCommand("view3d.fit", { selection: true });
+        else {
+          const handles = [...session.store.getState().selection];
+          void session.executeCommand("zoom", { mode: "object", handles });
+        }
+        return;
+      case "swapSides":
+        void showSplit(session, { swap: shownSplit(session.store.getState())?.swap !== true });
         return;
       case "focusProperties":
         hooks.focusProperties();

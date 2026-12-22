@@ -2,14 +2,14 @@ import type { Point, View } from "@bidcad/engine-client";
 
 /**
  * Where a drawing point appears on the canvas, in CSS pixels from its top-left corner, under the
- * engine's view (centre, visible height, canvas size). The engine owns the view; the interface only
+ * engine's view (centre, visible height, size and place of the plan on the canvas). The engine owns the view; the interface only
  * maps points with it to place overlays (tooltips, dynamic input, grip menus) beside drawing points.
  */
 export function worldToScreen(view: View, p: Point): Point {
   const px = view.pixelSize > 0 ? view.pixelSize : 1;
   return {
-    x: view.viewportWidth / 2 + (p.x - view.center.x) / px,
-    y: view.viewportHeight / 2 - (p.y - view.center.y) / px,
+    x: (view.origin?.x ?? 0) + view.viewportWidth / 2 + (p.x - view.center.x) / px,
+    y: (view.origin?.y ?? 0) + view.viewportHeight / 2 - (p.y - view.center.y) / px,
   };
 }
 
@@ -17,13 +17,22 @@ export function worldToScreen(view: View, p: Point): Point {
 export function screenToWorld(view: View, p: Point): Point {
   const px = view.pixelSize > 0 ? view.pixelSize : 1;
   return {
-    x: view.center.x + (p.x - view.viewportWidth / 2) * px,
-    y: view.center.y - (p.y - view.viewportHeight / 2) * px,
+    x: view.center.x + (p.x - (view.origin?.x ?? 0) - view.viewportWidth / 2) * px,
+    y: view.center.y - (p.y - (view.origin?.y ?? 0) - view.viewportHeight / 2) * px,
   };
 }
 
-/** The view as one attribute value (`cx,cy,pixelSize,width,height`), for tests that point at drawing points. */
+/** The view as one attribute value (`cx,cy,pixelSize,width,height`, and where
+ * the plan begins on the canvas beside the 3D view), for tests that point at drawing points. */
 export function viewAttribute(view: View | null): string | undefined {
   if (view === null) return undefined;
-  return [view.center.x, view.center.y, view.pixelSize, view.viewportWidth, view.viewportHeight].join(",");
+  const { center, pixelSize, viewportWidth, viewportHeight, origin } = view;
+  return [
+    center.x,
+    center.y,
+    pixelSize,
+    viewportWidth,
+    viewportHeight,
+    ...(origin ? [origin.x, origin.y] : []),
+  ].join(",");
 }

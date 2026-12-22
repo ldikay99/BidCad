@@ -1,10 +1,11 @@
 import { Button, cx, Icon } from "@bidcad/ui-kit";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, type PointerEvent, Suspense, useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { NavControls } from "./NavControls.tsx";
 import { NavHints } from "./NavHints.tsx";
+import { in3d, showSplit, useFocusBack, useHalfBox } from "./split.ts";
 import { ViewCube } from "./ViewCube.tsx";
 import { ViewToolbar } from "./ViewToolbar.tsx";
 import { captureViewKeys } from "./viewKeys.ts";
@@ -12,6 +13,15 @@ import { captureViewKeys } from "./viewKeys.ts";
 const walkParts = () => import("./WalkOverlay.tsx");
 const WalkOverlay = lazy(walkParts);
 const WalkPad = lazy(() => walkParts().then((m) => ({ default: m.WalkPad })));
+
+/** In a narrower half the first-time card does not fit beside the switch of the views. */
+const NARROW = 480;
+/** Lower halves than this have room for the small controls only. */
+const LOW = 560;
+/** Lower than this not under the view cube: at the other edge. */
+const LOWER = 420;
+/** And lower than this nowhere: the wheel, drags, fingers and the toolbar do the same. */
+const FLAT = 300;
 
 /**
  * Everything the 3D view draws over the canvas: the view cube with the ways to move, the toolbar, walking,
@@ -27,17 +37,45 @@ export default function View3dOverlay() {
   const empty = useEngineState(
     (s) => s.view3d !== null && !s.view3d.building && s.view3d.objects === 0 && s.running === null,
   );
+  const box = useHalfBox("model");
+  // Beside the plan the keys are for the half in use.
+  const used = useEngineState(in3d);
   // Walking has its own keys.
-  useEffect(() => (walking ? undefined : captureViewKeys(session)), [session, walking]);
+  useEffect(() => (walking || !used ? undefined : captureViewKeys(session)), [session, walking, used]);
+  // Whoever uses its controls works here from then on; a command of the plan goes on there.
+  const use = (e: PointerEvent) => {
+    // Reading how to move is not working here yet.
+    if (e.target instanceof Element && e.target.closest("[data-hints]") !== null) return;
+    if (!used && session.store.getState().running === null) void showSplit(session, { active: "model" });
+  };
+  const root = useRef<HTMLDivElement>(null);
+  useFocusBack(root);
+  const height = typeof box?.height === "number" ? box.height : Number.POSITIVE_INFINITY;
+  // The switch of the views is above, unless this is the lower half.
+  const under = box === undefined || box.top === 0;
   // Ready before "Go inside" is pressed: its keys must answer from the first step.
   useEffect(() => void walkParts().catch(() => undefined), []);
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" data-testid="view3d-overlay">
-      <div className="absolute top-14 right-2 flex flex-col items-end gap-1">
+    <div
+      ref={root}
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      style={box}
+      onPointerDownCapture={use}
+      data-testid="view3d-overlay"
+    >
+      <div
+        className={cx(
+          "absolute flex gap-1",
+          under ? "top-14" : "top-2",
+          height < LOWER
+            ? "inset-x-2 flex-row-reverse items-start justify-between"
+            : "right-2 flex-col items-end",
+        )}
+      >
         <ViewCube />
-        {walking ? null : <NavControls />}
+        {walking || height < FLAT ? null : <NavControls compact={height < LOW} />}
       </div>
-      {walking ? null : <NavHints />}
+      {walking ? null : <NavHints under={under && Number(box?.width) < NARROW} />}
       {walking ? (
         <Suspense fallback={null}>
           <WalkOverlay />
@@ -59,7 +97,7 @@ export default function View3dOverlay() {
       <div
         className={cx(
           "absolute inset-x-0 bottom-2 flex flex-col items-center gap-1 px-2",
-          panel !== null && (wide ? "lg:ps-[27rem]" : "lg:ps-[21rem]"),
+          panel !== null && box === undefined && (wide ? "lg:ps-[27rem]" : "lg:ps-[21rem]"),
         )}
       >
         {approximate ? (

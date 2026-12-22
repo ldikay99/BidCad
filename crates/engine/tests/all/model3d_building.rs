@@ -345,6 +345,48 @@ fn the_view_says_what_to_show() {
 }
 
 #[test]
+fn the_plan_and_the_3d_view_side_by_side() {
+    let mut r = Rig::new();
+    r.make("box", json!({ "at": [0, 0], "size": [2000, 2000, 2000] }));
+    let steps = r.0.state().unwrap().undo.len();
+    let is = |v: &serde_json::Value, on: bool, split: bool| assert_eq!((v["on"].clone(), v["split"].clone()), (json!(on), json!(split)), "{v}");
+    // How they share the canvas can be said before anything is split.
+    let v = r.run("view3d.split", json!({ "ratio": 0.3, "swap": true, "direction": "rows" }));
+    is(&v, false, false);
+    assert_eq!(
+        (v["ratio"].clone(), v["swap"].clone(), v["direction"].clone(), v["active"].clone()),
+        (json!(0.3), json!(true), json!("rows"), json!("plan"))
+    );
+    // The first time everything shows, as with the 3D view alone.
+    let v = r.run("view3d.split", json!({}));
+    is(&v, true, true);
+    assert_eq!((v["ratio"].clone(), v["swap"].clone()), (json!(0.3), json!(true)));
+    near(serde_json::from_value(v["target"].clone()).unwrap(), (1.0, 1.0, 1.0));
+    // Other commands of the 3D view leave it as it is; so does a change of the shares.
+    is(&r.run("view3d.standard", json!({ "view": "front" })), true, true);
+    is(&r.run("view3d.split", json!({ "ratio": 5e-3, "active": "model" })), true, true);
+    assert_eq!(r.0.split_view.ratio, 0.1, "never nothing");
+    assert_eq!(r.0.split_view.active, "model");
+    // 2D or 3D alone, or the same command again, end it.
+    is(&r.run("view3d", json!({ "on": true })), true, false);
+    is(&r.run("view3d.split", json!({ "on": true })), true, true);
+    is(&r.run("view3d", json!({ "on": false })), false, false);
+    is(&r.run("view3d.split", json!({ "on": false })), false, false);
+    is(&r.run("view3d.split", json!({})), true, true);
+    is(&r.run("view3d.split", json!({})), false, false);
+    for bad in [json!({ "ratio": 2 }), json!({ "direction": "diagonal" }), json!({ "active": 3 }), json!({ "on": "maybe" })] {
+        r.refused("view3d.split", bad);
+    }
+    assert_eq!(r.0.state().unwrap().undo.len(), steps, "looking is not an edit");
+    // In the middle of a command.
+    r.line("line 0,0 'view3d.split y");
+    assert!(r.0.state().unwrap().view3d.split && r.0.prompting());
+    r.line("100,100");
+    r.0.cancel();
+    assert_eq!(r.0.state().unwrap().undo.len(), steps + 1, "{:?}", r.0.log);
+}
+
+#[test]
 fn the_scene_report_counts_and_names_problems() {
     let mut r = Rig::new();
     let h = r.make("box", json!({ "at": [0, 0], "size": [1, 1, 1] }));

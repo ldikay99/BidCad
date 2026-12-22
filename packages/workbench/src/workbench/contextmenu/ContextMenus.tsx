@@ -11,7 +11,7 @@ import {
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useUiStore } from "../../state/ui.ts";
 import { preloadAllowed, preloadable, preloadWhenIdle } from "../dialogs/preload.ts";
-import { is3d } from "../three/actions.ts";
+import { halfAt, shownSplit } from "../three/split.ts";
 import { classifyTarget, isEditable } from "./classify.ts";
 import type { ContextTarget } from "./model.ts";
 import { RenameLayoutDialog } from "./RenameLayoutDialog.tsx";
@@ -40,6 +40,13 @@ export function ContextMenus({ children }: { children: ReactElement }) {
   const rootRef = useRef<HTMLElement | null>(null);
   /** The `contextmenu` event this component sends itself is being handled (see `showMenuAt`). */
   const resending = useRef(false);
+  const place = useRef({ x: 0, y: 0 });
+
+  /** The view of the canvas at a point of the screen. */
+  const halfUnder = ({ x, y }: { x: number; y: number }) => {
+    const box = rootRef.current?.querySelector("#bc-canvas")?.getBoundingClientRect();
+    return halfAt(session.store.getState(), x - (box?.left ?? 0), y - (box?.top ?? 0));
+  };
 
   /**
    * Opens the menu at a point of the screen. The canvas cancels the system's `contextmenu` event (it has
@@ -47,6 +54,7 @@ export function ContextMenus({ children }: { children: ReactElement }) {
    * cancelled event; so the menu is opened with a new event sent to the workbench's root element.
    */
   const showMenuAt = (x: number, y: number) => {
+    place.current = { x, y };
     resending.current = true;
     try {
       rootRef.current?.dispatchEvent(
@@ -80,7 +88,8 @@ export function ContextMenus({ children }: { children: ReactElement }) {
     if (event.button !== 2 || !(event.target instanceof Element)) return;
     if (!event.target.closest('[data-testid="canvas-host"]')) return;
     rootRef.current = event.currentTarget;
-    if (tracker.press(event, is3d(session.store.getState())) === "swallow") event.stopPropagation();
+    const half = halfUnder({ x: event.clientX, y: event.clientY });
+    if (tracker.press(event, half === "model") === "swallow") event.stopPropagation();
   };
 
   const handleContextMenu = (event: MouseEvent<HTMLElement>) => {
@@ -88,23 +97,24 @@ export function ContextMenus({ children }: { children: ReactElement }) {
     void MenuBody.preload();
     if (resending.current) {
       // The event sent by `showMenuAt`: it is for the canvas, and the menu primitive may take it.
-      setTarget({ kind: "canvas" });
+      const both = shownSplit(session.store.getState()) !== null;
+      setTarget(both ? { kind: "canvas", half: halfUnder(place.current) } : { kind: "canvas" });
       return;
     }
     const element = event.target;
-    const place = element instanceof Element ? classifyTarget(element) : null;
+    const where = element instanceof Element ? classifyTarget(element) : null;
     // Text fields keep the browser's own menu (cut, copy, paste, spelling); the command line has its own.
-    if (element instanceof Element && isEditable(element) && place?.kind !== "commandLine") {
+    if (element instanceof Element && isEditable(element) && where?.kind !== "commandLine") {
       event.stopPropagation();
       return;
     }
-    if (place === null || place.kind === "canvas") {
+    if (where === null || where.kind === "canvas") {
       event.preventDefault();
       event.stopPropagation();
-      if (place !== null && tracker.menu() === "open") showMenuAt(event.clientX, event.clientY);
+      if (where !== null && tracker.menu() === "open") showMenuAt(event.clientX, event.clientY);
       return;
     }
-    setTarget(place);
+    setTarget(where);
   };
 
   const focusProperties = () => {

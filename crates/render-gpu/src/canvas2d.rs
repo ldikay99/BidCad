@@ -374,6 +374,36 @@ mod web {
             Ok(Canvas2d { ctx, canvas: canvas.clone(), layers, pieces: HashMap::new(), drawing: HashMap::new(), info })
         }
 
+        /// A canvas of its own for a half of a divided one (`width` x `height` device pixels).
+        pub fn half(width: u32, height: u32) -> Result<Canvas2d, RenderError> {
+            let c = OffscreenCanvas::new(width.max(1), height.max(1)).map_err(|e| RenderError::Surface(format!("2D canvas: {e:?}")))?;
+            Canvas2d::new(&c)
+        }
+
+        /// Give it another size. False when it has it already: then its picture stays.
+        pub fn resize(&mut self, width: u32, height: u32) -> bool {
+            let (w, h) = (width.max(1), height.max(1));
+            let other = (self.canvas.width(), self.canvas.height()) != (w, h);
+            if other {
+                self.canvas.set_width(w);
+                self.canvas.set_height(h);
+            }
+            other
+        }
+
+        /// Put the halves of a divided canvas in their places (device pixels), `gap` between them.
+        pub fn compose(&mut self, halves: [(&Canvas2d, u32, u32); 2], gap: crate::Rgba) {
+            let ctx = &self.ctx;
+            if ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).is_err() {
+                return;
+            }
+            ctx.set_fill_style_str(&css(gap.premul()).unwrap_or_else(|| "rgb(0,0,0)".into()));
+            ctx.fill_rect(0.0, 0.0, f64::from(self.canvas.width()), f64::from(self.canvas.height()));
+            for (h, x, y) in halves {
+                let _ = ctx.draw_image_with_offscreen_canvas(&h.canvas, f64::from(x), f64::from(y));
+            }
+        }
+
         /// Draw the prepared `scene` (building the paths of what it changed).
         pub fn render(&mut self, scene: &mut Scene, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
             let t0 = clock();

@@ -33,6 +33,13 @@ describe("Splitter", () => {
     expect(current()).toBe(200);
   });
 
+  it("goes back with a double click when it can", async () => {
+    let times = 0;
+    render(<Harness onReset={() => (times += 1)} />);
+    await userEvent.dblClick(screen.getByRole("separator", { name: "Resize panel" }));
+    expect(times).toBe(1);
+  });
+
   it("resizes with the arrow keys, Shift for big steps, Home and End", async () => {
     render(<Harness />);
     await userEvent.tab();

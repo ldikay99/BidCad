@@ -40,6 +40,16 @@ export const LAYOUT_LIMITS = {
 
 export type LayoutKey = keyof typeof LAYOUT_LIMITS;
 
+/** The plan and the 3D view side by side: the share of the plan, its side, and whether both were open. */
+export interface SplitPrefs {
+  ratio: number;
+  swap: boolean;
+  open: boolean;
+}
+
+/** The smallest and the largest share of the plan the engine takes. */
+const SPLIT_RATIO = { min: 0.1, max: 0.9 } as const;
+
 interface UiData {
   theme: ThemePreference;
   language: LanguagePreference;
@@ -49,6 +59,7 @@ interface UiData {
   rightClick: RightClickMode;
   rightClickDelay: number;
   uiScale: UiScale;
+  split: SplitPrefs;
 }
 
 export interface UiState extends UiData {
@@ -69,6 +80,7 @@ export const UI_DEFAULTS: UiData = {
   rightClick: "timed",
   rightClickDelay: RIGHT_CLICK_DELAY.initial,
   uiScale: "100",
+  split: { ratio: 0.5, swap: false, open: false },
 };
 
 export function clampRightClickDelay(value: number): number {
@@ -124,6 +136,17 @@ export function sanitize(persisted: unknown): Partial<UiData> {
   if (UI_SCALES.some((scale) => scale === data.uiScale)) out.uiScale = data.uiScale as UiScale;
   if (typeof data.rightClickDelay === "number")
     out.rightClickDelay = clampRightClickDelay(data.rightClickDelay);
+  if (typeof data.split === "object" && data.split !== null) {
+    const { ratio, swap, open } = data.split as Record<string, unknown>;
+    out.split = {
+      ratio:
+        typeof ratio === "number" && Number.isFinite(ratio)
+          ? Math.min(SPLIT_RATIO.max, Math.max(SPLIT_RATIO.min, ratio))
+          : UI_DEFAULTS.split.ratio,
+      swap: swap === true,
+      open: open === true,
+    };
+  }
   return out;
 }
 
@@ -166,6 +189,7 @@ export function createUiStore(initial: UiInitial = {}) {
           rightClick: state.rightClick,
           rightClickDelay: state.rightClickDelay,
           uiScale: state.uiScale,
+          split: state.split,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
         migrate: (persisted, version) => {

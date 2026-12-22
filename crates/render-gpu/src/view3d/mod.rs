@@ -8,7 +8,7 @@
 //! view.resize(canvas);                       // CSS size and pixel ratio, as the 2D scene
 //! view.set_scene(scene);                     // Arc<bidcad_scene::Scene>; the first one is fitted
 //! if let Some(hit) = view.pick(cursor) { view.camera_mut().orbit(dx, dy, Some(hit.point)) }
-//! if view.needs_redraw() { let stats = view.draw(&mut gpu, now_ms)?; }
+//! if view.needs_redraw() { let stats = view.draw(&mut gpu, None, now_ms)?; }
 //! ```
 //!
 //! - Pixels are CSS pixels from the canvas's top left; angles radians; lengths metres, +Z up.
@@ -43,7 +43,7 @@ pub use over::{MAX_OVER_LINES, Over3d};
 pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};
 
 use crate::RenderError;
-use crate::gpu::{Gpu, Presented};
+use crate::gpu::{Gpu, Part, Presented};
 use crate::theme::{Rgba, Theme};
 use crate::view::Canvas;
 
@@ -641,22 +641,33 @@ impl View3d {
         (self.dirty, self.waiting, self.drawn) = (false, false, Some(self.camera.clone()));
     }
 
-    /// Draw into the canvas and present. `now` is the host's clock (moves transitions on).
+    /// Draw into the canvas and present, or into a part of it for the next [`Gpu::compose`]. `now` is the host's clock (moves transitions on).
     /// [`RenderError::Lost`] means the device is gone: reconnect as for the 2D view, then draw
     /// again.
-    pub fn draw(&mut self, gpu: &mut Gpu, now: f64) -> Result<Stats3d, RenderError> {
+    pub fn draw(&mut self, gpu: &mut Gpu, part: Option<Part>, now: f64) -> Result<Stats3d, RenderError> {
         self.camera.tick(now);
         // Until a frame is presented (no texture this time, a lost device) one is still due.
         self.dirty = true;
-        let Some((texture, suboptimal)) = gpu.acquire()? else { return Ok(Stats3d::default()) };
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (view, screen) = match part {
+            Some(p) => match gpu.half_view(p)? {
+                Some(v) => (v, None),
+                None => return Ok(Stats3d::default()),
+            },
+            None => match gpu.acquire()? {
+                Some((t, suboptimal)) => (t.texture.create_view(&wgpu::TextureViewDescriptor::default()), Some((t, suboptimal))),
+                None => return Ok(Stats3d::default()),
+            },
+        };
         let over = self.over_meshes();
         let marks = over.iter().any(|m| !m.is_empty());
-        if marks {
-            gpu.upload_over(&over, self.camera.canvas().dpr);
+        if marks && let Some(size) = gpu.target(part, &view, false).map(|t| t.size) {
+            gpu.upload_over(&over, self.camera.canvas().dpr, size);
         }
-        let mut stats = self.draw_to(&gpu.target(&view, marks));
-        gpu.present(texture, suboptimal);
+        let Some(target) = gpu.target(part, &view, marks) else { return Ok(Stats3d::default()) };
+        let mut stats = self.draw_to(&target);
+        if let Some((texture, suboptimal)) = screen {
+            gpu.present(texture, suboptimal);
+        }
         stats.presented = Presented::Frame;
         Ok(stats)
     }

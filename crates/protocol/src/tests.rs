@@ -49,13 +49,14 @@ fn samples() -> Vec<Request> {
             code: "Escape".into(),
             modifiers: Modifiers::default(),
             repeat: false,
+            half: None,
         }),
         Request::InputResize(ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }),
         Request::ViewGet,
         Request::ViewSet(ViewSetParams { center: Point::new(0.0, 0.0), height: 10.0 }),
         Request::ViewZoomExtents,
-        Request::ViewZoom(ViewZoomParams { factor: 2.0, about: None }),
-        Request::ViewPan(ViewPanParams { dx: 5.0, dy: -5.0 }),
+        Request::ViewZoom(ViewZoomParams { factor: 2.0, about: None, half: None }),
+        Request::ViewPan(ViewPanParams { dx: 5.0, dy: -5.0, half: None }),
         Request::SelectionGet,
         Request::SelectionSet(HandlesParams { handles: vec!["1F".into()] }),
         Request::SelectionLasso(LassoParams { points: vec![Point::new(1.0, 2.0), Point::new(5.0, 2.0)], crossing: true, shift: false }),
@@ -303,4 +304,25 @@ fn new_cursor_and_delta_fields_are_optional_on_the_wire() {
     assert!(v.get("view").is_none() && v.get("cycling").is_none(), "{v}");
     let p: LassoParams = serde_json::from_value(json!({"points": []})).unwrap();
     assert!(p.points.is_empty() && !p.crossing && !p.shift);
+}
+
+#[test]
+fn the_plan_and_the_3d_view_side_by_side_are_told_only_when_they_are() {
+    let mut info = View3dInfo::default();
+    assert!(serde_json::to_value(&info).unwrap().get("split").is_none());
+    info.split = Some(Split3dInfo {
+        shown: true,
+        model: CanvasRect { x: 403.0, y: 0.0, width: 397.0, height: 600.0 },
+        direction: SplitDirection::Rows,
+        active: Half3d::Model,
+        ..Split3dInfo::default()
+    });
+    let v = serde_json::to_value(&info).unwrap();
+    assert_eq!((&v["split"]["active"], &v["split"]["direction"], &v["split"]["model"]["x"]), (&json!("model"), &json!("rows"), &json!(403.0)));
+    assert_eq!(serde_json::from_value::<View3dInfo>(v).unwrap(), info);
+    // Requests of a client that knows nothing about it mean the view in use.
+    let q: ViewPanParams = serde_json::from_value(json!({"dx": 1, "dy": 2})).unwrap();
+    assert_eq!(q.half, None);
+    let q: ViewZoomParams = serde_json::from_value(json!({"factor": 2, "half": "model"})).unwrap();
+    assert_eq!(q.half, Some(Half3d::Model));
 }

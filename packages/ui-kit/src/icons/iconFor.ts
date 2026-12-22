@@ -191,6 +191,7 @@ const ALIASES: Readonly<Record<string, IconName>> = {
   "model3d-fromplan": "from-plan",
   "model3d-views": "view-2d",
   view3d: "cube",
+  "view3d-split": "view-split",
   "view3d-style": "view-style",
   "view3d-standard": "cube",
   "view3d-fit": "view-fit",

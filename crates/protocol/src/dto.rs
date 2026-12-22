@@ -43,12 +43,20 @@ pub struct View {
     pub center: Point,
     /// Visible height in drawing units.
     pub height: f64,
-    /// Canvas size in CSS pixels.
+    /// Size in CSS pixels of the canvas, or of the plan's half beside the 3D view.
     pub viewport_width: f64,
     pub viewport_height: f64,
     pub dpr: f64,
     /// Drawing units per CSS pixel.
     pub pixel_size: f64,
+    /// Where the plan's half begins on the canvas; none: at its top left corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<Point>,
+    /// The canvas is too small to show the plan and the 3D view side by side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub narrow: bool,
 }
 
 /// A colour as a drawing stores it.

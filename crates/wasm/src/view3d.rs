@@ -158,7 +158,8 @@ impl Default for Host3d {
     }
 }
 
-/// Whether the canvas shows the active drawing in 3D: a layout always shows its sheet.
+/// Whether the active drawing shows in 3D, on all of the canvas or beside the plan
+/// ([`crate::split`]): a layout always shows its sheet.
 pub(crate) fn showing(s: &Session) -> bool {
     s.state().is_ok_and(|st| st.view3d.on) && s.layout_space() == Space::Model
 }
@@ -257,7 +258,11 @@ impl Host3d {
     /// Put the camera where the person moved it into the engine's state.
     pub fn store(&mut self, s: &mut Session) {
         let pose = self.view.camera().pose();
-        if self.view.camera().moving() || self.stored == Some(pose) {
+        // What was asked for can be where the camera is already: then it is done, too.
+        let reached = |st: &bidcad_engine::DocState| {
+            st.view3d.fit.is_some() && self.shown.as_ref().is_some_and(|k| k.uid == st.uid && k.revision == st.view3d.revision)
+        };
+        if self.view.camera().moving() || (self.stored == Some(pose) && !s.state().is_ok_and(reached)) {
             return;
         }
         // A canvas without a size cannot fit anything yet: keep what was asked for.
@@ -345,6 +350,36 @@ impl Host3d {
 
     pub fn resize(&mut self, width: f64, height: f64, dpr: f64) {
         self.view.resize(Canvas::new(width, height, dpr));
+    }
+
+    /// Nobody holds a key for the 3D view any more. Who walks stays where they are.
+    pub fn let_go_of_keys(&mut self) {
+        (self.keys, self.held, self.running) = (0, 0, false);
+    }
+
+    /// The camera `k` times farther from what it looks at, in the view and in the engine's state.
+    pub fn look_from(&mut self, s: &mut Session, k: f64) {
+        let Ok(st) = s.state_mut() else { return };
+        if !(k.is_finite() && k > 0.0) || k == 1.0 {
+            return;
+        }
+        st.view3d.distance *= k;
+        // A drawing or a view that is not shown yet comes from the state.
+        if self.shown.as_ref().is_some_and(|w| w.uid == st.uid && w.revision == st.view3d.revision) {
+            let pose = pose_of(&st.view3d);
+            self.view.camera_mut().set_pose(pose);
+            self.stored = Some(self.view.camera().pose());
+        }
+    }
+
+    /// How much farther away it takes to see on the canvas as it is what showed on one of `whole`
+    /// CSS pixels.
+    pub fn farther(&self, whole: (f64, f64)) -> f64 {
+        let (mut c, now) = (self.view.camera().clone(), self.view.camera().canvas());
+        let new = c.half_tangents();
+        c.resize(Canvas::new(whole.0, whole.1, now.dpr));
+        let old = c.half_tangents();
+        (old.0 / new.0).max(old.1 / new.1).max(1.0)
     }
 
     /// The drawing shown.
@@ -561,7 +596,8 @@ impl Host3d {
     }
 
     /// One animation frame.
-    pub fn frame<R: Renderer>(&mut self, s: &mut Session, r: &mut R, now: f64) {
+    /// `beside`: the plan is on the canvas too, and nobody working in it waits for this.
+    pub fn frame<R: Renderer>(&mut self, s: &mut Session, r: &mut R, now: f64, beside: bool) {
         let opens = !self.active;
         if opens {
             self.active = true;
@@ -580,7 +616,7 @@ impl Host3d {
         self.clock = now;
         // Whoever moves the camera wants to see it move, and uploading takes its share.
         let moving = self.input.drag.is_some() || pressed || self.view.camera().moving();
-        let slice = if moving || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
+        let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
@@ -618,7 +654,7 @@ impl Host3d {
         // Images when there is nothing more urgent.
         let idle = !self.making.building() && !self.view.needs_redraw() && self.input.drag.is_none() && !pressed;
         if idle && self.making.wants_images() && r.textures() {
-            self.making.make_images(&mut self.view, SLICE_MS);
+            self.making.make_images(&mut self.view, if beside { SHARED_MS } else { SLICE_MS });
         }
         self.stats.waiting = self.uploads.saturating_add(self.making.left(&self.view));
         self.say(r.textures());
@@ -665,8 +701,8 @@ impl Host3d {
         }
     }
 
-    pub fn wants_frame<R: Renderer>(&self, s: &Session, r: &R) -> bool {
-        if r.wants_poll() || self.unsent(s, r) {
+    pub fn wants_frame<R: Renderer>(&self, s: &Session, r: &R, how: (bool, Option<p::Split3dInfo>)) -> bool {
+        if r.wants_poll() || self.unsent(s, r, how) {
             return true;
         }
         let Ok(st) = s.state() else { return false };
@@ -679,8 +715,8 @@ impl Host3d {
             || self.keys != 0
     }
 
-    fn unsent<R: Renderer>(&self, s: &Session, r: &R) -> bool {
-        self.sent_camera != Some(self.camera()) || self.sent_info.as_ref() != Some(&self.info(s, r))
+    fn unsent<R: Renderer>(&self, s: &Session, r: &R, (on, split): (bool, Option<p::Split3dInfo>)) -> bool {
+        self.sent_camera != Some(self.camera()) || self.sent_info.as_ref() != Some(&self.info(s, r, on, split))
     }
 
     /// The camera when it moved since the last call.
@@ -690,10 +726,10 @@ impl Host3d {
     }
 
     /// The view's state when it changed since the last call.
-    pub fn take_info<R: Renderer>(&mut self, s: &Session, r: &R) -> Option<p::View3dInfo> {
-        let i = self.info(s, r);
+    pub fn take_info<R: Renderer>(&mut self, s: &Session, r: &R, on: bool, split: Option<p::Split3dInfo>) -> Option<p::View3dInfo> {
+        let i = self.info(s, r, on, split);
         // Nobody has seen the 3D view of this session yet.
-        if self.sent_info.is_none() && !i.on {
+        if self.sent_info.is_none() && !i.on && i.split.is_none() {
             return None;
         }
         if self.sent_info.as_ref() == Some(&i) {
@@ -726,14 +762,15 @@ impl Host3d {
         }
     }
 
-    pub fn info<R: Renderer>(&self, s: &Session, r: &R) -> p::View3dInfo {
-        let on = showing(s);
+    /// `on`: it is on the canvas; `split`: beside the plan.
+    pub fn info<R: Renderer>(&self, s: &Session, r: &R, on: bool, split: Option<p::Split3dInfo>) -> p::View3dInfo {
         let Ok(st) = s.state() else { return p::View3dInfo::default() };
         let (style, level) = (style_of(st.view3d.style).1, level(&st.doc));
         if self.shown.as_ref().is_none_or(|k| k.uid != st.uid) {
             let metres_per_unit = bidcad_scene::metres_per_unit(&st.doc);
             return p::View3dInfo {
                 on,
+                split,
                 style,
                 level,
                 metres_per_unit,
@@ -749,6 +786,7 @@ impl Host3d {
         let scene = self.view.scene();
         p::View3dInfo {
             on,
+            split,
             style,
             walking: self.walking,
             building: self.making.building(),
@@ -845,4 +883,4 @@ fn narrow(c: &mut bidcad_scene::SceneCamera, shape: Option<f64>, view: f64) {
 
 #[cfg(test)]
 #[path = "view3d_tests.rs"]
-mod tests;
+pub(crate) mod tests;

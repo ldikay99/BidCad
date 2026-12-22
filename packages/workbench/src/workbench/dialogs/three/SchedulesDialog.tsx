@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { show3d } from "../../three/actions.ts";
+import { shownSplit } from "../../three/split.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
 import { useEngineLoad } from "../common/useEngineLoad.ts";
 import {
@@ -86,7 +87,7 @@ export function SchedulesDialog({ onClose }: { onClose: () => void }) {
   const insert = async () => {
     onClose();
     // The table goes on the drawing: the person clicks where.
-    await show3d(session, false);
+    if (shownSplit(session.store.getState()) === null) await show3d(session, false);
     await session.startCommand("model3d.schedule");
     await session.submit(kind);
   };

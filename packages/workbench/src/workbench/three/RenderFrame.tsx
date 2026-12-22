@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEngineSession } from "../../engine/index.ts";
 import { tallerThanView } from "./renderFormats.ts";
 import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
+import { useHalfBox } from "./split.ts";
 
 /**
  * The part of the 3D view the picture will hold, over the canvas while the Render palette is open: the
@@ -16,6 +17,7 @@ export default function RenderFrame({ shown }: { shown: boolean }) {
   const session = useEngineSession();
   const prefs = renderPrefsOf(session);
   const layer = useRef<HTMLDivElement>(null);
+  const box = useHalfBox("model");
   useEffect(() => {
     const node = layer.current;
     if (node === null) return;
@@ -47,6 +49,7 @@ export default function RenderFrame({ shown }: { shown: boolean }) {
       aria-hidden="true"
       data-testid="render-frame-layer"
       className="pointer-events-none absolute inset-0 overflow-hidden"
+      style={box}
     >
       {shown && current ? (
         <>

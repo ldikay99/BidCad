@@ -20,6 +20,9 @@ use crate::view::{Stencil, UNIFORM_SIZE};
 /// The WGSL module (the same text the shader-validation test checks).
 pub const SHADER: &str = include_str!("shader.wgsl");
 
+/// The module that puts the halves of a divided canvas together.
+pub const COMPOSE_SHADER: &str = include_str!("compose.wgsl");
+
 /// The depth/stencil format (stencil clipping of layout viewports; the depth aspect is unused).
 /// Supported for render attachments on WebGPU and WebGL2.
 pub const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
@@ -174,6 +177,37 @@ pub enum Presented {
     Skipped,
 }
 
+/// One of the two pictures of a divided canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Plan,
+    Model,
+}
+
+/// What a picture is drawn with besides its colours: the multisample target (when multisampling)
+/// and the stencil.
+struct Attachments {
+    size: (u32, u32),
+    msaa: Option<wgpu::TextureView>,
+    stencil: wgpu::TextureView,
+}
+
+/// A picture of a divided canvas, kept until its part changes.
+struct Half {
+    /// Its left top corner on the canvas, device pixels.
+    at: (u32, u32),
+    color: wgpu::TextureView,
+    with: Attachments,
+    bind_group: wgpu::BindGroup,
+    drawn: bool,
+}
+
+/// Copies the halves to the canvas.
+struct Compose {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
 /// A connected GPU drawing into the canvas.
 pub struct Gpu {
     device: wgpu::Device,
@@ -183,8 +217,11 @@ pub struct Gpu {
     pub info: GpuInfo,
     pub faults: Arc<GpuFaults>,
     samples: u32,
-    msaa: Option<wgpu::TextureView>,
-    stencil: wgpu::TextureView,
+    /// For pictures of the whole canvas; none while it is divided.
+    whole: Option<Attachments>,
+    /// The plan and the 3D view, while the canvas is divided.
+    halves: Option<[Half; 2]>,
+    compose: Compose,
     off: Pipelines,
     inside: Pipelines,
     mask: wgpu::RenderPipeline,
@@ -423,7 +460,8 @@ impl Gpu {
             .collect();
         let max_buffer = device.limits().max_buffer_size;
         let info = GpuInfo { backend, adapter: adapter.get_info().name, format: format!("{format:?}"), samples };
-        let (msaa_view, stencil_view) = attachments(&device, &config, samples);
+        let whole = Some(attachments(&device, config.format, (config.width, config.height), samples));
+        let compose = Compose::new(&device, format);
         log::info!("GPU: {backend} on {:?}, {:?}, {samples}x samples", info.adapter, format);
         Ok(Gpu {
             device,
@@ -433,8 +471,9 @@ impl Gpu {
             info,
             faults,
             samples,
-            msaa: msaa_view,
-            stencil: stencil_view,
+            whole,
+            halves: None,
+            compose,
             off,
             inside,
             mask,
@@ -471,9 +510,125 @@ impl Gpu {
 
     fn reconfigure(&mut self) {
         self.surface.configure(&self.device, &self.config);
-        let (m, s) = attachments(&self.device, &self.config, self.samples);
-        self.msaa = m;
-        self.stencil = s;
+        let size = (self.config.width, self.config.height);
+        if self.halves.is_none() && self.whole.as_ref().is_none_or(|w| w.size != size) {
+            self.whole = Some(attachments(&self.device, self.config.format, size, self.samples));
+        }
+    }
+
+    /// Divide the canvas into the plan's and the 3D view's rectangles (`x, y, width, height` in
+    /// device pixels), or give it back to one picture. Returns which of the two pictures have to be
+    /// drawn again: moving a half keeps its picture.
+    pub fn divide(&mut self, rects: Option<[[u32; 4]; 2]>) -> [bool; 2] {
+        let Some(rects) = rects else {
+            if self.halves.take().is_none() {
+                return [false; 2];
+            }
+            self.whole = Some(attachments(&self.device, self.config.format, (self.config.width, self.config.height), self.samples));
+            return [true; 2];
+        };
+        self.whole = None;
+        let mut old: [Option<Half>; 2] = match self.halves.take() {
+            Some([a, b]) => [Some(a), Some(b)],
+            None => [None, None],
+        };
+        let mut fresh = [false; 2];
+        let mut half = |i: usize| {
+            let [x, y, w, h] = rects.get(i).copied().unwrap_or([0, 0, 1, 1]);
+            let size = (w.clamp(1, self.max_side), h.clamp(1, self.max_side));
+            let kept = old.get_mut(i).and_then(Option::take).filter(|o| o.with.size == size);
+            if let Some(f) = fresh.get_mut(i) {
+                *f = kept.is_none();
+            }
+            match kept {
+                Some(k) => Half { at: (x, y), ..k },
+                None => self.half((x, y), size),
+            }
+        };
+        let halves = [half(0), half(1)];
+        self.halves = Some(halves);
+        fresh
+    }
+
+    fn half(&self, at: (u32, u32), size: (u32, u32)) -> Half {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bidcad_half"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let color = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bidcad_half"),
+            layout: &self.compose.layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&color) }],
+        });
+        Half { at, color, with: attachments(&self.device, self.config.format, size, self.samples), bind_group, drawn: false }
+    }
+
+    fn part(&self, part: Part) -> Option<&Half> {
+        self.halves.as_ref().and_then(|h| h.get(part as usize))
+    }
+
+    /// The colours of a half, to draw into; it counts as drawn from now on.
+    pub(crate) fn half_view(&mut self, part: Part) -> Result<Option<wgpu::TextureView>, RenderError> {
+        if self.faults.is_lost() {
+            return Err(RenderError::Lost);
+        }
+        Ok(self.halves.as_mut().and_then(|h| h.get_mut(part as usize)).map(|h| {
+            h.drawn = true;
+            h.color.clone()
+        }))
+    }
+
+    /// Put the halves on the canvas, `gap` between them (and where one has no picture yet).
+    pub fn compose(&mut self, gap: crate::Rgba) -> Result<Presented, RenderError> {
+        let Some((texture, suboptimal)) = self.acquire()? else { return Ok(Presented::Skipped) };
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bidcad_compose") });
+        {
+            let c = gap.to_f64();
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bidcad_compose"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.compose.pipeline);
+            let (tw, th) = (self.config.width, self.config.height);
+            for h in self.halves.iter().flatten().filter(|h| h.drawn) {
+                let ((x, y), (w, height)) = (h.at, h.with.size);
+                // The canvas may have shrunk already: its halves follow with the next message.
+                if x.saturating_add(w) > tw || y.saturating_add(height) > th {
+                    continue;
+                }
+                pass.set_viewport(x as f32, y as f32, w as f32, height as f32, 0.0, 1.0);
+                pass.set_bind_group(0, &h.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.present(texture, suboptimal);
+        Ok(Presented::Frame)
+    }
+
+    /// The size and the attachments of the picture of a part (none: the whole canvas).
+    fn picture(&self, part: Option<Part>) -> Option<&Attachments> {
+        match part {
+            Some(p) => self.part(p).map(|h| &h.with),
+            None => self.whole.as_ref(),
+        }
     }
 
     /// Simulate a device loss (test hook): destroy the device and report it lost, as the browser
@@ -589,8 +744,7 @@ impl Gpu {
 
     /// The marks over the 3D view, solid and dashed, into the layers the 2D overlays use (the 2D
     /// view writes those again for every frame of its own).
-    pub(crate) fn upload_over(&mut self, meshes: &[crate::MeshData; 2], dpr: f64) {
-        let size = (self.config.width, self.config.height);
+    pub(crate) fn upload_over(&mut self, meshes: &[crate::MeshData; 2], dpr: f64, size: (u32, u32)) {
         let screen = crate::ViewUniform::screen(size, dpr, self.linear_out());
         for ((i, mesh), dash) in OVER_LAYERS.into_iter().zip(meshes).zip([0.0, crate::view3d::DASH]) {
             let Some(layer) = self.layers.get_mut(i) else { continue };
@@ -612,8 +766,9 @@ impl Gpu {
     }
 
     /// Draw the marks of [`Gpu::upload_over`] over the picture so far and resolve it into `view`.
-    pub(crate) fn encode_over(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
-        let (target, resolve_target) = match &self.msaa {
+    pub(crate) fn encode_over(&self, part: Option<Part>, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let Some(with) = self.picture(part) else { return };
+        let (target, resolve_target) = match &with.msaa {
             Some(m) => (m, Some(view)),
             None => (view, None),
         };
@@ -629,7 +784,7 @@ impl Gpu {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.stencil,
+                view: &with.stencil,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
                 stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
             }),
@@ -641,25 +796,36 @@ impl Gpu {
         }
     }
 
-    /// The canvas as the 3D view's target; `view` is the texture to present. `over`: the marks
-    /// uploaded last are drawn over the model.
-    pub(crate) fn target<'a>(&'a self, view: &'a wgpu::TextureView, over: bool) -> crate::view3d::Target<'a> {
-        crate::view3d::Target {
+    /// The canvas (or a part of it) as the 3D view's target; `view` is the texture to draw into.
+    /// `over`: the marks uploaded last are drawn over the model.
+    pub(crate) fn target<'a>(&'a self, part: Option<Part>, view: &'a wgpu::TextureView, over: bool) -> Option<crate::view3d::Target<'a>> {
+        let with = self.picture(part)?;
+        Some(crate::view3d::Target {
             device: &self.device,
             queue: &self.queue,
             id: self.id,
             format: self.config.format,
             samples: self.samples,
-            size: (self.config.width, self.config.height),
+            size: with.size,
             view,
-            msaa: self.msaa.as_ref(),
-            over: over.then_some(self),
-        }
+            msaa: with.msaa.as_ref(),
+            over: over.then_some((self, part)),
+        })
     }
 
-    /// Draw the prepared `scene` (uploading what it changed) and present.
-    pub fn render(&mut self, scene: &mut Scene, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
-        let Some((texture, suboptimal)) = self.acquire()? else { return Ok(Presented::Skipped) };
+    /// Draw the prepared `scene` (uploading what it changed) and present, or draw it into a part of
+    /// the canvas for the next [`Gpu::compose`].
+    pub fn render(&mut self, scene: &mut Scene, part: Option<Part>, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
+        let (view, screen) = match part {
+            Some(p) => match self.half_view(p)? {
+                Some(v) => (v, None),
+                None => return Ok(Presented::Skipped),
+            },
+            None => match self.acquire()? {
+                Some((t, suboptimal)) => (t.texture.create_view(&wgpu::TextureViewDescriptor::default()), Some((t, suboptimal))),
+                None => return Ok(Presented::Skipped),
+            },
+        };
         let t0 = clock();
         let mut bytes = 0u64;
         for i in 0..LAYERS {
@@ -675,12 +841,12 @@ impl Gpu {
             }
         }
         let t1 = clock();
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let Some(with) = self.picture(part) else { return Ok(Presented::Skipped) };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bidcad_frame") });
         {
             let c = scene.clear.to_f64();
             let clear = wgpu::Color { r: c[0], g: c[1], b: c[2], a: 1.0 };
-            let (target, resolve) = match &self.msaa {
+            let (target, resolve) = match &with.msaa {
                 Some(m) => (m, Some(&view)),
                 None => (&view, None),
             };
@@ -696,7 +862,7 @@ impl Gpu {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.stencil,
+                    view: &with.stencil,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
                 }),
@@ -705,7 +871,7 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_stencil_reference(1);
-            let (tw, th) = (self.config.width, self.config.height);
+            let (tw, th) = with.size;
             for &i in &DRAW_ORDER {
                 let (Some(l), Some(d), Some(k)) = (self.layers.get(i), scene.draws.get(i), scene.keys.get(i)) else { continue };
                 if !d.visible || l.key.is_none() || l.key != *k {
@@ -736,7 +902,9 @@ impl Gpu {
             }
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        self.present(texture, suboptimal);
+        if let Some((texture, suboptimal)) = screen {
+            self.present(texture, suboptimal);
+        }
         let t2 = clock();
         scene.stats.upload_ms = t1 - t0;
         scene.stats.encode_ms = t2 - t1;
@@ -745,14 +913,14 @@ impl Gpu {
     }
 }
 
-/// The multisample colour target (when `samples > 1`) and the stencil target.
-fn attachments(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, samples: u32) -> (Option<wgpu::TextureView>, wgpu::TextureView) {
-    let size = wgpu::Extent3d { width: config.width.max(1), height: config.height.max(1), depth_or_array_layers: 1 };
+/// The multisample colour target (when `samples > 1`) and the stencil target of a picture.
+fn attachments(device: &wgpu::Device, color: wgpu::TextureFormat, size: (u32, u32), samples: u32) -> Attachments {
+    let extent = wgpu::Extent3d { width: size.0.max(1), height: size.1.max(1), depth_or_array_layers: 1 };
     let tex = |label: &str, format: wgpu::TextureFormat| {
         device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size,
+                size: extent,
                 mip_level_count: 1,
                 sample_count: samples,
                 dimension: wgpu::TextureDimension::D2,
@@ -762,8 +930,52 @@ fn attachments(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, sampl
             })
             .create_view(&wgpu::TextureViewDescriptor::default())
     };
-    let msaa = (samples > 1).then(|| tex("bidcad_msaa", config.format));
-    (msaa, tex("bidcad_stencil", STENCIL_FORMAT))
+    let msaa = (samples > 1).then(|| tex("bidcad_msaa", color));
+    Attachments { size, msaa, stencil: tex("bidcad_stencil", STENCIL_FORMAT) }
+}
+
+impl Compose {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Compose {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bidcad_compose"),
+            source: wgpu::ShaderSource::Wgsl(COMPOSE_SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bidcad_compose"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bidcad_compose"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bidcad_compose"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_compose"), buffers: &[], compilation_options: Default::default() },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_compose"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Compose { pipeline, layout }
+    }
 }
 
 /// Put `data` into a stream's buffers: a dynamic stream rewrites its buffer while the data fits

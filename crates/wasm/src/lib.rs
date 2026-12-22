@@ -27,6 +27,7 @@ mod input3d;
 mod loading;
 pub mod render;
 mod scene3d;
+mod split;
 mod view3d;
 mod walk3d;
 

@@ -571,6 +571,33 @@ of it writing the scene as bytes.
 WebGL2 the first frame in 3D takes about half a second while the driver compiles the shaders. Exports to other
 3D programs still build the scene again and make all its images.
 
+### The plan and the 3D view side by side (December 2026)
+
+Both views share the canvas, the device, the scene and its meshes. Each half has a picture of its own that is
+drawn again only when something in it changed; one more pass puts the two pictures on the canvas
+(`crates/wasm/src/split.rs`, `crates/render-gpu`). An orbit therefore draws the 3D half and copies the plan,
+and a pointer over the plan leaves the 3D half as it is.
+
+Measured on the real page with the furnished house (219 3D objects), WebGPU on the graphics card, window of
+1440 x 900, headless browser, machine load about 5 on 8 cores. The split was measured after the single view in
+the same page.
+
+| | 3D view alone | Side by side |
+|---|---|---|
+| Orbit, frames per second, three strokes | 60.1, 60.4, 49.1 | 59.7, 60.2, 60.6 |
+| Orbit, worker time per frame, median of each stroke (ms) | 1.42, 1.41, 1.45 | 1.53, 1.44, 1.43 |
+| A wall moved in the plan until it stands moved in 3D, median of six (ms) | 46 | 42, both halves in one frame |
+| Entered again with the scene ready, until nothing is drawn any more, median of five (ms) | 36 | 182 |
+| Pointer over the plan, worker time per frame, median (ms) | | 0.73 |
+
+The browser holds the frame rate at 60 per second, so the worker time says more than the frames do; the time
+the graphics card itself needs was not measured. Entering the split takes longer because both halves change
+size and what each of them showed is brought into its half. The first entry makes the scene, which takes as
+long as for the single view: seconds, spread over slices (see above).
+
+Side by side and with nothing happening, nothing is drawn: 0 frames in 3 s after entering, after an orbit, after
+the wheel in either half and with the pointer resting over either (a small drawing of four walls).
+
 ### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |

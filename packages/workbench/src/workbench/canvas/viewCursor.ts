@@ -1,6 +1,6 @@
-import type { Tool3d } from "@bidcad/protocol";
+import type { Half3d, Tool3d } from "@bidcad/protocol";
 import type { EngineState } from "../../engine/index.ts";
-import { is3d } from "../three/actions.ts";
+import { halfAt } from "../three/split.ts";
 import { CLICK_SLOP } from "./gesture.ts";
 
 type Cursor = "none" | "grab" | "grabbing" | "move" | "zoom-in" | "crosshair";
@@ -15,10 +15,13 @@ const REST: Readonly<Record<Tool3d, Cursor>> = {
 /**
  * The pointer over the canvas. The renderer draws the crosshair where a click points at something (the
  * drawing, a command's prompt, the Select tool): there the pointer is hidden. In the 3D view the pointer
- * says what dragging does.
+ * says what dragging does. `over`: the view the pointer is in.
  */
-export function canvasCursor(state: Pick<EngineState, "view3d" | "activeDoc" | "running">): Cursor {
-  if (!is3d(state) || state.running !== null) return "none";
+export function canvasCursor(
+  state: Pick<EngineState, "view3d" | "activeDoc" | "running">,
+  over: Half3d,
+): Cursor {
+  if (over === "plan" || state.running !== null) return "none";
   if (state.view3d?.walking === true) return "grab";
   return REST[state.view3d?.tool ?? "turn"];
 }
@@ -47,7 +50,7 @@ export class DragCursor {
 
   down(e: PointerEvent): void {
     const state = this.#state();
-    if (this.#press !== null || !is3d(state)) return;
+    if (this.#press !== null || halfAt(state, e.offsetX, e.offsetY) === "plan") return;
     const cursor = dragCursor(state, e.button, e.shiftKey, e.ctrlKey);
     this.#press = { x: e.offsetX, y: e.offsetY, cursor };
   }

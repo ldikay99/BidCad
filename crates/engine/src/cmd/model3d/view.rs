@@ -18,8 +18,10 @@ use crate::{Result, Session};
 pub struct View3dState {
     /// Goes up with every change made by a command.
     pub revision: u64,
-    /// The 3D view is showing instead of the plan.
+    /// The 3D view is showing: instead of the plan, or beside it with `split`.
     pub on: bool,
+    /// The plan and the 3D view show side by side (never without `on`).
+    pub split: bool,
     /// One of [`STYLES`].
     pub style: &'static str,
     /// The point the view turns about, metres.
@@ -44,6 +46,7 @@ impl Default for View3dState {
         View3dState {
             revision: 0,
             on: false,
+            split: false,
             style: "shaded",
             target: Vec3::ZERO,
             distance: 20.0,
@@ -53,6 +56,35 @@ impl Default for View3dState {
             parallel: false,
             fit: None,
         }
+    }
+}
+
+/// Which way the plan and the 3D view lie when both show, by their JSON name: `auto` puts them side
+/// by side on a wide canvas and one above the other on a tall one.
+pub const DIRECTIONS: [&str; 3] = ["auto", "columns", "rows"];
+/// The halves, by their JSON name.
+pub const HALVES: [&str; 2] = ["plan", "model"];
+/// Smallest and largest share of the canvas the plan takes. Hosts also keep both halves usable.
+pub const SHARE: (f64, f64) = (0.1, 0.9);
+
+/// How the plan and the 3D view share the canvas. It belongs to the workspace, not to a drawing:
+/// hosts remember it. Which drawing shows both is [`View3dState::split`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitView {
+    /// The plan's share of the canvas.
+    pub ratio: f64,
+    /// The 3D view comes first (left or above).
+    pub swap: bool,
+    /// One of [`DIRECTIONS`].
+    pub direction: &'static str,
+    /// The half in use, one of [`HALVES`]: the keyboard and the view tools go to it.
+    pub active: &'static str,
+}
+
+impl Default for SplitView {
+    fn default() -> Self {
+        SplitView { ratio: 0.5, swap: false, direction: "auto", active: "plan" }
     }
 }
 
@@ -134,7 +166,8 @@ fn run_view(s: &mut Session, p: &Value) -> Result<Value> {
     let all = everything(s, None).filter(|_| on && first);
     let style = style_param("view3d", p, "style")?;
     update(s, |v| {
-        v.on = on;
+        // Asked for alone, plan or 3D: not side by side any more.
+        (v.on, v.split) = (on, false);
         if let Some(t) = style {
             v.style = t;
         }
@@ -143,6 +176,55 @@ fn run_view(s: &mut Session, p: &Value) -> Result<Value> {
             v.show(b);
         }
     })
+}
+
+/// Show the plan and the 3D view side by side, or change how they share the canvas.
+fn run_split(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "view3d.split";
+    let one = |key: &str, of: &'static [&'static str]| match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let t = v.as_str().unwrap_or_default().trim();
+            of.iter()
+                .find(|n| n.eq_ignore_ascii_case(t))
+                .copied()
+                .map(Some)
+                .ok_or_else(|| bad(cmd, format!("`{key}` must be one of: {}", of.join(", "))))
+        }
+    };
+    let ratio = num_opt(cmd, p, "ratio")?;
+    if ratio.is_some_and(|r| !(0.0..=1.0).contains(&r)) {
+        return Err(bad(cmd, "`ratio` is the share of the plan, from 0 to 1"));
+    }
+    let (direction, active) = (one("direction", &DIRECTIONS)?, one("active", &HALVES)?);
+    let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
+    let mut to = s.split_view;
+    to.ratio = ratio.map_or(to.ratio, |r| r.clamp(SHARE.0, SHARE.1));
+    to.swap = flag(cmd, p, "swap", to.swap)?;
+    to.direction = direction.unwrap_or(to.direction);
+    to.active = active.unwrap_or(to.active);
+    let now = s.state()?.view3d.split;
+    // Without `on`: the other way round, unless something else is asked for.
+    let only = !(given("ratio") || given("swap") || direction.is_some() || active.is_some());
+    let on = flag(cmd, p, "on", now != only)?;
+    let first = s.state()?.view3d.revision == 0;
+    let all = everything(s, None).filter(|_| on && first);
+    s.split_view = to;
+    let mut out = update(s, |v| {
+        if on {
+            (v.on, v.split) = (true, true);
+        } else if v.split {
+            // Back to the plan. Whoever wants the 3D view alone asks for it.
+            (v.on, v.split) = (false, false);
+        }
+        if let Some(b) = all {
+            v.show(b);
+        }
+    })?;
+    if let (Some(o), Ok(Value::Object(how))) = (out.as_object_mut(), serde_json::to_value(to)) {
+        o.extend(how);
+    }
+    Ok(out)
 }
 
 fn style_param(cmd: &str, p: &Value, key: &str) -> Result<Option<&'static str>> {
@@ -336,6 +418,7 @@ fn run_keep(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 const VIEW: Guide = guide("view3d", &[Q::YesNo { key: "on", msg: "Show the 3D view?", default: true }]);
+const SPLIT: Guide = guide("view3d.split", &[Q::YesNo { key: "on", msg: "Show the plan and the 3D view side by side?", default: true }]);
 const STYLE: Guide = guide(
     "view3d.style",
     &[Q::Choice {
@@ -389,9 +472,19 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("view3d", "3D View", run_view)
             .menu(&["View", "3D View", "Show or Hide"])
-            .params("{on? (else the other way round), style?} → the 3D view: {revision, on, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
+            .params("{on? (else the other way round), style?} → the 3D view: {revision, on, split, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
             .noundo()
             .interactive(|_| guide::run(&VIEW)),
+        CommandSpec::new("view3d.split", "Plan and 3D Side by Side", run_split)
+            .menu(&["View", "3D View", "Plan and 3D"])
+            .key("F4")
+            .alias(&["sidebyside", "split3d"])
+            .params(
+                "{on? (else the other way round, unless something else is given), ratio? (the plan's share, 0 to 1), swap? (3D first), direction?: auto|columns|rows, active?: plan|model (the half in use)} → the 3D view with {split, ratio, swap, direction, active}",
+            )
+            .noundo()
+            .transparent()
+            .interactive(|_| guide::run(&SPLIT)),
         CommandSpec::new("view3d.style", "3D View Style", run_style)
             .menu(&["View", "3D View", "Style"])
             .params("{style: shaded|shadedEdges|flat|white|hiddenLine|wireframe|xRay} → the 3D view")
@@ -414,7 +507,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo()
             .interactive(|_| guide::run(&CAMERA)),
         CommandSpec::new("view3d.get", "Get 3D View", |s, _| Ok(s.state()?.view3d.json()))
-            .params("{} → the 3D view: {revision, on, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
+            .params("{} → the 3D view: {revision, on, split, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
             .noundo(),
         CommandSpec::new("view3d.fromcamera", "Look Through Camera", run_through)
             .menu(&["View", "3D View", "Look Through Camera"])

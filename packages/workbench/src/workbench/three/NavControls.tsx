@@ -14,9 +14,11 @@ const CELL =
 /**
  * How large the controls are. They start large, with names and arrows; once the person has closed the card
  * that explains them they are small, until asked for otherwise. Remembered with the other onboarding.
+ * Where there is no room for the large ones (`compact`) they are small whatever was chosen.
  */
-export function NavControls() {
+export function NavControls({ compact = false }: { compact?: boolean }) {
   const onboarding = useOnboardingOptional();
+  if (compact) return <Controls small onSmall={null} />;
   return onboarding === null ? <Forgetful /> : <Remembered store={onboarding.store} />;
 }
 
@@ -34,7 +36,7 @@ function Forgetful() {
  * Moving in the 3D view with nothing but clicks or a finger: what dragging does (turn, slide, zoom or
  * select), arrows held to go on, closer and farther, everything, the selection, and going inside.
  */
-function Controls({ small, onSmall }: { small: boolean; onSmall: (small: boolean) => void }) {
+function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolean) => void) | null }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const tool = useEngineState((s) => s.view3d?.tool ?? "turn");
@@ -76,7 +78,7 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: (small: boolean
     session.three.setState({ help: !session.three.getState().help }),
   );
   const goInside = () => void view3dRequest(session, "view3d.walk", { on: true });
-  const size = (
+  const size = onSmall && (
     <button
       type="button"
       aria-expanded={!small}

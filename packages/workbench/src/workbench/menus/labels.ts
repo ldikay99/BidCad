@@ -8,6 +8,8 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
   return {
     "3D": t("3D"),
     "3D View": t("3D View"),
+    "Plan and 3D": t("Plan and 3D"),
+    "Plan and 3D Side by Side": t("Plan and 3D Side by Side"),
     "3D from Plan": t("3D from Plan"),
     "Update 3D from Plan": t("Update 3D from Plan"),
     "Keep 3D Up to Date": t("Keep 3D Up to Date"),

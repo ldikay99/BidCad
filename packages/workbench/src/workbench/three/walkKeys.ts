@@ -27,6 +27,7 @@ export interface WalkKey {
 
 const NONE: Modifiers = { shift: false, ctrl: false, alt: false, meta: false };
 
+/** A key for the 3D view, whichever half is in use when the plan is beside it. */
 export function sendKey(
   session: EngineSession,
   kind: "down" | "up",
@@ -34,7 +35,7 @@ export function sendKey(
   modifiers: Modifiers = NONE,
   repeat = false,
 ): void {
-  void session.send("input.key", { kind, key, code, modifiers, repeat });
+  void session.send("input.key", { kind, key, code, modifiers, repeat, half: "model" });
 }
 
 /**

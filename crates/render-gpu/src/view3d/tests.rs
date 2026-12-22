@@ -896,6 +896,24 @@ fn view3d_uniform_agrees_with_the_camera() {
     }
 }
 
+/// Seen from far away in a tall view the ground comes closer to the eye than the scene does: it must reach
+/// the lower edge of the picture all the same.
+#[test]
+fn view3d_ground_fills_the_picture_from_far_away() {
+    for (w, h) in [(420.0, 690.0), (850.0, 690.0), (390.0, 355.0)] {
+        let mut view = view_of(house(), w, h);
+        for distance in [20.0, 60.0, 300.0] {
+            let pose = Pose3d { distance, ..view.camera().pose() };
+            view.camera_mut().set_pose(pose);
+            let b = frame_bytes(&view, (w as u32, h as u32), false, None, false);
+            let near = f64::from(f32::from_le_bytes(b.as_chunks::<4>().0[11]));
+            let r = view.camera().ray_from([w / 2.0, h - 1.0], 0.0);
+            let ground = r.origin + r.dir * ((view.scene().settings.ground_level - r.origin.z) / r.dir.z);
+            assert!(near > 0.0 && near <= view.camera().depth(ground), "{w} x {h} at {distance}: {near}");
+        }
+    }
+}
+
 // ---------------- offscreen ----------------
 
 fn wait<F: Future>(f: F) -> F::Output {

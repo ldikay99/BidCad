@@ -45,7 +45,7 @@ use bidcad_pick::{wallpath, xf};
 use super::{CommandSpec, bad, point_value, refused, str_param};
 use crate::{EngineError, Result, Session};
 pub use guide::Memory;
-pub use view::View3dState;
+pub use view::{SplitView, View3dState};
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();

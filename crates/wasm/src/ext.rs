@@ -123,10 +123,14 @@ impl<R: Renderer> Facade<R> {
             ExtRequest::View3dHide(q) => self.view3d.set_hidden(q)?,
             ExtRequest::View3dOptions(q) => self.view3d.set_options(q)?,
             ExtRequest::View3dWalk(q) => {
-                if q.on && !self.in3d() {
+                if q.on && !self.shows3d() {
                     return Err(ErrorInfo::new(ErrorCode::BadParams, "Turn on the 3D view to walk."));
                 }
                 let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
+                if q.on {
+                    // The keys walk from now on.
+                    self.activate(p::Half3d::Model);
+                }
                 if q.on { self.view3d.start_walking(&d, q.room.as_deref())? } else { self.view3d.walk_back() }
             }
             ExtRequest::View3dTool(q) => {
@@ -159,7 +163,10 @@ impl<R: Renderer> Facade<R> {
             _ => {}
         }
         self.view3d.store(&mut self.session);
-        json(&p::View3dStatus { view: self.view3d.info(&self.session, &self.renderer), camera: self.view3d.camera() })
+        json(&p::View3dStatus {
+            view: self.view3d.info(&self.session, &self.renderer, self.shows3d(), self.split_info()),
+            camera: self.view3d.camera(),
+        })
     }
 }
 

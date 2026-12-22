@@ -4,6 +4,7 @@ import type { Hidden3d } from "./Hidden3d";
 import type { Level3dInfo } from "./Level3dInfo";
 import type { Plane3 } from "./Plane3";
 import type { Problem3d } from "./Problem3d";
+import type { Split3dInfo } from "./Split3dInfo";
 import type { Tool3d } from "./Tool3d";
 import type { View3dOptions } from "./View3dOptions";
 import type { View3dStyle } from "./View3dStyle";
@@ -13,9 +14,13 @@ import type { View3dStyle } from "./View3dStyle";
  */
 export type View3dInfo = { 
 /**
- * The canvas shows the drawing in 3D (never in a layout).
+ * The canvas shows the drawing in 3D (never in a layout), on all of it or beside the plan.
  */
-on: boolean, style: View3dStyle, 
+on: boolean, 
+/**
+ * The plan and the 3D view were asked for side by side.
+ */
+split?: Split3dInfo, style: View3dStyle, 
 /**
  * The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
  */

@@ -1,10 +1,11 @@
 import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-client";
+import type { Half3d } from "@bidcad/protocol";
 import { cx } from "@bidcad/ui-kit";
 import { useEffect, useId, useRef, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUiStore } from "../../state/ui.ts";
-import { is3d } from "../three/actions.ts";
+import { halfAt, shownSplit } from "../three/split.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
@@ -73,6 +74,8 @@ function touchPointer(kind: PointerKind, at: TouchSample, button: number, button
 /** WebKit's trackpad pinch (`gesturechange`), which other engines report as ctrl+wheel. */
 interface GestureEvent extends UIEvent {
   readonly scale: number;
+  readonly clientX: number;
+  readonly clientY: number;
 }
 
 /**
@@ -100,7 +103,9 @@ export function CanvasHost() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hintId = useId();
   const gpu = useCanvasGpu();
-  const pointer = useEngineState(canvasCursor);
+  // The view under the pointer: with both on the canvas each has its own pointer.
+  const [over, setOver] = useState<Half3d>("plan");
+  const pointer = useEngineState((s) => canvasCursor(s, shownSplit(s) === null ? halfAt(s, 0, 0) : over));
   // The browser cannot hand the canvas to the engine's worker (no OffscreenCanvas transfer).
   const [untransferable, setUntransferable] = useState(false);
 
@@ -174,8 +179,8 @@ export function CanvasHost() {
     // Pinch zoom and two-finger pan: a zoom about the canvas centre, then a pan, one pair at a time.
     const nudges = new NudgeSender((n) =>
       Promise.all([
-        n.factor === 1 ? null : session.send("view.zoom", { factor: n.factor }),
-        n.dx === 0 && n.dy === 0 ? null : session.send("view.pan", { dx: n.dx, dy: n.dy }),
+        n.factor === 1 ? null : session.send("view.zoom", { factor: n.factor, half: "plan" }),
+        n.dx === 0 && n.dy === 0 ? null : session.send("view.pan", { dx: n.dx, dy: n.dy, half: "plan" }),
       ]),
     );
     // The selection gesture of the primary button: windows are the engine's; a press held still and
@@ -197,10 +202,11 @@ export function CanvasHost() {
       lassoAccepted = null;
       if (cursor.getState().lasso !== null) cursor.setState({ lasso: null });
     };
+    const halfOf = (at: { x: number; y: number }) => halfAt(session.store.getState(), at.x, at.y);
     // Selection windows and lassos are of the drawing: in the 3D view the engine takes the pointer alone.
-    const selecting = () => {
+    const selecting = (at: EnginePointer) => {
       const s = session.store.getState();
-      if (is3d(s)) return false;
+      if (halfOf(at) === "model") return false;
       return s.running === null || s.prompt?.accept.select === true;
     };
     // The primary button (mouse, pen, or one finger replayed as a button): selection gesture + engine.
@@ -224,7 +230,7 @@ export function CanvasHost() {
     /** `held`: the press already rested for the lasso hold time (a finger's press is replayed late). */
     const primaryDown = (p: EnginePointer, held: boolean) => {
       cursor.setState({ pointer: { x: p.x, y: p.y } });
-      if (p.button === 0 && selecting()) {
+      if (p.button === 0 && selecting(p)) {
         gesture.down({ x: p.x, y: p.y, t: p.time });
         stopHold();
         if (held) gesture.hold();
@@ -271,7 +277,12 @@ export function CanvasHost() {
         endLasso();
         primaryUp(touchPointer("up", at, 0, 0));
       },
-      pinch: (step) => nudges.push(nudgeOf(step, { width: canvas.clientWidth, height: canvas.clientHeight })),
+      pinch: (step) => {
+        const plan = shownSplit(session.store.getState())?.plan;
+        nudges.push(
+          nudgeOf(step, plan ?? { x: 0, y: 0, width: canvas.clientWidth, height: canvas.clientHeight }),
+        );
+      },
       longPress,
     });
 
@@ -286,7 +297,10 @@ export function CanvasHost() {
       longPress,
     });
 
+    // The first finger says which view they are for, until all are up.
+    let fingersIn: Half3d = "plan";
     const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" && e.buttons === 0) setOver(halfOf({ x: e.offsetX, y: e.offsetY }));
       if (fingers.has(e.pointerId)) fingers.move(touchSample(e));
       else if (e.pointerType === "touch") touches.move(touchSample(e));
       else {
@@ -308,8 +322,9 @@ export function CanvasHost() {
         if (e.isPrimary) {
           touches.reset();
           fingers.reset();
+          fingersIn = halfOf({ x: e.offsetX, y: e.offsetY });
         }
-        if (is3d(session.store.getState())) fingers.down(touchSample(e));
+        if (fingersIn === "model") fingers.down(touchSample(e));
         else touches.down(touchSample(e));
       } else {
         dragCursor.down(e);
@@ -343,7 +358,7 @@ export function CanvasHost() {
       e.preventDefault();
       // Read before the deltas: Firefox then reports a wheel in lines, which tells it from fingers.
       const deltaMode = e.deltaMode;
-      const trackpad = wheelKind.trackpad(e) && is3d(session.store.getState());
+      const trackpad = wheelKind.trackpad(e) && halfOf({ x: e.offsetX, y: e.offsetY }) === "model";
       const gain = e.ctrlKey ? PINCH_GAIN : 1;
       forwarder.wheel({
         x: e.offsetX,
@@ -356,9 +371,13 @@ export function CanvasHost() {
       });
     };
     let lastScale = 1;
+    let pinched: Half3d = "plan";
     const onGestureStart = (e: Event) => {
       e.preventDefault();
       lastScale = 1;
+      const { clientX, clientY } = e as GestureEvent;
+      const box = canvas.getBoundingClientRect();
+      pinched = halfOf({ x: clientX - box.left, y: clientY - box.top });
     };
     const onGestureChange = (e: Event) => {
       e.preventDefault();
@@ -366,7 +385,7 @@ export function CanvasHost() {
       if (!(scale > 0) || !Number.isFinite(scale)) return;
       const factor = scale / lastScale;
       lastScale = scale;
-      if (factor !== 1) void session.send("view.zoom", { factor });
+      if (factor !== 1) void session.send("view.zoom", { factor, half: pinched });
     };
     const block = (e: Event) => e.preventDefault();
     canvas.addEventListener("pointermove", onMove);

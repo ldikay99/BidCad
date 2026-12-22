@@ -127,12 +127,65 @@ pub struct Hidden3d {
     pub handles: Vec<String>,
 }
 
+/// A half of the canvas while the plan and the 3D view show side by side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Half3d {
+    #[default]
+    Plan,
+    Model,
+}
+
+/// Which way the halves lie. `auto`: side by side on a wide canvas, one above the other on a tall one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitDirection {
+    #[default]
+    Auto,
+    Columns,
+    Rows,
+}
+
+/// A part of the canvas, CSS pixels from its top left corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct CanvasRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The plan and the 3D view side by side (`view3d.split`). Pointer events stay in pixels of the
+/// whole canvas: the worker knows which half they are in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Split3dInfo {
+    /// Both halves are on the canvas. Not while it is too small for two (then the half in use has
+    /// all of it) and not in a layout.
+    pub shown: bool,
+    pub plan: CanvasRect,
+    pub model: CanvasRect,
+    /// One above the other.
+    pub stacked: bool,
+    /// The plan's share, as asked for (the halves may be kept larger).
+    pub ratio: f64,
+    /// The 3D view comes first.
+    pub swap: bool,
+    pub direction: SplitDirection,
+    /// The half in use: the keyboard and the view tools go to it.
+    pub active: Half3d,
+}
+
 /// The 3D view of the active drawing (`StateDelta.view3d` when any of it changed).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct View3dInfo {
-    /// The canvas shows the drawing in 3D (never in a layout).
+    /// The canvas shows the drawing in 3D (never in a layout), on all of it or beside the plan.
     pub on: bool,
+    /// The plan and the 3D view were asked for side by side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub split: Option<Split3dInfo>,
     pub style: View3dStyle,
     /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
     pub walking: bool,

@@ -287,6 +287,7 @@ fn pointer_clicks_place_points_through_the_view() {
             code: String::new(),
             modifiers: p::Modifiers::default(),
             repeat: false,
+            half: None,
         }),
     );
     assert_eq!(d.selection, Some(vec![]));
@@ -547,7 +548,7 @@ fn wheel_zoom_and_pan_change_the_view() {
     );
     let (ResultValue::View(v1), _) = ok(&mut f, Request::ViewGet) else { panic!() };
     assert!(v1.height < v0.height, "scrolling up zooms in");
-    let (ResultValue::View(v2), _) = ok(&mut f, Request::ViewPan(p::ViewPanParams { dx: 100.0, dy: 0.0 })) else { panic!() };
+    let (ResultValue::View(v2), _) = ok(&mut f, Request::ViewPan(p::ViewPanParams { dx: 100.0, dy: 0.0, half: None })) else { panic!() };
     assert!(v2.center.x < v1.center.x, "dragging right moves the drawing right");
     // Middle-button drag pans as well.
     ok(&mut f, pointer(p::PointerKind::Down, 100.0, 100.0, 1));
@@ -555,7 +556,7 @@ fn wheel_zoom_and_pan_change_the_view() {
     ok(&mut f, pointer(p::PointerKind::Up, 100.0, 150.0, 1));
     let (ResultValue::View(v3), _) = ok(&mut f, Request::ViewGet) else { panic!() };
     assert!(v3.center.y > v2.center.y);
-    let (ResultValue::View(v4), _) = ok(&mut f, Request::ViewZoom(p::ViewZoomParams { factor: 2.0, about: None })) else { panic!() };
+    let (ResultValue::View(v4), _) = ok(&mut f, Request::ViewZoom(p::ViewZoomParams { factor: 2.0, about: None, half: None })) else { panic!() };
     assert!((v4.height - v3.height / 2.0).abs() < 1e-9);
     ok(&mut f, exec("circle", json!({"center": [100, 100], "radius": 1})));
     let (ResultValue::View(v5), _) = ok(&mut f, Request::ViewZoomExtents) else { panic!() };
@@ -789,8 +790,8 @@ fn hostile_params_are_errors_not_panics() {
         Request::InputResize(p::ResizeEvent { width: 10.0, height: 10.0, dpr: 0.0 }),
         Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: -1.0 }),
         Request::ViewSet(p::ViewSetParams { center: p::Point::new(nan, 0.0), height: 1.0 }),
-        Request::ViewZoom(p::ViewZoomParams { factor: 0.0, about: None }),
-        Request::ViewPan(p::ViewPanParams { dx: f64::INFINITY, dy: 0.0 }),
+        Request::ViewZoom(p::ViewZoomParams { factor: 0.0, about: None, half: None }),
+        Request::ViewPan(p::ViewPanParams { dx: f64::INFINITY, dy: 0.0, half: None }),
         Request::SelectionSet(p::HandlesParams { handles: vec!["zz".into()] }),
         Request::CmdInput(p::CmdInputParams { input: p::Input::Point(p::Point::new(nan, 0.0)) }),
         Request::CmdInput(p::CmdInputParams { input: p::Input::Pick(vec!["".into()]) }),

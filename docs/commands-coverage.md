@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 532 |
-| With an interactive form (prompts) | 407 |
+| Commands in the registry | 533 |
+| With an interactive form (prompts) | 408 |
 | JSON form only | 125 |
-| In a menu | 369 |
-| With a shortcut | 24 |
-| With aliases | 161 |
+| In a menu | 370 |
+| With a shortcut | 25 |
+| With aliases | 162 |
 | JSON form needs parameters | 303 |
 | Of those, with a documented example | 302 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 358 |
+| Commands with an example (all) | 359 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -543,6 +543,7 @@ None.
 | `view3d.fit` | Show Everything in 3D | View > 3D View > Show Everything | no | no | yes |  |
 | `view3d.fromcamera` | Look Through Camera | View > 3D View > Look Through Camera | no | no | yes |  |
 | `view3d.get` | Get 3D View |  | no | no | yes |  |
+| `view3d.split` | Plan and 3D Side by Side | View > 3D View > Plan and 3D | yes | no | yes |  |
 | `view3d.standard` | 3D Standard Views | View > 3D View > Standard Views | yes | yes | yes |  |
 | `view3d.style` | 3D View Style | View > 3D View > Style | yes | yes | yes |  |
 | `view3d.tocamera` | Keep View as Camera | View > 3D View > Keep as Camera | yes | no | yes |  |

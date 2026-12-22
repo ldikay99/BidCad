@@ -1,10 +1,11 @@
 import { Button } from "@bidcad/ui-kit";
 import { useEffect, useState } from "react";
-import { useEngineSession } from "../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { view3dRequest } from "./actions.ts";
 import { HoldButton } from "./HoldButton.tsx";
 import { RoomPicker } from "./RoomPicker.tsx";
+import { in3d } from "./split.ts";
 import { captureWalkKeys, type WalkKey } from "./walkKeys.ts";
 
 const PAD: Readonly<Record<"forward" | "back" | "left" | "right", WalkKey>> = {
@@ -45,7 +46,8 @@ export default function WalkOverlay() {
   const { t } = useI18n();
   const session = useEngineSession();
   const [help, setHelp] = useState(false);
-  useEffect(() => captureWalkKeys(session), [session]);
+  const used = useEngineState(in3d);
+  useEffect(() => (used ? captureWalkKeys(session) : undefined), [session, used]);
   const stop = () => void view3dRequest(session, "view3d.walk", { on: false });
   return (
     <section

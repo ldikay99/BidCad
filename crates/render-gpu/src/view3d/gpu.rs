@@ -53,7 +53,7 @@ pub(crate) struct Target<'a> {
     /// Drawn into and resolved to `view` when multisampling.
     pub msaa: Option<&'a wgpu::TextureView>,
     /// Draws the marks over the model ([`crate::Gpu::encode_over`]).
-    pub over: Option<&'a crate::Gpu>,
+    pub over: Option<(&'a crate::Gpu, Option<crate::Part>)>,
 }
 
 struct MeshGpu {
@@ -418,6 +418,9 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
         put(&mut out, &v4(b.forward * (-1.0 / (far - near)), far / (far - near)));
         put(&mut out, &[0.0, 0.0, 0.0, 1.0]);
     } else {
+        if v.options.grid || ground_shown(v) {
+            near = near.min(c.ground_near(level));
+        }
         // Reversed depth without a far plane.
         put(&mut out, &v4(b.right * (1.0 / tx), 0.0));
         put(&mut out, &v4(b.up * (1.0 / ty), 0.0));
@@ -909,8 +912,8 @@ impl Resources {
                 self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
             }
         }
-        if let Some(g) = t.over {
-            g.encode_over(&mut encoder, t.view);
+        if let Some((g, part)) = t.over {
+            g.encode_over(part, &mut encoder, t.view);
         }
         if !lists.marked.is_empty() {
             {

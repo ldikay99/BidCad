@@ -356,6 +356,18 @@ export const ViewFlatIcon = defineIcon("ViewFlatIcon", [
   ["p", "M3.750 11.250h9v9M12.750 3.750v4.500"],
 ]);
 
+export const SplitViewIcon = defineIcon("SplitViewIcon", [
+  ["r", 3.75, 4.5, 16.5, 15, 0.75],
+  ["p", "M12 4.500v15"],
+  ["p", "M3.750 13.500h4.500v6"],
+  ["p", "M16.125 9l2.250 1.250v3l-2.250 1.250l-2.250-1.250v-3z"],
+]);
+
+export const SwapSidesIcon = defineIcon("SwapSidesIcon", [
+  ["p", "M4.500 8.250h14.250M15.750 5.250l3 3-3 3"],
+  ["p", "M19.500 15.750h-14.250M8.250 12.750l-3 3 3 3"],
+]);
+
 export const HomeViewIcon = defineIcon("HomeViewIcon", [
   ["p", "M3.750 11.250L12 4.500l8.250 6.750"],
   ["p", "M6 10.500v9h12v-9"],

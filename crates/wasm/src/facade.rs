@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::hooks::{self, Delivery};
 use crate::render::{NoopRenderer, Overlay, Renderer};
+use crate::split::Halves;
 use crate::view3d::Host3d;
 
 /// Pixels the pointer may move between press and release and still count as a click.
@@ -37,7 +38,7 @@ pub struct Outcome {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Press {
+pub(crate) struct Press {
     x: f64,
     y: f64,
 }
@@ -49,11 +50,11 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     tracker: ChangeTracker,
     revision: u32,
     /// Canvas size in CSS pixels and the device pixel ratio.
-    dpr: f64,
+    pub(crate) dpr: f64,
     /// Where the primary button went down (a press-and-drag selection window).
-    press: Option<Press>,
+    pub(crate) press: Option<Press>,
     /// Middle-button pan in progress: the last pointer position.
-    pan: Option<(f64, f64)>,
+    pub(crate) pan: Option<(f64, f64)>,
     /// The last middle-button press (time, x, y): a second one soon after zooms to extents.
     middle_click: Option<(f64, f64, f64)>,
     /// The cursor to report in this request's delta.
@@ -69,12 +70,14 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     sent_view: Option<p::View>,
     /// Where the primary button went down on a grip (it turned hot): releasing after a drag
     /// places it there.
-    grip_press: Option<Press>,
+    pub(crate) grip_press: Option<Press>,
     /// A click on overlapping objects to report (selection cycling).
     cycling: Option<p::CyclingList>,
     /// The in-place MTEXT edit the last delta reported.
     sent_mtext: Option<p::MTextEdit>,
     pub(crate) view3d: Host3d,
+    /// The canvas and how the plan and the 3D view share it.
+    pub(crate) halves: Halves,
 }
 
 impl Default for Facade<NoopRenderer> {
@@ -146,6 +149,7 @@ impl<R: Renderer> Facade<R> {
             cycling: None,
             sent_mtext: None,
             view3d: Host3d::default(),
+            halves: Halves::default(),
         }
     }
 
@@ -187,6 +191,7 @@ impl<R: Renderer> Facade<R> {
 
     /// A delta of what changed since the last one (unsolicited events: timers, LISP).
     pub fn delta(&mut self) -> StateDelta {
+        self.arrange();
         let c = self.tracker.collect(&mut self.session);
         let observable = c.drawing
             || c.prompt.is_some()
@@ -238,7 +243,7 @@ impl<R: Renderer> Facade<R> {
             view: view_out,
             cycling: self.cycling.take(),
             mtext_edit: self.mtext_changed(),
-            view3d: self.view3d.take_info(&self.session, &self.renderer),
+            view3d: self.take_info(),
         }
     }
 
@@ -250,6 +255,12 @@ impl<R: Renderer> Facade<R> {
         }
         self.sent_mtext.clone_from(&now);
         Some(now)
+    }
+
+    /// The 3D view's state when it changed since the last call.
+    fn take_info(&mut self) -> Option<p::View3dInfo> {
+        let (shows, split) = (self.shows3d(), self.split_info());
+        self.view3d.take_info(&self.session, &self.renderer, shows, split)
     }
 
     /// Files the engine delivered (SAVE, PLOT) since the last call.
@@ -277,17 +288,28 @@ impl<R: Renderer> Facade<R> {
     /// One animation frame of the renderer (`now`: the frame's time in ms). Returns whether it
     /// wants another one.
     pub fn frame(&mut self, now: f64) -> bool {
-        if !self.in3d() {
+        self.arrange();
+        let (both, in3d) = (self.halves.layout.is_some(), self.shows3d());
+        if !in3d {
             self.view3d.leave();
+        }
+        if both || !in3d {
             self.say_drawing();
             let again = self.renderer.frame(&self.session, now);
             // Without a GPU yet there is no picture: the next frames bring it.
-            if self.renderer.ready() || !self.renderer.wants_poll() {
+            let drawn = self.renderer.ready() || !self.renderer.wants_poll();
+            // The 3D view says itself when it is ready.
+            if drawn && !(both && self.view3d.loading.in_frames()) {
                 self.view3d.loading.done();
             }
-            return again;
+            if !both {
+                return again;
+            }
         }
-        self.view3d.frame(&mut self.session, &mut self.renderer, now);
+        self.view3d.frame(&mut self.session, &mut self.renderer, now, both);
+        if both {
+            self.renderer.compose();
+        }
         self.wants_frame()
     }
 
@@ -297,7 +319,7 @@ impl<R: Renderer> Facade<R> {
         let Ok(st) = self.session.state() else { return };
         let (uid, n) = (st.uid, st.doc.model.len());
         let long = self.drawn_plan.is_none_or(|(u, was)| u != uid || was.abs_diff(n) >= MANY) && n >= MANY;
-        if long && self.renderer.ready() {
+        if long && self.renderer.ready() && !self.view3d.loading.in_frames() {
             self.view3d.loading.say(p::LoadingStage::Drawing, 0, 0);
         }
         self.drawn_plan = Some((uid, n));
@@ -305,17 +327,19 @@ impl<R: Renderer> Facade<R> {
 
     /// Whether the next animation frame should call [`Self::frame`].
     pub fn wants_frame(&self) -> bool {
-        if self.in3d() { self.view3d.wants_frame(&self.session, &self.renderer) } else { self.renderer.wants_frame() }
+        let in3d = self.shows3d();
+        (in3d && self.view3d.wants_frame(&self.session, &self.renderer, (in3d, self.split_info())))
+            || ((!in3d || self.halves.layout.is_some()) && self.renderer.wants_frame())
     }
 
     /// What a frame changed that the main thread should hear of: the camera, when it moved, and
     /// a delta when the state of the 3D view changed (the scene was made).
     pub fn after_frame(&mut self) -> (Option<p::Camera3dInfo>, Option<StateDelta>) {
-        if !self.in3d() {
+        if !self.shows3d() {
             return (None, None);
         }
         let camera = self.view3d.take_camera();
-        let info = self.view3d.take_info(&self.session, &self.renderer);
+        let info = self.take_info();
         let delta = info.map(|i| StateDelta { view3d: Some(i), ..self.delta() });
         (camera, delta)
     }
@@ -417,10 +441,17 @@ impl<R: Renderer> Facade<R> {
                 if !(0.0..=MAX_CANVAS_PX).contains(&w) || !(0.0..=MAX_CANVAS_PX).contains(&h) || !(dpr > 0.0 && dpr <= 16.0) {
                     return Err(bad("canvas size out of range"));
                 }
-                s.viewport_px = (w.max(1.0), h.max(1.0));
                 self.dpr = dpr;
+                self.halves.canvas = (w, h);
                 self.renderer.resize(w, h, dpr);
-                self.view3d.resize(w, h, dpr);
+                if w < 1.0 || h < 1.0 {
+                    // Hidden: nothing to lay out until it has a size again.
+                    s.viewport_px = (w.max(1.0), h.max(1.0));
+                    self.view3d.resize(w, h, dpr);
+                    self.halves.applied = None;
+                } else {
+                    self.arrange();
+                }
                 none
             }
             Request::ViewGet => self.view().map(ResultValue::View),
@@ -447,9 +478,10 @@ impl<R: Renderer> Facade<R> {
                 if factor <= 0.0 {
                     return Err(bad("`factor` must be positive"));
                 }
-                if in3d {
+                if self.for3d(prm.half, in3d) {
                     self.view3d.sync(&mut self.session, None);
-                    let (w, h) = self.session.viewport_px;
+                    let c = self.view3d.view.camera().canvas();
+                    let (w, h) = (c.css_width, c.css_height);
                     let px = self.view3d.input.at.unwrap_or([w / 2.0, h / 2.0]);
                     let at = self.view3d.grabbed(px, 0.0);
                     self.view3d.zoom(factor, px, at);
@@ -458,16 +490,17 @@ impl<R: Renderer> Facade<R> {
                 }
                 let about = match prm.about {
                     Some(a) => map::vec2(a).map_err(|m| err(ErrorCode::Protocol, m))?,
-                    None => s.state().map_err(engine_err)?.view().center,
+                    None => self.session.state().map_err(engine_err)?.view().center,
                 };
-                s.zoom_about(factor, about).map_err(engine_err)?;
+                self.session.zoom_about(factor, about).map_err(engine_err)?;
                 self.view().map(ResultValue::View)
             }
             Request::ViewPan(prm) => {
                 let (dx, dy) = (finite(prm.dx, "dx")?, finite(prm.dy, "dy")?);
-                if in3d {
+                if self.for3d(prm.half, in3d) {
                     self.view3d.sync(&mut self.session, None);
-                    let (w, h) = self.session.viewport_px;
+                    let c = self.view3d.view.camera().canvas();
+                    let (w, h) = (c.css_width, c.css_height);
                     let at = self.view3d.grabbed([w / 2.0, h / 2.0], 0.0);
                     self.view3d.slide(dx, dy, at);
                     self.view3d.store(&mut self.session);
@@ -488,7 +521,8 @@ impl<R: Renderer> Facade<R> {
                 self.lasso(&prm)?;
                 none
             }
-            Request::SelectionCycle if in3d => {
+            // What is under the pointer, whichever half is in use.
+            Request::SelectionCycle if self.halves.layout.and(self.halves.over).map_or(in3d, |h| h == p::Half3d::Model) => {
                 let hs = self.candidates3d();
                 Ok(ResultValue::Candidates(self.candidates(hs)))
             }
@@ -669,7 +703,17 @@ impl<R: Renderer> Facade<R> {
             viewport_height: s.viewport_px.1,
             dpr: self.dpr,
             pixel_size: s.pixel_size(),
+            origin: self.halves.layout.map(|l| p::Point { x: l.plan.x, y: l.plan.y }),
+            narrow: !self.has_room(),
         })
+    }
+
+    /// Whether a request about the view is for the 3D view: the half it names, else the one in use.
+    fn for3d(&self, half: Option<p::Half3d>, in3d: bool) -> bool {
+        match half.filter(|_| self.halves.layout.is_some()) {
+            Some(h) => h == p::Half3d::Model,
+            None => in3d,
+        }
     }
 
     /// The drawing point under the CSS pixel (`x`, `y`) of the canvas.
@@ -790,8 +834,9 @@ impl<R: Renderer> Facade<R> {
             return Err(err(ErrorCode::TooLarge, format!("a lasso has at most {} points", engine::interact::MAX_LASSO_POINTS)));
         }
         let mut poly = Vec::with_capacity(prm.points.len());
+        let (x0, y0) = self.halves.layout.map_or((0.0, 0.0), |l| (l.plan.x, l.plan.y));
         for q in &prm.points {
-            poly.push(self.to_world(finite(q.x, "x")?, finite(q.y, "y")?)?);
+            poly.push(self.to_world(finite(q.x, "x")? - x0, finite(q.y, "y")? - y0)?);
         }
         self.press = None;
         let r = self.session.lasso_select(&poly, prm.crossing, prm.shift);
@@ -825,9 +870,15 @@ impl<R: Renderer> Facade<R> {
     }
 
     fn pointer(&mut self, e: &p::PointerEvent) -> Fallible<()> {
-        if self.in3d() {
-            return self.pointer3d(e);
+        match self.halves.layout {
+            Some(l) => self.pointer_in_half(e, &l),
+            None if self.in3d() => self.pointer3d(e),
+            None => self.pointer2d(e),
         }
+    }
+
+    /// A pointer event in the plan (CSS pixels of its part of the canvas).
+    pub(crate) fn pointer2d(&mut self, e: &p::PointerEvent) -> Fallible<()> {
         let (x, y) = (finite(e.x, "x")?, finite(e.y, "y")?);
         finite(e.time, "time")?;
         let world = match e.world {
@@ -884,7 +935,9 @@ impl<R: Renderer> Facade<R> {
                         self.report(r);
                     } else if overlapping.len() > 1 {
                         // Overlapping objects under the pick box: the UI lists them to choose.
-                        self.cycling = Some(p::CyclingList { x, y, shift: e.modifiers.shift, candidates: self.candidates(overlapping) });
+                        let (x0, y0) = self.halves.layout.map_or((0.0, 0.0), |l| (l.plan.x, l.plan.y));
+                        self.cycling =
+                            Some(p::CyclingList { x: x + x0, y: y + y0, shift: e.modifiers.shift, candidates: self.candidates(overlapping) });
                         self.press = None;
                     } else {
                         let (snapped, snap) = self.snap(world, e);
@@ -951,6 +1004,7 @@ impl<R: Renderer> Facade<R> {
             preview: s.preview(snapped),
             drag: s.drag(snapped),
             pickbox: s.picking_objects(),
+            hover: None,
         };
         self.renderer.overlay(s, &overlay);
         Ok(())
@@ -966,7 +1020,16 @@ impl<R: Renderer> Facade<R> {
             2 => dy * self.session.viewport_px.1,
             _ => dy,
         };
-        if self.in3d() {
+        // The wheel is for what is under it, whichever half is in use.
+        let (in3d, x, y) = match self.halves.layout {
+            Some(l) => {
+                let half = l.at(x, y);
+                let r = l.of(half);
+                (half == p::Half3d::Model, x - r.x, y - r.y)
+            }
+            None => (self.in3d(), x, y),
+        };
+        if in3d {
             self.wheel3d(e, [x, y], px);
             return Ok(());
         }
@@ -977,7 +1040,7 @@ impl<R: Renderer> Facade<R> {
 
     fn key(&mut self, e: &p::KeyEvent) -> Fallible<()> {
         text_ok(&e.key, 64, "key")?;
-        if self.in3d() && self.key3d(e) {
+        if self.for3d(e.half, self.in3d()) && self.key3d(e) {
             return Ok(());
         }
         if e.kind != p::KeyKind::Down {

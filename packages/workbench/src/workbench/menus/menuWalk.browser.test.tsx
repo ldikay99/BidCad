@@ -1,7 +1,7 @@
 // P5.9: the menu walk. Against the real engine (needs `cargo xtask wasm --dev`), every leaf of the
 // menus the registry generates is clicked, one engine per menu, and each must do something a
-// person can see: open a dialog, start a prompt, or echo a message on the command line. Never
-// nothing, never a raw error. The registry-level companion (starting, cancelling, JSON forms,
+// person can see: open a dialog, start a prompt, echo a message on the command line, or put another
+// view on the canvas (the plan, the 3D view, both). Never nothing, never a raw error. The registry-level companion (starting, cancelling, JSON forms,
 // aliases, shortcuts) is `crates/engine/tests/all/registry_walk.rs`.
 import { type CommandInfo, createEngine, type EngineApi, memoryJournal } from "@bidcad/engine-client";
 import { configure, render, screen, waitFor } from "@testing-library/react";
@@ -25,6 +25,8 @@ interface Walker {
   readonly log: string[];
   /** The message of every request the engine refused (the workbench shows it in the history). */
   readonly refused: string[];
+  /** Which views the canvas has: every time that changed. */
+  readonly views: string[];
 }
 
 const walkers: Walker[] = [];
@@ -73,8 +75,12 @@ async function startWorkbench(): Promise<Walker> {
   const real = createEngine({ journal: memoryJournal() });
   const log: string[] = [];
   const refused: string[] = [];
+  const views: string[] = ["plan"];
   real.onDelta((delta) => {
     log.push(...delta.logAppend);
+    if (delta.view3d === undefined || delta.view3d === null) return;
+    const now = !delta.view3d.on ? "plan" : delta.view3d.split === undefined ? "3D" : "plan and 3D";
+    if (now !== views.at(-1)) views.push(now);
   });
   // Requests the engine refuses reject: note the message the person is shown, then pass it on.
   const engine = new Proxy(real, {
@@ -92,7 +98,7 @@ async function startWorkbench(): Promise<Walker> {
       };
     },
   });
-  const walker = { engine, log, refused };
+  const walker = { engine, log, refused, views };
   walkers.push(walker);
   render(
     <div style={{ height: "800px", display: "flex" }}>
@@ -173,13 +179,13 @@ function escapeRe(s: string): string {
 interface Outcome {
   readonly id: string;
   readonly path: string;
-  readonly result: "dialog" | "echo" | "silent" | "raw" | "disabled";
+  readonly result: "dialog" | "echo" | "view" | "silent" | "raw" | "disabled";
   readonly detail: string;
 }
 
 /** Clicks one leaf and reports what a person would see. */
 async function clickLeaf(w: Walker, menu: MenuName, leaf: Leaf): Promise<Outcome> {
-  const { engine, log, refused } = w;
+  const { engine, log, refused, views } = w;
   const id = leaf.item.run.type === "command" ? leaf.item.run.id : leaf.item.id;
   const path = [menu, ...leaf.trail, leaf.item.label].join(" > ");
   await ensureDrawing(engine);
@@ -194,13 +200,14 @@ async function clickLeaf(w: Walker, menu: MenuName, leaf: Leaf): Promise<Outcome
   await engine.hello();
   const logFrom = log.length;
   const refusedFrom = refused.length;
+  const viewsFrom = views.length;
   await userEvent.click(el);
   let dialog = false;
   try {
     await waitFor(
       () => {
         dialog = screen.queryByRole("dialog") !== null;
-        if (!dialog && log.length === logFrom && refused.length === refusedFrom)
+        if (!dialog && log.length === logFrom && refused.length === refusedFrom && views.length === viewsFrom)
           throw new Error("nothing yet");
       },
       { timeout: 6_000 },
@@ -211,11 +218,12 @@ async function clickLeaf(w: Walker, menu: MenuName, leaf: Leaf): Promise<Outcome
   // The engine answers requests in order: once it has answered this one, its lines are in.
   await engine.hello();
   const said = [...log.slice(logFrom), ...refused.slice(refusedFrom)];
-  const detail = said.join(" | ");
+  const detail = [...said, ...views.slice(viewsFrom)].join(" | ");
   let result: Outcome["result"] = "silent";
   if (said.some((line) => RAW.test(line))) result = "raw";
   else if (dialog) result = "dialog";
   else if (said.length > 0) result = "echo";
+  else if (views.length > viewsFrom) result = "view";
   await closeDialogs();
   await engine.cancel();
   await userEvent.keyboard("{Escape}");
@@ -253,7 +261,7 @@ describe("every menu item the registry generates answers", () => {
   });
 
   for (const menu of MENU_NAMES) {
-    it(`${menu}: every item opens a dialog, starts a prompt or echoes a message`, async () => {
+    it(`${menu}: every item opens a dialog, starts a prompt, echoes a message or changes the view`, async () => {
       const walker = await startWorkbench();
       await drawFixture(walker.engine);
       const commands = await registry(walker.engine);
@@ -276,7 +284,9 @@ describe("every menu item the registry generates answers", () => {
         (o) => (o.result === "silent" || o.result === "raw") && KNOWN_GAPS[o.id] === undefined,
       );
       const stale = outcomes.filter(
-        (o) => (o.result === "dialog" || o.result === "echo") && KNOWN_GAPS[o.id] !== undefined,
+        (o) =>
+          (o.result === "dialog" || o.result === "echo" || o.result === "view") &&
+          KNOWN_GAPS[o.id] !== undefined,
       );
       const noReason = outcomes.filter((o) => o.result === "disabled" && o.detail.trim() === "");
       expect(

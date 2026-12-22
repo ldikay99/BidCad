@@ -14,10 +14,18 @@ center: Point,
  */
 height: number, 
 /**
- * Canvas size in CSS pixels.
+ * Size in CSS pixels of the canvas, or of the plan's half beside the 3D view.
  */
 viewportWidth: number, viewportHeight: number, dpr: number, 
 /**
  * Drawing units per CSS pixel.
  */
-pixelSize: number, };
+pixelSize: number, 
+/**
+ * Where the plan's half begins on the canvas; none: at its top left corner.
+ */
+origin?: Point, 
+/**
+ * The canvas is too small to show the plan and the 3D view side by side.
+ */
+narrow?: boolean, };

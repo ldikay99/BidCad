@@ -34,7 +34,7 @@ pub mod view3d;
 /// The wgpu version the renderer is built on (the host makes the surface target with it).
 pub use wgpu;
 
-pub use gpu::{BackendChoice, Gpu, GpuFault, GpuFaults, GpuInfo, Presented, connect};
+pub use gpu::{BackendChoice, Gpu, GpuFault, GpuFaults, GpuInfo, Part, Presented, connect};
 pub use mesh::{MeshData, build_highlight_mesh, build_mesh, choose_origin};
 pub use scene::{CursorOverlay, FrameStats, Scene};
 pub use theme::{Rgba, Theme, parse_css_color};

@@ -312,6 +312,8 @@ export class EngineSession {
       status: restarting,
       failure: e.respawning ? null : e.message,
       loading: null,
+      // It starts with the plan, whatever was on the canvas.
+      view3d: null,
       // A respawned worker counts revisions from 1 again.
       revision: 0,
     });
@@ -339,12 +341,16 @@ export class EngineSession {
 
   // ---------------- recovery journal ----------------
 
+  /** Called once the drawings of the recovery journal are back. */
+  onRestored: (() => void) | null = null;
+
   async restoreJournal(): Promise<void> {
     const engine = this.#engine;
     this.store.setState({ previousJournal: false });
     if (!engine) return;
     await this.#quiet(() => engine.restoreFromJournal());
     await this.refresh();
+    this.onRestored?.();
   }
 
   async discardJournal(): Promise<void> {

@@ -117,6 +117,10 @@ pub struct ViewZoomParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub about: Option<Point>,
+    /// The half to act on beside the 3D view; default: the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub half: Option<crate::Half3d>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -124,6 +128,10 @@ pub struct ViewPanParams {
     /// CSS pixels the drawing moves (right and down are positive, as on screen).
     pub dx: f64,
     pub dy: f64,
+    /// The half to act on beside the 3D view; default: the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub half: Option<crate::Half3d>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

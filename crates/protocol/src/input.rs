@@ -134,6 +134,10 @@ pub struct KeyEvent {
     pub modifiers: Modifiers,
     #[serde(default)]
     pub repeat: bool,
+    /// The half it is for beside the 3D view; default: the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub half: Option<crate::Half3d>,
 }
 
 /// The canvas size changed (ResizeObserver on the main thread).

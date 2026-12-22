@@ -68,6 +68,9 @@ export function useContextLabels(): (label: ItemLabel) => string {
     hideLayers: t("Hide its layers"),
     onlyLayers: t("Only its layers"),
     showAllLayers: t("Show all layers"),
+    showIn3d: t("Show in the 3D view"),
+    showInPlan: t("Show in the plan"),
+    swapSides: t("Swap the plan and the 3D view"),
     none: t("None"),
   };
   return (label) => {

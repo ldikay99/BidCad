@@ -114,16 +114,18 @@ impl Input3d {
             (self.plane, self.given, self.grip) = (None, None, false);
         }
     }
+    /// Drags and windows end where they are, and the pointer is elsewhere. What the running command
+    /// was given stays.
+    pub fn let_go(&mut self) {
+        let (plane, given) = (self.plane, self.given);
+        *self = Input3d { plane, given, ..Input3d::default() };
+    }
     pub fn cancel_window(&mut self) -> bool {
         self.window.take().is_some()
     }
 }
 
 impl<R: Renderer> Facade<R> {
-    pub(crate) fn in3d(&self) -> bool {
-        crate::view3d::showing(&self.session)
-    }
-
     /// Height of the plane points are given in, metres.
     fn plane(&self) -> f64 {
         self.view3d.input.plane.unwrap_or_else(|| self.level_height())
@@ -305,6 +307,8 @@ impl<R: Renderer> Facade<R> {
 
     /// A click (not on a grip) at a pixel.
     fn click3d(&mut self, px: [f64; 2], shift: bool) {
+        // Whoever answers a command here goes on here.
+        self.activate(p::Half3d::Model);
         if let Some(a) = self.view3d.input.window.take() {
             return self.take_window(a, px, shift);
         }

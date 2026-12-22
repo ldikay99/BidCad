@@ -56,12 +56,12 @@ Core methods (`Request`); the result kind is `ok.kind`.
 | `cmd.cancel` | none (Esc) | `none` |
 | `input.pointer` | `PointerEvent` `{ kind, x, y, button, buttons, modifiers, world?, time }` | `none` |
 | `input.wheel` | `WheelEvent` `{ x, y, deltaX, deltaY, deltaMode, modifiers, trackpad? }` (`trackpad`: two fingers, which slide the 3D view) | `none` |
-| `input.key` | `KeyEvent` `{ kind, key, code, modifiers, repeat }` | `none` |
+| `input.key` | `KeyEvent` `{ kind, key, code, modifiers, repeat, half? }` | `none` |
 | `input.resize` | `{ width, height, dpr }` (CSS pixels) | `none` |
 | `view.get` / `view.zoomExtents` | none | `view` |
 | `view.set` | `{ center, height }` | `view` |
-| `view.zoom` | `{ factor, about? }` | `view` |
-| `view.pan` | `{ dx, dy }` (CSS pixels) | `view` |
+| `view.zoom` | `{ factor, about?, half? }` | `view` |
+| `view.pan` | `{ dx, dy, half? }` (CSS pixels) | `view` |
 | `selection.get` | none | `handles` |
 | `selection.set` | `{ handles }` | `none` |
 | `selection.lasso` | `{ points, crossing, shift }` | `none` |
@@ -112,7 +112,10 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 - VFS paths take either separator, resolve `.`/`..` lexically (escaping the root is refused) and
   match without case.
 
-- `view3d.*` is what is not a command: `view3d` (on, off, style), `view3d.standard`, `view3d.camera`, `export3d`,
+- Side by side (`view3d.split`) the canvas stays one: pointer and wheel events are in its pixels and the
+  worker sends them to the half they are in; a press belongs to the half it began in until every button and
+  finger is up. `view.zoom`, `view.pan` and `input.key` act on `half` (`plan`, `model`), else on the half in use.
+- `view3d.*` is what is not a command: `view3d` (on, off, style), `view3d.split`, `view3d.standard`, `view3d.camera`, `export3d`,
   `import3d` go through `cmd.execute`. Points and lengths are in drawing units, angles in radians.
 
 `engine-client` methods: `call(method, params?, { bytes?, signal? })` for core methods, `ext(...)`
@@ -144,8 +147,8 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `running?` | `string \| null` | The running command, when it changed (`null`: it ended). |
 | `errors` | `ErrorInfo[]` | Non-fatal errors outside the request's own result. |
 | `committed` | `Committed[]` | State-changing commands completed during the request (journal, collaboration, audit). |
-| `view?` | `View` | When the view or canvas size changed: `center`, `height`, `viewportWidth`, `viewportHeight`, `dpr`, `pixelSize`. |
-| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`. |
+| `view?` | `View` | When the view or canvas size changed: `center`, `height`, `viewportWidth`, `viewportHeight`, `dpr`, `pixelSize`; `origin?` where the plan begins on the canvas beside the 3D view (the sizes are then those of its half), `narrow` when the canvas is too small for both. |
+| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`; `split?` while the plan and the 3D view were asked for side by side (`shown`, `plan` and `model` rectangles, `stacked`, `ratio`, `swap`, `direction`, `active`). |
 | `cycling?` | `CyclingList` | A click on overlapping objects asks which one: `x`, `y`, `shift`, `candidates`. |
 
 ### Cursor
