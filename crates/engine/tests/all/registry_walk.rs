@@ -256,6 +256,13 @@ impl Fixture {
             "BOX3" => self.record(token, "box", json!({"at": [300, 0, 0], "size": [20, 20, 20]})),
             "BOX4" => self.record(token, "box", json!({"at": [310, 10, 0], "size": [20, 20, 20]})),
             "WALL3" => self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100})),
+            // The two faces of the walls round a room.
+            "PLAN3" => {
+                self.make("rectang", json!({"p1": [2000, 0], "p2": [2260, 210]}));
+                self.make("rectang", json!({"p1": [2006, 6], "p2": [2254, 204]}));
+                self.tokens.insert(token.to_string(), "plan".into());
+                "plan".into()
+            }
             "DOORWALL" => {
                 let h = self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100}));
                 self.make("door", json!({"wall": h, "offset": 50, "width": 36, "height": 80}));
@@ -698,6 +705,7 @@ fn install_host_hooks() {
     });
     file::set_entity_codec(EntityCodec { groups: bidcad_io::entity_groups, entity: bidcad_io::entity_from_groups });
     file::set_deliver(|_name, _mime, _bytes| Ok(()));
+    bidcad_engine::cmd::set_render3d(|_, _| Ok(b"picture".to_vec()));
 }
 
 /// Runs the walk in an empty directory of its own: commands that save, export or write a script

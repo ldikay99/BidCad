@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use bidcad_doc::{Category3d, EntityKind, Model3d, Shape3d};
-use bidcad_geom::{Bounds2, Mat3, Vec2, Vec3};
+use bidcad_geom::{Bounds2, Mat3, Mat4, Vec2, Vec3};
 
 fn box3() -> Model3d {
     Model3d::new("Cabinet", Category3d::Furniture, Shape3d::Box { size: Vec3::new(600.0, 400.0, 900.0) })
@@ -45,4 +45,61 @@ fn the_plan_outline_follows_the_placement() {
         }
     }
     assert_eq!((b.min, b.max), (Vec2::new(100.0, 50.0), Vec2::new(700.0, 450.0)));
+}
+
+/// The rectangle an object covers.
+fn covers(shape: serde_json::Value, place: impl Fn(&mut Model3d)) -> Bounds2 {
+    let mut m = Model3d::new("", Category3d::Generic, serde_json::from_value(shape).unwrap());
+    place(&mut m);
+    let mut d = bidcad_doc::Drawing::new_metric();
+    let h = d.add(&bidcad_doc::Space::Model, Default::default(), EntityKind::Model3d(Box::new(m))).unwrap();
+    bidcad_doc::entity_bounds(&d, d.entity(h).unwrap(), 0)
+}
+
+#[test]
+fn an_object_measures_by_all_it_covers() {
+    let stay = |_: &mut Model3d| {};
+    let p = |x: f64, y: f64| serde_json::json!({ "p": { "x": x, "y": y } });
+    let v3 = |x: f64, y: f64, z: f64| serde_json::json!({ "x": x, "y": y, "z": z });
+    let box3 = serde_json::json!({ "type": "box", "size": v3(2.0, 1.0, 3.0) });
+    let far = Mat4::from_mat3(&Mat3::translate(Vec2::new(10.0, 0.0)));
+    for (shape, want) in [
+        (
+            serde_json::json!({ "type": "wall", "path": [p(0.0, 0.0), p(5.0, 0.0), p(5.0, 4.0)], "thickness": 0.2, "height": 3.0 }),
+            (0.0, -0.1, 5.1, 4.0),
+        ),
+        (
+            serde_json::json!({ "type": "wall", "path": [p(0.0, 0.0), p(5.0, 0.0)], "thickness": 0.2, "height": 3.0, "side": "right" }),
+            (0.0, 0.0, 5.0, 0.2),
+        ),
+        (serde_json::json!({ "type": "component", "id": "sofa", "params": { "w": 2.0, "d": 0.9, "h": 0.8 } }), (-1.0, 0.0, 1.0, 0.9)),
+        (
+            serde_json::json!({ "type": "run", "path": [v3(0.0, 0.0, 0.0), v3(4.0, 0.0, 2.0)], "size": { "x": 0.5, "y": 0.3 } }),
+            (0.0, -0.25, 4.0, 0.25),
+        ),
+        (
+            serde_json::json!({ "type": "run", "path": [v3(1.0, 1.0, 0.0), v3(1.0, 1.0, 2.0)], "size": { "x": 0.5, "y": 0.0 } }),
+            (0.75, 0.75, 1.25, 1.25),
+        ),
+        (
+            serde_json::json!({ "type": "boolean", "op": "union", "base": { "shape": box3, "placement": Mat4::IDENTITY }, "tools": [{ "shape": box3, "placement": far }] }),
+            (0.0, 0.0, 12.0, 1.0),
+        ),
+        (
+            serde_json::json!({ "type": "boolean", "op": "subtract", "base": { "shape": box3, "placement": Mat4::IDENTITY }, "tools": [{ "shape": box3, "placement": far }] }),
+            (0.0, 0.0, 2.0, 1.0),
+        ),
+        (
+            serde_json::json!({ "type": "roof", "outline": [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 3.0), p(0.0, 3.0)], "kind": "hip", "angle": 0.5, "overhang": 0.5, "thickness": 0.2, "ridge": 0.0 }),
+            (-0.5, -0.5, 4.5, 3.5),
+        ),
+        (serde_json::json!({ "type": "stair", "kind": "uShaped", "width": 1.0, "height": 3.0, "run": 4.0, "steps": 17 }), (0.0, 0.0, 2.0, 3.0)),
+    ] {
+        let b = covers(shape.clone(), stay);
+        let got = [b.min.x, b.min.y, b.max.x, b.max.y];
+        assert!(got.iter().zip([want.0, want.1, want.2, want.3]).all(|(a, b)| (a - b).abs() < 1e-9), "{shape}: {got:?}");
+    }
+    // Lying on its side a box covers its height.
+    let b = covers(box3, |m| m.placement = Mat4 { m: [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]] });
+    assert!((b.width() - 3.0).abs() < 1e-9 && (b.height() - 1.0).abs() < 1e-9, "{b:?}");
 }

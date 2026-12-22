@@ -1,7 +1,6 @@
 //! Moving drawings in and out: EXPORT (DXF, DWG, SVG, PNG or PDF), IMPORT (the objects of another
 //! DXF/DWG file), PREVIEW (a picture of the plot) and PUBLISH (plot several sheets at once).
-//! ATTACH and SHARE are registered so the tool bar and command line say they are not
-//! available yet.
+//! ATTACH hands a file to the command for its kind, and SHARE the drawing to the host.
 //!
 //! Files go through the host's io hooks ([`super::file::io`]) like OPEN and SAVEAS, so the engine
 //! stays I/O-agnostic; the JSON forms never open dialogs (the UI asks for files when these
@@ -19,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::file::{base64_decode, base64_encode, io};
 use super::*;
-use crate::{EngineError, Result, Session};
+use crate::{Result, Session};
 
 /// Formats EXPORT writes (the io layer picks the writer from the extension).
 pub const EXPORT_FORMATS: &[&str] = &["dxf", "dwg", "svg", "png", "pdf"];
@@ -61,17 +60,51 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["printpdf", "pdfb"])
             .params("{path?: \"DIR/NAME^NAME2.pdf\" (default: the drawing's file; a `^` splits the name into one book name per row of frames; else returns base64 `data` per book), names?: [book names], frameHeight?: mm (default 297), unit?: mm per drawing unit (default 1)} → {books: [{name, pages, bytes, path? | data}], skipped}: closed polylines of the frame height in model space are sheet frames; each row (same lower edge, bottom to top) is one PDF, its frames left to right one page each on the paper (ISO A-series, either orientation) they match")
             .noundo(),
-        CommandSpec::new("attach", "Attach", |_, _| {
-            Err(EngineError::Other("ATTACH is not available yet: raster images and PDF/DWF/DGN underlays can't be shown yet".into()))
-        })
-        .params("not available yet")
-        .noundo(),
-        CommandSpec::new("share", "Share", |_, _| {
-            Err(EngineError::Other("SHARE is not available yet: there is no online service to share through; EXPORT or PUBLISH the drawing and send the file".into()))
-        })
-        .params("not available yet")
-        .noundo(),
+        CommandSpec::new("attach", "Attach...", run_attach)
+            .params("{path: DWG, DXF, SVG, GLB, glTF, OBJ or STL file, …} (the kind of file decides: a drawing is attached as XATTACH does, a 3D file is imported as IMPORT3D does, an SVG as IMPORT does; their other parameters are passed on) \u{2192} {attached: the command used, …its result}")
+            .interactive(|_| crate::ask::factory("attach")),
+        CommandSpec::new("share", "Share...", run_share)
+            .params("{…} (passed to the host) \u{2192} {shared: bool, message: what was done, or how to share the drawing here}")
+            .noundo(),
     ]
+}
+
+/// ATTACH: the kind of reference follows from the file.
+fn run_attach(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = str_param(p, "path").map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| bad("attach", "`path` is required"))?;
+    let kind = extension(path);
+    let id = match kind.as_str() {
+        "dwg" | "dxf" => "xattach",
+        "glb" | "gltf" | "obj" | "stl" => "import3d",
+        "svg" | "svgz" => "import",
+        "png" | "jpg" | "jpeg" | "bmp" | "gif" | "tif" | "tiff" | "webp" => {
+            return Err(refused("attach", "Pictures cannot be attached yet. Draw over a DXF, DWG or SVG file of the plan instead."));
+        }
+        "pdf" => return Err(refused("attach", "PDF files cannot be attached yet. Save the page as DXF or SVG and attach that.")),
+        "" => return Err(refused("attach", "The file name has no ending that tells what it is: .dwg, .dxf, .svg, .glb, .gltf, .obj or .stl.")),
+        k => return Err(refused("attach", format!("A .{k} file cannot be attached. Use DWG, DXF, SVG, GLB, glTF, OBJ or STL."))),
+    };
+    let spec = find_command(id).ok_or_else(|| refused("attach", format!("The {id} command is not available.")))?;
+    let mut r = (spec.run)(s, p)?;
+    if let Some(o) = r.as_object_mut() {
+        o.insert("attached".into(), json!(id));
+    }
+    Ok(r)
+}
+
+/// SHARE: the host shares the drawing ([`super::file::set_share`]); without one this says what to do.
+fn run_share(s: &mut Session, p: &Value) -> Result<Value> {
+    let d = s.doc()?;
+    match super::file::share() {
+        Some(share) => {
+            let r = share(d, p).map_err(|e| refused("share", crate::as_sentence(&e)))?;
+            Ok(if r.is_object() { r } else { json!({ "shared": true, "message": "The drawing is shared." }) })
+        }
+        None => Ok(json!({
+            "shared": false,
+            "message": "This program has no online place to share drawings. Save the drawing (SAVEAS), or make a PDF (EXPORTPDF) or a 3D file (EXPORT3D), and send that file.",
+        })),
+    }
 }
 
 fn extension(path: &str) -> String {
@@ -406,7 +439,7 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };
     let px_per_paper_unit = width as f64 / sheet.size.x;
     // Curves are flattened to about half a pixel.
-    let est = plot_scale(&window.unwrap_or_else(|| d.extents(&space)), &sheet, fit, scale);
+    let est = plot_scale(&window.unwrap_or_else(|| super::model3d::plan::extents(d, &space)), &sheet, fit, scale);
     let tol = 0.5 / (px_per_paper_unit * est);
     let ropts = bidcad_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
@@ -879,11 +912,21 @@ mod tests {
     }
 
     #[test]
-    fn attach_and_share_say_they_are_not_available_yet() {
+    fn attach_picks_the_command_by_the_file_and_share_says_what_to_do() {
         let mut s = session();
-        for c in ["attach", "share"] {
-            let e = s.execute(&resolve_alias(c), &Value::Null).unwrap_err().to_string();
-            assert!(e.contains("not available yet"), "{c}: {e}");
+        for (file, says) in
+            [("a.png", "Pictures"), ("b.pdf", "PDF"), ("c", "ending"), ("d.xyz", ".xyz"), ("no-such-file.dwg", "no-such-file"), ("no-such.glb", "")]
+        {
+            let e = s.execute("attach", &json!({ "path": file })).unwrap_err().to_string();
+            assert!(e.contains(says) && !e.contains("not available yet"), "{file}: {e}");
         }
+        assert!(s.execute("attach", &json!({})).is_err());
+        s.vfs.put("part.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n".to_vec()).unwrap();
+        let r = s.execute("attach", &json!({ "path": "part.obj" })).unwrap();
+        assert_eq!(r["attached"], "import3d");
+        assert_eq!(r["handles"].as_array().unwrap().len(), 1, "{r}");
+        let r = s.execute("share", &Value::Null).unwrap();
+        assert_eq!(r["shared"], false);
+        assert!(r["message"].as_str().unwrap().contains("SAVEAS"));
     }
 }

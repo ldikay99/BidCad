@@ -59,7 +59,7 @@ fn diameter(cmd: &str, p: &Value) -> Result<Option<f64>> {
     Ok(super::radius(cmd, p)?.map(|r| r * 2.0))
 }
 
-fn build_pipe(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_pipe(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "pipe";
     let c = system(cmd, p, PIPES, Category3d::ColdWater)?;
     let usual = match c {
@@ -70,7 +70,7 @@ fn build_pipe(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     run_of(cmd, s, p, "Pipe", c, Vec2::new(d, 0.0), d * 1.5)
 }
 
-fn build_duct(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_duct(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "duct";
     let c = system(cmd, p, DUCTS, Category3d::SupplyAir)?;
     let size = match diameter(cmd, p)? {
@@ -83,7 +83,7 @@ fn build_duct(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     run_of(cmd, s, p, "Duct", c, size, 0.0)
 }
 
-fn build_cable(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_cable(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "cable";
     let c = system(cmd, p, CABLES, Category3d::Electrical)?;
     let d = diameter(cmd, p)?.unwrap_or_else(|| length(s, 20.0, 0.75));

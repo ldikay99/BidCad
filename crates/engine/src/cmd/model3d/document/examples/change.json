@@ -1,0 +1,11 @@
+{
+  "units": "m",
+  "walls": [{ "id": "south", "windows": [{ "id": "W1", "width": 2.6 }] }],
+  "doors": [{ "id": "D2", "wall": "east", "middle": 1 }],
+  "furniture": [
+    { "id": "sofa", "material": "fabric.blue" },
+    { "id": "chairs", "count": 2 },
+    { "id": "plant", "component": "plant.indoor", "center": [4.6, 3.5] }
+  ],
+  "remove": ["lamp"]
+}

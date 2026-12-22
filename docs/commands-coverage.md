@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 442 |
-| With an interactive form (prompts) | 331 |
-| JSON form only | 111 |
-| In a menu | 294 |
+| Commands in the registry | 529 |
+| With an interactive form (prompts) | 405 |
+| JSON form only | 124 |
+| In a menu | 367 |
 | With a shortcut | 24 |
-| With aliases | 139 |
-| JSON form needs parameters | 256 |
-| Of those, with a documented example | 255 |
+| With aliases | 159 |
+| JSON form needs parameters | 303 |
+| Of those, with a documented example | 302 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 268 |
+| Commands with an example (all) | 355 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -45,16 +45,23 @@ None.
 |---|---|---|---|---|---|---|
 | `-attedit` | Global | Modify > Object > Attribute > Global | yes | yes | yes |  |
 | `-block` | Create Block |  | yes | yes | yes |  |
+| `-export` | Export (command line) |  | yes | yes | yes |  |
 | `-group` | Group Options |  | yes | yes | yes |  |
 | `-linetype` | Linetype |  | yes | no | not needed |  |
 | `-pagesetup` | Page Setup (command line) |  | yes | no | not needed |  |
 | `-plotstyle` | Plot Style (command line) |  | yes | no | not needed |  |
 | `-plottermanager` | Plotter Manager |  | yes | no | not needed |  |
 | `-stylesmanager` | Plot Style Tables (command line) |  | yes | no | not needed |  |
+| `-view` | Named Views (command line) |  | yes | no | not needed |  |
 | `-vports` | Viewports |  | yes | no | not needed |  |
 | `-xref` | External References |  | yes | no | not needed |  |
-| `3dorbit` | Orbit |  | no | no | not needed |  |
+| `3dalign` | 3D Align | 3D > Edit > 3D Align | yes | no | yes |  |
+| `3darray` | 3D Array | 3D > Edit > 3D Array | yes | no | yes |  |
+| `3dmove` | 3D Move | 3D > Edit > 3D Move | yes | no | yes |  |
+| `3dorbit` | Orbit | View > 3D View > Orbit | yes | no | yes |  |
 | `3dpoly` | 3D Polyline | Draw > 3D Polyline | yes | yes | yes |  |
+| `3drotate` | 3D Rotate | 3D > Edit > 3D Rotate | yes | no | yes |  |
+| `3dscale` | 3D Scale | 3D > Edit > 3D Scale | yes | no | yes |  |
 | `ai_deselect` | Deselect All |  | no | no | not needed |  |
 | `aiobjectscaleadd` | Add Current Scale | Modify > Annotative Object Scale > Add Current Scale | yes | yes | yes |  |
 | `aiobjectscaleremove` | Delete Current Scale | Modify > Annotative Object Scale > Delete Current Scale | yes | yes | yes |  |
@@ -85,7 +92,7 @@ None.
 | `arraypath` | Path Array | Modify > Array > Path Array | yes | yes | yes |  |
 | `arraypolar` | Polar Array | Modify > Array > Polar Array | yes | yes | yes |  |
 | `arrayrect` | Rectangular Array | Modify > Array > Rectangular Array | yes | no | not needed |  |
-| `attach` | Attach |  | no | no | not needed |  |
+| `attach` | Attach... |  | yes | yes | yes |  |
 | `attdef` | Define Attributes... | Draw > Block > Define Attributes... | yes | yes | yes |  |
 | `attdisp` | Attribute Display |  | yes | yes | yes |  |
 | `attedit` | Single... | Modify > Object > Attribute > Single... | yes | yes | yes |  |
@@ -95,6 +102,7 @@ None.
 | `base` | Base | Draw > Block > Base | yes | yes | yes |  |
 | `battman` | Block Attribute Manager... | Modify > Object > Attribute > Block Attribute Manager... | yes | yes | yes |  |
 | `bclose` | Close Block Editor |  | yes | no | not needed |  |
+| `beam` | Beam | 3D > Building > Beam | yes | yes | yes |  |
 | `bedit` | Block Editor | Tools > Block Editor | yes | yes | yes |  |
 | `blend` | Blend | Modify > Blend | yes | yes | yes |  |
 | `block` | Make... | Draw > Block > Make... | yes | yes | yes |  |
@@ -105,13 +113,18 @@ None.
 | `blocks.reference.grips` | Dynamic Block Grips |  | yes | yes | yes |  |
 | `blocks.reference.set` | Set Dynamic Property |  | yes | yes | yes |  |
 | `boundary` | Boundary... | Draw > Boundary... | yes | yes | yes |  |
+| `box` | Box | 3D > Solids > Box | yes | yes | yes |  |
 | `break` | Break | Modify > Break | yes | yes | yes |  |
 | `breakatpoint` | Break At Point | Modify > Break At Point | yes | yes | yes |  |
 | `breakline` | Break-line Symbol | Tools > Express Tools > Break-line Symbol | yes | yes | yes |  |
 | `bsave` | Save Block |  | no | no | not needed |  |
 | `bsaveas` | Save Block As |  | yes | no | not needed |  |
 | `burst` | Explode Attributes to Text | Tools > Express Tools > Explode Attributes to Text | yes | no | not needed |  |
-| `cal` | QuickCalc | Tools > Inquiry > Quick | yes | yes | yes |  |
+| `cable` | Cable | 3D > Building > Cable | yes | yes | yes |  |
+| `cal` | QuickCalc | Tools > Inquiry > QuickCalc | yes | yes | yes |  |
+| `camera` | Camera | 3D > Lights and Cameras > Camera | yes | yes | yes |  |
+| `camera.edit` | Aim Camera or Light | 3D > Lights and Cameras > Aim Camera or Light | yes | no | yes |  |
+| `ceiling` | Ceiling | 3D > Building > Ceiling | yes | yes | yes |  |
 | `centerline` | Center Line | Draw > Center Line | yes | yes | yes |  |
 | `centermark` | Center Mark | Draw > Center Mark | yes | yes | yes |  |
 | `chamfer` | Chamfer | Modify > Chamfer | yes | yes | yes |  |
@@ -125,10 +138,13 @@ None.
 | `close` | Close | File > Close | no | no | not needed |  |
 | `closeall` | Close All | File > Close All | no | no | not needed |  |
 | `color` | Color... | Format > Color... | yes | yes | yes |  |
+| `column` | Column | 3D > Building > Column | yes | yes | yes |  |
 | `compare` | Compare Drawings... | Tools > Compare Drawings... | yes | yes | yes |  |
 | `compare.next` | Next Change |  | no | no | yes |  |
 | `compare.previous` | Previous Change |  | no | no | yes |  |
 | `compareclose` | Close Comparison |  | no | no | not needed |  |
+| `component` | Place Component | 3D > Components > Place Component | yes | yes | yes |  |
+| `cone` | Cone | 3D > Solids > Cone | yes | yes | yes |  |
 | `constraintbar` | Constraint Bars | Tools > Parametric > Constraint Bars > Select Objects | yes | yes | yes |  |
 | `constraintbar.hideall` | Hide All Constraint Bars | Tools > Parametric > Constraint Bars > Hide All | no | no | not needed |  |
 | `constraintbar.showall` | Show All Constraint Bars | Tools > Parametric > Constraint Bars > Show All | no | no | not needed |  |
@@ -136,6 +152,7 @@ None.
 | `constraints.dof` | Degrees of Freedom |  | no | no | not needed |  |
 | `constraints.inspect` | Inspect Constraints |  | no | no | not needed |  |
 | `constraintsettings` | Constraint Settings | Tools > Parametric > Constraint Settings | no | no | not needed |  |
+| `convtosolid` | Convert to Solid | 3D > Solids > Convert to Solid | yes | yes | yes |  |
 | `copy` | Copy | Modify > Copy | yes | yes | yes |  |
 | `copybase` | Copy with Base Point | Edit > Copy with Base Point | yes | no | not needed |  |
 | `copyclip` | Copy | Edit > Copy | yes | no | not needed |  |
@@ -143,6 +160,7 @@ None.
 | `countlist` | Count List |  | no | no | not needed |  |
 | `counttable` | Count Table |  | yes | yes | yes |  |
 | `cutclip` | Cut | Edit > Cut | yes | no | not needed |  |
+| `cylinder` | Cylinder | 3D > Solids > Cylinder | yes | yes | yes |  |
 | `dataextraction` | Data Extraction... | Tools > Data Extraction... | yes | no | not needed |  |
 | `datalink` | Data Link... | Insert > Data Link... | yes | yes | yes |  |
 | `datalinkupdate` | Update Data Links |  | yes | no | not needed |  |
@@ -198,6 +216,7 @@ None.
 | `document.bytes` | Drawing as bytes |  | no | no | yes |  |
 | `document.switch` | Switch Drawing |  | yes | yes | yes |  |
 | `donut` | Donut | Draw > Donut | yes | yes | yes |  |
+| `door` | Door | 3D > Building > Door | yes | yes | yes |  |
 | `drawing.inspect` | Inspect Drawing |  | no | no | not needed |  |
 | `drawingrecovery` | Drawing Recovery Manager... | File > Drawing Utilities > Drawing Recovery Manager... | no | no | not needed |  |
 | `draworder` | Draw Order |  | yes | no | not needed |  |
@@ -206,8 +225,10 @@ None.
 | `draworder.front` | Bring to Front | Tools > Draw Order > Bring to Front | yes | no | not needed |  |
 | `draworder.under` | Send Under Objects | Tools > Draw Order > Send Under Objects | yes | yes | yes |  |
 | `dsettings` | Drafting Settings... | Tools > Drafting Settings... | no | no | not needed |  |
+| `duct` | Duct | 3D > Building > Duct | yes | yes | yes |  |
 | `dynmode` | Dynamic Input |  | no | no | not needed |  |
 | `eattext` | Data Extraction... |  | yes | no | not needed |  |
+| `elevate` | Set Elevation | 3D > Edit > Set Elevation | yes | no | yes |  |
 | `ellipse` | Ellipse | Draw > Ellipse > Center | yes | yes | yes |  |
 | `ellipse.arc` | Elliptical Arc | Draw > Ellipse > Arc | yes | yes | yes |  |
 | `ellipse.axis` | Axis, End | Draw > Ellipse > Axis, End | yes | yes | yes |  |
@@ -216,12 +237,18 @@ None.
 | `erase.selection` | Clear | Edit > Clear | no | no | not needed |  |
 | `explode` | Explode | Modify > Explode | yes | no | not needed |  |
 | `export` | Export... | File > Export... | yes | yes | yes |  |
+| `export3d` | Export 3D... | 3D > Import and Export > Export 3D... | yes | no | yes |  |
 | `exportpdf` | Export to PDF... | File > Export to PDF... | no | no | yes |  |
 | `extend` | Extend | Modify > Extend | yes | yes | yes |  |
+| `extrude` | Extrude | 3D > Solids > Extrude | yes | yes | yes |  |
 | `fillet` | Fillet | Modify > Fillet | yes | yes | yes |  |
 | `find` | Find... | Edit > Find... | yes | yes | yes |  |
 | `flatten` | Flatten Objects | Modify > Flatten Objects | yes | no | not needed |  |
+| `floor` | Floor | 3D > Building > Floor | yes | yes | yes |  |
+| `fonts` | Fonts | Format > Fonts... | no | no | not needed |  |
 | `fonts.list` | List Fonts |  | no | no | not needed |  |
+| `fonts.remove` | Remove Font |  | yes | yes | yes |  |
+| `footing` | Footing | 3D > Building > Footing | yes | yes | yes |  |
 | `gccoincident` | Coincident | Tools > Parametric > Geometric Constraints > Coincident | yes | yes | yes |  |
 | `gccollinear` | Collinear | Tools > Parametric > Geometric Constraints > Collinear | yes | yes | yes |  |
 | `gcconcentric` | Concentric | Tools > Parametric > Geometric Constraints > Concentric | yes | yes | yes |  |
@@ -260,7 +287,9 @@ None.
 | `hideobjects` | Hide Objects | Tools > Isolate > Hide Objects | yes | yes | yes |  |
 | `id` | ID Point | Tools > Inquiry > ID Point | yes | yes | yes |  |
 | `import` | Import... | File > Import... | yes | yes | yes |  |
+| `import3d` | Import 3D... | 3D > Import and Export > Import 3D... | yes | yes | yes |  |
 | `insert` | Block... | Insert > Block... | yes | yes | yes |  |
+| `interfere` | Check Clashes | 3D > Edit > Check Clashes | yes | no | yes |  |
 | `intersect` | Intersect | Modify > Solid Editing > Intersect | yes | no | not needed |  |
 | `isodraft` | Isometric Drafting |  | yes | no | not needed |  |
 | `isolateobjects` | Isolate Objects | Tools > Isolate > Isolate Objects | yes | yes | yes |  |
@@ -300,6 +329,11 @@ None.
 | `layuniso` | Unisolate Layer | Format > Layer Tools > Unisolate Layer | no | no | not needed |  |
 | `leader` | Leader |  | yes | yes | yes |  |
 | `lengthen` | Lengthen | Modify > Lengthen | yes | yes | yes |  |
+| `level` | Current Level | 3D > Building > Levels > Current Level | yes | no | yes |  |
+| `level.delete` | Delete Level | 3D > Building > Levels > Delete Level | yes | yes | yes |  |
+| `level.edit` | Change Level | 3D > Building > Levels > Change Level | yes | yes | yes |  |
+| `level.new` | New Level | 3D > Building > Levels > New Level | yes | no | yes |  |
+| `light` | Light | 3D > Lights and Cameras > Light | yes | yes | yes |  |
 | `limits` | Drawing Limits | Format > Drawing Limits | yes | yes | yes |  |
 | `line` | Line | Draw > Line | yes | yes | yes |  |
 | `linetype` | Linetype... | Format > Linetype... | no | no | not needed |  |
@@ -308,14 +342,21 @@ None.
 | `lisp.entmake` | Make Entity |  | yes | yes | yes |  |
 | `lisp.entmod` | Modify Entity |  | yes | yes | yes |  |
 | `list` | List | Tools > Inquiry > List | yes | no | not needed |  |
+| `loft` | Loft | 3D > Solids > Loft | yes | no | yes |  |
+| `lower` | Lower | 3D > Edit > Lower | yes | yes | yes |  |
 | `ltscale` | Linetype Scale |  | yes | yes | yes |  |
 | `lwdisplay` | Show/Hide Lineweight |  | no | no | not needed |  |
 | `lweight` | Lineweight... | Format > Lineweight... | yes | yes | yes |  |
 | `massprop` | Region/Mass Properties | Tools > Inquiry > Region/Mass Properties | yes | no | not needed |  |
 | `matchprop` | Match Properties | Modify > Match Properties | yes | yes | yes |  |
+| `material.assign` | Assign Material | 3D > Materials > Assign Material | yes | no | yes |  |
+| `material.delete` | Delete Material | 3D > Materials > Delete Material | yes | yes | yes |  |
+| `material.edit` | Change Material | 3D > Materials > Change Material | yes | yes | yes |  |
+| `material.new` | New Material | 3D > Materials > New Material | yes | yes | yes |  |
 | `measure` | Measure | Draw > Point > Measure | yes | yes | yes |  |
 | `measuregeom` | Measure Geometry |  | yes | yes | yes |  |
 | `mirror` | Mirror | Modify > Mirror | yes | yes | yes |  |
+| `mirror3d` | 3D Mirror | 3D > Edit > 3D Mirror | yes | no | yes |  |
 | `mleader` | Multileader | Dimension > Multileader | yes | yes | yes |  |
 | `mleaderalign` | Align Multileaders | Modify > Object > Multileader > Align | yes | yes | yes |  |
 | `mleadercollect` | Collect Multileaders | Modify > Object > Multileader > Collect | yes | yes | yes |  |
@@ -327,6 +368,20 @@ None.
 | `mline` | Multiline | Draw > Multiline | yes | yes | yes |  |
 | `mlstyle` | Multiline Style... | Format > Multiline Style... | no | no | not needed |  |
 | `mocoro` | Move/Copy/Rotate | Tools > Express Tools > Move/Copy/Rotate | yes | yes | yes |  |
+| `model3d.add` | Add 3D Objects |  | no | no | yes |  |
+| `model3d.apply` | Building from a Document |  | no | no | yes |  |
+| `model3d.components` | Component Library |  | no | no | yes |  |
+| `model3d.fromplan` | 3D from Plan | 3D > 3D from Plan | yes | no | yes |  |
+| `model3d.get` | Get 3D Objects |  | no | no | yes |  |
+| `model3d.help` | Help for Building Documents |  | no | no | yes |  |
+| `model3d.list` | List 3D Objects |  | no | no | yes |  |
+| `model3d.materials` | List Materials |  | no | no | yes |  |
+| `model3d.measure` | Measure 3D Objects | 3D > Edit > Measure | yes | no | yes |  |
+| `model3d.read` | Building as a Document |  | no | no | yes |  |
+| `model3d.scene` | 3D Scene Report |  | no | no | yes |  |
+| `model3d.schedule` | Schedule | 3D > Building > Schedule | yes | no | yes |  |
+| `model3d.set` | Change 3D Objects |  | no | no | yes |  |
+| `model3d.views` | Drawings from the Model | 3D > Drawings from the Model | yes | no | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |
 | `mredo` | Redo |  | yes | no | not needed |  |
 | `mspace` | Model Space (in viewport) |  | no | no | yes |  |
@@ -338,6 +393,10 @@ None.
 | `objectscale` | Add/Delete Scales... | Modify > Annotative Object Scale > Add/Delete Scales... | yes | yes | yes |  |
 | `offset` | Offset | Modify > Offset | yes | yes | yes |  |
 | `open` | Open... | File > Open... | yes | yes | yes |  |
+| `opening` | Opening | 3D > Building > Opening | yes | yes | yes |  |
+| `opening.edit` | Change Door or Window | 3D > Building > Change Door or Window | yes | yes | yes |  |
+| `opening.list` | List Doors and Windows |  | no | no | yes |  |
+| `opening.remove` | Remove Door or Window | 3D > Building > Remove Door or Window | yes | yes | yes |  |
 | `options` | Options... | Tools > Options... | no | no | not needed |  |
 | `ortho` | Ortho Mode |  | no | no | not needed |  |
 | `osnap` | Object Snap |  | no | no | not needed |  |
@@ -356,6 +415,8 @@ None.
 | `pdfbook` | Sheet Books to PDF... | File > Sheet Books to PDF... | no | no | yes |  |
 | `pedit` | Polyline | Modify > Object > Polyline | yes | yes | yes |  |
 | `pickstyle` | Group Selection |  | yes | no | not needed |  |
+| `pipe` | Pipe | 3D > Building > Pipe | yes | yes | yes |  |
+| `placeon` | Place on Top | 3D > Edit > Place on Top | yes | yes | yes |  |
 | `pline` | Polyline | Draw > Polyline | yes | yes | yes |  |
 | `plot` | Print... | File > Print... | no | no | yes |  |
 | `plotstyle` | Plot Style... | Format > Plot Style... | no | no | not needed |  |
@@ -365,12 +426,14 @@ None.
 | `point.multiple` | Multiple Point | Draw > Point > Multiple Point | yes | yes | yes |  |
 | `polar` | Polar Tracking |  | no | no | not needed |  |
 | `polygon` | Polygon | Draw > Polygon | yes | yes | yes |  |
+| `presspull` | Press or Pull | 3D > Solids > Press or Pull | yes | yes | yes |  |
 | `preview` | Plot Preview | File > Plot Preview | no | no | not needed |  |
 | `properties` | Properties | Modify > Properties | no | no | not needed |  |
 | `properties.set` | Set Properties |  | no | no | yes |  |
 | `pspace` | Paper Space |  | no | no | yes |  |
 | `publish` | Batch Publish... | File > Batch Publish... | no | no | yes |  |
 | `purge` | Purge |  | yes | no | not needed |  |
+| `pyramid` | Pyramid | 3D > Solids > Pyramid | yes | yes | yes |  |
 | `qdim` | Quick Dimension | Dimension > Quick Dimension | yes | yes | yes |  |
 | `qpmode` | Quick Properties |  | no | no | not needed |  |
 | `qsave` | Save | File > Save | no | no | yes |  |
@@ -378,6 +441,8 @@ None.
 | `qselect.info` | Quick Select Properties |  | no | no | not needed |  |
 | `quickcalc.pick` | QuickCalc Pick |  | yes | yes | yes |  |
 | `radius.measure` | Radius | Tools > Inquiry > Radius | yes | yes | yes |  |
+| `railing` | Railing | 3D > Building > Railing | yes | yes | yes |  |
+| `raise` | Raise | 3D > Edit > Raise | yes | yes | yes |  |
 | `ray` | Ray | Draw > Ray | yes | yes | yes |  |
 | `recover` | Recover... | File > Drawing Utilities > Recover... | yes | yes | yes |  |
 | `rectang` | Rectangle | Draw > Rectangle | yes | yes | yes |  |
@@ -391,14 +456,18 @@ None.
 | `region` | Region | Draw > Region | no | no | not needed |  |
 | `reinit` | Reinitialize |  | no | no | not needed |  |
 | `rename` | Rename... | Format > Rename... | yes | yes | yes |  |
+| `render3d` | Render Picture | 3D > Render Picture | yes | no | yes |  |
 | `revcloud` | Rectangular | Draw > Revision Cloud > Rectangular | yes | yes | yes |  |
 | `revcloud.freehand` | Freehand | Draw > Revision Cloud > Freehand | yes | yes | yes |  |
 | `revcloud.polygonal` | Polygonal | Draw > Revision Cloud > Polygonal | yes | yes | yes |  |
 | `reverse` | Reverse |  | yes | no | not needed |  |
+| `revolve` | Revolve | 3D > Solids > Revolve | yes | yes | yes |  |
+| `roof` | Roof | 3D > Building > Roof | yes | yes | yes |  |
 | `rotate` | Rotate | Modify > Rotate | yes | yes | yes |  |
 | `saveas` | Save As... | File > Save As... | yes | yes | yes |  |
 | `scale` | Scale | Modify > Scale | yes | yes | yes |  |
 | `scalelistedit` | Scale List... | Format > Scale List... | yes | no | not needed |  |
+| `scene.settings` | Scene Settings | 3D > Lights and Cameras > Scene Settings | yes | no | yes |  |
 | `script` | Run Script... | Tools > Run Script... | yes | yes | yes |  |
 | `select` | Select |  | yes | no | not needed |  |
 | `selectall` | Select All | Edit > Select All | no | no | not needed |  |
@@ -406,11 +475,15 @@ None.
 | `selectsimilar` | Select Similar |  | yes | yes | yes |  |
 | `setvar` | Set Variable | Tools > Inquiry > Set Variable | yes | yes | yes |  |
 | `shapes` | Analyze Shapes |  | no | no | not needed |  |
-| `share` | Share |  | no | no | not needed |  |
+| `share` | Share... |  | no | no | not needed |  |
+| `shell3d` | Hollow Out | 3D > Edit > Hollow Out | yes | yes | yes |  |
+| `slice` | Slice | 3D > Edit > Slice | yes | no | yes |  |
 | `snap` | Snap Mode |  | no | no | not needed |  |
+| `sphere` | Sphere | 3D > Solids > Sphere | yes | yes | yes |  |
 | `spline` | Spline | Draw > Spline > Fit Points | yes | yes | yes |  |
 | `spline.cv` | Control Vertices | Draw > Spline > Control Vertices | yes | yes | yes |  |
 | `splinedit` | Spline | Modify > Object > Spline | yes | yes | yes |  |
+| `stair` | Stair | 3D > Building > Stair | yes | yes | yes |  |
 | `status` | Status | Tools > Inquiry > Status | no | no | not needed |  |
 | `stretch` | Stretch | Modify > Stretch | yes | yes | yes |  |
 | `style` | Text Style... | Format > Text Style... | yes | yes | yes |  |
@@ -420,6 +493,8 @@ None.
 | `style.rename` | Rename Text Style |  | yes | yes | yes |  |
 | `stylesmanager` | Plot Style Manager... | File > Plot Styles... | no | no | not needed |  |
 | `subtract` | Subtract | Modify > Solid Editing > Subtract | yes | yes | yes |  |
+| `sun` | Sun | 3D > Lights and Cameras > Sun | yes | no | yes |  |
+| `sweep` | Sweep | 3D > Solids > Sweep | yes | yes | yes |  |
 | `sysvars` | List System Variables |  | no | no | not needed |  |
 | `table` | Table... | Draw > Table... | yes | yes | yes |  |
 | `table.break` | Table Breaks |  | yes | yes | yes |  |
@@ -447,6 +522,7 @@ None.
 | `texttofront.text` | Text Objects Only | Tools > Draw Order > Bring Annotations to Front > Text Objects Only | no | no | not needed |  |
 | `time` | Time | Tools > Inquiry > Time | no | no | not needed |  |
 | `tolerance` | Tolerance... | Dimension > Tolerance... | yes | yes | yes |  |
+| `torus` | Torus | 3D > Solids > Torus | yes | yes | yes |  |
 | `transparencydisplay` | Show/Hide Transparency |  | no | no | not needed |  |
 | `trim` | Trim | Modify > Trim | yes | yes | yes |  |
 | `txt2mtxt` | Convert Text to Mtext | Tools > Express Tools > Convert Text to Mtext | yes | no | not needed |  |
@@ -459,6 +535,14 @@ None.
 | `view` | Named Views... | View > Named Views... | yes | no | not needed |  |
 | `view.get` | Get View |  | no | no | not needed |  |
 | `view.set` | Set View |  | yes | yes | yes |  |
+| `view3d` | 3D View | View > 3D View > Show or Hide | yes | no | yes |  |
+| `view3d.camera` | Place 3D View | View > 3D View > Place | yes | no | yes |  |
+| `view3d.fit` | Show Everything in 3D | View > 3D View > Show Everything | no | no | yes |  |
+| `view3d.fromcamera` | Look Through Camera | View > 3D View > Look Through Camera | no | no | yes |  |
+| `view3d.get` | Get 3D View |  | no | no | yes |  |
+| `view3d.standard` | 3D Standard Views | View > 3D View > Standard Views | yes | yes | yes |  |
+| `view3d.style` | 3D View Style | View > 3D View > Style | yes | yes | yes |  |
+| `view3d.tocamera` | Keep View as Camera | View > 3D View > Keep as Camera | yes | no | yes |  |
 | `viewport.set` | Viewport Properties |  | no | no | yes |  |
 | `vpclip` | Clip Viewport | Modify > Clip > Viewport | yes | yes | yes |  |
 | `vplayer` | Viewport Layer Freeze |  | yes | no | yes |  |
@@ -468,7 +552,10 @@ None.
 | `vports.3` | 3 Viewports | View > Viewports > 3 Viewports | yes | no | not needed |  |
 | `vports.4` | 4 Viewports | View > Viewports > 4 Viewports | yes | no | not needed |  |
 | `vports.activate` | Set Current Viewport |  | yes | yes | yes |  |
+| `wall` | Wall | 3D > Building > Wall | yes | yes | yes |  |
 | `wblock` | Write Block |  | yes | yes | yes |  |
+| `wedge` | Wedge | 3D > Solids > Wedge | yes | yes | yes |  |
+| `window` | Window | 3D > Building > Window | yes | yes | yes |  |
 | `wipeout` | Wipeout | Draw > Wipeout | yes | yes | yes |  |
 | `xattach` | DWG Reference... | Insert > DWG Reference... | yes | yes | yes |  |
 | `xbind` | Bind... | Modify > Object > External Reference > Bind... | yes | yes | yes |  |

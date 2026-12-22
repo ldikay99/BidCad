@@ -10,10 +10,10 @@ use crate::cmd::{CommandSpec, bad, find_command, refused};
 use crate::{Result, Session};
 
 /// Fields of an object that are not part of its definition.
-const EXTRA: &[&str] = &["at", "rotation", "elevation", "layer", "color"];
+pub const EXTRA: &[&str] = &["at", "rotation", "elevation", "layer", "color"];
 
 /// JSON merge patch: objects merge, null removes, anything else replaces.
-fn merge(into: &mut Value, patch: &Value, depth: usize) {
+pub fn merge(into: &mut Value, patch: &Value, depth: usize) {
     let (Some(o), Some(p)) = (into.as_object_mut(), patch.as_object()) else {
         *into = patch.clone();
         return;
@@ -29,8 +29,17 @@ fn merge(into: &mut Value, patch: &Value, depth: usize) {
     }
 }
 
+/// [`merge`] into the fields of an object.
+pub fn merge_map(into: &mut Map<String, Value>, patch: &Value) {
+    let mut v = Value::Object(std::mem::take(into));
+    merge(&mut v, patch, 0);
+    if let Value::Object(o) = v {
+        *into = o;
+    }
+}
+
 /// Where an object goes and which way it faces, from the extra fields.
-fn position(cmd: &str, s: &Session, p: &Value, m: &mut Model3d, new: bool) -> Result<()> {
+pub fn position(cmd: &str, s: &Session, p: &Value, m: &mut Model3d, new: bool) -> Result<()> {
     let base = num_opt(cmd, p, "elevation")?;
     let o = m.origin();
     let at = pt3_opt(cmd, p, "at", base.unwrap_or(if new { super::base_level(s) } else { o.z }))?;
@@ -50,7 +59,15 @@ fn position(cmd: &str, s: &Session, p: &Value, m: &mut Model3d, new: bool) -> Re
 }
 
 /// A definition with a patch over it.
-fn patched(cmd: &str, s: &Session, m: &Model3d, patch: &Value) -> std::result::Result<Model3d, Vec<Problem>> {
+pub fn patched(cmd: &str, s: &Session, m: &Model3d, patch: &Value) -> std::result::Result<Model3d, Vec<Problem>> {
+    let mut n = patched_in(cmd, s, m, patch)?;
+    complete(s, &mut n);
+    check::model(&n).map_err(|e| vec![e])?;
+    Ok(n)
+}
+
+/// The same in whatever unit the definition is written: the library fills in nothing.
+pub fn patched_in(cmd: &str, s: &Session, m: &Model3d, patch: &Value) -> std::result::Result<Model3d, Vec<Problem>> {
     let mut v = serde_json::to_value(m).unwrap_or_default();
     let mut patch = patch.clone();
     let other_kind = |a: &Value, b: &Value| matches!((a.pointer("/shape/type"), b.pointer("/shape/type")), (Some(a), Some(b)) if a != b);
@@ -65,8 +82,6 @@ fn patched(cmd: &str, s: &Session, m: &Model3d, patch: &Value) -> std::result::R
     merge(&mut v, &patch, 0);
     let mut n = check::read(&v, &[])?;
     position(cmd, s, &Value::Object(at), &mut n, false).map_err(|e| vec![Problem::new("at", crate::as_sentence(&e.reprompt_message()))])?;
-    complete(s, &mut n);
-    check::model(&n).map_err(|e| vec![e])?;
     Ok(n)
 }
 

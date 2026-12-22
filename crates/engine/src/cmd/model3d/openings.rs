@@ -138,8 +138,21 @@ fn opens_to(host: &Host, to: Vec2, o: &mut Opening3d) {
 
 /// A new opening in its wall: the changed wall and the index of the opening.
 fn placed(cmd: &str, s: &Session, p: &Value, kind: OpeningKind) -> Result<(Host, usize)> {
+    let mut h = host(cmd, s, p, pick(cmd, p, "at")?)?;
+    let index = add_to(cmd, s, &mut h, p, kind)?;
+    Ok((h, index))
+}
+
+/// The opening `p` describes, at the place it says in the wall `m`; nothing is changed yet.
+pub fn opening_for(cmd: &str, s: &Session, m: &Model3d, p: &Value, kind: OpeningKind) -> Result<Opening3d> {
+    let mut h = Host { handle: Handle(0), model: m.clone() };
+    let index = add_to(cmd, s, &mut h, p, kind)?;
+    h.openings().and_then(|l| l.get(index).cloned()).ok_or_else(|| refused(cmd, "That object is not a wall."))
+}
+
+/// Put the opening `p` describes in a wall; its index.
+fn add_to(cmd: &str, s: &Session, h: &mut Host, p: &Value, kind: OpeningKind) -> Result<usize> {
     let at = pick(cmd, p, "at")?;
-    let mut h = host(cmd, s, p, at)?;
     let kind = one_of(cmd, p, "kind", KINDS)?.unwrap_or(kind);
     let size = usual(kind).map(|(mm, inch)| if mm > 0.0 { length(s, mm, inch) } else { 0.0 });
     let [width, height, sill] = size;
@@ -153,25 +166,26 @@ fn placed(cmd: &str, s: &Session, p: &Value, kind: OpeningKind) -> Result<(Host,
         }
         o.height = (tall - o.sill).min(o.height);
     }
-    match (num_opt(cmd, p, "offset")?, at) {
-        (Some(offset), _) => o.offset = offset,
-        (None, Some(at)) => {
+    match (num_opt(cmd, p, "offset")?, num_opt(cmd, p, "middle")?, at) {
+        (Some(offset), ..) => o.offset = offset,
+        (None, Some(middle), _) => o.offset = middle - o.width / 2.0,
+        (None, None, Some(at)) => {
             let on = h.local(at).and_then(|q| w.project(q)).ok_or_else(|| refused(cmd, "That wall has no length."))?;
             seat(cmd, &w, on.segment, on.offset, &mut o)?;
             if str_param(p, "swing").is_none() {
                 o.swing_right = on.left < middle;
             }
         }
-        (None, None) => return Err(bad(cmd, "Give a point `at` on the wall, or the `offset` of the opening from its start.")),
+        _ => return Err(bad(cmd, "Give a point `at` on the wall, or the `offset` of the opening from its start.")),
     }
     let index = list.len();
     if let Some(to) = pick(cmd, p, "toward")? {
-        opens_to(&h, to, &mut o);
+        opens_to(h, to, &mut o);
     }
     if let Some(l) = h.openings() {
         l.push(o);
     }
-    Ok((h, index))
+    Ok(index)
 }
 
 fn answer(h: &Host, index: usize) -> Value {

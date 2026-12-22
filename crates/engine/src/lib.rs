@@ -945,7 +945,7 @@ impl Session {
     pub fn open_drawing(&mut self, d: Drawing, title: &str, path: Option<String>) -> usize {
         self.no_drawing_told = false;
         let mut st = DocState::new(d, title, path);
-        let ext = st.doc.extents(&Space::Model);
+        let ext = cmd::model3d::plan::extents(&st.doc, &Space::Model);
         if !ext.is_empty() {
             st.set_view_quiet(View {
                 center: ext.center(),
@@ -2173,7 +2173,7 @@ impl Session {
 
     pub fn zoom_extents(&mut self) -> Result<()> {
         let space = self.space();
-        let ext = self.doc()?.extents(&space);
+        let ext = cmd::model3d::plan::extents(self.doc()?, &space);
         let (w, h) = self.viewport_px;
         let ext = if ext.is_empty() { self.zoom_limits()? } else { ext };
         let st = self.state_mut()?;

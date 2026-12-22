@@ -39,7 +39,7 @@ pub fn hit_polylines(d: &Drawing, e: &Entity, tol: f64) -> Vec<Vec<Vec2>> {
         }
         kind => {
             let mut out = Vec::new();
-            for p in plan::prims_of(kind) {
+            for p in plan::prims_of(d, kind) {
                 let mut pts = Vec::new();
                 match p {
                     Prim::Seg(s) => s.tessellate(tol, &mut pts),
@@ -109,7 +109,7 @@ pub fn entity_distance(d: &Drawing, e: &Entity, p: Vec2, tol: f64) -> f64 {
     // Walls, furniture and the like are picked anywhere on them.
     if let EntityKind::Model3d(m) = &e.kind
         && best > 0.0
-        && plan::picked_inside(m, p)
+        && plan::picked_inside(&plan::sized(d, m), p)
     {
         // Behind what is drawn on them: a door symbol or text there is still found first.
         best = best.min(tol);
@@ -295,7 +295,7 @@ pub(crate) fn in_window(d: &Drawing, e: &Entity, known: Option<Bounds2>, bx: &Bo
         return true;
     }
     if let EntityKind::Model3d(m) = &e.kind {
-        return eb.contains_box(bx) && plan::picked_inside(m, bx.center());
+        return eb.contains_box(bx) && plan::picked_inside(&plan::sized(d, m), bx.center());
     }
     // SOLID/TRACE are filled polygons. A crossing window wholly within the
     // fill must select them even when it does not touch their outline. Check

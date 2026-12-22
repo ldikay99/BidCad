@@ -450,7 +450,7 @@ fn split(r: Bounds2, count: usize, arrangement: &str) -> Vec<Bounds2> {
 
 /// View height that shows `ext` in a viewport of the given size (zoom extents).
 fn fit_view(d: &Drawing, w: f64, h: f64) -> (Vec2, f64) {
-    let mut ext = d.extents(&Space::Model);
+    let mut ext = super::model3d::plan::extents(d, &Space::Model);
     if ext.is_empty() {
         let lo = d.header.point("LIMMIN").map(|p| p.xy()).unwrap_or(Vec2::ZERO);
         let hi = d.header.point("LIMMAX").map(|p| p.xy()).unwrap_or(Vec2::new(12.0, 9.0));

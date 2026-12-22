@@ -167,7 +167,7 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         "CECOLOR_RGB" => crate::current_true_color(&s.doc().ok()?.header).map_or(Value::Null, |rgb| json!(rgb)),
         "EXTMIN" | "EXTMAX" => {
             let d = s.doc().ok()?;
-            let e = d.extents(&s.space());
+            let e = crate::cmd::model3d::plan::extents(d, &s.space());
             let p = if n == "EXTMIN" { e.min } else { e.max };
             json!([p.x, p.y, 0.0])
         }

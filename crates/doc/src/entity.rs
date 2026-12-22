@@ -1462,24 +1462,10 @@ impl EntityKind {
     }
 }
 
-/// The plan outline of a 3D object in WCS, or its insertion point when it has none.
+/// What a 3D object covers in the plan, or its insertion point when it has no size.
 fn model3d_prims(m: &crate::Model3d) -> Vec<Prim> {
-    let at = |p: Vec2| m.placement.apply(p.to3(0.0)).xy();
-    let mirror = (m.placement.m[0][0] * m.placement.m[1][1] - m.placement.m[0][1] * m.placement.m[1][0]) < 0.0;
-    let mut out: Vec<Prim> = Vec::new();
-    for (mut vertices, closed) in m.shape.plan_outline() {
-        for v in &mut vertices {
-            v.p = at(v.p);
-            if mirror {
-                v.bulge = -v.bulge;
-            }
-        }
-        out.extend(Polyline { vertices, closed }.segments().into_iter().map(Prim::Seg));
-    }
-    if out.is_empty() {
-        out.push(Prim::Point(m.origin().xy()));
-    }
-    out
+    let out: Vec<Prim> = m.footprint().into_iter().flat_map(|(vertices, closed)| Polyline { vertices, closed }.segments()).map(Prim::Seg).collect();
+    if out.is_empty() { vec![Prim::Point(m.origin().xy())] } else { out }
 }
 
 fn transform_text(t: &mut Text, m: &Mat3, s: f64, rot: f64, mirror: bool) {

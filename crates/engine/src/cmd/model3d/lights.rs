@@ -20,7 +20,7 @@ fn linear(v: f64) -> f64 {
 }
 
 /// The colour of light at a temperature in kelvin (2700 warm, 6500 daylight), linear.
-fn warm(k: f64) -> [f32; 3] {
+pub fn warm(k: f64) -> [f32; 3] {
     let t = k.clamp(1000.0, 15_000.0) / 100.0;
     let (r, g, b) = if t <= 66.0 {
         (255.0, 99.470_802_586 * t.ln() - 161.119_568_166, if t <= 19.0 { 0.0 } else { 138.517_731_223 * (t - 10.0).ln() - 305.044_792_730 })
@@ -43,7 +43,7 @@ fn light_color(cmd: &str, p: &Value) -> Result<[f32; 3]> {
 
 const KINDS: &[&str] = &["point", "spot", "area", "sun"];
 
-fn build_light(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_light(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "light";
     let kind: LightKind = one_of(cmd, p, "kind", KINDS)?.unwrap_or_default();
     // Just under the ceiling unless told where.
@@ -105,7 +105,7 @@ pub fn lens_of(fov: f64) -> f64 {
     FILM / 2.0 / (fov / 2.0).tan().max(1e-9)
 }
 
-fn build_camera(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_camera(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "camera";
     // Eye height above the floor.
     let eye = elevation(cmd, s, p)? + size_opt(cmd, p, "eyeHeight")?.unwrap_or_else(|| length(s, 1600.0, 63.0));

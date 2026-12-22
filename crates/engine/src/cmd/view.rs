@@ -109,7 +109,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn ext_bounds(s: &Session) -> Result<Bounds2> {
     let space = s.space();
-    Ok(s.doc()?.extents(&space))
+    Ok(super::model3d::plan::extents(s.doc()?, &space))
 }
 
 /// The tallest view ZOOM and PAN produce: the whole safe coordinate range (±`MAX_COORD`, which

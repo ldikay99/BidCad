@@ -392,7 +392,7 @@ fn gather_in(
                 _ => {}
             }
         }
-        let mut sink = Sink { osmode, aperture, probe, cands: &mut cands, near: &mut near_prims };
+        let mut sink = Sink { d, osmode, aperture, probe, cands: &mut cands, near: &mut near_prims };
         sink.object(&e.kind, None);
         // A block reference snaps to the objects inside it, placed by its transform.
         if let EntityKind::Insert(ins) = &e.kind {
@@ -492,6 +492,7 @@ const MAX_BLOCK_LEAVES: usize = 20_000;
 
 /// Collects snap candidates and the primitives near the cursor.
 struct Sink<'a> {
+    d: &'a Drawing,
     osmode: u32,
     aperture: f64,
     probe: Bounds2,
@@ -514,7 +515,7 @@ impl Sink<'_> {
         {
             self.cands.extend(s.corners.iter().map(|c| (mode::END, at(c.xy()))));
         }
-        for p in crate::cmd::model3d::plan::prims_of(kind) {
+        for p in crate::cmd::model3d::plan::prims_of(self.d, kind) {
             let p = match xf {
                 Some(m) => {
                     let p = xform_prim(&p, m);
@@ -611,7 +612,7 @@ impl Sink<'_> {
         if let EntityKind::Model3d(m) = kind {
             // The middle of the outline; Insertion where the object was placed.
             if osmode & (mode::CEN | mode::GCEN) != 0 {
-                let c = crate::cmd::model3d::plan::bounds2(m).center();
+                let c = crate::cmd::model3d::plan::bounds2(&crate::cmd::model3d::plan::sized(self.d, m)).center();
                 self.cands.push((if osmode & mode::CEN != 0 { mode::CEN } else { mode::GCEN }, at(c)));
             }
             if osmode & mode::INS != 0 {

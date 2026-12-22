@@ -8,7 +8,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use bidcad_geom::{Mat3, Mat4, PolyVertex, Vec2, Vec3};
+use bidcad_geom::{Mat3, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Deepest nesting of boolean operands that is read, evaluated or written.
@@ -579,7 +579,246 @@ impl Shape3d {
     }
 }
 
+/// The area between two parallels of a path, `left` and `right` of it.
+fn band(path: &[PolyVertex], closed: bool, left: f64, right: f64) -> Vec<(Vec<PolyVertex>, bool)> {
+    let line = Polyline { vertices: path.to_vec(), closed };
+    if path.len() < 2 || left == right {
+        return vec![(line.vertices, closed)];
+    }
+    let (l, mut r) = (parallel(path, closed, left), parallel(path, closed, right));
+    if closed {
+        return vec![(l, true), (r, true)];
+    }
+    // Back along the other side: the bulge belongs to the vertex a stretch now starts from.
+    let bulges: Vec<f64> = r.iter().rev().skip(1).map(|v| -v.bulge).chain([0.0]).collect();
+    r.reverse();
+    r.iter_mut().zip(bulges).for_each(|(v, b)| v.bulge = b);
+    let mut out = l;
+    if let Some(v) = out.last_mut() {
+        v.bulge = 0.0;
+    }
+    out.extend(r);
+    vec![(out, true)]
+}
+
+/// A path moved `d` to its left, its corners kept.
+fn parallel(path: &[PolyVertex], closed: bool, d: f64) -> Vec<PolyVertex> {
+    let n = path.len();
+    // Direction at the start and at the end of the stretch from a vertex to the next.
+    let ends = |i: usize| -> Option<(Vec2, Vec2)> {
+        if i + 1 >= n && !closed {
+            return None;
+        }
+        let (a, b) = (path.get(i % n)?, path.get((i + 1) % n)?);
+        let c = (b.p - a.p).normalized();
+        let half = 2.0 * a.bulge.atan();
+        (c != Vec2::ZERO).then(|| (c.rotate(-half), c.rotate(half)))
+    };
+    path.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let before = if i > 0 {
+                ends(i - 1)
+            } else if closed {
+                ends(n - 1)
+            } else {
+                None
+            };
+            let (a, b) = (before.map(|e| e.1), ends(i).map(|e| e.0));
+            let (a, b) = (a.or(b).unwrap_or(Vec2::X).perp(), b.or(a).unwrap_or(Vec2::X).perp());
+            let open = 1.0 + a.dot(b);
+            // A turn back on itself has no corner to keep.
+            let by = if open > 0.05 { (a + b) * (d / open) } else { a * d };
+            PolyVertex { p: v.p + by, ..*v }
+        })
+        .collect()
+}
+
+/// Convex hull, counter-clockwise.
+fn hull(mut pts: Vec<Vec2>) -> Vec<Vec2> {
+    pts.retain(|p| p.is_finite());
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    pts.dedup_by(|a, b| a == b);
+    if pts.len() < 3 {
+        return pts;
+    }
+    let half = |it: &mut dyn Iterator<Item = Vec2>| {
+        let mut out: Vec<Vec2> = Vec::new();
+        for p in it {
+            while let [.., a, b] = out.as_slice()
+                && (*b - *a).cross(p - *b) <= 0.0
+            {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+        out
+    };
+    let mut lower = half(&mut pts.iter().copied());
+    lower.extend(half(&mut pts.iter().rev().copied()));
+    lower
+}
+
+/// Most tools of a combined solid that are looked at, and most points of a mesh.
+const MAX_LOOKED_AT: usize = 1000;
+
+impl Shape3d {
+    /// Everything the shape covers in the plan of its own coordinates: a wall with its thickness,
+    /// a component by its box, a pipe by its width. [`Shape3d::plan_outline`] is the path alone.
+    fn local_footprint(&self) -> Vec<(Vec<PolyVertex>, bool)> {
+        let v = |x: f64, y: f64| PolyVertex::new(Vec2::new(x, y));
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![(vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)], true)];
+        let circle = |r: f64| vec![(vec![PolyVertex::with_bulge(Vec2::new(-r, 0.0), 1.0), PolyVertex::with_bulge(Vec2::new(r, 0.0), 1.0)], true)];
+        let along = |path: &[Vec3], closed: bool, half: f64| {
+            let mut flat: Vec<PolyVertex> = Vec::with_capacity(path.len());
+            for p in path {
+                if !flat.last().is_some_and(|l| l.p.near(p.xy(), 1e-9)) {
+                    flat.push(PolyVertex::new(p.xy()));
+                }
+            }
+            match flat.as_slice() {
+                [only] if half > 0.0 => rect(only.p.x - half, only.p.y - half, only.p.x + half, only.p.y + half),
+                _ => band(&flat, closed && flat.len() > 2, half, -half),
+            }
+        };
+        let reach = |p: &Profile3d| p.outer.iter().map(|v| v.p.x.abs()).fold(0.0, f64::max);
+        match self {
+            Shape3d::Wall { path, closed, thickness, side, .. } => {
+                let (l, r) = match side {
+                    WallSide::Left => (0.0, -thickness),
+                    WallSide::Center => (thickness / 2.0, -thickness / 2.0),
+                    WallSide::Right => (*thickness, 0.0),
+                };
+                band(path, *closed, l, r)
+            }
+            Shape3d::Roof { outline, overhang, .. } => {
+                let area: f64 = outline.iter().zip(outline.iter().cycle().skip(1)).map(|(a, b)| a.p.cross(b.p)).sum();
+                vec![(parallel(outline, true, if area > 0.0 { -overhang } else { *overhang }), true)]
+            }
+            Shape3d::Run { path, size, .. } => along(path, false, size.x / 2.0),
+            Shape3d::Sweep { profile, path, closed, .. } => along(path, *closed, reach(profile)),
+            Shape3d::Revolve { profile, .. } => circle(reach(profile)),
+            Shape3d::Pyramid { radius, top_radius, .. } => circle(radius.max(*top_radius)),
+            Shape3d::Stair { kind, width, run, .. } => match kind {
+                StairKind::Straight => rect(0.0, 0.0, *width, *run),
+                StairKind::LShaped => rect(0.0, 0.0, width + run / 2.0, run / 2.0 + width),
+                StairKind::UShaped => rect(0.0, 0.0, 2.0 * width, run / 2.0 + width),
+                StairKind::Spiral => circle(*width),
+            },
+            Shape3d::Component { params, .. } => {
+                let side = |k: &str| params.get(k).copied().filter(|v| v.is_finite() && *v > 0.0);
+                match (side("w"), side("d")) {
+                    (Some(w), Some(d)) => rect(-w / 2.0, 0.0, w / 2.0, d),
+                    // Every size is stored when a component is made; without them only its point is known.
+                    _ => Vec::new(),
+                }
+            }
+            Shape3d::Mesh { mesh } => {
+                let (mut lo, mut hi) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+                for [x, y, _] in &mesh.points {
+                    let p = Vec2::new(f64::from(*x), f64::from(*y));
+                    if p.is_finite() {
+                        lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+                        hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+                    }
+                }
+                if lo.x <= hi.x { rect(lo.x, lo.y, hi.x, hi.y) } else { Vec::new() }
+            }
+            Shape3d::Light { kind: LightKind::Area, size, .. } if size.x > 0.0 => {
+                let h = Vec2::new(size.x / 2.0, if size.y > 0.0 { size.y } else { size.x } / 2.0);
+                rect(-h.x, -h.y, h.x, h.y)
+            }
+            other => other.plan_outline(),
+        }
+    }
+
+    /// Lowest and highest point of a shape in its own coordinates, where a tilt would show it.
+    fn heights(&self) -> (f64, f64) {
+        match self {
+            Shape3d::Box { size } | Shape3d::Wedge { size } => (0.0, size.z),
+            Shape3d::Cylinder { height, .. }
+            | Shape3d::Pyramid { height, .. }
+            | Shape3d::Extrude { height, .. }
+            | Shape3d::Wall { height, .. }
+            | Shape3d::Stair { height, .. } => (0.0, *height),
+            Shape3d::Sphere { radius } => (-radius, *radius),
+            Shape3d::Torus { tube, .. } => (-tube, *tube),
+            Shape3d::Slab { thickness, .. } => (-thickness, 0.0),
+            Shape3d::Component { params, .. } => (0.0, params.get("h").copied().unwrap_or(0.0)),
+            Shape3d::Mesh { mesh } => {
+                let z = mesh.points.iter().map(|p| f64::from(p[2])).filter(|z| z.is_finite());
+                z.fold((0.0, 0.0), |(a, b), z| (f64::min(a, z), f64::max(b, z)))
+            }
+            Shape3d::Revolve { profile, .. } => profile.outer.iter().map(|v| v.p.y).fold((0.0, 0.0), |(a, b), y| (f64::min(a, y), f64::max(b, y))),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    fn footprint_under(&self, m: &Mat4, depth: usize, out: &mut Vec<(Vec<PolyVertex>, bool)>) {
+        if depth > MAX_SHAPE_DEPTH {
+            return;
+        }
+        match self {
+            Shape3d::Boolean { op, base, tools } => {
+                base.shape.footprint_under(&m.mul(&base.placement), depth + 1, out);
+                // What is cut away covers nothing, and an intersection is inside its base.
+                if *op == BoolOp::Union {
+                    for t in tools.iter().take(MAX_LOOKED_AT) {
+                        t.shape.footprint_under(&m.mul(&t.placement), depth + 1, out);
+                    }
+                }
+                return;
+            }
+            Shape3d::Loft { sections, .. } => {
+                for c in sections.iter().take(MAX_LOOKED_AT) {
+                    let t = m.mul(&c.placement);
+                    let pts = c.outline.iter().map(|v| PolyVertex { p: t.apply(v.p.to3(0.0)).xy(), bulge: 0.0, ..*v }).collect();
+                    out.push((pts, true));
+                }
+                return;
+            }
+            _ => {}
+        }
+        let r = &m.m;
+        let size = r[0][0].abs().max(r[0][1].abs()).max(r[1][0].abs()).max(r[1][1].abs()).max(1e-300);
+        let upright = [r[2][0], r[2][1], r[0][2], r[1][2]].iter().all(|v| v.abs() <= 1e-9 * size);
+        if upright {
+            let mirror = r[0][0] * r[1][1] - r[0][1] * r[1][0] < 0.0;
+            for (mut vs, closed) in self.local_footprint() {
+                for v in &mut vs {
+                    v.p = m.apply(v.p.to3(0.0)).xy();
+                    v.bulge = if mirror { -v.bulge } else { v.bulge };
+                }
+                out.push((vs, closed));
+            }
+            return;
+        }
+        // Leaning: the shadow of its lower and its upper face.
+        let (lo, hi) = self.heights();
+        let mut pts = Vec::new();
+        for (vertices, closed) in self.local_footprint() {
+            let l = Polyline { vertices, closed };
+            let b = l.bounds();
+            for p in l.tessellate(((b.width() + b.height()) * 1e-3).max(1e-9)) {
+                pts.extend([m.apply(p.to3(lo)).xy(), m.apply(p.to3(hi)).xy()]);
+            }
+        }
+        let h = hull(pts);
+        if h.len() > 1 {
+            out.push((h.into_iter().map(PolyVertex::new).collect(), true));
+        }
+    }
+}
+
 impl Model3d {
+    /// What the object covers in the plan of the drawing, as outlines and open lines.
+    pub fn footprint(&self) -> Vec<(Vec<PolyVertex>, bool)> {
+        let mut out = Vec::new();
+        self.shape.footprint_under(&self.placement, 0, &mut out);
+        out
+    }
+
     pub fn new(name: impl Into<String>, category: Category3d, shape: Shape3d) -> Self {
         Model3d { name: name.into(), category, shape, ..Model3d::default() }
     }

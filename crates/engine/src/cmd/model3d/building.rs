@@ -109,7 +109,7 @@ fn along(cmd: &str, s: &Session, p: &Value, z: f64, k: &WallKind) -> Result<Vec<
     Ok(out)
 }
 
-fn build_wall(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_wall(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "wall";
     let k = WallKind {
         category: Category3d::Wall,
@@ -158,13 +158,13 @@ fn wall_lines(s: &Session) -> (Vec<Vec<Vec2>>, f64) {
     (lines, thickest)
 }
 
-fn tolerance(lines: &[Vec<Vec2>]) -> f64 {
+pub fn tolerance(lines: &[Vec<Vec2>]) -> f64 {
     let b = Bounds2::from_points(lines.iter().flatten().copied());
     ((b.width() + b.height()) * 1e-9).max(1e-9)
 }
 
 /// Points in a line with their neighbours say nothing about a room: drop them.
-fn corners_only(pts: &[Vec2]) -> Vec<PolyVertex> {
+pub fn corners_only(pts: &[Vec2]) -> Vec<PolyVertex> {
     let n = pts.len();
     let keep = |i: usize| {
         let (a, b, c) = (pts.get((i + n - 1) % n)?, pts.get(i)?, pts.get((i + 1) % n)?);
@@ -202,7 +202,7 @@ fn outside_at(cmd: &str, s: &Session, at: Vec2) -> Result<Area> {
 // ---------- floors and ceilings ----------
 
 /// An outline relative to its own middle, and that middle.
-fn about_middle(p: &Profile3d) -> (Profile3d, Vec2) {
+pub fn about_middle(p: &Profile3d) -> (Profile3d, Vec2) {
     let c = Polyline { vertices: p.outer.clone(), closed: true }.bounds().center();
     let shift = |v: &PolyVertex| PolyVertex::with_bulge(v.p - c, v.bulge);
     (Profile3d { outer: p.outer.iter().map(shift).collect(), holes: p.holes.iter().map(|h| h.iter().map(shift).collect()).collect() }, c)
@@ -238,7 +238,7 @@ fn build_ceiling(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
 
 const ROOFS: &[&str] = &["flat", "shed", "gable", "hip"];
 
-fn build_roof(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_roof(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "roof";
     let kind: RoofKind = one_of(cmd, p, "kind", ROOFS)?.unwrap_or(RoofKind::Gable);
     let angle = match (angle_opt(cmd, p, "angle")?, num_opt(cmd, p, "slope")?) {
@@ -289,7 +289,7 @@ fn towards(cmd: &str, p: &Value, at: Vec2) -> Result<Option<f64>> {
     Ok(to.map(|q| (q - at).angle() - std::f64::consts::FRAC_PI_2))
 }
 
-fn build_stair(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_stair(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "stair";
     let at = pt3(cmd, p, "at", elevation(cmd, s, p)?)?;
     let kind: StairKind = one_of(cmd, p, "kind", STAIRS)?.unwrap_or_default();
@@ -322,7 +322,7 @@ pub fn from_first(path: &[Vec3]) -> (Vec<Vec3>, bidcad_geom::Mat4) {
     (path.iter().map(|q| *q - o).collect(), xf::translate(o))
 }
 
-fn build_railing(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_railing(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "railing";
     let (mut path, closed, _) = super::profiles::path_param(cmd, s, p, elevation(cmd, s, p)?)?;
     if closed && let Some(f) = path.first().copied() {
@@ -353,7 +353,7 @@ fn centred(mut m: Model3d) -> Model3d {
     m
 }
 
-fn build_column(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_column(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "column";
     let at = pt3(cmd, p, "at", elevation(cmd, s, p)?)?;
     let height = size_opt(cmd, p, "height")?.unwrap_or_else(|| storey(s));
@@ -361,7 +361,7 @@ fn build_column(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     Ok(vec![standing(cmd, p, at, m)?])
 }
 
-fn build_beam(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+pub fn build_beam(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "beam";
     // Its top is level with the top of the walls unless told where.
     let z = num_opt(cmd, p, "elevation")?.unwrap_or_else(|| base_level(s) + storey(s));
@@ -430,7 +430,7 @@ fn build_footing(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
 // ---------- components ----------
 
 /// How high above the floor things usually hang or stand, metres; `None`: on the ceiling.
-fn usual_height(id: &str) -> Option<f64> {
+pub fn usual_height(id: &str) -> Option<f64> {
     Some(match id {
         _ if catalogue::hangs(id) => return None,
         "cabinet.wall" => 1.4,
@@ -450,7 +450,7 @@ fn usual_height(id: &str) -> Option<f64> {
 
 /// The place against a wall nearest to `at`: the point on the face on that side, and the turn
 /// that puts the back there.
-fn against(m: &Model3d, at: Vec2) -> Option<(Vec2, f64, f64)> {
+pub fn against(m: &Model3d, at: Vec2) -> Option<(Vec2, f64, f64)> {
     let Shape3d::Wall { path, closed, thickness, side, .. } = &m.shape else { return None };
     if !plan::upright(&m.placement) {
         return None;

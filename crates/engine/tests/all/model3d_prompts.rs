@@ -113,6 +113,8 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("view3d.fromcamera", &[], false),
     ("view3d.tocamera", &["South"], true),
     ("3dorbit", &["45", "10"], false),
+    ("model3d.views", &["s", "-1000,1500", "6000,1500", "0,9000"], true),
+    ("model3d.views", &["elevations", "20000,0"], true),
 ];
 
 #[test]
@@ -175,8 +177,8 @@ fn every_3d_command_answered_at_its_prompts_does_something() {
 
 #[test]
 fn every_3d_menu_command_is_typed_here() {
-    // Commands without questions of their own, and exports, which write files.
-    let elsewhere = ["export3d"];
+    // Exports and pictures, which write files, and a plan needs a drawing of one: they have tests of their own.
+    let elsewhere = ["export3d", "render3d", "model3d.fromplan"];
     let missing: Vec<&str> = bidcad_engine::cmd::command_specs()
         .iter()
         .filter(|c| c.menu.first() == Some(&"3D") && c.interactive.is_some())

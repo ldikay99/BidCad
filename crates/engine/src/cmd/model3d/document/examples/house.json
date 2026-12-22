@@ -1,0 +1,75 @@
+{
+  "units": "m",
+  "levels": [
+    { "name": "Ground floor", "elevation": 0, "height": 2.7 },
+    { "name": "Upper floor", "elevation": 3, "height": 2.6 }
+  ],
+  "materials": [{ "name": "wall sage", "like": "paint.white", "color": "#b9c4ae" }],
+  "walls": [
+    { "id": "g-south", "points": [[0, 0], [10, 0]], "thickness": 0.2,
+      "doors": [{ "id": "entrance", "middle": 7.2, "width": 1 }],
+      "windows": [{ "id": "w-living", "middle": 3, "width": 2.4, "sill": 0.6, "height": 1.6 }] },
+    { "id": "g-east", "points": [[10, 0], [10, 8]], "thickness": 0.2 },
+    { "id": "g-north", "points": [[10, 8], [0, 8]], "thickness": 0.2,
+      "doors": [{ "id": "terrace-door", "kind": "glassSlider", "middle": 7, "width": 2.4 }],
+      "windows": [{ "id": "w-kitchen", "middle": 2.4, "width": 1.2, "sill": 1.1, "height": 1 }] },
+    { "id": "g-west", "points": [[0, 8], [0, 0]], "thickness": 0.2, "windows": [{ "id": "w-west", "middle": 1.8, "width": 1.6 }] },
+    { "id": "g-spine", "points": [[6, 0], [6, 8]], "openings": [{ "id": "to-living", "middle": 3.4, "width": 1.2, "height": 2.2 }] },
+    { "id": "g-kitchen", "points": [[6, 5.5], [10, 5.5]], "doors": [{ "id": "d-kitchen", "middle": 1, "swing": "left" }] },
+
+    { "id": "u-south", "level": "Upper floor", "points": [[0, 0], [10, 0]], "thickness": 0.2,
+      "windows": [{ "id": "w-main", "middle": 3, "width": 1.8 }, { "id": "w-bath", "kind": "awningWindow", "middle": 7.3, "width": 0.8, "height": 0.6, "sill": 1.6 }] },
+    { "id": "u-east", "level": "Upper floor", "points": [[10, 0], [10, 8]], "thickness": 0.2, "windows": [{ "id": "w-stair", "middle": 6.8, "width": 1.2 }] },
+    { "id": "u-north", "level": "Upper floor", "points": [[10, 8], [0, 8]], "thickness": 0.2, "windows": [{ "id": "w-child", "middle": 7, "width": 1.6 }] },
+    { "id": "u-west", "level": "Upper floor", "points": [[0, 8], [0, 0]], "thickness": 0.2 },
+    { "id": "u-spine", "level": "Upper floor", "points": [[6, 0], [6, 8]],
+      "doors": [{ "id": "d-main", "middle": 3.3, "swing": "left" }, { "id": "d-child", "middle": 5, "swing": "left" }] },
+    { "id": "u-between", "level": "Upper floor", "points": [[0, 4], [6, 4]] },
+    { "id": "u-bath-n", "level": "Upper floor", "points": [[6, 2.6], [8.6, 2.6]], "doors": [{ "id": "d-bath", "middle": 0.7, "width": 0.8, "swing": "left" }] },
+    { "id": "u-bath-e", "level": "Upper floor", "points": [[8.6, 2.6], [8.6, 0]] }
+  ],
+  "rooms": [
+    { "id": "living", "name": "Living room", "at": [2, 4] },
+    { "id": "hall", "name": "Hall", "at": [7, 2] },
+    { "id": "kitchen", "name": "Kitchen", "at": [8, 7], "floor": "tile.grey" },
+    { "id": "main", "name": "Main bedroom", "level": "Upper floor", "at": [2, 2] },
+    { "id": "child", "name": "Child's room", "level": "Upper floor", "at": [2, 6] },
+    { "id": "bath", "name": "Bathroom", "level": "Upper floor", "at": [7, 1], "floor": "tile.grey" },
+    { "id": "landing", "name": "Landing", "level": "Upper floor", "at": [7, 6] }
+  ],
+  "stairs": [{ "id": "stair", "at": [8.9, 0.4], "facing": "north", "width": 0.95 }],
+  "slabs": [{ "id": "terrace", "name": "Terrace", "outline": [[0.4, 8.1], [5.6, 8.1], [5.6, 11], [0.4, 11]], "above": 0, "material": "wood.cedar" }],
+  "roof": { "id": "roof", "level": "Upper floor", "kind": "gable", "angle": 28, "overhang": 0.5 },
+  "furniture": [
+    { "id": "sofa", "component": "sofa", "wall": "g-west", "along": 5.6 },
+    { "id": "coffee", "component": "table.coffee", "center": [2, 2.4], "facing": "east" },
+    { "id": "tv", "component": "tv.unit", "wall": "g-spine", "along": 1.6, "room": "living" },
+    { "id": "table", "component": "table.dining", "center": [3, 5.6], "facing": "east", "width": 1, "depth": 2 },
+    { "id": "chairs", "component": "chair.dining", "around": "table", "count": 6 },
+    { "id": "pendant", "component": "lamp.pendant", "center": [3, 5.6] },
+
+    { "id": "base", "component": "cabinet.base", "wall": "g-north", "along": 2.4, "width": 1.8 },
+    { "id": "sink", "component": "kitchen.sink", "wall": "g-north", "along": 2.4 },
+    { "id": "range", "component": "range", "wall": "g-north", "along": 1.1 },
+    { "id": "fridge", "component": "refrigerator", "wall": "g-east", "along": 6, "room": "kitchen" },
+
+    { "id": "bed", "level": "Upper floor", "component": "bed.double", "wall": "u-west", "along": 6 },
+    { "id": "wardrobe", "level": "Upper floor", "component": "wardrobe", "wall": "u-between", "along": 2.6, "side": "right" },
+    { "id": "small-bed", "level": "Upper floor", "component": "bed.single", "wall": "u-west", "along": 1.2 },
+    { "id": "desk", "level": "Upper floor", "component": "desk", "wall": "u-north", "along": 7 },
+    { "id": "desk-chair", "level": "Upper floor", "component": "chair.office", "center": [3, 6.9], "facing": "north" },
+    { "id": "toilet", "level": "Upper floor", "component": "toilet", "wall": "u-south", "along": 6.6, "room": "bath" },
+    { "id": "vanity", "level": "Upper floor", "component": "vanity", "wall": "u-south", "along": 7.6, "room": "bath", "width": 0.8 }
+  ],
+  "lights": [
+    { "id": "hall-lamp", "component": "lamp.ceiling", "at": [7.4, 2.6] },
+    { "id": "kitchen-light", "kind": "area", "at": [8, 6.8], "power": 30, "temperature": 3500, "width": 0.6, "depth": 0.6 }
+  ],
+  "cameras": [
+    { "id": "garden", "name": "From the garden", "from": [-6, -9], "to": [5, 4, 3], "lens": 28, "active": true },
+    { "id": "inside", "name": "Living room", "from": [0.6, 7.4], "to": [4.5, 2, 1], "lens": 20 }
+  ],
+  "sun": { "azimuth": 200, "altitude": 40 },
+  "site": { "north": 90 },
+  "render": { "width": 1600, "height": 900, "samples": 128 }
+}

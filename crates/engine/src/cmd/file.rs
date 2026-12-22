@@ -122,6 +122,19 @@ pub fn deliver() -> Option<DeliverHook> {
     DELIVER.get().copied()
 }
 
+/// Share a drawing with other people (SHARE), with the parameters of the command. The answer may
+/// have `shared`, `message` and whatever else the host tells about it, such as a link.
+pub type ShareHook = fn(&Drawing, &Value) -> std::result::Result<Value, String>;
+
+static SHARE: OnceLock<ShareHook> = OnceLock::new();
+
+pub fn set_share(h: ShareHook) {
+    let _ = SHARE.set(h);
+}
+pub fn share() -> Option<ShareHook> {
+    SHARE.get().copied()
+}
+
 /// How a drawing file is written: its version (`None`: the drawing's own, `$ACADVER`) and
 /// binary instead of ASCII DXF.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

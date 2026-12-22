@@ -1,0 +1,414 @@
+//! The building document: written, read back, changed, and hostile.
+
+use bidcad_doc::Shape3d;
+use serde_json::{Value, json};
+
+use crate::model3d::{Rig, close};
+
+impl Rig {
+    pub fn apply(&mut self, d: Value) -> Value {
+        self.run("model3d.apply", json!({ "document": d }))
+    }
+    /// Applies a document that must have no problems.
+    #[track_caller]
+    pub fn good(&mut self, d: Value) -> Value {
+        let v = self.apply(d);
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        assert_eq!(v["ok"], true);
+        v
+    }
+    pub fn read_doc(&mut self) -> Value {
+        self.run("model3d.read", json!({}))["document"].clone()
+    }
+    fn example(&mut self, name: &str) -> Value {
+        self.run("model3d.help", json!({ "example": name }))["examples"][0]["document"].clone()
+    }
+    /// The only problem of a document.
+    #[track_caller]
+    fn problem(&mut self, d: Value) -> (String, String) {
+        let v = self.apply(d);
+        let p = v["problems"].as_array().unwrap();
+        assert_eq!(p.len(), 1, "{v:#}");
+        assert!(!p[0]["suggestion"].as_str().unwrap().is_empty(), "{v:#}");
+        (p[0]["path"].as_str().unwrap().into(), p[0]["message"].as_str().unwrap().into())
+    }
+}
+
+/// A room of 5 by 4 metres with a door to the west.
+fn room() -> Value {
+    json!({
+        "units": "m",
+        "levels": [{ "name": "Ground", "elevation": 0, "height": 2.7 }, { "name": "First", "elevation": 3, "height": 2.7 }],
+        "walls": [
+            { "id": "south", "points": [[0, 0], [5, 0]] }, { "id": "east", "points": [[5, 0], [5, 4]] },
+            { "id": "north", "points": [[5, 4], [0, 4]] }, { "id": "west", "points": [[0, 4], [0, 0]], "doors": [{ "id": "D1", "middle": 2 }] },
+        ],
+        "rooms": [{ "id": "living", "name": "Living", "at": [2, 2] }],
+    })
+}
+
+#[test]
+fn every_example_works_without_problems_or_advice() {
+    let mut r = Rig::new();
+    let room = r.example("room");
+    let v = r.good(room.clone());
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    // 4 walls, floor, ceiling, roof, sofa, table, 4 chairs, lamp, camera.
+    assert_eq!(r.models().len(), 15);
+    let change = r.example("change");
+    let v = r.good(change);
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    assert_eq!((v["added"].as_u64(), v["removed"].as_u64()), (Some(1), Some(1)), "{v:#}");
+    // The same again changes nothing but what the change took away or changed.
+    let mut r = Rig::new();
+    let house = r.example("house");
+    let v = r.good(house.clone());
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    let before = r.0.state().unwrap().doc.clone();
+    let v = r.good(house);
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+    drop(before);
+}
+
+#[test]
+fn read_gives_back_what_was_written() {
+    for units in ["metric", "imperial"] {
+        for name in ["room", "house"] {
+            let mut a = Rig::new();
+            a.run("new", json!({ "units": units }));
+            let d = a.example(name);
+            a.good(d);
+            let doc = a.read_doc();
+            assert_eq!(doc["units"], if units == "metric" { "m" } else { "ft" });
+            assert!(doc.get("objects").is_none(), "{:#}", doc["objects"]);
+            // Into the same drawing: nothing to do.
+            let v = a.good(doc.clone());
+            assert_eq!((v["added"].as_u64(), v["updated"].as_u64(), v["removed"].as_u64()), (Some(0), Some(0), Some(0)), "{units} {name} {v:#}");
+            // Into an empty one: the same building.
+            let mut b = Rig::new();
+            b.run("new", json!({ "units": units }));
+            b.good(doc.clone());
+            assert_eq!(b.models().len(), a.models().len());
+            assert_eq!(b.read_doc(), doc, "{units} {name}");
+            // And into a drawing in other units.
+            let mut c = Rig::new();
+            c.run("new", json!({ "units": if units == "metric" { "imperial" } else { "metric" } }));
+            c.good(doc.clone());
+            let metres = |r: &mut Rig, k: f64| {
+                let hs: Vec<String> = r.models().iter().map(|(h, _)| h.hex()).collect();
+                r.run("model3d.measure", json!({ "handles": hs }))["volume"].as_f64().unwrap() * k * k * k
+            };
+            let (k, l) = if units == "metric" { (0.001, 0.0254) } else { (0.0254, 0.001) };
+            let (x, y) = (metres(&mut a, k), metres(&mut c, l));
+            assert!((x - y).abs() < 2e-3 * x, "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn one_undo_step_and_saved_with_the_drawing() {
+    let mut r = Rig::new();
+    r.good(room());
+    let n = r.models().len();
+    r.0.undo().unwrap();
+    assert!(r.models().is_empty() && r.0.doc().unwrap().scene3d.levels.is_empty());
+    r.0.redo().unwrap();
+    assert_eq!(r.models().len(), n);
+    let before = r.read_doc();
+    let bytes = bidcad_io::write(r.0.doc().unwrap(), "house.dxf").unwrap();
+    let d = bidcad_io::read(&bytes, "house.dxf").unwrap();
+    let mut back = Rig::new();
+    back.0.state_mut().unwrap().doc = std::sync::Arc::new(d);
+    assert_eq!(back.read_doc(), before);
+    let v = back.good(before);
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+}
+
+#[test]
+fn an_id_changes_what_is_there_and_nothing_else() {
+    let mut r = Rig::new();
+    let made = r.good(room());
+    let west = made["ids"]["west"].as_str().unwrap().to_string();
+    let v = r.good(json!({ "units": "m", "walls": [{ "id": "west", "material": "paint.grey" }] }));
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(1)));
+    assert_eq!(v["ids"]["west"], json!(west));
+    let m = r.model(&west);
+    assert_eq!(m.material, "paint.grey");
+    let Shape3d::Wall { openings, .. } = &m.shape else { panic!() };
+    assert_eq!(openings.len(), 1);
+    // The door moves along its wall, by its id.
+    r.good(json!({ "units": "m", "walls": [{ "id": "west", "doors": [{ "id": "D1", "middle": 1 }] }] }));
+    let Shape3d::Wall { openings, .. } = &r.model(&west).shape else { panic!() };
+    close(openings[0].offset + openings[0].width / 2.0, 1000.0);
+    // To another wall, from the top of the document.
+    let v = r.good(json!({ "units": "m", "doors": [{ "id": "D1", "wall": "east", "middle": 2 }] }));
+    assert!(v["notes"].to_string().contains("moved"), "{v:#}");
+    let Shape3d::Wall { openings, .. } = &r.model(&west).shape else { panic!() };
+    assert!(openings.is_empty());
+    // A null goes back to the default.
+    r.good(json!({ "units": "m", "walls": [{ "id": "west", "material": null }] }));
+    assert_eq!(r.model(&west).material, "plaster");
+    // Gone, by id: the door, the room (floor and ceiling).
+    let v = r.good(json!({ "units": "m", "remove": ["D1", "living"] }));
+    assert_eq!(v["removed"], 3);
+    assert_eq!(r.models().len(), 4);
+    let (path, message) = r.problem(json!({ "units": "m", "remove": ["livin"] }));
+    assert_eq!(path, "remove[0]");
+    assert!(message.contains("livin"));
+}
+
+#[test]
+fn entries_without_an_id_are_not_made_twice() {
+    let mut r = Rig::new();
+    let mut d = room();
+    for list in ["walls", "rooms"] {
+        for e in d[list].as_array_mut().unwrap() {
+            e.as_object_mut().unwrap().remove("id");
+        }
+    }
+    d["furniture"] = json!([{ "component": "sofa", "at": [2, 0.1] }, { "component": "table.round", "id": "t", "center": [2, 2.5] }, { "component": "chair.dining", "around": "t", "count": 3 }]);
+    r.good(d.clone());
+    let n = r.models().len();
+    assert_eq!(n, 4 + 2 + 1 + 1 + 3);
+    let v = r.good(d);
+    assert_eq!(r.models().len(), n, "{v:#}");
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+}
+
+#[test]
+fn levels_carry_what_stands_on_them() {
+    let mut r = Rig::new();
+    r.good(room());
+    r.good(json!({ "units": "m", "walls": [{ "id": "up", "level": "First", "points": [[0, 0], [5, 0]] }], "furniture": [{ "id": "bed", "level": "First", "component": "bed.double", "at": [2, 1], "facing": "north" }] }));
+    r.good(json!({ "units": "m", "levels": [{ "name": "First", "elevation": 3.5, "rename": "Upper" }] }));
+    let d = r.read_doc();
+    assert_eq!(d["levels"][1], json!({ "name": "Upper", "elevation": 3.5, "height": 2.7 }));
+    let up = d["walls"].as_array().unwrap().iter().find(|w| w["id"] == "up").unwrap();
+    assert_eq!((&up["level"], &up["above"]), (&json!("Upper"), &Value::Null), "{up}");
+    assert_eq!(d["furniture"][0]["level"], "Upper");
+}
+
+#[test]
+fn chairs_follow_their_table() {
+    let mut r = Rig::new();
+    r.good(room());
+    r.good(json!({ "units": "m", "furniture": [{ "id": "t", "component": "table.dining", "center": [2, 2] }, { "id": "c", "component": "chair.dining", "around": "t", "count": 4 }] }));
+    let v = r.good(json!({ "units": "m", "furniture": [{ "id": "t", "center": [3, 2] }] }));
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    let c = r.read_doc()["furniture"].as_array().unwrap().iter().find(|f| f["id"] == "c").cloned().unwrap();
+    assert_eq!((&c["around"], &c["count"]), (&json!("t"), &json!(4)), "{c}");
+    // One of them on its own.
+    r.good(json!({ "units": "m", "furniture": [{ "id": "c.1", "material": "fabric.blue" }] }));
+    r.good(json!({ "units": "m", "furniture": [{ "id": "c", "count": 2 }] }));
+    assert_eq!(r.models().len(), 4 + 2 + 1 + 2);
+}
+
+#[test]
+fn problems_name_the_place_and_the_rest_is_done() {
+    let mut r = Rig::new();
+    r.good(room());
+    for (d, path, says) in [
+        (json!({ "wals": [] }), "wals", "has no `wals`"),
+        (json!({ "walls": 3 }), "walls", "must be a list"),
+        (json!({ "walls": [{ "id": "w", "points": [[0, 0], [5]] }] }), "walls[0].points[1]", "must be"),
+        (json!({ "walls": [{ "id": "w", "points": [[0, 0], [5, 0]], "thikness": 1 }] }), "walls[0].thikness", "no field"),
+        (json!({ "walls": [{ "id": "w", "points": [[0, 0]] }] }), "walls[0].points", "at least 2"),
+        (json!({ "walls": [{ "id": "w", "points": [[9, 0], [9, 3]], "height": -1 }] }), "walls[0].height", "greater than zero"),
+        (json!({ "walls": [{ "id": "w", "points": [[9, 0], [9, 3]], "doors": [{ "middle": 9 }] }] }), "walls[0].doors[0]", "past the end"),
+        (json!({ "walls": [{ "id": "w2", "points": [[9, 0], [9, 3]], "doors": [{ "width": "wide" }] }] }), "walls[0].doors[0].width", "length"),
+        (json!({ "doors": [{ "wall": "nowhere", "middle": 1 }] }), "doors[0].wall", "no wall"),
+        (json!({ "windows": [{ "at": [50, 50] }] }), "windows[0].at", "within a metre"),
+        (json!({ "rooms": [{ "at": [50, 50] }] }), "rooms[0].at", "join all round"),
+        (json!({ "rooms": [{ "id": "x", "at": [2, 2], "floor": "floor.oka" }] }), "rooms[0].floor", "no material"),
+        (json!({ "furniture": [{ "component": "soffa", "at": [1, 1] }] }), "furniture[0].component", "no component"),
+        (json!({ "furniture": [{ "component": "sofa" }] }), "furniture[0].at", "where"),
+        (json!({ "furniture": [{ "component": "sofa", "wall": "north", "along": 50 }] }), "furniture[0].along", "past its end"),
+        (json!({ "furniture": [{ "component": "chair.dining", "around": "south" }] }), "", ""),
+        (json!({ "stairs": [{ "at": [1, 1], "level": "Attic" }] }), "stairs[0].level", "no level"),
+        (json!({ "cameras": [{ "from": [1, 1], "to": [1, 1] }] }), "cameras[0]", "away"),
+        (json!({ "lights": [{ "at": [1, 1], "component": "lamp.pendant", "angle": 3 }] }), "lights[0].angle", "no `angle`"),
+        (json!({ "sun": { "date": "today" } }), "sun.date", "day"),
+        (json!({ "render": { "camera": "nobody" } }), "render.camera", "no camera"),
+        (json!({ "objects": [{ "shape": { "type": "box", "size": [1, "x", 1] } }] }), "objects[0].shape.size", "number"),
+        (json!({ "furniture": [{ "id": "south", "component": "sofa", "at": [1, 1] }] }), "furniture[0].id", "already"),
+    ] {
+        if path.is_empty() {
+            r.apply(d);
+            continue;
+        }
+        let (mut d, n) = (d, r.models().len());
+        d["units"] = json!("m");
+        let bad = d.clone();
+        let (p, m) = r.problem(d);
+        assert_eq!(p, path, "{bad}: {m}");
+        assert!(m.contains(says), "{bad}: {m}");
+        assert!(r.models().len() <= n + 1, "{bad}");
+    }
+    // The good entries are done, unless all or nothing was asked for.
+    let d = json!({ "units": "m", "walls": [{ "id": "good", "points": [[0, 9], [5, 9]] }, { "id": "bad", "points": [] }] });
+    let n = r.models().len();
+    let v = r.run("model3d.apply", json!({ "document": d, "allOrNone": true }));
+    assert_eq!((v["ok"].as_bool(), v["added"].as_u64(), r.models().len()), (Some(false), Some(0), n));
+    let v = r.run("model3d.apply", json!({ "document": d.to_string(), "dryRun": true }));
+    assert_eq!((v["added"].as_u64(), r.models().len()), (Some(1), n));
+    let v = r.apply(d);
+    assert_eq!((v["added"].as_u64(), r.models().len()), (Some(1), n + 1));
+}
+
+#[test]
+fn hostile_documents_are_refused_in_words() {
+    let mut r = Rig::new();
+    for (p, says) in [
+        (json!({}), "empty"),
+        (json!({ "document": 3 }), "JSON object"),
+        (json!({ "document": "{\"walls\": [" }), "line 1"),
+        (json!({ "document": { "units": "parsec", "walls": [] } }), "units"),
+        (json!({ "document": { "units": "m", "walls": vec![json!({}); 20_001] } }), "at most"),
+        (json!({ "document": { "units": "m" }, "advice": 3 }), "advice"),
+        (json!({ "document": { "units": "m" }, "dryRun": "yes" }), "true or false"),
+    ] {
+        let m = r.refused("model3d.apply", p);
+        assert!(m.contains(says), "{m}");
+    }
+    let mut deep = json!([1]);
+    for _ in 0..100 {
+        deep = json!([deep]);
+    }
+    let huge: Vec<Value> = (0..12_000).map(|i| json!([i, 0])).collect();
+    for v in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!("x"),
+        json!(-1),
+        json!(1e300),
+        json!("NaN"),
+        json!("1e400"),
+        json!([[1e308, 1e308]]),
+        deep.clone(),
+        json!(huge),
+        json!({ "a": deep }),
+    ] {
+        for list in [
+            "levels",
+            "materials",
+            "walls",
+            "doors",
+            "windows",
+            "openings",
+            "stairs",
+            "rooms",
+            "slabs",
+            "roofs",
+            "roof",
+            "railings",
+            "columns",
+            "beams",
+            "footings",
+            "furniture",
+            "services",
+            "lights",
+            "cameras",
+            "sun",
+            "site",
+            "render",
+            "objects",
+            "remove",
+        ] {
+            let n = r.models().len();
+            let a = r.apply(json!({ "units": "m", list: v }));
+            let b = r.apply(json!({ "units": "m", list: [v] }));
+            assert_eq!(r.models().len(), n, "{list} {v}");
+            for v in [a, b] {
+                for p in v["problems"].as_array().unwrap() {
+                    assert!(p["path"].as_str().unwrap().starts_with(list), "{list}: {p}");
+                }
+            }
+        }
+        for (list, fields) in [
+            ("walls", vec!["points", "thickness", "height", "above", "side", "close", "doors", "level", "id", "layer", "color", "info", "parts"]),
+            ("rooms", vec!["at", "outline", "holes", "floor", "ceiling", "level"]),
+            ("furniture", vec!["component", "at", "center", "wall", "around", "on", "facing", "width", "params", "count"]),
+            ("stairs", vec!["at", "facing", "steps", "kind", "width"]),
+            ("lights", vec!["at", "target", "kind", "power", "color"]),
+            ("cameras", vec!["from", "to", "lens", "fov"]),
+        ] {
+            for f in fields {
+                let a = r.apply(json!({ "units": "m", list: [{ f: v }] }));
+                assert!(a["problems"].is_array());
+            }
+        }
+    }
+}
+
+#[test]
+fn advice_a_careful_person_would_give() {
+    let mut r = Rig::new();
+    r.good(room());
+    let mut told = |f: Value, says: &str| {
+        let v = r.apply(json!({ "units": "m", "furniture": [f.clone()] }));
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        let t: Vec<&str> = v["advice"].as_array().unwrap().iter().map(|a| a["message"].as_str().unwrap()).collect();
+        assert!(if says.is_empty() { t.is_empty() } else { t.iter().any(|t| t.contains(says)) }, "{f}: {t:?} does not say {says}");
+        r.0.undo().unwrap();
+    };
+    told(json!({ "id": "a", "component": "sofa", "wall": "south", "along": 2.5 }), "");
+    told(json!({ "id": "a", "component": "sofa", "at": [2.5, 0.2], "facing": "north" }), "away from the wall");
+    told(json!({ "id": "a", "component": "sofa", "at": [2.5, -0.3], "facing": "north" }), "inside the wall");
+    told(json!({ "id": "a", "component": "wardrobe", "at": [2.5, 0.8], "facing": "south" }), "faces the wall");
+    told(json!({ "id": "a", "component": "sofa", "at": [0.9, 2], "facing": "east" }), "in the way of \"D1\"");
+    told(json!({ "id": "a", "component": "bed.single", "at": [2.5, 1], "facing": "north", "above": 0.5 }), "floats 0.5 m");
+    told(json!({ "id": "a", "component": "toilet", "at": [2.5, 2], "facing": "north" }), "needs a wall");
+    let mut r = Rig::new();
+    let mut d = room();
+    d["walls"][3].as_object_mut().unwrap().remove("doors");
+    d["furniture"] = json!([
+        { "id": "t", "component": "table.dining", "center": [2.5, 2] },
+        { "id": "c", "component": "chair.dining", "center": [3.5, 2], "facing": "east" },
+        { "id": "s", "component": "sideboard", "center": [2.6, 2.2] },
+    ]);
+    let v = r.good(d);
+    let t = v["advice"].to_string();
+    for says in ["has no door", "does not face the table", "same place"] {
+        assert!(t.contains(says), "{says}: {v:#}");
+    }
+    let stair = r.good(json!({ "units": "m", "stairs": [{ "id": "up", "at": [0.2, 0.3], "facing": "north", "height": 2.5, "run": 3 }] }));
+    assert!(stair["advice"].to_string().contains("climbs 2.5 m"), "{stair:#}");
+    r.0.undo().unwrap();
+    assert_eq!(
+        r.run("model3d.apply", json!({ "document": { "units": "m", "sun": { "altitude": 30 } }, "advice": "all" }))["advice"]
+            .as_array()
+            .unwrap()
+            .len(),
+        v["advice"].as_array().unwrap().len()
+    );
+}
+
+#[test]
+fn help_has_every_topic_and_its_samples_work() {
+    let mut r = Rig::new();
+    let h = r.run("model3d.help", json!({}));
+    for t in h["topics"].as_array().unwrap() {
+        let v = r.run("model3d.help", json!({ "topic": t, "schema": true }));
+        assert!(!v["text"].as_array().unwrap().is_empty() && v["schema"].is_object(), "{t}");
+    }
+    assert!(r.refused("model3d.help", json!({ "topic": "wals" })).contains("\"walls\""));
+    r.good(json!({ "units": "m", "walls": [{ "id": "w1", "points": [[0, 0], [5, 0], [5, 4], [0, 4]], "close": true }] }));
+    for l in ["rooms", "roofs", "furniture", "stairs", "services", "lights", "cameras"] {
+        for k in r.run("model3d.help", json!({ "topic": l }))["lists"].as_array().unwrap().clone() {
+            if k.get("example").is_some() {
+                let v = r.apply(json!({ "units": "m", k["list"].as_str().unwrap(): [k["example"]] }));
+                assert_eq!(v["problems"], json!([]), "{k:#} {v:#}");
+            }
+        }
+    }
+    // What the help shows for `objects` is what `objects` takes.
+    let shapes = r.run("model3d.help", json!({ "topic": "document" }))["shapes"].clone();
+    for (t, shape) in shapes.as_object().unwrap() {
+        let v = r.apply(json!({ "units": "m", "objects": [{ "id": format!("o-{t}"), "shape": shape, "at": [0, 0, 0] }] }));
+        assert_eq!(v["problems"], json!([]), "{t} {v:#}");
+    }
+    let d = r.read_doc();
+    let v = r.good(d);
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+}

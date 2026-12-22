@@ -2,10 +2,11 @@
 //! in space, and their grips. Everything comes from the definition, without triangles, so it is
 //! cheap enough for every move of the cursor.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
-use bidcad_doc::{BoolOp, Drawing, Entity, EntityKind, MeshData3d, Model3d, Prim, Shape3d, StairKind};
+use bidcad_doc::{BoolOp, Drawing, Entity, EntityKind, MeshData3d, Model3d, Prim, Shape3d, Space, StairKind};
 use bidcad_geom::{Bounds2, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 
 use super::wallpath::{WallPath, faces};
@@ -375,11 +376,23 @@ pub fn picked_inside(m: &Model3d, p: Vec2) -> bool {
     filled && outlines(m).into_iter().filter(|(_, c)| *c).filter(|(v, _)| Polyline { vertices: v.clone(), closed: true }.contains(p)).count() % 2 == 1
 }
 
+/// The object with every size of its component in the units of the drawing. The commands store
+/// them all; a file or a program may leave out what is as the library lists it.
+pub fn sized<'a>(d: &Drawing, m: &'a Model3d) -> Cow<'a, Model3d> {
+    match &m.shape {
+        Shape3d::Component { id, params } if ["w", "d", "h"].iter().any(|k| !params.contains_key(*k)) => {
+            let params = catalogue::complete_params(id, params, 1.0 / bidcad_scene::metres_per_unit(d));
+            Cow::Owned(Model3d { shape: Shape3d::Component { id: id.clone(), params }, ..m.clone() })
+        }
+        _ => Cow::Borrowed(m),
+    }
+}
+
 /// What any object is picked and snapped by: 3D objects by [`outlines`], others by their own
 /// curves.
-pub fn prims_of(k: &EntityKind) -> Vec<Prim> {
+pub fn prims_of(d: &Drawing, k: &EntityKind) -> Vec<Prim> {
     match k {
-        EntityKind::Model3d(m) => prims(m),
+        EntityKind::Model3d(m) => prims(&sized(d, m)),
         k => k.prims(),
     }
 }
@@ -387,9 +400,33 @@ pub fn prims_of(k: &EntityKind) -> Vec<Prim> {
 /// The rectangle any object covers in the plan.
 pub fn entity_bounds(d: &Drawing, e: &Entity) -> Bounds2 {
     match &e.kind {
-        EntityKind::Model3d(m) => bounds2(m),
+        EntityKind::Model3d(m) if seats_outside(m) => {
+            // The chairs stand outside the size of their table: ask the symbol where.
+            let s = bidcad_scene::plan_symbol(d, m);
+            let drawn = Bounds2::from_points(s.lines.iter().flat_map(|l| l.points.iter().copied()));
+            if drawn.is_finite() { bounds2(&sized(d, m)).union(&drawn) } else { bounds2(&sized(d, m)) }
+        }
+        EntityKind::Model3d(m) => bounds2(&sized(d, m)),
         _ => bidcad_doc::entity_bounds(d, e, 0),
     }
+}
+
+/// Whether an object is a component with chairs round it.
+fn seats_outside(m: &Model3d) -> bool {
+    matches!(&m.shape, Shape3d::Component { id, .. } if bidcad_scene::components::find(id).is_some_and(|c| c.default("seats").is_some()))
+}
+
+/// What a space covers. The document cannot know the size of a component of the library that
+/// does not say it, and counts it as a point.
+pub fn extents(d: &Drawing, space: &Space) -> Bounds2 {
+    let all = d.extents(space);
+    let Some(store) = d.space(space) else { return all };
+    let components = store.iter().filter(|e| matches!(&e.kind, EntityKind::Model3d(m) if matches!(m.shape, Shape3d::Component { .. })));
+    components
+        .filter(|e| d.is_visible(e))
+        .map(|e| entity_bounds(d, e))
+        .filter(|b| !b.is_empty() && b.is_finite() && b.reach() <= bidcad_geom::MAX_COORD)
+        .fold(all, |a, b| a.union(&b))
 }
 
 /// The grips of any object: 3D objects have more than the document knows of.

@@ -1,0 +1,309 @@
+//! `model3d.help`: what a program needs to know to write a building document, by topic.
+
+use serde_json::{Map, Value, json};
+
+use super::super::measure::closest;
+use super::super::{catalogue, per_metre};
+use super::fields::{self, F, Kind};
+use crate::cmd::{CommandSpec, bad};
+use crate::{Result, Session};
+
+const CMD: &str = "model3d.help";
+
+/// Whole documents that work, with what they show.
+pub const EXAMPLES: [(&str, &str, &str); 3] = [
+    ("room", "One room with a door, a window, a roof and furniture.", include_str!("examples/room.json")),
+    ("change", "Changes to that room: only what changes is sent, by its id.", include_str!("examples/change.json")),
+    ("house", "A house of two storeys with stairs, kitchen, bathroom, bedrooms and cameras.", include_str!("examples/house.json")),
+];
+
+/// Shapes of the entries of `objects`.
+pub fn shapes() -> Value {
+    serde_json::from_str(include_str!("examples/shapes.json")).unwrap_or(Value::Null)
+}
+
+const TOPICS: [&str; 13] =
+    ["overview", "document", "walls", "openings", "rooms", "roofs", "stairs", "furniture", "services", "lights", "cameras", "materials", "examples"];
+
+const OVERVIEW: &[&str] = &[
+    "One JSON document describes a building or a change to one. model3d.apply {\"document\": ...} makes it in one step that one undo takes back; model3d.read gives the document of what is in the drawing.",
+    "Coordinates: x to the right and y up on the sheet (north, unless `site.north` says otherwise), heights up. Lengths are numbers in `units` (m, cm, mm, ft, in), or texts with their own unit, such as \"250 mm\". Angles are degrees counter-clockwise from +x.",
+    "Heights are over the floor of the `level` of the entry. An entry without a level is on the one nearest to zero.",
+    "Give every entry an `id` of your own. Sending an entry with an id that exists changes that object: only the fields you send change, and null puts a field back to its default. What you do not mention stays. `remove` is a list of ids.",
+    "Leave out what you do not care about: thicknesses, heights, materials and sizes have usual values. Walls reach the next level, ceilings hang under it, roofs sit on the walls.",
+    "The answer has `ok`, `ids` (your id and the handle of the object), `problems` (what was not done: {path, message, suggestion}) and `advice` (what was done but looks wrong: a door that is blocked, a chair that faces away). Correct the entries they name and send only those again.",
+    "Send {\"dryRun\": true} to only hear what would happen, and {\"allOrNone\": true} to change nothing when anything is wrong.",
+    "Order of work: levels, walls with their doors and windows, rooms, stairs, roof, furniture, lights, cameras. A document can have all of them, or one at a time.",
+    "Next: model3d.help {\"topic\": \"examples\"} for whole documents, {\"topic\": \"document\", \"schema\": true} for the JSON schema, or a list by its name. A 2D floor plan in the drawing becomes a model with model3d.fromPlan; pictures come from render3d and drawings from model3d.views.",
+];
+
+fn notes(topic: &str) -> &'static [&'static str] {
+    match topic {
+        "overview" => OVERVIEW,
+        "document" => &[
+            "The top of a document may have the fields listed here; all are optional. A list with a single entry may be written as that entry.",
+            "`objects` takes whole definitions, for what no other list can say: {\"id\", \"name\", \"category\", \"shape\": {\"type\", ...}, \"at\": [x, y, z], \"rotation\", \"material\"}. Lengths are in the units of the document, `at` is an absolute height, and angles inside `shape` are radians.",
+        ],
+        "walls" => &[
+            "A wall runs along its points. Its doors, windows and openings are listed in it, or at the top of the document with `wall` or a point `at`.",
+            "Walls of a room should end at the same points: rooms are found where walls join all round. Separate walls are easier to work with than one closed wall, because furniture is placed along them.",
+            "A wall under a sloping roof is cut by it; {\"info\": {\"roofCut\": \"no\"}} keeps it whole.",
+            "Change the height of a storey in `levels`; a wall keeps the height it was made with until you send `height`.",
+        ],
+        "openings" => &[
+            "Doors, windows and openings go in a wall, by `middle` or `offset` (distance along it from its first point) or by a point `at`.",
+            "Usual sizes and sills are filled in by `kind`. `hinge` is the edge of the wall path with the hinges, `swing` the side the door opens to, looking along the wall; `toward` says both with a point.",
+            "To move a door, send its wall and id with a new `middle`. To delete one, put its id in `remove`.",
+        ],
+        "rooms" => &[
+            "A point `at` inside the walls makes the floor and the ceiling of the room, whatever its form. With an `outline` no walls are needed.",
+            "A stair that climbs into the room gets its hole by itself when the stair is in the drawing or in the same document.",
+            "To turn the boards or tiles of a slab or a wall, give it {\"info\": {\"patternAngle\": \"45\"}} (degrees).",
+            "Rooms do not follow walls that move later: send the room again with `at`.",
+        ],
+        "roofs" => &[
+            "A roof covers the outside of the walls of its `level`, or of the building at the point `over`, or an `outline`. It sits on top of the walls; the triangles under a gable are closed by themselves.",
+        ],
+        "stairs" => &[
+            "`at` is the left end of the first step for somebody about to climb, and `facing` the way it climbs. The height reaches the next level by itself; about 0.18 m for each step.",
+            "A straight stair of 17 steps is about 4.8 m long and needs a free landing at its end. An L turns to the right and a U comes back on its right.",
+        ],
+        "furniture" => &[
+            "Say where: `wall` with `along` (its back against the wall), `center` or `at` (middle of its back) with `facing`, `around` a table with `count`, or `on` another piece.",
+            "`facing` is where its front looks. Pieces near a wall turn their back to it by themselves.",
+            "When a wall has rooms on both sides, say which with `room` or `side`. Lamps that hang go up to the ceiling by themselves, and things that go on a counter to its height.",
+            "model3d.components {\"search\": \"chair\"} lists the library with usual sizes.",
+        ],
+        "services" => &[
+            "Pipes, ducts and cables follow their points; heights are over the floor of the level. `kind` and `system` belong together: pipe with coldWater, hotWater, drainage, vent or gas; duct with supplyAir, returnAir or exhaustAir; cable with electrical or data.",
+        ],
+        "lights" => &[
+            "A light with `component` is a lamp people see (lamp.pendant, lamp.ceiling, lamp.floor, lamp.wall ...). Without it, it is only light: point, spot, area or sun.",
+            "`power` is watts of light: 10 to 30 for a room lamp. The sun of the whole scene is `sun` at the top of the document.",
+        ],
+        "cameras" => &[
+            "`from` is the eye and `to` what it looks at. Without heights the eye is 1.6 m over the floor and looks level. Lens 18 to 24 for rooms, 28 to 35 for houses.",
+            "render3d takes pictures from the active camera, or from any with {\"camera\": id}.",
+        ],
+        "materials" => &[
+            "Use the names of the library anywhere a material goes. `materials` in a document makes new ones or changes them: start from another with `like` and change what differs.",
+            "Fields: name, like, color, color2, roughness, metallic, opacity, transmission, ior, clearcoat, emission, emissionStrength, pattern, patternSize (metres), bump.",
+        ],
+        "examples" => &["Whole documents that work as they are. Send one to model3d.apply in an empty drawing, look at it, and change it."],
+        _ => &[],
+    }
+}
+
+fn kinds(topic: &str) -> Vec<&'static Kind> {
+    match topic {
+        "walls" => vec![&fields::WALLS, &fields::FOOTINGS],
+        "openings" => vec![&fields::DOORS, &fields::WINDOWS, &fields::OPENINGS],
+        "rooms" => vec![&fields::ROOMS, &fields::SLABS],
+        "roofs" => vec![&fields::ROOFS],
+        "stairs" => vec![&fields::STAIRS, &fields::RAILINGS],
+        "furniture" => vec![&fields::FURNITURE],
+        "services" => vec![&fields::SERVICES],
+        "lights" => vec![&fields::LIGHTS, &fields::SUN],
+        "cameras" => vec![&fields::CAMERAS, &fields::RENDER],
+        "document" => {
+            let mut v = vec![&fields::LEVELS];
+            v.extend(fields::KINDS);
+            v.extend([&fields::SUN, &fields::SITE, &fields::RENDER]);
+            v
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn form(f: F) -> String {
+    match f {
+        F::Text => "text".into(),
+        F::Material => "name of a material".into(),
+        F::Color => "colour: a name or \"#rrggbb\"".into(),
+        F::Flag => "true or false".into(),
+        F::Num => "number".into(),
+        F::Angle => "degrees".into(),
+        F::Count(max) => format!("whole number, 1 to {max}"),
+        F::Len => "length".into(),
+        F::Size => "length above zero".into(),
+        F::Point => "[x, y]".into(),
+        F::Point3 => "[x, y] or [x, y, height over the floor]".into(),
+        F::Facing => "degrees, \"north\" | \"south\" | \"east\" | \"west\", or a point [x, y] to face".into(),
+        F::Vertices => "[[x, y], ...]".into(),
+        F::Points3 => "[[x, y, height], ...]".into(),
+        F::Holes => "list of outlines or ids of stairs".into(),
+        F::Choice(l) => l.join(" | "),
+        F::Texts => "{name: text}".into(),
+        F::Numbers => "{name: number}".into(),
+        F::List(k) => format!("list of {}", k.list),
+        F::Part(_) => "name of a material, false, or an object".into(),
+    }
+}
+
+fn described(k: &Kind, whole: bool) -> Value {
+    let mut fields = Map::new();
+    for f in k.fields.iter() {
+        let mut t = format!("{}. {}", form(f.form), f.about);
+        if let F::Part(p) = f.form {
+            t += &format!(" ({})", p.fields.iter().map(|f| f.key).collect::<Vec<_>>().join(", "));
+        }
+        fields.insert(f.key.into(), json!(t));
+    }
+    let mut v = json!({ "list": k.list, "about": k.about, "fields": fields });
+    if let Some(o) = v.as_object_mut() {
+        if k.common {
+            o.insert(
+                "alsoHas".into(),
+                if whole {
+                    fields::COMMON.iter().map(|f| (f.key.to_string(), json!(format!("{}. {}", form(f.form), f.about)))).collect::<Map<_, _>>().into()
+                } else {
+                    json!(fields::COMMON.iter().map(|f| f.key).collect::<Vec<_>>())
+                },
+            );
+        }
+        if !matches!(k.list, "sun" | "site" | "render") {
+            o.insert("example".into(), fields::sample(k));
+        }
+    }
+    v
+}
+
+/// The JSON schema of the whole document.
+pub fn document_schema() -> Value {
+    let mut p = Map::new();
+    p.insert(
+        "units".into(),
+        json!({ "enum": ["m", "cm", "mm", "ft", "in", "drawing"], "description": "Unit of every length; metres when left out" }),
+    );
+    let list = |k: &Kind| json!({ "type": "array", "items": fields::schema(k) });
+    p.insert("levels".into(), list(&fields::LEVELS));
+    p.insert(
+        "materials".into(),
+        json!({ "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "like": { "type": "string", "description": "Start from this material" }, "color": { "type": ["string", "array"] } } } }),
+    );
+    for k in fields::KINDS {
+        p.insert(k.list.into(), list(k));
+    }
+    p.insert("roof".into(), fields::schema(&fields::ROOFS));
+    for k in [&fields::SUN, &fields::SITE, &fields::RENDER] {
+        p.insert(k.list.into(), fields::schema(k));
+    }
+    p.insert("objects".into(), json!({ "type": "array", "description": "Whole definitions, for what no other list can say", "items": { "type": "object", "required": ["shape"] } }));
+    p.insert(
+        "remove".into(),
+        json!({ "type": "array", "items": { "type": "string" }, "description": "Ids of what goes: objects, rooms, groups, doors and windows" }),
+    );
+    json!({ "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "Building document", "type": "object", "properties": p, "additionalProperties": false })
+}
+
+fn help(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !["topic", "schema", "example"].contains(&k.as_str()))) {
+        return Err(bad(CMD, format!("There is no option `{k}`: use topic, schema, example.")));
+    }
+    let asked = match p.get("topic") {
+        None | Some(Value::Null) => if p.get("example").is_some() { "examples" } else { "overview" }.to_string(),
+        Some(Value::String(t)) => t.trim().to_ascii_lowercase(),
+        Some(_) => return Err(bad(CMD, format!("`topic` must be one of: {}", TOPICS.join(", ")))),
+    };
+    let topic = match asked.as_str() {
+        "roof" => "roofs",
+        "doors" | "windows" | "door" | "window" | "opening" => "openings",
+        "sun" => "lights",
+        "render" | "pictures" => "cameras",
+        "slabs" => "rooms",
+        t => TOPICS.iter().copied().find(|x| *x == t || x.trim_end_matches('s') == t).unwrap_or(""),
+    };
+    if topic.is_empty() {
+        let near = closest(&asked, TOPICS).map(|n| format!(" Did you mean \"{n}\"?")).unwrap_or_default();
+        return Err(bad(CMD, format!("There is no topic \"{asked}\".{near} `topic` must be one of: {}", TOPICS.join(", "))));
+    }
+    let schema = super::super::flag(CMD, p, "schema", false)?;
+    let mut o = Map::new();
+    o.insert("topic".into(), json!(topic));
+    o.insert("text".into(), json!(notes(topic)));
+    match topic {
+        "overview" => {
+            o.insert("topics".into(), json!(TOPICS));
+            o.insert("example".into(), example("room"));
+        }
+        "examples" => {
+            let one = p.get("example").and_then(Value::as_str);
+            let list = EXAMPLES.iter().filter(|(n, ..)| one.is_none_or(|x| x.eq_ignore_ascii_case(n)));
+            let list: Vec<Value> = list.map(|(n, about, _)| json!({ "name": n, "about": about, "document": example(n) })).collect();
+            if list.is_empty() {
+                return Err(bad(CMD, format!("`example` must be one of: {}", EXAMPLES.map(|e| e.0).join(", "))));
+            }
+            o.insert("examples".into(), json!(list));
+        }
+        "materials" => {
+            let names: Vec<&str> = catalogue::library_materials().iter().map(|m| m.name.as_str()).collect();
+            o.insert("library".into(), json!(names));
+            o.insert(
+                "inThisDrawing".into(),
+                json!(s.doc().map(|d| d.materials3d.iter().map(|m| m.name.clone()).collect::<Vec<_>>()).unwrap_or_default()),
+            );
+            o.insert("example".into(), json!({ "materials": [{ "name": "wall sage", "like": "paint.white", "color": "#b9c4ae" }] }));
+        }
+        "document" => {
+            let mut top = Map::new();
+            for (k, t) in [
+                ("units", "Unit of every length: m, cm, mm, ft or in; metres when left out"),
+                ("materials", "New materials and changes to them: see the topic materials"),
+                ("roof", "One roof, instead of the list `roofs`"),
+                ("objects", "Whole definitions, for what no other list can say"),
+                ("remove", "Ids of what goes: objects, rooms, groups, doors and windows"),
+            ] {
+                top.insert(k.into(), json!(t));
+            }
+            top.extend(kinds(topic).iter().map(|k| (k.list.to_string(), json!(k.about))));
+            o.insert("fields".into(), Value::Object(top));
+            o.insert(
+                "everyEntry".into(),
+                fields::COMMON.iter().map(|f| (f.key.to_string(), json!(format!("{}. {}", form(f.form), f.about)))).collect::<Map<_, _>>().into(),
+            );
+            o.insert("shapes".into(), shapes());
+        }
+        _ => {
+            o.insert("lists".into(), kinds(topic).iter().map(|k| described(k, true)).collect());
+        }
+    }
+    if topic == "furniture" {
+        let u = per_metre(s);
+        let list: Map<String, Value> = bidcad_scene::components::catalogue()
+            .iter()
+            .map(|c| {
+                let z = catalogue::component_size(c.id, &catalogue::complete_params(c.id, &std::collections::BTreeMap::new(), u));
+                let m = |v: f64| super::super::measure::round(v / u, 2);
+                let more: Vec<String> = c.params.iter().filter(|(n, _)| !matches!(*n, "w" | "d" | "h")).map(|(n, v)| format!("{n} {v}")).collect();
+                let more = if more.is_empty() { String::new() } else { format!("; params: {}", more.join(", ")) };
+                (c.id.to_string(), json!(format!("{}: {} x {} x {} m{more}", c.name, m(z.x), m(z.y), m(z.z))))
+            })
+            .collect();
+        o.insert("components".into(), Value::Object(list));
+    }
+    if schema {
+        o.insert(
+            "schema".into(),
+            match topic {
+                "document" | "overview" | "examples" | "materials" => document_schema(),
+                t => kinds(t).iter().map(|k| (k.list.to_string(), fields::schema(k))).collect::<Map<_, _>>().into(),
+            },
+        );
+    }
+    Ok(Value::Object(o))
+}
+
+pub fn example(name: &str) -> Value {
+    EXAMPLES.iter().find(|(n, ..)| *n == name).and_then(|(.., t)| serde_json::from_str(t).ok()).unwrap_or(Value::Null)
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(CMD, "Help for Building Documents", help)
+            .params(
+                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
+            )
+            .enabled(|_| Ok(()))
+            .noundo(),
+    ]
+}

@@ -744,6 +744,8 @@ const LIMITS: &[Ask] = &[
 ];
 const BASE: &[Ask] = &[Ask::Point { key: "at", msg: "Enter base point", default: Some(|s| header_point(s, "INSBASE")), from: None }];
 const IMPORT: &[Ask] = &[Ask::Text { key: "path", msg: "Enter the name of the DXF or DWG file to import", default: None, optional: false }];
+const ATTACH: &[Ask] =
+    &[Ask::Text { key: "path", msg: "Enter the name of the DWG, DXF, SVG, GLB, OBJ or STL file to attach", default: None, optional: false }];
 const EXPORT: &[Ask] = &[
     Ask::Choice {
         key: "format",
@@ -929,6 +931,7 @@ static PROMPTED: &[Form] = &[
     form("limits", LIMITS),
     form("base", BASE),
     form("import", IMPORT),
+    form("attach", ATTACH),
     form("export", EXPORT),
     form("datalink", DATALINK),
     form("radius.measure", RADIUS),
