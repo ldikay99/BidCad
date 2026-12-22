@@ -18,6 +18,15 @@
 
 ## 2026-12-22
 
+### 2026-12-22 06:13 -05 — 3D engine: browser view, plan and AI commands, AI tools and CLI merged; two performance problems found; no gate yet
+- **What:** First proof: the furnished house plan becomes 219 3D objects in about 0.1 s and pictures through our own renderer. Merged: component library with 105 objects, line drawings and plan symbols (241389d), 3D view, background renders and 3D files in the browser (fc8e634), model3d.fromPlan / apply / read / help, render3d, model3d.views (7a3928b), render-module size budgets (a4d538e), MCP tools and `bidcad-cli 3d` (5bb5e8d). Found: engine wasm 6.10 MB gzip against a budget of 5.175 MB; a DXF with the furnished house grows to 61.6 MB; pictures take about 100 s at 960x540 with 48 samples on three busy threads.
+- **Files:** see commits
+- **Agents / models:** finished: cad-geometry-engineer (opus) P11.3 and P11.4, wasm-bridge-engineer (opus) P11.10b, rust-core-engineer (opus) P11.9a, mcp-engineer (sonnet) P11.9b. Running: cad-geometry-engineer (opus) P11.12a visual quality, frontend-engineer (sonnet) P11.11, performance-engineer (opus) P11.13, file-formats-engineer (opus) P11.14
+- **Tests / gate:** scoped only: scene and render 192/192, browser crates 84/84, engine 112/112, mcp and cli 62/62; clippy clean on the workspace. The full gate has NOT run on any 3D commit, and the size stage would fail today.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** merged worktrees, branches and targets removed, except the P11.10b worktree (removed at the end of the session).
+- **Next:** P11.12a, P11.11, P11.13 and P11.14 merges; faster path tracer; end-to-end proof in the browser and in Blender; full three-browser gate.
+
 ### 2026-12-22 03:55 -05 — 3D engine: mesh kernel, 3D commands, scene evaluation and plan recognition merged; no gate yet
 - **What:** Mesh kernel (ea56e84, fixes 7137a88): solids, booleans, sweeps, lofts, sections, shading; 16,000 random boolean cases on the final code without a failure. Material library and component interface (5c550ee). 3D commands (aefa887): about 80, in JSON, prompts and command line. Scene evaluation checkpoint (walls with openings and joints, slabs, roofs, stairs, railings, services). Plan recognition (62c763a): the furnished house drawing gives 14 of 14 wall runs, 23 of 23 openings, 11 of 11 rooms, 63 of 64 furnishings (the missing one is on a layer switched off), no wrong orientation.
 - **Files:** see commits

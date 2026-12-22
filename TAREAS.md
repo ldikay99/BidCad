@@ -163,10 +163,10 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.6 Interchange: GLB, OBJ, STL, Blender script and headless render; GLB/OBJ/STL import; 3D objects in DXF — `file-formats-engineer` (opus) · merged 4b19eeb, gate pending
 - [~] P11.7 Engine commands: solids, building objects, materials, lights, cameras, sun, sections, schedules; 2D commands on 3D objects — `rust-core-engineer` (opus) · merged aefa887, gate pending
 - [~] P11.8 Plan to model: recognise walls, openings, rooms and furniture of a 2D plan — `cad-geometry-engineer` (opus) · merged 62c763a, gate pending
-- [~] P11.9 One-document model for AI (`model3d.apply`), schema and catalogue queries, MCP and CLI tools, render as image — `mcp-engineer` (sonnet)
-- [~] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus) · renderer merged 8f629c8; browser wiring and gate pending
-- [ ] P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs — `frontend-engineer` (sonnet)
-- [ ] P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed — orchestrator + owning agents
+- [~] P11.9 One-document model for AI (`model3d.apply`), schema and catalogue queries, MCP and CLI tools, render as image — `mcp-engineer` (sonnet) · merged 7a3928b and 5bb5e8d, gate pending
+- [~] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus) · renderer merged 8f629c8; browser wiring and gate pending · merged fc8e634, gate pending
+- [~] P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs — `frontend-engineer` (sonnet)
+- [~] P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed — orchestrator + owning agents
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
