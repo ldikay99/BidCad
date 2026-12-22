@@ -1,10 +1,9 @@
 /*
  * Shapes and sizes of a rendered picture, and how a picture of one shape falls on the 3D view.
  *
- * The path tracer keeps the horizontal field of view of the camera and takes the vertical one from the
- * shape of the picture, with square pixels. For the current view that camera is the view itself, so the
- * picture is exactly as wide as the view; a picture wider than the view in proportion holds a middle
- * band of it, a taller one holds everything across plus more above and below what the view shows.
+ * The picture is the largest box of its shape in the middle of the view: one wider than the view in
+ * proportion is as wide as it and leaves out what is above and below, one narrower is as tall as it and
+ * leaves out the sides (the engine narrows the camera for it, `shape` of `view3d.scene`).
  */
 
 import { Render3dError, renderSize } from "@bidcad/engine-client";
@@ -172,12 +171,12 @@ export function largestFit(size: Size, memory?: number): Size {
   return at(low);
 }
 
-/** How the picture's height compares with the view's, when the picture is as wide as the view. */
+/** How much taller than the view the picture is in proportion: 1 for the same shape. */
 export function heightOverView(picture: Size, view: Size): number {
   return (picture.height * view.width) / (picture.width * view.height);
 }
 
-/** Whether the picture holds more above and below than the view shows (by more than a sliver). */
+/** Whether the picture is narrower than the view in proportion (by more than a sliver): the sides stay out. */
 export function tallerThanView(picture: Size, view: Size): boolean {
   return heightOverView(picture, view) > 1.01;
 }

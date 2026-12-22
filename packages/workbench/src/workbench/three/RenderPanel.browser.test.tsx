@@ -267,7 +267,7 @@ describe("render panel", () => {
     expect(within(panel).queryByRole("list", { name: "My sizes" })).toBeNull();
   });
 
-  it("frames the picture on the view, as wide as the canvas, without taking the pointer", async () => {
+  it("frames the picture in the middle of the view, without taking the pointer", async () => {
     const { panel } = await open();
     await ready(panel);
     const layer = await screen.findByTestId("render-frame-layer", {}, { timeout: DIALOG_TIMEOUT });
@@ -275,7 +275,10 @@ describe("render panel", () => {
     const box = () => frame()?.getBoundingClientRect() as DOMRect;
     const lies = async (ratio: number) =>
       waitFor(() => {
-        expect(box().width).toBeCloseTo(canvas.width, 0);
+        const wide = ratio >= canvas.width / canvas.height - 0.01;
+        if (wide) expect(box().width).toBeCloseTo(canvas.width, 0);
+        else expect(box().height).toBeCloseTo(canvas.height, 0);
+        expect(box().left + box().width / 2).toBeCloseTo(canvas.left + canvas.width / 2, 0);
         expect(box().width / box().height).toBeCloseTo(ratio, 1);
         expect(box().top + box().height / 2).toBeCloseTo(canvas.top + canvas.height / 2, 0);
       });
@@ -287,10 +290,7 @@ describe("render panel", () => {
     await lies(21 / 9);
     await userEvent.click(shape(panel, "Vertical, 9:16"));
     await lies(9 / 16);
-    // Taller than the view: the frame runs off it, and both the view and the palette say so.
-    expect(box().height).toBeGreaterThan(canvas.height);
-    expect(layer.textContent).toBe("The picture goes on above and below");
-    expect(within(panel).getByText(/it also takes in what is above and below/)).toBeTruthy();
+    expect(within(panel).getByText(/What is dimmed at the sides stays out/)).toBeTruthy();
     await userEvent.click(shape(panel, "As on screen, the view"));
     await lies(canvas.width / canvas.height);
     expect(within(panel).getByText("The picture is what the view shows.")).toBeTruthy();

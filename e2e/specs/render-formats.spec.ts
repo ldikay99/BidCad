@@ -42,7 +42,7 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
   const render = page.getByRole("dialog", { name: "Render" });
   await expect(render.getByRole("button", { name: "Render picture" })).toBeVisible({ timeout: 30_000 });
 
-  // The frame is as wide as the canvas and has the shape of the picture.
+  // The frame is the largest box of the shape of the picture in the canvas.
   const surface = await canvas(page).boundingBox();
   if (surface === null) throw new Error("the canvas is not visible");
   const frameIs = async (ratio: number) => {
@@ -50,7 +50,8 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
       .poll(async () => {
         const frame = await box(page, "render-frame");
         return (
-          Math.abs(frame.width - surface.width) < 1 && Math.abs(frame.width / frame.height - ratio) < 0.02
+          (Math.abs(frame.width - surface.width) < 1 || Math.abs(frame.height - surface.height) < 1) &&
+          Math.abs(frame.width / frame.height - ratio) < 0.02
         );
       })
       .toBe(true);
@@ -60,7 +61,6 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
   await frameIs(21 / 9);
   await render.getByRole("radio", { name: "Vertical, 9:16" }).click();
   await frameIs(9 / 16);
-  await expect(page.getByText("The picture goes on above and below")).toBeVisible();
   await render.getByRole("radio", { name: "Wide, 21:9" }).click();
 
   // Dragging in the dimmed part and in the picture both turn the view.

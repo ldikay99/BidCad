@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEngineSession } from "../../engine/index.ts";
-import { useI18n } from "../../i18n/index.ts";
 import { tallerThanView } from "./renderFormats.ts";
 import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
 
@@ -11,12 +10,9 @@ import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
  * rest is dimmed. It never takes the pointer, so turning the view works through it. It also tells the
  * palette the size of the view.
  *
- * The picture is as wide as the view (see `renderFormats.ts`), so the frame is a box of the picture's
- * shape, as wide as the canvas and centred on it; the parts of a taller one that lie beyond the canvas
- * are cut off here.
+ * The frame is the largest box of the picture's shape in the middle of the canvas (see `renderFormats.ts`).
  */
 export default function RenderFrame({ shown }: { shown: boolean }) {
-  const { t } = useI18n();
   const session = useEngineSession();
   const prefs = renderPrefsOf(session);
   const layer = useRef<HTMLDivElement>(null);
@@ -57,7 +53,9 @@ export default function RenderFrame({ shown }: { shown: boolean }) {
           <div
             data-testid="render-frame"
             style={{ aspectRatio: `${width} / ${height}` }}
-            className="absolute inset-x-0 top-1/2 -translate-y-1/2 shadow-[0_0_0_100vmax_var(--bc-overlay)] outline outline-1 -outline-offset-1 outline-accent"
+            className={`absolute shadow-[0_0_0_100vmax_var(--bc-overlay)] outline outline-1 -outline-offset-1 outline-accent ${
+              taller ? "inset-y-0 left-1/2 -translate-x-1/2" : "inset-x-0 top-1/2 -translate-y-1/2"
+            }`}
           >
             {thirds ? (
               <>
@@ -68,14 +66,6 @@ export default function RenderFrame({ shown }: { shown: boolean }) {
               </>
             ) : null}
           </div>
-          {taller ? (
-            // Beside the palette on a wide window, and clear of the view cube.
-            <div className="absolute inset-x-0 top-14 flex justify-center ps-2 pe-20 lg:ps-[27rem] lg:pe-28">
-              <p className="rounded-bc bg-chrome-alt/90 px-2 py-0.5 text-center text-xs text-text">
-                {t("The picture goes on above and below")}
-              </p>
-            </div>
-          ) : null}
         </>
       ) : null}
     </div>

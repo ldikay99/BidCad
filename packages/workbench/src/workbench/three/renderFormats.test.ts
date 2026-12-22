@@ -83,7 +83,7 @@ describe("picture shapes and sizes", () => {
     expect(largestFit({ width: 32_768, height: 64 }, 8 * GB)).toEqual({ width: 16_384, height: 32 });
   });
 
-  it("compares the picture with the view: as wide as it, so the height tells what comes in", () => {
+  it("compares the picture with the view: narrower ones leave the sides out", () => {
     const view = { width: 1600, height: 900 };
     expect(heightOverView({ width: 1920, height: 1080 }, view)).toBeCloseTo(1);
     expect(heightOverView({ width: 1080, height: 1920 }, view)).toBeCloseTo(256 / 81);

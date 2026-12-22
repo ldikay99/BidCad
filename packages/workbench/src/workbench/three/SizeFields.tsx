@@ -25,50 +25,38 @@ import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
 /** How the picture lies on the view: the view dashed, the picture filled, to scale. */
 function FramingDiagram({ picture, view }: { picture: Size; view: Size }) {
   const ratio = heightOverView(picture, view);
-  // Heights in units of the view's height; the box holds the taller of the two.
-  const tallest = Math.max(1, ratio);
-  const width = 56;
-  const viewHeight = (width * view.height) / view.width;
-  const scale = Math.min(1, 56 / (viewHeight * tallest));
-  const w = width * scale;
-  const h = viewHeight * scale;
-  const box = h * tallest;
+  const scale = Math.min(56 / view.width, 56 / view.height);
+  const [w, h] = [view.width * scale, view.height * scale];
+  // The largest box of the picture's shape in the view.
+  const [pw, ph] = [w / Math.max(1, ratio), h * Math.min(1, ratio)];
   return (
     <svg
       aria-hidden="true"
       focusable="false"
       width={w + 4}
-      height={box + 4}
-      viewBox={`0 0 ${w + 4} ${box + 4}`}
+      height={h + 4}
+      viewBox={`0 0 ${w + 4} ${h + 4}`}
       className="shrink-0"
     >
       <rect
-        x="2"
-        y={2 + (box - h * ratio) / 2}
-        width={w}
-        height={h * ratio}
+        x={2 + (w - pw) / 2}
+        y={2 + (h - ph) / 2}
+        width={pw}
+        height={ph}
         className="fill-accent/30 stroke-accent"
       />
-      <rect
-        x="2"
-        y={2 + (box - h) / 2}
-        width={w}
-        height={h}
-        className="fill-none stroke-text"
-        strokeDasharray="3 2"
-      />
+      <rect x="2" y="2" width={w} height={h} className="fill-none stroke-text" strokeDasharray="3 2" />
     </svg>
   );
 }
 
 /** What of the view will be in the picture, in words and as a drawing. */
 function Framing({ picture }: { picture: Size }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const prefs = renderPrefsOf(useEngineSession());
   const view = useStore(prefs, (s) => s.view);
   const current = useStore(prefs, (s) => s.cameras.includes(""));
   const on = useEngineState(is3d);
-  const times = (n: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n);
   if (!current) {
     return (
       <p className="text-xs text-text-dim">
@@ -85,10 +73,7 @@ function Framing({ picture }: { picture: Size }) {
       <FramingDiagram picture={picture} view={view} />
       <p className="min-w-0 text-xs text-text-dim">
         {tallerThanView(picture, view)
-          ? t(
-              "The picture is as wide as the view and {n} times as tall: it also takes in what is above and below.",
-              { n: times(ratio) },
-            )
+          ? t("The picture is as tall as the view. What is dimmed at the sides stays out.")
           : ratio < 0.99
             ? t("The picture is as wide as the view. What is dimmed above and below stays out.")
             : t("The picture is what the view shows.")}
