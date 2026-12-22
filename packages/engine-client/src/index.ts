@@ -3,7 +3,14 @@
 
 export type * from "@bidcad/protocol";
 export { EXT_METHODS, PROTOCOL_VERSION, RESULT_KINDS } from "@bidcad/protocol";
-export { type PictureJob, type PictureOptions, type RenderDevice, renderPicture } from "./card/render.ts";
+export {
+  CARD_IDLE_MS,
+  CardShelf,
+  type PictureJob,
+  type PictureOptions,
+  type RenderDevice,
+  renderPicture,
+} from "./card/render.ts";
 export {
   CardCancelled,
   type CardPicture,

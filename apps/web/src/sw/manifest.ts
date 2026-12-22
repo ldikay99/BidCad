@@ -38,11 +38,12 @@ export function isLatinFont(path: string): boolean {
 }
 
 /**
- * Files used by few and only after a click (the path tracer of realistic renders and its worker): the first
- * download goes without them, and the worker keeps them when they are first used.
+ * Files used by few and only after a click (the path tracers of realistic renders, on the processor and on the
+ * graphics card, with their workers): the first download goes without them, and the worker keeps them when
+ * they are first used.
  */
 export function isOnDemand(path: string): boolean {
-  return /^assets\/(bidcad_wasm_render|renderWorker)[-_.]/.test(path);
+  return /^assets\/(bidcad_wasm_render|renderWorker|bidcad_wasm_trace|cardWorker)[-_.]/.test(path);
 }
 
 /** The URL a built file is served at. `index.html` is the shell, served at `/`. */
@@ -54,7 +55,7 @@ export function urlOf(path: string): string {
  * What the worker precaches for a build: the shell (`index.html` as `/`), everything the bundler emitted
  * (scripts, styles, the engine's worker and wasm, images), the brand icons and the web app manifest as
  * required files; the Latin fonts as optional ones. Fonts of other scripts are fetched when used (and kept
- * by the worker then), and so is the path tracer (`isOnDemand`). The version hashes every precached file.
+ * by the worker then), and so are the path tracers (`isOnDemand`). The version hashes every precached file.
  */
 export function buildPrecacheManifest(files: readonly BuiltFile[]): PrecacheManifest {
   const required: string[] = [];

@@ -52,9 +52,15 @@ describe("remembered picture choices", () => {
 
   it("remembers the choices but not the ticked cameras nor the view", () => {
     const store = createRenderPrefs();
-    store.setState({ fileType: "webp", thirds: true, cameras: ["2F"], view: { width: 10, height: 10 } });
+    store.setState({
+      device: "card",
+      fileType: "webp",
+      thirds: true,
+      cameras: ["2F"],
+      view: { width: 10, height: 10 },
+    });
     const stored = JSON.parse(localStorage.getItem(RENDER_STORAGE_KEY) ?? "{}");
-    expect(stored.state).toMatchObject({ fileType: "webp", thirds: true });
+    expect(stored.state).toMatchObject({ device: "card", fileType: "webp", thirds: true });
     expect(Object.keys(stored.state)).not.toContain("cameras");
     expect(Object.keys(stored.state)).not.toContain("view");
     expect(createRenderPrefs().getState().cameras).toEqual([""]);
@@ -70,6 +76,7 @@ describe("remembered picture choices", () => {
         jpegQuality: 7,
         webpQuality: Number.NaN,
         turned: "yes",
+        device: "cluster",
         saved: [
           { id: "a", name: "Fine", width: 100, height: 200 },
           { id: "a", name: "Same id", width: 100, height: 200 },

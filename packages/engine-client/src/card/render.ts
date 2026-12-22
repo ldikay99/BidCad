@@ -32,6 +32,8 @@ export interface PictureOptions extends Render3dOptions {
   device?: "auto" | "card" | "processor";
   /** The card's worker (tests, other places of the files). */
   card?: CardStageOptions;
+  /** Keeps the scene on the card for the next picture. Without it the card is given back at once. */
+  keep?: CardShelf;
 }
 
 export interface PictureJob extends RenderJob {
@@ -41,6 +43,81 @@ export interface PictureJob extends RenderJob {
 }
 
 const MAX_SAMPLES = 65_536;
+
+/** How long the card holds a scene that no picture is made of: its memory is small, and others want it. */
+export const CARD_IDLE_MS = 3 * 60_000;
+
+/**
+ * The scene on the card between pictures, so that only the first one of it waits for it to get there. It holds
+ * one scene at most, lends it to one picture at a time, and gives the card back after a while without any, or
+ * when told to.
+ */
+export class CardShelf {
+  readonly #idleMs: number;
+  /** The one nobody is using. */
+  #stage: CardStage | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  /** Settles when the stage lent last is given back. */
+  #free: Promise<void> = Promise.resolve();
+  #drops = 0;
+  readonly #lent = new WeakMap<CardStage, { drops: number; free: () => void }>();
+
+  constructor(idleMs = CARD_IDLE_MS) {
+    this.#idleMs = idleMs;
+  }
+
+  /**
+   * The card with `scene` on it, to be given back with `give`. Rejects as `CardStage.open` does. A scene that
+   * differs from the one kept in its cameras only is not packed again.
+   */
+  async take(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
+    const before = this.#free;
+    let free: () => void = () => undefined;
+    this.#free = new Promise((resolve) => {
+      free = resolve;
+    });
+    await before;
+    const drops = this.#drops;
+    let stage = this.#unshelve();
+    try {
+      if (stage?.alive) await stage.load(scene);
+      else stage = await CardStage.open(scene, options);
+    } catch (e) {
+      free();
+      throw e;
+    }
+    this.#lent.set(stage, { drops, free });
+    return stage;
+  }
+
+  /** A picture is done with the stage. */
+  give(stage: CardStage): void {
+    const lent = this.#lent.get(stage);
+    if (!lent) return;
+    this.#lent.delete(stage);
+    // Dropped while it was lent: it is not kept.
+    if (lent.drops !== this.#drops) stage.close();
+    else if (stage.alive) {
+      this.#stage = stage;
+      this.#timer = setTimeout(() => this.drop(), this.#idleMs);
+    }
+    lent.free();
+  }
+
+  /** Give the card back: now, or when the picture that has the stage is done with it. */
+  drop(): void {
+    this.#drops += 1;
+    this.#unshelve()?.close();
+  }
+
+  #unshelve(): CardStage | null {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    const stage = this.#stage;
+    this.#stage = null;
+    return stage;
+  }
+}
 
 /** Start a realistic render of the 3D model: as `render3d`, on the graphics card when there is one. */
 export function renderPicture(engine: RenderSource, options: PictureOptions = {}): PictureJob {
@@ -188,9 +265,9 @@ class Job implements PictureJob {
     this.#size = renderSize(o, file);
     this.#prepared = { done: 1, total: 2 };
     this.#emit();
-    const stage = await CardStage.open(reply.bytes, o.card ?? {});
+    const stage = o.keep ? await o.keep.take(reply.bytes, o.card) : await CardStage.open(reply.bytes, o.card);
     if (this.#over) {
-      stage.close();
+      this.#release(stage);
       return;
     }
     this.#stage = stage;
@@ -223,6 +300,7 @@ class Job implements PictureJob {
       },
     );
     const { blob, image, samples: got } = await this.#task.result;
+    this.#task = null;
     if (this.#over) {
       image.close();
       return;
@@ -249,7 +327,7 @@ class Job implements PictureJob {
   #onProcessor(why: string): void {
     this.#leave();
     this.#clock(false);
-    const { device: _, card: __, ...options } = this.#options;
+    const { device: _, card: __, keep: ___, ...options } = this.#options;
     const job = render3d(this.#engine, options);
     this.#other = job;
     for (const l of this.#progressListeners) job.onProgress(l);
@@ -260,9 +338,21 @@ class Job implements PictureJob {
 
   #leave(): void {
     this.#options.signal?.removeEventListener("abort", this.#abort);
-    this.#stage?.close();
+    if (this.#stage) this.#release(this.#stage);
     this.#stage = null;
     this.#task = null;
+  }
+
+  /** Done with the card: it is given back, or keeps the scene for the next picture. */
+  #release(stage: CardStage): void {
+    const shelf = this.#options.keep;
+    if (!shelf) {
+      stage.close();
+      return;
+    }
+    // A picture still being made of it must end first.
+    this.#task?.cancel();
+    shelf.give(stage);
   }
 
   #elapsed(): number {

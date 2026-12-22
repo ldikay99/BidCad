@@ -1,5 +1,5 @@
 /*
- * What the person chose for their pictures (shape, size, own sizes, quality, file type), remembered on
+ * What the person chose for their pictures (shape, size, own sizes, quality, device, file type), remembered on
  * this computer, and what the frame in the 3D view needs to know while the Render palette is open.
  */
 
@@ -26,6 +26,10 @@ export const RENDER_STORAGE_KEY = "bidcad:render";
 export const SAVED_SIZES_LIMIT = 40;
 export const SIZE_NAME_LIMIT = 40;
 
+/** Where pictures are made: `auto` is the graphics card when it can, the processor when it cannot. */
+export const MAKE_WITH = ["auto", "card", "processor"] as const;
+export type MakeWith = (typeof MAKE_WITH)[number];
+
 export interface SavedSize extends Size {
   id: string;
   name: string;
@@ -40,6 +44,7 @@ interface Remembered {
   saved: readonly SavedSize[];
   thirds: boolean;
   quality: Quality;
+  device: MakeWith;
   denoise: boolean;
   hidden: boolean;
   fileType: FileType;
@@ -81,6 +86,7 @@ const DEFAULTS: Remembered = {
   saved: [],
   thirds: false,
   quality: "draft",
+  device: "auto",
   denoise: true,
   hidden: true,
   fileType: "png",
@@ -137,6 +143,8 @@ export function sanitizeRender(persisted: unknown): Partial<Remembered> {
   if (data.saved !== undefined) out.saved = savedSizes(data.saved);
   const quality = oneOf(["draft", "good", "best"] as const, data.quality);
   if (quality !== null) out.quality = quality;
+  const device = oneOf(MAKE_WITH, data.device);
+  if (device !== null) out.device = device;
   for (const key of ["turned", "thirds", "denoise", "hidden"] as const) {
     const value = data[key];
     if (typeof value === "boolean") out[key] = value;
@@ -207,6 +215,7 @@ export function createRenderPrefs(): StoreApi<RenderPrefs> {
           saved: s.saved,
           thirds: s.thirds,
           quality: s.quality,
+          device: s.device,
           denoise: s.denoise,
           hidden: s.hidden,
           fileType: s.fileType,

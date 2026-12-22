@@ -186,6 +186,17 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
     waited === 0 ? text : t("{what} ({time})", { what: text, time: clockText(waited * 1000) });
   const remaining = picture.progress?.remainingMs ?? null;
   const name = picture.label.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "render";
+  const device = picture.device;
+  const madeOn =
+    device === null
+      ? null
+      : device.on === "card"
+        ? device.card === ""
+          ? t("Graphics card")
+          : t("Graphics card: {name}", { name: device.card })
+        : device.why === ""
+          ? t("Processor")
+          : t("Processor. The graphics card could not be used: {reason}", { reason: device.why });
   const copy = async () => {
     if (picture.result === null) return;
     try {
@@ -233,6 +244,14 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           {status}
         </p>
       </div>
+      {madeOn === null ? null : (
+        <p
+          role={device?.on === "processor" && device.why !== "" ? "status" : undefined}
+          className="text-xs break-words text-text-dim"
+        >
+          {madeOn}
+        </p>
+      )}
       {picture.status === "running" ? (
         <div
           role="progressbar"

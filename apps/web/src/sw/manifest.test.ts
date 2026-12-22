@@ -12,6 +12,8 @@ const BUILD: BuiltFile[] = [
   file("assets/index-abc.js.map"),
   file("assets/bidcad_wasm_render_bg-123.wasm"),
   file("assets/renderWorker-def.js"),
+  file("assets/bidcad_wasm_trace_bg-123.wasm"),
+  file("assets/cardWorker-def.js"),
   file("brand/icon-192.png"),
   file("brand/manifest.webmanifest"),
   file("fonts/LiberationSans-Regular.ttf"),
@@ -46,6 +48,8 @@ describe("buildPrecacheManifest", () => {
     for (const skipped of [
       "/assets/bidcad_wasm_render_bg-123.wasm",
       "/assets/renderWorker-def.js",
+      "/assets/bidcad_wasm_trace_bg-123.wasm",
+      "/assets/cardWorker-def.js",
       "/sw.js",
       "/assets/index-abc.js.map",
       "/robots.txt",

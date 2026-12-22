@@ -40,6 +40,42 @@ fn a_scene_becomes_buffers() {
 }
 
 #[test]
+fn another_camera_needs_no_packing_and_another_world_does() {
+    let mut scene = furnished();
+    let mut s = Session::new(&scene_to_bytes(&scene)).unwrap();
+    s.take_buffer(1);
+    // Another camera, another active one and another size: the same world, seen from there.
+    let mut moved = scene.cameras[0].clone();
+    moved.name = "Side".into();
+    moved.transform = shift(2.0, -6.0, 1.5);
+    scene.cameras.insert(0, moved);
+    scene.settings.camera = scene.cameras[0].handle.hex();
+    scene.settings.width = 320;
+    assert!(s.retake(&scene_to_bytes(&scene)).unwrap());
+    assert_eq!(s.cameras()[0], "Side");
+    let eye = View::new(&s, 3, 8, 8, true).unwrap().camera().transform.m;
+    assert_eq!([eye[0][3], eye[1][3], eye[2][3]], [2.0, -6.0, 1.5]);
+    // Whatever else differs is another world, and the one held stays.
+    let changes: [fn(&mut Scene); 5] = [
+        |s| {
+            s.nodes.pop();
+        },
+        |s| s.materials[0].color = [0.5; 3],
+        |s| s.lights[0].power = 99.0,
+        |s| s.settings.sun_azimuth += 10.0,
+        |s| s.ground_openings.push(Vec::new()),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        let mut other = scene.clone();
+        change(&mut other);
+        other.cameras.clear();
+        assert!(!s.retake(&scene_to_bytes(&other)).unwrap(), "{i}");
+        assert_eq!(s.cameras().len(), 2, "{i}");
+    }
+    assert!(s.retake(&[1, 2, 3]).is_err());
+}
+
+#[test]
 fn settings_tell_the_picture() {
     let s = Session::new(&scene_to_bytes(&furnished())).unwrap();
     let a = View::new(&s, 3, 64, 48, true).unwrap();

@@ -50,7 +50,7 @@ export interface PictureWatch {
 /** The wasm module, as far as it is needed here. */
 export interface TraceModule {
   kernelSource(which: number): string;
-  CardScene: new (scene: Uint8Array) => PackedScene & { free(): void };
+  CardScene: new (scene: Uint8Array) => Scene;
   CardView: {
     // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
     new (scene: any, camera: number, width: number, height: number, fixed: boolean): StudioView;
@@ -58,7 +58,7 @@ export interface TraceModule {
     look(scene: any, pose: Float64Array, width: number, height: number, fixed: boolean): StudioView;
   };
 }
-type Scene = PackedScene & { free(): void };
+type Scene = PackedScene & { free(): void; retake(scene: Uint8Array): boolean };
 interface StudioView extends PackedView<Scene> {
   shareLevel(of: StudioView): void;
   free(): void;
@@ -141,6 +141,14 @@ export class Studio {
 
   get tally(): Tally {
     return this.#tracer.work.tally;
+  }
+
+  /**
+   * Take the cameras of another scene that is the same world otherwise: what is on the card, and the light
+   * found in it, stay. `false`: it is another world, or the card is gone; open it anew.
+   */
+  retake(bytes: Uint8Array): Promise<boolean> {
+    return this.#turn(async () => this.#tracer.work.lost === null && this.#scene.retake(bytes));
   }
 
   #view(camera: CardCamera, width: number, height: number, fixed: boolean): StudioView {

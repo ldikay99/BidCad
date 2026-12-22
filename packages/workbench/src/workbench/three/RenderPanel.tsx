@@ -11,7 +11,7 @@ import { Panel3d } from "./PanelFrame3d.tsx";
 import { PictureCard } from "./PictureCard.tsx";
 import { loadScene } from "./queries.ts";
 import { canTurn, type Quality } from "./renderFormats.ts";
-import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
+import { chosenPicture, MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
 import { renderQueueOf } from "./renderQueue.ts";
 import { ShapePicker } from "./ShapePicker.tsx";
 import { SizeFields } from "./SizeFields.tsx";
@@ -37,6 +37,7 @@ export default function RenderPanel() {
       view: s.view,
       resolution: s.resolution,
       quality: s.quality,
+      device: s.device,
       denoise: s.denoise,
       hidden: s.hidden,
       cameras: s.cameras,
@@ -65,13 +66,23 @@ export default function RenderPanel() {
   ];
   const chosen = state.cameras.filter((id) => choices.some((c) => c.id === id));
   const { size, fits } = chosenPicture(state);
-  const { quality, denoise, hidden } = state;
+  const { quality, device, denoise, hidden } = state;
   const empty = scene.data.count === 0;
   const qualityLabels: Record<Quality, string> = { draft: t("Draft"), good: t("Good"), best: t("Best") };
   const qualityHints: Record<Quality, string> = {
     draft: t("A quick look, a little grainy."),
     good: t("Cleaner, and several times slower than a draft."),
     best: t("The cleanest picture. It can take a long time."),
+  };
+  const deviceLabels: Record<MakeWith, string> = {
+    auto: t("Automatic"),
+    card: t("Graphics card"),
+    processor: t("Processor"),
+  };
+  const deviceHints: Record<MakeWith, string> = {
+    auto: t("The graphics card when it can, the processor when it cannot."),
+    card: t("Only the graphics card: a picture that it cannot make fails."),
+    processor: t("Only the processor, usually slower."),
   };
   const start = () => {
     setSmall(false);
@@ -81,6 +92,7 @@ export default function RenderPanel() {
         options: {
           ...size,
           samples: samples ?? SAMPLES[quality],
+          device,
           denoise,
           hidden,
           ...(id === CURRENT ? {} : { camera: id }),
@@ -177,6 +189,16 @@ export default function RenderPanel() {
             />
           </Field>
           <p className="text-xs text-text-dim">{qualityHints[quality]}</p>
+          <Field label={t("Make with")}>
+            <Select
+              aria-label={t("Make with")}
+              value={device}
+              onValueChange={(v) => prefs.setState({ device: v as MakeWith })}
+              options={MAKE_WITH.map((value) => ({ value, label: deviceLabels[value] }))}
+              className="w-full"
+            />
+          </Field>
+          <p className="text-xs text-text-dim">{deviceHints[device]}</p>
           <Button variant="ghost" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
             {t("Advanced")}
           </Button>

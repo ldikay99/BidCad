@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NoCard, openCard } from "../src/card/device.ts";
 import type { CardReply, CardRequest } from "../src/card/messages.ts";
-import { type PictureOptions, type RenderDevice, renderPicture } from "../src/card/render.ts";
+import { CardShelf, type PictureOptions, type RenderDevice, renderPicture } from "../src/card/render.ts";
 import { CardCancelled, CardRefused, CardStage, CardUnavailable } from "../src/card/stage.ts";
 import type { RenderSource, RenderWorkerMessage, RenderWorkerRequest } from "../src/render3d.ts";
 
@@ -174,6 +174,99 @@ describe("renderPicture", () => {
     const abort = new AbortController();
     abort.abort();
     await expect(start(good, { signal: abort.signal }).result).rejects.toMatchObject({ code: "cancelled" });
+  });
+});
+
+describe("CardShelf", () => {
+  /** Workers that make pictures, and how many of them there were. */
+  const shelved = (script: (w: CardWorker, m: CardRequest) => void = good) => {
+    const workers: CardWorker[] = [];
+    const card = {
+      createWorker: () => {
+        const w: CardWorker = new Pretend(script);
+        workers.push(w);
+        return w as unknown as Worker;
+      },
+    };
+    const shelf = new CardShelf(60_000);
+    const make = () => renderPicture(engine(), { keep: shelf, card, workers: 1, createWorker: processor });
+    const sent = () => workers.map((w) => w.seen.flatMap((m) => (m.type === "control" ? [] : [m.type])));
+    return { shelf, make, workers, sent };
+  };
+
+  it("opens the card once for several pictures, and gives it back after a while", async () => {
+    vi.useFakeTimers();
+    const s = shelved();
+    await s.make().result;
+    await s.make().result;
+    expect(s.sent()).toEqual([["open", "picture", "open", "picture"]]);
+    expect(s.workers[0]?.terminated).toBe(false);
+    vi.advanceTimersByTime(59_000);
+    expect(s.workers[0]?.terminated).toBe(false);
+    vi.advanceTimersByTime(2_000);
+    expect(s.workers[0]?.terminated).toBe(true);
+    await s.make().result;
+    expect(s.workers).toHaveLength(2);
+    s.shelf.drop();
+    expect(s.workers[1]?.terminated).toBe(true);
+  });
+
+  it("keeps the scene of a cancelled picture, for the one that waits", async () => {
+    let finish = false;
+    const s = shelved((w, m) => {
+      if (m.type !== "picture" || finish) good(w, m);
+    });
+    const first = s.make();
+    await vi.waitFor(() => expect(first.progress.state).toBe("rendering"));
+    first.cancel();
+    await expect(first.result).rejects.toMatchObject({ code: "cancelled" });
+    finish = true;
+    await s.make().result;
+    expect(s.workers).toHaveLength(1);
+    expect(s.workers[0]?.seen.flatMap((m) => (m.type === "control" ? [m.what] : []))).toEqual(["cancel"]);
+
+    // Cancelled while the scene is still on its way: the next one waits for the card and uses it.
+    const early = s.make();
+    const next = s.make();
+    early.cancel();
+    await next.result;
+    expect(s.workers).toHaveLength(1);
+  });
+
+  it("does not keep what was dropped, nor a card that gave up", async () => {
+    let fail = false;
+    const s = shelved((w, m) => {
+      if (m.type === "picture" && fail) w.say({ type: "failed", id: m.id, reason: "card", message: "lost" });
+      else good(w, m);
+    });
+    // The drawing changes while the picture is made: it is finished, and the card is given back.
+    const job = s.make();
+    job.onDevice(() => s.shelf.drop());
+    await job.result;
+    expect(s.workers[0]?.terminated).toBe(true);
+    fail = true;
+    const lost = s.make();
+    expect(await (await lost.result).blob.text()).toBe("cpu");
+    expect(lost.device).toEqual({ on: "processor", why: "lost" });
+    fail = false;
+    await s.make().result;
+    expect(s.workers).toHaveLength(3);
+  });
+
+  it("falls back when the next scene cannot be taken", async () => {
+    let opens = 0;
+    const s = shelved((w, m) => {
+      if (m.type === "open" && ++opens === 2) w.say({ type: "refused", card: true, message: "full" });
+      else good(w, m);
+    });
+    await s.make().result;
+    const second = s.make();
+    await second.result;
+    expect(second.device).toEqual({ on: "processor", why: "full" });
+    expect(s.workers[0]?.terminated).toBe(true);
+    await s.make().result;
+    expect(s.workers).toHaveLength(2);
+    s.shelf.drop();
   });
 });
 

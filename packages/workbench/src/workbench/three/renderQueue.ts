@@ -1,4 +1,13 @@
-import { type Render3dOptions, type Render3dProgress, type RenderJob, render3d } from "@bidcad/engine-client";
+import {
+  CardShelf,
+  type EngineApi,
+  type PictureJob,
+  type PictureOptions,
+  type Render3dProgress,
+  type RenderDevice,
+  renderPicture,
+  type StateDelta,
+} from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
@@ -12,7 +21,9 @@ export interface RenderPicture {
   id: number;
   /** What it shows ("Current view", a camera's name). */
   label: string;
-  options: Render3dOptions;
+  options: PictureOptions;
+  /** The graphics card or the processor, once that is known. */
+  device: RenderDevice | null;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: Render3dProgress | null;
   /** The picture so far (closed when replaced). */
@@ -25,11 +36,11 @@ export interface RenderState {
   pictures: readonly RenderPicture[];
 }
 
-export type Renderer3d = typeof render3d;
+export type Renderer3d = typeof renderPicture;
 
 export interface RenderQueue {
   store: StoreApi<RenderState>;
-  add(requests: readonly { label: string; options: Render3dOptions }[]): void;
+  add(requests: readonly { label: string; options: PictureOptions }[]): void;
   pause(id: number): void;
   resume(id: number): void;
   /** Finish with the samples taken so far. */
@@ -42,9 +53,38 @@ export interface RenderQueue {
 /** How many finished pictures are kept. */
 const KEPT = 12;
 
+/** Commands that move the view or write a file: the model is as it was. */
+const VIEW_COMMAND = /^(view3d|-?view$|zoom|pan$|camera$|regen|redraw|q?save|saveas)/i;
+
+/** Whether what a delta reports done can have changed the model. */
+export function changesModel(d: StateDelta): boolean {
+  return d.committed.some((c) => !VIEW_COMMAND.test(c.kind === "execute" ? c.id : c.name));
+}
+
+/**
+ * The card keeps the scene of the last picture for the next: its memory is freed as soon as the drawing changes
+ * or closes, or the engine stops. Returns what to call with the engine that pictures are made from.
+ */
+function freeOnChange(session: EngineSession, shelf: CardShelf): (engine: EngineApi) => void {
+  let watched: EngineApi | null = null;
+  session.store.subscribe((s, before) => {
+    const closed = s.docs !== before.docs && before.docs.some((d) => !s.docs.some((o) => o.uid === d.uid));
+    if (closed || s.status !== before.status) shelf.drop();
+  });
+  return (engine) => {
+    if (watched === engine) return;
+    watched = engine;
+    engine.onDelta((d) => {
+      if (changesModel(d)) shelf.drop();
+    });
+  };
+}
+
 export function createRenderQueue(session: EngineSession, render: Renderer3d): RenderQueue {
   const store = createStore<RenderState>()(() => ({ pictures: [] }));
-  let job: { id: number; job: RenderJob } | null = null;
+  const shelf = new CardShelf();
+  const watch = freeOnChange(session, shelf);
+  let job: { id: number; job: PictureJob } | null = null;
   let serial = 0;
 
   const patch = (id: number, change: Partial<RenderPicture>) =>
@@ -62,15 +102,18 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
     if (picture === undefined) return;
     const engine = session.engine;
     if (engine === null) return;
-    const running = render(engine, picture.options);
+    watch(engine);
+    const running = render(engine, { ...picture.options, keep: shelf });
     job = { id: picture.id, job: running };
     patch(picture.id, { status: "running", progress: running.progress });
+    const offDevice = running.onDevice((device) => patch(picture.id, { device }));
     const offProgress = running.onProgress((progress) => patch(picture.id, { progress }));
     const offPreview = running.onPreview(({ image }) => {
       find(picture.id)?.preview?.close();
       patch(picture.id, { preview: image });
     });
     const done = () => {
+      offDevice();
       offProgress();
       offPreview();
       job = null;
@@ -109,6 +152,7 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
         id: ++serial,
         label: r.label,
         options: r.options,
+        device: null,
         status: "queued",
         progress: null,
         preview: null,
@@ -145,7 +189,7 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
 const queues = new WeakMap<EngineSession, RenderQueue>();
 
 /** The render queue of this workbench. */
-export function renderQueueOf(session: EngineSession, render: Renderer3d = render3d): RenderQueue {
+export function renderQueueOf(session: EngineSession, render: Renderer3d = renderPicture): RenderQueue {
   let queue = queues.get(session);
   if (queue === undefined) {
     queue = createRenderQueue(session, render);

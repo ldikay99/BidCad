@@ -3,6 +3,7 @@ import type { LiveSpec } from "./live.ts";
 import type { CardCamera, PictureSpec } from "./studio.ts";
 
 export type CardRequest =
+  /** Sent again, it puts another scene in place of the first. */
   | { type: "open"; scene: ArrayBuffer; wasmUrl?: string }
   | { type: "picture"; id: number; spec: PictureSpec; previewSize: number; previewEveryMs: number }
   /** Times in microseconds, as video encoders count them. */

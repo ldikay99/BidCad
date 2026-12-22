@@ -7,6 +7,7 @@ declare module "#wasm-trace" {
     counts(): Uint32Array;
     takeBuffer(which: number): Uint8Array;
     cameras(): string[];
+    retake(scene: Uint8Array): boolean;
     free(): void;
   }
   export class CardView {

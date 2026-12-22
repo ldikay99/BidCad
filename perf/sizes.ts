@@ -21,11 +21,13 @@ export interface Chunk {
     | "initial"
     | "worker"
     | "render-js"
+    | "card-js"
     | "route"
     | "lazy"
     | "css"
     | "wasm"
-    | "render-wasm";
+    | "render-wasm"
+    | "card-wasm";
   readonly raw: number;
   readonly gzip: number;
   readonly brotli: number;
@@ -48,6 +50,9 @@ const ROUTE_CHUNKS: ReadonlySet<string> = new Set(["App"]);
 /** The path tracer of realistic renders: a module and a worker of its own, fetched with the first render. */
 const RENDER_WASM = "bidcad_wasm_render_bg";
 const RENDER_WORKER = "renderWorker";
+/** The same for pictures on the graphics card. */
+const CARD_WASM = "bidcad_wasm_trace_bg";
+const CARD_WORKER = "cardWorker";
 
 const gz = (b: Buffer): number => gzipSync(b, { level: 9 }).length;
 const br = (b: Buffer): number =>
@@ -90,7 +95,9 @@ export function measureDist(dist: string): SizeReport {
       ext === ".wasm"
         ? name === RENDER_WASM
           ? "render-wasm"
-          : "wasm"
+          : name === CARD_WASM
+            ? "card-wasm"
+            : "wasm"
         : ext === ".css"
           ? "css"
           : file === entry
@@ -101,9 +108,11 @@ export function measureDist(dist: string): SizeReport {
                 ? "worker"
                 : name === RENDER_WORKER
                   ? "render-js"
-                  : ROUTE_CHUNKS.has(name)
-                    ? "route"
-                    : "lazy";
+                  : name === CARD_WORKER
+                    ? "card-js"
+                    : ROUTE_CHUNKS.has(name)
+                      ? "route"
+                      : "lazy";
     // Development engines export the test hooks (`loseGpu`); release engines never do.
     const dev = role === "wasm" && bytes.includes("loseGpu");
     if (dev) devWasm = true;
@@ -123,6 +132,7 @@ export function measureDist(dist: string): SizeReport {
   const wasm = of("wasm");
   const lazy = of("lazy");
   const render = of("render-wasm");
+  const card = of("card-wasm");
   const largestLazy = [...lazy].sort((a, b) => b.gzip - a.gzip)[0];
   const measured: Measured[] = [
     { id: "size.wasm.raw", value: sum(wasm, "raw") },
@@ -136,6 +146,10 @@ export function measureDist(dist: string): SizeReport {
     { id: "size.render.wasm.gzip", value: sum(render, "gzip") },
     { id: "size.render.wasm.brotli", value: sum(render, "brotli") },
     { id: "size.render.js.gzip", value: sum(of("render-js"), "gzip") },
+    { id: "size.card.wasm.raw", value: sum(card, "raw"), detail: "not in the first download" },
+    { id: "size.card.wasm.gzip", value: sum(card, "gzip") },
+    { id: "size.card.wasm.brotli", value: sum(card, "brotli") },
+    { id: "size.card.js.gzip", value: sum(of("card-js"), "gzip") },
     {
       id: "size.js.initial.raw",
       value: sum(of("entry", "initial"), "raw"),
@@ -152,7 +166,7 @@ export function measureDist(dist: string): SizeReport {
     { id: "size.js.route.gzip", value: sum(of("route"), "gzip") },
     {
       id: "size.js.total.gzip",
-      value: sum(of("entry", "initial", "worker", "render-js", "route", "lazy"), "gzip"),
+      value: sum(of("entry", "initial", "worker", "render-js", "card-js", "route", "lazy"), "gzip"),
     },
     { id: "size.css.gzip", value: sum(of("css"), "gzip") },
   ];
@@ -173,8 +187,10 @@ function chunkTable(chunks: readonly Chunk[]): string {
     wasm: 4,
     "render-wasm": 5,
     "render-js": 6,
-    route: 7,
-    lazy: 8,
+    "card-wasm": 7,
+    "card-js": 8,
+    route: 9,
+    lazy: 10,
   } as const;
   const rows = [...chunks].sort((a, b) => order[a.role] - order[b.role] || b.gzip - a.gzip);
   const kb = (n: number): string => `${(n / 1024).toFixed(1)} KB`.padStart(12);

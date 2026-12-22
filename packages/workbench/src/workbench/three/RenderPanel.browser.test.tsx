@@ -1,4 +1,11 @@
-import type { JsonValue, Render3dOptions, Render3dProgress, RenderJob } from "@bidcad/engine-client";
+import {
+  CardShelf,
+  type JsonValue,
+  type PictureJob,
+  type PictureOptions,
+  type Render3dProgress,
+  type RenderDevice,
+} from "@bidcad/engine-client";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,12 +15,13 @@ import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { renderWithEngine } from "../../../test/render.tsx";
 import { type Answer, never, openFromToolbar, SCENE, show3dView, threeEngine } from "../../../test/three.ts";
 
-/** Stands in for the path tracer's workers: the test ends each render itself. */
+/** Stands in for the path tracers (card and processor): the test ends each render itself. */
 const jobs = vi.hoisted(
   () =>
     [] as {
-      options: Render3dOptions;
-      job: RenderJob;
+      options: PictureOptions;
+      job: PictureJob;
+      madeOn: (d: RenderDevice) => void;
       progress: (p: Partial<Render3dProgress>) => void;
       finish: (png?: Blob) => void;
       fail: (message: string) => void;
@@ -22,8 +30,10 @@ const jobs = vi.hoisted(
 
 vi.mock("@bidcad/engine-client", async (original) => ({
   ...(await original<typeof import("@bidcad/engine-client")>()),
-  render3d: (_engine: unknown, options: Render3dOptions): RenderJob => {
+  renderPicture: (_engine: unknown, options: PictureOptions): PictureJob => {
     let listener: ((p: Render3dProgress) => void) | undefined;
+    let deviceListener: ((d: RenderDevice) => void) | undefined;
+    let device: RenderDevice | null = null;
     let now: Render3dProgress = {
       state: "preparing",
       fraction: 0,
@@ -36,9 +46,9 @@ vi.mock("@bidcad/engine-client", async (original) => ({
       remainingMs: null,
       prepared: { done: 0, total: 0 },
     };
-    let resolve: (r: Awaited<RenderJob["result"]>) => void = () => undefined;
+    let resolve: (r: Awaited<PictureJob["result"]>) => void = () => undefined;
     let reject: (e: Error) => void = () => undefined;
-    const result: RenderJob["result"] = new Promise((yes, no) => {
+    const result: PictureJob["result"] = new Promise((yes, no) => {
       resolve = yes;
       reject = no;
     });
@@ -46,10 +56,18 @@ vi.mock("@bidcad/engine-client", async (original) => ({
       now = { ...now, ...p };
       listener?.(now);
     };
-    const job: RenderJob = {
+    const job: PictureJob = {
       result,
       get progress() {
         return now;
+      },
+      get device() {
+        return device;
+      },
+      onDevice: (l) => {
+        deviceListener = l;
+        if (device) l(device);
+        return () => undefined;
       },
       onProgress: (l) => {
         listener = l;
@@ -67,6 +85,10 @@ vi.mock("@bidcad/engine-client", async (original) => ({
     jobs.push({
       options,
       job,
+      madeOn: (d) => {
+        device = d;
+        deviceListener?.(d);
+      },
       progress: report,
       finish: (png = new Blob(["png"], { type: "image/png" })) =>
         resolve({
@@ -361,6 +383,64 @@ describe("render panel", () => {
     expect(jobs).toHaveLength(1);
     click.mockRestore();
     urls.mockRestore();
+  });
+
+  it("makes the picture with what was chosen, and says what is working and why", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    expect(jobs[0]?.options.device).toBe("auto");
+    expect(jobs[0]?.options.keep).toBeInstanceOf(CardShelf);
+    const row = within(panel).getByRole("listitem", { name: "Current view" });
+    expect(within(row).queryByText(/Graphics card|Processor/)).toBeNull();
+    act(() => jobs[0]?.madeOn({ on: "card", card: "maker model" }));
+    expect(within(row).getByText("Graphics card: maker model")).toBeTruthy();
+    // The card gives up half way.
+    act(() => jobs[0]?.madeOn({ on: "processor", why: "the graphics card stopped" }));
+    expect(
+      within(row).getByText("Processor. The graphics card could not be used: the graphics card stopped"),
+    ).toBeTruthy();
+    act(() => jobs[0]?.finish());
+    expect(await within(panel).findByRole("button", { name: "Download PNG" })).toBeTruthy();
+
+    await choose(panel, "Make with", "Processor");
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(2));
+    expect(jobs[1]?.options.device).toBe("processor");
+    // The same place keeps the scene for both.
+    expect(jobs[1]?.options.keep).toBe(jobs[0]?.options.keep);
+    act(() => jobs[1]?.madeOn({ on: "processor", why: "" }));
+    expect(within(panel).getByText("Processor", { selector: "li p" })).toBeTruthy();
+    cleanup();
+    const again = await open();
+    await ready(again.panel);
+    expect(within(again.panel).getByRole("combobox", { name: "Make with" }).textContent).toBe("Processor");
+  });
+
+  it("frees the card when the model changes or the drawing closes, not when the view moves", async () => {
+    const drop = vi.spyOn(CardShelf.prototype, "drop");
+    const { engine, panel } = await open();
+    await ready(panel);
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    drop.mockClear();
+    const did = (id: string) =>
+      act(() => {
+        engine.pushDelta({
+          committed: [{ kind: "execute", id, params: {}, pickfirst: [], snapshot: false }],
+        });
+      });
+    did("view3d.standard");
+    did("zoom");
+    expect(drop).not.toHaveBeenCalled();
+    did("model3d.add");
+    expect(drop).toHaveBeenCalledTimes(1);
+    act(() => {
+      engine.pushDelta({ docs: [], activeDoc: null });
+    });
+    expect(drop.mock.calls.length).toBeGreaterThan(1);
+    drop.mockRestore();
   });
 
   it("remembers the choices for the next time", async () => {

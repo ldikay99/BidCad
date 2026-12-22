@@ -53,6 +53,11 @@ impl CardScene {
     pub fn cameras(&self) -> Vec<String> {
         self.inner.cameras()
     }
+
+    /// Take the cameras of `scene` when nothing else differs; `false`: pack it anew.
+    pub fn retake(&mut self, scene: &[u8]) -> Result<bool, JsError> {
+        self.inner.retake(scene).map_err(fail)
+    }
 }
 
 /// One picture of a scene.

@@ -19,6 +19,8 @@ interface Task {
   stop: boolean;
   paused: Promise<void> | null;
   resume: () => void;
+  /** Settles when the task no longer uses the card. */
+  over: Promise<void>;
 }
 
 let studio: Studio | null = null;
@@ -104,8 +106,15 @@ async function frame(m: CardRequest & { type: "frame" }): Promise<void> {
 }
 
 function begin(id: number, work: () => Promise<void>): void {
-  tasks.set(id, { abort: new AbortController(), stop: false, paused: null, resume: () => undefined });
-  void work()
+  const task: Task = {
+    abort: new AbortController(),
+    stop: false,
+    paused: null,
+    resume: () => undefined,
+    over: Promise.resolve(),
+  };
+  tasks.set(id, task);
+  task.over = work()
     .catch((e: unknown) => failed(id, e))
     .finally(() => tasks.delete(id));
 }
@@ -114,7 +123,21 @@ async function open(m: CardRequest & { type: "open" }): Promise<void> {
   await init({
     module_or_path: m.wasmUrl ?? new URL("../../wasm/bidcad_wasm_trace_bg.wasm", import.meta.url).href,
   });
+  live?.close();
+  live = null;
+  // The page told the pictures before this scene to end; its place is free once they have.
+  await Promise.all([...tasks.values()].map((t) => t.over));
   try {
+    if (studio) {
+      if (await studio.retake(new Uint8Array(m.scene))) {
+        post({ type: "open", card: studio.card.name });
+        return;
+      }
+      // The card has room for one.
+      studio.close();
+      studio = null;
+      screen = null;
+    }
     studio = await Studio.open(
       { CardScene, CardView, kernelSource } as unknown as TraceModule,
       new Uint8Array(m.scene),

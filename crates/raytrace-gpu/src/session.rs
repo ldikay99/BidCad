@@ -58,6 +58,33 @@ impl Session {
     pub fn cameras(&self) -> Vec<String> {
         self.scene.cameras.iter().map(|c| c.name.clone()).collect()
     }
+
+    /// Take the cameras of `scene` when nothing else in it differs from what is packed: pictures
+    /// from them then need no other packing. `false`: it is another world, and nothing changed.
+    pub fn retake(&mut self, scene: &[u8]) -> Result<bool, Error> {
+        let new = scene_from_bytes(scene)?;
+        let same = same_world(&self.scene, &new);
+        if same {
+            self.scene.cameras = new.cameras;
+            self.scene.settings = new.settings;
+        }
+        Ok(same)
+    }
+}
+
+/// Whether two scenes differ in nothing but their cameras, which one is active and the size and
+/// samples asked for: none of these is part of what is packed.
+fn same_world(a: &Scene, b: &Scene) -> bool {
+    let mut settings = b.settings.clone();
+    settings.camera.clone_from(&a.settings.camera);
+    (settings.width, settings.height, settings.samples) = (a.settings.width, a.settings.height, a.settings.samples);
+    settings == a.settings
+        && a.bounds == b.bounds
+        && a.ground_openings == b.ground_openings
+        && a.lights == b.lights
+        && a.materials == b.materials
+        && a.nodes == b.nodes
+        && a.meshes == b.meshes
 }
 
 /// One picture of a scene.

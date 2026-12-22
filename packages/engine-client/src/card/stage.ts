@@ -69,51 +69,70 @@ export class CardStage {
   #dead: Error | null = null;
   #live: ((samples: number, ms: number) => void) | null = null;
   #card = "";
+  readonly #wasmUrl: string | null;
+  #opening: { resolve: () => void; reject: (e: Error) => void } | null = null;
 
   private constructor(options: CardStageOptions) {
     const custom = options.workerUrl;
-    // The literal form, so bundlers emit the worker (see `client.ts`).
+    this.#wasmUrl = options.wasmUrl === undefined ? null : String(options.wasmUrl);
+    // The literal form, so bundlers emit the worker (see `client.ts`). Its name keeps its file apart from
+    // the engine's worker in the build (offline cache and size budgets).
     this.#worker =
       options.createWorker?.() ??
       (custom === undefined
-        ? new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name: "bidcad-card" })
+        ? new Worker(new URL("./cardWorker.ts", import.meta.url), { type: "module", name: "bidcad-card" })
         : new Worker(custom, { type: "module", name: "bidcad-card" }));
+    this.#worker.onerror = (e) => {
+      e.preventDefault();
+      this.#end(new CardUnavailable(e.message || "The worker of the graphics card could not be loaded."));
+    };
+    this.#worker.onmessageerror = () =>
+      this.#end(new CardUnavailable("A message of the worker could not be read."));
+    this.#worker.onmessage = (e: MessageEvent<CardReply>) => {
+      const m = e.data;
+      if (m.type === "open") {
+        this.#card = m.card;
+        this.#opening?.resolve();
+        this.#opening = null;
+      } else if (m.type === "refused") {
+        this.#end(m.card ? new CardUnavailable(m.message) : new CardRefused(m.message));
+      } else this.#told(m);
+    };
   }
 
   /**
    * Take a scene (the bytes of the engine's `view3d.scene`) to the card. Rejects with `CardUnavailable` or
    * `CardRefused`.
    */
-  static open(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
+  static async open(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
     const s = new CardStage(options);
+    await s.load(scene);
+    return s;
+  }
+
+  /**
+   * Put a scene in place of the one on the card; rejects as `open` does, and the stage is then gone. When only
+   * its cameras differ, the worker keeps what is there and this takes a moment.
+   */
+  load(scene: ArrayBuffer): Promise<void> {
     return new Promise((resolve, reject) => {
-      const no = (e: Error) => {
-        s.#end(e);
-        reject(e);
-      };
-      s.#worker.onerror = (e) => {
-        e.preventDefault();
-        no(new CardUnavailable(e.message || "The worker of the graphics card could not be loaded."));
-      };
-      s.#worker.onmessageerror = () => no(new CardUnavailable("A message of the worker could not be read."));
-      s.#worker.onmessage = (e: MessageEvent<CardReply>) => {
-        const m = e.data;
-        if (m.type === "open") {
-          s.#card = m.card;
-          resolve(s);
-        } else if (m.type === "refused") {
-          no(m.card ? new CardUnavailable(m.message) : new CardRefused(m.message));
-        } else s.#told(m);
-      };
-      s.#send({ type: "open", scene, ...(options.wasmUrl ? { wasmUrl: String(options.wasmUrl) } : {}) }, [
-        scene,
-      ]);
+      if (this.#dead) {
+        reject(this.#dead);
+        return;
+      }
+      this.#opening = { resolve, reject };
+      this.#send({ type: "open", scene, ...(this.#wasmUrl ? { wasmUrl: this.#wasmUrl } : {}) }, [scene]);
     });
   }
 
   /** Maker and model of the card, as far as the browser tells. */
   get card(): string {
     return this.#card;
+  }
+
+  /** `false` once it is closed or the card gave up: nothing more can be made with it. */
+  get alive(): boolean {
+    return this.#dead === null;
   }
 
   picture(spec: PictureSpec, watch: CardWatch = {}): CardTask<CardPicture> {
@@ -245,6 +264,8 @@ export class CardStage {
     this.#dead = why;
     this.#worker.terminate();
     if (this.#timer !== null) clearInterval(this.#timer);
+    this.#opening?.reject(why);
+    this.#opening = null;
     for (const w of this.#waiting.values()) w.reject(why);
     this.#waiting.clear();
   }
