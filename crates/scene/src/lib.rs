@@ -3,6 +3,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod build;
 mod types;
 
+pub use build::{BuildOptions, build, evaluate, metres_per_unit};
 pub use types::*;
