@@ -61,7 +61,7 @@ impl Session {
                 continue;
             }
             let Some(e) = d.entity(h) else { continue };
-            for (index, g) in e.kind.grips().into_iter().enumerate() {
+            for (index, g) in crate::cmd::model3d::plan::grip_points(&e.kind).into_iter().enumerate() {
                 if near(g) {
                     offer(g.dist(p), GripHit::Object { handle: h, index, at: g });
                 }

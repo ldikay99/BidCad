@@ -186,6 +186,12 @@ fn write_bytes(s: &Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<Vec<
     }
     // A drawing file is the drawing outside the Block Editor; an image is what is shown.
     let d: &bidcad_doc::Drawing = if is_drawing_file(path) { s.state()?.drawing() } else { s.doc()? };
+    // 3D objects are saved with their triangles, so other programs show them too.
+    if is_drawing_file(path)
+        && let Some(r) = super::model3d::exchange3d::write_drawing(d, path, opts.version, opts.binary)
+    {
+        return r.map_err(|e| bad(cmd, e));
+    }
     let r = if *opts == SaveAs::default() {
         (hooks.write)(d, path)
     } else {

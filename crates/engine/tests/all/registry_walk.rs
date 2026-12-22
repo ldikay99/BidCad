@@ -252,6 +252,49 @@ impl Fixture {
                 self.tokens.insert(token.to_string(), "S1".into());
                 "S1".into()
             }
+            // 3D objects.
+            "BOX3" => self.record(token, "box", json!({"at": [300, 0, 0], "size": [20, 20, 20]})),
+            "BOX4" => self.record(token, "box", json!({"at": [310, 10, 0], "size": [20, 20, 20]})),
+            "WALL3" => self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100})),
+            "DOORWALL" => {
+                let h = self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100}));
+                self.make("door", json!({"wall": h, "offset": 50, "width": 36, "height": 80}));
+                h
+            }
+            "CAM3" => self.record(token, "camera", json!({"from": [0, -200, 60], "to": [0, 0, 40]})),
+            "THICK" => {
+                let h = self.token("RECT1");
+                if let Ok(d) = self.session.doc_mut() {
+                    let h = d.model.iter().map(|e| e.handle).find(|x| x.hex() == h);
+                    h.map(|h| d.modify_entity(h, |e| e.common.thickness = 5.0));
+                }
+                h
+            }
+            "MAT3" => {
+                self.make("material.new", json!({"name": "Walk paint", "color": "#336699"}));
+                self.tokens.insert(token.to_string(), "Walk paint".into());
+                "Walk paint".into()
+            }
+            "LEVEL3" => {
+                self.make("level.new", json!({"name": "Upper", "elevation": 0, "height": 100, "current": false}));
+                self.tokens.insert(token.to_string(), "Upper".into());
+                "Upper".into()
+            }
+            "COMPONENT" => {
+                let v = self.make("model3d.components", json!({}));
+                let id = v["components"][0]["id"].as_str().unwrap_or_else(|| panic!("no components: {v}")).to_string();
+                self.tokens.insert(token.to_string(), id.clone());
+                id
+            }
+            "STL3" => {
+                let corner = |p: [i32; 3]| format!("vertex {} {} {}\n", p[0], p[1], p[2]);
+                let facet = |a, b, c| format!("facet normal 0 0 0\nouter loop\n{}{}{}endloop\nendfacet\n", corner(a), corner(b), corner(c));
+                let (o, x, y, z) = ([0, 0, 0], [100, 0, 0], [0, 100, 0], [0, 0, 100]);
+                let text = format!("solid s\n{}{}{}{}endsolid s\n", facet(o, y, x), facet(o, x, z), facet(o, z, y), facet(x, y, z));
+                self.session.vfs.put("walk/part.stl", text.into_bytes()).unwrap_or_else(|e| panic!("fixture stl: {e:?}"));
+                self.tokens.insert(token.to_string(), "walk/part.stl".into());
+                "walk/part.stl".into()
+            }
             other => panic!("the example asks for the unknown fixture object ${other}"),
         };
         self.session.set_selection(Vec::new());

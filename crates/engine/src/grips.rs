@@ -80,7 +80,7 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
     if !to.is_finite() {
         return None;
     }
-    let grips = kind.grips();
+    let grips = crate::cmd::model3d::plan::grip_points(kind);
     let from = *grips.get(index)?;
     let delta = to - from;
     let mut k = kind.clone();
@@ -107,7 +107,8 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
         EntityKind::Point(_) | EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_) | EntityKind::Image(_) | EntityKind::Table(_) => {
             return Some(translated(kind, delta));
         }
-        EntityKind::Hatch(_) | EntityKind::Tolerance(_) | EntityKind::Model3d(_) => return Some(translated(kind, delta)),
+        EntityKind::Hatch(_) | EntityKind::Tolerance(_) => return Some(translated(kind, delta)),
+        EntityKind::Model3d(m) => return crate::cmd::model3d::plan::drag_grip(m, index, to).map(|m| EntityKind::Model3d(Box::new(m))),
         EntityKind::Circle(c) => {
             if index == 0 {
                 return Some(translated(kind, delta));
@@ -528,7 +529,7 @@ impl Session {
 
     /// Grip points of an object (the indices `grip_edit` takes).
     pub fn grips_of(&self, handle: Handle) -> Result<Vec<Vec2>> {
-        self.doc()?.entity(handle).map(|e| e.kind.grips()).ok_or_else(|| EngineError::Other("no such object".into()))
+        self.doc()?.entity(handle).map(|e| crate::cmd::model3d::plan::grip_points(&e.kind)).ok_or_else(|| EngineError::Other("no such object".into()))
     }
 }
 

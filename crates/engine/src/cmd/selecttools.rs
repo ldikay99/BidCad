@@ -63,15 +63,22 @@ fn object_style(e: &Entity) -> Option<&str> {
         EntityKind::MLeader(m) => &m.style,
         EntityKind::Table(t) => &t.style,
         EntityKind::Hatch(h) => &h.pattern,
+        EntityKind::Model3d(m) => &m.material,
         _ => return None,
     })
 }
 
-/// The name an object references: a block reference's block, a raster image's definition.
+/// The name an object references: a block reference's block, a raster image's definition, a 3D
+/// object's component.
 fn object_name(e: &Entity) -> Option<&str> {
     match &e.kind {
         EntityKind::Insert(i) => Some(&i.block),
         EntityKind::Image(i) => Some(if i.name.is_empty() { &i.path } else { &i.name }),
+        // A component of the library; other 3D objects by what they are (wall, box).
+        EntityKind::Model3d(m) => Some(match &m.shape {
+            bidcad_doc::Shape3d::Component { id, .. } => id,
+            shape => shape.type_name(),
+        }),
         _ => None,
     }
 }

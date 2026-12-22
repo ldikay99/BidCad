@@ -198,7 +198,7 @@ pub fn grip_dims(s: &Session) -> Vec<GripDim> {
 /// Every dimension a grip's stretch changes, in cycle order.
 fn dims_of(k: &EntityKind, grip: usize) -> Vec<GripDim> {
     use GripDimKind::*;
-    let grips = k.grips();
+    let grips = crate::cmd::model3d::plan::grip_points(k);
     let Some(&g) = grips.get(grip) else { return Vec::new() };
     let mut anchors: Vec<Vec2> = Vec::new();
     match k {

@@ -194,7 +194,7 @@ fn list_text(s: &Session, h: Handle) -> String {
     let space = if d.model.contains(h) { "Model space" } else { "Paper space" };
     let mut t = format!(
         "                  {}     Layer: \"{}\"\n                            Space: {}\n                   Handle = {}",
-        e.kind.dxf_name(),
+        if matches!(e.kind, EntityKind::Model3d(_)) { "3D OBJECT" } else { e.kind.dxf_name() },
         e.common.layer,
         space,
         h.hex()
@@ -266,6 +266,14 @@ fn list_text(s: &Session, h: Handle) -> String {
                 tx.value,
                 fmt_a(s, tx.rotation)
             ));
+        }
+        EntityKind::Model3d(m) => {
+            for line in super::model3d::query::measured_text(s, m).lines() {
+                t.push_str(&format!("\n          {line}"));
+            }
+            if !m.material.is_empty() {
+                t.push_str(&format!("\n          Material: {}", m.material));
+            }
         }
         other => {
             if let Ok(js) = serde_json::to_string(other) {
@@ -340,6 +348,8 @@ pub(super) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
             total
         }
         EntityKind::Region(r) => (r.area(), r.perimeter()),
+        // The area a 3D object covers in the plan.
+        EntityKind::Model3d(m) => super::model3d::query::footprint(m).ok_or_else(|| bad("area", "object has no area"))?,
         _ => return Err(bad("area", "object has no area")),
     })
 }

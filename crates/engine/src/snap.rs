@@ -514,7 +514,7 @@ impl Sink<'_> {
         {
             self.cands.extend(s.corners.iter().map(|c| (mode::END, at(c.xy()))));
         }
-        for p in kind.prims() {
+        for p in crate::cmd::model3d::plan::prims_of(kind) {
             let p = match xf {
                 Some(m) => {
                     let p = xform_prim(&p, m);
@@ -607,6 +607,16 @@ impl Sink<'_> {
                 Prim::Fill(_) => {}
             }
             self.near.push(p);
+        }
+        if let EntityKind::Model3d(m) = kind {
+            // The middle of the outline; Insertion where the object was placed.
+            if osmode & (mode::CEN | mode::GCEN) != 0 {
+                let c = crate::cmd::model3d::plan::bounds2(m).center();
+                self.cands.push((if osmode & mode::CEN != 0 { mode::CEN } else { mode::GCEN }, at(c)));
+            }
+            if osmode & mode::INS != 0 {
+                self.cands.push((mode::INS, at(m.origin().xy())));
+            }
         }
         if osmode & mode::GCEN != 0 {
             // The centroid of the area a closed polyline or spline encloses.

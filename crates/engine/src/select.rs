@@ -1,8 +1,9 @@
 //! Hit testing and window/crossing selection.
 
-use bidcad_doc::{Drawing, Entity, EntityKind, Handle, Prim, Space, entity_bounds};
+use bidcad_doc::{Drawing, Entity, EntityKind, Handle, Prim, Space};
 use bidcad_geom::{Bounds2, Line, Vec2, point_in_polygon};
 
+use crate::cmd::model3d::plan::{self, entity_bounds};
 use crate::spatial::{self, SpatialIndex};
 use crate::{Accept, Prompt};
 
@@ -19,7 +20,7 @@ pub fn hit_polylines(d: &Drawing, e: &Entity, tol: f64) -> Vec<Vec<Vec2>> {
         | EntityKind::MLeader(_)
         | EntityKind::Image(_) => {
             // Text-like objects are hit inside their box.
-            let b = entity_bounds(d, e, 0);
+            let b = entity_bounds(d, e);
             if b.is_empty() {
                 return Vec::new();
             }
@@ -38,7 +39,7 @@ pub fn hit_polylines(d: &Drawing, e: &Entity, tol: f64) -> Vec<Vec<Vec2>> {
         }
         kind => {
             let mut out = Vec::new();
-            for p in kind.prims() {
+            for p in plan::prims_of(kind) {
                 let mut pts = Vec::new();
                 match p {
                     Prim::Seg(s) => s.tessellate(tol, &mut pts),
@@ -90,7 +91,7 @@ pub fn entity_distance(d: &Drawing, e: &Entity, p: Vec2, tol: f64) -> f64 {
     let mut best = polys.iter().map(|pl| dist_to_polyline(pl, p)).fold(f64::INFINITY, f64::min);
     let filled = matches!(e.kind, EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_) | EntityKind::Table(_))
         || matches!(e.kind, EntityKind::Tolerance(_));
-    if (filled && entity_bounds(d, e, 0).contains(p)) || in_text(d, e, p) {
+    if (filled && entity_bounds(d, e).contains(p)) || in_text(d, e, p) {
         best = 0.0;
     }
     // A solid hatch fills its loops with odd parity under its island style, as it is drawn, not
@@ -104,6 +105,14 @@ pub fn entity_distance(d: &Drawing, e: &Entity, p: Vec2, tol: f64) -> f64 {
     // A SOLID fills its polygon, not its bounding rectangle (half of which is empty for a triangle).
     if matches!(e.kind, EntityKind::Solid(_)) && e.kind.prims().iter().any(|prim| matches!(prim, Prim::Fill(poly) if point_in_polygon(poly, p))) {
         best = 0.0;
+    }
+    // Walls, furniture and the like are picked anywhere on them.
+    if let EntityKind::Model3d(m) = &e.kind
+        && best > 0.0
+        && plan::picked_inside(m, p)
+    {
+        // Behind what is drawn on them: a door symbol or text there is still found first.
+        best = best.min(tol);
     }
     best
 }
@@ -119,7 +128,7 @@ fn in_text(d: &Drawing, e: &Entity, p: Vec2) -> bool {
         EntityKind::Dimension(dm) => match dm.block.as_ref().and_then(|n| d.block(n)) {
             Some(blk) => blk.entities.iter().any(|be| match &be.kind {
                 EntityKind::MText(t) => in_box(bidcad_render::layout_mtext_entity(d, t).strokes.into_iter().flatten(), t.rotation, p),
-                EntityKind::Text(_) => entity_bounds(d, be, 0).contains(p),
+                EntityKind::Text(_) => entity_bounds(d, be).contains(p),
                 _ => false,
             }),
             None => {
@@ -149,7 +158,7 @@ fn selectable(d: &Drawing, e: &Entity) -> bool {
 pub(crate) type Cands<'a> = Box<dyn Iterator<Item = (&'a Entity, Option<Bounds2>)> + 'a>;
 
 pub(crate) fn bounds_of(d: &Drawing, e: &Entity, known: Option<Bounds2>) -> Bounds2 {
-    known.unwrap_or_else(|| entity_bounds(d, e, 0))
+    known.unwrap_or_else(|| entity_bounds(d, e))
 }
 
 pub(crate) fn is_infinite(e: &Entity) -> bool {
@@ -284,6 +293,9 @@ pub(crate) fn in_window(d: &Drawing, e: &Entity, known: Option<Bounds2>, bx: &Bo
     // A crossing box entirely inside a text/block bounding rectangle also selects it.
     if hit || (eb.contains_box(bx) && matches!(e.kind, EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::Insert(_))) {
         return true;
+    }
+    if let EntityKind::Model3d(m) = &e.kind {
+        return eb.contains_box(bx) && plan::picked_inside(m, bx.center());
     }
     // SOLID/TRACE are filled polygons. A crossing window wholly within the
     // fill must select them even when it does not touch their outline. Check

@@ -16,7 +16,7 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("properties", "Properties", run_get).menu(&["Modify", "Properties"]).alias(&["pr", "props", "ch"]).params("{handles?} → properties of the selection").noundo(),
-        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; text and attribute definitions: justify (L|C|R|M|TL…BR; the placement point stays), style (text style), widthFactor, position; attribute definitions also tag, prompt, default, invisible; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides)}"),
+        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; text and attribute definitions: justify (L|C|R|M|TL…BR; the placement point stays), style (text style), widthFactor, position; attribute definitions also tag, prompt, default, invisible; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides); 3D objects: material, name (other fields: model3d.set)}"),
         CommandSpec::new("matchprop", "Match Properties", matchprop::run_matchprop)
             .menu(&["Modify", "Match Properties"])
             .alias(&["ma", "painter"])
@@ -96,7 +96,7 @@ pub(super) fn entity_props(d: &bidcad_doc::Drawing, e: &bidcad_doc::Entity) -> V
     let geo = serde_json::to_value(&e.kind).unwrap_or(Value::Null);
     if let (Some(o), Some(g)) = (v.as_object_mut(), geo.as_object()) {
         o.insert("geometry".into(), Value::Object(g.clone()));
-        let b = bidcad_doc::entity_bounds(d, e, 0);
+        let b = crate::cmd::model3d::plan::entity_bounds(d, e);
         if !b.is_empty() {
             o.insert("bounds".into(), json!([[b.min.x, b.min.y], [b.max.x, b.max.y]]));
         }
@@ -121,6 +121,7 @@ pub(super) fn entity_props(d: &bidcad_doc::Drawing, e: &bidcad_doc::Entity) -> V
                     o.insert("area".into(), json!(pl.area().abs()));
                 }
             }
+            EntityKind::Model3d(m) => super::model3d::query::plain_props(m, o),
             _ => {}
         }
     }
@@ -221,6 +222,16 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
         Some(n) => Some(d.text_style(n).map(|t| t.name.clone()).ok_or_else(|| bad("properties.set", format!("no text style \"{n}\"")))?),
     };
+    // 3D objects: a material of the drawing or the library, "" for the layer colour.
+    let material = str_param(p, "material")
+        .map(|n| {
+            if super::model3d::catalogue::material_known(d, n) {
+                Ok(super::model3d::catalogue::material(d, n).map_or_else(|| n.trim().to_string(), |m| m.name))
+            } else {
+                Err(refused("properties.set", format!("There is no material \"{n}\": model3d.materials lists them.")))
+            }
+        })
+        .transpose()?;
     let anno_scale = d.current_anno_scale();
     for h in &hs {
         d.modify_entity(*h, |e| {
@@ -251,6 +262,14 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
             }
             let num = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
             match &mut e.kind {
+                EntityKind::Model3d(m) => {
+                    if let Some(t) = &material {
+                        m.material.clone_from(t);
+                    }
+                    if let Some(t) = str_param(p, "name") {
+                        m.name = t.chars().take(255).collect();
+                    }
+                }
                 EntityKind::Line(l) => {
                     if let Some(v) = p.get("start") {
                         set_xy(&mut l.a, v);

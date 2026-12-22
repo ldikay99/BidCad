@@ -180,6 +180,7 @@ dependencies = [
  "bidcad-geom",
  "bidcad-io",
  "bidcad-render",
+ "bidcad-scene",
  "criterion",
  "log",
  "proptest",

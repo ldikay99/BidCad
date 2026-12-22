@@ -176,7 +176,7 @@ fn block_from(s: &mut Session, h: Handle, hs: &[Handle], base: Vec2) -> Result<S
 
 /// The centre of objects `hs` (world).
 fn centroid(d: &Drawing, hs: &[Handle]) -> Vec2 {
-    let b = hs.iter().filter_map(|h| d.entity(*h)).fold(Bounds2::EMPTY, |a, e| a.union(&entity_bounds(d, e, 0)));
+    let b = hs.iter().filter_map(|h| d.entity(*h)).fold(Bounds2::EMPTY, |a, e| a.union(&crate::cmd::model3d::plan::entity_bounds(d, e)));
     Some(b.center()).filter(|c| c.is_finite()).unwrap_or_default()
 }
 

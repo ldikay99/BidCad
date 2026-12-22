@@ -1,0 +1,219 @@
+//! Every 3D command started like a menu item and answered as a person would: nothing ends in a
+//! dead end, a raw error or a question that cannot be answered, and Enter takes the defaults.
+
+use bidcad_geom::Vec2;
+use serde_json::json;
+
+use super::model3d::Rig;
+
+/// A wall with a door, two boxes that overlap, outlines, a path, a camera, a level, a material
+/// and a closed outline with thickness.
+fn drawing() -> Rig {
+    let mut r = Rig::new();
+    r.run("level.new", json!({ "name": "Ground", "elevation": 0, "height": 2700 }));
+    r.run("material.new", json!({ "name": "Clay", "color": "#aa5533" }));
+    let w = r.make(
+        "wall",
+        json!({ "points": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "close": true, "thickness": 100, "height": 2700, "side": "center" }),
+    );
+    r.run("door", json!({ "wall": w, "offset": 1000 }));
+    r.run("box", json!({ "at": [6000, 0], "size": [500, 500, 500] }));
+    r.run("box", json!({ "at": [6300, 300], "size": [500, 500, 500] }));
+    let t = r.make("rectang", json!({ "p1": [10000, 0], "p2": [10500, 300] }));
+    let h = bidcad_doc::Handle::parse_hex(&t).unwrap();
+    r.0.doc_mut().unwrap().modify_entity(h, |e| e.common.thickness = 50.0).unwrap();
+    r.run("circle", json!({ "center": [10250, 2000], "radius": 100 }));
+    r.run("line", json!({ "points": [[12000, 0], [13000, 0]] }));
+    r.run("camera", json!({ "from": [0, -3000, 1600], "to": [0, 0, 1600] }));
+    r.0.vfs
+        .put(
+            "part.stl",
+            b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 9 0 0\nvertex 0 9 0\nendloop\nendfacet\nendsolid s\n".to_vec(),
+        )
+        .unwrap();
+    r.0.set_selection(Vec::new());
+    r
+}
+
+/// `(command, lines typed at its prompts, whether the drawing changes)`; Enter answers the rest.
+const TYPED: &[(&str, &[&str], bool)] = &[
+    ("box", &["0,0", "100,100"], true),
+    ("wedge", &["0,0", "100,100", "50"], true),
+    ("cylinder", &["0,0"], true),
+    ("cone", &["0,0", "topradius", "5", "20"], true),
+    ("pyramid", &["5", "0,0"], true),
+    ("sphere", &["0,0"], true),
+    ("torus", &["0,0"], true),
+    ("extrude", &["10000,100", "", "250"], true),
+    ("presspull", &["10100,100", "300"], true),
+    ("revolve", &["10000,100", "", "9000,0", "9000,100"], true),
+    ("sweep", &["10350,2000", "", "12500,0"], true),
+    ("loft", &["10000,100", "10350,2000", ""], true),
+    ("convtosolid", &["10000,100", ""], true),
+    ("shell3d", &["6000,250", ""], true),
+    ("slice", &["6000,100", "", "6100,-10", "6100,900"], true),
+    ("slice", &["6000,100", "", "level", "200"], true),
+    ("interfere", &["6000,100", "6800,700", ""], false),
+    ("union", &["6000,100", "6800,700", ""], true),
+    ("3dmove", &["6000,100", "", "0,0", "100,0", "20"], true),
+    ("3drotate", &["6000,100", "", "x", "6000,0", "90"], true),
+    ("3dscale", &["6000,100", "", "6000,0", "2"], true),
+    ("3dalign", &["6000,100", "", "6000,0", "0,0", "6500,0", "0,500"], true),
+    ("mirror3d", &["6000,100", "", "5000,0", "5000,10"], true),
+    ("3darray", &["6000,100", ""], true),
+    ("3darray", &["6000,100", "", "polar", "4", "0,0"], true),
+    ("raise", &["6000,100", ""], true),
+    ("lower", &["6000,100", ""], true),
+    ("elevate", &["6000,100", "", "300"], true),
+    ("placeon", &["6000,100", "", "6800,700"], true),
+    ("wall", &["0,9000", "4000,9000"], true),
+    ("floor", &["2000,1500"], true),
+    ("ceiling", &["2000,1500"], true),
+    ("roof", &["2000,1500"], true),
+    ("roof", &["2000,1500", "flat"], true),
+    ("stair", &["", "0,0", "0,100"], true),
+    ("railing", &["0,9000", "4000,9000"], true),
+    ("column", &["0,9000"], true),
+    ("beam", &["0,9000", "4000,9000"], true),
+    ("footing", &["0,9000", "4000,9000"], true),
+    ("component", &["sofa", "2000,1500"], true),
+    ("door", &["3000,0", "3000,100"], true),
+    ("window", &["2000,3000"], true),
+    ("opening", &["2000,3000"], true),
+    ("opening.edit", &["1450,0", "width", "700"], true),
+    ("opening.edit", &["1450,0", "move", "2500,0"], true),
+    ("opening.edit", &["1450,0", "hinge", "y"], true),
+    ("opening.remove", &["1450,0"], true),
+    ("pipe", &["0,9000", "4000,9000"], true),
+    ("duct", &["0,9000", "4000,9000"], true),
+    ("cable", &["0,9000", "4000,9000"], true),
+    ("light", &["spot", "2000,1500", "2000,2000"], true),
+    ("light", &["", "2000,1500"], true),
+    ("camera", &["0,9000", "2000,1500"], true),
+    ("camera.edit", &["0,-3000", "", "500,0"], true),
+    ("material.assign", &["6000,100", "", "Clay"], true),
+    ("material.new", &["Slate", "90,90,95"], true),
+    ("material.edit", &["Clay", "", "0.3"], true),
+    ("material.delete", &["Clay"], true),
+    ("sun", &["direction", "180", "30"], true),
+    ("sun", &["date", "2026-06-21"], true),
+    ("scene.settings", &["800"], true),
+    ("level", &["0"], true),
+    ("level.new", &[""], true),
+    ("level.edit", &["Ground", "First"], true),
+    ("level.delete", &["Ground"], true),
+    ("model3d.measure", &["6000,100", ""], false),
+    ("model3d.schedule", &["doors", "0,-9000"], true),
+    ("import3d", &["part.stl", "0,0"], true),
+    ("view3d", &["y"], false),
+    ("view3d.style", &["wireframe"], false),
+    ("view3d.standard", &["top"], false),
+    ("view3d.fit", &[], false),
+    ("view3d.camera", &["0,-9000", "0,0"], false),
+    ("view3d.fromcamera", &[], false),
+    ("view3d.tocamera", &["South"], true),
+    ("3dorbit", &["45", "10"], false),
+];
+
+#[test]
+fn every_3d_command_answered_at_its_prompts_does_something() {
+    let mut problems = Vec::new();
+    for (id, lines, changes) in TYPED {
+        let mut r = drawing();
+        let before = r.0.state().unwrap().doc.clone();
+        let steps = r.0.state().unwrap().undo.len();
+        let from = r.0.log.len();
+        let mut say = |m: String, r: &Rig| problems.push(format!("{id} {lines:?}: {m}\n    {}", r.0.log[from..].join("\n    ")));
+        if let Err(e) = r.0.start(id) {
+            say(format!("does not start: {e}"), &r);
+            continue;
+        }
+        let mut failed = false;
+        for l in *lines {
+            if r.0.running.is_none() {
+                say(format!("ended before `{l}`"), &r);
+                failed = true;
+                break;
+            }
+            r.0.preview(Vec2::new(123.0, 456.0));
+            if let Err(e) = r.0.cmdline(l) {
+                say(format!("`{l}`: {e}"), &r);
+                failed = true;
+                break;
+            }
+        }
+        for _ in 0..12 {
+            if r.0.running.is_none() || failed {
+                break;
+            }
+            if let Err(e) = r.0.cmdline("") {
+                say(format!("Enter: {e}"), &r);
+                failed = true;
+            }
+        }
+        if failed {
+            continue;
+        }
+        if r.0.running.is_some() {
+            say(format!("still asks: {}", r.0.prompt_text()), &r);
+            r.0.cancel();
+        }
+        let changed = !std::sync::Arc::ptr_eq(&before, &r.0.state().unwrap().doc);
+        if changed != *changes {
+            say(format!("changed the drawing: {changed}"), &r);
+        }
+        let added = r.0.state().unwrap().undo.len() - steps;
+        if added != usize::from(*changes) {
+            say(format!("{added} undo steps"), &r);
+        }
+        if r.0.log[from..].iter().any(|l| l.contains("invalid parameters") || l.contains("internal error")) {
+            say("a raw error".into(), &r);
+        }
+    }
+    assert!(problems.is_empty(), "{} problems\n{}", problems.len(), problems.join("\n"));
+}
+
+#[test]
+fn every_3d_menu_command_is_typed_here() {
+    // Commands without questions of their own, and exports, which write files.
+    let elsewhere = ["export3d"];
+    let missing: Vec<&str> = bidcad_engine::cmd::command_specs()
+        .iter()
+        .filter(|c| c.menu.first() == Some(&"3D") && c.interactive.is_some())
+        .map(|c| c.id)
+        .filter(|id| !elsewhere.contains(id) && !TYPED.iter().any(|t| t.0 == *id))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn a_refused_answer_is_asked_again() {
+    let mut r = drawing();
+    // Not on a wall: said at once, and the same question is asked again.
+    let said = |r: &mut Rig, t: &str| {
+        r.line(t);
+        r.0.log.last().cloned().unwrap_or_default()
+    };
+    let e = said(&mut r, "door 9000,9000");
+    assert!(e.contains("There is no wall"), "{e}");
+    assert!(r.0.prompt_text().contains("middle of the door"), "{}", r.0.prompt_text());
+    let doors = |r: &mut Rig| r.run("opening.list", json!({}))["count"].as_u64().unwrap();
+    assert_eq!(doors(&mut r), 1);
+    r.0.start("door").unwrap();
+    assert!(said(&mut r, "9000,9000").contains("There is no wall"));
+    r.line("3000,0");
+    r.line("");
+    r.0.cancel();
+    assert_eq!(doors(&mut r), 2);
+    // A size that cannot be is refused and asked again.
+    let e = said(&mut r, "sphere 0,0 -5");
+    assert!(e.contains("greater than zero") && !e.contains("invalid parameters"), "{e}");
+    assert!(r.0.running.is_some(), "{:?}", r.0.log);
+    r.line("50");
+    assert!(r.0.running.is_none(), "{:?}", r.0.log);
+    // Undo inside a path takes back the last point.
+    r.line("wall 0,9000 100,9000 100,9900 undo");
+    r.line("");
+    let bidcad_doc::Shape3d::Wall { path, .. } = r.last().shape else { panic!("{:?}", r.0.log) };
+    assert_eq!(path.len(), 2);
+}

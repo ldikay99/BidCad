@@ -211,7 +211,7 @@ fn tally(d: &Drawing, scope: &Scope, nested: bool, want: Option<&str>) -> Tally 
 /// A translation-free signature of an object's geometry: objects with equal keys are copies of
 /// each other (moved, not rotated or scaled). Coordinates are rounded to 1e-6.
 fn shape_key(k: &EntityKind) -> Option<String> {
-    let origin = k.grips().first().copied().filter(|p| p.is_finite())?;
+    let origin = crate::cmd::model3d::plan::grip_points(k).first().copied().filter(|p| p.is_finite())?;
     let mut k = k.clone();
     k.transform(&Mat3::translate(Vec2::ZERO - origin));
     let mut v = serde_json::to_value(&k).ok()?;

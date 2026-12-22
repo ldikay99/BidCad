@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use bidcad_doc::{Block, DimStyle, Drawing, Entity, EntityKind, EntityStore, Space, entity_bounds};
+use bidcad_doc::{Block, DimStyle, Drawing, Entity, EntityKind, EntityStore, Space};
 use bidcad_geom::{Bounds2, BoxTree};
 
 /// Spaces with fewer entities than this are scanned directly (building an index costs more).
@@ -67,7 +67,7 @@ impl ChunkIx {
             if matches!(e.kind, EntityKind::XLine(_) | EntityKind::Ray(_)) {
                 infinite.push(local);
             }
-            let b = entity_bounds(d, e, 0);
+            let b = crate::cmd::model3d::plan::entity_bounds(d, e);
             if indexable(&b) {
                 tree_items.push(([b.min.x, b.min.y], [b.max.x, b.max.y], local));
             } else if !b.is_empty() {
@@ -195,7 +195,7 @@ impl SpatialIndex {
         let (c, l) = self.locate(i)?;
         c.ents.get(l)
     }
-    /// The bounds of the entity at draw index `i` (as [`entity_bounds`] computes them).
+    /// The bounds of the entity at draw index `i` (as `plan::entity_bounds` computes them).
     #[inline]
     pub fn bounds(&self, i: u32) -> Bounds2 {
         self.locate(i).and_then(|(c, l)| c.bounds.get(l).copied()).unwrap_or(Bounds2::EMPTY)

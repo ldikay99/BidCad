@@ -137,7 +137,7 @@ impl GripEdit {
                 continue;
             }
             let Some(e) = d.entity(h) else { continue };
-            let gs = e.kind.grips();
+            let gs = crate::cmd::model3d::plan::grip_points(&e.kind);
             // The nearest grip of this object within the tolerance.
             let best = gs
                 .iter()

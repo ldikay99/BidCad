@@ -107,12 +107,12 @@ fn booleans_on_separate_and_nested_regions() {
     assert!(r["handle"].is_null());
     assert_eq!(s.doc().unwrap().model.len(), 0);
 
-    // Overlapping boundaries: not available yet, nothing changes.
+    // Overlapping boundaries: refused in words, nothing changes.
     let mut s = Session::new();
     let a = rect_region(&mut s, [0.0, 0.0], [10.0, 10.0]);
     let b = rect_region(&mut s, [5.0, 5.0], [15.0, 15.0]);
     let err = s.execute("union", &json!({"handles": [a.hex(), b.hex()]})).unwrap_err().to_string();
-    assert!(err.contains("not available yet"), "{err}");
+    assert!(err.contains("cross or touch"), "{err}");
     assert_eq!(s.doc().unwrap().model.len(), 2);
     assert!(s.execute("subtract", &json!({"from": [a.hex()], "remove": [a.hex()]})).is_err());
 }

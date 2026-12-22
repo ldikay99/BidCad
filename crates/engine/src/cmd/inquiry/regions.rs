@@ -4,9 +4,10 @@
 //! inside or outside the other region, and the result keeps the loops that bound it (union: the
 //! loops outside the other region; subtract: the first region's loops outside the second and the
 //! second's inside the first; intersect: the loops inside the other region). Overlapping
-//! boundaries need curve splitting and report "not available yet".
+//! boundaries need curve splitting and are refused with a hint to trace the outline instead.
+//! 3D solids go to `model3d::combine`, which keeps every part editable.
 
-use bidcad_doc::{EntityKind, Handle, HatchLoop, MAX_REGION_LOOPS, Region};
+use bidcad_doc::{BoolOp, EntityKind, Handle, HatchLoop, MAX_REGION_LOOPS, Region};
 use bidcad_geom::{Line, Vec2, line_line, point_in_polygon};
 use serde_json::{Value, json};
 
@@ -19,21 +20,21 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("union", "Union", run_union)
             .menu(&["Modify", "Solid Editing", "Union"])
             .alias(&["uni"])
-            .params("{handles?} (regions)")
+            .params("{handles?} (regions, or 3D solids) → {handle}")
             .interactive(|_| Ok(Box::new(SelectRun::new("union", "UNION")))),
         CommandSpec::new("subtract", "Subtract", run_subtract)
             .menu(&["Modify", "Solid Editing", "Subtract"])
             .alias(&["su"])
-            .params("{from: [handles], remove: [handles]} (regions)")
+            .params("{from: [handles], remove: [handles]} (regions, or 3D solids) → {handle}")
             .interactive(|_| Ok(Box::new(SubtractM::default()))),
         CommandSpec::new("intersect", "Intersect", run_intersect)
             .menu(&["Modify", "Solid Editing", "Intersect"])
             .alias(&["in"])
-            .params("{handles?} (regions)")
+            .params("{handles?} (regions, or 3D solids) → {handle}")
             .interactive(|_| Ok(Box::new(SelectRun::new("intersect", "INTERSECT")))),
         CommandSpec::new("massprop", "Region/Mass Properties", run_massprop)
             .menu(&["Tools", "Inquiry", "Region/Mass Properties"])
-            .params("{handles?} (regions) → properties of each")
+            .params("{handles?} (regions, 3D objects) → {regions: properties of each, solids: [{volume, surfaceArea, centroid, ...}]}")
             .noundo()
             .interactive(|_| Ok(Box::new(SelectRun::new("massprop", "MASSPROP")))),
     ]
@@ -129,7 +130,16 @@ fn combine(a: &Region, b: &Region, op: Op) -> Result<Option<Region>> {
     Ok(Some(r))
 }
 
-const OVERLAP: &str = "Combining regions whose boundaries overlap is not available yet.";
+const OVERLAP: &str = "These regions have boundaries that cross or touch, so they cannot be combined. Use Boundary to trace the outline you need, or extrude them and combine the solids.";
+
+/// The 3D objects among `hs`; refuses a mix with regions, and selections with neither.
+fn solids(s: &Session, cmd: &str, hs: &[Handle]) -> Result<Vec<(Handle, bidcad_doc::Model3d)>> {
+    let list = super::super::model3d::combine::solids(s, hs)?;
+    if !list.is_empty() && !regions(s, hs)?.is_empty() {
+        return Err(refused(cmd, "Select either regions or 3D solids, not both at once."));
+    }
+    Ok(list)
+}
 
 /// Replace the first region with `r` (or erase it when empty) and erase the others.
 fn apply(s: &mut Session, keep: Handle, r: Region, erase: &[Handle]) -> Result<()> {
@@ -147,7 +157,7 @@ fn apply(s: &mut Session, keep: Handle, r: Region, erase: &[Handle]) -> Result<(
 
 fn fold(s: &mut Session, hs: &[Handle], op: Op) -> Result<Value> {
     let rs = regions(s, hs)?;
-    let Some(((h0, first), rest)) = rs.split_first() else { return Err(other("Select at least one region.")) };
+    let Some(((h0, first), rest)) = rs.split_first() else { return Err(other("Select regions or 3D solids to combine.")) };
     let mut acc = first.clone();
     for (_, r) in rest {
         acc = combine(&acc, r, op)?.ok_or_else(|| other(OVERLAP))?;
@@ -162,11 +172,19 @@ fn fold(s: &mut Session, hs: &[Handle], op: Op) -> Result<Value> {
 
 fn run_union(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
+    let list = solids(s, "union", &hs)?;
+    if !list.is_empty() {
+        return super::super::model3d::combine::combine(s, "union", BoolOp::Union, &list, &[]);
+    }
     fold(s, &hs, Op::Union)
 }
 
 fn run_intersect(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
+    let list = solids(s, "intersect", &hs)?;
+    if !list.is_empty() {
+        return super::super::model3d::combine::combine(s, "intersect", BoolOp::Intersect, &list, &[]);
+    }
     fold(s, &hs, Op::Intersect)
 }
 
@@ -176,8 +194,19 @@ fn handles(p: &Value, key: &str) -> Result<Vec<Handle>> {
 }
 
 fn subtract(s: &mut Session, from: &[Handle], remove: &[Handle]) -> Result<Value> {
+    let both: Vec<Handle> = from.iter().chain(remove).copied().collect();
+    if !solids(s, "subtract", &both)?.is_empty() {
+        let (a, b) = (solids(s, "subtract", from)?, solids(s, "subtract", remove)?);
+        if a.iter().any(|(h, _)| b.iter().any(|(x, _)| x == h)) {
+            return Err(refused("subtract", "A solid cannot be subtracted from itself: select other solids to remove."));
+        }
+        if b.is_empty() {
+            return Err(refused("subtract", "Select the solids to remove."));
+        }
+        return super::super::model3d::combine::combine(s, "subtract", BoolOp::Subtract, &a, &b);
+    }
     let (a, b) = (regions(s, from)?, regions(s, remove)?);
-    let Some(((h0, first), rest)) = a.split_first() else { return Err(other("Select regions to subtract from.")) };
+    let Some(((h0, first), rest)) = a.split_first() else { return Err(other("Select regions or 3D solids to subtract from.")) };
     let mut acc = first.clone();
     for (_, r) in rest {
         acc = combine(&acc, r, Op::Union)?.ok_or_else(|| other(OVERLAP))?;
@@ -212,7 +241,7 @@ impl Interactive for SubtractM {
         "SUBTRACT"
     }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
-        s.echo("Select regions to subtract from ..");
+        s.echo("Select solids or regions to subtract from ..");
         Ok(Step::Continue)
     }
     fn prompt(&self, _s: &Session) -> Prompt {
@@ -227,7 +256,7 @@ impl Interactive for SubtractM {
                     self.from = Some(hs);
                     self.sel = SelectPhase::default();
                     s.set_selection(Vec::new());
-                    s.echo("Select regions to subtract ..");
+                    s.echo("Select solids or regions to subtract ..");
                     Ok(Step::Continue)
                 }
                 Some(from) => {
@@ -246,8 +275,9 @@ impl Interactive for SubtractM {
 fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     let rs = regions(s, &hs)?;
-    if rs.is_empty() {
-        return Err(other("Select one or more regions."));
+    let list = super::super::model3d::combine::solids(s, &hs)?;
+    if rs.is_empty() && list.is_empty() {
+        return Err(other("Select one or more regions or 3D objects."));
     }
     let f = |v: f64| super::fmt_d(s, v);
     let mut out = Vec::new();
@@ -292,5 +322,7 @@ fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
             ang.cos(),
         ));
     }
-    Ok(json!({ "regions": out, "message": lines.join("\n") }))
+    lines.extend(list.iter().take(100).map(|(_, m)| super::super::model3d::query::measured_text(s, m)));
+    let solids: Vec<Value> = list.iter().map(|(h, m)| super::super::model3d::query::measured(s, *h, m)).collect();
+    Ok(json!({ "regions": out, "solids": solids, "message": lines.join("\n") }))
 }

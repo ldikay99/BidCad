@@ -213,6 +213,8 @@ fn copy_props(src: &Entity, dst: &mut Entity, m: &MatchProps) {
                 b.view_height = b.height * k;
             }
         }
+        // What a 3D object is made of shows as its colour.
+        (EntityKind::Model3d(a), EntityKind::Model3d(b)) if m.color => b.material.clone_from(&a.material),
         (EntityKind::Table(a), EntityKind::Table(b)) if m.table => b.style.clone_from(&a.style),
         (EntityKind::MLeader(a), EntityKind::MLeader(b)) if m.multileader => {
             b.style.clone_from(&a.style);

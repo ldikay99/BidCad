@@ -45,18 +45,21 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("The object is on a locked layer.".into()));
     }
     let e = curves::entity(s, h)?;
-    let k = stretch_grip(&e.kind, i, to).ok_or_else(|| bad(cmd, "no such grip, or the result would be degenerate"))?;
+    let k = stretch_grip(&e.kind, i, to).ok_or_else(|| match &e.kind {
+        bidcad_doc::EntityKind::Model3d(m) if i < super::model3d::plan::grips(m).len() => super::model3d::cannot_stretch(cmd),
+        _ => bad(cmd, "no such grip, or the result would be degenerate"),
+    })?;
     let mut edits = vec![(h, k)];
     // The other `handles` with a grip on the same point stretch with it (connected objects stay
     // connected); locked ones and edits that would be degenerate are left alone.
-    let from = e.kind.grips().get(i).copied().unwrap_or(to);
+    let from = crate::cmd::model3d::plan::grip_points(&e.kind).get(i).copied().unwrap_or(to);
     let tol = 1e-9 * (1.0 + from.len());
     for o in targets(s, p)? {
         if o == h || edits.iter().any(|(x, _)| *x == o) || curves::is_locked(s, o) {
             continue;
         }
         let Ok(oe) = curves::entity(s, o) else { continue };
-        if let Some(j) = oe.kind.grips().iter().position(|g| g.near(from, tol))
+        if let Some(j) = crate::cmd::model3d::plan::grip_points(&oe.kind).iter().position(|g| g.near(from, tol))
             && let Some(k) = stretch_grip(&oe.kind, j, to)
         {
             edits.push((o, k));
@@ -86,7 +89,7 @@ fn base_point(s: &Session, cmd: &str, p: &Value, hs: &[Handle]) -> Result<Vec2> 
         .or_else(|| hs.first().copied())
         .ok_or_else(|| bad(cmd, "`base` or `baseHandle` + `index` is required"))?;
     let i = index_param(cmd, p)?;
-    let g = curves::entity(s, h)?.kind.grips();
+    let g = crate::cmd::model3d::plan::grip_points(&curves::entity(s, h)?.kind);
     g.get(i).copied().ok_or_else(|| bad(cmd, "no such grip"))
 }
 
@@ -115,7 +118,9 @@ fn run_grip_stretch(s: &mut Session, p: &Value) -> Result<Value> {
         None => {
             let base = match point_param(p, "base") {
                 Some(b) => b,
-                None => curves::entity(s, h0)?.kind.grips().get(i0).copied().ok_or_else(|| bad(cmd, "no such grip"))?,
+                None => {
+                    crate::cmd::model3d::plan::grip_points(&curves::entity(s, h0)?.kind).get(i0).copied().ok_or_else(|| bad(cmd, "no such grip"))?
+                }
             };
             point_req(cmd, p, "to")? - base
         }
@@ -172,14 +177,14 @@ pub(super) fn stretched(s: &Session, hot: &[(Handle, usize)], others: &[Handle],
         None => moves.push((h, vec![(i, to)])),
     };
     for &(h, i) in hot.iter().take(MAX_GRIPS) {
-        let Some(from) = d.entity(h).and_then(|e| e.kind.grips().get(i).copied()) else { continue };
+        let Some(from) = d.entity(h).and_then(|e| crate::cmd::model3d::plan::grip_points(&e.kind).get(i).copied()) else { continue };
         add(h, i, from + delta);
         let tol = 1e-9 * (1.0 + from.len());
         for &o in others.iter().take(MAX_GRIPS) {
             if o == h {
                 continue;
             }
-            if let Some(j) = d.entity(o).and_then(|e| e.kind.grips().iter().position(|g| g.near(from, tol))) {
+            if let Some(j) = d.entity(o).and_then(|e| crate::cmd::model3d::plan::grip_points(&e.kind).iter().position(|g| g.near(from, tol))) {
                 add(o, j, from + delta);
             }
         }

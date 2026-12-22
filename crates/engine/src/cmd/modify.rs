@@ -257,8 +257,9 @@ fn stretch_entity(e: &mut Entity, wins: &[StretchArea], d: Vec2) {
             }
             dm.block = None;
         }
+        EntityKind::Model3d(m) => super::model3d::plan::stretch(m, &inside, d),
         k => {
-            let g = k.grips();
+            let g = crate::cmd::model3d::plan::grip_points(k);
             if g.first().is_some_and(|p| inside(*p)) {
                 k.transform(&Mat3::translate(d));
             }
@@ -1312,6 +1313,11 @@ pub(crate) fn explode_kind(d: &bidcad_doc::Drawing, e: &Entity) -> Option<Vec<En
                 .collect(),
         ),
         EntityKind::MLine(m) => Some(super::draw2::mline::explode(e, m)),
+        // Combined solids come apart into the solids they were made of.
+        EntityKind::Model3d(m) => {
+            let parts = super::model3d::combine::parts(m)?;
+            Some(parts.into_iter().map(|m| Entity { handle: Handle(0), common: e.common.clone(), kind: EntityKind::Model3d(Box::new(m)) }).collect())
+        }
         EntityKind::MText(m) => Some(
             bidcad_fonts::plain_mtext(&m.contents)
                 .split('\n')

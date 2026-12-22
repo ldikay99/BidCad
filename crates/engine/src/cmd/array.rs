@@ -214,12 +214,12 @@ fn placed(parent: &Entity, child: &Entity, m: &Mat3) -> Entity {
 }
 
 fn bounds(d: &Drawing, hs: &[Handle]) -> Bounds2 {
-    hs.iter().filter_map(|h| d.entity(*h).map(|e| bidcad_doc::entity_bounds(d, e, 0))).fold(Bounds2::EMPTY, |a, b| a.union(&b))
+    hs.iter().filter_map(|h| d.entity(*h).map(|e| crate::cmd::model3d::plan::entity_bounds(d, e))).fold(Bounds2::EMPTY, |a, b| a.union(&b))
 }
 
 /// The centre of the first object (the point a non-rotated polar copy is moved by).
 fn first_center(d: &Drawing, hs: &[Handle]) -> Option<Vec2> {
-    hs.first().and_then(|h| d.entity(*h)).map(|e| bidcad_doc::entity_bounds(d, e, 0).center()).filter(|c| c.is_finite())
+    hs.first().and_then(|h| d.entity(*h)).map(|e| crate::cmd::model3d::plan::entity_bounds(d, e).center()).filter(|c| c.is_finite())
 }
 
 /// MAXARRAY: refuse an array of `items` copies of `objs` objects that would exceed the limit

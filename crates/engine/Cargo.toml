@@ -18,14 +18,16 @@ bidcad-dxf = { workspace = true }
 bidcad-constraints = { workspace = true }
 bidcad-fonts = { workspace = true }
 bidcad-render = { workspace = true }
+# 3D objects: evaluated triangles, the scene for exports, units.
+bidcad-scene = { workspace = true }
+# 3D interchange files and the evaluated triangles of saved drawings (io is a lower layer).
+bidcad-io = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
-# Reads and writes DXF in tests (io is a lower layer).
-bidcad-io = { workspace = true }
 # Property tests interleaving edits and queries (spatial index, journal replay).
 proptest = { workspace = true }
 # Benchmarks of performance-sensitive paths (spatial index).

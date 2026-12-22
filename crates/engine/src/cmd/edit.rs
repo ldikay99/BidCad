@@ -1,6 +1,6 @@
 //! Edit menu: undo/redo, clipboard, selection.
 
-use bidcad_doc::{Entity, Handle, entity_bounds};
+use bidcad_doc::{Entity, Handle};
 use bidcad_geom::{Bounds2, Mat3, Vec2};
 use serde_json::{Value, json};
 
@@ -441,7 +441,7 @@ impl Interactive for MredoM {
 fn copy_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<usize> {
     let d = s.doc()?;
     let ents: Vec<Entity> = hs.iter().filter_map(|h| d.entity(*h).map(|e| (**e).clone())).collect();
-    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds(d, e, 0)));
+    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&crate::cmd::model3d::plan::entity_bounds(d, e)));
     let base = base.unwrap_or(if b.min.is_finite() { b.min } else { Vec2::ZERO });
     let n = ents.len();
     clipboard::copy(s, ents, base)?;
