@@ -98,6 +98,9 @@
 
 - **R-44** · 2026-12-22 · **HARD RULE: agents working in parallel never run complete suites.** Each agent runs only the unit tests and the tests affected by what it is touching. **Only the orchestrator runs the final suite.** (Reinforces R-16 and R-17.)
 - **R-45** · 2026-12-22 · **BidCad integrates the whole 3D engine**: absolutely everything needed to go from a floor plan to its 3D render, so that exporting to Blender is faster and any AI can create the whole 3D model easily. It must be full and complete, and whatever BidCad is missing is fixed.
+- **R-46** · 2026-12-22 · **Renders of images and videos are fast on any computer.** Any graphics card is used, whatever its maker or model: full focus on AMD and NVIDIA, AMD first, and the processor when there is no card. Users with a small card or without one count too. The goal is good quality in much less time than Blender, for making pictures and videos and for viewing them. Any language or technique may be used to get there.
+- **R-47** · 2026-12-22 · **Videos are exported at 24, 30 or 60 frames per second as the user chooses; the default is 30 fps at 1080p.** Exporting must be fast, also with few resources.
+- **R-48** · 2026-12-22 · **The 3D view has three or four viewing modes like Blender's**, from the lightest to the most realistic, so that each user picks how much the computer works.
 
 ## Derived operating rules (from the above, binding)
 
