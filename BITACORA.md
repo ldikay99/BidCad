@@ -18,6 +18,15 @@
 
 ## 2026-12-22
 
+### 2026-12-22 10:04 -05 — 3D interface, light files, smaller engine, faster renders and complete Spanish merged; the owner tried the house in the browser; no gate yet
+- **What:** The furnished house was opened, turned into 3D and rendered in the real browser (63 s for a 640x360 draft of the living room before the faster renderer). Merged: 3D interface (dba3173), furniture blocks with a base point away from their origin (3c3679f), DXF with 3D objects 61.6 to 4.9 MB and GLB 40 to 10.7 MB with Blender pictures that match ours (c3c6d46), engine module 6.73 to 6.00 MB gzip and recovery snapshots without triangles (e355905), Spanish catalogue 100 % (98a7faf), renderer about twice as fast, water, white balance, one-piece facades (41b5ab4). Owner feedback after trying it: nothing said that it was loading, and the 3D camera was hard to move; P11.15 answers both. Creating the model takes 9 s in the browser, nearly all in pattern images, scene build and plan symbols: P11.16.
+- **Files:** see commits
+- **Agents / models:** finished: frontend-engineer (sonnet) P11.11, performance-engineer (opus) P11.13, file-formats-engineer (opus) P11.14, i18n-engineer (sonnet) Spanish catalogue. Running: cad-geometry-engineer (opus) P11.12a, cad-interaction-engineer (opus) P11.15, performance-engineer (opus) P11.16
+- **Tests / gate:** scoped only: 628 engine, io, pick and wasm tests and 386 scene, renderer, mcp and cli tests after fixing three expectations; clippy clean. The full gate has NOT run on any 3D commit; the engine size budget (5.175 MB gzip) is still exceeded.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** merged worktrees and branches removed. Incident: a test script of P11.14 opened about 35 Blender windows for a few minutes; the agent stopped only those processes and fixed the script.
+- **Next:** new engine in the owner's browser, P11.15 and P11.16, 3D code in a module of its own, end-to-end proof, full three-browser gate.
+
 ### 2026-12-22 06:13 -05 — 3D engine: browser view, plan and AI commands, AI tools and CLI merged; two performance problems found; no gate yet
 - **What:** First proof: the furnished house plan becomes 219 3D objects in about 0.1 s and pictures through our own renderer. Merged: component library with 105 objects, line drawings and plan symbols (241389d), 3D view, background renders and 3D files in the browser (fc8e634), model3d.fromPlan / apply / read / help, render3d, model3d.views (7a3928b), render-module size budgets (a4d538e), MCP tools and `bidcad-cli 3d` (5bb5e8d). Found: engine wasm 6.10 MB gzip against a budget of 5.175 MB; a DXF with the furnished house grows to 61.6 MB; pictures take about 100 s at 960x540 with 48 samples on three busy threads.
 - **Files:** see commits

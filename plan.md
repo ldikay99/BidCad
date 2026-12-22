@@ -496,6 +496,10 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk. — `gpu-renderer-engineer` (opus)
 - P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs. — `frontend-engineer` (sonnet)
 - P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed. — orchestrator + owning agents
+- P11.13 Browser engine size after the 3D work: cursor code in its own crate, commands built for size, then the 3D code in a module loaded on demand. — `performance-engineer`
+- P11.14 Small, fast 3D files: shared blocks and light meshes in DXF, small GLB, Blender pictures that match ours. — `file-formats-engineer`
+- P11.15 A 3D camera anyone can move, walking that starts inside a room, and a visible loading state for everything slow. — `cad-interaction-engineer`
+- P11.16 The furnished house in 3D in about two seconds: sliced scene build, pattern images and plan symbols. — `performance-engineer`
 
 ### Phase 12 — Hardening and release
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`

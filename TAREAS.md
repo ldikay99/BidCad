@@ -167,6 +167,10 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus) · renderer merged 8f629c8; browser wiring and gate pending · merged fc8e634, gate pending
 - [~] P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs — `frontend-engineer` (sonnet)
 - [~] P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed — orchestrator + owning agents
+- [~] P11.13 Browser engine size after the 3D work: cursor code in `bidcad-pick`, commands built for size — `performance-engineer` (opus) · merged e355905, gate pending; still over budget
+- [~] P11.14 Small, fast 3D files: DXF, GLB and Blender package — `file-formats-engineer` (opus) · merged c3c6d46, gate pending
+- [~] P11.15 Easy 3D camera, walking that starts inside, visible loading states (owner feedback 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
+- [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
