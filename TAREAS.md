@@ -179,7 +179,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.22 Path tracer on the graphics card, any maker (R-46): compute shaders, measured against our processor renderer and Blender on the same machine — `gpu-renderer-engineer` (opus) · started 2026-12-22
 - [ ] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · after P11.15 and P11.22
 - [ ] P11.24 3D view details: a vertical picture takes the middle of the view instead of adding sky and ground (engine keeps the width today), the pool shows its water in the 3D view as in the render, clicks wait for commands already sent, 3D export time (25 s) — `rust-core-engineer` (opus) · after P11.16
-- [ ] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · after P11.18
+- [~] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · started 2026-12-22
 - [ ] P11.26 Storeys that are decided, not guessed (R-51): corrected by the person or an AI, checked after every build, proven with houses of several floors — `cad-geometry-engineer` (opus), panel `frontend-engineer` (sonnet) · after P11.18
 
 ## Phase 12 — Hardening and release
