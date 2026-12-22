@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod components;
 mod types;
 
 pub use build::{BuildOptions, build, evaluate, metres_per_unit};
