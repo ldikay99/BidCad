@@ -4,3 +4,4 @@ mod build_scene;
 mod build_shapes;
 mod build_walls;
 mod help;
+mod plan;

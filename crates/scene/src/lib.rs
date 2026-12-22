@@ -7,6 +7,7 @@ mod build;
 pub mod components;
 pub mod library;
 pub mod pattern;
+pub mod plan;
 mod types;
 
 pub use build::{BuildOptions, Cache, build, build_with, evaluate, metres_per_unit, solid};
