@@ -88,19 +88,22 @@ impl Bvh {
     /// Whether a point is inside the solid. Overlapping solids count as one. Points exactly on the
     /// surface can go either way.
     pub fn contains(&self, p: Vec3) -> bool {
-        p.is_finite() && self.winding(p, Vec3::ZERO, |_| Some(0)).at(0u32) > 0
+        p.is_finite() && self.winding(p, Vec3::ZERO, 0.0, |_| Some(0)).at(0u32) > 0
     }
 
     /// How many times the triangles of each of two groups enclose `p`. `group` gives the group of
     /// a triangle, or `None` to leave it out. With a `side`, the point is taken to be a hair away
-    /// from `p` in that direction, which matters when triangles that are left out pass through it.
-    pub(crate) fn winding(&self, p: Vec3, side: Vec3, group: impl Fn(u32) -> Option<usize>) -> [i32; 2] {
-        self.probe(p, side, 1e-12 * self.size, &group).unwrap_or_else(|| self.winding_by_angle(p, side, &group))
+    /// from `p` in that direction, which matters when triangles that are left out pass through it;
+    /// nothing else may be closer to `p` than about `room`.
+    pub(crate) fn winding(&self, p: Vec3, side: Vec3, room: f64, group: impl Fn(u32) -> Option<usize>) -> [i32; 2] {
+        let near = 1e-12 * self.size;
+        let rays = self.probe(p, side, near, 1e-7, &group).or_else(|| self.probe(p, side, near, 1e-10, &group));
+        rays.unwrap_or_else(|| self.winding_by_angle(p, side, room, &group))
     }
 
-    /// The winding by rays, or `None` when there is a triangle within `near` of `p` or no ray
-    /// gives a certain answer.
-    pub(crate) fn probe(&self, p: Vec3, side: Vec3, near: f64, group: &impl Fn(u32) -> Option<usize>) -> Option<[i32; 2]> {
+    /// The winding by rays, or `None` when there is a triangle within `near` of `p` or every ray
+    /// passes an edge closer than `edge` (as a share of the triangle).
+    pub(crate) fn probe(&self, p: Vec3, side: Vec3, near: f64, edge: f64, group: &impl Fn(u32) -> Option<usize>) -> Option<[i32; 2]> {
         // Directions without any relation to the axes or to each other.
         const DIRECTIONS: [(f64, f64, f64); 9] = [
             (0.362_517, 0.486_311, 0.795_031),
@@ -126,16 +129,18 @@ impl Bvh {
             }
             let mut count = [0i32; 2];
             let mut clear = true;
-            self.tree.ray(p, d, f64::INFINITY, |i| {
+            // The search starts a little behind the point: a triangle that touches it from there is
+            // near as well.
+            self.tree.ray(p - d * (near * 100.0), d, f64::INFINITY, |i| {
                 let Some(g) = group(i) else { return f64::INFINITY };
                 let t = self.tris.at(i);
                 let Some((t, det, margin)) = ray_triangle(p, d, t) else { return f64::INFINITY };
-                if t < -1e-12 * self.size {
-                    return f64::INFINITY;
-                }
                 let [a, b, c] = self.tris.at(i);
                 let slant = det.abs() / (area_vector(a, b, c).len() * d.len());
-                if margin < 1e-7 || slant < 1e-6 || t * slant < near {
+                if t * slant < -near {
+                    return f64::INFINITY;
+                }
+                if margin < edge || slant < 1e-6 || t * slant < near {
                     clear = false;
                     return -1.0;
                 }
@@ -151,8 +156,8 @@ impl Bvh {
     }
 
     /// The same from the solid angles of all triangles: slower, but it has no special directions.
-    fn winding_by_angle(&self, p: Vec3, side: Vec3, group: &impl Fn(u32) -> Option<usize>) -> [i32; 2] {
-        let q = if side == Vec3::ZERO { p } else { p + unit(side) * (self.size * 1e-7) };
+    fn winding_by_angle(&self, p: Vec3, side: Vec3, room: f64, group: &impl Fn(u32) -> Option<usize>) -> [i32; 2] {
+        let q = if side == Vec3::ZERO { p } else { p + unit(side) * (room * 0.1).clamp(self.size * 1e-12, self.size * 1e-7) };
         let mut sum = [0.0f64; 2];
         for (i, t) in self.tris.iter().enumerate() {
             let Some(g) = group(i as u32) else { continue };

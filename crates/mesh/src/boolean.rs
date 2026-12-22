@@ -116,7 +116,9 @@ pub fn boolean_with(op: Op, base: &TriMesh, tools: &[TriMesh], tol: f64) -> Resu
     let mut last = Fault::Contradiction;
     for scale in [1.0, 7.0, 0.13, 40.0, 0.03, 300.0] {
         let t = tol * scale;
-        if t < floor * 0.02 {
+        // Neither finer than numbers resolve, nor so coarse that a tolerance chosen by the caller
+        // swallows details.
+        if t < floor * 0.02 || scale > 1.0 && t > floor * 400.0 {
             continue;
         }
         match attempt(op, base, &near, t) {
@@ -928,7 +930,7 @@ impl Work {
                 let f = self.facets.get(self.facet_of.at(t) as usize)?;
                 (f.plane != c.plane).then_some(f.group)
             };
-            c.samples().iter().find_map(|p| bvh.probe(*p, normal, self.pool.tol * 4.0, &group))
+            c.samples().iter().find_map(|p| bvh.probe(*p, normal, self.pool.tol * 4.0, 1e-7, &group))
         };
         let mut patch = Vec::new();
         for seed in order {
@@ -939,7 +941,7 @@ impl Work {
             let normal = self.planes.at(c.plane).normal;
             let plane = c.plane;
             c.above = probe(c).unwrap_or_else(|| {
-                bvh.winding(c.samples().at(0u32), normal, |t| {
+                bvh.winding(c.samples().at(0u32), normal, c.room, |t| {
                     let f = self.facets.get(self.facet_of.at(t) as usize)?;
                     (f.plane != plane).then_some(f.group)
                 })

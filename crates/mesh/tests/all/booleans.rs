@@ -202,6 +202,37 @@ fn a_leak_between_nearly_touching_surfaces_is_noticed() {
 }
 
 #[test]
+fn a_hollow_that_touches_the_middle_of_a_face_from_behind() {
+    // Left over from cutting a ball: its pole lies in the middle of the box's face.
+    let p = [
+        Placed { kind: 6, size: [5, 2, 4], at: [-3, -1, -1], axis: 1, turns: 6, sides: 0 },
+        Placed { kind: 1, size: [1, 5, 1], at: [-3, 1, -3], axis: 0, turns: 23, sides: 2 },
+        Placed { kind: 0, size: [2, 1, 3], at: [0, 0, 1], axis: 2, turns: 6, sides: 2 },
+        Placed { kind: 6, size: [1, 5, 3], at: [-2, -1, 2], axis: 1, turns: 6, sides: 0 },
+        Placed { kind: 0, size: [5, 4, 5], at: [0, 0, -2], axis: 2, turns: 6, sides: 1 },
+    ];
+    both(&p.map(|p| p.mesh()), |s| {
+        let m = s[1..].iter().fold(s[0].clone(), |m, t| subtract(&m, t).unwrap());
+        closed(&m);
+        near(m.volume(), boolean(Op::Subtract, &s[0], &s[1..]).unwrap().volume(), 1e-10);
+    });
+}
+
+#[test]
+fn a_tip_that_pokes_through_a_face_by_next_to_nothing() {
+    // The part outside is far larger than the coincidence tolerance (7e-9) and far smaller than
+    // anything a ray through big triangles can tell apart easily.
+    let cone = Placed { kind: 4, size: [5, 3, 4], at: [3, 1, -3], axis: 0, turns: 0, sides: 2 };
+    let bar = Placed { kind: 1, size: [2, 1, 4], at: [-1, 0, -1], axis: 2, turns: 0, sides: 5 };
+    let a = cone.mesh().transformed(&crooked()).unwrap();
+    let b = bar.mesh().transformed(&crooked()).unwrap();
+    for k in 0..12 {
+        let d = 0.5f64.powi(k);
+        laws_when_nearly_flush(&a, &b.transformed(&shift(1.0847066784051279e-6 * d, 1.0595587237628585e-6 * d, -2.2949850810850749e-7 * d)).unwrap());
+    }
+}
+
+#[test]
 fn round_holes_and_pipes() {
     let slab = block(v3(-5., -5., 0.), v3(5., 5., 1.));
     // Flush with both faces of the slab.
@@ -329,6 +360,23 @@ fn nearly_flush_faces_with_a_given_tolerance() {
     near(m.volume(), 10.0, 1e-3);
 }
 
+#[test]
+fn details_survive_a_coarse_tolerance() {
+    let wall = block(v3(0., 0., 0.), v3(4000., 200., 2700.));
+    for tol in [0.01, 0.1, 1.0] {
+        for i in 0..40 {
+            let e = tol * 0.05 * f64::from(i);
+            let slot = block(v3(1000. + e, e * 0.7, 900. - e), v3(1000. + tol * 50.0, 200. + e, 2100.));
+            if let Ok(m) = boolean_with(Op::Subtract, &wall, std::slice::from_ref(&slot), tol) {
+                assert!(m.check().is_closed());
+                for p in &slot.points {
+                    assert!(m.points.iter().any(|q| (*q - *p).len() <= 4.0 * tol), "{tol}, {i}: {p:?} is gone");
+                }
+            }
+        }
+    }
+}
+
 /// A solid placed so that its faces often fall on those of others: sizes and places on a coarse
 /// grid, turns by multiples of 15 or 90 degrees.
 #[derive(Clone, Debug)]
@@ -413,6 +461,21 @@ proptest! {
     fn nearly_flush_faces(a in placed(), b in placed(), x in -1.0f64..1.0, y in -1.0f64..1.0, digits in 7.0f64..11.0) {
         let k = 10f64.powf(-digits);
         laws_when_nearly_flush(&a.mesh(), &b.mesh().transformed(&shift(x * k, y * k, x * y * k)).unwrap());
+    }
+
+    /// Faces miss each other by up to a tolerance that the caller chose. The result may be off by a
+    /// layer of that thickness, never by more; the operation may also be refused.
+    #[test]
+    fn a_given_tolerance_is_never_exceeded(a in placed(), b in placed(), nudge in prop::array::uniform3(-1.0f64..1.0), digits in 3.0f64..6.0) {
+        let tol = 10f64.powf(-digits);
+        let (a, b) = (a.mesh(), b.mesh().transformed(&shift(nudge[0] * tol, nudge[1] * tol, nudge[2] * tol)).unwrap());
+        let layer = tol * (a.area() + b.area()) * 4.0;
+        let part = |op| boolean_with(op, &a, std::slice::from_ref(&b), tol);
+        if let (Ok(sum), Ok(common), Ok(rest)) = (part(Op::Union), part(Op::Intersect), part(Op::Subtract)) {
+            prop_assert!(sum.check().is_closed() && common.check().is_closed() && rest.check().is_closed());
+            prop_assert!((a.volume() + b.volume() - sum.volume() - common.volume()).abs() < layer);
+            prop_assert!((a.volume() - rest.volume() - common.volume()).abs() < layer);
+        }
     }
 
     #[test]
