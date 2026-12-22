@@ -507,6 +507,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - P11.21 Camera tours: stops with position, target, lens and time, stored in the drawing; made by hand, by recording a walk, or ready-made (orbit, tour of the rooms); smooth and never through walls; played and scrubbed in the 3D view; exported as MP4 or WebM (shape, resolution, frame rate, quality) in slices with progress and cancel, from the 3D view with improved light, or path traced frame by frame; an animated camera in the GLB and Blender files; the same through commands, CLI and MCP. — `cad-interaction-engineer` Default 1080p at 30 fps; 24 and 60 to choose (R-47).
 - P11.22 Path tracer on the graphics card, any maker (R-46): WebGPU compute shaders over the same scene and materials as the processor renderer, denoised, with a time limit per slice so that the desktop never freezes; processor renderer when there is no card. Measured against the processor renderer and Blender on the same machine and scene. — `gpu-renderer-engineer`
 - P11.23 Four viewing modes: wireframe, solid, materials, and rendered live with the path tracer while the camera rests (R-48). — `gpu-renderer-engineer`
+- P11.24 3D view details: framing of vertical pictures, water in the 3D view, clicks that wait for commands already sent, faster 3D export. — `rust-core-engineer`
 
 ### Phase 12 — Hardening and release
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`

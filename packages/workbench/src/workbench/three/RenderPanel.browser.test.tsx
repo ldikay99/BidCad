@@ -1,10 +1,10 @@
 import type { JsonValue, Render3dOptions, Render3dProgress, RenderJob } from "@bidcad/engine-client";
-import { act, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
-import { resetStorage } from "../../../test/helpers.ts";
+import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { renderWithEngine } from "../../../test/render.tsx";
 import { type Answer, never, openFromToolbar, SCENE, show3dView, threeEngine } from "../../../test/three.ts";
 
@@ -90,6 +90,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
 beforeEach(async () => {
   jobs.length = 0;
   resetStorage();
+  localStorage.removeItem("bidcad:render");
   await page.viewport(1440, 900);
 });
 
@@ -183,11 +184,196 @@ describe("render panel", () => {
   });
 
   it("stays inside a narrow window", async () => {
+    localStorage.setItem(
+      "bidcad:render",
+      JSON.stringify({
+        version: 1,
+        state: {
+          shape: "custom",
+          saved: [{ id: "a", name: "A rather long name for a size", width: 4000, height: 3000 }],
+        },
+      }),
+    );
     const { panel } = await open();
     await within(panel).findByRole("button", { name: "Render picture" });
     await page.viewport(360, 740);
     await waitFor(() => expect(panel.getBoundingClientRect().width).toBeLessThanOrEqual(360));
     expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(740);
     expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+  });
+
+  const shape = (panel: HTMLElement, name: string) => within(panel).getByRole("radio", { name });
+  const choose = async (panel: HTMLElement, list: string, option: string) => {
+    await userEvent.click(within(panel).getByRole("combobox", { name: list }));
+    await userEvent.click(await screen.findByRole("option", { name: option }));
+  };
+  const frame = () => screen.queryByTestId("render-frame");
+  const ready = async (panel: HTMLElement) => {
+    await within(panel).findByRole("button", { name: "Render picture" });
+  };
+
+  it("renders the chosen shape, turned or not, with the pixels written out", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    await userEvent.click(shape(panel, "Vertical, 9:16"));
+    await choose(panel, "Size", "1080p (1080 × 1920)");
+    expect(within(panel).getByTestId("render-pixels").textContent).toBe("1080 × 1920 pixels, 2.1 MP");
+    await userEvent.click(button(panel, "Turn the shape round"));
+    expect(shape(panel, "Horizontal, 16:9").getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(shape(panel, "Portrait, 4:5"));
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    expect(jobs[0]?.options).toMatchObject({ width: 1080, height: 1350 });
+  });
+
+  it("offers paper by dots per inch and refuses, in plain words, what does not fit", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    await userEvent.click(shape(panel, "A3, landscape"));
+    await choose(panel, "Size", "150 dpi (2480 × 1754)");
+    expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(false);
+    await choose(panel, "Size", "300 dpi (4961 × 3508), too large here");
+    expect(within(panel).getByRole("alert").textContent).toContain(
+      "The largest picture of this shape here is",
+    );
+    expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(within(panel).getByRole("button", { name: /^Use \d+ × \d+$/ }));
+    expect(shape(panel, "Custom, your size").getAttribute("aria-checked")).toBe("true");
+    expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps own sizes with a name: use, rename, delete", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    await userEvent.click(shape(panel, "Custom, your size"));
+    const width = within(panel).getByLabelText("Width (pixels)");
+    await userEvent.clear(width);
+    await userEvent.type(width, "2000");
+    await userEvent.type(within(panel).getByRole("textbox", { name: "Name for this size" }), "Poster{Enter}");
+    const list = within(panel).getByRole("list", { name: "My sizes" });
+    await userEvent.click(shape(panel, "Square, 1:1"));
+    await userEvent.click(within(list).getByRole("button", { name: "Poster 2000 × 900" }));
+    expect(within(panel).getByTestId("render-pixels").textContent).toContain("2000 × 900 pixels");
+
+    await userEvent.click(within(list).getByRole("button", { name: "Rename Poster" }));
+    const field = within(list).getByRole("textbox", { name: "New name of Poster" });
+    // Escape gives up the name, not the palette.
+    await userEvent.type(field, "x{Escape}");
+    expect(within(list).getByRole("button", { name: "Poster 2000 × 900" })).toBeTruthy();
+    await userEvent.click(within(list).getByRole("button", { name: "Rename Poster" }));
+    await userEvent.clear(within(list).getByRole("textbox", { name: "New name of Poster" }));
+    await userEvent.type(within(list).getByRole("textbox", { name: "New name of Poster" }), "Flyer{Enter}");
+    await userEvent.click(within(list).getByRole("button", { name: "Delete Flyer" }));
+    expect(within(panel).queryByRole("list", { name: "My sizes" })).toBeNull();
+  });
+
+  it("frames the picture on the view, as wide as the canvas, without taking the pointer", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    const layer = await screen.findByTestId("render-frame-layer", {}, { timeout: DIALOG_TIMEOUT });
+    const canvas = screen.getByTestId("canvas-host").getBoundingClientRect();
+    const box = () => frame()?.getBoundingClientRect() as DOMRect;
+    const lies = async (ratio: number) =>
+      waitFor(() => {
+        expect(box().width).toBeCloseTo(canvas.width, 0);
+        expect(box().width / box().height).toBeCloseTo(ratio, 1);
+        expect(box().top + box().height / 2).toBeCloseTo(canvas.top + canvas.height / 2, 0);
+      });
+    // The layer covers the canvas exactly, and nothing in it can be hit.
+    expect(layer.getBoundingClientRect().toJSON()).toEqual(canvas.toJSON());
+    expect(getComputedStyle(layer).pointerEvents).toBe("none");
+    await lies(16 / 9);
+    await userEvent.click(shape(panel, "Wide, 21:9"));
+    await lies(21 / 9);
+    await userEvent.click(shape(panel, "Vertical, 9:16"));
+    await lies(9 / 16);
+    // Taller than the view: the frame runs off it, and both the view and the palette say so.
+    expect(box().height).toBeGreaterThan(canvas.height);
+    expect(layer.textContent).toBe("The picture goes on above and below");
+    expect(within(panel).getByText(/it also takes in what is above and below/)).toBeTruthy();
+    await userEvent.click(shape(panel, "As on screen, the view"));
+    await lies(canvas.width / canvas.height);
+    expect(within(panel).getByText("The picture is what the view shows.")).toBeTruthy();
+
+    expect(layer.querySelectorAll("[data-third]")).toHaveLength(0);
+    await userEvent.click(within(panel).getByRole("checkbox", { name: "Thirds lines in the view" }));
+    expect(layer.querySelectorAll("[data-third]")).toHaveLength(4);
+
+    await userEvent.click(within(panel).getByRole("checkbox", { name: "Living room" }));
+    await userEvent.click(within(panel).getByRole("checkbox", { name: "Current view" }));
+    expect(frame()).toBeNull();
+    await userEvent.click(within(panel).getByRole("checkbox", { name: "Current view" }));
+    expect(frame()).not.toBeNull();
+    await userEvent.click(button(panel, "Close"));
+    expect(screen.queryByTestId("render-frame-layer")).toBeNull();
+  });
+
+  it("makes itself small to show the frame, and can still turn the shape and render", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    await page.viewport(390, 800);
+    const tall = panel.getBoundingClientRect().height;
+    await userEvent.click(button(panel, "Make small to see the frame"));
+    expect(panel.getBoundingClientRect().height).toBeLessThan(tall / 3);
+    expect(within(panel).getByText("Horizontal, 640 × 360")).toBeTruthy();
+    await userEvent.click(button(panel, "Turn the shape round"));
+    expect(within(panel).getByText("Vertical, 360 × 640")).toBeTruthy();
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    expect(jobs[0]?.options).toMatchObject({ width: 360, height: 640 });
+    // Rendering opens it again to show how far it is.
+    expect(within(panel).getByRole("progressbar")).toBeTruthy();
+  });
+
+  it("saves the picture as PNG, JPEG or WebP without rendering again", async () => {
+    const saved: { name: string; type: string }[] = [];
+    const urls = vi.spyOn(URL, "createObjectURL");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      const at = urls.mock.results.findIndex((r) => r.value === this.href);
+      const written = urls.mock.calls[at]?.[0];
+      saved.push({ name: this.download, type: written instanceof Blob ? written.type : "" });
+    });
+    const { panel } = await open();
+    await userEvent.click(await within(panel).findByRole("button", { name: "Render picture" }));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    const sheet = new OffscreenCanvas(64, 36);
+    sheet.getContext("2d");
+    const png = await sheet.convertToBlob();
+    act(() => jobs[0]?.finish(png));
+    await userEvent.click(await within(panel).findByRole("button", { name: "Download PNG" }));
+    expect(within(panel).getByText(/^About .+ kB$/)).toBeTruthy();
+    for (const [type, button_] of [
+      ["JPEG", "Download JPEG"],
+      ["WebP", "Download WebP"],
+    ] as const) {
+      await choose(panel, "File type", type);
+      await waitFor(() => expect((button(panel, button_) as HTMLButtonElement).disabled).toBe(false));
+      expect(within(panel).getByRole("slider", { name: "File quality" })).toBeTruthy();
+      await userEvent.click(button(panel, button_));
+    }
+    expect(saved).toEqual([
+      { name: "Current view.png", type: "image/png" },
+      { name: "Current view.jpg", type: "image/jpeg" },
+      { name: "Current view.webp", type: "image/webp" },
+    ]);
+    expect(jobs).toHaveLength(1);
+    click.mockRestore();
+    urls.mockRestore();
+  });
+
+  it("remembers the choices for the next time", async () => {
+    const first = await open();
+    await ready(first.panel);
+    await userEvent.click(shape(first.panel, "Classic, 4:3"));
+    await choose(first.panel, "Size", "720p (960 × 720)");
+    await choose(first.panel, "Quality", "Good");
+    cleanup();
+    const { panel } = await open();
+    await ready(panel);
+    expect(shape(panel, "Classic, 4:3").getAttribute("aria-checked")).toBe("true");
+    expect(within(panel).getByTestId("render-pixels").textContent).toContain("960 × 720");
+    expect(within(panel).getByRole("combobox", { name: "Quality" }).textContent).toBe("Good");
   });
 });

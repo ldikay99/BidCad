@@ -53,6 +53,8 @@ export default defineConfig(({ mode }) => ({
           },
         }
       : {},
+  // Found late (lazy panels), it would make the test server reload in the middle of a run.
+  optimizeDeps: { include: ["zustand/react/shallow"] },
   test: {
     maxWorkers: 2,
     projects: [

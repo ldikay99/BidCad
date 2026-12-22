@@ -10,6 +10,7 @@ import { ViewSwitch } from "./ViewSwitch.tsx";
 
 const View3dOverlay = lazy(() => import("./View3dOverlay.tsx"));
 const PanelHost = lazy(() => import("./PanelHost.tsx"));
+const RenderFrame = lazy(() => import("./RenderFrame.tsx"));
 
 /**
  * The 3D layer of the canvas: the 2D / 3D switch in its corner and, when asked for, the 3D view's
@@ -34,6 +35,14 @@ export function ThreeLayer() {
   return (
     <>
       <span ref={anchor} hidden />
+      {/* Under the 3D view's controls, which stay bright. */}
+      {panel === "render" ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <RenderFrame shown={on} />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
       {on ? (
         <ErrorBoundary>
           <Suspense fallback={null}>

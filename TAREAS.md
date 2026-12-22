@@ -178,6 +178,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [ ] P11.21 Camera tours: a path of cameras stored in the drawing, played in the 3D view, exported as video from the browser and as an animated camera to Blender (owner request 2026-12-22) — `cad-interaction-engineer` (opus) · after P11.15 and P11.16
 - [~] P11.22 Path tracer on the graphics card, any maker (R-46): compute shaders, measured against our processor renderer and Blender on the same machine — `gpu-renderer-engineer` (opus) · started 2026-12-22
 - [ ] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · after P11.15 and P11.22
+- [ ] P11.24 3D view details: a vertical picture takes the middle of the view instead of adding sky and ground (engine keeps the width today), the pool shows its water in the 3D view as in the render, clicks wait for commands already sent, 3D export time (25 s) — `rust-core-engineer` (opus) · after P11.16
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)

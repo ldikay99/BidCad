@@ -1,4 +1,4 @@
-import { IconButton } from "@bidcad/ui-kit";
+import { cx, IconButton } from "@bidcad/ui-kit";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
@@ -13,6 +13,8 @@ export function Panel3d({
   footer,
   wide = false,
   tall = false,
+  collapsed = false,
+  actions,
 }: {
   title: string;
   children: ReactNode;
@@ -20,6 +22,10 @@ export function Panel3d({
   wide?: boolean;
   /** A narrow sheet that needs more height: a list with the details of the chosen item under it. */
   tall?: boolean;
+  /** Only as high as its content, so that the drawing beside it shows. */
+  collapsed?: boolean;
+  /** Buttons in the header, before the one that closes. */
+  actions?: ReactNode;
 }) {
   const { t } = useI18n();
   const session = useEngineSession();
@@ -49,8 +55,8 @@ export function Panel3d({
       className={[
         "absolute z-(--bc-z-overlay) flex min-h-0 flex-col overflow-hidden border border-panel-border bg-panel shadow-lg",
         "inset-x-0 bottom-0 rounded-t-bc",
-        tall ? "h-[92%]" : "h-[70%]",
-        "sm:top-2 sm:right-auto sm:bottom-2 sm:left-2 sm:h-auto sm:rounded-bc",
+        collapsed ? "sm:bottom-auto" : cx(tall ? "h-[92%]" : "h-[70%]", "sm:bottom-2 sm:h-auto"),
+        "sm:top-2 sm:right-auto sm:left-2 sm:rounded-bc",
         wide ? "sm:w-[min(26rem,calc(100%-1rem))]" : "sm:w-[min(20rem,calc(100%-1rem))]",
       ].join(" ")}
     >
@@ -58,7 +64,10 @@ export function Panel3d({
         <h2 id={titleId} className="truncate text-xs font-semibold tracking-wide text-text-dim uppercase">
           {title}
         </h2>
-        <IconButton icon="close" label={t("Close")} onClick={close} />
+        <div className="flex shrink-0 items-center">
+          {actions}
+          <IconButton icon="close" label={t("Close")} onClick={close} />
+        </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">{children}</div>
       {footer === undefined ? null : (
