@@ -7,7 +7,8 @@
 use bidcad_scene::Scene;
 use serde_json::json;
 
-use super::glb::{CLEAR_SUN, GlbOptions, write_glb};
+use super::daylight;
+use super::glb::{GlbOptions, write_glb};
 use super::{InfoOf, TexturesOf, file_stem, sun_direction};
 use crate::{IoError, Result};
 
@@ -34,13 +35,16 @@ pub fn write_blender(scene: &Scene, opts: &BlenderOptions) -> Result<Vec<(String
     let to_sun = sun_direction(s);
     let (lo, hi) = scene.bounds.unwrap_or_default();
     let finite = |v: bidcad_geom::Vec3| if v.is_finite() { [v.x, v.y, v.z] } else { [0.0; 3] };
+    let light = daylight::daylight(s);
+    // Four digits are more than the eye tells apart.
+    let short = |v: f64| format!("{v:.3e}").parse::<f64>().unwrap_or(0.0);
     let settings = json!({
         "name": if opts.name.trim().is_empty() { "Model" } else { opts.name.trim() },
-        "sun": s.sun,
         "sunDirection": [to_sun.x, to_sun.y, to_sun.z],
-        "sunAltitude": or(s.sun_altitude, 0.7),
-        "sunPower": CLEAR_SUN * or(s.sun_strength, 1.0).max(0.0),
-        "skyStrength": or(s.sky_strength, 1.0).max(0.0),
+        "sunLight": light.sun,
+        "ground": light.ground.map(short),
+        "sky": light.sky.iter().flatten().copied().map(short).collect::<Vec<f64>>(),
+        "skyRows": daylight::ROWS,
         "exposure": or(s.exposure, 0.0),
         "camera": s.camera.trim().to_ascii_uppercase(),
         "width": s.width.clamp(16, 32768),

@@ -24,6 +24,14 @@ fn a_package_is_a_glb_and_a_script_that_names_it() {
     let s: serde_json::Value = serde_json::from_str(&literal(script, "SETTINGS = json.loads(")).unwrap();
     assert_eq!((&s["name"], &s["camera"], &s["width"], &s["samples"]), (&"Casa «A» 1".into(), &"30".into(), &320.into(), &16.into()));
     assert!(!script.contains("@GLB@") && !script.contains("@SETTINGS@"));
+    // The daylight of BidCad's own pictures: a warm sun and a table of a blue sky.
+    let sun: Vec<f64> = s["sunLight"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!(sun[0] > sun[2] && (2.0..4.6).contains(&sun[1]), "{sun:?}");
+    let sky: Vec<f64> = s["sky"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert_eq!(sky.len(), s["skyRows"].as_u64().unwrap() as usize * 32 * 3);
+    assert!(sky[sky.len() - 1] > sky[sky.len() - 3], "blue overhead");
+    // What a person who opens the file reads first.
+    assert!(script.starts_with("\"\"\"") && script.lines().take(8).any(|l| l.contains("HOW TO USE IT")));
     if let Some(dir) = std::env::var_os("BIDCAD_BLENDER_OUT") {
         for (name, bytes) in files {
             std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();

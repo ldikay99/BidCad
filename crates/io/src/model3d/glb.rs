@@ -16,22 +16,21 @@ use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::{Scene, SceneCamera, SceneLight, SceneMesh};
 use serde_json::{Map, Value, json};
 
+use super::jpeg::{self, Keep};
+use super::simplify::Fast;
 use super::{
-    BakedTextures, GROUND_GAP, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, columns, diagonal, is_finite, mesh_parts, mirrors, to_linear,
-    unit, vec3,
+    BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, columns, diagonal, is_finite, mesh_parts, mirrors,
+    to_linear, unit, vec3,
 };
-use crate::{IoError, Result};
+use crate::{IoError, MeshDetail, Result};
 
 /// Lumens in a watt of light (the photopic peak, what `KHR_lights_punctual` readers assume).
 pub const LUMENS_PER_WATT: f64 = 683.0;
-/// Light of a clear day's sun on a surface facing it, W/m², in the scale lamps of a scene are
-/// given in. Much less than the real sun, as renderers expect: a sunlit room and its lamps are
-/// both visible at one exposure.
-pub const CLEAR_SUN: f64 = 4.0;
 
 /// Accessor component types and buffer view targets (glTF 2.0, 5.1.3 and 5.11.4).
 const FLOAT: u32 = 5126;
 const UNSIGNED_INT: u32 = 5125;
+const UNSIGNED_SHORT: u32 = 5123;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
@@ -108,45 +107,64 @@ impl Glb {
     }
 
     /// The mesh in the file, with one primitive per part; `None` when nothing of it can be drawn.
-    /// `place` moves the vertices themselves.
-    fn mesh(&mut self, mesh: &SceneMesh, name: &str, materials: usize, place: Option<&Mat4>) -> Option<usize> {
+    /// `patterned` tells for each material whether it has images: only those need texture
+    /// coordinates. `place` moves the vertices themselves.
+    fn mesh(&mut self, mesh: &SceneMesh, name: &str, patterned: &[bool], place: Option<&Mat4>) -> Option<usize> {
         let parts = mesh_parts(mesh);
         if parts.is_empty() {
             return None;
         }
         let n = mesh.positions.len();
         let fix = |p: [f32; 3]| p.map(|v| if v.is_finite() { v } else { 0.0 });
-        let mut positions: Vec<[f32; 3]> = mesh.positions.iter().map(|p| fix(*p)).collect();
-        let mut normals: Vec<[f32; 3]> =
-            if mesh.normals.len() == n { mesh.normals.iter().map(|v| unit(vec3(fix(*v)))).collect() } else { Vec::new() };
-        let mut flip = false;
-        if let Some(m) = place {
-            positions.iter_mut().for_each(|p| *p = to_f32(m.apply(vec3(*p))));
-            let turn = NormalMap::new(m);
-            normals.iter_mut().for_each(|v| *v = turn.apply(*v));
-            flip = mirrors(m);
-        }
-        let mut attributes = Map::new();
-        attributes.insert("POSITION".into(), json!(self.floats(&positions, true)));
-        if !normals.is_empty() {
-            attributes.insert("NORMAL".into(), json!(self.floats(&normals, false)));
-        }
-        if mesh.uvs.len() == n {
-            let uvs: Vec<[f32; 2]> = mesh.uvs.iter().map(|t| [t[0], -t[1]].map(|v| if v.is_finite() { v } else { 0.0 })).collect();
-            attributes.insert("TEXCOORD_0".into(), json!(self.floats(&uvs, false)));
-        }
-        let index: Vec<u8> =
-            parts.iter().flat_map(|(_, _, t)| t).flat_map(|t| if flip { [t[0], t[2], t[1]] } else { *t }).flat_map(u32::to_le_bytes).collect();
-        let view = self.view(&index, Some(ELEMENT_ARRAY_BUFFER));
-        let mut offset = 0usize;
+        let turn = place.map(NormalMap::new);
+        let flip = place.is_some_and(mirrors);
         let mut primitives = Vec::new();
         for (part, material, tris) in &parts {
-            let count = tris.len() * 3;
-            let a = self.accessor(json!({"bufferView": view, "byteOffset": offset, "componentType": UNSIGNED_INT, "count": count, "type": "SCALAR"}));
-            offset += count * 4;
+            let material = material.and_then(|m| usize::try_from(m).ok()).filter(|m| *m < patterned.len());
+            let with_uvs = mesh.uvs.len() == n && material.and_then(|m| patterned.get(m)).copied().unwrap_or(false);
+            // The vertices this part needs, each once.
+            let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
+            let mut seen: HashMap<[u32; 8], u32, Fast> = HashMap::with_capacity_and_hasher(tris.len(), Fast);
+            let mut index: Vec<u32> = Vec::with_capacity(tris.len() * 3);
+            for i in tris.iter().flat_map(|t| if flip { [t[0], t[2], t[1]] } else { *t }) {
+                let i = usize::try_from(i).unwrap_or(usize::MAX);
+                let [x, y, z] = fix(mesh.positions.get(i).copied().unwrap_or_default());
+                let normal = mesh.normals.get(i).filter(|_| mesh.normals.len() == n);
+                let [a, b, c] = normal.map_or([0.0; 3], |v| fix(*v));
+                let uv = mesh.uvs.get(i).filter(|_| with_uvs).map(|t| [t[0], -t[1]].map(|v| if v.is_finite() { v } else { 0.0 }));
+                let [u, v] = uv.unwrap_or_default();
+                let next = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+                let k = *seen.entry([x, y, z, a, b, c, u, v].map(|v| (v + 0.0).to_bits())).or_insert(next);
+                if k == next {
+                    let p = [x, y, z];
+                    positions.push(place.map_or(p, |m| to_f32(m.apply(vec3(p)))));
+                    if normal.is_some() {
+                        let v = unit(vec3([a, b, c]));
+                        normals.push(turn.as_ref().map_or(v, |t| t.apply(v)));
+                    }
+                    uvs.extend(uv);
+                }
+                index.push(k);
+            }
+            let mut attributes = Map::new();
+            attributes.insert("POSITION".into(), json!(self.floats(&positions, true)));
+            if !normals.is_empty() {
+                attributes.insert("NORMAL".into(), json!(self.floats(&normals, false)));
+            }
+            if !uvs.is_empty() {
+                attributes.insert("TEXCOORD_0".into(), json!(self.floats(&uvs, false)));
+            }
+            // 65535 itself has another meaning in some programs.
+            let (kind, bytes): (u32, Vec<u8>) = if positions.len() <= 65_535 {
+                (UNSIGNED_SHORT, index.iter().filter_map(|i| u16::try_from(*i).ok()).flat_map(u16::to_le_bytes).collect())
+            } else {
+                (UNSIGNED_INT, index.iter().flat_map(|i| i.to_le_bytes()).collect())
+            };
+            let view = self.view(&bytes, Some(ELEMENT_ARRAY_BUFFER));
+            let a = self.accessor(json!({"bufferView": view, "componentType": kind, "count": index.len(), "type": "SCALAR"}));
             let mut p = json!({"attributes": attributes, "indices": a, "mode": 4});
             if let Some(o) = p.as_object_mut() {
-                if let Some(m) = material.and_then(|m| usize::try_from(m).ok()).filter(|m| *m < materials) {
+                if let Some(m) = material {
                     o.insert("material".into(), json!(m));
                 }
                 if !part.is_empty() {
@@ -159,11 +177,11 @@ impl Glb {
         Some(self.meshes.len() - 1)
     }
 
-    /// A texture reference to `img`, repeating every `size` metres.
-    fn texture(&mut self, img: &super::Image, name: &str, size: [f32; 2]) -> Option<Value> {
-        let png = img.to_png()?;
-        let view = self.view(&png, None);
-        self.images.push(json!({"name": name, "bufferView": view, "mimeType": "image/png"}));
+    /// A texture reference to a picture, repeating every `size` metres; `None` when it is plain.
+    fn texture(&mut self, picture: &Option<Picture>, name: &str, size: [f32; 2]) -> Option<Value> {
+        let Some(Picture::File(mime, bytes)) = picture else { return None };
+        let view = self.view(bytes, None);
+        self.images.push(json!({"name": name, "bufferView": view, "mimeType": mime}));
         self.textures.push(json!({"sampler": 0, "source": self.images.len() - 1}));
         let scale = size.map(|s| if s.is_finite() && s > 1e-6 { 1.0 / s } else { 1.0 });
         self.extensions.insert("KHR_texture_transform");
@@ -171,18 +189,27 @@ impl Glb {
     }
 
     /// A material as metallic-roughness with the extensions its values need.
-    fn material(&mut self, m: &Material3d, baked: Option<&BakedTextures>) {
+    fn material(&mut self, m: &Material3d, look: &Look) {
         let m = &clean_material(m.clone());
         let mut pbr = Map::new();
         let linear = |c: [f32; 3]| c.map(to_linear);
-        let [r, g, b] = linear(m.color);
-        let color = baked.and_then(|t| self.texture(t.color.as_ref()?, &format!("{} color", m.name), t.size));
-        let surface = baked.and_then(|t| self.texture(t.surface.as_ref()?, &format!("{} surface", m.name), t.size));
-        let normal = baked.and_then(|t| self.texture(t.normal.as_ref()?, &format!("{} normal", m.name), t.size));
-        let factor = if color.is_some() { [1.0, 1.0, 1.0, m.opacity] } else { [r, g, b, m.opacity] };
-        pbr.insert("baseColorFactor".into(), json!(factor));
-        pbr.insert("metallicFactor".into(), json!(if surface.is_some() { 1.0 } else { m.metallic }));
-        pbr.insert("roughnessFactor".into(), json!(if surface.is_some() { 1.0 } else { m.roughness }));
+        let color = self.texture(&look.color, &format!("{} color", m.name), look.size);
+        let surface = self.texture(&look.surface, &format!("{} surface", m.name), look.size);
+        let normal = self.texture(&look.normal, &format!("{} normal", m.name), look.size);
+        let of = |b: u8| f32::from(b) / 255.0;
+        let [r, g, b] = match look.color {
+            Some(Picture::File(..)) => [1.0; 3],
+            Some(Picture::Plain([r, g, b, _])) => linear([r, g, b].map(of)),
+            None => linear(m.color),
+        };
+        let [roughness, metallic] = match look.surface {
+            Some(Picture::File(..)) => [1.0; 2],
+            Some(Picture::Plain([_, g, b, _])) => [g, b].map(of),
+            None => [m.roughness, m.metallic],
+        };
+        pbr.insert("baseColorFactor".into(), json!([r, g, b, m.opacity]));
+        pbr.insert("metallicFactor".into(), json!(metallic));
+        pbr.insert("roughnessFactor".into(), json!(roughness));
         if let Some(t) = color {
             pbr.insert("baseColorTexture".into(), t);
         }
@@ -246,7 +273,8 @@ impl Glb {
             LightKind::Spot => {
                 let outer = Some(l.angle / 2.0).filter(|a| a.is_finite() && *a > 0.0).unwrap_or(half / 2.0).min(half);
                 let soft = Some(l.blend).filter(|b| b.is_finite()).unwrap_or(0.0).clamp(0.001, 1.0);
-                ("spot", candela, Some((outer * (1.0 - soft), outer)))
+                let inner = outer * (1.0 - soft);
+                ("spot", candela / cone_share(inner, outer), Some((inner, outer)))
             }
             // A flat emitter gives power / π per steradian straight ahead.
             LightKind::Area => ("spot", lumens / std::f64::consts::PI, Some((0.0, half))),
@@ -347,6 +375,83 @@ impl Glb {
     }
 }
 
+/// Part of the light in all directions that a spot with these half angles sends into its cone:
+/// all of a lamp's power goes there, evenly inside and fading towards the edge.
+pub(super) fn cone_share(inner: f64, outer: f64) -> f64 {
+    ((1.0 - 0.5 * (inner.cos() + outer.cos())) * 0.5).max(1e-6)
+}
+
+/// An image of a material's pattern, ready for the file.
+enum Picture {
+    /// Its type and bytes.
+    File(&'static str, Vec<u8>),
+    /// Every pixel is this one: a number says as much.
+    Plain([u8; 4]),
+}
+
+/// The images of a material.
+#[derive(Default)]
+struct Look {
+    color: Option<Picture>,
+    normal: Option<Picture>,
+    surface: Option<Picture>,
+    size: [f32; 2],
+}
+
+/// Quality of the JPEG images: differences are not seen at it, only measured.
+const QUALITY: u32 = 88;
+const NOISY: u32 = 70;
+
+impl Look {
+    fn new(t: &BakedTextures) -> Look {
+        Look {
+            // How much shows through is a number of the material, not of its image.
+            color: t.color.clone().and_then(|mut i| {
+                i.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+                Picture::new(&i, Keep::Look)
+            }),
+            // A normal straight up everywhere is no relief at all.
+            normal: t.normal.as_ref().and_then(|i| Picture::new(i, Keep::Numbers)).filter(|p| matches!(p, Picture::File(..))),
+            // How rough a grain is: half the detail is enough.
+            surface: t.surface.as_ref().and_then(|i| Picture::new(i.halved().as_ref().unwrap_or(i), Keep::Numbers)),
+            size: t.size,
+        }
+    }
+
+    fn has_images(&self) -> bool {
+        [&self.color, &self.normal, &self.surface].iter().any(|p| matches!(p, Some(Picture::File(..))))
+    }
+}
+
+impl Picture {
+    /// The smaller of PNG, for images of few colours, and JPEG, for grain and noise.
+    fn new(img: &Image, keep: Keep) -> Option<Picture> {
+        if !img.is_valid() {
+            return None;
+        }
+        let pixels = img.rgba.as_chunks::<4>().0;
+        let first = pixels.first()?;
+        if pixels.iter().all(|p| p == first) {
+            return Some(Picture::Plain(*first));
+        }
+        let png = super::png::palette(img).and_then(|_| img.to_png());
+        let small = png.as_ref().is_some_and(|p| p.len() < pixels.len() / 16);
+        let jpeg = if small { None } else { jpeg::encode(img, keep, QUALITY) };
+        // Rough ground and gravel are noise in every pixel: nobody sees finer steps of it.
+        let jpeg = match jpeg {
+            Some(j) if j.len() > pixels.len() * 3 / 4 => jpeg::encode(img, keep, NOISY),
+            j => j,
+        };
+        match (png, jpeg) {
+            (Some(p), Some(j)) if p.len() > j.len() => Some(Picture::File("image/jpeg", j)),
+            (Some(p), _) => Some(Picture::File("image/png", p)),
+            (None, Some(j)) => Some(Picture::File("image/jpeg", j)),
+            // Too large a side for JPEG.
+            (None, None) => img.to_png().map(|p| Picture::File("image/png", p)),
+        }
+    }
+}
+
 fn to_f32(p: Vec3) -> [f32; 3] {
     [p.x as f32, p.y as f32, p.z as f32].map(|v| if v.is_finite() { v } else { 0.0 })
 }
@@ -391,12 +496,8 @@ pub(super) fn aspect(s: &bidcad_doc::Scene3d) -> f64 {
 fn ground(scene: &Scene, materials: &mut Vec<Material3d>) -> SceneMesh {
     let s = &scene.settings;
     let material = materials.iter().position(|m| m.name.eq_ignore_ascii_case(s.ground_material.trim())).unwrap_or_else(|| {
-        materials.push(Material3d {
-            name: named(&s.ground_material, "ground").to_string(),
-            color: [0.36, 0.4, 0.27],
-            roughness: 0.95,
-            ..Material3d::default()
-        });
+        let own = |name: &str| bidcad_scene::library::materials().into_iter().find(|m| m.name.eq_ignore_ascii_case(name.trim()));
+        materials.push(own(&s.ground_material).or_else(|| own("grass")).unwrap_or_default());
         materials.len() - 1
     });
     let (lo, hi) = scene.bounds.unwrap_or((Vec3::ZERO, Vec3::ZERO));
@@ -416,19 +517,18 @@ fn ground(scene: &Scene, materials: &mut Vec<Material3d>) -> SceneMesh {
 }
 
 /// The daylight sun of the scene settings, shining from its direction.
-fn sun(scene: &Scene) -> SceneLight {
+fn sun(scene: &Scene, light: [f64; 3]) -> SceneLight {
     let to = super::sun_direction(&scene.settings);
     let (lo, hi) = scene.bounds.unwrap_or((Vec3::ZERO, Vec3::ZERO));
     let at = (lo + hi) * 0.5 + to * diagonal(scene);
-    let strength = Some(scene.settings.sun_strength).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
-    let low = (1.0 - scene.settings.sun_altitude.sin().clamp(0.0, 1.0)).powi(3) as f32;
+    let power = light.into_iter().fold(1e-9, f64::max);
     SceneLight {
         name: "Sun".into(),
         handle: Handle(0),
         kind: LightKind::Sun,
         transform: looking(at, to),
-        power: CLEAR_SUN * strength,
-        color: [1.0, 0.95 - 0.25 * low, 0.88 - 0.45 * low],
+        power,
+        color: light.map(|c| (c / power) as f32),
         size: [0.0; 2],
         angle: 0.0093,
         blend: 0.0,
@@ -446,34 +546,38 @@ pub(super) fn looking(at: Vec3, back: Vec3) -> Mat4 {
     Mat4 { m: [[x.x, y.x, z.x, at.x], [x.y, y.y, z.y, at.y], [x.z, y.z, z.z, at.z], [0.0, 0.0, 0.0, 1.0]] }
 }
 
-/// The scene as a GLB file. Objects whose placement is not finite, and meshes without
-/// triangles, are left out.
+/// The scene as a GLB file, with meshes in [`MeshDetail::Light`]. Objects whose placement is not
+/// finite, and meshes without triangles, are left out.
 pub fn write_glb(scene: &Scene, opts: &GlbOptions) -> Result<Vec<u8>> {
+    write_glb_with(scene, opts, MeshDetail::default())
+}
+
+/// Like [`write_glb`], choosing whether meshes keep every triangle ([`MeshDetail::Full`]) or
+/// are reduced where nobody sees it.
+pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> Result<Vec<u8>> {
     let mut g = Glb::default();
     let name = named(opts.name, "Model");
     let mut materials = scene.materials.clone();
     let ground = (opts.ground && scene.settings.ground).then(|| ground(scene, &mut materials));
     // Images only for materials something is drawn with.
-    let mut used = vec![false; materials.len()];
-    for n in &scene.nodes {
-        for p in usize::try_from(n.mesh).ok().and_then(|i| scene.meshes.get(i)).into_iter().flat_map(|m| &m.parts) {
-            if let Some(u) = usize::try_from(p.material).ok().and_then(|i| used.get_mut(i)) {
-                *u = true;
-            }
-        }
-    }
+    let mut used = super::used_materials(scene);
+    used.resize(materials.len(), false);
     if let Some(u) = ground.as_ref().and_then(|m| m.parts.first()).and_then(|p| usize::try_from(p.material).ok()).and_then(|i| used.get_mut(i)) {
         *u = true;
     }
-    for (m, used) in materials.iter().zip(used) {
-        let baked = opts.textures.filter(|_| used).and_then(|f| f(m));
-        g.material(m, baked.as_ref());
+    let jobs: Vec<(&Material3d, bool)> = materials.iter().zip(used).collect();
+    let bake = opts.textures;
+    let looks = crate::parallel::map(&jobs, |(m, used)| bake.filter(|_| *used).and_then(|f| f(m)).map(|t| Look::new(&t)).unwrap_or_default());
+    for (m, look) in materials.iter().zip(&looks) {
+        g.material(m, look);
     }
-    let materials = materials.len();
+    let materials: Vec<bool> = looks.iter().map(Look::has_images).collect();
+    let materials = materials.as_slice();
+    let light = if detail == MeshDetail::Full { Vec::new() } else { super::lighten::meshes(scene) };
     let mut shared: HashMap<u32, Option<usize>> = HashMap::new();
     let mut tree: BTreeMap<&str, BTreeMap<Category3d, Vec<usize>>> = BTreeMap::new();
     for n in scene.nodes.iter().filter(|n| is_finite(&n.transform)) {
-        let Some(mesh) = usize::try_from(n.mesh).ok().and_then(|i| scene.meshes.get(i)) else { continue };
+        let Some(mesh) = usize::try_from(n.mesh).ok().and_then(|i| light.get(i).or(scene.meshes.get(i).map(AsRef::as_ref))) else { continue };
         let own_name = named(&n.name, "Object");
         let fits = fits_node(&n.transform);
         let at = if fits {
@@ -500,8 +604,8 @@ pub fn write_glb(scene: &Scene, opts: &GlbOptions) -> Result<Vec<u8>> {
         top.push(g.group(named(layer, "0"), "layer", inside));
     }
     let mut lights: Vec<usize> = scene.lights.iter().filter(|l| is_finite(&l.transform)).map(|l| g.light(l)).collect();
-    if opts.sun && scene.settings.sun && scene.settings.sun_strength > 0.0 {
-        let at = g.light(&sun(scene));
+    if let Some(light) = opts.sun.then(|| super::daylight::daylight(&scene.settings)).and_then(|d| d.sun) {
+        let at = g.light(&sun(scene, light));
         if let Some(e) = g.nodes.get_mut(at).and_then(|n| n.get_mut("extras")).and_then(Value::as_object_mut) {
             e.insert("bidcad_role".into(), json!("sun"));
         }

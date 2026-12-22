@@ -5,10 +5,14 @@
 //! images and schedule data, which a scene does not hold, come from callbacks.
 
 pub mod blender;
+mod daylight;
 pub mod glb;
 mod glb_read;
+mod jpeg;
+mod lighten;
 pub mod obj;
 mod png;
+pub(crate) mod simplify;
 pub mod stl;
 mod triangulate;
 
@@ -19,7 +23,7 @@ use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::{Scene, SceneMesh};
 
 pub use blender::{BlenderOptions, write_blender};
-pub use glb::{GlbOptions, write_glb};
+pub use glb::{GlbOptions, write_glb, write_glb_with};
 pub use glb_read::read_gltf;
 pub use obj::{ObjOptions, read_obj, write_obj};
 pub use stl::{StlOptions, read_stl, write_stl};
@@ -46,6 +50,24 @@ impl Image {
         let n = u64::from(self.width).checked_mul(u64::from(self.height)).and_then(|n| n.checked_mul(4));
         n.is_some_and(|n| n > 0 && n == self.rgba.len() as u64)
     }
+    /// Half as large each way, every pixel the mean of four; `None` when it is small already.
+    fn halved(&self) -> Option<Image> {
+        if !self.is_valid() || self.width < 256 || self.height < 256 || !self.width.is_multiple_of(2) || !self.height.is_multiple_of(2) {
+            return None;
+        }
+        let row = usize::try_from(self.width).ok()?.checked_mul(4)?;
+        let mut rgba = Vec::with_capacity(self.rgba.len() / 4);
+        for two in self.rgba.chunks_exact(row * 2) {
+            let (a, b) = two.split_at_checked(row)?;
+            for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
+                let [a0, a1, a2, a3, a4, a5, a6, a7] = a.map(u16::from);
+                let [b0, b1, b2, b3, b4, b5, b6, b7] = b.map(u16::from);
+                let sums = [a0 + a4 + b0 + b4, a1 + a5 + b1 + b5, a2 + a6 + b2 + b6, a3 + a7 + b3 + b7];
+                rgba.extend(sums.map(|s| ((s + 2) / 4) as u8));
+            }
+        }
+        Some(Image { width: self.width / 2, height: self.height / 2, rgba })
+    }
     /// The image as a PNG file; `None` when it is not valid.
     pub fn to_png(&self) -> Option<Vec<u8>> {
         png::encode(self)
@@ -66,7 +88,8 @@ pub struct BakedTextures {
 }
 
 /// Supplies the baked images of a material; `None` for a plain one.
-pub type TexturesOf<'a> = &'a dyn Fn(&Material3d) -> Option<BakedTextures>;
+/// Asked from several threads at once where there are threads.
+pub type TexturesOf<'a> = &'a (dyn Fn(&Material3d) -> Option<BakedTextures> + Sync);
 /// Supplies the schedule data ([`Model3d::info`]) of a drawing object.
 pub type InfoOf<'a> = &'a dyn Fn(Handle) -> BTreeMap<String, String>;
 
@@ -295,6 +318,22 @@ fn mesh_parts(mesh: &SceneMesh) -> Vec<(String, Option<u32>, Vec<[u32; 3]>)> {
         }
     }
     out
+}
+
+/// Models with fewer different triangles are written with all of them, whatever the detail.
+pub(crate) const SMALL_MODEL: usize = 10_000;
+
+/// Which materials of the scene something is drawn with.
+fn used_materials(scene: &Scene) -> Vec<bool> {
+    let mut used = vec![false; scene.materials.len()];
+    for n in &scene.nodes {
+        for p in usize::try_from(n.mesh).ok().and_then(|i| scene.meshes.get(i)).into_iter().flat_map(|m| &m.parts) {
+            if let Some(u) = usize::try_from(p.material).ok().and_then(|i| used.get_mut(i)) {
+                *u = true;
+            }
+        }
+    }
+    used
 }
 
 /// A file name made from a model's name: letters, digits, `-`, `_` and `.`.

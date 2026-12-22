@@ -511,7 +511,7 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
                 text: t.s(1).unwrap_or_default().chars().take(MAX_FRAME_CHARS).collect(),
             })
         }
-        "MESH" => match crate::dxf_model3d::definition(tags, &HashMap::new()) {
+        "MESH" => match crate::dxf_model3d::definition(tags, &crate::dxf_model3d::Stored::default()) {
             crate::dxf_model3d::Definition::Read(m) => EntityKind::Model3d(m),
             // One without a readable surface is kept as it is.
             _ => crate::dxf_model3d::read_mesh(tags).map_or_else(|| unknown(kind, tags), |(m, _)| EntityKind::Model3d(Box::new(m))),
@@ -989,7 +989,9 @@ struct Rx {
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 341 frozen layers).
     layers: HashMap<String, String>,
     /// Definitions of 3D objects kept outside their xdata (`dxf_model3d`), by key.
-    models: HashMap<String, String>,
+    models: crate::dxf_model3d::Stored,
+    /// Blocks with the meshes of 3D objects that come several times.
+    repeated: crate::dxf_model3d::Repeated,
     /// Large 3D objects read from their definition: the polylines that continue them are not
     /// objects.
     whole_models: std::collections::HashSet<Handle>,
@@ -1316,6 +1318,20 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
                     if let Some((_, EntityKind::Insert(ins))) = kindent.as_mut() {
                         ins.attribs = attribs;
                     }
+                }
+                // A 3D object that shares its mesh with others: its definition, standing where
+                // the reference does.
+                if let Some((c, k)) = kindent.as_mut()
+                    && matches!(k, EntityKind::Insert(ins) if ins.attribs.is_empty() && ins.cols <= 1 && ins.rows <= 1)
+                    && let Some(m) = model_definition(tags, rx)
+                {
+                    c.extrusion = Vec3::Z;
+                    *k = EntityKind::Model3d(m);
+                    drop = None;
+                } else if let (Some(h), Some((_, EntityKind::Insert(ins)))) = (handle, &kindent)
+                    && crate::dxf_model3d::is_shown_block(&ins.block)
+                {
+                    rx.repeated.stands.insert(h, crate::dxf_model3d::stand_of(tags));
                 }
             }
             // A VERTEX or ATTRIB with no POLYLINE or INSERT before it; a stray SEQEND holds nothing.
@@ -1782,7 +1798,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     d.layouts.clear();
     // A file without $INSUNITS declares no units; only new drawings take the template's.
     d.header.set_i64("INSUNITS", 0);
-    let mut rx = Rx { pstyles: plot_style_names(&secs), models: crate::dxf_model3d::read_stored(&secs), ..Rx::default() };
+    let mut rx = Rx { pstyles: plot_style_names(&secs), models: crate::dxf_model3d::Stored::read(&secs), ..Rx::default() };
     let mut blocks: Vec<(String, Vec3, String, Vec<(Option<String>, bool, Entity)>, i64)> = Vec::new();
     let mut layout_objs: Vec<(String, u32, String, PageSetup)> = Vec::new();
     // PLOTSETTINGS objects (named page setups), in file order.
@@ -1951,6 +1967,11 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
         if let Some(path) = rx.xref_paths.remove(&up) {
             b.xref_path = Some(path);
         }
+        if crate::dxf_model3d::is_shown_block(&name) && !b.entities.is_empty() && b.entities.iter().all(|e| matches!(e.kind, EntityKind::Model3d(_)))
+        {
+            rx.repeated.blocks.insert(up, b);
+            continue;
+        }
         d.blocks.insert(name, std::sync::Arc::new(b));
     }
     // ENTITIES section: model space, or paper space when flagged (67=1).
@@ -1967,6 +1988,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
             d.model.push(e);
         }
     }
+    let bare = std::mem::take(&mut rx.repeated).resolve(&mut d).saturating_sub(rx.damaged_models);
     apply_sortents(&mut d, &objs.sortents, &rx.brs, &paper_block_for, &first_layout);
     objs.apply(&mut d, &rx);
     crate::dxf_image::resolve(&secs, &mut d);
@@ -1987,6 +2009,11 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
         0 => {}
         1 => d.read_notes.push("The definition of 1 3D object is damaged: it was read as a plain mesh.".into()),
         n => d.read_notes.push(format!("The definitions of {n} 3D objects are damaged: they were read as plain meshes.")),
+    }
+    match bare {
+        0 => {}
+        1 => d.read_notes.push("1 3D object lost its definition in another program: it was read as a plain mesh.".into()),
+        n => d.read_notes.push(format!("{n} 3D objects lost their definition in another program: they were read as plain meshes.")),
     }
     match rx.smooth_meshes {
         0 => {}

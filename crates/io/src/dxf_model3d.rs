@@ -12,27 +12,62 @@
 //!
 //! A polyface mesh numbers its vertices with 16 bits: larger objects continue in more
 //! polylines, marked `1000 MODEL3DPART`, `1005 handle of the first`.
+//!
+//! **Repeated objects.** The triangles of an object that comes several times are written once, in
+//! a block named `BIDCAD_3D_n`, and every object is a block reference (INSERT) of it with its own
+//! definition in xdata. The reference is where the object stands: one moved, turned or mirrored
+//! by another program is found there, so it needs no `PLACED` points. A reference that lost its
+//! definition is read as a plain mesh, sharing its triangles with the others.
+//!
+//! **Large definitions** that several objects share are also written once: `MODEL3DREF` then names
+//! the shape and goes on with the rest of the object as JSON.
+//!
+//! **Triangles are only for other programs**: they are lighter than the object BidCad draws
+//! ([`MeshDetail`]) and their numbers are as long as their size deserves.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hasher};
+use std::rc::Rc;
 
 use bidcad_doc::{
-    Category3d, Drawing, Entity, Handle, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, Material3d, MeshData3d, Model3d, Placed3d, Scene3d, Shape3d,
+    Block, Category3d, Drawing, Entity, EntityKind, EntityStore, Handle, Insert, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, Material3d, MeshData3d,
+    Model3d, Placed3d, Scene3d, Shape3d,
 };
 use bidcad_dxf::{Section, Tag};
 use bidcad_geom::{Bounds2, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::dxf_ext::{APP, json_chunks, xdata, xdata_list};
+use crate::model3d::simplify::{self, Budget, Fast, Surface};
 use crate::model3d::{Triangulator, clean_material, mesh_is_sound, mirrors};
 
 /// The triangles of a 3D object for the programs that show them: local coordinates in drawing
 /// units, before its placement. Normals and texture coordinates are not used.
 pub type MeshOf<'a> = &'a dyn Fn(&Model3d) -> Option<MeshData3d>;
 
+/// How much of its 3D objects a DXF or DWG file shows to other programs. The definitions BidCad
+/// reads back are complete in every case.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MeshDetail {
+    /// A box about the size of each object, without evaluating it: small and quick, for files only
+    /// BidCad reads (autosave, recovery, snapshots between workers).
+    Boxes,
+    /// Reduced meshes: within a few millimetres of the object, plants more freely.
+    #[default]
+    Light,
+    /// Every triangle of the evaluated object.
+    Full,
+}
+
 const LIST: &str = "MODEL3D";
 const REF: &str = "MODEL3DREF";
 const PART: &str = "MODEL3DPART";
 const PLACED: &str = "PLACED";
+/// Marks the meshes inside the blocks of repeated objects.
+const SHOWN: &str = "MODEL3DSHOWN";
+/// Names of those blocks start with this.
+const BLOCK_PREFIX: &str = "BIDCAD_3D_";
 /// Named object dictionary keys of the XRECORDs.
 pub(crate) const MODELS_KEY: &str = "BIDCAD_MODEL3D";
 pub(crate) const MATERIALS_KEY: &str = "BIDCAD_MATERIALS3D";
@@ -94,23 +129,122 @@ fn placed(m: &Mat4) -> bool {
     m.m.iter().flatten().all(|v| bidcad_geom::in_range(*v))
 }
 
-/// The XRECORD groups of the definitions too large for xdata, or `None` without any.
-pub(crate) fn stored(every: &[&Entity]) -> Option<Vec<Tag>> {
-    let mut out = Vec::new();
-    for e in every {
-        if let bidcad_doc::EntityKind::Model3d(m) = &e.kind
-            && let Some(json) = to_json(m).filter(|j| is_large(j))
-        {
-            out.push(Tag::s(3, e.handle.hex()));
-            out.extend(json_chunks(&json).into_iter().map(|c| Tag::s(1, c)));
+/// The definitions too large for xdata, by the object they belong to.
+#[derive(Default)]
+pub(crate) struct Large {
+    /// What the xdata of each object says: the key, and the object without its shape when only
+    /// the shape is under that key.
+    refs: HashMap<Handle, (String, Option<String>)>,
+    /// Groups of the XRECORD.
+    tags: Vec<Tag>,
+}
+
+impl Large {
+    pub(crate) fn new(every: &[&Entity]) -> Large {
+        let mut out = Large::default();
+        let mut shapes: Kinds<String> = Kinds::default();
+        for e in every {
+            let EntityKind::Model3d(m) = &e.kind else { continue };
+            // Only these can be large without a mesh being large: the others cost nothing to try.
+            let Some(json) = to_json(m).filter(|j| is_large(j)) else { continue };
+            let rest = Model3d { shape: Shape3d::default(), ..m.as_ref().clone() };
+            let rest = to_json(&rest).filter(|r| !is_large(r));
+            let own = e.handle.hex();
+            let Some(rest) = rest else {
+                out.keep(&own, &json);
+                out.refs.insert(e.handle, (own, None));
+                continue;
+            };
+            let key = match shapes.get(&m.shape, 0) {
+                Some(k) => k.clone(),
+                None => {
+                    let Ok(shape) = serde_json::to_string(&m.shape) else { continue };
+                    out.keep(&own, &shape);
+                    shapes.put(&m.shape, 0, own.clone());
+                    own
+                }
+            };
+            out.refs.insert(e.handle, (key, Some(rest)));
         }
+        out
     }
-    (!out.is_empty()).then_some(out)
+
+    fn keep(&mut self, key: &str, json: &str) {
+        self.tags.push(Tag::s(3, key));
+        self.tags.extend(json_chunks(json).into_iter().map(|c| Tag::s(1, c)));
+    }
+
+    /// The groups of the `BIDCAD_MODEL3D` XRECORD, or `None` when there is nothing to keep.
+    pub(crate) fn record(&self) -> Option<&[Tag]> {
+        (!self.tags.is_empty()).then_some(&self.tags)
+    }
+}
+
+/// Values by shape; `also` tells apart what a shape alone does not.
+struct Kinds<'a, T>(HashMap<(u64, u64), Vec<(&'a Shape3d, T)>>);
+
+impl<T> Default for Kinds<'_, T> {
+    fn default() -> Self {
+        Kinds(HashMap::new())
+    }
+}
+
+impl<'a, T> Kinds<'a, T> {
+    fn get(&self, s: &Shape3d, also: u64) -> Option<&T> {
+        self.0.get(&(shape_hash(s), also))?.iter().find(|(o, _)| same_shape(o, s)).map(|(_, v)| v)
+    }
+    fn put(&mut self, s: &'a Shape3d, also: u64, v: T) {
+        self.0.entry((shape_hash(s), also)).or_default().push((s, v));
+    }
+}
+
+/// Equality that does not read two copies of a large mesh when they are the same one.
+fn same_shape(a: &Shape3d, b: &Shape3d) -> bool {
+    match (a, b) {
+        (Shape3d::Mesh { mesh: a }, Shape3d::Mesh { mesh: b }) => std::sync::Arc::ptr_eq(a, b) || a == b,
+        _ => a == b,
+    }
+}
+
+/// A number that equal shapes share.
+fn shape_hash(s: &Shape3d) -> u64 {
+    let mut h = Fast.build_hasher();
+    if let Shape3d::Mesh { mesh } = s {
+        h.write_u64(mesh.points.len() as u64);
+        h.write_u64(mesh.triangles.len() as u64);
+        for v in mesh.points.iter().step_by(1 + mesh.points.len() / 64).flatten() {
+            // -0 equals 0.
+            h.write_u32((v + 0.0).to_bits());
+        }
+    } else {
+        // Text of small definitions, where -0 is written "-0.0": such twins are kept apart.
+        h.write(serde_json::to_string(s).unwrap_or_default().as_bytes());
+    }
+    h.finish()
+}
+
+/// The definitions kept outside xdata, by key.
+#[derive(Default)]
+pub(crate) struct Stored {
+    texts: HashMap<String, String>,
+    /// Shapes several objects share, read once.
+    shapes: RefCell<HashMap<String, Option<Shape3d>>>,
+}
+
+impl Stored {
+    pub(crate) fn read(secs: &[Section]) -> Stored {
+        Stored { texts: stored_texts(secs), ..Stored::default() }
+    }
+
+    fn shape(&self, key: &str) -> Option<Shape3d> {
+        let read = || serde_json::from_str::<Shape3d>(self.texts.get(key)?).ok();
+        self.shapes.borrow_mut().entry(key.to_string()).or_insert_with(read).clone()
+    }
 }
 
 /// The definitions of the `BIDCAD_MODEL3D` XRECORD by key, read ahead of the entities that name
 /// them.
-pub(crate) fn read_stored(secs: &[Section]) -> HashMap<String, String> {
+fn stored_texts(secs: &[Section]) -> HashMap<String, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     let Some(objects) = secs.iter().find(|s| s.name == "OBJECTS") else { return out };
     // The dictionary entry gives the record's handle.
@@ -141,32 +275,44 @@ pub(crate) fn read_stored(secs: &[Section]) -> HashMap<String, String> {
     out
 }
 
-/// Xdata of a 3D object. `inline` keeps large definitions in the xdata too (for groups that
-/// stay in memory, where there is no other record to hold them).
-pub(crate) fn definition_xdata(m: &Model3d, h: Handle, inline: bool) -> Vec<Tag> {
-    let Some(json) = to_json(m) else { return Vec::new() };
+/// Xdata of a 3D object. Without `large` (groups that stay in memory, with no other record
+/// beside them) large definitions are in the xdata too. `anchored` adds the points that follow
+/// the object when another program moves it.
+pub(crate) fn definition_xdata(m: &Model3d, h: Handle, large: Option<&Large>, anchored: bool) -> Vec<Tag> {
     let mut v = vec![Tag::s(1001, APP)];
-    if is_large(&json) && !inline {
-        v.extend([Tag::s(1000, REF), Tag::s(1002, "{"), Tag::s(1000, h.hex()), Tag::s(1002, "}")]);
-    } else {
-        v.extend([Tag::s(1000, LIST), Tag::s(1002, "{")]);
-        let (mut cur, mut used) = (String::new(), 0usize);
-        for c in json_chunks(&json).iter().flat_map(|c| c.chars()) {
-            if used + cost(c) > MAX_STRING {
-                v.push(Tag::s(1000, std::mem::take(&mut cur)));
-                used = 0;
-            }
-            cur.push(c);
-            used += cost(c);
+    if let Some((key, rest)) = large.and_then(|l| l.refs.get(&h)) {
+        v.extend([Tag::s(1000, REF), Tag::s(1002, "{"), Tag::s(1000, key)]);
+        if let Some(rest) = rest {
+            xdata_text(rest, &mut v);
         }
-        v.extend([Tag::s(1000, cur), Tag::s(1002, "}")]);
-    }
-    v.extend([Tag::s(1000, PLACED), Tag::s(1002, "{")]);
-    for p in anchors(&m.placement) {
-        v.extend([Tag::f(1011, p.x), Tag::f(1021, p.y), Tag::f(1031, p.z)]);
+    } else {
+        let Some(json) = to_json(m) else { return Vec::new() };
+        v.extend([Tag::s(1000, LIST), Tag::s(1002, "{")]);
+        xdata_text(&json, &mut v);
     }
     v.push(Tag::s(1002, "}"));
+    if anchored {
+        v.extend([Tag::s(1000, PLACED), Tag::s(1002, "{")]);
+        for p in anchors(&m.placement) {
+            v.extend([Tag::f(1011, p.x), Tag::f(1021, p.y), Tag::f(1031, p.z)]);
+        }
+        v.push(Tag::s(1002, "}"));
+    }
     v
+}
+
+/// JSON as xdata strings short enough in any file.
+fn xdata_text(json: &str, out: &mut Vec<Tag>) {
+    let (mut cur, mut used) = (String::new(), 0usize);
+    for c in json_chunks(json).iter().flat_map(|c| c.chars()) {
+        if used + cost(c) > MAX_STRING {
+            out.push(Tag::s(1000, std::mem::take(&mut cur)));
+            used = 0;
+        }
+        cur.push(c);
+        used += cost(c);
+    }
+    out.push(Tag::s(1000, cur));
 }
 
 /// The origin and the ends of the unit axes of a placement, in the world.
@@ -202,30 +348,49 @@ pub(crate) enum Definition {
     Damaged,
 }
 
-/// The definition beside a MESH or polyface mesh; `stored` are the ones kept outside xdata.
-pub(crate) fn definition(tags: &[Tag], stored: &HashMap<String, String>) -> Definition {
+/// The definition beside a MESH, polyface mesh or block reference; `stored` are the ones kept
+/// outside xdata.
+pub(crate) fn definition(tags: &[Tag], stored: &Stored) -> Definition {
     let x = xdata(tags, APP);
-    let list = xdata_list(x, LIST);
-    let own;
-    let text: &str = if list.is_empty() {
-        let Some(key) = xdata_list(x, REF).iter().find(|t| t.code == 1000).map(Tag::str) else {
-            return if x.iter().any(|t| t.code == 1000 && t.str() == LIST) { Definition::Damaged } else { Definition::None };
-        };
-        match stored.get(key.trim()) {
-            Some(t) => t,
-            None => return Definition::Damaged,
-        }
-    } else {
-        own = list.iter().filter(|t| t.code == 1000).map(Tag::str).collect::<String>();
-        &own
-    };
-    match serde_json::from_str::<Model3d>(text) {
-        Ok(mut m) => {
-            m.placement = moved(&m.placement, x);
+    if x.is_empty() {
+        return Definition::None;
+    }
+    match read_definition(x, stored) {
+        None => Definition::None,
+        Some(Some(mut m)) => {
+            m.placement = if tags.iter().take_while(|t| t.code < 1000).any(|t| t.code == 100 && t.str() == INSERT_CLASS) {
+                stands(tags, &m.placement)
+            } else {
+                moved(&m.placement, x)
+            };
             if usable(&m) { Definition::Read(Box::new(m)) } else { Definition::Damaged }
         }
-        Err(_) => Definition::Damaged,
+        Some(None) => Definition::Damaged,
     }
+}
+
+/// `None` when the xdata has no definition, `Some(None)` when it cannot be read.
+fn read_definition(x: &[Tag], stored: &Stored) -> Option<Option<Model3d>> {
+    let text = |list: &[Tag]| list.iter().filter(|t| t.code == 1000).map(Tag::str).collect::<String>();
+    let list = xdata_list(x, LIST);
+    if !list.is_empty() {
+        return Some(serde_json::from_str(&text(list)).ok());
+    }
+    let list = xdata_list(x, REF);
+    let Some(at) = list.iter().position(|t| t.code == 1000) else {
+        return x.iter().any(|t| t.code == 1000 && t.str() == LIST).then_some(None);
+    };
+    let key = list.get(at).map(Tag::str).unwrap_or_default();
+    let rest = text(list.get(at + 1..).unwrap_or(&[]));
+    if rest.is_empty() {
+        return Some(stored.texts.get(key.trim()).and_then(|t| serde_json::from_str(t).ok()));
+    }
+    let whole = || {
+        let mut m: Model3d = serde_json::from_str(&rest).ok()?;
+        m.shape = stored.shape(key.trim())?;
+        Some(m)
+    };
+    Some(whole())
 }
 
 /// The first polyline a polyface mesh continues, for the parts of a large object.
@@ -239,26 +404,379 @@ pub(crate) fn part_xdata(first: Handle) -> Vec<Tag> {
     vec![Tag::s(1001, APP), Tag::s(1000, PART), Tag::s(1005, first.hex())]
 }
 
-/// Triangles of a 3D object in the world, as its record shows them.
-pub(crate) struct WorldMesh {
-    pub points: Vec<Vec3>,
-    pub triangles: Vec<[u32; 3]>,
+/// Subclass marker of block references (DXF Reference, INSERT).
+const INSERT_CLASS: &str = "AcDbBlockReference";
+
+/// How a block reference stands (DXF Reference, INSERT): its point in the coordinates of its
+/// plane, scales, rotation about the plane's normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stand {
+    pub at: Vec3,
+    pub scale: Vec3,
+    /// Degrees.
+    pub turn: f64,
+    pub normal: Vec3,
 }
 
-/// The triangles to write for `m`: the evaluated ones, its own for a mesh, else a box of about
-/// its size.
-pub(crate) fn world_mesh(m: &Model3d, mesh_of: Option<MeshOf>, unit: f64) -> WorldMesh {
-    let given = mesh_of.and_then(|f| f(m)).filter(|g| !g.triangles.is_empty() && mesh_is_sound(g));
-    let own = || match &m.shape {
-        Shape3d::Mesh { mesh } if mesh_is_sound(mesh) && !mesh.triangles.is_empty() => Some(mesh.as_ref().clone()),
-        _ => None,
+impl Stand {
+    /// The block reference that puts a block where `m` puts an object; `None` when none does
+    /// (a slanted or flat placement).
+    pub(crate) fn of(m: &Mat4) -> Option<Stand> {
+        let c = |k: usize| Vec3::new(m.m[0][k], m.m[1][k], m.m[2][k]);
+        let (x, y, z) = (c(0), c(1), c(2));
+        let (sx, sy, sz) = (x.len(), y.len(), z.len());
+        if !(sx.min(sy).min(sz) > 1e-9 && sx.max(sy).max(sz) < 1e9) {
+            return None;
+        }
+        let clean = |v: f64| if v.abs() < 1e-15 { 0.0 } else { v };
+        let mut normal = z * (1.0 / sz);
+        normal = Vec3::new(clean(normal.x), clean(normal.y), clean(normal.z));
+        let plane = Mat4::ocs(normal);
+        let p = |k: usize| Vec3::new(plane.m[0][k], plane.m[1][k], plane.m[2][k]);
+        let turn = x.dot(p(1)).atan2(x.dot(p(0))).to_degrees();
+        let at = Vec3::new(c(3).dot(p(0)), c(3).dot(p(1)), c(3).dot(p(2)));
+        // Turned inside out: mirrored across its own depth.
+        let sy = if x.cross(y).dot(z) < 0.0 { -sy } else { sy };
+        let s = Stand { at, scale: Vec3::new(sx, sy, sz), turn, normal };
+        near(&s.matrix(), m).then_some(s)
+    }
+
+    pub(crate) fn matrix(&self) -> Mat4 {
+        let (s, c) = self.turn.to_radians().sin_cos();
+        let (k, p) = (self.scale, self.at);
+        Mat4::ocs(self.normal)
+            .mul(&Mat4 { m: [[c * k.x, -s * k.y, 0.0, p.x], [s * k.x, c * k.y, 0.0, p.y], [0.0, 0.0, k.z, p.z], [0.0, 0.0, 0.0, 1.0]] })
+    }
+
+    /// Of an INSERT record.
+    fn read(tags: &[Tag]) -> Stand {
+        let f = |code: i32, d: f64| {
+            tags.iter()
+                .take_while(|t| t.code < 1000)
+                .find(|t| t.code == code)
+                .and_then(Tag::finite)
+                .filter(|v| bidcad_geom::in_range(*v))
+                .unwrap_or(d)
+        };
+        // A scale of 0 is taken as 1, as programs do.
+        let k = |code| Some(f(code, 1.0)).filter(|v| *v != 0.0).unwrap_or(1.0);
+        let n = Vec3::new(f(210, 0.0), f(220, 0.0), f(230, 1.0));
+        Stand {
+            at: Vec3::new(f(10, 0.0), f(20, 0.0), f(30, 0.0)),
+            scale: Vec3::new(k(41), k(42), k(43)),
+            turn: f(50, 0.0),
+            normal: if n.len() > 1e-9 { n } else { Vec3::Z },
+        }
+    }
+}
+
+/// Whether two placements are the same to the last digits that survive writing and reading.
+fn near(a: &Mat4, b: &Mat4) -> bool {
+    let size = |m: &Mat4, cols: std::ops::Range<usize>| m.m.iter().flat_map(|r| r.get(cols.clone())).flatten().fold(0.0f64, |s, v| s.max(v.abs()));
+    let (turn, far) = (size(b, 0..3), size(b, 3..4).max(1.0));
+    let apart = |cols: std::ops::Range<usize>, by: f64| {
+        a.m.iter().zip(&b.m).flat_map(|(x, y)| x.iter().zip(y).skip(cols.start).take(cols.len())).any(|(x, y)| (x - y).abs() > by)
     };
-    let data = given.or_else(own).unwrap_or_else(|| rough_box(&m.shape, unit));
-    let flip = mirrors(&m.placement);
-    let fix = |p: Vec3| Vec3::new(finite(p.x), finite(p.y), finite(p.z));
-    WorldMesh {
-        points: data.points.iter().map(|p| fix(m.placement.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))))).collect(),
-        triangles: data.triangles.iter().map(|[a, b, c]| if flip { [*a, *c, *b] } else { [*a, *b, *c] }).collect(),
+    !apart(0..3, turn * 1e-9) && !apart(3..4, far * 1e-9)
+}
+
+/// Where the block reference of an object stands now: `m` itself unless another program moved it.
+fn stands(tags: &[Tag], m: &Mat4) -> Mat4 {
+    let now = Stand::read(tags).matrix();
+    let was = Stand::of(m).map(|s| s.matrix());
+    if was.is_some_and(|w| near(&now, &w)) || !placed(&now) { *m } else { now }
+}
+
+/// Triangles in the coordinates they are written in, faces as quads where they can be.
+pub(crate) struct WorldMesh {
+    pub points: Vec<Vec3>,
+    pub faces: Vec<([u32; 4], usize)>,
+}
+
+/// How an object is written.
+#[derive(Clone)]
+pub(crate) enum Shown {
+    /// The mesh itself, in the world.
+    Mesh(Rc<Surface>),
+    /// A reference to a block with its mesh.
+    Reference(String, Stand),
+    /// The mesh inside such a block.
+    Inside(Rc<Surface>),
+}
+
+/// What other programs see of the 3D objects of a drawing.
+#[derive(Default)]
+pub(crate) struct Display {
+    shown: HashMap<Handle, Shown>,
+    /// The blocks of repeated objects: name, handle of the record, contents.
+    pub blocks: Vec<(String, String, Vec<Entity>)>,
+}
+
+/// Triangles that come with an object and are not reduced below this many: an imported mesh
+/// that lost its definition elsewhere is still itself.
+const KEEP_OWN: usize = 2000;
+
+/// Repeated meshes with fewer points and triangles are written in place: a box is as short as a
+/// reference, and simpler for every program.
+const FEWEST_SHARED: usize = 100;
+
+/// How far an object's triangles are reduced, for a unit of `k` metres.
+fn budget(m: &Model3d, detail: MeshDetail, k: f64, own: usize) -> Option<Budget> {
+    let all = Budget { error: 0.0, most: usize::MAX, loose: 0.0, thin_out: false };
+    let metres = |error: f64, most: usize, loose: f64| Budget { error: error / k, most, loose: loose / k, thin_out: false };
+    match detail {
+        _ if !(k.is_finite() && k > 0.0) => None,
+        MeshDetail::Boxes | MeshDetail::Full => None,
+        MeshDetail::Light if own > 0 && own <= KEEP_OWN => None,
+        MeshDetail::Light => Some(match m.category {
+            // Leaves are impressions.
+            Category3d::Vegetation => Budget { thin_out: true, ..metres(0.006, 500, 0.12) },
+            Category3d::Furniture | Category3d::Decoration | Category3d::Vehicle | Category3d::Lighting => metres(0.004, 900, 0.015),
+            Category3d::Appliance | Category3d::Fixture | Category3d::Electrical | Category3d::Site => metres(0.003, 900, 0.008),
+            // Buildings: only what is flat or nearly.
+            _ if own == 0 => metres(0.001, 8000, 0.004),
+            _ => Budget { most: own / 4, ..metres(0.001, 0, 0.01) },
+        })
+        .filter(|b| *b != all),
+    }
+}
+
+/// Mean scale of a placement, with rounding noise removed: components keep real joints and
+/// profiles, so their triangles depend on it.
+fn even_scale(m: &Mat4) -> f64 {
+    let c = |k: usize| Vec3::new(m.m[0][k], m.m[1][k], m.m[2][k]);
+    let s = c(0).cross(c(1)).dot(c(2)).abs().cbrt();
+    if s.is_finite() && s > 0.0 { (s * 1e8).round() / 1e8 } else { 1.0 }
+}
+
+fn surface(m: &MeshData3d) -> Surface {
+    Surface::new(m.points.iter().map(|[x, y, z]| Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z))).collect(), m.triangles.clone())
+}
+
+/// Significant digits of coordinates, after the first of the object's size: 1 part in 100 000 of
+/// a chair is a hundredth of a millimetre.
+fn precision(detail: MeshDetail) -> i32 {
+    if detail == MeshDetail::Full { 7 } else { 5 }
+}
+
+/// About how many bytes a mesh takes: a point or face line by line in a MESH, or a whole record
+/// each in a polyface mesh.
+fn weight(s: &Surface, mesh_entity: bool) -> usize {
+    (s.points.len() + s.triangles.len()).saturating_mul(if mesh_entity { 32 } else { 160 })
+}
+
+impl Display {
+    /// `new_handle` numbers the blocks; `taken` tells the block names in use.
+    pub(crate) fn new(
+        every: &[&Entity],
+        mesh_of: Option<MeshOf>,
+        detail: MeshDetail,
+        unit: f64,
+        mesh_entity: bool,
+        new_handle: &mut dyn FnMut() -> String,
+        taken: &dyn Fn(&str) -> bool,
+    ) -> Display {
+        struct Group<'a> {
+            first: &'a Model3d,
+            who: Vec<(Handle, &'a Model3d)>,
+        }
+        let mut out = Display::default();
+        let mut groups: Vec<Group> = Vec::new();
+        let mut kinds: Kinds<usize> = Kinds::default();
+        for e in every {
+            let EntityKind::Model3d(m) = &e.kind else { continue };
+            let also = even_scale(&m.placement).to_bits() ^ u64::from(m.category == Category3d::Vegetation);
+            if let Some(g) = kinds.get(&m.shape, also).copied().and_then(|g| groups.get_mut(g)) {
+                g.who.push((e.handle, m));
+            } else {
+                kinds.put(&m.shape, also, groups.len());
+                groups.push(Group { first: m, who: vec![(e.handle, m)] });
+            }
+        }
+        // The caller's evaluator is asked one object at a time; reducing goes on every core.
+        let raw: Vec<(Surface, Option<Budget>)> = groups
+            .iter()
+            .map(|g| {
+                let own = match &g.first.shape {
+                    Shape3d::Mesh { mesh } if detail != MeshDetail::Boxes && mesh_is_sound(mesh) && !mesh.triangles.is_empty() => Some(mesh.as_ref()),
+                    _ => None,
+                };
+                let given = || if detail == MeshDetail::Boxes { None } else { mesh_of.and_then(|f| f(g.first)) };
+                let given = if own.is_some() { None } else { given().filter(|g| !g.triangles.is_empty() && mesh_is_sound(g)) };
+                let mesh = own.map(surface).or_else(|| given.as_ref().map(surface));
+                let k = unit * even_scale(&g.first.placement);
+                let b = mesh.as_ref().and_then(|_| budget(g.first, detail, k, own.map_or(0, |m| m.triangles.len())));
+                (mesh.unwrap_or_else(|| surface(&rough_box(&g.first.shape, unit))), b)
+            })
+            .collect();
+        // Small models are small files as they are.
+        let few = raw.iter().map(|(s, _)| s.triangles.len()).sum::<usize>() < crate::model3d::SMALL_MODEL;
+        let digits = precision(if few { MeshDetail::Full } else { detail });
+        let light: Vec<Surface> = crate::parallel::map(&raw, |(s, b)| match b.as_ref().filter(|_| !few) {
+            Some(b) => simplify::simplify(s, b, &[]),
+            None => s.welded(),
+        });
+        drop(raw);
+        let mut number = 0usize;
+        for (g, s) in groups.iter().zip(light) {
+            let fits = simplify::digits(simplify::extent(&s.points), digits);
+            let s = Rc::new(s);
+            let stands: Vec<Option<Stand>> = g.who.iter().map(|(_, m)| Stand::of(&m.placement)).collect();
+            let many = stands.iter().flatten().count();
+            // A reference and its share of the block's own records.
+            let share = many > 1
+                && s.points.len() + s.triangles.len() >= FEWEST_SHARED
+                && weight(&s, mesh_entity).saturating_mul(many - 1) > 180 * many + 900;
+            let block = share.then(|| {
+                let name = loop {
+                    number += 1;
+                    let name = format!("{BLOCK_PREFIX}{number}");
+                    if !taken(&name) {
+                        break name;
+                    }
+                };
+                let record = new_handle();
+                let inside = Handle::parse_hex(&new_handle()).unwrap_or(Handle(0));
+                out.shown.insert(inside, Shown::Inside(Rc::new(s.rounded(fits))));
+                let common = bidcad_doc::Common {
+                    layer: "0".into(),
+                    color: bidcad_color::Color::ByBlock,
+                    linetype: "ByBlock".into(),
+                    lineweight: bidcad_doc::Lineweight::ByBlock,
+                    ..bidcad_doc::Common::default()
+                };
+                let mark = Model3d { shape: Shape3d::default(), ..Model3d::default() };
+                out.blocks.push((name.clone(), record, vec![Entity { handle: inside, common, kind: EntityKind::Model3d(Box::new(mark)) }]));
+                name
+            });
+            for ((h, m), stand) in g.who.iter().zip(stands) {
+                let how = match (&block, stand) {
+                    (Some(b), Some(s)) => Shown::Reference(b.clone(), s),
+                    _ => Shown::Mesh(s.clone()),
+                };
+                let how = if let Shown::Mesh(s) = how { Shown::Mesh(Rc::new(in_world(&s, &m.placement, digits))) } else { how };
+                out.shown.insert(*h, how);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn of(&self, h: Handle) -> Option<&Shown> {
+        self.shown.get(&h)
+    }
+}
+
+/// A surface where `m` puts it, facing out also when mirrored.
+fn in_world(s: &Surface, m: &Mat4, digits: i32) -> Surface {
+    let flip = mirrors(m);
+    let points: Vec<Vec3> = s
+        .points
+        .iter()
+        .map(|p| {
+            let p = m.apply(*p);
+            Vec3::new(finite(p.x), finite(p.y), finite(p.z))
+        })
+        .collect();
+    let digits = simplify::digits(simplify::extent(&points), digits);
+    Surface::new(points, s.triangles.iter().map(|[a, b, c]| if flip { [*a, *c, *b] } else { [*a, *b, *c] }).collect()).rounded(digits)
+}
+
+/// The mesh of one object by itself, in the world.
+pub(crate) fn lone(m: &Model3d, unit: f64) -> Surface {
+    let own = match &m.shape {
+        Shape3d::Mesh { mesh } if mesh_is_sound(mesh) && !mesh.triangles.is_empty() => surface(mesh),
+        _ => surface(&rough_box(&m.shape, unit)),
+    };
+    in_world(&own, &m.placement, precision(MeshDetail::Full))
+}
+
+/// The faces to write for a surface.
+pub(crate) fn world_mesh(s: &Surface) -> WorldMesh {
+    WorldMesh { points: s.points.clone(), faces: simplify::faces(s) }
+}
+
+/// Marks a mesh as the contents of a block of repeated objects.
+pub(crate) fn inside_xdata() -> Vec<Tag> {
+    vec![Tag::s(1001, APP), Tag::s(1000, SHOWN)]
+}
+
+/// Whether a block of the file has only the meshes of repeated objects.
+pub(crate) fn is_shown_block(name: &str) -> bool {
+    name.get(..BLOCK_PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(BLOCK_PREFIX))
+}
+
+/// Whether an INSERT record may be one of a repeated object, and where it stands.
+pub(crate) fn stand_of(tags: &[Tag]) -> Mat4 {
+    Stand::read(tags).matrix()
+}
+
+/// The blocks of repeated objects and where the references that lost their definition stand.
+#[derive(Default)]
+pub(crate) struct Repeated {
+    /// By upper-case name.
+    pub blocks: BTreeMap<String, Block>,
+    pub stands: HashMap<Handle, Mat4>,
+}
+
+impl Repeated {
+    /// Turns the references without a definition into meshes and gives back the blocks something
+    /// still refers to. The number of objects turned.
+    pub(crate) fn resolve(self, d: &mut Drawing) -> usize {
+        if self.blocks.is_empty() {
+            return 0;
+        }
+        let mut wanted = std::collections::BTreeSet::new();
+        let mut turned = 0usize;
+        let mut each = |store: &mut EntityStore| {
+            let found: Vec<(Handle, String)> = store
+                .iter()
+                .filter_map(|e| if let EntityKind::Insert(i) = &e.kind { Some((e.handle, i)) } else { None })
+                .filter(|(_, i)| is_shown_block(&i.block))
+                .map(|(h, i)| (h, i.block.to_ascii_uppercase()))
+                .collect();
+            for (h, name) in found {
+                let mesh = self.blocks.get(&name).filter(|b| b.entities.len() == 1).and_then(|b| b.entities.iter().next()).and_then(|e| {
+                    let EntityKind::Model3d(m) = &e.kind else { return None };
+                    matches!(m.shape, Shape3d::Mesh { .. }).then_some(m)
+                });
+                let base = self.blocks.get(&name).map_or(Vec3::ZERO, |b| b.base);
+                let place = self.stands.get(&h).map(|at| {
+                    let back = Mat4 { m: [[1.0, 0.0, 0.0, -base.x], [0.0, 1.0, 0.0, -base.y], [0.0, 0.0, 1.0, -base.z], [0.0, 0.0, 0.0, 1.0]] };
+                    at.mul(&back)
+                });
+                let whole = |i: &Insert| i.attribs.is_empty() && i.cols <= 1 && i.rows <= 1;
+                let new =
+                    mesh.zip(place).map(|(m, p)| Model3d { placement: p.mul(&m.placement), ..m.as_ref().clone() }).filter(|m| placed(&m.placement));
+                let mut done = false;
+                store.modify(h, |e| {
+                    if let (Some(new), EntityKind::Insert(i)) = (new, &e.kind)
+                        && whole(i)
+                    {
+                        e.kind = EntityKind::Model3d(Box::new(new));
+                        e.common.extrusion = Vec3::Z;
+                        done = true;
+                    }
+                });
+                if done {
+                    turned = turned.saturating_add(1);
+                } else {
+                    wanted.insert(name);
+                }
+            }
+        };
+        each(&mut d.model);
+        d.layouts.iter_mut().for_each(|l| each(&mut l.entities));
+        for b in d.blocks.values_mut() {
+            if b.entities.iter().any(|e| matches!(&e.kind, EntityKind::Insert(i) if is_shown_block(&i.block))) {
+                each(&mut std::sync::Arc::make_mut(b).entities);
+            }
+        }
+        for (name, b) in self.blocks {
+            if wanted.contains(&name) {
+                d.blocks.insert(b.name.clone(), std::sync::Arc::new(b));
+            }
+        }
+        turned
     }
 }
 
@@ -336,7 +854,9 @@ fn extent(s: &Shape3d, unit: f64, level: usize) -> Option<(Vec3, Vec3)> {
         }
         Shape3d::Sweep { profile, path, .. } => along(path, reach(profile)),
         Shape3d::Loft { sections, .. } => around(sections.iter().flat_map(|c| c.outline.iter().map(|v| c.placement.apply(v.p.to3(0.0))))),
-        Shape3d::Mesh { .. } => None,
+        Shape3d::Mesh { mesh } => {
+            around(mesh.points.iter().map(|[x, y, z]| Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z))).filter(|p| p.is_finite()))
+        }
         Shape3d::Boolean { base, .. } if level < MAX_SHAPE_DEPTH => {
             let Placed3d { shape, placement } = base.as_ref();
             moved_box(placement, extent(shape, unit, level + 1)?)
@@ -383,10 +903,10 @@ pub(crate) fn mesh_tags(m: &WorldMesh) -> Vec<Tag> {
     for p in &m.points {
         t.extend([Tag::f(10, p.x), Tag::f(20, p.y), Tag::f(30, p.z)]);
     }
-    t.push(Tag::i(93, n(m.triangles.len() * 4)));
-    for f in &m.triangles {
-        t.push(Tag::i(90, 3));
-        t.extend(f.iter().map(|i| Tag::i(90, i64::from(*i))));
+    t.push(Tag::i(93, n(m.faces.iter().map(|f| f.1 + 1).sum())));
+    for (f, corners) in &m.faces {
+        t.push(Tag::i(90, n(*corners)));
+        t.extend(f.iter().take(*corners).map(|i| Tag::i(90, i64::from(*i))));
     }
     t.extend([Tag::i(94, 0), Tag::i(95, 0), Tag::i(90, 0)]);
     t
@@ -394,24 +914,25 @@ pub(crate) fn mesh_tags(m: &WorldMesh) -> Vec<Tag> {
 
 /// The mesh in pieces a polyface mesh can number.
 pub(crate) fn polyface_parts(m: WorldMesh) -> Vec<WorldMesh> {
-    if m.points.len() <= MAX_POLYFACE && m.triangles.len() <= MAX_POLYFACE {
+    if m.points.len() <= MAX_POLYFACE && m.faces.len() <= MAX_POLYFACE {
         return vec![m];
     }
+    let empty = || WorldMesh { points: Vec::new(), faces: Vec::new() };
     let mut out = Vec::new();
-    let mut part = WorldMesh { points: Vec::new(), triangles: Vec::new() };
+    let mut part = empty();
     let mut seen: HashMap<u32, u32> = HashMap::new();
-    for t in &m.triangles {
-        if part.points.len() + 3 > MAX_POLYFACE || part.triangles.len() >= MAX_POLYFACE {
-            out.push(std::mem::replace(&mut part, WorldMesh { points: Vec::new(), triangles: Vec::new() }));
+    for (f, corners) in &m.faces {
+        if part.points.len() + 4 > MAX_POLYFACE || part.faces.len() >= MAX_POLYFACE {
+            out.push(std::mem::replace(&mut part, empty()));
             seen.clear();
         }
-        let f = t.map(|i| {
+        let f = f.map(|i| {
             *seen.entry(i).or_insert_with(|| {
                 part.points.push(usize::try_from(i).ok().and_then(|i| m.points.get(i)).copied().unwrap_or(Vec3::ZERO));
                 u32::try_from(part.points.len() - 1).unwrap_or(0)
             })
         });
-        part.triangles.push(f);
+        part.faces.push((f, *corners));
     }
     out.push(part);
     out

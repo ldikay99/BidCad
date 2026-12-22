@@ -6,7 +6,8 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use bidcad_doc::{Category3d, LightKind, Model3d, Shape3d};
 use bidcad_geom::{Mat4, Vec3};
-use bidcad_io::model3d::{GlbOptions, ImportOptions, UpAxis, read_3d, read_gltf, write_glb};
+use bidcad_io::MeshDetail;
+use bidcad_io::model3d::{BakedTextures, GlbOptions, Image, ImportOptions, UpAxis, read_3d, read_gltf, write_glb, write_glb_with};
 use bidcad_scene::Scene;
 use serde_json::{Value, json};
 
@@ -67,10 +68,16 @@ fn strict(glb: &[u8]) -> (Value, Vec<u8>) {
         };
         let from = u(&v["byteOffset"]) + a.get("byteOffset").map_or(0, u);
         let count = u(&a["count"]);
+        let size = if u(&a["componentType"]) == 5123 { 2 } else { 4 };
         assert!(
-            count > 0 && from.is_multiple_of(4) && from + count * width * 4 <= u(&v["byteOffset"]) + u(&v["byteLength"]),
+            count > 0 && from.is_multiple_of(size) && from + count * width * size <= u(&v["byteOffset"]) + u(&v["byteLength"]),
             "accessor {i} leaves its view"
         );
+        if size == 2 {
+            assert_eq!((width, u(&v["target"])), (1, 34963));
+            let two = bin[from..from + count * 2].as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b));
+            return two.inspect(|i| assert!(*i < u16::MAX, "a primitive restart")).map(f32::from).collect();
+        }
         let four = bin[from..from + count * width * 4].as_chunks::<4>().0.iter().copied();
         if width == 1 {
             assert_eq!((u(&a["componentType"]), u(&v["target"])), (5125, 34963));
@@ -150,7 +157,12 @@ fn strict(glb: &[u8]) -> (Value, Vec<u8>) {
     assert!(tex.iter().all(|t| u(&t["source"]) < images.len()));
     for i in images {
         let v = &views[u(&i["bufferView"])];
-        assert_eq!((i["mimeType"].as_str(), &bin[u(&v["byteOffset"])..][..4]), (Some("image/png"), b"\x89PNG".as_slice()));
+        let start = &bin[u(&v["byteOffset"])..][..4];
+        match i["mimeType"].as_str() {
+            Some("image/png") => assert_eq!(start, b"\x89PNG"),
+            Some("image/jpeg") => assert_eq!(start, b"\xFF\xD8\xFF\xE0"),
+            m => panic!("{m:?}"),
+        }
         assert!(v.get("target").is_none());
     }
     (doc, bin)
@@ -190,8 +202,8 @@ fn a_scene_is_a_valid_glb_with_shared_meshes_and_a_hierarchy() {
         json!({"bidcad_handle": "13", "bidcad_layer": "A-FURN", "bidcad_category": "furniture", "bidcad_info": {"mark": "S-1"}})
     );
     assert_eq!(list(&doc["meshes"][u(&nodes[node("Stool")]["mesh"])], "primitives").len(), 2);
-    // One picture of each kind for the only material with a pattern.
-    assert_eq!((list(&doc, "images").len(), doc["samplers"][0]["wrapS"].as_u64()), (3, Some(10497)));
+    // Colour and roughness for the only material with a pattern; its relief is flat.
+    assert_eq!((list(&doc, "images").len(), doc["samplers"][0]["wrapS"].as_u64()), (2, Some(10497)));
     let m = &doc["materials"];
     assert_eq!(m[0].pointer("/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale"), Some(&json!([2.0, 2.0])));
     assert_eq!(m[4]["extensions"]["KHR_materials_transmission"]["transmissionFactor"], 1.0);
@@ -211,11 +223,14 @@ fn lights_are_photometric_and_cameras_vertical() {
     let pi = std::f64::consts::PI;
     // 683 lm per watt over the sphere; a flat panel sends a π-th of its flux ahead; the sun in lux.
     close(&l[0]["intensity"], 15.0 * 683.0 / (4.0 * pi));
-    close(&l[1]["intensity"], 40.0 * 683.0 / (4.0 * pi));
+    // All the light of a spot goes into its cone, fading from 0.3 to 0.5 radians.
+    let share = (1.0 - (0.3f64.cos() + 0.5f64.cos()) / 2.0) / 2.0;
+    close(&l[1]["intensity"], 40.0 * 683.0 / (4.0 * pi * share));
     close(&l[1]["spot"]["outerConeAngle"], 0.5);
     close(&l[1]["spot"]["innerConeAngle"], 0.3);
     close(&l[2]["intensity"], 30.0 * 683.0 / pi);
-    close(&l[3]["intensity"], 4.0 * 683.0);
+    let sun = l[3]["intensity"].as_f64().unwrap() / 683.0;
+    assert!((3.0..4.5).contains(&sun), "{sun}");
     let nodes = list(&doc, "nodes");
     let area = nodes.iter().find(|n| n["name"] == "Ceiling").unwrap();
     assert_eq!((&area["extras"]["bidcad_light"]["kind"], &area["extras"]["bidcad_light"]["size"]), (&json!("area"), &json!([1.2, 0.6])));
@@ -264,7 +279,8 @@ fn same(a: &[[Vec3; 3]], b: &[[Vec3; 3]], unit: f64) {
 #[test]
 fn a_glb_read_back_is_the_same_model() {
     let s = scene();
-    let bytes = write_glb(&s, &GlbOptions { name: "House", textures: Some(&textures), info: None, sun: true, ground: true }).unwrap();
+    let o = GlbOptions { name: "House", textures: Some(&textures), info: None, sun: true, ground: true };
+    let bytes = write_glb_with(&s, &o, MeshDetail::Full).unwrap();
     for unit in [1.0, 0.001, 0.3048] {
         let got = read_3d(&bytes, "house.glb", None, &ImportOptions { drawing_unit: unit, ..ImportOptions::default() }).unwrap();
         assert!(got.notes.is_empty(), "{:?}", got.notes);
@@ -525,4 +541,107 @@ fn hostile_bytes_never_panic() {
     }
     assert!(read_gltf(foreign().to_string().as_bytes(), &ImportOptions { drawing_unit: 0.0, ..ImportOptions::default() }).is_err());
     assert!(read_3d(b"abcdef", "x.3ds", None, &metres()).unwrap_err().to_string().contains(".3ds"));
+}
+
+/// Reduced meshes keep their shape, normals, parts and texture coordinates.
+#[test]
+fn light_meshes_look_like_the_original() {
+    let mut s = scene();
+    let o = GlbOptions { name: "House", textures: Some(&textures), ..GlbOptions::default() };
+    let size = |s: &Scene, detail| write_glb_with(s, &o, detail).unwrap().len();
+    // A ball with texture coordinates in two materials, the lower half of the first one.
+    let n = 96u32;
+    let mut ball = bidcad_scene::SceneMesh::default();
+    for j in 0..=n {
+        for i in 0..=2 * n {
+            let (a, b) = (i as f32 / n as f32 * std::f32::consts::PI, j as f32 / n as f32 * std::f32::consts::PI);
+            let v = [b.sin() * a.cos(), b.sin() * a.sin(), -b.cos()];
+            ball.positions.push(v.map(|c| c * 0.4));
+            ball.normals.push(v);
+            // Seen from above.
+            ball.uvs.push([v[0] * 0.4, v[1] * 0.4]);
+        }
+    }
+    for (j, i) in (0..n).flat_map(|j| (0..2 * n).map(move |i| (j, i))) {
+        let a = j * (2 * n + 1) + i;
+        ball.indices.extend([a, a + 1, a + 2 * n + 2, a, a + 2 * n + 2, a + 2 * n + 1]);
+    }
+    let half = ball.indices.len() as u32 / 2;
+    let part = |start, material| bidcad_scene::MeshPart { name: String::new(), start, count: half, material };
+    ball.parts = vec![part(0, 0), part(half, 1)];
+    s.meshes[3] = std::sync::Arc::new(ball);
+    let (full, light) = (size(&s, MeshDetail::Full), size(&s, MeshDetail::Light));
+    assert!(light * 3 < full, "{light} of {full}");
+    let bytes = write_glb(&s, &o).unwrap();
+    let (doc, bin) = strict(&bytes);
+    let ball = list(&doc, "nodes").iter().find(|n| n["name"] == "Ball").unwrap();
+    let parts = list(&doc["meshes"][u(&ball["mesh"])], "primitives");
+    assert_eq!(parts.iter().map(|p| u(&p["material"])).collect::<Vec<_>>(), [0, 1]);
+    let read = |a: &Value, width: usize| -> Vec<Vec<f64>> {
+        let a = &doc["accessors"][u(a)];
+        let from = u(&doc["bufferViews"][u(&a["bufferView"])]["byteOffset"]);
+        let four = bin[from..from + u(&a["count"]) * width * 4].as_chunks::<4>().0;
+        four.chunks(width).map(|c| c.iter().map(|b| f64::from(f32::from_le_bytes(*b))).collect()).collect()
+    };
+    let a = &parts[0]["attributes"];
+    let (p, n, t) = (read(&a["POSITION"], 3), read(&a["NORMAL"], 3), read(&a["TEXCOORD_0"], 2));
+    for ((p, n), t) in p.iter().zip(&n).zip(&t) {
+        assert!((0..3).all(|k| (p[k] - n[k] * 0.4).abs() < 1e-3), "{p:?} {n:?}");
+        assert!((t[0] - p[0]).abs() < 0.012 && (t[1] + p[1]).abs() < 0.012, "{p:?} {t:?}");
+    }
+    let got = read_gltf(&bytes, &metres()).unwrap();
+    let mut volume = 0.0;
+    for o in got.objects.iter().filter(|o| o.name.starts_with("Ball")) {
+        let c = corners(o);
+        // The border between the materials stays where it was.
+        let z: Vec<f64> = c.iter().flatten().map(|p| p.z - 0.4).collect();
+        let edge = if o.material == "Tiles" { z.iter().copied().fold(f64::MIN, f64::max) } else { z.iter().copied().fold(f64::MAX, f64::min) };
+        assert!(edge.abs() < 2e-3, "{edge}");
+        volume += c.iter().map(|t| t.map(|p| p - Vec3::new(2.6, 1.6, 0.4))).map(|[a, b, c]| a.cross(b).dot(c) / 6.0).sum::<f64>();
+    }
+    assert!((volume / (4.0 / 3.0 * std::f64::consts::PI * 0.064) - 1.0).abs() < 0.015, "{volume}");
+}
+
+/// Images say what they must and no more: few colours as PNG, noise as JPEG, one colour as a
+/// number.
+#[test]
+fn images_take_the_shortest_form() {
+    let s = scene();
+    let noise = |k: u32| {
+        let mut x = k;
+        let mut next = move || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 26) as u8
+        };
+        Image { width: 512, height: 512, rgba: (0..512 * 512).flat_map(|_| [90 + next(), 80 + next(), 70 + next(), 128]).collect() }
+    };
+    let flat = |c: [u8; 4]| Image { width: 512, height: 512, rgba: c.repeat(512 * 512) };
+    let two = Image {
+        width: 512,
+        height: 512,
+        rgba: (0..512 * 512).flat_map(|i| if i % 64 < 3 { [90, 90, 90, 255] } else { [220, 210, 200, 255] }).collect(),
+    };
+    let write = |color: &Image, normal: &Image, surface: &Image| {
+        let bake = |m: &bidcad_doc::Material3d| {
+            (m.name == "Tiles").then(|| BakedTextures {
+                color: Some(color.clone()),
+                normal: Some(normal.clone()),
+                surface: Some(surface.clone()),
+                size: [1.0, 1.0],
+            })
+        };
+        strict(&write_glb(&s, &GlbOptions { textures: Some(&bake), ..GlbOptions::default() }).unwrap()).0
+    };
+    let doc = write(&noise(1), &two, &noise(3));
+    let kinds: Vec<_> = list(&doc, "images").iter().map(|i| i["mimeType"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["image/jpeg", "image/jpeg", "image/png"]);
+    let long = |i: usize| u(&doc["bufferViews"][u(&doc["images"][i]["bufferView"])]["byteLength"]);
+    assert!(long(0) < 200_000 && long(1) < 70_000 && long(2) < 3000, "{} {} {}", long(0), long(1), long(2));
+    let doc = write(&flat([255, 0, 0, 90]), &flat([128, 128, 255, 255]), &flat([255, 51, 255, 255]));
+    assert!(doc.get("images").is_none());
+    let pbr = &doc["materials"][0]["pbrMetallicRoughness"];
+    assert_eq!(pbr["baseColorFactor"], json!([1.0, 0.0, 0.0, 1.0]));
+    assert!((pbr["roughnessFactor"].as_f64().unwrap() - 0.2).abs() < 1e-6 && pbr["metallicFactor"] == 1.0);
+    // Nothing with an image: no texture coordinates either.
+    assert!(list(&doc, "meshes").iter().flat_map(|m| list(m, "primitives")).all(|p| p["attributes"].get("TEXCOORD_0").is_none()));
 }

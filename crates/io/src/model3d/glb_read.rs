@@ -566,7 +566,10 @@ fn light(l: &Light, extras: Option<&Value>, unit: f64) -> Shape3d {
     let sphere = 4.0 * std::f64::consts::PI;
     let (kind, power) = match l.kind.as_str() {
         "directional" => (LightKind::Sun, flux),
-        "spot" => (LightKind::Spot, flux * sphere),
+        "spot" => {
+            let outer = l.spot.outer_cone_angle.clamp(1e-3, std::f64::consts::FRAC_PI_2);
+            (LightKind::Spot, flux * sphere * super::glb::cone_share(l.spot.inner_cone_angle.clamp(0.0, outer), outer))
+        }
         _ => (LightKind::Point, flux * sphere),
     };
     let outer = l.spot.outer_cone_angle.clamp(1e-3, std::f64::consts::FRAC_PI_2);

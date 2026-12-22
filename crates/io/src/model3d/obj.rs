@@ -12,8 +12,8 @@ use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::Scene;
 
 use super::{
-    BakedTextures, ImportOptions, Imported, MAX_IMPORT_OBJECTS, NormalMap, TexturesOf, Triangulator, UpAxis, check_import, clean_material,
-    clean_text, file_stem, import_scale, is_finite, mesh_object, mesh_parts, mirrors, too_many_objects, too_many_triangles, unique_name, vec3,
+    ImportOptions, Imported, MAX_IMPORT_OBJECTS, NormalMap, TexturesOf, Triangulator, UpAxis, check_import, clean_material, clean_text, file_stem,
+    import_scale, is_finite, mesh_object, mesh_parts, mirrors, too_many_objects, too_many_triangles, unique_name, vec3,
 };
 use crate::{IoError, ReadError, Result};
 
@@ -68,10 +68,19 @@ pub fn write_obj(scene: &Scene, opts: &ObjOptions) -> Result<Vec<(String, Vec<u8
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut mtl = String::new();
     let mut sizes: Vec<[f64; 2]> = Vec::new();
-    for (m, name) in scene.materials.iter().zip(&names) {
-        let baked = opts.textures.and_then(|f| f(m));
-        sizes.push(baked.as_ref().map_or([1.0, 1.0], |t| t.size.map(|s| if s.is_finite() && s > 1e-6 { f64::from(s) } else { 1.0 })));
-        write_material(&mut mtl, &clean_material(m.clone()), name, baked.as_ref(), &format!("{stem}_{}", file_stem(name)), &mut files);
+    let mut patterned: Vec<bool> = Vec::new();
+    let jobs: Vec<_> = scene.materials.iter().zip(super::used_materials(scene)).collect();
+    // The images as PNG files, only of materials something is drawn with.
+    let images = crate::parallel::map(&jobs, |(m, used)| {
+        let baked = opts.textures.filter(|_| *used).and_then(|f| f(m))?;
+        let file = |i: &Option<super::Image>| i.as_ref().and_then(super::Image::to_png);
+        Some(([file(&baked.color), file(&baked.normal)], baked.size))
+    });
+    for ((m, name), baked) in scene.materials.iter().zip(&names).zip(images) {
+        let (maps, size) = baked.unwrap_or_default();
+        patterned.push(opts.textures.is_none() || maps.iter().any(Option::is_some));
+        sizes.push(size.map(|s| if s.is_finite() && s > 1e-6 { f64::from(s) } else { 1.0 }));
+        write_material(&mut mtl, &clean_material(m.clone()), name, maps, &format!("{stem}_{}", file_stem(name)), &mut files);
     }
     let mut obj = String::new();
     let _ = writeln!(obj, "mtllib {stem}.mtl");
@@ -92,7 +101,8 @@ pub fn write_obj(scene: &Scene, opts: &ObjOptions) -> Result<Vec<(String, Vec<u8
         let turn = NormalMap::new(&to_file);
         let normals = mesh.normals.len() == mesh.positions.len();
         for v in mesh.normals.iter().filter(|_| normals) {
-            line(&mut obj, "vn", &turn.apply(*v).map(f64::from));
+            // A ten thousandth of a normal is not seen.
+            line(&mut obj, "vn", &turn.apply(*v).map(|c| (f64::from(c) * 1e4).round() / 1e4));
         }
         let uvs = mesh.uvs.len() == mesh.positions.len();
         let flip = mirrors(&n.transform);
@@ -101,27 +111,32 @@ pub fn write_obj(scene: &Scene, opts: &ObjOptions) -> Result<Vec<(String, Vec<u8
             if let Some(m) = material.and_then(|m| names.get(m)) {
                 let _ = writeln!(obj, "usemtl {m}");
             }
-            // Texture coordinates in repeats of this part's pattern.
+            // Texture coordinates in repeats of this part's pattern, where there is one.
+            let uvs = uvs && material.and_then(|m| patterned.get(m)).copied().unwrap_or(true);
+            let mut places: Vec<usize> = Vec::new();
             if uvs {
                 let [su, sv] = material.and_then(|m| sizes.get(m)).copied().unwrap_or([1.0, 1.0]);
-                for t in &mesh.uvs {
-                    line(&mut obj, "vt", &[f64::from(t[0]) / su, f64::from(t[1]) / sv]);
+                places.resize(mesh.uvs.len(), 0);
+                for i in tris.iter().flatten().filter_map(|i| usize::try_from(*i).ok()) {
+                    if let (Some(to), Some(t)) = (places.get_mut(i).filter(|p| **p == 0), mesh.uvs.get(i)) {
+                        line(&mut obj, "vt", &[f64::from(t[0]) / su, f64::from(t[1]) / sv]);
+                        *to = nt;
+                        nt += 1;
+                    }
                 }
             }
+            let place = |i: usize| places.get(i).copied().unwrap_or(1);
             for [a, b, c] in tris {
                 obj.push('f');
                 for i in if flip { [a, c, b] } else { [a, b, c] }.map(|i| usize::try_from(i).unwrap_or(0)) {
                     let _ = match (uvs, normals) {
-                        (true, true) => write!(obj, " {}/{}/{}", nv + i, nt + i, nn + i),
-                        (true, false) => write!(obj, " {}/{}", nv + i, nt + i),
+                        (true, true) => write!(obj, " {}/{}/{}", nv + i, place(i), nn + i),
+                        (true, false) => write!(obj, " {}/{}", nv + i, place(i)),
                         (false, true) => write!(obj, " {}//{}", nv + i, nn + i),
                         (false, false) => write!(obj, " {}", nv + i),
                     };
                 }
                 obj.push('\n');
-            }
-            if uvs {
-                nt += mesh.uvs.len();
             }
         }
         nv += mesh.positions.len();
@@ -134,7 +149,7 @@ pub fn write_obj(scene: &Scene, opts: &ObjOptions) -> Result<Vec<(String, Vec<u8
     Ok(out)
 }
 
-fn write_material(out: &mut String, m: &Material3d, name: &str, baked: Option<&BakedTextures>, image: &str, files: &mut Vec<(String, Vec<u8>)>) {
+fn write_material(out: &mut String, m: &Material3d, name: &str, maps: [Option<Vec<u8>>; 2], image: &str, files: &mut Vec<(String, Vec<u8>)>) {
     let _ = writeln!(out, "newmtl {name}");
     let rgb = |c: [f32; 3]| c.map(f64::from);
     line(out, "Kd", &rgb(m.color));
@@ -156,9 +171,8 @@ fn write_material(out: &mut String, m: &Material3d, name: &str, baked: Option<&B
     if m.emission_strength > 0.0 {
         line(out, "Ke", &rgb(m.emission.map(|c| c * m.emission_strength)));
     }
-    let maps = baked.map(|b| [("map_Kd", "color", b.color.as_ref()), ("norm", "normal", b.normal.as_ref())]);
-    for (key, what, img) in maps.into_iter().flatten() {
-        if let Some(png) = img.and_then(super::Image::to_png) {
+    for ((key, what), png) in [("map_Kd", "color"), ("norm", "normal")].into_iter().zip(maps) {
+        if let Some(png) = png {
             let file = format!("{image}_{what}.png");
             let _ = writeln!(out, "{key} {file}");
             files.push((file, png));

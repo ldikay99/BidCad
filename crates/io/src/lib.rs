@@ -19,6 +19,7 @@ mod dxf_write;
 mod dxf_xref;
 /// 3D interchange: GLB, glTF, OBJ, STL and Blender.
 pub mod model3d;
+mod parallel;
 pub mod pdf;
 pub mod plotter;
 pub mod svg;
@@ -33,7 +34,7 @@ use bidcad_geom::Bounds2;
 /// Plot style table files (`.ctb` / `.stb`, compressed or as text, and BidCad's own JSON).
 pub use bidcad_doc::plotstyle_file;
 pub use bidcad_dxf::Version;
-pub use dxf_model3d::MeshOf;
+pub use dxf_model3d::{MeshDetail, MeshOf};
 pub use dxf_read::entity_from_groups;
 pub use dxf_write::entity_groups;
 pub use pdf::{PdfOptions, pdf, plot};
@@ -222,12 +223,18 @@ pub fn write_with(d: &Drawing, name: &str, opts: &SaveOptions) -> Result<Vec<u8>
 
 /// Like [`write_with`], with the evaluated triangles of 3D objects for the programs that show a
 /// DXF or DWG (BidCad reads their definitions). Without `mesh_of` other programs see imported
-/// meshes as they are and a box in place of everything else.
+/// meshes as they are and a box in place of everything else. Shown in [`MeshDetail::Light`].
 pub fn write_with_meshes(d: &Drawing, name: &str, opts: &SaveOptions, mesh_of: Option<MeshOf>) -> Result<Vec<u8>> {
+    write_with_detail(d, name, opts, MeshDetail::default(), mesh_of)
+}
+
+/// Like [`write_with_meshes`], choosing how much of the 3D objects other programs see. The
+/// file means the same to BidCad in every detail; [`MeshDetail::Boxes`] never calls `mesh_of`.
+pub fn write_with_detail(d: &Drawing, name: &str, opts: &SaveOptions, detail: MeshDetail, mesh_of: Option<MeshOf>) -> Result<Vec<u8>> {
     let version = opts.version.unwrap_or_else(|| save_version(d));
     match ext(name).as_str() {
         "dxf" | "" => {
-            let tags = dxf_write::tags(d, version, mesh_of);
+            let tags = dxf_write::tags(d, version, detail, mesh_of);
             Ok(if opts.binary {
                 bidcad_dxf::write_binary(&tags, version.utf8())
             } else {
@@ -239,7 +246,7 @@ pub fn write_with_meshes(d: &Drawing, name: &str, opts: &SaveOptions, mesh_of: O
         // gradients, so a drawing from an R2000 DXF doesn't lose them by default.
         "dwg" if !opts.binary => {
             let version = opts.version.unwrap_or_else(|| version.max(Version::R2004));
-            bidcad_dwg::dxf_to_dwg_as(dxf_write::dwg_bridge(d, version, mesh_of).as_bytes(), version.code()).map_err(IoError::Format)
+            bidcad_dwg::dxf_to_dwg_as(dxf_write::dwg_bridge(d, version, detail, mesh_of).as_bytes(), version.code()).map_err(IoError::Format)
         }
         e if opts.binary => Err(IoError::Format(format!("binary output is for DXF files, not `{e}`"))),
         _ => write_framed(d, name, None),

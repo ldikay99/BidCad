@@ -11,7 +11,7 @@ use bidcad_dxf::{Tag, Version};
 use bidcad_geom::{Bounds2, Vec2, Vec3};
 
 use crate::dxf_ext::{self, DimVal, K};
-use crate::dxf_model3d::{self, MeshOf};
+use crate::dxf_model3d::{self, MeshDetail, MeshOf, Shown};
 
 struct W {
     t: Vec<Tag>,
@@ -105,7 +105,7 @@ struct OsnapRef {
 
 /// Handles and names the entity writer needs from the rest of the file.
 #[derive(Default)]
-struct Ctx<'a> {
+struct Ctx {
     /// Multiline styles: MLINESTYLE handles and their dictionary.
     mlines: crate::dxf_mline::Plan,
     /// First viewport of each layout that has no paper-space viewport (id 1) → the layout's index;
@@ -134,15 +134,14 @@ struct Ctx<'a> {
     /// The version the file ends up in (the DWG version for a DWG save): it decides which
     /// entity types exist (MULTILEADER from 2007, MESH from 2010).
     target: Version,
-    /// Triangles of 3D objects.
-    mesh_of: Option<MeshOf<'a>>,
+    /// What is shown of the 3D objects, and their definitions too large for xdata. `None` when one
+    /// entity's groups are asked for, without a file around it.
+    models: Option<(dxf_model3d::Display, dxf_model3d::Large)>,
     /// Metres in a drawing unit.
     unit: f64,
-    /// One entity's groups are asked for, without a file around it.
-    alone: bool,
 }
 
-impl Ctx<'_> {
+impl Ctx {
     /// Whether multileaders are written as MULTILEADER (R2007 / AC1021 and later);
     /// older files get LEADER + MTEXT/INSERT.
     fn native_mleader(&self) -> bool {
@@ -1257,10 +1256,34 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
     }
 }
 
-/// A 3D object (`dxf_model3d`): a MESH from 2010, else polyface meshes.
+/// A 3D object (`dxf_model3d`): a MESH from 2010, else polyface meshes; or a reference to the
+/// block with the mesh of an object that comes several times.
 fn model3d(w: &mut W, e: &Entity, m: &Model3d, owner: &str, paper: bool, cx: &Ctx) {
-    let mesh = dxf_model3d::world_mesh(m, cx.mesh_of, cx.unit);
-    let definition = dxf_model3d::definition_xdata(m, e.handle, cx.alone);
+    let shown = cx.models.as_ref().and_then(|(d, _)| d.of(e.handle));
+    let large = cx.models.as_ref().map(|(_, l)| l);
+    if let Some(Shown::Reference(block, at)) = shown {
+        w.s(0, "INSERT");
+        common(w, e, owner, paper, "AcDbBlockReference");
+        w.s(2, block);
+        w.p(10, at.at);
+        w.f(41, at.scale.x);
+        w.f(42, at.scale.y);
+        w.f(43, at.scale.z);
+        w.f(50, at.turn);
+        if at.normal != Vec3::Z {
+            w.p(210, at.normal);
+        }
+        w.xdata(dxf_model3d::definition_xdata(m, e.handle, large, false));
+        return;
+    }
+    let mesh = match shown {
+        Some(Shown::Mesh(s) | Shown::Inside(s)) => dxf_model3d::world_mesh(s),
+        _ => dxf_model3d::world_mesh(&dxf_model3d::lone(m, cx.unit)),
+    };
+    let definition = match shown {
+        Some(Shown::Inside(_)) => dxf_model3d::inside_xdata(),
+        _ => dxf_model3d::definition_xdata(m, e.handle, large, true),
+    };
     if cx.target >= Version::R2010 {
         w.s(0, "MESH");
         common(w, e, owner, paper, "AcDbSubDMesh");
@@ -1280,7 +1303,7 @@ fn model3d(w: &mut W, e: &Entity, m: &Model3d, owner: &str, paper: bool, cx: &Ct
         w.p(10, Vec3::ZERO);
         w.i(70, 64);
         w.i(71, part.points.len() as i64);
-        w.i(72, part.triangles.len() as i64);
+        w.i(72, part.faces.len() as i64);
         w.xdata(first.unwrap_or_else(|| dxf_model3d::part_xdata(e.handle)));
         let vertex = |w: &mut W, subclasses: &[&str], at: Vec3, flags: i64| {
             let h = w.h();
@@ -1301,9 +1324,9 @@ fn model3d(w: &mut W, e: &Entity, m: &Model3d, owner: &str, paper: bool, cx: &Ct
         for p in &part.points {
             vertex(w, &["AcDbVertex", "AcDbPolyFaceMeshVertex"], *p, 192);
         }
-        for t in &part.triangles {
+        for (face, corners) in &part.faces {
             vertex(w, &["AcDbFaceRecord"], Vec3::ZERO, 128);
-            for (code, i) in (71..).zip(t) {
+            for (code, i) in (71..).zip(face).take(*corners) {
                 w.i(code, i64::from(*i) + 1);
             }
         }
@@ -1788,19 +1811,19 @@ fn record_head(w: &mut W, kind: &str, owner: &str, subclass: &str) -> String {
 /// Write a drawing as ASCII DXF.
 /// The drawing as R2000 ASCII DXF.
 pub fn write(d: &Drawing) -> String {
-    bidcad_dxf::write_ascii(&tags(d, Version::R2000, None))
+    bidcad_dxf::write_ascii(&tags(d, Version::R2000, MeshDetail::default(), None))
 }
 
 /// The drawing's DXF tags, declaring `version` in `$ACADVER`. `mesh_of` gives the triangles of
-/// 3D objects.
-pub fn tags(d: &Drawing, version: Version, mesh_of: Option<MeshOf>) -> Vec<Tag> {
-    tags_for(d, version, version, mesh_of)
+/// 3D objects, shown in `detail`.
+pub fn tags(d: &Drawing, version: Version, detail: MeshDetail, mesh_of: Option<MeshOf>) -> Vec<Tag> {
+    tags_for(d, version, version, detail, mesh_of)
 }
 
 /// The R2000 DXF the DWG bridge converts to a `dwg` version DWG: its entity types are the DWG
 /// version's (MULTILEADER from 2007).
-pub(crate) fn dwg_bridge(d: &Drawing, dwg: Version, mesh_of: Option<MeshOf>) -> String {
-    let mut tags = tags_for(d, Version::R2000, dwg, mesh_of);
+pub(crate) fn dwg_bridge(d: &Drawing, dwg: Version, detail: MeshDetail, mesh_of: Option<MeshOf>) -> String {
+    let mut tags = tags_for(d, Version::R2000, dwg, detail, mesh_of);
     bridge_markers(&mut tags);
     bidcad_dxf::write_ascii(&tags)
 }
@@ -1819,7 +1842,7 @@ fn bridge_markers(tags: &mut [Tag]) {
 
 /// The drawing's DXF tags, declaring `version` in `$ACADVER`, with what `target` (the version the
 /// file ends up in: `version`, or the DWG version the bridge writes) has.
-fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<MeshOf>) -> Vec<Tag> {
+fn tags_for(d: &Drawing, version: Version, target: Version, detail: MeshDetail, mesh_of: Option<MeshOf>) -> Vec<Tag> {
     // An in-place block edit in progress is not written: the drawing as before it.
     let committed = d.committed();
     let d: &Drawing = &committed;
@@ -1853,7 +1876,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
         .collect();
     user_blocks.iter_mut().for_each(|b| b.1 = format!("{:X}", 0));
     let user_blocks: Vec<(String, String, &Block)> = user_blocks.into_iter().map(|(n, _, b)| (n, w.h(), b)).collect();
-    let mut cx = Ctx { paper_views: paper_views(d), target, mesh_of, unit: dxf_model3d::unit_metres(d), ..Ctx::default() };
+    let mut cx = Ctx { paper_views: paper_views(d), target, unit: dxf_model3d::unit_metres(d), ..Ctx::default() };
     cx.block_records = user_blocks.iter().map(|(n, h, _)| (n.to_ascii_uppercase(), h.clone())).collect();
     // Dimension blocks.
     let mut dim_defs: Vec<(String, String, Vec<Entity>)> = Vec::new(); // filled below
@@ -1960,6 +1983,9 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
             table_defs.push((name, brh, table_block_entities(d, t, &e.common.layer)));
         }
     }
+    // Meshes of 3D objects, those of repeated ones in blocks.
+    let shown = dxf_model3d::Display::new(&every, mesh_of, detail, cx.unit, target >= Version::R2010, &mut || w.h(), &|name| d.block(name).is_some());
+    cx.models = Some((shown, dxf_model3d::Large::new(&every)));
     // Image definitions (IMAGEDEF objects) of raster images anywhere in the drawing.
     cx.images = crate::dxf_image::plan(every.iter().copied(), || w.h());
     cx.mlines = crate::dxf_mline::plan(d, every.iter().copied(), || w.h());
@@ -2011,7 +2037,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
         xrecords.push((dxf_model3d::SCENE_KEY, w.h(), chunks));
     }
     // Definitions of 3D objects too large for xdata: keys (3) and text (1) in one record.
-    let models = dxf_model3d::stored(&every);
+    let models = cx.models.as_ref().and_then(|(_, l)| l.record());
     if models.is_some() {
         xrecords.push((dxf_model3d::MODELS_KEY, w.h(), Vec::new()));
     }
@@ -2352,7 +2378,10 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
     }
     w.s(0, "ENDTAB");
     // BLOCK_RECORD
-    let th = table_head(&mut w, "BLOCK_RECORD", 1 + ps_brs.len() + user_blocks.len() + dim_defs.len() + arrow_defs.len() + table_defs.len());
+    let no_defs = Vec::new();
+    let model_defs: &Vec<(String, String, Vec<Entity>)> = cx.models.as_ref().map_or(&no_defs, |(d, _)| &d.blocks);
+    let generated = dim_defs.len() + arrow_defs.len() + table_defs.len() + model_defs.len();
+    let th = table_head(&mut w, "BLOCK_RECORD", 1 + ps_brs.len() + user_blocks.len() + generated);
     let br_rec = |w: &mut W, h: &str, name: &str, layout: Option<&str>, blk: Option<&Block>| {
         w.s(0, "BLOCK_RECORD");
         w.s(5, h);
@@ -2378,7 +2407,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
     for (n, h, b) in &user_blocks {
         br_rec(&mut w, h, n, None, Some(b));
     }
-    for (n, h, _) in dim_defs.iter().chain(&arrow_defs).chain(&table_defs) {
+    for (n, h, _) in dim_defs.iter().chain(&arrow_defs).chain(&table_defs).chain(model_defs) {
         br_rec(&mut w, h, n, None, None);
     }
     w.s(0, "ENDTAB");
@@ -2441,7 +2470,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
     for (n, h, ents) in &dim_defs {
         block(&mut w, n, "", h, Vec3::ZERO, 1, &mut ents.iter(), false);
     }
-    for (n, h, ents) in &arrow_defs {
+    for (n, h, ents) in arrow_defs.iter().chain(model_defs) {
         block(&mut w, n, "", h, Vec3::ZERO, 0, &mut ents.iter(), false);
     }
     for (n, h, ents) in &table_defs {
@@ -2601,7 +2630,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<Mesh
             w.s(1, c.clone());
         }
         if *key == dxf_model3d::MODELS_KEY {
-            w.t.extend(models.iter().flatten().cloned());
+            w.t.extend(models.into_iter().flatten().cloned());
         }
     }
     scale_list(&mut w, &scales, &scale_dict, &root_dict);
@@ -2922,7 +2951,7 @@ pub fn entity_groups(d: &Drawing, e: &Entity) -> (String, Vec<Tag>) {
         layers: HashMap::new(),
         reactors: HashMap::new(),
     };
-    let cx = Ctx { target: Version::R2018, unit: dxf_model3d::unit_metres(d), alone: true, ..Ctx::default() };
+    let cx = Ctx { target: Version::R2018, unit: dxf_model3d::unit_metres(d), ..Ctx::default() };
     let paper = d.space_of(e.handle).is_some_and(|s| !matches!(s, bidcad_doc::Space::Model));
     entity(&mut w, d, e, "0", paper, &cx);
     let mut tags = w.t.into_iter();

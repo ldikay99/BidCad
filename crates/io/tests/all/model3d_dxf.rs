@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bidcad_color::{Color, Rgb};
 use bidcad_doc::*;
 use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3};
-use bidcad_io::{SaveOptions, Version, read, read_dxf, write_with, write_with_meshes};
+use bidcad_io::{MeshDetail, SaveOptions, Version, read, read_dxf, write_with, write_with_detail, write_with_meshes};
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -199,14 +199,14 @@ fn every_shape_comes_back_exactly_at_every_version() {
 /// the 16-bit indices of a polyface mesh to more polylines.
 #[test]
 fn large_definitions_come_back_exactly() {
-    let mut d = drawing(vec![Shape3d::Mesh { mesh: Arc::new(sheet(30)) }, Shape3d::Mesh { mesh: Arc::new(sheet(130)) }]);
+    let mut d = drawing(vec![Shape3d::Mesh { mesh: Arc::new(sheet(30)) }, Shape3d::Mesh { mesh: Arc::new(sheet(190)) }]);
     d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: v(1.0, 1.0, 0.0) })).unwrap();
     let before = models(&d);
     for version in [Version::R2000, Version::R2018] {
-        let bytes = save(&d, version, version == Version::R2018);
-        // 130×130×2 triangles at each of two places, 32 000 per polyface mesh.
+        let bytes = save_detail(&d, version, version == Version::R2018, MeshDetail::Full);
+        // Each mesh once, for three and two objects; 190×190 flat quads, 32 000 per polyface mesh.
         if version == Version::R2000 {
-            assert_eq!(records(&bytes, "POLYLINE"), 3 + 2 * 2);
+            assert_eq!((records(&bytes, "POLYLINE"), records(&bytes, "INSERT")), (1 + 2, 3 + 2));
         }
         let tags = bidcad_dxf::parse(&bytes).unwrap();
         let mut size = 0usize;
@@ -430,5 +430,286 @@ fn dwg_keeps_3d_objects() {
         for ((_, a), (_, b)) in a.iter().zip(&b) {
             assert_eq!(a, b, "{version}");
         }
+    }
+}
+
+/// A ball of `n` by `2n` faces: what evaluating a rounded component gives.
+fn ball(n: u32, r: f64) -> MeshData3d {
+    let mut m = MeshData3d::default();
+    let turn = |i: u32| (f64::from(i) / f64::from(n) * std::f64::consts::PI).sin_cos();
+    for j in 0..=n {
+        let (s, c) = turn(j);
+        m.points.extend((0..2 * n).map(|i| [(s * turn(i).1 * r) as f32, (s * turn(i).0 * r) as f32, (r - c * r) as f32]));
+    }
+    for (j, i) in (0..n).flat_map(|j| (0..2 * n).map(move |i| (j, i))) {
+        let (a, b) = (j * 2 * n + i, j * 2 * n + (i + 1) % (2 * n));
+        m.triangles.extend([[a, b, b + 2 * n], [a, b + 2 * n, a + 2 * n]]);
+    }
+    m
+}
+
+/// A furnished house: 200 components of 12 kinds, turned and mirrored about, on two layers and in
+/// groups.
+fn house() -> Drawing {
+    let mut d = Drawing::new_metric();
+    d.layers.push(Layer { name: "A-WALL-3D".into(), ..Layer::default() });
+    let mut handles = Vec::new();
+    for i in 0..200usize {
+        let kind = format!("chair.{}", i % 12);
+        let mut m = model(i, Shape3d::Component { id: kind, params: BTreeMap::from([("w".into(), 400.0 + (i % 12) as f64)]) });
+        m.category = [Category3d::Furniture, Category3d::Vegetation, Category3d::Lighting, Category3d::Appliance][i % 12 % 4];
+        if i % 5 == 0 {
+            m.placement = m.placement.mul(&Mat4 { m: [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] });
+        }
+        if i % 7 == 0 {
+            // Lying on its side.
+            m.placement = m.placement.mul(&Mat4 { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]] });
+        }
+        let common = if i % 2 == 0 { common_of() } else { Common { visible: i % 3 != 0, ..Common::default() } };
+        handles.push(d.add(&Space::Model, common, EntityKind::Model3d(Box::new(m))).unwrap());
+    }
+    d.groups.push(Group { name: "DINING".into(), description: String::new(), selectable: true, members: handles[10..20].to_vec() });
+    d
+}
+
+fn balls(m: &Model3d) -> Option<MeshData3d> {
+    match &m.shape {
+        Shape3d::Component { params, .. } => Some(ball(24, params.get("w")? / 2.0)),
+        _ => None,
+    }
+}
+
+fn save_detail(d: &Drawing, version: Version, binary: bool, detail: MeshDetail) -> Vec<u8> {
+    write_with_detail(d, "x.dxf", &SaveOptions { version: Some(version), binary }, detail, Some(&balls)).unwrap()
+}
+
+/// Changes an ASCII file as another program would, tag by tag.
+fn changed(bytes: &[u8], mut f: impl FnMut(&str, &mut Vec<bidcad_dxf::Tag>)) -> Vec<u8> {
+    let tags = bidcad_dxf::parse(bytes).unwrap();
+    let mut out: Vec<bidcad_dxf::Tag> = Vec::new();
+    let mut one: Vec<bidcad_dxf::Tag> = Vec::new();
+    for t in tags.into_iter().chain([bidcad_dxf::Tag::s(0, "")]) {
+        if t.code == 0 && !one.is_empty() {
+            let kind = one[0].str().to_string();
+            f(&kind, &mut one);
+            out.append(&mut one);
+        }
+        one.push(t);
+    }
+    bidcad_dxf::write_ascii_as(&out, true).into_bytes()
+}
+
+#[test]
+fn repeated_objects_are_written_once_and_come_back_exactly() {
+    let d = house();
+    let before = models(&d);
+    let ids = |d: &Drawing| d.model.iter().map(|e| e.handle).collect::<Vec<_>>();
+    for version in [Version::R2000, Version::R2004, Version::R2007, Version::R2010, Version::R2013, Version::R2018] {
+        for (detail, limit) in [
+            (MeshDetail::Boxes, if version < Version::R2010 { 720_000 } else { 400_000 }),
+            (MeshDetail::Light, if version < Version::R2010 { 1_600_000 } else { 800_000 }),
+            (MeshDetail::Full, 8_000_000),
+        ] {
+            for binary in [false, true] {
+                let what = format!("{version} {detail:?} binary={binary}");
+                let bytes = save_detail(&d, version, binary, detail);
+                assert!(bytes.len() < limit, "{what}: {} bytes", bytes.len());
+                assert_eq!(records(&bytes, "INSERT"), if detail == MeshDetail::Boxes { 0 } else { 200 }, "{what}");
+                let back = read(&bytes, "x.dxf").unwrap();
+                assert!(models(&back) == before, "{what}");
+                assert_eq!((ids(&back), &back.groups, back.blocks.len()), (ids(&d), &d.groups, d.blocks.len()), "{what}");
+                assert!(back.skipped_records.is_empty() && back.read_notes.is_empty(), "{what}: {:?}", back.read_notes);
+                assert!(
+                    save_detail(&back, version, binary, detail) == save_detail(&read(&bytes, "x.dxf").unwrap(), version, binary, detail),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn boxes_never_ask_for_the_triangles() {
+    let asked = |_: &Model3d| -> Option<MeshData3d> { panic!("evaluated") };
+    let d = house();
+    let o = SaveOptions { version: None, binary: false };
+    let bytes = write_with_detail(&d, "x.dxf", &o, MeshDetail::Boxes, Some(&asked)).unwrap();
+    assert!(models(&read(&bytes, "x.dxf").unwrap()) == models(&d));
+}
+
+/// Another program moves, turns and mirrors a block reference by its own fields.
+#[test]
+fn a_repeated_object_moved_elsewhere_is_where_it_was_put() {
+    let d = house();
+    let before = models(&d);
+    for version in [Version::R2000, Version::R2018] {
+        let moved = changed(&save_detail(&d, version, false, MeshDetail::Light), |kind, t| {
+            if kind == "INSERT" {
+                for t in t.iter_mut().filter(|t| t.code < 1000) {
+                    match t.code {
+                        10 => *t = bidcad_dxf::Tag::f(10, t.f64() + 5000.0),
+                        41 => *t = bidcad_dxf::Tag::f(41, t.f64() * 2.0),
+                        _ => {}
+                    }
+                }
+            }
+        });
+        let back = models(&read_dxf(&moved).unwrap());
+        for (i, ((_, a), (_, b))) in back.iter().zip(&before).enumerate() {
+            assert_eq!((&a.shape, &a.name, &a.info), (&b.shape, &b.name, &b.info));
+            if i % 7 == 0 {
+                // Its own plane is another one: only that it moved is certain here.
+                assert!((a.origin() - b.origin()).len() > 4999.0);
+                continue;
+            }
+            assert!((a.origin() - b.origin() - v(5000.0, 0.0, 0.0)).len() < 1e-6, "{i}");
+            let wide = |m: &Model3d, p: Vec3| (m.placement.apply(p) - m.origin()).len();
+            assert!((wide(a, v(1.0, 0.0, 0.0)) - 2.0).abs() < 1e-9 && (wide(a, v(0.0, 1.0, 0.0)) - 1.0).abs() < 1e-9, "{i}");
+        }
+        assert_eq!(back.len(), 200);
+    }
+}
+
+/// Another program keeps only what it knows: the objects are plain meshes that share triangles.
+#[test]
+fn a_repeated_object_without_its_definition_is_a_mesh() {
+    let d = house();
+    for version in [Version::R2000, Version::R2018] {
+        let bytes = changed(&save_detail(&d, version, false, MeshDetail::Light), |_, t| {
+            if let Some(i) = t.iter().position(|t| t.code == 1001) {
+                t.truncate(i);
+            }
+        });
+        let back = read_dxf(&bytes).unwrap();
+        assert_eq!(back.blocks.len(), d.blocks.len());
+        assert_eq!(back.read_notes, ["200 3D objects lost their definition in another program: they were read as plain meshes."]);
+        let mut shared = std::collections::HashSet::new();
+        for ((e, (c, m)), (o, old)) in back.model.iter().zip(models(&back)).zip(models(&d)) {
+            assert_eq!((&c, e.handle), (&o, e.handle));
+            let Shape3d::Mesh { mesh } = &m.shape else { panic!("{m:?}") };
+            shared.insert(Arc::as_ptr(mesh));
+            // The middle of the ball is where it was.
+            let Shape3d::Component { params, .. } = &old.shape else { panic!() };
+            let r = params["w"] / 2.0;
+            let c = old.placement.apply(v(0.0, 0.0, r));
+            for p in &mesh.points {
+                let p = m.placement.apply(v(p[0].into(), p[1].into(), p[2].into()));
+                assert!(((p - c).len() - r).abs() < 0.05, "{version}: {p:?}");
+            }
+        }
+        assert_eq!(shared.len(), 12);
+        // The next save writes them once again.
+        let again = save_detail(&back, version, false, MeshDetail::Light);
+        assert!(again.len() < 3_000_000, "{}", again.len());
+        assert!(models(&read_dxf(&again).unwrap()) == models(&back));
+    }
+}
+
+/// Imported meshes are written once however many copies there are, definition included.
+#[test]
+fn copies_of_a_large_mesh_share_it_in_the_file() {
+    let mesh = Arc::new(sheet(40));
+    let mut d = Drawing::new_metric();
+    for i in 0..20 {
+        d.add(&Space::Model, Common::default(), EntityKind::Model3d(Box::new(model(i, Shape3d::Mesh { mesh: mesh.clone() })))).unwrap();
+    }
+    let one = {
+        let mut d = Drawing::new_metric();
+        d.add(&Space::Model, Common::default(), EntityKind::Model3d(Box::new(model(0, Shape3d::Mesh { mesh })))).unwrap();
+        save(&d, Version::R2018, false).len()
+    };
+    let bytes = save(&d, Version::R2018, false);
+    assert!(bytes.len() < one + 40_000, "{} against {one} for one", bytes.len());
+    let back = read(&bytes, "x.dxf").unwrap();
+    assert!(models(&back) == models(&d));
+    let shared: std::collections::HashSet<_> =
+        models(&back).iter().filter_map(|(_, m)| if let Shape3d::Mesh { mesh } = &m.shape { Some(Arc::as_ptr(mesh)) } else { None }).collect();
+    assert_eq!(shared.len(), 1, "one copy in memory");
+    // A program that drops the record of large definitions leaves the meshes.
+    let lost = changed(&bytes, |kind, t| {
+        if kind == "XRECORD" {
+            t.retain(|t| t.code != 1)
+        }
+    });
+    let lost = read_dxf(&lost).unwrap();
+    assert_eq!(lost.read_notes, ["The definitions of 20 3D objects are damaged: they were read as plain meshes."]);
+    assert!(models(&lost).iter().all(|(_, m)| matches!(&m.shape, Shape3d::Mesh { mesh } if mesh.triangles.len() > 60)));
+}
+
+/// A name of ours in the user's drawing is respected.
+#[test]
+fn blocks_of_the_user_keep_their_names() {
+    let mut d = house();
+    let mut b = Block::new("BIDCAD_3D_1");
+    b.entities.push(Entity {
+        handle: d.new_handle(),
+        common: Common::default(),
+        kind: EntityKind::Line(Line { a: Vec3::ZERO, b: v(1.0, 1.0, 0.0) }),
+    });
+    d.blocks.insert("BIDCAD_3D_1".into(), Arc::new(b));
+    let i = Insert {
+        block: "BIDCAD_3D_1".into(),
+        insert: v(3.0, 4.0, 0.0),
+        scale: v(1.0, 1.0, 1.0),
+        rotation: 0.5,
+        attribs: Vec::new(),
+        cols: 1,
+        rows: 1,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+    };
+    d.add(&Space::Model, Common::default(), EntityKind::Insert(i)).unwrap();
+    let back = read(&save_detail(&d, Version::R2018, false, MeshDetail::Light), "x.dxf").unwrap();
+    assert_eq!((back.blocks.keys().collect::<Vec<_>>(), models(&back)), (d.blocks.keys().collect(), models(&d)));
+    assert_eq!(back.model.iter().last().unwrap().kind, d.model.iter().last().unwrap().kind);
+}
+
+#[test]
+fn hostile_references_to_repeated_meshes_never_panic() {
+    let block =
+        |body: &str| format!("0 SECTION 2 BLOCKS 0 BLOCK 2 BIDCAD_3D_1 70 0 10 1e300 20 0 30 0 {body} 0 ENDBLK 0 ENDSEC 0 SECTION 2 ENTITIES");
+    let tri = "0 MESH 92 3 10 0 20 0 30 0 10 1 20 0 30 0 10 0 20 1 30 0 93 4 90 3 90 0 90 1 90 2";
+    let refs = [
+        "0 INSERT 100 AcDbBlockReference 2 BIDCAD_3D_1",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 bidcad_3d_1 10 1e308 20 nan 30 -1e308 41 1e300 42 0 43 -1e-300 50 1e300",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 BIDCAD_3D_1 210 0 220 0 230 0",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 BIDCAD_3D_1 70 32767 71 32767 44 1 45 1",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 BIDCAD_3D_1 1001 BIDCAD 1000 MODEL3D 1002 { 1000 {} 1002 }",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 BIDCAD_3D_9 1001 BIDCAD 1000 MODEL3DREF 1002 { 1000 10 1000 {} 1002 }",
+        "0 INSERT 5 10 100 AcDbBlockReference 2 BIDCAD_3D_1 66 1 0 ATTRIB 2 A 1 B 0 SEQEND",
+    ];
+    for body in [tri, "", "0 INSERT 2 BIDCAD_3D_1", &format!("{tri} {tri}"), "0 MESH 92 0 93 0 1001 BIDCAD 1000 MODEL3DSHOWN"] {
+        for r in refs {
+            let text = format!("{} {r} 0 ENDSEC 0 EOF", block(body)).split_whitespace().collect::<Vec<_>>().join("\n");
+            let Ok(d) = read_dxf(text.as_bytes()) else { continue };
+            let _ = bidcad_render::build(&d, &Space::Model, &bidcad_render::Options::default());
+            let _ = d.extents(&Space::Model);
+            assert!(models(&d).iter().all(|(_, m)| m.placement.m.iter().flatten().all(|v| v.is_finite())));
+            let _ = save(&d, Version::R2018, false);
+        }
+    }
+    // A whole file cut short anywhere, and with single damaged characters.
+    let text = save_detail(&house(), Version::R2018, false, MeshDetail::Light);
+    for n in 0..120usize {
+        let at = text.len() / 121 * (n + 1);
+        let _ = read_dxf(&text[..at]);
+        let mut bad = text.clone();
+        bad[at] = b'9';
+        if let Ok(d) = read_dxf(&bad) {
+            assert!(models(&d).iter().all(|(_, m)| m.placement.m.iter().flatten().all(|v| v.is_finite())));
+        }
+    }
+}
+
+/// The DWG converter carries the shared blocks and the references with their definitions.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn dwg_keeps_repeated_objects() {
+    let d = house();
+    for version in [Version::R2004, Version::R2010, Version::R2018] {
+        let o = SaveOptions { version: Some(version), binary: false };
+        let bytes = write_with_detail(&d, "x.dwg", &o, MeshDetail::Light, Some(&balls)).unwrap();
+        let back = read(&bytes, "x.dwg").unwrap();
+        assert!(models(&back) == models(&d), "{version}: {} of {}, {:?}", models(&back).len(), models(&d).len(), back.read_notes);
     }
 }
