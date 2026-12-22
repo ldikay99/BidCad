@@ -4,14 +4,16 @@ use bidcad_geom::{Vec2, Vec3};
 use bidcad_mesh::{SweepPath, TriMesh};
 
 use super::body::{Body, Finish, Part, Uv, make, text};
+use super::fittings::Fitting;
 use super::{Res, mat};
 
 /// Thinner than this (metres) it is a cable: it bends freely and has no fittings.
-const CABLE: f64 = 0.0125;
+pub(crate) const CABLE: f64 = 0.0125;
 /// Most fittings of one run.
 const MAX_FITTINGS: usize = 5000;
 
-pub(crate) fn evaluate(path: &[Vec3], size: Vec2, corner: f64, tol: f64) -> Res<Body> {
+/// `joints`: the fittings to other runs that this one carries.
+pub(crate) fn evaluate(path: &[Vec3], size: Vec2, corner: f64, joints: &[Fitting], tol: f64) -> Res<Body> {
     if !(size.is_finite() && size.x > 1e-5 && size.x < 1e4 && size.y >= 0.0 && size.y < 1e4) {
         return Err("The size of the pipe or duct must be a positive number.".into());
     }
@@ -20,7 +22,9 @@ pub(crate) fn evaluate(path: &[Vec3], size: Vec2, corner: f64, tol: f64) -> Res<
     }
     // Small pipes need finer pieces to look round.
     let tol = tol.min(size.x * 0.02).max(1e-6);
-    if size.y > 0.0 { duct(path, size, corner, tol) } else { pipe(path, size.x / 2.0, corner, tol) }
+    let mut b = if size.y > 0.0 { duct(path, size, corner, tol) } else { pipe(path, size.x / 2.0, corner, tol) }?;
+    super::fittings::add(&mut b, joints, tol);
+    Ok(b)
 }
 
 fn pipe(path: &[Vec3], r: f64, corner: f64, tol: f64) -> Res<Body> {
@@ -38,7 +42,7 @@ fn pipe(path: &[Vec3], r: f64, corner: f64, tol: f64) -> Res<Body> {
     }
     let fitting = b.part(Part { crease: 0.9, ..Part::new("fitting", Finish::Object) });
     let sides = bidcad_mesh::circle_segments(r, tol).clamp(12, 48);
-    let (wide, half) = (r * 1.14 + 0.0015, (r * 0.55).clamp(0.004, 0.06));
+    let (wide, half) = super::fittings::rim(r);
     let pieces = legs(path);
     for w in pieces.windows(2).take(MAX_FITTINGS) {
         let [a, c] = w else { continue };
@@ -55,15 +59,15 @@ fn pipe(path: &[Vec3], r: f64, corner: f64, tol: f64) -> Res<Body> {
     Ok(b)
 }
 
-struct Leg {
-    a: Vec3,
-    b: Vec3,
-    d: Vec3,
-    len: f64,
+pub(crate) struct Leg {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub d: Vec3,
+    pub len: f64,
 }
 
 /// Straight pieces of a path; pieces in line are one.
-fn legs(path: &[Vec3]) -> Vec<Leg> {
+pub(crate) fn legs(path: &[Vec3]) -> Vec<Leg> {
     let mut out: Vec<Leg> = Vec::new();
     for w in path.windows(2) {
         let [a, b] = w else { continue };
@@ -88,7 +92,7 @@ fn tangent(a: &Leg, b: &Leg, radius: f64) -> Option<f64> {
 }
 
 /// Axes of a profile across and up, turned along with the path as sweeping does.
-fn frames(legs: &[Leg]) -> Vec<(Vec3, Vec3)> {
+pub(crate) fn frames(legs: &[Leg]) -> Vec<(Vec3, Vec3)> {
     let mut out: Vec<(Vec3, Vec3)> = Vec::with_capacity(legs.len());
     for (i, l) in legs.iter().enumerate() {
         let before = i.checked_sub(1).and_then(|j| Some((legs.get(j)?.d, *out.get(j)?)));
@@ -161,18 +165,18 @@ mod tests {
     #[test]
     fn pipes_have_elbows_and_ducts_flanges() {
         for (size, name) in [(Vec2::new(0.05, 0.0), "fitting"), (Vec2::new(0.4, 0.2), "flange")] {
-            let b = evaluate(&PATH, size, 0.0, 0.002).unwrap();
+            let b = evaluate(&PATH, size, 0.0, &[], 0.002).unwrap();
             assert!(b.solids.iter().all(|s| s.check().is_manifold() && s.volume() > 0.0));
             assert_eq!(b.parts[1].name, name);
             assert!(b.solids.len() >= 5, "{}", b.solids.len());
         }
-        let cable = evaluate(&PATH, Vec2::new(0.008, 0.0), 0.0, 0.002).unwrap();
+        let cable = evaluate(&PATH, Vec2::new(0.008, 0.0), 0.0, &[], 0.002).unwrap();
         assert_eq!(cable.solids.len(), 1);
     }
 
     #[test]
     fn flanges_stand_square_around_the_duct() {
-        let b = evaluate(&PATH, Vec2::new(0.4, 0.2), 0.0, 0.002).unwrap();
+        let b = evaluate(&PATH, Vec2::new(0.4, 0.2), 0.0, &[], 0.002).unwrap();
         // On the vertical leg the width of the duct still lies along x.
         let last = b.solids.last().unwrap().bounds().unwrap();
         let s = last.1 - last.0;
@@ -182,9 +186,9 @@ mod tests {
     #[test]
     fn short_and_wrong_paths_are_handled() {
         let short = [Vec3::ZERO, Vec3::new(0.02, 0.0, 0.0), Vec3::new(0.02, 0.02, 0.0)];
-        assert!(evaluate(&short, Vec2::new(0.03, 0.0), 0.0, 0.002).is_ok());
-        assert!(evaluate(&[Vec3::ZERO], Vec2::new(0.05, 0.0), 0.0, 0.002).is_err());
-        assert!(evaluate(&PATH, Vec2::new(-1.0, 0.0), 0.0, 0.002).is_err());
-        assert!(evaluate(&PATH, Vec2::new(f64::NAN, 0.0), 0.0, 0.002).is_err());
+        assert!(evaluate(&short, Vec2::new(0.03, 0.0), 0.0, &[], 0.002).is_ok());
+        assert!(evaluate(&[Vec3::ZERO], Vec2::new(0.05, 0.0), 0.0, &[], 0.002).is_err());
+        assert!(evaluate(&PATH, Vec2::new(-1.0, 0.0), 0.0, &[], 0.002).is_err());
+        assert!(evaluate(&PATH, Vec2::new(f64::NAN, 0.0), 0.0, &[], 0.002).is_err());
     }
 }

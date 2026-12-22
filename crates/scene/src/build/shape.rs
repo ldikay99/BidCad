@@ -21,6 +21,11 @@ pub(crate) struct Eval<'a> {
     pub gables: Option<&'a [roof::Gable]>,
     /// Direction of the pattern on horizontal faces, when the object says so.
     pub pattern: Option<f64>,
+    /// Fittings between this run and others.
+    pub fittings: &'a [super::fittings::Fitting],
+    /// Finished joinery to share between walls. Without it a wall brings its doors and windows
+    /// as solids, which can be cut and stretched.
+    pub pieces: Option<&'a super::opening::Store>,
 }
 
 /// Most tools of one boolean and most shapes of one definition.
@@ -90,7 +95,7 @@ fn shape_at(shape: &Shape3d, e: &Eval, depth: usize, budget: &mut usize) -> Res<
         Shape3d::Roof { .. } => roof::evaluate(shape, e),
         Shape3d::Stair { .. } => stair::evaluate(shape, e),
         Shape3d::Railing { path, height, glass } => railing::evaluate(&points(path, k)?, size(*height, "height")?, *glass, e.tol),
-        Shape3d::Run { path, size, corner } => run::evaluate(&points(path, k)?, *size * k, corner * k, e.tol),
+        Shape3d::Run { path, size, corner } => run::evaluate(&points(path, k)?, *size * k, corner * k, e.fittings, e.tol),
         Shape3d::Component { id, params } => component(id, params, k),
         Shape3d::Light { .. } | Shape3d::Camera { .. } => {
             if depth == 0 {
@@ -209,7 +214,7 @@ pub(crate) fn built(id: &str, params: &std::collections::BTreeMap<String, f64>, 
 fn boolean(op: BoolOp, base: &Placed3d, tools: &[Placed3d], e: &Eval, depth: usize, budget: &mut usize) -> Res<Body> {
     *budget = budget.checked_sub(tools.len() + 1).ok_or_else(|| format!("The object is made of more than {MAX_TOOLS} shapes."))?;
     // Joints with other walls belong to whole walls, not to pieces of other objects.
-    let inner = Eval { joints: None, gables: None, ..*e };
+    let inner = Eval { joints: None, gables: None, fittings: &[], pieces: None, ..*e };
     let mut get = |p: &Placed3d| -> Res<Body> {
         let mut b = shape_at(&p.shape, &inner, depth + 1, budget)?;
         let m = placed(&p.placement, e.k)?;

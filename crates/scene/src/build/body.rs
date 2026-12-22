@@ -69,6 +69,9 @@ pub(crate) struct Body {
     pub parts: Vec<Part>,
     /// What could not be made as asked, for the user.
     pub notes: Vec<String>,
+    /// Objects that are finished already, and where they go. Only walls that are drawn as they
+    /// are have them: see [`super::shape::Eval::pieces`].
+    pub pieces: Vec<(Arc<Baked>, Mat4)>,
 }
 
 /// Most different parts of one object. Real ones have a few dozen.
@@ -79,7 +82,7 @@ const MAX_FACES: usize = 3_000_000;
 impl Body {
     pub fn solid(mut mesh: TriMesh, part: Part) -> Body {
         mesh.set_part(0);
-        Body { solids: vec![mesh], parts: vec![part], notes: Vec::new() }
+        Body { solids: vec![mesh], parts: vec![part], ..Body::default() }
     }
 
     /// Declares a part and returns its number.
@@ -110,6 +113,7 @@ impl Body {
         self.parts.extend(other.parts);
         self.solids.append(&mut other.solids);
         self.notes.append(&mut other.notes);
+        self.pieces.append(&mut other.pieces);
         Ok(())
     }
 
@@ -190,7 +194,7 @@ pub(crate) fn near_origin(lo: Vec3, hi: Vec3) -> Vec3 {
 }
 
 struct Group {
-    name: &'static str,
+    name: String,
     finish: Finish,
     indices: Vec<u32>,
     area: f64,
@@ -199,8 +203,9 @@ struct Group {
 /// Normals, texture coordinates and edges of an object.
 pub(crate) fn bake(body: &Body) -> Res<Baked> {
     let mut out = Baked::default();
-    let Some((lo, hi)) = body.bounds() else { return Ok(out) };
-    if body.faces() > MAX_FACES {
+    let Some((lo, hi)) = body.bounds().or(body.pieces.first().map(|p| (mat::origin(&p.1), mat::origin(&p.1)))) else { return Ok(out) };
+    let ready: usize = body.pieces.iter().map(|p| p.0.mesh.indices.len() / 3).sum();
+    if body.faces() + ready > MAX_FACES {
         return Err("The object has too many triangles.".into());
     }
     out.origin = near_origin(lo, hi);
@@ -214,7 +219,7 @@ pub(crate) fn bake(body: &Body) -> Res<Baked> {
         let g = match groups.iter().position(|g| g.name == part.name && g.finish == part.finish) {
             Some(g) => g,
             None => {
-                groups.push(Group { name: part.name, finish: part.finish, indices: Vec::new(), area: 0.0 });
+                groups.push(Group { name: part.name.into(), finish: part.finish, indices: Vec::new(), area: 0.0 });
                 groups.len() - 1
             }
         };
@@ -236,11 +241,30 @@ pub(crate) fn bake(body: &Body) -> Res<Baked> {
             }
         }
     }
+    for (piece, at) in &body.pieces {
+        let at = mat::translate(-out.origin).mul(at).mul(&mat::translate(piece.origin));
+        let base = out.mesh.positions.len() as u32;
+        let place = |p: &[f32; 3]| narrow(at.apply(wide(*p)));
+        out.mesh.positions.extend(piece.mesh.positions.iter().map(place));
+        out.mesh.normals.extend(piece.mesh.normals.iter().map(|n| narrow(mat::turn(&at, wide(*n)))));
+        out.mesh.uvs.extend_from_slice(&piece.mesh.uvs);
+        out.mesh.edges.extend(piece.mesh.edges.iter().map(|e| e.each_ref().map(place)));
+        for (p, finish) in piece.mesh.parts.iter().zip(&piece.finish) {
+            let Some(own) = piece.mesh.indices.get(p.start as usize..(p.start + p.count) as usize) else { continue };
+            let i = groups.iter().position(|g| g.name == p.name && g.finish == *finish).unwrap_or_else(|| {
+                groups.push(Group { name: p.name.clone(), finish: *finish, indices: Vec::new(), area: 0.0 });
+                groups.len() - 1
+            });
+            if let Some(g) = groups.get_mut(i) {
+                g.indices.extend(own.iter().map(|i| i + base));
+            }
+        }
+    }
     let mut best = -1.0;
     for (i, g) in groups.iter().enumerate() {
         let start = out.mesh.indices.len() as u32;
         out.mesh.indices.extend_from_slice(&g.indices);
-        out.mesh.parts.push(MeshPart { name: g.name.into(), start, count: g.indices.len() as u32, material: 0 });
+        out.mesh.parts.push(MeshPart { name: g.name.clone(), start, count: g.indices.len() as u32, material: 0 });
         out.finish.push(g.finish);
         let glass = g.name == "glass";
         if g.area > best && !glass {
@@ -266,7 +290,6 @@ pub(crate) fn given(m: &MeshData3d, k: f64, warp: Option<&Mat4>) -> Option<Res<B
         out.origin = near_origin(lo, hi);
         whole.points.iter_mut().for_each(|p| *p = *p - out.origin);
         out.mesh.edges = shade(&whole, CREASE).map_err(text)?.edges;
-        let narrow = |p: Vec3| [p.x as f32, p.y as f32, p.z as f32];
         if normals {
             out.mesh.positions = whole.points.iter().map(|p| narrow(*p)).collect();
             out.mesh.indices = whole.tris.iter().flatten().copied().collect();
@@ -302,7 +325,6 @@ pub(crate) fn given(m: &MeshData3d, k: f64, warp: Option<&Mat4>) -> Option<Res<B
 /// Computed normals for a mesh whose points carry texture coordinates: the mean over the triangles
 /// of a point, or that of the triangle where the mean is far from it.
 fn smooth(m: &TriMesh, uvs: &[[f32; 2]], out: &mut SceneMesh) {
-    let narrow = |p: Vec3| [p.x as f32, p.y as f32, p.z as f32];
     let mut mean = vec![Vec3::ZERO; m.points.len()];
     let faces: Vec<Vec3> = (0..m.tris.len()).map(|i| m.triangle(i).map_or(Vec3::ZERO, |[a, b, c]| (b - a).cross(c - a))).collect();
     for (t, n) in m.tris.iter().zip(&faces) {
@@ -363,6 +385,10 @@ fn split(body: &Body, origin: Vec3) -> Vec<(u16, TriMesh)> {
         }
     }
     out.into_iter().collect()
+}
+
+fn narrow(p: Vec3) -> [f32; 3] {
+    [p.x as f32, p.y as f32, p.z as f32]
 }
 
 fn wide([x, y, z]: [f32; 3]) -> Vec3 {

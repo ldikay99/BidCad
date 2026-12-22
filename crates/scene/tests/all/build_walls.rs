@@ -104,6 +104,11 @@ fn round_walls() {
         let s = scene(vec![half(bulge)]);
         check(&s);
         assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert!(part_area(&s, "glass") > 1.5, "the window is in the round part");
+        // The hole is as wide as asked on the axis.
+        let arc = 4.0 * f64::atan(bulge.abs()) * 2.0 * (1.0 + bulge * bulge) / (2.0 * bulge.abs());
+        let want = (3.0 + arc + 3.0) * 0.3 * H - 1.2 * 1.2 * 0.3;
+        assert!((masonry(&s) - want).abs() < 0.06, "{} {want}", masonry(&s));
     }
     let circle = Shape3d::Wall {
         path: vec![PolyVertex::with_bulge(Vec2::new(-2.0, 0.0), 1.0), PolyVertex::with_bulge(Vec2::new(2.0, 0.0), 1.0)],
@@ -346,7 +351,7 @@ fn walls_under_a_roof_are_cut_to_it() {
         closed: true,
         thickness: 0.2,
         height: h,
-        side: WallSide::Left,
+        side: WallSide::Right,
         openings: Vec::new(),
     };
     let outline = line(&[(0., 0.), (8., 0.), (8., 5.), (0., 5.)]);
@@ -389,4 +394,65 @@ fn wall_patterns_run_round_the_corners() {
         assert!((v - m.positions[*i as usize][2]).abs() < 1e-5, "upright");
     }
     assert!((hi - lo - 7.2).abs() < 1e-3, "one length from end to end: {lo} {hi}");
+}
+
+/// What a drawing recogniser gives: holes as high as the wall and at its ends, also where the wall
+/// joins others there.
+#[test]
+fn full_height_holes_at_the_ends() {
+    let hole = |x, w| opening(OpeningKind::Hole, x, w, H, 0.0);
+    let base = || wall(&[(0., 0.), (6., 0.)], 0.2, H);
+    for (o, left) in
+        [(vec![hole(0.0, 1.0)], 5.0), (vec![hole(5.0, 1.0)], 5.0), (vec![hole(0.0, 1.0), hole(5.0, 1.0)], 4.0), (vec![hole(0.0, 6.0)], 0.0)]
+    {
+        let s = scene(vec![with(base(), o)]);
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert!((check(&s) - left * 0.2 * H).abs() < 1e-3);
+    }
+    // At a corner with another wall, the corner belongs to the other wall and nothing is left over.
+    let s = scene(vec![with(base(), vec![hole(5.0, 1.0)]), wall(&[(6., 0.), (6., 4.)], 0.2, H)]);
+    assert!(s.problems.is_empty(), "{:?}", s.problems);
+    let (v, (_, hi)) = (check(&s), s.bounds.unwrap());
+    // The corner itself stays with the second wall: 5 m of the first, 4.1 m of the second.
+    assert!((v - (5.0 + 4.1) * 0.2 * H).abs() < 1e-3 && (hi.x - 6.1).abs() < 1e-6, "{v} {hi:?}");
+}
+
+/// The seat of a roof put on top of the walls is closed for any overhang and thickness.
+#[test]
+fn a_roof_on_top_of_the_walls_leaves_no_gap() {
+    for kind in [RoofKind::Gable, RoofKind::Hip, RoofKind::Shed] {
+        for (overhang, thickness) in [(0.0, 0.2), (0.3, 0.3), (0.5, 0.2), (0.9, 0.15)] {
+            let mut d = metres();
+            let ring = [(0., 0.), (8., 0.), (8., 5.), (0., 5.)];
+            put(
+                &mut d,
+                model(Shape3d::Wall { path: line(&ring), closed: true, thickness: 0.2, height: 2.7, side: WallSide::Right, openings: Vec::new() }),
+            );
+            let mut roof = model(Shape3d::Roof { outline: line(&ring), kind, angle: 0.5, overhang, thickness, ridge: 0.0 });
+            roof.placement = at(0.0, 0.0, 2.7);
+            put(&mut d, roof);
+            let s = build(&d, &BuildOptions::default());
+            check(&s);
+            assert!(s.problems.is_empty(), "{:?}", s.problems);
+            assert!((s.bounds.unwrap().0.z).abs() < 1e-6);
+            let all: Vec<TriMesh> =
+                s.nodes.iter().flat_map(|n| solid(&s.meshes[n.mesh as usize]).transformed(&n.transform).unwrap().pieces()).collect();
+            let u = bidcad_mesh::boolean_with(Op::Union, &all[0], &all[1..], 1e-5).unwrap();
+            let sum: f64 = all.iter().map(TriMesh::volume).sum();
+            assert_eq!(u.pieces().len(), 1, "{kind:?} {overhang} {thickness}");
+            assert!((sum - u.volume()).abs() < 5e-3, "{kind:?} {overhang} {thickness}: they share {}", sum - u.volume());
+            // Straight up from the middle of the walls there is no air before the roof ends.
+            let b = bidcad_mesh::Bvh::new(&u).unwrap();
+            for (x, y) in [(4.013, 0.093), (3.971, 4.907), (0.091, 1.017), (0.093, 2.483), (7.907, 2.519), (7.911, 4.023)] {
+                let mut z = 2.0137;
+                while b.contains(bidcad_geom::Vec3::new(x, y, z)) {
+                    z += 0.01;
+                }
+                assert!(
+                    b.ray(bidcad_geom::Vec3::new(x, y, z + 1e-4), bidcad_geom::Vec3::Z, 20.0).is_none(),
+                    "{kind:?} {overhang} {thickness}: open at {x} {y} {z}"
+                );
+            }
+        }
+    }
 }

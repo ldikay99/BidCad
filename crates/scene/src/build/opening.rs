@@ -4,13 +4,16 @@
 //! start of the opening, y from the middle of the wall to its left, z up from the sill. Sizes of
 //! profiles are those of ordinary joinery and shrink when the opening is too small for them.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
+use std::sync::Arc;
 
 use bidcad_doc::OpeningKind;
 use bidcad_geom::{Vec2, Vec3};
 use bidcad_mesh::TriMesh;
 
-use super::body::{Body, Finish, Part, Uv, make};
+use super::body::{Baked, Body, Finish, Part, Uv, bake, make};
 use super::{Res, mat};
 
 /// An opening that fits in its wall.
@@ -26,6 +29,34 @@ pub(crate) struct Fill {
     /// 0 to 1.
     pub open: f64,
     pub panels: u32,
+}
+
+/// Joinery ready to be drawn, by its definition: most doors of a house are alike.
+#[derive(Default)]
+pub(crate) struct Store(RefCell<HashMap<[u64; 7], (Arc<Baked>, bool)>>);
+
+impl Store {
+    pub fn get(&self, f: &Fill) -> Res<Arc<Baked>> {
+        let flags = u64::from(f.hinge_end) | u64::from(f.swing_right) << 1;
+        let n = [f.w, f.h, f.t, f.open].map(f64::to_bits);
+        let key = [f.kind as u64, n[0], n[1], n[2], n[3], flags, u64::from(f.panels)];
+        if let Some((b, used)) = self.0.borrow_mut().get_mut(&key) {
+            *used = true;
+            return Ok(b.clone());
+        }
+        let made = Arc::new(bake(&fill(f)?)?);
+        self.0.borrow_mut().insert(key, (made.clone(), true));
+        Ok(made)
+    }
+
+    /// Forgets what was not used since the last call, once there is a lot of it.
+    pub fn sweep(&mut self) {
+        let all = self.0.get_mut();
+        if all.len() > 256 {
+            all.retain(|_, v| v.1);
+        }
+        all.values_mut().for_each(|v| v.1 = false);
+    }
 }
 
 const DOOR_FRAME: Finish = Finish::Named("lacquer.white");

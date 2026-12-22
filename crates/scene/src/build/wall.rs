@@ -152,7 +152,7 @@ impl Layout {
             let middle = at + w / 2.0;
             let i = starts.partition_point(|s| *s <= middle).saturating_sub(1);
             let from = starts.get(i).copied().unwrap_or(0.0);
-            match self.fit(i, (at - from, w), (sill, h)) {
+            match self.fit(i, (at - from, w), (sill, h), o.kind == OpeningKind::Hole) {
                 Some((mut p, moved)) => {
                     p.index = index;
                     p.fill = Fill {
@@ -182,7 +182,8 @@ impl Layout {
     }
 
     /// Finds room for an opening in a piece. `true` when it is not exactly where it was asked for.
-    fn fit(&self, i: usize, (from, w): (f64, f64), (sill, h): (f64, f64)) -> Option<(Placed, bool)> {
+    /// Joinery moves aside at a corner; a bare hole ends there.
+    fn fit(&self, i: usize, (from, w): (f64, f64), (sill, h): (f64, f64), bare: bool) -> Option<(Placed, bool)> {
         let p = piece(&self.line, &self.ends, i)?;
         let (z0, z1) = (sill.max(0.0), (sill + h).min(self.height));
         let z0 = if z0 < SLIVER { 0.0 } else { z0 };
@@ -202,6 +203,9 @@ impl Layout {
         if z1 - z0 < SLIVER || t - s < SLIVER || from >= t || to <= s {
             return None;
         }
+        // Inside the thickness of the wall that it meets there is nothing to cut.
+        let edge = (self.line.left - self.line.right).max(p.spread().0).max(p.curve.len() - p.spread().1) + SLIVER;
+        let (from, w) = if bare && s - from < edge && to - t < edge { (from.max(s), to.min(t) - from.max(s)) } else { (from, w) };
         let size = if w > t - s - SLIVER { t - s } else { w };
         let mut a = from.clamp(s, t - size);
         if a - s < SLIVER {
@@ -414,13 +418,16 @@ pub(crate) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
         b.solids.push(mesh);
     }
     for o in &plan.openings {
-        let mut f = opening::fill(&o.fill)?;
-        if f.is_empty() {
+        let at = mat::basis(o.dir.to3(0.0), o.dir.perp().to3(0.0), Vec3::Z, o.at.to3(o.sill));
+        if let Some(store) = e.pieces {
+            b.pieces.push((store.get(&o.fill)?, at));
             continue;
         }
-        let y = o.dir.perp();
-        f.transform(&mat::basis(o.dir.to3(0.0), y.to3(0.0), Vec3::Z, o.at.to3(o.sill)))?;
-        b.append(f)?;
+        let mut f = opening::fill(&o.fill)?;
+        if !f.is_empty() {
+            f.transform(&at)?;
+            b.append(f)?;
+        }
     }
     b.notes.extend(plan.notes);
     Ok(b)

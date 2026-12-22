@@ -1,5 +1,5 @@
 //! What objects of one container (model space, or a block) mean to each other: which walls meet,
-//! and which walls stand under a roof.
+//! which walls stand under a roof, and which pipes and ducts join.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bidcad_doc::{Drawing, EntityKind, EntityStore, Handle, Layer, Model3d, Shape3d};
 use bidcad_geom::{Mat3, Mat4, Vec2, Vec3};
 
+use super::fittings::{self, Fitting, RunLine};
 use super::joints::{Ends, WallLine, resolve};
 use super::roof::{Form, Gable};
 use super::shape::Eval;
@@ -30,6 +31,8 @@ pub(crate) struct Around {
     pub gables: Option<Vec<Gable>>,
     /// Material of the walls under a roof, for its gables.
     pub gable_material: String,
+    /// Fittings to other runs, in the coordinates of this one in metres.
+    pub fittings: Vec<Fitting>,
 }
 
 pub(crate) type Context = BTreeMap<Handle, Around>;
@@ -69,19 +72,28 @@ struct Wall<'a> {
     at: Upright,
 }
 
-/// Studies the visible walls and roofs of a container. `k`: metres per unit in it.
+/// Studies the visible walls, roofs and runs of a container. `k`: metres per unit in it.
 pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &mut Cache) -> Context {
     let mut out = Context::new();
     let mut walls: Vec<Wall> = Vec::new();
     let mut lines: Vec<WallLine> = Vec::new();
     let mut roofs: Vec<(Handle, &Model3d, Upright)> = Vec::new();
+    let mut runs: Vec<(Handle, Mat4, RunLine)> = Vec::new();
     for e in store.iter() {
         let EntityKind::Model3d(m) = &e.kind else { continue };
-        if !matches!(m.shape, Shape3d::Wall { .. } | Shape3d::Roof { .. })
+        if !matches!(m.shape, Shape3d::Wall { .. } | Shape3d::Roof { .. } | Shape3d::Run { .. })
             || !e.common.visible
             || d.is_hidden_object(e.handle)
             || !d.layer(&e.common.layer).is_none_or(Layer::visible)
         {
+            continue;
+        }
+        if let Shape3d::Run { path, size, .. } = &m.shape {
+            runs.extend(rigid(&m.placement, k).and_then(|(at, s)| {
+                let path: Vec<Vec3> = path.iter().map(|p| at.apply(*p * (k * s))).collect();
+                let ok = path.iter().all(|p| p.is_finite()) && size.is_finite();
+                ok.then_some((e.handle, at, RunLine { path, size: *size * (k * s), system: m.category }))
+            }));
             continue;
         }
         let Some(at) = upright(&m.placement, k) else { continue };
@@ -97,6 +109,12 @@ pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &
         l.z = (at.z, at.z + l.z.1);
         lines.push(l);
         walls.push(Wall { handle: e.handle, model: m, at });
+    }
+    let (names, runs): (Vec<_>, Vec<_>) = runs.into_iter().map(|(h, at, r)| ((h, at), r)).unzip();
+    for ((h, at), list) in names.iter().zip(fittings::resolve(&runs)) {
+        let Some(back) = mat::inverse(at).filter(|_| !list.is_empty()) else { continue };
+        let own = |f: Fitting| Fitting { arms: f.arms.iter().map(|a| a.moved(&back)).collect(), host: f.host.map(|a| a.moved(&back)) };
+        out.insert(*h, Around { fittings: list.into_iter().map(own).collect(), ..Around::default() });
     }
     let ends = resolve(&lines);
     for ((w, mut e), l) in walls.iter().zip(ends).zip(&lines) {
@@ -169,6 +187,17 @@ pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &
     out
 }
 
+/// A placement that keeps the shape: turn and place in metres, and scale.
+fn rigid(m: &Mat4, k: f64) -> Option<(Mat4, f64)> {
+    let s = super::even_scale(m)?;
+    let [x, y, z] = mat::columns(m);
+    let eps = s * 1e-6;
+    let even =
+        [x, y, z].iter().all(|v| (v.len() - s).abs() < eps) && x.dot(y).abs() < eps * s && y.dot(z).abs() < eps * s && z.dot(x).abs() < eps * s;
+    let i = 1.0 / s;
+    (even && mat::det(m) > 0.0).then(|| (mat::basis(x * i, y * i, z * i, mat::origin(m) * k), s))
+}
+
 fn lift(at: &Upright) -> Option<Mat4> {
     let mut m = Mat4::from_mat3(&at.plan);
     m.m[2][3] = at.z;
@@ -177,7 +206,7 @@ fn lift(at: &Upright) -> Option<Mat4> {
 
 impl Around {
     pub fn eval(&self, k: f64, tol: f64, pattern: Option<f64>) -> Eval<'_> {
-        Eval { k, tol, joints: self.ends.as_ref(), gables: self.gables.as_deref(), pattern }
+        Eval { k, tol, joints: self.ends.as_ref(), gables: self.gables.as_deref(), pattern, fittings: &self.fittings, pieces: None }
     }
 }
 

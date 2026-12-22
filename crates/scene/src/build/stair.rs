@@ -291,7 +291,7 @@ mod tests {
 
     fn stair(kind: StairKind, steps: u32, railing: bool) -> Body {
         let shape = Shape3d::Stair { kind, width: 0.9, height: 2.8, run: 4.2, steps, railing };
-        evaluate(&shape, &Eval { k: 1.0, tol: 0.002, joints: None, gables: None, pattern: None }).unwrap()
+        evaluate(&shape, &Eval { k: 1.0, tol: 0.002, joints: None, gables: None, pattern: None, fittings: &[], pieces: None }).unwrap()
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Tests of the scene crate through its public functions.
 
+mod build_runs;
 mod build_scene;
 mod build_shapes;
 mod build_walls;

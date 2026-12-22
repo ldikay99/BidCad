@@ -8,6 +8,7 @@
 mod body;
 mod cells;
 mod context;
+mod fittings;
 mod hash;
 mod joints;
 mod mat;
@@ -152,6 +153,7 @@ struct Key {
     ends: Option<joints::Ends>,
     over: Vec<(Shape3d, Mat4)>,
     gables: Option<Vec<roof::Gable>>,
+    fittings: Vec<fittings::Fitting>,
     /// Applied to the finished object: mirroring and uneven scale.
     warp: Option<Mat4>,
 }
@@ -176,6 +178,10 @@ impl Key {
         for g in self.gables.iter().flatten() {
             h.fs([g.side as f64, g.top, g.thickness]);
         }
+        for a in self.fittings.iter().flat_map(|f| f.arms.iter().chain(&f.host)) {
+            h.v3(a.p);
+            h.v3(a.d);
+        }
         if let Some(m) = &self.warp {
             h.mat(m);
         }
@@ -189,6 +195,7 @@ impl Key {
             && self.warp == o.warp
             && self.ends == o.ends
             && self.gables == o.gables
+            && self.fittings == o.fittings
             && self.over == o.over
             && same(&self.shape, &o.shape)
     }
@@ -260,6 +267,7 @@ pub struct Cache {
     forms: HashMap<u64, Vec<FormEntry>>,
     /// 2D objects, by address: the entry keeps the object, so the address stays its own.
     flats: HashMap<usize, Vec<FlatEntry>>,
+    joinery: opening::Store,
 }
 
 /// Builds after which an unused mesh is forgotten.
@@ -271,6 +279,7 @@ impl Cache {
     }
 
     fn sweep(&mut self) {
+        self.joinery.sweep();
         let old = self.now.saturating_sub(KEEP);
         self.shapes.retain(|_, v| {
             v.retain_mut(|e| {
@@ -322,7 +331,7 @@ impl Cache {
         let i = match list.iter().position(|e| e.key.is(&key)) {
             Some(i) => i,
             None => {
-                let made = make(&key, around).map(Arc::new);
+                let made = make(&key, around, &self.joinery).map(Arc::new);
                 list.push(Entry { key, made, dress: Dress::default(), used: now });
                 list.len() - 1
             }
@@ -357,8 +366,9 @@ impl Cache {
     }
 }
 
-fn make(key: &Key, around: &Around) -> Res<Made> {
-    let e = around.eval(key.k, key.tol, key.pattern);
+fn make(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Made> {
+    let whole = around.over.is_empty() && key.warp.is_none();
+    let e = shape::Eval { pieces: whole.then_some(joinery), ..around.eval(key.k, key.tol, key.pattern) };
     let lamps = match &key.shape {
         Shape3d::Component { id, params } => shape::built(id, params, key.k)?.lights,
         _ => Vec::new(),

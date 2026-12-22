@@ -241,6 +241,7 @@ impl Walk<'_> {
             ends: around.ends.clone().filter(|_| p.even),
             over: if p.even { around.over.iter().map(|o| (o.shape.clone(), o.place)).collect() } else { Vec::new() },
             gables: around.gables.clone().filter(|_| p.even),
+            fittings: if p.even { around.fittings.clone() } else { Vec::new() },
             warp: p.warp,
         };
         let alone;
