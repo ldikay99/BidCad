@@ -8,7 +8,7 @@ use bidcad_engine::snap::{Deferred, SnapCurve};
 use bidcad_engine::{ChangeTracker, Committed, Input, Session};
 use serde_json::json;
 
-fn io() {
+pub fn io() {
     file::set_io(IoHooks {
         read: |b, name| bidcad_io::read(b, name).map_err(|e| e.to_string().into()),
         write: |d, name| bidcad_io::write(d, name).map_err(|e| e.to_string()),

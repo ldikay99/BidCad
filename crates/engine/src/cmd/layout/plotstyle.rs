@@ -152,7 +152,7 @@ pub(crate) fn run_plotstyle(s: &mut Session, p: &Value) -> Result<Value> {
 /// The layouts whose page setup names table `name`.
 fn used_by(d: &Drawing, name: &str) -> Vec<String> {
     let mut ls: Vec<_> = d.layouts.iter().filter(|l| l.page.plot_style_table.trim().eq_ignore_ascii_case(name.trim())).collect();
-    ls.sort_by_key(|l| l.tab_order);
+    ls.arrange_by_key(|l| l.tab_order);
     ls.iter().map(|l| l.name.clone()).collect()
 }
 
@@ -558,7 +558,7 @@ pub(crate) fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
                 .map(|t| table_summary(d, &t))
                 .collect();
             let mut layouts: Vec<_> = d.layouts.iter().collect();
-            layouts.sort_by_key(|l| l.tab_order);
+            layouts.arrange_by_key(|l| l.tab_order);
             let layouts: Vec<Value> = layouts
                 .iter()
                 .map(|l| {

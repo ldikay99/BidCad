@@ -1,0 +1,22 @@
+[package]
+name = "bidcad-pick"
+description = "BidCad picking: the spatial index, selection, object snaps and tracking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-render = { workspace = true }
+# The sizes and plan symbols of library components.
+bidcad-scene = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+# Property tests interleaving edits and queries of the spatial index.
+proptest = { workspace = true }

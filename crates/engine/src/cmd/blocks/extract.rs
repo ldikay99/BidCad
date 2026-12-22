@@ -2,6 +2,7 @@
 //! block name and values, or one row per reference with its handle, layer, position and
 //! rotation — returned, written to a CSV file and/or inserted as a table. Tags match in any case.
 
+use crate::order::Arrange as _;
 use std::collections::BTreeMap;
 
 use bidcad_doc::{EntityKind, Insert};
@@ -165,7 +166,7 @@ fn table(found: &[Found], o: &Options) -> (Vec<String>, Vec<Vec<Cell>>) {
     } else {
         columns = ["Name", "Handle", "Layer", "Position X", "Position Y", "Rotation"].map(String::from).to_vec();
         let mut sorted: Vec<&Found> = found.iter().collect();
-        sorted.sort_by_key(|f| f.block.to_ascii_uppercase());
+        sorted.arrange_by_key(|f| f.block.to_ascii_uppercase());
         for f in sorted {
             let mut r = vec![
                 Cell::Text(f.block.clone()),

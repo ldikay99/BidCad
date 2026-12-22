@@ -1,5 +1,6 @@
 //! Sun, sky, picture settings and building levels.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Level3d, Scene3d};
 use serde_json::{Map, Value, json};
 
@@ -169,7 +170,7 @@ fn levels_json(sc: &Scene3d) -> Value {
 }
 
 fn sorted(sc: &mut Scene3d) {
-    sc.levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+    sc.levels.arrange_by(|a, b| a.elevation.total_cmp(&b.elevation));
 }
 
 fn run_level_new(s: &mut Session, p: &Value) -> Result<Value> {

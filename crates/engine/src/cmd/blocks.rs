@@ -2,12 +2,13 @@
 //! Block Editor.
 
 pub(crate) mod bedit;
-mod purge;
+pub(in crate::cmd) mod purge;
 
 use std::sync::Arc;
 
 use bidcad_doc::{Attrib, Block, Entity, EntityKind, HAlign, Handle, Insert, Text, VAlign};
 use bidcad_geom::{Mat3, Vec2, Vec3};
+use bidcad_io::MeshDetail;
 use serde_json::{Value, json};
 
 use super::helpers::v3;
@@ -448,7 +449,7 @@ fn run_wblock(s: &mut Session, p: &Value) -> Result<Value> {
         d.model.push(e);
     }
     let hooks = super::file::io().ok_or_else(|| bad("wblock", "file formats are not available in this build"))?;
-    let meshed = super::model3d::exchange3d::write_drawing(&d, &path, None, false);
+    let meshed = super::model3d::exchange3d::write_drawing(&d, &path, None, false, MeshDetail::Light);
     let bytes = meshed.unwrap_or_else(|| (hooks.write)(&d, &path)).map_err(|e| bad("wblock", e))?;
     #[cfg(not(target_arch = "wasm32"))]
     std::fs::write(&path, &bytes).map_err(|e| bad("wblock", format!("{path}: {e}")))?;

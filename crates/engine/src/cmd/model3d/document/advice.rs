@@ -1,6 +1,7 @@
 //! What a careful person would notice in a building: things in the way, back to front, in the air
 //! or out of reach. Advice only: nothing here refuses anything.
 
+use crate::order::Arrange as _;
 use std::collections::BTreeMap;
 
 use bidcad_doc::{Category3d, Handle, Model3d, OpeningKind, Shape3d};
@@ -220,7 +221,7 @@ pub fn about(s: &Session, unit: &Unit, touched: Option<&BTreeMap<Handle, String>
     }
     let list = visible(s);
     let mut things: Vec<Thing> = list.iter().filter_map(|(h, m)| Thing::new(*h, shown(*h), m)).collect();
-    things.sort_by(|a, b| a.bounds.min.x.total_cmp(&b.bounds.min.x));
+    things.arrange_by(|a, b| a.bounds.min.x.total_cmp(&b.bounds.min.x));
     let walls: Vec<(Handle, Wall)> = list
         .iter()
         .filter(|(_, m)| matches!(m.shape, Shape3d::Wall { .. }) && m.category != Category3d::Foundation && plan::upright(&m.placement))

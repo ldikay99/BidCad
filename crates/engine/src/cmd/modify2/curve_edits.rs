@@ -3,6 +3,7 @@
 //! The curve mathematics (knot insertion, joining, tangent extensions, arc length) lives in
 //! `bidcad_geom::Spline` / `bidcad_geom::Ellipse`; this module applies it to entities.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Entity, EntityKind, Handle};
 use bidcad_geom::{
     Arc, Circle, CornerFit, Ellipse, Line, Polyline, Segment, Spline, TAU, TanCurve, Vec2, angle_in_sweep, ccw_sweep, intersect_ext, norm_angle,
@@ -168,7 +169,7 @@ fn same_ellipse(a: &Ellipse, b: &Ellipse) -> Option<f64> {
 fn merge_arcs(src: &Ellipse, arcs: &[(f64, f64)]) -> Ellipse {
     let tol = 1e-9;
     let mut iv: Vec<(f64, f64)> = arcs.iter().map(|(s, w)| (norm_angle(s - src.start), *w)).collect();
-    iv.sort_by(|a, b| a.0.total_cmp(&b.0));
+    iv.arrange_by(|a, b| a.0.total_cmp(&b.0));
     let mut gaps: Vec<(f64, f64)> = Vec::new();
     let mut end = f64::NEG_INFINITY;
     for (s, w) in iv {

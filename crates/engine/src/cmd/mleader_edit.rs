@@ -3,6 +3,7 @@
 //! The model has one landing per multileader: its leaders are polylines from an arrowhead to that
 //! landing, so "add leader" pushes one more arrowhead polyline and "remove leader" drops one.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Entity, EntityKind, Handle, Insert, MLeader};
 use bidcad_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
@@ -347,7 +348,7 @@ fn align(s: &mut Session, hs: &[Handle], to: Option<Handle>, spacing: Spacing, l
                 return Err(bad("mleaderalign", "the two points coincide"));
             }
             let u = d.normalized();
-            items.sort_by(|x, y| (x.1.landing.xy() - a).dot(u).total_cmp(&(y.1.landing.xy() - a).dot(u)));
+            items.arrange_by(|x, y| (x.1.landing.xy() - a).dot(u).total_cmp(&(y.1.landing.xy() - a).dot(u)));
             let n = items.len();
             for (i, (h, m)) in items.iter().enumerate() {
                 let f = if n > 1 { i as f64 / (n - 1) as f64 } else { 0.0 };
@@ -365,8 +366,8 @@ fn align(s: &mut Session, hs: &[Handle], to: Option<Handle>, spacing: Spacing, l
             let t_of = |m: &MLeader| (m.landing.xy() - origin).dot(u);
             if let Spacing::Value(sp) = spacing {
                 let (mut pos, mut neg): (Vec<_>, Vec<_>) = items.iter().partition(|(_, m)| t_of(m) >= 0.0);
-                pos.sort_by(|x, y| t_of(&x.1).total_cmp(&t_of(&y.1)));
-                neg.sort_by(|x, y| t_of(&y.1).total_cmp(&t_of(&x.1)));
+                pos.arrange_by(|x, y| t_of(&x.1).total_cmp(&t_of(&y.1)));
+                neg.arrange_by(|x, y| t_of(&y.1).total_cmp(&t_of(&x.1)));
                 for (k, (h, m)) in pos.iter().enumerate() {
                     moves.push((*h, origin + u * (sp * (k + 1) as f64) - m.landing.xy()));
                 }

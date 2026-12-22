@@ -4,6 +4,7 @@
 //! Plotting goes through the host's [`super::file::IoHooks::plot`] hook so the engine stays
 //! I/O-agnostic.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Drawing, Entity, EntityKind, EntityStore, Handle, Layout, PageSetup, Space, Viewport};
 use bidcad_geom::{Bounds2, Vec2};
 use serde_json::{Value, json};
@@ -352,7 +353,7 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc()?;
     let mut ls: Vec<&Layout> = d.layouts.iter().collect();
-    ls.sort_by_key(|l| l.tab_order);
+    ls.arrange_by_key(|l| l.tab_order);
     let current = s.layout_space();
     Ok(Value::Array(
         ls.iter()
@@ -687,7 +688,7 @@ fn plot_sheets(cmd: &str, d: &bidcad_doc::Drawing, v: &Value) -> Result<Vec<Stri
     let names: Vec<String> = match v {
         Value::String(a) if a.eq_ignore_ascii_case("all") => {
             let mut layouts: Vec<_> = d.layouts.iter().collect();
-            layouts.sort_by_key(|l| l.tab_order);
+            layouts.arrange_by_key(|l| l.tab_order);
             let model = (!d.model.is_empty()).then(|| "Model".to_string());
             model.into_iter().chain(layouts.iter().map(|l| l.name.clone())).collect()
         }

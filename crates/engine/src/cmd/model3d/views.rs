@@ -7,22 +7,29 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bidcad_color::{Color, Rgb};
-use bidcad_doc::{Category3d, EntityKind, Group, Handle, Hatch, HatchLoop, Layer, Level3d, Line, Lineweight, Scene3d, Space, Text};
+use bidcad_doc::{
+    Block, Category3d, Common, Entity, EntityKind, Group, Handle, Hatch, HatchLoop, Insert, Layer, Level3d, Line, Lineweight, Scene3d, Space, Text,
+};
 use bidcad_geom::{Bounds2, PolyVertex, Vec2, Vec3};
-use bidcad_scene::hidden_line::{LineDrawing, LineKind, ViewSpec, hidden_line};
+use bidcad_scene::hidden_line::{CutArea, LineKind, ViewLine, ViewSpec, hidden_line};
 use bidcad_scene::{BuildOptions, MeshPart, Scene, SceneMesh};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Guide, Q, guide, point, point_from};
 use super::{base_level, catalogue, current_level, flag, length, size_opt, storey};
-use crate::cmd::{CommandSpec, bad, groups, point_value, refused, str_param};
+use crate::cmd::{CommandSpec, bad, blocks, groups, point_value, refused, str_param};
 use crate::{Result, Session};
+
+mod plain;
+use plain::Plain;
 
 const CMD: &str = "model3d.views";
 const KINDS: [&str; 10] = ["plan", "ceiling", "north", "south", "east", "west", "section", "axonometric", "elevations", "all"];
 const CORNERS: [&str; 4] = ["southeast", "southwest", "northeast", "northwest"];
-/// Most lines of one call.
-const MAX_LINES: usize = 400_000;
+/// Most objects of one call.
+const MAX_OBJECTS: usize = 400_000;
+/// Scale of a drawing that is not told its own, 1 to so many.
+const USUAL: f64 = 50.0;
 /// Scales of a sheet, 1 to so many.
 const METRIC: [f64; 16] = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 500.0, 1000.0, 2000.0];
 const IMPERIAL: [f64; 15] = [1.0, 2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0, 192.0, 384.0, 768.0];
@@ -330,8 +337,54 @@ fn plain_plant(mesh: &SceneMesh) -> SceneMesh {
     out
 }
 
-fn box_of(d: &LineDrawing) -> Bounds2 {
-    Bounds2::from_points(d.lines.iter().flat_map(|l| [l.a, l.b]))
+/// What a view shows, drawing units.
+struct Drawn {
+    plain: Plain,
+    areas: Vec<CutArea>,
+    bounds: Bounds2,
+}
+
+impl Drawn {
+    fn new(mut plain: Plain, mut areas: Vec<CutArea>, unit: f64) -> Drawn {
+        let to = |p: &mut Vec2| *p = *p * unit;
+        plain.lines.iter_mut().chain(plain.repeats.iter_mut().flat_map(|r| r.lines.iter_mut())).for_each(|l| {
+            to(&mut l.a);
+            to(&mut l.b);
+        });
+        plain.repeats.iter_mut().flat_map(|r| r.places.iter_mut()).for_each(|(at, _)| to(at));
+        areas.iter_mut().flat_map(|a| a.loops.iter_mut()).flatten().for_each(to);
+        let ends = |l: &ViewLine| [l.a, l.b];
+        let repeated = plain
+            .repeats
+            .iter()
+            .flat_map(|r| r.places.iter().flat_map(move |(at, turn)| r.lines.iter().flat_map(ends).map(move |p| p.rotate(*turn) + *at)));
+        let bounds = Bounds2::from_points(plain.lines.iter().flat_map(ends).chain(repeated));
+        Drawn { plain, areas, bounds }
+    }
+}
+
+fn line(l: &ViewLine, shift: Vec2) -> (&'static str, EntityKind) {
+    let layer = match l.kind {
+        LineKind::Cut => CUT,
+        LineKind::Visible => LINES,
+        LineKind::Hidden => HIDDEN,
+    };
+    (layer, EntityKind::Line(Line { a: (l.a + shift).to3(0.0), b: (l.b + shift).to3(0.0) }))
+}
+
+fn on(layer: &str) -> Common {
+    Common { layer: layer.into(), ..Common::default() }
+}
+
+/// Remove the blocks that only the view drawn before used.
+fn drop_blocks(s: &mut Session, names: &[String], group: &str) -> Result<()> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let used = blocks::purge::used_blocks(s.doc()?);
+    let d = s.doc_mut()?;
+    d.blocks.retain(|n, _| used.contains(&n.to_ascii_uppercase()) || !(names.contains(n) && n.starts_with(group)));
+    Ok(())
 }
 
 /// A view drawn before: where its title is, and the group with its objects.
@@ -346,14 +399,37 @@ fn previous(s: &Session, group: &str) -> Option<(Option<Vec2>, Vec<Handle>)> {
 }
 
 /// Draw a view with its title at `foot`; its objects and the box they take.
-fn put(s: &mut Session, job: &Job, drawn: &LineDrawing, foot: Vec2, size: f64, fill: bool) -> Result<(Vec<Handle>, Bounds2)> {
-    let b = box_of(drawn);
+fn put(s: &mut Session, job: &Job, drawn: &Drawn, foot: Vec2, size: f64, fill: bool) -> Result<(Vec<Handle>, Bounds2)> {
+    let b = drawn.bounds;
     // The title is under the lower left corner.
     let shift = foot + Vec2::new(0.0, 2.0 * size) - b.min;
-    let mut out = Vec::with_capacity(drawn.lines.len().saturating_add(2));
+    let mut out = Vec::with_capacity(drawn.plain.lines.len().saturating_add(2));
     let d = s.doc_mut()?;
+    let mut inserts = Vec::new();
+    for r in &drawn.plain.repeats {
+        let stem = format!("{}-{}", job.group, group_name(&[&r.name]).trim_start_matches("3D-VIEW-"));
+        let name = (1..100_000).map(|i| if i == 1 { stem.clone() } else { format!("{stem}-{i}") }).find(|n| d.block(n).is_none()).unwrap_or(stem);
+        let mut block = Block::new(&name);
+        block.description.clone_from(&r.name);
+        for l in &r.lines {
+            let (layer, kind) = line(l, Vec2::ZERO);
+            block.entities.push(Entity { handle: d.new_handle(), common: on(layer), kind });
+        }
+        d.blocks.insert(name.clone(), Arc::new(block));
+        inserts.extend(r.places.iter().map(|(at, turn)| Insert {
+            block: name.clone(),
+            insert: (*at + shift).to3(0.0),
+            scale: Vec3::new(1.0, 1.0, 1.0),
+            rotation: *turn,
+            attribs: Vec::new(),
+            cols: 1,
+            rows: 1,
+            col_spacing: 0.0,
+            row_spacing: 0.0,
+        }));
+    }
     let mut add = |layer: &str, kind: EntityKind| -> Result<()> {
-        out.push(d.add(&Space::Model, bidcad_doc::Common { layer: layer.into(), ..Default::default() }, kind)?);
+        out.push(d.add(&Space::Model, on(layer), kind)?);
         Ok(())
     };
     if fill {
@@ -377,13 +453,12 @@ fn put(s: &mut Session, job: &Job, drawn: &LineDrawing, foot: Vec2, size: f64, f
             add(FILL, EntityKind::Hatch(hatch))?;
         }
     }
-    for l in &drawn.lines {
-        let layer = match l.kind {
-            LineKind::Cut => CUT,
-            LineKind::Visible => LINES,
-            LineKind::Hidden => HIDDEN,
-        };
-        add(layer, EntityKind::Line(Line { a: (l.a + shift).to3(0.0), b: (l.b + shift).to3(0.0) }))?;
+    for l in &drawn.plain.lines {
+        let (layer, kind) = line(l, shift);
+        add(layer, kind)?;
+    }
+    for i in inserts {
+        add(LINES, EntityKind::Insert(i))?;
     }
     let title = Text {
         insert: foot.to3(0.0),
@@ -482,6 +557,22 @@ fn sheet(s: &mut Session, name: &str, boxes: &[Bounds2], asked: Option<f64>, k: 
     Ok(json!({ "layout": name, "scale": format!("1:{n}"), "viewports": viewports }))
 }
 
+/// What to say when a drawing would have too many objects, with what most of them come from.
+fn too_many(plain: &Plain, detail: bool) -> String {
+    let mut from: Vec<(usize, Category3d)> = Vec::new();
+    for l in plain.lines.iter().chain(plain.repeats.iter().flat_map(|r| &r.lines)) {
+        match from.iter_mut().find(|(_, c)| *c == l.category) {
+            Some((n, _)) => *n += 1,
+            None => from.push((1, l.category)),
+        }
+    }
+    let most = from.iter().max_by_key(|(n, _)| *n).map(|(_, c)| catalogue::category_name(*c)).unwrap_or_else(|| "furniture".into());
+    let less = if detail { "do without `detail`, give a smaller `scale` such as 200," } else { "give a smaller `scale` such as 200," };
+    format!(
+        "These views have more than {MAX_OBJECTS} objects, most of them for {most}. Draw fewer `views`, {less} or leave categories out with `without`."
+    )
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     super::in_model_space(CMD, s)?;
     // Everything is read before anything changes.
@@ -502,6 +593,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
         Some(_) => return Err(bad(CMD, "`sheet` must be true or the name of a layout")),
     };
+    let fine = plain::FINE * scale.unwrap_or(USUAL);
     // Half a centimetre is less than a line is wide on paper.
     let mut full = bidcad_scene::build(s.doc()?, &BuildOptions { plan_objects: false, tolerance: 0.005, ..BuildOptions::default() });
     if !detail {
@@ -529,22 +621,20 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let mut d = hidden_line(&scene, &view);
         problems.extend(d.problems.drain(..).map(|(h, m)| if h.0 == 0 { m } else { format!("{}: {m}", h.hex()) }));
-        let to = |p: &mut Vec2| *p = Vec2::new(if job.mirrored { -p.x } else { p.x }, p.y) * (1.0 / k);
-        d.lines.iter_mut().for_each(|l| {
-            to(&mut l.a);
-            to(&mut l.b);
-        });
-        d.areas.iter_mut().flat_map(|a| a.loops.iter_mut()).flatten().for_each(to);
-        total = total.saturating_add(d.lines.len());
-        if total > MAX_LINES {
-            return Err(refused(
-                CMD,
-                format!(
-                    "These views have more than {MAX_LINES} lines. Draw fewer `views`, or leave out categories with `without`: vegetation, furniture."
-                ),
-            ));
+        if job.mirrored {
+            let turn = |p: &mut Vec2| p.x = -p.x;
+            d.lines.iter_mut().for_each(|l| {
+                turn(&mut l.a);
+                turn(&mut l.b);
+            });
+            d.areas.iter_mut().flat_map(|a| a.loops.iter_mut()).flatten().for_each(turn);
         }
-        drawings.push(d);
+        let plain = plain::plain(&scene, &view, job.mirrored, std::mem::take(&mut d.lines), if detail { 0.0 } else { fine });
+        total = total.saturating_add(plain.count());
+        if total > MAX_OBJECTS {
+            return Err(refused(CMD, too_many(&plain, detail)));
+        }
+        drawings.push(Drawn::new(plain, d.areas, 1.0 / k));
     }
     if total == 0 {
         return Err(refused(CMD, "There is nothing to draw in these views: make 3D objects first, or choose another `level` or `line`."));
@@ -558,7 +648,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         let was = if keep { None } else { previous(s, &job.group) };
         if let Some((_, members)) = &was {
             let d = s.doc_mut()?;
-            members.iter().for_each(|h| drop(d.remove_entity(*h)));
+            let mut used: Vec<String> = Vec::new();
+            for h in members {
+                if let Some(EntityKind::Insert(i)) = d.entity(*h).map(|e| &e.kind)
+                    && !used.contains(&i.block)
+                {
+                    used.push(i.block.clone());
+                }
+                drop(d.remove_entity(*h));
+            }
+            drop_blocks(s, &used, &job.group)?;
             if let Some(i) = groups::find(s.doc()?, &job.group) {
                 groups::ungroup(s, &[i])?;
             }
@@ -567,11 +666,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let around = super::plan::extents(s.doc()?, &Space::Model);
     let start = at.unwrap_or_else(|| if around.is_empty() { Vec2::ZERO } else { Vec2::new(around.max.x + gap, around.min.y) });
-    let widest = drawings.iter().map(|d| box_of(d).width()).filter(|w| w.is_finite()).fold(0.0, f64::max) * 2.5;
+    let widest = drawings.iter().map(|d| d.bounds.width()).filter(|w| w.is_finite()).fold(0.0, f64::max) * 2.5;
     let (mut x, mut y, mut row) = (start.x, start.y, 0.0f64);
     let (mut boxes, mut views, mut handles) = (Vec::new(), Vec::new(), Vec::new());
     for ((job, drawn), was) in jobs.iter().zip(&drawings).zip(&old) {
-        let b = box_of(drawn);
+        let b = drawn.bounds;
         if b.is_empty() {
             problems.push(format!("{}: there is nothing to see in this view.", job.title));
             continue;
@@ -655,7 +754,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "Drawings from the Model"])
             .alias(&["drawings3d", "views3d"])
             .params(
-                "{views?: plan|ceiling|north|south|east|west|elevations|section|axonometric|all, or a list (default: plan and the four elevations), level?: name|\"all\" (plans; default: the current level), cut? (height of the plan cut above the floor, default 1.2 m), line?: [[x, y], [x, y]] and side?: [x, y] (section), name? (of the section, default A), from?: southeast|southwest|northeast|northwest (axonometric), depth? (how far to look), hidden? (also the lines behind things), fill? (of what is cut, default true), detail? (true: every leaf of the plants), without?: [categories], at?: [x, y] (default: beside the model), sheet?: true | \"name\" (also on a layout, in viewports), scale? (50 for 1:50; default: the largest that fits), keep? (true: do not replace the same view drawn before)} \u{2192} {views: [{title, group, objects, at, box}], sheet: {layout, scale, viewports}, layers, problems, message}. Lengths in drawing units",
+                "{views?: plan|ceiling|north|south|east|west|elevations|section|axonometric|all, or a list (default: plan and the four elevations), level?: name|\"all\" (plans; default: the current level), cut? (height of the plan cut above the floor, default 1.2 m), line?: [[x, y], [x, y]] and side?: [x, y] (section), name? (of the section, default A), from?: southeast|southwest|northeast|northwest (axonometric), depth? (how far to look), hidden? (also the lines behind things), fill? (of what is cut, default true), detail? (true: every leaf of the plants, and what is too small to see at the scale: under 0.3 mm on paper), without?: [categories], at?: [x, y] (default: beside the model), sheet?: true | \"name\" (also on a layout, in viewports), scale? (50 for 1:50; default: the largest that fits on the sheet, and the details of 1:50), keep? (true: do not replace the same view drawn before)}. What is there several times is a block \u{2192} {views: [{title, group, objects, at, box}], sheet: {layout, scale, viewports}, layers, problems, message}. Lengths in drawing units",
             )
             .interactive(|_| guide::run(&VIEWS)),
     ]
@@ -680,7 +779,7 @@ mod tests {
         };
         let scene = Scene { meshes: vec![Arc::new(plain)], nodes: vec![node], materials: vec![Default::default()], ..Scene::default() };
         let d = hidden_line(&scene, &ViewSpec::along(Vec3::new(0.0, 1.0, 0.0)));
-        let b = box_of(&d);
+        let b = Bounds2::from_points(d.lines.iter().flat_map(|l| [l.a, l.b]));
         // From the ground to the very top of the crown.
         assert!((b.height() - 5.0).abs() < 1e-3 && (b.width() - 2.0).abs() < 0.03, "{b:?}");
         assert!(plain_plant(&SceneMesh::default()).positions.is_empty());

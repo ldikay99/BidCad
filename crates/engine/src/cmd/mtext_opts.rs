@@ -1,6 +1,7 @@
 //! MTEXT's options before the text (Height, Justify, Line spacing, Rotation, Style, Width,
 //! Columns) for the prompt machine in `draw.rs`.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{MText, MTextColumnType, MTextColumns};
 use bidcad_geom::{Vec2, Vec3};
 
@@ -408,7 +409,7 @@ pub(super) fn json_paragraphs(p: &serde_json::Value, text: String, height: f64) 
             let v = v.as_f64().filter(|v| v.is_finite() && (0.0..=1000.0).contains(v)).ok_or_else(|| bad("`tabs` must be an array of numbers"))?;
             props.tabs.push((v, TabKind::Left));
         }
-        props.tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        props.tabs.arrange_by(|a, b| a.0.total_cmp(&b.0));
     }
     if props == ParaProps::default() {
         return Ok(text);

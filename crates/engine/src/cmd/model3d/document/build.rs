@@ -1,5 +1,6 @@
 //! From an entry of a document (in drawing units) to objects.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Category3d, Handle, Model3d, OpeningKind, Profile3d, RoofKind, Shape3d};
 use bidcad_geom::{Bounds2, PolyVertex, Polyline, Vec2, region};
 use serde_json::{Map, Value, json};
@@ -334,7 +335,8 @@ impl Site<'_> {
     /// The openings of a wall. The ones of the document come first; one of the drawing stays
     /// unless a new one without a mark takes its place.
     fn openings(&self, e: &Entry, wall: &Model3d) -> Made<Vec<bidcad_doc::Opening3d>> {
-        let mut out: Vec<(bidcad_doc::Opening3d, bool)> = Vec::new();
+        // Each with whether it has no mark, and where it is in the document.
+        let mut out: Vec<(bidcad_doc::Opening3d, bool, String)> = Vec::new();
         for old in [false, true] {
             for (list, usual) in [("doors", OpeningKind::Door), ("windows", OpeningKind::Window), ("openings", OpeningKind::Hole)] {
                 let entries = e.get(list).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -360,13 +362,16 @@ impl Site<'_> {
                         )
                     })?;
                     let over = |a: &bidcad_doc::Opening3d| a.offset < o.offset + o.width - 1e-9 && o.offset < a.offset + a.width - 1e-9;
-                    if old && out.iter().any(|(a, nameless)| *nameless && over(a)) {
+                    if old && out.iter().any(|(a, nameless, _)| *nameless && over(a)) {
                         continue;
                     }
-                    if let Some((a, _)) = out.iter().find(|(a, _)| over(a) && a.sill < o.sill + o.height && o.sill < a.sill + a.height) {
-                        let other = if a.mark.is_empty() { format!("another {}", check::opening_name(a)) } else { format!("\"{}\"", a.mark) };
+                    if let Some((a, _, place)) = out.iter().find(|(a, ..)| over(a) && a.sill < o.sill + o.height && o.sill < a.sill + a.height) {
+                        // The new one is at fault, and the one the wall already had is what it meets.
+                        let (at, other) = if old { (place, &o) } else { (&at, a) };
+                        let other =
+                            if other.mark.is_empty() { format!("another {}", check::opening_name(other)) } else { format!("\"{}\"", other.mark) };
                         return Err(fault(
-                            &at,
+                            at,
                             format!("It would overlap {other} of the same wall."),
                             "Move one of them along the wall, make them narrower, or put the old one in `remove`.",
                         ));
@@ -386,12 +391,12 @@ impl Site<'_> {
                         ));
                     }
                     let nameless = o.mark.is_empty();
-                    out.push((o, nameless));
+                    out.push((o, nameless, at));
                 }
             }
         }
-        let mut list: Vec<_> = out.into_iter().map(|(o, _)| o).collect();
-        list.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        let mut list: Vec<_> = out.into_iter().map(|(o, ..)| o).collect();
+        list.arrange_by(|a, b| a.offset.total_cmp(&b.offset));
         Ok(list)
     }
 

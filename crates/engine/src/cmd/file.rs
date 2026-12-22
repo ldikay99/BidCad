@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use bidcad_doc::Drawing;
 pub use bidcad_dxf::Version;
+use bidcad_io::MeshDetail;
 use serde_json::{Value, json};
 
 use super::*;
@@ -193,6 +194,10 @@ fn is_dxf(path: &str) -> bool {
 /// The drawing written to `path` with `opts`: through [`IoHooks::write`] when no option is set,
 /// else through the [`write_as`] hook.
 fn write_bytes(s: &Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<Vec<u8>> {
+    write_detailed(s, cmd, path, opts, MeshDetail::Light)
+}
+
+fn write_detailed(s: &Session, cmd: &str, path: &str, opts: &SaveAs, detail: MeshDetail) -> Result<Vec<u8>> {
     let hooks = io().ok_or_else(|| bad(cmd, "file formats are not available in this build"))?;
     if opts.binary && !is_dxf(path) {
         return Err(bad(cmd, "binary applies to DXF files only"));
@@ -201,7 +206,7 @@ fn write_bytes(s: &Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<Vec<
     let d: &bidcad_doc::Drawing = if is_drawing_file(path) { s.state()?.drawing() } else { s.doc()? };
     // 3D objects are saved with their triangles, so other programs show them too.
     if is_drawing_file(path)
-        && let Some(r) = super::model3d::exchange3d::write_drawing(d, path, opts.version, opts.binary)
+        && let Some(r) = super::model3d::exchange3d::write_drawing(d, path, opts.version, opts.binary, detail)
     {
         return r.map_err(|e| bad(cmd, e));
     }
@@ -405,6 +410,13 @@ pub fn read_data(bytes: &[u8], name: &str) -> Result<ReadFile> {
 /// dirty as it was. For hosts' snapshots and exports.
 pub fn drawing_bytes(s: &Session, name: &str, opts: &SaveAs) -> Result<Vec<u8>> {
     write_bytes(s, "document.bytes", name, opts)
+}
+
+/// The active drawing as a DXF file that only BidCad reads back (recovery, workers): the same
+/// drawing as [`drawing_bytes`], written faster and smaller because 3D objects are not evaluated
+/// for other programs.
+pub fn snapshot_bytes(s: &Session, name: &str) -> Result<Vec<u8>> {
+    write_detailed(s, "document.bytes", name, &SaveAs::default(), MeshDetail::Boxes)
 }
 
 /// Save the active drawing to bytes the host stores itself (a download, a server upload): the

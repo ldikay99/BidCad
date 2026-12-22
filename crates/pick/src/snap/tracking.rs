@@ -12,7 +12,7 @@
 //! [`Tracker::track`] then finds, near the cursor, in this order: the intersection of two paths,
 //! a path crossing an object, or the nearest point on one path. Everything here is plain data
 //! and pure functions over the drawing, so scripts and tests drive it without the UI
-//! ([`crate::Session::snap_cursor`]).
+//! (the engine's `Session::snap_cursor`).
 
 use bidcad_doc::{Drawing, Prim, Space};
 use bidcad_geom::{Ellipse, Line, PI, Segment, TAU, Vec2, angle_in_sweep, intersect_ext, norm_angle};
@@ -233,6 +233,23 @@ fn same_shape(a: &PathShape, b: &PathShape) -> bool {
     }
 }
 
+/// The session settings [`TrackConfig`] is made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackSettings<'a> {
+    /// OTRACK.
+    pub otrack: bool,
+    /// OSMODE.
+    pub osmode: u32,
+    /// Polar tracking is on (F10) and ortho is not.
+    pub polar: bool,
+    /// POLARANG (radians).
+    pub increment: f64,
+    /// POLARADDANG (radians).
+    pub additional: &'a [f64],
+    /// POLARMODE ([`polarmode`]).
+    pub flags: u32,
+}
+
 /// The settings tracking reads, resolved once per cursor update.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackConfig {
@@ -251,26 +268,30 @@ pub struct TrackConfig {
 
 impl TrackConfig {
     /// From the session settings and ANGBASE (radians), from which polar angles are measured.
-    pub fn new(s: &crate::Settings, angbase: f64) -> Self {
+    pub fn new<'a>(s: impl Into<TrackSettings<'a>>, angbase: f64) -> Self {
         Self::relative_to(s, angbase, None)
     }
 
     /// As [`TrackConfig::new`]; with POLARMODE bit 1 polar angles are measured from `last`, the
     /// direction (radians) of the last segment when the base point ends it.
-    pub fn relative_to(s: &crate::Settings, angbase: f64, last: Option<f64>) -> Self {
-        let additional: &[f64] = if s.polar_flags & polarmode::ADDITIONAL != 0 { &s.polaraddang } else { &[] };
-        let absolute = polar_angles(s.polarang, additional, angbase);
-        let polar = match last.filter(|a| a.is_finite() && s.polar_flags & polarmode::RELATIVE != 0) {
-            Some(a) => polar_angles(s.polarang, additional, a),
+    pub fn relative_to<'a>(s: impl Into<TrackSettings<'a>>, angbase: f64, last: Option<f64>) -> Self {
+        Self::resolve(s.into(), angbase, last)
+    }
+
+    fn resolve(s: TrackSettings<'_>, angbase: f64, last: Option<f64>) -> Self {
+        let additional: &[f64] = if s.flags & polarmode::ADDITIONAL != 0 { s.additional } else { &[] };
+        let absolute = polar_angles(s.increment, additional, angbase);
+        let polar = match last.filter(|a| a.is_finite() && s.flags & polarmode::RELATIVE != 0) {
+            Some(a) => polar_angles(s.increment, additional, a),
             None => absolute.clone(),
         };
-        let track_angles = if s.polar_flags & polarmode::TRACK_POLAR != 0 { absolute } else { orthogonal() };
+        let track_angles = if s.flags & polarmode::TRACK_POLAR != 0 { absolute } else { orthogonal() };
         TrackConfig {
             otrack: s.otrack,
             osmode: s.osmode,
-            polar_angles: if s.polarmode && !s.orthomode { polar } else { Vec::new() },
+            polar_angles: if s.polar { polar } else { Vec::new() },
             track_angles,
-            shift_acquire: s.polar_flags & polarmode::SHIFT_ACQUIRE != 0,
+            shift_acquire: s.flags & polarmode::SHIFT_ACQUIRE != 0,
         }
     }
 
@@ -595,7 +616,7 @@ pub fn candidate(
     candidate_from_prims(cursor, hit, aperture, cfg, base, &prims)
 }
 
-pub(crate) fn candidate_with_prims(
+pub fn candidate_with_prims(
     cursor: Vec2,
     hit: Option<&SnapHit>,
     aperture: f64,
@@ -762,7 +783,7 @@ pub struct CursorQuery {
     pub base: Option<Vec2>,
     /// The prompt resolves deferred tangent/perpendicular snaps.
     pub deferred: bool,
-    /// The base is a window's first corner ([`crate::prompt::Prompt::corner`]): no ortho.
+    /// The base is a window's first corner (the prompt's `corner`): no ortho.
     pub corner: bool,
     /// The object snap aperture in world units (APERTURE pixels at the view scale).
     pub aperture: f64,
@@ -773,64 +794,4 @@ pub struct CursorQuery {
     /// Shift is held: it overrides ortho for as long as it is held, and acquires tracking
     /// points with POLARMODE bit 8.
     pub shift: bool,
-}
-
-impl crate::Session {
-    /// The cursor at a point prompt, snapped: running object snaps first (resting on a snap point
-    /// acquires it for tracking), then grid snap, then tracking paths (polar, object snap
-    /// tracking, Extension, Parallel, Apparent Intersection), then ortho.
-    pub fn snap_cursor(&mut self, raw: Vec2, q: &CursorQuery) -> CursorSnap {
-        // Snap and grid spacing are the drawing's (SNAPUNIT/GRIDUNIT live in its header).
-        let mut s = self.drafting_settings();
-        // Holding Shift overrides ortho while it is held: on when ORTHOMODE is off, off when it
-        // is on (ORTHOMODE itself is unchanged). Ortho on also turns polar tracking off.
-        s.orthomode ^= q.shift;
-        let angbase = self.angle_settings().angbase;
-        let Ok(st) = self.state() else { return CursorSnap { point: raw, ..Default::default() } };
-        let (doc, space) = (st.doc.clone(), st.edit_space());
-        if !raw.is_finite() {
-            return CursorSnap { point: raw, ..Default::default() };
-        }
-        // Polar angles relative to the last segment when the base point is where it ends.
-        let last = self.last_segment.filter(|(_, b)| q.base.is_some_and(|base| base.near(*b, 1e-9 * (1.0 + b.len())))).map(|(a, b)| a.angle_to(b));
-        let cfg = TrackConfig::relative_to(&s, angbase, last);
-        let osmode = s.osmode | if s.osnaphatch { mode::HATCH } else { 0 };
-        let ix = crate::spatial::index(&doc, &space);
-        let (hit, near_prims) = super::osnap_with_neighborhood(&doc, &space, &ix, raw, q.aperture, osmode, q.base, q.deferred);
-        let cand = match (osmode & mode::HATCH, near_prims.as_deref()) {
-            (0, Some(prims)) => candidate_with_prims(raw, hit.as_ref(), q.aperture, &cfg, q.base, prims),
-            _ => candidate(&doc, &space, raw, hit.as_ref(), q.aperture, &cfg, q.base),
-        };
-        let wait = self.tracking.hover(cand, q.now, cfg.shift_acquire, q.shift);
-        if let Some(h) = hit {
-            self.tracking.last = None;
-            return CursorSnap { point: h.point, snap: Some(h), track: None, wait };
-        }
-        // Isometric snap (SNAPSTYL 1): its lattice in place of the rectangular grid.
-        let (raw, s) = super::iso::grid_snap(&doc, s, raw);
-        let mut p = raw;
-        if s.snapmode && !s.polarsnap {
-            let (origin, angle) = super::grid_frame(&doc);
-            p = super::grid_snap(p, doc.header.snap_unit(), origin, angle);
-        }
-        if let Some(mut t) = self.tracking.track(&doc, &space, p, q.aperture, q.tol, &cfg, q.base) {
-            // PolarSnap (SNAPTYPE 1): steps of POLARDIST, or of the snap X spacing when it is 0.
-            let step = if s.polardist > 0.0 { s.polardist } else { s.snapunit.x };
-            if s.snapmode
-                && s.polarsnap
-                && let Some(snapped) = polar_snap(&t, step)
-            {
-                t = snapped;
-                self.tracking.last = Some(t.clone());
-            }
-            return CursorSnap { point: t.point, snap: None, track: Some(t), wait };
-        }
-        if let Some(b) = q.base
-            && s.orthomode
-            && !q.corner
-        {
-            p = super::iso::ortho(&self.settings, b, p);
-        }
-        CursorSnap { point: p, snap: None, track: None, wait }
-    }
 }

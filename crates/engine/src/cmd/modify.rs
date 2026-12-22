@@ -1,6 +1,7 @@
 //! Modify commands: ERASE, MOVE, COPY, ROTATE, SCALE, MIRROR, OFFSET, TRIM, EXTEND, FILLET,
 //! CHAMFER, EXPLODE, STRETCH, BREAK, JOIN (arrays: `array`; draw order: `draworder`).
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Entity, EntityKind, Handle, Prim};
 use bidcad_geom::{
     Arc, Circle, Line, Mat3, PolyVertex, Polyline, Segment, TAU, Vec2, angle_in_sweep, ccw_sweep, intersect_ext, line_line_infinite, norm_angle,
@@ -13,6 +14,7 @@ use super::trimextend::{self, TrimM};
 use super::*;
 use crate::select::{SelectKind, SelectMode};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
+pub(crate) use bidcad_pick::offset::offset_polyline;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -683,65 +685,6 @@ fn offset_points(pts: &[Vec2], d: f64, closed: bool) -> Vec<Vec2> {
     out
 }
 
-/// Offset a polyline: offset each segment, then join neighbours at their intersections.
-pub(crate) fn offset_polyline(pl: &Polyline, d: f64) -> Option<Vec<PolyVertex>> {
-    let segs: Vec<Segment> = pl.segments().iter().filter_map(|s| s.offset(d)).collect();
-    if segs.is_empty() {
-        return None;
-    }
-    let n = segs.len();
-    // Where each offset segment starts after joining it to the previous one.
-    let mut starts: Vec<Vec2> = Vec::with_capacity(n);
-    for i in 0..n {
-        let s = segs.get(i)?;
-        starts.push(if i == 0 && !pl.closed {
-            s.start()
-        } else {
-            let prev = segs.get((i + n - 1) % n)?;
-            join_point(prev, s).unwrap_or(s.start())
-        });
-    }
-    let mut verts: Vec<PolyVertex> = Vec::new();
-    for i in 0..n {
-        let s = segs.get(i)?;
-        let start = *starts.get(i)?;
-        let end = if i + 1 < n {
-            *starts.get(i + 1)?
-        } else if pl.closed {
-            *starts.first()?
-        } else {
-            s.end()
-        };
-        let bulge = match s {
-            Segment::Line(_) => 0.0,
-            Segment::Arc { arc, ccw } => {
-                // The joined endpoints may have moved along the circle: take the sweep between them.
-                let sweep = if start.near(end, 1e-9) {
-                    arc.sweep()
-                } else if *ccw {
-                    ccw_sweep(arc.center.angle_to(start), arc.center.angle_to(end))
-                } else {
-                    ccw_sweep(arc.center.angle_to(end), arc.center.angle_to(start))
-                };
-                bidcad_geom::arc_to_bulge(if *ccw { sweep } else { -sweep })
-            }
-        };
-        verts.push(PolyVertex { p: start, bulge, start_width: 0.0, end_width: 0.0 });
-    }
-    if !pl.closed {
-        verts.push(PolyVertex::new(segs.last()?.end()));
-    }
-    Some(verts)
-}
-
-fn join_point(a: &Segment, b: &Segment) -> Option<Vec2> {
-    if a.end().near(b.start(), 1e-9) {
-        return Some(b.start());
-    }
-    let hits = intersect_ext(a, b, true);
-    hits.into_iter().min_by(|x, y| x.dist(a.end()).total_cmp(&y.dist(a.end())))
-}
-
 fn run_offset(s: &mut Session, p: &Value) -> Result<Value> {
     let h = targets(s, p)?.first().copied().ok_or_else(|| bad("offset", "`handle` is required"))?;
     let dist = f64_req("offset", p, "distance")?;
@@ -881,7 +824,7 @@ pub(crate) fn trim(s: &mut Session, h: Handle, pick: Vec2, edges: Edges) -> Resu
                 .map(|x| ln.param_of(x))
                 .filter(|t| *t > 1e-9 && *t < 1.0 - 1e-9)
                 .collect();
-            ts.sort_by(f64::total_cmp);
+            ts.arrange_by(f64::total_cmp);
             let tp = ln.param_of(pick).clamp(0.0, 1.0);
             let lo = ts.iter().copied().filter(|t| *t < tp).fold(0.0, f64::max);
             let hi = ts.iter().copied().filter(|t| *t > tp).fold(1.0, f64::min);
@@ -904,7 +847,7 @@ pub(crate) fn trim(s: &mut Session, h: Handle, pick: Vec2, edges: Edges) -> Resu
             let param = |p: Vec2| norm_angle(ga.center.angle_to(p) - ga.start);
             let mut ts: Vec<f64> =
                 cut.iter().flat_map(|c| intersect_ext(&seg, c, false)).map(param).filter(|t| *t > 1e-9 && *t < sweep - 1e-9).collect();
-            ts.sort_by(f64::total_cmp);
+            ts.arrange_by(f64::total_cmp);
             let tp = param(pick).min(sweep);
             let lo = ts.iter().copied().filter(|t| *t < tp).fold(0.0, f64::max);
             let hi = ts.iter().copied().filter(|t| *t > tp).fold(sweep, f64::min);
@@ -923,7 +866,7 @@ pub(crate) fn trim(s: &mut Session, h: Handle, pick: Vec2, edges: Edges) -> Resu
         EntityKind::Circle(c) => {
             let full = Segment::Arc { arc: Arc { center: c.center.xy(), radius: c.radius, start: 0.0, end: TAU - 1e-12 }, ccw: true };
             let mut angs: Vec<f64> = cut.iter().flat_map(|x| intersect_ext(&full, x, false)).map(|p| c.center.xy().angle_to(p)).collect();
-            angs.sort_by(f64::total_cmp);
+            angs.arrange_by(f64::total_cmp);
             angs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
             if angs.len() < 2 {
                 return Err(EngineError::Other("Circle must intersect cutting edges at two or more points.".into()));
@@ -1012,7 +955,7 @@ fn trim_polyline(p: &bidcad_doc::LwPolyline, cut: &[Segment], pick: Vec2) -> Res
         acc += len;
     }
     ts.retain(|t| *t > 1e-9 && *t < total - 1e-9);
-    ts.sort_by(f64::total_cmp);
+    ts.arrange_by(f64::total_cmp);
     if ts.is_empty() {
         return Err(EngineError::Other("Object does not intersect a cutting edge.".into()));
     }

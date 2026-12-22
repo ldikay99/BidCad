@@ -32,14 +32,14 @@ mod solar;
 mod solids;
 mod view;
 mod views;
-mod wallpath;
-pub(crate) mod xf;
 
 use std::collections::BTreeMap;
 
 use bidcad_doc::{Category3d, Entity, EntityKind, Handle, Level3d, Model3d, Shape3d, Space};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use serde_json::{Map, Value, json};
+
+use bidcad_pick::{wallpath, xf};
 
 use super::{CommandSpec, bad, point_value, refused, str_param};
 use crate::{EngineError, Result, Session};

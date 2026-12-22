@@ -94,6 +94,7 @@ mod model3d_evaluated;
 mod model3d_from_plan;
 mod model3d_pictures;
 mod model3d_prompts;
+mod model3d_views;
 mod model_page_plots;
 mod modify_curves;
 mod mtext_columns;

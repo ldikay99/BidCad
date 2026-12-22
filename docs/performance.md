@@ -415,8 +415,8 @@ had added about 16 KB of lazy JavaScript to the totals above; the first row is t
 ## Engine wasm size
 
 The release engine had grown to 13.30 MB raw / 4.96 MB gzip, 99 % of its 5.00 MB gzip budget (sizes here are
-1024² bytes, measured as `perf/sizes.ts` measures them). It is now **11.86 MB raw / 4.70 MB gzip / 3.29 MB
-brotli** (-6.5 % / -5.3 % / -4.0 %) with no slower step, and the budgets are 5 % above that (12.45 / 4.94 /
+1024² bytes, measured as `perf/sizes.ts` measures them). It was then **11.86 MB raw / 4.70 MB gzip / 3.29 MB
+brotli** (-6.5 % / -5.3 % / -4.0 %) with no slower step, and the budgets were set 5 % above that (12.45 / 4.94 /
 3.45 MB).
 
 ### What the module is made of
@@ -439,7 +439,75 @@ build's linker output, which keeps the function names):
   registry (51 KB).
 - Duplicated dependencies: only `miniz_oxide` (two versions, 38 KB together).
 
-### What was tried
+### After the 3D module (2026-12-22)
+
+The 3D commands, their scene builder, the mesh kernel, the 3D file formats and the 3D view took the release
+module from 11.86 to **16.38 MB raw / 6.42 MB gzip / 4.46 MB brotli**. It is now **14.27 MB raw / 5.72 MB gzip /
+4.07 MB brotli**, still over the 4.94 MB gzip budget.
+
+**What changed.** The code that runs with every move of the cursor (spatial index, picking, object snaps,
+tracking, the outlines of 3D objects in the plan) is a crate of its own, `bidcad-pick`, at `opt-level = 3`; the
+engine is the commands around it and is compiled for size (`z`). The engine re-exports what it had, so
+`bidcad_engine::{snap, select, spatial}` are where they were. The lists that commands sort go through one
+shared sort (`order.rs`) instead of about 60 copies. To make up for what the engine's own part of a move
+loses by being compiled for size, three things that every move did without need are gone (a copy of all
+settings, the prompt built twice, a list of document summaries that was thrown away), and each chunk of the
+spatial index is a packed tree of boxes in groups of eight (`bidcad-pick`, `boxes.rs`) instead of an R-tree of
+the library.
+
+| Step (engine module, gzip) | MB | |
+|---|---:|---|
+| Before | 6.42 | |
+| Engine at `z`, snapping still inside it | 5.71 | -11 % |
+| Snapping in `bidcad-pick` at 3, shared sort | 5.70 | **taken** |
+| + document model at `s` | 5.65 | no: opening a drawing and every edit run in it |
+| + file formats, scene and mesh kernel at `s` | 5.58 | no: opening about 5 % slower, 2 % smaller |
+| Root crate at `s` (the link-time pipeline at `s`) | 5.63 | no: 1.4 % for a pipeline that also covers the hot crates |
+| JSON readers of the file formats by way of `serde_json::Value` | 5.71 | no gain |
+| Without the WebGL2 path (`webgl` feature off) | 5.02 | not alone: see below |
+
+wasm-opt with `-Oz` instead of `-O3` gives -0.1 %, `--merge-similar-functions` +0.2 %.
+
+Speed against the module before, measured as in [How speed was judged](#how-speed-was-judged) but with user
+and system CPU time of 9 rounds per step, first quartile, geometric mean of six runs (three in each loading
+order). Above 1 is slower. Two copies of one module differed by up to 4 % (window selection 10 %) and single
+runs by much more, on a machine under load, so differences of a few percent are not certain either way:
+
+| Step | New / before | |
+|---|---:|---|
+| Open the 20 MB DXF | 1.01 | |
+| Move with object snap, on the 20 MB drawing, zoomed in | 1.04 | slower in five of six runs, about 5 µs a move |
+| The same zoomed out | 0.97 | |
+| Move with no command running | 1.11 | slower in five of six runs, about 3 µs a move |
+| Clicks of LINE | 0.95 | |
+| Picking | 0.95 | |
+| Window selection | 0.93 | |
+| Move preview of a selection | 1.00 | |
+| Erase everything in a 10,000-entity drawing | 1.03 | |
+| A house of 3D objects and its plan drawing | 0.95 | |
+| Move with object snap over that house | 1.02 | |
+
+A move takes well under a millisecond in both. Turning the 3D view was not timed: its code did not change and
+keeps its settings.
+
+**What the rest is made of.** gzip that goes away when a part is left out (of 5.2 MB of code, 0.54 MB of data;
+parts share patterns, so they do not add up exactly): 3D commands, scene, mesh kernel and 3D files 1.08 MB; the
+other commands 1.00 MB; GPU library 0.32 MB and shader compiler 0.24 MB; font reading and shaping 0.39 MB; JSON
+readers and writers 0.38 MB; document model 0.24 MB; writers of DXF, PDF and SVG 0.12 MB and the raster
+library 0.16 MB. The text that is read on request (guide, examples and parameter help of the 3D documents) is
+under 0.03 MB: fetching it apart is not worth a request. Of the data, about 0.11 MB are the tables of the
+East Asian code pages, which hardly compress.
+
+**What would reach the budget.** No optimisation setting does; two splits do, each without changing CAD code:
+
+1. **A module without WebGL2 for browsers with WebGPU** (5.02 MB, -0.69 MB): the same source built twice, the
+   worker picks one after `requestAdapter`. The WebGL2 path of the GPU library and the shader compiler are
+   only for the fallback. Costs a second engine build in the release and a fallback test.
+2. **The 3D code in a second module, loaded after start** (about -1.1 MB): the same memory, split by function
+   after linking (`wasm-split` of Binaryen, with a list of what the start, opening, drawing and selecting
+   call), so the source stays one. The first 3D command waits for it if it has not arrived.
+
+### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |
 |---|---:|---|---|
@@ -459,7 +527,7 @@ constraint solver are at `s`. Generic code takes the settings of the crate that 
 the spatial index uses now lives behind non-generic methods in the geometry crate (`bidcad_geom::BoxTree`):
 picking and snapping queries run at 3 whatever the engine is compiled with.
 
-**Why the engine stays at 3.** It would save another 0.28 MB gzip, but object snap, selection and the spatial
+**Why the engine stayed at 3 then.** It would save another 0.28 MB gzip, but object snap, selection and the spatial
 index live in the engine crate, and the snap code compiled for size makes a snapped pointer move on the 20 MB
 drawing about 8 % slower on average (+2 to +14 % in four comparisons; the method's noise is about 4 %) and a
 LINE click 3-13 % slower. Moving the snap and selection core into a crate of its own would let the rest of the
@@ -529,9 +597,9 @@ Ranked by their effect on what a person feels.
    after the tree-shaking ui-kit and the lazy colour picker, all JavaScript 440 KB down to 375 KB before the
    plot dialogs). The standalone shell no longer loads the router and the query
    client for the workbench page, and the React Compiler no longer runs over code that is shown on demand.
-8. **The release engine is 11.9 MB raw / 4.7 MB gzip / 3.3 MB brotli** after the per-crate optimisation levels
-   (see [Engine wasm size](#engine-wasm-size)); the next 0.4 MB gzip need the snap core out of the engine crate
-   and fewer copies of the sort.
+8. **The release engine is 14.27 MB raw / 5.72 MB gzip / 4.07 MB brotli** with the 3D module, over its budget
+   (see [After the 3D module](#after-the-3d-module-2026-12-22)): the next step is a module without WebGL2 for
+   browsers with WebGPU, then the 3D code in a second module.
 
 Fixed with this suite: a dialog's **first opening** took about 380 ms although its code arrived in about
 20 ms. A lazily loaded component suspends on its first render even when its module is ready; React commits

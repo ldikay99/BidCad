@@ -5,6 +5,7 @@
 //! Errors use the desktop LISP wording (`bad argument type: numberp: nil`, `too few arguments`,
 //! `divide by zero`), since routines and their `*error*` handlers match on it.
 
+use crate::order::Arrange as _;
 use std::sync::Arc;
 
 use super::eval::{Ctx, Flow, Special};
@@ -467,7 +468,7 @@ fn vl_list_length(a: &[Value]) -> R {
 fn acad_strlsort(a: &[Value]) -> R {
     arity(a, 1, 1)?;
     let mut v = list_arg(&a[0])?.iter().map(string).collect::<Result<Vec<_>, _>>()?;
-    v.sort_by_key(|s| s.to_lowercase());
+    v.arrange_by_key(|s| s.to_lowercase());
     Ok(Value::list(v.into_iter().map(Value::Str).collect::<Vec<_>>()))
 }
 

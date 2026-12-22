@@ -9,7 +9,7 @@
 //! came from a command, an interactive prompt mid-command, undo/redo or a script. Undoing back to
 //! a cached state reuses its index.
 //!
-//! Each store chunk gets its own R-tree, bulk-loaded once and never mutated afterwards; an edit
+//! Each store chunk gets its own packed tree ([`crate::boxes`]), never mutated afterwards; an edit
 //! rebuilds only the trees of the chunks it touched, plus a small top-level tree over the chunk
 //! envelopes (one item per chunk) that is bulk-loaded on every build. Trees are never patched with incremental
 //! inserts or removals: the tree library's bulk loader produces leaves at different depths, and
@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex};
 
 use bidcad_doc::{Block, DimStyle, Drawing, Entity, EntityKind, EntityStore, Space};
 use bidcad_geom::{Bounds2, BoxTree};
+
+use crate::boxes::Boxes;
 
 /// Spaces with fewer entities than this are scanned directly (building an index costs more).
 pub const MIN_INDEXED: usize = 256;
@@ -44,11 +46,11 @@ struct ChunkIx {
     key: usize,
     ents: Vec<Arc<Entity>>,
     bounds: Vec<Bounds2>,
-    /// Bulk-loaded once; never mutated (see the module docs). Items carry the entity's index
+    /// Made once; never mutated. Items carry the entity's index
     /// within its chunk; draw indices are derived at query time (chunk offset + local index) so
     /// editing one chunk never invalidates another chunk's tree. Its envelope is the union of the
     /// indexed bounds.
-    tree: BoxTree,
+    tree: Boxes,
     /// Local indices of xlines and rays (unbounded; candidates for pick and crossing).
     infinite: Vec<u32>,
     /// Local indices of entities whose bounds are not empty but not finite either: never in the
@@ -67,7 +69,7 @@ impl ChunkIx {
             if matches!(e.kind, EntityKind::XLine(_) | EntityKind::Ray(_)) {
                 infinite.push(local);
             }
-            let b = crate::cmd::model3d::plan::entity_bounds(d, e);
+            let b = crate::outline::entity_bounds(d, e);
             if indexable(&b) {
                 tree_items.push(([b.min.x, b.min.y], [b.max.x, b.max.y], local));
             } else if !b.is_empty() {
@@ -76,7 +78,7 @@ impl ChunkIx {
             bounds.push(b);
         }
         let ents = items.get(..bounds.len()).unwrap_or(items).to_vec();
-        ChunkIx { key, ents, bounds, tree: BoxTree::bulk_load(tree_items), infinite, unindexed }
+        ChunkIx { key, ents, bounds, tree: Boxes::new(tree_items), infinite, unindexed }
     }
 }
 

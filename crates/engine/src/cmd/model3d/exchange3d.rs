@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bidcad_doc::{Drawing, EntityKind, Handle, MeshData3d, Model3d};
 use bidcad_geom::Vec3;
+use bidcad_io::MeshDetail;
 use bidcad_io::model3d::{
     BlenderOptions, GlbOptions, ImportOptions, ObjOptions, StlOptions, UpAxis, is_3d_import, read_3d, write_blender, write_glb, write_obj, write_stl,
 };
@@ -23,15 +24,21 @@ fn has_models(d: &Drawing) -> bool {
         || d.blocks.values().any(|b| b.entities.iter().any(|e| is(&e.kind)))
 }
 
-/// A drawing file with the triangles of its 3D objects, so that other programs show them.
+/// A drawing file with its 3D objects shown to other programs in `detail`.
 /// `None` for drawings without 3D objects: those go through the host's own writer.
-pub fn write_drawing(d: &Drawing, path: &str, version: Option<bidcad_dxf::Version>, binary: bool) -> Option<std::result::Result<Vec<u8>, String>> {
+pub fn write_drawing(
+    d: &Drawing,
+    path: &str,
+    version: Option<bidcad_dxf::Version>,
+    binary: bool,
+    detail: MeshDetail,
+) -> Option<std::result::Result<Vec<u8>, String>> {
     if !has_models(d) {
         return None;
     }
     let mesh = |m: &Model3d| -> Option<MeshData3d> { bidcad_scene::evaluate(d, m).ok() };
     let o = bidcad_io::SaveOptions { version, binary };
-    Some(bidcad_io::write_with_meshes(d, path, &o, Some(&mesh)).map_err(|e| e.to_string()))
+    Some(bidcad_io::write_with_detail(d, path, &o, detail, Some(&mesh)).map_err(|e| e.to_string()))
 }
 
 const FORMATS: [&str; 4] = ["glb", "blender", "obj", "stl"];

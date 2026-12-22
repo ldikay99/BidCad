@@ -22,13 +22,13 @@ mod guard;
 pub mod interact;
 pub mod lisp;
 pub mod mtext_edit;
+mod order;
 pub mod pointmod;
 pub mod prompt;
 mod recent;
 pub mod sample;
 pub mod select;
 pub mod snap;
-pub mod spatial;
 pub mod sysvars;
 pub mod track;
 pub mod undoctl;
@@ -44,6 +44,7 @@ use serde_json::Value;
 
 pub use bidcad_doc as doc;
 pub use bidcad_geom as geom;
+pub use bidcad_pick::spatial;
 pub use bidcad_render as render;
 pub use cmd::hatch::{HatchPicks, PatternChoice, PickMode, pattern_choices};
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
@@ -1288,7 +1289,7 @@ impl Session {
     pub fn input_snapped(&mut self, hit: snap::SnapHit) -> Result<()> {
         let source = hit.viewport.filter(|_| self.point_mods.iter().all(|f| matches!(f, pointmod::Frame::Snap { mode } if *mode != 0)));
         let previous = std::mem::replace(&mut self.picked_viewport, source);
-        let result = self.input(hit.input());
+        let result = self.input(Input::from(&hit));
         self.picked_viewport = previous;
         result
     }
@@ -1776,10 +1777,27 @@ impl Session {
         if let Some(p) = self.lisp_prompt() {
             return p.display();
         }
-        match &self.running {
-            Some(r) if self.suspended.is_some() => format!(">>{} {}", command_name(&r.id), r.machine.prompt(self).display()),
-            Some(r) => format!("{} {}", command_name(&r.id), r.machine.prompt(self).display()),
-            None => "Command:".into(),
+        self.running_text(self.running.as_ref().map(|r| r.machine.prompt(self)).as_ref())
+    }
+
+    /// [`Self::current_prompt`] and [`Self::prompt_text`], with the prompt asked for once.
+    pub(crate) fn prompt_and_text(&self) -> (Option<Prompt>, String) {
+        if self.lisp_prompt().is_some() || self.select_mode.is_some() {
+            return (self.current_prompt(), self.prompt_text());
+        }
+        let prompt = self.running.as_ref().map(|r| r.machine.prompt(self));
+        let text = self.running_text(prompt.as_ref());
+        (prompt, text)
+    }
+
+    /// The command line's text at `prompt`, the one of the running command.
+    fn running_text(&self, prompt: Option<&Prompt>) -> String {
+        match (&self.running, prompt) {
+            (Some(r), Some(p)) => {
+                let nested = if self.suspended.is_some() { ">>" } else { "" };
+                format!("{nested}{} {}", command_name(&r.id), p.display())
+            }
+            _ => "Command:".into(),
         }
     }
 

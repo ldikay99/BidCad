@@ -2,6 +2,7 @@
 //! FLATTEN, plus the fillet/trim/extend extensions used by modify.rs (arcs, polylines,
 //! ellipses and splines).
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Common, Entity, EntityKind, Handle, LwPolyline, MAX_BLOCK_DEPTH, Space};
 use bidcad_geom::{
     Arc, Ellipse, Line, Mat3, PolyVertex, Polyline, Segment, Spline, TAU, Vec2, ccw_sweep, intersect_ext, line_circle, line_line_infinite, norm_angle,
@@ -1424,7 +1425,7 @@ fn chspace(s: &mut Session, hs: &[Handle], to: Option<&str>, vp: Option<Handle>)
                 _ => {
                     let d = s.doc()?;
                     let mut ls: Vec<_> = d.layouts.iter().collect();
-                    ls.sort_by_key(|l| l.tab_order);
+                    ls.arrange_by_key(|l| l.tab_order);
                     ls.first().map(|l| l.name.clone()).ok_or_else(|| other("No layout to move objects to."))?
                 }
             };
@@ -1944,7 +1945,7 @@ pub(crate) fn trim_other(k: &EntityKind, cut: &[Segment], pick: Vec2) -> Result<
             let params: Vec<f64> = hits_on(&eval, &ellipse_samples(&ge), cut).into_iter().map(norm_angle).collect();
             if ge.is_full() {
                 let mut ps = params;
-                ps.sort_by(f64::total_cmp);
+                ps.arrange_by(f64::total_cmp);
                 ps.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
                 if ps.len() < 2 {
                     return Err(other("Ellipse must intersect cutting edges at two or more points."));
@@ -1962,7 +1963,7 @@ pub(crate) fn trim_other(k: &EntityKind, cut: &[Segment], pick: Vec2) -> Result<
             let sweep = ge.sweep();
             let rel = |t: f64| norm_angle(t - ge.start);
             let mut ts: Vec<f64> = params.into_iter().map(rel).filter(|t| *t > 1e-9 && *t < sweep - 1e-9).collect();
-            ts.sort_by(f64::total_cmp);
+            ts.arrange_by(f64::total_cmp);
             let tp = rel(full.param_of(pick)).min(sweep);
             let lo = ts.iter().copied().filter(|t| *t < tp).fold(0.0, f64::max);
             let hi = ts.iter().copied().filter(|t| *t > tp).fold(sweep, f64::min);
@@ -1988,7 +1989,7 @@ pub(crate) fn trim_other(k: &EntityKind, cut: &[Segment], pick: Vec2) -> Result<
             let eval = |t: f64| sp.eval(t);
             let mut ts: Vec<f64> =
                 hits_on(&eval, &params, cut).into_iter().filter(|t| *t > lo_d + 1e-9 * (hi_d - lo_d) && *t < hi_d - 1e-9 * (hi_d - lo_d)).collect();
-            ts.sort_by(f64::total_cmp);
+            ts.arrange_by(f64::total_cmp);
             ts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
             let tp = curves::spline_param_of(sp, pick);
             if sp.closed {

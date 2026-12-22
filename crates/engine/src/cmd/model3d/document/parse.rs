@@ -1,5 +1,6 @@
 //! From the JSON of a document to its entries, checked one by one and in the order they are made.
 
+use crate::order::Arrange as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
@@ -49,7 +50,7 @@ pub fn ordered(items: Vec<Item>) -> Vec<Item> {
         })
         .collect();
     let mut v: Vec<(usize, Item)> = rank.into_iter().zip(items).collect();
-    v.sort_by_key(|(r, _)| *r);
+    v.arrange_by_key(|(r, _)| *r);
     v.into_iter().map(|(_, x)| x).collect()
 }
 

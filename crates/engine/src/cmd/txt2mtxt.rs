@@ -5,6 +5,7 @@
 //! left of their extents. Otherwise each TEXT becomes its own MTEXT, attached at the point it
 //! is justified by.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{EntityKind, HAlign, Handle, MText, Text, VAlign, entity_bounds, mtext_literal};
 use bidcad_geom::Bounds2;
 use serde_json::{Value, json};
@@ -76,7 +77,7 @@ fn convert(s: &mut Session, hs: &[Handle], o: &Txt2MtxtOptions) -> Result<(Vec<H
     }
     if o.top_down {
         // Highest first; a line shared by several texts reads left to right.
-        items.sort_by(|a, b| {
+        items.arrange_by(|a, b| {
             let (pa, pb) = (insertion(&a.1), insertion(&b.1));
             pb.y.total_cmp(&pa.y).then(pa.x.total_cmp(&pb.x))
         });

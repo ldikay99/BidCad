@@ -73,3 +73,22 @@ fn saved_drawings_carry_the_triangles() {
     let back = bidcad_io::read(&with, "a.dxf").unwrap();
     assert!(back.model.iter().any(|e| matches!(&e.kind, EntityKind::Model3d(m) if matches!(m.shape, Shape3d::Sphere { .. }))));
 }
+
+#[test]
+fn a_snapshot_is_small_and_reads_back_the_same() {
+    use bidcad_engine::cmd::file::{SaveAs, drawing_bytes, snapshot_bytes};
+    super::change_tracking::io();
+    let mut r = Rig::new();
+    r.make("sphere", json!({ "at": [0, 0, 0], "radius": 100 }));
+    r.make("wall", json!({ "points": [[5000, 0], [9000, 0]], "thickness": 100, "height": 2700 }));
+    let saved = drawing_bytes(&r.0, "a.dxf", &SaveAs::default()).unwrap();
+    let snap = snapshot_bytes(&r.0, "a.dxf").unwrap();
+    assert!(snap.len() < saved.len(), "{} {}", snap.len(), saved.len());
+    let models = |bytes: &[u8]| {
+        let d = bidcad_io::read(bytes, "a.dxf").unwrap();
+        d.model.iter().filter_map(|e| if let EntityKind::Model3d(m) = &e.kind { Some((e.handle, m.clone())) } else { None }).collect::<Vec<_>>()
+    };
+    let want: Vec<_> = r.models().into_iter().collect();
+    assert_eq!(models(&snap).len(), want.len());
+    assert_eq!(format!("{:?}", models(&snap)), format!("{:?}", models(&saved)));
+}

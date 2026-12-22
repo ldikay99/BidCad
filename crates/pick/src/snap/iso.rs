@@ -8,8 +8,6 @@
 use bidcad_geom::{Bounds2, Ellipse, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::Settings;
-
 /// cos 30°.
 const COS30: f64 = 0.866_025_403_784_438_6;
 /// The most lines one family of the isometric grid draws.
@@ -78,9 +76,23 @@ impl IsoPlane {
     }
 }
 
+/// The settings isometric drafting reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IsoDraft {
+    /// SNAPSTYL 1: isometric snap, grid and ortho.
+    pub on: bool,
+    /// SNAPISOPAIR.
+    pub plane: IsoPlane,
+    /// Snap to the grid (F9).
+    pub snap: bool,
+    /// The snap Y spacing.
+    pub spacing: f64,
+}
+
 /// The plane's axis directions when isometric drafting is on, else the X and Y axes (radians).
-pub fn cursor_axes(s: &Settings) -> [f64; 2] {
-    if s.isodraft { s.isoplane.axes() } else { [0.0, std::f64::consts::FRAC_PI_2] }
+pub fn cursor_axes(s: impl Into<IsoDraft>) -> [f64; 2] {
+    let s = s.into();
+    if s.on { s.plane.axes() } else { [0.0, std::f64::consts::FRAC_PI_2] }
 }
 
 /// The isometric lattice spacing: the snap Y spacing (a positive finite number, or 1).
@@ -114,19 +126,6 @@ pub fn lattice_snap(p: Vec2, d: f64, origin: Vec2, angle: f64) -> Vec2 {
     if s.is_finite() { s } else { p }
 }
 
-/// Grid snap for a cursor update: with snap on and isometric style, the cursor snapped to the
-/// isometric lattice, and the settings with grid snap off so the rectangular grid leaves it be.
-/// Otherwise both unchanged, also when PolarSnap (SNAPTYPE 1) is the snap type: snap mode then
-/// steps along the tracking paths instead.
-pub(crate) fn grid_snap(doc: &bidcad_doc::Drawing, mut s: Settings, p: Vec2) -> (Vec2, Settings) {
-    if !(s.snapmode && s.isodraft) || s.polarsnap {
-        return (p, s);
-    }
-    let (origin, angle) = super::grid_frame(doc);
-    s.snapmode = false;
-    (lattice_snap(p, s.snapunit.y, origin, angle), s)
-}
-
 /// The plane axis (unit vector, either way along it) nearest the direction `base`→`p`.
 fn nearest_axis(plane: IsoPlane, d: Vec2) -> Vec2 {
     let mut best = (f64::NEG_INFINITY, Vec2::X);
@@ -143,20 +142,22 @@ fn nearest_axis(plane: IsoPlane, d: Vec2) -> Vec2 {
 
 /// Ortho without snapping: `p` constrained relative to `base` to the nearest axis of the current
 /// isometric plane (or to horizontal/vertical when isometric drafting is off).
-pub fn constrain(s: &Settings, base: Vec2, p: Vec2) -> Vec2 {
-    if !s.isodraft {
+pub fn constrain(s: impl Into<IsoDraft>, base: Vec2, p: Vec2) -> Vec2 {
+    let s = s.into();
+    if !s.on {
         return super::ortho(base, p);
     }
-    let dir = nearest_axis(s.isoplane, p - base);
+    let dir = nearest_axis(s.plane, p - base);
     let r = base + dir * (p - base).dot(dir);
     if r.is_finite() { r } else { p }
 }
 
 /// Ortho at the cursor: [`constrain`], and with isometric snap on, whole snap steps along the
 /// axis from `base`.
-pub fn ortho(s: &Settings, base: Vec2, p: Vec2) -> Vec2 {
+pub fn ortho(s: impl Into<IsoDraft>, base: Vec2, p: Vec2) -> Vec2 {
+    let s = s.into();
     let r = constrain(s, base, p);
-    match spacing(s.snapunit.y).filter(|_| s.isodraft && s.snapmode) {
+    match spacing(s.spacing).filter(|_| s.on && s.snap) {
         Some(d) => {
             let t = r.dist(base);
             let dir = (r - base).normalized();

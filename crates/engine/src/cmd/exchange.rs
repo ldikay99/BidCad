@@ -6,12 +6,14 @@
 //! stays I/O-agnostic; the JSON forms never open dialogs (the UI asks for files when these
 //! commands come from a menu, the tool bar or the command line).
 
+use crate::order::Arrange as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bidcad_color::Rgb;
 use bidcad_doc::{Drawing, Entity, EntityKind, PageSetup, Space};
 use bidcad_geom::{Bounds2, Mat3, Vec2};
+use bidcad_io::MeshDetail;
 use bidcad_render::paper::{self, Sheet};
 use bidcad_render::raster::{RasterOptions, View};
 use serde_json::{Value, json};
@@ -145,7 +147,11 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     let name = format!("export.{format}");
     // Drawing files carry the triangles of the 3D objects for programs that only show them.
     let d = s.doc()?;
-    let meshed = if matches!(format.as_str(), "dxf" | "dwg") { super::model3d::exchange3d::write_drawing(d, &name, None, false) } else { None };
+    let meshed = if matches!(format.as_str(), "dxf" | "dwg") {
+        super::model3d::exchange3d::write_drawing(d, &name, None, false, MeshDetail::Light)
+    } else {
+        None
+    };
     let bytes = meshed.unwrap_or_else(|| (hooks.write)(d, &name)).map_err(|e| bad("export", e))?;
     match path {
         Some(path) => {
@@ -533,7 +539,7 @@ fn run_publish(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => {
             let mut layouts: Vec<_> = d.layouts.iter().collect();
-            layouts.sort_by_key(|l| l.tab_order);
+            layouts.arrange_by_key(|l| l.tab_order);
             let model = (!d.model.is_empty()).then(|| "Model".to_string());
             model.into_iter().chain(layouts.iter().map(|l| l.name.clone())).collect()
         }
@@ -623,7 +629,7 @@ fn frame_books(d: &Drawing, frame_height: f64, unit: f64) -> (Vec<Vec<Frame>>, u
             None => skipped += 1,
         }
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    found.arrange_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut books: Vec<Vec<Frame>> = Vec::new();
     let mut last = None;
     for (row, _, f) in found {

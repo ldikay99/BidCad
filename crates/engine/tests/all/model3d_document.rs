@@ -71,6 +71,30 @@ fn every_example_works_without_problems_or_advice() {
 }
 
 #[test]
+fn an_opening_that_clashes_names_the_one_that_was_there() {
+    let mut r = Rig::new();
+    r.good(room());
+    let window = json!({ "id": "W9", "middle": 2.2, "sill": 0.9 });
+    // In the wall, and in a list of its own: the path is the new window, the name the old door.
+    for (d, path) in [
+        (
+            json!({ "units": "m", "walls": [{ "id": "west", "windows": [{ "id": "W1", "middle": 0.6, "width": 0.5 }, window] }] }),
+            "walls[0].windows[1]",
+        ),
+        (json!({ "units": "m", "windows": [{ "id": "W9", "wall": "west", "middle": 2.2, "sill": 0.9 }] }), "windows[0]"),
+    ] {
+        let (at, message) = r.problem(d);
+        assert_eq!(at, path, "{message}");
+        assert!(message.contains("\"D1\"") && !message.contains("W9"), "{message}");
+    }
+    // Two new ones: the second is at fault, and meets the first.
+    let (at, message) =
+        r.problem(json!({ "units": "m", "walls": [{ "id": "east", "windows": [{ "id": "A", "middle": 2 }, { "id": "B", "middle": 2.1 }] }] }));
+    assert_eq!(at, "walls[0].windows[1]");
+    assert!(message.contains("\"A\""), "{message}");
+}
+
+#[test]
 fn read_gives_back_what_was_written() {
     for units in ["metric", "imperial"] {
         for name in ["room", "house"] {

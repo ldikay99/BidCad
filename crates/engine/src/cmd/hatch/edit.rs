@@ -2,6 +2,7 @@
 //! associativity (unlink, or link to boundary objects), separate hatches and recreated
 //! boundaries of existing hatches.
 
+use crate::order::Arrange as _;
 use bidcad_color::Color;
 use bidcad_doc::{Drawing, EntityKind, Gradient, Handle, Hatch, HatchLoop, entity_bounds};
 use bidcad_geom::{Bounds2, Polyline, Vec2, point_in_polygon};
@@ -85,7 +86,7 @@ fn areas(h: &Hatch) -> Vec<Vec<HatchLoop>> {
             let mut ps: Vec<usize> = (0..polys.len())
                 .filter(|&j| j != i && first.get(i).copied().flatten().zip(polys.get(j)).is_some_and(|(q, pj)| point_in_polygon(pj, q)))
                 .collect();
-            ps.sort_by(|a, b| area(*a).total_cmp(&area(*b)));
+            ps.arrange_by(|a, b| area(*a).total_cmp(&area(*b)));
             ps
         })
         .collect();

@@ -2,6 +2,7 @@
 //! registry for a command reference), HELP.SHORTCUTS (the default keyboard shortcuts) and
 //! FONTS.LIST (the fonts text styles can use). None of them changes the drawing.
 
+use crate::order::Arrange as _;
 use serde_json::{Value, json};
 
 use super::*;
@@ -121,7 +122,7 @@ pub fn default_shortcuts() -> Vec<Value> {
     let mut out: Vec<Value> =
         DEFAULT_KEYS.iter().map(|(keys, kind, target, label)| json!({ "keys": keys, "kind": kind, "target": target, "label": label })).collect();
     let mut from_registry: Vec<(&str, &CommandSpec)> = command_specs().iter().filter_map(|c| c.shortcut.map(|k| (k, c))).collect();
-    from_registry.sort_by_key(|(k, c)| (k.to_ascii_lowercase(), c.id));
+    from_registry.arrange_by_key(|(k, c)| (k.to_ascii_lowercase(), c.id));
     for (keys, c) in from_registry {
         if DEFAULT_KEYS.iter().any(|(k, ..)| k.eq_ignore_ascii_case(keys)) {
             continue;

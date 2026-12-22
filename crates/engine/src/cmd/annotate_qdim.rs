@@ -114,7 +114,7 @@ fn plan(
     });
     let key = |q: &Vec2| if vertical { q.y } else { q.x };
     let mut pts = pts.to_vec();
-    pts.sort_by(|a, b| key(a).total_cmp(&key(b)));
+    pts.arrange_by(|a, b| key(a).total_cmp(&key(b)));
     pts.dedup_by(|a, b| (key(a) - key(b)).abs() < 1e-9);
     if pts.len() > MAX_CHAIN {
         return Err(bad("qdim", format!("at most {MAX_CHAIN} distinct points per call")));
@@ -155,7 +155,7 @@ fn plan(
                 None => pts.first().copied().unwrap_or_default(),
             };
             let mut others: Vec<Vec2> = pts.iter().copied().filter(|p| (key(p) - key(&base)).abs() > 1e-9).collect();
-            others.sort_by(|a, b| (key(a) - key(&base)).abs().total_cmp(&(key(b) - key(&base)).abs()));
+            others.arrange_by(|a, b| (key(a) - key(&base)).abs().total_cmp(&(key(b) - key(&base)).abs()));
             others.iter().enumerate().map(|(k, p)| lin(base, *p, k)).collect()
         }
         Mode::Staggered => {

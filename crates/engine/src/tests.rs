@@ -988,7 +988,7 @@ fn mleader_and_qdim() {
 fn snap_click(s: &mut Session, at: Vec2) {
     let prompt = s.current_prompt().unwrap();
     let hit = snap::osnap(s.doc().unwrap(), &bidcad_doc::Space::Model, at, 0.5, s.settings.osmode, prompt.base, prompt.deferred);
-    s.input(hit.map_or(Input::Point(at), |h| h.input())).unwrap();
+    s.input(hit.map_or(Input::Point(at), |h| Input::from(&h))).unwrap();
 }
 
 fn line_ends(s: &Session) -> Vec<(Vec2, Vec2)> {

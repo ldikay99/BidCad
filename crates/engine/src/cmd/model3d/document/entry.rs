@@ -1,6 +1,7 @@
 //! Objects of the drawing as entries of a document, in drawing units. An entry is only used when
 //! making it again gives the same object; anything else is kept as a whole definition.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{Category3d, Drawing, Handle, Level3d, Model3d, OpeningKind, RoofKind, Shape3d, WallSide};
 use bidcad_geom::{PolyVertex, Vec2, Vec3};
 use serde_json::{Map, Value, json};
@@ -216,7 +217,7 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
                 put("side", json!(side));
             }
             let mut sorted: Vec<_> = list.iter().collect();
-            sorted.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+            sorted.arrange_by(|a, b| a.offset.total_cmp(&b.offset));
             for name in ["doors", "windows", "openings"] {
                 let of: Vec<Value> = sorted.iter().filter(|x| opening_list(x.kind) == name).map(|x| Value::Object(opening_entry(x))).collect();
                 if !of.is_empty() {
@@ -601,7 +602,7 @@ fn signature(m: &Model3d) -> (String, Vec<f64>) {
             words += &format!("|{closed}|{side:?}");
             n.extend([*thickness, *height]);
             let mut list: Vec<_> = openings.iter().collect();
-            list.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+            list.arrange_by(|a, b| a.offset.total_cmp(&b.offset));
             for o in list {
                 words += &format!("|{:?}{}{}{}{}", o.kind, o.hinge_end, o.swing_right, o.panels, o.mark);
                 n.extend([o.offset, o.width, o.height, o.sill, o.open]);

@@ -4,6 +4,7 @@
 //! is only in this drawing or only in the other. The comparison stays on the session for the
 //! canvas overlay and next/previous navigation until COMPARECLOSE.
 
+use crate::order::Arrange as _;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -297,7 +298,7 @@ fn regions(boxes: &[Bounds2]) -> Vec<Bounds2> {
     }
     let mut out: Vec<((usize, usize), Bounds2)> = cells.into_iter().collect();
     // Reading order: top row first, left to right.
-    out.sort_by(|a, b| b.0.1.cmp(&a.0.1).then(a.0.0.cmp(&b.0.0)));
+    out.arrange_by(|a, b| b.0.1.cmp(&a.0.1).then(a.0.0.cmp(&b.0.0)));
     out.into_iter().map(|(_, b)| b).collect()
 }
 

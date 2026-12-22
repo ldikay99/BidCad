@@ -2,6 +2,7 @@
 //! and INTERSECT keep one command each for regions and solids; `inquiry::regions` sends the 3D
 //! objects here.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{BoolOp, EntityKind, Handle, MAX_SHAPE_DEPTH, Model3d, Placed3d, Shape3d};
 use bidcad_geom::{Mat4, Vec3};
 use serde_json::{Map, Value, json};
@@ -214,7 +215,7 @@ fn run_interfere(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let create = flag(cmd, p, "create", false)?;
     let mut boxes: Vec<_> = list.iter().map(|(h, m)| (plan::box_of(m), h, m)).collect();
-    boxes.sort_by(|a, b| a.0.0.x.total_cmp(&b.0.0.x));
+    boxes.arrange_by(|a, b| a.0.0.x.total_cmp(&b.0.0.x));
     let mut found = Vec::new();
     let mut made = Vec::new();
     let mut compared = 0;

@@ -151,7 +151,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn list(s: &Session) -> Result<Value> {
     let d = s.doc()?;
     let mut layouts: Vec<_> = d.layouts.iter().collect();
-    layouts.sort_by_key(|l| l.tab_order);
+    layouts.arrange_by_key(|l| l.tab_order);
     Ok(json!({
         "current": s.layout_space().tab_name(),
         "layouts": layouts.iter().map(|l| json!({"name": l.name, "page": page_json(&l.page)})).collect::<Vec<_>>(),

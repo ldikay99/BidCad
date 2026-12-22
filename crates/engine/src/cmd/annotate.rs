@@ -3,6 +3,7 @@
 //! DIMREASSOCIATE / DIMDISASSOCIATE, DIMTEDIT, DIMSPACE; DIMEDIT, DIMJOGGED, DIMJOGLINE,
 //! DIMBREAK and DIMINSPECT in `annotate_dimedit.rs`.
 
+use crate::order::Arrange as _;
 use bidcad_doc::{AssocSnap, DimAssoc, DimKind, Dimension, EntityKind, Handle, MLeader, MText, Prim};
 use bidcad_geom::{Segment, Vec2, Vec3};
 use serde_json::{Value, json};
@@ -769,7 +770,7 @@ fn run_dimspace(s: &mut Session, p: &Value) -> Result<Value> {
             _ => None,
         })
         .collect();
-    others.sort_by(|a, c| a.1.total_cmp(&c.1));
+    others.arrange_by(|a, c| a.1.total_cmp(&c.1));
     let line_pt = b.defpt.xy();
     let dm = s.doc_mut()?;
     for (i, (h, _)) in others.iter().enumerate() {

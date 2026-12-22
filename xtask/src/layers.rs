@@ -1,6 +1,6 @@
 //! Dependency layering rules (plan.md §4.1).
 //!
-//! `L0 geom, dxf -> L1 color, doc -> L2 fonts, render, constraints -> L3 io, dwg -> L4 engine ->
+//! `L0 geom, dxf -> L1 color, doc -> L2 fonts, render, constraints, scene -> L3 io, dwg, pick -> L4 engine ->
 //! L5 protocol, render-gpu -> L6 wasm, mcp, server-core -> apps`.
 //!
 //! The rule engine works on a small, metadata-independent model so it can be unit-tested;
@@ -45,6 +45,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("constraints", Class::Layer(2)),
     ("scene", Class::Layer(2)),
     ("raytrace", Class::Layer(3)),
+    ("pick", Class::Layer(3)),
     ("dwg", Class::Layer(3)),
     ("io", Class::Layer(3)),
     ("engine", Class::Layer(4)),

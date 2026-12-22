@@ -2,6 +2,7 @@
 //! Every option runs the `layout.*` command bodies, so validation matches the JSON form and the
 //! command is one undo step.
 
+use crate::order::Arrange as _;
 use bidcad_doc::Space;
 use serde_json::{Value, json};
 
@@ -83,7 +84,7 @@ impl LayoutM {
     fn list(s: &mut Session, pat: &str) -> Result<()> {
         let d = s.doc()?;
         let mut ls: Vec<_> = d.layouts.iter().collect();
-        ls.sort_by_key(|l| l.tab_order);
+        ls.arrange_by_key(|l| l.tab_order);
         let pats: Vec<&str> = pat.split(',').map(str::trim).filter(|p| !p.is_empty()).take(1000).collect();
         let pats = if pats.is_empty() { vec!["*"] } else { pats };
         let names: Vec<String> = ls.iter().filter(|l| pats.iter().any(|p| wildcard(p, &l.name))).map(|l| l.name.clone()).collect();

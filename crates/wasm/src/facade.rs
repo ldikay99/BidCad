@@ -586,7 +586,7 @@ impl<R: Renderer> Facade<R> {
             s.active = i;
             let Ok(st) = s.state() else { continue };
             let (title, dirty, path) = (st.title.clone(), st.is_dirty(), st.path.clone());
-            match file::drawing_bytes(s, "snapshot.dxf", &SaveAs::default()) {
+            match file::snapshot_bytes(s, "snapshot.dxf") {
                 Ok(b) => {
                     docs.push(p::SnapshotPart {
                         index: map::to_u32(i),

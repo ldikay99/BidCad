@@ -18,6 +18,8 @@ bidcad-dxf = { workspace = true }
 bidcad-constraints = { workspace = true }
 bidcad-fonts = { workspace = true }
 bidcad-render = { workspace = true }
+# The spatial index, picking, object snaps and tracking (what every move of the cursor runs).
+bidcad-pick = { workspace = true }
 # 3D objects: evaluated triangles, the scene for exports, units.
 bidcad-scene = { workspace = true }
 # 3D interchange files and the evaluated triangles of saved drawings (io is a lower layer).

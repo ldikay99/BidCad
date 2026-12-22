@@ -8,6 +8,7 @@
 //! one, native builds use the `plotters` folder of the BidCad settings directory and the web
 //! keeps them for the session.
 
+use crate::order::Arrange as _;
 use std::sync::{Mutex, OnceLock};
 
 use bidcad_doc::{DevicePaper, Orientation, PageSetup, PlotOutput, PlotterConfig};
@@ -236,7 +237,7 @@ fn user_devices(vfs: &Vfs) -> Vec<PlotterConfig> {
         .filter_map(|f| PlotterConfig::from_file_text(&st.read(f).ok()?).ok())
         .filter(|c| !is_builtin(&c.name))
         .collect();
-    out.sort_by_key(|c| c.name.to_lowercase());
+    out.arrange_by_key(|c| c.name.to_lowercase());
     out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     out
 }

@@ -2,6 +2,7 @@
 //! (TRIMEXTENDMODE), cutting/boundary edges, Fence, Crossing, Project (PROJMODE), Edge (EDGEMODE),
 //! eRase and Undo. The geometry of one trim or extend is in modify.rs.
 
+use crate::order::Arrange as _;
 use std::sync::Arc;
 
 use bidcad_doc::{Drawing, EntityKind, Handle};
@@ -72,7 +73,7 @@ fn fence(s: &mut Session, pts: &[Vec2], extending: bool, edges: Edges, quick: bo
                 .flat_map(|pl| pl.windows(2).filter_map(|w| line_line(&fl, &Line::new(*w.first()?, *w.get(1)?))))
                 .filter(|x| !xs.iter().any(|y| y.near(*x, tol)))
                 .collect();
-            here.sort_by(|x, y| x.dist(*a).total_cmp(&y.dist(*a)));
+            here.arrange_by(|x, y| x.dist(*a).total_cmp(&y.dist(*a)));
             here.dedup_by(|x, y| x.near(*y, tol));
             xs.extend(here);
         }

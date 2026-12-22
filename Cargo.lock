@@ -179,6 +179,7 @@ dependencies = [
  "bidcad-fonts",
  "bidcad-geom",
  "bidcad-io",
+ "bidcad-pick",
  "bidcad-render",
  "bidcad-scene",
  "criterion",
@@ -250,6 +251,18 @@ dependencies = [
  "bidcad-geom",
  "proptest",
  "thiserror",
+]
+
+[[package]]
+name = "bidcad-pick"
+version = "0.1.0"
+dependencies = [
+ "bidcad-doc",
+ "bidcad-geom",
+ "bidcad-render",
+ "bidcad-scene",
+ "proptest",
+ "serde",
 ]
 
 [[package]]

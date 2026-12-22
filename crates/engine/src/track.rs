@@ -430,6 +430,36 @@ pub struct DocSummary {
     pub tables: TableRevisions,
 }
 
+impl DocSummary {
+    fn new(index: usize, st: &crate::DocState, tables: TableRevisions) -> DocSummary {
+        DocSummary {
+            index,
+            uid: st.uid,
+            title: st.title.clone(),
+            path: st.path.clone(),
+            dirty: st.is_dirty(),
+            revision: st.revision,
+            space: st.space.clone(),
+            block_editor: st.block_editor().map(str::to_string),
+            entities: st.doc.entity_count(),
+            tables,
+        }
+    }
+
+    /// Whether [`Self::new`] would give the same again at this place.
+    fn is_of(&self, st: &crate::DocState, tables: TableRevisions) -> bool {
+        self.uid == st.uid
+            && self.revision == st.revision
+            && self.dirty == st.is_dirty()
+            && self.tables == tables
+            && self.entities == st.doc.entity_count()
+            && self.title == st.title
+            && self.path == st.path
+            && self.space == st.space
+            && self.block_editor.as_deref() == st.block_editor()
+    }
+}
+
 /// What changed since the tracker's previous [`ChangeTracker::collect`]. `None` fields did not
 /// change.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -508,22 +538,21 @@ impl ChangeTracker {
         c.log_lost = expected.saturating_sub(c.log.len() as u64);
         self.log_seq = seq;
 
-        let prompt = s.current_prompt();
-        let text = s.prompt_text();
+        let (prompt, text) = s.prompt_and_text();
         if first || prompt != self.prompt || text != self.prompt_text {
             c.prompt = Some((prompt.clone(), text.clone()));
             self.prompt = prompt;
             self.prompt_text = text;
         }
-        let running = s.running.as_ref().map(|r| r.id.clone());
-        if first || running != self.running {
-            c.running = Some(running.clone());
-            self.running = running;
+        let running = s.running.as_ref().map(|r| r.id.as_str());
+        if first || running != self.running.as_deref() {
+            self.running = running.map(str::to_string);
+            c.running = Some(self.running.clone());
         }
-        let selection = s.selection();
+        let selection = s.state().map(|st| st.selection.as_slice()).unwrap_or_default();
         if first || selection != self.selection {
-            c.selection = Some(selection.clone());
-            self.selection = selection;
+            self.selection = selection.to_vec();
+            c.selection = Some(self.selection.clone());
         }
         let active = s.state().ok().map(|_| s.active);
         let active_changed = first || active != self.active;
@@ -538,9 +567,11 @@ impl ChangeTracker {
 
         // Documents: compare tables only for drawings whose Arc changed.
         let mut tables_active = TableFlags::default();
-        let mut summaries = Vec::with_capacity(s.docs.len());
+        // This runs after every move of the cursor, and mostly nothing changed: the summaries are
+        // made only when one is different.
+        let mut same = !first && self.docs.len() == s.docs.len();
         for (index, st) in s.docs.iter().enumerate() {
-            let entry = match self.seen.get_mut(&st.uid) {
+            let tables = match self.seen.get_mut(&st.uid) {
                 Some(seen) => {
                     if !Arc::ptr_eq(&seen.doc, &st.doc) {
                         let f = table_changes(&seen.doc, &st.doc);
@@ -564,29 +595,21 @@ impl ChangeTracker {
                     t
                 }
             };
-            summaries.push(DocSummary {
-                index,
-                uid: st.uid,
-                title: st.title.clone(),
-                path: st.path.clone(),
-                dirty: st.is_dirty(),
-                revision: st.revision,
-                space: st.space.clone(),
-                block_editor: st.block_editor().map(str::to_string),
-                entities: st.doc.entity_count(),
-                tables: entry,
-            });
+            same = same && self.docs.get(index).is_some_and(|d| d.is_of(st, tables));
         }
         // Forget closed documents.
-        self.seen.retain(|uid, _| s.docs.iter().any(|d| d.uid == *uid));
+        if self.seen.len() > s.docs.len() {
+            self.seen.retain(|uid, _| s.docs.iter().any(|d| d.uid == *uid));
+        }
         if active_changed && active.is_some() {
             // Another document is shown: every table list the host holds is stale.
             tables_active = TableFlags::all();
         }
         c.tables = tables_active;
-        if first || summaries != self.docs {
-            c.docs = Some(summaries.clone());
-            self.docs = summaries;
+        if !same {
+            let tables = |uid: u64| self.seen.get(&uid).map(|d| d.tables).unwrap_or_default();
+            self.docs = s.docs.iter().enumerate().map(|(index, st)| DocSummary::new(index, st, tables(st.uid))).collect();
+            c.docs = Some(self.docs.clone());
         }
         c
     }

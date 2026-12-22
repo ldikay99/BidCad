@@ -118,7 +118,7 @@ fn entities(d: &Drawing) -> impl Iterator<Item = &std::sync::Arc<bidcad_doc::Ent
 }
 
 /// Upper-case names of blocks reachable from model space, the layouts and dimensions.
-fn used_blocks(d: &Drawing) -> HashSet<String> {
+pub(in crate::cmd) fn used_blocks(d: &Drawing) -> HashSet<String> {
     let mut used = HashSet::new();
     let mut frontier: Vec<String> = Vec::new();
     for e in d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())) {

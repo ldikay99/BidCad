@@ -2,9 +2,11 @@
 //! The recognition itself is [`bidcad_scene::plan`]; this command reads its options, puts the
 //! result in the drawing and tells what was found, assumed and left out.
 
+use crate::order::Arrange as _;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use bidcad_doc::{EntityKind, Handle, Model3d};
+use bidcad_doc::{Drawing, EntityKind, Handle, Model3d};
 use bidcad_geom::Vec2;
 use bidcad_scene::plan::{self, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice};
 use serde_json::{Map, Value, json};
@@ -366,11 +368,37 @@ fn nothing(r: &PlanResult) -> crate::EngineError {
     )
 }
 
+/// What the last preview found: creating the model right after it need not read the plan again.
+struct Seen {
+    /// Any change of the drawing makes another one of it, and so does closing it.
+    doc: Weak<Drawing>,
+    options: PlanOptions,
+    found: Arc<PlanResult>,
+}
+
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+/// The plan of the drawing, and whether it was known. `keep` it for the next call, which mostly
+/// asks for the same.
+fn recognised(doc: &Arc<Drawing>, options: PlanOptions, keep: bool) -> (Arc<PlanResult>, bool) {
+    let seen = || SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = |x: &Seen| x.options == options && x.doc.upgrade().is_some_and(|d| Arc::ptr_eq(&d, doc));
+    let known = seen().take_if(|x| !keep || same(x)).filter(same).map(|x| x.found);
+    let (found, was) = match known {
+        Some(f) => (f, true),
+        None => (Arc::new(plan::recognise(doc, &options)), false),
+    };
+    if keep {
+        *seen() = Some(Seen { doc: Arc::downgrade(doc), options, found: found.clone() });
+    }
+    (found, was)
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     in_model_space(CMD, s)?;
     let o = options(s, p)?;
     let (preview, keep) = (flag(CMD, p, "preview", false)?, flag(CMD, p, "keep", false)?);
-    let r = plan::recognise(s.doc()?, &o);
+    let (r, _) = recognised(&s.state()?.doc, o, preview);
     let mut answer = report(&r);
     answer.insert("preview".into(), json!(preview));
     if preview {
@@ -419,7 +447,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 sc.levels.push(l.clone());
             }
         }
-        sc.levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        sc.levels.arrange_by(|a, b| a.elevation.total_cmp(&b.elevation));
     } else {
         sc.levels.clone_from(&r.levels);
         if !sc.levels.iter().any(|l| l.name.eq_ignore_ascii_case(&sc.current_level)) {
@@ -507,4 +535,26 @@ pub fn specs() -> Vec<CommandSpec> {
             )
             .interactive(|_| guide::run(&FROM_PLAN)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_is_read_once_until_it_changes() {
+        let mut doc = Arc::new(Drawing::new_metric());
+        let thick = PlanOptions { max_gap: 9.0, ..PlanOptions::default() };
+        let known = |doc: &Arc<Drawing>, o: &PlanOptions, keep: bool| recognised(doc, o.clone(), keep).1;
+        let plain = PlanOptions::default();
+        assert!(!known(&doc, &plain, true));
+        assert!(known(&doc, &plain, true));
+        assert!(!known(&doc, &thick, true), "other options");
+        assert!(known(&doc, &thick, false), "creating after the preview");
+        assert!(!known(&doc, &thick, true), "kept for one creation only");
+        Arc::make_mut(&mut doc).scene3d.ground = true;
+        assert!(!known(&doc, &thick, true), "the drawing changed");
+        let same = Arc::new((*doc).clone());
+        assert!(!known(&same, &thick, false), "another drawing");
+    }
 }

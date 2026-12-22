@@ -18,6 +18,7 @@ bidcad-color = { path = "crates/color" }
 bidcad-doc = { path = "crates/doc" }
 bidcad-constraints = { path = "crates/constraints" }
 bidcad-fonts = { path = "crates/fonts" }
+bidcad-pick = { path = "crates/pick" }
 bidcad-render = { path = "crates/render" }
 bidcad-io = { path = "crates/io" }
 bidcad-engine = { path = "crates/engine" }
@@ -107,9 +108,8 @@ debug = 0
 # functions carry LLVM's size attributes through LTO, which only bounds inlining and unrolling
 # inside them. Generic code takes the settings of the crate that instantiates it, so hot loops
 # live in crates left at 3: geom (also the R-tree behind the spatial index), doc, dxf, io, render,
-# render-gpu, the engine, and the raster and image-compression libraries listed below.
-# The engine stays at 3 because object snap and selection live in it: compiled for size it is
-# about 0.28 MiB gzip smaller but pointer moves with object snap get about 8 % slower.
+# render-gpu, pick (the spatial index, picking, object snaps, tracking: what every move of the cursor
+# runs), and the raster and image-compression libraries listed below.
 [profile.wasm-release.package."*"]
 opt-level = "z"
 
@@ -120,6 +120,9 @@ opt-level = "s"
 [profile.wasm-release.package.bidcad-constraints]
 opt-level = "s"
 [profile.wasm-release.package.bidcad-protocol]
+opt-level = "z"
+# The commands: each runs once per command, and what they do to many objects is in the crates below.
+[profile.wasm-release.package.bidcad-engine]
 opt-level = "z"
 # 3D objects are evaluated once per edit and only those that changed; dragging the camera runs none of
 # this (docs/performance.md, "Engine wasm size").
