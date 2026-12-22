@@ -43,6 +43,54 @@
       }
     },
     {
+      "id": "size.render.wasm.raw",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Path tracer of realistic renders, fetched with the first one",
+      "budget": 236544,
+      "tolerance": 0,
+      "baseline": {
+        "value": 220071,
+        "date": "2026-12-22"
+      }
+    },
+    {
+      "id": "size.render.wasm.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "The same, gzip -9",
+      "budget": 102400,
+      "tolerance": 0,
+      "baseline": {
+        "value": 92830,
+        "date": "2026-12-22"
+      }
+    },
+    {
+      "id": "size.render.wasm.brotli",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "The same, brotli 11",
+      "budget": 83968,
+      "tolerance": 0,
+      "baseline": {
+        "value": 76680,
+        "date": "2026-12-22"
+      }
+    },
+    {
+      "id": "size.render.js.gzip",
+      "kind": "size",
+      "unit": "bytes",
+      "description": "Render worker script, gzip -9",
+      "budget": 4096,
+      "tolerance": 0,
+      "baseline": {
+        "value": 3072,
+        "date": "2026-12-22"
+      }
+    },
+    {
       "id": "size.js.initial.raw",
       "kind": "size",
       "unit": "bytes",
