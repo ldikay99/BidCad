@@ -640,7 +640,9 @@ impl Reader<'_> {
             let flip = if at.is_mirroring() { -1.0 } else { 1.0 };
             let x = ux / sx;
             let y = x.perp() * flip;
-            let place = Mat3 { a: x.x, b: x.y, c: y.x, d: y.y, e: at.e, f: at.f };
+            // The marks are measured from the block's base point, so the symbol sits where that lands.
+            let o = at.apply(block.base.xy());
+            let place = Mat3 { a: x.x, b: x.y, c: y.x, d: y.y, e: o.x, f: o.y };
             let key = (block.name.clone(), [sx.to_bits(), sy.to_bits()]);
             if !self.blocks.contains_key(&key) {
                 let mut marks = Vec::new();

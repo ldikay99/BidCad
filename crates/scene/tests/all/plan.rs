@@ -1248,3 +1248,52 @@ fn only_the_selection_is_read() {
     let r = p.with(&PlanOptions { only: Some(first), ..PlanOptions::default() });
     assert_eq!(r.report.rooms.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["Bedroom"]);
 }
+
+/// Blocks are usually made from objects lying anywhere in the drawing, with a base point there.
+#[test]
+fn a_block_with_a_base_point_far_from_its_origin_lands_where_it_is_drawn() {
+    let far = v(20.0, -7.5);
+    let bed = |o: Vec2| {
+        let b = |x: (f64, f64), y: (f64, f64)| boxed(o + v(x.0, x.1), o + v(y.0, y.1));
+        vec![b((-0.8, 0.0), (0.8, 2.0)), b((-0.7, 0.1), (-0.05, 0.5)), b((0.05, 0.1), (0.7, 0.5))]
+    };
+    let place = |base: Vec2, turn: f64, scale: Vec2, nested: bool| {
+        let mut p = Pen::new(4);
+        room(&mut p, 6.0, 6.0, "Bedroom");
+        p.block("BED DOUBLE", bed(base));
+        let set = |p: &mut Pen, name: &str, b: Vec2| {
+            let base = (b * p.k).to3(0.0);
+            Shared::make_mut(p.d.blocks.get_mut(name).unwrap()).base = base;
+        };
+        set(&mut p, "BED DOUBLE", base);
+        if nested {
+            // The same bed inside a group that has a base point of its own.
+            let inner = EntityKind::Insert(Insert {
+                block: "BED DOUBLE".into(),
+                insert: (base * p.k).to3(0.0),
+                scale: Vec3::new(1.0, 1.0, 1.0),
+                rotation: 0.0,
+                attribs: Vec::new(),
+                cols: 1,
+                rows: 1,
+                col_spacing: 0.0,
+                row_spacing: 0.0,
+            });
+            p.block("GROUP-7", vec![inner]);
+            set(&mut p, "GROUP-7", base);
+            p.insert("FURN", "GROUP-7", v(3.0, 3.0), turn, scale, &[]);
+        } else {
+            p.insert("FURN", "BED DOUBLE", v(3.0, 3.0), turn, scale, &[]);
+        }
+        let r = p.run();
+        let b = components(&r, "bed.");
+        assert_eq!(b.len(), 1, "base {base:?} turn {turn} scale {scale:?} nested {nested}: {:?}", r.report);
+        stands(b[0])
+    };
+    for nested in [false, true] {
+        for (turn, scale) in [(0.0, v(1.0, 1.0)), (0.5, v(1.0, 1.0)), (std::f64::consts::PI, v(-1.0, 1.0)), (1.0, v(1.1, 1.1))] {
+            let (here, there) = (place(Vec2::ZERO, turn, scale, nested), place(far, turn, scale, nested));
+            assert!(here.0.near(there.0, 1e-3) && here.1.near(there.1, 1e-6), "nested {nested} turn {turn}: {here:?} {there:?}");
+        }
+    }
+}
