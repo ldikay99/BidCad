@@ -1,4 +1,5 @@
 import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-client";
+import { cx } from "@bidcad/ui-kit";
 import { useEffect, useId, useRef, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
@@ -9,6 +10,8 @@ import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 import { NudgeSender, nudgeOf, RawTouches, TouchGestures, type TouchSample } from "./touch.ts";
+import { canvasCursor, DragCursor } from "./viewCursor.ts";
+import { WheelKind } from "./wheel.ts";
 
 /** Canvases already transferred to a worker (an element can transfer its control only once). */
 const transferred = new WeakSet<HTMLCanvasElement>();
@@ -42,6 +45,15 @@ function touchSample(e: PointerEvent): TouchSample {
   };
 }
 
+const CURSOR_CLASS: Readonly<Record<ReturnType<typeof canvasCursor>, string>> = {
+  none: "cursor-none",
+  grab: "cursor-grab",
+  grabbing: "cursor-grabbing",
+  move: "cursor-move",
+  "zoom-in": "cursor-zoom-in",
+  crosshair: "cursor-crosshair",
+};
+
 /** A finger replayed as the primary mouse button. */
 function touchPointer(kind: PointerKind, at: TouchSample, button: number, buttons: number): EnginePointer {
   return {
@@ -69,7 +81,8 @@ interface GestureEvent extends UIEvent {
  * pinch zoom, middle-button pan (the engine pans), the right button as Enter during a command. Fingers
  * go through `TouchGestures`: one finger is the primary button (its press held back until it moves or
  * lifts), two fingers pinch-zoom and pan, a long press is the secondary button. The DOM cursor is hidden
- * over the canvas: the renderer draws the crosshair. Keys pressed here are routed by the workbench's
+ * where the renderer draws the crosshair; in the 3D view it shows what dragging does (turn, slide, zoom),
+ * and two fingers on a trackpad slide the model while a wheel zooms. Keys pressed here are routed by the workbench's
  * focus model (typing goes to the command line).
  */
 export function CanvasHost() {
@@ -86,6 +99,7 @@ export function CanvasHost() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hintId = useId();
   const gpu = useCanvasGpu();
+  const pointer = useEngineState(canvasCursor);
   // The browser cannot hand the canvas to the engine's worker (no OffscreenCanvas transfer).
   const [untransferable, setUntransferable] = useState(false);
 
@@ -170,6 +184,8 @@ export function CanvasHost() {
     // Fires when the press has rested for the hold time (before any drag move was handled).
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
     const cursor = session.cursor;
+    const wheelKind = new WheelKind();
+    const dragCursor = new DragCursor(canvas, () => session.store.getState());
     const stopHold = () => {
       if (holdTimer !== null) clearTimeout(holdTimer);
       holdTimer = null;
@@ -272,7 +288,10 @@ export function CanvasHost() {
     const onMove = (e: PointerEvent) => {
       if (fingers.has(e.pointerId)) fingers.move(touchSample(e));
       else if (e.pointerType === "touch") touches.move(touchSample(e));
-      else primaryMove(pointerEvent("move", e));
+      else {
+        dragCursor.move(e);
+        primaryMove(pointerEvent("move", e));
+      }
     };
     const onDown = (e: PointerEvent) => {
       // No text selection, no middle-button autoscroll; keys pressed next are the canvas's.
@@ -291,10 +310,14 @@ export function CanvasHost() {
         }
         if (is3d(session.store.getState())) fingers.down(touchSample(e));
         else touches.down(touchSample(e));
-      } else primaryDown(pointerEvent("down", e), false);
+      } else {
+        dragCursor.down(e);
+        primaryDown(pointerEvent("down", e), false);
+      }
     };
     const onUp = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      dragCursor.end();
       if (fingers.has(e.pointerId)) fingers.up(touchSample(e));
       else if (e.pointerType === "touch") touches.up(touchSample(e));
       else primaryUp(pointerEvent("up", e));
@@ -317,14 +340,18 @@ export function CanvasHost() {
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      // Read before the deltas: Firefox then reports a wheel in lines, which tells it from fingers.
+      const deltaMode = e.deltaMode;
+      const trackpad = wheelKind.trackpad(e) && is3d(session.store.getState());
       const gain = e.ctrlKey ? PINCH_GAIN : 1;
       forwarder.wheel({
         x: e.offsetX,
         y: e.offsetY,
         deltaX: e.deltaX * gain,
         deltaY: e.deltaY * gain,
-        deltaMode: e.deltaMode,
+        deltaMode,
         modifiers: modifiersOf(e),
+        ...(trackpad ? { trackpad } : {}),
       });
     };
     let lastScale = 1;
@@ -398,7 +425,7 @@ export function CanvasHost() {
         key={epoch}
         ref={canvasRef}
         id="bc-canvas"
-        className="block size-full cursor-none touch-none select-none outline-none"
+        className={cx("block size-full touch-none select-none outline-none", CURSOR_CLASS[pointer])}
         tabIndex={0}
         role="application"
         aria-label={t("Drawing canvas")}

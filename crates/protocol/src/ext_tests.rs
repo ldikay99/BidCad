@@ -21,7 +21,9 @@ fn samples() -> Vec<ExtRequest> {
         ),
         ExtRequest::View3dHide(Hidden3d { categories: vec!["wall".into()], layers: vec!["0".into()], handles: vec!["1A".into()] }),
         ExtRequest::View3dOptions(View3dOptions { edge_width: 2.0, grid: false, ..Default::default() }),
-        ExtRequest::View3dWalk(Walk3dParams { on: true }),
+        ExtRequest::View3dWalk(Walk3dParams { on: true, room: Some("2F".into()) }),
+        ExtRequest::View3dTool(Tool3dParams { tool: crate::Tool3d::Slide }),
+        ExtRequest::View3dRooms,
         ExtRequest::View3dScene(Scene3dParams { camera: Some("Garden".into()), hidden: true }),
         ExtRequest::View3dExport(Export3dParams { params: json!({"format": "glb"}) }),
         ExtRequest::DebugDropGpu,
@@ -101,6 +103,7 @@ fn typescript_export_includes_the_added_types() {
         "Camera3dInfo.ts",
         "Scene3dFile.ts",
         "Exported3d.ts",
+        "Rooms3d.ts",
         "extMethods.ts",
     ] {
         assert!(files.iter().any(|n| n == f), "{f} in {files:?}");

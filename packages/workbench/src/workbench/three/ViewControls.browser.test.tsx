@@ -101,7 +101,7 @@ describe("3D view controls", () => {
     expect(await screen.findByRole("slider", { name: "Cut height" })).toBeTruthy();
     await userEvent.keyboard("{Escape}");
 
-    await userEvent.click(tool(toolbar, "Walk through"));
+    await userEvent.click(screen.getByRole("button", { name: "Go inside" }));
     await waitFor(() => expect(engine.callsOf("view3d.walk")).toHaveLength(1));
     show3dView(engine, { bounds: BOUNDS, walking: true });
     const walking = await screen.findByRole("region", { name: "Walking" }, { timeout: DIALOG_TIMEOUT });
@@ -112,7 +112,7 @@ describe("3D view controls", () => {
       const kinds = engine.callsOf("input.key").map((c) => (c.params as { kind: string }).kind);
       expect(kinds.slice(-2)).toEqual(["down", "up"]);
     });
-    await userEvent.click(within(walking).getByRole("button", { name: "Stop walking" }));
+    await userEvent.click(within(walking).getByRole("button", { name: "Go back outside" }));
     await waitFor(() => expect(engine.callsOf("view3d.walk")).toHaveLength(2));
     show3dView(engine, { bounds: BOUNDS });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Walking" })).toBeNull());

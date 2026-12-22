@@ -187,8 +187,17 @@ fn view3d_middle_drag_orbits_around_what_it_grabs_and_the_engine_follows() {
 fn view3d_wheel_zooms_to_the_cursor_and_a_double_click_shows_everything() {
     let (mut f, _) = facade();
     let at = px(&f, 1.5, 1.0, 1.0);
-    let wheel =
-        |delta_y| Request::InputWheel(p::WheelEvent { x: at[0], y: at[1], delta_x: 0.0, delta_y, delta_mode: 0, modifiers: p::Modifiers::default() });
+    let wheel = |delta_y| {
+        Request::InputWheel(p::WheelEvent {
+            x: at[0],
+            y: at[1],
+            delta_x: 0.0,
+            delta_y,
+            delta_mode: 0,
+            modifiers: p::Modifiers::default(),
+            trackpad: false,
+        })
+    };
     let d0 = f.view3d.view.camera().pose().distance;
     for _ in 0..4 {
         ok(&mut f, wheel(-100.0));
@@ -223,8 +232,11 @@ fn view3d_picks_windows_and_highlights() {
     assert_eq!(selection(&f), [table.clone(), tower.clone()]);
     let mut e = event(p::PointerKind::Down, on_table, 0);
     e.modifiers.shift = true;
+    send(&mut f, e.clone());
+    e.kind = p::PointerKind::Up;
     send(&mut f, e);
     assert_eq!(selection(&f), std::slice::from_ref(&tower));
+    status(&mut f, ExtRequest::View3dTool(p::Tool3dParams { tool: p::Tool3d::Select }));
     // A window drawn from empty space to the right takes only what is entirely inside.
     ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
     let (lo, hi) = (px(&f, 10.0, 0.0, 0.0), px(&f, 11.0, 1.0, 5.0));
@@ -291,7 +303,7 @@ fn view3d_moves_an_object_with_a_ghost_and_pulls_a_grip() {
     let top = px(&f, 10.5, 0.5, 5.0);
     ok(&mut f, Request::CmdStart(p::CmdStartParams { name: "move".into() }));
     click(&mut f, top);
-    pointer(&mut f, p::PointerKind::Down, [5.0, 5.0], 2);
+    ok(&mut f, Request::CmdInput(p::CmdInputParams { input: p::Input::Enter }));
     let from = px(&f, 10.0, 0.0, 5.0).map(|v| v + 1.0);
     click(&mut f, from);
     let to = px(&f, 10.0, 2.0, 5.0);
@@ -318,7 +330,8 @@ fn view3d_moves_an_object_with_a_ghost_and_pulls_a_grip() {
 #[test]
 fn view3d_walks_with_keys_and_stops() {
     let (mut f, _) = facade();
-    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true }));
+    let before = f.view3d.view.camera().pose();
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
     assert!(s.view.walking && (s.camera.eye.z - 1.6).abs() < 1e-6 && s.camera.elevation == 0.0, "{:?}", s.camera);
     let key = |kind, code: &str| {
         Request::InputKey(p::KeyEvent { kind, key: "w".into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false })
@@ -332,12 +345,15 @@ fn view3d_walks_with_keys_and_stops() {
     }
     ok(&mut f, key(p::KeyKind::Up, "KeyW"));
     let gone = (f.view3d.view.camera().eye() - from).len();
-    assert!((gone - 0.9).abs() < 0.02, "half a second at 1.8 m/s: {gone}");
+    assert!((gone - 1.8 * 0.467).abs() < 0.02, "nine frames of 50 ms and a first short one at 1.8 m/s: {gone}");
     // Escape ends the walk; so does a view a command asks for.
     let esc = p::KeyEvent { kind: p::KeyKind::Down, key: "Escape".into(), code: "Escape".into(), modifiers: p::Modifiers::default(), repeat: false };
     let (_, d) = ok(&mut f, Request::InputKey(esc));
     assert!(!d.view3d.unwrap().walking);
-    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true }));
+    f.frame(2600.0);
+    f.frame(3000.0);
+    assert_eq!(f.view3d.view.camera().pose(), before, "back where it was");
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
     exec(&mut f, "view3d.standard", json!({"view": "top"}));
     f.frame(3000.0);
     f.frame(4000.0);
@@ -366,7 +382,8 @@ fn view3d_fingers_turn_slide_pinch_and_tap() {
     send(&mut f, touch(p::PointerKind::Down, 2, [300.0, 100.0]));
     send(&mut f, touch(p::PointerKind::Move, 2, [400.0, 100.0]));
     let pinched = f.view3d.view.camera().pose();
-    assert!(pinched.azimuth == turned.azimuth && (turned.distance / pinched.distance - 2.0).abs() < 1e-6, "{pinched:?}");
+    let away = |q: bidcad_render_gpu::view3d::Pose3d| (bidcad_render_gpu::view3d::Camera3d::new(q).eye() - Vec3::new(5.5, 1.0, 2.5)).len();
+    assert!(pinched.azimuth == turned.azimuth && away(pinched) < away(turned) * 0.7, "{pinched:?}");
     send(&mut f, touch(p::PointerKind::Up, 2, [400.0, 100.0]));
     send(&mut f, touch(p::PointerKind::Up, 1, [200.0, 100.0]));
     assert!(f.view3d.input.drag.is_none());
@@ -457,4 +474,284 @@ fn view3d_exports_every_file_of_a_format() {
         }
         assert_eq!(at as usize, bytes.len());
     }
+}
+
+fn key(kind: p::KeyKind, key: &str, code: &str, shift: bool) -> Request {
+    let modifiers = p::Modifiers { shift, ..p::Modifiers::default() };
+    Request::InputKey(p::KeyEvent { kind, key: key.into(), code: code.into(), modifiers, repeat: false })
+}
+
+fn tap(f: &mut Facade, name: &str, code: &str, shift: bool) {
+    ok(f, key(p::KeyKind::Down, name, code, shift));
+    ok(f, key(p::KeyKind::Up, name, code, shift));
+}
+
+fn pose(f: &Facade) -> bidcad_render_gpu::view3d::Pose3d {
+    f.view3d.view.camera().pose()
+}
+
+fn wheel(at: [f64; 2], delta_x: f64, delta_y: f64, trackpad: bool, ctrl: bool) -> Request {
+    let modifiers = p::Modifiers { ctrl, ..p::Modifiers::default() };
+    Request::InputWheel(p::WheelEvent { x: at[0], y: at[1], delta_x, delta_y, delta_mode: 0, modifiers, trackpad })
+}
+
+#[test]
+fn view3d_primary_drag_turns_and_a_click_still_selects() {
+    let (mut f, [table, _]) = facade();
+    let grab = px(&f, 1.5, 1.0, 1.0);
+    let (before, held) = (pose(&f), f.view3d.view.pick(grab).unwrap().point);
+    // Pressing alone does nothing; three pixels are still a click.
+    pointer(&mut f, p::PointerKind::Down, grab, 0);
+    assert!(selection(&f).is_empty());
+    pointer(&mut f, p::PointerKind::Move, [grab[0] + 3.0, grab[1]], -1);
+    pointer(&mut f, p::PointerKind::Up, [grab[0] + 3.0, grab[1]], 0);
+    assert_eq!((selection(&f), pose(&f)), (vec![table.clone()], before));
+    drag(&mut f, 0, grab, [grab[0] + 120.0, grab[1] + 40.0]);
+    assert!((pose(&f).azimuth - before.azimuth).abs() > 0.2 && pose(&f).elevation > before.elevation);
+    assert!(near(px(&f, held.x, held.y, held.z), grab, 1e-6), "the point grabbed stays");
+    assert_eq!(selection(&f), [table], "a drag selects nothing");
+    assert!(f.view3d.view.over().window.is_none() && f.view3d.view.over().pointer.is_none());
+    // The last move may only come with the release.
+    let before = pose(&f);
+    pointer(&mut f, p::PointerKind::Down, grab, 0);
+    pointer(&mut f, p::PointerKind::Up, [grab[0] - 80.0, grab[1]], 0);
+    assert!((pose(&f).azimuth - before.azimuth).abs() > 0.2);
+    // A click on nothing clears the selection.
+    click(&mut f, [3.0, 3.0]);
+    assert!(selection(&f).is_empty() && f.view3d.view.over().window.is_none());
+}
+
+#[test]
+fn view3d_secondary_drag_slides_and_its_click_is_the_hosts() {
+    let (mut f, _) = facade();
+    let grab = px(&f, 1.5, 1.0, 1.0);
+    let held = f.view3d.view.pick(grab).unwrap().point;
+    let before = pose(&f);
+    drag(&mut f, 2, grab, [grab[0] + 70.0, grab[1] - 25.0]);
+    assert!(near(px(&f, held.x, held.y, held.z), [grab[0] + 70.0, grab[1] - 25.0], 1e-6));
+    assert_eq!((pose(&f).azimuth, pose(&f).elevation), (before.azimuth, before.elevation));
+    ok(&mut f, Request::CmdStart(p::CmdStartParams { name: "move".into() }));
+    let q = px(&f, 1.5, 1.0, 1.0);
+    click(&mut f, q);
+    let asked = f.session.prompt_text();
+    let now = pose(&f);
+    click_with(&mut f, 2, [300.0, 200.0]);
+    assert_eq!((f.session.prompt_text(), pose(&f)), (asked, now), "the host decides between Enter and the menu");
+}
+
+fn click_with(f: &mut Facade, button: i16, at: [f64; 2]) {
+    pointer(f, p::PointerKind::Down, at, button);
+    pointer(f, p::PointerKind::Up, at, button);
+}
+
+#[test]
+fn view3d_drags_move_the_view_while_a_command_asks_for_a_point() {
+    let (mut f, _) = facade();
+    ok(&mut f, Request::CmdStart(p::CmdStartParams { name: "box".into() }));
+    let (before, asked) = (pose(&f), f.session.prompt_text());
+    drag(&mut f, 0, [400.0, 300.0], [470.0, 300.0]);
+    assert!(pose(&f) != before && f.session.prompt_text() == asked, "a drag gives no point");
+    let q = px(&f, 5.0, -3.0, 0.0);
+    click(&mut f, q);
+    assert_ne!(f.session.prompt_text(), asked, "a click does");
+}
+
+#[test]
+fn view3d_shift_and_the_select_tool_draw_windows() {
+    let (mut f, [table, tower]) = facade();
+    // From the middle of an object, too: the press alone decides nothing.
+    let mut e = event(p::PointerKind::Down, px(&f, 1.5, 1.0, 1.0), 0);
+    e.modifiers.shift = true;
+    let before = pose(&f);
+    send(&mut f, e.clone());
+    (e.kind, e.x, e.y) = (p::PointerKind::Move, 2.0, 2.0);
+    send(&mut f, e.clone());
+    assert!(f.view3d.view.over().window.is_some());
+    e.kind = p::PointerKind::Up;
+    send(&mut f, e);
+    assert!(selection(&f).contains(&table) && pose(&f) == before, "{:?}", selection(&f));
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
+    let s = status(&mut f, ExtRequest::View3dTool(p::Tool3dParams { tool: p::Tool3d::Select }));
+    assert_eq!(s.view.tool, p::Tool3d::Select);
+    drag(&mut f, 0, [W - 2.0, H - 2.0], [2.0, 2.0]);
+    assert_eq!((selection(&f), pose(&f)), (vec![table, tower], before));
+    // The other tools: up comes closer, sliding holds the point.
+    status(&mut f, ExtRequest::View3dTool(p::Tool3dParams { tool: p::Tool3d::Zoom }));
+    let away = |f: &Facade| (f.view3d.view.camera().eye() - Vec3::new(1.5, 1.0, 1.0)).len();
+    let (at, d) = (px(&f, 1.5, 1.0, 1.0), away(&f));
+    drag(&mut f, 0, at, [at[0], at[1] - 60.0]);
+    assert!(away(&f) < d * 0.7 && near(px(&f, 1.5, 1.0, 1.0), at, 0.5));
+    status(&mut f, ExtRequest::View3dTool(p::Tool3dParams { tool: p::Tool3d::Slide }));
+    let before = pose(&f);
+    drag(&mut f, 0, at, [at[0] + 40.0, at[1]]);
+    assert!(pose(&f).azimuth == before.azimuth && pose(&f).target != before.target);
+}
+
+#[test]
+fn view3d_double_click_goes_to_an_object() {
+    let (mut f, [table, _]) = facade();
+    let at = px(&f, 1.5, 1.0, 1.0);
+    let away = |f: &Facade| (f.view3d.view.camera().eye() - Vec3::new(1.5, 1.0, 1.0)).len();
+    let d = away(&f);
+    for (i, kind) in [p::PointerKind::Down, p::PointerKind::Up, p::PointerKind::Down, p::PointerKind::Up].into_iter().enumerate() {
+        let mut e = event(kind, at, 0);
+        e.time = 5000.0 + i as f64 * 60.0;
+        send(&mut f, e);
+    }
+    f.frame(6000.0);
+    f.frame(9000.0);
+    assert!(away(&f) < d * 0.8, "{} of {d}", away(&f));
+    assert_eq!(selection(&f), [table]);
+}
+
+#[test]
+fn view3d_zooming_stops_in_front_of_what_it_points_at_and_nobody_gets_lost() {
+    let (mut f, _) = facade();
+    let at = px(&f, 1.5, 1.0, 1.0);
+    for _ in 0..200 {
+        ok(&mut f, wheel(at, 0.0, -100.0, false, false));
+    }
+    let eye = f.view3d.view.camera().eye();
+    let gap = (eye - Vec3::new(1.5, 1.0, 1.0)).len();
+    assert!((0.1..0.3).contains(&gap), "{gap}");
+    for _ in 0..400 {
+        ok(&mut f, wheel([5.0, 5.0], 0.0, 100.0, false, false));
+    }
+    let eye = f.view3d.view.camera().eye().len();
+    assert!(eye < 200.0, "{eye}");
+    for _ in 0..200 {
+        ok(&mut f, wheel([400.0, 300.0], 90.0, 0.0, true, false));
+    }
+    assert!(f.view3d.view.camera().pose().target.len() < 200.0);
+    // Turning from above never goes under the model.
+    drag(&mut f, 0, [400.0, 300.0], [400.0, -5000.0]);
+    assert!(f.view3d.view.camera().eye().z >= 0.0);
+    tap(&mut f, "Home", "Home", false);
+    f.frame(20_000.0);
+    f.frame(30_000.0);
+    for c in [[0.0, 0.0, 0.0], [11.0, 1.0, 5.0]] {
+        let q = px(&f, c[0], c[1], c[2]);
+        assert!((0.0..=W).contains(&q[0]) && (0.0..=H).contains(&q[1]), "{q:?}");
+    }
+}
+
+#[test]
+fn view3d_two_fingers_on_a_trackpad_slide_and_a_pinch_zooms() {
+    let (mut f, _) = facade();
+    let at = px(&f, 1.5, 1.0, 1.0);
+    let held = f.view3d.view.pick(at).unwrap().point;
+    let before = pose(&f);
+    ok(&mut f, wheel(at, 30.0, -12.0, true, false));
+    assert!(near(px(&f, held.x, held.y, held.z), [at[0] - 30.0, at[1] + 12.0], 1e-6));
+    assert_eq!(pose(&f).azimuth, before.azimuth);
+    let away = |f: &Facade| (f.view3d.view.camera().eye() - held).len();
+    let d = away(&f);
+    let q = px(&f, held.x, held.y, held.z);
+    ok(&mut f, wheel(q, 0.0, -120.0, true, true));
+    assert!(away(&f) < d * 0.95);
+}
+
+#[test]
+fn view3d_keys_turn_slide_zoom_and_go_to_the_selection() {
+    let (mut f, [_, tower]) = facade();
+    f.frame(2000.0);
+    let before = pose(&f);
+    ok(&mut f, key(p::KeyKind::Down, "ArrowLeft", "ArrowLeft", false));
+    let tapped = pose(&f);
+    assert!(tapped.azimuth != before.azimuth, "a tap shows at once");
+    assert!(f.wants_frame());
+    f.frame(2016.0);
+    f.frame(2116.0);
+    ok(&mut f, key(p::KeyKind::Up, "ArrowLeft", "ArrowLeft", false));
+    let held = pose(&f);
+    let turned = |a: f64, b: f64| (a - b).abs();
+    assert!(turned(held.azimuth, tapped.azimuth) > turned(tapped.azimuth, before.azimuth), "holding goes on");
+    f.frame(2200.0);
+    assert_eq!(pose(&f), held, "and stops with the key");
+    // The way of the arrow, as the hand.
+    let at = px(&f, 1.5, 1.0, 1.0);
+    ok(&mut f, key(p::KeyKind::Down, "ArrowRight", "ArrowRight", true));
+    ok(&mut f, key(p::KeyKind::Up, "ArrowRight", "ArrowRight", false));
+    assert!(px(&f, 1.5, 1.0, 1.0)[0] > at[0] && pose(&f).azimuth == held.azimuth);
+    let d = pose(&f).distance;
+    tap(&mut f, "+", "Equal", true);
+    let closer = pose(&f).distance;
+    tap(&mut f, "-", "Minus", false);
+    assert!(closer < d && pose(&f).distance > closer);
+    // F without a selection is not for the view.
+    let before = pose(&f);
+    tap(&mut f, "f", "KeyF", false);
+    f.frame(3000.0);
+    assert_eq!(pose(&f), before);
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![tower] }));
+    tap(&mut f, "f", "KeyF", false);
+    f.frame(4000.0);
+    f.frame(8000.0);
+    assert!((pose(&f).target - Vec3::new(10.5, 0.5, 2.5)).len() < 1.0, "{:?}", pose(&f));
+    assert_eq!(f.view3d.keys_held(), 0);
+}
+
+/// A house of two rooms in metres: a hall 8 x 5 and a bedroom 4 x 5 behind a wall with a door.
+fn house() -> (Facade, [String; 2]) {
+    let (mut f, _) = facade();
+    exec(&mut f, "selectall", json!({}));
+    exec(&mut f, "erase", json!({}));
+    let wall = |f: &mut Facade, a: [f64; 2], b: [f64; 2]| {
+        let v = exec(f, "wall", json!({"points": [a, b], "thickness": 0.2, "height": 2.7}));
+        v.get("handle").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| panic!("{v}"))
+    };
+    wall(&mut f, [0.0, 0.0], [12.0, 0.0]);
+    wall(&mut f, [12.0, 0.0], [12.0, 5.0]);
+    wall(&mut f, [12.0, 5.0], [0.0, 5.0]);
+    wall(&mut f, [0.0, 5.0], [0.0, 0.0]);
+    let middle = wall(&mut f, [8.0, 0.0], [8.0, 5.0]);
+    exec(&mut f, "door", json!({"wall": middle, "offset": 2.0, "width": 1.0, "height": 2.1}));
+    let floor = |f: &mut Facade, a: [f64; 2], b: [f64; 2]| {
+        let v = exec(f, "floor", json!({"outline": [a, [b[0], a[1]], b, [a[0], b[1]]]}));
+        exec(f, "ceiling", json!({"outline": [a, [b[0], a[1]], b, [a[0], b[1]]]}));
+        v.get("handle").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| panic!("{v}"))
+    };
+    let rooms = [floor(&mut f, [0.0, 0.0], [8.0, 5.0]), floor(&mut f, [8.0, 0.0], [12.0, 5.0])];
+    f.frame(1500.0);
+    (f, rooms)
+}
+
+#[test]
+fn view3d_goes_inside_the_largest_room_and_jumps_to_another() {
+    let (mut f, [hall, bedroom]) = house();
+    let list: p::Rooms3d = serde_json::from_value(ext(&mut f, ExtRequest::View3dRooms).unwrap()).unwrap();
+    assert_eq!(list.rooms.iter().map(|r| (r.handle.clone(), r.area.round())).collect::<Vec<_>>(), [(hall, 40.0), (bedroom.clone(), 20.0)]);
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    let e = s.camera.eye;
+    assert!(s.view.walking && (0.4..7.6).contains(&e.x) && (0.4..4.6).contains(&e.y) && (e.z - 1.6).abs() < 0.05, "{e:?}");
+    // The longest view of a long room is along it.
+    assert!(s.camera.forward.x.abs() > 0.8, "{:?}", s.camera.forward);
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some(bedroom) }));
+    assert!((8.4..11.6).contains(&s.camera.eye.x), "{:?}", s.camera.eye);
+    let wrong = ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some("FFFF".into()) });
+    assert_eq!(ext(&mut f, wrong).unwrap_err().code, ErrorCode::BadParams);
+    assert!(f.view3d.walking);
+}
+
+#[test]
+fn view3d_walls_stop_a_walker_and_doors_let_them_through() {
+    let (mut f, _) = house();
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    let mut walk = |from: [f64; 2], azimuth: f64| {
+        let c = f.view3d.view.camera_mut();
+        c.set_pose(bidcad_render_gpu::view3d::Pose3d { azimuth, ..c.pose() });
+        c.stand(Vec3::new(from[0], from[1], 0.0));
+        for _ in 0..60 {
+            f.view3d.stride(bidcad_render_gpu::view3d::WalkInput { forward: 1.0, ..Default::default() }, 0.05);
+        }
+        f.view3d.view.camera().eye()
+    };
+    let east = std::f64::consts::FRAC_PI_2;
+    let e = walk([6.0, 1.0], east);
+    assert!((7.4..7.75).contains(&e.x), "the wall stops: {e:?}");
+    let e = walk([6.0, 2.5], east);
+    assert!(e.x > 9.0, "the door does not: {e:?}");
+    // Slanting into a wall goes along it.
+    let e = walk([5.0, 1.0], east * 0.5);
+    assert!(e.y > 3.0 && e.x < 7.75, "{e:?}");
 }

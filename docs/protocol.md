@@ -55,7 +55,7 @@ Core methods (`Request`); the result kind is `ok.kind`.
 | `cmd.input` | `{ input: Input }` | `none` |
 | `cmd.cancel` | none (Esc) | `none` |
 | `input.pointer` | `PointerEvent` `{ kind, x, y, button, buttons, modifiers, world?, time }` | `none` |
-| `input.wheel` | `WheelEvent` `{ x, y, deltaX, deltaY, deltaMode, modifiers }` | `none` |
+| `input.wheel` | `WheelEvent` `{ x, y, deltaX, deltaY, deltaMode, modifiers, trackpad? }` (`trackpad`: two fingers, which slide the 3D view) | `none` |
 | `input.key` | `KeyEvent` `{ kind, key, code, modifiers, repeat }` | `none` |
 | `input.resize` | `{ width, height, dpr }` (CSS pixels) | `none` |
 | `view.get` / `view.zoomExtents` | none | `view` |
@@ -95,7 +95,9 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `view3d.section` | `{ box?, plane? }` (one left out is removed) | `View3dStatus` |
 | `view3d.hide` | `{ categories, layers, handles }` (replaces what is hidden) | `View3dStatus` |
 | `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure }` | `View3dStatus` |
-| `view3d.walk` | `{ on }` | `View3dStatus` |
+| `view3d.walk` | `{ on, room? }` (off returns to the view before) | `View3dStatus` |
+| `view3d.tool` | `{ tool }` (`turn`, `slide`, `zoom`, `select`: what dragging the primary button does) | `View3dStatus` |
+| `view3d.rooms` | none | `Rooms3d` `{ rooms: [{ handle, name, area }] }`, the largest first |
 | `view3d.scene` | `{ camera?, hidden }` | `Scene3dFile` + `bytes` (for the render workers) |
 | `view3d.export` | `{ params }` (those of `export3d`) | `Exported3d` `{ format, files: [{ name, mime, offset, length }], problems, message }` + `bytes` |
 | `debug.dropGpu` | none | test builds only |

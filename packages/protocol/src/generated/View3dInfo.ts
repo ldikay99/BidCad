@@ -4,6 +4,7 @@ import type { Hidden3d } from "./Hidden3d";
 import type { Level3dInfo } from "./Level3dInfo";
 import type { Plane3 } from "./Plane3";
 import type { Problem3d } from "./Problem3d";
+import type { Tool3d } from "./Tool3d";
 import type { View3dOptions } from "./View3dOptions";
 import type { View3dStyle } from "./View3dStyle";
 
@@ -19,6 +20,10 @@ on: boolean, style: View3dStyle,
  * The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
  */
 walking: boolean, 
+/**
+ * What the primary button does when it is dragged.
+ */
+tool: Tool3d, 
 /**
  * Drawn without a GPU: flat faces, no shadows, no textures.
  */

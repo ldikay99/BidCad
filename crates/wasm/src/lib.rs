@@ -26,6 +26,7 @@ pub mod hooks;
 mod input3d;
 pub mod render;
 mod view3d;
+mod walk3d;
 
 #[cfg(target_arch = "wasm32")]
 mod bindings;

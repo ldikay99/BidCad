@@ -127,7 +127,15 @@ impl<R: Renderer> Facade<R> {
                     return Err(ErrorInfo::new(ErrorCode::BadParams, "Turn on the 3D view to walk."));
                 }
                 let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
-                if q.on { self.view3d.start_walking(&d) } else { self.view3d.stop_walking() }
+                if q.on { self.view3d.start_walking(&d, q.room.as_deref())? } else { self.view3d.walk_back() }
+            }
+            ExtRequest::View3dTool(q) => {
+                self.view3d.input.cancel_window();
+                self.view3d.tool = q.tool;
+            }
+            ExtRequest::View3dRooms => {
+                let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
+                return json(&self.view3d.rooms(&d));
             }
             ExtRequest::View3dScene(q) => {
                 let (file, bytes) = self.view3d.scene_for_render(&self.session, &q)?;

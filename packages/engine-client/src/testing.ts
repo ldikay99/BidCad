@@ -45,6 +45,7 @@ export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
     on: false,
     style: "shaded",
     walking: false,
+    tool: "turn",
     approximate: false,
     level: { name: "", elevation: 0, height: null },
     problems: [],
@@ -436,6 +437,8 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       }
       case "vfs.mkdir":
         return { path, byteLength: 0 };
+      case "view3d.rooms":
+        return { rooms: [] };
       case "view3d.scene":
         return { byteLength: 0, camera: "", width: 1600, height: 900, samples: 128, triangles: 0 };
       case "view3d.export":
@@ -453,6 +456,9 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         break;
       case "view3d.options":
         view3d = { ...view3d, options: params as View3dInfo["options"] };
+        break;
+      case "view3d.tool":
+        view3d = { ...view3d, tool: (params as { tool: View3dInfo["tool"] }).tool };
         break;
       case "view3d.walk":
         view3d = { ...view3d, walking: (params as { on: boolean }).on };

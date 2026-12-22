@@ -12,4 +12,9 @@ x: number, y: number, deltaX: number, deltaY: number,
 /**
  * DOM `deltaMode`: 0 pixels, 1 lines, 2 pages.
  */
-deltaMode: number, modifiers: Modifiers, };
+deltaMode: number, modifiers: Modifiers, 
+/**
+ * Two fingers scrolled on a trackpad (as far as the browser lets the page tell): the 3D view
+ * slides with them instead of zooming.
+ */
+trackpad?: boolean, };

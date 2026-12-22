@@ -133,6 +133,19 @@ describe("input forwarding", () => {
     expect(s.sent.at(-1)).toEqual(wheel(2, 0));
   });
 
+  it("does not sum a scroll of two fingers and a pinch, and loses neither", () => {
+    const f = frames();
+    const s = sink();
+    const fw = new InputForwarder(s, f.scheduler);
+    const scroll = { ...wheel(5), trackpad: true };
+    const pinch = { ...wheel(-9), trackpad: true, modifiers: { ...mods, ctrl: true } };
+    fw.wheel(scroll);
+    fw.wheel(scroll);
+    fw.wheel(pinch);
+    f.tick();
+    expect(s.sent).toEqual([{ ...scroll, deltaY: 10 }, pinch]);
+  });
+
   it("sends nothing after dispose", () => {
     const f = frames();
     const s = sink();

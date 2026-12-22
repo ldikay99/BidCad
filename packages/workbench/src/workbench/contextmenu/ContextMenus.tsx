@@ -11,6 +11,7 @@ import {
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useUiStore } from "../../state/ui.ts";
 import { preloadAllowed, preloadable, preloadWhenIdle } from "../dialogs/preload.ts";
+import { is3d } from "../three/actions.ts";
 import { classifyTarget, isEditable } from "./classify.ts";
 import type { ContextTarget } from "./model.ts";
 import { RenameLayoutDialog } from "./RenameLayoutDialog.tsx";
@@ -28,7 +29,7 @@ const MenuBody = preloadable(() => import("./ContextMenuBody.tsx").then((m) => (
  * inside is classified (canvas, command line, file tab, layout tab, Layers palette, Properties palette)
  * and the menu for that place opens. Over the canvas, while a command runs, the secondary button is
  * Enter or the menu as the user's right-click setting says (see `RightClickTracker`); text fields keep
- * the browser's own menu.
+ * the browser's own menu. In the 3D view a drag with that button slides the model and opens nothing.
  */
 export function ContextMenus({ children }: { children: ReactElement }) {
   const session = useEngineSession();
@@ -79,7 +80,7 @@ export function ContextMenus({ children }: { children: ReactElement }) {
     if (event.button !== 2 || !(event.target instanceof Element)) return;
     if (!event.target.closest('[data-testid="canvas-host"]')) return;
     rootRef.current = event.currentTarget;
-    if (tracker.press(event) === "swallow") event.stopPropagation();
+    if (tracker.press(event, is3d(session.store.getState())) === "swallow") event.stopPropagation();
   };
 
   const handleContextMenu = (event: MouseEvent<HTMLElement>) => {

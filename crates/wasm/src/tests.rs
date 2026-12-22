@@ -499,7 +499,15 @@ fn deltas_carry_the_view_when_it_changes() {
     assert_eq!(d.view.as_ref().map(|v| v.viewport_width), Some(640.0));
     let (_, d) = ok(
         &mut f,
-        Request::InputWheel(p::WheelEvent { x: 10.0, y: 10.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: p::Modifiers::default() }),
+        Request::InputWheel(p::WheelEvent {
+            x: 10.0,
+            y: 10.0,
+            delta_x: 0.0,
+            delta_y: -100.0,
+            delta_mode: 0,
+            modifiers: p::Modifiers::default(),
+            trackpad: false,
+        }),
     );
     assert!(d.view.is_some(), "a wheel zoom moves it");
 }
@@ -527,7 +535,15 @@ fn wheel_zoom_and_pan_change_the_view() {
     };
     ok(
         &mut f,
-        Request::InputWheel(p::WheelEvent { x: 400.0, y: 300.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: p::Modifiers::default() }),
+        Request::InputWheel(p::WheelEvent {
+            x: 400.0,
+            y: 300.0,
+            delta_x: 0.0,
+            delta_y: -100.0,
+            delta_mode: 0,
+            modifiers: p::Modifiers::default(),
+            trackpad: false,
+        }),
     );
     let (ResultValue::View(v1), _) = ok(&mut f, Request::ViewGet) else { panic!() };
     assert!(v1.height < v0.height, "scrolling up zooms in");
@@ -585,7 +601,15 @@ fn navigation_keeps_the_point_under_the_cursor_and_redraws_each_step() {
     let before = under(&v0, 600.0, 150.0);
     let scenes = f.renderer.scene_changes;
     let wheel = |dy: f64| {
-        Request::InputWheel(p::WheelEvent { x: 600.0, y: 150.0, delta_x: 0.0, delta_y: dy, delta_mode: 0, modifiers: p::Modifiers::default() })
+        Request::InputWheel(p::WheelEvent {
+            x: 600.0,
+            y: 150.0,
+            delta_x: 0.0,
+            delta_y: dy,
+            delta_mode: 0,
+            modifiers: p::Modifiers::default(),
+            trackpad: false,
+        })
     };
     ok(&mut f, wheel(-120.0));
     assert!(f.renderer.scene_changes > scenes, "a wheel step redraws at once");
@@ -752,7 +776,15 @@ fn hostile_params_are_errors_not_panics() {
             pointer: Some(p::PointerType::Touch),
             pointer_id: None,
         }),
-        Request::InputWheel(p::WheelEvent { x: 0.0, y: 0.0, delta_x: 0.0, delta_y: nan, delta_mode: 0, modifiers: p::Modifiers::default() }),
+        Request::InputWheel(p::WheelEvent {
+            x: 0.0,
+            y: 0.0,
+            delta_x: 0.0,
+            delta_y: nan,
+            delta_mode: 0,
+            modifiers: p::Modifiers::default(),
+            trackpad: false,
+        }),
         Request::InputResize(p::ResizeEvent { width: -1.0, height: 10.0, dpr: 1.0 }),
         Request::InputResize(p::ResizeEvent { width: 10.0, height: 10.0, dpr: 0.0 }),
         Request::ViewSet(p::ViewSetParams { center: p::Point::new(0.0, 0.0), height: -1.0 }),

@@ -3,7 +3,8 @@ import type { KeyKind } from "./KeyKind";
 import type { Modifiers } from "./Modifiers";
 
 /**
- * A key event the canvas did not route to the command line (Esc, Enter, Space).
+ * A key event the canvas did not route to the command line: Esc, Enter, Space, and the keys that
+ * move the 3D view (arrows, `+`, `-`, Home, F, and W A S D while walking).
  */
 export type KeyEvent = { kind: KeyKind, 
 /**

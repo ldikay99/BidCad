@@ -13,7 +13,7 @@ use bidcad_engine::doc::{Category3d, Drawing, Handle, Space};
 use bidcad_engine::geom::Vec3;
 use bidcad_engine::{Session, cmd::View3dState};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
-use bidcad_render_gpu::view3d::{EYE_HEIGHT, Options3d, Pose3d, Ray, Style3d, Textures3d, View3d, WalkInput};
+use bidcad_render_gpu::view3d::{Options3d, Pose3d, Style3d, Textures3d, View3d, WalkInput};
 use bidcad_render_gpu::{Canvas, Rgba};
 use bidcad_scene::Scene;
 
@@ -27,6 +27,33 @@ const TRANSITION_MS: f64 = 320.0;
 const MARGIN: f64 = 0.08;
 /// Most drawings whose section and hidden objects are remembered.
 const MAX_REMEMBERED: usize = 64;
+
+/// How fast the keys turn the view, radians per second.
+const KEY_TURN: f64 = 1.3;
+/// How fast they slide it, canvases per second.
+const KEY_SLIDE: f64 = 0.45;
+/// How much closer they bring it in a second.
+const KEY_ZOOM: f64 = 2.6;
+/// What a key does at once when it goes down, seconds of holding it: a tap must show.
+const KEY_TAP: f64 = 0.05;
+/// How close zooming comes to what it points at, metres.
+const CLOSEST: f64 = 0.15;
+/// Farthest the eye goes from the middle of the model, times its radius (metres at least).
+const FARTHEST: (f64, f64) = (12.0, 50.0);
+/// The same for the point looked at.
+const ASTRAY: (f64, f64) = (3.0, 15.0);
+
+/// Keys held while the view turns, slides and zooms.
+pub(crate) mod nav {
+    pub const LEFT: u16 = 1;
+    pub const RIGHT: u16 = 2;
+    pub const UP: u16 = 4;
+    pub const DOWN: u16 = 8;
+    /// The arrows with Shift: the same bits moved by this.
+    pub const SLIDE: u16 = 4;
+    pub const IN: u16 = 256;
+    pub const OUT: u16 = 512;
+}
 
 /// Keys held while walking.
 pub(crate) mod keys {
@@ -67,6 +94,15 @@ pub(crate) struct Host3d {
     pub walking: bool,
     pub held: u8,
     pub running: bool,
+    /// Where the view was before walking.
+    pub before: Option<Pose3d>,
+    /// What the primary button does when it is dragged.
+    pub tool: p::Tool3d,
+    /// Keys held while not walking, and the point they turn about and zoom to.
+    keys: u16,
+    keys_at: Option<Vec3>,
+    /// The frame before moved the view for keys held.
+    stepping: bool,
     pub input: crate::input3d::Input3d,
     clock: f64,
     /// Images to bake are left.
@@ -95,6 +131,11 @@ impl Default for Host3d {
             walking: false,
             held: 0,
             running: false,
+            before: None,
+            tool: p::Tool3d::Turn,
+            keys: 0,
+            keys_at: None,
+            stepping: false,
             input: crate::input3d::Input3d::default(),
             clock: 0.0,
             textures: false,
@@ -180,6 +221,7 @@ impl Host3d {
             if self.walking && self.stored.is_some_and(|q| q != pose_of(&state)) {
                 self.stop_walking();
             }
+            self.keys = 0;
             let mut to = pose_of(&state);
             if let Some((lo, hi)) = state.fit {
                 let mut c = self.view.camera().clone();
@@ -312,22 +354,180 @@ impl Host3d {
         self.view.resize(Canvas::new(width, height, dpr));
     }
 
-    /// Show everything (the double click of the middle button).
-    pub fn fit(&mut self) {
-        let Some((lo, hi)) = self.view.bounds() else { return };
-        let c = self.view.camera();
-        let (pose, now) = (c.fitted(lo, hi, MARGIN, c.pose().azimuth, c.pose().elevation), self.clock);
-        self.stop_walking();
+    /// The drawing shown.
+    pub fn document(&self) -> Option<&Drawing> {
+        self.shown.as_ref().map(|k| &*k.doc)
+    }
+
+    /// Go smoothly to a pose (jump there before anything was drawn).
+    pub fn go(&mut self, pose: Pose3d) {
+        let now = self.clock;
         if self.frames > 0 { self.view.camera_mut().go(pose, now, TRANSITION_MS) } else { self.view.camera_mut().set_pose(pose) }
     }
 
-    /// Turn around the middle of the selection, else around what the canvas shows in its middle.
-    pub fn orbit(&mut self, s: &Session, right: f64, up: f64) {
+    /// Show everything (Home, the double click of the middle button).
+    pub fn fit(&mut self) {
+        if let Some(b) = self.view.bounds() {
+            self.fit_box(b);
+        }
+    }
+
+    fn fit_box(&mut self, (lo, hi): (Vec3, Vec3)) {
+        self.stop_walking();
+        let c = self.view.camera();
+        let pose = c.fitted(lo, hi, MARGIN, c.pose().azimuth, c.pose().elevation);
+        self.go(pose);
+    }
+
+    /// Show the selected objects. False without any in the scene.
+    pub fn fit_selection(&mut self, s: &Session) -> bool {
+        let b = Some(s.selection()).filter(|h| !h.is_empty()).and_then(|h| self.view.bounds_of(&h));
+        if let Some(b) = b {
+            self.fit_box(b);
+        }
+        b.is_some()
+    }
+
+    /// Go to what was double-clicked at `at`: all of it when it is small, closer to the place
+    /// clicked when it is a wall or the ground.
+    pub fn go_to(&mut self, handle: Handle, at: Vec3) {
+        let c = self.view.camera();
+        let (q, away) = (c.pose(), (at - c.eye()).len());
+        let whole = self.view.bounds_of(&[handle]).map(|(lo, hi)| c.fitted(lo, hi, 0.25, q.azimuth, q.elevation));
+        let eye = |p: &Pose3d| p.target - c.basis().forward * p.distance;
+        let pose = match whole {
+            Some(w) if (at - eye(&w)).len() < away * 0.9 => w,
+            _ => Pose3d { target: at, distance: if q.parallel { q.distance * 0.5 } else { (away * 0.5).max(away.min(1.0)) }, ..q },
+        };
+        self.go(pose);
+    }
+
+    /// The point to turn about and zoom to when nothing is under the cursor: the middle of the
+    /// model while it is in front of the camera, else what the middle of the canvas shows.
+    fn middle(&self) -> Vec3 {
+        let c = self.view.camera();
+        let canvas = c.canvas();
+        let middle = self.view.bounds().map(|b| (b.0 + b.1) * 0.5);
+        let seen = middle.filter(|m| {
+            c.project(*m).is_some_and(|(q, depth)| {
+                (c.pose().parallel || depth > 0.1) && (0.0..=canvas.css_width).contains(&q[0]) && (0.0..=canvas.css_height).contains(&q[1])
+            })
+        });
+        seen.or_else(|| self.view.pick([canvas.css_width / 2.0, canvas.css_height / 2.0]).map(|h| h.point)).unwrap_or(c.pose().target)
+    }
+
+    /// The point grabbed at a pixel: the model, the ground among it, else the middle of the model.
+    pub fn grabbed(&self, px: [f64; 2], ground: f64) -> Vec3 {
+        if let Some(h) = self.view.pick(px) {
+            return h.point;
+        }
+        let r = self.view.ray(px);
+        let at = r.origin + r.dir * ((ground - r.origin.z) / r.dir.z);
+        let ahead = (at - r.origin).dot(r.dir) > 0.0;
+        let among = |(lo, hi): (Vec3, Vec3)| (lo.x..=hi.x).contains(&at.x) && (lo.y..=hi.y).contains(&at.y);
+        if at.is_finite() && ahead && self.view.bounds().is_some_and(among) { at } else { self.middle() }
+    }
+
+    /// What keys and buttons turn about: the selection, else what the middle of the canvas shows,
+    /// else the middle of the model.
+    fn centre(&self, s: &Session) -> Vec3 {
         let c = self.view.camera().canvas();
         let selected = Some(s.selection()).filter(|h| !h.is_empty()).and_then(|h| self.view.bounds_of(&h)).map(|b| (b.0 + b.1) * 0.5);
-        let pivot = selected.or_else(|| self.view.pick([c.css_width / 2.0, c.css_height / 2.0]).map(|h| h.point));
+        selected.or_else(|| self.view.pick([c.css_width / 2.0, c.css_height / 2.0]).map(|h| h.point)).unwrap_or_else(|| self.middle())
+    }
+
+    /// Turn around the selection, else around what the canvas shows in its middle (the view cube).
+    pub fn orbit(&mut self, s: &Session, right: f64, up: f64) {
+        let pivot = self.centre(s);
         self.stop_walking();
-        self.view.camera_mut().orbit(right, up, pivot);
+        self.view.camera_mut().orbit(right, up, Some(pivot));
+    }
+
+    /// Turn with the hand. The eye does not go under the model from above it: seen from below,
+    /// everything is upside down for most people. The view cube goes there.
+    pub fn turn_about(&mut self, right: f64, up: f64, pivot: Vec3) {
+        let low = self.view.bounds().map_or(f64::NEG_INFINITY, |b| b.0.z + 0.01);
+        let c = self.view.camera_mut();
+        let (pose, above) = (c.pose(), c.eye().z >= low);
+        c.orbit(right, up, Some(pivot));
+        if above && c.eye().z < low {
+            c.set_pose(pose);
+            c.orbit(right, 0.0, Some(pivot));
+        }
+    }
+
+    /// Slide the view with the hand by pixels, holding the point `at`.
+    pub fn slide(&mut self, dx: f64, dy: f64, at: Vec3) {
+        let pose = self.view.camera().pose();
+        self.view.camera_mut().pan(dx, dy, Some(at));
+        self.confine(pose);
+    }
+
+    /// Come `factor` times closer to the point `at` under the pixel `px`, never through it.
+    pub fn zoom(&mut self, factor: f64, px: [f64; 2], at: Vec3) {
+        let pose = self.view.camera().pose();
+        // A point in the plane of `at` under the cursor when `at` is the middle of the model.
+        let at = self.view.camera().point_at(px, Some(at));
+        let small = self.view.bounds().map_or(1.0, |b| (b.1 - b.0).len() / 2.0);
+        self.view.camera_mut().approach(factor, px, at, (small * 0.2).clamp(0.03, CLOSEST));
+        self.confine(pose);
+    }
+
+    /// Nobody gets lost: a move that takes the eye or what it looks at too far from the model
+    /// (from `before`) does not happen.
+    fn confine(&mut self, before: Pose3d) {
+        let Some((lo, hi)) = self.view.bounds() else { return };
+        let (middle, radius) = ((lo + hi) * 0.5, (hi - lo).len() / 2.0);
+        let c = self.view.camera().clone();
+        let measure = |p: Pose3d| ((p.target - c.basis().forward * p.distance - middle).len(), (p.target - middle).len());
+        let ((e0, t0), (e1, t1)) = (measure(before), measure(c.pose()));
+        let limit = |l: (f64, f64)| (radius * l.0).max(l.1);
+        if (e1 > limit(FARTHEST) && e1 > e0) || (t1 > limit(ASTRAY) && t1 > t0 && e1 > limit(ASTRAY)) {
+            self.view.camera_mut().set_pose(before);
+        }
+    }
+
+    /// Keys that move the view went down (`bits` of [`nav`]).
+    pub fn press_keys(&mut self, s: &Session, bits: u16) {
+        if self.keys == 0 {
+            self.keys_at = Some(self.centre(s));
+            self.stepping = false;
+        }
+        if self.keys & bits != bits {
+            self.keys |= bits;
+            self.move_by_keys(bits, KEY_TAP);
+        }
+    }
+
+    pub fn release_keys(&mut self, bits: u16) {
+        self.keys &= !bits;
+    }
+
+    #[cfg(test)]
+    pub fn keys_held(&self) -> u16 {
+        self.keys
+    }
+
+    /// Turn, slide and zoom for `seconds` with the keys `bits`. What is shown goes the way of the
+    /// arrow, as with the hand.
+    fn move_by_keys(&mut self, bits: u16, seconds: f64) {
+        let Some(at) = self.keys_at else { return };
+        let on = |k: u16| f64::from(u8::from(bits & k != 0));
+        let axis = |a: u16, b: u16| on(a) - on(b);
+        let (right, up) = (axis(nav::LEFT, nav::RIGHT), axis(nav::DOWN, nav::UP));
+        if right != 0.0 || up != 0.0 {
+            self.turn_about(right * KEY_TURN * seconds, up * KEY_TURN * seconds, at);
+        }
+        let canvas = self.view.camera().canvas();
+        let dx = axis(nav::RIGHT << nav::SLIDE, nav::LEFT << nav::SLIDE) * canvas.css_width;
+        let dy = axis(nav::DOWN << nav::SLIDE, nav::UP << nav::SLIDE) * canvas.css_height;
+        if dx != 0.0 || dy != 0.0 {
+            self.slide(dx * KEY_SLIDE * seconds, dy * KEY_SLIDE * seconds, at);
+        }
+        let closer = axis(nav::IN, nav::OUT);
+        if closer != 0.0 {
+            self.zoom(KEY_ZOOM.powf(closer * seconds), [canvas.css_width / 2.0, canvas.css_height / 2.0], at);
+        }
     }
 
     pub fn turn(&mut self, azimuth: f64, elevation: f64, smooth: bool) {
@@ -338,29 +538,20 @@ impl Host3d {
         if smooth && self.frames > 0 { self.view.camera_mut().go(pose, now, TRANSITION_MS) } else { self.view.camera_mut().set_pose(pose) }
     }
 
-    /// Stand on the floor in front of what is shown, looking the same way.
-    pub fn start_walking(&mut self, d: &Drawing) {
-        if self.walking {
-            return;
-        }
-        let c = self.view.camera();
-        let (eye, target) = (c.eye(), c.pose().target);
-        let back = eye - target;
-        // From far away or above, a few steps back from what the view looks at.
-        let away = back.x.hypot(back.y);
-        let at = if away > 1e-6 { target + Vec3::new(back.x, back.y, 0.0) * (away.min(12.0) / away) } else { target };
-        let level = level(d).elevation * self.metres;
-        let above = Vec3::new(at.x, at.y, level + EYE_HEIGHT);
-        let floor = self.view.pick_ray(Ray { origin: above, dir: -Vec3::Z }).filter(|h| h.distance < 4.0).map_or(level, |h| h.point.z);
-        self.view.camera_mut().stand(Vec3::new(at.x, at.y, floor));
-        (self.walking, self.held, self.running) = (true, 0, false);
-    }
-
     pub fn stop_walking(&mut self) {
         if self.walking {
             self.view.camera_mut().walking = false;
         }
-        (self.walking, self.held) = (false, 0);
+        (self.walking, self.held, self.before) = (false, 0, None);
+    }
+
+    /// Stop walking and return to the view before.
+    pub fn walk_back(&mut self) {
+        let before = self.before;
+        self.stop_walking();
+        if let Some(pose) = before {
+            self.go(pose);
+        }
     }
 
     /// Move for `ms` with the keys held.
@@ -373,7 +564,7 @@ impl Host3d {
             speed: if self.running { 3.0 } else { 1.0 },
             ..WalkInput::default()
         };
-        self.view.walk(input, ms / 1000.0);
+        self.stride(input, ms / 1000.0);
     }
 
     /// One animation frame.
@@ -383,9 +574,14 @@ impl Host3d {
             self.view.mark_dirty();
         }
         self.sync(s, Some(now));
-        if self.walking && self.held != 0 {
-            self.step((now - self.clock).clamp(0.0, 100.0));
+        let pressed = if self.walking { self.held != 0 } else { self.keys != 0 };
+        if pressed {
+            let ms = (now - self.clock).clamp(0.0, 200.0);
+            // The first frame after a pause: the time before it did not count.
+            let ms = if self.stepping { ms } else { ms.min(17.0) };
+            if self.walking { self.step(ms) } else { self.move_by_keys(self.keys, ms / 1000.0) }
         }
+        self.stepping = pressed;
         self.clock = now;
         // A new device: draw again, and bake its images again.
         let device = r.device();
@@ -416,7 +612,7 @@ impl Host3d {
 
     /// Bake the images of one material, when there is nothing more urgent.
     fn bake<R: Renderer>(&mut self, r: &R) {
-        if !self.textures || !r.textures() || self.view.needs_redraw() || self.input.drag.is_some() || self.held != 0 {
+        if !self.textures || !r.textures() || self.view.needs_redraw() || self.input.drag.is_some() || self.held != 0 || self.keys != 0 {
             return;
         }
         let missing = self.view.missing_textures();
@@ -444,6 +640,7 @@ impl Host3d {
     pub fn leave(&mut self) {
         if std::mem::take(&mut self.active) {
             self.stop_walking();
+            self.keys = 0;
             self.input = crate::input3d::Input3d::default();
         }
     }
@@ -454,7 +651,11 @@ impl Host3d {
         }
         let Ok(st) = s.state() else { return false };
         let stale = self.shown.as_ref().is_none_or(|k| k.uid != st.uid || k.revision != st.view3d.revision || !Arc::ptr_eq(&k.doc, &st.doc));
-        (r.ready() && (self.view.needs_redraw() || (self.textures && r.textures()))) || stale || self.view.camera().moving() || self.held != 0
+        (r.ready() && (self.view.needs_redraw() || (self.textures && r.textures())))
+            || stale
+            || self.view.camera().moving()
+            || self.held != 0
+            || self.keys != 0
     }
 
     fn unsent<R: Renderer>(&self, s: &Session, r: &R) -> bool {
@@ -510,7 +711,7 @@ impl Host3d {
         let (style, level) = (style_of(st.view3d.style).1, level(&st.doc));
         if self.shown.as_ref().is_none_or(|k| k.uid != st.uid) {
             let metres_per_unit = bidcad_scene::metres_per_unit(&st.doc);
-            return p::View3dInfo { on, style, level, metres_per_unit, approximate: r.approximate(), ..p::View3dInfo::default() };
+            return p::View3dInfo { on, style, level, metres_per_unit, tool: self.tool, approximate: r.approximate(), ..p::View3dInfo::default() };
         }
         let k = 1.0 / self.metres;
         let of = |b: (Vec3, Vec3)| p::Box3 { min: (b.0 * k).into(), max: (b.1 * k).into() };
@@ -520,6 +721,7 @@ impl Host3d {
             on,
             style,
             walking: self.walking,
+            tool: self.tool,
             approximate: r.approximate(),
             level,
             problems: scene

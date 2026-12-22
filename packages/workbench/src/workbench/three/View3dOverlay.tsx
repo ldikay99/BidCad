@@ -1,17 +1,21 @@
 import { Button, cx, Icon } from "@bidcad/ui-kit";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { NavControls } from "./NavControls.tsx";
+import { NavHints } from "./NavHints.tsx";
 import { ViewCube } from "./ViewCube.tsx";
 import { ViewToolbar } from "./ViewToolbar.tsx";
+import { captureViewKeys } from "./viewKeys.ts";
 
-const WalkOverlay = lazy(() => import("./WalkOverlay.tsx"));
-const WalkPad = lazy(() => import("./WalkOverlay.tsx").then((m) => ({ default: m.WalkPad })));
+const walkParts = () => import("./WalkOverlay.tsx");
+const WalkOverlay = lazy(walkParts);
+const WalkPad = lazy(() => walkParts().then((m) => ({ default: m.WalkPad })));
 
 /**
- * Everything the 3D view draws over the canvas: the view cube, the toolbar, walking help, and the
- * messages (a model without objects, a computer without a graphics processor).
+ * Everything the 3D view draws over the canvas: the view cube with the ways to move, the toolbar, walking,
+ * first-time help, and the messages (a model without objects, a computer without a graphics processor).
  */
 export default function View3dOverlay() {
   const { t } = useI18n();
@@ -21,11 +25,17 @@ export default function View3dOverlay() {
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
   const empty = useEngineState((s) => s.view3d !== null && s.view3d.objects === 0 && s.running === null);
+  // Walking has its own keys.
+  useEffect(() => (walking ? undefined : captureViewKeys(session)), [session, walking]);
+  // Ready before "Go inside" is pressed: its keys must answer from the first step.
+  useEffect(() => void walkParts().catch(() => undefined), []);
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" data-testid="view3d-overlay">
-      <div className="absolute top-14 right-2">
+      <div className="absolute top-14 right-2 flex flex-col items-end gap-1">
         <ViewCube />
+        {walking ? null : <NavControls />}
       </div>
+      {walking ? null : <NavHints />}
       {walking ? (
         <Suspense fallback={null}>
           <WalkOverlay />

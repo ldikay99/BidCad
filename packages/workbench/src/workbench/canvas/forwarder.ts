@@ -32,6 +32,14 @@ export function modifiersOf(e: {
   return { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey };
 }
 
+function sameWheel(a: EngineWheel, b: EngineWheel): boolean {
+  return (
+    a.deltaMode === b.deltaMode &&
+    (a.trackpad ?? false) === (b.trackpad ?? false) &&
+    (a.modifiers?.ctrl ?? false) === (b.modifiers?.ctrl ?? false)
+  );
+}
+
 /**
  * Forwards canvas input to the engine without flooding it: pointer moves and wheel steps are coalesced
  * to at most one message per animation frame (the latest position of each finger, the summed wheel
@@ -68,10 +76,16 @@ export class InputForwarder {
 
   wheel(event: EngineWheel): void {
     const pending = this.#wheel;
+    if (pending !== null && !sameWheel(pending, event)) {
+      // Another device, or a pinch after a scroll: they mean different things and are not summed.
+      this.#wheel = null;
+      if (!this.#disposed) void this.#sink.wheel(pending);
+    }
+    const sum = this.#wheel;
     this.#wheel =
-      pending === null || pending.deltaMode !== event.deltaMode
+      sum === null
         ? event
-        : { ...event, deltaX: pending.deltaX + event.deltaX, deltaY: pending.deltaY + event.deltaY };
+        : { ...event, deltaX: sum.deltaX + event.deltaX, deltaY: sum.deltaY + event.deltaY };
     this.#schedule();
   }
 

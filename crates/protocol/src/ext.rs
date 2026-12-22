@@ -15,7 +15,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::view3d::{Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Turn3dParams, View3dOptions, Walk3dParams};
+use crate::view3d::{
+    Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Tool3dParams, Turn3dParams, View3dOptions, Walk3dParams,
+};
 
 /// Longest VFS path accepted.
 pub const MAX_VFS_PATH: usize = 4096;
@@ -99,6 +101,11 @@ pub enum ExtRequest {
     View3dOptions(View3dOptions),
     #[serde(rename = "view3d.walk")]
     View3dWalk(Walk3dParams),
+    /// Choose what the primary button does.
+    #[serde(rename = "view3d.tool")]
+    View3dTool(Tool3dParams),
+    #[serde(rename = "view3d.rooms")]
+    View3dRooms,
     /// The scene for the render workers, as the response's `bytes`.
     #[serde(rename = "view3d.scene")]
     View3dScene(Scene3dParams),
@@ -127,6 +134,8 @@ pub const EXT_METHODS: &[(&str, &str)] = &[
     ("view3d.hide", "View3dStatus"),
     ("view3d.options", "View3dStatus"),
     ("view3d.walk", "View3dStatus"),
+    ("view3d.tool", "View3dStatus"),
+    ("view3d.rooms", "Rooms3d"),
     ("view3d.scene", "Scene3dFile"),
     ("view3d.export", "Exported3d"),
     ("debug.dropGpu", "View3dStatus"),
@@ -151,6 +160,8 @@ impl ExtRequest {
             ExtRequest::View3dHide(_) => "view3d.hide",
             ExtRequest::View3dOptions(_) => "view3d.options",
             ExtRequest::View3dWalk(_) => "view3d.walk",
+            ExtRequest::View3dTool(_) => "view3d.tool",
+            ExtRequest::View3dRooms => "view3d.rooms",
             ExtRequest::View3dScene(_) => "view3d.scene",
             ExtRequest::View3dExport(_) => "view3d.export",
             ExtRequest::DebugDropGpu => "debug.dropGpu",

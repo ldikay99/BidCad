@@ -307,6 +307,23 @@ impl Camera3d {
         self.set_pose(p);
     }
 
+    /// [`Camera3d::zoom`] to a point of the model. It never comes closer to it than `closest`
+    /// metres, so nobody goes through what they point at, and it always comes there however far
+    /// the last target was: the target moves to the depth of `at`, which changes nothing on
+    /// screen.
+    pub fn approach(&mut self, factor: f64, px: [f64; 2], at: Vec3, closest: f64) {
+        if !(factor.is_finite() && factor > 0.0 && at.is_finite()) {
+            return;
+        }
+        let (eye, depth) = (self.eye(), self.depth(at));
+        if !self.pose.parallel && depth > DISTANCE_RANGE.0 {
+            self.set_pose(Pose3d { target: eye + self.basis().forward * depth, distance: depth, ..self.pose });
+        }
+        let d = if self.pose.parallel { self.pose.distance } else { (at - eye).len() };
+        let factor = if factor > 1.0 { factor.min((d / closest.max(DISTANCE_RANGE.0)).max(1.0)) } else { factor };
+        self.zoom(factor, px, Some(at));
+    }
+
     /// Move the eye and the target `metres` along the view direction (through things).
     pub fn dolly(&mut self, metres: f64) {
         let mut p = self.pose;

@@ -288,6 +288,32 @@ fn view3d_zoom_orbit_and_pan_hold_the_point_under_the_cursor() {
 }
 
 #[test]
+fn view3d_camera_approaches_a_point_and_never_goes_through_it() {
+    for p in poses() {
+        let px = [650.0, 120.0];
+        // The point is far behind the target, or in front of it.
+        for along in [3.0, 60.0] {
+            let mut c = cam(800.0, 600.0, p);
+            let r = c.ray_from(px, 0.0);
+            let point = r.origin + r.dir * along;
+            for _ in 0..60 {
+                c.approach(1.5, px, point, 0.15);
+                let (q, _) = c.project(point).unwrap();
+                assert!((q[0] - px[0]).hypot(q[1] - px[1]) < 1e-3, "{p:?}: {q:?}");
+            }
+            if !p.parallel {
+                let left = (point - c.eye()).len();
+                assert!((0.149..0.2).contains(&left), "{p:?}: {left}");
+            }
+            let before = c.pose();
+            c.approach(f64::NAN, px, point, 0.15);
+            c.approach(0.0, px, point, 0.15);
+            assert_eq!(c.pose(), before);
+        }
+    }
+}
+
+#[test]
 fn view3d_fit_shows_the_whole_box_and_no_less() {
     let (lo, hi) = (v(-3.0, 2.0, 0.0), v(12.0, 9.0, 6.0));
     for (w, h) in [(1000.0, 500.0), (300.0, 700.0)] {

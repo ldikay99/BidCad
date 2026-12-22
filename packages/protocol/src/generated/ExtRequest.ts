@@ -5,6 +5,7 @@ import type { Hidden3d } from "./Hidden3d";
 import type { Orbit3dParams } from "./Orbit3dParams";
 import type { Scene3dParams } from "./Scene3dParams";
 import type { Section3dParams } from "./Section3dParams";
+import type { Tool3dParams } from "./Tool3dParams";
 import type { Turn3dParams } from "./Turn3dParams";
 import type { VfsListParams } from "./VfsListParams";
 import type { VfsPathParams } from "./VfsPathParams";
@@ -14,4 +15,4 @@ import type { Walk3dParams } from "./Walk3dParams";
 /**
  * A request of the methods added beside the core set: `{ method, params }`.
  */
-export type ExtRequest = { "method": "registry.fonts" } | { "method": "fonts.register", "params": FontRegisterParams } | { "method": "fonts.needs" } | { "method": "vfs.put", "params": VfsPathParams } | { "method": "vfs.get", "params": VfsPathParams } | { "method": "vfs.list", "params": VfsListParams } | { "method": "vfs.remove", "params": VfsPathParams } | { "method": "vfs.mkdir", "params": VfsPathParams } | { "method": "view3d.info" } | { "method": "view3d.orbit", "params": Orbit3dParams } | { "method": "view3d.turn", "params": Turn3dParams } | { "method": "view3d.section", "params": Section3dParams } | { "method": "view3d.hide", "params": Hidden3d } | { "method": "view3d.options", "params": View3dOptions } | { "method": "view3d.walk", "params": Walk3dParams } | { "method": "view3d.scene", "params": Scene3dParams } | { "method": "view3d.export", "params": Export3dParams } | { "method": "debug.dropGpu" };
+export type ExtRequest = { "method": "registry.fonts" } | { "method": "fonts.register", "params": FontRegisterParams } | { "method": "fonts.needs" } | { "method": "vfs.put", "params": VfsPathParams } | { "method": "vfs.get", "params": VfsPathParams } | { "method": "vfs.list", "params": VfsListParams } | { "method": "vfs.remove", "params": VfsPathParams } | { "method": "vfs.mkdir", "params": VfsPathParams } | { "method": "view3d.info" } | { "method": "view3d.orbit", "params": Orbit3dParams } | { "method": "view3d.turn", "params": Turn3dParams } | { "method": "view3d.section", "params": Section3dParams } | { "method": "view3d.hide", "params": Hidden3d } | { "method": "view3d.options", "params": View3dOptions } | { "method": "view3d.walk", "params": Walk3dParams } | { "method": "view3d.tool", "params": Tool3dParams } | { "method": "view3d.rooms" } | { "method": "view3d.scene", "params": Scene3dParams } | { "method": "view3d.export", "params": Export3dParams } | { "method": "debug.dropGpu" };

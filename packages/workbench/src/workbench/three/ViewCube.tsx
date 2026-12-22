@@ -1,3 +1,4 @@
+import type { Camera3dInfo } from "@bidcad/protocol";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { useEffect, useId, useRef } from "react";
 import { useEngineSession } from "../../engine/index.ts";
@@ -20,6 +21,14 @@ const KEY_STEP = Math.PI / 12;
 /** A press that moved less than this is a click. */
 const CLICK_SLOP = 4;
 
+/** `azimuth,elevation,distance,x,y,z` (degrees and drawing units; the point looked at). */
+function cameraText({ azimuth, elevation, distance, target }: Camera3dInfo): string {
+  const degrees = (a: number) => (a * 180) / Math.PI;
+  return [degrees(azimuth), degrees(elevation), distance, target.x, target.y, target.z]
+    .map((v) => String(Math.round(v * 1000) / 1000))
+    .join(",");
+}
+
 /**
  * The view cube: click a face, an edge or a corner to look from there, drag to orbit. It follows the
  * camera by writing the SVG itself, so orbiting renders nothing in React.
@@ -37,6 +46,7 @@ export function ViewCube() {
     dy: number;
     frame: number | null;
   } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const names: Record<FaceName, string> = {
     top: t("Top"),
@@ -69,9 +79,13 @@ export function ViewCube() {
         }
       });
     };
-    const camera = session.camera.getState().camera;
-    draw(camera ?? DEFAULT_BASIS);
-    return session.camera.subscribe((s) => draw(s.camera ?? DEFAULT_BASIS));
+    const follow = (camera: Camera3dInfo | null) => {
+      draw(camera ?? DEFAULT_BASIS);
+      // Where the camera is, as the plan's overlays say what they show (`data-view`).
+      if (camera !== null) root.current?.setAttribute("data-camera", cameraText(camera));
+    };
+    follow(session.camera.getState().camera);
+    return session.camera.subscribe((s) => follow(s.camera));
   }, [session]);
 
   useEffect(
@@ -132,6 +146,7 @@ export function ViewCube() {
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot hold the keyboard handler of the cube.
     <div
+      ref={root}
       role="group"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the cube is operated with the arrow keys.
       tabIndex={0}

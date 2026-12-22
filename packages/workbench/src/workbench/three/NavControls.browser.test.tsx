@@ -1,0 +1,94 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import "../../../test/styles.ts";
+import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
+import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
+import { show3dView, threeEngine } from "../../../test/three.ts";
+
+beforeEach(async () => {
+  resetStorage();
+  await page.viewport(1440, 900);
+});
+
+async function open(over: Parameters<typeof show3dView>[1] = {}) {
+  const engine = threeEngine();
+  engine.handleExt("view3d.rooms", () => ({
+    value: {
+      rooms: [
+        { handle: "A1", name: "Living", area: 31.24 },
+        { handle: "A2", name: "", area: 9 },
+      ],
+    },
+  }));
+  await renderWithEngine(engine);
+  show3dView(engine, { objects: 3, ...over });
+  const group = await screen.findByRole("group", { name: "Move the view" }, { timeout: DIALOG_TIMEOUT });
+  return { engine, group };
+}
+const button = (inside: HTMLElement, name: string) => within(inside).getByRole("button", { name });
+const card = () => screen.queryByRole("region", { name: "How to move in 3D" });
+
+describe("moving in 3D with buttons", () => {
+  it("chooses what dragging does", async () => {
+    const { engine, group } = await open();
+    expect(button(group, "Turn").getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(button(group, "Slide"));
+    await waitFor(() => expect(engine.callsOf("view3d.tool")[0]?.params).toEqual({ tool: "slide" }));
+    show3dView(engine, { objects: 3, tool: "slide" });
+    await waitFor(() => expect(button(group, "Slide").getAttribute("aria-pressed")).toBe("true"));
+    expect(button(group, "Slide left")).toBeTruthy();
+  });
+
+  it("holds an arrow down until it is let go, and shows everything", async () => {
+    const { engine, group } = await open();
+    const left = button(group, "Turn left");
+    const keys = () =>
+      (paramsOf(engine, "input.key") as { kind: string; code: string }[]).map((k) => `${k.kind} ${k.code}`);
+    fireEvent.pointerDown(left, { button: 0, pointerId: 1 });
+    await waitFor(() => expect(keys()).toEqual(["down ArrowLeft"]));
+    fireEvent.pointerUp(left, { button: 0, pointerId: 1 });
+    fireEvent.blur(left);
+    await waitFor(() => expect(keys()).toEqual(["down ArrowLeft", "up ArrowLeft"]));
+    await userEvent.click(button(group, "Show everything"));
+    await waitFor(() =>
+      expect(paramsOf(engine, "cmd.execute")).toContainEqual({ id: "view3d.fit", params: {} }),
+    );
+  });
+
+  it("explains itself the first time only, and again when asked", async () => {
+    const { group } = await open();
+    expect(card()?.textContent).toContain("Right drag");
+    await userEvent.click(within(card() as HTMLElement).getByRole("button", { name: "Got it" }));
+    expect(card()).toBeNull();
+    expect(JSON.parse(localStorage.getItem("bidcad:onboarding") ?? "{}").view3dHintsOff).toBe(true);
+    await userEvent.click(button(group, "How to move in 3D"));
+    expect(card()).toBeTruthy();
+  });
+
+  it("lists the rooms while walking and jumps to one", async () => {
+    const { engine } = await open();
+    show3dView(engine, { objects: 3, walking: true });
+    await userEvent.click(
+      await screen.findByRole("combobox", { name: "Go to a room" }, { timeout: DIALOG_TIMEOUT }),
+    );
+    expect(screen.getByRole("option", { name: "Room 2 (9.0 m²)" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("option", { name: "Living (31.2 m²)" }));
+    await waitFor(() => expect(engine.callsOf("view3d.walk")[0]?.params).toEqual({ on: true, room: "A1" }));
+    expect(screen.queryByRole("group", { name: "Move the view" })).toBeNull();
+  });
+
+  it("fits a phone", async () => {
+    const { group } = await open();
+    await page.viewport(390, 800);
+    const tools = screen.getByRole("toolbar", { name: "3D view tools" });
+    await waitFor(() => expect(group.getBoundingClientRect().right).toBeLessThanOrEqual(390));
+    expect(group.getBoundingClientRect().bottom).toBeLessThanOrEqual(tools.getBoundingClientRect().top);
+    for (const b of group.querySelectorAll("button:enabled")) {
+      const box = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      expect(b.contains(hit), b.getAttribute("aria-label") ?? b.textContent ?? "").toBe(true);
+    }
+  });
+});

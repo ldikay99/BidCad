@@ -3,6 +3,7 @@ import type { Exported3d } from "./Exported3d";
 import type { FontList } from "./FontList";
 import type { FontNeeds } from "./FontNeeds";
 import type { FontRegistered } from "./FontRegistered";
+import type { Rooms3d } from "./Rooms3d";
 import type { Scene3dFile } from "./Scene3dFile";
 import type { VfsFile } from "./VfsFile";
 import type { VfsListing } from "./VfsListing";
@@ -25,6 +26,8 @@ export const EXT_METHODS = [
   "view3d.hide",
   "view3d.options",
   "view3d.walk",
+  "view3d.tool",
+  "view3d.rooms",
   "view3d.scene",
   "view3d.export",
   "debug.dropGpu",
@@ -48,6 +51,8 @@ export interface ExtResults {
   "view3d.hide": View3dStatus;
   "view3d.options": View3dStatus;
   "view3d.walk": View3dStatus;
+  "view3d.tool": View3dStatus;
+  "view3d.rooms": Rooms3d;
   "view3d.scene": Scene3dFile;
   "view3d.export": Exported3d;
   "debug.dropGpu": View3dStatus;

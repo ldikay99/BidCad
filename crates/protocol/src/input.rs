@@ -105,6 +105,11 @@ pub struct WheelEvent {
     pub delta_mode: u8,
     #[serde(default)]
     pub modifiers: Modifiers,
+    /// Two fingers scrolled on a trackpad (as far as the browser lets the page tell): the 3D view
+    /// slides with them instead of zooming.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub trackpad: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -114,7 +119,8 @@ pub enum KeyKind {
     Up,
 }
 
-/// A key event the canvas did not route to the command line (Esc, Enter, Space).
+/// A key event the canvas did not route to the command line: Esc, Enter, Space, and the keys that
+/// move the 3D view (arrows, `+`, `-`, Home, F, and W A S D while walking).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyEvent {

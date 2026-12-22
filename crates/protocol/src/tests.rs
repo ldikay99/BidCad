@@ -34,7 +34,15 @@ fn samples() -> Vec<Request> {
             pointer: Some(PointerType::Touch),
             pointer_id: None,
         }),
-        Request::InputWheel(WheelEvent { x: 1.0, y: 2.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: Modifiers::default() }),
+        Request::InputWheel(WheelEvent {
+            x: 1.0,
+            y: 2.0,
+            delta_x: 0.0,
+            delta_y: -100.0,
+            delta_mode: 0,
+            modifiers: Modifiers::default(),
+            trackpad: false,
+        }),
         Request::InputKey(KeyEvent {
             kind: KeyKind::Down,
             key: "Escape".into(),

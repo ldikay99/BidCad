@@ -21,6 +21,8 @@ export interface TourState {
   gettingStarted: boolean;
   /** The command hints were dismissed. */
   hintsOff: boolean;
+  /** The card about moving in 3D was closed. */
+  view3dHintsOff: boolean;
   /** Shows the first-run offer once per browser (never again when it was shown before). */
   offerOnce(): void;
   /** Starts the tour: from the saved step, or from the beginning. */
@@ -34,6 +36,7 @@ export interface TourState {
   openGettingStarted(): void;
   closeGettingStarted(): void;
   dismissHints(): void;
+  dismissView3dHints(): void;
 }
 
 /** One tour state per workbench; `storage` remembers it in the browser. */
@@ -46,6 +49,7 @@ export function createTourStore(storage: OnboardingStorage = browserStorage()): 
       step: next.step,
       finished: next.finished,
       hintsOff: next.hintsOff,
+      view3dHintsOff: next.view3dHintsOff,
     });
   };
   return createStore<TourState>()((set, get) => {
@@ -59,6 +63,7 @@ export function createTourStore(storage: OnboardingStorage = browserStorage()): 
       finished: saved.finished,
       gettingStarted: false,
       hintsOff: saved.hintsOff,
+      view3dHintsOff: saved.view3dHintsOff,
       offerOnce() {
         if (storage.read().offered || get().mode !== "off") return;
         update({ mode: "offer" });
@@ -88,6 +93,9 @@ export function createTourStore(storage: OnboardingStorage = browserStorage()): 
       },
       dismissHints() {
         update({ hintsOff: true });
+      },
+      dismissView3dHints() {
+        update({ view3dHintsOff: true });
       },
     };
   });

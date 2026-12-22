@@ -1,8 +1,7 @@
 import { useStore } from "zustand";
-import { useEngineSession, useEngineState } from "../../engine/index.ts";
+import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useDialogs } from "../dialogs/DialogsProvider.tsx";
-import { view3dRequest } from "./actions.ts";
 import { LevelPopover } from "./LevelPopover.tsx";
 import { ProblemsPopover } from "./ProblemsPopover.tsx";
 import { SectionPopover } from "./SectionPopover.tsx";
@@ -14,12 +13,11 @@ import { VisibilityPopover } from "./VisibilityPopover.tsx";
 
 const SEPARATOR = <span aria-hidden="true" className="mx-0.5 h-6 w-px self-center bg-panel-border" />;
 
-/** The buttons of the 3D view: how to look at the model, what to show, walking, pictures and files. */
+/** The buttons of the 3D view: how to look at the model, what to show, pictures and files. Moving is beside the view cube. */
 export function ViewToolbar() {
   const { t } = useI18n();
   const session = useEngineSession();
   const dialogs = useDialogs();
-  const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const parallel = useStore(session.camera, (s) => s.camera?.parallel ?? false);
   const panel = useStore(session.three, (s) => s.panel);
   const toggle = (next: "components" | "materials" | "render") =>
@@ -35,11 +33,6 @@ export function ViewToolbar() {
       className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg"
     >
       <ToolButton icon="view-home" label={t("Home view")} onClick={home} />
-      <ToolButton
-        icon="view-fit"
-        label={t("Show everything")}
-        onClick={() => void session.executeCommand("view3d.fit", {})}
-      />
       <ViewsPopover />
       <ToolButton
         icon="perspective"
@@ -53,12 +46,6 @@ export function ViewToolbar() {
       <SectionPopover />
       <VisibilityPopover />
       <SunPopover />
-      <ToolButton
-        icon="walk"
-        label={t("Walk through")}
-        aria-pressed={walking}
-        onClick={() => void view3dRequest(session, "view3d.walk", { on: !walking })}
-      />
       {SEPARATOR}
       <ToolButton
         icon="furniture"

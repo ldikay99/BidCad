@@ -1,0 +1,319 @@
+//! Walking inside the model: the rooms, where a person comes in and what stops them.
+//!
+//! Walls, windows and railings stop a walker, who slides along them: going through a wall loses
+//! people, and an empty grey picture says nothing. Doors let everybody through, open or closed.
+//! Furniture does not stop anyone, or small rooms would be traps.
+
+use bidcad_engine::doc::{Category3d, Drawing, EntityKind, Handle, Model3d, OpeningKind, Shape3d};
+use bidcad_engine::geom::{PolyVertex, Vec2, Vec3, point_in_polygon};
+use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
+use bidcad_render_gpu::view3d::{EYE_HEIGHT, Hit, Pose3d, Ray, WalkInput};
+
+use crate::view3d::{Host3d, level};
+
+/// Closest a walker comes to a wall, metres.
+const BODY: f64 = 0.3;
+/// Free space wanted around somebody who comes in, metres.
+const ELBOW: f64 = 0.35;
+/// Heights above the floor at which something is in the way, metres.
+const KNEE: f64 = 0.5;
+/// Farther views count no more, metres.
+const LONG_VIEW: f64 = 12.0;
+/// A rug is this thick at most, metres.
+const RUG: f64 = 0.08;
+/// Directions looked in from a place.
+const HEADINGS: usize = 24;
+/// Places tried along each side of a room.
+const PLACES: usize = 6;
+/// Openings with a sill this low let people through, metres.
+const STEP_OVER: f64 = 0.4;
+
+/// A floor of the model, in metres.
+pub(crate) struct Room {
+    pub handle: Handle,
+    pub name: String,
+    pub area: f64,
+    outline: Vec<Vec2>,
+    holes: Vec<Vec<Vec2>>,
+    z: f64,
+}
+
+/// Where to stand and which way to look (azimuth).
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    at: Vec3,
+    azimuth: f64,
+    indoors: bool,
+}
+
+fn outline(path: &[PolyVertex], m: &Model3d, metres: f64) -> Vec<Vec2> {
+    path.iter().map(|v| m.placement.apply(Vec3::new(v.p.x, v.p.y, 0.0)) * metres).map(|q| Vec2::new(q.x, q.y)).collect()
+}
+
+fn area(q: &[Vec2]) -> f64 {
+    let next = q.iter().cycle().skip(1);
+    (q.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() / 2.0).abs()
+}
+
+fn models(d: &Drawing) -> impl Iterator<Item = (Handle, &Model3d)> {
+    d.model.iter().filter_map(|e| match &e.kind {
+        EntityKind::Model3d(m) => Some((e.handle, &**m)),
+        _ => None,
+    })
+}
+
+/// The rooms of a drawing, the largest first.
+pub(crate) fn rooms(d: &Drawing, metres: f64) -> Vec<Room> {
+    let mut out: Vec<Room> = models(d)
+        .filter(|(_, m)| m.category == Category3d::Floor)
+        .filter_map(|(handle, m)| {
+            let Shape3d::Slab { profile, .. } = &m.shape else { return None };
+            let holes: Vec<Vec<Vec2>> = profile.holes.iter().map(|h| outline(h, m, metres)).collect();
+            let r = Room {
+                handle,
+                name: m.info.get("room").map_or(m.name.as_str(), String::as_str).trim().chars().take(120).collect(),
+                area: 0.0,
+                outline: outline(&profile.outer, m, metres),
+                holes,
+                z: m.placement.apply(Vec3::ZERO).z * metres,
+            };
+            let size = area(&r.outline) - r.holes.iter().map(|h| area(h)).sum::<f64>();
+            (size > 0.5 && size.is_finite() && r.z.is_finite()).then_some(Room { area: size, ..r })
+        })
+        .collect();
+    out.sort_by(|a, b| b.area.total_cmp(&a.area));
+    out.truncate(p::MAX_ROOMS_3D);
+    out
+}
+
+impl Room {
+    fn holds(&self, q: Vec2) -> bool {
+        point_in_polygon(&self.outline, q) && !self.holes.iter().any(|h| point_in_polygon(h, q))
+    }
+
+    /// Places all over the room.
+    fn places(&self) -> Vec<Vec2> {
+        let (mut lo, mut hi) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for q in &self.outline {
+            (lo.x, lo.y) = (lo.x.min(q.x), lo.y.min(q.y));
+            (hi.x, hi.y) = (hi.x.max(q.x), hi.y.max(q.y));
+        }
+        let share = |i: usize| (i as f64 + 0.5) / PLACES as f64;
+        (0..PLACES * PLACES)
+            .map(|i| Vec2::new(lo.x + (hi.x - lo.x) * share(i % PLACES), lo.y + (hi.y - lo.y) * share(i / PLACES)))
+            .filter(|q| self.holds(*q))
+            .collect()
+    }
+}
+
+/// A level direction by its azimuth.
+fn heading(azimuth: f64) -> Vec3 {
+    Vec3::new(azimuth.sin(), azimuth.cos(), 0.0)
+}
+
+/// Whether a point of a wall lies in one of its doors (or in a hole one can walk through).
+fn in_door(m: &Model3d, metres: f64, at: Vec3) -> bool {
+    let Shape3d::Wall { path, closed, openings, .. } = &m.shape else { return false };
+    let (line, at) = (outline(path, m, metres), Vec2::new(at.x, at.y));
+    let ends = line.iter().skip(1).chain(if *closed { line.first() } else { None });
+    let (mut run, mut best) = (0.0, (f64::INFINITY, 0.0));
+    for (a, b) in line.iter().zip(ends) {
+        let (d, l) = (*b - *a, a.dist(*b));
+        let t = if l > 1e-9 { ((at - *a).dot(d) / l).clamp(0.0, l) } else { 0.0 };
+        let off = (*a + d * (t / l.max(1e-9))).dist(at);
+        if off < best.0 {
+            best = (off, run + t);
+        }
+        run += l;
+    }
+    openings.iter().any(|o| {
+        let passable = matches!(
+            o.kind,
+            OpeningKind::Hole
+                | OpeningKind::Door
+                | OpeningKind::DoubleDoor
+                | OpeningKind::SlidingDoor
+                | OpeningKind::GlassSlider
+                | OpeningKind::GarageDoor
+        );
+        let (from, to) = (o.offset * metres, (o.offset + o.width) * metres);
+        passable && o.sill * metres <= STEP_OVER && (from - 0.03..=to + 0.03).contains(&best.1)
+    })
+}
+
+impl Host3d {
+    /// `view3d.rooms`.
+    pub fn rooms(&self, d: &Drawing) -> p::Rooms3d {
+        let room = |r: Room| p::Room3d { handle: map::hex(r.handle), name: r.name, area: r.area };
+        p::Rooms3d { rooms: rooms(d, self.metres).into_iter().map(room).collect() }
+    }
+
+    fn free_way(&self, origin: Vec3, dir: Vec3) -> f64 {
+        self.view.pick_ray(Ray { origin, dir }).map_or(f64::INFINITY, |h| h.distance)
+    }
+
+    /// The best place of a room to stand in: the longest view, with elbow room.
+    fn spot(&self, r: &Room) -> Option<Spot> {
+        let mut best: Option<(f64, Spot)> = None;
+        for q in r.places() {
+            let eye = Vec3::new(q.x, q.y, r.z + EYE_HEIGHT);
+            let Some(floor) = self.view.pick_ray(Ray { origin: eye, dir: -Vec3::Z }) else { continue };
+            // On a table, or in a pool.
+            if (floor.point.z - r.z).abs() > RUG {
+                continue;
+            }
+            let above = self.free_way(eye, Vec3::Z);
+            let turn = std::f64::consts::TAU / HEADINGS as f64;
+            let views: Vec<f64> = (0..HEADINGS).map(|i| self.free_way(eye, heading(i as f64 * turn)).min(LONG_VIEW)).collect();
+            let knee = Vec3::new(q.x, q.y, r.z + KNEE);
+            let low = (0..HEADINGS).step_by(2).map(|i| self.free_way(knee, heading(i as f64 * turn)));
+            let room = views.iter().copied().chain(low).fold(f64::INFINITY, f64::min);
+            if room < ELBOW || above < 0.2 {
+                continue;
+            }
+            // The view is as long as the shortest of three neighbouring directions, so that a
+            // slit between two things does not count.
+            let around = |i: usize| views.get(i % HEADINGS).copied().unwrap_or(0.0);
+            let long = (0..HEADINGS)
+                .map(|i| (i, around(i).min(around(i + 1)).min(around(i + HEADINGS - 1))))
+                .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+            let score = long.1 + room.min(1.2) * 1.5;
+            if best.is_none_or(|b| score > b.0) {
+                let at = Vec3::new(q.x, q.y, r.z);
+                best = Some((score, Spot { at, azimuth: long.0 as f64 * turn, indoors: above < 8.0 }));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The room in the middle of the picture, when it fills a good part of it.
+    fn looked_at<'a>(&self, rooms: &'a [Room]) -> Option<&'a Room> {
+        let c = self.view.camera().canvas();
+        let ray = self.view.ray([c.css_width / 2.0, c.css_height / 2.0]);
+        rooms
+            .iter()
+            .filter_map(|r| {
+                let t = (r.z - ray.origin.z) / ray.dir.z;
+                let at = ray.origin + ray.dir * t;
+                (t.is_finite() && t > 0.0 && r.holds(Vec2::new(at.x, at.y))).then_some((t, at, r))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(_, at, r)| {
+                let camera = self.view.camera();
+                r.area.sqrt() / camera.pixel_size(camera.depth(*at)) > c.css_width.min(c.css_height) * 0.3
+            })
+            .map(|found| found.2)
+    }
+
+    /// Go inside: to `room` (a handle), else to the room looked at, else to the largest one with a
+    /// roof over it. Without rooms, stand in front of what is shown.
+    pub fn start_walking(&mut self, d: &Drawing, room: Option<&str>) -> Result<(), ErrorInfo> {
+        if self.walking && room.is_none() {
+            return Ok(());
+        }
+        let list = rooms(d, self.metres);
+        let spot = match room {
+            Some(h) => {
+                let refused = |m: &str| ErrorInfo::new(ErrorCode::BadParams, m);
+                let r = list.iter().find(|r| map::hex(r.handle).eq_ignore_ascii_case(h.trim())).ok_or_else(|| refused("There is no such room."))?;
+                Some(self.spot(r).ok_or_else(|| refused("There is no free place to stand in this room."))?)
+            }
+            None => self.looked_at(&list).and_then(|r| self.spot(r)).or_else(|| {
+                let mut outside = None;
+                for r in &list {
+                    match self.spot(r) {
+                        Some(s) if s.indoors => return Some(s),
+                        s => outside = outside.or(s),
+                    }
+                }
+                outside
+            }),
+        };
+        if !self.walking {
+            self.before = Some(self.view.camera().pose());
+        }
+        match spot {
+            Some(s) => {
+                let pose = Pose3d { azimuth: s.azimuth, ..self.view.camera().pose() };
+                self.view.camera_mut().set_pose(pose);
+                self.view.camera_mut().stand(s.at);
+            }
+            None => self.stand_in_front(d),
+        }
+        (self.walking, self.held, self.running) = (true, 0, false);
+        Ok(())
+    }
+
+    /// Stand on the floor in front of what is shown, looking the same way.
+    fn stand_in_front(&mut self, d: &Drawing) {
+        let c = self.view.camera();
+        let (eye, target) = (c.eye(), c.pose().target);
+        let back = eye - target;
+        // From far away or above, a few steps back from what the view looks at.
+        let away = back.x.hypot(back.y);
+        let at = if away > 1e-6 { target + Vec3::new(back.x, back.y, 0.0) * (away.min(12.0) / away) } else { target };
+        let level = level(d).elevation * self.metres;
+        let above = Vec3::new(at.x, at.y, level + EYE_HEIGHT);
+        let floor = self.view.pick_ray(Ray { origin: above, dir: -Vec3::Z }).filter(|h| h.distance < 4.0).map_or(level, |h| h.point.z);
+        self.view.camera_mut().stand(Vec3::new(at.x, at.y, floor));
+    }
+
+    /// The first thing that stops a walker going in direction `dir` within `reach`.
+    fn wall(&self, eye: Vec3, dir: Vec3, reach: f64) -> Option<Hit> {
+        let doc = self.document()?;
+        let stops = |h: &Hit| {
+            use Category3d as C;
+            let what = self.view.scene().nodes.get(h.node).map(|n| n.category);
+            let solid = matches!(what, Some(C::Wall | C::Window | C::Railing | C::Structure | C::Roof));
+            // A step, or the edge of a slab, is climbed.
+            solid
+                && h.normal.z.abs() < 0.7
+                && !doc.entity(h.handle).is_some_and(|e| matches!(&e.kind, EntityKind::Model3d(m) if in_door(m, self.metres, h.point)))
+        };
+        [KNEE, EYE_HEIGHT - 0.2]
+            .into_iter()
+            .flat_map(|z| self.view.pick_through(Ray { origin: Vec3::new(eye.x, eye.y, eye.z - EYE_HEIGHT + z), dir }, 8))
+            .filter(|h| h.distance < reach && stops(h))
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
+
+    /// How much of the level step `v` walls allow.
+    fn allowed(&self, eye: Vec3, v: Vec3) -> Vec3 {
+        let mut v = v;
+        // Along a first wall, then along the second one of a corner.
+        for _ in 0..3 {
+            let l = v.len();
+            if l < 1e-9 {
+                return Vec3::ZERO;
+            }
+            let dir = v * (1.0 / l);
+            let side = |a: f64| Vec3::new(dir.x * a.cos() - dir.y * a.sin(), dir.x * a.sin() + dir.y * a.cos(), 0.0);
+            let hit = [0.0, 0.7, -0.7]
+                .into_iter()
+                .filter_map(|a| self.wall(eye, side(a), l + BODY))
+                // Going away from it, or along it, is free.
+                .find(|h| v.dot(h.normal) < -1e-6 * l);
+            let Some(h) = hit else { return v };
+            let n = Vec3::new(h.normal.x, h.normal.y, 0.0).normalized();
+            v = v - n * v.dot(n);
+        }
+        Vec3::ZERO
+    }
+
+    /// Walk for `seconds`.
+    pub fn stride(&mut self, input: WalkInput, seconds: f64) {
+        let from = self.view.camera().eye();
+        self.view.walk(input, seconds);
+        // Flying up and down goes anywhere: the way out of any trap.
+        if input.up != 0.0 || !self.walking {
+            return;
+        }
+        let gone = self.view.camera().eye() - from;
+        let level = Vec3::new(gone.x, gone.y, 0.0);
+        let allowed = self.allowed(from, level);
+        if (allowed - level).len() > 1e-9 {
+            let pose = self.view.camera().pose();
+            self.view.camera_mut().set_pose(Pose3d { target: pose.target - level + allowed, ..pose });
+        }
+    }
+}

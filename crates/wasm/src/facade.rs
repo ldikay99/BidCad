@@ -410,7 +410,9 @@ impl<R: Renderer> Facade<R> {
                 if in3d {
                     self.view3d.sync(&mut self.session, None);
                     let (w, h) = self.session.viewport_px;
-                    self.view3d.view.camera_mut().zoom(factor, [w / 2.0, h / 2.0], None);
+                    let px = self.view3d.input.at.unwrap_or([w / 2.0, h / 2.0]);
+                    let at = self.view3d.grabbed(px, 0.0);
+                    self.view3d.zoom(factor, px, at);
                     self.view3d.store(&mut self.session);
                     return self.view().map(ResultValue::View);
                 }
@@ -425,7 +427,9 @@ impl<R: Renderer> Facade<R> {
                 let (dx, dy) = (finite(prm.dx, "dx")?, finite(prm.dy, "dy")?);
                 if in3d {
                     self.view3d.sync(&mut self.session, None);
-                    self.view3d.view.camera_mut().pan(dx, dy, None);
+                    let (w, h) = self.session.viewport_px;
+                    let at = self.view3d.grabbed([w / 2.0, h / 2.0], 0.0);
+                    self.view3d.slide(dx, dy, at);
                     self.view3d.store(&mut self.session);
                     return self.view().map(ResultValue::View);
                 }
@@ -922,7 +926,7 @@ impl<R: Renderer> Facade<R> {
             _ => dy,
         };
         if self.in3d() {
-            self.wheel3d([x, y], px);
+            self.wheel3d(e, [x, y], px);
             return Ok(());
         }
         let about = self.to_world(x, y)?;

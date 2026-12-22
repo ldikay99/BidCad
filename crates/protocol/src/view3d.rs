@@ -12,6 +12,8 @@ use ts_rs::TS;
 pub const MAX_PROBLEMS_3D: usize = 100;
 /// Most categories, layers or handles `view3d.hide` takes in one list.
 pub const MAX_HIDDEN_3D: usize = 100_000;
+/// Most rooms `view3d.rooms` lists.
+pub const MAX_ROOMS_3D: usize = 200;
 
 /// A point or direction in space.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -82,6 +84,21 @@ impl Default for View3dOptions {
     }
 }
 
+/// What dragging with the primary button does in the 3D view. A click selects whatever the tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Tool3d {
+    /// Turns the model around the point grabbed.
+    #[default]
+    Turn,
+    /// Slides the view with the hand.
+    Slide,
+    /// Up comes closer to the point grabbed, down goes away.
+    Zoom,
+    /// Draws a selection window.
+    Select,
+}
+
 /// The level new objects stand on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +136,8 @@ pub struct View3dInfo {
     pub style: View3dStyle,
     /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
     pub walking: bool,
+    /// What the primary button does when it is dragged.
+    pub tool: Tool3d,
     /// Drawn without a GPU: flat faces, no shadows, no textures.
     pub approximate: bool,
     pub level: Level3dInfo,
@@ -212,10 +231,38 @@ pub struct Section3dParams {
     pub plane: Option<Plane3>,
 }
 
-/// `view3d.walk`: start walking in front of what is shown, or stop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// `view3d.walk`: go inside at eye height, or stop and return to the view before. Inside means the
+/// room asked for, else the one the view looks at, else the largest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Walk3dParams {
     pub on: bool,
+    /// The `handle` of one of the rooms `view3d.rooms` lists. Also moves someone who walks already.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub room: Option<String>,
+}
+
+/// `view3d.tool`
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Tool3dParams {
+    pub tool: Tool3d,
+}
+
+/// A room to stand in: a floor of the model.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Room3d {
+    /// The floor's handle.
+    pub handle: String,
+    /// Empty: it has no name.
+    pub name: String,
+    /// Square metres.
+    pub area: f64,
+}
+
+/// `view3d.rooms`: the rooms of the model, the largest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Rooms3d {
+    pub rooms: Vec<Room3d>,
 }
 
 /// `view3d.scene`: the scene as the render workers take it (the answer's `bytes`).

@@ -1,10 +1,15 @@
 //! Pointer, wheel and keyboard in the 3D view.
 //!
-//! - Middle drag turns the view around the point grabbed; with Shift it slides, with Ctrl it comes
-//!   closer; a double middle click shows everything. The wheel zooms to what is under the cursor.
+//! - Dragging with the primary button turns the model around the point grabbed (or does what
+//!   [`p::Tool3d`] says), with the secondary button it slides. Shift with the primary button draws
+//!   a selection window. Commands get clicks; dragging moves the view for them too.
+//! - Middle drag turns; with Shift it slides, with Ctrl it comes closer; a double middle click
+//!   shows everything. The wheel zooms to what is under the cursor, two fingers on a trackpad slide.
+//! - Arrows turn, with Shift they slide; `+` and `-` zoom, Home shows everything, F the selection.
 //! - A finger turns, two slide and pinch, a tap clicks.
 //! - While walking, dragging looks around and the keys move.
-//! - A click picks what it hits. At a point prompt it gives a point: a corner, midpoint or edge
+//! - A press decides nothing until the pointer moves or the button comes up: a click picks what it
+//!   hits, a second one soon after goes there. At a point prompt it gives a point: a corner, midpoint or edge
 //!   near the cursor, else the surface hit, else the plane of the current level. Commands work
 //!   in the plan, so the height goes to the ones that ask for it as their Elevation option.
 
@@ -15,11 +20,11 @@ use bidcad_engine::interact::GripHit;
 use bidcad_engine::snap::mode;
 use bidcad_protocol::{self as p, ErrorInfo, map};
 use bidcad_render_gpu::overlay::{self, GripState};
-use bidcad_render_gpu::view3d::{Hit, MAX_OVER_LINES, Over3d, Snap3d, SnapKind, SnapModes};
+use bidcad_render_gpu::view3d::{Hit, MAX_OVER_LINES, Over3d, Snap3d, SnapKind, SnapModes, WalkInput};
 
-use crate::facade::{CLICK_SLOP, Facade, finite};
+use crate::facade::{CLICK_SLOP, DOUBLE_CLICK_MS, Facade, finite};
 use crate::render::Renderer;
-use crate::view3d::{keys, level};
+use crate::view3d::{keys, level, nav};
 
 type Fallible<T> = Result<T, ErrorInfo>;
 
@@ -38,10 +43,10 @@ const WHEEL_STEP: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drag3d {
-    Orbit(Option<Vec3>),
-    Pan(Option<Vec3>),
+    Orbit(Vec3),
+    Pan(Vec3),
     /// Closer and farther, to the point grabbed at that pixel.
-    Zoom(Option<Vec3>, [f64; 2]),
+    Zoom(Vec3, [f64; 2]),
     Look,
 }
 
@@ -49,11 +54,23 @@ pub(crate) enum Drag3d {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Input3d {
     pub drag: Option<Drag3d>,
+    /// The button that holds the drag.
+    by: i16,
     last: [f64; 2],
     /// Where the primary button (or the finger) went down.
     press: Option<[f64; 2]>,
+    /// That press may still become a click or a drag.
+    waits: bool,
+    /// Where the secondary button went down, until the view slides with it.
+    second: Option<[f64; 2]>,
+    /// Where the pointer is; none outside the canvas and for fingers.
+    pub at: Option<[f64; 2]>,
+    /// The last click with nothing running: when, and where.
+    clicked: Option<(f64, [f64; 2])>,
     /// The first corner of a selection window.
     window: Option<[f64; 2]>,
+    /// The window ends where the button comes up, not at a second click.
+    pulled: bool,
     /// A hot grip follows the pointer pressed on it.
     grip: bool,
     touches: Vec<(i32, [f64; 2])>,
@@ -225,19 +242,16 @@ impl<R: Renderer> Facade<R> {
         out
     }
 
-    /// Start a drag that moves the camera.
-    fn grab(&mut self, px: [f64; 2], m: p::Modifiers) {
-        let at = self.view3d.view.pick(px).map(|h| h.point);
+    /// Start a drag that moves the camera (never one that draws a window).
+    fn grab(&mut self, px: [f64; 2], tool: p::Tool3d) {
+        let at = self.view3d.grabbed(px, self.level_height());
         let i = &mut self.view3d.input;
         i.last = px;
-        i.drag = Some(if self.view3d.walking {
-            Drag3d::Look
-        } else if m.shift {
-            Drag3d::Pan(at)
-        } else if m.ctrl {
-            Drag3d::Zoom(at, px)
-        } else {
-            Drag3d::Orbit(at)
+        i.drag = Some(match tool {
+            _ if self.view3d.walking => Drag3d::Look,
+            p::Tool3d::Slide => Drag3d::Pan(at),
+            p::Tool3d::Zoom => Drag3d::Zoom(at, px),
+            p::Tool3d::Turn | p::Tool3d::Select => Drag3d::Orbit(at),
         });
     }
 
@@ -249,18 +263,44 @@ impl<R: Renderer> Facade<R> {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let c = self.view3d.view.camera_mut();
-        let canvas = c.canvas();
+        let canvas = self.view3d.view.camera().canvas();
         // Across the shorter side of the canvas: half a turn.
         let turn = std::f64::consts::PI / canvas.css_width.min(canvas.css_height).max(100.0);
         match d {
             // The model turns with the hand.
-            Drag3d::Orbit(at) => c.orbit(-dx * turn, dy * turn, at),
-            Drag3d::Pan(at) => c.pan(dx, dy, at),
-            Drag3d::Zoom(at, from) => c.zoom((-dy * 0.01).exp(), from, at),
-            Drag3d::Look => c.look(dx * turn * 0.5, -dy * turn * 0.5),
+            Drag3d::Orbit(at) => self.view3d.turn_about(-dx * turn, dy * turn, at),
+            Drag3d::Pan(at) => self.view3d.slide(dx, dy, at),
+            Drag3d::Zoom(at, from) => self.view3d.zoom((-dy * 0.01).exp(), from, at),
+            Drag3d::Look => self.view3d.view.camera_mut().look(dx * turn * 0.5, -dy * turn * 0.5),
         }
         self.view3d.store(&mut self.session);
+    }
+
+    /// Whether clicks pick objects: nothing runs, or a command asks for objects.
+    fn selects(&self) -> bool {
+        !self.session.prompting() || self.session.current_prompt().is_some_and(|q| q.accept.select)
+    }
+
+    /// The primary button moved away from where it went down: a window or the tool's drag.
+    fn begin3d(&mut self, from: [f64; 2], shift: bool) {
+        let tool = self.view3d.tool;
+        let windows = !self.view3d.walking && self.selects() && (shift || tool == p::Tool3d::Select);
+        let i = &mut self.view3d.input;
+        (i.waits, i.clicked) = (false, None);
+        (i.window, i.pulled) = (windows.then_some(from), windows);
+        if !windows {
+            self.grab(from, tool);
+            self.view3d.input.by = 0;
+        }
+    }
+
+    /// Whether a click at `px` is the second of a double click; the first is kept.
+    fn double3d(&mut self, px: [f64; 2], time: f64) -> bool {
+        let i = &mut self.view3d.input;
+        // Events without a time (0) never pair up.
+        let double = i.clicked.is_some_and(|(t, at)| t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&(time - t)) && dist(at, px) <= CLICK_SLOP);
+        i.clicked = (!double).then_some((time, px));
+        double
     }
 
     /// A click (not on a grip) at a pixel.
@@ -284,7 +324,12 @@ impl<R: Renderer> Facade<R> {
                 let r = self.session.pick_cycled(h.handle, shift);
                 self.report(r);
             }
-            None => self.view3d.input.window = Some(px),
+            // With the Select tool, and while a command asks for objects, two clicks make a window.
+            None if self.session.prompting() || (self.view3d.tool == p::Tool3d::Select && !self.view3d.walking) => {
+                (self.view3d.input.window, self.view3d.input.pulled) = (Some(px), false);
+            }
+            None if !shift => self.session.set_selection(Vec::new()),
+            None => {}
         }
     }
 
@@ -320,95 +365,133 @@ impl<R: Renderer> Facade<R> {
             return self.finger(e, px);
         }
         let shift = e.modifiers.shift;
+        self.view3d.input.at = (e.kind != p::PointerKind::Leave).then_some(px);
         match (e.kind, e.button) {
             (p::PointerKind::Leave, _) => {
                 self.drag3d(px);
                 let i = &mut self.view3d.input;
-                (i.drag, i.hovered) = (None, None);
+                (i.drag, i.hovered, i.press, i.waits, i.second) = (None, None, None, false, None);
                 self.view3d.view.set_over(Over3d::default());
+                self.view3d.view.highlight(&self.session.selection(), None);
                 return Ok(());
             }
-            (p::PointerKind::Move, _) if self.view3d.input.drag.is_some() => {
-                self.drag3d(px);
-                self.mark3d(px, shift, false);
-                return Ok(());
+            (p::PointerKind::Move, _) => {
+                let i = &mut self.view3d.input;
+                let far = |a: &[f64; 2]| dist(*a, px) > CLICK_SLOP;
+                if i.drag.is_none() {
+                    if let Some(a) = i.press.filter(far).filter(|_| i.waits) {
+                        self.begin3d(a, shift);
+                    } else if let Some(a) = i.second.filter(far) {
+                        i.second = None;
+                        self.grab(a, p::Tool3d::Slide);
+                        self.view3d.input.by = 2;
+                    }
+                }
+                if self.view3d.input.drag.is_some() {
+                    self.drag3d(px);
+                    self.mark3d(px, shift, false);
+                    return Ok(());
+                }
             }
+            // Another button while one drags changes nothing. The same one again: its release got lost.
+            (p::PointerKind::Down, b) if self.view3d.input.drag.is_some() && b != self.view3d.input.by => return Ok(()),
             (p::PointerKind::Down, 1) => {
                 if self.double_middle(e) {
-                    self.view3d.input.drag = None;
                     self.view3d.fit();
                     return Ok(());
                 }
-                self.grab(px, e.modifiers);
+                self.grab(
+                    px,
+                    if shift {
+                        p::Tool3d::Slide
+                    } else if e.modifiers.ctrl {
+                        p::Tool3d::Zoom
+                    } else {
+                        p::Tool3d::Turn
+                    },
+                );
+                self.view3d.input.by = 1;
                 return Ok(());
             }
-            (p::PointerKind::Up, 1) => {
-                self.drag3d(px);
-                self.view3d.input.drag = None;
-            }
+            // A click of the secondary button is Enter or a menu: the host knows which.
             (p::PointerKind::Down, 2) => {
-                if self.session.prompting() {
-                    let r = self.session.input(engine::Input::Enter);
-                    self.report(r);
-                }
+                self.view3d.input.second = Some(px);
                 return Ok(());
             }
-            (p::PointerKind::Down, 0) if self.view3d.walking && !self.session.prompting() => {
-                // The primary button looks around too; without moving it picks.
-                self.grab(px, p::Modifiers::default());
-                self.view3d.input.press = Some(px);
-                return Ok(());
+            (p::PointerKind::Up, button @ (1 | 2)) => {
+                // The last moves may have been left out: the release carries the position.
+                let second = self.view3d.input.second.take_if(|_| button == 2);
+                if let Some(a) = second.filter(|a| dist(*a, px) > CLICK_SLOP && self.view3d.input.drag.is_none()) {
+                    self.grab(a, p::Tool3d::Slide);
+                    self.view3d.input.by = 2;
+                }
+                if self.view3d.input.by == button {
+                    self.drag3d(px);
+                    self.view3d.input.drag = None;
+                }
             }
             (p::PointerKind::Down, 0) => {
                 let i = &mut self.view3d.input;
-                (i.press, i.grip) = (Some(px), false);
-                self.press3d(px, shift);
-            }
-            (p::PointerKind::Up, 0) => {
-                self.drag3d(px);
-                let looked = self.view3d.input.drag.take().is_some();
-                let press = self.view3d.input.press.take();
-                let dragged = press.is_some_and(|a| dist(a, px) > CLICK_SLOP);
-                if looked {
-                    if !dragged {
-                        self.click3d(px, shift);
-                        self.view3d.input.window = None;
-                    }
-                } else {
-                    self.release3d(px, shift, dragged);
+                (i.press, i.waits, i.grip) = (Some(px), true, false);
+                if self.grip_pressed(px) {
+                    self.view3d.input.waits = false;
                 }
             }
+            (p::PointerKind::Up, 0) => self.release3d(px, shift, e.time),
             _ => {}
         }
         self.mark3d(px, shift, true);
         Ok(())
     }
 
-    /// The primary button went down.
-    fn press3d(&mut self, px: [f64; 2], shift: bool) {
-        if self.view3d.input.window.is_none()
-            && let Some(hit) = self.grip3d(px)
-        {
-            if let GripHit::Object { handle, .. } = hit {
-                self.view3d.input.plane = self.view3d.view.bounds_of(&[handle]).map(|b| b.0.z);
-            }
-            let plane = self.view3d.input.plane;
-            let r = self.session.start_grip(hit);
-            self.view3d.input.grip = r.is_ok();
-            self.view3d.input.plane = plane;
-            return self.report(r);
+    /// The primary button went down on a grip: it turns hot. False without one there.
+    fn grip_pressed(&mut self, px: [f64; 2]) -> bool {
+        let Some(hit) = self.grip3d(px).filter(|_| self.view3d.input.window.is_none() && !self.view3d.walking) else { return false };
+        if let GripHit::Object { handle, .. } = hit {
+            self.view3d.input.plane = self.view3d.view.bounds_of(&[handle]).map(|b| b.0.z);
         }
-        self.click3d(px, shift);
+        let plane = self.view3d.input.plane;
+        let r = self.session.start_grip(hit);
+        self.view3d.input.grip = r.is_ok();
+        self.view3d.input.plane = plane;
+        self.report(r);
+        true
     }
 
-    /// The primary button went up: the end of a window or of a grip pulled along.
-    fn release3d(&mut self, px: [f64; 2], shift: bool, dragged: bool) {
-        let grip = std::mem::take(&mut self.view3d.input.grip);
-        if !dragged {
+    /// A click; the second of a double click with nothing running goes to what it hits.
+    fn click_or_go(&mut self, a: [f64; 2], shift: bool, time: f64) {
+        let idle = !self.session.prompting() && !self.view3d.walking && !shift && self.view3d.input.window.is_none();
+        if idle
+            && self.double3d(a, time)
+            && let Some(h) = self.view3d.view.pick(a)
+        {
+            return self.view3d.go_to(h.handle, h.point);
+        }
+        self.click3d(a, shift);
+    }
+
+    /// The primary button came up: a click where it went down, or the end of a drag.
+    fn release3d(&mut self, px: [f64; 2], shift: bool, time: f64) {
+        let i = &mut self.view3d.input;
+        let (waits, grip) = (std::mem::take(&mut i.waits), std::mem::take(&mut i.grip));
+        let Some(a) = i.press.take() else { return };
+        let moved = dist(a, px) > CLICK_SLOP;
+        if waits && moved {
+            self.begin3d(a, shift);
+        }
+        self.drag3d(px);
+        if self.view3d.input.drag.take().is_some() {
             return;
         }
-        let pulled = grip && self.session.running.as_ref().is_some_and(|r| r.id == "grip");
-        if pulled || (self.view3d.input.window.is_some() && self.session.settings.pickdrag) {
+        if waits && !moved {
+            return self.click_or_go(a, shift, time);
+        }
+        if std::mem::take(&mut self.view3d.input.pulled) {
+            if let Some(from) = self.view3d.input.window.take() {
+                // Shift is what draws the window with the other tools: it takes nothing away there.
+                self.take_window(from, px, shift && self.view3d.tool == p::Tool3d::Select);
+            }
+        } else if grip && moved && self.session.running.as_ref().is_some_and(|r| r.id == "grip") {
             self.click3d(px, shift);
         }
     }
@@ -439,13 +522,12 @@ impl<R: Renderer> Facade<R> {
                     let (d0, d1) = (dist(a0.1, b0.1), dist(a1.1, b1.1));
                     let at = match self.view3d.input.drag {
                         Some(Drag3d::Pan(at)) => at,
-                        _ => self.view3d.view.pick(m0).map(|h| h.point),
+                        _ => self.view3d.grabbed(m0, self.level_height()),
                     };
                     self.view3d.input.drag = Some(Drag3d::Pan(at));
-                    let c = self.view3d.view.camera_mut();
-                    c.pan(m1[0] - m0[0], m1[1] - m0[1], at);
+                    self.view3d.slide(m1[0] - m0[0], m1[1] - m0[1], at);
                     if d0 > 8.0 && d1 > 8.0 {
-                        c.zoom((d1 / d0).clamp(0.2, 5.0), m1, at);
+                        self.view3d.zoom((d1 / d0).clamp(0.2, 5.0), m1, at);
                     }
                     self.view3d.store(&mut self.session);
                     return Ok(());
@@ -454,7 +536,7 @@ impl<R: Renderer> Facade<R> {
                     self.drag3d(px);
                 } else if let Some(a) = self.view3d.input.press.filter(|a| dist(*a, px) > CLICK_SLOP * 2.0) {
                     self.view3d.input.press = None;
-                    self.grab(a, p::Modifiers::default());
+                    self.grab(a, p::Tool3d::Turn);
                     self.view3d.input.last = px;
                 }
             }
@@ -469,7 +551,9 @@ impl<R: Renderer> Facade<R> {
                 } else if let Some(a) = i.press.take()
                     && e.kind == p::PointerKind::Up
                 {
-                    self.press3d(a, shift);
+                    if !self.grip_pressed(a) {
+                        self.click_or_go(a, shift, e.time);
+                    }
                     self.view3d.input.grip = false;
                     // A tap on nothing clears no window behind it: windows need a mouse.
                     self.view3d.input.window = None;
@@ -486,8 +570,11 @@ impl<R: Renderer> Facade<R> {
         let settings = &self.session.settings;
         let prompt = self.session.current_prompt();
         let picks = self.session.picking_objects();
+        // The crosshair is for pointing: while the hand moves the view the host shows a hand.
+        let points =
+            self.view3d.input.drag.is_none() && (self.session.prompting() || (self.view3d.tool == p::Tool3d::Select && !self.view3d.walking));
         let mut over = Over3d {
-            pointer: (!self.session.touch_pointer).then_some(px),
+            pointer: (points && !self.session.touch_pointer).then_some(px),
             arm: (self.view3d.view.camera().canvas().css_height * settings.cursorsize / 100.0) as f32,
             pickbox: if picks { overlay::pickbox_half(settings.pickbox) } else { None },
             grip: (settings.gripsize as f32).clamp(1.0, 64.0),
@@ -609,38 +696,76 @@ impl<R: Renderer> Facade<R> {
     /// The objects one behind the other under the cursor, nearest first.
     pub(crate) fn candidates3d(&mut self) -> Vec<Handle> {
         self.view3d.sync(&mut self.session, None);
-        match self.view3d.view.over().pointer {
+        match self.view3d.input.at {
             Some(px) if self.session.picking_objects() => self.view3d.view.pick_all(px, 50).into_iter().map(|h| h.handle).collect(),
             _ => Vec::new(),
         }
     }
 
-    pub(crate) fn wheel3d(&mut self, px: [f64; 2], pixels: f64) {
+    /// The wheel (`pixels` of it) or two fingers on a trackpad.
+    pub(crate) fn wheel3d(&mut self, e: &p::WheelEvent, px: [f64; 2], pixels: f64) {
         self.view3d.sync(&mut self.session, None);
         let factor = self.session.wheel_zoom_factor(-pixels);
+        // A pinch comes with Ctrl.
+        let slides = e.trackpad && !e.modifiers.ctrl;
         if self.view3d.walking {
-            let forward = if factor > 1.0 { 1.0 } else { -1.0 };
-            self.view3d.view.walk(bidcad_render_gpu::view3d::WalkInput { forward, speed: 1.5, ..Default::default() }, WHEEL_STEP);
+            if slides {
+                self.view3d.stride(WalkInput { forward: (-pixels * 0.02).clamp(-1.0, 1.0), ..Default::default() }, WHEEL_STEP * 0.2);
+                self.view3d.view.camera_mut().look(e.delta_x.clamp(-200.0, 200.0) * 0.002, 0.0);
+            } else {
+                let forward = if factor > 1.0 { 1.0 } else { -1.0 };
+                self.view3d.stride(WalkInput { forward, speed: 1.5, ..Default::default() }, WHEEL_STEP);
+            }
         } else {
-            let at = self.view3d.view.pick(px).map(|h| h.point).or_else(|| self.on_plane(px, self.level_height()).filter(|q| self.near(*q)));
-            self.view3d.view.camera_mut().zoom(factor, px, at);
+            let at = self.view3d.grabbed(px, self.level_height());
+            // The model follows the fingers.
+            if slides { self.view3d.slide(-e.delta_x, -pixels, at) } else { self.view3d.zoom(factor, px, at) }
         }
         self.view3d.store(&mut self.session);
     }
 
-    /// Whether a point of the ground is about as far as what the view looks at (zooming to the
-    /// horizon would throw the camera there).
-    fn near(&self, at: Vec3) -> bool {
-        let c = self.view3d.view.camera();
-        (at - c.eye()).len() < c.pose().distance * 3.0
+    /// Keys that move the view while nobody walks. The host sends them when no text waits.
+    fn view_key(&mut self, e: &p::KeyEvent) -> bool {
+        let (down, m) = (e.kind == p::KeyKind::Down, e.modifiers);
+        let arrow = match e.code.as_str() {
+            "ArrowLeft" => nav::LEFT,
+            "ArrowRight" => nav::RIGHT,
+            "ArrowUp" => nav::UP,
+            "ArrowDown" => nav::DOWN,
+            _ => 0,
+        };
+        let zoom = match (e.key.as_str(), e.code.as_str()) {
+            ("+" | "=", _) | (_, "NumpadAdd") => nav::IN,
+            ("-" | "_", _) | (_, "NumpadSubtract") => nav::OUT,
+            _ => 0,
+        };
+        if !down {
+            // Shift may have come up first.
+            self.view3d.release_keys(arrow | (arrow << nav::SLIDE) | zoom);
+            return arrow | zoom != 0;
+        }
+        if m.ctrl || m.alt || m.meta {
+            return false;
+        }
+        if arrow | zoom != 0 {
+            self.view3d.press_keys(&self.session, if m.shift { (arrow << nav::SLIDE) | zoom } else { arrow | zoom });
+            self.view3d.store(&mut self.session);
+            return true;
+        }
+        match e.key.as_str() {
+            "Home" => self.view3d.fit(),
+            "f" | "F" if !self.session.prompting() => return self.view3d.fit_selection(&self.session),
+            _ => return false,
+        }
+        true
     }
 
-    /// A key in the 3D view. True when it was for walking.
+    /// A key in the 3D view. True when it moved the view.
     pub(crate) fn key3d(&mut self, e: &p::KeyEvent) -> bool {
         let down = e.kind == p::KeyKind::Down;
         let m = e.modifiers;
         if !self.view3d.walking {
-            return false;
+            return self.view_key(e);
         }
         if e.key == "Shift" {
             self.view3d.running = down;
@@ -655,7 +780,7 @@ impl<R: Renderer> Facade<R> {
             "KeyE" | "PageUp" => keys::UP,
             "KeyQ" | "PageDown" => keys::DOWN,
             "Escape" if down && !self.session.prompting() => {
-                self.view3d.stop_walking();
+                self.view3d.walk_back();
                 return true;
             }
             _ => return false,
