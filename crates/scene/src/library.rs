@@ -91,6 +91,7 @@ static LIBRARY: &[Row] = &[
     Row { color2: [0.24, 0.14, 0.09], pattern: Pattern3d::WoodGrain, pattern_size: [0.6, 2.4], bump: 0.1, ..base("wood.walnut", [0.36, 0.23, 0.15], 0.42) },
     Row { color2: [0.69, 0.57, 0.41], pattern: Pattern3d::WoodGrain, pattern_size: [0.6, 2.4], bump: 0.1, ..base("wood.light", [0.8, 0.69, 0.53], 0.5) },
     Row { color2: [0.1, 0.07, 0.05], pattern: Pattern3d::WoodGrain, pattern_size: [0.6, 2.4], bump: 0.1, ..base("wood.dark", [0.16, 0.11, 0.08], 0.4) },
+    Row { color2: [0.45, 0.3, 0.18], pattern: Pattern3d::WoodGrain, pattern_size: [0.4, 2.4], bump: 0.2, ..base("wood.teak", [0.6, 0.42, 0.27], 0.6) },
     Row { color2: [0.42, 0.24, 0.14], pattern: Pattern3d::WoodPlanks, pattern_size: [0.12, 2.4], bump: 0.3, ..base("wood.cedar", [0.55, 0.33, 0.2], 0.6) },
     Row { color2: [0.52, 0.38, 0.25], clearcoat: 0.15, pattern: Pattern3d::WoodPlanks, pattern_size: [0.18, 1.8], bump: 0.15, ..base("floor.oak", [0.68, 0.53, 0.37], 0.38) },
     Row { color2: [0.26, 0.16, 0.1], clearcoat: 0.15, pattern: Pattern3d::WoodPlanks, pattern_size: [0.16, 1.8], bump: 0.15, ..base("floor.walnut", [0.38, 0.25, 0.17], 0.35) },
@@ -102,6 +103,7 @@ static LIBRARY: &[Row] = &[
     Row { color2: [0.4, 0.4, 0.39], pattern: Pattern3d::Tiles, pattern_size: [0.6, 0.6], bump: 0.2, ..base("tile.grey", [0.55, 0.55, 0.54], 0.35) },
     Row { color2: [0.56, 0.52, 0.46], pattern: Pattern3d::Tiles, pattern_size: [0.6, 0.6], bump: 0.25, ..base("tile.stone", [0.72, 0.67, 0.59], 0.5) },
     Row { color2: [0.12, 0.12, 0.13], pattern: Pattern3d::Tiles, pattern_size: [0.3, 0.6], bump: 0.2, ..base("tile.dark", [0.18, 0.19, 0.2], 0.3) },
+    Row { color2: [0.86, 0.92, 0.92], clearcoat: 0.4, pattern: Pattern3d::Tiles, pattern_size: [0.05, 0.05], bump: 0.15, ..base("tile.pool", [0.5, 0.74, 0.8], 0.15) },
     Row { color2: [0.7, 0.7, 0.66], clearcoat: 0.5, pattern: Pattern3d::Tiles, pattern_size: [0.07, 0.2], bump: 0.3, ..base("tile.green", [0.24, 0.38, 0.32], 0.15) },
     Row { color2: [0.62, 0.61, 0.6], clearcoat: 0.4, pattern: Pattern3d::Marble, pattern_size: [1.6, 1.6], bump: 0.0, ..base("marble.white", [0.92, 0.91, 0.89], 0.12) },
     Row { color2: [0.62, 0.6, 0.57], clearcoat: 0.4, pattern: Pattern3d::Marble, pattern_size: [1.6, 1.6], bump: 0.0, ..base("marble.black", [0.08, 0.08, 0.09], 0.12) },
@@ -141,6 +143,7 @@ static LIBRARY: &[Row] = &[
     base("plastic.white", [0.9, 0.9, 0.89], 0.4),
     base("plastic.black", [0.05, 0.05, 0.05], 0.4),
     base("plastic.grey", [0.5, 0.5, 0.5], 0.45),
+    Row { clearcoat: 0.8, ..base("plastic.red", [0.55, 0.05, 0.04], 0.15) },
     base("rubber", [0.04, 0.04, 0.04], 0.85),
     // Fabric and leather
     Row { color2: [0.8, 0.79, 0.75], pattern: Pattern3d::Fabric, pattern_size: [0.02, 0.02], bump: 0.2, ..base("fabric.white", [0.88, 0.87, 0.83], 0.95) },
@@ -163,11 +166,14 @@ static LIBRARY: &[Row] = &[
     base("leaf.dark", [0.09, 0.2, 0.07], 0.6),
     base("leaf.dry", [0.6, 0.52, 0.3], 0.8),
     // People and vehicles
+    base("hair", [0.13, 0.09, 0.07], 0.7),
     base("skin", [0.72, 0.51, 0.4], 0.55),
     Row { metallic: 0.5, clearcoat: 1.0, ..base("paint.car", [0.55, 0.57, 0.6], 0.25) },
     // Light sources
     Row { emission: [1.0, 0.8, 0.55], emission_strength: 6.0, ..base("lamp.warm", [1.0, 0.93, 0.82], 0.5) },
     Row { emission: [1.0, 0.92, 0.8], emission_strength: 6.0, ..base("lamp.neutral", [1.0, 0.98, 0.94], 0.5) },
+    Row { emission: [1.0, 0.52, 0.1], emission_strength: 2.2, ..base("flame", [0.9, 0.5, 0.15], 0.9) },
+    Row { emission: [1.0, 0.82, 0.62], emission_strength: 1.1, ..base("lamp.shade", [0.93, 0.89, 0.82], 0.9) },
     // Services
     base("pipe.cold", [0.1, 0.35, 0.75], 0.4),
     base("pipe.hot", [0.8, 0.16, 0.12], 0.4),

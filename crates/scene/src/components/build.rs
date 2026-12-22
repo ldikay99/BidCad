@@ -6,6 +6,9 @@ use bidcad_doc::LightKind;
 use bidcad_geom::Mat4;
 use bidcad_mesh::TriMesh;
 
+use super::kit::{Kit, Span};
+use super::{Component, bathroom, bedroom, decoration, dining, kitchen, lamps, living, outdoor, people, services, study, vegetation, vehicles};
+
 /// One part of a component: everything in it has the same name and material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltPart {
@@ -41,9 +44,139 @@ pub struct Built {
     pub lights: Vec<BuiltLight>,
 }
 
+/// The sizes and options of one object, checked: every number is finite and within reason.
+pub(super) struct Args {
+    pub w: f64,
+    pub d: f64,
+    pub h: f64,
+    others: Vec<(&'static str, f64)>,
+}
+
+impl Args {
+    /// Another parameter of the catalogue (0 if the component has none of that name).
+    pub fn get(&self, name: &str) -> f64 {
+        self.others.iter().find(|(n, _)| *n == name).map_or(0.0, |(_, v)| *v)
+    }
+    pub fn count(&self, name: &str) -> usize {
+        self.get(name).clamp(0.0, 1000.0) as usize
+    }
+
+    pub fn read(c: &Component, params: &BTreeMap<String, f64>) -> Result<Args, String> {
+        if let Some(name) = params.keys().find(|k| c.default(k).is_none()) {
+            let known: Vec<&str> = c.params.iter().map(|(n, _)| *n).collect();
+            return Err(format!("{} has no parameter \"{name}\". It has {}.", c.name, known.join(", ")));
+        }
+        let mut a = Args { w: 0.0, d: 0.0, h: 0.0, others: Vec::new() };
+        for (name, default) in c.params {
+            let mut value = params.get(*name).copied().unwrap_or(*default);
+            check(c, name, *default, value, a.w)?;
+            if *name == "seats" {
+                // Fewer chairs than usual come with a small table, but nobody's number is changed.
+                let room = dining::most_seats(a.w, a.d) as f64;
+                if value > room && params.contains_key(*name) {
+                    return Err(format!("{}: a table of {} x {} m has room for {room} chairs, not {value}.", c.name, a.w, a.d));
+                }
+                value = value.min(room);
+            }
+            match *name {
+                "w" => a.w = value,
+                "d" => a.d = value,
+                "h" => a.h = value,
+                _ => a.others.push((name, value)),
+            }
+        }
+        Ok(a)
+    }
+}
+
+/// Sizes run from a quarter of the usual to six times it: beyond that nothing is recognisable.
+fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Result<(), String> {
+    let (what, low, high, unit) = match name {
+        "w" => ("width", default * 0.25, default * 6.0, " m"),
+        "d" => ("depth", default * 0.25, default * 6.0, " m"),
+        "h" => ("height", default * 0.25, default * 6.0, " m"),
+        "chaise" => ("length of the chaise", default * 0.25, default * 3.0, " m"),
+        "sink_x" => ("place of the sink from the middle", width * -0.5, width * 0.5, " m"),
+        "power" => ("light output", 0.0, 10_000.0, " W"),
+        "seed" => ("seed", -1e12, 1e12, ""),
+        "seats" => ("number of seats", 0.0, 40.0, ""),
+        "basins" => ("number of basins", 0.0, 6.0, ""),
+        _ => (name, 0.0, 1.0, ""),
+    };
+    let round = |x: f64| (x * 1e4).round() / 1e4;
+    if !(low..=high).contains(&value) {
+        return Err(format!("{}: the {what} must be between {} and {}{unit}, not {value}.", c.name, round(low), round(high)));
+    }
+    if value.fract() != 0.0 && !Component::is_length(name) && !matches!(name, "power" | "seed") {
+        return Err(format!("{}: the {what} must be a whole number, not {value}.", c.name));
+    }
+    Ok(())
+}
+
+/// The space an object may fill: from `-w/2` to `w/2`, 0 to `d` and 0 to `h`, but
+///
+/// - ceiling lamps, diffusers, grilles, the exhaust fan and the smoke alarm hang from z = 0 down
+///   to `-h`;
+/// - sink and cooktops are let into a worktop at z = 0;
+/// - the pool lies below z = 0 with its coping 4 cm above;
+/// - what stands on an object or belongs above it is not part of `h`: headboard and pillows of a
+///   bed, the lamp of a nightstand, the television, taps, the mirror of a vanity;
+/// - the mirrors of a car stand out at its sides;
+/// - the chaise of a corner sofa reaches as far as its own length;
+/// - `w`, `d` and `h` of a table with chairs are those of the table.
+pub(super) fn space(id: &str, a: &Args) -> [Span; 3] {
+    let (x, y, z) = ([-a.w * 0.5, a.w * 0.5], [0.0, a.d], [0.0, a.h]);
+    let above = |more: f64| [x, y, [0.0, a.h + more]];
+    match id {
+        "lamp.downlight" | "lamp.pendant" | "lamp.chandelier" | "lamp.linear" | "lamp.ceiling" => [x, y, [-a.h, 0.0]],
+        "diffuser.supply" | "grille.return" | "fan.exhaust" | "smoke.alarm" => [x, y, [-a.h, 0.0]],
+        "pool" => [x, y, [-a.h, 0.04]],
+        "car" => [x.map(|x| x * 1.12), y, z],
+        "sofa.corner" => [x, [0.0, a.d.max(a.get("chaise"))], z],
+        "kitchen.sink" => [x, y, [-a.h, 0.4]],
+        "cooktop.gas" => [x, y, [-a.h * 0.25, a.h * 0.75]],
+        "cooktop.electric" => [x, y, [-a.h * 0.6, a.h * 0.4]],
+        "tableware" => above(0.12),
+        "bed.double" | "bed.single" => above(0.7),
+        "nightstand" => above(0.45),
+        "tv.unit" => above((a.w * 0.5).min(1.2)),
+        "vanity" => above(1.15),
+        "basin" | "bathtub" | "bathtub.builtin" | "bidet" => above(0.22),
+        "cabinet.base" | "kitchen.island" | "sink.laundry" => above(0.4),
+        "set.dining" | "table.meeting" | "set.outdoor" => [[x[0] - 0.65, x[1] + 0.65], [-0.65, a.d + 0.65], [0.0, a.h + 0.4]],
+        _ => [x, y, z],
+    }
+}
+
+/// Everything of an object, before it is made to fit its space.
+pub(super) fn draft(c: &Component, a: &Args) -> Kit {
+    let mut k = Kit::new();
+    let group = match c.group {
+        "bedroom" => bedroom::make,
+        "living" => living::make,
+        "dining" => dining::make,
+        "study" => study::make,
+        "kitchen" => kitchen::make,
+        "bathroom" => bathroom::make,
+        "laundry" | "services" => services::make,
+        "lamps" => lamps::make,
+        "decoration" => decoration::make,
+        "outdoor" => outdoor::make,
+        "vegetation" => vegetation::make,
+        "vehicles" => vehicles::make,
+        _ => people::make,
+    };
+    group(c.id, a, &mut k);
+    k
+}
+
 /// Build a component. `params` are in metres; a missing one takes the catalogue's default. The
-/// result fits in `w` x `d` x `h`, and the same input always gives the same result.
+/// result fits in `w` x `d` x `h` with the exceptions listed at `space`, and the same input
+/// always gives the same result. The message of an error can be shown to the user.
 pub fn build(id: &str, params: &BTreeMap<String, f64>) -> Result<Built, String> {
-    let _ = params;
-    super::find(id).map(|_| Built::default()).ok_or_else(|| format!("There is no component named \"{id}\"."))
+    let c = super::find(id).ok_or_else(|| format!("There is no component named \"{id}\"."))?;
+    let a = Args::read(c, params)?;
+    let mut k = draft(c, &a);
+    k.fit(space(id, &a), false);
+    Ok(k.finish())
 }

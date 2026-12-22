@@ -1,19 +1,61 @@
 //! The component library's catalogue: every object that can be placed by id.
 //!
 //! Sizes are listed in metres; in a drawing, lengths of `Shape3d::Component::params` are in
-//! drawing units, and a missing parameter takes the size listed here. Each component stands on
-//! z = 0 with the middle of its back at the origin and its front facing +Y (a ceiling lamp hangs
-//! down from z = 0; an object with four equal sides is centred on the origin in x and starts at
-//! y = 0 too).
+//! drawing units, and a missing parameter takes the size listed here. The middle of an object's
+//! back is at the origin and its front faces +Y: it fills x from -w/2 to w/2 and y from 0 to d
+//! (an object without a front too). In height:
+//!
+//! - furniture, appliances, plants, vehicles and people stand on z = 0 (the vanity hangs free
+//!   over the floor with its top at h);
+//! - what hangs on a wall has its lowest point at z = 0 (wall cabinets, hood, mirror, picture,
+//!   towel rail, urinal, wall lamps, wall water heater, meters, electrical panel, switch,
+//!   receptacle);
+//! - what hangs from a ceiling reaches from z = 0 down to -h (downlight, pendant, chandelier,
+//!   linear and ceiling lamp, supply diffuser, return grille, exhaust fan, smoke alarm);
+//! - curtains reach from the hem at z = 0 to the rod at h;
+//! - the kitchen sink and the cooktops are let into a worktop whose surface is z = 0: bowls and
+//!   bodies go down from there, rim, tap, glass and grates stand up. A sink needs an opening in
+//!   the worktop: `cabinet.base` and `kitchen.island` make their own with `sink` = 1, `sink_x`
+//!   from their middle;
+//! - the pool lies below z = 0 with its coping 4 cm above; the ground needs an opening there.
+//!
+//! A kitchen island is worked at from its front, with an overhang for stools at its back. The
+//! chaise of a corner sofa is on the -X side, with `mirror` = 1 on the +X side.
+//!
+//! `w`, `d` and `h` are the size of the object itself: the chairs of `set.dining`,
+//! `set.outdoor` and `table.meeting` (`seats` of them, all facing the table) stand outside it by up
+//! to 65 cm, and what stands on
+//! an object (pillows, the lamp of a nightstand, a television, taps, the mirror of a vanity), come
+//! on top of it, as do the mirrors of a car, and the chaise of a corner sofa is as long as its own parameter says. Lengths may
+//! go from a quarter of the default to six times it.
 
+mod bathroom;
+mod bedroom;
 mod build;
+mod decoration;
+mod dining;
+mod fittings;
+mod kit;
+mod kitchen;
+mod lamps;
+mod living;
+mod outdoor;
+mod people;
+mod services;
+mod study;
+#[cfg(test)]
+mod tests;
+mod vegetation;
+mod vehicles;
 
 use bidcad_doc::Category3d;
 
 pub use build::{Built, BuiltLight, BuiltPart, build};
 
-/// A parameter with its default. `w` (along the back), `d` (depth) and `h` (height) are lengths
-/// in metres; the others are counts, watts or seeds.
+/// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
+/// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are
+/// lengths in metres; the others are counts, watts of light, seeds, or 1 for yes (`sink`,
+/// `mirror`).
 pub type Param = (&'static str, f64);
 
 /// One entry of the catalogue.
@@ -29,7 +71,7 @@ pub struct Component {
 impl Component {
     /// Whether a parameter is a length (drawing units in a drawing, metres here).
     pub fn is_length(param: &str) -> bool {
-        matches!(param, "w" | "d" | "h" | "chaise")
+        matches!(param, "w" | "d" | "h" | "chaise" | "sink_x")
     }
     /// The listed default of a parameter.
     pub fn default(&self, param: &str) -> Option<f64> {
@@ -62,7 +104,7 @@ static CATALOGUE: &[Component] = &[
     c("crib", "Crib", Category3d::Furniture, "bedroom", &[("w", 0.7), ("d", 1.3), ("h", 0.9)]),
     // Living
     c("sofa", "Sofa", Category3d::Furniture, "living", &[("w", 2.2), ("d", 0.95), ("h", 0.8)]),
-    c("sofa.corner", "Corner sofa", Category3d::Furniture, "living", &[("w", 2.8), ("d", 0.95), ("h", 0.8), ("chaise", 1.7)]),
+    c("sofa.corner", "Corner sofa", Category3d::Furniture, "living", &[("w", 2.8), ("d", 0.95), ("h", 0.8), ("chaise", 1.7), ("mirror", 0.0)]),
     c("armchair", "Armchair", Category3d::Furniture, "living", &[("w", 0.8), ("d", 0.85), ("h", 0.8)]),
     c("chair.lounge", "Lounge chair", Category3d::Furniture, "living", &[("w", 0.75), ("d", 0.85), ("h", 0.85)]),
     c("table.coffee", "Coffee table", Category3d::Furniture, "living", &[("w", 1.2), ("d", 0.65), ("h", 0.38)]),
@@ -86,10 +128,10 @@ static CATALOGUE: &[Component] = &[
     c("filing.cabinet", "Filing cabinet", Category3d::Furniture, "study", &[("w", 0.45), ("d", 0.6), ("h", 1.0)]),
     c("table.meeting", "Meeting table with chairs", Category3d::Furniture, "study", &[("w", 1.2), ("d", 2.4), ("h", 0.75), ("seats", 8.0)]),
     // Kitchen
-    c("cabinet.base", "Base cabinets with worktop", Category3d::Furniture, "kitchen", &[("w", 2.4), ("d", 0.6), ("h", 0.9)]),
+    c("cabinet.base", "Base cabinets with worktop", Category3d::Furniture, "kitchen", &[("w", 2.4), ("d", 0.6), ("h", 0.9), ("sink", 0.0), ("sink_x", 0.0)]),
     c("cabinet.wall", "Wall cabinets", Category3d::Furniture, "kitchen", &[("w", 2.4), ("d", 0.35), ("h", 0.7)]),
     c("cabinet.tall", "Tall cabinet", Category3d::Furniture, "kitchen", &[("w", 0.6), ("d", 0.6), ("h", 2.2)]),
-    c("kitchen.island", "Kitchen island", Category3d::Furniture, "kitchen", &[("w", 2.4), ("d", 1.0), ("h", 0.9)]),
+    c("kitchen.island", "Kitchen island", Category3d::Furniture, "kitchen", &[("w", 2.4), ("d", 1.0), ("h", 0.9), ("sink", 0.0), ("sink_x", 0.0)]),
     c("kitchen.sink", "Kitchen sink and tap", Category3d::Fixture, "kitchen", &[("w", 0.8), ("d", 0.45), ("h", 0.2)]),
     c("cooktop.gas", "Gas cooktop", Category3d::Appliance, "kitchen", &[("w", 0.75), ("d", 0.52), ("h", 0.06)]),
     c("cooktop.electric", "Electric cooktop", Category3d::Appliance, "kitchen", &[("w", 0.75), ("d", 0.52), ("h", 0.01)]),
@@ -170,18 +212,3 @@ static CATALOGUE: &[Component] = &[
     c("bicycle", "Bicycle", Category3d::Vehicle, "vehicles", &[("w", 0.6), ("d", 1.75), ("h", 1.05)]),
     c("person", "Person, standing", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.35), ("h", 1.72)]),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_are_unique_and_every_component_has_a_size() {
-        let mut seen = std::collections::BTreeSet::new();
-        for c in catalogue() {
-            assert!(seen.insert(c.id), "{} is listed twice", c.id);
-            assert!(["w", "d", "h"].iter().all(|p| c.default(p).is_some_and(|v| v > 0.0)), "{} lacks a size", c.id);
-        }
-        assert_eq!(find("chair.dining").map(|c| c.name), Some("Dining chair"));
-    }
-}
