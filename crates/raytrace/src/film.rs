@@ -13,6 +13,9 @@ pub const GUIDE_SAMPLES: u32 = 1024;
 
 const STEP: f64 = 1_048_576.0;
 const GUIDE_STEP: f32 = 8192.0;
+/// The colour in the guides of a lamp that is seen itself: more than any surface has, and with
+/// it the sums of `GUIDE_SAMPLES` still are exact.
+pub(crate) const GLOW: f32 = 2.0;
 /// f64 sums per pixel: colour, squared brightness, depth.
 pub(crate) const SUMS: usize = 5;
 /// f32 sums per pixel: albedo, normal.
@@ -67,7 +70,7 @@ impl TileSamples {
         }
         if guide && let Some(g) = self.guides.get_mut(pixel * GUIDES..(pixel + 1) * GUIDES) {
             for (a, b) in g.iter_mut().zip(s.albedo.iter().chain(&s.normal)) {
-                *a += (b.clamp(-1.0, 1.0) * GUIDE_STEP).round() / GUIDE_STEP;
+                *a += (b.clamp(-1.0, GLOW) * GUIDE_STEP).round() / GUIDE_STEP;
             }
         }
     }

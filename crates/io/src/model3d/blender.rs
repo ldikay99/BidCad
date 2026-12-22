@@ -45,6 +45,7 @@ pub fn write_blender(scene: &Scene, opts: &BlenderOptions) -> Result<Vec<(String
         "ground": light.ground.map(short),
         "sky": light.sky.iter().flatten().copied().map(short).collect::<Vec<f64>>(),
         "skyRows": daylight::ROWS,
+        "lamps": light.lamps,
         "exposure": or(s.exposure, 0.0),
         "camera": s.camera.trim().to_ascii_uppercase(),
         "width": s.width.clamp(16, 32768),

@@ -166,14 +166,6 @@ pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -
 /// A component of the library, or the plain solid that stands for it.
 pub(super) fn item(i: &Item, count: &'static str) -> Option<Made> {
     let at = i.at.to3(i.z);
-    if i.id == "@screen" {
-        // Slats or a partition as tall as a door.
-        let size = Vec3::new(i.w, i.d.max(0.02), 2.2);
-        let corner = i.at + i.front.perp() * (i.w / 2.0);
-        return Some(
-            Made::new("Screen", Category3d::Furniture, Shape3d::Box { size }, corner.to3(i.z), count).facing(i.front).from(&i.src).of("wood.oak"),
-        );
-    }
     let c = components::find(i.id)?;
     let mut params: BTreeMap<String, f64> = BTreeMap::new();
     for (k, v) in [("w", i.w), ("d", i.d), ("h", i.h)] {

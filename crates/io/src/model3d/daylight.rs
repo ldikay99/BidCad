@@ -14,6 +14,10 @@ use super::sun_direction;
 pub const SUN: f64 = 4.5;
 /// Light of the whole clear sky on level ground.
 const SKY: f64 = 1.1;
+/// Share of their light that lamps keep under a bright sky, and the radiance from which on a sky
+/// is bright.
+const LAMPS_BY_DAY: f64 = 0.4;
+const DAY_SKY: f64 = 0.12;
 /// Rows of the table from the horizon (the square root of the height), columns from the sun's
 /// side to the opposite one.
 pub(super) const ROWS: usize = 48;
@@ -33,6 +37,8 @@ pub(super) struct Daylight {
     pub ground: [f64; 3],
     /// On a surface facing the sun, linear RGB in W/m²; `None` at night or with the sun off.
     pub sun: Option<[f64; 3]>,
+    /// The share of their watts that lamps have.
+    pub lamps: f64,
 }
 
 fn luminance(c: Vec3) -> f64 {
@@ -127,6 +133,15 @@ fn array(c: Vec3) -> [f64; 3] {
     [c.x, c.y, c.z].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })
 }
 
+/// The share of their watts that lamps have under this sky, as a photographer dims them by day.
+fn lamps(sky: &[[f64; 3]]) -> f64 {
+    // Three fifths of the way up.
+    let row = (0.6f64.sqrt() * (ROWS - 1) as f64).round() as usize;
+    let around: Vec<f64> = sky.iter().skip(row * COLUMNS).take(COLUMNS).map(|c| luminance(Vec3::new(c[0], c[1], c[2]))).collect();
+    let level = around.iter().sum::<f64>() / around.len().max(1) as f64;
+    1.0 - (1.0 - LAMPS_BY_DAY) * (level / DAY_SKY).clamp(0.0, 1.0)
+}
+
 /// Sky and sun of a drawing.
 pub(super) fn daylight(s: &Scene3d) -> Daylight {
     let strength = |v: f64| if v.is_finite() { v.clamp(0.0, 1e6) } else { 0.0 };
@@ -138,7 +153,8 @@ pub(super) fn daylight(s: &Scene3d) -> Daylight {
             let y = i as f64 / (ROWS - 1) as f64;
             Vec3::new(0.95, 0.99, 1.06) * ((1.0 + 2.0 * y * y) * SKY * sky * 0.75 * (3.0 / (7.0 * std::f64::consts::PI)))
         };
-        return Daylight { sky: (0..ROWS * COLUMNS).map(|i| array(row(i / COLUMNS))).collect(), ground: [SKY * sky * 0.07; 3], sun: None };
+        let table: Vec<[f64; 3]> = (0..ROWS * COLUMNS).map(|i| array(row(i / COLUMNS))).collect();
+        return Daylight { lamps: lamps(&table), sky: table, ground: [SKY * sky * 0.07; 3], sun: None };
     }
     let height = sun_direction(s).z;
     // After sunset the sky keeps the colours of a sun on the horizon and quickly darkens.
@@ -164,11 +180,8 @@ pub(super) fn daylight(s: &Scene3d) -> Daylight {
     let k = SKY * sky * (0.22 + 0.78 * low.sqrt()) * dusk / luminance(level).max(1e-12);
     let light = (height > 0.0 && power > 0.0).then(|| calm(sunlight(height), 0.85) * (SUN * power * (height / 0.01).min(1.0)));
     let around = calm(level * k, 0.4) + light.map_or(Vec3::ZERO, |l| l * height);
-    Daylight {
-        sky: table.into_iter().map(|c| array(calm(c * k, 0.72))).collect(),
-        ground: array(around * (0.25 / std::f64::consts::PI)),
-        sun: light.map(array),
-    }
+    let sky: Vec<[f64; 3]> = table.into_iter().map(|c| array(calm(c * k, 0.72))).collect();
+    Daylight { lamps: lamps(&sky), sky, ground: array(around * (0.25 / std::f64::consts::PI)), sun: light.map(array) }
 }
 
 #[cfg(test)]
@@ -198,6 +211,7 @@ mod tests {
         assert!((on_ground(&d) / want - 1.0).abs() < 0.04, "{} {want}", on_ground(&d));
         let up = d.sky[(ROWS - 1) * COLUMNS];
         assert!(up[2] > up[0] * 1.3, "a blue sky: {up:?}");
+        assert!((d.lamps - LAMPS_BY_DAY).abs() < 1e-9, "lamps by day: {}", d.lamps);
         let sun = d.sun.unwrap();
         assert!(sun[0] >= sun[2] && sun[2] > 0.6 * sun[0] && sun[1] > 3.0 && sun[1] < 4.6, "{sun:?}");
     }
@@ -212,8 +226,11 @@ mod tests {
         ] {
             let d = daylight(&s);
             assert!(d.sun.is_none());
+            assert!((LAMPS_BY_DAY..=1.0).contains(&d.lamps));
             assert!(d.sky.len() == ROWS * COLUMNS && d.sky.iter().flatten().chain(&d.ground).all(|v| v.is_finite() && *v >= 0.0));
         }
+        let night = daylight(&Scene3d { sun_altitude: -0.4, ..Scene3d::default() });
+        assert!(night.lamps > 0.99, "lamps at night: {}", night.lamps);
         let overcast = daylight(&Scene3d { sun: false, ..Scene3d::default() });
         assert!((on_ground(&overcast) / (SKY * 0.75) - 1.0).abs() < 0.04, "{}", on_ground(&overcast));
     }

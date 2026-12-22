@@ -345,7 +345,8 @@ fn pool(k: &mut Kit, w: f64, d: f64, h: f64) {
     }
 }
 
-/// Posts every two metres and horizontal boards with narrow gaps.
+/// Posts every two metres; between them horizontal boards with narrow gaps, or for a low fence
+/// upright bars, which nobody can climb: they guard pools.
 fn fence(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let p = d.max(w * 0.01).min(0.1);
@@ -353,6 +354,16 @@ fn fence(k: &mut Kit, w: f64, d: f64, h: f64) {
     let posts = count(w, 1.8, 1, 60) + 1;
     for x in spread([-hw + p * 0.5, hw - p * 0.5], posts) {
         k.block(mid(x, p), [0.0, d * 0.62], [0.0, h], 0.002);
+    }
+    if h < 1.45 {
+        k.mat("bars", "metal.black");
+        for z in [0.1 * h, h - 0.03] {
+            k.block([-hw, hw], mid(d * 0.5, d * 0.5), mid(z, 0.03), 0.002);
+        }
+        for x in spread([-hw + p * 0.5, hw - p * 0.5], count(w, 0.11, 2, 1100) + 1) {
+            k.block(mid(x, 0.016), mid(d * 0.5, 0.016), [0.1 * h, h - 0.03], 0.0);
+        }
+        return;
     }
     k.mat("boards", "wood.teak");
     let (boards, step) = split([0.06f64.min(h * 0.06), h - 0.004], count(h, 0.12, 2, 60));

@@ -8,6 +8,7 @@ use bidcad_doc::MeshData3d;
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_mesh::{TriMesh, shade};
 
+use super::hash::Fast;
 use super::{Res, mat};
 use crate::{MeshPart, SceneMesh};
 
@@ -201,29 +202,54 @@ struct Group {
 }
 
 /// Normals, texture coordinates and edges of an object.
-pub(crate) fn bake(body: &Body) -> Res<Baked> {
-    let mut out = Baked::default();
-    let Some((lo, hi)) = body.bounds().or(body.pieces.first().map(|p| (mat::origin(&p.1), mat::origin(&p.1)))) else { return Ok(out) };
-    let ready: usize = body.pieces.iter().map(|p| p.0.mesh.indices.len() / 3).sum();
-    if body.faces() + ready > MAX_FACES {
-        return Err("The object has too many triangles.".into());
+pub(crate) fn bake(body: Body) -> Res<Baked> {
+    let mut b = Baking::new(body)?;
+    while b.step()? {}
+    Ok(b.finish())
+}
+
+/// [`bake`] one part after the other.
+pub(crate) struct Baking {
+    body: Body,
+    /// The parts that are not finished.
+    left: std::vec::IntoIter<(u16, TriMesh)>,
+    out: Baked,
+    groups: Vec<Group>,
+    /// Edges drawn so far, by the bits of their ends: neighbouring parts share them.
+    seen: HashSet<[u32; 6], Fast>,
+}
+
+impl Baking {
+    pub fn new(mut body: Body) -> Res<Baking> {
+        let mut out = Baked::default();
+        let mut left = Vec::new();
+        if let Some((lo, hi)) = body.bounds().or(body.pieces.first().map(|p| (mat::origin(&p.1), mat::origin(&p.1)))) {
+            let ready: usize = body.pieces.iter().map(|p| p.0.mesh.indices.len() / 3).sum();
+            if body.faces() + ready > MAX_FACES {
+                return Err("The object has too many triangles.".into());
+            }
+            out.origin = near_origin(lo, hi);
+            left = split(&body, out.origin);
+            body.solids = Vec::new();
+        }
+        Ok(Baking { body, left: left.into_iter(), out, groups: Vec::new(), seen: HashSet::default() })
     }
-    out.origin = near_origin(lo, hi);
-    let mut groups: Vec<Group> = Vec::new();
-    let mut seen: HashSet<[u32; 6]> = HashSet::new();
-    for (n, mesh) in split(body, out.origin) {
-        let Some(part) = body.parts.get(usize::from(n)) else { continue };
-        let area = mesh.area();
+
+    /// The next part. False when there was none.
+    pub fn step(&mut self) -> Res<bool> {
+        let Some((n, mesh)) = self.left.next() else { return Ok(false) };
+        let Some(part) = self.body.parts.get(usize::from(n)) else { return Ok(true) };
+        let (out, area) = (&mut self.out, mesh.area());
         let s = shade(&mesh, part.crease).map_err(text)?;
         let base = out.mesh.positions.len() as u32;
-        let g = match groups.iter().position(|g| g.name == part.name && g.finish == part.finish) {
+        let g = match self.groups.iter().position(|g| g.name == part.name && g.finish == part.finish) {
             Some(g) => g,
             None => {
-                groups.push(Group { name: part.name.into(), finish: part.finish, indices: Vec::new(), area: 0.0 });
-                groups.len() - 1
+                self.groups.push(Group { name: part.name.into(), finish: part.finish, indices: Vec::new(), area: 0.0 });
+                self.groups.len() - 1
             }
         };
-        let Some(g) = groups.get_mut(g) else { continue };
+        let Some(g) = self.groups.get_mut(g) else { return Ok(true) };
         g.area += area;
         if matches!(part.uv, Uv::World) {
             out.mesh.positions.extend_from_slice(&s.positions);
@@ -236,43 +262,48 @@ pub(crate) fn bake(body: &Body) -> Res<Baked> {
         for e in s.edges {
             let [a, b] = e.map(|p| p.map(|v| (v + 0.0).to_bits()));
             let key = if a <= b { [a[0], a[1], a[2], b[0], b[1], b[2]] } else { [b[0], b[1], b[2], a[0], a[1], a[2]] };
-            if seen.insert(key) {
+            if self.seen.insert(key) {
                 out.mesh.edges.push(e);
             }
         }
+        Ok(true)
     }
-    for (piece, at) in &body.pieces {
-        let at = mat::translate(-out.origin).mul(at).mul(&mat::translate(piece.origin));
-        let base = out.mesh.positions.len() as u32;
-        let place = |p: &[f32; 3]| narrow(at.apply(wide(*p)));
-        out.mesh.positions.extend(piece.mesh.positions.iter().map(place));
-        out.mesh.normals.extend(piece.mesh.normals.iter().map(|n| narrow(mat::turn(&at, wide(*n)))));
-        out.mesh.uvs.extend_from_slice(&piece.mesh.uvs);
-        out.mesh.edges.extend(piece.mesh.edges.iter().map(|e| e.each_ref().map(place)));
-        for (p, finish) in piece.mesh.parts.iter().zip(&piece.finish) {
-            let Some(own) = piece.mesh.indices.get(p.start as usize..(p.start + p.count) as usize) else { continue };
-            let i = groups.iter().position(|g| g.name == p.name && g.finish == *finish).unwrap_or_else(|| {
-                groups.push(Group { name: p.name.clone(), finish: *finish, indices: Vec::new(), area: 0.0 });
-                groups.len() - 1
-            });
-            if let Some(g) = groups.get_mut(i) {
-                g.indices.extend(own.iter().map(|i| i + base));
+
+    /// The object, of the parts made.
+    pub fn finish(self) -> Baked {
+        let Baking { body, mut out, mut groups, .. } = self;
+        for (piece, at) in &body.pieces {
+            let at = mat::translate(-out.origin).mul(at).mul(&mat::translate(piece.origin));
+            let base = out.mesh.positions.len() as u32;
+            let place = |p: &[f32; 3]| narrow(at.apply(wide(*p)));
+            out.mesh.positions.extend(piece.mesh.positions.iter().map(place));
+            out.mesh.normals.extend(piece.mesh.normals.iter().map(|n| narrow(mat::turn(&at, wide(*n)))));
+            out.mesh.uvs.extend_from_slice(&piece.mesh.uvs);
+            out.mesh.edges.extend(piece.mesh.edges.iter().map(|e| e.each_ref().map(place)));
+            for (p, finish) in piece.mesh.parts.iter().zip(&piece.finish) {
+                let Some(own) = piece.mesh.indices.get(p.start as usize..(p.start + p.count) as usize) else { continue };
+                let i = groups.iter().position(|g| g.name == p.name && g.finish == *finish).unwrap_or_else(|| {
+                    groups.push(Group { name: p.name.clone(), finish: *finish, indices: Vec::new(), area: 0.0 });
+                    groups.len() - 1
+                });
+                if let Some(g) = groups.get_mut(i) {
+                    g.indices.extend(own.iter().map(|i| i + base));
+                }
             }
         }
-    }
-    let mut best = -1.0;
-    for (i, g) in groups.iter().enumerate() {
-        let start = out.mesh.indices.len() as u32;
-        out.mesh.indices.extend_from_slice(&g.indices);
-        out.mesh.parts.push(MeshPart { name: g.name.clone(), start, count: g.indices.len() as u32, material: 0 });
-        out.finish.push(g.finish);
-        let glass = g.name == "glass";
-        if g.area > best && !glass {
-            best = g.area;
-            out.main = i;
+        let mut best = -1.0;
+        for (i, g) in groups.into_iter().enumerate() {
+            let start = out.mesh.indices.len() as u32;
+            out.mesh.indices.extend_from_slice(&g.indices);
+            if g.area > best && g.name != "glass" {
+                best = g.area;
+                out.main = i;
+            }
+            out.mesh.parts.push(MeshPart { name: g.name, start, count: g.indices.len() as u32, material: 0 });
+            out.finish.push(g.finish);
         }
+        out
     }
-    Ok(out)
 }
 
 /// An imported mesh that brings its own normals or texture coordinates, as it is. `None` when it
@@ -402,7 +433,7 @@ fn board_axes(n: Vec3, d: Vec3) -> Option<(Vec3, Vec3)> {
 }
 
 fn remap(s: &bidcad_mesh::Shaded, uv: &Uv, origin: Vec3, out: &mut SceneMesh, indices: &mut Vec<u32>) {
-    let mut made: HashMap<(u32, u32, u32), u32> = HashMap::with_capacity(s.positions.len());
+    let mut made: HashMap<(u32, u32, u32), u32, Fast> = HashMap::with_capacity_and_hasher(s.positions.len(), Fast::default());
     for t in s.indices.as_chunks::<3>().0 {
         let at = |i: u32| s.positions.get(i as usize).copied().unwrap_or_default();
         let p = t.map(|i| wide(at(i)));
@@ -512,7 +543,7 @@ mod tests {
     #[test]
     fn far_objects_are_measured_from_a_point_close_by() {
         let m = make::cube(Vec3::new(4.0e6, 5.0e5, 0.0), Vec3::new(4.0e6 + 0.3, 5.0e5 + 0.2, 2.5));
-        let b = bake(&Body::solid(m, Part::body())).unwrap();
+        let b = bake(Body::solid(m, Part::body())).unwrap();
         assert!(b.mesh.positions.iter().flatten().all(|v| v.abs() < 3.0));
         assert_eq!(b.origin, Vec3::new(4.0e6, 5.0e5, 0.0));
     }
@@ -520,7 +551,7 @@ mod tests {
     #[test]
     fn a_board_has_its_grain_along_its_length() {
         let m = make::cube(Vec3::ZERO, Vec3::new(2.0, 0.1, 0.03));
-        let b = bake(&Body::solid(m, Part::body().uv(Uv::Along(mat::X)))).unwrap();
+        let b = bake(Body::solid(m, Part::body().uv(Uv::Along(mat::X)))).unwrap();
         let v: Vec<f32> = b.mesh.uvs.iter().map(|u| u[1]).collect();
         assert!(v.iter().cloned().fold(0.0, f32::max) >= 2.0);
         assert!(b.mesh.uvs.iter().all(|u| u[0].abs() <= 2.0));

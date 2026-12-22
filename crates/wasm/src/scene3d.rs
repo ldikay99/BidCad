@@ -1,136 +1,92 @@
-//! Evaluating the scene of a drawing a part at a time: walls and floors are on screen while the
-//! furniture is still being made, and plants come last. Every part shows the parts before it too
-//! (their meshes are remembered), and what an object looks like never depends on the part it came
-//! with, because joints are studied with the whole drawing.
+//! What the 3D view shows is made here, a slice of time in every frame, so that requests are
+//! answered in between: the scene of the drawing ([`bidcad_scene::Steps`]), walls, floors and roofs
+//! first, and then the images of its materials, small ones first.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use bidcad_engine::doc::{Category3d, Drawing, EntityKind, Handle};
+use bidcad_engine::doc::Drawing;
 use bidcad_protocol::LoadingStage;
 use bidcad_render_gpu::Rgba;
-use bidcad_scene::BuildOptions;
+use bidcad_render_gpu::view3d::{PatternUse, Textures3d, View3d, pattern_key};
+use bidcad_scene::pattern::Baking;
+use bidcad_scene::{BuildOptions, Cache, Steps};
 
-use crate::view3d::Host3d;
+use crate::render::now;
 
-/// Scenes with fewer new objects are made at once.
-const FEW: usize = 40;
-/// How long a part may keep the worker from answering, ms (a goal: one object may take longer).
-const SLICE_MS: f64 = 120.0;
-/// How many objects the first part of a kind takes, until it is known how long they take: one tree
-/// may take longer than twenty lamps.
-const TRY: [usize; 4] = [FEW, 8, 2, FEW];
-/// Every part adds at least this share of what is there already, so few parts are made again.
-const GROWTH: usize = 16;
+/// Time given to this work in one frame, ms: alone, and beside a moving camera or an upload.
+pub(crate) const SLICE_MS: f64 = 28.0;
+pub(crate) const SHARED_MS: f64 = 10.0;
+/// For a request that waits: most edits are ready in this time.
+pub(crate) const QUICK_MS: f64 = 8.0;
+/// Between two pictures of a scene that is being made, ms.
+const SHOW_MS: f64 = 150.0;
+/// How long the last state of an edited drawing stays before parts of the new one show, ms.
+const HOLD_MS: f64 = 400.0;
+/// Sides of the images made of a material's pattern, pixels. The first ones are there at once but
+/// miss joints and threads; the next are fair wherever a pattern does not show large; in the end
+/// every pattern in view has the last.
+const SIDES: [u32; 3] = [128, 256, 512];
+/// Rows of an image between two looks at the clock.
+const ROWS: u32 = 4;
 
-/// Objects of a scene still to be evaluated.
-pub(crate) struct Pending {
-    /// In the scene shown now.
-    shown: BTreeSet<Handle>,
-    /// To do, the next one last.
-    rest: Vec<(u8, Handle)>,
-    /// The kind of objects the last part had, and how many of it the next one takes.
-    rank: u8,
-    next: usize,
+/// Makes scenes and images for a [`View3d`].
+pub(crate) struct Making {
+    /// Solids made for earlier scenes.
+    cache: Cache,
+    run: Option<Run>,
+    /// The image being made: of which pattern, and its rows so far.
+    image: Option<(u64, Baking)>,
+    /// Images may be missing.
+    images: bool,
+    /// Scenes completed.
+    pub builds: u32,
+    /// Working time of the last one, ms.
+    pub scene_ms: f64,
+    /// The time, ms: another one in tests.
+    pub clock: fn() -> f64,
 }
 
-/// Which part an object comes with: the house, what is in it, plants, flat drawings.
-fn rank(d: &Drawing, kind: &EntityKind) -> u8 {
-    use Category3d as C;
-    let of = |c: Category3d| match c {
-        C::Wall | C::Floor | C::Ceiling | C::Roof | C::Door | C::Window | C::Stair | C::Structure | C::Foundation | C::Site => 0,
-        C::Vegetation => 2,
-        _ => 1,
-    };
-    match kind {
-        EntityKind::Model3d(m) => of(m.category),
-        EntityKind::Insert(i) => d
-            .block(&i.block)
-            .and_then(|b| {
-                b.entities.iter().find_map(|e| match &e.kind {
-                    EntityKind::Model3d(m) => Some(of(m.category)),
-                    _ => None,
-                })
-            })
-            .unwrap_or(3),
-        _ => 3,
+impl Default for Making {
+    fn default() -> Self {
+        Making { cache: Cache::default(), run: None, image: None, images: false, builds: 0, scene_ms: 0.0, clock: now }
     }
 }
 
-impl Host3d {
-    /// Make the scene of a drawing: at once when little is new, else its first part.
-    pub(crate) fn build(&mut self, doc: &Drawing, other: bool) {
-        let was: BTreeSet<Handle> = if other { BTreeSet::new() } else { self.view.scene().nodes.iter().map(|n| n.handle).collect() };
-        let (mut shown, mut rest) = (BTreeSet::new(), Vec::new());
-        for e in doc.model.iter() {
-            if was.contains(&e.handle) {
-                shown.insert(e.handle);
-            } else if matches!(e.kind, EntityKind::Model3d(_) | EntityKind::Insert(_)) {
-                rest.push((rank(doc, &e.kind), e.handle));
-            }
-        }
-        self.pending = None;
-        self.stats.scene_ms = 0.0;
-        if rest.len() < FEW {
-            self.make(doc, None);
-            return;
-        }
-        // Stable, so objects drawn together arrive together.
-        rest.sort_by_key(|r| r.0);
-        rest.reverse();
-        // The house comes whole: half of it tells nobody anything.
-        let next = rest.iter().filter(|r| r.0 == 0).count();
-        self.pending = Some(Pending { shown, rest, rank: 0, next });
-        if other {
-            self.metres = bidcad_scene::metres_per_unit(doc);
+/// A scene that is being made.
+struct Run {
+    steps: Steps,
+    started: f64,
+    spent: f64,
+    /// When a part of it was shown last, and how long that took.
+    shown: Option<f64>,
+    show_ms: f64,
+    /// Something was evaluated since. Without it, frames far apart would only show, never work.
+    new: bool,
+    /// An earlier state of the drawing is on screen.
+    held: bool,
+}
+
+impl Run {
+    /// Whether to show what there is.
+    fn due(&self, t: f64) -> bool {
+        let (done, total) = self.steps.progress();
+        match self.shown {
+            _ if done == total => true,
+            _ if !self.new => false,
+            // Half a building only puzzles.
+            _ if self.steps.building_waits() => false,
+            Some(at) => t - at >= SHOW_MS.max(self.show_ms * 6.0),
+            None => !self.held || t - self.started >= HOLD_MS,
         }
     }
+}
 
-    /// Evaluate the next part, after telling the main thread that it starts.
-    pub(crate) fn make_part(&mut self) {
-        // Something is there and the hand moves it: that comes first.
-        let moves = self.input.drag.is_some() || self.keys_held() != 0 || self.held != 0;
-        if moves && self.pending.as_ref().is_some_and(|p| !p.shown.is_empty()) {
-            return;
-        }
-        let (Some(doc), Some(mut p)) = (self.shown_doc(), self.pending.take()) else { return };
-        let total = p.shown.len() + p.rest.len();
-        let rank = p.rest.last().map_or(0, |r| r.0);
-        self.loading.say(if rank >= 2 { LoadingStage::Plants } else { LoadingStage::Scene }, p.shown.len(), total);
-        if rank != p.rank {
-            (p.rank, p.next) = (rank, TRY.get(usize::from(rank)).copied().unwrap_or(FEW));
-        } else if rank != 2 {
-            p.next = p.next.max(p.shown.len() / GROWTH);
-        }
-        let n = p.rest.iter().rev().take(p.next.max(1)).take_while(|r| r.0 == rank).count();
-        let part = p.rest.split_off(p.rest.len() - n);
-        p.shown.extend(part.iter().map(|r| r.1));
-        if p.rest.is_empty() {
-            self.make(&doc, None);
-            return;
-        }
-        let before = self.stats.scene_ms;
-        self.make(&doc, Some(p.shown.clone()));
-        let took = self.stats.scene_ms - before;
-        let faster = if took > 0.0 { (SLICE_MS / took).clamp(0.25, 2.0) } else { 1.0 };
-        p.next = ((n as f64 * faster) as usize).max(1);
-        self.pending = Some(p);
-    }
-
-    /// Finish the scene now: something needs all of it.
-    pub(crate) fn complete(&mut self) {
-        if self.pending.take().is_some()
-            && let Some(doc) = self.shown_doc()
-        {
-            self.make(&doc, None);
-        }
-    }
-
-    fn make(&mut self, doc: &Drawing, only: Option<BTreeSet<Handle>>) {
-        let t0 = crate::render::now();
-        let options = BuildOptions { only, ..BuildOptions::default() };
-        let scene = bidcad_scene::build_with(doc, &options, Some(&mut self.cache));
-        self.metres = bidcad_scene::metres_per_unit(doc);
+impl Making {
+    /// Start on the scene of a drawing; `held` when an earlier state of it is on screen. What is
+    /// known from earlier scenes needs no more time: then the view has it at once.
+    pub fn start(&mut self, view: &mut View3d, doc: &Arc<Drawing>, held: bool) {
+        let started = (self.clock)();
+        let (steps, scene) = Steps::new(Arc::clone(doc), BuildOptions::default(), &mut self.cache, &|c, r| view.size_on_screen(c, r));
         let colors: Vec<(String, Rgba)> = doc
             .layers
             .iter()
@@ -139,11 +95,201 @@ impl Host3d {
                 (l.name.clone(), Rgba::rgb(c.0, c.1, c.2))
             })
             .collect();
-        self.view.set_scene(Arc::new(scene));
-        self.view.set_layer_colors(&colors);
-        self.builds = self.builds.saturating_add(1);
-        self.textures = true;
-        self.unbaked = self.view.missing_textures().len();
-        self.stats.scene_ms += (crate::render::now() - t0).max(0.0);
+        view.set_layer_colors(&colors);
+        let ms = (self.clock)() - started;
+        let whole = steps.progress().1 == 0;
+        self.run = Some(Run { steps, started, spent: ms, shown: None, show_ms: ms, new: false, held });
+        if whole {
+            view.set_scene(Arc::new(scene));
+            self.complete();
+        }
+    }
+
+    fn complete(&mut self) {
+        if let Some(r) = self.run.take() {
+            self.builds = self.builds.saturating_add(1);
+            self.scene_ms = r.spent.max(0.0);
+            self.images = true;
+        }
+    }
+
+    pub fn building(&self) -> bool {
+        self.run.is_some()
+    }
+
+    /// Images are missing, as far as is known.
+    pub fn wants_images(&self) -> bool {
+        self.images
+    }
+
+    /// Look for missing images again (a new device has none).
+    pub fn look_for_images(&mut self) {
+        self.images = true;
+    }
+
+    /// Evaluate objects for about `ms`, or show those that are ready when it is time to.
+    pub fn work(&mut self, view: &mut View3d, ms: f64) {
+        let Some(r) = &mut self.run else { return };
+        let t0 = (self.clock)();
+        if !r.due(t0) {
+            while r.steps.step(&mut self.cache) && (self.clock)() - t0 < ms {}
+            r.new = true;
+            let t = (self.clock)();
+            r.spent += t - t0;
+            // Showing them takes time too: that is for the next frame when this one is full.
+            if t - t0 >= ms / 2.0 || !r.due(t) {
+                return;
+            }
+        }
+        self.show(view);
+    }
+
+    /// Everything now: somebody needs the whole scene.
+    pub fn finish(&mut self, view: &mut View3d) {
+        let Some(r) = &mut self.run else { return };
+        let t0 = (self.clock)();
+        while r.steps.step(&mut self.cache) {}
+        r.spent += (self.clock)() - t0;
+        self.show(view);
+    }
+
+    fn show(&mut self, view: &mut View3d) {
+        let Some(r) = &mut self.run else { return };
+        let t0 = (self.clock)();
+        let scene = r.steps.scene(&mut self.cache, &|c, radius| view.size_on_screen(c, radius));
+        view.set_scene(Arc::new(scene));
+        let t = (self.clock)();
+        r.show_ms = t - t0;
+        r.spent += r.show_ms;
+        r.shown = Some(t);
+        r.new = false;
+        let (done, total) = r.steps.progress();
+        if done == total {
+            self.complete();
+        }
+    }
+
+    /// Make images for about `ms`.
+    pub fn make_images(&mut self, view: &mut View3d, ms: f64) {
+        let t0 = (self.clock)();
+        while self.images && (self.clock)() - t0 <= ms {
+            let Some((key, mut image)) = self.image.take().or_else(|| next_image(view)) else {
+                self.images = false;
+                return;
+            };
+            while !image.rows(ROWS) {
+                if (self.clock)() - t0 > ms {
+                    self.image = Some((key, image));
+                    return;
+                }
+            }
+            // The scene may have changed since the image was begun.
+            let Some(i) = view.scene().materials.iter().position(|m| pattern_key(m) == key) else { continue };
+            let b = image.finish();
+            let t = Textures3d {
+                width: b.width,
+                height: b.height,
+                color: b.base_color,
+                roughness: b.roughness_metallic.as_chunks::<4>().0.iter().map(|c| c[1]).collect(),
+                normal: b.normal,
+                size: b.size.map(|v| v as f32),
+            };
+            if !view.set_textures(i, t) {
+                // Its images are no good: stop asking.
+                log::warn!("The pattern of material {i} could not be used");
+                self.images = false;
+            }
+        }
+    }
+
+    /// Objects and images still to be made, as far as is known.
+    pub fn left(&self, view: &View3d) -> u32 {
+        let objects = self.run.as_ref().map_or(0, |r| {
+            let (done, total) = r.steps.progress();
+            total - done
+        });
+        let images =
+            if self.images { view.pattern_uses().iter().filter(|u| missing(view, u, 1).or(missing(view, u, 2)).is_some()).count() } else { 0 };
+        u32::try_from(objects + images).unwrap_or(u32::MAX)
+    }
+
+    /// Images that would be missed.
+    pub fn missed(&self, view: &View3d) -> u32 {
+        if !self.images {
+            return 0;
+        }
+        u32::try_from(view.pattern_uses().iter().filter(|u| missing(view, u, 1).is_some()).count()).unwrap_or(u32::MAX)
+    }
+
+    /// What of the scene is being made.
+    pub fn stage(&self) -> LoadingStage {
+        if self.run.as_ref().is_some_and(|r| r.steps.only_plants_wait()) { LoadingStage::Plants } else { LoadingStage::Scene }
+    }
+
+    /// Objects to evaluate for the scene.
+    pub fn objects(&self) -> usize {
+        self.run.as_ref().map_or(0, |r| r.steps.progress().1)
+    }
+
+    /// Those that are ready, as long as somebody can see them.
+    pub fn shown(&self) -> usize {
+        self.run.as_ref().filter(|r| r.held || r.shown.is_some()).map_or(0, |r| r.steps.progress().0)
+    }
+}
+
+/// The side of the images that a pattern needs in the view as it is: a pixel for each of the
+/// picture.
+fn wanted(view: &View3d, u: &PatternUse) -> u32 {
+    let [_, fair, best] = SIDES;
+    let size = view.scene().materials.get(u.material).map_or(0.0, |m| {
+        let [a, b] = bidcad_scene::pattern::period(m);
+        a.max(b)
+    });
+    if u.density * size > f64::from(fair) { best } else { fair }
+}
+
+/// The side of the images to make next for a pattern, if any.
+fn missing(view: &View3d, u: &PatternUse, step: usize) -> Option<u32> {
+    let [first, _, best] = SIDES;
+    let side = match step {
+        0 => first,
+        1 => wanted(view, u),
+        _ if u.pixels > 0.0 => best,
+        _ => return None,
+    };
+    (u.side < side).then_some(side)
+}
+
+/// No pattern gets better images before all have the ones of the step before.
+fn next_image(view: &View3d) -> Option<(u64, Baking)> {
+    let uses = view.pattern_uses();
+    let (u, side) = (0..SIDES.len()).find_map(|step| uses.iter().find_map(|u| Some((u, missing(view, u, step)?))))?;
+    Some((u.key, Baking::new(view.scene().materials.get(u.material)?, side)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view3d_frames_far_apart_still_make_the_scene() {
+        let mut r = Run {
+            steps: Steps::new(Arc::new(Drawing::default()), BuildOptions::default(), &mut Cache::default(), &|_, r| r).0,
+            started: 0.0,
+            spent: 0.0,
+            shown: Some(0.0),
+            show_ms: 1.0,
+            new: false,
+            held: false,
+        };
+        assert!(r.due(1.0), "nothing is left to do");
+        let m = bidcad_engine::doc::Model3d { shape: bidcad_engine::doc::Shape3d::Sphere { radius: 1.0 }, ..Default::default() };
+        let mut d = Drawing::default();
+        d.add(&bidcad_engine::doc::Space::Model, Default::default(), bidcad_engine::doc::EntityKind::Model3d(Box::new(m))).unwrap();
+        r.steps = Steps::new(Arc::new(d), BuildOptions::default(), &mut Cache::default(), &|_, r| r).0;
+        assert_eq!(r.steps.progress(), (0, 1));
+        assert!(!r.due(1e6), "long ago, but there is nothing new to show");
+        r.new = true;
+        assert!(r.due(1e6) && !r.due(1.0));
     }
 }

@@ -9,7 +9,7 @@ pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
         "toilet" => toilet(k, w, d, h),
         "bidet" => bidet(k, w, d, h),
-        "vanity" => vanity(k, w, d, h, a.count("basins").max(1)),
+        "vanity" => vanity(k, w, d, h, a.count("basins").max(1), a.get("mirror_h")),
         "basin" => wall_basin(k, w, d, h),
         "shower" => shower(k, w, d, h),
         "bathtub" => bathtub(k, w, d, h),
@@ -100,8 +100,9 @@ fn bidet(k: &mut Kit, w: f64, d: f64, h: f64) {
     tap(k, 0.0, deck * 0.52, h - 0.002, 0.13f64.min(h * 0.4), deck * 0.75, "chrome");
 }
 
-/// Hanging cabinet with drawers, one or more basins let into the top, and a mirror above.
-fn vanity(k: &mut Kit, w: f64, d: f64, h: f64, basins: usize) {
+/// Hanging cabinet with drawers, one or more basins let into the top, and a mirror above each,
+/// `glass` high; a low one hangs lower, and there is none below 20 cm.
+fn vanity(k: &mut Kit, w: f64, d: f64, h: f64, basins: usize, glass: f64) {
     let hw = w * 0.5;
     let (t, low) = (0.03f64.min(h * 0.06), h * 0.42);
     let face = d - 0.026f64.min(d * 0.1);
@@ -136,8 +137,10 @@ fn vanity(k: &mut Kit, w: f64, d: f64, h: f64, basins: usize) {
         basin(k, [bx[0] - 0.012, bx[1] + 0.012], [by[0] - 0.012, by[1] + 0.012], h - t + 0.001, deep, 0.06, 0.012, 0.86);
         drain(k, x, d * 0.55, h - t - deep, 0.024f64.min(bd * 0.15));
         tap(k, x, by[0] * 0.5, h, 0.2, bd * 0.45 + by[0] * 0.5, "metal.black");
-        let high = [h + 0.28f64.min(h * 0.33), h + 1.12f64.min(h * 1.3)];
-        mirror(k, "metal", mid(x, (step - 0.06).min(1.1)), 0.026f64.min(d * 0.1), high);
+        if glass >= 0.2 {
+            let low = h + lerp(0.12, 0.28, ((glass - 0.3) / 0.4).clamp(0.0, 1.0)).min(h * 0.33);
+            mirror(k, "metal", mid(x, (step - 0.06).min(1.1)), 0.026f64.min(d * 0.1), [low, low + glass]);
+        }
     }
 }
 

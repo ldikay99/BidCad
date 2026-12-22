@@ -1,14 +1,16 @@
 //! Objects as they look from above: furniture, plants, meshes and everything combined.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bidcad_doc::{Category3d, Handle, Model3d, Shape3d};
 use bidcad_geom::{BoxTree, Mat3, Mat4, Vec2, Vec3};
 
 use super::draw::{arc, chain};
 use super::{PlanPen, PlanSymbol};
+use crate::build::body::Baked;
 use crate::build::context::Around;
 use crate::build::{Key, Res, make, mat, opening, points, tidy, walk};
 use crate::hidden_line::lines::boxed;
@@ -37,6 +39,61 @@ struct Known {
     now: u64,
     count: usize,
     list: BTreeMap<u64, Vec<Seen>>,
+}
+
+/// A symbol that takes time, drawn as an outline until [`SymbolLater::make`] has run.
+#[derive(Clone)]
+pub struct SymbolLater(Arc<Wanted>);
+
+struct Wanted {
+    key: Key,
+    hash: u64,
+    turn: Option<Mat4>,
+    plant: bool,
+    /// The object, once it is evaluated.
+    baked: Mutex<Option<Baked>>,
+}
+
+impl std::fmt::Debug for SymbolLater {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SymbolLater({:x})", self.0.hash)
+    }
+}
+
+impl SymbolLater {
+    /// Work it out; from then on it is drawn like any other.
+    pub fn make(&self) {
+        while !self.step() {}
+    }
+
+    /// The first or the second half of [`Self::make`]. True when it is done.
+    pub fn step(&self) -> bool {
+        let w = &*self.0;
+        let baked = w.baked.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if baked.is_none()
+            && !w.plant
+            && known().find(w.hash, &w.key, &w.turn, w.plant).is_none()
+            && let Ok(b) = evaluated(&w.key)
+        {
+            *w.baked.lock().unwrap_or_else(PoisonError::into_inner) = Some(b);
+            return false;
+        }
+        let _ = made(w.hash, &w.key, &w.turn, w.plant, baked);
+        true
+    }
+}
+
+thread_local! {
+    /// What [`outlines_first`] was asked for so far, while it runs.
+    static LATER: RefCell<Option<Vec<SymbolLater>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f`, in which symbols that would take time to work out are drawn as plain outlines. They
+/// come back with its result: once all of them are made, `f` draws everything as it is.
+pub fn outlines_first<T>(f: impl FnOnce() -> T) -> (T, Vec<SymbolLater>) {
+    let before = LATER.replace(Some(Vec::new()));
+    let r = f();
+    (r, LATER.replace(before).unwrap_or_default())
 }
 
 static KNOWN: Mutex<Known> = Mutex::new(Known { now: 0, count: 0, list: BTreeMap::new() });
@@ -83,19 +140,39 @@ pub(super) fn symbol(m: &Model3d, unit: f64) -> Res<(PlanSymbol, f64)> {
     let plant = m.category == Category3d::Vegetation;
     let key = Key::alone(m.shape.clone(), p.k, COARSE, p.warp);
     let hash = key.hash();
-    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let found = known().find(hash, &key, &turn, plant);
-    let made = found.unwrap_or_else(|| {
-        let made = from_above(&key, turn.as_ref(), plant).map(Arc::new);
-        known().add(hash, Seen { key, turn, plant, made: made.clone(), used: 0 });
-        made
-    })?;
+    let made = if LATER.with_borrow(Option::is_some) {
+        let Some(m) = known().find(hash, &key, &turn, plant) else {
+            LATER.with_borrow_mut(|l| l.as_mut().map(|l| l.push(SymbolLater(Arc::new(Wanted { key, hash, turn, plant, baked: Mutex::default() })))));
+            return Err("It comes later.".into());
+        };
+        m
+    } else {
+        made(hash, &key, &turn, plant, None)
+    }?;
     let mut s = made.0.clone();
     s.transform(&plan);
     Ok((s, o.z + made.1))
 }
 
-fn from_above(key: &Key, turn: Option<&Mat4>, plant: bool) -> Res<(PlanSymbol, f64)> {
+fn known() -> MutexGuard<'static, Known> {
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Remembered, or worked out now; `baked` if the object is evaluated already.
+fn made(hash: u64, key: &Key, turn: &Option<Mat4>, plant: bool, baked: Option<Baked>) -> Res<Arc<(PlanSymbol, f64)>> {
+    let found = known().find(hash, key, turn, plant);
+    found.unwrap_or_else(|| {
+        let made = from_above(key, turn.as_ref(), plant, baked).map(Arc::new);
+        known().add(hash, Seen { key: key.clone(), turn: *turn, plant, made: made.clone(), used: 0 });
+        made
+    })
+}
+
+fn evaluated(key: &Key) -> Res<Baked> {
+    Ok(make(key, &Around::default(), &opening::Store::default())?.baked)
+}
+
+fn from_above(key: &Key, turn: Option<&Mat4>, plant: bool, baked: Option<Baked>) -> Res<(PlanSymbol, f64)> {
     if matches!(key.shape, Shape3d::Light { .. } | Shape3d::Camera { .. }) {
         return Err("It has no surface.".into());
     }
@@ -110,7 +187,7 @@ fn from_above(key: &Key, turn: Option<&Mat4>, plant: bool) -> Res<(PlanSymbol, f
             return Ok((s, low));
         }
     }
-    let baked = make(key, &Around::default(), &opening::Store::default())?.baked;
+    let baked = baked.map_or_else(|| evaluated(key), Ok)?;
     let transform = turned.mul(&mat::translate(baked.origin));
     let wide = |[x, y, z]: &[f32; 3]| Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z));
     let points: Vec<Vec3> = baked.mesh.positions.iter().map(|p| transform.apply(wide(p))).collect();

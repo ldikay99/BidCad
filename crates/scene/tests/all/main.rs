@@ -3,6 +3,7 @@
 mod build_runs;
 mod build_scene;
 mod build_shapes;
+mod build_steps;
 mod build_walls;
 mod drawing2d_lines;
 mod drawing2d_plan;

@@ -60,7 +60,7 @@ pub struct FlatFace {
 
 impl View3d {
     /// Size on screen (CSS pixels across) of each node in view, `None` for the others.
-    fn seen(&self, center: Vec3, radius: f64) -> Option<f64> {
+    pub(super) fn seen(&self, center: Vec3, radius: f64) -> Option<f64> {
         let c = self.camera.basis().to_camera(center - self.camera.eye());
         let (tx, ty) = self.camera.half_tangents();
         let pose = self.camera.pose();

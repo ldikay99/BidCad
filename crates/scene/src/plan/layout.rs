@@ -102,6 +102,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     let kinds = things.kinds.clone();
     let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, &mut work) } else { Vec::new() };
     let defaults = settle_openings(&sheet, &mut walls, &rooms, &kinds, &things.items, &regions, o);
+    furnish::mirrors(&mut things.items, &walls);
 
     let mut made: Vec<Made> = Vec::new();
     let level_of = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).and_then(|p| p.level);
@@ -151,8 +152,22 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         let l = at_of(&m).and_then(level_of);
         m.on(l)
     }));
+    let mut paved: Vec<Vec<Vec2>> = Vec::new();
     if o.site {
-        let out = site::outside(&sheet, &rooms, &regions, &things.others, o, &inside);
+        let mut garages = Vec::new();
+        for (i, w) in walls.iter().enumerate() {
+            for q in w.opens.iter().filter(|q| q.kind == OpeningKind::GarageDoor) {
+                let s = (q.s0 + q.s1) / 2.0;
+                let out = match rooms.beside(i, s) {
+                    (Some(_), None) => -w.c.tangent(s).perp(),
+                    (None, Some(_)) => w.c.tangent(s).perp(),
+                    _ => continue,
+                };
+                garages.push(site::Mouth { at: w.c.at(s) + out * (w.t / 2.0), out, w: (q.s1 - q.s0).abs() });
+            }
+        }
+        let out = site::outside(&sheet, &rooms, &regions, &things.others, garages, o, &inside);
+        paved = out.paved;
         made.extend(out.made.into_iter().map(|m| {
             let l = at_of(&m).and_then(level_of).filter(|l| *l > 0);
             m.on(l)
@@ -176,7 +191,11 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             i.z = o.wall_height - 0.05;
         }
         if i.z == 0.0 && !rooms.indoors(c) && level_of(c).is_none_or(|l| l == 0) {
-            i.z = site::ground(&regions, c);
+            i.z = site::ground(&regions, &paved, c);
+        }
+        // Benches with a back are for the garden.
+        if i.id == "bench.outdoor" && rooms.indoors(c) {
+            i.id = "bench";
         }
         let level = level_of(c);
         made.extend(emit::item(i, symbols::plural(i.id)).map(|m| m.on(level)));
@@ -1112,7 +1131,7 @@ fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], made: &mut Vec<M
         }
         left -= 1;
         let name = labels.get(i).map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", i + 1));
-        made.extend(views::interior(g, i, &name).map(|m| m.on(Some(level))));
+        made.extend(views::interior(g, i, &name).into_iter().map(|m| m.on(Some(level))));
     }
 }
 

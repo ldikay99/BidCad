@@ -6,7 +6,7 @@
 
 use bidcad_protocol::{Loading, LoadingStage, PointerKind, Request, map};
 
-/// Least time between two messages about textures and meshes, which may come with every frame, ms.
+/// Least time between two messages about how far the 3D view is, which may come with every frame, ms.
 const EVERY_MS: f64 = 100.0;
 
 /// Who hears of it: the worker posts a message, tests keep a list.
@@ -24,7 +24,7 @@ impl Progress {
     pub fn say(&mut self, stage: LoadingStage, done: usize, total: usize) {
         let new = Loading { stage, done: map::to_u32(done), total: map::to_u32(total) };
         let clock = crate::render::now();
-        let same = stage == LoadingStage::Details && self.now.is_some_and(|n| n.stage == stage && n.total == new.total);
+        let same = self.in_frames() && self.now.is_some_and(|n| n.stage == stage && n.total == new.total);
         if self.now == Some(new) || (same && clock > 0.0 && clock - self.at < EVERY_MS) {
             return;
         }

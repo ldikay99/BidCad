@@ -97,11 +97,13 @@ const NARROWEST: f64 = 0.1;
 fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Result<(), String> {
     let (what, low, high, unit) = match name {
         "w" if c.id.starts_with("cabinet.") => ("width", NARROWEST, default * 6.0, " m"),
+        "w" if c.id == "fence" => ("length", 0.2, 120.0, " m"),
         "w" => ("width", default * 0.25, default * 6.0, " m"),
         "d" => ("depth", default * 0.25, default * 6.0, " m"),
         "h" => ("height", default * 0.25, default * 6.0, " m"),
         "chaise" => ("length of the chaise", default * 0.25, default * 3.0, " m"),
         "sink_x" => ("place of the sink from the middle", width * -0.5, width * 0.5, " m"),
+        "mirror_h" => ("height of the mirror", 0.0, 1.0, " m"),
         "power" => ("light output", 0.0, 10_000.0, " W"),
         "white" => ("whiteness of the light", 0.0, 1.0, ""),
         "seed" => ("seed", -1e12, 1e12, ""),
@@ -146,7 +148,7 @@ pub(super) fn space(id: &str, a: &Args) -> [Span; 3] {
         "bed.double" | "bed.single" => above(0.7),
         "nightstand" => above(0.45),
         "tv.unit" => above((a.w * 0.5).min(1.2)),
-        "vanity" => above(1.15),
+        "vanity" => above(1.3),
         "basin" | "bathtub" | "bathtub.builtin" | "bidet" => above(0.22),
         "cabinet.base" | "kitchen.island" | "sink.laundry" => above(0.4),
         "set.dining" | "table.meeting" | "set.outdoor" => [[x[0] - 0.65, x[1] + 0.65], [-0.65, a.d + 0.65], [0.0, a.h + 0.4]],

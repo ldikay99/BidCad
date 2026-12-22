@@ -18,6 +18,8 @@ use super::{
 pub(super) const GROUND: f64 = -0.15;
 const TERRACE: f64 = -0.02;
 const PAVING: f64 = -0.12;
+/// How far a surface goes into the ground.
+const ROOTED: f64 = 0.06;
 
 /// A surface outside the walls.
 #[derive(Clone, Debug)]
@@ -93,6 +95,124 @@ fn swims(kind: RoomKind, outline: &[Vec2]) -> bool {
 pub(super) struct Outside {
     pub made: Vec<Made>,
     pub items: Vec<Item>,
+    /// Paving that was added under carports and between drive lines.
+    pub paved: Vec<Vec<Vec2>>,
+}
+
+/// An opening for cars: its middle, the way out and its width.
+pub(super) struct Mouth {
+    pub at: Vec2,
+    pub out: Vec2,
+    pub w: f64,
+}
+
+/// Drives: the ground between two lines that lead away from a carport or a garage.
+fn drives(s: &Sheet, mouths: &[Mouth]) -> Vec<(Vec<Vec2>, [u32; 2])> {
+    let lines: Vec<_> =
+        s.lines.iter().filter(|l| matches!(s.role(l.tag), LayerRole::Site | LayerRole::Unknown) && l.a.dist(l.b) > 2.5).take(5_000).collect();
+    let mut out = Vec::new();
+    for m in mouths.iter().take(50) {
+        // The nearest line on either side: how far to the side, from where to where, and which.
+        let mut sides: [Option<(f64, f64, f64, u32)>; 2] = [None, None];
+        for l in &lines {
+            let (a, b) = (l.a - m.at, l.b - m.at);
+            let (x, y0, y1) = (a.dot(m.out.perp()), a.dot(m.out).min(b.dot(m.out)), a.dot(m.out).max(b.dot(m.out)));
+            let beside = x.abs() > 0.3 * m.w && x.abs() < 0.5 * m.w + 1.5 && (x - b.dot(m.out.perp())).abs() < 0.02;
+            if !beside || y0.abs() > 1.2 || y1 < 2.5 {
+                continue;
+            }
+            let side = &mut sides[usize::from(x > 0.0)];
+            if side.is_none_or(|q| x.abs() < q.0.abs()) {
+                *side = Some((x, y0, y1, l.tag.src));
+            }
+        }
+        if let [Some(a), Some(b)] = sides
+            && (a.2 - b.2).abs() < 2.0
+        {
+            let p = |x: f64, y: f64| m.at + m.out.perp() * x + m.out * y;
+            // It begins where the paving of the carport or the threshold ends.
+            out.push((vec![p(a.0, 0.0), p(b.0, 0.0), p(b.0, b.2), p(a.0, a.2)], [a.3, b.3]));
+        }
+    }
+    out
+}
+
+/// Fences drawn as lines with small crosses or evenly spaced slanted strokes on them, and the
+/// gates beside them.
+fn crossed_fences(s: &Sheet) -> Vec<Item> {
+    let ours = |t| matches!(s.role(t), LayerRole::Site | LayerRole::Fence | LayerRole::Pool | LayerRole::Unknown);
+    let mut strokes: std::collections::BTreeMap<(i64, i64), Vec<(Vec2, Vec2)>> = Default::default();
+    for l in s.lines.iter().filter(|l| (0.04..0.45).contains(&l.a.dist(l.b)) && ours(l.tag)).take(20_000) {
+        let c = l.a.mid(l.b);
+        strokes.entry(((c.x * 50.0).round() as i64, (c.y * 50.0).round() as i64)).or_default().push((c, (l.b - l.a).normalized()));
+    }
+    // Where they are, and whether two of them make a cross.
+    let marks: Vec<(Vec2, Vec2, bool)> =
+        strokes.into_values().filter_map(|v| v.first().map(|f| (f.0, f.1, v.iter().any(|x| x.1.dot(f.1).abs() < 0.5)))).take(5_000).collect();
+    let marked: Vec<(&super::flatten::LineP, bool)> = s
+        .lines
+        .iter()
+        .filter(|l| l.a.dist(l.b) >= 0.45 && ours(l.tag) && s.role(l.tag) != LayerRole::Fence)
+        .take(2_000)
+        .filter_map(|l| {
+            let (len, d) = (l.a.dist(l.b), (l.b - l.a).normalized());
+            // Each stroke at about half a right angle to the line.
+            let mut on: Vec<(f64, bool)> = marks
+                .iter()
+                .map(|(c, u, cross)| ((*c - l.a).dot(d), d.cross(*c - l.a), u.dot(d).abs(), *cross))
+                .filter(|(x, y, slant, _)| y.abs() < 0.03 && *x > 0.05 && *x < len - 0.05 && (0.35..0.94).contains(slant))
+                .map(|(x, _, _, cross)| (x, cross))
+                .collect();
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let steps: Vec<f64> = on.windows(2).filter_map(|w| Some(w.last()?.0 - w.first()?.0)).collect();
+            let usual = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+            // (Single strokes of uneven spacing are the ends of dimensions.)
+            let even = steps.len() >= 2 && steps.iter().all(|x| (x - usual).abs() < 0.1 * usual) && s.role(l.tag) != LayerRole::Unknown;
+            (!on.is_empty()).then_some((l, even || on.iter().any(|x| x.1)))
+        })
+        .collect();
+    let sure: Vec<&super::flatten::LineP> = marked.iter().filter(|m| m.1).map(|m| m.0).collect();
+    let mut out: Vec<Item> = Vec::new();
+    let mut ends: Vec<(Vec2, Vec2)> = Vec::new();
+    for (l, known) in marked {
+        let (len, d) = (l.a.dist(l.b), (l.b - l.a).normalized());
+        // A short piece beyond a gate has too few strokes to tell.
+        let goes_on = |k: &&super::flatten::LineP| {
+            let gap = [l.a, l.b].iter().flat_map(|p| [p.dist(k.a), p.dist(k.b)]).fold(f64::INFINITY, f64::min);
+            gap < 2.5 && [k.a, k.b].iter().all(|p| d.cross(*p - l.a).abs() < 0.03)
+        };
+        if !known && !sure.iter().any(goes_on) {
+            continue;
+        }
+        let mut i = plain("fence", l.a.mid(l.b), d.perp(), l.tag.src);
+        // "FENCE 1.20 m", "FENCE 4'-0\"" beside it.
+        let near = |t: &&super::flatten::TextP| {
+            let x = (t.p - l.a).dot(d);
+            d.cross(t.p - l.a).abs() < 1.5 && x > -1.0 && x < len + 1.0
+        };
+        let high = s.texts.iter().filter(near).find_map(|t| t.value.split_whitespace().filter_map(words::length).find(|h| (0.6..=3.0).contains(h)));
+        i.w = len;
+        i.h = high.unwrap_or(0.0);
+        ends.extend([(l.a, -d), (l.b, d)]);
+        out.push(i);
+    }
+    // A gate: the leaf turns about an end of the fence and closes the gap in it.
+    for a in s.arcs.iter().filter(|a| ours(a.tag) && (0.6..=2.0).contains(&a.r)).take(500) {
+        let Some((from, d)) = ends.iter().find(|e| e.0.dist(a.c) < 0.08) else { continue };
+        let closed = *from + *d * a.r;
+        if [a.start, a.start + a.sweep].iter().any(|t| (a.c + Vec2::from_angle(*t) * a.r).dist(closed) < 0.1) {
+            let mut i = plain("fence", from.mid(closed), d.perp(), a.tag.src);
+            i.w = a.r - 0.02;
+            i.name = "Gate".into();
+            out.push(i);
+        }
+    }
+    // One note serves all the pieces.
+    let high = out.iter().map(|i| i.h).fold(0.0, f64::max);
+    for i in out.iter_mut().filter(|i| i.h <= 0.0) {
+        i.h = if high > 0.0 { high } else { 1.2 };
+    }
+    out
 }
 
 pub(super) fn outside(
@@ -100,9 +220,12 @@ pub(super) fn outside(
     rooms: &Rooms,
     regions: &[Region],
     others: &[(&'static str, Symbol)],
+    garages: Vec<Mouth>,
     o: &PlanOptions,
     inside: &dyn Fn(Vec2) -> bool,
 ) -> Outside {
+    let mut paved = Vec::new();
+    let mut mouths = garages;
     let mut made = Vec::new();
     let mut items: Vec<Item> = Vec::new();
     let floor = |k: RoomKind| o.materials.floors.get(&k).cloned().unwrap_or_default();
@@ -124,6 +247,12 @@ pub(super) fn outside(
                     (i.w, i.d) = (d, w);
                 } else {
                     (i.w, i.d) = (w, d);
+                    mouths.extend([1.0, -1.0].map(|k| Mouth { at: c + front * (k * d / 2.0), out: front * k, w }));
+                    // Cars stand on something.
+                    let floor = |q: &&Region| !q.overhead && matches!(q.kind, RoomKind::Driveway | RoomKind::Carport) && point_in_polygon(&q.poly, c);
+                    if !regions.iter().any(|q| floor(&q)) {
+                        paved.push((r.poly.clone(), vec![r.src], "Carport paving"));
+                    }
                 }
                 i.z = if shades { TERRACE } else { PAVING };
                 items.push(i);
@@ -154,7 +283,7 @@ pub(super) fn outside(
             }
             RoomKind::Terrace => {
                 made.extend(
-                    emit::plate(&name("Terrace"), Category3d::Site, &r.poly, &[], TERRACE, 0.1, "outdoor surfaces")
+                    emit::plate(&name("Terrace"), Category3d::Site, &r.poly, &[], TERRACE, TERRACE - GROUND + ROOTED, "outdoor surfaces")
                         .map(|m| m.of(&floor(r.kind)).from(&[r.src])),
                 );
             }
@@ -194,6 +323,19 @@ pub(super) fn outside(
             _ => {}
         }
     }
+    for (outline, from) in drives(s, &mouths) {
+        let c = Bounds2::from_points(outline.iter().copied()).center();
+        if inside(c) && !rooms.indoors(c) && !regions.iter().any(|q| !q.overhead && q.kind == RoomKind::Driveway && point_in_polygon(&q.poly, c)) {
+            paved.push((outline, from.to_vec(), "Driveway"));
+        }
+    }
+    for (outline, from, name) in &paved {
+        made.extend(
+            emit::plate(name, Category3d::Site, outline, &[], PAVING, PAVING - GROUND + ROOTED, "outdoor surfaces")
+                .map(|m| m.of(&floor(RoomKind::Driveway)).from(from).doubt(0.7, "the ground for cars is not drawn as an area")),
+        );
+    }
+    items.extend(crossed_fences(s).into_iter().filter(|i| inside(i.at)));
     plants(s, rooms, inside, &mut items);
     for l in s.lines.iter().filter(|l| s.role(l.tag) == LayerRole::Fence && l.a.dist(l.b) > 0.4 && inside(l.a.mid(l.b))) {
         let d = (l.b - l.a).normalized();
@@ -214,7 +356,7 @@ pub(super) fn outside(
         i.name = y.name.clone();
         items.push(i);
     }
-    Outside { made, items }
+    Outside { made, items, paved: paved.into_iter().map(|p| p.0).collect() }
 }
 
 fn components_id(id: &str) -> &'static str {
@@ -222,7 +364,8 @@ fn components_id(id: &str) -> &'static str {
 }
 
 /// Height of the ground, a terrace or paving under a place outside.
-pub(super) fn ground(regions: &[Region], p: Vec2) -> f64 {
+pub(super) fn ground(regions: &[Region], paved: &[Vec<Vec2>], p: Vec2) -> f64 {
+    let under = if paved.iter().any(|q| point_in_polygon(q, p)) { PAVING } else { GROUND };
     regions
         .iter()
         .filter(|r| !r.overhead && point_in_polygon(&r.poly, p))
@@ -231,7 +374,7 @@ pub(super) fn ground(regions: &[Region], p: Vec2) -> f64 {
             RoomKind::Garden => GROUND,
             _ => PAVING,
         })
-        .fold(GROUND, f64::max)
+        .fold(under, f64::max)
 }
 
 /// Trees and shrubs drawn as circles or clouds on a planting layer.

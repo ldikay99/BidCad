@@ -71,7 +71,7 @@ pub struct Component {
 impl Component {
     /// Whether a parameter is a length (drawing units in a drawing, metres here).
     pub fn is_length(param: &str) -> bool {
-        matches!(param, "w" | "d" | "h" | "chaise" | "sink_x")
+        matches!(param, "w" | "d" | "h" | "chaise" | "sink_x" | "mirror_h")
     }
     /// The listed default of a parameter.
     pub fn default(&self, param: &str) -> Option<f64> {
@@ -112,6 +112,8 @@ static CATALOGUE: &[Component] = &[
     c("console", "Console table", Category3d::Furniture, "living", &[("w", 1.4), ("d", 0.35), ("h", 0.78)]),
     c("tv.unit", "Media unit with television", Category3d::Furniture, "living", &[("w", 2.0), ("d", 0.42), ("h", 0.5)]),
     c("bookcase", "Bookcase with books", Category3d::Furniture, "living", &[("w", 1.2), ("d", 0.32), ("h", 2.0)]),
+    c("bench", "Upholstered bench", Category3d::Furniture, "living", &[("w", 1.2), ("d", 0.4), ("h", 0.46)]),
+    c("divider", "Slatted room divider", Category3d::Furniture, "living", &[("w", 2.0), ("d", 0.06), ("h", 2.2)]),
     c("fireplace", "Fireplace", Category3d::Fixture, "living", &[("w", 1.6), ("d", 0.35), ("h", 1.2)]),
     c("piano", "Upright piano", Category3d::Furniture, "living", &[("w", 1.5), ("d", 0.62), ("h", 1.22)]),
     // Dining
@@ -144,7 +146,7 @@ static CATALOGUE: &[Component] = &[
     // Bathroom
     c("toilet", "Toilet", Category3d::Fixture, "bathroom", &[("w", 0.38), ("d", 0.7), ("h", 0.8)]),
     c("bidet", "Bidet", Category3d::Fixture, "bathroom", &[("w", 0.36), ("d", 0.56), ("h", 0.4)]),
-    c("vanity", "Vanity with basin and mirror", Category3d::Fixture, "bathroom", &[("w", 1.0), ("d", 0.5), ("h", 0.85), ("basins", 1.0)]),
+    c("vanity", "Vanity with basin and mirror", Category3d::Fixture, "bathroom", &[("w", 1.0), ("d", 0.5), ("h", 0.85), ("basins", 1.0), ("mirror_h", 0.84)]),
     c("basin", "Wall basin", Category3d::Fixture, "bathroom", &[("w", 0.55), ("d", 0.45), ("h", 0.85)]),
     c("shower", "Shower with glass screen", Category3d::Fixture, "bathroom", &[("w", 0.9), ("d", 1.2), ("h", 2.1)]),
     c("bathtub", "Freestanding bathtub", Category3d::Fixture, "bathroom", &[("w", 1.7), ("d", 0.78), ("h", 0.58)]),

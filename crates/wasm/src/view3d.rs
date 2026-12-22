@@ -14,24 +14,19 @@ use bidcad_engine::geom::Vec3;
 use bidcad_engine::{Session, cmd::View3dState};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::Canvas;
-use bidcad_render_gpu::view3d::{Options3d, Pose3d, Style3d, Textures3d, View3d, WalkInput};
+use bidcad_render_gpu::view3d::{Options3d, Pose3d, Style3d, View3d, WalkInput};
 use bidcad_scene::Scene;
 
 use crate::loading::Progress;
 use crate::render::Renderer;
-use crate::scene3d::Pending;
+use crate::scene3d::{Making, QUICK_MS, SHARED_MS, SLICE_MS};
 
-/// Side of the images baked for a material's pattern, pixels.
-const TEXTURE_PIXELS: u32 = 512;
 /// How long the camera takes to a view a command asks for, ms.
 const TRANSITION_MS: f64 = 320.0;
 /// Free canvas around what is fitted.
 const MARGIN: f64 = 0.08;
 /// Most drawings whose section and hidden objects are remembered.
 const MAX_REMEMBERED: usize = 64;
-
-/// How long the camera rests before images are baked: each takes time in which nothing moves.
-const REST_MS: f64 = 250.0;
 
 /// How fast the keys turn the view, radians per second.
 const KEY_TURN: f64 = 1.3;
@@ -110,28 +105,19 @@ pub(crate) struct Host3d {
     stepping: bool,
     pub input: crate::input3d::Input3d,
     clock: f64,
-    /// Images to bake are left.
-    pub(crate) textures: bool,
-    /// Images still to be baked, and meshes the device still waits for.
-    pub(crate) unbaked: usize,
-    uploads: usize,
-    /// Most of both that waited since nothing did.
-    details: usize,
-    /// When the camera last moved: images are baked while it rests.
-    moved: (f64, Option<Pose3d>),
     device: u64,
-    pub(crate) stats: p::Stats3dInfo,
+    stats: p::Stats3dInfo,
+    /// Meshes that wait for the graphics card.
+    uploads: u32,
+    /// Most meshes and images that waited since nothing did.
+    details: u32,
     /// Frames drawn in 3D.
     pub frames: u64,
     stored: Option<Pose3d>,
     sent_info: Option<p::View3dInfo>,
     sent_camera: Option<p::Camera3dInfo>,
-    /// Solids made for earlier scenes.
-    pub(crate) cache: bidcad_scene::Cache,
-    /// Scenes evaluated, parts of one counted too.
-    pub builds: u32,
-    /// The rest of a large scene.
-    pub(crate) pending: Option<Pending>,
+    /// The scene and the images that are being made.
+    pub making: Making,
     /// What the main thread knows about work that takes long, files included: scenes say most.
     pub loading: Progress,
 }
@@ -139,7 +125,11 @@ pub(crate) struct Host3d {
 impl Default for Host3d {
     fn default() -> Self {
         Host3d {
-            view: View3d::new(),
+            view: {
+                let mut v = View3d::new();
+                v.clock = crate::render::now;
+                v
+            },
             metres: 1.0,
             active: false,
             shown: None,
@@ -154,20 +144,15 @@ impl Default for Host3d {
             stepping: false,
             input: crate::input3d::Input3d::default(),
             clock: 0.0,
-            textures: false,
-            unbaked: 0,
-            uploads: 0,
-            details: 0,
-            moved: (0.0, None),
             device: 0,
             stats: p::Stats3dInfo::default(),
+            uploads: 0,
             frames: 0,
             stored: None,
             sent_info: None,
             sent_camera: None,
-            cache: bidcad_scene::Cache::default(),
-            builds: 0,
-            pending: None,
+            making: Making::default(),
+            details: 0,
             loading: Progress::default(),
         }
     }
@@ -229,11 +214,16 @@ impl Host3d {
             self.dress(uid);
         }
         // A LISP routine that draws a lot would have the scene made again for every step.
-        let later = !other && s.lisp_busy() && self.stats.scene_ms > 30.0;
+        let later = !other && s.lisp_busy() && self.making.scene_ms > 30.0;
         let changed = self.shown.as_ref().is_none_or(|k| other || !Arc::ptr_eq(&k.doc, &doc));
         let build = changed && (other || (!later && self.input.drag.is_none()));
         if build {
-            self.build(&doc, other);
+            self.metres = bidcad_scene::metres_per_unit(&doc);
+            self.making.start(&mut self.view, &doc, !other);
+            // Whoever asks right after an edit sees it, unless it takes long.
+            if now.is_none() {
+                self.making.work(&mut self.view, QUICK_MS);
+            }
         }
         self.view.set_style(style_of(state.style).0);
         let moved = other || self.shown.as_ref().is_none_or(|k| k.revision != state.revision);
@@ -358,11 +348,6 @@ impl Host3d {
     }
 
     /// The drawing shown.
-    pub(crate) fn shown_doc(&self) -> Option<Arc<Drawing>> {
-        self.shown.as_ref().map(|k| Arc::clone(&k.doc))
-    }
-
-    /// The same, to look at.
     pub fn document(&self) -> Option<&Drawing> {
         self.shown.as_ref().map(|k| &*k.doc)
     }
@@ -511,7 +496,7 @@ impl Host3d {
         self.keys &= !bits;
     }
 
-    /// Keys that move the view and are down.
+    #[cfg(test)]
     pub fn keys_held(&self) -> u16 {
         self.keys
     }
@@ -577,12 +562,13 @@ impl Host3d {
 
     /// One animation frame.
     pub fn frame<R: Renderer>(&mut self, s: &mut Session, r: &mut R, now: f64) {
-        if !self.active {
+        let opens = !self.active;
+        if opens {
             self.active = true;
             self.view.mark_dirty();
         }
+        let begun = crate::render::now();
         self.sync(s, Some(now));
-        self.make_part();
         let pressed = if self.walking { self.held != 0 } else { self.keys != 0 };
         if pressed {
             let ms = (now - self.clock).clamp(0.0, 200.0);
@@ -592,18 +578,32 @@ impl Host3d {
         }
         self.stepping = pressed;
         self.clock = now;
+        // Whoever moves the camera wants to see it move, and uploading takes its share.
+        let moving = self.input.drag.is_some() || pressed || self.view.camera().moving();
+        let slice = if moving || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
+        self.making.work(&mut self.view, slice - (crate::render::now() - begun));
+        // Going through a large drawing took this frame; setting up the first picture takes another.
+        if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
+            self.say(r.textures());
+            return;
+        }
         // A new device: draw again, and bake its images again.
         let device = r.device();
         if device != self.device {
             self.device = device;
-            self.textures = true;
+            self.making.look_for_images();
             self.view.mark_dirty();
+        }
+        // Seen from nearer, a pattern may need larger images.
+        if self.view.needs_redraw() {
+            self.making.look_for_images();
         }
         let t0 = crate::render::now();
         if let Some(d) = r.frame3d(&mut self.view, now) {
             self.frames += 1;
+            self.uploads = d.waiting;
             self.stats = p::Stats3dInfo {
-                scene_ms: self.stats.scene_ms,
+                scene_ms: self.making.scene_ms,
                 draw_ms: (crate::render::now() - t0).max(0.0),
                 draws: d.draws,
                 triangles: d.triangles as f64,
@@ -611,67 +611,45 @@ impl Host3d {
                 waiting: d.waiting,
                 too_large: d.too_large,
             };
-            self.uploads = d.waiting as usize;
         } else if self.view.camera().moving() {
             // Nothing draws (no canvas): transitions still end.
             self.view.camera_mut().tick(now);
         }
-        let pose = self.view.camera().pose();
-        if self.moved.1 != Some(pose) {
-            self.moved = (now, Some(pose));
+        // Images when there is nothing more urgent.
+        let idle = !self.making.building() && !self.view.needs_redraw() && self.input.drag.is_none() && !pressed;
+        if idle && self.making.wants_images() && r.textures() {
+            self.making.make_images(&mut self.view, SLICE_MS);
         }
-        if now - self.moved.0 >= REST_MS {
-            self.bake(r);
-        }
-        self.say_details(r);
+        self.stats.waiting = self.uploads.saturating_add(self.making.left(&self.view));
+        self.say(r.textures());
         self.store(s);
     }
 
-    /// Tell how many textures and meshes the finished scene still waits for.
-    fn say_details<R: Renderer>(&mut self, r: &R) {
-        if self.pending.is_some() {
+    /// Tell what is still being made: the scene, then the meshes and images that it waits for.
+    fn say(&mut self, images: bool) {
+        if self.making.building() {
+            let (done, all) = (self.making.shown(), self.making.objects());
+            // The last ones are seen in the next frame: nothing new to tell.
+            if done < all {
+                self.loading.say(self.making.stage(), done, all);
+            }
             return;
         }
-        let left = self.uploads + if r.textures() { self.unbaked } else { 0 };
+        let left = self.uploads.saturating_add(if images { self.making.missed(&self.view) } else { 0 });
         if left == 0 {
             self.details = 0;
             self.loading.done();
             return;
         }
         self.details = self.details.max(left);
-        self.loading.say(p::LoadingStage::Details, self.details - left, self.details);
+        self.loading.say(p::LoadingStage::Details, (self.details - left) as usize, self.details as usize);
     }
 
-    /// Bake the images of one material, when there is nothing more urgent.
-    fn bake<R: Renderer>(&mut self, r: &R) {
-        if !self.textures
-            || !r.textures()
-            || self.pending.is_some()
-            || self.view.needs_redraw()
-            || self.input.drag.is_some()
-            || self.held != 0
-            || self.keys != 0
-        {
-            return;
-        }
-        let missing = self.view.missing_textures();
-        self.textures = missing.len() > 1;
-        self.unbaked = missing.len().saturating_sub(1);
-        let Some(&i) = missing.first() else { return };
-        let Some(m) = self.view.scene().materials.get(i) else { return };
-        let b = bidcad_scene::pattern::bake(m, TEXTURE_PIXELS);
-        let t = Textures3d {
-            width: b.width,
-            height: b.height,
-            color: b.base_color,
-            roughness: b.roughness_metallic.as_chunks::<4>().0.iter().map(|c| c[1]).collect(),
-            normal: b.normal,
-            size: b.size.map(|v| v as f32),
-        };
-        if !self.view.set_textures(i, t) {
-            // Its images are no good: stop asking.
-            log::warn!("The pattern of material {i} could not be used");
-            self.textures = false;
+    /// Finish the scene now: something needs all of it.
+    pub(crate) fn complete(&mut self) {
+        if self.making.building() {
+            self.loading.say(self.making.stage(), self.making.shown(), self.making.objects());
+            self.making.finish(&mut self.view);
         }
     }
 
@@ -693,8 +671,8 @@ impl Host3d {
         }
         let Ok(st) = s.state() else { return false };
         let stale = self.shown.as_ref().is_none_or(|k| k.uid != st.uid || k.revision != st.view3d.revision || !Arc::ptr_eq(&k.doc, &st.doc));
-        self.pending.is_some()
-            || (r.ready() && (self.view.needs_redraw() || (self.textures && r.textures())))
+        (r.ready() && (self.view.needs_redraw() || (self.making.wants_images() && r.textures())))
+            || self.making.building()
             || stale
             || self.view.camera().moving()
             || self.held != 0
@@ -773,7 +751,7 @@ impl Host3d {
             on,
             style,
             walking: self.walking,
-            building: self.pending.is_some(),
+            building: self.making.building(),
             tool: self.tool,
             approximate: r.approximate(),
             level,
@@ -820,13 +798,21 @@ impl Host3d {
             name.clone_from(&c.name);
             scene.settings.camera = c.handle.hex();
         } else if showing(s) {
-            let (transform, fov, ortho) = self.view.camera().to_scene();
+            let camera = self.view.camera();
+            let (transform, fov, ortho) = camera.to_scene();
+            let (across, up) = camera.half_tangents();
             // A handle no object has: 0 is never given out.
-            let c = bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 };
+            let mut c = bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 };
+            narrow(&mut c, q.shape, across / up);
             scene.settings.camera = c.handle.hex();
             scene.cameras.insert(0, c);
         } else if let Some(c) = scene.cameras.iter().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim())) {
             name.clone_from(&c.name);
+        }
+        if !name.is_empty()
+            && let Some(c) = scene.cameras.iter_mut().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim()))
+        {
+            narrow(c, q.shape, SAVED_SHAPE);
         }
         let triangles: f64 = scene.nodes.iter().filter_map(|n| scene.meshes.get(n.mesh as usize)).map(|m| (m.indices.len() / 3) as f64).sum();
         let bytes = bidcad_raytrace::scene_to_bytes(&scene);
@@ -840,6 +826,20 @@ impl Host3d {
             triangles,
         };
         Ok((file, bytes))
+    }
+}
+
+/// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
+const SAVED_SHAPE: f64 = 4.0 / 3.0;
+
+/// Makes a camera see less across for a picture narrower than the view (`shape` and `view`: width over
+/// height), so that the picture is the middle of the view and as tall as it.
+fn narrow(c: &mut bidcad_scene::SceneCamera, shape: Option<f64>, view: f64) {
+    let Some(shape) = shape.filter(|s| s.is_finite() && *s > 0.0) else { return };
+    let k = shape / view;
+    if k.is_finite() && k > 0.0 && k < 1.0 {
+        c.ortho *= k;
+        c.fov = 2.0 * ((c.fov / 2.0).tan() * k).atan();
     }
 }
 

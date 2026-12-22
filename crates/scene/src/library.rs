@@ -156,7 +156,7 @@ static LIBRARY: &[Row] = &[
     Row { clearcoat: 0.15, ..base("leather.brown", [0.38, 0.21, 0.12], 0.42) },
     Row { clearcoat: 0.15, ..base("leather.black", [0.05, 0.05, 0.05], 0.4) },
     // Outdoors
-    Row { color2: [0.13, 0.23, 0.06], pattern: Pattern3d::Grass, pattern_size: [1.0, 1.0], bump: 0.8, ..base("grass", [0.22, 0.34, 0.11], 0.95) },
+    Row { color2: [0.29, 0.40, 0.13], pattern: Pattern3d::Grass, pattern_size: [1.2, 1.2], bump: 0.6, ..base("grass", [0.46, 0.55, 0.23], 0.95) },
     Row { color2: [0.42, 0.4, 0.36], pattern: Pattern3d::Gravel, pattern_size: [0.4, 0.4], bump: 0.8, ..base("gravel", [0.6, 0.57, 0.52], 0.95) },
     Row { color2: [0.16, 0.11, 0.07], pattern: Pattern3d::Gravel, pattern_size: [0.5, 0.5], bump: 0.6, ..base("soil", [0.24, 0.17, 0.11], 1.0) },
     Row { color2: [0.18, 0.18, 0.18], pattern: Pattern3d::Gravel, pattern_size: [0.15, 0.15], bump: 0.3, ..base("asphalt", [0.12, 0.12, 0.125], 0.92) },

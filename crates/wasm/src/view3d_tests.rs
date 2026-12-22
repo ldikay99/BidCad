@@ -1,6 +1,6 @@
 //! The 3D view behind the facade, natively: a drawing of boxes, without a device.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use bidcad_engine::doc::Category3d;
@@ -125,7 +125,7 @@ fn newest_corner(f: &Facade) -> [f64; 3] {
 #[test]
 fn view3d_turns_on_builds_once_and_turns_off() {
     let (mut f, _) = facade();
-    assert_eq!((f.view3d.builds, f.renderer.frames3d), (1, 1));
+    assert_eq!((f.view3d.making.builds, f.renderer.frames3d), (1, 1));
     // Nothing changed: no frame wanted, nothing sent.
     f.frame(1016.0);
     assert!(!f.wants_frame(), "an idle view uses no CPU");
@@ -136,11 +136,11 @@ fn view3d_turns_on_builds_once_and_turns_off() {
     f.frame(1032.0);
     let (camera, delta) = f.after_frame();
     assert!(camera.is_some() && delta.is_none());
-    assert_eq!(f.view3d.builds, 1);
+    assert_eq!(f.view3d.making.builds, 1);
     // A new object does.
     exec(&mut f, "box", json!({"at": [5, 5], "to": [6, 6], "height": 1}));
     f.frame(1048.0);
-    assert_eq!(f.view3d.builds, 2);
+    assert_eq!(f.view3d.making.builds, 2);
     let info = f.after_frame().1.unwrap().view3d.unwrap();
     assert!(info.on && info.objects == 3 && info.metres_per_unit == 1.0, "{info:?}");
     // Back to the plan: the plan's renderer draws again.
@@ -417,7 +417,7 @@ fn view3d_sections_hides_and_refuses_nonsense() {
         (ExtRequest::View3dHide(p::Hidden3d { handles: vec!["zz".into()], ..p::Hidden3d::default() }), ErrorCode::BadParams),
         (ExtRequest::View3dOptions(p::View3dOptions { edge_width: f32::INFINITY, ..options }), ErrorCode::BadParams),
         (ExtRequest::View3dOrbit(p::Orbit3dParams { right: f64::INFINITY, up: 0.0 }), ErrorCode::Protocol),
-        (ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false }), ErrorCode::BadParams),
+        (ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false, shape: None }), ErrorCode::BadParams),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!([1]) }), ErrorCode::BadParams),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!({"format": "dance"}) }), ErrorCode::BadParams),
     ] {
@@ -459,7 +459,7 @@ fn view3d_sends_the_scene_with_the_view_as_its_camera() {
     assert!((c.transform.m[0][3] - eye.x).abs() < 1e-9 && (c.transform.m[2][3] - eye.z).abs() < 1e-9);
     let hidden = p::Hidden3d { categories: vec!["generic".into(), "structure".into()], ..p::Hidden3d::default() };
     status(&mut f, ExtRequest::View3dHide(hidden));
-    let less = f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true }), None).bytes.unwrap();
+    let less = f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true, shape: None }), None).bytes.unwrap();
     assert!(less.len() < bytes.len());
 }
 
@@ -768,7 +768,11 @@ fn heard(f: &mut Facade) -> Rc<RefCell<Vec<Option<p::Loading>>>> {
     list
 }
 
-/// A table, a tower, a wall, 50 boxes and 50 trees, turned on in 3D but not drawn yet.
+thread_local! {
+    static TIME: Cell<f64> = const { Cell::new(1.0) };
+}
+
+/// A table, a tower, a wall, 50 different boxes and 50 equal trees, turned on in 3D but not drawn yet.
 fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
     let (mut f, _) = facade();
     exec(&mut f, "view3d", json!({"on": false}));
@@ -776,8 +780,15 @@ fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
     exec(&mut f, "wall", json!({"points": [[0, -5], [60, -5]], "thickness": 0.2, "height": 2.7}));
     for i in 0..50 {
         exec(&mut f, "component", json!({"id": "tree", "at": [i * 4, 20]}));
-        exec(&mut f, "box", json!({"at": [i, 10], "to": [f64::from(i) + 0.5, 10.5], "height": 0.5}));
+        exec(&mut f, "box", json!({"at": [i, 10], "to": [f64::from(i) + 0.5, 10.5], "height": 0.5 + f64::from(i) * 0.01}));
     }
+    // Every object takes a while.
+    f.view3d.making.clock = || {
+        TIME.with(|t| {
+            t.set(t.get() + 5.0);
+            t.get()
+        })
+    };
     let list = heard(&mut f);
     exec(&mut f, "view3d", json!({"on": true}));
     (f, list)
@@ -786,25 +797,27 @@ fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
 #[test]
 fn view3d_large_scenes_arrive_in_parts_and_say_so() {
     let (mut f, list) = grove();
-    f.frame(2000.0);
-    let first = list.borrow()[0].expect("said before the work");
-    assert_eq!((first.stage, first.done, first.total), (p::LoadingStage::Scene, 2, 103));
     let has = |f: &Facade, c: Category3d| f.view3d.view.scene().nodes.iter().any(|n| n.category == c);
-    assert!(has(&f, Category3d::Wall) && !has(&f, Category3d::Vegetation), "the walls are there first");
-    let (_, d) = f.after_frame();
-    assert!(d.unwrap().view3d.unwrap().building && f.wants_frame());
     let mut frames = 0;
-    while f.view3d.pending.is_some() {
-        frames += 1;
-        // Trees come two at a time while nobody knows how long one takes.
-        assert!(frames < 40);
+    let mut walls_first = false;
+    while frames == 0 || f.view3d.making.building() {
         f.frame(2000.0 + f64::from(frames) * 16.0);
+        frames += 1;
+        assert!(frames < 200);
+        walls_first |= has(&f, Category3d::Wall) && f.view3d.making.stage() == p::LoadingStage::Scene;
+        if frames == 1 {
+            let first = list.borrow()[0].expect("said when it starts");
+            assert!(first.stage == p::LoadingStage::Scene && first.done < 10 && first.total > 50, "{first:?}");
+            let (_, d) = f.after_frame();
+            assert!(d.unwrap().view3d.unwrap().building && f.wants_frame());
+        }
     }
+    assert!(walls_first && frames > 5, "{frames}");
     f.frame(3000.0);
     let said = list.borrow().clone();
     assert!(said.iter().flatten().any(|l| l.stage == p::LoadingStage::Plants && l.done > 0), "{said:?}");
-    let boxes_end = said.iter().flatten().find(|l| l.stage == p::LoadingStage::Plants).unwrap().done;
-    assert_eq!(boxes_end, 53, "the trees begin when all the rest is there");
+    let stages: Vec<_> = said.iter().flatten().map(|l| l.stage as u8).collect();
+    assert!(stages.is_sorted(), "the trees begin when all the rest is there: {said:?}");
     assert_eq!(said.last(), Some(&None), "and then nothing");
     // In parts or at once: the same scene.
     let whole = bidcad_scene::build(f.session.doc().unwrap(), &bidcad_scene::BuildOptions::default());
@@ -822,7 +835,7 @@ fn view3d_parts_end_when_the_plan_is_shown_and_when_all_is_needed() {
     assert_eq!(list.borrow().last(), Some(&None), "nobody waits for a view that is not shown");
     exec(&mut f, "view3d", json!({"on": true}));
     f.frame(2032.0);
-    assert!(f.view3d.pending.is_some());
+    assert!(f.view3d.making.building());
     // Edits go on meanwhile, and what is shown stays.
     let shown = f.view3d.view.scene().nodes.len();
     exec(&mut f, "box", json!({"at": [0, 30], "to": [1, 31], "height": 1}));
@@ -830,7 +843,7 @@ fn view3d_parts_end_when_the_plan_is_shown_and_when_all_is_needed() {
     assert!(f.view3d.view.scene().nodes.len() >= shown);
     // A picture is made of all of it.
     let (file, _) = f.view3d.scene_for_render(&f.session, &p::Scene3dParams::default()).unwrap();
-    assert!(f.view3d.pending.is_none() && file.triangles > 104.0 * 12.0, "{}", file.triangles);
+    assert!(!f.view3d.making.building() && file.triangles > 104.0 * 12.0, "{}", file.triangles);
 }
 
 #[test]
@@ -855,4 +868,49 @@ fn files_and_models_say_what_they_wait_for() {
     f.handle(4, Request::CmdStart(p::CmdStartParams { name: "import3d".into() }), None);
     f.handle(5, Request::CmdInput(p::CmdInputParams { input: p::Input::Text("/none.glb".into()) }), None);
     assert_eq!(stages(&list), [Some(L::Importing), None], "the file named to a running command");
+}
+
+#[test]
+fn a_vertical_picture_is_the_middle_of_the_view() {
+    let camera = |fov: f64, ortho: f64| bidcad_scene::SceneCamera {
+        name: String::new(),
+        handle: bidcad_engine::doc::Handle(0),
+        transform: bidcad_engine::geom::Mat4::IDENTITY,
+        fov,
+        ortho,
+        exposure: 1.0,
+    };
+    let view = 16.0 / 9.0;
+    let seen = |shape: Option<f64>| {
+        let mut c = camera(1.2, 8.0);
+        super::narrow(&mut c, shape, view);
+        ((c.fov / 2.0).tan(), c.ortho)
+    };
+    let (across, wide) = seen(None);
+    for (shape, k) in [(9.0 / 16.0, 81.0 / 256.0), (1.0, 9.0 / 16.0), (view, 1.0), (21.0 / 9.0, 1.0)] {
+        let (a, w) = seen(Some(shape));
+        assert!((a - across * k).abs() < 1e-12 && (w - wide * k).abs() < 1e-12, "{shape}");
+        // As tall as the view, or less for a wide one.
+        assert!(a / shape <= across / view + 1e-12);
+    }
+    for broken in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(seen(Some(broken)), (across, wide));
+    }
+}
+
+#[test]
+fn view3d_renders_reuse_the_scene_of_the_view() {
+    let (mut f, _) = facade();
+    let render = |f: &mut Facade| f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams::default()), None).bytes.unwrap();
+    let first = render(&mut f);
+    assert_eq!(render(&mut f), first);
+    assert_eq!(f.view3d.making.builds, 1, "nothing changed: nothing is made again");
+    // A scene that is half made is finished first: a render shows everything.
+    exec(&mut f, "box", json!({"at": [5, 5], "to": [6, 6], "height": 1}));
+    let doc = std::sync::Arc::clone(&f.session.state().unwrap().doc);
+    f.view3d.making.start(&mut f.view3d.view, &doc, true);
+    assert!(f.view3d.making.building() && f.view3d.making.objects() == 1);
+    let whole = bidcad_raytrace::scene_from_bytes(&render(&mut f)).unwrap();
+    assert_eq!(whole.nodes.len(), 3);
+    assert!(!f.view3d.making.building());
 }

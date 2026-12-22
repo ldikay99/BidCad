@@ -2,6 +2,9 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
 use serde::{Deserialize, Serialize};
 
+/// Squares whose sum lies in here lost nothing to the smallest numbers and did not overflow.
+const SQUARES: std::ops::RangeInclusive<f64> = 1e-280..=1e280;
+
 /// A 2D point or vector in drawing units.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Vec2 {
@@ -32,7 +35,9 @@ impl Vec2 {
         self.x * o.y - self.y * o.x
     }
     pub fn len(self) -> f64 {
-        self.x.hypot(self.y)
+        // `hypot` is a slow library function in the browser, and only extreme numbers need it.
+        let s = self.len2();
+        if SQUARES.contains(&s) { s.sqrt() } else { self.x.hypot(self.y) }
     }
     pub fn len2(self) -> f64 {
         self.dot(self)
@@ -164,8 +169,9 @@ impl Vec3 {
         Vec3::new(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
     }
     pub fn len(self) -> f64 {
-        // Avoid overflowing the squared components of large finite vectors.
-        self.x.hypot(self.y).hypot(self.z)
+        // As in 2D: squares of large finite vectors overflow, those of tiny ones vanish.
+        let s = self.dot(self);
+        if SQUARES.contains(&s) { s.sqrt() } else { self.x.hypot(self.y).hypot(self.z) }
     }
     pub fn normalized(self) -> Vec3 {
         let l = self.len();
@@ -236,5 +242,50 @@ mod tests {
         assert!((unit.x - 0.6).abs() < 1e-12);
         assert!((unit.y - 0.8).abs() < 1e-12);
         assert!((unit.len() - 1.0).abs() < 1e-12);
+    }
+    /// Lengths agree with `hypot` to the last few bits over the whole range of numbers.
+    #[test]
+    fn len_matches_hypot() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let same = |a: f64, b: f64| a == b || (a - b).abs() <= b.abs() * 4.0 * f64::EPSILON;
+        for i in 0..200_000 {
+            // Exponents near each other, over the ordinary range, and over all of it.
+            let span = [2, 40, 1070][i % 3];
+            let mut number = || {
+                let m = 1.0 + (next() >> 12) as f64 / (1u64 << 52) as f64;
+                let e = (next() % (2 * span + 1)) as i32 - span as i32;
+                let v = m * 2f64.powi(e.clamp(-1022, 1022)) * 2f64.powi(e - e.clamp(-1022, 1022));
+                if next().is_multiple_of(2) { v } else { -v }
+            };
+            let v = Vec3::new(number(), number(), number());
+            let (flat, deep) = (v.x.hypot(v.y), v.x.hypot(v.y).hypot(v.z));
+            // Among the smallest numbers a unit of the last place is a large part.
+            let tiny = f64::from_bits(4);
+            assert!(same(v.xy().len(), flat) || flat < 1e-300 && (v.xy().len() - flat).abs() <= tiny, "{v:?}");
+            assert!(same(v.len(), deep) || deep < 1e-300 && (v.len() - deep).abs() <= tiny, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn len_of_special_numbers() {
+        assert_eq!((Vec2::ZERO.len(), Vec3::ZERO.len(), Vec2::new(-0.0, 0.0).len()), (0.0, 0.0, 0.0));
+        for v in [f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!((Vec2::new(v, 1.0).len(), Vec3::new(0.0, v, 1e300).len()), (f64::INFINITY, f64::INFINITY));
+        }
+        assert!(Vec2::new(f64::NAN, 1.0).len().is_nan() && Vec3::new(1.0, 2.0, f64::NAN).len().is_nan());
+        let least = f64::from_bits(1);
+        assert_eq!((Vec2::new(least, 0.0).len(), Vec3::new(0.0, 0.0, -least).len()), (least, least));
+        assert_eq!((Vec2::new(3.0, 4.0).len(), Vec3::new(2.0, 3.0, 6.0).len()), (5.0, 7.0));
+        for k in [1e-200, 1e-141, 1e-139, 1e139, 1e141, 1e200] {
+            assert!(
+                (Vec2::new(3.0 * k, 4.0 * k).len() / k - 5.0).abs() < 1e-14 && (Vec3::new(2.0 * k, 3.0 * k, 6.0 * k).len() / k - 7.0).abs() < 1e-14
+            );
+        }
     }
 }

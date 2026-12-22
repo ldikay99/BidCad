@@ -12,4 +12,9 @@ camera?: string | null,
 /**
  * Leave out what the 3D view hides.
  */
-hidden: boolean, };
+hidden: boolean, 
+/**
+ * The picture's width over its height. One narrower than the view then holds the middle of the view,
+ * as tall as it; without this every picture is as wide as the view.
+ */
+shape?: number | null, };

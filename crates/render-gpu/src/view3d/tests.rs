@@ -247,6 +247,15 @@ fn poses() -> Vec<Pose3d> {
 }
 
 #[test]
+fn a_pool_shows_its_water_and_a_window_stays_clear() {
+    let clear = Material3d { transmission: 0.9, opacity: 1.0, pattern: Pattern3d::None, ..Material3d::default() };
+    let water = Material3d { pattern: Pattern3d::Water, ..clear.clone() };
+    assert!(super::coverage(&clear) < 0.3 && super::coverage(&water) > 0.7);
+    // Broken numbers in a file never reach the card.
+    assert!(super::coverage(&Material3d { opacity: f32::NAN, transmission: f32::INFINITY, ..water }).is_finite());
+}
+
+#[test]
 fn view3d_rays_and_projection_are_inverse() {
     for (w, h) in [(800.0, 600.0), (400.0, 900.0)] {
         for p in poses() {
@@ -636,7 +645,7 @@ fn view3d_moving_a_node_uploads_no_mesh() {
     let mut view = View3d::new();
     view.set_scene(Arc::clone(&first));
     let mut store: MeshStore<usize> = MeshStore::new();
-    let mut sync = |v: &View3d, budget| store.sync(v.meshes.iter().map(|m| &m.data), budget, |m| (Some(m.indices.len()), 100));
+    let mut sync = |v: &View3d, budget: u64| store.sync(v.meshes.iter().map(|m| &m.data), |b| b < budget, |m| (Some(m.indices.len()), 100));
     assert_eq!(sync(&view, u64::MAX), (9, 900, 0, 0));
     let gen0 = (view.nodes_gen, view.meshes.len());
     let mut moved = (*first).clone();
@@ -655,7 +664,7 @@ fn view3d_moving_a_node_uploads_no_mesh() {
     let mut store: MeshStore<usize> = MeshStore::new();
     let mut waits = Vec::new();
     for _ in 0..4 {
-        waits.push(store.sync(view.meshes.iter().map(|m| &m.data), 250, |_| (Some(1), 100)).2);
+        waits.push(store.sync(view.meshes.iter().map(|m| &m.data), |b| b < 250, |_| (Some(1), 100)).2);
     }
     assert_eq!(waits, [5, 2, 0, 0]);
 }
@@ -749,6 +758,39 @@ fn view3d_textures_are_asked_for_once() {
     assert!(!view.set_textures(1, Textures3d { width: 2, height: 2, color: vec![1; 15], ..Textures3d::default() }));
     assert!(view.set_textures(1, Textures3d { width: 2, height: 2, color: vec![1; 16], size: [1.0, 1.0], ..Textures3d::default() }));
     assert!(view.missing_textures().is_empty());
+}
+
+#[test]
+fn view3d_patterns_come_with_the_detail_they_show() {
+    let pattern = |size| Material3d { pattern: Pattern3d::Tiles, pattern_size: [size; 2], ..Material3d::default() };
+    let mut s = scene_of(
+        vec![unit_cube(), boxes(&[(Vec3::ZERO, v(1.0, 1.0, 1.0), 1)]), boxes(&[(Vec3::ZERO, v(1.0, 1.0, 1.0), 3)])],
+        vec![
+            node(0, 1, "a", Category3d::Generic, Mat4::IDENTITY),
+            node(1, 2, "a", Category3d::Generic, at(v(30.0, 0.0, 0.0), 0.0, v(9.0, 9.0, 9.0))),
+            node(2, 3, "a", Category3d::Generic, at(v(0.0, 500.0, 0.0), 0.0, v(1.0, 1.0, 1.0))),
+        ],
+    );
+    // The first and the last are one pattern; the plain one needs no images.
+    s.materials = vec![pattern(0.3), pattern(0.2), Material3d::default(), pattern(0.3)];
+    let mut view = view_of(s, 800.0, 600.0);
+    let mut look = |distance: f64| {
+        let pose = view.camera().pose();
+        view.camera_mut().set_pose(Pose3d { target: v(0.5, 0.5, 0.5), distance, parallel: false, ..pose });
+        view.pattern_uses()
+    };
+    let (near, far) = (look(3.0), look(100.0));
+    assert_eq!(near.len(), 2);
+    let of = |l: &[PatternUse], m: usize| *l.iter().find(|u| u.material == m).unwrap();
+    assert_eq!((near[0].material, near[0].side), (0, 0), "the largest first");
+    assert!(of(&far, 1).pixels > of(&far, 0).pixels);
+    // About as many pixels per metre as the camera shows at the near side of the cube.
+    let expected = 1.0 / view.camera().pixel_size(100.0);
+    assert!((of(&far, 0).density / expected - 1.0).abs() < 0.03, "{far:?} {expected}");
+    assert!(of(&near, 0).density > expected * 30.0);
+    // Images that are there tell their size.
+    assert!(view.set_textures(3, Textures3d { width: 2, height: 2, color: vec![1; 16], size: [1.0, 1.0], ..Textures3d::default() }));
+    assert_eq!(of(&view.pattern_uses(), 0).side, 2);
 }
 
 #[test]

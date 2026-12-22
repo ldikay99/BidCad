@@ -9,7 +9,8 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 
 use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
-use super::{BuildOptions, Cache, Key, Made, corners, even_scale, mat, metres_per_unit, moved_bounds, overrides, tidy};
+use super::steps::{self, Later};
+use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, tidy};
 use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, library};
 
 /// Most objects of a scene, copies in block references included.
@@ -27,14 +28,15 @@ struct Walk<'a> {
     tol: f64,
     cache: &'a mut Cache,
     out: Scene,
-    /// Numbers of the meshes in the scene, and the boxes around them, by address.
+    /// Numbers of the meshes in the scene, by address.
     meshes: HashMap<usize, u32>,
-    boxes: HashMap<usize, [Vec3; 8]>,
     materials: BTreeMap<String, u32>,
     colors: BTreeMap<[u8; 3], u32>,
     contexts: BTreeMap<(String, u64), Arc<Context>>,
     said: BTreeSet<(Handle, String)>,
     copies: usize,
+    /// Objects the cache does not have are not evaluated now but listed here.
+    later: Option<Later<'a>>,
 }
 
 /// The place of a container in the drawing.
@@ -50,7 +52,8 @@ struct Place {
     depth: usize,
 }
 
-pub(super) fn scene(d: &Drawing, options: &BuildOptions, cache: &mut Cache) -> Scene {
+/// With `later`, only what the cache has is in the scene; it comes back with what was missing.
+pub(super) fn scene<'a>(d: &'a Drawing, options: &'a BuildOptions, cache: &'a mut Cache, later: Option<Later<'a>>) -> (Scene, Option<Later<'a>>) {
     let mut w = Walk {
         d,
         options,
@@ -58,17 +61,17 @@ pub(super) fn scene(d: &Drawing, options: &BuildOptions, cache: &mut Cache) -> S
         cache,
         out: Scene { settings: d.scene3d.clone(), ..Scene::default() },
         meshes: HashMap::new(),
-        boxes: HashMap::new(),
         materials: BTreeMap::new(),
         colors: BTreeMap::new(),
         contexts: BTreeMap::new(),
         said: BTreeSet::new(),
         copies: 0,
+        later,
     };
     let top = Place { at: Mat4::IDENTITY, handle: None, layer: None, color: Color::Index(7), depth: 0 };
     let context = w.context("", &d.model, &top.at);
     w.container(&d.model, &top, &context);
-    w.out
+    (w.out, w.later)
 }
 
 /// The transform of a block reference: contents to container, drawing units.
@@ -254,6 +257,9 @@ impl Walk<'_> {
             alone = Around::default();
             &alone
         };
+        if self.later.is_some() && !self.cache.has(&key) {
+            return self.wait(key, context, m, Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: p.world });
+        }
         let made = match self.cache.made(key.clone(), context).map(|e| e.made.clone()) {
             Some(Ok(m)) => m,
             Some(Err(e)) => return self.problem(handle, format!("{name}: {e}")),
@@ -285,20 +291,40 @@ impl Walk<'_> {
         self.node(Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: p.world }, mesh, &made);
     }
 
+    /// An object that is not evaluated yet, `n` with its place: a box may stand for it.
+    fn wait(&mut self, key: Key, around: &Around, m: &Model3d, n: Node) {
+        let size = steps::size(&m.shape, key.k).filter(|_| key.warp.is_none());
+        let about = size.and_then(|s| steps::about(s, &n.transform));
+        if let (Some(size), Some((bounds, _))) = (size, about) {
+            // The camera, the ground and the sun do not move when the object comes.
+            steps::grow(&mut self.out.bounds, bounds);
+            if steps::boxy(m) {
+                let mesh = self.cache.boxed(size);
+                self.place(n, mesh);
+            }
+        }
+        if let Some(l) = &mut self.later {
+            l.add(key, around, m, about.map(|a| a.1));
+        }
+    }
+
     fn node(&mut self, mut n: Node, mesh: Arc<SceneMesh>, made: &Made) {
         n.transform = n.transform.mul(&mat::translate(made.baked.origin));
         // Only what stands out of the scene so far changes its bounds: the box around the object
         // tells without a look at every point.
-        let corners = self.boxes.entry(Arc::as_ptr(&mesh).addr()).or_insert_with(|| corners(&mesh.positions));
         let within = self.out.bounds.is_some_and(|(lo, hi)| {
-            corners
+            made.corners
                 .iter()
                 .map(|p| n.transform.apply(*p))
                 .all(|p| p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z)
         });
-        if !within && let Some(b) = moved_bounds(&mesh.positions, &n.transform) {
-            self.out.bounds = Some(self.out.bounds.map_or(b, |a| super::body::join(a, b)));
+        if !within && let Some(b) = self.cache.reach(made, &n.transform) {
+            steps::grow(&mut self.out.bounds, b);
         }
+        self.place(n, mesh);
+    }
+
+    fn place(&mut self, mut n: Node, mesh: Arc<SceneMesh>) {
         let list = &mut self.out.meshes;
         n.mesh = *self.meshes.entry(Arc::as_ptr(&mesh).addr()).or_insert_with(|| {
             list.push(mesh);
@@ -359,7 +385,8 @@ impl Walk<'_> {
         }
         match library::material(self.d, name) {
             Some(m) => {
-                let i = self.add(m);
+                let number = self.later.is_some().then(|| self.cache.numbers.name(name));
+                let i = self.add(m, number);
                 self.materials.insert(name.to_owned(), i);
                 i
             }
@@ -370,9 +397,17 @@ impl Walk<'_> {
         }
     }
 
-    fn add(&mut self, m: Material3d) -> u32 {
-        self.out.materials.push(m);
-        self.out.materials.len() as u32 - 1
+    /// `number`: the place it has had in the scenes before.
+    fn add(&mut self, m: Material3d, number: Option<u32>) -> u32 {
+        let list = &mut self.out.materials;
+        let i = number.unwrap_or(list.len() as u32);
+        if list.len() <= i as usize {
+            list.resize(i as usize + 1, Material3d { name: String::new(), ..Material3d::default() });
+        }
+        if let Some(place) = list.get_mut(i as usize) {
+            *place = m;
+        }
+        i
     }
 
     /// A plain material of an object's drawing colour.
@@ -382,7 +417,8 @@ impl Walk<'_> {
             return *i;
         }
         let color = if key == [255; 3] { WHITE } else { key.map(|v| f32::from(v) / 255.0 * 0.9) };
-        let i = self.add(Material3d { name: format!("Colour {}", c.hex()), color, ..Material3d::default() });
+        let number = self.later.is_some().then(|| self.cache.numbers.color(key));
+        let i = self.add(Material3d { name: format!("Colour {}", c.hex()), color, ..Material3d::default() }, number);
         self.colors.insert(key, i);
         i
     }

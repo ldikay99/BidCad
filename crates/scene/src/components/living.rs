@@ -19,6 +19,8 @@ pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
         "console" => console(a, k),
         "tv.unit" => media_unit(a, k),
         "bookcase" => bookcase(a, k),
+        "bench" => bench(a, k),
+        "divider" => divider(a, k),
         "fireplace" => fireplace(a, k),
         _ => piano(a, k),
     }
@@ -106,6 +108,32 @@ fn armchair(a: &Args, k: &mut Kit) {
     k.mat_soft("cushions", "fabric.cream");
     let s = 0.4f64.min(w * 0.5).min(h * 0.5);
     pillow(k, (0.0, t + s * 0.36, seat - 0.015), (s, s * 0.7, s * 0.3), 20.0, 3.0);
+}
+
+/// Long seat without a back: a leather cushion on a wooden frame.
+fn bench(a: &Args, k: &mut Kit) {
+    let (w, d, h) = (a.w, a.d, a.h);
+    let (hw, r) = (w * 0.5, 0.018f64.min(w * 0.03).min(d * 0.06));
+    let low = h * 0.72;
+    k.mat("frame", "wood.walnut");
+    legs(k, mid(0.0, w - r * 5.0), [r * 2.5, d - r * 2.5], low + 0.002, r, 0.0);
+    k.block([-hw + r, hw - r], [r, d - r], [low - h * 0.08, low], 0.004);
+    k.mat_soft("seat", "leather.brown");
+    k.soft([-hw, hw], [0.0, d], [low, h], (h * 0.09).min(d * 0.2), 0.004);
+}
+
+/// Upright battens between a rail on the floor and one at the top.
+fn divider(a: &Args, k: &mut Kit) {
+    let (w, d, h) = (a.w, a.d, a.h);
+    let (hw, rail) = (w * 0.5, 0.05f64.min(h * 0.05));
+    k.mat("frame", "wood.oak");
+    k.block([-hw, hw], [0.0, d], [0.0, rail], 0.002);
+    k.block([-hw, hw], [0.0, d], [h - rail, h], 0.002);
+    let (slats, pitch) = split([-hw, hw], count(w, 0.085, 2, 200));
+    k.mat("slats", "wood.oak");
+    for x in slats {
+        k.block(mid(x, pitch * 0.42), [d * 0.08, d * 0.92], [rail, h - rail], 0.002);
+    }
 }
 
 /// Easy chair with an open wooden frame and two leather cushions.

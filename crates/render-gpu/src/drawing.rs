@@ -34,6 +34,7 @@ use bidcad_engine::doc::color::Rgb;
 use bidcad_engine::doc::{Drawing, Entity, Handle, Space};
 use bidcad_engine::geom::{Bounds2, Vec2};
 use bidcad_engine::render::{DisplayList, Kind, LayerChange, LayerDeps, Options, Sheet, SpaceBuild};
+use bidcad_scene::SymbolLater;
 
 use crate::mesh::{self, MeshData};
 
@@ -59,6 +60,8 @@ pub struct Part {
     pub viewports: usize,
     /// Block expansions the parts before it had spent when it was built.
     pub expanded_at: usize,
+    /// Symbols of 3D objects it shows as outlines until they are made.
+    pub later: Vec<SymbolLater>,
     index: OnceLock<HashMap<Handle, Vec<usize>>>,
     /// The layers and blocks its chunk reads (per-layer invalidation), found on first need.
     deps: OnceLock<LayerDeps>,
@@ -66,10 +69,11 @@ pub struct Part {
 
 impl Part {
     /// Build chunk `key` holding `ents`; `expanded` and `viewports` count what the parts before
-    /// it used (see [`SpaceBuild::part`]).
-    pub fn build(sb: &SpaceBuild, key: usize, ents: &[Arc<Entity>], expanded: usize, viewports: usize, serial: u64) -> Part {
-        let list = sb.part(ents, expanded, viewports);
-        Part::of_list(key, list, ents, bidcad_engine::render::viewports_in(ents), expanded, serial)
+    /// it used (see [`SpaceBuild::part`]). `outlines`: symbols that take time come later.
+    pub fn build(sb: &SpaceBuild, key: usize, ents: &[Arc<Entity>], expanded: usize, viewports: usize, serial: u64, outlines: bool) -> Part {
+        let list = || sb.part(ents, expanded, viewports);
+        let (list, later) = if outlines { bidcad_scene::outlines_first(list) } else { (list(), Vec::new()) };
+        Part { later, ..Part::of_list(key, list, ents, bidcad_engine::render::viewports_in(ents), expanded, serial) }
     }
 
     /// The part of chunk `key` holding `ents` whose list is `list`.
@@ -87,6 +91,7 @@ impl Part {
             handles: ents.iter().map(|e| e.handle).collect::<Vec<_>>().into(),
             viewports,
             expanded_at,
+            later: Vec::new(),
             index: OnceLock::new(),
             deps: OnceLock::new(),
         }
@@ -180,7 +185,7 @@ impl ListSet {
         let (mut expanded, mut viewports) = (0usize, 0usize);
         let mut parts = Vec::new();
         for (k, ents) in chunks(&src.doc, &key.space) {
-            let p = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial));
+            let p = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial), false);
             expanded = expanded.saturating_add(p.list.expanded);
             viewports = viewports.saturating_add(p.viewports);
             parts.push(Arc::new(p));
@@ -221,8 +226,8 @@ impl ListSet {
 
     /// Bring the set up to `src` (same space, same context but for what `stale` says): parts of
     /// unchanged chunks are kept unless `stale` (given the part and its chunk) says otherwise,
-    /// the others built now. Returns the parts built.
-    pub fn update(&mut self, src: Source, serial: &mut u64, stale: &dyn Fn(&Part, &[Arc<Entity>]) -> bool) -> usize {
+    /// the others built now (`outlines` as in [`Part::build`]). Returns the parts built.
+    pub fn update(&mut self, src: Source, serial: &mut u64, outlines: bool, stale: &dyn Fn(&Part, &[Arc<Entity>]) -> bool) -> usize {
         let old: HashMap<usize, Arc<Part>> = self.parts.iter().map(|p| (p.key, Arc::clone(p))).collect();
         let sb = SpaceBuild::new(&src.doc, &self.key.space, &self.opts);
         let (mut expanded, mut viewports, mut built) = (0usize, 0usize, 0usize);
@@ -232,7 +237,7 @@ impl ListSet {
                 Some(p) => Arc::clone(p),
                 None => {
                     built += 1;
-                    Arc::new(Part::build(&sb, k, ents, expanded, viewports, next_serial(serial)))
+                    Arc::new(Part::build(&sb, k, ents, expanded, viewports, next_serial(serial), outlines))
                 }
             };
             expanded = expanded.saturating_add(p.list.expanded);
@@ -248,6 +253,17 @@ impl ListSet {
         self.doc = src.doc;
         self.fonts = src.fonts;
         built
+    }
+
+    /// Symbols that its parts show as outlines.
+    pub fn later(&self) -> Vec<SymbolLater> {
+        self.parts.iter().flat_map(|p| &p.later).cloned().collect()
+    }
+
+    /// Build the parts again that show outlines, with the symbols made since. Returns how many.
+    pub fn refine(&mut self, serial: &mut u64, outlines: bool) -> usize {
+        let src = Source { uid: self.uid, revision: self.revision, doc: Arc::clone(&self.doc), fonts: self.fonts };
+        self.update(src, serial, outlines, &|p, _| !p.later.is_empty())
     }
 
     /// The chunks of `doc` (a later revision of this set's drawing) whose parts a change of
@@ -455,8 +471,8 @@ impl Pending {
         self.order.iter().filter_map(|&i| self.pieces.get(i)).find_map(|r| r.clone().find(|&c| self.built.get(c).is_some_and(Option::is_none)))
     }
 
-    /// Build the next part. False when there was none left.
-    pub fn build_next(&mut self, serial: &mut u64) -> bool {
+    /// Build the next part (`outlines` as in [`Part::build`]). False when there was none left.
+    pub fn build_next(&mut self, serial: &mut u64, outlines: bool) -> bool {
         let Some(i) = self.next_chunk() else { return self.revalidate() };
         let chunks = chunks(&self.set.doc, &self.set.key.space);
         let (Some(&(k, ents)), Some(&key)) = (chunks.get(i), self.chunks.get(i)) else { return false };
@@ -470,7 +486,7 @@ impl Pending {
         let expanded = self.built.iter().take(i).flatten().fold(0usize, |n, p| n.saturating_add(p.list.expanded));
         let viewports = self.viewports.iter().take(i).fold(0usize, |n, v| n.saturating_add(*v));
         let sb = SpaceBuild::new(&self.set.doc, &self.set.key.space, &self.set.opts);
-        let part = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial));
+        let part = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial), outlines);
         if let Some(slot) = self.built.get_mut(i) {
             *slot = Some(Arc::new(part));
         }

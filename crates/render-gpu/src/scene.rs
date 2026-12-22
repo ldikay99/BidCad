@@ -25,6 +25,7 @@ use bidcad_engine::geom::{Bounds2, Vec2};
 use bidcad_engine::render::clip::PolyClip;
 use bidcad_engine::render::{ContextChange, DisplayList, Options, SpaceBuild, ViewportBuild, context_change};
 use bidcad_engine::{DocState, Drag, Session};
+use bidcad_scene::SymbolLater;
 
 use crate::drawing::{self, BuildKey, DrawingPieces, Fallback, HandleIndex, ListSet, Part, Pending, Source};
 use crate::mesh::{self, MeshData};
@@ -102,6 +103,10 @@ pub const SLICE_MS: f64 = 8.0;
 /// as a whole takes little longer than in one go (fewer frames, each with its own wait for the
 /// display). Below the 50 ms a task may take without delaying input noticeably.
 pub const OPEN_SLICE_MS: f64 = 40.0;
+/// How long into a frame it works on the symbols of 3D objects, and between two pictures of
+/// those that are ready, ms.
+const SYMBOLS_MS: f64 = 14.0;
+const SYMBOLS_SHOW_MS: f64 = 300.0;
 /// A vertex origin farther from the view centre than this many view heights is replaced (the
 /// f32 positions around the view lose precision): by a rebuild once the view rests, and beyond
 /// [`ORIGIN_HARD`] at once.
@@ -285,6 +290,9 @@ pub struct Scene {
     costs: (f64, f64),
     /// The drawing layer: its pieces and the order they are drawn in.
     pub drawing: DrawingPieces,
+    /// Symbols of the shown list that are still outlines, and the list they are of.
+    symbols: (Vec<SymbolLater>, u64),
+    symbols_shown: f64,
     vp: VpContent,
     /// The paper view on the previous frame and when it last changed.
     last_view: Option<(Vec2, f64)>,
@@ -346,6 +354,8 @@ impl Scene {
             shown_layout: Vec::new(),
             gc: false,
             build_now: false,
+            symbols: (Vec::new(), 0),
+            symbols_shown: 0.0,
             costs: (0.0, 0.0),
             drawing: DrawingPieces::default(),
             vp: VpContent::default(),
@@ -545,6 +555,7 @@ impl Scene {
         self.clear = if sheet.is_some() { self.theme.paper_surround } else { self.theme.background };
         let lwdisplay = session.settings.lwdisplay;
         self.advance_building(bg, lwdisplay, clock, t0);
+        self.make_symbols(clock, t0);
         self.ensure_pieces(bg, lwdisplay, clock);
 
         // The drawing: the shown list, or what a progressive build draws so far.
@@ -759,7 +770,7 @@ impl Scene {
                     set.revision = st.revision;
                 } else {
                     let t = clock();
-                    let built = set.update(source(fonts), &mut self.serial, &|p, _| stale.contains(&p.key));
+                    let built = set.update(source(fonts), &mut self.serial, clock() > 0.0, &|p, _| stale.contains(&p.key));
                     self.stats.build_ms = clock() - t;
                     self.stats.part_builds += built as u64;
                     self.stats.list_builds += 1;
@@ -872,7 +883,7 @@ impl Scene {
                 break;
             }
             let tb = clock();
-            if !p.build_next(&mut self.serial) {
+            if !p.build_next(&mut self.serial, clock() > 0.0) {
                 break;
             }
             self.costs.0 = learn(self.costs.0, clock() - tb);
@@ -902,6 +913,44 @@ impl Scene {
                 self.install(set);
             }
         }
+    }
+
+    /// Symbols of 3D objects that take time to work out show as outlines first: work on them for a
+    /// moment, and draw those that are ready now and then. (A host without a clock draws them at
+    /// once.)
+    fn make_symbols(&mut self, clock: &dyn Fn() -> f64, t0: f64) {
+        if self.progressive() {
+            return;
+        }
+        let Some(set) = self.shown.as_mut() else { return };
+        if self.symbols.1 != self.list_gen {
+            self.symbols = (set.later(), self.list_gen);
+        }
+        if self.symbols.0.is_empty() {
+            return;
+        }
+        while let Some(s) = self.symbols.0.last() {
+            if s.step() {
+                self.symbols.0.pop();
+            }
+            if clock() - t0 >= SYMBOLS_MS {
+                break;
+            }
+        }
+        let (now, done) = (clock(), self.symbols.0.is_empty());
+        if !done && now - self.symbols_shown < SYMBOLS_SHOW_MS {
+            self.again = true;
+            return;
+        }
+        self.symbols_shown = now;
+        // The last time without outlines, whatever became of the symbols.
+        let built = set.refine(&mut self.serial, !done);
+        self.stats.part_builds += built as u64;
+        self.stats.list_builds += 1;
+        self.stats.prims = set.prims() as u64;
+        self.stats.verts = set.verts() as u64;
+        self.list_gen = self.list_gen.wrapping_add(1);
+        self.again |= !done;
     }
 
     /// Make sure every piece of the shown list is meshed for `bg` and `lwdisplay`, and the

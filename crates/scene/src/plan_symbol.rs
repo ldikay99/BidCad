@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bidcad_doc::{Category3d, Drawing, Entity, EntityKind, EntityStore, Layer, Model3d, Shape3d};
 use bidcad_geom::{Mat3, Vec2, Vec3};
 
+pub use top::{SymbolLater, outlines_first};
+
 use crate::build::context::upright;
 use crate::build::{Res, mat, metres_per_unit};
 

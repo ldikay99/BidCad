@@ -13,6 +13,6 @@ pub mod plan;
 mod plan_symbol;
 mod types;
 
-pub use build::{BuildOptions, Cache, build, build_with, evaluate, metres_per_unit, solid};
-pub use plan_symbol::{DASH, PlanLine, PlanPen, PlanSymbol, PlanSymbols, joins, joins_changed, plan_symbol};
+pub use build::{BuildOptions, Cache, OnScreen, Steps, build, build_with, evaluate, metres_per_unit, solid};
+pub use plan_symbol::{DASH, PlanLine, PlanPen, PlanSymbol, PlanSymbols, SymbolLater, joins, joins_changed, outlines_first, plan_symbol};
 pub use types::*;

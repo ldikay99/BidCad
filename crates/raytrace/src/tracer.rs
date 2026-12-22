@@ -13,6 +13,7 @@ use crate::accel::{Accel, Hit, MATERIAL, PANE, Point, SEE_THROUGH, SHEET, Shadow
 use crate::bsdf::{Body, Bsdf, Look, cosine_direction, visible_normal};
 use crate::camera::reachable;
 use crate::cells::{Cell, Cells, RAYS, Worth};
+use crate::film::GLOW;
 use crate::ground::Ground;
 use crate::lights::{Lights, Portals};
 use crate::material::{Mat, fresnel};
@@ -71,6 +72,13 @@ pub struct Limits {
 
 impl Limits {
     pub const NONE: Limits = Limits { direct: f32::MAX, bounced: f32::MAX, level: 0.0 };
+}
+
+/// Lawns and gravel reach far: larger, turned copies of the pattern hide its repeats.
+fn varied(m: &Mat, pt: &Point, slant: f32, c: V3) -> V3 {
+    let (x, y) = (pt.uv[0] * 0.169 + pt.uv[1] * 0.127, pt.uv[1] * 0.169 - pt.uv[0] * 0.127);
+    let far = |k: f32| V3::from(m.pattern.sample(f64::from(x * k), f64::from(y * k)).color).lum() / V3::from(m.average.color).lum().max(1e-4);
+    c * (1.0 + (0.25 * far(1.0) + 0.20 * far(0.213) - 0.45) / (1.0 + slant)).clamp(0.5, 1.6)
 }
 
 /// Where the last scattering happened, for weighing lights that are found by chance.
@@ -373,6 +381,51 @@ impl World {
         From { p, pdf: 0.0, cell, looks }
     }
 
+    /// Colour, direction and distance of what a ray of the camera sees behind panes of glass, for
+    /// the denoiser.
+    fn behind(&self, stacks: &mut Stacks, mut o: V3, d: V3, pixel: f32, mut travelled: f32, limits: Limits) -> (V3, V3, f32) {
+        for _ in 0..MAX_PASSES {
+            let pt = match self.find(stacks, o, d) {
+                Found::Nothing => break,
+                Found::Mesh(h) => {
+                    travelled += h.t;
+                    let Some(p) = self.accel.point(&h) else { break };
+                    p
+                }
+                Found::Ground(t) => {
+                    travelled += t;
+                    self.ground_point(o, d, t, self.ground.as_ref().map_or(0, |g| g.mat))
+                }
+            };
+            let Some(m) = self.mats.get((pt.mat & MATERIAL) as usize) else { break };
+            let pane = pt.mat & (PANE | SHEET) != 0 && pt.mat & SEE_THROUGH != 0 && m.transmission > 0.5 && m.is_clear();
+            if m.opacity < 0.5 || pane {
+                o = leave(pt.p, pt.ng, d);
+                continue;
+            }
+            let side = |n: V3| if pt.ng.dot(d) < 0.0 { n } else { -n };
+            let size = travelled * pixel * 0.7;
+            let slant = size / pt.ng.dot(d).abs().max(0.02);
+            let (look, n) = self.look(m, &pt, side(pt.ns), size, slant, true);
+            if m.emission.lum() > 2.0 * limits.level {
+                return (V3::splat(GLOW), n, travelled);
+            }
+            let color = V3::from(look.color);
+            let color = if m.natural { varied(m, &pt, slant, color) } else { color };
+            let clear = pt.mat & SEE_THROUGH != 0 && m.transmission > 0.5;
+            let albedo = if clear {
+                V3::ONE
+            } else {
+                let body = Body::Matte(color);
+                let (wo, clearcoat) = (-d, m.clearcoat);
+                Bsdf::new(&Look { n, wo, body, metal: color, metallic: m.metallic, roughness: look.roughness, ior: m.ior, clearcoat, min_alpha: 0.0 })
+                    .albedo
+            };
+            return (albedo.min(V3::ONE), n, travelled);
+        }
+        (V3::ONE, V3::ZERO, 1e4)
+    }
+
     fn sun_disc(&self, s: &Sun, d: V3, from: Option<From>, matte: bool) -> V3 {
         if !s.sees(d) {
             return V3::ZERO;
@@ -490,22 +543,22 @@ impl World {
             if facing < 0.02 {
                 n = (n - d * (0.02 - facing)).unit_or(ng);
             }
-            // Lawns and gravel reach far: larger, turned copies of the pattern hide its repeats.
-            let vary = |c: V3| {
-                let (x, y) = (pt.uv[0] * 0.169 + pt.uv[1] * 0.127, pt.uv[1] * 0.169 - pt.uv[0] * 0.127);
-                let far =
-                    |k: f32| V3::from(m.pattern.sample(f64::from(x * k), f64::from(y * k)).color).lum() / V3::from(m.average.color).lum().max(1e-4);
-                c * (1.0 + (0.25 * far(1.0) + 0.20 * far(0.213) - 0.45) / (1.0 + slant)).clamp(0.5, 1.6)
-            };
             let clear = m.is_clear();
             let guide = |out: &mut Path, guided: &mut bool, albedo: V3| {
                 if !*guided {
                     *guided = true;
-                    (out.albedo, out.normal, out.depth) = (albedo.min(V3::ONE), n, travelled);
+                    // A lamp is told from what it lights by a colour that no surface has.
+                    let lamp = m.emission.lum() > 2.0 * limits.level;
+                    (out.albedo, out.normal, out.depth) = (if lamp { V3::splat(GLOW) } else { albedo.min(V3::ONE) }, n, travelled);
                 }
             };
             if glass && thin && clear {
                 let r = m.reflectance(ng.dot(d), pt.mat);
+                // What is seen in a pane is what lies behind it, or if it mirrors more than it
+                // lets through, the pane: the same for every sample, whichever way that one goes.
+                if r > 0.5 {
+                    guide(&mut out, &mut guided, V3::ONE);
+                }
                 if s.one() >= r {
                     passes += 1;
                     if passes > MAX_PASSES {
@@ -515,7 +568,10 @@ impl World {
                     o = leave(pt.p, pt.ng, d);
                     continue;
                 }
-                guide(&mut out, &mut guided, V3::ONE);
+                if !guided {
+                    guided = true;
+                    (out.albedo, out.normal, out.depth) = self.behind(&mut work.stacks, leave(pt.p, pt.ng, d), d, pixel, travelled, limits);
+                }
                 d = (d - n * (2.0 * d.dot(n))).unit_or(ng);
                 if d.dot(ng) <= 0.0 {
                     break;
@@ -558,7 +614,7 @@ impl World {
             } else {
                 let frosted = glass && thin;
                 let color = V3::from(look.color);
-                let color = if m.natural && !matte { vary(color) } else { color };
+                let color = if m.natural && !matte { varied(m, &pt, slant, color) } else { color };
                 let b = Bsdf::new(&Look {
                     n,
                     wo: -d,

@@ -20,6 +20,7 @@ pub(crate) mod roof;
 pub(crate) mod run;
 pub(crate) mod shape;
 pub(crate) mod stair;
+mod steps;
 pub(crate) mod walk;
 pub(crate) mod wall;
 
@@ -32,9 +33,11 @@ use bidcad_mesh::TriMesh;
 
 use crate::components::BuiltLight;
 use crate::{Scene, SceneMesh};
-use body::{Baked, bake};
+use body::{Baked, Baking, Body, bake};
 use context::Around;
 use hash::Hash;
+
+pub use steps::{OnScreen, Steps};
 
 /// Evaluators report problems as sentences for the user.
 pub(crate) type Res<T> = Result<T, String>;
@@ -76,7 +79,7 @@ pub fn build_with(d: &Drawing, options: &BuildOptions, cache: Option<&mut Cache>
     let mut own = Cache::default();
     let cache = cache.unwrap_or(&mut own);
     cache.begin();
-    let mut scene = walk::scene(d, options, cache);
+    let (mut scene, _) = walk::scene(d, options, cache, None);
     scene.ground_openings = crate::ground::openings(&scene);
     cache.sweep();
     scene
@@ -218,8 +221,16 @@ fn same(a: &Shape3d, b: &Shape3d) -> bool {
 /// A finished object without materials.
 pub(crate) struct Made {
     pub baked: Baked,
+    /// Corners of the box around it.
+    corners: [Vec3; 8],
     lamps: Vec<BuiltLight>,
     notes: Vec<String>,
+}
+
+impl Made {
+    fn new(baked: Baked, lamps: Vec<BuiltLight>, notes: Vec<String>) -> Made {
+        Made { corners: corners(&baked.mesh.positions), baked, lamps, notes }
+    }
 }
 
 struct Entry {
@@ -227,6 +238,12 @@ struct Entry {
     made: Result<Arc<Made>, String>,
     dress: Dress,
     used: u64,
+}
+
+impl Entry {
+    fn new(key: Key, made: Res<Made>, now: u64) -> Entry {
+        Entry { key, made: made.map(Arc::new), dress: Dress::default(), used: now }
+    }
 }
 
 /// A mesh with materials: one for every set of material numbers in use.
@@ -274,6 +291,12 @@ pub struct Cache {
     /// 2D objects, by address: the entry keeps the object, so the address stays its own.
     flats: HashMap<usize, Vec<FlatEntry>>,
     joinery: opening::Store,
+    /// Plain boxes for what is not evaluated yet, by size.
+    boxes: HashMap<[u64; 6], Arc<SceneMesh>>,
+    numbers: steps::Numbers,
+    /// Bounds of placed objects, by the address of the object and the bits of its transform. Every
+    /// scene of one [`Steps`] asks for the same ones, and until the last nothing is forgotten.
+    reach: HashMap<(usize, [[u64; 4]; 4]), Option<(Vec3, Vec3)>>,
 }
 
 /// Builds after which an unused mesh is forgotten.
@@ -281,11 +304,14 @@ const KEEP: u64 = 4;
 
 impl Cache {
     fn begin(&mut self) {
+        self.reach.clear();
         self.now += 1;
     }
 
     fn sweep(&mut self) {
         self.joinery.sweep();
+        self.boxes.clear();
+        self.reach.clear();
         let old = self.now.saturating_sub(KEEP);
         self.shapes.retain(|_, v| {
             v.retain_mut(|e| {
@@ -330,6 +356,22 @@ impl Cache {
         form
     }
 
+    /// Whether the finished object for a key is here already.
+    fn has(&self, key: &Key) -> bool {
+        self.shapes.get(&key.hash()).is_some_and(|l| l.iter().any(|e| e.key.is(key)))
+    }
+
+    fn boxed(&mut self, size: (Vec3, Vec3)) -> Arc<SceneMesh> {
+        let (a, b) = size;
+        let key = [a.x, a.y, a.z, b.x, b.y, b.z].map(f64::to_bits);
+        self.boxes.entry(key).or_insert_with(|| Arc::new(steps::plain_box(size))).clone()
+    }
+
+    fn reach(&mut self, made: &Made, at: &Mat4) -> Option<(Vec3, Vec3)> {
+        let key = (std::ptr::from_ref(made).addr(), at.m.map(|r| r.map(f64::to_bits)));
+        *self.reach.entry(key).or_insert_with(|| moved_bounds(&made.baked.mesh.positions, at))
+    }
+
     /// The finished object for a key, made now if needed.
     fn made(&mut self, key: Key, around: &Around) -> Option<&mut Entry> {
         let now = self.now;
@@ -337,14 +379,20 @@ impl Cache {
         let i = match list.iter().position(|e| e.key.is(&key)) {
             Some(i) => i,
             None => {
-                let made = make(&key, around, &self.joinery).map(Arc::new);
-                list.push(Entry { key, made, dress: Dress::default(), used: now });
+                let made = make(&key, around, &self.joinery);
+                list.push(Entry::new(key, made, now));
                 list.len() - 1
             }
         };
         let e = list.get_mut(i)?;
         e.used = now;
         Some(e)
+    }
+
+    /// Keeps an object that is not here yet.
+    fn keep(&mut self, key: Key, made: Res<Made>) {
+        let entry = Entry::new(key, made, self.now);
+        self.shapes.entry(entry.key.hash()).or_default().push(entry);
     }
 
     /// The surface of a 2D object, or `None` when it has none.
@@ -359,8 +407,8 @@ impl Cache {
                     if let Some(m) = &key.2 {
                         b.transform(m).ok()?;
                     }
-                    let baked = bake(&b).ok()?;
-                    Some(Arc::new(Made { baked, lamps: Vec::new(), notes: b.notes }))
+                    let notes = std::mem::take(&mut b.notes);
+                    Some(Arc::new(Made::new(bake(b).ok()?, Vec::new(), notes)))
                 });
                 list.push(FlatEntry { entity: entity.clone(), key, made, dress: Dress::default(), used: now });
                 list.len() - 1
@@ -382,29 +430,59 @@ pub(crate) fn points(key: &Key) -> Res<Vec<Vec3>> {
 }
 
 pub(crate) fn make(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Made> {
-    let whole = around.over.is_empty() && key.warp.is_none();
-    let e = shape::Eval { pieces: whole.then_some(joinery), ..around.eval(key.k, key.tol, key.pattern) };
-    let lamps = match &key.shape {
-        Shape3d::Component { id, params } => shape::built(id, params, key.k)?.lights,
-        _ => Vec::new(),
-    };
-    // A mesh that brings its own normals or texture coordinates keeps them.
-    if let Shape3d::Mesh { mesh } = &key.shape
-        && let Some(baked) = body::given(mesh, key.k, key.warp.as_ref())
-    {
-        return Ok(Made { baked: baked?, lamps, notes: Vec::new() });
+    let mut m = Making::new(key, around, joinery)?;
+    while m.step()? {}
+    Ok(m.finish())
+}
+
+/// An object being made: its shape is there, its parts get what a mesh to look at needs.
+pub(crate) struct Making {
+    baking: Baking,
+    /// An imported mesh that needs nothing.
+    given: Option<Baked>,
+    lamps: Vec<BuiltLight>,
+    notes: Vec<String>,
+}
+
+impl Making {
+    pub fn new(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Making> {
+        let whole = around.over.is_empty() && key.warp.is_none();
+        let e = shape::Eval { pieces: whole.then_some(joinery), ..around.eval(key.k, key.tol, key.pattern) };
+        // A mesh that brings its own normals or texture coordinates keeps them.
+        if let Shape3d::Mesh { mesh } = &key.shape
+            && let Some(baked) = body::given(mesh, key.k, key.warp.as_ref())
+        {
+            return Ok(Making { baking: Baking::new(Body::default())?, given: Some(baked?), lamps: Vec::new(), notes: Vec::new() });
+        }
+        let mut lamps = Vec::new();
+        let mut body = match &key.shape {
+            Shape3d::Component { id, params } => {
+                let mut built = shape::built(id, params, key.k)?;
+                lamps = std::mem::take(&mut built.lights);
+                shape::assembled(built)
+            }
+            s => shape::evaluate(s, &e)?,
+        };
+        for o in &around.over {
+            let mut tool = o.form.above()?;
+            tool.transform(&o.place).map_err(body::text)?;
+            shape::cut(&mut body, &[tool])?;
+        }
+        if let Some(m) = &key.warp {
+            body.transform(m)?;
+        }
+        let notes = std::mem::take(&mut body.notes);
+        Ok(Making { baking: Baking::new(body)?, given: None, lamps, notes })
     }
-    let mut body = shape::evaluate(&key.shape, &e)?;
-    for o in &around.over {
-        let mut tool = o.form.above()?;
-        tool.transform(&o.place).map_err(body::text)?;
-        shape::cut(&mut body, &[tool])?;
+
+    /// The next part. False when there was none.
+    pub fn step(&mut self) -> Res<bool> {
+        self.baking.step()
     }
-    if let Some(m) = &key.warp {
-        body.transform(m)?;
+
+    pub fn finish(self) -> Made {
+        Made::new(self.given.unwrap_or_else(|| self.baking.finish()), self.lamps, self.notes)
     }
-    let notes = std::mem::take(&mut body.notes);
-    Ok(Made { baked: bake(&body)?, lamps, notes })
 }
 
 /// Corners of the box around the points of a mesh. Not finite when there are none.

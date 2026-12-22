@@ -412,7 +412,7 @@ fn make(id: &'static str, k: &Known, scene: &Scene, set: &Setting, room: Option<
     }
     if id == "@screen" {
         let f = orient::face("console", y, s, &s.b, scene);
-        let mut i = item("@screen", y, f, &s.b);
+        let mut i = item("divider", y, f, &s.b);
         i.sure = 1.0;
         i.doubt.clear();
         return vec![i];
@@ -627,6 +627,11 @@ fn island(y: &Symbol, s: &Shape, scene: &Scene) -> Vec<Item> {
 
 /// Where the windows and doors of the walls along the line `a`-`b` lie on it.
 fn open_along(walls: &[Wall], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
+    behind(walls, a, b).into_iter().map(|(p, q, _)| (p, q)).collect()
+}
+
+/// The same with the height at which each begins, where that is known.
+fn behind(walls: &[Wall], a: Vec2, b: Vec2) -> Vec<(f64, f64, Option<f64>)> {
     let d = (b - a).normalized();
     let mut out = Vec::new();
     for w in walls {
@@ -636,10 +641,24 @@ fn open_along(walls: &[Wall], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
         }
         for o in &w.opens {
             let (p, q) = ((w.c.at(o.s0) - a).dot(d), (w.c.at(o.s1) - a).dot(d));
-            out.push((p.min(q), p.max(q)));
+            out.push((p.min(q), p.max(q), o.sill));
         }
     }
     out
+}
+
+/// Mirrors over washstands end below the windows behind them. Call when the sills are settled.
+pub(super) fn mirrors(items: &mut [Item], walls: &[Wall]) {
+    for i in items.iter_mut().filter(|i| i.id == "vanity") {
+        let [a, b, ..] = i.outline();
+        let wide = a.dist(b);
+        let sills = behind(walls, a, b).into_iter().filter(|(p, q, _)| *p < wide - 0.05 && *q > 0.05).filter_map(|o| o.2);
+        let room = sills.fold(f64::INFINITY, f64::min) - i.top_height();
+        // (From 12 cm above the top to 5 cm below the window.)
+        if room < 1.2 {
+            i.extra.push(("mirror_h", ((room - 0.17).clamp(0.0, 0.84) * 100.0).floor() / 100.0));
+        }
+    }
 }
 
 /// A kitchen worktop, with what is drawn in it, as cabinets and appliances. Works on a straight

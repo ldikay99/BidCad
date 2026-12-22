@@ -350,6 +350,10 @@ class Job implements RenderJob {
     const reply = await engine.ext(method, {
       hidden: o.hidden ?? true,
       ...(o.camera !== undefined && o.camera !== "" ? { camera: o.camera } : {}),
+      // A vertical picture takes the middle of the view.
+      ...(o.width !== undefined && o.height !== undefined && o.width > 0 && o.height > 0
+        ? { shape: o.width / o.height }
+        : {}),
     });
     if (this.#over) return;
     if (!reply.bytes) throw new Render3dError("crashed", "The engine sent no scene.");

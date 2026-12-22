@@ -1167,6 +1167,72 @@ fn cameras_show_what_is_in_the_room() {
     }
 }
 
+/// How much of a picture's width shows an upright rectangle from `a` to `b`, in front of all else.
+fn width_of(c: &(Vec3, Vec3, f64), a: Vec2, b: Vec2) -> f64 {
+    let (eye, ahead) = (c.0.xy(), c.1.xy().normalized());
+    let ring = [a, v(b.x, a.y), b, v(a.x, b.y)];
+    let hit = |x: f64| {
+        let d = ahead + ahead.perp() * (x * c.2);
+        (0..4).any(|i| {
+            let (p, e) = (ring[i], ring[(i + 1) % 4] - ring[i]);
+            let k = d.cross(e);
+            k.abs() > 1e-12 && (p - eye).cross(e) / k > 0.0 && (0.0..=1.0).contains(&((p - eye).cross(d) / k))
+        })
+    };
+    (0..200).filter(|i| hit(f64::from(*i) / 100.0 - 0.995)).count() as f64 / 200.0
+}
+
+/// The end of a wardrobe is no picture, even if it is not close.
+#[test]
+fn no_cupboard_fills_one_side_of_the_picture() {
+    let mut p = Pen::new(4);
+    let (w, d) = (3.4, 4.8);
+    room(&mut p, w, d, "Bedroom");
+    let turned = std::f64::consts::PI;
+    p.block("BED", vec![boxed(v(-0.7, 0.0), v(0.7, 2.0)), boxed(v(-0.6, 0.1), v(-0.05, 0.5)), boxed(v(0.05, 0.1), v(0.6, 0.5))]);
+    p.insert("FURN", "BED", v(1.3, d), turned, v(1.0, 1.0), &[]);
+    p.block("WARDROBE", vec![boxed(v(-1.2, 0.0), v(1.2, 0.6))]);
+    p.insert("FURN", "WARDROBE", v(w, 1.5), turned / 2.0, v(1.0, 1.0), &[]);
+    p.block("DESK", vec![boxed(v(-0.75, 0.0), v(0.75, 0.65))]);
+    p.insert("FURN", "DESK", v(1.5, 0.0), 0.0, v(1.0, 1.0), &[]);
+    let r = p.run();
+    let c = view(&r, "Camera Bedroom", p.k);
+    assert_eq!((components(&r, "wardrobe").len(), components(&r, "bed.").len(), components(&r, "desk").len()), (1, 1, 1));
+    // From where its end is seen, that end takes little of the picture; its front may take more.
+    let end = width_of(&c, v(w - 0.6, 2.69), v(w, 2.7));
+    let front = width_of(&c, v(w - 0.6, 0.3), v(w - 0.59, 2.7));
+    assert!(end < 0.12 || front > end, "{end} of the picture is the end of the wardrobe: {c:?}");
+    for q in [v(0.6, d), v(2.0, d), v(0.6, d - 2.0), v(2.0, d - 2.0)] {
+        assert!(aside(&c, q) < 1.0, "the bed is cut at {q:?}: {c:?}");
+    }
+}
+
+/// One sees past a washstand under the mirror on the wall, and not through the glass of a shower.
+#[test]
+fn a_bathroom_is_seen_over_the_washstand_and_not_through_glass() {
+    let mut p = Pen::new(4);
+    let (w, d) = (2.68, 2.24);
+    room(&mut p, w, d, "Bathroom");
+    let turned = std::f64::consts::PI;
+    p.block("WC-01", vec![boxed(v(-0.2, 0.0), v(0.2, 0.18)), EntityKind::Circle(Circle { center: Vec3::new(0.0, 0.42, 0.0), radius: 0.2 })]);
+    p.insert("PLUMB", "WC-01", v(w, 1.22), turned / 2.0, v(1.0, 1.0), &[]);
+    p.block("SHOWER", vec![boxed(v(-0.5, 0.0), v(0.5, 0.97))]);
+    p.insert("PLUMB", "SHOWER", v(0.0, 0.5), -turned / 2.0, v(1.0, 1.0), &[]);
+    p.block("BATHTUB", vec![boxed(v(-0.85, 0.0), v(0.85, 0.78))]);
+    p.insert("PLUMB", "BATHTUB", v(1.83, 0.0), 0.0, v(1.0, 1.0), &[]);
+    p.block("VANITY-1400", vec![boxed(v(-0.7, 0.0), v(0.7, 0.5)), boxed(v(-0.3, 0.1), v(0.3, 0.4))]);
+    p.insert("PLUMB", "VANITY-1400", v(1.59, d), turned, v(1.0, 1.0), &[]);
+    let r = p.run();
+    let count = |id: &str| components(&r, id).len();
+    assert_eq!((count("toilet"), count("shower"), count("bathtub"), count("vanity")), (1, 1, 1, 1), "{:?}", r.report.counts);
+    let c = view(&r, "Camera Bathroom", p.k);
+    let there = [("toilet", v(w - 0.35, 1.22)), ("shower", v(0.5, 0.5)), ("bathtub", v(1.83, 0.39)), ("vanity", v(1.59, d - 0.25))];
+    let seen: Vec<&str> = there.iter().filter(|(_, q)| aside(&c, *q) < 0.8).map(|x| x.0).collect();
+    assert!(seen.len() >= 3 && seen.contains(&"vanity"), "only {seen:?} are in the picture of {c:?}");
+    let glass = width_of(&c, v(0.0, 0.0), v(0.97, 1.0));
+    assert!(glass < 0.12, "{glass} of the picture is seen through the shower: {c:?}");
+}
+
 #[test]
 fn outside_views_show_the_house_over_the_garden_wall() {
     let mut p = Pen::new(4);
@@ -1195,6 +1261,71 @@ fn outside_views_show_the_house_over_the_garden_wall() {
         sides.push(c.0.y);
     }
     assert!(sides[1] > 8.2 && sides[0] < sides[1], "{sides:?}");
+}
+
+#[test]
+fn cars_stand_on_paving_and_drives_lead_to_the_road() {
+    let mut p = Pen::new(4);
+    room(&mut p, 5.0, 6.0, "Living");
+    p.rect("A-OVHD", v(6.0, 0.0), v(9.6, 6.0));
+    p.text("NOTES", v(7.8, 3.0), 0.2, "CARPORT");
+    for x in [6.2, 9.4] {
+        p.line("SITE", v(x, 0.0), v(x, -8.0));
+    }
+    // A fence with crosses, its gate standing open, and what it is.
+    for (a, b) in [(0.0, 3.0), (4.0, 7.0)] {
+        p.line("SITE", v(a, 9.0), v(b, 9.0));
+        for x in [a + 0.8, a + 1.4, a + 2.0] {
+            p.line("SITE", v(x - 0.06, 8.94), v(x + 0.06, 9.06));
+            p.line("SITE", v(x - 0.06, 9.06), v(x + 0.06, 8.94));
+        }
+    }
+    p.line("SITE", v(3.0, 9.0), v(3.0, 8.0));
+    p.arc("SITE", v(3.0, 9.0), 1.0, -std::f64::consts::FRAC_PI_2, 0.0);
+    p.text("SITE", v(4.2, 9.2), 0.15, "POOL FENCE 4'-0\" WITH GATE");
+    let r = p.run();
+    let k = p.k;
+    let named = |n: &str| r.objects.iter().find(|o| o.model.name == n).unwrap_or_else(|| panic!("no {n}: {:?}", r.report.counts));
+    let (drive, [low, top]) = plate(named("Driveway"));
+    let b = bidcad_geom::Bounds2::from_points(drive.iter().map(|p| *p / k));
+    assert!(near(b.min.x, 6.2, 1e-6) && near(b.max.x, 9.4, 1e-6) && near(b.min.y, -8.0, 1e-6) && near(b.max.y, 0.0, 1e-6), "{b:?}");
+    let ground = r.scene.ground_level * k;
+    assert!(top > ground && low < ground, "neither floating nor buried: {low} {top} {ground}");
+    let (floor, _) = plate(named("Carport paving"));
+    assert!(bidcad_geom::point_in_polygon(&floor, v(7.8, 3.0) * k));
+    let fences = components(&r, "fence");
+    let mut wide: Vec<f64> = Vec::new();
+    for f in &fences {
+        let Shape3d::Component { params, .. } = &f.model.shape else { continue };
+        wide.push(params["w"] / k);
+        assert!(near(params["h"] / k, 1.2192, 1e-6), "{params:?}");
+    }
+    wide.sort_by(f64::total_cmp);
+    assert!(wide.len() == 3 && near(wide[0], 0.98, 1e-6) && near(wide[2], 3.0, 1e-6), "{wide:?}");
+}
+
+/// The other way to draw a fence: single slanted strokes at even distances. The piece beyond the
+/// gate is too short for more than one; and a line with strokes anywhere is a dimension.
+#[test]
+fn a_fence_may_have_single_strokes() {
+    let mut p = Pen::new(4);
+    room(&mut p, 5.0, 6.0, "Living");
+    for (a, b, strokes) in [(0.0, 3.0, &[0.5, 1.1, 1.7, 2.3][..]), (4.0, 4.6, &[4.3]), (0.0, 4.0, &[0.5, 0.9, 2.9])] {
+        let y = if strokes.len() == 3 { 11.0 } else { 9.0 };
+        p.line("SITE", v(a, y), v(b, y));
+        for x in strokes {
+            p.line("SITE", v(x - 0.06, y - 0.06), v(x + 0.06, y + 0.06));
+        }
+    }
+    p.arc("SITE", v(3.0, 9.0), 1.0, -std::f64::consts::FRAC_PI_2, 0.0);
+    let r = p.run();
+    let mut wide: Vec<f64> = Vec::new();
+    for f in components(&r, "fence") {
+        let Shape3d::Component { params, .. } = &f.model.shape else { continue };
+        wide.push(params["w"] / p.k);
+    }
+    wide.sort_by(f64::total_cmp);
+    assert!(wide.len() == 3 && near(wide[0], 0.6, 1e-6) && near(wide[1], 0.98, 1e-6) && near(wide[2], 3.0, 1e-6), "{wide:?}");
 }
 
 /// The outline of a plate as placed, and its height span.
@@ -1311,6 +1442,31 @@ fn a_kitchen_sink_is_part_of_its_cabinets() {
         })
         .collect();
     assert!(with.len() == 1 && near(with[0].0.x / p.k, 2.7, 0.03) && near(with[0].1 / p.k, 3.6, 1e-6), "{with:?}");
+}
+
+#[test]
+fn a_mirror_ends_below_the_window_behind_it() {
+    let mirror = |window: bool| -> Option<f64> {
+        let mut p = Pen::new(4);
+        room(&mut p, 3.0, 2.4, "BATHROOM");
+        if window {
+            for y in [2.4, 2.5, 2.6] {
+                p.line("WINDOW", v(1.0, y), v(1.8, y));
+            }
+        }
+        p.block("VANITY-1200", vec![boxed(v(-0.6, -0.5), v(0.6, 0.0)), boxed(v(-0.3, -0.4), v(0.3, -0.1))]);
+        p.insert("FIXTURES", "VANITY-1200", v(1.4, 2.4), 0.0, v(1.0, 1.0), &[]);
+        let r = p.run();
+        let list = components(&r, "vanity");
+        assert_eq!(list.len(), 1);
+        match &list[0].model.shape {
+            Shape3d::Component { params, .. } => params.get("mirror_h").map(|m| m / p.k),
+            _ => None,
+        }
+    };
+    assert_eq!(mirror(false), None);
+    // The window of a bathroom begins at 1.5 m, the washstand is 0.85 m high.
+    assert!(mirror(true).is_some_and(|m| (0.3..0.6).contains(&m)), "{:?}", mirror(true));
 }
 
 #[test]

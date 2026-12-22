@@ -14,7 +14,7 @@ use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
 use super::lists::{Draw, Sun};
-use super::{Stats3d, Style3d, View3d, coverage, texture_key};
+use super::{Stats3d, Style3d, View3d, coverage, pattern_key};
 use crate::theme::Rgba;
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -24,8 +24,13 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DATA: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Side of the sun shadow map.
 const SUN_SIDE: u32 = 2048;
-/// Most vertex data uploaded in one frame.
+/// Most vertex data uploaded in one frame, and the time it may take, ms.
 const UPLOAD_BUDGET: u64 = 24 << 20;
+const UPLOAD_MS: f64 = 12.0;
+/// While meshes arrive the shadows follow this often, ms.
+const SHADOW_MS: f64 = 200.0;
+/// Images kept for materials that are not in the scene now (undo, another tab).
+const SPARE_TEXTURES: usize = 12;
 const VERTEX: u64 = 24;
 const EDGE_VERTEX: u64 = 24;
 const INSTANCE: u64 = 56;
@@ -67,13 +72,18 @@ impl<T> MeshStore<T> {
         MeshStore { items: HashMap::new() }
     }
 
-    /// Keep exactly `meshes`: `make` (which returns the item and its bytes) runs for new ones
-    /// until `budget` bytes are spent. Returns how many were made, their bytes, how many wait
+    /// Whether all of `meshes` are here.
+    pub fn has_all<'a>(&self, mut meshes: impl Iterator<Item = &'a Arc<SceneMesh>>) -> bool {
+        meshes.all(|m| self.items.contains_key(&(Arc::as_ptr(m) as usize)))
+    }
+
+    /// Keep exactly `meshes`: `make` (which returns the item and its bytes) runs for new ones in
+    /// their order, as long as `more` (which gets the bytes so far) agrees. Returns how many were made, their bytes, how many wait
     /// and how many could not be made.
     pub fn sync<'a>(
         &mut self,
         meshes: impl Iterator<Item = &'a Arc<SceneMesh>>,
-        budget: u64,
+        more: impl Fn(u64) -> bool,
         mut make: impl FnMut(&SceneMesh) -> (Option<T>, u64),
     ) -> (u32, u64, u32, u32) {
         let mut old = std::mem::take(&mut self.items);
@@ -82,7 +92,7 @@ impl<T> MeshStore<T> {
             let key = Arc::as_ptr(m) as usize;
             let item = match old.remove(&key) {
                 Some(i) => i,
-                None if bytes >= budget => {
+                None if !more(bytes) => {
                     waiting += 1;
                     continue;
                 }
@@ -141,6 +151,17 @@ struct Sized {
     g_outline: wgpu::BindGroup,
 }
 
+/// The images of one pattern.
+struct Images {
+    color: wgpu::TextureView,
+    bump: wgpu::TextureView,
+    size: [f32; 2],
+    /// Pixels across.
+    side: u32,
+    /// The last [`Resources::turn`] a scene used them.
+    used: u64,
+}
+
 pub(super) struct Resources {
     id: u64,
     format: wgpu::TextureFormat,
@@ -151,8 +172,11 @@ pub(super) struct Resources {
     l_material: wgpu::BindGroupLayout,
     pipes: Pipes,
     sun_map: wgpu::TextureView,
-    /// What the shadow map holds.
-    sun_key: Option<(u64, [i64; 8])>,
+    /// What the shadow map holds: the sun and the area, then the casters.
+    sun_key: Option<([i64; 7], u64)>,
+    /// When it was drawn, and whether meshes have come since.
+    sun_at: f64,
+    sun_old: bool,
     compare: wgpu::Sampler,
     linear: wgpu::Sampler,
     repeat: wgpu::Sampler,
@@ -164,7 +188,9 @@ pub(super) struct Resources {
     quads: (wgpu::Buffer, u32),
     instances: (wgpu::Buffer, u64),
     nodes_gen: u64,
-    textures: HashMap<u64, (wgpu::TextureView, wgpu::TextureView, [f32; 2])>,
+    textures: HashMap<u64, Images>,
+    /// Counts the changes of the materials.
+    turn: u64,
     /// One per scene material, then the plain one, then the ground's.
     materials: Vec<wgpu::BindGroup>,
     materials_gen: u64,
@@ -401,8 +427,9 @@ impl Resources {
         self.id == t.id && self.format == t.format && self.samples == t.samples
     }
 
-    pub fn has_texture(&self, key: u64) -> bool {
-        self.textures.contains_key(&key)
+    /// Pixels across of a pattern's images, if they are here.
+    pub fn texture_side(&self, key: u64) -> Option<u32> {
+        self.textures.get(&key).map(|t| t.side)
     }
 
     pub fn new(t: &Target<'_>) -> Resources {
@@ -544,6 +571,8 @@ impl Resources {
             pipes,
             sun_map,
             sun_key: None,
+            sun_at: 0.0,
+            sun_old: true,
             compare,
             linear,
             repeat,
@@ -555,6 +584,7 @@ impl Resources {
             instances: (buffer(device, 0, BufferUsages::VERTEX), 0),
             nodes_gen: 0,
             textures: HashMap::new(),
+            turn: 0,
             materials: Vec::new(),
             materials_gen: 0,
         }
@@ -587,17 +617,25 @@ impl Resources {
         for (key, x) in &v.textures {
             let mut color = x.color.clone();
             // Roughness travels in the colour's alpha.
-            let plain = v.scene.materials.iter().find(|m| texture_key(m) == *key).map_or(0.6, |m| m.roughness);
+            let plain = v.scene.materials.iter().find(|m| pattern_key(m) == *key).map_or(0.6, |m| m.roughness);
             for (i, p) in color.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 p[3] = x.roughness.get(i).copied().unwrap_or((plain.clamp(0.0, 1.0) * 255.0) as u8);
             }
             let base = image(t, (x.width, x.height), color, wgpu::TextureFormat::Rgba8UnormSrgb);
             let flat = || image(t, (1, 1), vec![128, 128, 255, 255], DATA);
             let bump = if x.normal.is_empty() { flat() } else { image(t, (x.width, x.height), x.normal.clone(), DATA) };
-            self.textures.insert(*key, (base, bump, x.size));
+            self.textures.insert(*key, Images { color: base, bump, size: x.size, side: x.width.max(x.height), used: 0 });
         }
         let mats = &v.scene.materials;
-        self.textures.retain(|k, _| mats.iter().any(|m| texture_key(m) == *k));
+        self.turn += 1;
+        for m in mats {
+            if let Some(i) = self.textures.get_mut(&pattern_key(m)) {
+                i.used = self.turn;
+            }
+        }
+        let mut spare: Vec<(u64, u64)> = self.textures.iter().filter(|(_, i)| i.used != self.turn).map(|(k, i)| (i.used, *k)).collect();
+        spare.sort_unstable_by(|a, b| b.cmp(a));
+        spare.iter().skip(SPARE_TEXTURES).for_each(|(_, k)| drop(self.textures.remove(k)));
         let plain = Material3d::default();
         let ground = Material3d { color: [0.42, 0.44, 0.42], roughness: 0.95, ..Material3d::default() };
         let named = &v.scene.settings.ground_material;
@@ -606,12 +644,12 @@ impl Resources {
             .iter()
             .chain([&plain, ground])
             .map(|m| {
-                let tex = self.textures.get(&texture_key(m));
+                let tex = self.textures.get(&pattern_key(m));
                 let (c, e) = (linear(m.color), linear(m.emission));
                 let fin = |x: f32, d: f32| if x.is_finite() { x } else { d };
                 let glow = fin(m.emission_strength, 0.0).clamp(0.0, 20.0);
                 let f0 = ((fin(m.ior, 1.45) - 1.0) / (fin(m.ior, 1.45) + 1.0)).powi(2).clamp(0.0, 0.3);
-                let size = tex.map_or([1.0; 2], |t| t.2).map(|s| if s.is_finite() && s > 1e-4 { 1.0 / s } else { 1.0 });
+                let size = tex.map_or([1.0; 2], |t| t.size).map(|s| if s.is_finite() && s > 1e-4 { 1.0 / s } else { 1.0 });
                 let mut b = Vec::with_capacity(64);
                 put(&mut b, &[c[0], c[1], c[2], coverage(m)]);
                 put(&mut b, &[e[0] * glow, e[1] * glow, e[2] * glow, fin(m.roughness, 0.6).clamp(0.0, 1.0)]);
@@ -628,8 +666,8 @@ impl Resources {
                 let view = |v| wgpu::BindingResource::TextureView(v);
                 let resources = [
                     uniform.as_entire_binding(),
-                    view(tex.map_or(&self.white, |t| &t.0)),
-                    view(tex.map_or(&self.white, |t| &t.1)),
+                    view(tex.map_or(&self.white, |t| &t.color)),
+                    view(tex.map_or(&self.white, |t| &t.bump)),
                     wgpu::BindingResource::Sampler(&self.repeat),
                 ];
                 group(t.device, &self.l_material, resources)
@@ -661,7 +699,18 @@ impl Resources {
 
     fn upload_meshes(&mut self, t: &Target<'_>, v: &View3d, stats: &mut Stats3d) {
         let max = t.device.limits().max_buffer_size;
-        let (made, bytes, waiting, failed) = self.meshes.sync(v.meshes.iter().filter(|m| m.count > 0).map(|m| &m.data), UPLOAD_BUDGET, |m| {
+        let mut list: Vec<(f64, &Arc<SceneMesh>)> = v.meshes.iter().filter(|m| m.count > 0).map(|m| (0.0, &m.data)).collect();
+        if !self.meshes.has_all(list.iter().map(|m| m.1)) {
+            // What is largest on the screen first.
+            for (at, m) in list.iter_mut().zip(v.meshes.iter().filter(|m| m.count > 0)) {
+                let nodes = v.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
+                at.0 = nodes.iter().filter(|n| n.visible).filter_map(|n| v.seen(n.center, n.radius)).fold(0.0, f64::max);
+            }
+            list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
+        let start = (v.clock)();
+        let more = |bytes: u64| bytes < UPLOAD_BUDGET && (v.clock)() - start < UPLOAD_MS;
+        let (made, bytes, waiting, failed) = self.meshes.sync(list.into_iter().map(|m| m.1), more, |m| {
             // Sizes first: nothing is packed for a mesh that cannot be uploaded.
             if (m.positions.len() as u64) * VERTEX > max || (m.indices.len() as u64) * 4 > max || (m.edges.len() as u64) * 4 * EDGE_VERTEX > max {
                 log::warn!("3D view: a mesh of {} triangles is too large for this device", m.indices.len() / 3);
@@ -740,12 +789,12 @@ impl Resources {
 
         if let Some(s) = sun.filter(|_| shadows) {
             let q = |x: f64| (x * 4096.0).round() as i64;
-            let key = (
-                v.casters_gen,
-                [q(s.dir.x), q(s.dir.y), q(s.dir.z), q(s.center.x), q(s.center.y), q(s.center.z), q(s.radius), i64::from(stats.waiting)],
-            );
-            if self.sun_key != Some(key) || stats.uploaded > 0 {
-                self.sun_key = Some(key);
+            let area = [q(s.dir.x), q(s.dir.y), q(s.dir.z), q(s.center.x), q(s.center.y), q(s.center.z), q(s.radius)];
+            self.sun_old |= stats.uploaded > 0 || self.sun_key.is_none_or(|k| k.1 != v.casters_gen);
+            let now = (v.clock)();
+            let due = stats.waiting == 0 || now - self.sun_at >= SHADOW_MS;
+            if self.sun_key.is_none_or(|k| k.0 != area) || self.sun_old && due {
+                (self.sun_key, self.sun_at, self.sun_old) = (Some((area, v.casters_gen)), now, false);
                 stats.shadows = true;
                 let mut pass = color_pass(&mut encoder, None, Some((&self.sun_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.sun);

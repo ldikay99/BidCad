@@ -507,6 +507,70 @@ East Asian code pages, which hardly compress.
    after linking (`wasm-split` of Binaryen, with a list of what the start, opening, drawing and selecting
    call), so the source stays one. The first 3D command waits for it if it has not arrived.
 
+### The furnished house in 3D, without a frozen panel (December 2026)
+
+A furnished house (219 3D objects, about 550,000 triangles) took one long worker task to become a scene, and
+one more for every image. Now everything is made in slices of about 28 ms between two frames, the building
+first, and the view shows what is ready (`crates/wasm/src/scene3d.rs`).
+
+Measured on the real page with the graphics card, from the click on "Create 3D model"; the versions took turns,
+five runs each, median (lowest to highest), on a machine that other builds kept busy (load 8 to 12 on 8
+cores). "Parts" is the version between the two, which evaluated the scene in parts of about 120 ms.
+
+| ms | One task | Parts | Slices |
+|---|---|---|---|
+| Dialog closes | 8022 (7626–10722) | 111 (72–239) | 213 (85–314) |
+| First picture of the house | 6986 (5393–7588) | 278 (163–367) | 479 (190–699) |
+| Everything stands, plants too | 7403 (5528–7820) | 5508 (3900–7971) | 2203 (1542–2629) |
+| Textures: nothing would be missed | 15214 (11761–16404) | 12389 (9792–16068) | 3515 (2543–4136) |
+| Last texture at 512 pixels | 15214 (11761–16404) | 12400 (9808–16076) | 6556 (4742–7741) |
+| Longest worker task | 3869 (3057–4370) | 450 (311–632) | 71 (60–74) |
+| Frames over 50 ms | 4 | 21 | 5 |
+| Vertex and index data uploaded, MB | 70 | 143 | 71 |
+
+A saved drawing with these objects, from the click on "3D view": first picture 4047 → 414, everything stands
+4301 → 2121, longest task 3619 → 66. The final pictures of "Parts" and "Slices" are the same in 3D, pixel for
+pixel, and in 2D within 1 of 255. Opening the plan in 2D costs the worker the same. The module is 28 KB (0.5 %)
+larger compressed than "Parts".
+
+**What changed, by what it gave**
+
+- **Lengths of vectors** (`bidcad-geom`, `len`): the root of the sum of squares while the squares are safe
+  numbers, `hypot` only outside. `hypot` in wasm is a function of a hundred instructions and was a third of
+  the scene build. Results differ in the last digit at most.
+- **Normals and texture coordinates** (`bidcad-mesh`, `shade`): edges are put in order by their first point
+  (a counting sort and short sorts) instead of one sort over all; vertices of a fan are a chain in one array
+  instead of a list each. Same output.
+- **`bidcad_scene::Steps`**: the scene one object at a time and large objects one part at a time. Walls,
+  floors and roofs come first, then furniture by its size on screen, plants last; furniture that waits is a
+  plain box. Finished meshes stay the same `Arc` with the same material numbers from one partial scene to the
+  next, so a mesh is uploaded once (with "Parts" they were uploaded twice). After an edit only the
+  definitions that changed are evaluated, and a build that takes less than 400 ms never shows parts.
+- **Pattern images** (`bidcad_scene::pattern::Baking`): made in rows, so that no image holds up a frame; noise
+  keeps the numbers of its lattice, and the sRGB curve is a table that gives the same bytes. Every pattern
+  first gets 128 pixels, then 256, or 512 where it shows large, the largest on screen first; in the end, with
+  nothing else to do, all in view get the 512 they always had. They are kept by content for the session.
+- **Plan symbols** of 3D objects: outlines first, the symbols in slices of 14 ms after the frame; none while only
+  the 3D view is shown.
+- **Upload** of meshes: by size on screen, 12 ms or 24 MB a frame; the shadow map is renewed at most five
+  times a second while meshes arrive.
+
+**A frame must work before it shows.** Partial scenes are shown every 150 ms. When the browser gives frames
+further apart than that, a rule of time alone would show again and again and never evaluate anything: that is
+why `Run::due` also asks whether there is something new.
+
+**What the page is told** is the state of this work: `Host3d::say` posts `Loading` with the objects that are
+ready of all, then the meshes and images that would be missed. The images that only bring every pattern to 512
+pixels in the end are not announced.
+
+**Renders use the same scene.** `view3d.scene` takes what the view has (it finishes a build that is under way)
+and needs no pattern images: the path tracer evaluates patterns itself. For the house that is about 0.2 s, all
+of it writing the scene as bytes.
+
+**What is left.** A build that something needs at once (a render, "Go inside") is finished in one task. With
+WebGL2 the first frame in 3D takes about half a second while the driver compiles the shaders. Exports to other
+3D programs still build the scene again and make all its images.
+
 ### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |

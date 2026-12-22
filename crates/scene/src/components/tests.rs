@@ -172,6 +172,7 @@ fn components_take_any_mixture_of_parameters() {
                     "w" | "d" | "h" => default * rng.f(0.25f64.ln(), 6f64.ln()).exp().clamp(0.25, 6.0),
                     "chaise" => default * rng.f(0.25, 3.0),
                     "sink_x" => p["w"] * rng.f(-0.5, 0.5),
+                    "mirror_h" => rng.f(0.0, 1.0),
                     "seats" => rng.f(0.0, 41.0).floor().min(super::dining::most_seats(p["w"], p["d"]) as f64),
                     "basins" => rng.f(0.0, 7.0).floor().min(6.0),
                     "power" => rng.f(0.0, 200.0),
@@ -399,6 +400,8 @@ fn hostile_component_parameters_give_plain_errors() {
             let mut bad = vec![-1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300];
             if *name == "sink_x" {
                 bad.push(1.3);
+            } else if *name == "mirror_h" {
+                bad.extend([-1.0, -1e-9, 1.01, 1e6]);
             } else if *name == "white" {
                 bad.extend([-0.1, 1.1, 1e6]);
             } else if Component::is_length(name) {
@@ -418,6 +421,9 @@ fn hostile_component_parameters_give_plain_errors() {
     assert_eq!(e, "Sofa: the width must be between 0.55 and 13.2 m, not 0.");
     let e = build("set.dining", &params(&[("w", 0.8), ("d", 0.8), ("seats", 12.0)])).unwrap_err();
     assert!(e.contains("room for"), "{e}");
+    // A washstand may do without a mirror.
+    let mirrors = |high: f64| make("vanity", &[("mirror_h", high)]).parts.iter().filter(|p| p.name == "mirror").count();
+    assert!(mirrors(0.0) == 0 && mirrors(0.4) == 1 && mirrors(1.0) == 1);
     // A lamp may be switched off; any seed is good.
     assert!(make("lamp.floor", &[("power", 0.0)]).lights.is_empty());
     for seed in [0.0, -7.5, 1e12, 0.1] {
@@ -497,6 +503,25 @@ fn component_lamps_give_their_power_and_are_not_in_their_own_way() {
             };
             assert!(free as f64 >= least * all as f64, "{}: {free} of {all} directions are free", c.id);
         }
+    }
+}
+
+/// Exported files move the surfaces of furniture by up to a millimetre and a half.
+#[test]
+fn the_layers_of_a_rug_do_not_fight() {
+    let b = make("rug", &[("w", 3.0), ("d", 3.0)]);
+    let top = |name: &str| part(&b, name)[2][1];
+    assert!(top("field") - top("border") > 0.003 && top("stripes") - top("field") > 0.0015, "{} {} {}", top("border"), top("field"), top("stripes"));
+}
+
+/// The piece of a fence beside a gate is short, the one along a street long.
+#[test]
+fn fences_have_any_length_and_low_ones_upright_bars() {
+    for (w, h) in [(0.3, 1.2), (0.58, 1.8), (30.0, 1.2), (110.0, 1.8)] {
+        let b = make("fence", &[("w", w), ("h", h)]);
+        let [x, _, z] = bounds(&b);
+        assert!((x[1] - x[0] - w).abs() < 0.02 && (z[1] - h).abs() < 0.02, "{w} x {h}: {x:?} {z:?}");
+        assert_eq!(b.parts.iter().any(|p| p.name == "bars"), h < 1.45);
     }
 }
 

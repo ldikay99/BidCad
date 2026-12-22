@@ -44,7 +44,7 @@ impl Store {
             *used = true;
             return Ok(b.clone());
         }
-        let made = Arc::new(bake(&fill(f)?)?);
+        let made = Arc::new(bake(fill(f)?)?);
         self.0.borrow_mut().insert(key, (made.clone(), true));
         Ok(made)
     }

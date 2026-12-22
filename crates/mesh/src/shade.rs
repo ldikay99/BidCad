@@ -2,7 +2,7 @@
 
 use bidcad_geom::{Vec2, Vec3};
 
-use crate::util::{At, FastMap, NONE, Pool, Sets, area_vector, edge_key, invalid, unit};
+use crate::util::{At, NONE, Pool, Sets, area_vector, edge_key, invalid, unit};
 use crate::{Result, TriMesh};
 
 /// Triangles with one material.
@@ -41,7 +41,7 @@ fn narrow(p: Vec3) -> [f32; 3] {
 
 /// Directions of u and v on a surface with unit normal `n`.
 fn texture_axes(n: Vec3) -> (Vec3, Vec3) {
-    let h = n.x.hypot(n.y);
+    let h = n.xy().len();
     if n.z.abs() >= FLOOR || h == 0.0 {
         return (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
     }
@@ -106,7 +106,8 @@ pub fn shade(mesh: &TriMesh, crease_angle: f64) -> Result<Shaded> {
             half.push((a, b, t as u32, i));
         }
     }
-    half.sort_unstable();
+    let mut half = by_point(&half, pool.pts.len(), |h| h.0);
+    half.chunk_by_mut(|x, y| x.0 == y.0).for_each(|h| h.sort_unstable());
     let mut corners = Sets::new(tris.len() * 3);
     let mut smooth: Vec<[u32; 3]> = vec![[NONE; 3]; tris.len()];
     let mut features: Vec<(u32, u32)> = Vec::new();
@@ -149,12 +150,13 @@ pub fn shade(mesh: &TriMesh, crease_angle: f64) -> Result<Shaded> {
     let uv = texture(&tris, &normal, &smooth, |i| pool.at(i));
     let mut out = Shaded { parts, ..Shaded::default() };
     out.indices.reserve(tris.len() * 3);
-    // Vertices already made for each fan.
-    let mut made: FastMap<u32, Vec<u32>> = FastMap::default();
+    // Vertices already made for each fan: its first and last one, and the next one of each.
+    let mut made = vec![[NONE; 2]; tris.len() * 3];
+    let mut next: Vec<u32> = Vec::new();
     let mut exact: Vec<(Vec3, Vec2)> = Vec::new();
     for (t, v) in tris.iter().enumerate() {
         let p = corner(*v);
-        let size = (p.at(1u32) - p.at(0u32)).len().max((p.at(2u32) - p.at(1u32)).len()).max((p.at(0u32) - p.at(2u32)).len());
+        let size = || (p.at(1u32) - p.at(0u32)).len().max((p.at(2u32) - p.at(1u32)).len()).max((p.at(0u32) - p.at(2u32)).len());
         for i in 0..3u32 {
             let c = t as u32 * 3 + i;
             let r = corners.find(c);
@@ -167,25 +169,55 @@ pub fn shade(mesh: &TriMesh, crease_angle: f64) -> Result<Shaded> {
                 n = Vec3::Z;
             }
             let here = uv.at(c);
-            let list = made.entry(r).or_default();
-            let same = list.iter().copied().find(|k| {
-                let (m, w) = exact.at(*k);
-                m.dot(n) > 1.0 - 1e-9 && w.dist(here) <= size * 0.2
-            });
-            let k = same.unwrap_or_else(|| {
-                let k = exact.len() as u32;
+            let [first, last] = made.at(r);
+            let mut k = first;
+            while k != NONE {
+                let (m, w) = exact.at(k);
+                if m.dot(n) > 1.0 - 1e-9 && w.dist(here) <= size() * 0.2 {
+                    break;
+                }
+                k = next.get(k as usize).copied().unwrap_or(NONE);
+            }
+            if k == NONE {
+                k = exact.len() as u32;
                 exact.push((n, here));
-                list.push(k);
+                next.push(NONE);
+                next.put(last, k);
+                made.put(r, [if first == NONE { k } else { first }, k]);
                 out.positions.push(narrow(p.at(i)));
                 out.normals.push(narrow(n));
                 out.uvs.push([here.x as f32, here.y as f32]);
-                k
-            });
+            }
             out.indices.push(k);
         }
     }
-    out.edges = join_lines(&features, |i| pool.at(i)).into_iter().map(|(a, b)| [narrow(pool.at(a)), narrow(pool.at(b))]).collect();
+    out.edges = join_lines(&features, pool.pts.len(), |i| pool.at(i)).into_iter().map(|(a, b)| [narrow(pool.at(a)), narrow(pool.at(b))]).collect();
     Ok(out)
+}
+
+/// The items in order of the point they belong to, one of `points`; those of one point keep their
+/// order.
+fn by_point<T: Copy + Default>(items: &[T], points: usize, of: impl Fn(&T) -> u32) -> Vec<T> {
+    // Where the next item of each point goes.
+    let mut to = vec![0u32; points + 1];
+    for i in items {
+        if let Some(n) = to.get_mut(of(i) as usize + 1) {
+            *n += 1;
+        }
+    }
+    let mut sum = 0;
+    for t in &mut to {
+        sum += *t;
+        *t = sum;
+    }
+    let mut out = vec![T::default(); items.len()];
+    for i in items {
+        if let Some(n) = to.get_mut(of(i) as usize) {
+            out.put(*n, *i);
+            *n += 1;
+        }
+    }
+    out
 }
 
 /// Texture coordinates of every corner. Each triangle is unrolled next to the smooth neighbour it
@@ -232,10 +264,10 @@ fn texture(tris: &[[u32; 3]], normal: &[Vec3], smooth: &[[u32; 3]], at: impl Fn(
 }
 
 /// Joins edges that continue each other in a straight line.
-fn join_lines(edges: &[(u32, u32)], at: impl Fn(u32) -> Vec3) -> Vec<(u32, u32)> {
+fn join_lines(edges: &[(u32, u32)], points: usize, at: impl Fn(u32) -> Vec3) -> Vec<(u32, u32)> {
     // Edge ends sorted by point: (point, edge, end).
-    let mut ends: Vec<(u32, u32, u32)> = edges.iter().enumerate().flat_map(|(e, (a, b))| [(*a, e as u32, 0), (*b, e as u32, 1)]).collect();
-    ends.sort_unstable();
+    let ends: Vec<(u32, u32, u32)> = edges.iter().enumerate().flat_map(|(e, (a, b))| [(*a, e as u32, 0), (*b, e as u32, 1)]).collect();
+    let ends = by_point(&ends, points, |e| e.0);
     let far = |e: u32, end: u32| {
         let (a, b) = edges.at(e);
         if end == 0 { b } else { a }

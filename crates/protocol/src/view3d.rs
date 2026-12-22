@@ -277,6 +277,10 @@ pub struct Scene3dParams {
     pub camera: Option<String>,
     /// Leave out what the 3D view hides.
     pub hidden: bool,
+    /// The picture's width over its height. One narrower than the view then holds the middle of the view,
+    /// as tall as it; without this every picture is as wide as the view.
+    #[ts(optional = nullable)]
+    pub shape: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]

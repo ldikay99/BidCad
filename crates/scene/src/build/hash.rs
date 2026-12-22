@@ -7,6 +7,33 @@ use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3};
 #[derive(Clone, Copy)]
 pub(crate) struct Hash(u64);
 
+/// For maps whose keys are numbers of our own making, never text from outside.
+pub(crate) type Fast = std::hash::BuildHasherDefault<Hash>;
+
+impl Default for Hash {
+    fn default() -> Hash {
+        Hash::new()
+    }
+}
+
+impl std::hash::Hasher for Hash {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.n(u64::from(*b)));
+    }
+    #[inline]
+    fn write_u32(&mut self, v: u32) {
+        self.n(u64::from(v));
+    }
+    #[inline]
+    fn write_usize(&mut self, v: usize) {
+        self.n(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        // Maps look at the highest and the lowest bits.
+        self.done().wrapping_mul(0xD6E8_FEB8_6659_FD93)
+    }
+}
+
 impl Hash {
     pub fn new() -> Hash {
         Hash(0x51_7C_C1_B7_27_22_0A_95)

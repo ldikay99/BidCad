@@ -27,12 +27,14 @@ fn rug(k: &mut Kit, w: f64, d: f64, h: f64) {
     // Fringes stand out at the ends of the longer side.
     let f = 0.045f64.min(w.min(d) * 0.05);
     let (x, y) = if along { (mid(0.0, w), [f, d - f]) } else { (mid(0.0, w - 2.0 * f), [0.0, d]) };
+    // (The layers are far enough apart for exported files, which may move a surface by a
+    // millimetre or two.)
     k.mat_soft("border", "fabric.grey");
-    k.soft_by(x, y, [0.0, h * 0.94], h * 0.4, 0.0, 6, &|p| p);
+    k.soft_by(x, y, [0.0, h * 0.6], h * 0.35, 0.0, 6, &|p| p);
     let b = 0.09f64.min(w.min(d) * 0.08);
     let inner = |s: Span, b: f64| [s[0] + b, s[1] - b];
     k.mat_soft("field", "fabric.cream");
-    k.soft_by(inner(x, b), inner(y, b), [h * 0.3, h], h * 0.3, 0.0, 6, &|p| p);
+    k.soft_by(inner(x, b), inner(y, b), [h * 0.2, h * 0.88], h * 0.3, 0.0, 6, &|p| p);
     // Thin lines across the field, close together at its ends.
     k.mat("stripes", "fabric.rust");
     let (long, wide) = if along { (inner(y, b * 2.0), inner(x, b * 1.6)) } else { (inner(x, b * 2.0), inner(y, b * 1.6)) };
@@ -40,7 +42,7 @@ fn rug(k: &mut Kit, w: f64, d: f64, h: f64) {
     for s in [0.0, 0.035, 0.07, 0.93, 0.965, 1.0, 0.5] {
         let p = mid(lerp(long[0], long[1], s), t);
         let (sx, sy) = if along { (wide, p) } else { (p, wide) };
-        k.block(sx, sy, [h * 0.5, h + 0.0006], 0.0);
+        k.block(sx, sy, [h * 0.5, h], 0.0);
     }
     k.mat("fringe", "fabric.cream");
     let (ends, side) = if along { ([0.0, d], x) } else { ([x[0] - f, x[1] + f], y) };

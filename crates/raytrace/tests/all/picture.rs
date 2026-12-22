@@ -304,7 +304,17 @@ fn a_view_through_a_window_keeps_its_own_colours() {
     for (x0, x1, z0, z1) in [(0.0, 1.2, 0.0, 2.6), (2.8, 4.0, 0.0, 2.6), (1.2, 2.8, 0.0, 0.8), (1.2, 2.8, 2.2, 2.6)] {
         b.cuboid(v(x0, 4.0, z0), v(x1, 4.1, z1), white);
     }
-    b.cuboid(v(1.2, 4.04, 0.8), v(2.8, 4.06, 2.2), glass);
+    // (Two panes, one behind the other, with a frame where they meet.)
+    let mut window = cuboid(v(1.2, 4.04, 0.8), v(1.98, 4.05, 2.2));
+    let other = cuboid(v(2.02, 4.06, 0.8), v(2.8, 4.07, 2.2));
+    let n = window.positions.len() as u32;
+    window.positions.extend(&other.positions);
+    window.normals.extend(&other.normals);
+    window.uvs.extend(&other.uvs);
+    window.indices.extend(other.indices.iter().map(|i| i + n));
+    let window = b.mesh(window, glass);
+    b.place(window, Mat4::IDENTITY);
+    b.cuboid(v(1.97, 4.02, 0.8), v(2.03, 4.09, 2.2), white);
     b.cuboid(v(-6.0, 12.0, 0.0), v(10.0, 12.2, 9.0), grey);
     b.light(LightKind::Point, shift(2.0, 1.5, 2.2), 30.0, [0.05, 0.05]);
     if let Some(l) = b.scene.lights.last_mut() {
@@ -323,6 +333,21 @@ fn a_view_through_a_window_keeps_its_own_colours() {
     assert!((1.0..1.2).contains(&warmth(&done, 0.1, 0.5)), "the wall is nearly white: {:?}", at(&done, 0.1, 0.5));
     assert!((0.9..1.1).contains(&warmth(&done, 0.5, 0.45)), "the garden wall is grey: {:?}", at(&done, 0.5, 0.45));
     assert!(at(&done, 0.5, 0.45)[1] < 250.0, "and not burnt out: {:?}", at(&done, 0.5, 0.45));
+}
+
+/// One sample in ten sees what a pane mirrors; the denoiser must not take that for the surface.
+#[test]
+fn what_is_behind_glass_is_as_clean_as_in_the_open() {
+    let mut b = Build::default();
+    let (dark, white) = (b.paint([0.06, 0.06, 0.07], 0.7), b.paint([0.85; 3], 0.9));
+    let glass = b.material(Material3d { color: [1.0; 3], transmission: 1.0, roughness: 0.0, ..Material3d::default() });
+    b.cuboid(v(-9.0, 5.0, 0.0), v(9.0, 5.2, 6.0), dark);
+    b.cuboid(v(-9.0, 2.0, 0.0), v(9.0, 2.01, 6.0), glass);
+    b.cuboid(v(-9.0, -4.2, 0.0), v(9.0, -4.0, 6.0), white);
+    let camera = look_at("Pane", v(0.0, 0.0, 1.5), v(1.0, 5.0, 1.9), 0.8);
+    let o = Options { width: 120, height: 75, samples: 24, threads: 2, camera: Some(camera), ..Options::default() };
+    let i = render(Arc::new(b.scene), o, &|_| true).unwrap();
+    assert!(specks(&i, 5) < 4, "{} specks", specks(&i, 5));
 }
 
 #[test]

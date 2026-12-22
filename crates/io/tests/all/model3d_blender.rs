@@ -57,3 +57,27 @@ fn hostile_names_and_settings_stay_data() {
     assert_eq!(literal(script, "GLB = "), files[0].0);
     assert!(!script.lines().any(|l| l.trim_start().starts_with("import os #")));
 }
+
+/// Blender's picture is balanced and exposed like BidCad's own: every number that one of them
+/// has, the other has too.
+#[test]
+fn the_script_exposes_a_picture_like_the_path_tracer() {
+    let script = include_str!("../../src/model3d/blender_script.py");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../raytrace/src");
+    let ours = ["balance.rs", "tonemap.rs"].map(|f| std::fs::read_to_string(folder.join(f)).unwrap()).concat();
+    let number = |text: &str, start: String, end: &str| -> f64 {
+        let line = text.lines().find_map(|l| l.trim_start_matches("pub ").strip_prefix(&start)).unwrap_or_else(|| panic!("no {start}"));
+        line.trim_end_matches(end).parse().unwrap()
+    };
+    let daylight = include_str!("../../src/model3d/daylight.rs");
+    for (name, file) in [("LAMPS_BY_DAY", "lib.rs"), ("DAY_SKY", "tracer.rs")] {
+        let theirs = std::fs::read_to_string(folder.join(file)).unwrap();
+        assert_eq!(number(daylight, format!("const {name}: f64 = "), ";"), number(&theirs, format!("const {name}: f32 = "), ";"), "{name}");
+    }
+    let names = ["OPEN", "MOST", "VIEW", "VIEW_TAKEN", "FREE", "TAKEN", "KEY", "NORMAL", "ROOM", "LAMPLIGHT", "ADAPT", "FIXED", "BEND", "WHITE"];
+    for name in names {
+        assert_eq!(number(script, format!("{name} = "), ""), number(&ours, format!("const {name}: f32 = "), ";"), "{name}");
+    }
+    let render = std::fs::read_to_string(folder.join("render.rs")).unwrap();
+    assert!(render.contains(&format!("white_balance: {},", number(script, "BALANCE = ".into(), ""))));
+}

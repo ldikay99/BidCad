@@ -96,7 +96,7 @@ fn shape_at(shape: &Shape3d, e: &Eval, depth: usize, budget: &mut usize) -> Res<
         Shape3d::Stair { .. } => stair::evaluate(shape, e),
         Shape3d::Railing { path, height, glass } => railing::evaluate(&points(path, k)?, size(*height, "height")?, *glass, e.tol),
         Shape3d::Run { path, size, corner } => run::evaluate(&points(path, k)?, *size * k, corner * k, e.fittings, e.tol),
-        Shape3d::Component { id, params } => component(id, params, k),
+        Shape3d::Component { id, params } => built(id, params, k).map(assembled),
         Shape3d::Light { .. } | Shape3d::Camera { .. } => {
             if depth == 0 {
                 Ok(Body::default())
@@ -193,8 +193,8 @@ pub(crate) fn triangles(m: &MeshData3d, k: f64) -> Res<TriMesh> {
     TriMesh::from_triangles(points, m.triangles.clone(), 0).map_err(text)
 }
 
-fn component(id: &str, params: &std::collections::BTreeMap<String, f64>, k: f64) -> Res<Body> {
-    let built = built(id, params, k)?;
+/// The parts of a component as one object.
+pub(crate) fn assembled(built: components::Built) -> Body {
     let mut out = Body::default();
     for p in built.parts {
         let mut part = Part::new(p.name, Finish::Named(p.material));
@@ -202,7 +202,7 @@ fn component(id: &str, params: &std::collections::BTreeMap<String, f64>, k: f64)
         let n = out.part(part);
         out.add(p.mesh, n);
     }
-    Ok(out)
+    out
 }
 
 /// A component of the library with its lengths in metres.

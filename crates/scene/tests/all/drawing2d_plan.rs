@@ -430,3 +430,21 @@ fn every_component_has_a_tidy_symbol() {
         assert!(s.fills.is_empty() && s.lines.iter().flat_map(|l| &l.points).all(|p| p.is_finite() && p.len() < 20.0), "{}", c.id);
     }
 }
+
+#[test]
+fn outlines_come_first_when_asked_for() {
+    let mut d = metres();
+    // Sizes nothing else in these tests has, as symbols are remembered for all.
+    for w in [0.4711, 0.4712, 0.4711] {
+        put(&mut d, model(Shape3d::Component { id: "chair.dining".into(), params: BTreeMap::from([("w".into(), w)]) }));
+    }
+    put(&mut d, model(wall(&[(0., 0.), (5., 0.)], 0.2, 2.8, vec![])));
+    let (quick, later) = bidcad_scene::outlines_first(|| symbols(&d));
+    assert_eq!(later.len(), 3);
+    assert!(quick.iter().all(|s| !s.lines.is_empty()), "something shows meanwhile");
+    later.iter().for_each(bidcad_scene::SymbolLater::make);
+    let (ready, later) = bidcad_scene::outlines_first(|| symbols(&d));
+    assert!(later.is_empty());
+    assert_eq!(ready, symbols(&d));
+    assert_eq!(quick[3], ready[3], "walls never wait");
+}

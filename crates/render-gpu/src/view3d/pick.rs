@@ -200,6 +200,13 @@ impl Placement {
     pub fn point(&self, p: Vec3) -> Vec3 {
         self.m.apply(p)
     }
+    /// Metres from a point of the scene to a box in the object's coordinates, about.
+    pub fn distance(&self, p: Vec3, (lo, hi): (Vec3, Vec3)) -> f64 {
+        let [x, y, z, _] = self.m.m.map(|r| r[3]);
+        let q = self.local(p - Vec3::new(x, y, z));
+        let near = upper(lower(q, hi), lo);
+        (self.point(near) - p).len()
+    }
     fn local(&self, v: Vec3) -> Vec3 {
         Vec3::new(self.inv[0].dot(v), self.inv[1].dot(v), self.inv[2].dot(v))
     }

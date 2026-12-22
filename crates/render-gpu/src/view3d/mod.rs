@@ -257,6 +257,9 @@ pub struct View3d {
     waiting: bool,
     /// How much brighter the picture is made: the eye gets used to a roofed room.
     adapted: f32,
+    /// Milliseconds from any start: a frame stops uploading when it took long enough. Without a
+    /// clock (it stands still) only bytes count.
+    pub clock: fn() -> f64,
     gpu: Option<gpu::Resources>,
 }
 
@@ -266,14 +269,31 @@ impl Default for View3d {
     }
 }
 
-/// How much of the light behind a material shows through it.
+/// How much a material hides of what is behind it. Glass hides little. Water lets as much light through, but
+/// its colour comes from its depth, which this view does not follow: it keeps a body, or a pool looks empty.
 fn coverage(m: &Material3d) -> f32 {
     let k = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
-    k(m.opacity) * (1.0 - 0.86 * k(m.transmission))
+    let through = if m.pattern == Pattern3d::Water { 0.3 } else { 0.86 };
+    k(m.opacity) * (1.0 - through * k(m.transmission))
+}
+
+/// Where a pattern shows, in the view as it is ([`View3d::pattern_uses`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PatternUse {
+    /// [`pattern_key`] of its materials.
+    pub key: u64,
+    /// The first material that has it.
+    pub material: usize,
+    /// Pixels across of its images, 0 without any.
+    pub side: u32,
+    /// CSS pixels across of the largest object that has it, 0 out of view.
+    pub pixels: f64,
+    /// Device pixels per metre where such an object is nearest: finer images would not show.
+    pub density: f64,
 }
 
 /// Identifies the images of a material: everything they are baked from.
-fn texture_key(m: &Material3d) -> u64 {
+pub fn pattern_key(m: &Material3d) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for v in m.color.iter().chain(&m.color2).chain(&m.pattern_size).chain([&m.roughness, &m.bump]) {
@@ -315,6 +335,7 @@ impl View3d {
             drawn: None,
             waiting: false,
             adapted: 1.0,
+            clock: || 0.0,
             gpu: None,
         }
     }
@@ -545,9 +566,47 @@ impl View3d {
     /// Materials (by index in the scene) whose pattern has no images yet: bake them and pass them to
     /// [`View3d::set_textures`]. The plain colour shows until then.
     pub fn missing_textures(&self) -> Vec<usize> {
-        let has = |k: u64| self.textures.iter().any(|t| t.0 == k) || self.gpu.as_ref().is_some_and(|g| g.has_texture(k));
-        let wants = |m: &Material3d| m.pattern != Pattern3d::None && !has(texture_key(m));
-        self.scene.materials.iter().enumerate().filter(|(_, m)| wants(m)).map(|(i, _)| i).collect()
+        self.pattern_uses().into_iter().filter(|u| u.side == 0).map(|u| u.material).collect()
+    }
+
+    /// The patterns of the scene, those that take most of the picture first.
+    pub fn pattern_uses(&self) -> Vec<PatternUse> {
+        let mut out: Vec<PatternUse> = Vec::new();
+        let mut at: Vec<Option<usize>> = Vec::with_capacity(self.scene.materials.len());
+        for (material, m) in self.scene.materials.iter().enumerate() {
+            let key = pattern_key(m);
+            let known = out.iter().position(|u| u.key == key);
+            at.push(if m.pattern == Pattern3d::None { None } else { known.or(Some(out.len())) });
+            if m.pattern != Pattern3d::None && known.is_none() {
+                let given = self.textures.iter().find(|t| t.0 == key).map(|t| t.1.width.max(t.1.height));
+                let side = given.or_else(|| self.gpu.as_ref()?.texture_side(key)).unwrap_or(0);
+                out.push(PatternUse { key, material, side, pixels: 0.0, density: 0.0 });
+            }
+        }
+        let dpr = self.camera.canvas().dpr;
+        let ground = &self.scene.settings.ground_material;
+        for (u, m) in at.iter().zip(&self.scene.materials).filter_map(|(a, m)| Some(((*a)?, m))) {
+            if let Some(u) = out.get_mut(u).filter(|_| self.scene.settings.ground && m.name.eq_ignore_ascii_case(ground)) {
+                let above = (self.camera.eye().z - self.scene.settings.ground_level).abs();
+                (u.pixels, u.density) = (f64::from(u16::MAX), dpr / self.camera.pixel_size(above));
+            }
+        }
+        for n in self.nodes.iter().filter(|n| n.visible) {
+            let (Some(pixels), Some(m)) = (self.seen(n.center, n.radius), self.meshes.get(n.mesh as usize)) else { continue };
+            let density = dpr / self.camera.pixel_size(n.place.distance(self.camera.eye(), m.bounds.unwrap_or_default()));
+            for (.., material) in m.solid.iter().chain(&m.clear) {
+                if let Some(u) = at.get(*material as usize).copied().flatten().and_then(|i| out.get_mut(i)) {
+                    (u.pixels, u.density) = (u.pixels.max(pixels), u.density.max(density));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.pixels.total_cmp(&a.pixels));
+        out
+    }
+
+    /// CSS pixels across that a ball of the scene takes on the screen now, 0 out of view.
+    pub fn size_on_screen(&self, center: Vec3, radius: f64) -> f64 {
+        self.seen(center, radius).unwrap_or(0.0)
     }
 
     /// The images of a material. False when their sizes do not match or are out of range.
@@ -559,7 +618,9 @@ impl View3d {
         if n == 0 || t.width.max(t.height) > 2048 || t.color.is_empty() || !fits(&t.color, 4) || !fits(&t.roughness, 1) || !fits(&t.normal, 4) {
             return false;
         }
-        self.textures.push((texture_key(m), t));
+        let key = pattern_key(m);
+        self.textures.retain(|t| t.0 != key);
+        self.textures.push((key, t));
         self.materials_gen += 1;
         self.dirty = true;
         true

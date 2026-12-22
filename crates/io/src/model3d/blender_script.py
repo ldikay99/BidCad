@@ -186,14 +186,16 @@ def straighten(objects):
 
 
 def set_lights(objects):
-    """Lamps with their exact power and shape: glTF has no area lights."""
+    """Lamps with their exact power and shape: glTF has no area lights. By day they are dimmed,
+    as for a photograph, so that the light of the windows still shapes the room."""
     for o in objects:
         if o.type != "LIGHT" or "bidcad_light" not in o:
             continue
         d = plain(o["bidcad_light"])
         kind = d["kind"].upper()
         light = bpy.data.lights.new(o.data.name, kind)
-        light.energy = d["power"]
+        power = d["power"] * SETTINGS["lamps"]
+        light.energy = power
         light.color = list(d["color"])
         x, y = (max(float(v), 0.0) for v in d["size"])
         if kind == "AREA":
@@ -211,7 +213,7 @@ def set_lights(objects):
             light.spot_size = angle
             light.spot_blend = min((inner - outer) / (1 - outer), 1.0)
             # Blender cuts a cone out of the light of a bulb; here all the power goes into the cone.
-            light.energy = d["power"] / max((1 - (inner + outer) / 2) / 2, 1e-5)
+            light.energy = power / max((1 - (inner + outer) / 2) / 2, 1e-5)
         old = o.data
         o.data = light
         if old.users == 0:
@@ -366,12 +368,16 @@ def light_through(material, d):
 
 
 def set_glowing():
-    """Bulbs and diffusers do not cast a shadow of the lamp that sits inside them."""
+    """Bulbs and diffusers are dimmed like the lamps, and do not cast a shadow of the lamp that
+    sits inside them."""
     for m in bpy.data.materials:
         d = plain(m.get("bidcad_material"))
         if not d or d.get("emissionStrength", 0) <= 0 or max(d.get("emission", (0,))) <= 0 or not m.node_tree:
             continue
         nodes, links = m.node_tree.nodes, m.node_tree.links
+        for n in nodes:
+            if "Emission Strength" in n.inputs:
+                n.inputs["Emission Strength"].default_value *= SETTINGS["lamps"]
         output = next((n for n in nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
         if not output or not output.inputs["Surface"].links:
             continue
@@ -401,6 +407,7 @@ def set_glass():
                     light_through(new, d)
                 else:
                     pane(new, d, kind == "sheet")
+                    new["bidcad_pane"] = True
                 made[m, kind] = new
             mesh.materials[slot] = made[m, kind]
     for m in {m for m, _ in made}:
@@ -476,47 +483,296 @@ def set_render(scene, args):
     scene.unit_settings.system = "METRIC"
 
 
-def measured_exposure(scene):
-    """The factor for light that BidCad finds for a picture: its mean brightness, without the
-    darkest and brightest parts, is brought to a mid tone; dark scenes stay a little dark.
-    Measured in a small picture."""
-    r, c = scene.render, scene.cycles
+def seen_through(scene, panes):
+    """For every pixel of the picture, rows from the top: whether it shows the open air (the sky,
+    or what is behind one of `panes`), whether it shows the sky, and how many faces of `panes`
+    are in between."""
+    r, camera = scene.render, scene.camera
+    width, height = r.resolution_x, r.resolution_y
+    outside, sky, faces = (numpy.zeros((height, width), dtype=t) for t in (bool, bool, int))
+    graph = bpy.context.evaluated_depsgraph_get()
+    place, turn = camera.matrix_world.translation, camera.matrix_world.to_3x3()
+    flat = camera.data.type == "ORTHO"
+    half = camera.data.ortho_scale / 2 if flat else math.tan(camera.data.angle_x / 2)
+    for y in range(height):
+        for x in range(width):
+            across, up = ((x + 0.5) * 2 / width - 1) * half, (1 - (y + 0.5) * 2 / height) * half * height / width
+            start = place + turn @ Vector((across, up, 0)) if flat else place
+            way = (turn @ Vector((0, 0, -1) if flat else (across, up, -1))).normalized()
+            for _ in range(32):
+                hit, at, _, face, thing, _ = scene.ray_cast(graph, start, way)
+                if not hit:
+                    outside[y, x] = sky[y, x] = True
+                    break
+                slot = thing.data.polygons[face].material_index if thing.type == "MESH" else 0
+                if (thing.name, slot) in panes:
+                    outside[y, x] = True
+                    faces[y, x] += 1
+                elif not is_clear(thing, slot):
+                    break
+                start = at + way * 2e-4
+    return outside, sky, faces
+
+
+def is_clear(thing, slot):
+    m = thing.material_slots[slot].material if slot < len(thing.material_slots) else None
+    return bool(m and m.get("bidcad_pane"))
+
+
+# Most faces of glass in one mesh that are looked at.
+MOST_FACES = 60000
+
+
+def panes(mesh, slot):
+    """The single panes of one material of a mesh, each as its middle and its direction: faces
+    that share corners belong together. (A wall may hold the glass of all its windows.)"""
+    faces = [p for p in mesh.polygons if p.material_index == slot][:MOST_FACES]
+    group, first = list(range(len(faces))), {}
+
+    def root(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+
+    for i, face in enumerate(faces):
+        for v in face.vertices:
+            # (Half a millimetre.)
+            a, b = root(i), root(first.setdefault(tuple(round(x * 2000) for x in mesh.vertices[v].co), i))
+            group[max(a, b)] = min(a, b)
+    parts = {}
+    for i, face in enumerate(faces):
+        parts.setdefault(root(i), []).append(face)
+    for part in parts.values():
+        normal = max(part, key=lambda f: f.area).normal
+        points = [mesh.vertices[v].co for f in part for v in f.vertices]
+        side = Vector((-normal.y, normal.x, 0.0))
+        if side.length < 0.1:
+            continue
+        side.normalize()
+        up = normal.cross(side)
+        spans = [(min(d), max(d)) for d in ([p.dot(axis) for p in points] for axis in (normal, side, up))]
+        thick, wide, high = (b - a for a, b in spans)
+        if min(wide, high) < 0.1 or thick > 0.2 * min(wide, high):
+            continue
+        yield sum((axis * ((a + b) / 2) for axis, (a, b) in zip((normal, side, up), spans)), Vector()), normal
+
+
+def windows(scene, objects):
+    """The panes in outer walls: they see far on one side and hardly on the other. Names of
+    objects with the number of the material."""
+    graph = bpy.context.evaluated_depsgraph_get()
+
+    def free(at, n):
+        """How many of twenty rays meet nothing where a room would have walls."""
+        flat = Vector((n.x, n.y, 0)).normalized()
+        side = Vector((-flat.y, flat.x, 0))
+        return sum(
+            not scene.ray_cast(graph, at + n * 0.03, (flat * a + side * b) * c + Vector((0, 0, up)), distance=far)[0]
+            for a, b in ((1, 0), (0.87, -0.5), (0.94, 0.34), (0.5, 0.87), (0.5, -0.87))
+            for c, up, far in ((0.98, -0.2, 12), (0.99, 0.14, 12), (0.9, 0.44, 5), (0.64, 0.77, 3.5)))
+
+    found = set()
+    for o in objects:
+        if o.type != "MESH":
+            continue
+        for slot in range(len(o.material_slots)):
+            if not is_clear(o, slot):
+                continue
+            for middle, normal in panes(o.data, slot):
+                n = (o.matrix_world.to_3x3() @ normal).normalized()
+                if abs(n.z) > 0.9:
+                    continue
+                at = o.matrix_world @ middle
+                counts = free(at, n), free(at, -n)
+                if max(counts) >= 5 and min(counts) * 2 <= max(counts):
+                    found.add((o.name, slot))
+                    break
+    return found
+
+
+def small_picture(scene):
+    """Light and the colours of things without it, rows from the top, in a small picture."""
+    import OpenImageIO
+
+    r, c, layer = scene.render, scene.cycles, bpy.context.view_layer
     kept = [(o, k, getattr(o, k)) for o, k in (
         (r, "resolution_x"), (r, "resolution_y"), (r, "filepath"), (r, "use_file_extension"), (c, "samples"), (c, "use_adaptive_sampling"),
-        (r.image_settings, "file_format"), (r.image_settings, "color_mode"), (r.image_settings, "color_depth"))]
+        (layer.cycles, "denoising_store_passes"), (r.image_settings, "media_type"), (r.image_settings, "file_format"),
+        (r.image_settings, "color_depth")) if hasattr(o, k)]
     folder = tempfile.mkdtemp(prefix="bidcad-")
-    image = None
     try:
         k = 192 / max(r.resolution_x, r.resolution_y)
         r.resolution_x, r.resolution_y = max(16, round(r.resolution_x * k)), max(16, round(r.resolution_y * k))
         c.samples, c.use_adaptive_sampling = 48, False
-        r.image_settings.file_format, r.image_settings.color_mode, r.image_settings.color_depth = "OPEN_EXR", "RGB", "32"
+        layer.cycles.denoising_store_passes = True
+        if hasattr(r.image_settings, "media_type"):
+            r.image_settings.media_type = "MULTI_LAYER_IMAGE"
+        r.image_settings.file_format, r.image_settings.color_depth = "OPEN_EXR_MULTILAYER", "32"
         r.filepath, r.use_file_extension = os.path.join(folder, "light.exr"), False
         bpy.ops.render.render(write_still=True)
-        image = bpy.data.images.load(r.filepath)
-        pixels = numpy.empty(len(image.pixels), dtype=numpy.float32)
-        image.pixels.foreach_get(pixels)
-        light = pixels.reshape(-1, image.channels)[:, :3] @ numpy.array((0.2126, 0.7152, 0.0722))
-        light = numpy.sort(light[numpy.isfinite(light) & (light > 0)])
-        if not len(light):
-            return 0.62
-        middle = light[len(light) // 10:max(len(light) - len(light) // 8, len(light) // 10 + 1)]
-        return 0.68 * (0.5 / math.exp(numpy.log(numpy.maximum(middle, 1e-7)).mean())) ** 0.88
-    except (RuntimeError, OSError) as error:
-        print("BidCad: the brightness could not be measured: %s" % error, file=sys.stderr)
-        return 0.62
+        image = OpenImageIO.ImageInput.open(r.filepath)
+        if not image:
+            raise OSError(OpenImageIO.geterror())
+        spec = image.spec()
+        pixels = numpy.asarray(image.read_image(OpenImageIO.FLOAT)).reshape(spec.height, spec.width, spec.nchannels)
+        image.close()
+
+        def layer_of(name):
+            return pixels[:, :, [next(i for i, n in enumerate(spec.channelnames) if n.endswith(name + end)) for end in (".R", ".G", ".B")]]
+
+        return layer_of("Combined").astype(float), layer_of("Denoising Albedo").astype(float)
     finally:
-        if image:
-            bpy.data.images.remove(image)
         for o, name, value in kept:
             setattr(o, name, value)
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def set_brightness(scene, factor):
-    """Exposure and the curve of BidCad's pictures: tones as they are up to 0.7, then bent to reach
-    white at 9 times white."""
-    bend, white = 0.70, 9.0
+# How BidCad balances and exposes a picture. The same numbers as in its own renderer.
+# How much of the colour of the light is taken out, and how much of that outside.
+BALANCE = 0.8
+OPEN = 0.35
+MOST = 6.0
+# How much brighter than the room the view through a window stays, and what is taken of the rest.
+VIEW = 0.45
+VIEW_TAKEN = 0.9
+# Light so far above the usual is held back, by so much.
+FREE = 0.9
+TAKEN = 0.55
+# Brightness of a picture, of what is lit in a room, and how much of a difference is made up for.
+KEY = 0.34
+NORMAL = 0.5
+ROOM = 0.76
+LAMPLIGHT = 0.4
+ADAPT = 0.88
+FIXED = 0.62
+# Tones are as they are up to the first, and reach white at the second.
+BEND = 0.70
+WHITE = 9.0
+
+
+def develop(scene, objects):
+    """What BidCad finds for a picture, measured in a small one, as a photographer would: the
+    colour of the light, most of which is taken away so that white walls look white; the
+    brightness; and the light behind the windows, which is brought closer to that of the room.
+    Returns the factor for light, the factors for red, green and blue, the brightness (as a
+    logarithm) beyond which light is held back, and the colour of the view."""
+    even = (1.0, 1.0, 1.0)
+    plain_result = FIXED, even, math.inf, None
+    weights = numpy.array((0.2126, 0.7152, 0.0722))
+    panes = windows(scene, objects)
+    try:
+        light, own = small_picture(scene)
+    except (ImportError, RuntimeError, OSError, StopIteration, ValueError) as error:
+        print("BidCad: the brightness could not be measured: %s" % error, file=sys.stderr)
+        return plain_result
+    r = scene.render
+    size = r.resolution_x, r.resolution_y
+    r.resolution_x, r.resolution_y = light.shape[1], light.shape[0]
+    try:
+        outside, sky, faces = seen_through(scene, panes)
+    finally:
+        r.resolution_x, r.resolution_y = size
+    graph = bpy.context.evaluated_depsgraph_get()
+    indoors = scene.ray_cast(graph, scene.camera.matrix_world.translation, Vector((0, 0, 1)), distance=12)[0]
+    light = numpy.where(numpy.isfinite(light), numpy.maximum(light, 0), 0)
+    lum = light @ weights
+    logs = numpy.log(numpy.maximum(lum, 1e-12))
+    share = outside.mean()
+    known = indoors and 1e-4 < share < 0.9
+    counted = numpy.sort(logs[(lum > 0) & ~(outside & known)])
+    if not len(counted):
+        return plain_result
+    middle = counted[len(counted) // 10:max(len(counted) - len(counted) // 4, len(counted) // 10 + 1)].mean()
+    if known:
+        part = outside.astype(float)
+    else:
+        part = numpy.clip(logs - middle - 1, 0, 1)
+        part = part * part * (3 - 2 * part)
+    # The colour of the light: that of the picture with the colour of the things divided out.
+    # Dark things show reflections, and saturated ones hide it.
+    usable = ~sky & (own.max(axis=2) >= 0.06) & (own.min(axis=2) >= 0.01)
+    falling = light / numpy.maximum(own, 0.01)
+    bright = falling @ weights
+    usable &= bright > 1e-9
+    sure = numpy.where(usable, own.min(axis=2) / numpy.maximum(own.max(axis=2), 1e-6), 0)
+    chroma = falling / numpy.maximum(bright, 1e-9)[:, :, None]
+
+    def gain(weight):
+        weight = weight * sure
+        if weight.sum() <= 0.004 * weight.size:
+            return None
+        color = (chroma * weight[:, :, None]).sum(axis=(0, 1)) / weight.sum()
+        g = numpy.clip(numpy.maximum(color, 1e-4) ** -(BALANCE * (1 if indoors else OPEN)), 1 / MOST, MOST)
+        return g * (color @ weights) / (color * g @ weights)
+
+    near, far = gain(1 - part), gain(part)
+    near = next((g for g in (near, far) if g is not None), numpy.ones(3))
+    far = near if far is None else far
+    # How much too bright the view is.
+    view = VIEW_TAKEN * max((logs * part).sum() / part.sum() - middle - VIEW, 0) if known else 0
+    over = numpy.maximum(logs - middle - FREE, 0)
+    over = TAKEN * over * over / (over + 0.4)
+    held = view * part + over * (1 - part) if known else over
+    light = light * (near * (1 - part[:, :, None]) + far * part[:, :, None]) * numpy.exp(-held)[:, :, None]
+    lum = light @ weights
+
+    def usual(values):
+        """The logarithmic mean without the darkest and brightest parts."""
+        values = numpy.sort(values[numpy.isfinite(values) & (values > 0)])
+        values = values[len(values) // 10:max(len(values) - len(values) // 8, len(values) // 10 + 1)]
+        return math.exp(numpy.log(numpy.maximum(values, 1e-7)).mean())
+
+    # A room is measured by the light on things, so that a dark room stays dark; everything else
+    # by its own brightness.
+    of_things = own @ weights
+    lit = ~outside & (of_things > 0.08) & (lum > 0)
+    if indoors and lit.sum() * 20 >= lit.size:
+        factor = ROOM / LAMPLIGHT * (LAMPLIGHT / usual((lum / numpy.maximum(of_things, 0.08))[lit])) ** ADAPT
+    else:
+        factor = KEY / NORMAL * (NORMAL / usual(lum)) ** ADAPT
+    if known and faces.any():
+        # Every face of a pane gives its share.
+        color = (far / near * math.exp(-view)) ** (1 / max(numpy.median(faces[faces > 0]), 1))
+        view = panes, color
+    else:
+        view = None
+    return factor, near, middle, view
+
+
+def set_view(objects, panes, color):
+    """What the camera sees in the windows, through the glass and mirrored in it, takes on a
+    colour; the light that comes in and every other reflection stay as they are."""
+    made = {}
+    for o in objects:
+        for slot in range(len(o.material_slots)):
+            if (o.name, slot) not in panes:
+                continue
+            old = o.material_slots[slot].material
+            if old not in made:
+                m = made[old] = old.copy()
+                m.name = old.name + " view"
+                nodes, links = m.node_tree.nodes, m.node_tree.links
+                seen = nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"]
+                for n in [n for n in nodes if n.type in ("BSDF_TRANSPARENT", "BSDF_GLOSSY")]:
+                    own = n.inputs["Color"].default_value[:3]
+                    # own + (own * color - own) for rays of the camera.
+                    mixed = nodes.new("ShaderNodeVectorMath")
+                    mixed.operation = "MULTIPLY_ADD"
+                    links.new(seen, mixed.inputs[0])
+                    mixed.inputs[1].default_value = [a * b - a for a, b in zip(own, color)]
+                    mixed.inputs[2].default_value = own
+                    links.new(mixed.outputs[0], n.inputs["Color"])
+            # The mesh may be shared with a window inside the house.
+            o.material_slots[slot].link = "OBJECT"
+            o.material_slots[slot].material = made[old]
+
+
+def set_brightness(scene, factor, balance=(1.0, 1.0, 1.0), middle=math.inf):
+    """Exposure, white balance and the curve of BidCad's pictures: tones as they are up to `BEND`,
+    then bent to reach white at `WHITE`. Light far above `middle`, a logarithm of the light
+    in the scene, is held back first."""
+    end = 24.0
     exposure = min(max(factor, 1e-4), 10.0)
     scene.cycles.film_exposure = exposure
     view = scene.view_settings
@@ -534,18 +790,20 @@ def set_brightness(scene, factor):
     # Bright colours keep their hue instead of turning yellow.
     curves.tone = "FILMLIKE"
     curves.black_level = (0, 0, 0)
-    curves.white_level = [white * exposure / factor] * 3
+    curves.white_level = [end * exposure / factor / g for g in balance]
     curve = curves.curves[3]
 
     def tone(x):
-        if x <= bend:
+        over = max(math.log(max(x, 1e-9) / factor) - middle - FREE, 0)
+        x *= math.exp(-TAKEN * over * over / (over + 0.4))
+        if x <= BEND:
             return x
-        t, w = (x - bend) / (1 - bend), (white - bend) / (1 - bend)
-        return min(bend + (1 - bend) * t * (1 + t / (w * w)) / (1 + t), 1.0)
+        t, w = (x - BEND) / (1 - BEND), (WHITE - BEND) / (1 - BEND)
+        return min(BEND + (1 - BEND) * t * (1 + t / (w * w)) / (1 + t), 1.0)
 
     curve.points[0].location, curve.points[-1].location = (0, 0), (1, 1)
-    for x in (0.7, 0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.9, 2.3, 3.0, 4.0, 5.5, 7.0):
-        curve.points.new(x / white, tone(x))
+    for x in (0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.9, 2.3, 3.0, 4.0, 5.5, 7.5, 10.0, 14.0, 19.0):
+        curve.points.new(x / end, tone(x))
     for p in curve.points:
         p.handle_type = "VECTOR"
     curves.update()
@@ -586,7 +844,10 @@ def main():
     set_glowing()
     stops = set_cameras(scene, objects, args.camera) + SETTINGS["exposure"] + args.exposure
     set_render(scene, args)
-    set_brightness(scene, measured_exposure(scene) * 2 ** min(max(stops, -20), 20))
+    factor, balance, middle, view = develop(scene, objects)
+    if view:
+        set_view(objects, *view)
+    set_brightness(scene, factor * 2 ** min(max(stops, -20), 20), balance, middle)
     if blend:
         bpy.ops.wm.save_as_mainfile(filepath=blend)
         print("BidCad: saved " + blend)
