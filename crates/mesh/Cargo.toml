@@ -13,3 +13,10 @@ workspace = true
 [dependencies]
 bidcad-geom = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

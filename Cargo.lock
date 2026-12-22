@@ -243,6 +243,7 @@ name = "bidcad-mesh"
 version = "0.1.0"
 dependencies = [
  "bidcad-geom",
+ "proptest",
  "thiserror",
 ]
 
