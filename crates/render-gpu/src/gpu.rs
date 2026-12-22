@@ -7,6 +7,7 @@
 //! handed out a `webgpu` context can never give a `webgl2` one.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
@@ -22,6 +23,9 @@ pub const SHADER: &str = include_str!("shader.wgsl");
 /// The depth/stencil format (stencil clipping of layout viewports; the depth aspect is unused).
 /// Supported for render attachments on WebGPU and WebGL2.
 pub const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
+/// Numbers the connections.
+static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
 
 /// Which backends [`connect`] may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,6 +192,8 @@ pub struct Gpu {
     max_side: u32,
     /// The drawing layer's pieces by key (shown, or uploaded ahead for a list being built).
     pieces: HashMap<u64, PieceBuffers>,
+    /// Different for every connection: resources made for another device cannot be used.
+    id: u64,
 }
 
 impl Drop for Gpu {
@@ -434,6 +440,7 @@ impl Gpu {
             chunk_instances: chunk_len(INSTANCE_SIZE, max_buffer),
             max_side,
             pieces: HashMap::new(),
+            id: CONNECTIONS.fetch_add(1, Ordering::Relaxed),
         })
     }
 
@@ -551,26 +558,49 @@ impl Gpu {
         bytes
     }
 
-    /// Draw the prepared `scene` (uploading what it changed) and present.
-    pub fn render(&mut self, scene: &mut Scene, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
+    /// The canvas's next texture and whether the surface wants to be configured again after it is
+    /// presented; `None` when there is nothing to draw into this time.
+    pub(crate) fn acquire(&mut self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RenderError> {
         if self.faults.is_lost() {
             return Err(RenderError::Lost);
         }
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) => (t, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(t) => (t, true),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.reconfigure();
-                return Ok(Presented::Skipped);
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(Presented::Skipped),
+        match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) => return Ok(Some((t, false))),
+            wgpu::CurrentSurfaceTexture::Suboptimal(t) => return Ok(Some((t, true))),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => self.reconfigure(),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {}
             wgpu::CurrentSurfaceTexture::Validation => {
                 self.faults.error("the surface texture failed validation".into());
                 self.reconfigure();
-                return Ok(Presented::Skipped);
             }
-        };
-        let (texture, suboptimal) = frame;
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn present(&mut self, texture: wgpu::SurfaceTexture, suboptimal: bool) {
+        self.queue.present(texture);
+        if suboptimal {
+            self.reconfigure();
+        }
+    }
+
+    /// The canvas as the 3D view's target; `view` is the texture to present.
+    pub(crate) fn target<'a>(&'a self, view: &'a wgpu::TextureView) -> crate::view3d::Target<'a> {
+        crate::view3d::Target {
+            device: &self.device,
+            queue: &self.queue,
+            id: self.id,
+            format: self.config.format,
+            samples: self.samples,
+            size: (self.config.width, self.config.height),
+            view,
+            msaa: self.msaa.as_ref(),
+        }
+    }
+
+    /// Draw the prepared `scene` (uploading what it changed) and present.
+    pub fn render(&mut self, scene: &mut Scene, clock: &dyn Fn() -> f64) -> Result<Presented, RenderError> {
+        let Some((texture, suboptimal)) = self.acquire()? else { return Ok(Presented::Skipped) };
         let t0 = clock();
         let mut bytes = 0u64;
         for i in 0..LAYERS {
@@ -647,14 +677,11 @@ impl Gpu {
             }
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        self.queue.present(texture);
+        self.present(texture, suboptimal);
         let t2 = clock();
         scene.stats.upload_ms = t1 - t0;
         scene.stats.encode_ms = t2 - t1;
         scene.stats.upload_bytes = bytes;
-        if suboptimal {
-            self.reconfigure();
-        }
         Ok(Presented::Frame)
     }
 }

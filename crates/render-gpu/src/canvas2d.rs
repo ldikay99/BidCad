@@ -442,6 +442,38 @@ mod web {
             Ok(Presented::Frame)
         }
 
+        /// Paint the 3D view's flat faces over its background, with `edge` lines around them.
+        /// `dpr` is device pixels per CSS pixel.
+        pub(crate) fn render_faces(&mut self, faces: &[crate::view3d::FlatFace], back: [crate::Rgba; 2], edge: Option<&str>, dpr: f64) {
+            let ctx = &self.ctx;
+            let (w, h) = (f64::from(self.canvas.width()), f64::from(self.canvas.height()));
+            if ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).is_err() {
+                return;
+            }
+            let [top, bottom] = back.map(|c| css(c.premul()).unwrap_or_default());
+            let gradient = ctx.create_linear_gradient(0.0, 0.0, 0.0, h);
+            let _ = gradient.add_color_stop(0.0, &top).and_then(|()| gradient.add_color_stop(1.0, &bottom));
+            ctx.set_fill_style_canvas_gradient(&gradient);
+            ctx.fill_rect(0.0, 0.0, w, h);
+            let _ = ctx.set_line_dash(&js_sys::Array::new());
+            ctx.set_line_join("round");
+            ctx.set_line_width(1.0);
+            for f in faces {
+                let Some(fill) = css(f.color.premul()) else { continue };
+                ctx.begin_path();
+                for (i, p) in f.points.iter().enumerate() {
+                    let (x, y) = (f64::from(p[0]) * dpr, f64::from(p[1]) * dpr);
+                    if i == 0 { ctx.move_to(x, y) } else { ctx.line_to(x, y) }
+                }
+                ctx.close_path();
+                ctx.set_fill_style_str(&fill);
+                ctx.fill();
+                // A line in the face's own colour closes the seams between neighbours.
+                ctx.set_stroke_style_str(edge.unwrap_or(&fill));
+                ctx.stroke();
+            }
+        }
+
         /// Build the paths of the new pieces, drop the ones the scene dropped, and merge the
         /// draw-order groups of piece layer `i`'s shown pieces.
         fn build_pieces(&mut self, scene: &mut Scene, i: usize) -> u64 {

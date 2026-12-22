@@ -286,6 +286,7 @@ name = "bidcad-render-gpu"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
+ "bidcad-scene",
  "criterion",
  "js-sys",
  "log",
@@ -1929,11 +1930,21 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "thiserror",
+ "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
  "wgpu-naga-bridge",
  "wgpu-types",
+]
+
+[[package]]
+name = "wgpu-core-deps-emscripten"
+version = "30.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d98b86cf4abf524a902dd35f18ca6a3f08fc2ae9847c8f10b48e30491b1f0b86"
+dependencies = [
+ "wgpu-hal",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@
 //!   policy: zoom bands, build window, rest timers; pan and zoom only change uniforms).
 //! - [`gpu`]: the wgpu device on an `OffscreenCanvas` surface (WebGPU, else WebGL2), pipelines,
 //!   stencil clipping, MSAA, and device-loss reporting; [`recovery`] decides how to reconnect.
+//! - [`view3d`]: the interactive 3D view of a [`bidcad_scene::Scene`] in the same canvas.
 //! - [`canvas2d`]: the last fallback, the same scene drawn with the Canvas 2D API when the worker
 //!   can give neither a WebGPU nor a WebGL2 context (pan and zoom still only change transforms).
 //!
@@ -28,6 +29,7 @@ pub mod recovery;
 pub mod scene;
 pub mod theme;
 pub mod view;
+pub mod view3d;
 
 /// The wgpu version the renderer is built on (the host makes the surface target with it).
 pub use wgpu;
@@ -37,6 +39,7 @@ pub use mesh::{MeshData, build_highlight_mesh, build_mesh, choose_origin};
 pub use scene::{CursorOverlay, FrameStats, Scene};
 pub use theme::{Rgba, Theme, parse_css_color};
 pub use view::{Camera, Canvas, Stencil, ViewUniform};
+pub use view3d::View3d;
 
 /// What can go wrong between the renderer and the GPU. None of it touches the drawing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

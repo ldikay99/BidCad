@@ -1,0 +1,854 @@
+//! The GPU half of the 3D view: pipelines, buffers kept per mesh, textures, and the passes of a
+//! frame (sun shadows, contact darkening, the model, the highlight outline).
+//!
+//! Stays inside the WebGL2 limits: vertex, index and uniform buffers and sampled textures only,
+//! no base vertex, one sample in every texture that is read. Depth is reversed (1 near, 0 far) in
+//! a float buffer.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use bidcad_engine::doc::Material3d;
+use bidcad_engine::geom::Vec3;
+use bidcad_scene::SceneMesh;
+use wgpu::util::DeviceExt;
+
+use super::lists::{Draw, Sun};
+use super::{Stats3d, Style3d, View3d, coverage, texture_key};
+use crate::theme::Rgba;
+
+/// The WGSL module (the same text the shader-validation test checks).
+pub const SHADER: &str = include_str!("view3d.wgsl");
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const DATA: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Side of the sun shadow map.
+const SUN_SIDE: u32 = 2048;
+/// Most vertex data uploaded in one frame.
+const UPLOAD_BUDGET: u64 = 24 << 20;
+const VERTEX: u64 = 24;
+const EDGE_VERTEX: u64 = 24;
+const INSTANCE: u64 = 56;
+/// Bytes of [`Frame`] in the shader: 34 vectors.
+pub(super) const FRAME: usize = 34 * 16;
+/// How far below the ground level the ground is drawn, so floors at that level win.
+const GROUND_DROP: f64 = 0.02;
+
+/// Where a frame goes.
+pub(crate) struct Target<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    /// Identifies the device; resources of another one are made again.
+    pub id: u64,
+    pub format: wgpu::TextureFormat,
+    pub samples: u32,
+    pub size: (u32, u32),
+    pub view: &'a wgpu::TextureView,
+    /// Drawn into and resolved to `view` when multisampling.
+    pub msaa: Option<&'a wgpu::TextureView>,
+}
+
+struct MeshGpu {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    edges: Option<wgpu::Buffer>,
+    edge_count: u32,
+}
+
+/// Things kept per shared mesh: made once, dropped when no scene mesh needs them.
+pub(super) struct MeshStore<T> {
+    items: HashMap<usize, (Arc<SceneMesh>, Option<T>)>,
+}
+
+impl<T> MeshStore<T> {
+    pub fn new() -> Self {
+        MeshStore { items: HashMap::new() }
+    }
+
+    /// Keep exactly `meshes`: `make` (which returns the item and its bytes) runs for new ones
+    /// until `budget` bytes are spent. Returns how many were made, their bytes, how many wait
+    /// and how many could not be made.
+    pub fn sync<'a>(
+        &mut self,
+        meshes: impl Iterator<Item = &'a Arc<SceneMesh>>,
+        budget: u64,
+        mut make: impl FnMut(&SceneMesh) -> (Option<T>, u64),
+    ) -> (u32, u64, u32, u32) {
+        let mut old = std::mem::take(&mut self.items);
+        let (mut made, mut bytes, mut waiting, mut failed) = (0, 0u64, 0, 0);
+        for m in meshes {
+            let key = Arc::as_ptr(m) as usize;
+            let item = match old.remove(&key) {
+                Some(i) => i,
+                None if bytes >= budget => {
+                    waiting += 1;
+                    continue;
+                }
+                None => {
+                    let (item, b) = make(m);
+                    bytes += b;
+                    made += 1;
+                    (Arc::clone(m), item)
+                }
+            };
+            failed += u32::from(item.1.is_none());
+            self.items.insert(key, item);
+        }
+        (made, bytes, waiting, failed)
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn get(&self, m: &Arc<SceneMesh>) -> Option<&T> {
+        self.items.get(&(Arc::as_ptr(m) as usize))?.1.as_ref()
+    }
+}
+
+struct Pipes {
+    back: wgpu::RenderPipeline,
+    mesh: wgpu::RenderPipeline,
+    clear: wgpu::RenderPipeline,
+    cap: wgpu::RenderPipeline,
+    ground: wgpu::RenderPipeline,
+    grid: wgpu::RenderPipeline,
+    edge: wgpu::RenderPipeline,
+    sun: wgpu::RenderPipeline,
+    pre: wgpu::RenderPipeline,
+    pre_ground: wgpu::RenderPipeline,
+    ao: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    mask: wgpu::RenderPipeline,
+    outline: wgpu::RenderPipeline,
+}
+
+/// Textures of the target's size.
+struct Sized {
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    pre: wgpu::TextureView,
+    pre_depth: wgpu::TextureView,
+    ao_raw: wgpu::TextureView,
+    ao: wgpu::TextureView,
+    mask: wgpu::TextureView,
+    g_ao: wgpu::BindGroup,
+    g_blur: wgpu::BindGroup,
+    g_main: wgpu::BindGroup,
+    g_outline: wgpu::BindGroup,
+}
+
+pub(super) struct Resources {
+    id: u64,
+    format: wgpu::TextureFormat,
+    samples: u32,
+    frame: wgpu::Buffer,
+    g_frame: wgpu::BindGroup,
+    l_image: wgpu::BindGroupLayout,
+    l_material: wgpu::BindGroupLayout,
+    pipes: Pipes,
+    sun_map: wgpu::TextureView,
+    /// What the shadow map holds.
+    sun_key: Option<(u64, [i64; 8])>,
+    compare: wgpu::Sampler,
+    linear: wgpu::Sampler,
+    repeat: wgpu::Sampler,
+    white: wgpu::TextureView,
+    g_plain: wgpu::BindGroup,
+    sized: Option<Sized>,
+    meshes: MeshStore<MeshGpu>,
+    /// Two triangles per edge, for the mesh with the most edges.
+    quads: (wgpu::Buffer, u32),
+    instances: (wgpu::Buffer, u64),
+    nodes_gen: u64,
+    textures: HashMap<u64, (wgpu::TextureView, wgpu::TextureView, [f32; 2])>,
+    /// One per scene material, then the plain one, then the ground's.
+    materials: Vec<wgpu::BindGroup>,
+    materials_gen: u64,
+}
+
+fn put(out: &mut Vec<u8>, v: &[f32]) {
+    v.iter().for_each(|f| out.extend_from_slice(&f.to_le_bytes()));
+}
+
+fn v4(v: Vec3, w: f64) -> [f32; 4] {
+    [v.x as f32, v.y as f32, v.z as f32, w as f32]
+}
+
+fn srgb(c: Rgba, w: f32) -> [f32; 4] {
+    [f32::from(c.0) / 255.0, f32::from(c.1) / 255.0, f32::from(c.2) / 255.0, w]
+}
+
+fn linear(c: [f32; 3]) -> [f32; 3] {
+    c.map(|v| {
+        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    })
+}
+
+/// A unit normal folded onto a square, two signed 16-bit values.
+fn oct(n: [f32; 3]) -> [u8; 4] {
+    let l = n[0].abs() + n[1].abs() + n[2].abs();
+    let (mut x, mut y) = if l.is_finite() && l > 0.0 { (n[0] / l, n[1] / l) } else { (0.0, 0.0) };
+    if n[2] < 0.0 {
+        let s = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+        (x, y) = ((1.0 - y.abs()) * s(x), (1.0 - x.abs()) * s(y));
+    }
+    let [a, b] = [x, y].map(|v| ((v * 32767.0).round() as i16).to_le_bytes());
+    [a[0], a[1], b[0], b[1]]
+}
+
+/// Vertex, index and edge bytes of a mesh. Missing or broken values become harmless ones.
+pub(super) fn mesh_bytes(m: &SceneMesh) -> [Vec<u8>; 3] {
+    let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let mut v = Vec::with_capacity(m.positions.len() * VERTEX as usize);
+    for (i, p) in m.positions.iter().enumerate() {
+        put(&mut v, &p.map(fin));
+        v.extend_from_slice(&oct(m.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0])));
+        put(&mut v, &m.uvs.get(i).copied().unwrap_or_default().map(fin));
+    }
+    let n = m.positions.len();
+    let ix = m.indices.iter().flat_map(|&i| if (i as usize) < n { i } else { 0 }.to_le_bytes()).collect();
+    let mut e = Vec::with_capacity(m.edges.len() * 4 * EDGE_VERTEX as usize);
+    for [a, b] in m.edges.iter().filter(|e| e.iter().flatten().all(|v| v.is_finite())) {
+        for (p, q) in [(a, b), (a, b), (b, a), (b, a)] {
+            put(&mut e, p);
+            put(&mut e, q);
+        }
+    }
+    [v, ix, e]
+}
+
+fn texture(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat, samples: u32) -> wgpu::TextureView {
+    let read = if samples == 1 { wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::empty() };
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("view3d_target"),
+            size: wgpu::Extent3d { width: size.0.max(1), height: size.1.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | read,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+/// An image with its smaller versions, four bytes per pixel.
+fn image(t: &Target<'_>, size: (u32, u32), mut data: Vec<u8>, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let levels = size.0.max(size.1).max(1).ilog2() + 1;
+    let texture = t.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("view3d_image"),
+        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let (mut w, mut h) = size;
+    for mip_level in 0..levels {
+        t.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let at = |x: u32, y: u32, c: usize| u32::from(data.get(((y.min(h - 1) * w + x.min(w - 1)) as usize) * 4 + c).copied().unwrap_or(0));
+        let mut next = Vec::with_capacity((nw * nh * 4) as usize);
+        for y in 0..nh {
+            for x in 0..nw {
+                next.extend((0..4).map(|c| {
+                    ((at(2 * x, 2 * y, c) + at(2 * x + 1, 2 * y, c) + at(2 * x, 2 * y + 1, c) + at(2 * x + 1, 2 * y + 1, c) + 2) / 4) as u8
+                }));
+            }
+        }
+        (data, w, h) = (next, nw, nh);
+    }
+    texture.create_view(&Default::default())
+}
+
+fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("view3d"),
+        size: size.max(16),
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn color_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    view: Option<(&wgpu::TextureView, Option<&wgpu::TextureView>, wgpu::LoadOp<wgpu::Color>)>,
+    depth: Option<(&wgpu::TextureView, f32, bool)>,
+) -> wgpu::RenderPass<'e> {
+    let color = view.map(|(view, resolve_target, load)| wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target,
+        ops: wgpu::Operations { load, store: if resolve_target.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store } },
+    });
+    let colors = [color];
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("view3d"),
+        color_attachments: if colors[0].is_some() { &colors } else { &[] },
+        depth_stencil_attachment: depth.map(|(view, clear, keep)| wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: if keep { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
+}
+
+/// The rows of the matrix from positions relative to `sun.center - origin` to the shadow map.
+fn sun_rows(sun: &Sun, origin: Vec3) -> [[f32; 4]; 3] {
+    let x = if sun.dir.z.abs() > 0.999 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::Z.cross(sun.dir).normalized() };
+    let y = sun.dir.cross(x);
+    // Whole texels: the shadow edges stay put when the covered area moves.
+    let texel = 2.0 * sun.radius / f64::from(SUN_SIDE);
+    let c = sun.center;
+    let (cx, cy) = ((c.dot(x) / texel).round() * texel, (c.dot(y) / texel).round() * texel);
+    let (k, d) = (1.0 / sun.radius, 0.5 / sun.reach);
+    [v4(x * k, (origin.dot(x) - cx) * k), v4(y * k, (origin.dot(y) - cy) * k), v4(-sun.dir * d, 0.5 - (origin - c).dot(sun.dir) * d)]
+}
+
+/// The ground surface is drawn (seen from below it would only be in the way).
+fn ground_shown(v: &View3d) -> bool {
+    let set = &v.scene.settings;
+    v.style.lit() && v.options.ground && set.ground && v.camera.eye().z > set.ground_level
+}
+
+/// The uniform the whole frame shares.
+pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: Option<&Sun>, shadows: bool) -> Vec<u8> {
+    let c = &v.camera;
+    let (pose, b, eye) = (c.pose(), c.basis(), c.eye());
+    let (tx, ty) = c.half_tangents();
+    let (lo, hi) = v.bounds.unwrap_or((Vec3::ZERO, Vec3::ZERO));
+    let set = &v.scene.settings;
+    let level = if set.ground_level.is_finite() { set.ground_level } else { 0.0 };
+    let radius = ((hi - lo).len() / 2.0).max(5.0);
+    let ground_radius = (radius * 4.0).max((pose.distance * 3.0).min(radius * 40.0));
+    let (mut near, mut far) = c.clip_range(lo, hi);
+    let (hx, hy) = (tx * pose.distance, ty * pose.distance);
+    let mut out = Vec::with_capacity(FRAME);
+    if pose.parallel {
+        // Room for the ground, which reaches farther than the scene.
+        (near, far) = (near - ground_radius, far + ground_radius);
+        put(&mut out, &v4(b.right * (1.0 / hx), 0.0));
+        put(&mut out, &v4(b.up * (1.0 / hy), 0.0));
+        put(&mut out, &v4(b.forward * (-1.0 / (far - near)), far / (far - near)));
+        put(&mut out, &[0.0, 0.0, 0.0, 1.0]);
+    } else {
+        // Reversed depth without a far plane.
+        put(&mut out, &v4(b.right * (1.0 / tx), 0.0));
+        put(&mut out, &v4(b.up * (1.0 / ty), 0.0));
+        put(&mut out, &[0.0, 0.0, 0.0, near as f32]);
+        put(&mut out, &v4(b.forward, 0.0));
+    }
+    let rows = sun.map_or([[0.0; 4]; 3], |s| sun_rows(s, v.origin));
+    rows.iter().for_each(|r| put(&mut out, r));
+    put(&mut out, &v4(eye - v.origin, f64::from(u8::from(!pose.parallel))));
+    put(&mut out, &v4(b.right, if pose.parallel { hx } else { tx }));
+    put(&mut out, &v4(b.up, if pose.parallel { hy } else { ty }));
+    put(&mut out, &v4(b.forward, if pose.parallel { near } else { 0.0 }));
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    put(&mut out, &[w, h, 1.0 / w, 1.0 / h]);
+    // Light: a warm low sun, a white high one, and a sky that dims with the sun gone.
+    let high = sun.map_or(0.0, |s| (s.dir.z / 0.5).clamp(0.0, 1.0));
+    let glow = |a: f64, b: f64| a + (b - a) * high;
+    let power = sun.map_or(0.0, |s| 3.0 * s.strength.min(10.0) * glow(0.35, 1.0));
+    let sky = if set.sky_strength.is_finite() { set.sky_strength.clamp(0.0, 10.0) } else { 1.0 } * if sun.is_some() { glow(0.7, 1.0) } else { 0.55 };
+    let light = Vec3::new(1.0, glow(0.72, 0.95), glow(0.45, 0.87)) * power;
+    put(&mut out, &v4(sun.map_or(Vec3::Z, |s| s.dir), f64::from(u8::from(shadows))));
+    put(&mut out, &v4(light, if v.options.contact_shading { 1.0 } else { 0.0 }));
+    let stops = (set.exposure + f64::from(v.options.exposure)).clamp(-10.0, 10.0);
+    put(&mut out, &v4(Vec3::new(0.62, 0.74, 0.92) * sky, 0.33 * f64::from(v.adapted) * 2f64.powf(if stops.is_finite() { stops } else { 0.0 })));
+    let bounce = Vec3::new(0.34, 0.32, 0.29) * sky + light * (0.05 * sun.map_or(0.0, |s| s.dir.z));
+    put(&mut out, &v4(bounce, sun.map_or(0.0, |s| 2.0 * s.radius / f64::from(SUN_SIDE))));
+    let look = &v.look;
+    put(&mut out, &srgb(look.top, 0.0));
+    put(&mut out, &srgb(look.bottom, 0.0));
+    put(&mut out, &srgb(look.ink, f32::from(u8::from(v.options.grid))));
+    [look.cut, look.selection, look.hover].iter().for_each(|c| put(&mut out, &srgb(*c, 0.0)));
+    // A grid cell is 0.1, 1, 10... metres, about a fortieth of the view.
+    let cell = 10f64.powf((pose.distance / 40.0).max(0.02).log10().ceil());
+    put(&mut out, &[(level - GROUND_DROP - v.origin.z) as f32, ground_radius as f32, cell as f32, f32::from(u8::from(ground_shown(v)))]);
+    let mid = (lo + hi) * 0.5 - v.origin;
+    put(&mut out, &[mid.x as f32, mid.y as f32, -v.origin.x as f32, -v.origin.y as f32]);
+    let dpr = c.canvas().dpr as f32;
+    let width = if v.options.edge_width.is_finite() { v.options.edge_width.clamp(0.25, 16.0) } else { 1.0 };
+    put(&mut out, &[v.style.code(), width * dpr / 2.0, 0.002, f32::from(u8::from(linear_out))]);
+    put(&mut out, &[v.planes.len().min(8) as f32, 2.0 * dpr, 0.0, 0.0]);
+    for i in 0..8 {
+        let p = v.planes.get(i).map_or([0.0; 4], |(n, d)| v4(*n, d + n.dot(v.origin)));
+        put(&mut out, &p);
+    }
+    out
+}
+
+impl Resources {
+    pub fn fits(&self, t: &Target<'_>) -> bool {
+        self.id == t.id && self.format == t.format && self.samples == t.samples
+    }
+
+    pub fn has_texture(&self, key: u64) -> bool {
+        self.textures.contains_key(&key)
+    }
+
+    pub fn new(t: &Target<'_>) -> Resources {
+        use wgpu::{BufferUsages, ShaderStages};
+        let device = t.device;
+        let module =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("view3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let sampled = |sample_type| wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+        let float = sampled(wgpu::TextureSampleType::Float { filterable: true });
+        let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let layout = |kinds: &[wgpu::BindingType]| {
+            let entries: Vec<_> = (0..)
+                .zip(kinds)
+                .map(|(binding, &ty)| wgpu::BindGroupLayoutEntry { binding, visibility: ShaderStages::VERTEX_FRAGMENT, ty, count: None })
+                .collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view3d"), entries: &entries })
+        };
+        let l_frame = layout(&[uniform]);
+        let comparing = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison);
+        let l_image = layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering]);
+        let l_material = layout(&[uniform, float, float, filtering]);
+        let full = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("view3d"),
+            bind_group_layouts: &[Some(&l_frame), Some(&l_image), Some(&l_material)],
+            immediate_size: 0,
+        });
+        let small = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("view3d_small"),
+            bind_group_layouts: &[Some(&l_frame)],
+            immediate_size: 0,
+        });
+
+        const V: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2];
+        const E: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        const I: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32];
+        let inst = || Some(wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &I });
+        let mesh = [Some(wgpu::VertexBufferLayout { array_stride: VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &V }), inst()];
+        let edge = [Some(wgpu::VertexBufferLayout { array_stride: EDGE_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &E }), inst()];
+        use wgpu::CompareFunction::{Always, GreaterEqual, Less};
+        // Depth test and depth write; none for a pass without a depth buffer.
+        type DepthUse = Option<(wgpu::CompareFunction, bool)>;
+        let pipe = |vs: &str,
+                    fs: &str,
+                    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                    format: Option<wgpu::TextureFormat>,
+                    depth: DepthUse,
+                    blend: bool,
+                    strip: bool| {
+            // Drawn into the target itself, with its samples.
+            let main = matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge");
+            let shadow = format.is_none();
+            let targets = [Some(wgpu::ColorTargetState {
+                format: format.unwrap_or(DATA),
+                blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fs),
+                layout: Some(if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap") { &small } else { &full }),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
+                primitive: wgpu::PrimitiveState {
+                    topology: if strip { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList },
+                    ..Default::default()
+                },
+                depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: match fs {
+                        "fs_sun" => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+                        // Nearer, to win over a neighbour's face in the same plane.
+                        "fs_cap" => wgpu::DepthBiasState { constant: 32, slope_scale: 1.0, clamp: 0.0 },
+                        _ => Default::default(),
+                    },
+                }),
+                multisample: wgpu::MultisampleState { count: if main { t.samples } else { 1 }, ..Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    targets: if shadow { &[] } else { &targets },
+                    compilation_options: Default::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let out = Some(t.format);
+        let pipes = Pipes {
+            back: pipe("vs_full", "fs_back", &[], out, Some((Always, false)), false, false),
+            mesh: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, true)), false, false),
+            clear: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, false)), true, false),
+            cap: pipe("vs_mesh", "fs_cap", &mesh, out, Some((GreaterEqual, true)), false, false),
+            ground: pipe("vs_ground", "fs_ground", &[], out, Some((GreaterEqual, true)), true, true),
+            grid: pipe("vs_ground", "fs_ground", &[], out, Some((GreaterEqual, false)), true, true),
+            edge: pipe("vs_edge", "fs_edge", &edge, out, Some((GreaterEqual, false)), true, false),
+            sun: pipe("vs_sun", "fs_sun", &mesh, None, Some((Less, true)), false, false),
+            pre: pipe("vs_mesh", "fs_pre", &mesh, Some(DATA), Some((GreaterEqual, true)), false, false),
+            pre_ground: pipe("vs_ground", "fs_pre", &[], Some(DATA), Some((GreaterEqual, true)), false, true),
+            ao: pipe("vs_full", "fs_ao", &[], Some(DATA), None, false, false),
+            blur: pipe("vs_full", "fs_blur", &[], Some(DATA), None, false, false),
+            mask: pipe("vs_mesh", "fs_mask", &mesh, Some(DATA), None, false, false),
+            outline: pipe("vs_full", "fs_outline", &[], out, None, true, false),
+        };
+
+        let frame = buffer(device, FRAME as u64, BufferUsages::UNIFORM);
+        let g_frame = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view3d"),
+            layout: &l_frame,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }],
+        });
+        let sampler = |compare: Option<wgpu::CompareFunction>, address: wgpu::AddressMode| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: address,
+                address_mode_v: address,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                compare,
+                anisotropy_clamp: if address == wgpu::AddressMode::Repeat { 8 } else { 1 },
+                ..Default::default()
+            })
+        };
+        let clamp = wgpu::AddressMode::ClampToEdge;
+        let (compare, linear, repeat) =
+            (sampler(Some(wgpu::CompareFunction::LessEqual), clamp), sampler(None, clamp), sampler(None, wgpu::AddressMode::Repeat));
+        let white = image(t, (1, 1), vec![255; 4], DATA);
+        let sun_map = texture(device, (SUN_SIDE, SUN_SIDE), DEPTH, 1);
+        let g_plain = images(device, &l_image, &sun_map, &compare, [&white, &white], &linear);
+        Resources {
+            id: t.id,
+            format: t.format,
+            samples: t.samples,
+            frame,
+            g_frame,
+            l_image,
+            l_material,
+            pipes,
+            sun_map,
+            sun_key: None,
+            compare,
+            linear,
+            repeat,
+            white,
+            g_plain,
+            sized: None,
+            meshes: MeshStore::new(),
+            quads: (buffer(device, 0, BufferUsages::INDEX), 0),
+            instances: (buffer(device, 0, BufferUsages::VERTEX), 0),
+            nodes_gen: 0,
+            textures: HashMap::new(),
+            materials: Vec::new(),
+            materials_gen: 0,
+        }
+    }
+
+    fn resize(&mut self, t: &Target<'_>) {
+        if self.sized.as_ref().is_some_and(|s| s.size == t.size) {
+            return;
+        }
+        let half = (t.size.0.div_ceil(2), t.size.1.div_ceil(2));
+        let data = |size| texture(t.device, size, DATA, 1);
+        let (pre, ao_raw, ao, mask) = (data(half), data(half), data(half), data(t.size));
+        let group = |a, b| images(t.device, &self.l_image, &self.sun_map, &self.compare, [a, b], &self.linear);
+        self.sized = Some(Sized {
+            size: t.size,
+            depth: texture(t.device, t.size, DEPTH, t.samples),
+            pre_depth: texture(t.device, half, DEPTH, 1),
+            g_ao: group(&pre, &self.white),
+            g_blur: group(&ao_raw, &pre),
+            g_main: group(&ao, &self.white),
+            g_outline: group(&mask, &self.white),
+            pre,
+            ao_raw,
+            ao,
+            mask,
+        });
+    }
+
+    fn write_materials(&mut self, t: &Target<'_>, v: &View3d) {
+        for (key, x) in &v.textures {
+            let mut color = x.color.clone();
+            // Roughness travels in the colour's alpha.
+            let plain = v.scene.materials.iter().find(|m| texture_key(m) == *key).map_or(0.6, |m| m.roughness);
+            for (i, p) in color.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                p[3] = x.roughness.get(i).copied().unwrap_or((plain.clamp(0.0, 1.0) * 255.0) as u8);
+            }
+            let base = image(t, (x.width, x.height), color, wgpu::TextureFormat::Rgba8UnormSrgb);
+            let flat = || image(t, (1, 1), vec![128, 128, 255, 255], DATA);
+            let bump = if x.normal.is_empty() { flat() } else { image(t, (x.width, x.height), x.normal.clone(), DATA) };
+            self.textures.insert(*key, (base, bump, x.size));
+        }
+        let mats = &v.scene.materials;
+        self.textures.retain(|k, _| mats.iter().any(|m| texture_key(m) == *k));
+        let plain = Material3d::default();
+        let ground = Material3d { color: [0.42, 0.44, 0.42], roughness: 0.95, ..Material3d::default() };
+        let named = &v.scene.settings.ground_material;
+        let ground = mats.iter().find(|m| !named.is_empty() && m.name.eq_ignore_ascii_case(named)).unwrap_or(&ground);
+        self.materials = mats
+            .iter()
+            .chain([&plain, ground])
+            .map(|m| {
+                let tex = self.textures.get(&texture_key(m));
+                let (c, e) = (linear(m.color), linear(m.emission));
+                let fin = |x: f32, d: f32| if x.is_finite() { x } else { d };
+                let glow = fin(m.emission_strength, 0.0).clamp(0.0, 20.0);
+                let f0 = ((fin(m.ior, 1.45) - 1.0) / (fin(m.ior, 1.45) + 1.0)).powi(2).clamp(0.0, 0.3);
+                let size = tex.map_or([1.0; 2], |t| t.2).map(|s| if s.is_finite() && s > 1e-4 { 1.0 / s } else { 1.0 });
+                let mut b = Vec::with_capacity(64);
+                put(&mut b, &[c[0], c[1], c[2], coverage(m)]);
+                put(&mut b, &[e[0] * glow, e[1] * glow, e[2] * glow, fin(m.roughness, 0.6).clamp(0.0, 1.0)]);
+                put(
+                    &mut b,
+                    &[fin(m.metallic, 0.0).clamp(0.0, 1.0), f0, fin(m.clearcoat, 0.0).clamp(0.0, 1.0), if tex.is_some() { 1.0 } else { 0.0 }],
+                );
+                put(&mut b, &[size[0], size[1], 1.0, 0.0]);
+                let uniform = t.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("view3d_material"),
+                    contents: &b,
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let view = |v| wgpu::BindingResource::TextureView(v);
+                let resources = [
+                    uniform.as_entire_binding(),
+                    view(tex.map_or(&self.white, |t| &t.0)),
+                    view(tex.map_or(&self.white, |t| &t.1)),
+                    wgpu::BindingResource::Sampler(&self.repeat),
+                ];
+                group(t.device, &self.l_material, resources)
+            })
+            .collect();
+        self.materials_gen = v.materials_gen;
+    }
+
+    fn write_nodes(&mut self, t: &Target<'_>, v: &View3d) {
+        let mut b = Vec::with_capacity(v.nodes.len() * INSTANCE as usize);
+        for n in &v.nodes {
+            let m = &n.place.m.m;
+            let o = [v.origin.x, v.origin.y, v.origin.z];
+            for (row, o) in m.iter().zip(o) {
+                put(&mut b, &[row[0] as f32, row[1] as f32, row[2] as f32, (row[3] - o) as f32]);
+            }
+            b.extend_from_slice(&[n.color[0], n.color[1], n.color[2], 255]);
+            b.extend_from_slice(&n.flags.to_le_bytes());
+        }
+        let len = b.len() as u64;
+        if len > self.instances.1 {
+            self.instances = (buffer(t.device, len.next_power_of_two(), wgpu::BufferUsages::VERTEX), len.next_power_of_two());
+        }
+        if !b.is_empty() {
+            t.queue.write_buffer(&self.instances.0, 0, &b);
+        }
+        self.nodes_gen = v.nodes_gen;
+    }
+
+    fn upload_meshes(&mut self, t: &Target<'_>, v: &View3d, stats: &mut Stats3d) {
+        let max = t.device.limits().max_buffer_size;
+        let (made, bytes, waiting, failed) = self.meshes.sync(v.meshes.iter().filter(|m| m.count > 0).map(|m| &m.data), UPLOAD_BUDGET, |m| {
+            // Sizes first: nothing is packed for a mesh that cannot be uploaded.
+            if (m.positions.len() as u64) * VERTEX > max || (m.indices.len() as u64) * 4 > max || (m.edges.len() as u64) * 4 * EDGE_VERTEX > max {
+                log::warn!("3D view: a mesh of {} triangles is too large for this device", m.indices.len() / 3);
+                return (None, 0);
+            }
+            let [vertices, indices, edges] = mesh_bytes(m);
+            if vertices.is_empty() || indices.is_empty() {
+                return (None, 0);
+            }
+            let make = |contents: &[u8], usage| {
+                t.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("view3d_mesh"), contents, usage })
+            };
+            let g = MeshGpu {
+                vertices: make(&vertices, wgpu::BufferUsages::VERTEX),
+                indices: make(&indices, wgpu::BufferUsages::INDEX),
+                edges: (!edges.is_empty()).then(|| make(&edges, wgpu::BufferUsages::VERTEX)),
+                edge_count: (edges.len() as u64 / (4 * EDGE_VERTEX)) as u32,
+            };
+            (Some(g), (vertices.len() + indices.len() + edges.len()) as u64)
+        });
+        (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting, failed);
+        if made > 0 {
+            let most = self.meshes.items.values().filter_map(|m| m.1.as_ref()).map(|m| m.edge_count).max().unwrap_or(0);
+            if most > self.quads.1 {
+                let ix: Vec<u8> = (0..most).flat_map(|e| [0, 1, 2, 0, 2, 3].map(|k| e * 4 + k)).flat_map(u32::to_le_bytes).collect();
+                let b = buffer(t.device, ix.len() as u64, wgpu::BufferUsages::INDEX);
+                t.queue.write_buffer(&b, 0, &ix);
+                self.quads = (b, most);
+            }
+        }
+    }
+
+    /// Draw the nodes of each item; `material` binds its material first.
+    fn meshes(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, draws: &[Draw], material: bool, stats: &mut Stats3d) {
+        pass.set_vertex_buffer(1, self.instances.0.slice(..));
+        let (mut mesh, mut mat) = (u32::MAX, None);
+        for d in draws {
+            let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
+            if mesh != d.mesh {
+                mesh = d.mesh;
+                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
+            if material && mat != Some(d.material) {
+                mat = Some(d.material);
+                let plain = v.scene.materials.len();
+                let Some(b) = self.materials.get((d.material as usize).min(plain)) else { continue };
+                pass.set_bind_group(2, b, &[]);
+            }
+            pass.draw_indexed(d.start..d.start + d.count, 0, d.first..d.last);
+            stats.draws += 1;
+            stats.triangles += u64::from(d.count / 3) * u64::from(d.last - d.first);
+        }
+    }
+
+    pub fn draw(&mut self, t: &Target<'_>, v: &View3d) -> Stats3d {
+        let mut stats = Stats3d::default();
+        self.resize(t);
+        self.upload_meshes(t, v, &mut stats);
+        if self.nodes_gen != v.nodes_gen {
+            self.write_nodes(t, v);
+        }
+        if self.materials_gen != v.materials_gen {
+            self.write_materials(t, v);
+        }
+        let lit = v.style.lit();
+        let sun = if lit { v.sun() } else { None };
+        let shadows = v.options.shadows && sun.is_some();
+        let contact = lit && v.options.contact_shading;
+        let filled = ground_shown(v);
+        let ground_on = v.bounds.is_some() && (v.options.grid || filled);
+        t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows));
+        let lists = v.lists();
+        stats.nodes = lists.nodes;
+        let mut encoder = t.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("view3d") });
+
+        if let Some(s) = sun.filter(|_| shadows) {
+            let q = |x: f64| (x * 4096.0).round() as i64;
+            let key = (
+                v.casters_gen,
+                [q(s.dir.x), q(s.dir.y), q(s.dir.z), q(s.center.x), q(s.center.y), q(s.center.z), q(s.radius), i64::from(stats.waiting)],
+            );
+            if self.sun_key != Some(key) || stats.uploaded > 0 {
+                self.sun_key = Some(key);
+                stats.shadows = true;
+                let mut pass = color_pass(&mut encoder, None, Some((&self.sun_map, 1.0, true)));
+                pass.set_pipeline(&self.pipes.sun);
+                pass.set_bind_group(0, &self.g_frame, &[]);
+                self.meshes(&mut pass, v, &v.casters(false), false, &mut stats);
+            }
+        }
+        let Some(z) = &self.sized else { return stats };
+        let blank = |c: f64| wgpu::LoadOp::Clear(wgpu::Color { r: c, g: c, b: c, a: c });
+        if contact {
+            {
+                let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), Some((&z.pre_depth, 0.0, false)));
+                pass.set_pipeline(&self.pipes.pre);
+                pass.set_bind_group(0, &self.g_frame, &[]);
+                self.meshes(&mut pass, v, &v.casters(true), false, &mut stats);
+                if filled {
+                    pass.set_pipeline(&self.pipes.pre_ground);
+                    pass.draw(0..4, 0..1);
+                }
+            }
+            for (view, group, pipe) in [(&z.ao_raw, &z.g_ao, &self.pipes.ao), (&z.ao, &z.g_blur, &self.pipes.blur)] {
+                let mut pass = color_pass(&mut encoder, Some((view, None, blank(1.0))), None);
+                self.full(&mut pass, pipe, group);
+            }
+        }
+        {
+            let mut pass =
+                color_pass(&mut encoder, Some((t.msaa.unwrap_or(t.view), t.msaa.map(|_| t.view), blank(0.0))), Some((&z.depth, 0.0, false)));
+            self.full(&mut pass, &self.pipes.back, if contact { &z.g_main } else { &self.g_plain });
+            pass.set_pipeline(&self.pipes.mesh);
+            self.meshes(&mut pass, v, &lists.solid, true, &mut stats);
+            if !v.planes.is_empty() {
+                pass.set_pipeline(&self.pipes.cap);
+                self.meshes(&mut pass, v, &lists.solid, false, &mut stats);
+            }
+            if ground_on && let Some(g) = self.materials.last() {
+                pass.set_bind_group(2, g, &[]);
+                // The surface hides what is under it, a bare grid does not.
+                pass.set_pipeline(if filled { &self.pipes.ground } else { &self.pipes.grid });
+                pass.draw(0..4, 0..1);
+            }
+            if v.style == Style3d::XRay {
+                pass.set_pipeline(&self.pipes.clear);
+                self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
+            }
+            if !lists.edges.is_empty() {
+                pass.set_pipeline(&self.pipes.edge);
+                pass.set_vertex_buffer(1, self.instances.0.slice(..));
+                pass.set_index_buffer(self.quads.0.slice(..), wgpu::IndexFormat::Uint32);
+                for d in &lists.edges {
+                    let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
+                    let Some(e) = &g.edges else { continue };
+                    pass.set_vertex_buffer(0, e.slice(..));
+                    pass.draw_indexed(0..g.edge_count.min(self.quads.1) * 6, 0, d.first..d.last);
+                    stats.draws += 1;
+                }
+            }
+            if v.style != Style3d::XRay && !lists.clear.is_empty() {
+                pass.set_pipeline(&self.pipes.clear);
+                self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
+            }
+        }
+        if !lists.marked.is_empty() {
+            {
+                let mut pass = color_pass(&mut encoder, Some((&z.mask, None, blank(0.0))), None);
+                pass.set_pipeline(&self.pipes.mask);
+                pass.set_bind_group(0, &self.g_frame, &[]);
+                self.meshes(&mut pass, v, &lists.marked, false, &mut stats);
+            }
+            let mut pass = color_pass(&mut encoder, Some((t.view, None, wgpu::LoadOp::Load)), None);
+            self.full(&mut pass, &self.pipes.outline, &z.g_outline);
+        }
+        t.queue.submit(std::iter::once(encoder.finish()));
+        stats
+    }
+
+    /// A pass over the whole target.
+    fn full(&self, pass: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline, images: &wgpu::BindGroup) {
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, &self.g_frame, &[]);
+        pass.set_bind_group(1, images, &[]);
+        if let Some(m) = self.materials.first() {
+            pass.set_bind_group(2, m, &[]);
+        }
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn group<const N: usize>(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, resources: [wgpu::BindingResource<'_>; N]) -> wgpu::BindGroup {
+    let mut binding = 0;
+    let entries = resources.map(|resource| {
+        binding += 1;
+        wgpu::BindGroupEntry { binding: binding - 1, resource }
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("view3d"), layout, entries: &entries })
+}
+
+fn images(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sun: &wgpu::TextureView,
+    compare: &wgpu::Sampler,
+    [a, b]: [&wgpu::TextureView; 2],
+    linear: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    use wgpu::BindingResource::{Sampler, TextureView};
+    group(device, layout, [TextureView(sun), Sampler(compare), TextureView(a), TextureView(b), Sampler(linear)])
+}

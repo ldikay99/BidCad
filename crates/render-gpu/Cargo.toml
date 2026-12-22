@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 bidcad-engine = { workspace = true }
+bidcad-scene = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 # WebGPU in the browser with a WebGL2 fallback (one WGSL shader for both). No native backends:
@@ -22,12 +23,15 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.129"
 js-sys = "0.3.106"
-web-sys = { version = "0.3.106", features = ["CanvasWindingRule", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "Path2d"] }
+web-sys = { version = "0.3.106", features = ["CanvasGradient", "CanvasWindingRule", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "Path2d"] }
 
 [dev-dependencies]
 # Validates the shader for WebGPU and translates it to GLSL ES 3.0 (the WebGL2 path).
 naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }
 serde_json = { workspace = true }
+# Offscreen tests of the 3D view on whatever adapter the machine has (they skip without one), through
+# the same GLSL ES path as WebGL2. The feature is for native tests only: it never reaches wasm32.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "gles"] }
 # Frame-work benchmarks on a large drawing (`benches/scene.rs`, docs/performance.md).
 criterion = { workspace = true }
 

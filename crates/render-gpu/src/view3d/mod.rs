@@ -1,0 +1,648 @@
+//! The interactive 3D view (ADR-0007): a [`Scene`] drawn in the canvas of the 2D renderer.
+//!
+//! The host keeps one [`View3d`] per 3D view and gives it the scene, the style and the input:
+//!
+//! ```text
+//! let mut view = View3d::new();
+//! view.set_theme(&theme);
+//! view.resize(canvas);                       // CSS size and pixel ratio, as the 2D scene
+//! view.set_scene(scene);                     // Arc<bidcad_scene::Scene>; the first one is fitted
+//! if let Some(hit) = view.pick(cursor) { view.camera_mut().orbit(dx, dy, Some(hit.point)) }
+//! if view.needs_redraw() { let stats = view.draw(&mut gpu, now_ms)?; }
+//! ```
+//!
+//! - Pixels are CSS pixels from the canvas's top left; angles radians; lengths metres, +Z up.
+//! - Vertex data is uploaded once per shared [`SceneMesh`] and kept while a scene still uses the
+//!   same `Arc`, so moving an object writes only its transform. Large scenes arrive over several
+//!   frames ([`View3d::needs_redraw`] stays true meanwhile).
+//! - After a device loss the host reconnects as it does for the 2D view; the next
+//!   [`View3d::draw`] notices the new device and uploads everything again. Pattern textures
+//!   are then listed by [`View3d::missing_textures`] once more.
+//! - Without a GPU, `View3d::draw_2d` (wasm32) paints flat faces back to front with the 2D canvas.
+
+mod camera;
+mod gpu;
+mod lists;
+mod pick;
+
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d};
+use bidcad_engine::geom::Vec3;
+use bidcad_scene::{Scene, SceneMesh};
+
+pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SPEED, WalkInput};
+pub use gpu::SHADER as SHADER_3D;
+pub(crate) use gpu::Target;
+pub use lists::FlatFace;
+pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};
+
+use crate::RenderError;
+use crate::gpu::{Gpu, Presented};
+use crate::theme::{Rgba, Theme};
+use crate::view::Canvas;
+
+/// How the model is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style3d {
+    /// Materials, sun, sky, shadows.
+    #[default]
+    Shaded,
+    ShadedEdges,
+    /// Layer colours with edges, no lights.
+    Flat,
+    /// Everything in white plaster, lit.
+    White,
+    /// White faces, black edges.
+    HiddenLine,
+    Wireframe,
+    XRay,
+}
+
+impl Style3d {
+    pub const ALL: [Style3d; 7] =
+        [Style3d::Shaded, Style3d::ShadedEdges, Style3d::Flat, Style3d::White, Style3d::HiddenLine, Style3d::Wireframe, Style3d::XRay];
+
+    /// The number the shader knows it by.
+    fn code(self) -> f32 {
+        match self {
+            Style3d::Shaded => 0.0,
+            Style3d::ShadedEdges => 1.0,
+            Style3d::White => 2.0,
+            Style3d::HiddenLine => 3.0,
+            Style3d::Flat => 4.0,
+            Style3d::XRay => 5.0,
+            Style3d::Wireframe => 6.0,
+        }
+    }
+    /// Sun, sky, shadows and contact darkening apply.
+    pub fn lit(self) -> bool {
+        matches!(self, Style3d::Shaded | Style3d::ShadedEdges | Style3d::White)
+    }
+    pub fn edges(self) -> bool {
+        self != Style3d::Shaded && self != Style3d::White
+    }
+    /// Hidden parts of the model show.
+    pub fn sees_through(self) -> bool {
+        matches!(self, Style3d::Wireframe | Style3d::XRay)
+    }
+}
+
+/// What the view shows besides the model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options3d {
+    /// CSS pixels.
+    pub edge_width: f32,
+    pub shadows: bool,
+    /// Darkens corners and contacts.
+    pub contact_shading: bool,
+    /// The ground surface (lit styles), if the scene has one.
+    pub ground: bool,
+    /// Grid and axes on the ground level.
+    pub grid: bool,
+    /// Stops added to the scene's exposure.
+    pub exposure: f32,
+}
+
+impl Default for Options3d {
+    fn default() -> Self {
+        Options3d { edge_width: 1.2, shadows: true, contact_shading: true, ground: true, grid: true, exposure: 0.0 }
+    }
+}
+
+/// Colours of the view, derived from the theme (sRGB).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look3d {
+    pub top: Rgba,
+    pub bottom: Rgba,
+    /// Grid and wireframe lines.
+    pub ink: Rgba,
+    /// Cut faces of a section.
+    pub cut: Rgba,
+    pub selection: Rgba,
+    pub hover: Rgba,
+}
+
+impl Look3d {
+    pub fn of(t: &Theme) -> Look3d {
+        let mix = |c: Rgba, to: u8, k: f32| {
+            let m = |v: u8| (f32::from(v) + (f32::from(to) - f32::from(v)) * k).round() as u8;
+            Rgba::rgb(m(c.0), m(c.1), m(c.2))
+        };
+        let b = t.background;
+        let (top, bottom, ink) = if t.light_background() {
+            (Rgba::rgb(0xb4, 0xcb, 0xe2), mix(b, 255, 0.4), Rgba::rgb(0x24, 0x2b, 0x35))
+        } else {
+            (mix(b, 0, 0.12), mix(b, 0xff, 0.24), Rgba::rgb(0xdd, 0xe4, 0xee))
+        };
+        Look3d { top, bottom, ink, cut: Rgba::rgb(0x3c, 0x46, 0x55), selection: t.selection, hover: t.hover }
+    }
+}
+
+/// Baked images of a material's pattern, all of the same size. They repeat every `size` metres.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Textures3d {
+    pub width: u32,
+    pub height: u32,
+    /// sRGB, four bytes per pixel.
+    pub color: Vec<u8>,
+    /// One byte per pixel, 255 rough. Empty: the material's roughness.
+    pub roughness: Vec<u8>,
+    /// Tangent-space normals (x right, y up in the texture), four bytes per pixel. Empty: flat.
+    pub normal: Vec<u8>,
+    /// Metres covered by the image.
+    pub size: [f32; 2],
+}
+
+/// What [`View3d::draw`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats3d {
+    pub presented: Presented,
+    pub draws: u32,
+    pub triangles: u64,
+    /// Objects in view.
+    pub nodes: u32,
+    /// Meshes uploaded in this frame, and still waiting for the next ones.
+    pub uploaded: u32,
+    pub waiting: u32,
+    pub upload_bytes: u64,
+    /// Meshes too large for the device's buffers (not drawn).
+    pub too_large: u32,
+    /// The sun shadows were drawn again.
+    pub shadows: bool,
+}
+
+impl Default for Stats3d {
+    fn default() -> Self {
+        Stats3d {
+            presented: Presented::Skipped,
+            draws: 0,
+            triangles: 0,
+            nodes: 0,
+            uploaded: 0,
+            waiting: 0,
+            upload_bytes: 0,
+            too_large: 0,
+            shadows: false,
+        }
+    }
+}
+
+/// A shared mesh of the scene.
+struct MeshRec {
+    data: Arc<SceneMesh>,
+    bounds: Option<(Vec3, Vec3)>,
+    bvh: OnceCell<Bvh>,
+    /// Its nodes: a run of [`View3d::nodes`].
+    first: u32,
+    count: u32,
+    /// Index ranges with their material: opaque ones and the ones drawn with blending.
+    solid: Vec<(u32, u32, u32)>,
+    clear: Vec<(u32, u32, u32)>,
+}
+
+/// A node of the scene ready to draw; nodes are sorted by mesh.
+struct NodeRec {
+    mesh: u32,
+    /// Index in the scene's nodes.
+    source: u32,
+    handle: Handle,
+    place: Placement,
+    center: Vec3,
+    radius: f64,
+    visible: bool,
+    /// 1 selected, 2 hovered, 4 mirrored.
+    flags: u32,
+    color: [u8; 3],
+}
+
+/// A 3D view of a scene.
+pub struct View3d {
+    scene: Arc<Scene>,
+    meshes: Vec<MeshRec>,
+    nodes: Vec<NodeRec>,
+    bounds: Option<(Vec3, Vec3)>,
+    camera: Camera3d,
+    /// The camera has been placed (by the first scene or the host).
+    placed: bool,
+    style: Style3d,
+    options: Options3d,
+    look: Look3d,
+    section_box: Option<(Vec3, Vec3)>,
+    section_plane: Option<(Vec3, Vec3)>,
+    /// Kept where `n.p + d >= 0`.
+    planes: Vec<(Vec3, f64)>,
+    hidden_categories: HashSet<Category3d>,
+    hidden_layers: HashSet<String>,
+    hidden_handles: HashSet<Handle>,
+    layer_colors: HashMap<String, [u8; 3]>,
+    selected: HashSet<Handle>,
+    hovered: Option<Handle>,
+    /// Scene point the GPU's f32 positions are relative to.
+    origin: Vec3,
+    /// Changes when node data, what casts shadows, or materials must be written again.
+    nodes_gen: u64,
+    casters_gen: u64,
+    materials_gen: u64,
+    textures: Vec<(u64, Textures3d)>,
+    dirty: bool,
+    drawn: Option<Camera3d>,
+    waiting: bool,
+    /// How much brighter the picture is made: the eye gets used to a roofed room.
+    adapted: f32,
+    gpu: Option<gpu::Resources>,
+}
+
+impl Default for View3d {
+    fn default() -> Self {
+        View3d::new()
+    }
+}
+
+/// How much of the light behind a material shows through it.
+fn coverage(m: &Material3d) -> f32 {
+    let k = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+    k(m.opacity) * (1.0 - 0.86 * k(m.transmission))
+}
+
+/// Identifies the images of a material: everything they are baked from.
+fn texture_key(m: &Material3d) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for v in m.color.iter().chain(&m.color2).chain(&m.pattern_size).chain([&m.roughness, &m.bump]) {
+        v.to_bits().hash(&mut h);
+    }
+    (m.pattern as u32).hash(&mut h);
+    h.finish()
+}
+
+impl View3d {
+    pub fn new() -> View3d {
+        View3d {
+            scene: Arc::new(Scene::default()),
+            meshes: Vec::new(),
+            nodes: Vec::new(),
+            bounds: None,
+            camera: Camera3d::default(),
+            placed: false,
+            style: Style3d::default(),
+            options: Options3d::default(),
+            look: Look3d::of(&Theme::dark()),
+            section_box: None,
+            section_plane: None,
+            planes: Vec::new(),
+            hidden_categories: HashSet::new(),
+            hidden_layers: HashSet::new(),
+            hidden_handles: HashSet::new(),
+            layer_colors: HashMap::new(),
+            selected: HashSet::new(),
+            hovered: None,
+            origin: Vec3::ZERO,
+            nodes_gen: 1,
+            casters_gen: 1,
+            materials_gen: 1,
+            textures: Vec::new(),
+            dirty: true,
+            drawn: None,
+            waiting: false,
+            adapted: 1.0,
+            gpu: None,
+        }
+    }
+
+    pub fn scene(&self) -> &Arc<Scene> {
+        &self.scene
+    }
+
+    /// Show `scene`. Meshes it shares (by `Arc`) with the last one keep their GPU buffers and
+    /// picking trees. The first scene with something in it is fitted in the view.
+    pub fn set_scene(&mut self, scene: Arc<Scene>) {
+        if Arc::ptr_eq(&self.scene, &scene) {
+            return;
+        }
+        let ptr = |m: &Arc<SceneMesh>| Arc::as_ptr(m) as usize;
+        let mut old: HashMap<usize, MeshRec> = self.meshes.drain(..).map(|m| (ptr(&m.data), m)).collect();
+        // Scene mesh index -> index here (a mesh listed twice is kept once).
+        let mut index: HashMap<usize, u32> = HashMap::new();
+        let opaque = |i: u32| scene.materials.get(i as usize).is_none_or(|m| coverage(m) > 0.995);
+        let slot: Vec<u32> = scene
+            .meshes
+            .iter()
+            .map(|m| {
+                *index.entry(ptr(m)).or_insert_with(|| {
+                    let mut rec = old.remove(&ptr(m)).unwrap_or_else(|| MeshRec {
+                        data: Arc::clone(m),
+                        bounds: pick::bounds_of(m.positions.iter().map(|p| pick::vec3(*p))),
+                        bvh: OnceCell::new(),
+                        first: 0,
+                        count: 0,
+                        solid: Vec::new(),
+                        clear: Vec::new(),
+                    });
+                    (rec.solid, rec.clear) = (Vec::new(), Vec::new());
+                    let total = u32::try_from(m.indices.len()).unwrap_or(u32::MAX);
+                    for p in &m.parts {
+                        let start = p.start.min(total);
+                        let count = p.count.min(total - start) / 3 * 3;
+                        if count > 0 {
+                            if opaque(p.material) { &mut rec.solid } else { &mut rec.clear }.push((start, count, p.material));
+                        }
+                    }
+                    if m.parts.is_empty() && total >= 3 {
+                        rec.solid.push((0, total / 3 * 3, u32::MAX));
+                    }
+                    self.meshes.push(rec);
+                    self.meshes.len() as u32 - 1
+                })
+            })
+            .collect();
+        self.nodes.clear();
+        for (i, n) in scene.nodes.iter().enumerate() {
+            let Some(&mesh) = slot.get(n.mesh as usize) else { continue };
+            let (Some(place), Some((lo, hi))) = (Placement::new(&n.transform), self.meshes.get(mesh as usize).and_then(|m| m.bounds)) else {
+                continue;
+            };
+            let center = place.point((lo + hi) * 0.5);
+            let radius = camera::corners(lo, hi).iter().map(|c| (place.point(*c) - center).len()).fold(0.0, f64::max);
+            self.nodes.push(NodeRec { mesh, source: i as u32, handle: n.handle, place, center, radius, visible: true, flags: 0, color: [200; 3] });
+        }
+        self.nodes.sort_by_key(|n| n.mesh);
+        self.meshes.iter_mut().for_each(|m| (m.first, m.count) = (0, 0));
+        for (i, n) in self.nodes.iter().enumerate() {
+            if let Some(m) = self.meshes.get_mut(n.mesh as usize) {
+                if m.count == 0 {
+                    m.first = i as u32;
+                }
+                m.count += 1;
+            }
+        }
+        self.bounds = scene.bounds.filter(|b| b.0.is_finite() && b.1.is_finite()).or_else(|| {
+            let r = |n: &NodeRec, s: f64| n.center + Vec3::new(s, s, s) * n.radius;
+            pick::bounds_of(self.nodes.iter().flat_map(|n| [r(n, -1.0), r(n, 1.0)]))
+        });
+        self.scene = scene;
+        self.materials_gen += 1;
+        self.casters_gen += 1;
+        self.refresh();
+        if !self.placed
+            && let Some((lo, hi)) = self.bounds
+        {
+            self.placed = true;
+            self.camera.fit(lo, hi, 0.08);
+        }
+    }
+
+    /// Work out again what each node shows, and write the node data in the next frame.
+    fn refresh(&mut self) {
+        for n in &mut self.nodes {
+            let Some(s) = self.scene.nodes.get(n.source as usize) else { continue };
+            n.visible =
+                !(self.hidden_categories.contains(&s.category) || self.hidden_layers.contains(&s.layer) || self.hidden_handles.contains(&n.handle));
+            n.flags =
+                u32::from(self.selected.contains(&n.handle)) | u32::from(self.hovered == Some(n.handle)) << 1 | u32::from(n.place.mirrored) << 2;
+            n.color = self.layer_colors.get(&s.layer).copied().unwrap_or_else(|| {
+                let part = self.meshes.get(n.mesh as usize).and_then(|m| m.solid.first().or(m.clear.first()));
+                part.and_then(|p| self.scene.materials.get(p.2 as usize))
+                    .map_or([200; 3], |m| m.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8))
+            });
+        }
+        self.nodes_gen += 1;
+        self.dirty = true;
+    }
+
+    /// Lowest and highest corner of the scene, metres.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds
+    }
+
+    /// Bounds of some objects (for "zoom to selection").
+    pub fn bounds_of(&self, handles: &[Handle]) -> Option<(Vec3, Vec3)> {
+        let set: HashSet<Handle> = handles.iter().copied().collect();
+        pick::bounds_of(self.nodes.iter().filter(|n| set.contains(&n.handle)).flat_map(|n| {
+            let b = self.meshes.get(n.mesh as usize).and_then(|m| m.bounds).unwrap_or_default();
+            camera::corners(b.0, b.1).map(|c| n.place.point(c))
+        }))
+    }
+
+    pub fn camera(&self) -> &Camera3d {
+        &self.camera
+    }
+
+    pub fn camera_mut(&mut self) -> &mut Camera3d {
+        self.placed = true;
+        &mut self.camera
+    }
+
+    /// Turn to a standard view of the whole scene (or of `handles`), moving there from time `now`
+    /// in `duration` (the clock's unit; 0 jumps).
+    pub fn go_to(&mut self, view: StandardView, handles: Option<&[Handle]>, now: f64, duration: f64) {
+        let Some((lo, hi)) = handles.and_then(|h| self.bounds_of(h)).or(self.bounds) else { return };
+        let (azimuth, elevation) = view.angles();
+        let pose = self.camera.fitted(lo, hi, 0.08, azimuth, elevation);
+        self.camera_mut().go(pose, now, duration);
+    }
+
+    /// One step of walking: `dt` seconds of `input`, standing on whatever is under the eye.
+    pub fn walk(&mut self, input: WalkInput, dt: f64) {
+        let floor = self.floor_below(EYE_HEIGHT + 1.2);
+        self.camera_mut().walk(input, dt, floor);
+    }
+
+    pub fn style(&self) -> Style3d {
+        self.style
+    }
+
+    pub fn set_style(&mut self, style: Style3d) {
+        self.dirty |= self.style != style;
+        self.style = style;
+    }
+
+    pub fn options(&self) -> Options3d {
+        self.options
+    }
+
+    pub fn set_options(&mut self, options: Options3d) {
+        self.dirty |= self.options != options;
+        self.options = options;
+    }
+
+    pub fn set_theme(&mut self, theme: &Theme) {
+        self.set_look(Look3d::of(theme));
+    }
+
+    pub fn set_look(&mut self, look: Look3d) {
+        self.dirty |= self.look != look;
+        self.look = look;
+    }
+
+    pub fn resize(&mut self, canvas: Canvas) {
+        self.dirty |= self.camera.canvas() != canvas;
+        self.camera.resize(canvas);
+    }
+
+    /// Keep only what is inside a box (scene coordinates, metres).
+    pub fn set_section_box(&mut self, section: Option<(Vec3, Vec3)>) {
+        self.section_box = section.filter(|b| b.0.is_finite() && b.1.is_finite()).map(|(a, b)| (pick::lower(a, b), pick::upper(a, b)));
+        self.cut();
+    }
+
+    /// Cut the model at a plane through `point`; the side `normal` points to is removed.
+    pub fn set_section_plane(&mut self, section: Option<(Vec3, Vec3)>) {
+        self.section_plane = section.filter(|(p, n)| p.is_finite() && n.is_finite() && n.len() > 1e-9).map(|(p, n)| (p, n.normalized()));
+        self.cut();
+    }
+
+    fn cut(&mut self) {
+        self.planes.clear();
+        if let Some((p, n)) = self.section_plane {
+            self.planes.push((-n, n.dot(p)));
+        }
+        if let Some((lo, hi)) = self.section_box {
+            for (n, a, b) in [(Vec3::new(1.0, 0.0, 0.0), lo.x, hi.x), (Vec3::new(0.0, 1.0, 0.0), lo.y, hi.y), (Vec3::Z, lo.z, hi.z)] {
+                self.planes.extend([(n, -a), (-n, b)]);
+            }
+        }
+        self.casters_gen += 1;
+        self.dirty = true;
+    }
+
+    /// Hide whole categories, layers and single objects (each list replaces the last one).
+    pub fn set_hidden(&mut self, categories: &[Category3d], layers: &[String], handles: &[Handle]) {
+        self.hidden_categories = categories.iter().copied().collect();
+        self.hidden_layers = layers.iter().cloned().collect();
+        self.hidden_handles = handles.iter().copied().collect();
+        self.casters_gen += 1;
+        self.refresh();
+    }
+
+    /// Colours of the layers, for the flat, X-ray and wireframe styles. A layer without one shows
+    /// its objects' material colours.
+    pub fn set_layer_colors(&mut self, colors: &[(String, Rgba)]) {
+        self.layer_colors = colors.iter().map(|(l, c)| (l.clone(), [c.0, c.1, c.2])).collect();
+        self.refresh();
+    }
+
+    /// Tint and outline the selected objects and the one under the cursor.
+    pub fn highlight(&mut self, selected: &[Handle], hovered: Option<Handle>) {
+        let set: HashSet<Handle> = selected.iter().copied().collect();
+        if set != self.selected || hovered != self.hovered {
+            (self.selected, self.hovered) = (set, hovered);
+            self.refresh();
+        }
+    }
+
+    /// Materials (by index in the scene) whose pattern has no images yet: bake them and pass them to
+    /// [`View3d::set_textures`]. The plain colour shows until then.
+    pub fn missing_textures(&self) -> Vec<usize> {
+        let has = |k: u64| self.textures.iter().any(|t| t.0 == k) || self.gpu.as_ref().is_some_and(|g| g.has_texture(k));
+        let wants = |m: &Material3d| m.pattern != Pattern3d::None && !has(texture_key(m));
+        self.scene.materials.iter().enumerate().filter(|(_, m)| wants(m)).map(|(i, _)| i).collect()
+    }
+
+    /// The images of a material. False when their sizes do not match or are out of range.
+    /// Materials that look the same share them, also in later scenes.
+    pub fn set_textures(&mut self, material: usize, t: Textures3d) -> bool {
+        let Some(m) = self.scene.materials.get(material) else { return false };
+        let n = (t.width as usize).saturating_mul(t.height as usize);
+        let fits = |v: &Vec<u8>, k: usize| v.is_empty() || v.len() == n.saturating_mul(k);
+        if n == 0 || t.width.max(t.height) > 2048 || t.color.is_empty() || !fits(&t.color, 4) || !fits(&t.roughness, 1) || !fits(&t.normal, 4) {
+            return false;
+        }
+        self.textures.push((texture_key(m), t));
+        self.materials_gen += 1;
+        self.dirty = true;
+        true
+    }
+
+    /// Something changed since the last frame drawn, a transition runs or meshes wait for upload.
+    pub fn needs_redraw(&self) -> bool {
+        self.dirty || self.waiting || self.camera.moving() || self.drawn.as_ref() != Some(&self.camera)
+    }
+
+    /// Draw another frame even if nothing changed (a new device, the canvas shown again).
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Draw into the canvas and present. `now` is the host's clock (moves transitions on).
+    /// [`RenderError::Lost`] means the device is gone: reconnect as for the 2D view, then draw
+    /// again.
+    pub fn draw(&mut self, gpu: &mut Gpu, now: f64) -> Result<Stats3d, RenderError> {
+        self.camera.tick(now);
+        // Until a frame is presented (no texture this time, a lost device) one is still due.
+        self.dirty = true;
+        let Some((texture, suboptimal)) = gpu.acquire()? else { return Ok(Stats3d::default()) };
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut stats = self.draw_to(&gpu.target(&view));
+        gpu.present(texture, suboptimal);
+        stats.presented = Presented::Frame;
+        Ok(stats)
+    }
+
+    /// Draw with the 2D canvas (no GPU): flat faces back to front, the nearest
+    /// `MAX_FLAT_FACES` of them.
+    #[cfg(target_arch = "wasm32")]
+    pub fn draw_2d(&mut self, canvas: &mut crate::canvas2d::Canvas2d, now: f64) -> Stats3d {
+        /// More would take the 2D context too long per frame.
+        const MAX_FLAT_FACES: usize = 40_000;
+        self.camera.tick(now);
+        let faces = self.flat_faces(MAX_FLAT_FACES);
+        let edge = self.style.sees_through().then_some("rgb(90,100,115)");
+        canvas.render_faces(&faces, [self.look.top, self.look.bottom], edge, self.camera.canvas().dpr);
+        (self.dirty, self.waiting, self.drawn) = (false, false, Some(self.camera.clone()));
+        Stats3d {
+            presented: Presented::Frame,
+            draws: faces.len() as u32,
+            triangles: faces.len() as u64,
+            nodes: self.nodes.len() as u32,
+            ..Stats3d::default()
+        }
+    }
+
+    /// Move the brightness towards what suits where the eye is. True while it still changes.
+    fn adapt(&mut self) -> bool {
+        const INDOORS: f32 = 2.0;
+        let eye = self.camera.eye();
+        // Nobody is in a room from outside the model's bounds (and no picking tree is built).
+        let within = self.bounds.is_some_and(|(lo, hi)| eye.x > lo.x && eye.y > lo.y && eye.x < hi.x && eye.y < hi.y && eye.z < hi.z);
+        let look_up = within && self.style.lit() && !self.camera.pose().parallel;
+        let roofed = look_up && self.pick_ray(Ray { origin: eye, dir: Vec3::Z }).is_some_and(|h| h.distance < 12.0);
+        let to = if roofed { INDOORS } else { 1.0 };
+        // The first frame starts adapted.
+        let step = if self.drawn.is_none() { 1.0 } else { 0.15 };
+        self.adapted += (to - self.adapted) * step;
+        if (to - self.adapted).abs() < 0.01 {
+            self.adapted = to;
+        }
+        self.adapted != to
+    }
+
+    /// Draw into a target (the canvas's texture, or any other one of the same kind).
+    fn draw_to(&mut self, target: &Target<'_>) -> Stats3d {
+        // A far-off origin would cost precision: move it with the camera.
+        let eye = self.camera.eye();
+        if (eye - self.origin).len() > 2000.0 {
+            let snap = |v: f64| (v / 256.0).round() * 256.0;
+            self.origin = Vec3::new(snap(eye.x), snap(eye.y), snap(eye.z));
+            self.nodes_gen += 1;
+            self.casters_gen += 1;
+        }
+        let adapting = self.adapt();
+        let mut res = match self.gpu.take() {
+            Some(r) if r.fits(target) => r,
+            _ => gpu::Resources::new(target),
+        };
+        let stats = res.draw(target, self);
+        self.gpu = Some(res);
+        self.textures.clear();
+        self.dirty = false;
+        self.waiting = stats.waiting > 0 || adapting;
+        self.drawn = Some(self.camera.clone());
+        stats
+    }
+}
+
+#[cfg(test)]
+mod tests;
