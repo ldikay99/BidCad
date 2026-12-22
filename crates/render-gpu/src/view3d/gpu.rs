@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bidcad_engine::doc::Material3d;
-use bidcad_engine::geom::Vec3;
+use bidcad_engine::geom::{Vec2, Vec3};
 use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
@@ -33,6 +33,7 @@ const SHADOW_MS: f64 = 200.0;
 const SPARE_TEXTURES: usize = 12;
 const VERTEX: u64 = 24;
 const EDGE_VERTEX: u64 = 24;
+const GROUND_VERTEX: u64 = 12;
 const INSTANCE: u64 = 56;
 /// Bytes of [`Frame`] in the shader: 34 vectors.
 pub(super) const FRAME: usize = 34 * 16;
@@ -194,6 +195,48 @@ pub(super) struct Resources {
     /// One per scene material, then the plain one, then the ground's.
     materials: Vec<wgpu::BindGroup>,
     materials_gen: u64,
+    ground: Plate,
+}
+
+/// The ground without its openings, and what it was made for.
+struct Plate {
+    buffer: wgpu::Buffer,
+    corners: u32,
+    of: Option<(u64, Vec3)>,
+}
+
+/// The ground as triangles for `vs_ground`: a square as large as the ground reaches, without the
+/// openings (metres; `origin` is where the view counts from).
+pub(super) fn ground_bytes(openings: &[Vec<Vec2>], origin: Vec2) -> Vec<u8> {
+    let far = [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]];
+    let mut out = Vec::new();
+    let mut tri = |t: [[f32; 3]; 3]| t.iter().for_each(|p| put(&mut out, p));
+    let mut box_ = None;
+    for p in openings.iter().flatten().filter(|p| p.is_finite()) {
+        let (lo, hi) = box_.unwrap_or((*p, *p));
+        box_ = Some((Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))));
+    }
+    let [a, b, c, d] = far;
+    let Some((lo, hi)) = box_ else {
+        tri([a, b, c]);
+        tri([a, c, d]);
+        return out;
+    };
+    let (lo, hi) = (lo - Vec2::new(0.5, 0.5), hi + Vec2::new(0.5, 0.5));
+    let near = |p: Vec2| [(p.x - origin.x) as f32, (p.y - origin.y) as f32, 0.0];
+    let (points, tris) = bidcad_scene::ground::plate(openings, lo, hi);
+    for t in tris {
+        if let [Some(a), Some(b), Some(c)] = t.map(|i| points.get(i as usize).copied()) {
+            tri([near(a), near(b), near(c)]);
+        }
+    }
+    // From the box around the openings to where the ground ends.
+    let [e, f, g, h] = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)].map(near);
+    for (a, b, f, e) in [(a, b, f, e), (b, c, g, f), (c, d, h, g), (d, a, e, h)] {
+        tri([a, b, f]);
+        tri([a, f, e]);
+    }
+    out
 }
 
 fn put(out: &mut Vec<u8>, v: &[f32]) {
@@ -465,9 +508,11 @@ impl Resources {
 
         const V: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2];
         const E: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        const G: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
         const I: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32];
         let inst = || Some(wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &I });
         let mesh = [Some(wgpu::VertexBufferLayout { array_stride: VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &V }), inst()];
+        let plate = [Some(wgpu::VertexBufferLayout { array_stride: GROUND_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &G })];
         let edge = [Some(wgpu::VertexBufferLayout { array_stride: EDGE_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &E }), inst()];
         use wgpu::CompareFunction::{Always, GreaterEqual, Less};
         // Depth test and depth write; none for a pass without a depth buffer.
@@ -477,8 +522,7 @@ impl Resources {
                     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
                     format: Option<wgpu::TextureFormat>,
                     depth: DepthUse,
-                    blend: bool,
-                    strip: bool| {
+                    blend: bool| {
             // Drawn into the target itself, with its samples.
             let main = matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge");
             let shadow = format.is_none();
@@ -491,10 +535,7 @@ impl Resources {
                 label: Some(fs),
                 layout: Some(if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap") { &small } else { &full }),
                 vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                primitive: wgpu::PrimitiveState {
-                    topology: if strip { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList },
-                    ..Default::default()
-                },
+                primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: Some(write),
@@ -520,20 +561,20 @@ impl Resources {
         };
         let out = Some(t.format);
         let pipes = Pipes {
-            back: pipe("vs_full", "fs_back", &[], out, Some((Always, false)), false, false),
-            mesh: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, true)), false, false),
-            clear: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, false)), true, false),
-            cap: pipe("vs_mesh", "fs_cap", &mesh, out, Some((GreaterEqual, true)), false, false),
-            ground: pipe("vs_ground", "fs_ground", &[], out, Some((GreaterEqual, true)), true, true),
-            grid: pipe("vs_ground", "fs_ground", &[], out, Some((GreaterEqual, false)), true, true),
-            edge: pipe("vs_edge", "fs_edge", &edge, out, Some((GreaterEqual, false)), true, false),
-            sun: pipe("vs_sun", "fs_sun", &mesh, None, Some((Less, true)), false, false),
-            pre: pipe("vs_mesh", "fs_pre", &mesh, Some(DATA), Some((GreaterEqual, true)), false, false),
-            pre_ground: pipe("vs_ground", "fs_pre", &[], Some(DATA), Some((GreaterEqual, true)), false, true),
-            ao: pipe("vs_full", "fs_ao", &[], Some(DATA), None, false, false),
-            blur: pipe("vs_full", "fs_blur", &[], Some(DATA), None, false, false),
-            mask: pipe("vs_mesh", "fs_mask", &mesh, Some(DATA), None, false, false),
-            outline: pipe("vs_full", "fs_outline", &[], out, None, true, false),
+            back: pipe("vs_full", "fs_back", &[], out, Some((Always, false)), false),
+            mesh: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, true)), false),
+            clear: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, false)), true),
+            cap: pipe("vs_mesh", "fs_cap", &mesh, out, Some((GreaterEqual, true)), false),
+            ground: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, true)), true),
+            grid: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, false)), true),
+            edge: pipe("vs_edge", "fs_edge", &edge, out, Some((GreaterEqual, false)), true),
+            sun: pipe("vs_sun", "fs_sun", &mesh, None, Some((Less, true)), false),
+            pre: pipe("vs_mesh", "fs_pre", &mesh, Some(DATA), Some((GreaterEqual, true)), false),
+            pre_ground: pipe("vs_ground", "fs_pre", &plate, Some(DATA), Some((GreaterEqual, true)), false),
+            ao: pipe("vs_full", "fs_ao", &[], Some(DATA), None, false),
+            blur: pipe("vs_full", "fs_blur", &[], Some(DATA), None, false),
+            mask: pipe("vs_mesh", "fs_mask", &mesh, Some(DATA), None, false),
+            outline: pipe("vs_full", "fs_outline", &[], out, None, true),
         };
 
         let frame = buffer(device, FRAME as u64, BufferUsages::UNIFORM);
@@ -587,6 +628,7 @@ impl Resources {
             turn: 0,
             materials: Vec::new(),
             materials_gen: 0,
+            ground: Plate { buffer: buffer(device, 0, BufferUsages::VERTEX), corners: 0, of: None },
         }
     }
 
@@ -776,6 +818,13 @@ impl Resources {
         if self.materials_gen != v.materials_gen {
             self.write_materials(t, v);
         }
+        let of = Some((v.materials_gen, v.origin));
+        if self.ground.of != of {
+            let b = ground_bytes(&v.scene.ground_openings, v.origin.xy());
+            let contents = wgpu::util::BufferInitDescriptor { label: Some("view3d_ground"), contents: &b, usage: wgpu::BufferUsages::VERTEX };
+            let corners = (b.len() as u64 / GROUND_VERTEX) as u32;
+            self.ground = Plate { buffer: t.device.create_buffer_init(&contents), corners, of };
+        }
         let lit = v.style.lit();
         let sun = if lit { v.sun() } else { None };
         let shadows = v.options.shadows && sun.is_some();
@@ -812,7 +861,8 @@ impl Resources {
                 self.meshes(&mut pass, v, &v.casters(true), false, &mut stats);
                 if filled {
                     pass.set_pipeline(&self.pipes.pre_ground);
-                    pass.draw(0..4, 0..1);
+                    pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
+                    pass.draw(0..self.ground.corners, 0..1);
                 }
             }
             for (view, group, pipe) in [(&z.ao_raw, &z.g_ao, &self.pipes.ao), (&z.ao, &z.g_blur, &self.pipes.blur)] {
@@ -835,7 +885,8 @@ impl Resources {
                 pass.set_bind_group(2, g, &[]);
                 // The surface hides what is under it, a bare grid does not.
                 pass.set_pipeline(if filled { &self.pipes.ground } else { &self.pipes.grid });
-                pass.draw(0..4, 0..1);
+                pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
+                pass.draw(0..self.ground.corners, 0..1);
             }
             if v.style == Style3d::XRay {
                 pass.set_pipeline(&self.pipes.clear);

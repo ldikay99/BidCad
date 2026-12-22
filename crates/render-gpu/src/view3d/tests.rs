@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d, Scene3d};
-use bidcad_engine::geom::{Mat4, Vec3};
+use bidcad_engine::geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneMesh};
 
 use super::gpu::{FRAME, MeshStore, SHADER, Target, frame_bytes, mesh_bytes};
@@ -253,6 +253,28 @@ fn a_pool_shows_its_water_and_a_window_stays_clear() {
     assert!(super::coverage(&clear) < 0.3 && super::coverage(&water) > 0.7);
     // Broken numbers in a file never reach the card.
     assert!(super::coverage(&Material3d { opacity: f32::NAN, transmission: f32::INFINITY, ..water }).is_finite());
+}
+
+#[test]
+fn the_ground_is_open_over_a_pool_and_closed_elsewhere() {
+    // As the shader places it, with a ground that reaches 100 m around the origin.
+    let covers = |openings: &[Vec<Vec2>], origin: Vec2, p: Vec2| {
+        let b = super::gpu::ground_bytes(openings, origin);
+        let n: Vec<f64> = b.as_chunks::<4>().0.iter().map(|b| f64::from(f32::from_le_bytes(*b))).collect();
+        let at: Vec<Vec2> = n
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|[x, y, far]| if *far > 0.5 { Vec2::new(x * 100.0, y * 100.0) } else { Vec2::new(x + origin.x, y + origin.y) })
+            .collect();
+        let side = |a: Vec2, b: Vec2| (b - a).cross(p - a) > 0.0;
+        at.as_chunks::<3>().0.iter().filter(|[a, b, c]| side(*a, *b) && side(*b, *c) && side(*c, *a)).count()
+    };
+    let pool = vec![[(3.0, 2.0), (11.0, 2.0), (11.0, 6.0), (3.0, 6.0)].map(|(x, y)| Vec2::new(x, y)).to_vec()];
+    for (x, y, n) in [(7.1, 4.3, 0), (3.2, 2.1, 0), (2.9, 4.1, 1), (7.3, 6.2, 1), (-60.3, 41.2, 1), (80.1, -3.3, 1)] {
+        assert_eq!(covers(&pool, Vec2::new(0.0, 0.0), Vec2::new(x, y)), n, "{x} {y}");
+        assert_eq!(covers(&[], Vec2::new(0.0, 0.0), Vec2::new(x, y)), 1, "{x} {y}");
+    }
 }
 
 #[test]

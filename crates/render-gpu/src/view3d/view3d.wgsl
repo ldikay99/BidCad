@@ -130,10 +130,10 @@ fn film(c: vec3f) -> vec3f {
   o.flags = i.flags;
   return o;
 }
-@vertex fn vs_ground(@builtin(vertex_index) i: u32) -> V {
+// z 0: a point of the ground near its openings. 1: a corner of the ground, as far away as it reaches.
+@vertex fn vs_ground(@location(0) p: vec3f) -> V {
   var o: V;
-  let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
-  o.w = vec3f(f.mid.xy + q * f.ground.y, f.ground.x);
+  o.w = vec3f(select(p.xy, f.mid.xy + p.xy * f.ground.y, p.z > 0.5), f.ground.x);
   o.at = to_clip(o.w);
   o.n = vec3f(0.0, 0.0, 1.0);
   o.uv = o.w.xy - f.mid.zw;

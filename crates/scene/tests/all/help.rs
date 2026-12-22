@@ -71,6 +71,7 @@ pub fn check(s: &Scene) -> f64 {
     }
     let mut used = vec![false; s.materials.len()];
     s.meshes.iter().flat_map(|m| &m.parts).for_each(|p| used[p.material as usize] = true);
+    s.materials.iter().zip(&mut used).filter(|(m, _)| m.name == s.settings.ground_material).for_each(|(_, u)| *u = true);
     assert!(used.iter().all(|u| *u), "only used materials are listed");
     for n in &s.nodes {
         let [a, b, c, _] = n.transform.m;

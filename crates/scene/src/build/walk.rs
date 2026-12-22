@@ -71,6 +71,7 @@ pub(super) fn scene<'a>(d: &'a Drawing, options: &'a BuildOptions, cache: &'a mu
     let top = Place { at: Mat4::IDENTITY, handle: None, layer: None, color: Color::Index(7), depth: 0 };
     let context = w.context("", &d.model, &top.at);
     w.container(&d.model, &top, &context);
+    w.ground();
     (w.out, w.later)
 }
 
@@ -89,6 +90,15 @@ impl Walk<'_> {
     fn problem(&mut self, h: Handle, text: String) {
         if self.out.problems.len() < MAX_PROBLEMS && self.said.insert((h, text.clone())) {
             self.out.problems.push((h, text));
+        }
+    }
+
+    /// The material of the ground around the objects is one of the scene, so that a view asks for its
+    /// pattern as for any other.
+    fn ground(&mut self) {
+        let name = self.d.scene3d.ground_material.trim();
+        if self.d.scene3d.ground && !self.out.nodes.is_empty() && library::material(self.d, name).is_some() {
+            self.material(Handle(0), "", name, Rgb(128, 128, 128));
         }
     }
 
