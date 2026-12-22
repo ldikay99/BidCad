@@ -34,15 +34,17 @@ export function modifiersOf(e: {
 
 /**
  * Forwards canvas input to the engine without flooding it: pointer moves and wheel steps are coalesced
- * to at most one message per animation frame (the latest position, the summed wheel delta), and a new
- * move is not sent while the previous one is still being answered. Presses and releases go at once,
- * in order, and replace any move not sent yet (they carry their own position).
+ * to at most one message per animation frame (the latest position of each finger, the summed wheel
+ * delta), and new moves are not sent while the previous ones are still being answered. Presses and
+ * releases go at once, in order, and replace the move of their pointer not sent yet (they carry their
+ * own position).
  */
 export class InputForwarder {
   readonly #sink: InputSink;
   readonly #frames: FrameScheduler;
   #frame: number | null = null;
-  #move: EnginePointer | null = null;
+  /** The latest move of each pointer not sent yet (the mouse has no id). */
+  readonly #moves = new Map<number, EnginePointer>();
   #wheel: EngineWheel | null = null;
   #moving = false;
   #disposed = false;
@@ -53,14 +55,14 @@ export class InputForwarder {
   }
 
   move(event: EnginePointer): void {
-    this.#move = event;
+    this.#moves.set(event.pointerId ?? 0, event);
     this.#schedule();
   }
 
   /** A press, a release or the pointer leaving: sent now. */
   button(event: EnginePointer): void {
     if (this.#disposed) return;
-    this.#move = null;
+    this.#moves.delete(event.pointerId ?? 0);
     void this.#sink.pointer(event);
   }
 
@@ -77,7 +79,7 @@ export class InputForwarder {
     this.#disposed = true;
     if (this.#frame !== null) this.#frames.cancel(this.#frame);
     this.#frame = null;
-    this.#move = null;
+    this.#moves.clear();
     this.#wheel = null;
   }
 
@@ -94,13 +96,13 @@ export class InputForwarder {
       this.#wheel = null;
       void this.#sink.wheel(wheel);
     }
-    const move = this.#move;
-    if (move === null || this.#moving) return;
-    this.#move = null;
+    if (this.#moves.size === 0 || this.#moving) return;
+    const moves = [...this.#moves.values()];
+    this.#moves.clear();
     this.#moving = true;
-    this.#sink.pointer(move).finally(() => {
+    Promise.all(moves.map((move) => this.#sink.pointer(move))).finally(() => {
       this.#moving = false;
-      if (this.#move !== null) this.#schedule();
+      if (this.#moves.size > 0) this.#schedule();
     });
   }
 }

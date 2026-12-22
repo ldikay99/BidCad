@@ -1,0 +1,19 @@
+import { lazy, Suspense } from "react";
+import type { ThreePanel } from "../../engine/index.ts";
+
+const FromPlanPanel = lazy(() => import("./FromPlanPanel.tsx"));
+const ComponentsPanel = lazy(() => import("./ComponentsPanel.tsx"));
+const MaterialsPanel = lazy(() => import("./MaterialsPanel.tsx"));
+const RenderPanel = lazy(() => import("./RenderPanel.tsx"));
+
+/** The floating palette that is open. */
+export default function PanelHost({ panel }: { panel: ThreePanel }) {
+  return (
+    <Suspense fallback={null}>
+      {panel === "fromPlan" ? <FromPlanPanel /> : null}
+      {panel === "components" ? <ComponentsPanel /> : null}
+      {panel === "materials" ? <MaterialsPanel /> : null}
+      {panel === "render" ? <RenderPanel /> : null}
+    </Suspense>
+  );
+}

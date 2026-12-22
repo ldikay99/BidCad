@@ -54,9 +54,9 @@ function item(entries: readonly MenuEntryModel[], id: string): MenuItemModel {
 describe("buildMenus", () => {
   const menus = buildMenus(MENU_COMMANDS, READY);
 
-  it("makes the 11 menus in the order of the layout", () => {
+  it("makes the 12 menus in the order of the layout", () => {
     expect(menus.map((m) => m.name)).toEqual([...MENU_NAMES]);
-    expect(MENU_NAMES).toHaveLength(11);
+    expect(MENU_NAMES).toHaveLength(12);
   });
 
   it("places commands in the order, with the separators, of the curated layout", () => {

@@ -8,6 +8,7 @@ import {
   nudgeOf,
   type PinchStep,
   pinchStep,
+  RawTouches,
   TOUCH_SETTLE_MS,
   TOUCH_SLOP,
   TouchGestures,
@@ -322,5 +323,68 @@ describe("nudge sender", () => {
     answer();
     await new Promise((done) => setTimeout(done, 0));
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("fingers the engine reads itself (the 3D view)", () => {
+  const sample = (id: number, x: number, y: number): TouchSample => ({
+    id,
+    x,
+    y,
+    clientX: x,
+    clientY: y,
+    t: 0,
+  });
+  function raw() {
+    const c = clock();
+    const sent: string[] = [];
+    const touches = new RawTouches(
+      {
+        send: (kind, at) => sent.push(`${kind} ${at.id} ${at.x},${at.y}`),
+        longPress: (at) => sent.push(`long ${at.id}`),
+      },
+      c.timers,
+    );
+    return { c, sent, touches };
+  }
+
+  it("forwards every finger as it is: two of them turn into a pan and a pinch in the engine", () => {
+    const { c, sent, touches } = raw();
+    touches.down(sample(1, 10, 10));
+    touches.down(sample(2, 90, 10));
+    touches.move(sample(1, 5, 10));
+    touches.move(sample(2, 95, 10));
+    touches.up(sample(1, 5, 10));
+    touches.cancel(sample(2, 95, 10));
+    c.advance(LONG_PRESS_MS * 2);
+    expect(sent).toEqual([
+      "down 1 10,10",
+      "down 2 90,10",
+      "move 1 5,10",
+      "move 2 95,10",
+      "up 1 5,10",
+      "leave 2 95,10",
+    ]);
+  });
+
+  it("keeps a finger held still: taken back without a click, then the long press", () => {
+    const { c, sent, touches } = raw();
+    touches.down(sample(1, 10, 10));
+    // A little wandering is still a hold, and is not sent.
+    touches.move(sample(1, 10 + TOUCH_SLOP, 10));
+    c.advance(LONG_PRESS_MS);
+    expect(sent).toEqual(["down 1 10,10", "leave 1 10,10", "long 1"]);
+    touches.up(sample(1, 10, 10));
+    expect(sent).toHaveLength(3);
+  });
+
+  it("is no long press once the finger moves, and reset lets every finger go", () => {
+    const { c, sent, touches } = raw();
+    touches.down(sample(1, 10, 10));
+    touches.move(sample(1, 60, 10));
+    c.advance(LONG_PRESS_MS);
+    touches.reset();
+    expect(sent).toEqual(["down 1 10,10", "move 1 60,10", "leave 1 10,10"]);
+    expect(touches.has(1)).toBe(false);
   });
 });

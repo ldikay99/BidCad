@@ -38,7 +38,7 @@ const toolSets = () => within(screen.getByRole("complementary", { name: "Tool se
 const quick = () => within(screen.getByRole("toolbar", { name: "Quick access toolbar" }));
 
 describe("tool sets", () => {
-  it("has the eight tool sets of a drafting workbench", async () => {
+  it("has the eight tool sets of a drafting workbench and the 3D one", async () => {
     await start();
     const tabs = within(screen.getByRole("tablist", { name: "Tool set" })).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
@@ -50,6 +50,7 @@ describe("tool sets", () => {
       "Properties",
       "Utilities",
       "View",
+      "3D",
     ]);
   });
 

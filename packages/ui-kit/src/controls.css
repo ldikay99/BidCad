@@ -584,3 +584,52 @@
 .bidcad-root .bc-color-popover {
   width: max-content;
 }
+
+/* ---------------------------------------------------------------- Slider */
+
+.bidcad-root .bc-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--bc-control-height);
+  touch-action: none;
+  user-select: none;
+}
+
+.bidcad-root .bc-slider[data-disabled] {
+  opacity: 0.5;
+}
+
+.bidcad-root .bc-slider-track {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bc-field-border);
+}
+
+.bidcad-root .bc-slider-range {
+  position: absolute;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--bc-accent);
+}
+
+.bidcad-root .bc-slider-thumb {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--bc-accent);
+  border-radius: 50%;
+  background: var(--bc-field);
+  cursor: grab;
+}
+
+@media (pointer: coarse) {
+  .bidcad-root .bc-slider-thumb {
+    width: 26px;
+    height: 26px;
+  }
+}

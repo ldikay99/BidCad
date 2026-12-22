@@ -8,6 +8,7 @@ import type {
   LayoutInfo,
   Prompt,
   StateDelta,
+  View3dInfo,
 } from "@bidcad/protocol";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { OpenFailure } from "./fileErrors.ts";
@@ -106,6 +107,8 @@ export interface EngineState {
   historyExpanded: boolean;
   /** Overlapping objects to choose from (selection cycling), shown as a list beside the click. */
   cycling: CyclingList | null;
+  /** The 3D view of the active drawing (`null` until it was shown once). */
+  view3d: View3dInfo | null;
 }
 
 export const INITIAL_ENGINE_STATE: EngineState = {
@@ -135,6 +138,7 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   dialog: null,
   historyExpanded: false,
   cycling: null,
+  view3d: null,
 };
 
 export type EngineStore = StoreApi<EngineState>;
@@ -173,6 +177,7 @@ export function reduceDelta(s: EngineState, d: StateDelta): Partial<EngineState>
     if (d.docs !== undefined) out.docs = d.docs;
     if (d.activeDoc !== undefined) out.activeDoc = d.activeDoc;
     if (d.cycling !== undefined) out.cycling = d.cycling;
+    if (d.view3d !== undefined) out.view3d = d.view3d;
   }
   for (const text of d.logAppend) lines.push({ text, kind: "engine" });
   for (const e of d.errors) {

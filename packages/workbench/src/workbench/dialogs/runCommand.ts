@@ -1,4 +1,6 @@
 import type { EngineSession } from "../../engine/index.ts";
+import { is3d, show3d } from "../three/actions.ts";
+import { panelFor } from "../three/panels.ts";
 import { readVar } from "./common/vars.ts";
 import type { DialogsApi } from "./DialogsProvider.tsx";
 import { dialogFor } from "./model.ts";
@@ -31,6 +33,16 @@ export function runCommandOrDialog(
   interactive: boolean,
   options: RunOptions = {},
 ): void {
+  // The 3D view is a switch, not a prompt, and the component and material commands open their palettes.
+  if (id === "view3d") {
+    void show3d(session, !is3d(session.store.getState()));
+    return;
+  }
+  const panel = panelFor(id);
+  if (panel !== undefined) {
+    session.three.setState({ panel });
+    return;
+  }
   const dialog = dialogFor(id);
   if (dialog === undefined) {
     void session.shortcutCommand(id, startsAsTyped(session, id, interactive, options));

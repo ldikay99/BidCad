@@ -118,6 +118,21 @@ const FontsDialog = preloadable(() =>
 const CommandReferenceDialog = preloadable(() =>
   import("./help/CommandReferenceDialog.tsx").then((m) => ({ default: m.CommandReferenceDialog })),
 );
+const Export3dDialog = preloadable(() =>
+  import("./three/Export3dDialog.tsx").then((m) => ({ default: m.Export3dDialog })),
+);
+const Import3dDialog = preloadable(() =>
+  import("./three/Import3dDialog.tsx").then((m) => ({ default: m.Import3dDialog })),
+);
+const SchedulesDialog = preloadable(() =>
+  import("./three/SchedulesDialog.tsx").then((m) => ({ default: m.SchedulesDialog })),
+);
+const LevelsDialog = preloadable(() =>
+  import("./three/LevelsDialog.tsx").then((m) => ({ default: m.LevelsDialog })),
+);
+const SceneDialog = preloadable(() =>
+  import("./three/SceneDialog.tsx").then((m) => ({ default: m.SceneDialog })),
+);
 
 /** Every dialog, most used first (the order they load in idle time). */
 const PRELOAD = [
@@ -156,6 +171,11 @@ const PRELOAD = [
   ViewsDialog,
   ViewportsDialog,
   FontsDialog,
+  Export3dDialog,
+  SchedulesDialog,
+  LevelsDialog,
+  Import3dDialog,
+  SceneDialog,
 ];
 
 /** Shows the dialog that menus, tools and context menus asked for (one at a time). */
@@ -178,6 +198,11 @@ export function DialogHost() {
       {watcher}
       <ErrorBoundary>
         <Suspense fallback={null}>
+          {request.kind === "export3d" ? <Export3dDialog.Component onClose={close} /> : null}
+          {request.kind === "import3d" ? <Import3dDialog.Component onClose={close} /> : null}
+          {request.kind === "schedules" ? <SchedulesDialog.Component onClose={close} /> : null}
+          {request.kind === "levels" ? <LevelsDialog.Component onClose={close} /> : null}
+          {request.kind === "sceneSettings" ? <SceneDialog.Component onClose={close} /> : null}
           {request.kind === "newDrawing" ? <NewDrawingDialog.Component onClose={close} /> : null}
           {request.kind === "options" ? <OptionsDialog.Component onClose={close} tab={tab} /> : null}
           {request.kind === "draftingSettings" ? (

@@ -94,6 +94,7 @@ export {
 } from "./components/RadioGroup.tsx";
 export { Select, type SelectOption, type SelectProps } from "./components/Select.tsx";
 export { Sheet, type SheetPresentation, type SheetProps } from "./components/Sheet.tsx";
+export { Slider, type SliderProps } from "./components/Slider.tsx";
 export { Splitter, type SplitterProps } from "./components/Splitter.tsx";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/Tabs.tsx";
 export { Toggle, type ToggleProps } from "./components/Toggle.tsx";

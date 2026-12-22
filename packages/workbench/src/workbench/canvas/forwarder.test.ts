@@ -97,6 +97,28 @@ describe("input forwarding", () => {
     expect(s.sent).toEqual([at("down", 5, 5)]);
   });
 
+  it("keeps the latest move of every finger, and a press drops only its own", async () => {
+    const f = frames();
+    const s = sink();
+    const fw = new InputForwarder(s, f.scheduler);
+    const finger = (id: number, x: number): EnginePointer => ({ ...at("move", x, x), pointerId: id });
+    fw.move(finger(7, 1));
+    fw.move(finger(8, 2));
+    fw.move(finger(7, 3));
+    f.tick();
+    expect(s.sent).toEqual([finger(7, 3), finger(8, 2)]);
+    s.answer();
+    s.answer();
+    fw.move(finger(7, 4));
+    fw.move(finger(8, 5));
+    const up: EnginePointer = { ...at("up", 9, 9), pointerId: 7 };
+    fw.button(up);
+    // Both moves were answered: the other finger's waiting move goes now.
+    await new Promise((done) => setTimeout(done, 0));
+    f.tick();
+    expect(s.sent.slice(2)).toEqual([up, finger(8, 5)]);
+  });
+
   it("sums wheel steps of a frame", () => {
     const f = frames();
     const s = sink();

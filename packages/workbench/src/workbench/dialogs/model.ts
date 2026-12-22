@@ -35,7 +35,12 @@ export type DialogKind =
   | "xrefs"
   | "views"
   | "viewports"
-  | "fonts";
+  | "fonts"
+  | "export3d"
+  | "import3d"
+  | "schedules"
+  | "levels"
+  | "sceneSettings";
 
 /** A request to open a dialog, optionally on a given tab. */
 export interface DialogRequest {
@@ -100,6 +105,15 @@ export const DIALOG_COMMANDS: Readonly<Record<string, DialogRequest>> = {
   vports: { kind: "viewports" },
   // The Fonts manager: the drawing's fonts, the person's own fonts and the installed ones.
   fonts: { kind: "fonts" },
+  // 3D: files in and out, the schedules, levels and the scene.
+  export3d: { kind: "export3d" },
+  import3d: { kind: "import3d" },
+  "model3d.schedule": { kind: "schedules" },
+  level: { kind: "levels" },
+  "level.new": { kind: "levels" },
+  "level.edit": { kind: "levels" },
+  "level.delete": { kind: "levels" },
+  "scene.settings": { kind: "sceneSettings" },
 };
 
 /** The dialog a command opens, if it is a dialog command. */

@@ -357,3 +357,82 @@ export class NudgeSender {
       });
   }
 }
+
+/** What the canvas does with the fingers when the engine reads them itself (the 3D view). */
+export interface RawTouchSink {
+  send(kind: "down" | "move" | "up" | "leave", at: TouchSample): void;
+  /** A finger held still: the secondary button's job, as in the drawing. */
+  longPress(at: TouchSample): void;
+}
+
+/**
+ * Fingers in the 3D view: every one is forwarded as it is (the engine turns with one, pans and pinches
+ * with two, clicks on a tap). Only the long press is kept here: that finger is taken back from the
+ * engine with `leave`, which never clicks.
+ */
+export class RawTouches {
+  readonly #sink: RawTouchSink;
+  readonly #timers: TouchTimers;
+  readonly #fingers = new Map<number, TouchSample>();
+  #held: { id: number; timer: unknown } | null = null;
+
+  constructor(sink: RawTouchSink, timers: TouchTimers = realTimers) {
+    this.#sink = sink;
+    this.#timers = timers;
+  }
+
+  /** The finger is one this class follows. */
+  has(id: number): boolean {
+    return this.#fingers.has(id);
+  }
+
+  down(at: TouchSample): void {
+    this.#stopHold();
+    this.#fingers.set(at.id, at);
+    this.#sink.send("down", at);
+    if (this.#fingers.size !== 1) return;
+    const timer = this.#timers.set(() => {
+      this.#held = null;
+      this.#fingers.delete(at.id);
+      this.#sink.send("leave", at);
+      this.#sink.longPress(at);
+    }, LONG_PRESS_MS);
+    this.#held = { id: at.id, timer };
+  }
+
+  move(at: TouchSample): void {
+    const start = this.#fingers.get(at.id);
+    if (start === undefined) return;
+    if (this.#held?.id === at.id) {
+      // Small wandering keeps the hold and is not sent, so a tap stays where it was.
+      if (Math.hypot(at.x - start.x, at.y - start.y) <= TOUCH_SLOP) return;
+      this.#stopHold();
+    }
+    this.#sink.send("move", at);
+  }
+
+  up(at: TouchSample): void {
+    this.#lift("up", at);
+  }
+
+  cancel(at: TouchSample): void {
+    this.#lift("leave", at);
+  }
+
+  reset(): void {
+    this.#stopHold();
+    for (const at of this.#fingers.values()) this.#sink.send("leave", at);
+    this.#fingers.clear();
+  }
+
+  #lift(kind: "up" | "leave", at: TouchSample): void {
+    if (!this.#fingers.delete(at.id)) return;
+    if (this.#held?.id === at.id) this.#stopHold();
+    this.#sink.send(kind, at);
+  }
+
+  #stopHold(): void {
+    if (this.#held !== null) this.#timers.clear(this.#held.timer);
+    this.#held = null;
+  }
+}

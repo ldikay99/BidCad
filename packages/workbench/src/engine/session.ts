@@ -15,6 +15,7 @@ import {
   type StateDelta,
 } from "@bidcad/engine-client";
 import type { HostBridge } from "../host/index.ts";
+import { type CameraStore, createCameraStore } from "./camera.ts";
 import { type CursorStore, createCursorStore } from "./cursor.ts";
 import { startFonts } from "./fonts.ts";
 import {
@@ -27,6 +28,7 @@ import {
   pushHistory,
   remember,
 } from "./store.ts";
+import { createThreeStore, type ThreeStore } from "./threePanels.ts";
 
 /** Creates the engine a workbench talks to (the real worker by default, a fake in tests). */
 export type EngineFactory = () => EngineApi;
@@ -93,6 +95,8 @@ async function upFollowingRestarts(engine: EngineApi): Promise<void> {
 export class EngineSession {
   readonly store: EngineStore = createEngineStore();
   readonly cursor: CursorStore = createCursorStore();
+  readonly camera: CameraStore = createCameraStore();
+  readonly three: ThreeStore = createThreeStore();
   readonly host: HostBridge;
   /** Files come from the local disk (standalone), not from the host. */
   readonly localFiles: boolean;
@@ -159,6 +163,7 @@ export class EngineSession {
     this.#unsubscribe = [
       engine.onStartup((s) => this.store.setState({ startupPhase: s.phase })),
       engine.onDelta((d) => this.#onDelta(d)),
+      engine.onCamera3d((camera) => this.camera.setState({ camera })),
       engine.onCrash((e) => this.#onCrash(e)),
       engine.onRecovered((e) => this.#onRecovered(e)),
       engine.onDeliver((e) => this.callbacks.onDeliver?.(e)),

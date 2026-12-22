@@ -1,5 +1,5 @@
 import { type ColorInfo, EngineCrashed, type JsonValue } from "@bidcad/engine-client";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { colorParam } from "../dialogs/pickers/colors.ts";
@@ -37,6 +37,8 @@ import {
 } from "./properties/useSelectionProperties.ts";
 import { useValueText } from "./useValueText.ts";
 
+const ModelSection = lazy(() => import("./properties/ModelSection.tsx"));
+
 /**
  * The properties palette. With a selection it shows how many objects there are, of which kinds, and
  * their common properties (layer, colour, linetype, lineweight, transparency; "varies" where they
@@ -54,6 +56,11 @@ export function PropertiesPanel({ className }: { className?: string }) {
         {tp("{n} object selected|{n} objects selected", selected)}
       </p>
       {selected === 0 ? <DrawingProperties /> : data === null ? null : <SelectionProperties data={data} />}
+      {selected === 0 ? null : (
+        <Suspense fallback={null}>
+          <ModelSection />
+        </Suspense>
+      )}
     </PanelFrame>
   );
 }

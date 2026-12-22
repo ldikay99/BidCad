@@ -2,6 +2,7 @@ import { Button, cx, Icon, Popover } from "@bidcad/ui-kit";
 import type { ComponentProps } from "react";
 import { useI18n } from "../../i18n/index.ts";
 import { useStatusSlot } from "../shell/StatusSlot.tsx";
+import { ViewSwitch } from "../three/ViewSwitch.tsx";
 import { CoordinatesReadout } from "./CoordinatesReadout.tsx";
 import { LayoutTabs } from "./LayoutTabs.tsx";
 import { ModeToggle } from "./ModeToggle.tsx";
@@ -41,6 +42,7 @@ export function StatusBar({ mode = "full" }: { mode?: StatusBarMode }) {
   const inline = mode === "full" ? MODES.map((m) => m.mode) : mode === "compact" ? COMPACT_MODES : [];
   return (
     <footer className="flex min-h-7 min-w-0 items-center gap-3 overflow-x-auto border-t border-panel-border bg-chrome-alt px-3 py-0.5 pb-[max(0.125rem,var(--bc-safe-bottom))]">
+      <ViewSwitch />
       <LayoutTabs />
       <CoordinatesReadout />
       {inline.length === 0 ? null : (

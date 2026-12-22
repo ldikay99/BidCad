@@ -24,10 +24,13 @@ export {
 } from "./session.ts";
 export {
   activeDocument,
+  addNotice,
   type EngineState,
   type EngineStatus,
   type HistoryLine,
   type Notice,
   type NoticeCode,
+  pushHistory,
   takesFreeText,
 } from "./store.ts";
+export type { ThreePanel, ThreeState } from "./threePanels.ts";

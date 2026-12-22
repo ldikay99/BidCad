@@ -1,0 +1,89 @@
+import type { JsonValue } from "@bidcad/engine-client";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import "../../../../test/styles.ts";
+import { DIALOG_TIMEOUT, resetStorage } from "../../../../test/helpers.ts";
+import { paramsOf, renderWithEngine } from "../../../../test/render.tsx";
+import { type Answer, threeEngine } from "../../../../test/three.ts";
+
+beforeEach(async () => {
+  resetStorage();
+  await page.viewport(1440, 900);
+});
+
+const WALL: JsonValue = {
+  handle: "1A",
+  name: "North wall",
+  category: "wall",
+  material: "White paint",
+  parts: {},
+  min: [0, 0, 0],
+  shape: {
+    type: "wall",
+    height: 2700,
+    thickness: 200,
+    openings: [{ kind: "door", width: 900, height: 2100, sill: 0, offset: 500 }],
+  },
+};
+
+async function select(get: Answer, extra: Record<string, Answer> = {}) {
+  const engine = threeEngine({
+    "model3d.get": get,
+    "model3d.materials": { materials: [{ name: "White paint" }, { name: "Brick" }] },
+    level: { levels: [{ name: "Ground", elevation: 0, height: 3000 }], current: "Ground" },
+    ...extra,
+  });
+  await renderWithEngine(engine);
+  act(() => {
+    engine.pushDelta({ selection: ["1A"] });
+  });
+  return engine;
+}
+
+const group = () => screen.findByRole("region", { name: "3D object" }, { timeout: DIALOG_TIMEOUT });
+
+describe("3D object properties", () => {
+  it("shows the wall with its doors and changes it through commands", async () => {
+    const engine = await select({ objects: [WALL] }, { "model3d.set": {}, "opening.edit": {} });
+    const panel = await group();
+    const name = within(panel).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    expect(name.value).toBe("North wall");
+    const thickness = within(panel).getByRole("textbox", { name: "Thickness (m)" });
+    expect((thickness as HTMLInputElement).value).toBe("0.2");
+    await userEvent.clear(thickness);
+    await userEvent.type(thickness, "0.3{Enter}");
+    await waitFor(() =>
+      expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+        id: "model3d.set",
+        params: { handles: ["1A"], patch: { shape: { thickness: 300 } } },
+      }),
+    );
+    await userEvent.click(within(panel).getByRole("button", { name: /^Door 1/ }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Flip hinge" }));
+    await waitFor(() =>
+      expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+        id: "opening.edit",
+        params: { wall: "1A", index: 0, flipHinge: true },
+      }),
+    );
+  });
+
+  it("shows the engine's refusal of an opening", async () => {
+    await select({ objects: [WALL] }, { "opening.remove": new Error("The wall is locked.") });
+    const panel = await group();
+    await userEvent.click(within(panel).getByRole("button", { name: "Delete Door 1" }));
+    expect((await within(panel).findByRole("alert")).textContent).toBe("The wall is locked.");
+  });
+
+  it("adds nothing when the selection holds no 3D object", async () => {
+    const engine = await select(new Error("Nothing 3D is selected."));
+    await waitFor(() =>
+      expect((paramsOf(engine, "cmd.execute") as { id: string }[]).some((c) => c.id === "model3d.get")).toBe(
+        true,
+      ),
+    );
+    expect(screen.queryByRole("region", { name: "3D object" })).toBeNull();
+  });
+});

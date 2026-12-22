@@ -33,6 +33,7 @@ import { DraftingAids, StatusBar } from "./statusbar/StatusBar.tsx";
 import { DocumentTitle } from "./tabs/DocumentTitle.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { StartPage } from "./tabs/StartPage.tsx";
+import { ThreeLayer } from "./three/ThreeLayer.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
 import { ToolRail } from "./toolbars/ToolRail.tsx";
 import { ToolSets } from "./toolbars/ToolSets.tsx";
@@ -139,6 +140,7 @@ function WorkbenchLayout() {
             <ErrorBoundary>
               <QuickProperties />
             </ErrorBoundary>
+            <ThreeLayer />
             <Notices />
             <FileInput />
             {bottomBar ? <CornerStatus /> : null}

@@ -1,3 +1,4 @@
+import { fakeView3d } from "@bidcad/engine-client/testing";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -221,6 +222,35 @@ describe("touch and pen input", () => {
     fireEvent.pointerUp(canvas(), at("touch", 1, 120, 100, { buttons: 0 }));
     await settle();
     expect(pointers(engine).filter((p) => p.kind === "down")).toEqual([]);
+  });
+
+  it("in the 3D view sends every finger with its id, and draws no selection window", async () => {
+    const { engine } = await renderWithEngine();
+    act(() => {
+      engine.pushDelta({ view3d: fakeView3d({ on: true }) });
+    });
+    fireEvent.pointerDown(canvas(), at("touch", 1, 200, 150));
+    fireEvent.pointerDown(canvas(), at("touch", 2, 280, 150));
+    fireEvent.pointerMove(canvas(), at("touch", 1, 180, 150));
+    fireEvent.pointerMove(canvas(), at("touch", 2, 300, 150));
+    await new Promise((done) => requestAnimationFrame(done));
+    fireEvent.pointerUp(canvas(), at("touch", 1, 180, 150, { buttons: 0 }));
+    fireEvent.pointerUp(canvas(), at("touch", 2, 300, 150, { buttons: 0 }));
+    const sent = () =>
+      (paramsOf(engine, "input.pointer") as (Sent & { pointerId?: number })[])
+        .filter((p) => p.kind !== "leave")
+        .map((p) => `${p.kind} ${p.pointerId} ${p.pointer}`);
+    await waitFor(() => expect(sent()).toContain("up 2 touch"));
+    expect(sent()).toEqual([
+      "down 1 touch",
+      "down 2 touch",
+      "move 1 touch",
+      "move 2 touch",
+      "up 1 touch",
+      "up 2 touch",
+    ]);
+    expect(engine.callsOf("view.zoom")).toEqual([]);
+    expect(engine.callsOf("view.pan")).toEqual([]);
   });
 });
 

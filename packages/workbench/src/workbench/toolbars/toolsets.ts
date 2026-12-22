@@ -23,12 +23,22 @@ export type ToolSetId =
   | "blocks"
   | "properties"
   | "utilities"
-  | "view";
+  | "view"
+  | "three";
 
 export interface ToolSetLayout {
   readonly id: ToolSetId;
   /** Source text of the tab's name (a catalog key). */
-  readonly label: "Draw" | "Modify" | "Annotate" | "Layers" | "Blocks" | "Properties" | "Utilities" | "View";
+  readonly label:
+    | "Draw"
+    | "Modify"
+    | "Annotate"
+    | "Layers"
+    | "Blocks"
+    | "Properties"
+    | "Utilities"
+    | "View"
+    | "3D";
   readonly tools: readonly ToolEntry[];
 }
 
@@ -42,6 +52,7 @@ export const TOOL_SET_ICON: Readonly<Record<ToolSetId, IconName>> = {
   properties: "properties",
   utilities: "settings",
   view: "zoom-extents",
+  three: "cube",
 };
 
 export const TOOL_SETS: readonly ToolSetLayout[] = [
@@ -187,6 +198,35 @@ export const TOOL_SETS: readonly ToolSetLayout[] = [
       { id: "regen" },
       { id: "view" },
       { id: "vports" },
+    ],
+  },
+  {
+    id: "three",
+    label: "3D",
+    tools: [
+      { id: "model3d.fromplan" },
+      { id: "view3d" },
+      { id: "box" },
+      { id: "cylinder" },
+      { id: "sphere" },
+      { id: "extrude" },
+      { id: "presspull" },
+      { id: "wall" },
+      { id: "floor" },
+      { id: "roof" },
+      { id: "door" },
+      { id: "window" },
+      { id: "stair" },
+      { id: "component" },
+      { id: "light" },
+      { id: "camera" },
+      { id: "material.assign" },
+      { id: "3dmove" },
+      { id: "3drotate" },
+      { id: "model3d.measure" },
+      { id: "model3d.schedule" },
+      { id: "export3d" },
+      { id: "render3d" },
     ],
   },
 ];

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useEngineSession } from "../../../engine/index.ts";
+import { panelFor } from "../../three/panels.ts";
 import { useDialogs } from "../DialogsProvider.tsx";
 import { dialogFor } from "../model.ts";
 
@@ -15,6 +16,11 @@ const TYPED_KINDS: ReadonlySet<string> = new Set([
   "xrefs",
   "views",
   "viewports",
+  "export3d",
+  "import3d",
+  "schedules",
+  "levels",
+  "sceneSettings",
 ]);
 
 /**
@@ -30,6 +36,13 @@ export function useExportTypedCommands(): void {
   const dialogs = useDialogs();
   useEffect(() => {
     session.setTypedCommandHandler((id) => {
+      // Pictures are made by the Render palette (the engine refuses them in the browser), and 3D from
+      // Plan shows what it found before it builds.
+      const panel = panelFor(id);
+      if (panel === "render" || panel === "fromPlan") {
+        session.three.setState({ panel });
+        return true;
+      }
       const request = dialogFor(id);
       if (request === undefined || !TYPED_KINDS.has(request.kind)) return false;
       dialogs.open(request);

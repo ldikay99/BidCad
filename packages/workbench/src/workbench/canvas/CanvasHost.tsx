@@ -3,11 +3,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUiStore } from "../../state/ui.ts";
+import { is3d } from "../three/actions.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
-import { NudgeSender, nudgeOf, TouchGestures, type TouchSample } from "./touch.ts";
+import { NudgeSender, nudgeOf, RawTouches, TouchGestures, type TouchSample } from "./touch.ts";
 
 /** Canvases already transferred to a worker (an element can transfer its control only once). */
 const transferred = new WeakSet<HTMLCanvasElement>();
@@ -23,7 +24,10 @@ function pointerEvent(kind: PointerKind, e: PointerEvent): EnginePointer {
     time: e.timeStamp,
   };
   // The engine widens its pick, grip and snap reach for fingers; a mouse is the default.
-  if (e.pointerType === "pen" || e.pointerType === "touch") event.pointer = e.pointerType;
+  if (e.pointerType === "pen" || e.pointerType === "touch") {
+    event.pointer = e.pointerType;
+    event.pointerId = e.pointerId;
+  }
   return event;
 }
 
@@ -49,6 +53,7 @@ function touchPointer(kind: PointerKind, at: TouchSample, button: number, button
     modifiers: { shift: false, ctrl: false, alt: false, meta: false },
     time: at.t,
     pointer: "touch",
+    pointerId: at.id,
   };
 }
 
@@ -175,8 +180,10 @@ export function CanvasHost() {
       lassoAccepted = null;
       if (cursor.getState().lasso !== null) cursor.setState({ lasso: null });
     };
+    // Selection windows and lassos are of the drawing: in the 3D view the engine takes the pointer alone.
     const selecting = () => {
       const s = session.store.getState();
+      if (is3d(s)) return false;
       return s.running === null || s.prompt?.accept.select === true;
     };
     // The primary button (mouse, pen, or one finger replayed as a button): selection gesture + engine.
@@ -251,8 +258,20 @@ export function CanvasHost() {
       longPress,
     });
 
+    // In the 3D view the engine reads the fingers itself: turn with one, pan and pinch with two.
+    const fingers = new RawTouches({
+      send: (kind, at) => {
+        const button = kind === "move" || kind === "leave" ? -1 : 0;
+        const event = touchPointer(kind, at, button, kind === "down" || kind === "move" ? 1 : 0);
+        if (kind === "move") forwarder.move(event);
+        else forwarder.button(event);
+      },
+      longPress,
+    });
+
     const onMove = (e: PointerEvent) => {
-      if (e.pointerType === "touch") touches.move(touchSample(e));
+      if (fingers.has(e.pointerId)) fingers.move(touchSample(e));
+      else if (e.pointerType === "touch") touches.move(touchSample(e));
       else primaryMove(pointerEvent("move", e));
     };
     const onDown = (e: PointerEvent) => {
@@ -266,19 +285,25 @@ export function CanvasHost() {
       }
       // Fingers go through the touch gestures: a second finger must be able to cancel the first.
       if (e.pointerType === "touch") {
-        if (e.isPrimary) touches.reset();
-        touches.down(touchSample(e));
+        if (e.isPrimary) {
+          touches.reset();
+          fingers.reset();
+        }
+        if (is3d(session.store.getState())) fingers.down(touchSample(e));
+        else touches.down(touchSample(e));
       } else primaryDown(pointerEvent("down", e), false);
     };
     const onUp = (e: PointerEvent) => {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      if (e.pointerType === "touch") touches.up(touchSample(e));
+      if (fingers.has(e.pointerId)) fingers.up(touchSample(e));
+      else if (e.pointerType === "touch") touches.up(touchSample(e));
       else primaryUp(pointerEvent("up", e));
     };
     const onCancel = (e: PointerEvent) => {
       if (e.pointerType === "touch") {
         if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-        touches.cancel(touchSample(e));
+        if (fingers.has(e.pointerId)) fingers.cancel(touchSample(e));
+        else touches.cancel(touchSample(e));
         return;
       }
       endLasso();
@@ -329,6 +354,7 @@ export function CanvasHost() {
     return () => {
       forwarder.dispose();
       touches.reset();
+      fingers.reset();
       nudges.dispose();
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerdown", onDown);
