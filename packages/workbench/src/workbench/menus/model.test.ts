@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { command, doc, MENU_COMMANDS } from "../../../test/engine.ts";
-import { MENU_LAYOUT, MENU_NAMES } from "./layout.ts";
+import { type LayoutNode, MENU_LAYOUT, MENU_NAMES } from "./layout.ts";
 import {
   buildMenus,
   iconOf,
@@ -50,6 +50,20 @@ function item(entries: readonly MenuEntryModel[], id: string): MenuItemModel {
   }
   throw new Error(`no item ${id}`);
 }
+
+describe("the layout", () => {
+  it("places nothing twice in one menu", () => {
+    const names = (nodes: readonly LayoutNode[]): string[] =>
+      nodes
+        .filter((n) => n !== "-")
+        .map((n) => JSON.stringify(typeof n === "object" && "sub" in n ? n.sub : n));
+    const twice = MENU_NAMES.flatMap((name) => {
+      const all = names(MENU_LAYOUT[name]);
+      return all.filter((n, at) => all.indexOf(n) !== at).map((n) => `${name} > ${n}`);
+    });
+    expect(twice).toEqual([]);
+  });
+});
 
 describe("buildMenus", () => {
   const menus = buildMenus(MENU_COMMANDS, READY);

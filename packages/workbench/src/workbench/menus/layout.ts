@@ -331,7 +331,6 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     { sub: "3D Operations", from: ["Modify", "3D Operations"] },
     { sub: "Solid Editing", from: ["Modify", "Solid Editing"] },
     "-",
-    { sub: "Object", from: ["Modify", "Object"] },
     "explode",
     "overkill",
     "flatten",
