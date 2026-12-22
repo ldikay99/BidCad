@@ -331,6 +331,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bidcad-wasm-render"
+version = "0.1.0"
+dependencies = [
+ "bidcad-doc",
+ "bidcad-geom",
+ "bidcad-raytrace",
+ "bidcad-scene",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

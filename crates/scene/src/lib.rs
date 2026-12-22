@@ -5,6 +5,7 @@
 
 mod build;
 pub mod components;
+pub mod pattern;
 mod types;
 
 pub use build::{BuildOptions, build, evaluate, metres_per_unit};

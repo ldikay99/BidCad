@@ -116,13 +116,13 @@ fn cmd_layers() -> Result<(), String> {
 }
 
 /// Workspace packages that must build for wasm32: every crate up to L5 (the native-only DWG
-/// bridge compiles to stubs there) and the wasm facade.
+/// bridge compiles to stubs there), the wasm facade and the render module.
 fn wasm_set() -> Result<Vec<String>, String> {
     let crates = layers::from_metadata(&metadata()?)?;
     Ok(crates
         .into_iter()
         .filter(|c| match layers::classify(&c.name) {
-            Some(layers::Class::Layer(l)) => l <= 5 || layers::short_name(&c.name) == "wasm",
+            Some(layers::Class::Layer(l)) => l <= 5 || matches!(layers::short_name(&c.name), "wasm" | "wasm-render"),
             Some(layers::Class::Standalone) => true,
             _ => false,
         })

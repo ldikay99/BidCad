@@ -1,0 +1,330 @@
+//! A [`Scene`] as bytes, to hand it from the engine's worker to the workers that render.
+//!
+//! Little-endian, versioned, no padding. Feature edges and evaluation problems are left out: only
+//! the 3D view and the commands use them.
+
+use std::sync::Arc;
+
+use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Pattern3d, Scene3d};
+use bidcad_geom::{Mat4, Vec3};
+use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
+
+use crate::Error;
+
+const MAGIC: [u8; 4] = *b"BCRS";
+const VERSION: u32 = 1;
+
+const CATEGORIES: [Category3d; 29] = [
+    Category3d::Generic,
+    Category3d::Wall,
+    Category3d::Floor,
+    Category3d::Ceiling,
+    Category3d::Roof,
+    Category3d::Door,
+    Category3d::Window,
+    Category3d::Stair,
+    Category3d::Railing,
+    Category3d::Structure,
+    Category3d::Foundation,
+    Category3d::Furniture,
+    Category3d::Fixture,
+    Category3d::Appliance,
+    Category3d::Lighting,
+    Category3d::ColdWater,
+    Category3d::HotWater,
+    Category3d::Drainage,
+    Category3d::Vent,
+    Category3d::Gas,
+    Category3d::SupplyAir,
+    Category3d::ReturnAir,
+    Category3d::ExhaustAir,
+    Category3d::Electrical,
+    Category3d::Data,
+    Category3d::Site,
+    Category3d::Vegetation,
+    Category3d::Vehicle,
+    Category3d::Decoration,
+];
+const PATTERNS: [Pattern3d; 13] = [
+    Pattern3d::None,
+    Pattern3d::WoodPlanks,
+    Pattern3d::WoodGrain,
+    Pattern3d::Tiles,
+    Pattern3d::Bricks,
+    Pattern3d::Marble,
+    Pattern3d::Concrete,
+    Pattern3d::Plaster,
+    Pattern3d::Fabric,
+    Pattern3d::Grass,
+    Pattern3d::Gravel,
+    Pattern3d::Water,
+    Pattern3d::Brushed,
+];
+const LIGHTS: [LightKind; 4] = [LightKind::Point, LightKind::Spot, LightKind::Area, LightKind::Sun];
+
+/// Place of `v` in `all`; `all.len()` when it is missing, which reads back as the default.
+fn code<T: PartialEq>(all: &[T], v: &T) -> u8 {
+    all.iter().position(|x| x == v).unwrap_or(all.len()) as u8
+}
+
+#[derive(Default)]
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u32(&mut self, v: u32) {
+        self.0.extend(v.to_le_bytes());
+    }
+    fn count(&mut self, n: usize) {
+        self.u32(u32::try_from(n).unwrap_or(u32::MAX));
+    }
+    fn f32s(&mut self, v: &[f32]) {
+        v.iter().for_each(|x| self.0.extend(x.to_le_bytes()));
+    }
+    fn f64s(&mut self, v: &[f64]) {
+        v.iter().for_each(|x| self.0.extend(x.to_le_bytes()));
+    }
+    fn text(&mut self, s: &str) {
+        self.count(s.len());
+        self.0.extend(s.as_bytes());
+    }
+    fn handle(&mut self, h: Handle) {
+        self.0.extend(h.0.to_le_bytes());
+    }
+    fn matrix(&mut self, m: &Mat4) {
+        m.m.iter().for_each(|r| self.f64s(r));
+    }
+}
+
+/// The scene in the form [`scene_from_bytes`] reads.
+pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
+    let size: usize = s.meshes.iter().map(|m| m.positions.len() * 32 + m.indices.len() * 4 + 64).sum();
+    let mut w = Writer(Vec::with_capacity(size + s.nodes.len() * 200 + 4096));
+    w.0.extend(MAGIC);
+    w.u32(VERSION);
+    w.count(s.meshes.len());
+    for m in &s.meshes {
+        w.count(m.positions.len());
+        m.positions.iter().for_each(|p| w.f32s(p));
+        w.count(m.normals.len());
+        m.normals.iter().for_each(|p| w.f32s(p));
+        w.count(m.uvs.len());
+        m.uvs.iter().for_each(|p| w.f32s(p));
+        w.count(m.indices.len());
+        m.indices.iter().for_each(|i| w.u32(*i));
+        w.count(m.parts.len());
+        for p in &m.parts {
+            w.text(&p.name);
+            [p.start, p.count, p.material].into_iter().for_each(|v| w.u32(v));
+        }
+    }
+    w.count(s.nodes.len());
+    for n in &s.nodes {
+        w.text(&n.name);
+        w.handle(n.handle);
+        w.text(&n.layer);
+        w.u8(code(&CATEGORIES, &n.category));
+        w.u32(n.mesh);
+        w.matrix(&n.transform);
+    }
+    w.count(s.materials.len());
+    for m in &s.materials {
+        w.text(&m.name);
+        w.f32s(&m.color);
+        w.f32s(&m.color2);
+        w.f32s(&[m.roughness, m.metallic, m.opacity, m.transmission, m.ior, m.clearcoat]);
+        w.f32s(&m.emission);
+        w.f32s(&[m.emission_strength, m.bump]);
+        w.f32s(&m.pattern_size);
+        w.u8(code(&PATTERNS, &m.pattern));
+    }
+    w.count(s.lights.len());
+    for l in &s.lights {
+        w.text(&l.name);
+        w.handle(l.handle);
+        w.u8(code(&LIGHTS, &l.kind));
+        w.matrix(&l.transform);
+        w.f64s(&[l.power, l.size[0], l.size[1], l.angle, l.blend]);
+        w.f32s(&l.color);
+    }
+    w.count(s.cameras.len());
+    for c in &s.cameras {
+        w.text(&c.name);
+        w.handle(c.handle);
+        w.matrix(&c.transform);
+        w.f64s(&[c.fov, c.ortho, c.exposure]);
+    }
+    let t = &s.settings;
+    w.u8(u8::from(t.sun) | u8::from(t.ground) << 1 | u8::from(s.bounds.is_some()) << 2);
+    w.f64s(&[t.sun_azimuth, t.sun_altitude, t.sun_strength, t.sky_strength, t.north, t.ground_level, t.exposure]);
+    w.text(&t.ground_material);
+    w.text(&t.camera);
+    [t.width, t.height, t.samples].into_iter().for_each(|v| w.u32(v));
+    if let Some((a, b)) = s.bounds {
+        w.f64s(&[a.x, a.y, a.z, b.x, b.y, b.z]);
+    }
+    w.0
+}
+
+struct Reader<'a>(&'a [u8]);
+
+const SHORT: Error = Error::Bytes("the scene data ends early");
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        let (a, b) = self.0.split_at_checked(n).ok_or(SHORT)?;
+        self.0 = b;
+        Ok(a)
+    }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        let (a, b) = self.0.split_first_chunk::<N>().ok_or(SHORT)?;
+        self.0 = b;
+        Ok(*a)
+    }
+    fn u8(&mut self) -> Result<u8, Error> {
+        Ok(u8::from_le_bytes(self.array()?))
+    }
+    fn u32(&mut self) -> Result<u32, Error> {
+        Ok(u32::from_le_bytes(self.array()?))
+    }
+    fn f32s<const N: usize>(&mut self) -> Result<[f32; N], Error> {
+        let mut out = [0.0; N];
+        for x in &mut out {
+            *x = f32::from_le_bytes(self.array()?);
+        }
+        Ok(out)
+    }
+    fn f64s<const N: usize>(&mut self) -> Result<[f64; N], Error> {
+        let mut out = [0.0; N];
+        for x in &mut out {
+            *x = f64::from_le_bytes(self.array()?);
+        }
+        Ok(out)
+    }
+    fn text(&mut self) -> Result<String, Error> {
+        let n = self.u32()? as usize;
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
+    }
+    fn handle(&mut self) -> Result<Handle, Error> {
+        Ok(Handle(u64::from_le_bytes(self.array()?)))
+    }
+    fn matrix(&mut self) -> Result<Mat4, Error> {
+        Ok(Mat4 { m: [self.f64s()?, self.f64s()?, self.f64s()?, self.f64s()?] })
+    }
+    /// `n` rows of `N` numbers of 4 bytes; nothing is reserved that the data does not hold.
+    fn rows<const N: usize, T>(&mut self, f: impl Fn([u8; 4]) -> T) -> Result<Vec<[T; N]>, Error> {
+        let n = self.u32()? as usize;
+        let bytes = self.take(n.checked_mul(N * 4).ok_or(SHORT)?)?;
+        let words = bytes.as_chunks::<4>().0;
+        Ok(words.as_chunks::<N>().0.iter().map(|r| r.map(&f)).collect())
+    }
+    /// A list whose items take at least `least` bytes each.
+    fn list<T>(&mut self, least: usize, mut f: impl FnMut(&mut Self) -> Result<T, Error>) -> Result<Vec<T>, Error> {
+        let n = self.u32()? as usize;
+        if n > self.0.len() / least {
+            return Err(SHORT);
+        }
+        (0..n).map(|_| f(self)).collect()
+    }
+}
+
+/// Read what [`scene_to_bytes`] wrote. Any other bytes are an error; numbers inside are not
+/// judged here, the renderer skips what it cannot draw.
+pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
+    let mut r = Reader(bytes);
+    if r.array::<4>()? != MAGIC {
+        return Err(Error::Bytes("not a scene"));
+    }
+    if r.u32()? != VERSION {
+        return Err(Error::Bytes("the scene comes from another version of BidCad"));
+    }
+    let meshes = r.list(20, |r| {
+        Ok(Arc::new(SceneMesh {
+            positions: r.rows(f32::from_le_bytes)?,
+            normals: r.rows(f32::from_le_bytes)?,
+            uvs: r.rows(f32::from_le_bytes)?,
+            indices: r.rows::<1, _>(u32::from_le_bytes)?.into_iter().map(|[i]| i).collect(),
+            parts: r.list(16, |r| Ok(MeshPart { name: r.text()?, start: r.u32()?, count: r.u32()?, material: r.u32()? }))?,
+            edges: Vec::new(),
+        }))
+    })?;
+    let nodes = r.list(149, |r| {
+        Ok(Node {
+            name: r.text()?,
+            handle: r.handle()?,
+            layer: r.text()?,
+            category: CATEGORIES.get(r.u8()? as usize).copied().unwrap_or_default(),
+            mesh: r.u32()?,
+            transform: r.matrix()?,
+        })
+    })?;
+    let materials = r.list(81, |r| {
+        let name = r.text()?;
+        let (color, color2) = (r.f32s()?, r.f32s()?);
+        let [roughness, metallic, opacity, transmission, ior, clearcoat] = r.f32s()?;
+        let emission = r.f32s()?;
+        let [emission_strength, bump] = r.f32s()?;
+        let pattern_size = r.f32s()?;
+        let pattern = PATTERNS.get(r.u8()? as usize).copied().unwrap_or_default();
+        Ok(Material3d {
+            name,
+            color,
+            color2,
+            roughness,
+            metallic,
+            opacity,
+            transmission,
+            ior,
+            clearcoat,
+            emission,
+            emission_strength,
+            pattern,
+            pattern_size,
+            bump,
+        })
+    })?;
+    let lights = r.list(193, |r| {
+        let (name, handle, kind, transform) = (r.text()?, r.handle()?, LIGHTS.get(r.u8()? as usize).copied().unwrap_or_default(), r.matrix()?);
+        let [power, sx, sy, angle, blend] = r.f64s()?;
+        Ok(SceneLight { name, handle, kind, transform, power, color: r.f32s()?, size: [sx, sy], angle, blend })
+    })?;
+    let cameras = r.list(164, |r| {
+        let (name, handle, transform) = (r.text()?, r.handle()?, r.matrix()?);
+        let [fov, ortho, exposure] = r.f64s()?;
+        Ok(SceneCamera { name, handle, transform, fov, ortho, exposure })
+    })?;
+    let flags = r.u8()?;
+    let [sun_azimuth, sun_altitude, sun_strength, sky_strength, north, ground_level, exposure] = r.f64s()?;
+    let settings = Scene3d {
+        sun: flags & 1 != 0,
+        sun_azimuth,
+        sun_altitude,
+        sun_strength,
+        sky_strength,
+        north,
+        ground: flags & 2 != 0,
+        ground_level,
+        ground_material: r.text()?,
+        exposure,
+        camera: r.text()?,
+        width: r.u32()?,
+        height: r.u32()?,
+        samples: r.u32()?,
+        // Levels are for drawing, not for the picture: they are not sent.
+        levels: Vec::new(),
+        current_level: String::new(),
+    };
+    let bounds = if flags & 4 != 0 {
+        let [a, b, c, d, e, f] = r.f64s()?;
+        Some((Vec3::new(a, b, c), Vec3::new(d, e, f)))
+    } else {
+        None
+    };
+    if r.0.is_empty() {
+        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, problems: Vec::new() })
+    } else {
+        Err(Error::Bytes("extra data after the scene"))
+    }
+}

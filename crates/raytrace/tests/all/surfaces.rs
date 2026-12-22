@@ -1,0 +1,153 @@
+//! What windows, copies and tiles must do.
+
+use std::sync::Arc;
+
+use bidcad_doc::{LightKind, Material3d, Scene3d};
+use bidcad_geom::Mat4;
+use bidcad_raytrace::{Film, Options, Renderer, Tile, TileSamples, scene_from_bytes, scene_to_bytes};
+use bidcad_scene::Scene;
+
+use crate::util::*;
+
+fn glass() -> Material3d {
+    Material3d { name: "glass".into(), color: [1.0; 3], roughness: 0.0, transmission: 1.0, ior: 1.5, ..Material3d::default() }
+}
+
+/// A floor under a roof with one opening, the sun straight above it.
+fn under_a_window(pane: Option<Material3d>, sheet: bool) -> f64 {
+    let mut b = Build::dark();
+    b.scene.settings = Scene3d { sun: true, sun_altitude: std::f64::consts::FRAC_PI_2, sky_strength: 0.0, ground: false, ..Scene3d::default() };
+    let m = b.paint([0.8; 3], 1.0);
+    b.cuboid(v(-2.0, -2.0, -0.1), v(2.0, 2.0, 0.0), m);
+    for (lo, hi) in [((-2.0, -2.0), (-0.5, 2.0)), ((0.5, -2.0), (2.0, 2.0)), ((-0.5, -2.0), (0.5, -0.5)), ((-0.5, 0.5), (0.5, 2.0))] {
+        b.cuboid(v(lo.0, lo.1, 2.0), v(hi.0, hi.1, 2.2), m);
+    }
+    if let Some(p) = pane {
+        let g = b.material(p);
+        if sheet {
+            let s = b.mesh(square(0.5), g);
+            b.place(s, shift(0.0, 0.0, 2.1));
+        } else {
+            b.cuboid(v(-0.5, -0.5, 2.09), v(0.5, 0.5, 2.114), g);
+        }
+    }
+    radiance(b.scene, options(spot(v(0.8, 0.0, 1.0), v(0.0, 0.0, 0.0), 0.2), 8, 128))[1]
+}
+
+#[test]
+fn window_glass_lets_the_sun_onto_the_floor() {
+    let open = under_a_window(None, false);
+    // Light from below the open sides, by way of the ceiling.
+    let stray = under_a_window(Some(Material3d { color: [0.0; 3], ..glass() }), true);
+    let share = |x: f64| (x - stray) / (open - stray);
+    assert!(open > 0.5, "{open}");
+    for sheet in [false, true] {
+        let k = share(under_a_window(Some(glass()), sheet));
+        assert!((0.90..0.94).contains(&k), "sheet {sheet}: {k}");
+        let k = share(under_a_window(Some(Material3d { color: [0.5; 3], ..glass() }), sheet));
+        assert!((0.17..0.23).contains(&k), "tinted, sheet {sheet}: {k}");
+    }
+    assert!((share(under_a_window(Some(Material3d { opacity: 0.3, ..Material3d::default() }), true)) - 0.7).abs() < 0.03);
+    // Frosted glass still lights the floor, from the whole pane.
+    let k = share(under_a_window(Some(Material3d { roughness: 0.7, ..glass() }), false));
+    assert!((0.05..0.6).contains(&k), "frosted: {k}");
+}
+
+fn furnished(copies: bool) -> Scene {
+    let mut b = Build::dark();
+    b.scene.settings.sky_strength = 1.0;
+    let (m, w, g) = (b.paint([0.7, 0.4, 0.2], 0.4), b.paint([0.8; 3], 0.8), b.material(glass()));
+    b.cuboid(v(-3.0, -3.0, -0.1), v(3.0, 3.0, 0.0), w);
+    let mut turned = Mat4::IDENTITY;
+    (turned.m[0][0], turned.m[0][1], turned.m[1][0], turned.m[1][1]) = (0.0, -1.5, 1.5, 0.0);
+    let mut mirrored = shift(1.5, 0.0, 0.0);
+    mirrored.m[0][0] = -1.0;
+    for (mesh, mat) in [(cuboid(v(0.0, 0.0, 0.0), v(0.5, 0.8, 0.6)), m), (sphere(0.3, 40), g)] {
+        let shared = b.mesh(mesh.clone(), mat);
+        for at in [shift(-1.5, 0.3, 0.5), turned, mirrored] {
+            let id = if copies { b.mesh(mesh.clone(), mat) } else { shared };
+            b.place(id, at);
+        }
+    }
+    b.light(LightKind::Point, shift(0.0, -1.0, 2.0), 30.0, [0.1, 0.0]);
+    b.scene
+}
+
+fn small() -> Options {
+    Options {
+        camera: Some(bidcad_raytrace::look_at("c", v(2.0, -4.0, 2.0), v(0.0, 0.0, 0.3), 1.0)),
+        width: 48,
+        height: 40,
+        samples: 8,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn shared_and_copied_meshes_look_the_same() {
+    // The ball has enough triangles to be stored once and placed; copies are placed for good, so
+    // their last bits differ.
+    let r = |copies| bidcad_raytrace::render(Arc::new(furnished(copies)), Options { samples: 64, ..small() }, &|_| true).unwrap();
+    let (a, b) = (r(false), r(true));
+    let off = a.rgba.iter().zip(&b.rgba).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+    assert!(off < a.rgba.len() / 100, "{off} of {}", a.rgba.len());
+}
+
+fn gather(r: &Renderer, parts: &[(Tile, std::ops::Range<u32>)]) -> Film {
+    let mut f = Film::new(48, 40).unwrap();
+    for (t, s) in parts {
+        let t = r.render_tile(*t, s.clone()).unwrap();
+        f.merge(&TileSamples::from_bytes(&t.to_bytes()).unwrap()).unwrap();
+    }
+    f
+}
+
+#[test]
+fn the_picture_does_not_depend_on_how_work_is_split() {
+    let scene = Arc::new(furnished(false));
+    let a = Renderer::new(scene.clone(), small()).unwrap();
+    // The other worker got the scene as bytes.
+    let b = Renderer::new(Arc::new(scene_from_bytes(&scene_to_bytes(&scene)).unwrap()), small()).unwrap();
+    let whole = gather(&a, &[(Tile { x: 0, y: 0, width: 48, height: 40 }, 0..8)]);
+    let split = gather(
+        &b,
+        &[
+            (Tile { x: 17, y: 0, width: 31, height: 40 }, 3..8),
+            (Tile { x: 0, y: 0, width: 17, height: 13 }, 0..8),
+            (Tile { x: 17, y: 0, width: 31, height: 40 }, 0..3),
+            (Tile { x: 0, y: 13, width: 17, height: 27 }, 5..8),
+            (Tile { x: 0, y: 13, width: 17, height: 27 }, 0..5),
+        ],
+    );
+    assert!(whole == split, "sums are exact");
+    let jobs: Vec<_> = b.jobs().into_iter().map(|j| (j.tile, j.samples)).collect();
+    assert!(gather(&b, &jobs) == whole);
+    let image = a.finish(&whole).unwrap();
+    assert_eq!(image, b.finish(&split).unwrap());
+    assert_eq!(image, bidcad_raytrace::render(scene.clone(), Options { threads: 2, ..small() }, &|_| true).unwrap());
+    assert_ne!(image, bidcad_raytrace::render(scene, Options { seed: 2, ..small() }, &|_| true).unwrap());
+}
+
+/// Far from the drawing's origin nothing gets coarser.
+#[test]
+fn large_coordinates_do_not_matter() {
+    let near = furnished(false);
+    let mut far = near.clone();
+    let d = v(512_000.0, 4_096_000.0, 128.0);
+    let shifted = |m: &Mat4| {
+        let mut m = *m;
+        (m.m[0][3], m.m[1][3], m.m[2][3]) = (m.m[0][3] + d.x, m.m[1][3] + d.y, m.m[2][3] + d.z);
+        m
+    };
+    far.nodes.iter_mut().for_each(|n| n.transform = shifted(&n.transform));
+    far.lights.iter_mut().for_each(|n| n.transform = shifted(&n.transform));
+    far.bounds = far.bounds.map(|(a, b)| (a + d, b + d));
+    let mut o = small();
+    let a = bidcad_raytrace::render(near.into(), o.clone(), &|_| true).unwrap();
+    if let Some(c) = &mut o.camera {
+        c.transform = shifted(&c.transform);
+    }
+    let b = bidcad_raytrace::render(far.into(), o, &|_| true).unwrap();
+    let off = a.rgba.iter().zip(&b.rgba).filter(|(a, b)| a.abs_diff(**b) > 12).count();
+    assert!(off < a.rgba.len() / 50, "{off} of {}", a.rgba.len());
+}

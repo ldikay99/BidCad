@@ -1,0 +1,31 @@
+[package]
+name = "bidcad-wasm-render"
+description = "BidCad path tracer in the browser: a small module that render workers load"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+# cdylib for wasm-bindgen; rlib so the logic is tested natively.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-raytrace = { workspace = true }
+bidcad-scene = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The same version as the engine's module and the installed `wasm-bindgen` CLI.
+wasm-bindgen = "=0.2.129"
+
+[dev-dependencies]
+bidcad-doc = { workspace = true }
+bidcad-geom = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

@@ -19,3 +19,7 @@ thiserror = { workspace = true }
 # Renders on all allowed cores (the web module renders tiles in several workers instead).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

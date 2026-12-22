@@ -1,8 +1,11 @@
-//! `cargo xtask wasm [--dev]`: build the browser engine.
+//! `cargo xtask wasm [--dev]`: build the browser engine and the path tracer's module.
 //!
-//! 1. Check that the `wasm-bindgen` CLI is the version `Cargo.lock` pins for the crate.
-//! 2. `cargo build -p bidcad-wasm --target wasm32-unknown-unknown` with the `wasm-release`
-//!    profile (`--dev`: `wasm-dev` plus the `test-hooks` feature).
+//! Two modules, one after the other: `bidcad-wasm` (the engine) and `bidcad-wasm-render` (the path
+//! tracer, loaded only by render workers).
+//!
+//! 1. Check that the `wasm-bindgen` CLI is the version `Cargo.lock` pins for the crates.
+//! 2. `cargo build -p <package> --target wasm32-unknown-unknown` with the `wasm-release`
+//!    profile (`--dev`: `wasm-dev`, the engine with the `test-hooks` feature).
 //! 3. `wasm-bindgen --target web` into `packages/engine-client/wasm/` (git-ignored).
 //! 4. `wasm-opt -O3` (release only).
 //! 5. Print raw, gzip and brotli sizes.
@@ -12,7 +15,28 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const OUT: &str = "packages/engine-client/wasm";
-const NAME: &str = "bidcad_wasm";
+
+/// A browser module: a `cdylib` package and what is special about it.
+struct Module {
+    package: &'static str,
+    /// Features of development builds.
+    dev_features: &'static [&'static str],
+    /// Largest gzip size of a release build, in bytes.
+    max_gzip: Option<u64>,
+}
+
+const MODULES: &[Module] = &[
+    Module { package: "bidcad-wasm", dev_features: &["test-hooks"], max_gzip: None },
+    Module { package: "bidcad-wasm-render", dev_features: &[], max_gzip: Some(400 << 10) },
+];
+
+impl Module {
+    /// File name of the library and of everything made from it.
+    fn name(&self) -> String {
+        self.package.replace('-', "_")
+    }
+}
+
 /// The wasm features rustc enables by default on wasm32-unknown-unknown (wasm-opt must accept them).
 const WASM_OPT_FEATURES: &[&str] = &[
     "--enable-bulk-memory",
@@ -56,29 +80,35 @@ pub fn build(root: &Path, dev: bool) -> Result<(), String> {
     if cli.split_whitespace().nth(1) != Some(locked.as_str()) {
         return Err(format!("the wasm-bindgen CLI is `{cli}` but Cargo.lock pins wasm-bindgen {locked}: install the same version"));
     }
+    // Built one by one: together, cargo would give each the other's features.
+    MODULES.iter().try_for_each(|m| build_module(root, dev, m))
+}
+
+fn build_module(root: &Path, dev: bool, module: &Module) -> Result<(), String> {
+    let (package, name) = (module.package, module.name());
     let profile = if dev { "wasm-dev" } else { "wasm-release" };
     let mut c = super::cargo()?;
-    c.args(["build", "-p", "bidcad-wasm", "--lib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
-    if dev {
-        c.args(["--features", "test-hooks"]);
+    c.args(["build", "-p", package, "--lib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
+    if dev && !module.dev_features.is_empty() {
+        c.args(["--features", &module.dev_features.join(",")]);
     }
-    super::run(c, &format!("cargo build -p bidcad-wasm --target wasm32-unknown-unknown --profile {profile}"))?;
-    let input = target_dir(root).join("wasm32-unknown-unknown").join(profile).join(format!("{NAME}.wasm"));
+    super::run(c, &format!("cargo build -p {package} --target wasm32-unknown-unknown --profile {profile}"))?;
+    let input = target_dir(root).join("wasm32-unknown-unknown").join(profile).join(format!("{name}.wasm"));
     let out = root.join(OUT);
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
 
     let mut b = Command::new("wasm-bindgen");
-    b.arg("--target").arg("web").arg("--out-dir").arg(&out).arg("--out-name").arg(NAME).arg(&input);
+    b.arg("--target").arg("web").arg("--out-dir").arg(&out).arg("--out-name").arg(&name).arg(&input);
     if dev {
         b.arg("--debug").arg("--keep-debug");
     }
     super::run(b, &format!("wasm-bindgen --target web --out-dir {OUT}"))?;
 
-    let wasm = out.join(format!("{NAME}_bg.wasm"));
+    let wasm = out.join(format!("{name}_bg.wasm"));
     let raw_before = std::fs::metadata(&wasm).map(|m| m.len()).unwrap_or(0);
     if !dev {
         tool_version("wasm-opt")?;
-        let tmp = out.join(format!("{NAME}_bg.opt.wasm"));
+        let tmp = out.join(format!("{name}_bg.opt.wasm"));
         let mut o = Command::new("wasm-opt");
         // wasm-opt starts one thread per core; the machine is shared (REGLAS R-35), so cap it
         // unless the caller already chose a number.
@@ -89,13 +119,16 @@ pub fn build(root: &Path, dev: bool) -> Result<(), String> {
         super::run(o, "wasm-opt -O3")?;
         std::fs::rename(&tmp, &wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
     }
-    println!("\n{} build ({profile}) in {OUT}/", if dev { "Development" } else { "Release" });
+    println!("\n{} build of {package} ({profile}) in {OUT}/", if dev { "Development" } else { "Release" });
     if !dev {
         println!("  before wasm-opt: {}", human(raw_before));
     }
-    for f in [format!("{NAME}_bg.wasm"), format!("{NAME}.js")] {
+    for f in [format!("{name}_bg.wasm"), format!("{name}.js")] {
         let bytes = std::fs::read(out.join(&f)).map_err(|e| format!("{f}: {e}"))?;
-        println!("  {f:<22} raw {:>10}  gzip {:>10}  brotli {:>10}", human(bytes.len() as u64), human(gzip_len(&bytes)), human(brotli_len(&bytes)?));
+        println!("  {f:<30} raw {:>10}  gzip {:>10}  brotli {:>10}", human(bytes.len() as u64), human(gzip_len(&bytes)), human(brotli_len(&bytes)?));
+        if let Some(max) = module.max_gzip.filter(|m| !dev && gzip_len(&bytes) > *m) {
+            return Err(format!("{f} is larger than its limit of {} (gzip)", human(max)));
+        }
     }
     Ok(())
 }
@@ -118,4 +151,22 @@ fn brotli_len(data: &[u8]) -> Result<u64, String> {
         w.flush().map_err(|e| format!("brotli: {e}"))?;
     }
     Ok(out.len() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_modules_have_their_own_files_and_the_same_bindings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut names = std::collections::BTreeSet::new();
+        for m in MODULES {
+            let dir = root.join("crates").join(m.package.trim_start_matches("bidcad-"));
+            let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+            let locked = locked_version(&root, "wasm-bindgen").unwrap();
+            assert!(toml.contains(&format!("wasm-bindgen = \"={locked}\"")), "{}", m.package);
+            assert!(names.insert(m.name()));
+        }
+    }
 }
