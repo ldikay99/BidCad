@@ -511,12 +511,19 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
                 text: t.s(1).unwrap_or_default().chars().take(MAX_FRAME_CHARS).collect(),
             })
         }
-        other => EntityKind::Unknown(Unknown {
-            dxf_type: other.to_string(),
-            tags: tags.iter().map(|tg| RawTag { code: tg.code, value: tg.str() }).collect(),
-        }),
+        "MESH" => match crate::dxf_model3d::definition(tags, &HashMap::new()) {
+            crate::dxf_model3d::Definition::Read(m) => EntityKind::Model3d(m),
+            // One without a readable surface is kept as it is.
+            _ => crate::dxf_model3d::read_mesh(tags).map_or_else(|| unknown(kind, tags), |(m, _)| EntityKind::Model3d(Box::new(m))),
+        },
+        other => unknown(other, tags),
     };
     Some((c, k))
+}
+
+/// A record of a type BidCad doesn't model, kept as it is.
+fn unknown(kind: &str, tags: &[Tag]) -> EntityKind {
+    EntityKind::Unknown(Unknown { dxf_type: kind.to_string(), tags: tags.iter().map(|tg| RawTag { code: tg.code, value: tg.str() }).collect() })
 }
 
 /// An ACAD_TABLE entity: sizes, cell texts and merges (DXF Reference), plus BidCad's
@@ -981,6 +988,14 @@ struct Rx {
     block_arrays: HashMap<String, bidcad_doc::ArrayParams>,
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 341 frozen layers).
     layers: HashMap<String, String>,
+    /// Definitions of 3D objects kept outside their xdata (`dxf_model3d`), by key.
+    models: HashMap<String, String>,
+    /// Large 3D objects read from their definition: the polylines that continue them are not
+    /// objects.
+    whole_models: std::collections::HashSet<Handle>,
+    /// 3D objects whose definition is damaged, and other programs' smoothed meshes.
+    damaged_models: usize,
+    smooth_meshes: usize,
     /// Objects left out because their data is invalid, by reason (see [`Dropped`]).
     dropped: std::collections::BTreeMap<Dropped, usize>,
 }
@@ -1170,16 +1185,22 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
         let owner = crate::dxf_ext::owner(tags);
         let paper = t.i(67) == Some(1);
         let handle = t.s(5).and_then(|h| Handle::parse_hex(&h));
-        let mut kindent = entity(kind, tags);
+        let mut kindent;
+        // A 3D object is its definition, whatever happened to the triangles beside it.
+        let mut defined = false;
+        if kind == "MESH" {
+            let k = mesh_record(tags, rx);
+            (defined, kindent) = (k.1, Some((common(&t), k.0)));
+        } else {
+            kindent = entity(kind, tags);
+        }
         if let Some((c, _)) = kindent.as_mut()
             && let Some(n) = entity_plot_style(tags, rx)
         {
             c.plot_style = n;
         }
         // A record whose own data is invalid is left out (its VERTEX or ATTRIB records with it).
-        let mut drop = invalid(kind, tags);
-        // More entities from this record (the faces of a polyface or polygon mesh).
-        let mut extra: Vec<EntityKind> = Vec::new();
+        let mut drop = invalid(kind, tags).filter(|_| !defined);
         i += 1;
         match kind.as_str() {
             "POLYLINE" => {
@@ -1207,19 +1228,34 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
                     }
                 }
                 let c = common(&t);
-                let k = if flags & (16 | 64) != 0 {
-                    // Polyface (64) and polygon (16) meshes become 3D faces; the first takes the
-                    // polyline's place.
+                // A polyline that continues a large 3D object already read whole.
+                if flags & 64 != 0 && crate::dxf_model3d::part_of(tags).is_some_and(|h| rx.whole_models.contains(&h)) {
+                    continue;
+                }
+                let own = if flags & 64 != 0 { model_definition(tags, rx) } else { None };
+                let k = if let Some(m) = own {
+                    drop = None;
+                    rx.whole_models.extend(handle);
+                    EntityKind::Model3d(m)
+                } else if flags & (16 | 64) != 0 {
+                    // Polyface (64) and polygon (16) meshes of other programs become 3D meshes.
                     let verts: Vec<Vec3> = pts.iter().map(|p| p.0).collect();
-                    let mut fs = if flags & 64 != 0 { polyface_faces(&verts, &faces) } else { mesh_faces(&verts, &t, flags) }
-                        .into_iter()
-                        .map(EntityKind::Face3d);
-                    let Some(first) = fs.next() else {
-                        *skipped = skipped.saturating_add(1);
+                    let mut surface = crate::dxf_model3d::Faces::new(&verts);
+                    if flags & 64 != 0 {
+                        polyface_faces(&faces, &mut surface)
+                    } else {
+                        mesh_faces(verts.len(), &t, flags, &mut surface)
+                    }
+                    let triangles = std::mem::take(&mut surface.triangles);
+                    // One with damaged vertices is counted as such, not as empty.
+                    let Some(m) = crate::dxf_model3d::from_triangles(&verts, triangles) else {
+                        match drop {
+                            Some(why) => count_dropped(rx, why),
+                            None => *skipped = skipped.saturating_add(1),
+                        }
                         continue;
                     };
-                    extra.extend(fs);
-                    first
+                    EntityKind::Model3d(Box::new(m))
                 } else if flags & 8 != 0 {
                     EntityKind::Polyline3d(Polyline3d { points: pts.iter().map(|p| p.0).collect(), closed: flags & 1 != 0 })
                 } else {
@@ -1307,10 +1343,7 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
                 None => d.new_handle(),
             };
             entity_extras(kind, tags, h, &mut k, rx);
-            let more: Vec<_> =
-                extra.into_iter().map(|f| (owner.clone(), paper, Entity { handle: d.new_handle(), common: c.clone(), kind: f })).collect();
             out.push((owner, paper, Entity { handle: h, common: c, kind: k }));
-            out.extend(more);
         } else if kind == "HATCH" {
             // Without boundary data. The other records `entity` returns nothing for are read
             // elsewhere (the writer's paper viewport, the loops of a region).
@@ -1328,57 +1361,62 @@ fn parse_entities(recs: &[(String, Vec<Tag>)], d: &mut Drawing, rx: &mut Rx, ski
     out
 }
 
-/// Faces of a polyface mesh: each face record names three or four vertices by 1-based index;
-/// a negative index hides the edge that starts at that vertex. Faces with fewer vertices or
-/// an index outside the vertex list are skipped.
-fn polyface_faces(verts: &[Vec3], faces: &[[i64; 4]]) -> Vec<Face3d> {
-    let mut out = Vec::new();
-    for f in faces {
-        let mut corners: Vec<Vec3> = Vec::with_capacity(4);
-        let mut hidden = 0u8;
-        let mut ok = true;
-        for &ix in f.iter().filter(|&&ix| ix != 0) {
-            let at = usize::try_from(ix.unsigned_abs()).ok().and_then(|n| n.checked_sub(1));
-            let Some(p) = at.and_then(|n| verts.get(n)) else {
-                ok = false;
-                break;
-            };
-            if ix < 0 {
-                hidden |= 1 << corners.len();
-            }
-            corners.push(*p);
-        }
-        match (ok, corners.as_slice()) {
-            // A triangle's closing edge is the 3DFACE's fourth (the third is degenerate).
-            (true, [a, b, c]) => out.push(Face3d { corners: [*a, *b, *c, *c], hidden_edges: hidden | if hidden & 4 != 0 { 8 } else { 0 } }),
-            (true, [a, b, c, d]) => out.push(Face3d { corners: [*a, *b, *c, *d], hidden_edges: hidden }),
-            _ => {}
+/// The definition beside a mesh BidCad wrote; `None` for other meshes and for a damaged one,
+/// which is counted.
+fn model_definition(tags: &[Tag], rx: &mut Rx) -> Option<Box<Model3d>> {
+    use crate::dxf_model3d::Definition;
+    match crate::dxf_model3d::definition(tags, &rx.models) {
+        Definition::Read(m) => Some(m),
+        Definition::None => None,
+        Definition::Damaged => {
+            rx.damaged_models = rx.damaged_models.saturating_add(1);
+            None
         }
     }
-    out
 }
 
-/// Quads of an M×N polygon mesh (71/72, or the smoothed 73/74 when the vertex count matches
-/// those), closed in M by bit 1 and in N by bit 32. Vertices run row by row.
-fn mesh_faces(verts: &[Vec3], t: &T, flags: i64) -> Vec<Face3d> {
+/// A MESH record as a 3D object, and whether it came from its definition. One without a
+/// readable surface is kept as it is.
+fn mesh_record(tags: &[Tag], rx: &mut Rx) -> (EntityKind, bool) {
+    if let Some(m) = model_definition(tags, rx) {
+        return (EntityKind::Model3d(m), true);
+    }
+    match crate::dxf_model3d::read_mesh(tags) {
+        Some((m, smooth)) => {
+            rx.smooth_meshes = rx.smooth_meshes.saturating_add(usize::from(smooth));
+            (EntityKind::Model3d(Box::new(m)), false)
+        }
+        None => (unknown("MESH", tags), false),
+    }
+}
+
+/// Faces of a polyface mesh: each face record names three or four vertices by 1-based index
+/// (negative before a hidden edge). Faces with fewer vertices or an index outside the vertex list
+/// are skipped.
+fn polyface_faces(faces: &[[i64; 4]], out: &mut crate::dxf_model3d::Faces) {
+    for f in faces {
+        let corners: Vec<usize> = f.iter().filter(|&&ix| ix != 0).map(|ix| usize::try_from(ix.unsigned_abs() - 1).unwrap_or(usize::MAX)).collect();
+        out.add(&corners);
+    }
+}
+
+/// Quads of an M×N polygon mesh of `len` vertices (71/72, or the smoothed 73/74 when the vertex
+/// count matches those), closed in M by bit 1 and in N by bit 32. Vertices run row by row.
+fn mesh_faces(len: usize, t: &T, flags: i64, out: &mut crate::dxf_model3d::Faces) {
     let dims = |a: i32, b: i32| Some((usize::try_from(t.i(a)?).ok()?, usize::try_from(t.i(b)?).ok()?));
-    let fits = |(m, n): (usize, usize)| m >= 2 && n >= 2 && m.checked_mul(n).is_some_and(|mn| mn <= verts.len());
-    let exact = |(m, n): (usize, usize)| fits((m, n)) && m * n == verts.len();
+    let fits = |(m, n): (usize, usize)| m >= 2 && n >= 2 && m.checked_mul(n).is_some_and(|mn| mn <= len);
+    let exact = |(m, n): (usize, usize)| fits((m, n)) && m * n == len;
     let Some((m, n)) = [dims(71, 72), dims(73, 74)].into_iter().flatten().find(|d| exact(*d)).or_else(|| dims(71, 72).filter(|d| fits(*d))) else {
-        return Vec::new();
+        return;
     };
-    let at = |i: usize, j: usize| verts.get((i % m) * n + j % n).copied();
+    let at = |i: usize, j: usize| (i % m) * n + j % n;
     let rows = if flags & 1 != 0 { m } else { m - 1 };
     let cols = if flags & 32 != 0 { n } else { n - 1 };
-    let mut out = Vec::new();
     for i in 0..rows {
         for j in 0..cols {
-            if let (Some(a), Some(b), Some(c), Some(d)) = (at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)) {
-                out.push(Face3d { corners: [a, b, c, d], hidden_edges: 0 });
-            }
+            out.add(&[at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)]);
         }
     }
-    out
 }
 
 fn header(tags: &[Tag], d: &mut Drawing) {
@@ -1744,7 +1782,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     d.layouts.clear();
     // A file without $INSUNITS declares no units; only new drawings take the template's.
     d.header.set_i64("INSUNITS", 0);
-    let mut rx = Rx { pstyles: plot_style_names(&secs), ..Rx::default() };
+    let mut rx = Rx { pstyles: plot_style_names(&secs), models: crate::dxf_model3d::read_stored(&secs), ..Rx::default() };
     let mut blocks: Vec<(String, Vec3, String, Vec<(Option<String>, bool, Entity)>, i64)> = Vec::new();
     let mut layout_objs: Vec<(String, u32, String, PageSetup)> = Vec::new();
     // PLOTSETTINGS objects (named page setups), in file order.
@@ -1752,8 +1790,8 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     let mut entities = Vec::new();
     let mut objs = Objects::default();
     // Every handle another program's file already uses is taken before anything gets a new one:
-    // its $HANDSEED can be lower than its handles, and entities made while reading (the faces of
-    // a polyface mesh) would otherwise get handles that records further on still have. A file
+    // its $HANDSEED can be lower than its handles, and entities the file gives no handle would
+    // otherwise get handles that records further on still have. A file
     // BidCad wrote names its own next handle, above which its rebuilt records are numbered
     // , so it is left to that.
     let ours = secs.iter().any(|s| s.name == "OBJECTS" && s.tags.iter().any(|t| t.code == 3 && t.str() == crate::dxf_ext::HANDSEED_KEY));
@@ -1945,6 +1983,16 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     d.skipped_records = skipped;
     // What was left out, one note per reason with its count.
     d.read_notes.extend(rx.dropped.iter().map(|(why, n)| why.note(*n)));
+    match rx.damaged_models {
+        0 => {}
+        1 => d.read_notes.push("The definition of 1 3D object is damaged: it was read as a plain mesh.".into()),
+        n => d.read_notes.push(format!("The definitions of {n} 3D objects are damaged: they were read as plain meshes.")),
+    }
+    match rx.smooth_meshes {
+        0 => {}
+        1 => d.read_notes.push("1 mesh asks to be drawn smoothed: it was read with its flat faces.".into()),
+        n => d.read_notes.push(format!("{n} meshes ask to be drawn smoothed: they were read with their flat faces.")),
+    }
     Ok(d)
 }
 
@@ -2166,6 +2214,13 @@ impl Objects {
         // The drawing's plot style tables.
         if let Some(tables) = self.xrecord_text(crate::dxf_ext::PLOT_STYLES_KEY).and_then(|t| crate::dxf_ext::parse_plot_styles(&t)) {
             d.plot_style_tables = tables;
+        }
+        // Materials of 3D objects; sun, sky and render settings.
+        if let Some(m) = self.xrecord_text(crate::dxf_model3d::MATERIALS_KEY).and_then(|t| crate::dxf_model3d::parse_materials(&t)) {
+            d.materials3d = m;
+        }
+        if let Some(s) = self.xrecord_text(crate::dxf_model3d::SCENE_KEY).and_then(|t| crate::dxf_model3d::parse_scene(&t)) {
+            d.scene3d = s;
         }
         // Multileader styles (named by their ACAD_MLEADERSTYLE dictionary entries).
         for (h, tags) in &self.mleader_styles {

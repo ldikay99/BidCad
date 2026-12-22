@@ -204,18 +204,20 @@ fn face(idx: [&'static str; 4]) -> Vec<(i32, &'static str)> {
     vec![(0, "VERTEX"), (8, "0"), (10, "0"), (20, "0"), (30, "0"), (70, "128"), (71, idx[0]), (72, idx[1]), (73, idx[2]), (74, idx[3])]
 }
 
-fn faces(d: &Drawing) -> Vec<Face3d> {
-    d.model
-        .iter()
-        .map(|e| match &e.kind {
-            EntityKind::Face3d(f) => f.clone(),
-            k => panic!("expected only 3D faces, got {k:?}"),
-        })
-        .collect()
+/// The corners in the world of the triangles of the drawing's only object, a 3D mesh.
+fn triangles(d: &Drawing) -> Vec<[Vec3; 3]> {
+    let all: Vec<_> = d.model.iter().collect();
+    let [e] = all.as_slice() else { panic!("expected one object, got {}", all.len()) };
+    let EntityKind::Model3d(m) = &e.kind else { panic!("expected a 3D mesh, got {:?}", e.kind) };
+    let Shape3d::Mesh { mesh } = &m.shape else { panic!("expected a mesh, got {:?}", m.shape) };
+    let at = |i: u32| {
+        m.placement.apply(Vec3::new(mesh.points[i as usize][0].into(), mesh.points[i as usize][1].into(), mesh.points[i as usize][2].into()))
+    };
+    mesh.triangles.iter().map(|t| t.map(at)).collect()
 }
 
 #[test]
-fn polyface_and_polygon_mesh_polylines_become_faces_not_bogus_vertices() {
+fn polyface_and_polygon_mesh_polylines_become_3d_meshes() {
     let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
     // Polyface: four vertices, a quad, a triangle whose third edge is hidden, and faces with an
     // out-of-range index or only two vertices (skipped).
@@ -231,14 +233,11 @@ fn polyface_and_polygon_mesh_polylines_become_faces_not_bogus_vertices() {
     recs.push(vec![(0, "SEQEND"), (8, "0")]);
     let refs: Vec<&[(i32, &str)]> = recs.iter().map(Vec::as_slice).collect();
     let d = read_dxf(dxf(&refs).as_bytes()).expect("read polyface");
-    let fs = faces(&d);
-    assert_eq!(fs.len(), 2, "{fs:?}");
-    assert_eq!(fs[0].corners, [p(0.0, 0.0, 2.0), p(1.0, 0.0, 2.0), p(1.0, 1.0, 2.0), p(0.0, 1.0, 2.0)]);
-    assert_eq!(fs[0].hidden_edges, 0);
-    assert_eq!(fs[1].corners, [p(0.0, 0.0, 2.0), p(1.0, 1.0, 2.0), p(0.0, 1.0, 2.0), p(0.0, 1.0, 2.0)]);
-    assert_eq!(fs[1].hidden_edges, 4 | 8, "the triangle's closing edge is hidden");
-    // The faces survive a save and reopen as 3DFACEs.
-    assert_eq!(faces(&roundtrip(&d)), fs);
+    let ts = triangles(&d);
+    let (a, b, c, e) = (p(0.0, 0.0, 2.0), p(1.0, 0.0, 2.0), p(1.0, 1.0, 2.0), p(0.0, 1.0, 2.0));
+    assert_eq!(ts, [[a, b, c], [a, c, e], [a, c, e]], "the quad, then the triangle");
+    // The mesh survives a save and reopen.
+    assert_eq!(triangles(&roundtrip(&d)), ts);
 
     // 3×2 polygon mesh: two quads.
     let mut recs: Vec<Vec<(i32, &str)>> =
@@ -249,9 +248,9 @@ fn polyface_and_polygon_mesh_polylines_become_faces_not_bogus_vertices() {
     recs.push(vec![(0, "SEQEND"), (8, "0")]);
     let refs: Vec<&[(i32, &str)]> = recs.iter().map(Vec::as_slice).collect();
     let d = read_dxf(dxf(&refs).as_bytes()).expect("read mesh");
-    let fs = faces(&d);
-    assert_eq!(fs.len(), 2);
-    assert_eq!(fs[1].corners, [p(1.0, 0.0, 0.0), p(1.0, 1.0, 0.0), p(2.0, 1.0, 0.0), p(2.0, 0.0, 0.0)]);
+    let ts = triangles(&d);
+    assert_eq!(ts.len(), 4);
+    assert_eq!(ts[2], [p(1.0, 0.0, 0.0), p(1.0, 1.0, 0.0), p(2.0, 1.0, 0.0)]);
 
     // Hostile counts: a mesh claiming more vertices than it has yields nothing, without panicking.
     let recs: Vec<Vec<(i32, &str)>> = vec![

@@ -1,4 +1,5 @@
-//! BidCad file formats: DXF/DWG read, SVG and SVGZ import, SVG/PNG/PDF export (plotting).
+//! BidCad file formats: DXF/DWG read, SVG and SVGZ import, SVG/PNG/PDF export (plotting), 3D models in and
+//! out.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -8,12 +9,16 @@ mod dxf_raw;
 mod dxf_ext;
 mod dxf_image;
 mod dxf_mleader;
+/// 3D objects in DXF: MESH and polyface records with the definition beside them.
+mod dxf_model3d;
 /// Named page setups (PLOTSETTINGS) and the plot settings of layouts.
 mod dxf_pagesetup;
 mod dxf_read;
 mod dxf_table;
 mod dxf_write;
 mod dxf_xref;
+/// 3D interchange: GLB, glTF, OBJ, STL and Blender.
+pub mod model3d;
 pub mod pdf;
 pub mod plotter;
 pub mod svg;
@@ -28,6 +33,7 @@ use bidcad_geom::Bounds2;
 /// Plot style table files (`.ctb` / `.stb`, compressed or as text, and BidCad's own JSON).
 pub use bidcad_doc::plotstyle_file;
 pub use bidcad_dxf::Version;
+pub use dxf_model3d::MeshOf;
 pub use dxf_read::entity_from_groups;
 pub use dxf_write::entity_groups;
 pub use pdf::{PdfOptions, pdf, plot};
@@ -211,10 +217,17 @@ pub fn write(d: &Drawing, name: &str) -> Result<Vec<u8>> {
 /// Like [`write`], with the DXF/DWG version and binary DXF chosen by `opts`. Binary applies to
 /// DXF only; asking for it with another format is an error.
 pub fn write_with(d: &Drawing, name: &str, opts: &SaveOptions) -> Result<Vec<u8>> {
+    write_with_meshes(d, name, opts, None)
+}
+
+/// Like [`write_with`], with the evaluated triangles of 3D objects for the programs that show a
+/// DXF or DWG (BidCad reads their definitions). Without `mesh_of` other programs see imported
+/// meshes as they are and a box in place of everything else.
+pub fn write_with_meshes(d: &Drawing, name: &str, opts: &SaveOptions, mesh_of: Option<MeshOf>) -> Result<Vec<u8>> {
     let version = opts.version.unwrap_or_else(|| save_version(d));
     match ext(name).as_str() {
         "dxf" | "" => {
-            let tags = dxf_write::tags(d, version);
+            let tags = dxf_write::tags(d, version, mesh_of);
             Ok(if opts.binary {
                 bidcad_dxf::write_binary(&tags, version.utf8())
             } else {
@@ -226,7 +239,7 @@ pub fn write_with(d: &Drawing, name: &str, opts: &SaveOptions) -> Result<Vec<u8>
         // gradients, so a drawing from an R2000 DXF doesn't lose them by default.
         "dwg" if !opts.binary => {
             let version = opts.version.unwrap_or_else(|| version.max(Version::R2004));
-            bidcad_dwg::dxf_to_dwg_as(dxf_write::dwg_bridge(d, version).as_bytes(), version.code()).map_err(IoError::Format)
+            bidcad_dwg::dxf_to_dwg_as(dxf_write::dwg_bridge(d, version, mesh_of).as_bytes(), version.code()).map_err(IoError::Format)
         }
         e if opts.binary => Err(IoError::Format(format!("binary output is for DXF files, not `{e}`"))),
         _ => write_framed(d, name, None),

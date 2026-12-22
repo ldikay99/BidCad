@@ -11,6 +11,7 @@ use bidcad_dxf::{Tag, Version};
 use bidcad_geom::{Bounds2, Vec2, Vec3};
 
 use crate::dxf_ext::{self, DimVal, K};
+use crate::dxf_model3d::{self, MeshOf};
 
 struct W {
     t: Vec<Tag>,
@@ -104,7 +105,7 @@ struct OsnapRef {
 
 /// Handles and names the entity writer needs from the rest of the file.
 #[derive(Default)]
-struct Ctx {
+struct Ctx<'a> {
     /// Multiline styles: MLINESTYLE handles and their dictionary.
     mlines: crate::dxf_mline::Plan,
     /// First viewport of each layout that has no paper-space viewport (id 1) → the layout's index;
@@ -131,11 +132,17 @@ struct Ctx {
     /// Raster images' IMAGEDEF, IMAGEDEF_REACTOR and dictionary handles.
     images: crate::dxf_image::Plan,
     /// The version the file ends up in (the DWG version for a DWG save): it decides which
-    /// entity types exist (MULTILEADER from 2007).
+    /// entity types exist (MULTILEADER from 2007, MESH from 2010).
     target: Version,
+    /// Triangles of 3D objects.
+    mesh_of: Option<MeshOf<'a>>,
+    /// Metres in a drawing unit.
+    unit: f64,
+    /// One entity's groups are asked for, without a file around it.
+    alone: bool,
 }
 
-impl Ctx {
+impl Ctx<'_> {
     /// Whether multileaders are written as MULTILEADER (R2007 / AC1021 and later);
     /// older files get LEADER + MTEXT/INSERT.
     fn native_mleader(&self) -> bool {
@@ -1236,8 +1243,7 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                 w.p2(14, Vec2::new((q.x - o.x) / sx - 0.5, 0.5 - (q.y - o.y) / sy));
             }
         }
-        // Written by the 3D exporter (ADR-0007, decision 4).
-        EntityKind::Model3d(_) => {}
+        EntityKind::Model3d(m) => model3d(w, e, m, owner, paper, cx),
         EntityKind::Tolerance(t) => {
             w.s(0, "TOLERANCE");
             common(w, e, owner, paper, "AcDbFcf");
@@ -1248,6 +1254,65 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
         }
         // Entity types BidCad doesn't model aren't written; the save command reports them.
         EntityKind::Unknown(_) => {}
+    }
+}
+
+/// A 3D object (`dxf_model3d`): a MESH from 2010, else polyface meshes.
+fn model3d(w: &mut W, e: &Entity, m: &Model3d, owner: &str, paper: bool, cx: &Ctx) {
+    let mesh = dxf_model3d::world_mesh(m, cx.mesh_of, cx.unit);
+    let definition = dxf_model3d::definition_xdata(m, e.handle, cx.alone);
+    if cx.target >= Version::R2010 {
+        w.s(0, "MESH");
+        common(w, e, owner, paper, "AcDbSubDMesh");
+        w.t.extend(dxf_model3d::mesh_tags(&mesh));
+        w.xdata(definition);
+        return;
+    }
+    let mut xdata = Some(definition);
+    for part in dxf_model3d::polyface_parts(mesh) {
+        // The first polyline is the object; the rest get handles of their own.
+        let first = xdata.take();
+        let own = Entity { handle: if first.is_some() { e.handle } else { Handle::parse_hex(&w.h()).unwrap_or(e.handle) }, ..e.clone() };
+        let e_h = own.handle.hex();
+        w.s(0, "POLYLINE");
+        common(w, &own, owner, paper, "AcDbPolyFaceMesh");
+        w.i(66, 1);
+        w.p(10, Vec3::ZERO);
+        w.i(70, 64);
+        w.i(71, part.points.len() as i64);
+        w.i(72, part.triangles.len() as i64);
+        w.xdata(first.unwrap_or_else(|| dxf_model3d::part_xdata(e.handle)));
+        let vertex = |w: &mut W, subclasses: &[&str], at: Vec3, flags: i64| {
+            let h = w.h();
+            w.s(0, "VERTEX");
+            w.s(5, h);
+            w.s(330, &e_h);
+            w.s(100, "AcDbEntity");
+            if paper {
+                w.i(67, 1);
+            }
+            w.s(8, &e.common.layer);
+            for s in subclasses {
+                w.s(100, *s);
+            }
+            w.p(10, at);
+            w.i(70, flags);
+        };
+        for p in &part.points {
+            vertex(w, &["AcDbVertex", "AcDbPolyFaceMeshVertex"], *p, 192);
+        }
+        for t in &part.triangles {
+            vertex(w, &["AcDbFaceRecord"], Vec3::ZERO, 128);
+            for (code, i) in (71..).zip(t) {
+                w.i(code, i64::from(*i) + 1);
+            }
+        }
+        let sh = w.h();
+        w.s(0, "SEQEND");
+        w.s(5, sh);
+        w.s(330, &e_h);
+        w.s(100, "AcDbEntity");
+        w.s(8, &e.common.layer);
     }
 }
 
@@ -1723,18 +1788,19 @@ fn record_head(w: &mut W, kind: &str, owner: &str, subclass: &str) -> String {
 /// Write a drawing as ASCII DXF.
 /// The drawing as R2000 ASCII DXF.
 pub fn write(d: &Drawing) -> String {
-    bidcad_dxf::write_ascii(&tags(d, Version::R2000))
+    bidcad_dxf::write_ascii(&tags(d, Version::R2000, None))
 }
 
-/// The drawing's DXF tags, declaring `version` in `$ACADVER`.
-pub fn tags(d: &Drawing, version: Version) -> Vec<Tag> {
-    tags_for(d, version, version)
+/// The drawing's DXF tags, declaring `version` in `$ACADVER`. `mesh_of` gives the triangles of
+/// 3D objects.
+pub fn tags(d: &Drawing, version: Version, mesh_of: Option<MeshOf>) -> Vec<Tag> {
+    tags_for(d, version, version, mesh_of)
 }
 
 /// The R2000 DXF the DWG bridge converts to a `dwg` version DWG: its entity types are the DWG
 /// version's (MULTILEADER from 2007).
-pub(crate) fn dwg_bridge(d: &Drawing, dwg: Version) -> String {
-    let mut tags = tags_for(d, Version::R2000, dwg);
+pub(crate) fn dwg_bridge(d: &Drawing, dwg: Version, mesh_of: Option<MeshOf>) -> String {
+    let mut tags = tags_for(d, Version::R2000, dwg, mesh_of);
     bridge_markers(&mut tags);
     bidcad_dxf::write_ascii(&tags)
 }
@@ -1753,7 +1819,7 @@ fn bridge_markers(tags: &mut [Tag]) {
 
 /// The drawing's DXF tags, declaring `version` in `$ACADVER`, with what `target` (the version the
 /// file ends up in: `version`, or the DWG version the bridge writes) has.
-fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
+fn tags_for(d: &Drawing, version: Version, target: Version, mesh_of: Option<MeshOf>) -> Vec<Tag> {
     // An in-place block edit in progress is not written: the drawing as before it.
     let committed = d.committed();
     let d: &Drawing = &committed;
@@ -1787,7 +1853,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
         .collect();
     user_blocks.iter_mut().for_each(|b| b.1 = format!("{:X}", 0));
     let user_blocks: Vec<(String, String, &Block)> = user_blocks.into_iter().map(|(n, _, b)| (n, w.h(), b)).collect();
-    let mut cx = Ctx { paper_views: paper_views(d), target, ..Ctx::default() };
+    let mut cx = Ctx { paper_views: paper_views(d), target, mesh_of, unit: dxf_model3d::unit_metres(d), ..Ctx::default() };
     cx.block_records = user_blocks.iter().map(|(n, h, _)| (n.to_ascii_uppercase(), h.clone())).collect();
     // Dimension blocks.
     let mut dim_defs: Vec<(String, String, Vec<Entity>)> = Vec::new(); // filled below
@@ -1938,6 +2004,17 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     if let Some(chunks) = dxf_ext::anno_chunks(d) {
         xrecords.push((dxf_ext::ANNOTATION_KEY, w.h(), chunks));
     }
+    if let Some(chunks) = dxf_model3d::material_chunks(&d.materials3d) {
+        xrecords.push((dxf_model3d::MATERIALS_KEY, w.h(), chunks));
+    }
+    if let Some(chunks) = dxf_model3d::scene_chunks(&d.scene3d) {
+        xrecords.push((dxf_model3d::SCENE_KEY, w.h(), chunks));
+    }
+    // Definitions of 3D objects too large for xdata: keys (3) and text (1) in one record.
+    let models = dxf_model3d::stored(&every);
+    if models.is_some() {
+        xrecords.push((dxf_model3d::MODELS_KEY, w.h(), Vec::new()));
+    }
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     let scales: Vec<(&bidcad_doc::AnnoScale, String)> = d.scales.iter().filter(|s| s.is_valid()).map(|s| (s, w.h())).collect();
@@ -2000,6 +2077,9 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     }
     if every.iter().any(|e| matches!(e.kind, EntityKind::Wipeout(_))) {
         classes.push(("WIPEOUT", "AcDbWipeout", 127, true));
+    }
+    if target >= Version::R2010 && every.iter().any(|e| matches!(e.kind, EntityKind::Model3d(_))) {
+        classes.push(("MESH", "AcDbSubDMesh", 0, true));
     }
     if !cx.images.is_empty() {
         classes.push(("IMAGE", "AcDbRasterImage", 127, true));
@@ -2510,7 +2590,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
     }
     // Parametric constraints and parameters, saved layer states, plot style tables (BidCad
     // data).
-    for (_, h, chunks) in &xrecords {
+    for (key, h, chunks) in &xrecords {
         w.s(0, "XRECORD");
         w.s(5, h);
         w.group("ACAD_REACTORS", 330, &[&root_dict]);
@@ -2519,6 +2599,9 @@ fn tags_for(d: &Drawing, version: Version, target: Version) -> Vec<Tag> {
         w.i(280, 1);
         for c in chunks {
             w.s(1, c.clone());
+        }
+        if *key == dxf_model3d::MODELS_KEY {
+            w.t.extend(models.iter().flatten().cloned());
         }
     }
     scale_list(&mut w, &scales, &scale_dict, &root_dict);
@@ -2839,7 +2922,7 @@ pub fn entity_groups(d: &Drawing, e: &Entity) -> (String, Vec<Tag>) {
         layers: HashMap::new(),
         reactors: HashMap::new(),
     };
-    let cx = Ctx { target: Version::R2018, ..Ctx::default() };
+    let cx = Ctx { target: Version::R2018, unit: dxf_model3d::unit_metres(d), alone: true, ..Ctx::default() };
     let paper = d.space_of(e.handle).is_some_and(|s| !matches!(s, bidcad_doc::Space::Model));
     entity(&mut w, d, e, "0", paper, &cx);
     let mut tags = w.t.into_iter();
