@@ -18,6 +18,15 @@
 
 ## 2026-12-22
 
+### 2026-12-22 14:02 -05 — The house in 3D in about two seconds, its final look, vertical pictures; no gate yet
+- **What:** Merged P11.16 (scene, pattern images and plan symbols made in slices between frames: from the command to all geometry 7403 to 2203 ms, longest task 3869 to 71 ms, agent's measurements) and P11.12a (windows of a wall sampled one by one, whole beds in room views, cleaner edges, fences, paving and grass, Blender export with the numbers of our tracer) in 6a31aea. Water keeps a body in the 3D view, or the pool looked empty. A picture narrower than the view takes the middle of it instead of adding sky and ground (81ab56b, first point of P11.24). Picture formats P11.20 were merged before in e15ebef.
+- **Files:** see commits
+- **Agents / models:** finished: performance-engineer (opus) P11.16, cad-geometry-engineer (opus) P11.12a, frontend-engineer (sonnet) P11.20. Running: cad-geometry-engineer (opus) P11.18, gpu-renderer-engineer (opus) P11.22, performance-engineer (opus) P11.19
+- **Tests / gate:** scoped only: 640 Rust tests of the ten crates involved, 21 of the render palette, 10 of the render client; clippy, fmt, types, layers, branding and texts clean. The render format spec was changed and has not run yet. The full gate has NOT run on any 3D commit.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** two merged worktrees and branches removed; 34 GB free
+- **Next:** new engine in the owner's browser and a check there; camera tours P11.21; the rest of P11.24; P11.18, P11.19 and P11.22 when they report; then the full gate
+
 ### 2026-12-22 12:30 -05 — 3D camera, loading states and layers by group merged; renders on any graphics card started; a program to sell noted for later; no gate yet
 - **What:** Merged P11.15 (7e3fb28 camera, 022c57a loading states for files, 3D view, dialogs and renders, smaller controls, texts that fit in Spanish) and P11.17 (9d5ac74 layers by group with search, selection of several, isolate and ready-made views). The Object submenu was twice in Modify (dd1d6bd, with a test for every menu). Owner requests recorded: picture formats P11.20, camera tours with video P11.21, renders on any graphics card P11.22, viewing modes P11.23, rules R-46 to R-49, and Phase 14 (one executable to sell, on hold until the owner says so). Measured in Chrome on the AMD RX 560: WebGPU compute works; H.264, VP9 and AV1 encoders are available at 1080p and 2160p, in software; the processor renderer is built without vector instructions; the living room at 640x360 took 71 and 94 s, not less than the 63 s of the morning.
 - **Files:** see commits
