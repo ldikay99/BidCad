@@ -171,6 +171,9 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.14 Small, fast 3D files: DXF, GLB and Blender package — `file-formats-engineer` (opus) · merged c3c6d46, gate pending
 - [~] P11.15 Easy 3D camera, walking that starts inside, visible loading states (owner feedback 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
 - [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22
+- [~] P11.17 Layers by group: search, multi-selection, isolate, saved views (owner feedback 2026-12-22) — `frontend-engineer` (sonnet) · started 2026-12-22
+- [ ] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus)
+- [ ] P11.19 Browser renders with less memory and time: shared scene, clean tiles stop early, faster tracing in wasm — `performance-engineer` (opus)
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)

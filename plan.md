@@ -500,6 +500,9 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - P11.14 Small, fast 3D files: shared blocks and light meshes in DXF, small GLB, Blender pictures that match ours. — `file-formats-engineer`
 - P11.15 A 3D camera anyone can move, walking that starts inside a room, and a visible loading state for everything slow. — `cad-interaction-engineer`
 - P11.16 The furnished house in 3D in about two seconds: sliced scene build, pattern images and plan symbols. — `performance-engineer`
+- P11.17 Layers by group: search, multi-selection, isolate, saved views. — `frontend-engineer`
+- P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand. — `cad-geometry-engineer`
+- P11.19 Browser renders with less memory and time. — `performance-engineer`
 
 ### Phase 12 — Hardening and release
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`
