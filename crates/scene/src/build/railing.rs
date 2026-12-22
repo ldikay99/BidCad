@@ -23,7 +23,7 @@ pub(crate) fn evaluate(path: &[Vec3], height: f64, glass: bool, tol: f64) -> Res
 }
 
 /// Points without repetitions; `true` when the path ends where it starts.
-fn clean(path: &[Vec3]) -> (Vec<Vec3>, bool) {
+pub(crate) fn clean(path: &[Vec3]) -> (Vec<Vec3>, bool) {
     let mut p: Vec<Vec3> = Vec::with_capacity(path.len());
     for q in path {
         if p.last().is_none_or(|l| (*l - *q).len() > 1e-4) {

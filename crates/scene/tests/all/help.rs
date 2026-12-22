@@ -1,6 +1,9 @@
 //! Drawings and measurements shared by the tests.
 
-use bidcad_doc::{Category3d, Drawing, EntityKind, Handle, Model3d, Profile3d, Shape3d, Space};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bidcad_doc::*;
 use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3};
 use bidcad_mesh::TriMesh;
 use bidcad_scene::{Scene, SceneMesh};
@@ -91,4 +94,45 @@ pub fn part_area(s: &Scene, name: &str) -> f64 {
         }
     }
     area
+}
+
+/// Every kind of shape with values that make no sense.
+pub fn hostile() -> Vec<Shape3d> {
+    let p = |x: f64| vec![PolyVertex::new(Vec2::new(x, x)), PolyVertex::with_bulge(Vec2::new(1.0, 0.0), x), PolyVertex::new(Vec2::new(0.0, 2.0))];
+    let v = |x: f64| vec![Vec3::ZERO, Vec3::new(x, x, x), Vec3::new(1.0, 0.0, 0.0)];
+    let mut all = Vec::new();
+    for b in [f64::NAN, f64::INFINITY, 0.0, -1.0, 1e300, 1e-300] {
+        let profile = Profile3d { outer: p(b), holes: vec![p(b)] };
+        all.extend([
+            Shape3d::Box { size: Vec3::new(b, 1.0, 1.0) },
+            Shape3d::Wedge { size: Vec3::new(1.0, b, 1.0) },
+            Shape3d::Cylinder { radius: b, top_radius: 1.0, height: 1.0 },
+            Shape3d::Cylinder { radius: 1.0, top_radius: 1.0, height: b },
+            Shape3d::Pyramid { sides: 0, radius: b, top_radius: b, height: b },
+            Shape3d::Pyramid { sides: u32::MAX, radius: 1.0, top_radius: b, height: 1.0 },
+            Shape3d::Sphere { radius: b },
+            Shape3d::Torus { radius: b, tube: 1.0 },
+            Shape3d::Torus { radius: 1.0, tube: b },
+            Shape3d::Extrude { profile: profile.clone(), height: b, taper: b },
+            Shape3d::Revolve { profile: profile.clone(), angle: b },
+            Shape3d::Sweep { profile: profile.clone(), path: v(b), closed: true, corner: b },
+            Shape3d::Loft { sections: vec![LoftSection3d { outline: p(b), placement: Mat4::IDENTITY }; 3], ruled: false },
+            Shape3d::Mesh {
+                mesh: Arc::new(MeshData3d { points: vec![[b as f32; 3]; 3], triangles: vec![[0, 1, 2], [0, 9, 1]], ..Default::default() }),
+            },
+            Shape3d::Wall { path: p(b), closed: true, thickness: b, height: 1.0, side: WallSide::Left, openings: Vec::new() },
+            Shape3d::Wall { path: p(b), closed: false, thickness: 0.1, height: 1.0, side: WallSide::Left, openings: Vec::new() },
+            Shape3d::Slab { profile, thickness: b },
+            Shape3d::Roof { outline: p(b), kind: RoofKind::Hip, angle: b, overhang: b, thickness: b, ridge: b },
+            Shape3d::Roof { outline: p(1.0), kind: RoofKind::Gable, angle: 0.5, overhang: b, thickness: 0.1, ridge: b },
+            Shape3d::Stair { kind: StairKind::Spiral, width: b, height: 1.0, run: b, steps: u32::MAX, railing: true },
+            Shape3d::Stair { kind: StairKind::UShaped, width: 1.0, height: b, run: 1.0, steps: 0, railing: true },
+            Shape3d::Railing { path: v(b), height: b, glass: false },
+            Shape3d::Run { path: v(b), size: Vec2::new(b, b), corner: b },
+            Shape3d::Component { id: "no such thing".into(), params: BTreeMap::from([("w".into(), b)]) },
+            Shape3d::Light { kind: LightKind::Spot, power: b, color: [b as f32; 3], size: Vec2::new(b, b), angle: b, blend: b },
+            Shape3d::Camera { fov: b, ortho: b, exposure: b },
+        ]);
+    }
+    all
 }

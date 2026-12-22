@@ -62,7 +62,7 @@ pub const TABLE: &[(&str, Class)] = &[
 ];
 
 /// Explicit orderings *within* a layer (earlier may be used by later).
-pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["geom", "mesh"], &["color", "doc"], &["fonts", "render"], &["dwg", "io"]];
+pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["geom", "mesh"], &["color", "doc"], &["fonts", "render"], &["scene", "render"], &["dwg", "io"]];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
     let (from, to) = (short_name(from), short_name(to));

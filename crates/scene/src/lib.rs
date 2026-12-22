@@ -5,10 +5,13 @@
 
 mod build;
 pub mod components;
+pub mod hidden_line;
 pub mod library;
 pub mod pattern;
 pub mod plan;
+mod plan_symbol;
 mod types;
 
 pub use build::{BuildOptions, Cache, build, build_with, evaluate, metres_per_unit, solid};
+pub use plan_symbol::{DASH, PlanLine, PlanPen, PlanSymbol, PlanSymbols, joins, joins_changed, plan_symbol};
 pub use types::*;

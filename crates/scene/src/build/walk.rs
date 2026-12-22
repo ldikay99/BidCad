@@ -9,7 +9,7 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 
 use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
-use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, moved_bounds, overrides, tidy};
+use super::{BuildOptions, Cache, Key, Made, corners, even_scale, mat, metres_per_unit, moved_bounds, overrides, tidy};
 use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, library};
 
 /// Most objects of a scene, copies in block references included.
@@ -27,7 +27,9 @@ struct Walk<'a> {
     tol: f64,
     cache: &'a mut Cache,
     out: Scene,
+    /// Numbers of the meshes in the scene, and the boxes around them, by address.
     meshes: HashMap<usize, u32>,
+    boxes: HashMap<usize, [Vec3; 8]>,
     materials: BTreeMap<String, u32>,
     colors: BTreeMap<[u8; 3], u32>,
     contexts: BTreeMap<(String, u64), Arc<Context>>,
@@ -56,6 +58,7 @@ pub(super) fn scene(d: &Drawing, options: &BuildOptions, cache: &mut Cache) -> S
         cache,
         out: Scene { settings: d.scene3d.clone(), ..Scene::default() },
         meshes: HashMap::new(),
+        boxes: HashMap::new(),
         materials: BTreeMap::new(),
         colors: BTreeMap::new(),
         contexts: BTreeMap::new(),
@@ -284,7 +287,16 @@ impl Walk<'_> {
 
     fn node(&mut self, mut n: Node, mesh: Arc<SceneMesh>, made: &Made) {
         n.transform = n.transform.mul(&mat::translate(made.baked.origin));
-        if let Some(b) = moved_bounds(&mesh.positions, &n.transform) {
+        // Only what stands out of the scene so far changes its bounds: the box around the object
+        // tells without a look at every point.
+        let corners = self.boxes.entry(Arc::as_ptr(&mesh).addr()).or_insert_with(|| corners(&mesh.positions));
+        let within = self.out.bounds.is_some_and(|(lo, hi)| {
+            corners
+                .iter()
+                .map(|p| n.transform.apply(*p))
+                .all(|p| p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z)
+        });
+        if !within && let Some(b) = moved_bounds(&mesh.positions, &n.transform) {
             self.out.bounds = Some(self.out.bounds.map_or(b, |a| super::body::join(a, b)));
         }
         let list = &mut self.out.meshes;
@@ -377,18 +389,18 @@ impl Walk<'_> {
 }
 
 /// A full transform taken apart: how the object is evaluated, and where it stands.
-struct Parted {
+pub(crate) struct Parted {
     /// Metres per unit of the definition.
-    k: f64,
+    pub k: f64,
     /// Mirroring or uneven scale, applied to the finished object.
-    warp: Option<Mat4>,
+    pub warp: Option<Mat4>,
     /// Rigid, metres.
-    world: Mat4,
+    pub world: Mat4,
     even: bool,
 }
 
 /// `unit`: metres per drawing unit. `None` when the object would be flat or out of range.
-fn split(full: &Mat4, unit: f64) -> Option<Parted> {
+pub(crate) fn split(full: &Mat4, unit: f64) -> Option<Parted> {
     let s = even_scale(full)?;
     let [x, y, z] = mat::columns(full);
     let mirrored = mat::det(full) < 0.0;
@@ -417,7 +429,7 @@ fn split(full: &Mat4, unit: f64) -> Option<Parted> {
 }
 
 /// Rigid transform of something that shines or looks along local -Z with +Y up.
-fn aim(full: &Mat4, unit: f64) -> Mat4 {
+pub(crate) fn aim(full: &Mat4, unit: f64) -> Mat4 {
     let [x, y, z] = mat::columns(full);
     let c = mat::unit(z);
     let up = mat::unit(y - c * c.dot(y));

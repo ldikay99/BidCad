@@ -72,6 +72,30 @@ struct Wall<'a> {
     at: Upright,
 }
 
+/// An upright wall and its line in the plan of the container, metres.
+pub(crate) fn standing(m: &Model3d, k: f64) -> Option<(Upright, WallLine)> {
+    let at = upright(&m.placement, k)?;
+    let mut l = wall::line(&m.shape, k * at.scale).ok()?;
+    l.curves.iter_mut().for_each(|c| *c = c.transformed(&at.plan));
+    if at.plan.is_mirroring() {
+        (l.left, l.right) = (-l.right, -l.left);
+    }
+    l.z = (at.z, at.z + l.z.1);
+    Some((at, l))
+}
+
+/// How walls meet, each in its own coordinates. `None`: like a wall by itself.
+pub(crate) fn ends_of<'a>(lines: &[WallLine], places: impl Iterator<Item = &'a Upright>) -> Vec<Option<Ends>> {
+    let own = |((mut e, l), at): ((Ends, &WallLine), &Upright)| {
+        let back = at.plan.inverse()?;
+        // A wall that meets no other is the same wherever it stands.
+        let alone = e.cuts.is_empty() && e.extra.is_empty() && resolve(std::slice::from_ref(l)).first() == Some(&e);
+        e.transform(&back);
+        (!alone).then_some(e)
+    };
+    resolve(lines).into_iter().zip(lines).zip(places).map(own).collect()
+}
+
 /// Studies the visible walls, roofs and runs of a container. `k`: metres per unit in it.
 pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &mut Cache) -> Context {
     let mut out = Context::new();
@@ -96,17 +120,11 @@ pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &
             }));
             continue;
         }
-        let Some(at) = upright(&m.placement, k) else { continue };
         if let Shape3d::Roof { .. } = m.shape {
-            roofs.push((e.handle, m, at));
+            roofs.extend(upright(&m.placement, k).map(|at| (e.handle, &**m, at)));
             continue;
         }
-        let Ok(mut l) = wall::line(&m.shape, k * at.scale) else { continue };
-        l.curves.iter_mut().for_each(|c| *c = c.transformed(&at.plan));
-        if at.plan.is_mirroring() {
-            (l.left, l.right) = (-l.right, -l.left);
-        }
-        l.z = (at.z, at.z + l.z.1);
+        let Some((at, l)) = standing(m, k) else { continue };
         lines.push(l);
         walls.push(Wall { handle: e.handle, model: m, at });
     }
@@ -116,13 +134,8 @@ pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &
         let own = |f: Fitting| Fitting { arms: f.arms.iter().map(|a| a.moved(&back)).collect(), host: f.host.map(|a| a.moved(&back)) };
         out.insert(*h, Around { fittings: list.into_iter().map(own).collect(), ..Around::default() });
     }
-    let ends = resolve(&lines);
-    for ((w, mut e), l) in walls.iter().zip(ends).zip(&lines) {
-        let Some(back) = w.at.plan.inverse() else { continue };
-        // A wall that meets no other is the same wherever it stands.
-        let alone = e.cuts.is_empty() && e.extra.is_empty() && resolve(std::slice::from_ref(l)).first() == Some(&e);
-        e.transform(&back);
-        out.insert(w.handle, Around { ends: (!alone).then_some(e), ..Around::default() });
+    for (w, ends) in walls.iter().zip(ends_of(&lines, walls.iter().map(|w| &w.at))) {
+        out.insert(w.handle, Around { ends, ..Around::default() });
     }
     for (h, m, at) in &roofs {
         let Ok(form) = cache.form(&m.shape, k * at.scale, tol) else { continue };
@@ -132,7 +145,16 @@ pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &
         let Some(back) = at.plan.inverse() else { continue };
         let mut gables: Vec<Gable> = Vec::new();
         let mut material = String::new();
-        for (w, l) in walls.iter().zip(&lines) {
+        let (lo, hi) = form.eaves.bounds();
+        // Walls of other houses are far away.
+        let away = |l: &WallLine| {
+            let thick = l.left.abs() + l.right.abs() + 0.5;
+            l.curves.iter().all(|c| {
+                let (p, r) = (back.apply(c.at(c.len() / 2.0)), c.len() / 2.0 + thick);
+                p.x + r < lo.x || p.y + r < lo.y || p.x - r > hi.x || p.y - r > hi.y
+            })
+        };
+        for (w, l) in walls.iter().zip(&lines).filter(|(_, l)| !away(l)) {
             // The wall in the coordinates of the roof.
             let own: Vec<_> = l.curves.iter().map(|c| c.transformed(&back)).collect();
             let (top, foot) = (l.z.1 - at.z, l.z.0 - at.z);

@@ -43,7 +43,7 @@ pub(crate) struct Form {
     under: TriMesh,
     /// Triangles of the outer face.
     faces: Vec<[Vec3; 3]>,
-    eaves: Outline,
+    pub eaves: Outline,
     floor: f64,
     /// Vertical distance from the outer face to the underside.
     pub drop: f64,

@@ -19,7 +19,7 @@ use bidcad_doc::{Drawing, Entity, EntityKind, Handle, Space};
 use bidcad_geom::{Bounds2, Mat3};
 
 use crate::paper::Sheet;
-use crate::{Builder, DisplayList, MAX_VIEWPORTS, Options, entity, pen, plotstyle, style_table, top_ctx, viewport, with_point_view};
+use crate::{Builder, Ctx, DisplayList, MAX_VIEWPORTS, Options, entity, pen, plotstyle, style_table, top_ctx, viewport, with_point_view};
 
 /// What every part of one on-screen build of a space shares: the drawing, the options (with the
 /// view height for relative point sizes resolved once), the plot style table a layout displays,
@@ -30,6 +30,8 @@ pub struct SpaceBuild<'a> {
     styler: Option<plotstyle::Styler>,
     paper: bool,
     sheet: Option<Sheet>,
+    plan: bidcad_scene::PlanSymbols<'a>,
+    store: &'a bidcad_doc::EntityStore,
 }
 
 impl<'a> SpaceBuild<'a> {
@@ -41,7 +43,7 @@ impl<'a> SpaceBuild<'a> {
             Space::Paper(name) => (true, crate::paper::sheet(d, name)),
             Space::Model => (false, None),
         };
-        SpaceBuild { d, opts, styler, paper, sheet }
+        SpaceBuild { d, opts, styler, paper, sheet, plan: bidcad_scene::PlanSymbols::new(d), store: d.space(space).unwrap_or(&d.model) }
     }
 
     /// The paper sheet of a layout ([`DisplayList::sheet`] of the whole list).
@@ -63,6 +65,7 @@ impl<'a> SpaceBuild<'a> {
         let mut b = Builder {
             list: DisplayList::default(),
             opts: &self.opts,
+            plan: &self.plan,
             plotting: false,
             styles: self.styler.as_ref(),
             named: None,
@@ -80,7 +83,7 @@ impl<'a> SpaceBuild<'a> {
                 }
                 continue;
             }
-            entity(&mut b, &top_ctx(self.d, Mat3::IDENTITY, e.handle, &[], &[]), e);
+            entity(&mut b, &Ctx { store: self.store, ..top_ctx(self.d, Mat3::IDENTITY, e.handle, &[], &[]) }, e);
         }
         // A layout is drawn in paper units, so its pens become geometry now.
         if let Some(sheet) = self.sheet {
@@ -101,6 +104,7 @@ pub struct ViewportBuild<'a> {
     frame: crate::VpFrame,
     area: Bounds2,
     unit_mm: f64,
+    plan: bidcad_scene::PlanSymbols<'a>,
 }
 
 impl<'a> ViewportBuild<'a> {
@@ -121,7 +125,8 @@ impl<'a> ViewportBuild<'a> {
         let frame = crate::VpFrame::new(d, vp, area)?;
         let opts = with_point_view(d, space, opts);
         let styler = style_table(d, space, &opts, false).map(|t| plotstyle::Styler::new(d, t));
-        Some(ViewportBuild { d, vp, opts, styler, frame, area, unit_mm: crate::paper::unit_mm_of(d, handle) })
+        let plan = bidcad_scene::PlanSymbols::new(d);
+        Some(ViewportBuild { d, vp, opts, styler, frame, area, unit_mm: crate::paper::unit_mm_of(d, handle), plan })
     }
 
     /// The contents drawn by `ents`, a run of model space in drawing order; `expanded`: block
@@ -131,6 +136,7 @@ impl<'a> ViewportBuild<'a> {
         let mut sub = Builder {
             list: DisplayList::default(),
             opts: &self.opts,
+            plan: &self.plan,
             plotting: false,
             styles: self.styler.as_ref(),
             named: None,
@@ -171,7 +177,8 @@ pub fn viewports_in<'e>(ents: impl IntoIterator<Item = &'e Arc<Entity>>) -> usiz
 /// invalidate every part. Entity stores are not compared (model space and every layout's
 /// entities): a layout viewport shows model space and is clipped by another object, so a caller
 /// keeping parts must rebuild the parts holding viewports ([`viewports_in`]) whenever the
-/// drawing changed at all.
+/// drawing changed at all. 3D walls, pipes and ducts are drawn joined to their neighbours: when
+/// some of them changed, a part with others may be stale ([`context_change`] tells which).
 ///
 /// The comparison destructures [`Drawing`] without a rest pattern: a new field fails to compile
 /// here until someone decides whether it affects drawing.
@@ -207,9 +214,9 @@ fn same_context_but_layers(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         constraints: _,
         parametric: _,
         scales,
-        // Materials and sun only matter in the 3D view and renders.
+        // Materials and sun only matter in the 3D view and renders, storeys in the plan too.
         materials3d: _,
-        scene3d: _,
+        scene3d,
         handseed: _,
         hidden_objects,
         read_notes: _,
@@ -235,6 +242,7 @@ fn same_context_but_layers(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         && *mline_styles == b.mline_styles
         && *plot_style_tables == b.plot_style_tables
         && *scales == b.scales
+        && scene3d.levels == b.scene3d.levels
         && *hidden_objects == b.hidden_objects
 }
 
@@ -253,8 +261,9 @@ pub fn reusable_at(expanded_at: usize, expanded: usize, start: usize) -> bool {
 pub enum ContextChange {
     /// Nothing an entity's tessellation reads besides the entity itself.
     Same,
-    /// Only how some layers draw: a part is stale when its entities draw on one of them,
-    /// directly or through a block ([`LayerChange::touches`]).
+    /// Only how some layers draw, or 3D objects that join their neighbours: a part is stale when
+    /// its entities draw on one of the layers, directly or through a block, or join others
+    /// ([`LayerChange::touches`]).
     Layers(LayerChange),
     /// Something every part may read (a style, a block, a header variable, the fonts...).
     Other,
@@ -263,14 +272,16 @@ pub enum ContextChange {
 /// [`same_context`], told apart: when the only difference is how some layers draw, which ones.
 /// For on-screen builds (layer plot flags are not compared).
 pub fn context_change(a: &Drawing, b: &Drawing, space: &Space) -> ContextChange {
-    if std::ptr::eq(a, b) || a.layers == b.layers && same_context_but_layers(a, b, space) {
+    if std::ptr::eq(a, b) {
         return ContextChange::Same;
     }
     if !same_context_but_layers(a, b, space) {
         return ContextChange::Other;
     }
-    let changed = changed_layers(&a.layers, &b.layers);
-    if changed.is_empty() { ContextChange::Same } else { ContextChange::Layers(LayerChange::new(b, changed)) }
+    let changed = if a.layers == b.layers { HashSet::new() } else { changed_layers(&a.layers, &b.layers) };
+    // Joined objects run into each other: those next to an edited or hidden one change with it.
+    let joins = !changed.is_empty() || a.space(space).zip(b.space(space)).is_some_and(|(x, y)| bidcad_scene::joins_changed(x, y));
+    if joins { ContextChange::Layers(LayerChange { joins, ..LayerChange::new(b, changed) }) } else { ContextChange::Same }
 }
 
 /// The key of a layer or block name: names are compared ignoring ASCII case (FNV-1a over the
@@ -339,6 +350,8 @@ pub struct LayerDeps {
     blocks: Vec<u64>,
     /// A layout viewport: it draws model space, so every layer.
     all: bool,
+    /// A 3D wall, pipe or duct, whose symbol depends on those it meets.
+    joins: bool,
 }
 
 /// The layers and blocks `ents` read: their own layers, their attributes' layers and the
@@ -355,6 +368,7 @@ pub fn layer_deps<'e>(ents: impl IntoIterator<Item = &'e Arc<Entity>>) -> LayerD
         if matches!(e.kind, EntityKind::Viewport(_)) {
             deps.all = true;
         }
+        deps.joins |= matches!(&e.kind, EntityKind::Model3d(m) if bidcad_scene::joins(m));
         refs(e, &mut |l| deps.layers.push(name_key(l)), &mut |b| deps.blocks.push(name_key(b)));
     }
     for v in [&mut deps.layers, &mut deps.blocks] {
@@ -396,10 +410,15 @@ fn refs(e: &Entity, layer: &mut impl FnMut(&str), block: &mut impl FnMut(&str)) 
 pub struct LayerChange {
     layers: HashSet<u64>,
     blocks: HashSet<u64>,
+    /// Whether 3D objects that join their neighbours may look different.
+    joins: bool,
 }
 
 impl LayerChange {
     fn new(d: &Drawing, layers: HashSet<u64>) -> LayerChange {
+        if layers.is_empty() {
+            return LayerChange::default();
+        }
         let mut hit: HashSet<u64> = HashSet::new();
         let mut uses: Vec<(u64, Vec<u64>)> = Vec::with_capacity(d.blocks.len());
         for (name, blk) in &d.blocks {
@@ -428,12 +447,15 @@ impl LayerChange {
                 break;
             }
         }
-        LayerChange { layers, blocks: hit }
+        LayerChange { layers, blocks: hit, joins: false }
     }
 
     /// Whether objects with dependencies `deps` draw differently now.
     pub fn touches(&self, deps: &LayerDeps) -> bool {
-        deps.all || deps.layers.iter().any(|l| self.layers.contains(l)) || deps.blocks.iter().any(|b| self.blocks.contains(b))
+        deps.all
+            || (self.joins && deps.joins)
+            || deps.layers.iter().any(|l| self.layers.contains(l))
+            || deps.blocks.iter().any(|b| self.blocks.contains(b))
     }
 
     /// Whether layer `name` draws differently now.

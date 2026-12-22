@@ -24,7 +24,7 @@ const MAX_STEPS: u32 = 500;
 /// Space between the two flights of a U.
 const WELL: f64 = 0.1;
 /// Radius of the pole of a spiral stair.
-const POLE: f64 = 0.08;
+pub(crate) const POLE: f64 = 0.08;
 /// Height of a railing above the nosings.
 const RAIL: f64 = 0.95;
 /// Thickness of treads and landings.
@@ -197,7 +197,7 @@ fn flight(b: &mut Body, s: &Sizes, f: &Flight) -> Res<()> {
 }
 
 /// Lines for the railings on both sides, on top of the stringers.
-fn rails(s: &Sizes, flights: &[Flight], landing: Option<(Vec3, Vec2)>) -> Vec<Vec<Vec3>> {
+pub(crate) fn rails(s: &Sizes, flights: &[Flight], landing: Option<(Vec3, Vec2)>) -> Vec<Vec<Vec3>> {
     let inset = STRINGER.min(s.width * 0.15) / 2.0;
     let line = |f: &Flight, right: bool, from: f64| {
         let across = -f.dir.perp() * if right { s.width - inset } else { inset };

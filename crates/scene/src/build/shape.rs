@@ -172,7 +172,7 @@ fn placed(m: &Mat4, k: f64) -> Res<Mat4> {
 }
 
 /// Points of a path in space, in metres.
-fn points(p: &[Vec3], k: f64) -> Res<Vec<Vec3>> {
+pub(crate) fn points(p: &[Vec3], k: f64) -> Res<Vec<Vec3>> {
     if p.len() > 100_000 {
         return Err("The path has too many points.".into());
     }

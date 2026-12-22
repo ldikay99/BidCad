@@ -14,6 +14,7 @@ mod hatch;
 mod linetype;
 mod linetype_text;
 mod mline;
+mod model3d;
 mod outline;
 pub mod paper;
 mod parts;
@@ -75,7 +76,8 @@ pub struct DPrim {
     /// Lineweight in mm (0 = thinnest).
     pub lw: f32,
     /// Transparency in percent (0 = opaque, at most 90): the object's own, its layer's when
-    /// ByLayer, the block reference's when ByBlock. Always 0 unless [`Options::transparency`].
+    /// ByLayer, the block reference's when ByBlock. 0 unless [`Options::transparency`], except
+    /// for the areas that a plan cuts through 3D walls and columns.
     pub transparency: u8,
     pub kind: Kind,
     pub start: u32,
@@ -295,6 +297,8 @@ fn max_scale(m: &Mat3) -> f64 {
 #[derive(Clone)]
 struct Ctx<'a> {
     d: &'a Drawing,
+    /// The space or block that the objects being drawn are in.
+    store: &'a bidcad_doc::EntityStore,
     xf: Mat3,
     block_color: Color,
     block_layer: Option<String>,
@@ -328,6 +332,8 @@ impl Ctx<'_> {
 struct Builder<'a> {
     list: DisplayList,
     opts: &'a Options,
+    /// How 3D objects look in the plan.
+    plan: &'a bidcad_scene::PlanSymbols<'a>,
     /// Plotting: skip layers marked "do not plot".
     plotting: bool,
     /// The plot style table drawn with.
@@ -526,6 +532,7 @@ pub fn build_plot(d: &Drawing, space: &Space, opts: &Options) -> DisplayList {
 fn top_ctx<'a>(d: &'a Drawing, xf: Mat3, top: Handle, frozen: &'a [String], vp_colors: &'a [(String, Color)]) -> Ctx<'a> {
     Ctx {
         d,
+        store: &d.model,
         xf,
         block_color: Color::Index(7),
         block_layer: None,
@@ -544,7 +551,17 @@ fn top_ctx<'a>(d: &'a Drawing, xf: Mat3, top: Handle, frozen: &'a [String], vp_c
 fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> DisplayList {
     let opts = &with_point_view(d, space, opts);
     let styler = style_table(d, space, opts, plotting).map(|t| plotstyle::Styler::new(d, t));
-    let mut b = Builder { list: DisplayList::default(), opts, plotting, styles: styler.as_ref(), named: None, shared_budget: None, transparency: 0 };
+    let plan = bidcad_scene::PlanSymbols::new(d);
+    let mut b = Builder {
+        list: DisplayList::default(),
+        opts,
+        plan: &plan,
+        plotting,
+        styles: styler.as_ref(),
+        named: None,
+        shared_budget: None,
+        transparency: 0,
+    };
     if let Space::Paper(name) = space {
         b.list.sheet = paper::sheet(d, name);
     }
@@ -567,7 +584,7 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
                 }
                 continue;
             }
-            entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
+            entity(&mut b, &Ctx { store, ..top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]) }, e);
         }
     }
     // A layout is drawn in paper units, so its pens become geometry now.
@@ -591,12 +608,20 @@ fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore)
     use rayon::prelude::*;
     let ents: Vec<&std::sync::Arc<Entity>> = store.iter().collect();
     let budget = std::sync::atomic::AtomicUsize::new(0);
-    let (opts, plotting) = (b.opts, b.plotting);
+    let (opts, plan, plotting) = (b.opts, b.plan, b.plotting);
     let parts: Vec<DisplayList> = ents
         .par_chunks(PARALLEL_CHUNK)
         .map(|chunk| {
-            let mut part =
-                Builder { list: DisplayList::default(), opts, plotting, styles: None, named: None, shared_budget: Some(&budget), transparency: 0 };
+            let mut part = Builder {
+                list: DisplayList::default(),
+                opts,
+                plan,
+                plotting,
+                styles: None,
+                named: None,
+                shared_budget: Some(&budget),
+                transparency: 0,
+            };
             for e in chunk {
                 entity(&mut part, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
             }
@@ -728,8 +753,17 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
     }
     let opts = &with_point_view(d, space, opts);
     let styler = style_table(d, space, opts, false).map(|t| plotstyle::Styler::new(d, t));
-    let mut b =
-        Builder { list: DisplayList::default(), opts, plotting: false, styles: styler.as_ref(), named: None, shared_budget: None, transparency: 0 };
+    let plan = bidcad_scene::PlanSymbols::new(d);
+    let mut b = Builder {
+        list: DisplayList::default(),
+        opts,
+        plan: &plan,
+        plotting: false,
+        styles: styler.as_ref(),
+        named: None,
+        shared_budget: None,
+        transparency: 0,
+    };
     contents(&mut b, d, vp, area, &Clip::Rect(area), paper::unit_mm_of(d, handle));
     b.list
 }
@@ -781,6 +815,10 @@ impl VpFrame {
         if matches!(me.kind, EntityKind::Ray(_) | EntityKind::XLine(_)) {
             return true;
         }
+        // The bounds of a 3D object are those of its definition, not of its symbol in the plan.
+        if let EntityKind::Model3d(m) = &me.kind {
+            return model3d::may_show(m, &self.win);
+        }
         let eb = bidcad_doc::entity_bounds(d, me, 0);
         eb.is_empty() || eb.intersects(&self.win)
     }
@@ -796,6 +834,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
     let mut sub = Builder {
         list: DisplayList::default(),
         opts: b.opts,
+        plan: b.plan,
         plotting: b.plotting,
         styles: b.styles,
         named: None,
@@ -820,6 +859,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &bidcad_doc::Viewport, area: Bound
                     let mut part = Builder {
                         list: DisplayList::default(),
                         opts,
+                        plan: b.plan,
                         plotting: false,
                         styles: None,
                         named: None,
@@ -967,7 +1007,9 @@ pub fn build_entities<'a, I: IntoIterator<Item = &'a Entity>>(d: &Drawing, ents:
     } else {
         opts
     };
-    let mut b = Builder { list: DisplayList::default(), opts, plotting: false, styles: None, named: None, shared_budget: None, transparency: 0 };
+    let plan = bidcad_scene::PlanSymbols::new(d);
+    let mut b =
+        Builder { list: DisplayList::default(), opts, plan: &plan, plotting: false, styles: None, named: None, shared_budget: None, transparency: 0 };
     for e in ents {
         entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
     }
@@ -1175,7 +1217,7 @@ fn entity_parts(b: &mut Builder, ctx: &Ctx, e: &Entity) {
             if let Some(blk) = dm.block.as_ref().and_then(|n| ctx.d.block(n))
                 && ctx.depth < bidcad_doc::MAX_BLOCK_DEPTH
             {
-                let sub = Ctx { block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, Mat3::IDENTITY) };
+                let sub = Ctx { store: &blk.entities, block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, Mat3::IDENTITY) };
                 for be in blk.entities.iter() {
                     if !b.expand() {
                         break;
@@ -1281,6 +1323,7 @@ fn entity_parts(b: &mut Builder, ctx: &Ctx, e: &Entity) {
             b.polyline(ctx, rgb, lw, &[o + u, o + v]);
         }
         EntityKind::Table(t) => table(b, ctx, t, rgb, lw),
+        EntityKind::Model3d(m) => model3d::draw(b, ctx, m, rgb, lw, lt.as_ref(), ltscale),
         EntityKind::Tolerance(t) => tolerance::draw(b, ctx, e, t, lw, tol),
         EntityKind::Leader(l) => {
             let pts: Vec<Vec2> = l.vertices.iter().map(|v| v.xy()).collect();
@@ -1573,6 +1616,7 @@ fn sub_ctx<'a>(ctx: &Ctx<'a>, e: &Entity, m: Mat3) -> Ctx<'a> {
     };
     Ctx {
         d: ctx.d,
+        store: ctx.store,
         xf: ctx.xf.then_before(m),
         block_color: color,
         block_layer: layer,
@@ -1603,7 +1647,7 @@ fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &bidcad_doc::Insert, rgb:
                 }
                 let off = Vec2::new(ins.col_spacing * f64::from(c), ins.row_spacing * f64::from(r)).rotate(ins.rotation);
                 let m = Mat3::translate(off).then_before(ins.transform(blk.base.xy()));
-                let sub = Ctx { block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, m) };
+                let sub = Ctx { store: &blk.entities, block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, m) };
                 for be in blk.entities.iter() {
                     // Constant/visible attribute definitions inside blocks are not drawn; attribs are.
                     if matches!(be.kind, EntityKind::AttDef(_)) {

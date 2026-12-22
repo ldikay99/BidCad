@@ -40,6 +40,12 @@ impl Placed {
     pub fn void(&self) -> (f64, f64) {
         (self.sill, self.sill + self.fill.h)
     }
+
+    /// The same, going beyond the foot and the top of the wall where it reaches them.
+    fn gap(&self, height: f64) -> (f64, f64) {
+        let (a, b) = self.void();
+        (if a <= 0.0 { -1.0 } else { a }, if b >= height { height + 1.0 } else { b })
+    }
 }
 
 /// A wall laid out in its plan.
@@ -132,6 +138,26 @@ pub(crate) fn layout(shape: &Shape3d, k: f64, tol: f64, ends: Option<&Ends>) -> 
 }
 
 impl Layout {
+    /// Openings that a plan at a height above the base shows: those at that height, and higher
+    /// and lower ones where there is no other.
+    pub fn shown(&self, level: f64) -> Vec<&Placed> {
+        let there = |p: &&Placed| p.sill < level && level < p.void().1;
+        let mut out: Vec<&Placed> = self.openings.iter().filter(there).collect();
+        for p in self.openings.iter().filter(|p| !there(p)) {
+            if !out.iter().any(|q| q.piece == p.piece && q.start.0.max(p.start.0) < q.end.0.min(p.end.0) - SLIVER) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Outlines of the wall in that plan, side by side, counter-clockwise.
+    pub fn plan(&self, level: f64) -> Vec<Vec<Vec2>> {
+        let gaps: Vec<_> = self.openings.iter().map(|o| o.gap(self.height)).collect();
+        let solid = |c: &&Cell| !c.void.iter().any(|v| (v.0 < level && level < v.1) || gaps.contains(v));
+        self.cells.iter().filter(solid).map(|c| c.ring.iter().map(|r| r.0).collect()).collect()
+    }
+
     fn place(&mut self, openings: &[Opening3d], k: f64) {
         if openings.len() > MAX_OPENINGS {
             self.notes.push(format!("The wall has {} openings; only the first {MAX_OPENINGS} are made.", openings.len()));
@@ -291,8 +317,7 @@ impl Layout {
             let mut void: Vec<(f64, f64)> = Vec::new();
             let inside = |s: (f64, f64), e: (f64, f64)| (s.0 + s.1) < r + l && r + l < (e.0 + e.1);
             for o in self.openings.iter().filter(|o| o.piece == i && inside(o.start, o.end)) {
-                let (a, b) = o.void();
-                void.push((if a <= 0.0 { -1.0 } else { a }, if b >= self.height { self.height + 1.0 } else { b }));
+                void.push(o.gap(self.height));
             }
             for c in self.ends.cuts.iter().filter(|c| c.piece == i) {
                 let (a, b) = (p.through(c.right.0, c.left.0), p.through(c.right.1, c.left.1));
@@ -446,11 +471,4 @@ fn lay_loose(shape: &Shape3d, e: &Eval) -> Res<Layout> {
     let mut out = Layout { cells: Vec::new(), height: line.z.1, openings: Vec::new(), notes: Vec::new(), line, ends };
     out.place(openings, e.k);
     Ok(out)
-}
-
-/// Areas of the wall cut at a height above its base.
-#[allow(dead_code)] // The plan symbols use it.
-pub(crate) fn cut_cells(cells: &[Cell], height: f64) -> Vec<Vec<Vec2>> {
-    let solid = |c: &&Cell| !c.void.iter().any(|(a, b)| *a < height && height < *b);
-    cells.iter().filter(solid).map(|c| c.ring.iter().map(|r| r.0).collect()).collect()
 }

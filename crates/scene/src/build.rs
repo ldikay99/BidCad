@@ -5,23 +5,23 @@
 //! decides the transform of its node, so meshes stay small and precise however far from the
 //! origin the drawing is. [`Cache`] keeps the meshes between builds.
 
-mod body;
-mod cells;
-mod context;
-mod fittings;
-mod hash;
-mod joints;
-mod mat;
-mod opening;
-mod path;
-mod plan_objects;
-mod railing;
-mod roof;
-mod run;
-mod shape;
-mod stair;
-mod walk;
-mod wall;
+pub(crate) mod body;
+pub(crate) mod cells;
+pub(crate) mod context;
+pub(crate) mod fittings;
+pub(crate) mod hash;
+pub(crate) mod joints;
+pub(crate) mod mat;
+pub(crate) mod opening;
+pub(crate) mod path;
+pub(crate) mod plan_objects;
+pub(crate) mod railing;
+pub(crate) mod roof;
+pub(crate) mod run;
+pub(crate) mod shape;
+pub(crate) mod stair;
+pub(crate) mod walk;
+pub(crate) mod wall;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -126,7 +126,7 @@ pub fn metres_per_unit(d: &Drawing) -> f64 {
 }
 
 /// Mean scale of a placement, with rounding noise removed.
-fn even_scale(m: &Mat4) -> Option<f64> {
+pub(crate) fn even_scale(m: &Mat4) -> Option<f64> {
     if !mat::is_usable(m) {
         return None;
     }
@@ -135,7 +135,7 @@ fn even_scale(m: &Mat4) -> Option<f64> {
 }
 
 /// A number without the noise that turning an object leaves in its last digits.
-fn tidy(v: f64) -> f64 {
+pub(crate) fn tidy(v: f64) -> f64 {
     if v.abs() < 1e-10 {
         return 0.0;
     }
@@ -145,21 +145,26 @@ fn tidy(v: f64) -> f64 {
 
 /// Everything that decides what a mesh looks like, apart from materials.
 #[derive(Clone)]
-struct Key {
-    shape: Shape3d,
-    k: f64,
-    tol: f64,
+pub(crate) struct Key {
+    pub shape: Shape3d,
+    pub k: f64,
+    pub tol: f64,
     pattern: Option<f64>,
     ends: Option<joints::Ends>,
     over: Vec<(Shape3d, Mat4)>,
     gables: Option<Vec<roof::Gable>>,
     fittings: Vec<fittings::Fitting>,
     /// Applied to the finished object: mirroring and uneven scale.
-    warp: Option<Mat4>,
+    pub warp: Option<Mat4>,
 }
 
 impl Key {
-    fn hash(&self) -> u64 {
+    /// An object by itself.
+    pub fn alone(shape: Shape3d, k: f64, tol: f64, warp: Option<Mat4>) -> Key {
+        Key { shape, k, tol, pattern: None, ends: None, over: Vec::new(), gables: None, fittings: Vec::new(), warp }
+    }
+
+    pub fn hash(&self) -> u64 {
         let mut h = Hash::new();
         h.shape(&self.shape);
         h.fs([self.k, self.tol, self.pattern.unwrap_or(-1.0)]);
@@ -188,7 +193,7 @@ impl Key {
         h.done()
     }
 
-    fn is(&self, o: &Key) -> bool {
+    pub fn is(&self, o: &Key) -> bool {
         self.k == o.k
             && self.tol == o.tol
             && self.pattern == o.pattern
@@ -210,8 +215,8 @@ fn same(a: &Shape3d, b: &Shape3d) -> bool {
 }
 
 /// A finished object without materials.
-struct Made {
-    baked: Baked,
+pub(crate) struct Made {
+    pub baked: Baked,
     lamps: Vec<BuiltLight>,
     notes: Vec<String>,
 }
@@ -366,7 +371,16 @@ impl Cache {
     }
 }
 
-fn make(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Made> {
+/// The points of an object by itself, without what a mesh to look at needs.
+pub(crate) fn points(key: &Key) -> Res<Vec<Vec3>> {
+    let mut body = shape::evaluate(&key.shape, &Around::default().eval(key.k, key.tol, None))?;
+    if let Some(m) = &key.warp {
+        body.transform(m)?;
+    }
+    Ok(body.solids.into_iter().flat_map(|s| s.points).collect())
+}
+
+pub(crate) fn make(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Made> {
     let whole = around.over.is_empty() && key.warp.is_none();
     let e = shape::Eval { pieces: whole.then_some(joinery), ..around.eval(key.k, key.tol, key.pattern) };
     let lamps = match &key.shape {
@@ -390,6 +404,14 @@ fn make(key: &Key, around: &Around, joinery: &opening::Store) -> Res<Made> {
     }
     let notes = std::mem::take(&mut body.notes);
     Ok(Made { baked: bake(&body)?, lamps, notes })
+}
+
+/// Corners of the box around the points of a mesh. Not finite when there are none.
+pub(crate) fn corners(points: &[[f32; 3]]) -> [Vec3; 8] {
+    let none = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
+    let (a, b) = moved_bounds(points, &Mat4::IDENTITY).unwrap_or((none, none));
+    let v = Vec3::new;
+    [a, v(b.x, a.y, a.z), v(a.x, b.y, a.z), v(b.x, b.y, a.z), v(a.x, a.y, b.z), v(b.x, a.y, b.z), v(a.x, b.y, b.z), b]
 }
 
 /// Bounds of points moved by a transform.

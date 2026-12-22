@@ -8,6 +8,7 @@ mod dim_text_format;
 mod hatch_fill;
 mod linetype_text;
 mod lwdefault;
+mod model3d;
 mod parts;
 mod plot_line_styles;
 mod plot_styles;
