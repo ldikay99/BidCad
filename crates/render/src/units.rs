@@ -172,7 +172,12 @@ pub fn format_linear(v: f64, f: &NumFormat) -> (String, String) {
             let total = (v.abs() * den as f64).round().clamp(0.0, 9.0e15) as i64;
             let ft = total / (12 * den);
             let rem_inch = (total - ft * 12 * den) as f64 / den as f64;
-            let (_, ip, im, zero) = mixed(rem_inch, f.decimals, f.frac);
+            let (whole, mut ip, mut im, zero) = mixed(rem_inch, f.decimals, f.frac);
+            // After feet, a bare fraction keeps its zero inches: 59'-0 1/2", never 59'-1/2".
+            if whole == 0 && !zero && (ft != 0 || matches!(f.zin & 3, 1 | 2)) {
+                ip.insert_str(0, "0 ");
+                im.insert_str(0, if f.frac == 2 { "0 " } else { "0" });
+            }
             feet_inches(neg, ft, &ip, &im, zero, f.zin)
         }
         5 => {
@@ -272,6 +277,17 @@ mod tests {
         let mut d = f(4, 4, 0);
         d.frac = 1;
         assert_eq!(format_linear(18.5, &d).1, "1'-6\\S1#2;\"");
+    }
+
+    #[test]
+    fn a_fraction_after_feet_keeps_its_zero_inches() {
+        for zin in 0..=3 {
+            assert_eq!(format_linear(708.5, &f(4, 4, zin)).0, "59'-0 1/2\"", "zero suppression {zin}");
+        }
+        assert_eq!(format_linear(708.5, &f(4, 4, 0)).1, "59'-0\\S1/2;\"");
+        assert_eq!(format_linear(-708.5, &f(4, 4, 0)).0, "-59'-0 1/2\"");
+        assert_eq!(format_linear(0.5, &f(4, 4, 0)).0, "1/2\"");
+        assert_eq!(format_linear(0.5, &f(4, 4, 1)).0, "0'-0 1/2\"");
     }
 
     #[test]
