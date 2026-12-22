@@ -172,7 +172,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.15 Easy 3D camera, walking that starts inside, visible loading states (owner feedback 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
 - [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22
 - [~] P11.17 Layers by group: search, multi-selection, isolate, saved views (owner feedback 2026-12-22) — `frontend-engineer` (sonnet) · started 2026-12-22
-- [~] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus)
+- [~] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus) · merged, gate pending
 - [~] P11.19 Fast renders without a graphics card (R-49): vector instructions, shared scene, clean tiles stop early, fewer samples, less memory — `performance-engineer` (opus)
 - [~] P11.20 Picture formats: vertical, horizontal, square and paper shapes, own saved sizes, PNG/JPEG/WebP, the frame shown in the 3D view (owner request 2026-12-22) — `frontend-engineer` (sonnet) · after P11.15 · merged e15ebef, gate pending
 - [~] P11.21 Camera tours: a path of cameras stored in the drawing, played in the 3D view, exported as video from the browser and as an animated camera to Blender (owner request 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
@@ -180,7 +180,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [ ] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · after P11.15 and P11.22
 - [ ] P11.24 3D view details: a vertical picture takes the middle of the view instead of adding sky and ground (engine keeps the width today), the pool shows its water in the 3D view as in the render, clicks wait for commands already sent, 3D export time (25 s) — `rust-core-engineer` (opus) · after P11.16
 - [~] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · started 2026-12-22
-- [ ] P11.26 Storeys that are decided, not guessed (R-51): corrected by the person or an AI, checked after every build, proven with houses of several floors — `cad-geometry-engineer` (opus), panel `frontend-engineer` (sonnet) · after P11.18
+- [~] P11.26 Storeys that are decided, not guessed (R-51): corrected by the person or an AI, checked after every build, proven with houses of several floors — `cad-geometry-engineer` (opus), panel `frontend-engineer` (sonnet) · started 2026-12-22
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
