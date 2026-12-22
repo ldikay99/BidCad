@@ -37,6 +37,7 @@ const REGISTRY = [
   command("qpmode", "Quick Properties", { interactive: false }),
   command("layiso", "Isolate Layer", { interactive: false }),
   command("layuniso", "Unisolate Layer", { interactive: false }),
+  command("layoff", "Layer Off"),
   command("layon", "Turn All Layers On", { interactive: false }),
   command("pagesetup", "Page Setup Manager...", { interactive: false }),
   command("isolateobjects", "Isolate Objects"),
@@ -135,6 +136,7 @@ describe("canvas menus", () => {
       "cmd:rotate",
       "draworder",
       "clipboard",
+      "layers",
       "deselect",
       "properties",
       "cmd:qpmode",
@@ -146,6 +148,17 @@ describe("canvas menus", () => {
     ).toEqual(["draworder.front", "draworder.back", "draworder.above", "draworder.under"]);
     expect(item(menu, "deselect").action).toEqual({ type: "deselect" });
     expect(item(menu, "cmd:erase").action).toEqual({ type: "command", id: "erase", interactive: true });
+  });
+
+  it("with a selection: its layers are hidden or isolated at once, and all can be shown again", () => {
+    const shown = buildContextMenu({ kind: "canvas" }, snapshot({ selection: 2 }));
+    expect(item(shown, "cmd:layoff").action).toEqual({ type: "command", id: "layoff", interactive: false });
+    expect(item(shown, "cmd:layiso").action).toEqual({ type: "command", id: "layiso", interactive: false });
+    expect(item(shown, "showAllLayers").enabled).toBe(false);
+    const layers = snapshot({ selection: 2 }).layers.map((l) => ({ ...l, on: false }));
+    const hidden = buildContextMenu({ kind: "canvas" }, snapshot({ selection: 2, layers }));
+    expect(item(hidden, "showAllLayers").action).toEqual({ type: "showAllLayers" });
+    expect(item(hidden, "showAllLayers").enabled).toBe(layers.length > 0);
   });
 
   it("during a command: Enter, Cancel, the prompt's keywords and the snap overrides", () => {

@@ -5,7 +5,7 @@
 import type { FakeEngine } from "@bidcad/engine-client/testing";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import "../../../test/styles.ts";
 import { DIALOG_REGISTRY, PROFILE, serveCommands, writes } from "../../../test/dialogs.ts";
 import { command, doc, prompt, workbenchEngine } from "../../../test/engine.ts";
@@ -14,6 +14,10 @@ import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { layer, tablesOf } from "../../../test/tables.ts";
 import { STORAGE_KEY } from "../../state/ui.ts";
 
+// The app fetches the body of the menus ahead of the first click; the tests are about what it holds.
+beforeAll(async () => {
+  await import("./ContextMenuBody.tsx");
+});
 beforeEach(() => resetStorage());
 
 const REGISTRY = [
@@ -36,6 +40,7 @@ const REGISTRY = [
   command("qpmode", "Quick Properties", { interactive: false }),
   command("layiso", "Isolate Layer", { interactive: false }),
   command("layuniso", "Unisolate Layer", { interactive: false }),
+  command("layoff", "Layer Off"),
   command("pagesetup", "Page Setup Manager...", { interactive: false }),
   command("line", "Line", { aliases: ["l"] }),
 ];
@@ -168,6 +173,7 @@ describe("canvas, with a selection", () => {
       "Rotate",
       "Draw order",
       "Clipboard",
+      "Layers",
       "Deselect all",
       "Properties",
       "Quick properties",
@@ -185,6 +191,17 @@ describe("canvas, with a selection", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Draw order" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Bring to front" }));
     await waitFor(() => expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "draworder.front" }]));
+  });
+
+  it("Layers hides the selection's layers with the command's JSON form, and shows all in one call", async () => {
+    const { engine } = await start();
+    act(() => {
+      engine.pushDelta({ selection: ["1A"] });
+    });
+    rightClick(canvas());
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Layers" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Hide its layers" }));
+    await waitFor(() => expect(paramsOf(engine, "cmd.execute")).toContainEqual({ id: "layoff", params: {} }));
   });
 
   it("Deselect all clears the selection in the engine", async () => {

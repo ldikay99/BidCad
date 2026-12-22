@@ -71,7 +71,7 @@ export function ShellPanels({ layout, width, panel, onClose }: ShellPanelsProps)
           description={t("The layers, blocks and properties of the drawing.")}
           closeLabel={t("Close")}
         >
-          <RightDock className="h-full" fit />
+          <RightDock className="h-full" fit layersOnly={panel === "layers"} onPick={onClose} />
         </Drawer>
       )}
     </>

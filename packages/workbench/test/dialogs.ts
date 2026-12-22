@@ -119,5 +119,5 @@ export function writes(engine: FakeEngine): Array<{ id: string; params: unknown 
     .callsOf("cmd.execute")
     .map((c) => c.params as { id: string; params: unknown })
     .filter((c) => !reads.has(c.id) && !(c.id === "options" && c.params === null))
-    .filter((c) => !(c.id === "linetype" && JSON.stringify(c.params) === "{}"));
+    .filter((c) => !((c.id === "linetype" || c.id === "fonts") && JSON.stringify(c.params) === "{}"));
 }

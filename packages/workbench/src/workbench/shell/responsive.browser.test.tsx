@@ -43,6 +43,7 @@ const MENUS = [
   "Draw",
   "Dimension",
   "Modify",
+  "3D",
   "Window",
   "Help",
 ];
@@ -90,7 +91,7 @@ describe("responsive shell: where each region lives", () => {
     for (const mode of MODES) expect(screen.getByRole("button", { name: mode })).toBeTruthy();
   });
 
-  it("M: a Menu button with the 11 menus, Layers and Properties header buttons, palettes in a right drawer", async () => {
+  it("M: a Menu button with every menu, Layers and Properties header buttons, palettes in a right drawer", async () => {
     await renderAt({ width: "m" });
     expect(screen.queryByRole("menubar")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Palettes" })).toBeNull();

@@ -64,6 +64,10 @@ export function useContextLabels(): (label: ItemLabel) => string {
     endLayerIsolation: t("End layer isolation"),
     layerManager: t("Layer properties manager…"),
     turnAllLayersOn: t("Turn all layers on"),
+    layers: t("Layers"),
+    hideLayers: t("Hide its layers"),
+    onlyLayers: t("Only its layers"),
+    showAllLayers: t("Show all layers"),
     none: t("None"),
   };
   return (label) => {

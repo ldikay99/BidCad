@@ -28,7 +28,7 @@ const READ_COMMANDS = new Set(["properties", "getvar"]);
 /**
  * The params of every call of one method that a person (or the test) caused. The workbench also makes
  * calls of its own that change nothing the test is about: the properties palette reads values with
- * `properties` and `getvar`, and the canvas colours are sent as a `settings.set` that carries only a
+ * `properties` and `getvar`, the watcher for missing fonts reads `fonts`, and the canvas colours are sent as a `settings.set` that carries only a
  * theme. Those are left out.
  */
 export function paramsOf(engine: FakeEngine, method: Parameters<FakeEngine["callsOf"]>[0]): unknown[] {
@@ -36,7 +36,8 @@ export function paramsOf(engine: FakeEngine, method: Parameters<FakeEngine["call
     .callsOf(method)
     .map((c) => c.params)
     .filter((params) => {
-      const p = params as { id?: unknown; theme?: unknown; values?: unknown } | undefined;
+      const p = params as { id?: unknown; params?: unknown; theme?: unknown; values?: unknown } | undefined;
+      if (method === "cmd.execute" && p?.id === "fonts") return JSON.stringify(p.params) !== "{}";
       if (method === "cmd.execute") return !(typeof p?.id === "string" && READ_COMMANDS.has(p.id));
       if (method === "settings.set") {
         const only =

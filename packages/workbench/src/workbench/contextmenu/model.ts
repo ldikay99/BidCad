@@ -75,6 +75,10 @@ export type LabelId =
   | "endLayerIsolation"
   | "layerManager"
   | "turnAllLayersOn"
+  | "layers"
+  | "hideLayers"
+  | "onlyLayers"
+  | "showAllLayers"
   | "none";
 
 /** What choosing an item does. Everything is a command or a workbench action; nothing is CAD logic. */
@@ -97,7 +101,9 @@ export type ContextAction =
   | { readonly type: "doc"; readonly op: "save" | "saveAs" | "close"; readonly index: number }
   | { readonly type: "docs"; readonly op: "closeAll" | "closeOthers"; readonly index: number }
   | { readonly type: "layout"; readonly op: "new" | "rename" | "delete"; readonly name: string | null }
-  | { readonly type: "layer"; readonly op: "new" | "delete" | "current"; readonly name: string };
+  | { readonly type: "layer"; readonly op: "new" | "delete" | "current"; readonly name: string }
+  /** Every layer on and thawed, in one `layer.apply`. */
+  | { readonly type: "showAllLayers" };
 
 /** A label id (translated), a verbatim text (a keyword, a typed command, a name) or an object snap mode (translated). */
 export type ItemLabel = { readonly id: LabelId } | { readonly text: string } | { readonly snapMode: string };
@@ -166,6 +172,11 @@ class Builder {
       enabled: this.#snapshot.ready && info?.enabled === true,
       action: { type: "command", id, interactive: info?.interactive === true },
     };
+  }
+
+  /** A command run at once on the selected objects (its JSON form), not one that asks to pick them. */
+  onSelection(id: string, label: LabelId): ContextItem {
+    return { ...this.command(id, label), action: { type: "command", id, interactive: false } };
   }
 
   item(
@@ -264,7 +275,7 @@ function idleCanvas(b: Builder, s: MenuSnapshot): ContextEntry[] {
   ];
 }
 
-function selectionCanvas(b: Builder): ContextEntry[] {
+function selectionCanvas(b: Builder, s: MenuSnapshot): ContextEntry[] {
   return [
     b.command("erase", "erase"),
     b.command("move", "move"),
@@ -279,6 +290,16 @@ function selectionCanvas(b: Builder): ContextEntry[] {
       b.command("draworder.under", "sendUnder"),
     ]),
     clipboard(b),
+    b.submenu("layers", "layers", [
+      b.onSelection("layoff", "hideLayers"),
+      b.onSelection("layiso", "onlyLayers"),
+      b.item(
+        "showAllLayers",
+        { id: "showAllLayers" },
+        { type: "showAllLayers" },
+        { enabled: s.ready && s.layers.some((layer) => !layer.on || layer.frozen) },
+      ),
+    ]),
     SEP("s2"),
     b.item("deselect", { id: "deselectAll" }, { type: "deselect" }),
     b.item("properties", { id: "properties" }, { type: "focusProperties" }),
@@ -445,7 +466,7 @@ export function buildContextMenu(target: ContextTarget, s: MenuSnapshot): Contex
   switch (target.kind) {
     case "canvas":
       if (s.running !== null) return runningCanvas(b, s);
-      return s.selection > 0 ? selectionCanvas(b) : idleCanvas(b, s);
+      return s.selection > 0 ? selectionCanvas(b, s) : idleCanvas(b, s);
     case "commandLine":
       return commandLine(b, s);
     case "fileTab":

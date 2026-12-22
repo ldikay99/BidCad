@@ -2,37 +2,13 @@
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid is the one tab stop (aria-activedescendant); rows and cells are reached with the arrow keys.
 import type { ColorInfo, LayerInfo } from "@bidcad/engine-client";
 import { cx, Icon, Tooltip } from "@bidcad/ui-kit";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
 import { EngineColorSwatch } from "../../dialogs/pickers/EngineColorSwatch.tsx";
 import { useValueText } from "../useValueText.ts";
-
-export const ROW_HEIGHT = 24;
-
-/**
- * Which columns the palette has room for. Name, the three state toggles, colour and plot always show; the
- * linetype and then the lineweight join when the palette is wide enough to show them whole. The default
- * dock width (360 px) has room for all of them.
- */
-export type LayerColumns = "full" | "linetype" | "compact";
-
-/** The grid every row and the header share, per column set (marker, name, on, freeze, lock, colour, ..., plot). */
-export const GRID_COLUMNS: Readonly<Record<LayerColumns, string>> = {
-  full: "grid-cols-[16px_minmax(72px,1fr)_20px_20px_20px_22px_76px_56px_20px]",
-  linetype: "grid-cols-[16px_minmax(72px,1fr)_20px_20px_20px_22px_76px_20px]",
-  compact: "grid-cols-[16px_minmax(72px,1fr)_20px_20px_20px_22px_20px]",
-};
-/** The palette is at least this wide (CSS px) to show the linetype column, and the lineweight one. */
-export const LINETYPE_WIDTH = 266;
-export const FULL_WIDTH = 322;
-
-/** The column set that fits a palette `width` CSS px wide. */
-export function columnsFor(width: number): LayerColumns {
-  if (width >= FULL_WIDTH) return "full";
-  return width >= LINETYPE_WIDTH ? "linetype" : "compact";
-}
-
-export type LayerToggleField = "on" | "frozen" | "locked" | "plot";
+import { GRID_COLUMNS, type LayerColumns } from "./columns.ts";
+import { Switch } from "./Switch.tsx";
+import type { LayerField } from "./switches.ts";
 
 /** What was typed between pressing New layer and the name field appearing, and how the person ended it. */
 export interface TypedAhead {
@@ -42,12 +18,18 @@ export interface TypedAhead {
 
 export interface LayerRowProps {
   layer: LayerInfo;
-  /** Position in the sorted list (0-based). */
+  /** Position in the list (0-based). */
   index: number;
-  /** Pixels from the top of the list. */
+  /** Pixels from the top of the list, and the row's height. */
   top: number;
+  height: number;
   rowId: string;
+  /** Place in its group, when the list shows groups. */
+  tree: { pos: number; size: number } | null;
   selected: boolean;
+  /** The keyboard is on this row, or on this cell of it. */
+  active: boolean;
+  activeField: LayerField | null;
   editing: boolean;
   /** The colour picker of this row is open (the grid opens it with Space). */
   colorOpen: boolean;
@@ -55,9 +37,12 @@ export interface LayerRowProps {
   columns: LayerColumns;
   /** Hands over what the person typed while the layer was being made: the name field starts with it (QA1-028). */
   takeTypedAhead: () => TypedAhead;
-  onSelect: (name: string) => void;
-  onMakeCurrent: (name: string) => void;
-  onToggle: (name: string, field: LayerToggleField, value: boolean) => void;
+  onClick: (event: MouseEvent) => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
+  onContextMenu: (event: MouseEvent) => void;
+  onMakeCurrent: () => void;
+  onToggle: (field: LayerField, value: boolean) => void;
+  onPaintStart: (event: PointerEvent<HTMLButtonElement>, field: LayerField, value: boolean) => void;
   /** A colour was chosen in the row's picker: one `layer.set`. */
   onColor: (name: string, color: ColorInfo) => void;
   onColorOpenChange: (name: string, open: boolean) => void;
@@ -65,20 +50,27 @@ export interface LayerRowProps {
   onCancelRename: () => void;
 }
 
-/** One layer: its state as toggles you can press, its name (editable in place) and its look. */
+/** One layer: its state as switches you can press, its name (editable in place) and its look. */
 export function LayerRow({
   layer,
   index,
   top,
+  height,
   rowId,
+  tree,
   selected,
+  active,
+  activeField,
   editing,
   colorOpen,
   columns,
   takeTypedAhead,
-  onSelect,
+  onClick,
+  onPointerDown,
+  onContextMenu,
   onMakeCurrent,
   onToggle,
+  onPaintStart,
   onColor,
   onColorOpenChange,
   onRename,
@@ -87,6 +79,21 @@ export function LayerRow({
   const { t } = useI18n();
   const words = useValueText();
   const { name } = layer;
+  const weight = words.lineweight(layer.lineweight);
+  // "Default" fits the column; a language with a longer word gets its abbreviation, the word in the tooltip.
+  const shortWeight = layer.lineweight === -3 && weight.length > 8 ? t("Def.") : weight;
+  const toggle = (field: LayerField, label: string) => (
+    <Switch
+      field={field}
+      state={layer[field]}
+      label={label}
+      cellId={`${rowId}-${field}`}
+      focused={activeField === field}
+      large={columns === "touch"}
+      onPress={() => onToggle(field, !layer[field])}
+      onPaintStart={(event, value) => onPaintStart(event, field, value)}
+    />
+  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the grid owns the keyboard (arrows, Enter, F2, Delete); a row is not a control.
     <div
@@ -94,22 +101,32 @@ export function LayerRow({
       id={rowId}
       aria-rowindex={index + 2}
       aria-selected={selected}
+      {...(tree === null ? {} : { "aria-level": 2, "aria-posinset": tree.pos, "aria-setsize": tree.size })}
       data-layer={name}
       data-current={layer.current ? "" : undefined}
-      onClick={() => onSelect(name)}
-      onDoubleClick={() => onMakeCurrent(name)}
-      style={{ transform: `translateY(${top}px)`, height: ROW_HEIGHT }}
+      onClick={onClick}
+      onPointerDown={onPointerDown}
+      onContextMenu={onContextMenu}
+      onDoubleClick={onMakeCurrent}
+      style={{ transform: `translateY(${top}px)`, height }}
       className={cx(
-        "absolute start-0 top-0 grid w-full items-center text-ui",
+        "absolute start-0 top-0 grid w-full items-center text-ui select-none",
         GRID_COLUMNS[columns],
         selected ? "bg-control-active" : "hover:bg-control-hover",
         layer.on && !layer.frozen ? "text-text" : "text-text-faint",
+        active
+          ? "group-focus-visible/grid:outline-1 group-focus-visible/grid:-outline-offset-1 group-focus-visible/grid:outline-focus-ring"
+          : null,
       )}
     >
       <div role="gridcell" className="flex justify-center text-accent">
         {layer.current ? <Icon name="make-current" size={14} title={t("Current layer")} /> : null}
       </div>
-      <div role="gridcell" className="min-w-0 px-1">
+      <div
+        role="gridcell"
+        id={`${rowId}-name`}
+        className={cx("min-w-0 pe-1", tree === null ? "ps-1" : "ps-3")}
+      >
         {editing ? (
           <NameField
             name={name}
@@ -126,24 +143,9 @@ export function LayerRow({
           </Tooltip>
         )}
       </div>
-      <Toggle
-        pressed={layer.on}
-        icon={layer.on ? "layer-on" : "layer-off"}
-        label={layer.on ? t("Turn off {name}", { name }) : t("Turn on {name}", { name })}
-        onPress={() => onToggle(name, "on", !layer.on)}
-      />
-      <Toggle
-        pressed={layer.frozen}
-        icon={layer.frozen ? "freeze" : "thaw"}
-        label={layer.frozen ? t("Thaw {name}", { name }) : t("Freeze {name}", { name })}
-        onPress={() => onToggle(name, "frozen", !layer.frozen)}
-      />
-      <Toggle
-        pressed={layer.locked}
-        icon={layer.locked ? "lock" : "unlock"}
-        label={layer.locked ? t("Unlock {name}", { name }) : t("Lock {name}", { name })}
-        onPress={() => onToggle(name, "locked", !layer.locked)}
-      />
+      {toggle("on", layer.on ? t("Turn off {name}", { name }) : t("Turn on {name}", { name }))}
+      {toggle("frozen", layer.frozen ? t("Thaw {name}", { name }) : t("Freeze {name}", { name }))}
+      {toggle("locked", layer.locked ? t("Unlock {name}", { name }) : t("Lock {name}", { name }))}
       {/* The picker lives in a portal, but React events still bubble to the row: a click or double click
           inside it must not select the row or make the layer current. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: the swatch button inside takes the keyboard. */}
@@ -152,6 +154,7 @@ export function LayerRow({
         className="flex justify-center"
         onClick={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
       >
         <EngineColorSwatch
           label={t("Color of {name}", { name })}
@@ -166,65 +169,28 @@ export function LayerRow({
           onApply={(color) => onColor(name, color)}
         />
       </div>
-      {columns === "compact" ? null : <CellText text={words.linetype(layer.linetype)} />}
-      {columns === "full" ? <CellText text={words.lineweight(layer.lineweight)} /> : null}
-      <Toggle
-        pressed={layer.plot}
-        icon="print"
-        dimWhenOff
-        label={layer.plot ? t("Do not plot {name}", { name }) : t("Plot {name}", { name })}
-        onPress={() => onToggle(name, "plot", !layer.plot)}
-      />
+      {columns === "full" || columns === "linetype" ? (
+        <CellText text={words.linetype(layer.linetype)} />
+      ) : null}
+      {columns === "full" ? <CellText text={shortWeight} full={weight} /> : null}
+      {toggle("plot", layer.plot ? t("Do not plot {name}", { name }) : t("Plot {name}", { name }))}
     </div>
   );
 }
 
 /** A read-only cell: ellipsis when the text does not fit, the whole text in the palette's own tooltip. */
-function CellText({ text }: { text: string }) {
+function CellText({ text, full = text }: { text: string; full?: string }) {
   return (
     <div role="gridcell" className="min-w-0 px-1 text-text-dim">
-      <Tooltip content={text} onlyWhenTruncated>
-        <span className="block truncate">{text}</span>
-      </Tooltip>
-    </div>
-  );
-}
-
-function Toggle({
-  pressed,
-  icon,
-  label,
-  dimWhenOff = false,
-  onPress,
-}: {
-  pressed: boolean;
-  icon: "layer-on" | "layer-off" | "freeze" | "thaw" | "lock" | "unlock" | "print";
-  label: string;
-  dimWhenOff?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <div role="gridcell" className="flex justify-center">
-      <Tooltip content={label}>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={label}
-          // The grid keeps the keyboard focus: pressing a toggle must not move it here.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onPress();
-          }}
-          onDoubleClick={(event) => event.stopPropagation()}
-          className={cx(
-            "inline-flex size-5 items-center justify-center rounded-sm hover:bg-control-hover",
-            dimWhenOff && !pressed ? "opacity-40" : null,
-            dimWhenOff && pressed ? "opacity-100" : null,
-          )}
-        >
-          <Icon name={icon} size={14} />
-        </button>
+      <Tooltip content={full} onlyWhenTruncated={full === text}>
+        {full === text ? (
+          <span className="block truncate">{text}</span>
+        ) : (
+          <span className="block truncate">
+            <span aria-hidden="true">{text}</span>
+            <span className="sr-only">{full}</span>
+          </span>
+        )}
       </Tooltip>
     </div>
   );

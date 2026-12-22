@@ -1,4 +1,4 @@
-import { Splitter, Tabs, TabsContent, TabsList, TabsTrigger } from "@bidcad/ui-kit";
+import { cx, Splitter, Tabs, TabsContent, TabsList, TabsTrigger } from "@bidcad/ui-kit";
 import { useState } from "react";
 import { useI18n } from "../../i18n/index.ts";
 import { LAYOUT_LIMITS, useUi } from "../../state/ui.ts";
@@ -10,9 +10,21 @@ type DockTab = "layers" | "blocks";
 
 /**
  * Right dock: the Layers and Blocks palettes (tabs) over the Properties panel, with a splitter between
- * them. In a drawer (`fit`) the Layers part is at most 55 % of the height so Properties keeps room.
+ * them. In a drawer (`fit`) the Layers part is at most 55 % of the height so Properties keeps room; a
+ * drawer opened for the layers (`layersOnly`) gives them all of it, so that a long list can be read.
  */
-export function RightDock({ className, fit = false }: { className?: string; fit?: boolean }) {
+export function RightDock({
+  className,
+  fit = false,
+  layersOnly = false,
+  onPick,
+}: {
+  className?: string;
+  fit?: boolean;
+  layersOnly?: boolean;
+  /** An action that is finished in the drawing has started: an overlay over it should close. */
+  onPick?: () => void;
+}) {
   const { t } = useI18n();
   const layersHeight = useUi((state) => state.layersHeight);
   const setLayout = useUi((state) => state.setLayout);
@@ -25,8 +37,9 @@ export function RightDock({ className, fit = false }: { className?: string; fit?
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value === "blocks" ? "blocks" : "layers")}
-        style={{ height: layersHeight, ...(fit ? { maxHeight: "55%" } : {}) }}
-        className="flex min-h-0 shrink-0 flex-col"
+        // In a short window Properties still keeps its share.
+        style={layersOnly ? {} : { height: layersHeight, maxHeight: fit ? "55%" : "calc(100% - 200px)" }}
+        className={cx("flex min-h-0 flex-col", layersOnly ? "flex-1" : "shrink-0")}
       >
         <TabsList aria-label={t("Palette")} className="shrink-0 border-b border-panel-border bg-chrome-alt">
           {/* The tool sets have a Blocks tab too: the palettes are named apart for assistive technology. */}
@@ -38,23 +51,31 @@ export function RightDock({ className, fit = false }: { className?: string; fit?
           </TabsTrigger>
         </TabsList>
         <TabsContent value="layers" data-bc-context="layers" className="min-h-0 flex-1">
-          <LayersPanel className="h-full" />
+          {/* The drawer is titled "Layers" already: there the panel's own title is for screen readers only. */}
+          <LayersPanel
+            className={cx("h-full", layersOnly && "[&>h2]:sr-only")}
+            {...(onPick === undefined ? {} : { onPick })}
+          />
         </TabsContent>
         <TabsContent value="blocks" className="min-h-0 flex-1">
           <BlocksPanel className="h-full" />
         </TabsContent>
       </Tabs>
-      <Splitter
-        orientation="horizontal"
-        label={t("Resize layers panel")}
-        value={layersHeight}
-        min={LAYOUT_LIMITS.layersHeight.min}
-        max={LAYOUT_LIMITS.layersHeight.max}
-        onValueChange={(value) => setLayout("layersHeight", value)}
-      />
-      <div data-bc-context="properties" className="flex min-h-0 flex-1 flex-col">
-        <PropertiesPanel className="min-h-0 flex-1" />
-      </div>
+      {layersOnly ? null : (
+        <>
+          <Splitter
+            orientation="horizontal"
+            label={t("Resize layers panel")}
+            value={layersHeight}
+            min={LAYOUT_LIMITS.layersHeight.min}
+            max={LAYOUT_LIMITS.layersHeight.max}
+            onValueChange={(value) => setLayout("layersHeight", value)}
+          />
+          <div data-bc-context="properties" className="flex min-h-0 flex-1 flex-col">
+            <PropertiesPanel className="min-h-0 flex-1" />
+          </div>
+        </>
+      )}
     </aside>
   );
 }

@@ -58,7 +58,7 @@ describe("ui store", () => {
     store.getState().setLanguage("es");
     store.getState().setLayout("dockWidth", 333);
     const stored = storedUi();
-    expect(stored?.version).toBe(1);
+    expect(stored?.version).toBe(2);
     expect(stored?.state).toEqual({ ...UI_DEFAULTS, theme: "light", language: "es", dockWidth: 333 });
   });
 
@@ -107,6 +107,15 @@ describe("ui store", () => {
   it("migrates an unknown older version to the defaults", () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 0, state: { theme: "dark", extra: 1 } }));
     expect(createUiStore().getState()).toMatchObject({ ...UI_DEFAULTS, theme: "dark" });
+  });
+
+  it("gives the taller layers list to whoever never dragged the old one, and keeps a chosen height", () => {
+    const restore = (layersHeight: number) => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, state: { layersHeight } }));
+      return createUiStore().getState().layersHeight;
+    };
+    expect(restore(220)).toBe(LAYOUT_LIMITS.layersHeight.initial);
+    expect(restore(300)).toBe(300);
   });
 
   it("survives corrupt stored data", () => {

@@ -6,6 +6,7 @@ import {
 } from "../../engine/index.ts";
 import { useDialogs } from "../dialogs/index.ts";
 import { useRunAction } from "../menus/useRunAction.ts";
+import { visibilityPlan } from "../palettes/layers/switches.ts";
 import type { ContextAction } from "./model.ts";
 
 export interface ContextActionHooks {
@@ -121,6 +122,11 @@ export function useContextActions(hooks: ContextActionHooks): (action: ContextAc
         else if (action.op === "delete") void session.executeCommand("layer.delete", { name: action.name });
         else void session.executeCommand("layer.current", { name: action.name });
         return;
+      case "showAllLayers": {
+        const set = visibilityPlan(session.store.getState().layers, () => true);
+        if (set.length > 0) void session.executeCommand("layer.apply", { set });
+        return;
+      }
     }
   };
 }

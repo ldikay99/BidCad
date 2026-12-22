@@ -27,13 +27,15 @@ export const RIGHT_CLICK_DELAY = { min: 100, max: 1500, initial: 250 } as const;
  * `workbench/shortcuts/store.ts`).
  */
 export const STORAGE_KEY = "bidcad:ui";
-const STORAGE_VERSION = 1;
+const STORAGE_VERSION = 2;
+/** The height of the Layers part before version 2: a stored one that was never dragged. */
+const FIRST_LAYERS_HEIGHT = 220;
 
 /** Size limits of the resizable regions, in CSS pixels. */
 export const LAYOUT_LIMITS = {
   toolSetsWidth: { min: 160, max: 360, initial: 220 },
   dockWidth: { min: 200, max: 480, initial: 360 },
-  layersHeight: { min: 80, max: 600, initial: 220 },
+  layersHeight: { min: 80, max: 600, initial: 440 },
 } as const;
 
 export type LayoutKey = keyof typeof LAYOUT_LIMITS;
@@ -166,7 +168,14 @@ export function createUiStore(initial: UiInitial = {}) {
           uiScale: state.uiScale,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
-        migrate: (persisted) => ({ ...UI_DEFAULTS, ...sanitize(persisted) }),
+        migrate: (persisted, version) => {
+          const data: UiData = { ...UI_DEFAULTS, ...sanitize(persisted) };
+          // The layers list grew: the old default is not a height the person chose.
+          if (version < 2 && data.layersHeight === FIRST_LAYERS_HEIGHT) {
+            data.layersHeight = UI_DEFAULTS.layersHeight;
+          }
+          return data;
+        },
         merge: (persisted, current) => ({ ...current, ...sanitize(persisted) }),
       },
     ),
