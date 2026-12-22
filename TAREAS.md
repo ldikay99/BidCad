@@ -172,9 +172,9 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.15 Easy 3D camera, walking that starts inside, visible loading states (owner feedback 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22
 - [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22
 - [~] P11.17 Layers by group: search, multi-selection, isolate, saved views (owner feedback 2026-12-22) — `frontend-engineer` (sonnet) · started 2026-12-22
-- [ ] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus)
+- [~] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus)
 - [ ] P11.19 Fast renders without a graphics card (R-49): vector instructions, shared scene, clean tiles stop early, fewer samples, less memory — `performance-engineer` (opus)
-- [~] P11.20 Picture formats: vertical, horizontal, square and paper shapes, own saved sizes, PNG/JPEG/WebP, the frame shown in the 3D view (owner request 2026-12-22) — `frontend-engineer` (sonnet) · after P11.15
+- [~] P11.20 Picture formats: vertical, horizontal, square and paper shapes, own saved sizes, PNG/JPEG/WebP, the frame shown in the 3D view (owner request 2026-12-22) — `frontend-engineer` (sonnet) · after P11.15 · merged e15ebef, gate pending
 - [ ] P11.21 Camera tours: a path of cameras stored in the drawing, played in the 3D view, exported as video from the browser and as an animated camera to Blender (owner request 2026-12-22) — `cad-interaction-engineer` (opus) · after P11.15 and P11.16
 - [~] P11.22 Path tracer on the graphics card, any maker (R-46): compute shaders, measured against our processor renderer and Blender on the same machine — `gpu-renderer-engineer` (opus) · started 2026-12-22
 - [ ] P11.23 Four viewing modes from light to realistic, with a live rendered mode (R-48) — `gpu-renderer-engineer` (opus) · after P11.15 and P11.22
