@@ -28,6 +28,7 @@ bidcad-render-gpu = { path = "crates/render-gpu" }
 bidcad-mesh = { path = "crates/mesh" }
 bidcad-scene = { path = "crates/scene" }
 bidcad-raytrace = { path = "crates/raytrace" }
+bidcad-raytrace-gpu = { path = "crates/raytrace-gpu" }
 
 # foundation
 thiserror = "2.0.21"
@@ -168,6 +169,9 @@ inherits = "wasm-release"
 [profile.wasm-render.package.bidcad-scene]
 opt-level = 3
 [profile.wasm-render.package.bidcad-raytrace]
+opt-level = 3
+# Packing a scene for the graphics card, while the person waits for the first picture.
+[profile.wasm-render.package.bidcad-raytrace-gpu]
 opt-level = 3
 
 # `cargo xtask wasm --dev`: quick builds for development and the browser tests.

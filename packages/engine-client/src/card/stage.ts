@@ -1,0 +1,251 @@
+// The page's side of the path tracer on the graphics card: a worker that holds one scene and makes pictures,
+// a live view and video frames of it.
+import type { LiveSpec } from "./live.ts";
+import type { CardReply, CardRequest } from "./messages.ts";
+import type { CardCamera, PictureSpec } from "./studio.ts";
+
+/** The card cannot do it (there is none, it stopped, it has no room): make the picture on the processor. */
+export class CardUnavailable extends Error {
+  override readonly name = "CardUnavailable";
+}
+/** The scene or the request is wrong: the processor would say the same. */
+export class CardRefused extends Error {
+  override readonly name = "CardRefused";
+}
+export class CardCancelled extends Error {
+  override readonly name = "CardCancelled";
+}
+
+export interface CardStageOptions {
+  /** The worker module and the wasm (default: this package's). */
+  workerUrl?: string | URL;
+  wasmUrl?: string | URL;
+  /** How the worker is made (tests). */
+  createWorker?: () => Worker;
+}
+
+export interface CardPicture {
+  /** The picture as a PNG file, and to draw: the caller closes the bitmap. */
+  blob: Blob;
+  image: ImageBitmap;
+  samples: number;
+}
+
+/** A picture being made. */
+export interface CardTask<T> {
+  readonly result: Promise<T>;
+  pause(): void;
+  resume(): void;
+  /** End with the samples there are. */
+  stop(): void;
+  cancel(): void;
+}
+
+export interface CardWatch {
+  /** `samples`: those every pixel has; `null` when only the fraction moved. */
+  onProgress?: (fraction: number, samples: number | null) => void;
+  /** The picture so far; the caller closes it. */
+  onPreview?: (image: ImageBitmap, samples: number) => void;
+  /** Longest side of previews (default 1600; 0: none) and the time between them, ms (default 700). */
+  previewSize?: number;
+  previewEveryMs?: number;
+}
+
+interface Waiting {
+  resolve: (r: never) => void;
+  reject: (e: Error) => void;
+  watch: CardWatch;
+}
+
+/** Nothing heard from the worker for this long while it has work: it is dead, ms. */
+const SILENT_MS = 20_000;
+
+export class CardStage {
+  readonly #worker: Worker;
+  readonly #waiting = new Map<number, Waiting>();
+  #next = 1;
+  #heard = performance.now();
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #dead: Error | null = null;
+  #live: ((samples: number, ms: number) => void) | null = null;
+  #card = "";
+
+  private constructor(options: CardStageOptions) {
+    const custom = options.workerUrl;
+    // The literal form, so bundlers emit the worker (see `client.ts`).
+    this.#worker =
+      options.createWorker?.() ??
+      (custom === undefined
+        ? new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name: "bidcad-card" })
+        : new Worker(custom, { type: "module", name: "bidcad-card" }));
+  }
+
+  /**
+   * Take a scene (the bytes of the engine's `view3d.scene`) to the card. Rejects with `CardUnavailable` or
+   * `CardRefused`.
+   */
+  static open(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
+    const s = new CardStage(options);
+    return new Promise((resolve, reject) => {
+      const no = (e: Error) => {
+        s.#end(e);
+        reject(e);
+      };
+      s.#worker.onerror = (e) => {
+        e.preventDefault();
+        no(new CardUnavailable(e.message || "The worker of the graphics card could not be loaded."));
+      };
+      s.#worker.onmessageerror = () => no(new CardUnavailable("A message of the worker could not be read."));
+      s.#worker.onmessage = (e: MessageEvent<CardReply>) => {
+        const m = e.data;
+        if (m.type === "open") {
+          s.#card = m.card;
+          resolve(s);
+        } else if (m.type === "refused") {
+          no(m.card ? new CardUnavailable(m.message) : new CardRefused(m.message));
+        } else s.#told(m);
+      };
+      s.#send({ type: "open", scene, ...(options.wasmUrl ? { wasmUrl: String(options.wasmUrl) } : {}) }, [
+        scene,
+      ]);
+    });
+  }
+
+  /** Maker and model of the card, as far as the browser tells. */
+  get card(): string {
+    return this.#card;
+  }
+
+  picture(spec: PictureSpec, watch: CardWatch = {}): CardTask<CardPicture> {
+    const previews = watch.onPreview ? (watch.previewSize ?? 1600) : 0;
+    return this.#task<CardPicture>(watch, (id) => ({
+      type: "picture",
+      id,
+      spec,
+      previewSize: previews,
+      previewEveryMs: watch.previewEveryMs ?? 700,
+    }));
+  }
+
+  /**
+   * A frame of a video, times in microseconds. It stays on the card, ready for an encoder; the caller closes
+   * it. Frames are made in the order they are asked for: ask for the next before the last is there.
+   */
+  frame(spec: PictureSpec, timestamp: number, duration: number): CardTask<VideoFrame> {
+    return this.#task<VideoFrame>({}, (id) => ({ type: "frame", id, spec, timestamp, duration }));
+  }
+
+  /** The next frame begins another take: its brightness does not follow the last one's. */
+  cut(): void {
+    this.#send({ type: "cut" });
+  }
+
+  /** Show the scene in a canvas (`canvas.transferControlToOffscreen()`); `null` ends it. */
+  live(
+    canvas: OffscreenCanvas | null,
+    spec: LiveSpec,
+    onRefined?: (samples: number, ms: number) => void,
+  ): void {
+    this.#live = canvas ? (onRefined ?? null) : null;
+    this.#send({ type: "live", canvas, spec }, canvas ? [canvas] : []);
+  }
+
+  /** Move the camera of the live view, or change its size and quality. */
+  look(camera?: CardCamera, spec?: Partial<LiveSpec>): void {
+    this.#send({ type: "look", ...(camera !== undefined ? { camera } : {}), ...(spec ? { spec } : {}) });
+  }
+
+  close(): void {
+    this.#send({ type: "close" });
+    this.#end(new CardCancelled("The scene was closed."));
+  }
+
+  #send(m: CardRequest, transfer: Transferable[] = []): void {
+    if (!this.#dead) this.#worker.postMessage(m, transfer);
+  }
+
+  #task<T>(watch: CardWatch, request: (id: number) => CardRequest): CardTask<T> {
+    const id = this.#next++;
+    const result = new Promise<T>((resolve, reject) => {
+      if (this.#dead) {
+        reject(this.#dead);
+        return;
+      }
+      this.#waiting.set(id, { resolve: resolve as (r: never) => void, reject, watch });
+    });
+    result.catch(() => undefined);
+    this.#heard = performance.now();
+    this.#timer ??= setInterval(() => this.#listen(), 1000);
+    this.#send(request(id));
+    const control = (what: "pause" | "resume" | "stop" | "cancel") => () => {
+      this.#paused = what === "pause";
+      this.#send({ type: "control", id, what });
+    };
+    return {
+      result,
+      pause: control("pause"),
+      resume: control("resume"),
+      stop: control("stop"),
+      cancel: control("cancel"),
+    };
+  }
+
+  #paused = false;
+
+  #listen(): void {
+    if (this.#waiting.size === 0 || this.#paused) this.#heard = performance.now();
+    else if (performance.now() - this.#heard > SILENT_MS)
+      this.#end(new CardUnavailable("The graphics card stopped answering."));
+  }
+
+  #told(m: CardReply): void {
+    this.#heard = performance.now();
+    if (m.type === "live") {
+      this.#live?.(m.samples, m.ms);
+      return;
+    }
+    if (m.type === "open" || m.type === "refused") return;
+    if (m.type === "failed" && m.id === 0) {
+      this.#end(new CardUnavailable(m.message));
+      return;
+    }
+    const w = this.#waiting.get(m.id);
+    if (!w) {
+      if (m.type === "preview" || m.type === "picture") m.image.close();
+      if (m.type === "frame") m.frame.close();
+      return;
+    }
+    switch (m.type) {
+      case "progress":
+        w.watch.onProgress?.(m.fraction, m.samples);
+        return;
+      case "preview":
+        if (w.watch.onPreview) w.watch.onPreview(m.image, m.samples);
+        else m.image.close();
+        return;
+      case "picture":
+        w.resolve({ blob: m.blob, image: m.image, samples: m.samples } as never);
+        break;
+      case "frame":
+        w.resolve(m.frame as never);
+        break;
+      case "failed":
+        if (m.reason === "cancelled") w.reject(new CardCancelled(m.message));
+        else {
+          // A card that stopped once is not trusted with the rest.
+          this.#end(new CardUnavailable(m.message));
+          return;
+        }
+    }
+    this.#waiting.delete(m.id);
+  }
+
+  #end(why: Error): void {
+    if (this.#dead) return;
+    this.#dead = why;
+    this.#worker.terminate();
+    if (this.#timer !== null) clearInterval(this.#timer);
+    for (const w of this.#waiting.values()) w.reject(why);
+    this.#waiting.clear();
+  }
+}

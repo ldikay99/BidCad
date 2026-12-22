@@ -1,0 +1,182 @@
+// The worker of the graphics card's path tracer: one scene, pictures, a live view and video frames
+// (`studio.ts`). It has its own small wasm module, which only packs scenes and measures pictures.
+import init, { CardScene, CardView, kernelSource } from "#wasm-trace";
+import { NoCard } from "./device.ts";
+import { LiveView } from "./live.ts";
+import type { CardReply, CardRequest } from "./messages.ts";
+import { Studio, type TraceModule } from "./studio.ts";
+import { Cancelled, CardLost } from "./work.ts";
+
+interface Scope {
+  onmessage: ((e: MessageEvent<CardRequest>) => void) | null;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+}
+const scope = globalThis as unknown as Scope;
+const post = (m: CardReply, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
+
+interface Task {
+  abort: AbortController;
+  stop: boolean;
+  paused: Promise<void> | null;
+  resume: () => void;
+}
+
+let studio: Studio | null = null;
+let live: LiveView | null = null;
+const tasks = new Map<number, Task>();
+
+const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** What went wrong with a task: the page decides what to do about it. */
+function failed(id: number, e: unknown): void {
+  const reason = e instanceof Cancelled ? "cancelled" : e instanceof CardLost ? "card" : "crash";
+  post({ type: "failed", id, reason, message: text(e) });
+}
+
+async function picture(m: CardRequest & { type: "picture" }): Promise<void> {
+  if (!studio) throw new CardLost("the graphics card is not open");
+  const on = studio;
+  const task = tasks.get(m.id);
+  if (!task) return;
+  const { width, height } = m.spec;
+  const canvas = new OffscreenCanvas(width, height);
+  const context = on.canvas(canvas);
+  let shown = 0;
+  let told = 0;
+  let every = 0;
+  const bitmap = async (texture: GPUTexture) => {
+    on.show(texture, context);
+    const k = Math.min(1, m.previewSize / Math.max(width, height));
+    if (k === 1) return canvas.transferToImageBitmap();
+    const resize = {
+      resizeWidth: Math.max(1, Math.round(width * k)),
+      resizeHeight: Math.max(1, Math.round(height * k)),
+    };
+    return createImageBitmap(canvas, resize);
+  };
+  const { texture, samples } = await on.picture(m.spec, {
+    signal: task.abort.signal,
+    onPart: (fraction, samples, show) => {
+      const now = performance.now();
+      if (samples > every || now - told > 200) {
+        post({ type: "progress", id: m.id, fraction, samples: samples > every ? samples : null });
+        [every, told] = [samples, now];
+      }
+      const due = m.previewSize > 0 && samples > 0 && now - shown >= m.previewEveryMs;
+      if (!due && !task.paused && !task.stop) return true;
+      return (async () => {
+        if (due) {
+          const image = await bitmap(await show(m.spec.denoise ?? true));
+          post({ type: "preview", id: m.id, samples, image }, [image]);
+          shown = performance.now();
+        }
+        if (task.paused) await task.paused;
+        // Every pixel has one sample at least.
+        return !(task.stop && samples > 0);
+      })();
+    },
+  });
+  post({ type: "progress", id: m.id, fraction: 1, samples });
+  on.show(texture, context);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  on.show(texture, context);
+  const image = canvas.transferToImageBitmap();
+  post({ type: "picture", id: m.id, samples, blob, image }, [image]);
+}
+
+let screen: { canvas: OffscreenCanvas; context: GPUCanvasContext } | null = null;
+async function frame(m: CardRequest & { type: "frame" }): Promise<void> {
+  if (!studio) throw new CardLost("the graphics card is not open");
+  const texture = await studio.frame(m.spec, tasks.get(m.id)?.abort.signal);
+  const { width, height } = m.spec;
+  if (!screen || screen.canvas.width !== width || screen.canvas.height !== height) {
+    const canvas = new OffscreenCanvas(width, height);
+    screen = { canvas, context: studio.canvas(canvas) };
+  }
+  studio.show(texture, screen.context);
+  // The frame stays on the card: the encoder takes it from there.
+  const out = new VideoFrame(screen.canvas, {
+    timestamp: m.timestamp,
+    duration: m.duration,
+    alpha: "discard",
+  });
+  post({ type: "frame", id: m.id, frame: out }, [out as unknown as Transferable]);
+}
+
+function begin(id: number, work: () => Promise<void>): void {
+  tasks.set(id, { abort: new AbortController(), stop: false, paused: null, resume: () => undefined });
+  void work()
+    .catch((e: unknown) => failed(id, e))
+    .finally(() => tasks.delete(id));
+}
+
+async function open(m: CardRequest & { type: "open" }): Promise<void> {
+  await init({
+    module_or_path: m.wasmUrl ?? new URL("../../wasm/bidcad_wasm_trace_bg.wasm", import.meta.url).href,
+  });
+  try {
+    studio = await Studio.open(
+      { CardScene, CardView, kernelSource } as unknown as TraceModule,
+      new Uint8Array(m.scene),
+    );
+  } catch (e) {
+    if (e instanceof WebAssembly.RuntimeError) throw e;
+    post({ type: "refused", card: e instanceof NoCard || e instanceof CardLost, message: text(e) });
+    return;
+  }
+  post({ type: "open", card: studio.card.name });
+}
+
+scope.onmessage = (e) => {
+  const m = e.data;
+  switch (m.type) {
+    case "open":
+      open(m).catch((e: unknown) => post({ type: "refused", card: true, message: text(e) }));
+      break;
+    case "picture":
+      begin(m.id, () => picture(m));
+      break;
+    case "frame":
+      begin(m.id, () => frame(m));
+      break;
+    case "cut":
+      studio?.cut();
+      break;
+    case "control": {
+      const t = tasks.get(m.id);
+      if (!t) return;
+      if (m.what === "cancel") t.abort.abort();
+      if (m.what === "stop") t.stop = true;
+      if (m.what === "pause" && !t.paused) {
+        t.paused = new Promise((resolve) => {
+          t.resume = resolve;
+        });
+      } else if (m.what !== "pause") {
+        t.resume();
+        t.paused = null;
+      }
+      break;
+    }
+    case "live":
+      live?.close();
+      live = null;
+      if (studio && m.canvas) {
+        try {
+          const told = (samples: number, ms: number) => post({ type: "live", samples, ms });
+          live = new LiveView(studio, m.canvas, m.spec, told, (e) => failed(0, e));
+        } catch (e) {
+          failed(0, e);
+        }
+      }
+      break;
+    case "look":
+      if (m.spec) live?.set(m.spec);
+      if (m.camera !== undefined) live?.look(m.camera);
+      break;
+    case "close":
+      live?.close();
+      studio?.close();
+      studio = null;
+      break;
+  }
+};

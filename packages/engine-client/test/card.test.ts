@@ -1,0 +1,243 @@
+// Pictures on the graphics card, with a card's worker that only pretends: which device makes them, and what
+// happens when the card is missing, stops half way or is told to stop.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NoCard, openCard } from "../src/card/device.ts";
+import type { CardReply, CardRequest } from "../src/card/messages.ts";
+import { type PictureOptions, type RenderDevice, renderPicture } from "../src/card/render.ts";
+import { CardCancelled, CardRefused, CardStage, CardUnavailable } from "../src/card/stage.ts";
+import type { RenderSource, RenderWorkerMessage, RenderWorkerRequest } from "../src/render3d.ts";
+
+class Pretend<Q, A> {
+  onmessage: ((e: { data: A }) => void) | null = null;
+  onerror: ((e: { message: string; preventDefault(): void }) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  terminated = false;
+  readonly seen: Q[] = [];
+  readonly #script: (w: Pretend<Q, A>, m: Q) => void;
+  constructor(script: (w: Pretend<Q, A>, m: Q) => void) {
+    this.#script = script;
+  }
+  terminate() {
+    this.terminated = true;
+  }
+  say(data: A) {
+    queueMicrotask(() => {
+      if (!this.terminated) this.onmessage?.({ data });
+    });
+  }
+  crash() {
+    queueMicrotask(() => {
+      if (!this.terminated) this.onerror?.({ message: "boom", preventDefault() {} });
+    });
+  }
+  postMessage(m: Q) {
+    this.seen.push(m);
+    this.#script(this, m);
+  }
+}
+type CardWorker = Pretend<CardRequest, CardReply>;
+const bitmap = () => ({ width: 30, height: 10, close: vi.fn() }) as unknown as ImageBitmap;
+
+/** A card that makes every picture in two steps. */
+const good = (w: CardWorker, m: CardRequest) => {
+  if (m.type === "open") w.say({ type: "open", card: "maker model" });
+  if (m.type === "picture") {
+    w.say({ type: "progress", id: m.id, fraction: 0.5, samples: 2 });
+    w.say({ type: "preview", id: m.id, samples: 2, image: bitmap() });
+    w.say({ type: "progress", id: m.id, fraction: 1, samples: m.spec.samples });
+    w.say({ type: "picture", id: m.id, samples: m.spec.samples, blob: new Blob(["x"]), image: bitmap() });
+  }
+  if (m.type === "frame") {
+    const frame = { timestamp: m.timestamp, close: vi.fn() } as unknown as VideoFrame;
+    w.say({ type: "frame", id: m.id, frame });
+  }
+};
+
+let card: CardWorker | null = null;
+const onCard = (script: (w: CardWorker, m: CardRequest) => void) => ({
+  createWorker: () => {
+    card = new Pretend(script);
+    return card as unknown as Worker;
+  },
+});
+/** The processor's workers: one tile, done at once. */
+const processor = () =>
+  new Pretend<RenderWorkerRequest, RenderWorkerMessage>((w, m) => {
+    if (m.type === "open")
+      w.say({
+        type: "open",
+        width: 30,
+        height: 10,
+        jobs: Uint32Array.from(m.jobs ? [0, 0, 30, 10, 0, 4] : []),
+      });
+    if (m.type === "tile") w.say({ type: "tile", id: m.id, part: new ArrayBuffer(4) });
+    if (m.type === "finish") w.say({ type: "finish", samples: 4, blob: new Blob(["cpu"]), image: null });
+  }) as unknown as Worker;
+
+const engine = (): RenderSource => ({
+  ext: vi.fn(async () => ({
+    value: { byteLength: 8, camera: "Front", width: 30, height: 10, samples: 4, triangles: 1 },
+    bytes: new ArrayBuffer(8),
+    delta: {},
+  })) as unknown as RenderSource["ext"],
+});
+const start = (script: (w: CardWorker, m: CardRequest) => void, options: PictureOptions = {}) =>
+  renderPicture(engine(), { workers: 1, createWorker: processor, card: onCard(script), ...options });
+
+afterEach(() => {
+  card = null;
+  vi.useRealTimers();
+});
+
+describe("renderPicture", () => {
+  it("uses the card and says so", async () => {
+    const job = start(good);
+    const states = new Set<string>();
+    const devices: RenderDevice[] = [];
+    const previews: number[] = [];
+    job.onProgress((p) => states.add(p.state));
+    job.onDevice((d) => devices.push(d));
+    job.onPreview((p) => previews.push(p.samples));
+    const r = await job.result;
+    expect(r).toMatchObject({ width: 30, height: 10, samples: 4, camera: "Front" });
+    expect([...states]).toEqual(["preparing", "rendering", "finishing", "done"]);
+    expect(devices).toEqual([{ on: "card", card: "maker model" }]);
+    expect(previews).toEqual([2]);
+    expect(job.progress).toMatchObject({ state: "done", fraction: 1, samplesDone: 4, workers: 0 });
+    expect(card?.terminated).toBe(true);
+    expect(card?.seen.find((m) => m.type === "picture")).toMatchObject({
+      spec: { camera: "active", width: 30, height: 10, samples: 4, seed: 1, denoise: true },
+    });
+  });
+
+  it("falls back to the processor and tells why", async () => {
+    const no = "This browser cannot compute on the graphics card.";
+    const cases: [(w: CardWorker, m: CardRequest) => void, string][] = [
+      [(w, m) => m.type === "open" && w.say({ type: "refused", card: true, message: no }), no],
+      [(w) => w.crash(), "boom"],
+      [
+        // Half way through the picture.
+        (w, m) => {
+          if (m.type !== "picture") good(w, m);
+          else w.say({ type: "failed", id: m.id, reason: "card", message: "device lost" });
+        },
+        "device lost",
+      ],
+    ];
+    for (const [script, why] of cases) {
+      const job = start(script);
+      const states: string[] = [];
+      job.onProgress((p) => states.push(p.state));
+      const r = await job.result;
+      expect(await r.blob.text()).toBe("cpu");
+      expect(job.device).toEqual({ on: "processor", why });
+      expect(job.progress.state).toBe("done");
+      expect(states).not.toContain("failed");
+      expect(card?.terminated).toBe(true);
+    }
+  });
+
+  it("does what it was told about the device", async () => {
+    const cpu = start(good, { device: "processor" });
+    expect(await (await cpu.result).blob.text()).toBe("cpu");
+    expect(cpu.device).toEqual({ on: "processor", why: "" });
+    expect(card).toBeNull();
+    const only = start((w) => w.crash(), { device: "card" });
+    await expect(only.result).rejects.toMatchObject({ code: "crashed" });
+  });
+
+  it("refuses what no device can do", async () => {
+    // (And the scene is asked for in the shape of the picture.)
+    const e = engine();
+    const job = renderPicture(e, { width: 90, height: 160, card: onCard(good) });
+    await job.result;
+    expect(e.ext).toHaveBeenCalledWith("view3d.scene", { hidden: true, shape: 90 / 160 });
+    expect(job.progress).toMatchObject({ width: 90, height: 160, prepared: { done: 2, total: 2 } });
+    card = null;
+    await expect(start(good, { samples: 0 }).result).rejects.toMatchObject({ code: "bad-params" });
+    await expect(start(good, { width: 1e6 }).result).rejects.toMatchObject({ code: "too-large" });
+    expect(card).toBeNull();
+  });
+
+  it("cancels at once and frees the card", async () => {
+    const job = start((w, m) => m.type === "open" && good(w, m));
+    await vi.waitFor(() => expect(job.progress.state).toBe("rendering"));
+    job.pause();
+    expect(job.progress.state).toBe("paused");
+    job.resume();
+    job.cancel();
+    expect(job.progress.state).toBe("cancelled");
+    expect(card?.terminated).toBe(true);
+    await expect(job.result).rejects.toMatchObject({ code: "cancelled" });
+    const controls = card?.seen.flatMap((m) => (m.type === "control" ? [m.what] : []));
+    expect(controls).toEqual(["pause", "resume"]);
+    const abort = new AbortController();
+    abort.abort();
+    await expect(start(good, { signal: abort.signal }).result).rejects.toMatchObject({ code: "cancelled" });
+  });
+});
+
+describe("CardStage", () => {
+  const spec = { camera: 0, width: 30, height: 10, samples: 4 } as const;
+  const open = (script: (w: CardWorker, m: CardRequest) => void) =>
+    CardStage.open(new ArrayBuffer(8), onCard(script));
+
+  it("tells a card that cannot from a scene that is wrong", async () => {
+    const refuse = (yes: boolean) => (w: CardWorker) => w.say({ type: "refused", card: yes, message: "no" });
+    await expect(open(refuse(true))).rejects.toBeInstanceOf(CardUnavailable);
+    await expect(open(refuse(false))).rejects.toBeInstanceOf(CardRefused);
+  });
+
+  it("makes frames in order and keeps the scene for all of them", async () => {
+    const s = await open(good);
+    const frames = await Promise.all([0, 1, 2].map((i) => s.frame(spec, i * 1000, 1000).result));
+    expect(frames.map((f) => f.timestamp)).toEqual([0, 1000, 2000]);
+    expect(card?.seen.filter((m) => m.type === "open")).toHaveLength(1);
+    s.close();
+    await expect(s.picture(spec).result).rejects.toBeInstanceOf(CardCancelled);
+  });
+
+  it("gives up on a worker that says nothing, but not on a paused one", async () => {
+    const s = await open((w, m) => m.type === "open" && good(w, m));
+    vi.useFakeTimers();
+    const t = s.picture(spec);
+    t.pause();
+    vi.advanceTimersByTime(60_000);
+    expect(card?.terminated).toBe(false);
+    t.resume();
+    vi.advanceTimersByTime(25_000);
+    await expect(t.result).rejects.toBeInstanceOf(CardUnavailable);
+    expect(card?.terminated).toBe(true);
+  });
+
+  it("closes pictures nobody waits for", async () => {
+    const image = bitmap();
+    await open((w, m) => {
+      good(w, m);
+      if (m.type === "open") w.say({ type: "preview", id: 77, samples: 1, image });
+    });
+    await vi.waitFor(() => expect(image.close).toHaveBeenCalled());
+  });
+});
+
+describe("openCard", () => {
+  const gpu = (adapter: unknown) => ({ requestAdapter: async () => adapter }) as unknown as GPU;
+  const limits = { maxStorageBufferBindingSize: 2 ** 27, maxBufferSize: 2 ** 28 };
+
+  it("says why there is none", async () => {
+    await expect(openCard({ requestAdapter: null } as unknown as GPU)).rejects.toBeInstanceOf(NoCard);
+    await expect(openCard(gpu(null))).rejects.toThrow("no access to a graphics card");
+    const imitation = { info: { isFallbackAdapter: true }, features: new Set(), limits };
+    await expect(openCard(gpu(imitation))).rejects.toThrow("imitation");
+    const broken = { info: {}, features: new Set(), limits, requestDevice: () => Promise.reject("busy") };
+    await expect(openCard(gpu(broken))).rejects.toThrow("busy");
+  });
+
+  it("asks for no more than the card has, and for no feature it lacks", async () => {
+    const requestDevice = vi.fn(async () => ({ limits }));
+    const plain = { info: { vendor: "maker" }, features: new Set<string>(), limits, requestDevice };
+    const c = await openCard(gpu(plain));
+    expect(c).toMatchObject({ name: "maker", clock: false, maxBinding: 2 ** 27 });
+    expect(requestDevice).toHaveBeenCalledWith({ requiredFeatures: [], requiredLimits: limits });
+  });
+});

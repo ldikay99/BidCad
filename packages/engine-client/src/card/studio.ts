@@ -1,0 +1,304 @@
+// A scene on the graphics card, and everything made of it: single pictures, a view that gets better while the
+// camera rests, and the frames of a video. The scene and the light found in it stay on the card, so what
+// changes between pictures is only the camera (ADR-0008).
+import { Developer, PICTURE_FORMAT } from "./developer.ts";
+import { type Card, openCard } from "./device.ts";
+import { TextureUse } from "./flags.ts";
+import { CardTracer, type Film, type PackedScene, type PackedView } from "./tracer.ts";
+import { CardLost, type Tally, Work } from "./work.ts";
+
+/** A camera anywhere in the scene, in metres; what the page may send. */
+export interface CameraPose {
+  eye: [number, number, number];
+  target: [number, number, number];
+  up?: [number, number, number];
+  /** Horizontal field of view, radians. */
+  fov: number;
+  /** Width of a parallel projection, metres (0: perspective). */
+  ortho?: number;
+  exposure?: number;
+}
+/** The scene's active camera, one of its cameras by index, or anywhere. */
+export type CardCamera = "active" | number | CameraPose;
+
+export interface PictureSpec {
+  camera: CardCamera;
+  width: number;
+  height: number;
+  /** Per pixel. */
+  samples: number;
+  seed?: number;
+  /** Clean the grain (default true). */
+  denoise?: boolean;
+  /** The same brightness for every picture. */
+  fixedExposure?: boolean;
+}
+
+export interface PictureWatch {
+  signal?: AbortSignal;
+  /**
+   * After every piece of work, some ten times a second or more: the share that is done and the samples that
+   * every pixel has. `show` develops what is there. `false` ends the picture with the samples it has.
+   */
+  onPart?: (
+    share: number,
+    samples: number,
+    show: (clean: boolean) => Promise<GPUTexture>,
+  ) => true | Promise<boolean>;
+}
+
+/** The wasm module, as far as it is needed here. */
+export interface TraceModule {
+  kernelSource(which: number): string;
+  CardScene: new (scene: Uint8Array) => PackedScene & { free(): void };
+  CardView: {
+    // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
+    new (scene: any, camera: number, width: number, height: number, fixed: boolean): StudioView;
+    // biome-ignore lint/suspicious/noExplicitAny: the same
+    look(scene: any, pose: Float64Array, width: number, height: number, fixed: boolean): StudioView;
+  };
+}
+type Scene = PackedScene & { free(): void };
+interface StudioView extends PackedView<Scene> {
+  shareLevel(of: StudioView): void;
+  free(): void;
+}
+
+/** Side of the trial picture that tells how bright a scene is. */
+const TRIAL = { width: 40, height: 24, samples: 16 };
+/**
+ * A part of the picture is clean when its tones are this certain, 1 being the whole way from black to white:
+ * as on the processor (`render.rs`). Removing the grain evens out several times as much.
+ */
+const CLEAN = 0.012;
+const CLEAN_ALONE = 0.004;
+/** Frames whose light is remembered in the next one, about. */
+const REMEMBERED = 8;
+/** Share of a new frame's exposure and white balance: they follow a moving camera slowly. */
+const FOLLOW = 0.15;
+/** The numbers of a grade that do (`grade.rs`): both gains, the exposure, how much of a view is taken back. */
+const FOLLOWING = [0, 1, 2, 3, 4, 5, 6, 9];
+
+export class Studio {
+  readonly card: Card;
+  readonly #scene: Scene;
+  readonly #tracer: CardTracer<Scene>;
+  readonly #developer: Developer<Scene>;
+  readonly #module: TraceModule;
+  /** The view whose unit of light all others share. */
+  #level: StudioView | null = null;
+  #film: Film | null = null;
+  /** Where the frame before was made. */
+  #spare: Film | null = null;
+  /** The last frame, while it is there. */
+  #before: { film: Film; camera: Uint32Array } | null = null;
+  /** The last frame's exposure and white balance. */
+  #grade: Float32Array | null = null;
+  #last: Promise<unknown> = Promise.resolve();
+
+  private constructor(
+    card: Card,
+    module: TraceModule,
+    scene: Scene,
+    t: CardTracer<Scene>,
+    d: Developer<Scene>,
+  ) {
+    this.card = card;
+    this.#module = module;
+    this.#scene = scene;
+    this.#tracer = t;
+    this.#developer = d;
+  }
+
+  /** Throws `NoCard` when there is none or it is too small, and `Error` for a scene that cannot be read. */
+  static async open(module: TraceModule, bytes: Uint8Array, card?: Card): Promise<Studio> {
+    const on = card ?? (await openCard());
+    try {
+      // The card's driver compiles while this worker packs the scene, once the orders have left.
+      const work = new Work(on, (which) => module.kernelSource(which));
+      const kernels = Promise.all([CardTracer.compile(work), Developer.compile(work)]);
+      kernels.catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve));
+      const scene = new module.CardScene(bytes);
+      await kernels;
+      let t: CardTracer<Scene> | undefined;
+      let d: Developer<Scene> | undefined;
+      const fits = await work.fits(() => {
+        t = new CardTracer(work, scene);
+        d = new Developer(work, scene);
+      });
+      if (!fits || !t || !d) throw new CardLost("the scene does not fit on the graphics card");
+      const s = new Studio(on, module, scene, t, d);
+      const view = new module.CardView(scene, 0, TRIAL.width, TRIAL.height, true);
+      await t.lookAround(view);
+      view.free();
+      return s;
+    } catch (e) {
+      on.device.destroy();
+      throw e;
+    }
+  }
+
+  get tally(): Tally {
+    return this.#tracer.work.tally;
+  }
+
+  #view(camera: CardCamera, width: number, height: number, fixed: boolean): StudioView {
+    const { CardView } = this.#module;
+    if (camera === "active") return new CardView(this.#scene, 0, width, height, fixed);
+    if (typeof camera === "number") return new CardView(this.#scene, 3 + camera, width, height, fixed);
+    const { eye, target, up = [0, 0, 1], fov, ortho = 0, exposure = 1 } = camera;
+    const pose = Float64Array.of(...eye, ...target, ...up, fov, ortho, exposure);
+    return CardView.look(this.#scene, pose, width, height, fixed);
+  }
+
+  /** The view of a picture, counting light in the unit that the scene's cache has. */
+  async #ready(camera: CardCamera, width: number, height: number, fixed: boolean, signal?: AbortSignal) {
+    if (!this.#level) {
+      const t = this.#tracer;
+      const trial = this.#view(camera, TRIAL.width, TRIAL.height, true);
+      const film = t.film(TRIAL.width, TRIAL.height);
+      const all = { x: 0, y: 0, width: TRIAL.width, height: TRIAL.height };
+      t.remember = false;
+      try {
+        await t.sample(trial, film, all, 99, 0, TRIAL.samples, signal ? { signal } : {});
+        trial.setLevel(new Float32Array(await t.work.read(film.light)));
+      } finally {
+        t.remember = true;
+        t.drop(film);
+      }
+      t.forget();
+      this.#level = trial;
+    }
+    const view = this.#view(camera, width, height, fixed);
+    view.shareLevel(this.#level);
+    return view;
+  }
+
+  /** Room for a picture; throws `CardLost` when the card has none. */
+  async #room(width: number, height: number): Promise<Film> {
+    const had = this.#film;
+    if (had && had.width === width && had.height === height) return had;
+    this.#tracer.drop(had);
+    this.#film = null;
+    const { maxBinding, device } = this.card;
+    const most = Math.min(maxBinding, device.limits.maxBufferSize);
+    const side = device.limits.maxTextureDimension2D;
+    let film: Film | null = null;
+    const fits =
+      width * height * 16 <= most &&
+      Math.max(width, height) <= side &&
+      (await this.#tracer.work.fits(() => {
+        film = this.#tracer.film(width, height);
+        this.#developer.room(width, height);
+      }));
+    if (!fits || !film) throw new CardLost(`${width} x ${height} pixels do not fit on the graphics card`);
+    this.#film = film;
+    return film;
+  }
+
+  /** One after the other: they share the card's buffers. */
+  #turn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#last.then(work, work);
+    this.#last = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Make a picture. The texture is on the card until the next picture. */
+  picture(p: PictureSpec, watch: PictureWatch = {}): Promise<{ texture: GPUTexture; samples: number }> {
+    return this.#turn(async () => {
+      const { width, height, samples, seed = 1, denoise = true } = p;
+      const { signal, onPart } = watch;
+      this.#before = null;
+      const film = await this.#room(width, height);
+      const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
+      const show = (clean: boolean) => this.#developer.develop(view, film, clean);
+      try {
+        const all = { x: 0, y: 0, width, height };
+        const done = await this.#tracer.sample(view, film, all, seed, 0, samples, {
+          clean: denoise ? CLEAN : CLEAN_ALONE,
+          ...(signal ? { signal } : {}),
+          ...(onPart ? { onPart: (share: number, n: number) => onPart(share, n, show) } : {}),
+        });
+        return { texture: await show(denoise), samples: done };
+      } finally {
+        view.free();
+      }
+    });
+  }
+
+  /**
+   * A frame of a video: like `picture`, but what the last frame found of the light on the same surfaces counts
+   * here too, and the brightness follows the camera without jumps.
+   */
+  frame(p: PictureSpec, signal?: AbortSignal): Promise<GPUTexture> {
+    return this.#turn(async () => {
+      const { width, height, samples, seed = 1, denoise = true } = p;
+      // This frame goes where the one before the last was.
+      const last = this.#before;
+      this.#before = null;
+      [this.#film, this.#spare] = [this.#spare, this.#film];
+      const film = await this.#room(width, height);
+      const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
+      try {
+        const all = { x: 0, y: 0, width, height };
+        await this.#tracer.sample(view, film, all, seed, 0, samples, {
+          clean: denoise ? CLEAN : CLEAN_ALONE,
+          ...(signal ? { signal } : {}),
+        });
+        if (last && last.film.width === width && last.film.height === height && last.film !== film)
+          await this.#developer.reuse(view, film, last.film, last.camera, samples * REMEMBERED);
+        this.#before = { film, camera: this.#developer.camera(view) };
+        return await this.#developer.develop(view, film, denoise, (grade) => {
+          const before = this.#grade;
+          for (const i of before ? FOLLOWING : []) {
+            const [a, b] = [before?.[i] ?? 0, grade[i] ?? 0];
+            grade[i] = a > 0 && b > 0 ? a * (b / a) ** FOLLOW : a + (b - a) * FOLLOW;
+          }
+          this.#grade = grade.slice(0, 12);
+        });
+      } finally {
+        view.free();
+      }
+    });
+  }
+
+  /** The next frame begins another take: neither its light nor its brightness come from the last one. */
+  cut(): void {
+    this.#grade = null;
+    this.#before = null;
+  }
+
+  /** Copy a picture of this studio into a canvas of it (`canvasOf`) or of the page. */
+  show(texture: GPUTexture, canvas: GPUCanvasContext): void {
+    const to = canvas.getCurrentTexture();
+    const e = this.card.device.createCommandEncoder();
+    const size = [Math.min(texture.width, to.width), Math.min(texture.height, to.height)];
+    e.copyTextureToTexture({ texture }, { texture: to }, size);
+    this.card.device.queue.submit([e.finish()]);
+  }
+
+  /** Prepare a canvas for `show`. */
+  canvas(c: OffscreenCanvas): GPUCanvasContext {
+    const context = c.getContext("webgpu") as GPUCanvasContext | null;
+    if (!context) throw new CardLost("the browser gives no canvas for the graphics card");
+    const { COPY_DST, RENDER } = TextureUse;
+    context.configure({
+      device: this.card.device,
+      format: PICTURE_FORMAT,
+      usage: COPY_DST | RENDER,
+      alphaMode: "opaque",
+    });
+    return context;
+  }
+
+  close(): void {
+    this.#tracer.drop(this.#film);
+    this.#tracer.drop(this.#spare);
+    this.#developer.dispose();
+    this.#tracer.work.dispose();
+    this.card.device.destroy();
+    this.#level?.free();
+    this.#scene.free();
+  }
+}

@@ -1,0 +1,28 @@
+// What the page and the worker of the graphics card tell each other.
+import type { LiveSpec } from "./live.ts";
+import type { CardCamera, PictureSpec } from "./studio.ts";
+
+export type CardRequest =
+  | { type: "open"; scene: ArrayBuffer; wasmUrl?: string }
+  | { type: "picture"; id: number; spec: PictureSpec; previewSize: number; previewEveryMs: number }
+  /** Times in microseconds, as video encoders count them. */
+  | { type: "frame"; id: number; spec: PictureSpec; timestamp: number; duration: number }
+  /** The next frame begins another take. */
+  | { type: "cut" }
+  | { type: "control"; id: number; what: "pause" | "resume" | "stop" | "cancel" }
+  | { type: "live"; canvas: OffscreenCanvas | null; spec: LiveSpec }
+  | { type: "look"; camera?: CardCamera; spec?: Partial<LiveSpec> }
+  | { type: "close" };
+
+export type CardReply =
+  | { type: "open"; card: string }
+  /** `card`: it is the card that cannot, not the scene that is wrong. */
+  | { type: "refused"; card: boolean; message: string }
+  /** `samples`: those that every pixel has, when that changed. */
+  | { type: "progress"; id: number; fraction: number; samples: number | null }
+  | { type: "preview"; id: number; samples: number; image: ImageBitmap }
+  | { type: "picture"; id: number; samples: number; blob: Blob; image: ImageBitmap }
+  | { type: "frame"; id: number; frame: VideoFrame }
+  | { type: "live"; samples: number; ms: number }
+  /** `card`: the card stopped or has no room. */
+  | { type: "failed"; id: number; reason: "cancelled" | "card" | "crash"; message: string };

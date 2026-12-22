@@ -287,6 +287,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bidcad-raytrace-gpu"
+version = "0.1.0"
+dependencies = [
+ "bidcad-doc",
+ "bidcad-geom",
+ "bidcad-raytrace",
+ "bidcad-scene",
+ "naga",
+ "thiserror",
+]
+
+[[package]]
 name = "bidcad-render"
 version = "0.1.0"
 dependencies = [
@@ -361,6 +373,14 @@ dependencies = [
  "bidcad-geom",
  "bidcad-raytrace",
  "bidcad-scene",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "bidcad-wasm-trace"
+version = "0.1.0"
+dependencies = [
+ "bidcad-raytrace-gpu",
  "wasm-bindgen",
 ]
 

@@ -1,0 +1,26 @@
+[package]
+name = "bidcad-raytrace-gpu"
+description = "BidCad path tracer on the graphics card: the scene packed for it, and its WGSL kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-raytrace = { workspace = true }
+bidcad-scene = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Reads the kernels as browsers do, so that a mistake in one is found without a card.
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

@@ -1,0 +1,113 @@
+//! The classes JavaScript sees.
+
+use std::sync::Once;
+
+use bidcad_raytrace_gpu::{Kernel, Part, Session, View, shader};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn console_error(text: &str);
+}
+
+fn fail(e: impl std::fmt::Display) -> JsError {
+    JsError::new(&e.to_string())
+}
+
+/// The source of a kernel: 0 cells, 1 flow, 2 trace, 3 shade, 4 args, 5 denoise, 6 grade,
+/// 7 reuse.
+#[wasm_bindgen(js_name = kernelSource)]
+pub fn kernel_source(which: u32) -> String {
+    Kernel::ALL.get(which as usize).map(|k| shader(*k)).unwrap_or_default()
+}
+
+/// A scene packed for the card. Any number of views share it.
+#[wasm_bindgen]
+pub struct CardScene {
+    inner: Session,
+}
+
+#[wasm_bindgen]
+impl CardScene {
+    /// `scene` as the engine sends it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(scene: &[u8]) -> Result<CardScene, JsError> {
+        static HOOK: Once = Once::new();
+        HOOK.call_once(|| std::panic::set_hook(Box::new(|i| console_error(&i.to_string()))));
+        Ok(CardScene { inner: Session::new(scene).map_err(fail)? })
+    }
+
+    /// Cells to look around in, the row of the table where they go, the rows of each, triangles.
+    pub fn counts(&self) -> Vec<u32> {
+        self.inner.counts().to_vec()
+    }
+
+    /// The bytes of a buffer: 0 table, 1 nodes, 2 triangles, 3 skins. Each can be taken once.
+    #[wasm_bindgen(js_name = takeBuffer)]
+    pub fn take_buffer(&mut self, which: u32) -> Vec<u8> {
+        self.inner.take_buffer(which)
+    }
+
+    /// Names of the scene's cameras.
+    pub fn cameras(&self) -> Vec<String> {
+        self.inner.cameras()
+    }
+}
+
+/// One picture of a scene.
+#[wasm_bindgen]
+pub struct CardView {
+    inner: View,
+}
+
+#[wasm_bindgen]
+impl CardView {
+    /// `camera`: 0 the active one, 1 from outside, 2 inside a room, from 3 on those of the scene.
+    #[wasm_bindgen(constructor)]
+    pub fn new(scene: &CardScene, camera: u32, width: u32, height: u32, fixed: bool) -> Result<CardView, JsError> {
+        Ok(CardView { inner: View::new(&scene.inner, camera, width, height, fixed).map_err(fail)? })
+    }
+
+    /// From anywhere: eye, target and up (metres), field of view (radians), width of a parallel
+    /// projection or 0, factor of the exposure.
+    pub fn look(scene: &CardScene, pose: &[f64], width: u32, height: u32, fixed: bool) -> Result<CardView, JsError> {
+        Ok(CardView { inner: View::look(&scene.inner, pose, width, height, fixed).map_err(fail)? })
+    }
+
+    /// Count light as another view of the scene does, so that what was remembered stays right.
+    #[wasm_bindgen(js_name = shareLevel)]
+    pub fn share_level(&mut self, of: &CardView) {
+        self.inner.share_level(&of.inner);
+    }
+
+    /// The settings of the kernels for samples `from` to `to` of a part of the picture.
+    #[expect(clippy::too_many_arguments, reason = "plain numbers are the cheapest way across")]
+    pub fn settings(
+        &self,
+        scene: &CardScene,
+        seed: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        from: u32,
+        to: u32,
+        paths: u32,
+        cache: bool,
+        clean: f32,
+    ) -> Vec<u32> {
+        self.inner.settings(&scene.inner, seed, &Part { x, y, width, height, from, to, paths, cache, clean }).to_vec()
+    }
+
+    /// The numbers to develop with, from every `step`-th pixel as the card measured them.
+    pub fn grade(&self, measured: &[f32], step: u32) -> Vec<f32> {
+        self.inner.grade(measured, step)
+    }
+
+    /// Learn how bright the scene is from the light of a small trial picture.
+    #[wasm_bindgen(js_name = setLevel)]
+    pub fn set_level(&mut self, light: &[f32]) {
+        self.inner.set_level(light);
+    }
+}

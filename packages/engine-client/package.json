@@ -12,7 +12,8 @@
   },
   "imports": {
     "#wasm": "./wasm/bidcad_wasm.js",
-    "#wasm-render": "./wasm/bidcad_wasm_render.js"
+    "#wasm-render": "./wasm/bidcad_wasm_render.js",
+    "#wasm-trace": "./wasm/bidcad_wasm_trace.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

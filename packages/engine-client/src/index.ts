@@ -1,7 +1,18 @@
 // The main thread's only door to the engine: the worker client, its errors, the journal and the
 // browser fonts. Protocol types come from @bidcad/protocol (generated from Rust).
+
 export type * from "@bidcad/protocol";
 export { EXT_METHODS, PROTOCOL_VERSION, RESULT_KINDS } from "@bidcad/protocol";
+export { type PictureJob, type PictureOptions, type RenderDevice, renderPicture } from "./card/render.ts";
+export {
+  CardCancelled,
+  type CardPicture,
+  CardRefused,
+  CardStage,
+  type CardStageOptions,
+  type CardTask,
+  CardUnavailable,
+} from "./card/stage.ts";
 export {
   type CallArgs,
   type CallOptions,

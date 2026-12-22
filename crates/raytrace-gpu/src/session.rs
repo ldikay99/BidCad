@@ -1,0 +1,194 @@
+//! A scene on the card and the pictures made of it: everything a driver of the card asks for.
+
+use bidcad_geom::{Mat4, Vec3};
+use bidcad_raytrace::{Options, active_camera, exterior_camera, interior_camera, look_at, scene_from_bytes};
+use bidcad_scene::pattern::det;
+use bidcad_scene::{Scene, SceneCamera};
+
+use crate::grade::{Grading, grade};
+use crate::math::v3;
+use crate::pack::{CELL_ROWS, Limits, Pack, Part, SETTINGS};
+use crate::view::Lens;
+
+/// Most pixels along one side of a picture.
+pub const MAX_SIDE: u32 = 16_384;
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("the scene could not be read: {0}")]
+    Scene(#[from] bidcad_raytrace::Error),
+    #[error("{0}")]
+    Pack(#[from] crate::pack::Error),
+    #[error("the image must be between 1 and {MAX_SIDE} pixels on each side")]
+    Size,
+    #[error("a camera takes twelve numbers")]
+    Pose,
+}
+
+pub struct Session {
+    scene: Scene,
+    pack: Pack,
+}
+
+impl Session {
+    pub fn new(scene: &[u8]) -> Result<Session, Error> {
+        let scene = scene_from_bytes(scene)?;
+        let pack = Pack::new(&scene, &Options::from_scene(&scene))?;
+        Ok(Session { scene, pack })
+    }
+
+    /// Cells to look around in, the row of the table where they go, the rows of each, triangles.
+    pub fn counts(&self) -> [u32; 4] {
+        [self.pack.cells, self.pack.cells_at, CELL_ROWS as u32, self.pack.tris.len() as u32]
+    }
+
+    /// The bytes of a buffer, which is forgotten here: 0 table, 1 nodes, 2 triangles, 3 skins.
+    pub fn take_buffer(&mut self, which: u32) -> Vec<u8> {
+        let words = |w: &mut dyn Iterator<Item = u32>| w.flat_map(u32::to_le_bytes).collect();
+        let p = &mut self.pack;
+        match which {
+            0 => words(&mut std::mem::take(&mut p.table).into_iter().flatten().map(f32::to_bits)),
+            1 => words(&mut std::mem::take(&mut p.nodes).into_iter().flatten()),
+            2 => words(&mut std::mem::take(&mut p.tris).into_iter().flatten()),
+            3 => words(&mut std::mem::take(&mut p.skins).into_iter().flatten()),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn cameras(&self) -> Vec<String> {
+        self.scene.cameras.iter().map(|c| c.name.clone()).collect()
+    }
+}
+
+/// One picture of a scene.
+pub struct View {
+    camera: SceneCamera,
+    lens: Lens,
+    size: (u32, u32),
+    limits: Limits,
+    indoors: bool,
+    fixed: bool,
+    /// Correction in stops of the scene and factor of the camera, together.
+    exposure: f32,
+}
+
+impl View {
+    /// `camera`: 0 the active one, 1 from outside, 2 inside a room, from 3 on those of the scene.
+    pub fn new(s: &Session, camera: u32, width: u32, height: u32, fixed: bool) -> Result<View, Error> {
+        let aspect = f64::from(width.max(1)) / f64::from(height.max(1));
+        let wanted = match camera {
+            0 => None,
+            1 => Some(exterior_camera(&s.scene, aspect)),
+            2 => interior_camera(&s.scene),
+            n => s.scene.cameras.get(n as usize - 3).cloned(),
+        };
+        View::with(s, wanted, width, height, fixed)
+    }
+
+    /// From anywhere: where the camera stands, what it looks at, what is up (three numbers each, in
+    /// metres), the horizontal field of view in radians, the width of a parallel projection (0 for
+    /// none) and the factor of its exposure.
+    pub fn look(s: &Session, pose: &[f64], width: u32, height: u32, fixed: bool) -> Result<View, Error> {
+        let &[ex, ey, ez, tx, ty, tz, ux, uy, uz, fov, ortho, exposure] = pose else { return Err(Error::Pose) };
+        let eye = Vec3::new(ex, ey, ez);
+        let mut c = look_at("", eye, Vec3::new(tx, ty, tz), fov);
+        let m = &c.transform.m;
+        let back = Vec3::new(m[0][2], m[1][2], m[2][2]);
+        let right = Vec3::new(ux, uy, uz).cross(back);
+        let long = right.dot(right).sqrt();
+        // Up along the view says nothing: what `look_at` found stays.
+        if long > 1e-9 && long.is_finite() {
+            let r = right * (1.0 / long);
+            let up = back.cross(r);
+            c.transform = Mat4 { m: [[r.x, up.x, back.x, eye.x], [r.y, up.y, back.y, eye.y], [r.z, up.z, back.z, eye.z], [0.0, 0.0, 0.0, 1.0]] };
+        }
+        c.ortho = ortho;
+        c.exposure = exposure;
+        View::with(s, Some(c), width, height, fixed)
+    }
+
+    fn with(s: &Session, wanted: Option<SceneCamera>, width: u32, height: u32, fixed: bool) -> Result<View, Error> {
+        if width == 0 || height == 0 || width.max(height) > MAX_SIDE {
+            return Err(Error::Size);
+        }
+        let aspect = f64::from(width) / f64::from(height);
+        let camera = wanted.unwrap_or_else(|| active_camera(&s.scene, aspect));
+        // A camera squashed flat or beyond reach shows nothing: use an automatic one.
+        let first = s.pack.lens(&camera, width, height).map(|l| (l, camera));
+        let (lens, camera) = match first {
+            Ok(x) => x,
+            Err(_) => {
+                let c = exterior_camera(&s.scene, aspect);
+                (s.pack.lens(&c, width, height)?, c)
+            }
+        };
+        let stops = s.scene.settings.exposure;
+        let stops = if stops.is_finite() { stops.clamp(-20.0, 20.0) as f32 } else { 0.0 };
+        let factor = if camera.exposure.is_finite() && camera.exposure > 0.0 { camera.exposure.clamp(1e-6, 1e6) as f32 } else { 1.0 };
+        Ok(View {
+            indoors: s.pack.indoors(&camera),
+            camera,
+            lens,
+            size: (width, height),
+            limits: Limits::NONE,
+            fixed,
+            exposure: det::exp(stops * std::f32::consts::LN_2) * factor,
+        })
+    }
+
+    pub fn camera(&self) -> &SceneCamera {
+        &self.camera
+    }
+
+    /// The settings block of the kernels for a part of the picture.
+    pub fn settings(&self, s: &Session, seed: u32, part: &Part) -> [u32; SETTINGS] {
+        let mut out = s.pack.settings(&self.lens, self.size, seed, Options::default().max_bounces, &self.limits, part);
+        // What is outside matters to those inside.
+        out[15] = f32::from(u8::from(self.indoors)).to_bits();
+        out
+    }
+
+    /// The numbers to develop the picture with, from every `step`-th pixel of it as the card
+    /// measured them.
+    pub fn grade(&self, measured: &[f32], step: u32) -> Vec<f32> {
+        let o = Options::default();
+        let g = Grading {
+            white: o.white_balance,
+            even: o.even_light,
+            indoors: self.indoors,
+            fixed: self.fixed,
+            exposure: self.exposure,
+            level: self.limits.unit,
+        };
+        grade(measured, self.size.0, step, &g)
+    }
+
+    /// What light is counted in: a view of the same scene may share it, so that what was
+    /// remembered of the light stays right.
+    pub fn share_level(&mut self, of: &View) {
+        self.limits = of.limits;
+    }
+
+    /// Learn how bright the scene is from the light of a small trial picture, four numbers a
+    /// pixel as `shaders/flow.wgsl` leaves them: single paths may then not exceed it by orders of
+    /// magnitude.
+    pub fn set_level(&mut self, light: &[f32]) {
+        let (mut mean, mut log, mut count) = (0f64, 0f64, 0f64);
+        for p in light.as_chunks::<4>().0 {
+            let l = v3(p[0], p[1], p[2]).lum();
+            if l > 0.0 && l.is_finite() {
+                mean += f64::from(l.min(50.0));
+                log += f64::from(det::ln(l));
+                count += 1.0;
+            }
+        }
+        if count == 0.0 {
+            return;
+        }
+        let middle = det::exp((log / count) as f32);
+        let level = (0.5 * middle + 0.5 * (mean / count) as f32).clamp(1e-6, 1e6);
+        // A power of two, so that dividing by it is exact.
+        let unit = f32::from_bits(level.to_bits() & 0x7f80_0000).max(1e-6);
+        self.limits = Limits { unit, direct: 80.0 * level, bounced: 14.0 * level, level };
+    }
+}

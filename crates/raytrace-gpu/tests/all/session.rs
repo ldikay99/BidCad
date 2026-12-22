@@ -1,0 +1,94 @@
+//! Scenes on their way to the card.
+
+use bidcad_doc::{LightKind, Material3d, Pattern3d};
+use bidcad_raytrace::{exterior_camera, scene_to_bytes};
+use bidcad_raytrace_gpu::{Error, MAX_SIDE, Part, SETTINGS, Session, View};
+use bidcad_scene::Scene;
+
+use crate::util::*;
+
+fn furnished() -> Scene {
+    let mut b = Build::default();
+    let wood = b.material(Material3d { name: "wood".into(), pattern: Pattern3d::WoodPlanks, ..Material3d::default() });
+    let glow = b.material(Material3d { name: "lamp".into(), emission: [3.0; 3], ..Material3d::default() });
+    b.cuboid(v(0.0, 0.0, 0.0), v(4.0, 3.0, 0.1), wood);
+    b.cuboid(v(1.0, 1.0, 2.0), v(1.2, 1.2, 2.1), glow);
+    b.light(LightKind::Spot, shift(2.0, 1.0, 3.0), 12.0, [0.1, 0.2]).blend = 0.3;
+    b.light(LightKind::Point, shift(1.0, 2.0, 2.0), 5.0, [0.1, 0.1]);
+    b.scene.cameras.push(exterior_camera(&b.scene, 1.5));
+    b.scene
+}
+
+fn part() -> Part {
+    Part { width: 8, height: 8, to: 4, paths: 1024, cache: true, ..Part::default() }
+}
+
+#[test]
+fn a_scene_becomes_buffers() {
+    let mut s = Session::new(&scene_to_bytes(&furnished())).unwrap();
+    let [cells, at, rows, tris] = s.counts();
+    assert_eq!(tris, 24);
+    assert!(cells > 0 && rows > 0);
+    let sizes = [0, 1, 2, 3].map(|i| s.take_buffer(i).len());
+    // The cells are in the table; a triangle has three rows of 16 bytes in each of its two buffers.
+    assert!(sizes[0] >= (at + cells * rows) as usize * 16, "{sizes:?}");
+    assert!(sizes[1] >= 64 && sizes[1] % 64 == 0);
+    assert_eq!(sizes[2..], [24 * 48, 24 * 48]);
+    assert_eq!(s.take_buffer(2).len(), 0);
+    assert_eq!(s.take_buffer(9).len(), 0);
+    assert_eq!(s.cameras().len(), 1);
+}
+
+#[test]
+fn settings_tell_the_picture() {
+    let s = Session::new(&scene_to_bytes(&furnished())).unwrap();
+    let a = View::new(&s, 3, 64, 48, true).unwrap();
+    let set = a.settings(&s, 7, &part());
+    assert_eq!(set.len(), SETTINGS);
+    assert_eq!(set[16..19], [64, 48, 7]);
+    assert_eq!(set[20..24], [0, 0, 8, 8]);
+    assert_eq!(set[24..28], [0, 4, 1024, 1]);
+    // The same camera, told by numbers.
+    let c = a.camera();
+    let m = &c.transform.m;
+    let eye = [m[0][3], m[1][3], m[2][3]];
+    let to = [0, 1, 2].map(|k| eye[k] - m[k][2]);
+    let pose = [eye[0], eye[1], eye[2], to[0], to[1], to[2], 0.0, 0.0, 1.0, c.fov, c.ortho, c.exposure];
+    let b = View::look(&s, &pose, 64, 48, true).unwrap().settings(&s, 7, &part());
+    for (i, (a, b)) in set.iter().zip(&b).take(15).enumerate() {
+        let (a, b) = (f32::from_bits(*a), f32::from_bits(*b));
+        assert!((a - b).abs() <= 1e-4 * (1.0 + a.abs()), "{i}: {a} {b}");
+    }
+}
+
+#[test]
+fn hostile_input_is_an_error_or_a_picture() {
+    let good = scene_to_bytes(&furnished());
+    assert!(matches!(Session::new(&good[..good.len() / 2]), Err(Error::Scene(_))));
+    assert!(Session::new(&[]).is_err());
+    let s = Session::new(&good).unwrap();
+    for (w, h) in [(0, 4), (4, 0), (MAX_SIDE + 1, 4), (u32::MAX, u32::MAX)] {
+        assert!(matches!(View::new(&s, 0, w, h, true), Err(Error::Size)));
+    }
+    // A camera that is not there is the active one.
+    assert!(View::new(&s, u32::MAX, 8, 8, true).is_ok());
+    assert!(matches!(View::look(&s, &[1.0; 5], 8, 8, true), Err(Error::Pose)));
+    for x in [f64::NAN, f64::INFINITY, 0.0, 1e300, -1.0] {
+        let Ok(mut v) = View::look(&s, &[x; 12], 8, 8, false) else { continue };
+        v.set_level(&[f32::NAN, 1.0, f32::INFINITY, 2.0, 1.0]);
+        assert!(v.settings(&s, 0, &part())[..12].iter().all(|w| f32::from_bits(*w).is_finite()), "{x}");
+        assert!(v.grade(&[x as f32; 64], 1)[..12].iter().all(|w| w.is_finite()), "{x}");
+    }
+    let mut h = 3u32;
+    for i in 0..400 {
+        let mut b = good.clone();
+        h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let at = (h >> 8) as usize % b.len();
+        b[at] = if i % 3 == 0 { 0xff } else { b[at] ^ (1 << (h & 7)) };
+        if let Ok(mut s) = Session::new(&b) {
+            let _ = View::new(&s, i % 5, 8, 8, true).map(|v| v.settings(&s, 0, &part()));
+            let _ = s.take_buffer(0);
+        }
+    }
+    assert!(Session::new(&scene_to_bytes(&Scene::default())).is_ok());
+}
