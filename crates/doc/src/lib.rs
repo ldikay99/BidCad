@@ -13,6 +13,7 @@ mod extents;
 mod gdt;
 mod header;
 pub mod library;
+mod model3d;
 mod pagesetup;
 mod plotstyle;
 pub mod plotstyle_file;
@@ -32,6 +33,7 @@ pub use entity::*;
 pub use extents::{MAX_BLOCK_DEPTH, entity_bounds};
 pub use gdt::*;
 pub use header::{HVal, Header};
+pub use model3d::*;
 pub use pagesetup::*;
 pub use plotstyle::*;
 pub use plotter::*;
@@ -148,6 +150,10 @@ pub struct Drawing {
     pub parametric: Parametric,
     /// The annotation scale list (SCALELISTEDIT).
     pub scales: Vec<AnnoScale>,
+    /// Materials of the 3D model (ADR-0007); they shadow the built-in library by name.
+    pub materials3d: Vec<Material3d>,
+    /// Sun, sky, camera and render settings of the 3D model.
+    pub scene3d: Scene3d,
     /// Next free handle.
     pub handseed: u64,
     /// Objects hidden for this session by ISOLATEOBJECTS / HIDEOBJECTS. Never written to a file:
@@ -217,6 +223,8 @@ impl Drawing {
             constraints: Vec::new(),
             parametric: Parametric::default(),
             scales: imperial_scales(),
+            materials3d: Vec::new(),
+            scene3d: Scene3d::default(),
             handseed: 0x100,
             hidden_objects: BTreeSet::new(),
             read_notes: Vec::new(),

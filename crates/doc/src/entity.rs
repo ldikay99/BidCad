@@ -1005,6 +1005,8 @@ pub enum EntityKind {
     Wipeout(Wipeout),
     Table(Table),
     Tolerance(crate::Tolerance),
+    /// A 3D object (ADR-0007).
+    Model3d(Box<crate::Model3d>),
     Unknown(Unknown),
 }
 
@@ -1059,6 +1061,7 @@ impl EntityKind {
             EntityKind::Wipeout(_) => "Wipeout",
             EntityKind::Table(_) => "Table",
             EntityKind::Tolerance(_) => "Tolerance",
+            EntityKind::Model3d(m) => m.shape.type_name(),
             EntityKind::Unknown(_) => "Proxy",
         }
     }
@@ -1094,6 +1097,7 @@ impl EntityKind {
             EntityKind::Wipeout(_) => "WIPEOUT",
             EntityKind::Table(_) => "ACAD_TABLE",
             EntityKind::Tolerance(_) => "TOLERANCE",
+            EntityKind::Model3d(_) => "MESH",
             EntityKind::Unknown(u) => u.dxf_type.as_str(),
         }
     }
@@ -1171,6 +1175,7 @@ impl EntityKind {
             EntityKind::Image(i) => vec![Prim::Point(i.insert.xy())],
             EntityKind::Table(t) => vec![Prim::Point(t.insert.xy())],
             EntityKind::Tolerance(t) => vec![Prim::Point(t.insert.xy())],
+            EntityKind::Model3d(m) => model3d_prims(m),
             EntityKind::Unknown(_) => Vec::new(),
         }
     }
@@ -1378,6 +1383,7 @@ impl EntityKind {
                 let a = if mirror { t.rotation() } else { t.rotation() + rot };
                 t.dir = Vec2::from_angle(bidcad_geom::norm_angle(a)).to3(0.0);
             }
+            EntityKind::Model3d(o) => o.transform(m),
             EntityKind::Unknown(_) => {}
         }
     }
@@ -1450,9 +1456,30 @@ impl EntityKind {
             EntityKind::Wipeout(w) => w.boundary.clone(),
             EntityKind::Table(t) => vec![t.insert.xy()],
             EntityKind::Tolerance(t) => vec![t.insert.xy()],
+            EntityKind::Model3d(m) => vec![m.origin().xy()],
             EntityKind::Unknown(_) => Vec::new(),
         }
     }
+}
+
+/// The plan outline of a 3D object in WCS, or its insertion point when it has none.
+fn model3d_prims(m: &crate::Model3d) -> Vec<Prim> {
+    let at = |p: Vec2| m.placement.apply(p.to3(0.0)).xy();
+    let mirror = (m.placement.m[0][0] * m.placement.m[1][1] - m.placement.m[0][1] * m.placement.m[1][0]) < 0.0;
+    let mut out: Vec<Prim> = Vec::new();
+    for (mut vertices, closed) in m.shape.plan_outline() {
+        for v in &mut vertices {
+            v.p = at(v.p);
+            if mirror {
+                v.bulge = -v.bulge;
+            }
+        }
+        out.extend(Polyline { vertices, closed }.segments().into_iter().map(Prim::Seg));
+    }
+    if out.is_empty() {
+        out.push(Prim::Point(m.origin().xy()));
+    }
+    out
 }
 
 fn transform_text(t: &mut Text, m: &Mat3, s: f64, rot: f64, mirror: bool) {

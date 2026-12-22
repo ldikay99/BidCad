@@ -238,6 +238,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bidcad-mesh"
+version = "0.1.0"
+dependencies = [
+ "bidcad-geom",
+ "thiserror",
+]
+
+[[package]]
 name = "bidcad-protocol"
 version = "0.1.0"
 dependencies = [
@@ -245,6 +253,17 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "bidcad-raytrace"
+version = "0.1.0"
+dependencies = [
+ "bidcad-doc",
+ "bidcad-geom",
+ "bidcad-scene",
+ "rayon",
+ "thiserror",
 ]
 
 [[package]]
@@ -275,6 +294,18 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "wgpu",
+]
+
+[[package]]
+name = "bidcad-scene"
+version = "0.1.0"
+dependencies = [
+ "bidcad-color",
+ "bidcad-doc",
+ "bidcad-geom",
+ "bidcad-mesh",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

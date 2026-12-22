@@ -1369,6 +1369,8 @@ pub(crate) fn flatten_kind(k: &mut EntityKind) {
             z(&mut t.insert);
             t.dir.z = 0.0;
         }
+        // FLATTEN brings a 3D object down to the plan; its own height is its shape.
+        EntityKind::Model3d(m) => m.placement.m[2][3] = 0.0,
         EntityKind::Spline(_) | EntityKind::Viewport(_) | EntityKind::Wipeout(_) | EntityKind::Unknown(_) => {}
     }
 }

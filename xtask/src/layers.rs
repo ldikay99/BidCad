@@ -36,18 +36,22 @@ impl Class {
 /// The layering table. Names are package names without the `bidcad-` prefix.
 pub const TABLE: &[(&str, Class)] = &[
     ("geom", Class::Layer(0)),
+    ("mesh", Class::Layer(0)),
     ("dxf", Class::Standalone),
     ("color", Class::Layer(1)),
     ("doc", Class::Layer(1)),
     ("fonts", Class::Layer(2)),
     ("render", Class::Layer(2)),
     ("constraints", Class::Layer(2)),
+    ("scene", Class::Layer(2)),
+    ("raytrace", Class::Layer(3)),
     ("dwg", Class::Layer(3)),
     ("io", Class::Layer(3)),
     ("engine", Class::Layer(4)),
     ("protocol", Class::Layer(5)),
     ("render-gpu", Class::Layer(5)),
     ("wasm", Class::Layer(6)),
+    ("wasm-render", Class::Layer(6)),
     ("mcp", Class::Layer(6)),
     ("server-core", Class::Layer(6)),
     ("testkit", Class::Testkit),
@@ -58,7 +62,7 @@ pub const TABLE: &[(&str, Class)] = &[
 ];
 
 /// Explicit orderings *within* a layer (earlier may be used by later).
-pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["color", "doc"], &["fonts", "render"], &["dwg", "io"]];
+pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["geom", "mesh"], &["color", "doc"], &["fonts", "render"], &["dwg", "io"]];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
     let (from, to) = (short_name(from), short_name(to));
@@ -94,7 +98,7 @@ pub const RESTRICTED: &[Restricted] = &[
         min_layer: None,
         // The wasm facade, and the browser renderer (L5), which draws through wgpu or, without a GPU context
         // in the worker, through the canvas 2D API (plan.md §4.1: nothing below L5 uses browser bindings).
-        only: &["wasm", "render-gpu"],
+        only: &["wasm", "wasm-render", "render-gpu"],
     },
     Restricted {
         what: "server runtime",

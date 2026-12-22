@@ -2,4 +2,5 @@
 
 mod extents_range;
 mod lin_pat_parse;
+mod model3d;
 mod sub_segment_alias;

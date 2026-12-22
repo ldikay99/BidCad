@@ -207,6 +207,9 @@ fn same_context_but_layers(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         constraints: _,
         parametric: _,
         scales,
+        // Materials and sun only matter in the 3D view and renders.
+        materials3d: _,
+        scene3d: _,
         handseed: _,
         hidden_objects,
         read_notes: _,

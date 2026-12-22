@@ -24,6 +24,9 @@ bidcad-engine = { path = "crates/engine" }
 bidcad-mcp = { path = "crates/mcp" }
 bidcad-protocol = { path = "crates/protocol" }
 bidcad-render-gpu = { path = "crates/render-gpu" }
+bidcad-mesh = { path = "crates/mesh" }
+bidcad-scene = { path = "crates/scene" }
+bidcad-raytrace = { path = "crates/raytrace" }
 
 # foundation
 thiserror = "2.0.21"

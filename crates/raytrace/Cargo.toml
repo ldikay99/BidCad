@@ -1,0 +1,21 @@
+[package]
+name = "bidcad-raytrace"
+description = "BidCad path tracer: photographic renders of a scene on the CPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-scene = { workspace = true }
+thiserror = { workspace = true }
+
+# Renders on all allowed cores (the web module renders tiles in several workers instead).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = { workspace = true }

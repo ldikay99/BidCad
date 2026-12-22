@@ -1,0 +1,51 @@
+# ADR-0007: The 3D engine
+
+- **Status:** Accepted
+- **Date:** 2026-12-22
+- **Related:** [plan.md](../../plan.md) Phase 11 · REGLAS R-45 · [ADR-0001](0001-technology-stack.md) · [ADR-0002](0002-engine-worker-and-offscreen-canvas.md)
+
+## Context
+
+- The owner asked for everything needed to go from a floor plan to its 3D render inside BidCad, with fast export to Blender and a way for any AI to build the whole model (R-45).
+- Before this record BidCad stored elevation, thickness, 3DFACE and 3D polylines, and drew everything in plan. The first complete house set needed a separate hand-written scene script: walls with openings, floors, furniture, pipes, ducts, lights, materials and cameras, all repeated by hand from the plan's coordinates.
+- Copyleft kernels are excluded by the dependency policy ([ADR-0003](0003-rebrand-and-dependency-policy.md)), and native kernels do not fit a wasm engine of about 5 MB.
+
+## Decision
+
+1. **Own mesh kernel, parametric definitions.** A drawing stores definitions (`doc::Model3d` with `doc::Shape3d`: solids, booleans, walls with openings, slabs, roofs, stairs, pipes and ducts, library components, lights, cameras), never the triangles it can compute. Definitions stay editable, small and readable by an AI. No B-rep: curved faces are triangulated within a tolerance.
+2. **One scene, many consumers.** `scene::build` turns a drawing into a `Scene` (metres, +Z up). The 3D view, the path tracer, hidden-line drawings and every exporter read only that.
+3. **Crates.**
+
+| Crate | Layer | Role |
+|---|---|---|
+| `bidcad-mesh` | L0 (after geom) | outlines to solids, booleans, sections, feature edges, normals, UVs, volumes |
+| `bidcad-doc` (`model3d`) | L1 | definitions, materials, sun and render settings |
+| `bidcad-scene` | L2 | evaluation, material library, component library, plan recognition, hidden-line views |
+| `bidcad-raytrace` | L3 | path tracer |
+| `bidcad-io` | L3 | GLB, OBJ, STL and Blender script writers, GLB/OBJ/STL readers, DXF persistence |
+| `bidcad-engine` (`cmd/model3d`) | L4 | commands |
+| `bidcad-render-gpu` (`view3d`) | L5 | interactive 3D view |
+| `bidcad-wasm-render` | L6 | separate module with the path tracer, loaded when the user renders |
+
+4. **DXF.** A 3D object is written as a standard `MESH` entity (evaluated triangles, so other programs show it) with its definition as JSON in `BIDCAD` xdata. BidCad reads the definition back and ignores the triangles; a `MESH`, polyface or 3D face from another program opens as a mesh.
+5. **Blender.** GLB carries meshes, hierarchy, materials with baked textures, lights and cameras. A companion Python script imports it, sets sun, sky, camera and render settings, and can render without opening a window.
+6. **From plan to model.** `model3d.fromPlan` recognises walls, openings, rooms and furniture blocks of a 2D plan, reports what it did not understand, and creates ordinary 3D objects.
+7. **For an AI.** `model3d.apply` takes one JSON document (levels, walls, rooms, components, services, lights, cameras) and creates or updates the whole model in one undoable step, with every problem reported by path. The schema and the component catalogue are themselves queries, and a render returns an image, so an AI can look at its own work.
+
+## Alternatives considered
+
+- **A permissive B-rep kernel.** Exact curved faces and exact STEP export, but immature booleans, a much larger wasm module and slower evaluation. Buildings do not need it. It can be added later as another `Shape3d` evaluator.
+- **Storing triangles.** Simpler, but walls and doors would stop being editable and drawings would grow by orders of magnitude.
+- **Rendering only in Blender.** Rejected: the owner asked for the render inside BidCad. The export stays for users who want to go further.
+
+## Consequences
+
+- A new `EntityKind::Model3d` touches every exhaustive match over entities.
+- The engine module grows by the evaluator and the 3D view; the path tracer stays out of it.
+- Curves are approximate in volumes and STL, within the display tolerance.
+
+## Verification
+
+- A furnished house goes from a DXF plan to a finished render and a Blender file through commands only, in the CLI and in the browser.
+- Boolean results are closed, and their volumes match the analytic values within tolerance (property tests).
+- DXF and GLB round trips keep definitions, materials, transforms, lights and cameras.

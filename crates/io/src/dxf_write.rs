@@ -1236,6 +1236,8 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                 w.p2(14, Vec2::new((q.x - o.x) / sx - 0.5, 0.5 - (q.y - o.y) / sy));
             }
         }
+        // Written by the 3D exporter (ADR-0007, decision 4).
+        EntityKind::Model3d(_) => {}
         EntityKind::Tolerance(t) => {
             w.s(0, "TOLERANCE");
             common(w, e, owner, paper, "AcDbFcf");

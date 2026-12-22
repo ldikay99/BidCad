@@ -12,6 +12,7 @@ Each record captures one architectural decision: the context, the decision, the 
 | [0004](0004-collaboration-model.md) | Collaboration model | Accepted | 2026-10-22 |
 | [0005](0005-crash-containment.md) | Crash containment and the wasm panic strategy | Accepted (re-evaluated on toolchain bumps and by P2.4) | 2026-10-22 |
 | [0006](0006-local-runtime-and-ports.md) | Local runtime, services and ports | Accepted | 2026-10-22 |
+| [0007](0007-3d-engine.md) | The 3D engine | Accepted | 2026-12-22 |
 
 ## Writing a record
 

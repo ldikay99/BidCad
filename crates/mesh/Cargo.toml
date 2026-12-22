@@ -1,0 +1,15 @@
+[package]
+name = "bidcad-mesh"
+description = "BidCad triangle mesh kernel: solids, booleans, sections, shading data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+thiserror = { workspace = true }

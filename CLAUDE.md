@@ -18,7 +18,7 @@ BidCad is a complete, production-grade web CAD application that replaces industr
 - **Clean-room:** no vendor icons, fonts, hatch patterns, linetypes, templates, help text or screenshots; never read or copy GPL/LGPL/AGPL CAD code.
 - **Never crash:** no `unwrap/expect/panic!/unreachable!/todo!/unimplemented!/unsafe` in production Rust; hostile-input discipline; every crash fix ships with a regression test.
 - **Everything is a command:** UI calls engine commands; it never re-implements CAD behaviour. Programmatic calls never open dialogs.
-- **Specialist agents run only scoped tests** (`scripts/test-scope.sh`). **Only the orchestrator** merges, runs `scripts/gate.sh`, commits, pushes, and edits `BITACORA.md` / `TAREAS.md` / `REGLAS.md` — and only when no agent is modifying the main working tree.
+- **Specialist agents run only scoped tests** (`scripts/test-scope.sh`): the unit tests and the tests affected by what they touch, never a complete suite (R-44, hard rule). **Only the orchestrator** merges, runs `scripts/gate.sh`, commits, pushes, and edits `BITACORA.md` / `TAREAS.md` / `REGLAS.md` — and only when no agent is modifying the main working tree.
 - **Clean up after yourself:** temp files, processes (no zombies/orphans), private `CARGO_TARGET_DIR`, labelled Docker resources (`com.bidcad.project=bidcad`), stale caches. Run `scripts/cleanup.sh --check` before reporting.
 - **No time or hour estimates** anywhere.
 

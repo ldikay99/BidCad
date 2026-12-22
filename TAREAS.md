@@ -5,7 +5,7 @@
 > The agent named on each task defines the model (plan.md §8.1): haiku = research/mechanical · sonnet = standard · opus = complex.
 
 ## Current focus
-Phase Q — Owner priority: usability, QA-1 fixes and responsive layout (resumed 2026-11-03 after the owner's pause of 2026-10-22). Then Phase 6 output (print/export), then Phases 3–5 leftovers, then Phases 7–12 in order.
+Phase 11 — 3D engine (owner request 2026-12-22, R-45), then the remaining Phase Q and Phase 9 gaps.
 
 ---
 
@@ -153,10 +153,20 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [ ] P10.5 Sheet sets, project packaging, data extraction — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet)
 - [ ] P10.6 LISP depth + DCL dialogs in React — `rust-core-engineer` (opus) + `frontend-engineer` (sonnet)
 
-## Phase 11 — 3D
-- [ ] P11.1 3D kernel ADR — `software-architect` (opus)
-- [ ] P11.2 3D viewing and visual styles — `gpu-renderer-engineer` (opus)
-- [ ] P11.3 Solids/surfaces/meshes commands — `cad-geometry-engineer` (opus)
+## Phase 11 — 3D engine (expanded 2026-12-22, R-45, ADR-0007)
+Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender file, and a whole model an AI can create in one call.
+- [~] P11.1 3D engine ADR and shared types: `docs/adr/0007-3d-engine.md`, `doc::Model3d`, crates `mesh`, `scene`, `raytrace` — orchestrator
+- [~] P11.2 Mesh kernel: outlines, primitives, extrude/revolve/sweep/loft, booleans, sections, feature edges, normals, UVs, volumes — `cad-geometry-engineer` (opus)
+- [ ] P11.3 Scene evaluation: walls with doors and windows, slabs, roofs, stairs, pipes, ducts, blocks, thickness; materials library; 2D view from the 3D model (hidden lines) — `cad-geometry-engineer` (opus)
+- [ ] P11.4 Component library: parametric furniture, kitchen, bathroom, appliances, lamps, outdoor, plants, services equipment — `cad-geometry-engineer` (opus)
+- [~] P11.5 Path tracer: photographic renders in the CLI and in a lazily loaded browser module — `gpu-renderer-engineer` (opus)
+- [~] P11.6 Interchange: GLB, OBJ, STL, Blender script and headless render; GLB/OBJ/STL import; 3D objects in DXF — `file-formats-engineer` (opus)
+- [ ] P11.7 Engine commands: solids, building objects, materials, lights, cameras, sun, sections, schedules; 2D commands on 3D objects — `rust-core-engineer` (opus)
+- [ ] P11.8 Plan to model: recognise walls, openings, rooms and furniture of a 2D plan — `cad-geometry-engineer` (opus)
+- [ ] P11.9 One-document model for AI (`model3d.apply`), schema and catalogue queries, MCP and CLI tools, render as image — `mcp-engineer` (sonnet)
+- [ ] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus)
+- [ ] P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs — `frontend-engineer` (sonnet)
+- [ ] P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed — orchestrator + owning agents
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)

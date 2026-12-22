@@ -482,10 +482,20 @@ Goal: drawings, versions, conversion and plotting served by a reusable Rust back
 - P10.5 Sheet sets, eTransmit-like project packaging, data extraction. — `backend-engineer` + `frontend-engineer`
 - P10.6 LISP depth (file functions over the virtual FS, DCL dialogs rendered in React). — `rust-core-engineer` + `frontend-engineer`
 
-### Phase 11 — 3D
-- P11.1 3D kernel decision ADR (own B-rep vs. permissive-licence kernel; never GPL). — `software-architect`
-- P11.2 3D viewing (orbit, visual styles, perspective), 3D entities display. — `gpu-renderer-engineer`
-- P11.3 Solids/surfaces/meshes modelling commands. — `cad-geometry-engineer`
+### Phase 11 — 3D engine (expanded 2026-12-22, REGLAS R-45, ADR-0007)
+Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender file, and a whole model an AI can create in one call.
+- P11.1 3D engine ADR and shared types: `docs/adr/0007-3d-engine.md`, `doc::Model3d`, crates `mesh`, `scene`, `raytrace`. — orchestrator
+- P11.2 Mesh kernel: outlines, primitives, extrude/revolve/sweep/loft, booleans, sections, feature edges, normals, UVs, volumes. — `cad-geometry-engineer` (opus)
+- P11.3 Scene evaluation: walls with doors and windows, slabs, roofs, stairs, pipes, ducts, blocks, thickness; materials library; 2D view from the 3D model (hidden lines). — `cad-geometry-engineer` (opus)
+- P11.4 Component library: parametric furniture, kitchen, bathroom, appliances, lamps, outdoor, plants, services equipment. — `cad-geometry-engineer` (opus)
+- P11.5 Path tracer: photographic renders in the CLI and in a lazily loaded browser module. — `gpu-renderer-engineer` (opus)
+- P11.6 Interchange: GLB, OBJ, STL, Blender script and headless render; GLB/OBJ/STL import; 3D objects in DXF. — `file-formats-engineer` (opus)
+- P11.7 Engine commands: solids, building objects, materials, lights, cameras, sun, sections, schedules; 2D commands on 3D objects. — `rust-core-engineer` (opus)
+- P11.8 Plan to model: recognise walls, openings, rooms and furniture of a 2D plan. — `cad-geometry-engineer` (opus)
+- P11.9 One-document model for AI (`model3d.apply`), schema and catalogue queries, MCP and CLI tools, render as image. — `mcp-engineer` (sonnet)
+- P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk. — `gpu-renderer-engineer` (opus)
+- P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs. — `frontend-engineer` (sonnet)
+- P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed. — orchestrator + owning agents
 
 ### Phase 12 — Hardening and release
 - P12.1 Performance budgets enforced in CI (bundle size, wasm size, open/render timings). — `performance-engineer`

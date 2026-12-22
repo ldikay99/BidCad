@@ -1,0 +1,19 @@
+[package]
+name = "bidcad-scene"
+description = "BidCad 3D scene: evaluates the drawing into meshes, materials, lights and cameras"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-geom = { workspace = true }
+bidcad-color = { workspace = true }
+bidcad-doc = { workspace = true }
+bidcad-mesh = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
