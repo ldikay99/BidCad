@@ -141,7 +141,7 @@ export class EngineSession {
     this.stop();
     this.#factory = factory;
     const generation = ++this.#generation;
-    this.store.setState({ status: "starting", startupPhase: "worker", failure: null });
+    this.store.setState({ status: "starting", startupPhase: "worker", failure: null, loading: null });
     let engine: EngineApi;
     try {
       engine = factory();
@@ -164,6 +164,10 @@ export class EngineSession {
       engine.onStartup((s) => this.store.setState({ startupPhase: s.phase })),
       engine.onDelta((d) => this.#onDelta(d)),
       engine.onCamera3d((camera) => this.camera.setState({ camera })),
+      // What the engine says replaces what was said for it.
+      engine.onLoading((loading) =>
+        this.store.setState(loading === null ? { loading } : { loading, waiting: null }),
+      ),
       engine.onCrash((e) => this.#onCrash(e)),
       engine.onRecovered((e) => this.#onRecovered(e)),
       engine.onDeliver((e) => this.callbacks.onDeliver?.(e)),
@@ -307,6 +311,7 @@ export class EngineSession {
     this.store.setState({
       status: restarting,
       failure: e.respawning ? null : e.message,
+      loading: null,
       // A respawned worker counts revisions from 1 again.
       revision: 0,
     });
@@ -515,7 +520,14 @@ export class EngineSession {
    * caller can show it inline (palettes). Waits for what was submitted before it, like the other actions.
    */
   runCommand(id: string, params: JsonValue = null): Promise<JsonValue> {
-    const run = async () => (await this.call("cmd.execute", { id, params })).value;
+    return this.together(async () => (await this.call("cmd.execute", { id, params })).value);
+  }
+
+  /**
+   * Runs `run` after what was submitted before it. Requests it sends without waiting for one another
+   * arrive together, so the engine draws nothing between them.
+   */
+  together<T>(run: () => Promise<T>): Promise<T> {
     const next = this.#queue.then(run, run);
     this.#queue = next.then(
       () => undefined,

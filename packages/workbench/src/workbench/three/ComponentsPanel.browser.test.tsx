@@ -46,11 +46,11 @@ describe("component library", () => {
     await within(panel).findByRole("textbox", { name: "Search components" });
     await userEvent.click(item(panel, "sofa.three") as HTMLElement);
     expect((within(panel).getByRole("textbox", { name: "Width (m)" }) as HTMLInputElement).value).toBe("2.1");
+    // A busy engine: the component is named without waiting, so that a quick click finds it.
+    engine.handle("cmd.start", () => new Promise(() => undefined));
     await userEvent.click(within(panel).getByRole("button", { name: "Place in the drawing" }));
-    await waitFor(() => {
-      const started = [...paramsOf(engine, "cmd.start"), ...paramsOf(engine, "cmd.line")];
-      expect(JSON.stringify(started)).toContain("component");
-    });
+    await waitFor(() => expect(paramsOf(engine, "cmd.line")).toEqual([{ text: "sofa.three" }]));
+    expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "component" }]);
   });
 
   it("shows loading and the engine's refusal", async () => {

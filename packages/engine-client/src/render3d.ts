@@ -13,6 +13,8 @@ export type RenderWorkerRequest =
   | { type: "finish"; denoise: boolean };
 
 export type RenderWorkerMessage =
+  /** The path tracer is there; reading the scene, which takes longer, comes next. */
+  | { type: "loaded" }
   | { type: "open"; width: number; height: number; jobs: Uint32Array }
   | { type: "refused"; message: string }
   | { type: "tile"; id: number; part: ArrayBuffer }
@@ -75,8 +77,13 @@ export type Render3dState =
 
 export interface Render3dProgress {
   state: Render3dState;
-  /** 0 to 1. */
+  /** 0 to 1: the tracing. */
   fraction: number;
+  /**
+   * How far preparing is: the scene made, then every worker with its path tracer loaded and with the
+   * scene read. `total` is 0 while the engine makes the scene.
+   */
+  prepared: { done: number; total: number };
   /** Samples every pixel has, of `samples`. */
   samplesDone: number;
   samples: number;
@@ -208,6 +215,7 @@ export function renderSize(
 
 interface Tracer {
   worker: Worker;
+  loaded: boolean;
   ready: boolean;
   /** Index of the tile it works on, and since when. */
   tile: number | null;
@@ -233,6 +241,9 @@ class Job implements RenderJob {
   #trace: TraceOptions = { width: 0, height: 0, samples: 0, seed: 1, fixedExposure: false };
   #tracers = new Set<Tracer>();
   #film: Worker | null = null;
+  /** Steps of the film's worker that are done (of 2), and how many workers were asked for. */
+  #filmSteps = 0;
+  #asked = 0;
   #filmBusy = false;
   #filmRestarted = false;
   #restarts = 0;
@@ -278,6 +289,7 @@ class Job implements RenderJob {
     return {
       state: this.#state,
       fraction,
+      prepared: this.#prepared(),
       samplesDone: this.#samplesDone,
       samples: this.#trace.samples,
       width: this.#trace.width,
@@ -286,6 +298,15 @@ class Job implements RenderJob {
       elapsedMs,
       remainingMs: known ? (elapsedMs * (1 - fraction)) / fraction : null,
     };
+  }
+
+  #prepared(): { done: number; total: number } {
+    if (this.#asked === 0) return { done: 0, total: 0 };
+    const total = 1 + 2 * (this.#asked + 1);
+    if (this.#total > 0) return { done: total, total };
+    let done = 1 + this.#filmSteps;
+    for (const t of this.#tracers) done += Number(t.loaded) + Number(t.ready);
+    return { done: Math.min(done, total), total };
   }
 
   onProgress(l: (p: Render3dProgress) => void): () => void {
@@ -344,12 +365,13 @@ class Job implements RenderJob {
     };
     this.#camera = file.camera;
     this.#scene = reply.bytes;
-    this.#emit();
-    this.#openFilm();
     const n = Math.min(
       32,
       Math.max(1, Math.round(o.workers ?? defaultRenderWorkers(this.#scene.byteLength))),
     );
+    this.#asked = n;
+    this.#emit();
+    this.#openFilm();
     for (let i = 0; i < n; i++) this.#openTracer();
     this.#timer = setInterval(() => this.#tick(), TICK_MS);
   }
@@ -399,14 +421,17 @@ class Job implements RenderJob {
 
   #openTracer(): void {
     const t: Tracer = {
+      loaded: false,
       ready: false,
       tile: null,
       since: performance.now(),
       worker: this.#worker(
         (m) => {
           t.since = performance.now();
-          if (m.type === "open") t.ready = true;
+          if (m.type === "loaded") t.loaded = true;
+          else if (m.type === "open") t.ready = true;
           else if (m.type === "tile") this.#arrived(t, m);
+          if (this.#state === "preparing") this.#emit();
           this.#feed();
         },
         (message) => this.#lost(t, message),
@@ -417,9 +442,13 @@ class Job implements RenderJob {
   }
 
   #openFilm(): void {
+    this.#filmSteps = 0;
     const film = this.#worker(
       (m) => {
-        if (m.type === "open") this.#plan(m.jobs);
+        if (m.type === "loaded") {
+          this.#filmSteps = 1;
+          this.#emit();
+        } else if (m.type === "open") this.#plan(m.jobs);
         else if (m.type === "preview") this.#showPreview(m);
         else if (m.type === "finish") {
           const { width, height } = this.#trace;

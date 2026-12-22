@@ -21,6 +21,10 @@ on: boolean, style: View3dStyle,
  */
 walking: boolean, 
 /**
+ * The scene is not complete yet: objects are still being made (see `Loading`).
+ */
+building: boolean, 
+/**
  * What the primary button does when it is dragged.
  */
 tool: Tool3d, 

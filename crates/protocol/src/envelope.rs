@@ -453,6 +453,41 @@ pub enum LogLevel {
     Error,
 }
 
+/// Work people wait for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadingStage {
+    /// A file is read and understood.
+    Reading,
+    /// Its drawing is put together.
+    Building,
+    /// The first picture of the plan is made.
+    Drawing,
+    /// The objects of the 3D view are made; what is there already can be used.
+    Scene,
+    /// The house stands, plants follow.
+    Plants,
+    /// Everything is there; textures follow.
+    Details,
+    /// A plan becomes a 3D model.
+    FromPlan,
+    /// A 3D file is put into the drawing.
+    Importing,
+    /// The 3D model is written to a file.
+    Exporting,
+    /// The drawing is written to a file.
+    Saving,
+}
+
+/// How far the work people wait for is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Loading {
+    pub stage: LoadingStage,
+    pub done: u32,
+    /// 0: nobody knows how much there is.
+    pub total: u32,
+}
+
 /// Everything the worker posts to the main thread.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -482,6 +517,11 @@ pub enum WorkerMessage {
     Frame(FrameStats),
     /// The 3D view's camera moved: at most once per frame.
     Camera3d(Camera3dInfo),
+    /// Something that may take long starts, gets on or is over (`null`). The first message is posted
+    /// before the work, which keeps the worker from answering; then a few a second at most.
+    Loading {
+        loading: Option<Loading>,
+    },
     /// The renderer's GPU connection changed (connected, lost, failed).
     Gpu(GpuStatus),
     Log {

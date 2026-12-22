@@ -1,5 +1,5 @@
 import { fakeCamera3d } from "@bidcad/engine-client/testing";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -7,6 +7,7 @@ import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { show3dView, threeEngine } from "../../../test/three.ts";
+import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
 
 beforeEach(async () => {
   resetStorage();
@@ -14,6 +15,49 @@ beforeEach(async () => {
 });
 
 const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 6, y: 4, z: 3 } };
+
+/** Long names on the faces and in the card, as in Spanish, at both ends of the sizes. */
+it("keeps the names of the cube apart and the card's lines whole in Spanish", async () => {
+  localStorage.removeItem("bidcad:onboarding");
+  const engine = threeEngine();
+  render(
+    <div style={{ height: "800px", display: "flex" }}>
+      <BidCadWorkbench locale="es" theme="dark" engine={() => engine} />
+    </div>,
+  );
+  await waitFor(() => expect(screen.getByTestId("canvas-host").dataset.engine).toBe("ready"));
+  show3dView(engine, { bounds: BOUNDS, objects: 3 });
+  const cube = await screen.findByTestId("view-cube", {}, { timeout: DIALOG_TIMEOUT });
+  await waitFor(() => {
+    const names = [...cube.querySelectorAll("text")].filter((n) => n.style.visibility !== "hidden");
+    const boxes = names.map((n) => n.getBoundingClientRect());
+    expect(names.map((n) => n.textContent)).toContain("Izquierda");
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(a.right + 2 < b.left || b.right + 2 < a.left || a.bottom < b.top || b.bottom < a.top).toBe(
+          true,
+        );
+  });
+  // Nearly in front of one face: the name of the thin one beside it stays on it, or goes.
+  const [c, s] = [Math.cos(0.45), Math.sin(0.45)];
+  act(() =>
+    engine.emitCamera3d(
+      fakeCamera3d({ right: { x: c, y: s, z: 0 }, up: { x: 0, y: 0, z: 1 }, forward: { x: -s, y: c, z: 0 } }),
+    ),
+  );
+  const right = [...cube.querySelectorAll("text")].find((n) => n.textContent === "Derecha") as SVGTextElement;
+  const sides = [...cube.querySelectorAll('[data-face="right"]')].map((n) => n.getBoundingClientRect());
+  if (right.style.visibility !== "hidden") {
+    expect(right.getBoundingClientRect().right).toBeLessThanOrEqual(Math.max(...sides.map((b) => b.right)));
+    expect(right.getBoundingClientRect().left).toBeGreaterThanOrEqual(Math.min(...sides.map((b) => b.left)));
+  }
+  const card = await screen.findByRole("region", { name: "Cómo moverse en 3D" });
+  const lines = () =>
+    [...card.querySelectorAll("dd")].map((d) => Math.round(d.getBoundingClientRect().height));
+  expect(Math.max(...lines())).toBeLessThan(24);
+  await page.viewport(390, 800);
+  await waitFor(() => expect(card.getBoundingClientRect().height).toBeLessThan(170));
+});
 
 async function open(over: Parameters<typeof show3dView>[1] = {}) {
   const engine = threeEngine();

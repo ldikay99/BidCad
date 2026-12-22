@@ -52,32 +52,25 @@ function Card({ onClose }: { onClose: () => void }) {
         ["pan", t("Right drag"), t("slides it")],
         ["zoom-in", t("Wheel"), t("zooms to the pointer")],
         ["zoom-window", t("Double click"), t("goes to what you click")],
+        ["view-fit", t("Home"), t("shows everything")],
       ];
   return (
     <section
       aria-label={t("How to move in 3D")}
-      className="pointer-events-auto absolute top-2 left-2 w-[min(17rem,calc(100%-8.5rem))] rounded-bc border border-panel-border bg-chrome-alt/95 p-3 text-ui shadow-lg"
+      className="pointer-events-auto absolute top-2 left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg"
     >
-      <h2 className="font-semibold">{t("How to move in 3D")}</h2>
-      <dl className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
+      <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-0.5">
         {lines.map(([icon, what, does]) => (
           <div key={what} className="contents">
-            <dt className="flex items-center gap-2 font-semibold">
-              <Icon name={icon} size={20} />
+            <dt className="flex items-center gap-1.5 font-semibold">
+              <Icon name={icon} size={16} />
               {what}
             </dt>
             <dd className="m-0 text-text-dim">{does}</dd>
           </div>
         ))}
       </dl>
-      <p className="mt-2 text-xs text-text-dim">
-        {finger
-          ? t("Lost? “Show everything” brings the model back. The “?” button shows this again.")
-          : t(
-              "Lost? “Show everything” or the Home key brings the model back. The “?” button shows this again.",
-            )}
-      </p>
-      <Button variant="primary" className="mt-2" onClick={onClose}>
+      <Button variant="primary" className="mt-1.5 w-full" onClick={onClose}>
         {t("Got it")}
       </Button>
     </section>

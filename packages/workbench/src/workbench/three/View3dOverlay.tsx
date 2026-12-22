@@ -24,7 +24,9 @@ export default function View3dOverlay() {
   const wide = panel === "fromPlan" || panel === "render";
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
-  const empty = useEngineState((s) => s.view3d !== null && s.view3d.objects === 0 && s.running === null);
+  const empty = useEngineState(
+    (s) => s.view3d !== null && !s.view3d.building && s.view3d.objects === 0 && s.running === null,
+  );
   // Walking has its own keys.
   useEffect(() => (walking ? undefined : captureViewKeys(session)), [session, walking]);
   // Ready before "Go inside" is pressed: its keys must answer from the first step.

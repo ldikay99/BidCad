@@ -16,6 +16,10 @@
 //! drawn since its last tick (at most four a second). GPU connection changes post
 //! `{ type: "gpu", state, backend?, adapter?, format?, samples?, message? }`.
 //!
+//! Before work that keeps the worker from answering for long (reading a file, making the 3D
+//! scene) it posts `{ type: "loading", loading: { stage, done, total } }`, and `loading: null` when
+//! that is over.
+//!
 //! Files the engine delivers (SAVE, PLOT) follow the response as `{ type: "deliver", name, mime,
 //! bytes }`. While an LISP routine runs, the worker pumps it every animation frame and posts
 //! `{ type: "delta", delta }` when something changed. A panic posts `{ type: "crash", message }`
@@ -471,6 +475,14 @@ fn schedule_tick(scope: DedicatedWorkerGlobalScope, engine: Rc<RefCell<Engine>>)
 pub fn start_worker() -> Result<(), JsValue> {
     let scope = worker_scope().ok_or_else(|| JsValue::from_str("startWorker must run in a dedicated worker"))?;
     let engine = Rc::new(RefCell::new(Engine::new()));
+    let s2 = scope.clone();
+    if let Ok(mut e) = engine.try_borrow_mut() {
+        e.facade.view3d.loading.sink = Some(Box::new(move |loading| {
+            if let Ok(msg) = to_js(&WorkerMessage::Loading { loading }) {
+                post(&s2, &msg);
+            }
+        }));
+    }
     let s2 = scope.clone();
     let on = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| on_message(&s2, &engine, ev.data()));
     scope.set_onmessage(Some(on.as_ref().unchecked_ref()));

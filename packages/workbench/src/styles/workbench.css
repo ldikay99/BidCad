@@ -15,3 +15,48 @@
 /* Utility classes used by the workbench and by the shared UI kit components. */
 @source "../";
 @source "../../../ui-kit/src";
+
+/* The bar of the canvas's loading message: as wide as what is done, or a piece that travels while nobody
+   knows how much there is. Only its transform changes, so it moves while the page is busy. */
+@keyframes bc-loading {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(300%);
+  }
+}
+
+.bc-loading-bar {
+  transform-origin: left;
+  transition: transform 200ms ease-out;
+}
+
+.bc-loading-busy {
+  width: 33.333%;
+  animation: bc-loading 1.4s ease-in-out infinite;
+}
+
+@keyframes bc-loading-live {
+  50% {
+    opacity: 45%;
+  }
+}
+
+/* Known progress that comes in few large steps: it still shows that something is going on. */
+.bc-loading-live {
+  animation: bc-loading-live 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-loading-live {
+    animation: none;
+  }
+
+  .bc-loading-busy {
+    width: 100%;
+    animation: none;
+    opacity: 50%;
+  }
+}

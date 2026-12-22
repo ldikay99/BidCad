@@ -47,6 +47,7 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       await init({
         module_or_path: m.wasmUrl ?? new URL("../wasm/bidcad_wasm_render_bg.wasm", import.meta.url).href,
       });
+      post({ type: "loaded" });
       const o = new RenderOptions();
       Object.assign(o, m.options);
       try {

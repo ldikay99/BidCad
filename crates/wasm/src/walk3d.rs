@@ -208,6 +208,8 @@ impl Host3d {
     /// Go inside: to `room` (a handle), else to the room looked at, else to the largest one with a
     /// roof over it. Without rooms, stand in front of what is shown.
     pub fn start_walking(&mut self, d: &Drawing, room: Option<&str>) -> Result<(), ErrorInfo> {
+        // Walls and furniture decide where one can stand.
+        self.complete();
         if self.walking && room.is_none() {
             return Ok(());
         }

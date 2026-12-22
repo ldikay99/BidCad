@@ -9,6 +9,7 @@ import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
 import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
+import { LoadingOverlay } from "./LoadingOverlay.tsx";
 import { NudgeSender, nudgeOf, RawTouches, TouchGestures, type TouchSample } from "./touch.ts";
 import { canvasCursor, DragCursor } from "./viewCursor.ts";
 import { WheelKind } from "./wheel.ts";
@@ -435,6 +436,7 @@ export function CanvasHost() {
       <p id={hintId} hidden>
         {t("Type a command or coordinates to use the command line. Esc cancels; Enter or Space repeats.")}
       </p>
+      <LoadingOverlay />
       <EngineStatus canvasFailed={untransferable || gpu.failed} />
     </div>
   );

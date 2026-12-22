@@ -11,6 +11,7 @@ import type {
   FrameStats,
   GpuStatus,
   Hello,
+  Loading,
   Method,
   ResultOf,
   SettingsInfo,
@@ -45,6 +46,7 @@ export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
     on: false,
     style: "shaded",
     walking: false,
+    building: false,
     tool: "turn",
     approximate: false,
     level: { name: "", elevation: 0, height: null },
@@ -191,6 +193,8 @@ export interface FakeEngine extends EngineApi {
   emitGpu(status: GpuStatus): void;
   /** Move the 3D view's camera. */
   emitCamera3d(camera: Camera3dInfo): void;
+  /** The worker starts, continues or ends something long. */
+  emitLoading(loading: Loading | null): void;
   /** Emit an unsolicited delta (absent fields are unchanged); the revision bumps unless given. */
   pushDelta(delta?: Partial<StateDelta>): StateDelta;
   /** Emit a crash, and later a recovery. */
@@ -287,6 +291,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const frames = new Set<(s: FrameStats) => void>();
   const gpus = new Set<(s: GpuStatus) => void>();
   const cameras = new Set<(c: Camera3dInfo) => void>();
+  const loadings = new Set<(l: Loading | null) => void>();
   const deltas = new Set<(d: StateDelta) => void>();
   const crashes = new Set<(e: CrashEvent) => void>();
   const recoveries = new Set<(e: RecoveredEvent) => void>();
@@ -550,6 +555,10 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       cameras.add(l);
       return () => cameras.delete(l);
     },
+    onLoading(l) {
+      loadings.add(l);
+      return () => loadings.delete(l);
+    },
     call,
     ext,
     attachCanvas(canvas) {
@@ -643,6 +652,9 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     emitGpu(status) {
       gpu = status;
       emit(gpus, status);
+    },
+    emitLoading(loading) {
+      for (const l of [...loadings]) l(loading);
     },
     emitCamera3d(camera) {
       emit(cameras, camera);

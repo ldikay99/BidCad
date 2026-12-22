@@ -50,6 +50,7 @@ class FakeWorker {
     this.seen.push(m);
     if (FakeWorker.script(this, m)) return;
     if (m.type === "open") {
+      this.say({ type: "loaded" });
       this.say({
         type: "open",
         width: 30,
@@ -105,6 +106,28 @@ describe("render3d", () => {
     expect(FakeWorker.all.every((w) => w.terminated)).toBe(true);
     const tiles = FakeWorker.all.flatMap((w) => w.seen.flatMap((m) => (m.type === "tile" ? [m.id] : [])));
     expect(tiles.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("says how far preparing is, never backwards", async () => {
+    // The worker with the picture is the last to have read the scene.
+    FakeWorker.script = (w, m) => {
+      if (m.type !== "open" || !m.jobs) return false;
+      w.say({ type: "loaded" });
+      setTimeout(
+        () => w.say({ type: "open", width: 30, height: 10, jobs: Uint32Array.from(JOBS.flat()) }),
+        5,
+      );
+      return true;
+    };
+    const job = start();
+    const seen: string[] = [`${job.progress.prepared.done}/${job.progress.prepared.total}`];
+    job.onProgress((p) => {
+      if (p.state === "preparing" || p.state === "rendering")
+        seen.push(`${p.prepared.done}/${p.prepared.total}`);
+    });
+    await job.result;
+    // The scene, then two steps for the worker with the picture and for each of the two others.
+    expect([...new Set(seen)]).toEqual(["0/0", "1/7", "2/7", "3/7", "4/7", "5/7", "6/7", "7/7"]);
   });
 
   it("gives the tile of a crashed worker to another", async () => {

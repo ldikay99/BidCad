@@ -34,6 +34,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
       workers: 1,
       elapsedMs: 0,
       remainingMs: null,
+      prepared: { done: 0, total: 0 },
     };
     let resolve: (r: Awaited<RenderJob["result"]>) => void = () => undefined;
     let reject: (e: Error) => void = () => undefined;
@@ -123,7 +124,17 @@ describe("render panel", () => {
   it("follows the job: progress, pause, then the picture to download", async () => {
     const { panel } = await open();
     await userEvent.click(await within(panel).findByRole("button", { name: "Render picture" }));
+    // Something moves from the start, then it says how far it is.
     expect(within(panel).getByText("Preparing the scene…")).toBeTruthy();
+    const bar = within(panel).getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.querySelector(".bc-loading-busy")).toBeTruthy();
+    act(() => jobs[0]?.progress({ prepared: { done: 4, total: 16 } }));
+    expect(within(panel).getByText("Preparing the scene: 25%")).toBeTruthy();
+    expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    await waitFor(() => expect(within(panel).getByText("Preparing the scene: 25% (0:01)")).toBeTruthy(), {
+      timeout: 3000,
+    });
     act(() => jobs[0]?.progress({ state: "rendering", fraction: 0.5, remainingMs: 65_000 }));
     expect(within(panel).getByText("50%, 1:05 left")).toBeTruthy();
     await userEvent.click(button(panel, "Pause"));

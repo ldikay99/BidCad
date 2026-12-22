@@ -10,6 +10,7 @@ import {
   type GpuStatus,
   type Hello,
   type JsonValue,
+  type Loading,
   type Method,
   PROTOCOL_VERSION,
   type Request,
@@ -292,6 +293,7 @@ export class EngineClient {
   readonly #frames = new Set<Listener<FrameStats>>();
   readonly #gpus = new Set<Listener<GpuStatus>>();
   readonly #cameras = new Set<Listener<Camera3dInfo>>();
+  readonly #loadings = new Set<Listener<Loading | null>>();
 
   // Exports (see `export.ts`).
   #exporter: DrawingExporter | null = null;
@@ -383,6 +385,10 @@ export class EngineClient {
   /** The camera of the 3D view moved; at most once per frame. */
   onCamera3d(l: Listener<Camera3dInfo>): () => void {
     return on(this.#cameras, l);
+  }
+  /** The worker starts something that may take long, gets on with it, or is done (`null`). */
+  onLoading(l: Listener<Loading | null>): () => void {
+    return on(this.#loadings, l);
   }
 
   /** Send a request; resolves with its result or rejects with `EngineError`/`EngineCrashed`. */
@@ -812,6 +818,9 @@ export class EngineClient {
       case "camera3d":
         emit(this.#cameras, camera3d(data));
         break;
+      case "loading":
+        emit(this.#loadings, data.loading);
+        break;
       case "gpu": {
         const status = gpuStatus(data);
         this.#gpu = status;
@@ -966,6 +975,8 @@ export class EngineClient {
     const replaying = this.#replaying;
     if (replaying !== null) this.#replayCrashes.set(replaying, (this.#replayCrashes.get(replaying) ?? 0) + 1);
     this.#kill(new EngineCrashed(reason, message));
+    // What it was doing died with it.
+    emit(this.#loadings, null);
     const now = Date.now();
     this.#crashes = this.#crashes.filter((t) => now - t < RESPAWN_WINDOW_MS);
     this.#crashes.push(now);
@@ -1124,6 +1135,7 @@ export type EngineApi = Pick<
   | "onFrame"
   | "onGpu"
   | "onCamera3d"
+  | "onLoading"
   | "call"
   | "ext"
   | "attachCanvas"

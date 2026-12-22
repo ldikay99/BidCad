@@ -57,8 +57,12 @@ export async function placeComponent(
   at?: { x: number; y: number },
 ): Promise<void> {
   const before = size === null ? [] : await componentHandles(session);
-  await session.startCommand("component");
-  await session.submit(id);
+  // Both at once, and not after what the palettes are still reading: clicks in the drawing do not wait for
+  // that either, and one made right away must find the command with what it places.
+  await Promise.all([
+    session.call("cmd.start", { name: "component" }),
+    session.call("cmd.line", { text: id }),
+  ]);
   if (at !== undefined) await clickAt(session, at.x, at.y);
   if (size === null) return;
   await commandEnded(session);

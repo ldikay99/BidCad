@@ -1,3 +1,4 @@
+import type { JsonValue } from "@bidcad/protocol";
 import { Button, Checkbox, Field, Select } from "@bidcad/ui-kit";
 import { type ReactNode, useId, useState } from "react";
 import { pushHistory, useEngineSession, useEngineState } from "../../engine/index.ts";
@@ -174,18 +175,25 @@ export default function FromPlanPanel() {
   const create = async () => {
     setBusy(true);
     setError(null);
+    const before = is3d(session.store.getState());
+    const execute = (id: string, params: JsonValue) => session.call("cmd.execute", { id, params });
     try {
-      const answer = asObject(
-        await session.runCommand("model3d.fromplan", planParams(choices, chosenObjects)),
+      // Sent together: the plan, with the symbols of everything new, is not drawn once more in between.
+      const [made] = await session.together(() =>
+        Promise.all([
+          execute("model3d.fromplan", planParams(choices, chosenObjects)),
+          session.send("selection.set", { handles: [] }),
+          execute("view3d", { on: true }),
+          execute("view3d.standard", { view: "southWest", parallel: false }),
+          execute("view3d.fit", {}),
+        ]),
       );
-      await session.send("selection.set", { handles: [] });
-      await show3d(session, true);
-      await session.executeCommand("view3d.standard", { view: "southWest", parallel: false });
-      await session.executeCommand("view3d.fit", {});
+      const answer = asObject(made.value);
       pushHistory(session.store, [{ text: str(answer.message), kind: "engine" }]);
       session.three.setState({ panel: null });
     } catch (e) {
       setError(errorText(e));
+      if (!before) await show3d(session, false);
     } finally {
       setBusy(false);
     }

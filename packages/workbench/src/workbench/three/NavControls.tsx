@@ -1,7 +1,10 @@
 import type { Tool3d } from "@bidcad/protocol";
 import { cx, Icon, type IconName } from "@bidcad/ui-kit";
+import { type ReactNode, useState } from "react";
+import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
 import { view3dRequest } from "./actions.ts";
 import { HoldButton } from "./HoldButton.tsx";
 
@@ -9,10 +12,29 @@ const CELL =
   "inline-flex items-center justify-center rounded-bc border border-field-border bg-chrome-alt text-text cursor-default select-none hover:bg-control-hover disabled:opacity-40 disabled:pointer-events-none";
 
 /**
+ * How large the controls are. They start large, with names and arrows; once the person has closed the card
+ * that explains them they are small, until asked for otherwise. Remembered with the other onboarding.
+ */
+export function NavControls() {
+  const onboarding = useOnboardingOptional();
+  return onboarding === null ? <Forgetful /> : <Remembered store={onboarding.store} />;
+}
+
+function Remembered({ store }: { store: NonNullable<ReturnType<typeof useOnboardingOptional>>["store"] }) {
+  const small = useStore(store, (s) => s.view3dControlsSmall);
+  return <Controls small={small} onSmall={store.getState().setView3dControlsSmall} />;
+}
+
+function Forgetful() {
+  const [small, setSmall] = useState(false);
+  return <Controls small={small} onSmall={setSmall} />;
+}
+
+/**
  * Moving in the 3D view with nothing but clicks or a finger: what dragging does (turn, slide, zoom or
  * select), arrows held to go on, closer and farther, everything, the selection, and going inside.
  */
-export function NavControls() {
+function Controls({ small, onSmall }: { small: boolean; onSmall: (small: boolean) => void }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const tool = useEngineState((s) => s.view3d?.tool ?? "turn");
@@ -27,6 +49,76 @@ export function NavControls() {
   const slides = tool === "slide";
   const arrow = (code: string) => ({ key: code, code });
   if (empty) return null;
+
+  const cell = small ? "h-9 sm:h-7" : "h-9 sm:h-8";
+  const action = (icon: IconName, label: string, run: () => void, disabled = false): ReactNode => (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      className={cx(CELL, cell)}
+      onClick={run}
+    >
+      <Icon name={icon} size={small ? 16 : 18} />
+    </button>
+  );
+  const zoomOut = (
+    <HoldButton icon="minus" label={t("Zoom out")} hold={{ key: "-", code: "Minus" }} className={cell} />
+  );
+  const zoomIn = (
+    <HoldButton icon="plus" label={t("Zoom in")} hold={{ key: "+", code: "Equal" }} className={cell} />
+  );
+  const everything = action("view-fit", t("Show everything"), () => {
+    void session.executeCommand("view3d.fit", {});
+  });
+  const help = action("help", t("How to move in 3D"), () =>
+    session.three.setState({ help: !session.three.getState().help }),
+  );
+  const goInside = () => void view3dRequest(session, "view3d.walk", { on: true });
+  const size = (
+    <button
+      type="button"
+      aria-expanded={!small}
+      aria-label={small ? t("More ways to move") : t("Smaller controls")}
+      title={small ? t("More ways to move") : t("Smaller controls")}
+      className={cx(CELL, small ? cell : "h-6 sm:h-5")}
+      onClick={() => onSmall(!small)}
+    >
+      <Icon name={small ? "chevron-down" : "chevron-up"} size={16} />
+    </button>
+  );
+  if (small)
+    return (
+      <fieldset
+        aria-label={t("Move the view")}
+        className="pointer-events-auto m-0 grid w-20 grid-cols-2 gap-0.5 rounded-bc border border-panel-border bg-chrome-alt/90 p-0.5 shadow-lg sm:w-16"
+      >
+        {tools.map((x) => (
+          <button
+            key={x.tool}
+            type="button"
+            aria-label={x.name}
+            aria-pressed={tool === x.tool}
+            title={x.does}
+            className={cx(
+              CELL,
+              cell,
+              "aria-pressed:border-accent aria-pressed:bg-control aria-pressed:text-accent",
+            )}
+            onClick={() => void view3dRequest(session, "view3d.tool", { tool: x.tool })}
+          >
+            <Icon name={x.icon} size={16} />
+          </button>
+        ))}
+        {zoomOut}
+        {zoomIn}
+        {everything}
+        {action("walk", t("Go inside"), goInside)}
+        {help}
+        {size}
+      </fieldset>
+    );
   return (
     <fieldset
       aria-label={t("Move the view")}
@@ -51,84 +143,55 @@ export function NavControls() {
         ))}
       </fieldset>
       <div className="grid grid-cols-3 gap-1">
-        <HoldButton
-          icon="minus"
-          label={t("Zoom out")}
-          hold={{ key: "-", code: "Minus" }}
-          className="h-9 sm:h-8"
-        />
+        {zoomOut}
         <HoldButton
           icon="chevron-up"
           label={slides ? t("Slide up") : t("Turn up")}
           hold={arrow("ArrowUp")}
           shift={slides}
-          className="h-9 sm:h-8"
+          className={cell}
         />
-        <HoldButton
-          icon="plus"
-          label={t("Zoom in")}
-          hold={{ key: "+", code: "Equal" }}
-          className="h-9 sm:h-8"
-        />
+        {zoomIn}
         <HoldButton
           icon="chevron-left"
           label={slides ? t("Slide left") : t("Turn left")}
           hold={arrow("ArrowLeft")}
           shift={slides}
-          className="h-9 sm:h-8"
+          className={cell}
         />
-        <button
-          type="button"
-          aria-label={t("Show everything")}
-          title={t("Show everything")}
-          className={cx(CELL, "h-9 sm:h-8")}
-          onClick={() => void session.executeCommand("view3d.fit", {})}
-        >
-          <Icon name="view-fit" size={18} />
-        </button>
+        {everything}
         <HoldButton
           icon="chevron-right"
           label={slides ? t("Slide right") : t("Turn right")}
           hold={arrow("ArrowRight")}
           shift={slides}
-          className="h-9 sm:h-8"
+          className={cell}
         />
-        <button
-          type="button"
-          aria-label={t("How to move in 3D")}
-          title={t("How to move in 3D")}
-          className={cx(CELL, "h-9 sm:h-8")}
-          onClick={() => session.three.setState({ help: !session.three.getState().help })}
-        >
-          <Icon name="help" size={18} />
-        </button>
+        {help}
         <HoldButton
           icon="chevron-down"
           label={slides ? t("Slide down") : t("Turn down")}
           hold={arrow("ArrowDown")}
           shift={slides}
-          className="h-9 sm:h-8"
+          className={cell}
         />
-        <button
-          type="button"
-          aria-label={t("Go to the selection")}
-          title={t("Go to the selection")}
-          disabled={!selected}
-          className={cx(CELL, "h-9 sm:h-8")}
-          onClick={() => void session.executeCommand("view3d.fit", { selection: true })}
-        >
-          <Icon name="zoom-window" size={18} />
-        </button>
+        {action(
+          "zoom-window",
+          t("Go to the selection"),
+          () => void session.executeCommand("view3d.fit", { selection: true }),
+          !selected,
+        )}
       </div>
       <button
         type="button"
         title={t("Stand in a room and walk")}
         className={cx(CELL, "h-10 gap-1.5 text-ui font-semibold sm:h-8")}
-        onClick={() => void view3dRequest(session, "view3d.walk", { on: true })}
+        onClick={goInside}
       >
         <Icon name="walk" size={18} />
         {t("Go inside")}
       </button>
+      {size}
     </fieldset>
   );
 }

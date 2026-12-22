@@ -1,4 +1,4 @@
-import type { StartupPhase } from "@bidcad/engine-client";
+import type { Loading, StartupPhase } from "@bidcad/engine-client";
 import type {
   CommandInfo,
   CyclingList,
@@ -109,6 +109,10 @@ export interface EngineState {
   cycling: CyclingList | null;
   /** The 3D view of the active drawing (`null` until it was shown once). */
   view3d: View3dInfo | null;
+  /** What the engine is busy with, as it says (a file, the 3D view): the canvas shows it. */
+  loading: Loading | null;
+  /** Something asked for that the engine has not begun: a file still being read from the disk. */
+  waiting: Loading | null;
 }
 
 export const INITIAL_ENGINE_STATE: EngineState = {
@@ -139,6 +143,8 @@ export const INITIAL_ENGINE_STATE: EngineState = {
   historyExpanded: false,
   cycling: null,
   view3d: null,
+  loading: null,
+  waiting: null,
 };
 
 export type EngineStore = StoreApi<EngineState>;

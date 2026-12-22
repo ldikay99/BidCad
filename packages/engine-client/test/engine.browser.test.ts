@@ -91,7 +91,10 @@ describe("engine client", () => {
     // Undo is a command; saving returns the bytes.
     const u = await c.execute("u");
     expect(u.delta.docs?.[1]?.entities).toBe(3);
+    const said: (string | null)[] = [];
+    c.onLoading((l) => said.push(l?.stage ?? null));
     const saved = await c.save({ binary: false, version: "R2018" });
+    expect(said).toEqual(["saving", null]);
     expect(saved.bytes?.byteLength).toBe(saved.value.byteLength);
   });
 

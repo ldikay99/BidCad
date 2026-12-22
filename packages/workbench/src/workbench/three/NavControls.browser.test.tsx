@@ -9,6 +9,7 @@ import { show3dView, threeEngine } from "../../../test/three.ts";
 
 beforeEach(async () => {
   resetStorage();
+  localStorage.removeItem("bidcad:onboarding");
   await page.viewport(1440, 900);
 });
 
@@ -58,13 +59,44 @@ describe("moving in 3D with buttons", () => {
   });
 
   it("explains itself the first time only, and again when asked", async () => {
-    const { group } = await open();
+    await open();
     expect(card()?.textContent).toContain("Right drag");
     await userEvent.click(within(card() as HTMLElement).getByRole("button", { name: "Got it" }));
     expect(card()).toBeNull();
     expect(JSON.parse(localStorage.getItem("bidcad:onboarding") ?? "{}").view3dHintsOff).toBe(true);
-    await userEvent.click(button(group, "How to move in 3D"));
+    const now = screen.getByRole("group", { name: "Move the view" });
+    await userEvent.click(button(now, "How to move in 3D"));
     expect(card()).toBeTruthy();
+  });
+
+  it("gets smaller once it is understood, and large again when asked", async () => {
+    const { group } = await open();
+    const large = group.getBoundingClientRect();
+    await userEvent.click(within(card() as HTMLElement).getByRole("button", { name: "Got it" }));
+    const small = () => screen.getByRole("group", { name: "Move the view" });
+    await waitFor(() => expect(small().getBoundingClientRect().height).toBeLessThan(large.height * 0.75));
+    expect(small().getBoundingClientRect().width).toBeLessThan(large.width * 0.7);
+    // The ways to move are still there, by name.
+    for (const name of [
+      "Turn",
+      "Slide",
+      "Zoom",
+      "Select",
+      "Zoom in",
+      "Zoom out",
+      "Show everything",
+      "Go inside",
+    ])
+      expect(button(small(), name)).toBeTruthy();
+    await userEvent.click(button(small(), "More ways to move"));
+    expect(button(small(), "Turn left")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("bidcad:onboarding") ?? "{}").view3dControlsSmall).toBe(false);
+    // Reading the card again changes nothing.
+    await userEvent.click(button(small(), "How to move in 3D"));
+    await userEvent.click(within(card() as HTMLElement).getByRole("button", { name: "Got it" }));
+    expect(button(small(), "Turn left")).toBeTruthy();
+    await userEvent.click(button(small(), "Smaller controls"));
+    expect(button(small(), "More ways to move")).toBeTruthy();
   });
 
   it("lists the rooms while walking and jumps to one", async () => {

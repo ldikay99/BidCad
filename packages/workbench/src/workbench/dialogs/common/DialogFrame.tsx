@@ -1,6 +1,7 @@
 import { Button, Dialog, DialogFooter, type DialogSize } from "@bidcad/ui-kit";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
+import { LoadingLine } from "../../canvas/LoadingOverlay.tsx";
 import { errorText } from "./errors.ts";
 
 export interface DialogFrameProps {
@@ -86,6 +87,7 @@ export function DialogFrame({
       {...(bodyClassName === undefined ? {} : { bodyClassName })}
       footer={
         <>
+          {busy ? <LoadingLine /> : null}
           {error === null ? null : (
             <p role="alert" className="border-t border-panel-border px-5 py-2 text-ui text-danger">
               {error}

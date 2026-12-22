@@ -1,5 +1,5 @@
 import type { JsonValue } from "@bidcad/engine-client";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -123,7 +123,7 @@ describe("files", () => {
   });
 
   it("imports nothing until a model file is chosen, then guesses its units", async () => {
-    const { dialog } = await open("import3d", "Import 3D");
+    const { engine, dialog } = await open("import3d", "Import 3D");
     const ok = () => within(dialog).getByRole("button", { name: "OK" }) as HTMLButtonElement;
     expect(ok().disabled).toBe(true);
     const picker = within(dialog).getByTestId("import3d-file");
@@ -134,5 +134,10 @@ describe("files", () => {
     await userEvent.upload(picker, new File([stl], "part.stl"));
     await waitFor(() => expect(ok().disabled).toBe(false));
     expect(await within(dialog).findByText("Size: 0.9 × 0.6 × 0.45 m")).toBeTruthy();
+    // The dialog covers the canvas, so it says itself what it waits for.
+    engine.handle("cmd.input", () => new Promise(() => undefined));
+    await userEvent.click(ok());
+    act(() => engine.emitLoading({ stage: "importing", done: 0, total: 0 }));
+    expect((await within(dialog).findByTestId("loading-line")).textContent).toBe("Bringing in the 3D file");
   });
 });

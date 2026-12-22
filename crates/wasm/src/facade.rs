@@ -21,6 +21,8 @@ pub(crate) const CLICK_SLOP: f64 = 4.0;
 const MAX_CANVAS_PX: f64 = 100_000.0;
 /// Tracking tolerance in pixels (how close the cursor slides onto a tracking path).
 const TRACK_TOL_PX: f64 = 6.0;
+/// So many new objects may take long to draw.
+const MANY: usize = 100;
 /// Two middle-button presses this close in time (ms) make a double click.
 pub(crate) const DOUBLE_CLICK_MS: f64 = 400.0;
 
@@ -61,6 +63,8 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     theme: Option<p::CanvasTheme>,
     /// The view the renderer last drew (document uid, view).
     drawn_view: Option<(u64, engine::View)>,
+    /// The plan last drawn (document uid, objects in it).
+    drawn_plan: Option<(u64, usize)>,
     /// The view (with the canvas size) the last delta reported.
     sent_view: Option<p::View>,
     /// Where the primary button went down on a grip (it turned hot): releasing after a drag
@@ -136,6 +140,7 @@ impl<R: Renderer> Facade<R> {
             errors: Vec::new(),
             theme: None,
             drawn_view: None,
+            drawn_plan: None,
             sent_view: None,
             grip_press: None,
             cycling: None,
@@ -151,7 +156,14 @@ impl<R: Renderer> Facade<R> {
     /// Answer one request. `bytes` are the file bytes sent with it (`doc.open`).
     pub fn handle(&mut self, id: u32, request: Request, bytes: Option<&[u8]>) -> Outcome {
         let mut out_bytes = None;
+        let long = crate::loading::stage_of(&request, self.session.running.as_ref().map(|r| r.id.as_str()));
+        if let Some(stage) = long {
+            self.view3d.loading.say(stage, 0, 0);
+        }
         let result = self.dispatch(request, bytes, &mut out_bytes);
+        if long.is_some() {
+            self.answered();
+        }
         let delta = self.delta();
         let (ok, err) = match result {
             Ok(v) => (Some(v), None),
@@ -161,6 +173,16 @@ impl<R: Renderer> Facade<R> {
             }
         };
         Outcome { response: p::Response { id, ok, err, delta }, bytes: out_bytes }
+    }
+
+    /// Long work ended with its answer. After opening a file the picture is still to come.
+    pub(crate) fn answered(&mut self) {
+        let draws = self.renderer.ready() || self.renderer.wants_poll();
+        if self.view3d.loading.stage() == Some(p::LoadingStage::Building) && draws {
+            self.view3d.loading.say(p::LoadingStage::Drawing, 0, 0);
+        } else if !self.view3d.loading.in_frames() {
+            self.view3d.loading.done();
+        }
     }
 
     /// A delta of what changed since the last one (unsolicited events: timers, LISP).
@@ -257,10 +279,28 @@ impl<R: Renderer> Facade<R> {
     pub fn frame(&mut self, now: f64) -> bool {
         if !self.in3d() {
             self.view3d.leave();
-            return self.renderer.frame(&self.session, now);
+            self.say_drawing();
+            let again = self.renderer.frame(&self.session, now);
+            // Without a GPU yet there is no picture: the next frames bring it.
+            if self.renderer.ready() || !self.renderer.wants_poll() {
+                self.view3d.loading.done();
+            }
+            return again;
         }
         self.view3d.frame(&mut self.session, &mut self.renderer, now);
         self.wants_frame()
+    }
+
+    /// The picture of another drawing, or of many new objects (a model made from the plan), may take
+    /// a while: say so before it.
+    fn say_drawing(&mut self) {
+        let Ok(st) = self.session.state() else { return };
+        let (uid, n) = (st.uid, st.doc.model.len());
+        let long = self.drawn_plan.is_none_or(|(u, was)| u != uid || was.abs_diff(n) >= MANY) && n >= MANY;
+        if long && self.renderer.ready() {
+            self.view3d.loading.say(p::LoadingStage::Drawing, 0, 0);
+        }
+        self.drawn_plan = Some((uid, n));
     }
 
     /// Whether the next animation frame should call [`Self::frame`].
@@ -543,6 +583,7 @@ impl<R: Renderer> Facade<R> {
             text_ok(path, p::MAX_VFS_PATH, "path")?;
         }
         let f = file::read_data(bytes, &prm.name).map_err(engine_err)?;
+        self.view3d.loading.say(p::LoadingStage::Building, 0, 0);
         self.session.finish_open(f).map_err(engine_err)?;
         let s = &mut self.session;
         let index = s.active;

@@ -386,14 +386,20 @@ export class FileActions {
   }
 
   async openFile(file: File, handle?: FileHandle): Promise<void> {
-    let bytes: ArrayBuffer;
+    // Said before the first byte: the engine may be busy, and a large file takes long to read.
+    this.#store.setState({ waiting: { stage: "reading", done: 0, total: 0 } });
     try {
-      bytes = await file.arrayBuffer();
-    } catch (e) {
-      this.#fail("openFailed", e, file.name);
-      return;
+      let bytes: ArrayBuffer;
+      try {
+        bytes = await file.arrayBuffer();
+      } catch (e) {
+        this.#fail("openFailed", e, file.name);
+        return;
+      }
+      await this.openBytes(bytes, file.name, handle);
+    } finally {
+      this.#store.setState({ waiting: null });
     }
-    await this.openBytes(bytes, file.name, handle);
   }
 
   async openBytes(bytes: ArrayBuffer, name: string, handle?: FileHandle): Promise<void> {

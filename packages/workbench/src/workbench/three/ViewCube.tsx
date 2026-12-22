@@ -21,6 +21,23 @@ const KEY_STEP = Math.PI / 12;
 /** A press that moved less than this is a click. */
 const CLICK_SLOP = 4;
 
+/**
+ * Size of a face's name, and the most it may take of the 100 units: beside it stands the next face's. On
+ * a face seen from the side it takes this share of what is seen, and none of one thinner than it is high.
+ */
+const LABEL_SIZE = 9;
+const LABEL_WIDTH = 32;
+const LABEL_SHARE = 0.85;
+
+/** How wide and high a face is on screen. */
+function extent(name: FaceName, basis: Basis): [number, number] {
+  const points = PATCHES.filter((p) => p.face.name === name).flatMap((p) =>
+    p.corners.map((c) => project(c, basis)),
+  );
+  const [x, y] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  return [Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y)];
+}
+
 /** `azimuth,elevation,distance,x,y,z` (degrees and drawing units; the point looked at). */
 function cameraText({ azimuth, elevation, distance, target }: Camera3dInfo): string {
   const degrees = (a: number) => (a * 180) / Math.PI;
@@ -38,6 +55,8 @@ export function ViewCube() {
   const session = useEngineSession();
   const patches = useRef<(SVGPolygonElement | null)[]>([]);
   const labels = useRef<(SVGTextElement | null)[]>([]);
+  /** How long each name is at its full size. */
+  const lengths = useRef<number[]>([]);
   const drag = useRef<{
     x: number;
     y: number;
@@ -57,6 +76,9 @@ export function ViewCube() {
     right: t("Right"),
   };
 
+  // A long name ("Izquierda") gets smaller, so that it does not run into the one of the next face.
+  const text = Object.values(names).join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the names change.
   useEffect(() => {
     const draw = (basis: Basis) => {
       PATCHES.forEach((patch, i) => {
@@ -70,9 +92,15 @@ export function ViewCube() {
       FACES.forEach((face, i) => {
         const node = labels.current[i];
         if (!node) return;
-        const seen = visible(face, basis);
-        node.style.display = seen ? "" : "none";
+        const [wide, high] = extent(face.name, basis);
+        const length = lengths.current[i] ?? 0;
+        const size =
+          LABEL_SIZE * Math.min(1, Math.min(LABEL_WIDTH, wide * LABEL_SHARE) / Math.max(1, length));
+        const seen = visible(face, basis) && high > LABEL_SIZE && size > LABEL_SIZE / 2;
+        // Not `display`: a name that is not laid out has no length to measure.
+        node.style.visibility = seen ? "" : "hidden";
         if (seen) {
+          node.style.fontSize = `${size}px`;
           const [x, y] = project(face.normal, basis);
           node.setAttribute("x", String(x));
           node.setAttribute("y", String(y));
@@ -84,9 +112,24 @@ export function ViewCube() {
       // Where the camera is, as the plan's overlays say what they show (`data-view`).
       if (camera !== null) root.current?.setAttribute("data-camera", cameraText(camera));
     };
-    follow(session.camera.getState().camera);
-    return session.camera.subscribe((s) => follow(s.camera));
-  }, [session]);
+    let gone = false;
+    const measure = () => {
+      if (gone) return;
+      lengths.current = labels.current.map((node) => {
+        if (!node) return 0;
+        node.style.fontSize = `${LABEL_SIZE}px`;
+        return node.getComputedTextLength();
+      });
+      follow(session.camera.getState().camera);
+    };
+    measure();
+    void document.fonts?.ready.then(measure);
+    const off = session.camera.subscribe((s) => follow(s.camera));
+    return () => {
+      gone = true;
+      off();
+    };
+  }, [session, text]);
 
   useEffect(
     () => () => {
@@ -190,7 +233,7 @@ export function ViewCube() {
             }}
             textAnchor="middle"
             dominantBaseline="central"
-            className="pointer-events-none fill-text text-[9px] font-semibold"
+            className="pointer-events-none fill-text font-semibold"
           >
             {names[face.name]}
           </text>

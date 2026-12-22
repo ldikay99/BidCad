@@ -175,6 +175,7 @@ Every message has a `type`.
 | `deliver` | `name`, `mime` + `bytes` | The engine produced a file (SAVE, PLOT typed at the command line). |
 | `crash` | `message` | The engine panicked; the worker is about to trap. |
 | `frame` | `frames`, `listBuilds`, `buildMs`, `meshBuilds`, `meshMs`, `prepareMs`, `uploadMs`, `encodeMs`, `uploadBytes`, `prims`, `verts`, `heapBytes`, `view3d?` (`sceneMs`, `drawMs`, `draws`, `triangles`, `nodes`, `waiting`, `tooLarge`) | At most four a second, only when frames were drawn since the last one. |
+| `loading` | `{ loading: { stage, done, total } \| null }` | Something that may take long starts, gets on or is over. `stage`: `reading`, `building`, `drawing` (a file), `scene`, `plants`, `details` (the 3D view, already usable in part once `done` > 0), `fromPlan`, `importing`, `exporting`, `saving`. `total` 0: not known. Posted before the work; then at most ten times a second. |
 | `camera3d` | `Camera3dInfo`: `eye`, `target`, `right`, `up`, `forward`, `distance`, `azimuth`, `elevation`, `fov`, `parallel`, `moving` | The camera of the 3D view moved; at most once per frame. |
 | `gpu` | `state` (`waiting`, `connecting`, `ready`, `lost`, `failed`), `backend?`, `adapter?`, `format?`, `samples?`, `message?` | The renderer's GPU connection changed. |
 | `log` | `level`, `message` | Diagnostics (GPU notes, encoding problems). |

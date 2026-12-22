@@ -91,6 +91,9 @@ test("the 3D view moves with the mouse, the keys and the buttons", async ({ page
   await expect(card).toContainText("Right drag");
   await card.getByRole("button", { name: "Got it" }).click();
   await expect(card).toBeHidden();
+  // Then the controls get out of the way, and nothing is still said to be on its way.
+  await expect(page.getByRole("button", { name: "More ways to move" })).toBeVisible();
+  await expect(page.getByTestId("loading")).toHaveCount(0);
   const start = await settled(page);
 
   // Drag turns.

@@ -143,7 +143,10 @@ impl<R: Renderer> Facade<R> {
                 return json(&file);
             }
             ExtRequest::View3dExport(q) => {
-                let (list, bytes) = crate::export3d::run(&mut self.session, q.params)?;
+                self.view3d.loading.say(p::LoadingStage::Exporting, 0, 0);
+                let made = crate::export3d::run(&mut self.session, q.params);
+                self.answered();
+                let (list, bytes) = made?;
                 *out = Some(bytes);
                 return json(&list);
             }

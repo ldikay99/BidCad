@@ -1,4 +1,4 @@
-import { Button, Checkbox, Field, Select } from "@bidcad/ui-kit";
+import { Button, Checkbox, cx, Field, Select } from "@bidcad/ui-kit";
 import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useEngineSession } from "../../engine/index.ts";
@@ -51,6 +51,19 @@ function Preview({ image }: { image: ImageBitmap }) {
   );
 }
 
+/** Whole seconds since `running` began. */
+function useSeconds(running: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    if (!running) return;
+    const start = performance.now();
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return seconds;
+}
+
 function Picture({ picture }: { picture: RenderPicture }) {
   const { t, locale } = useI18n();
   const session = useEngineSession();
@@ -66,6 +79,15 @@ function Picture({ picture }: { picture: RenderPicture }) {
   }, [preview, done]);
   const percent = Math.round((picture.progress?.fraction ?? 0) * 100);
   const paused = picture.progress?.state === "paused";
+  const preparing = picture.status === "running" && picture.progress?.state === "preparing";
+  const finishing = picture.status === "running" && picture.progress?.state === "finishing";
+  const prepared = picture.progress?.prepared ?? { done: 0, total: 0 };
+  const readied = prepared.total > 0 ? Math.round((prepared.done / prepared.total) * 100) : null;
+  const waited = useSeconds(preparing || finishing);
+  /** How much of the bar is full; `null`: on its way, nobody knows how far. */
+  const part = preparing ? readied : finishing ? null : percent;
+  const withClock = (text: string) =>
+    waited === 0 ? text : t("{what} ({time})", { what: text, time: clockText(waited * 1000) });
   const remaining = picture.progress?.remainingMs ?? null;
   const fileName = `${picture.label.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "render"}.png`;
   const download = () => {
@@ -97,10 +119,14 @@ function Picture({ picture }: { picture: RenderPicture }) {
                 h: picture.result?.height ?? 0,
                 n: new Intl.NumberFormat(locale).format(picture.result?.samples ?? 0),
               })
-            : picture.progress?.state === "preparing"
-              ? t("Preparing the scene…")
-              : picture.progress?.state === "finishing"
-                ? t("Finishing…")
+            : preparing
+              ? withClock(
+                  readied === null
+                    ? t("Preparing the scene…")
+                    : t("Preparing the scene: {n}%", { n: readied }),
+                )
+              : finishing
+                ? withClock(t("Finishing…"))
                 : paused
                   ? t("Paused at {n}%", { n: percent })
                   : remaining === null
@@ -122,14 +148,21 @@ function Picture({ picture }: { picture: RenderPicture }) {
         <div
           role="progressbar"
           aria-label={t("Rendering {name}", { name: picture.label })}
-          aria-valuenow={percent}
+          aria-valuenow={part ?? undefined}
           aria-valuemin={0}
           aria-valuemax={100}
           className="h-1.5 overflow-hidden rounded bg-field-border"
         >
-          <svg aria-hidden="true" className="block size-full fill-accent">
-            <rect width={`${percent}%`} height="100%" />
-          </svg>
+          {part === null ? (
+            <span className="bc-loading-bar bc-loading-busy block h-full rounded-full bg-accent" />
+          ) : (
+            <svg
+              aria-hidden="true"
+              className={cx("block size-full fill-accent", preparing && "bc-loading-live")}
+            >
+              <rect width={`${part}%`} height="100%" />
+            </svg>
+          )}
         </div>
       ) : null}
       {picture.preview !== null ? <Preview image={picture.preview} /> : null}

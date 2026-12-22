@@ -1,8 +1,9 @@
 /**
  * What onboarding remembers in this browser (`localStorage`, one key under the `bidcad:` namespace): the
- * tour was offered once, how far the person got, whether they finished, and whether they closed the
- * command hints and the card about moving in 3D. Every read and write is guarded: storage can be blocked or full, and the workbench must
- * work (without remembering) when it is.
+ * tour was offered once, how far the person got, whether they finished, whether they closed the command
+ * hints and the card about moving in 3D, and how large the controls of the 3D view are. Every read and
+ * write is guarded: storage can be blocked or full, and the workbench must work (without remembering)
+ * when it is.
  */
 export const ONBOARDING_KEY = "bidcad:onboarding";
 
@@ -17,6 +18,8 @@ export interface OnboardingData {
   hintsOff: boolean;
   /** The card about moving in the 3D view was closed. */
   view3dHintsOff: boolean;
+  /** The controls that move the 3D view are shown small: from the first use on, or as last chosen. */
+  view3dControlsSmall: boolean;
 }
 
 export const ONBOARDING_DEFAULTS: OnboardingData = {
@@ -25,6 +28,7 @@ export const ONBOARDING_DEFAULTS: OnboardingData = {
   finished: false,
   hintsOff: false,
   view3dHintsOff: false,
+  view3dControlsSmall: false,
 };
 
 /** Where the data lives; a test passes its own so nothing touches the real storage. */
@@ -43,6 +47,7 @@ function sanitize(value: unknown): OnboardingData {
     finished: raw.finished === true,
     hintsOff: raw.hintsOff === true,
     view3dHintsOff: raw.view3dHintsOff === true,
+    view3dControlsSmall: raw.view3dControlsSmall === true,
   };
 }
 

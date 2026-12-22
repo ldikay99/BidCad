@@ -59,6 +59,8 @@ export type * from "./LayerInfo";
 export type * from "./LayoutInfo";
 export type * from "./Level3dInfo";
 export type * from "./LinetypeInfo";
+export type * from "./Loading";
+export type * from "./LoadingStage";
 export type * from "./LogLevel";
 export type * from "./MTextCommitParams";
 export type * from "./MTextContentsParams";

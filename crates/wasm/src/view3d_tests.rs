@@ -1,5 +1,9 @@
 //! The 3D view behind the facade, natively: a drawing of boxes, without a device.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use bidcad_engine::doc::Category3d;
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ExtRequest, Request, ResultValue, StateDelta};
 use serde_json::{Value, json};
@@ -754,4 +758,101 @@ fn view3d_walls_stop_a_walker_and_doors_let_them_through() {
     // Slanting into a wall goes along it.
     let e = walk([5.0, 1.0], east * 0.5);
     assert!(e.y > 3.0 && e.x < 7.75, "{e:?}");
+}
+
+/// What the main thread hears of long work.
+fn heard(f: &mut Facade) -> Rc<RefCell<Vec<Option<p::Loading>>>> {
+    let list = Rc::new(RefCell::new(Vec::new()));
+    let to = Rc::clone(&list);
+    f.view3d.loading.sink = Some(Box::new(move |l| to.borrow_mut().push(l)));
+    list
+}
+
+/// A table, a tower, a wall, 50 boxes and 50 trees, turned on in 3D but not drawn yet.
+fn grove() -> (Facade, Rc<RefCell<Vec<Option<p::Loading>>>>) {
+    let (mut f, _) = facade();
+    exec(&mut f, "view3d", json!({"on": false}));
+    f.frame(1100.0);
+    exec(&mut f, "wall", json!({"points": [[0, -5], [60, -5]], "thickness": 0.2, "height": 2.7}));
+    for i in 0..50 {
+        exec(&mut f, "component", json!({"id": "tree", "at": [i * 4, 20]}));
+        exec(&mut f, "box", json!({"at": [i, 10], "to": [f64::from(i) + 0.5, 10.5], "height": 0.5}));
+    }
+    let list = heard(&mut f);
+    exec(&mut f, "view3d", json!({"on": true}));
+    (f, list)
+}
+
+#[test]
+fn view3d_large_scenes_arrive_in_parts_and_say_so() {
+    let (mut f, list) = grove();
+    f.frame(2000.0);
+    let first = list.borrow()[0].expect("said before the work");
+    assert_eq!((first.stage, first.done, first.total), (p::LoadingStage::Scene, 2, 103));
+    let has = |f: &Facade, c: Category3d| f.view3d.view.scene().nodes.iter().any(|n| n.category == c);
+    assert!(has(&f, Category3d::Wall) && !has(&f, Category3d::Vegetation), "the walls are there first");
+    let (_, d) = f.after_frame();
+    assert!(d.unwrap().view3d.unwrap().building && f.wants_frame());
+    let mut frames = 0;
+    while f.view3d.pending.is_some() {
+        frames += 1;
+        // Trees come two at a time while nobody knows how long one takes.
+        assert!(frames < 40);
+        f.frame(2000.0 + f64::from(frames) * 16.0);
+    }
+    f.frame(3000.0);
+    let said = list.borrow().clone();
+    assert!(said.iter().flatten().any(|l| l.stage == p::LoadingStage::Plants && l.done > 0), "{said:?}");
+    let boxes_end = said.iter().flatten().find(|l| l.stage == p::LoadingStage::Plants).unwrap().done;
+    assert_eq!(boxes_end, 53, "the trees begin when all the rest is there");
+    assert_eq!(said.last(), Some(&None), "and then nothing");
+    // In parts or at once: the same scene.
+    let whole = bidcad_scene::build(f.session.doc().unwrap(), &bidcad_scene::BuildOptions::default());
+    let names = |s: &bidcad_scene::Scene| s.nodes.iter().map(|n| (n.handle, s.meshes[n.mesh as usize].indices.len())).collect::<Vec<_>>();
+    assert_eq!(names(f.view3d.view.scene()), names(&whole));
+    assert!(!f.view3d.info(&f.session, &f.renderer).building);
+}
+
+#[test]
+fn view3d_parts_end_when_the_plan_is_shown_and_when_all_is_needed() {
+    let (mut f, list) = grove();
+    f.frame(2000.0);
+    exec(&mut f, "view3d", json!({"on": false}));
+    f.frame(2016.0);
+    assert_eq!(list.borrow().last(), Some(&None), "nobody waits for a view that is not shown");
+    exec(&mut f, "view3d", json!({"on": true}));
+    f.frame(2032.0);
+    assert!(f.view3d.pending.is_some());
+    // Edits go on meanwhile, and what is shown stays.
+    let shown = f.view3d.view.scene().nodes.len();
+    exec(&mut f, "box", json!({"at": [0, 30], "to": [1, 31], "height": 1}));
+    f.frame(2048.0);
+    assert!(f.view3d.view.scene().nodes.len() >= shown);
+    // A picture is made of all of it.
+    let (file, _) = f.view3d.scene_for_render(&f.session, &p::Scene3dParams::default()).unwrap();
+    assert!(f.view3d.pending.is_none() && file.triangles > 104.0 * 12.0, "{}", file.triangles);
+}
+
+#[test]
+fn files_and_models_say_what_they_wait_for() {
+    use p::LoadingStage as L;
+    let (mut f, _) = facade();
+    let list = heard(&mut f);
+    let stages = |list: &Rc<RefCell<Vec<Option<p::Loading>>>>| {
+        std::mem::take(&mut *list.borrow_mut()).into_iter().map(|l| l.map(|l| l.stage)).collect::<Vec<_>>()
+    };
+    let saved = f.handle(1, Request::DocSave(p::DocSaveParams { name: Some("a.dxf".into()), version: None, binary: false }), None).bytes.unwrap();
+    assert_eq!(stages(&list), [Some(L::Saving), None]);
+    let open = |name: &str| Request::DocOpen(p::DocOpenParams { name: name.into(), path: None, title: None, restore: false });
+    assert!(f.handle(2, open("a.dxf"), Some(&saved)).response.err.is_none());
+    f.frame(2000.0);
+    let said = stages(&list);
+    assert_eq!((said[0], said[1], said.last()), (Some(L::Reading), Some(L::Building), Some(&None)), "{said:?}");
+    assert!(f.handle(3, open("b.dxf"), Some(b"no drawing")).response.err.is_some());
+    assert_eq!(stages(&list), [Some(L::Reading), None], "a refused file ends the message too");
+    exec(&mut f, "model3d.fromplan", json!({"preview": true}));
+    assert_eq!(stages(&list), [], "looking at a plan makes nothing");
+    f.handle(4, Request::CmdStart(p::CmdStartParams { name: "import3d".into() }), None);
+    f.handle(5, Request::CmdInput(p::CmdInputParams { input: p::Input::Text("/none.glb".into()) }), None);
+    assert_eq!(stages(&list), [Some(L::Importing), None], "the file named to a running command");
 }

@@ -136,6 +136,8 @@ pub struct View3dInfo {
     pub style: View3dStyle,
     /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
     pub walking: bool,
+    /// The scene is not complete yet: objects are still being made (see `Loading`).
+    pub building: bool,
     /// What the primary button does when it is dragged.
     pub tool: Tool3d,
     /// Drawn without a GPU: flat faces, no shadows, no textures.
