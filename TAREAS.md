@@ -197,6 +197,18 @@ Goal: BidCad can be sold as licences or memberships, is operable by an AI, and i
 - [ ] P13.4 Full customization: workspaces (saved layouts), customizable toolbars/tool sets/menus, shortcut and alias editors (exist), themes and UI scale, per-user profiles stored locally and syncable through the host — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
 - [ ] P13.5 Friendliness pass: direct-manipulation alternatives for the most command-heavy workflows (contextual on-canvas toolbars, smart defaults, inline help), measured by usability tests — `ui-designer` (sonnet) + `cad-interaction-engineer` (opus)
 
+## Phase 14 — BidCad as a program to sell (ON HOLD until the owner says so)
+Goal: one executable with localhost interface and MCP, unreadable code, one-payment licence. Details and open owner decisions in `plan.md`.
+
+- [ ] P14.1 Executable in Rust with everything inside — on hold (owner decides when)
+- [ ] P14.2 MCP in the same program on the open drawing — on hold (owner decides when)
+- [ ] P14.3 Signed installers and updates — on hold (owner decides when)
+- [ ] P14.4 Release builds without paths, names or personal data — on hold (owner decides when)
+- [ ] P14.5 Obfuscated interface; valuable parts in the native program — on hold (owner decides when)
+- [ ] P14.6 Encrypted files, integrity check, mark per customer — on hold (owner decides when)
+- [ ] P14.7 One-payment licence that works offline — on hold (owner decides when)
+- [ ] P14.8 Rebuild attempt from the executable alone — on hold (owner decides when)
+
 ## Carried follow-ups (from ADRs and agent reports; attach to the named task when it starts)
 - P2.1/P2.3 — `StateDelta.committed` records; explicit `panic = "abort"` wasm profile; ADR-0005 probe in the P2.4 spike.
 - P2.2/P8.1 — `Deserialize` on `Input`, `Deferred`, `SnapCurve`; emit `committed` records; host-settable handle cursor; determinism audit; route transcendentals through `libm` in `bidcad-geom`.

@@ -526,6 +526,20 @@ Goal: sell BidCad as licences or memberships; AI-operable; customizable end to e
 - P13.4 Full customization (workspaces, toolbars, menus, shortcuts, themes, UI scale, profiles). — `frontend-engineer` + `ui-designer`
 - P13.5 Friendliness pass: direct manipulation for command-heavy workflows, usability tests. — `ui-designer` + `cad-interaction-engineer`
 
+### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; ON HOLD: starts only when the owner says so, once the product is advanced and usable)
+Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.
+Measured 2026-12-22: the browser engine still holds 196 internal source paths and 333 paths of the build machine's home folder; the interface is minified JavaScript, the easiest part to read; local MCP works with 21 tools, on files and not on the drawing open in the browser.
+- P14.1 Executable in Rust with interface, engine, fonts and MCP inside (no Electron): finds a free port, listens on this computer only, opens the browser. — `devops-engineer` + `backend-engineer`
+- P14.2 MCP in the same program, with a button to connect an AI and the user's permission; AI and person work on the same open drawing. Priority of this phase. — `mcp-engineer`
+- P14.3 Signed installers and updates: Windows first, then Linux and Mac (order to confirm with the owner). — `devops-engineer`
+- P14.4 Release builds without source paths, internal names or personal data; a check fails when one comes back. — `devops-engineer`
+- P14.5 Own interface code obfuscated, with its speed measured; the most valuable parts (plan to 3D, render, licences) in the native program instead of the browser. — `software-architect` + `wasm-bridge-engineer`
+- P14.6 Encrypted internal files, integrity check, and a hidden mark per customer that tells where a leaked copy came from. — `security-auditor` + `backend-engineer`
+- P14.7 One-payment licence: signed key that works offline and can move to another computer; whatever happens to the licence, the customer can always open and save their drawings. Builds on P13.1. — `software-architect` + `backend-engineer`
+- P14.8 Final test: an agent tries to rebuild the product from the executable alone; what it finds is fixed. — `security-auditor`
+Owner decisions before selling: (a) third-party licences: the reference project (MIT/Apache) and the libraries ask for their notices to be included in what is distributed, which R-25 forbids; proposal: a separate file inside the installer, reviewed by a lawyer; (b) trademark, code registration and terms of use; (c) updates included for ever or for one year (proposal: one year); (d) Windows first.
+Also pending, noted with it: test on a real phone, lighter engine download, MCP over the internet (P8.4), web API (Phase 7).
+
 Also in Phase Q: Q.13 colour picker for every swatch and an audit of controls that look interactive but are not (REGLAS R-39).
 
 ## 7. Quality gate
