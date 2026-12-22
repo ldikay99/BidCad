@@ -16,6 +16,17 @@
 
 ---
 
+## 2026-12-22
+
+### 2026-12-22 02:48 -05 — 3D engine under way: rules R-44 and R-45, foundation, interchange, 3D view and path tracer merged; no gate yet
+- **What:** Owner rules recorded: R-44 (specialists never run complete suites; only the orchestrator runs the final one) and R-45 (the whole 3D engine, from a plan to its render). Foundation (eee8e83): ADR-0007, object definitions, mesh/scene/raytrace crates. Merged on top: 3D interchange and 3D objects in DXF (4b19eeb), interactive 3D view renderer (8f629c8), path tracer with its own browser module and procedural patterns (061aba1), component catalogue (3a54d66), building levels (bb2cef7), scene entry points (b13a5d2). Fix cf0717a: architectural dimensions write 59'-0 1/2", not 59'-1/2". Behaviour change: polyface and polygon meshes of other programs open as one 3D mesh instead of loose faces.
+- **Files:** see commits
+- **Agents / models:** file-formats-engineer (opus) P11.6, gpu-renderer-engineer (opus) P11.5 and P11.10a: finished. cad-geometry-engineer (opus) P11.2 and P11.8, rust-core-engineer (opus) P11.7: running
+- **Tests / gate:** scoped tests only so far; the full gate has NOT run on any of these commits. The first commit of the path tracer did not compile after the merge (new fields in the 3D settings); fixed and amended before any push.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** P11.5, P11.6 and P11.10a worktrees, branches and targets removed.
+- **Next:** P11.2 merge, then P11.3 scene evaluation and P11.4 components; P11.7 and P11.8 merges; browser wiring, UI, AI document, end-to-end proof; full gate.
+
 ## 2026-11-05
 
 ### 2026-11-05 15:25 -05 — Merge W8 and P6.4 fonts; fixes; final three-browser gate green; push; pause for the owner's reboot

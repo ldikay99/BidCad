@@ -159,12 +159,12 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.2 Mesh kernel: outlines, primitives, extrude/revolve/sweep/loft, booleans, sections, feature edges, normals, UVs, volumes — `cad-geometry-engineer` (opus)
 - [ ] P11.3 Scene evaluation: walls with doors and windows, slabs, roofs, stairs, pipes, ducts, blocks, thickness; materials library; 2D view from the 3D model (hidden lines) — `cad-geometry-engineer` (opus)
 - [ ] P11.4 Component library: parametric furniture, kitchen, bathroom, appliances, lamps, outdoor, plants, services equipment — `cad-geometry-engineer` (opus)
-- [~] P11.5 Path tracer: photographic renders in the CLI and in a lazily loaded browser module — `gpu-renderer-engineer` (opus)
-- [~] P11.6 Interchange: GLB, OBJ, STL, Blender script and headless render; GLB/OBJ/STL import; 3D objects in DXF — `file-formats-engineer` (opus)
-- [ ] P11.7 Engine commands: solids, building objects, materials, lights, cameras, sun, sections, schedules; 2D commands on 3D objects — `rust-core-engineer` (opus)
-- [ ] P11.8 Plan to model: recognise walls, openings, rooms and furniture of a 2D plan — `cad-geometry-engineer` (opus)
+- [~] P11.5 Path tracer: photographic renders in the CLI and in a lazily loaded browser module — `gpu-renderer-engineer` (opus) · merged 061aba1, gate pending
+- [~] P11.6 Interchange: GLB, OBJ, STL, Blender script and headless render; GLB/OBJ/STL import; 3D objects in DXF — `file-formats-engineer` (opus) · merged 4b19eeb, gate pending
+- [~] P11.7 Engine commands: solids, building objects, materials, lights, cameras, sun, sections, schedules; 2D commands on 3D objects — `rust-core-engineer` (opus)
+- [~] P11.8 Plan to model: recognise walls, openings, rooms and furniture of a 2D plan — `cad-geometry-engineer` (opus)
 - [ ] P11.9 One-document model for AI (`model3d.apply`), schema and catalogue queries, MCP and CLI tools, render as image — `mcp-engineer` (sonnet)
-- [ ] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus)
+- [~] P11.10 Interactive 3D view: orbit, perspective, visual styles, shadows, picking, section box, walk — `gpu-renderer-engineer` (opus) · renderer merged 8f629c8; browser wiring and gate pending
 - [ ] P11.11 3D user interface: 3D menu and tools, view cube, material browser, component browser, sun, render and export dialogs — `frontend-engineer` (sonnet)
 - [ ] P11.12 End-to-end proof: the furnished house from plan to render and Blender through commands only; defects found on the way fixed — orchestrator + owning agents
 
