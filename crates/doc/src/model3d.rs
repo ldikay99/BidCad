@@ -457,7 +457,18 @@ impl Default for Material3d {
     }
 }
 
-/// Sun, sky, ground and render settings of a drawing.
+/// A storey of the building.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Level3d {
+    pub name: String,
+    /// Finished floor, drawing units.
+    pub elevation: f64,
+    /// Floor to floor, drawing units.
+    pub height: f64,
+}
+
+/// Sun, sky, ground, levels and render settings of a drawing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Scene3d {
@@ -471,6 +482,7 @@ pub struct Scene3d {
     /// Direction of north in the plan, counter-clockwise from +X, radians.
     pub north: f64,
     pub ground: bool,
+    /// Metres in the scene (z of the drawing times metres per unit).
     pub ground_level: f64,
     pub ground_material: String,
     /// Photographic exposure in stops.
@@ -480,6 +492,12 @@ pub struct Scene3d {
     pub width: u32,
     pub height: u32,
     pub samples: u32,
+    /// Lowest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<Level3d>,
+    /// Name of the level new objects stand on; empty: elevation 0.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub current_level: String,
 }
 
 impl Default for Scene3d {
@@ -499,6 +517,8 @@ impl Default for Scene3d {
             width: 1600,
             height: 900,
             samples: 128,
+            levels: Vec::new(),
+            current_level: String::new(),
         }
     }
 }
