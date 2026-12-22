@@ -4,6 +4,8 @@
 //! project's files (xrefs, scripts, LISP files, templates, plot configurations, `.lin`/`.pat`
 //! files) for the engine to find by path.
 //!
+//! The 3D view's `view3d.*` methods are here too: what the UI does with it that is not a command.
+//!
 //! They use the same envelope (`{ id, method, params }`, file bytes as the message's transferred
 //! `bytes`) and are answered with the same [`crate::Response`]: the result is
 //! `{ kind: "json", value }` with the value typed per method in [`EXT_METHODS`]
@@ -12,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use crate::view3d::{Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Turn3dParams, View3dOptions, Walk3dParams};
 
 /// Longest VFS path accepted.
 pub const MAX_VFS_PATH: usize = 4096;
@@ -79,6 +83,31 @@ pub enum ExtRequest {
     VfsRemove(VfsPathParams),
     #[serde(rename = "vfs.mkdir")]
     VfsMkdir(VfsPathParams),
+    /// The 3D view and its camera, up to date with the drawing.
+    #[serde(rename = "view3d.info")]
+    View3dInfo,
+    #[serde(rename = "view3d.orbit")]
+    View3dOrbit(Orbit3dParams),
+    #[serde(rename = "view3d.turn")]
+    View3dTurn(Turn3dParams),
+    #[serde(rename = "view3d.section")]
+    View3dSection(Section3dParams),
+    /// Replaces what is hidden.
+    #[serde(rename = "view3d.hide")]
+    View3dHide(Hidden3d),
+    #[serde(rename = "view3d.options")]
+    View3dOptions(View3dOptions),
+    #[serde(rename = "view3d.walk")]
+    View3dWalk(Walk3dParams),
+    /// The scene for the render workers, as the response's `bytes`.
+    #[serde(rename = "view3d.scene")]
+    View3dScene(Scene3dParams),
+    /// 3D files, one after the other in the response's `bytes`.
+    #[serde(rename = "view3d.export")]
+    View3dExport(Export3dParams),
+    /// Test builds only: destroy the GPU device.
+    #[serde(rename = "debug.dropGpu")]
+    DebugDropGpu,
 }
 
 /// Each added method and the TypeScript type of its `json` result.
@@ -91,6 +120,16 @@ pub const EXT_METHODS: &[(&str, &str)] = &[
     ("vfs.list", "VfsListing"),
     ("vfs.remove", "VfsRemoved"),
     ("vfs.mkdir", "VfsFile"),
+    ("view3d.info", "View3dStatus"),
+    ("view3d.orbit", "View3dStatus"),
+    ("view3d.turn", "View3dStatus"),
+    ("view3d.section", "View3dStatus"),
+    ("view3d.hide", "View3dStatus"),
+    ("view3d.options", "View3dStatus"),
+    ("view3d.walk", "View3dStatus"),
+    ("view3d.scene", "Scene3dFile"),
+    ("view3d.export", "Exported3d"),
+    ("debug.dropGpu", "View3dStatus"),
 ];
 
 impl ExtRequest {
@@ -105,6 +144,16 @@ impl ExtRequest {
             ExtRequest::VfsList(_) => "vfs.list",
             ExtRequest::VfsRemove(_) => "vfs.remove",
             ExtRequest::VfsMkdir(_) => "vfs.mkdir",
+            ExtRequest::View3dInfo => "view3d.info",
+            ExtRequest::View3dOrbit(_) => "view3d.orbit",
+            ExtRequest::View3dTurn(_) => "view3d.turn",
+            ExtRequest::View3dSection(_) => "view3d.section",
+            ExtRequest::View3dHide(_) => "view3d.hide",
+            ExtRequest::View3dOptions(_) => "view3d.options",
+            ExtRequest::View3dWalk(_) => "view3d.walk",
+            ExtRequest::View3dScene(_) => "view3d.scene",
+            ExtRequest::View3dExport(_) => "view3d.export",
+            ExtRequest::DebugDropGpu => "debug.dropGpu",
         }
     }
 

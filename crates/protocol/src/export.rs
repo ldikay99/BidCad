@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, TS};
 
 use crate::{
-    EXT_METHODS, Envelope, ExtEnvelope, ExtRequest, FontList, FontNeeds, FontRegistered, METHODS, PROTOCOL_VERSION, Request, Response, ResultValue,
-    VfsFile, VfsListing, VfsRemoved, WorkerMessage,
+    EXT_METHODS, Envelope, Exported3d, ExtEnvelope, ExtRequest, FontList, FontNeeds, FontRegistered, METHODS, PROTOCOL_VERSION, Request, Response,
+    ResultValue, Scene3dFile, VfsFile, VfsListing, VfsRemoved, View3dStatus, WorkerMessage,
 };
 
 /// The first line of every generated file.
@@ -34,6 +34,9 @@ pub fn export_typescript(dir: &Path) -> Result<Vec<String>, String> {
     VfsFile::export_all(&cfg).map_err(err)?;
     VfsListing::export_all(&cfg).map_err(err)?;
     VfsRemoved::export_all(&cfg).map_err(err)?;
+    View3dStatus::export_all(&cfg).map_err(err)?;
+    Scene3dFile::export_all(&cfg).map_err(err)?;
+    Exported3d::export_all(&cfg).map_err(err)?;
     std::fs::write(dir.join("methods.ts"), methods_ts()).map_err(|e| format!("methods.ts: {e}"))?;
     std::fs::write(dir.join("extMethods.ts"), ext_methods_ts()).map_err(|e| format!("extMethods.ts: {e}"))?;
 

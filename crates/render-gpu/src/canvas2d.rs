@@ -474,6 +474,18 @@ mod web {
             }
         }
 
+        /// Paint the marks over the 3D view (device pixels), solid and dashed.
+        pub(crate) fn render_over(&mut self, meshes: &[crate::MeshData; 2], dpr: f64) {
+            let screen = crate::ViewUniform::screen((self.canvas.width(), self.canvas.height()), dpr, false);
+            for (mesh, dash) in meshes.iter().zip([0.0, crate::view3d::DASH]) {
+                let groups = build(plan(mesh));
+                let d = LayerDraw { visible: true, uniform: screen.with_dash(dash), stencil: Stencil::Off, scissor: None };
+                self.ctx.save();
+                draw_layer(&self.ctx, groups.iter().map(std::iter::once), &d);
+                self.ctx.restore();
+            }
+        }
+
         /// Build the paths of the new pieces, drop the ones the scene dropped, and merge the
         /// draw-order groups of piece layer `i`'s shown pieces.
         fn build_pieces(&mut self, scene: &mut Scene, i: usize) -> u64 {

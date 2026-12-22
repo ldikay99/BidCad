@@ -361,6 +361,10 @@ pub struct FrameStats {
     pub verts: f64,
     /// The engine's memory (wasm linear memory only grows: the high-water mark).
     pub heap_bytes: f64,
+    /// The 3D view, while it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view3d: Option<crate::view3d::Stats3dInfo>,
 }
 
 /// Where the renderer's GPU connection stands.

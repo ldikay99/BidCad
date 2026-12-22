@@ -8,6 +8,7 @@ use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneMesh};
 use super::gpu::{FRAME, MeshStore, SHADER, Target, frame_bytes, mesh_bytes};
 use super::*;
 use crate::Canvas;
+use crate::overlay::GripState;
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -546,6 +547,61 @@ fn view3d_snaps_to_corners_midpoints_edges_and_faces() {
     assert!(snap(&view, hidden, 0.0).is_some_and(|s| near(s.point, hidden, 1e-9)));
 }
 
+#[test]
+fn view3d_lists_everything_under_a_pixel_and_its_edges() {
+    let one = |x: f64, h: u64| node(0, h, "a", Category3d::Wall, at(v(x, 0.0, 0.0), 0.0, v(1.0, 1.0, 1.0)));
+    let mut view = view_of(scene_of(vec![unit_cube()], vec![one(4.0, 2), one(0.0, 1), one(2.0, 3)]), 800.0, 600.0);
+    let along = Ray { origin: v(-5.0, 0.5, 0.5), dir: v(1.0, 0.0, 0.0) };
+    let hs = |hits: Vec<Hit>| hits.iter().map(|h| h.handle.0).collect::<Vec<_>>();
+    // Each object once although its back is hit too, the nearest first.
+    assert_eq!(hs(view.pick_through(along, 10)), [1, 3, 2]);
+    assert_eq!(hs(view.pick_through(along, 2)), [1, 3]);
+    assert_eq!(view.pick_through(along, 10)[0], view.pick_ray(along).unwrap());
+    view.set_hidden(&[], &[], &[Handle(1)]);
+    assert_eq!(hs(view.pick_through(along, 10)), [3, 2]);
+    let edges = view.edges_of(&[Handle(3)], 100);
+    assert!(edges.len() == 12 && edges.iter().flatten().all(|p| (2.0..=3.0).contains(&p.x)), "{edges:?}");
+    assert_eq!(view.edges_of(&[Handle(3), Handle(2)], 5).len(), 5);
+}
+
+#[test]
+fn view3d_marks_are_clipped_at_the_eye_and_redraw_only_when_they_change() {
+    let mut view = view_of(scene_of(vec![unit_cube()], vec![node(0, 1, "a", Category3d::Wall, Mat4::IDENTITY)]), 800.0, 600.0);
+    view.camera_mut().set_pose(Pose3d { target: v(0.0, 0.0, 0.0), distance: 2.0, azimuth: 0.0, elevation: 0.0, ..Pose3d::default() });
+    let (eye, ahead) = (view.camera().eye(), view.camera().basis().forward);
+    let side = view.camera().basis().right * 0.5;
+    assert_eq!(view.segment(eye - ahead + side, eye - ahead * 3.0), None);
+    // From behind the eye to in front of it: it leaves through the side of the canvas.
+    let [a, b] = view.segment(eye - ahead + side, eye + ahead * 2.0 + side).unwrap();
+    assert!(a[0] > 800.0 && a[0].is_finite() && (b[1] - 300.0).abs() < 1e-6, "{a:?} {b:?}");
+    view.drawn_elsewhere();
+    let over = Over3d {
+        pointer: Some([10.0, 10.0]),
+        arm: 20.0,
+        window: Some(([300.0, 200.0], [100.0, 50.0])),
+        snap: Some((v(0.0, 0.0, 1.0), SnapKind::Vertex)),
+        lines: vec![[v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)]],
+        grips: vec![(v(0.0, 0.0, 0.0), GripState::Hot)],
+        grip: 5.0,
+        ..Over3d::default()
+    };
+    view.set_over(over.clone());
+    assert!(view.needs_redraw());
+    let [solid, dashed] = view.over_meshes();
+    assert!(!solid.is_empty() && !dashed.is_empty(), "a window to the left is dashed");
+    view.drawn_elsewhere();
+    view.set_over(over.clone());
+    assert!(!view.needs_redraw());
+    // Impossible points make no impossible vertices.
+    view.set_over(Over3d { lines: vec![[v(f64::NAN, 0.0, 0.0), v(1e300, 0.0, 0.0)], [v(0.0, f64::INFINITY, 0.0), v(1.0, 0.0, 0.0)]], ..over });
+    for m in view.over_meshes() {
+        let points = m.tris.as_chunks::<{ crate::mesh::VERTEX_SIZE }>().0.iter().map(|c| &c[..8]);
+        for p in points.chain(m.quads.as_chunks::<{ crate::mesh::INSTANCE_SIZE }>().0.iter().map(|c| &c[..16])) {
+            assert!(p.as_chunks::<4>().0.iter().all(|b| f32::from_le_bytes(*b).is_finite()));
+        }
+    }
+}
+
 // ---------------- scene changes, hostile scenes ----------------
 
 #[test]
@@ -854,7 +910,17 @@ struct Picture {
 impl Picture {
     fn of<'a>(&'a self, gpu: &'a Offscreen, id: u64) -> Target<'a> {
         let size = (self.out.width(), self.out.height());
-        Target { device: &gpu.device, queue: &gpu.queue, id, format: FORMAT, samples: gpu.samples, size, view: &self.view, msaa: self.msaa.as_ref() }
+        Target {
+            device: &gpu.device,
+            queue: &gpu.queue,
+            id,
+            format: FORMAT,
+            samples: gpu.samples,
+            size,
+            view: &self.view,
+            msaa: self.msaa.as_ref(),
+            over: None,
+        }
     }
 }
 

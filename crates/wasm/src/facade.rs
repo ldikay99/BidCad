@@ -13,17 +13,18 @@ use serde_json::Value;
 
 use crate::hooks::{self, Delivery};
 use crate::render::{NoopRenderer, Overlay, Renderer};
+use crate::view3d::Host3d;
 
 /// Pixels the pointer may move between press and release and still count as a click.
-const CLICK_SLOP: f64 = 4.0;
+pub(crate) const CLICK_SLOP: f64 = 4.0;
 /// Most CSS pixels on either side of the canvas.
 const MAX_CANVAS_PX: f64 = 100_000.0;
 /// Tracking tolerance in pixels (how close the cursor slides onto a tracking path).
 const TRACK_TOL_PX: f64 = 6.0;
 /// Two middle-button presses this close in time (ms) make a double click.
-const DOUBLE_CLICK_MS: f64 = 400.0;
+pub(crate) const DOUBLE_CLICK_MS: f64 = 400.0;
 
-type Fallible<T> = Result<T, ErrorInfo>;
+pub(crate) type Fallible<T> = Result<T, ErrorInfo>;
 
 /// The answer to one request: the protocol response and, for `doc.save`/`doc.snapshot`, the
 /// file bytes to transfer with it.
@@ -54,7 +55,7 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     /// The last middle-button press (time, x, y): a second one soon after zooms to extents.
     middle_click: Option<(f64, f64, f64)>,
     /// The cursor to report in this request's delta.
-    cursor: Option<p::Cursor>,
+    pub(crate) cursor: Option<p::Cursor>,
     /// Errors to report in the next delta.
     errors: Vec<ErrorInfo>,
     theme: Option<p::CanvasTheme>,
@@ -69,6 +70,7 @@ pub struct Facade<R: Renderer = NoopRenderer> {
     cycling: Option<p::CyclingList>,
     /// The in-place MTEXT edit the last delta reported.
     sent_mtext: Option<p::MTextEdit>,
+    pub(crate) view3d: Host3d,
 }
 
 impl Default for Facade<NoopRenderer> {
@@ -93,7 +95,7 @@ fn text_ok(t: &str, max: usize, what: &str) -> Fallible<()> {
     if t.len() > max { Err(err(ErrorCode::TooLarge, format!("{what} too long: {} bytes (at most {max})", t.len()))) } else { Ok(()) }
 }
 
-fn finite(v: f64, what: &str) -> Fallible<f64> {
+pub(crate) fn finite(v: f64, what: &str) -> Fallible<f64> {
     if v.is_finite() { Ok(v) } else { Err(err(ErrorCode::Protocol, format!("`{what}` must be a finite number"))) }
 }
 
@@ -138,6 +140,7 @@ impl<R: Renderer> Facade<R> {
             grip_press: None,
             cycling: None,
             sent_mtext: None,
+            view3d: Host3d::default(),
         }
     }
 
@@ -173,6 +176,9 @@ impl<R: Renderer> Facade<R> {
             || !c.log.is_empty();
         if observable {
             self.revision = self.revision.saturating_add(1);
+        }
+        if let Some(running) = &c.running {
+            self.view3d.input.command_changed(running.as_deref());
         }
         let view = self.session.state().ok().map(|st| (st.uid, st.view()));
         let view_changed = view.is_some_and(|v| self.drawn_view.is_none_or(|d| d.0 != v.0 || d.1 != v.1));
@@ -210,6 +216,7 @@ impl<R: Renderer> Facade<R> {
             view: view_out,
             cycling: self.cycling.take(),
             mtext_edit: self.mtext_changed(),
+            view3d: self.view3d.take_info(&self.session, &self.renderer),
         }
     }
 
@@ -248,10 +255,33 @@ impl<R: Renderer> Facade<R> {
     /// One animation frame of the renderer (`now`: the frame's time in ms). Returns whether it
     /// wants another one.
     pub fn frame(&mut self, now: f64) -> bool {
-        self.renderer.frame(&self.session, now)
+        if !self.in3d() {
+            self.view3d.leave();
+            return self.renderer.frame(&self.session, now);
+        }
+        self.view3d.frame(&mut self.session, &mut self.renderer, now);
+        self.wants_frame()
+    }
+
+    /// Whether the next animation frame should call [`Self::frame`].
+    pub fn wants_frame(&self) -> bool {
+        if self.in3d() { self.view3d.wants_frame(&self.session, &self.renderer) } else { self.renderer.wants_frame() }
+    }
+
+    /// What a frame changed that the main thread should hear of: the camera, when it moved, and
+    /// a delta when the state of the 3D view changed (the scene was made).
+    pub fn after_frame(&mut self) -> (Option<p::Camera3dInfo>, Option<StateDelta>) {
+        if !self.in3d() {
+            return (None, None);
+        }
+        let camera = self.view3d.take_camera();
+        let info = self.view3d.take_info(&self.session, &self.renderer);
+        let delta = info.map(|i| StateDelta { view3d: Some(i), ..self.delta() });
+        (camera, delta)
     }
 
     fn dispatch(&mut self, request: Request, bytes: Option<&[u8]>, out: &mut Option<Vec<u8>>) -> Fallible<ResultValue> {
+        let in3d = self.in3d();
         let s = &mut self.session;
         let none = Ok(ResultValue::None);
         match request {
@@ -308,6 +338,7 @@ impl<R: Renderer> Facade<R> {
                 none
             }
             Request::CmdCancel => {
+                self.view3d.input.cancel_window();
                 s.cancel();
                 none
             }
@@ -349,6 +380,7 @@ impl<R: Renderer> Facade<R> {
                 s.viewport_px = (w.max(1.0), h.max(1.0));
                 self.dpr = dpr;
                 self.renderer.resize(w, h, dpr);
+                self.view3d.resize(w, h, dpr);
                 none
             }
             Request::ViewGet => self.view().map(ResultValue::View),
@@ -361,6 +393,11 @@ impl<R: Renderer> Facade<R> {
                 }
                 self.view().map(ResultValue::View)
             }
+            Request::ViewZoomExtents if in3d => {
+                self.view3d.sync(&mut self.session, None);
+                self.view3d.fit();
+                self.view().map(ResultValue::View)
+            }
             Request::ViewZoomExtents => {
                 s.zoom_extents().map_err(engine_err)?;
                 self.view().map(ResultValue::View)
@@ -369,6 +406,13 @@ impl<R: Renderer> Facade<R> {
                 let factor = finite(prm.factor, "factor")?;
                 if factor <= 0.0 {
                     return Err(bad("`factor` must be positive"));
+                }
+                if in3d {
+                    self.view3d.sync(&mut self.session, None);
+                    let (w, h) = self.session.viewport_px;
+                    self.view3d.view.camera_mut().zoom(factor, [w / 2.0, h / 2.0], None);
+                    self.view3d.store(&mut self.session);
+                    return self.view().map(ResultValue::View);
                 }
                 let about = match prm.about {
                     Some(a) => map::vec2(a).map_err(|m| err(ErrorCode::Protocol, m))?,
@@ -379,6 +423,12 @@ impl<R: Renderer> Facade<R> {
             }
             Request::ViewPan(prm) => {
                 let (dx, dy) = (finite(prm.dx, "dx")?, finite(prm.dy, "dy")?);
+                if in3d {
+                    self.view3d.sync(&mut self.session, None);
+                    self.view3d.view.camera_mut().pan(dx, dy, None);
+                    self.view3d.store(&mut self.session);
+                    return self.view().map(ResultValue::View);
+                }
                 self.pan_by(dx, dy)?;
                 self.view().map(ResultValue::View)
             }
@@ -393,6 +443,10 @@ impl<R: Renderer> Facade<R> {
             Request::SelectionLasso(prm) => {
                 self.lasso(&prm)?;
                 none
+            }
+            Request::SelectionCycle if in3d => {
+                let hs = self.candidates3d();
+                Ok(ResultValue::Candidates(self.candidates(hs)))
             }
             Request::SelectionCycle => {
                 let s = &self.session;
@@ -427,6 +481,7 @@ impl<R: Renderer> Facade<R> {
                 self.set_settings(&prm.values)?;
                 if let Some(t) = prm.theme {
                     self.renderer.set_theme(&t);
+                    self.view3d.view.set_theme(&crate::render::theme_from(&t));
                     self.theme = Some(*t);
                 }
                 Ok(ResultValue::Settings(self.settings_info()))
@@ -630,7 +685,7 @@ impl<R: Renderer> Facade<R> {
         (r.point, Some(r))
     }
 
-    fn report(&mut self, r: engine::Result<()>) {
+    pub(crate) fn report(&mut self, r: engine::Result<()>) {
         if let Err(e) = r {
             self.session.echo(e.to_string());
             self.errors.push(engine_err(e));
@@ -638,7 +693,7 @@ impl<R: Renderer> Facade<R> {
     }
 
     /// The objects `hs` as a selection-cycling list (nearest first, at most 50).
-    fn candidates(&self, hs: Vec<Handle>) -> Vec<p::CycleCandidate> {
+    pub(crate) fn candidates(&self, hs: Vec<Handle>) -> Vec<p::CycleCandidate> {
         let Ok(d) = self.session.doc() else { return Vec::new() };
         hs.into_iter()
             .filter_map(|h| d.entity(h).map(|e| (h, e)))
@@ -713,7 +768,21 @@ impl<R: Renderer> Facade<R> {
         self.report(r);
     }
 
+    /// Whether a press of the middle button is the second of a double click; the first is kept.
+    pub(crate) fn double_middle(&mut self, e: &p::PointerEvent) -> bool {
+        let double = self.middle_click.is_some_and(|(t, px0, py0)| {
+            // Events without a time (0) never pair up.
+            let dt = e.time - t;
+            t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&dt) && (e.x - px0).hypot(e.y - py0) <= CLICK_SLOP
+        });
+        self.middle_click = (!double).then_some((e.time, e.x, e.y));
+        double
+    }
+
     fn pointer(&mut self, e: &p::PointerEvent) -> Fallible<()> {
+        if self.in3d() {
+            return self.pointer3d(e);
+        }
         let (x, y) = (finite(e.x, "x")?, finite(e.y, "y")?);
         finite(e.time, "time")?;
         let world = match e.world {
@@ -741,17 +810,10 @@ impl<R: Renderer> Facade<R> {
                 1 => {
                     // A double click of the middle button zooms to the drawing's extents (the
                     // desktop convention); a single press starts a pan.
-                    let double = self.middle_click.is_some_and(|(t, px0, py0)| {
-                        // Events without a time (0) never pair up.
-                        let dt = e.time - t;
-                        t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&dt) && (x - px0).hypot(y - py0) <= CLICK_SLOP
-                    });
-                    if double {
-                        self.middle_click = None;
+                    if self.double_middle(e) {
                         self.pan = None;
                         return self.session.zoom_extents().map_err(engine_err);
                     }
-                    self.middle_click = Some((e.time, x, y));
                     self.pan = Some((x, y));
                     return Ok(());
                 }
@@ -829,6 +891,8 @@ impl<R: Renderer> Facade<R> {
                 track: None,
                 grip: None,
                 cycling: false,
+                point3d: None,
+                hovered: None,
             },
         };
         cursor.track = snap.as_ref().and_then(|c| self.track_info(c));
@@ -857,19 +921,28 @@ impl<R: Renderer> Facade<R> {
             2 => dy * self.session.viewport_px.1,
             _ => dy,
         };
+        if self.in3d() {
+            self.wheel3d([x, y], px);
+            return Ok(());
+        }
         let about = self.to_world(x, y)?;
         let factor = self.session.wheel_zoom_factor(-px);
         self.session.zoom_about(factor, about).map_err(engine_err)
     }
 
     fn key(&mut self, e: &p::KeyEvent) -> Fallible<()> {
+        text_ok(&e.key, 64, "key")?;
+        if self.in3d() && self.key3d(e) {
+            return Ok(());
+        }
         if e.kind != p::KeyKind::Down {
             return Ok(());
         }
-        text_ok(&e.key, 64, "key")?;
         let m = e.modifiers;
         let plain = !(m.ctrl || m.alt || m.meta);
         match e.key.as_str() {
+            // A selection window of the 3D view goes first.
+            "Escape" if self.view3d.input.cancel_window() => {}
             "Escape" => self.session.cancel(),
             "Enter" | " " if plain => {
                 let r = self.session.input(engine::Input::Enter);

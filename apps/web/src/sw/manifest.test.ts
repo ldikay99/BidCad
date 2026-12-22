@@ -10,6 +10,8 @@ const BUILD: BuiltFile[] = [
   file("assets/worker-def.js"),
   file("assets/bidcad_wasm_bg-123.wasm"),
   file("assets/index-abc.js.map"),
+  file("assets/bidcad_wasm_render_bg-123.wasm"),
+  file("assets/renderWorker-def.js"),
   file("brand/icon-192.png"),
   file("brand/manifest.webmanifest"),
   file("fonts/LiberationSans-Regular.ttf"),
@@ -41,7 +43,14 @@ describe("buildPrecacheManifest", () => {
 
   it("leaves out the worker itself, source maps and anything else", () => {
     const all = [...manifest.required, ...manifest.optional];
-    for (const skipped of ["/sw.js", "/assets/index-abc.js.map", "/robots.txt", "/.well-known/secret"]) {
+    for (const skipped of [
+      "/assets/bidcad_wasm_render_bg-123.wasm",
+      "/assets/renderWorker-def.js",
+      "/sw.js",
+      "/assets/index-abc.js.map",
+      "/robots.txt",
+      "/.well-known/secret",
+    ]) {
       expect(all).not.toContain(skipped);
     }
   });

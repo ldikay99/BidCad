@@ -37,6 +37,14 @@ export function isLatinFont(path: string): boolean {
   return STARTUP_FONTS.includes(path.slice("fonts/".length));
 }
 
+/**
+ * Files used by few and only after a click (the path tracer of realistic renders and its worker): the first
+ * download goes without them, and the worker keeps them when they are first used.
+ */
+export function isOnDemand(path: string): boolean {
+  return /^assets\/(bidcad_wasm_render|renderWorker)[-_.]/.test(path);
+}
+
 /** The URL a built file is served at. `index.html` is the shell, served at `/`. */
 export function urlOf(path: string): string {
   return path === "index.html" ? "/" : `/${path}`;
@@ -46,14 +54,14 @@ export function urlOf(path: string): string {
  * What the worker precaches for a build: the shell (`index.html` as `/`), everything the bundler emitted
  * (scripts, styles, the engine's worker and wasm, images), the brand icons and the web app manifest as
  * required files; the Latin fonts as optional ones. Fonts of other scripts are fetched when used (and kept
- * by the worker then). The version hashes every precached file.
+ * by the worker then), and so is the path tracer (`isOnDemand`). The version hashes every precached file.
  */
 export function buildPrecacheManifest(files: readonly BuiltFile[]): PrecacheManifest {
   const required: string[] = [];
   const optional: string[] = [];
   const hash = createHash("sha256");
   for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
-    if (excluded(file.path)) continue;
+    if (excluded(file.path) || isOnDemand(file.path)) continue;
     const isShell = file.path === "index.html";
     const required_ = isShell || file.path.startsWith("assets/") || file.path.startsWith("brand/");
     const optional_ = isLatinFont(file.path);

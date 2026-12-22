@@ -604,7 +604,7 @@ impl Scene {
         // Dragged objects and the rubber band.
         self.previews(session, st, &cam_edit, bg);
         // Cursor, grips, markers, the selection window.
-        self.over(session, st, &sel, &cam_paper, &cam_edit, split.as_ref());
+        self.over(session, &sel, &cam_paper, &cam_edit, split.as_ref());
 
         self.stats.frames += 1;
         self.stats.prepare_ms = clock() - t0;
@@ -1355,15 +1355,7 @@ impl Scene {
         self.set_draw(LAYER_PREVIEW, LayerDraw { visible: true, uniform: self.world(cam, o), stencil: Stencil::Off, scissor: None });
     }
 
-    fn over(
-        &mut self,
-        session: &Session,
-        st: &DocState,
-        sel: &[Handle],
-        cam_paper: &Camera,
-        cam: &Camera,
-        split: Option<&(Handle, Viewport, Option<PolyClip>)>,
-    ) {
+    fn over(&mut self, session: &Session, sel: &[Handle], cam_paper: &Camera, cam: &Camera, split: Option<&(Handle, Viewport, Option<PolyClip>)>) {
         let mut solid = std::mem::take(&mut self.meshes[LAYER_OVER]);
         let mut dashed = std::mem::take(&mut self.meshes[LAYER_OVER_DASHED]);
         solid.clear();
@@ -1402,8 +1394,7 @@ impl Scene {
             let (w, h) = (self.target.0 as f32, self.target.1 as f32);
             let mut drawn = 0usize;
             'outer: for hd in sel.iter().take(overlay::MAX_GRIP_OBJECTS) {
-                let Some(e) = st.doc.entity(*hd) else { continue };
-                for g in e.kind.grips() {
+                for g in session.grips_of(*hd).unwrap_or_default() {
                     let sp = cam.px(g);
                     if !(0.0..=w).contains(&sp[0]) || !(0.0..=h).contains(&sp[1]) {
                         continue;

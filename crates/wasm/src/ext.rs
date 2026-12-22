@@ -103,7 +103,52 @@ impl<R: Renderer> Facade<R> {
                 fs.mkdir(&prm.path).map_err(vfs_err)?;
                 json(&p::VfsFile { path: prm.path, byte_length: 0 })
             }
+            request => self.dispatch_3d(request, out),
         }
+    }
+
+    /// The `view3d.*` methods.
+    fn dispatch_3d(&mut self, request: ExtRequest, out: &mut Option<Vec<u8>>) -> Fallible<ResultValue> {
+        self.session.state().map_err(|e| p::map::error(&e))?;
+        // They act on what is on screen now, not on what the last frame showed.
+        self.view3d.sync(&mut self.session, None);
+        let angle = |v: f64, what: &str| crate::facade::finite(v, what).map(|v| v.clamp(-1e4, 1e4));
+        match request {
+            ExtRequest::View3dOrbit(q) => {
+                let (right, up) = (angle(q.right, "right")?, angle(q.up, "up")?);
+                self.view3d.orbit(&self.session, right, up);
+            }
+            ExtRequest::View3dTurn(q) => self.view3d.turn(angle(q.azimuth, "azimuth")?, angle(q.elevation, "elevation")?, q.smooth),
+            ExtRequest::View3dSection(q) => self.view3d.set_section(&q)?,
+            ExtRequest::View3dHide(q) => self.view3d.set_hidden(q)?,
+            ExtRequest::View3dOptions(q) => self.view3d.set_options(q)?,
+            ExtRequest::View3dWalk(q) => {
+                if q.on && !self.in3d() {
+                    return Err(ErrorInfo::new(ErrorCode::BadParams, "Turn on the 3D view to walk."));
+                }
+                let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
+                if q.on { self.view3d.start_walking(&d) } else { self.view3d.stop_walking() }
+            }
+            ExtRequest::View3dScene(q) => {
+                let (file, bytes) = self.view3d.scene_for_render(&self.session, &q)?;
+                *out = Some(bytes);
+                return json(&file);
+            }
+            ExtRequest::View3dExport(q) => {
+                let (list, bytes) = crate::export3d::run(&mut self.session, q.params)?;
+                *out = Some(bytes);
+                return json(&list);
+            }
+            ExtRequest::DebugDropGpu => {
+                if !(crate::TEST_HOOKS || cfg!(test)) {
+                    return Err(ErrorInfo::new(ErrorCode::Unsupported, "test hooks are not available in this build"));
+                }
+                self.renderer.lose_device();
+            }
+            _ => {}
+        }
+        self.view3d.store(&mut self.session);
+        json(&p::View3dStatus { view: self.view3d.info(&self.session, &self.renderer), camera: self.view3d.camera() })
     }
 }
 

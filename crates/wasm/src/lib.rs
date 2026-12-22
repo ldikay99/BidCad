@@ -18,11 +18,14 @@
 #![warn(clippy::indexing_slicing)]
 
 pub mod export;
+mod export3d;
 mod ext;
 mod facade;
 pub mod fonts;
 pub mod hooks;
+mod input3d;
 pub mod render;
+mod view3d;
 
 #[cfg(target_arch = "wasm32")]
 mod bindings;

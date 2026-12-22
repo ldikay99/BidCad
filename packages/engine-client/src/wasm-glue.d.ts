@@ -13,3 +13,29 @@ declare module "#wasm" {
     clear(): void;
   }
 }
+
+// The path tracer's module (`crates/wasm-render`), loaded by the workers of realistic renders only.
+declare module "#wasm-render" {
+  export default function init(options?: { module_or_path: string | URL }): Promise<unknown>;
+  export class RenderOptions {
+    constructor();
+    width: number;
+    height: number;
+    samples: number;
+    seed: number;
+    interior: boolean;
+    exterior: boolean;
+    fixedExposure: boolean;
+  }
+  export class PathTracer {
+    constructor(scene: Uint8Array, options: RenderOptions);
+    readonly width: number;
+    readonly height: number;
+    readonly samples: number;
+    jobs(): Uint32Array;
+    renderTile(x: number, y: number, width: number, height: number, first: number, end: number): Uint8Array;
+    merge(part: Uint8Array): void;
+    image(denoise: boolean): Uint8ClampedArray;
+    clear(): void;
+  }
+}

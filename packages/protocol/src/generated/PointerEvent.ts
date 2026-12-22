@@ -33,4 +33,8 @@ time: number,
 /**
  * What produced the event; absent means a mouse.
  */
-pointer?: PointerType, };
+pointer?: PointerType, 
+/**
+ * Which finger it is (DOM `pointerId`): two of them pan and pinch in the 3D view.
+ */
+pointerId?: number, };

@@ -89,6 +89,16 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `vfs.list` | `{ dir?, recursive }` | `VfsListing` `{ entries: [{ path, dir, size }], files, bytes }` |
 | `vfs.remove` | `{ path }` | `VfsRemoved` `{ removed }` |
 | `vfs.mkdir` | `{ path }` | `VfsFile` |
+| `view3d.info` | none | `View3dStatus` `{ view: View3dInfo, camera: Camera3dInfo }` |
+| `view3d.orbit` | `{ right, up }` (radians the camera travels) | `View3dStatus` |
+| `view3d.turn` | `{ azimuth, elevation, smooth }` | `View3dStatus` |
+| `view3d.section` | `{ box?, plane? }` (one left out is removed) | `View3dStatus` |
+| `view3d.hide` | `{ categories, layers, handles }` (replaces what is hidden) | `View3dStatus` |
+| `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure }` | `View3dStatus` |
+| `view3d.walk` | `{ on }` | `View3dStatus` |
+| `view3d.scene` | `{ camera?, hidden }` | `Scene3dFile` + `bytes` (for the render workers) |
+| `view3d.export` | `{ params }` (those of `export3d`) | `Exported3d` `{ format, files: [{ name, mime, offset, length }], problems, message }` + `bytes` |
+| `debug.dropGpu` | none | test builds only |
 
 - `fonts.register` registers the bytes under `name` and every alias (one shared copy) for all
   drawings, then bumps every open drawing's revision (redrawn, not dirty, no undo step). Names are
@@ -99,6 +109,9 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
   `arabic`, `hebrew`, `han`, `kana`, `hangul`) whose characters no registered font has.
 - VFS paths take either separator, resolve `.`/`..` lexically (escaping the root is refused) and
   match without case.
+
+- `view3d.*` is what is not a command: `view3d` (on, off, style), `view3d.standard`, `view3d.camera`, `export3d`,
+  `import3d` go through `cmd.execute`. Points and lengths are in drawing units, angles in radians.
 
 `engine-client` methods: `call(method, params?, { bytes?, signal? })` for core methods, `ext(...)`
 for added ones, and typed helpers (`open`, `save`, `execute`, `fontList`, `registerFont`,
@@ -130,6 +143,7 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `errors` | `ErrorInfo[]` | Non-fatal errors outside the request's own result. |
 | `committed` | `Committed[]` | State-changing commands completed during the request (journal, collaboration, audit). |
 | `view?` | `View` | When the view or canvas size changed: `center`, `height`, `viewportWidth`, `viewportHeight`, `dpr`, `pixelSize`. |
+| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`. |
 | `cycling?` | `CyclingList` | A click on overlapping objects asks which one: `x`, `y`, `shift`, `candidates`. |
 
 ### Cursor
@@ -144,6 +158,8 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `track?` | `TrackInfo` | `{ name, from, distance, angle }` for the tooltip beside the cursor. |
 | `grip?` | `GripHover` | `{ handle, index, at, menu: [{ keyword, label }] }`: a multifunctional grip under the cursor. |
 | `cycling` | `boolean` | Selection cycling marks the cursor. |
+| `point3d?` | `Point3` | In the 3D view: the point under the cursor, on the surface or the current level. |
+| `hovered?` | `CycleCandidate` | In the 3D view: the object under the cursor. |
 
 ## Events (worker to main thread)
 
@@ -156,12 +172,13 @@ Every message has a `type`.
 | `delta` | `delta` | State changed outside a request (LISP, timers). |
 | `deliver` | `name`, `mime` + `bytes` | The engine produced a file (SAVE, PLOT typed at the command line). |
 | `crash` | `message` | The engine panicked; the worker is about to trap. |
-| `frame` | `frames`, `listBuilds`, `buildMs`, `meshBuilds`, `meshMs`, `prepareMs`, `uploadMs`, `encodeMs`, `uploadBytes`, `prims`, `verts`, `heapBytes` | At most four a second, only when frames were drawn since the last one. |
+| `frame` | `frames`, `listBuilds`, `buildMs`, `meshBuilds`, `meshMs`, `prepareMs`, `uploadMs`, `encodeMs`, `uploadBytes`, `prims`, `verts`, `heapBytes`, `view3d?` (`sceneMs`, `drawMs`, `draws`, `triangles`, `nodes`, `waiting`, `tooLarge`) | At most four a second, only when frames were drawn since the last one. |
+| `camera3d` | `Camera3dInfo`: `eye`, `target`, `right`, `up`, `forward`, `distance`, `azimuth`, `elevation`, `fov`, `parallel`, `moving` | The camera of the 3D view moved; at most once per frame. |
 | `gpu` | `state` (`waiting`, `connecting`, `ready`, `lost`, `failed`), `backend?`, `adapter?`, `format?`, `samples?`, `message?` | The renderer's GPU connection changed. |
 | `log` | `level`, `message` | Diagnostics (GPU notes, encoding problems). |
 
 `engine-client` exposes them as `onDelta`, `onDeliver`, `onCrash`, `onRecovered`, `onFrame`, `onGpu`,
-`onLog`; `gpu` is also kept as `client.gpu`.
+`onCamera3d`, `onLog`; `gpu` is also kept as `client.gpu`.
 
 Main thread to worker, besides requests: `{ type: "init", wasmUrl? }` (sent by the client on spawn)
 and `{ type: "canvas", canvas, gpu?, msaa? }` with the `OffscreenCanvas` transferred

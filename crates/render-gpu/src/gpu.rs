@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::RenderError;
 use crate::mesh::{INSTANCE_SIZE, VERTEX_SIZE, chunk_len, for_each_batch_range};
-use crate::scene::{DRAW_ORDER, DYNAMIC, LAYERS, PIECE_LAYERS, Scene};
+use crate::scene::{DRAW_ORDER, DYNAMIC, LAYER_OVER, LAYER_OVER_DASHED, LAYERS, PIECE_LAYERS, Scene};
 use crate::view::{Stencil, UNIFORM_SIZE};
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -23,6 +23,9 @@ pub const SHADER: &str = include_str!("shader.wgsl");
 /// The depth/stencil format (stencil clipping of layout viewports; the depth aspect is unused).
 /// Supported for render attachments on WebGPU and WebGL2.
 pub const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
+/// The layers of the marks over the 3D view.
+const OVER_LAYERS: [usize; 2] = [LAYER_OVER, LAYER_OVER_DASHED];
 
 /// Numbers the connections.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
@@ -584,8 +587,63 @@ impl Gpu {
         }
     }
 
-    /// The canvas as the 3D view's target; `view` is the texture to present.
-    pub(crate) fn target<'a>(&'a self, view: &'a wgpu::TextureView) -> crate::view3d::Target<'a> {
+    /// The marks over the 3D view, solid and dashed, into the layers the 2D overlays use (the 2D
+    /// view writes those again for every frame of its own).
+    pub(crate) fn upload_over(&mut self, meshes: &[crate::MeshData; 2], dpr: f64) {
+        let size = (self.config.width, self.config.height);
+        let screen = crate::ViewUniform::screen(size, dpr, self.linear_out());
+        for ((i, mesh), dash) in OVER_LAYERS.into_iter().zip(meshes).zip([0.0, crate::view3d::DASH]) {
+            let Some(layer) = self.layers.get_mut(i) else { continue };
+            let Layer { uniform, lines, tris, quads, counts, breaks, key, .. } = layer;
+            let streams = [
+                (lines, &mesh.lines, VERTEX_SIZE, self.chunk_vertices),
+                (tris, &mesh.tris, VERTEX_SIZE, self.chunk_vertices),
+                (quads, &mesh.quads, INSTANCE_SIZE, self.chunk_instances),
+            ];
+            for ((batches, data, stride, chunk), count) in streams.into_iter().zip(counts.iter_mut()) {
+                write_stream(&self.device, &self.queue, batches, data, stride, chunk, true);
+                count.clear();
+                count.extend(batches.iter().map(|b| b.count));
+            }
+            breaks.clear();
+            *key = None;
+            self.queue.write_buffer(uniform, 0, &screen.with_dash(dash).bytes());
+        }
+    }
+
+    /// Draw the marks of [`Gpu::upload_over`] over the picture so far and resolve it into `view`.
+    pub(crate) fn encode_over(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let (target, resolve_target) = match &self.msaa {
+            Some(m) => (m, Some(view)),
+            None => (view, None),
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("view3d_over"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: if resolve_target.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.stencil,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
+            }),
+            ..Default::default()
+        });
+        for l in OVER_LAYERS.iter().filter_map(|i| self.layers.get(*i)) {
+            pass.set_bind_group(0, &l.bind_group, &[]);
+            draw_layer(&mut pass, l, [&self.off.tri, &self.off.line, &self.off.quad], false);
+        }
+    }
+
+    /// The canvas as the 3D view's target; `view` is the texture to present. `over`: the marks
+    /// uploaded last are drawn over the model.
+    pub(crate) fn target<'a>(&'a self, view: &'a wgpu::TextureView, over: bool) -> crate::view3d::Target<'a> {
         crate::view3d::Target {
             device: &self.device,
             queue: &self.queue,
@@ -595,6 +653,7 @@ impl Gpu {
             size: (self.config.width, self.config.height),
             view,
             msaa: self.msaa.as_ref(),
+            over: over.then_some(self),
         }
     }
 

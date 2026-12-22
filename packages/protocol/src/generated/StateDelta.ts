@@ -8,6 +8,7 @@ import type { MTextEdit } from "./MTextEdit";
 import type { PromptState } from "./PromptState";
 import type { TablesChanged } from "./TablesChanged";
 import type { View } from "./View";
+import type { View3dInfo } from "./View3dInfo";
 
 /**
  * What changed since the previous delta. Absent fields did not change; arrays are what is new
@@ -63,4 +64,8 @@ cycling?: CyclingList,
 /**
  * The in-place MTEXT editor when it opens or changes (`null`: it closed).
  */
-mtextEdit?: MTextEdit | null, };
+mtextEdit?: MTextEdit | null, 
+/**
+ * The 3D view when anything about it changed (its camera has an event of its own).
+ */
+view3d?: View3dInfo, };

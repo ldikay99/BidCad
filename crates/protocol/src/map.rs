@@ -389,6 +389,8 @@ pub fn cursor(world: Vec2, s: &engine::snap::tracking::CursorSnap) -> Cursor {
         track: None,
         grip: None,
         cycling: false,
+        point3d: None,
+        hovered: None,
     }
 }
 

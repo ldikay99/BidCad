@@ -11,7 +11,8 @@
     "./testing": "./src/testing.ts"
   },
   "imports": {
-    "#wasm": "./wasm/bidcad_wasm.js"
+    "#wasm": "./wasm/bidcad_wasm.js",
+    "#wasm-render": "./wasm/bidcad_wasm_render.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

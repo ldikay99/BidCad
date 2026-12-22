@@ -24,7 +24,11 @@ bidcad-engine = { workspace = true }
 bidcad-fonts = { workspace = true }
 bidcad-io = { workspace = true }
 bidcad-protocol = { workspace = true }
+# Only its scene encoding (what `view3d.scene` answers): the tracer is a module of its own.
+bidcad-raytrace = { workspace = true }
 bidcad-render-gpu = { workspace = true }
+bidcad-scene = { workspace = true }
+log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

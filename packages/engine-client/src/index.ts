@@ -51,6 +51,23 @@ export type {
 // Printing: `printDrawing(engine, options)` makes a print-ready PDF in the export worker and returns it
 // with the paper it is sized to.
 export { printDrawing } from "./exporter.ts";
+// 3D files and realistic renders are functions of their own (not methods), so only what uses them loads them.
+export {
+  canChooseFolder,
+  chooseFolder,
+  downloadFiles,
+  type Export3dFormat,
+  type Export3dOptions,
+  type Export3dResult,
+  export3d,
+  type Folder,
+  type Import3dOptions,
+  type ImportFile,
+  import3d,
+  type NamedFile,
+  packFiles,
+  saveToFolder,
+} from "./files3d.ts";
 export {
   BUNDLED_FONTS,
   chooseFont,
@@ -91,6 +108,20 @@ export {
   vfsKey,
 } from "./journal.ts";
 export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } from "./localFonts.ts";
+export {
+  defaultRenderWorkers,
+  Render3dError,
+  type Render3dErrorCode,
+  type Render3dOptions,
+  type Render3dPreview,
+  type Render3dProgress,
+  type Render3dResult,
+  type Render3dState,
+  type RenderJob,
+  type RenderSource,
+  render3d,
+  renderSize,
+} from "./render3d.ts";
 export { type BootPhase, type StartupPhase, type StartupStatus, StartupTracker } from "./startup.ts";
 export {
   detectFontKind,
@@ -112,3 +143,4 @@ export {
   userFontKey,
   userFontLibrary,
 } from "./userFonts.ts";
+export { type ZipEntry, zipFiles } from "./zip.ts";

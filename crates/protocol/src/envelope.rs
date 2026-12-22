@@ -7,6 +7,7 @@ use ts_rs::TS;
 use crate::delta::{CycleCandidate, ErrorInfo, StateDelta};
 use crate::dto::*;
 use crate::input::*;
+use crate::view3d::Camera3dInfo;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -479,6 +480,8 @@ pub enum WorkerMessage {
     },
     /// Renderer statistics, at most a few times a second while frames are drawn.
     Frame(FrameStats),
+    /// The 3D view's camera moved: at most once per frame.
+    Camera3d(Camera3dInfo),
     /// The renderer's GPU connection changed (connected, lost, failed).
     Gpu(GpuStatus),
     Log {

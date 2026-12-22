@@ -46,6 +46,8 @@ pub(crate) struct Target<'a> {
     pub view: &'a wgpu::TextureView,
     /// Drawn into and resolved to `view` when multisampling.
     pub msaa: Option<&'a wgpu::TextureView>,
+    /// Draws the marks over the model ([`crate::Gpu::encode_over`]).
+    pub over: Option<&'a crate::Gpu>,
 }
 
 struct MeshGpu {
@@ -770,8 +772,9 @@ impl Resources {
             }
         }
         {
-            let mut pass =
-                color_pass(&mut encoder, Some((t.msaa.unwrap_or(t.view), t.msaa.map(|_| t.view), blank(0.0))), Some((&z.depth, 0.0, false)));
+            // With marks to come the multisampled picture is kept, and resolved after them.
+            let resolve = t.msaa.map(|_| t.view).filter(|_| t.over.is_none());
+            let mut pass = color_pass(&mut encoder, Some((t.msaa.unwrap_or(t.view), resolve, blank(0.0))), Some((&z.depth, 0.0, false)));
             self.full(&mut pass, &self.pipes.back, if contact { &z.g_main } else { &self.g_plain });
             pass.set_pipeline(&self.pipes.mesh);
             self.meshes(&mut pass, v, &lists.solid, true, &mut stats);
@@ -805,6 +808,9 @@ impl Resources {
                 pass.set_pipeline(&self.pipes.clear);
                 self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
             }
+        }
+        if let Some(g) = t.over {
+            g.encode_over(&mut encoder, t.view);
         }
         if !lists.marked.is_empty() {
             {

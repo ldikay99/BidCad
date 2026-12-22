@@ -1,4 +1,5 @@
 import {
+  type Camera3dInfo,
   type Committed,
   type DocSummary,
   type ErrorInfo,
@@ -200,6 +201,8 @@ const LONG: ReadonlySet<string> = new Set([
   "fonts.needs",
   "vfs.put",
   "vfs.get",
+  "view3d.scene",
+  "view3d.export",
 ]);
 
 const MAX_RESPAWNS = 3;
@@ -228,6 +231,11 @@ function on<T>(listeners: Set<Listener<T>>, l: Listener<T>): () => void {
 function frameStats(m: { type: "frame" } & FrameStats): FrameStats {
   const { type: _type, ...stats } = m;
   return stats;
+}
+
+function camera3d(m: { type: "camera3d" } & Camera3dInfo): Camera3dInfo {
+  const { type: _type, ...camera } = m;
+  return camera;
 }
 
 function gpuStatus(m: { type: "gpu" } & GpuStatus): GpuStatus {
@@ -266,6 +274,8 @@ export class EngineClient {
   #journalStarted = false;
   #recovering = false;
   #opsSinceSnapshot = 0;
+  /** Mounted files only the journal still needs (`releaseFile`). */
+  #released: string[] = [];
   #firstUnsnapshotted: number | null = null;
   #snapshotting = false;
   #journalChain: Promise<unknown> = Promise.resolve();
@@ -281,6 +291,7 @@ export class EngineClient {
   readonly #logs = new Set<Listener<{ level: string; message: string }>>();
   readonly #frames = new Set<Listener<FrameStats>>();
   readonly #gpus = new Set<Listener<GpuStatus>>();
+  readonly #cameras = new Set<Listener<Camera3dInfo>>();
 
   // Exports (see `export.ts`).
   #exporter: DrawingExporter | null = null;
@@ -367,6 +378,11 @@ export class EngineClient {
   /** The renderer's GPU connection changed (connecting, ready, lost, failed). */
   onGpu(l: Listener<GpuStatus>): () => void {
     return on(this.#gpus, l);
+  }
+
+  /** The camera of the 3D view moved; at most once per frame. */
+  onCamera3d(l: Listener<Camera3dInfo>): () => void {
+    return on(this.#cameras, l);
   }
 
   /** Send a request; resolves with its result or rejects with `EngineError`/`EngineCrashed`. */
@@ -488,6 +504,20 @@ export class EngineClient {
   }
   vfsMkdir(path: string) {
     return this.ext("vfs.mkdir", { path });
+  }
+  /**
+   * Remove a file or folder once nothing needs it: after the next snapshot of the journal, because until then
+   * a recovery would run the commands that read it again.
+   */
+  releaseFile(path: string): void {
+    this.#released.push(path);
+    if (!this.#journaling) this.#removeReleased();
+  }
+
+  #removeReleased(): void {
+    for (const path of this.#released.splice(0)) {
+      this.vfsRemove(path).catch(() => undefined);
+    }
   }
 
   /**
@@ -779,6 +809,9 @@ export class EngineClient {
       case "frame":
         emit(this.#frames, frameStats(data));
         break;
+      case "camera3d":
+        emit(this.#cameras, camera3d(data));
+        break;
       case "gpu": {
         const status = gpuStatus(data);
         this.#gpu = status;
@@ -872,6 +905,7 @@ export class EngineClient {
       await this.#journalChain;
       this.#opsSinceSnapshot = 0;
       this.#firstUnsnapshotted = null;
+      this.#removeReleased();
     } catch {
       // The next committed command tries again.
     } finally {
@@ -1089,6 +1123,7 @@ export type EngineApi = Pick<
   | "onLog"
   | "onFrame"
   | "onGpu"
+  | "onCamera3d"
   | "call"
   | "ext"
   | "attachCanvas"
@@ -1112,6 +1147,7 @@ export type EngineApi = Pick<
   | "vfsList"
   | "vfsRemove"
   | "vfsMkdir"
+  | "releaseFile"
   | "exportDrawing"
 >;
 

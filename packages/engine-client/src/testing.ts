@@ -1,6 +1,7 @@
 // A fake engine for UI tests: it records every call, answers with configurable handlers and lets the
 // test push `StateDelta`s, so components can be tested without a worker or the wasm build.
 import type {
+  Camera3dInfo,
   CommandInfo,
   DraftingSettings,
   ErrorInfo,
@@ -16,6 +17,7 @@ import type {
   StateDelta,
   TablesSummary,
   View,
+  View3dInfo,
 } from "@bidcad/protocol";
 import { PROTOCOL_VERSION } from "@bidcad/protocol";
 import type {
@@ -36,6 +38,52 @@ import type { ExportOptions, ExportProgress, ExportResult, PrintPaper } from "./
 import { EXPORT_MIME, exportCommand, exportFileName } from "./exporter.ts";
 import { fontNameKey } from "./fonts.ts";
 import type { StartupPhase, StartupStatus } from "./startup.ts";
+
+/** The state of the 3D view as a delta carries it; off and empty unless `over` says otherwise. */
+export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
+  return {
+    on: false,
+    style: "shaded",
+    walking: false,
+    approximate: false,
+    level: { name: "", elevation: 0, height: null },
+    problems: [],
+    problemCount: 0,
+    objects: 0,
+    bounds: null,
+    sectionBox: null,
+    sectionPlane: null,
+    hidden: { categories: [], layers: [], handles: [] },
+    options: {
+      edgeWidth: 1.2,
+      shadows: true,
+      contactShading: true,
+      ground: true,
+      grid: true,
+      exposure: 0,
+    },
+    metresPerUnit: 1,
+    ...over,
+  };
+}
+
+/** The camera of a 3D view, looking north from 10 units away. */
+export function fakeCamera3d(over: Partial<Camera3dInfo> = {}): Camera3dInfo {
+  return {
+    eye: { x: 0, y: -10, z: 0 },
+    target: { x: 0, y: 0, z: 0 },
+    right: { x: 1, y: 0, z: 0 },
+    up: { x: 0, y: 0, z: 1 },
+    forward: { x: 0, y: 1, z: 0 },
+    distance: 10,
+    azimuth: 0,
+    elevation: 0,
+    fov: 0.8,
+    parallel: false,
+    moving: false,
+    ...over,
+  };
+}
 
 /** Paper sizes the fake engine knows by name (short side, long side, mm). */
 const FAKE_PAPERS: readonly (readonly [RegExp, number, number])[] = [
@@ -140,6 +188,8 @@ export interface FakeEngine extends EngineApi {
   /** Emit renderer statistics and a GPU connection change. */
   emitFrame(stats: Partial<FrameStats>): void;
   emitGpu(status: GpuStatus): void;
+  /** Move the 3D view's camera. */
+  emitCamera3d(camera: Camera3dInfo): void;
   /** Emit an unsolicited delta (absent fields are unchanged); the revision bumps unless given. */
   pushDelta(delta?: Partial<StateDelta>): StateDelta;
   /** Emit a crash, and later a recovery. */
@@ -235,6 +285,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   let gpu: GpuStatus | null = null;
   const frames = new Set<(s: FrameStats) => void>();
   const gpus = new Set<(s: GpuStatus) => void>();
+  const cameras = new Set<(c: Camera3dInfo) => void>();
   const deltas = new Set<(d: StateDelta) => void>();
   const crashes = new Set<(e: CrashEvent) => void>();
   const recoveries = new Set<(e: RecoveredEvent) => void>();
@@ -352,6 +403,9 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     return reply;
   }
 
+  let view3d = fakeView3d();
+  let camera3d = fakeCamera3d();
+
   function extDefault(method: ExtMethod, params: unknown, bytes: ArrayBuffer | undefined): unknown {
     const path = (params as { path?: string } | undefined)?.path ?? "";
     switch (method) {
@@ -382,7 +436,31 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       }
       case "vfs.mkdir":
         return { path, byteLength: 0 };
+      case "view3d.scene":
+        return { byteLength: 0, camera: "", width: 1600, height: 900, samples: 128, triangles: 0 };
+      case "view3d.export":
+        return { format: "glb", files: [], problems: [], message: "" };
+      case "view3d.turn":
+        camera3d = { ...camera3d, ...(params as { azimuth: number; elevation: number }) };
+        break;
+      case "view3d.section": {
+        const p = params as { box?: View3dInfo["sectionBox"]; plane?: View3dInfo["sectionPlane"] };
+        view3d = { ...view3d, sectionBox: p.box ?? null, sectionPlane: p.plane ?? null };
+        break;
+      }
+      case "view3d.hide":
+        view3d = { ...view3d, hidden: params as View3dInfo["hidden"] };
+        break;
+      case "view3d.options":
+        view3d = { ...view3d, options: params as View3dInfo["options"] };
+        break;
+      case "view3d.walk":
+        view3d = { ...view3d, walking: (params as { on: boolean }).on };
+        break;
+      default:
+        break;
     }
+    return { view: view3d, camera: camera3d };
   }
 
   async function ext<M extends ExtMethod>(method: M, ...args: ExtCallArgs<M>): Promise<ExtReply<M>> {
@@ -462,6 +540,10 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       gpus.add(l);
       return () => gpus.delete(l);
     },
+    onCamera3d(l) {
+      cameras.add(l);
+      return () => cameras.delete(l);
+    },
     call,
     ext,
     attachCanvas(canvas) {
@@ -498,6 +580,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       ext("vfs.list", dir === undefined ? { recursive } : { dir, recursive }),
     vfsRemove: (path) => ext("vfs.remove", { path }),
     vfsMkdir: (path) => ext("vfs.mkdir", { path }),
+    releaseFile: (path) => void ext("vfs.remove", { path }),
     exports,
     exportDrawing(options, onProgress, signal) {
       exports.push(options);
@@ -554,6 +637,9 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     emitGpu(status) {
       gpu = status;
       emit(gpus, status);
+    },
+    emitCamera3d(camera) {
+      emit(cameras, camera);
     },
     pushDelta(partial) {
       const d = makeDelta(partial);

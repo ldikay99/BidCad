@@ -52,6 +52,7 @@ fn pointer(kind: p::PointerKind, x: f64, y: f64, button: i16) -> Request {
         world: None,
         time: 0.0,
         pointer: None,
+        pointer_id: None,
     })
 }
 
@@ -359,6 +360,7 @@ fn touch(kind: p::PointerKind, x: f64, y: f64) -> Request {
         world: None,
         time: 0.0,
         pointer: Some(p::PointerType::Touch),
+        pointer_id: None,
     })
 }
 
@@ -546,7 +548,18 @@ fn wheel_zoom_and_pan_change_the_view() {
 }
 
 fn timed(kind: p::PointerKind, x: f64, y: f64, button: i16, time: f64) -> Request {
-    Request::InputPointer(p::PointerEvent { kind, x, y, button, buttons: 0, modifiers: p::Modifiers::default(), world: None, time, pointer: None })
+    Request::InputPointer(p::PointerEvent {
+        kind,
+        x,
+        y,
+        button,
+        buttons: 0,
+        modifiers: p::Modifiers::default(),
+        world: None,
+        time,
+        pointer: None,
+        pointer_id: None,
+    })
 }
 
 fn view(f: &mut Facade) -> p::View {
@@ -737,6 +750,7 @@ fn hostile_params_are_errors_not_panics() {
             world: Some(p::Point::new(nan, 1.0)),
             time: 0.0,
             pointer: Some(p::PointerType::Touch),
+            pointer_id: None,
         }),
         Request::InputWheel(p::WheelEvent { x: 0.0, y: 0.0, delta_x: 0.0, delta_y: nan, delta_mode: 0, modifiers: p::Modifiers::default() }),
         Request::InputResize(p::ResizeEvent { width: -1.0, height: 10.0, dpr: 1.0 }),

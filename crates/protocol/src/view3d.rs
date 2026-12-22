@@ -1,0 +1,268 @@
+//! The 3D view: what the UI shows about it, the methods that are not commands (`view3d.*`), and
+//! the files of a 3D export. What the view is of, its style and its standard views are commands
+//! (`view3d`, `view3d.style`, `view3d.standard`, `view3d.fit`, `view3d.camera`, …).
+//!
+//! Lengths and points are in drawing units, angles in radians, unless a field says otherwise.
+
+use bidcad_engine::geom::Vec3;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Most objects listed in [`View3dInfo::problems`].
+pub const MAX_PROBLEMS_3D: usize = 100;
+/// Most categories, layers or handles `view3d.hide` takes in one list.
+pub const MAX_HIDDEN_3D: usize = 100_000;
+
+/// A point or direction in space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Point3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl From<Vec3> for Point3 {
+    fn from(v: Vec3) -> Self {
+        Point3 { x: v.x, y: v.y, z: v.z }
+    }
+}
+
+impl From<Point3> for Vec3 {
+    fn from(p: Point3) -> Self {
+        Vec3::new(p.x, p.y, p.z)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Box3 {
+    pub min: Point3,
+    pub max: Point3,
+}
+
+/// Cuts the model at a plane; the side `normal` points to is removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Plane3 {
+    pub point: Point3,
+    pub normal: Point3,
+}
+
+/// How the 3D view draws the model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum View3dStyle {
+    #[default]
+    Shaded,
+    ShadedEdges,
+    Flat,
+    White,
+    HiddenLine,
+    Wireframe,
+    XRay,
+}
+
+/// What the 3D view shows besides the model.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct View3dOptions {
+    /// CSS pixels.
+    pub edge_width: f32,
+    pub shadows: bool,
+    /// Darkens corners and contacts.
+    pub contact_shading: bool,
+    /// The ground surface, when the drawing has one.
+    pub ground: bool,
+    pub grid: bool,
+    /// Stops added to the drawing's exposure.
+    pub exposure: f32,
+}
+
+impl Default for View3dOptions {
+    fn default() -> Self {
+        View3dOptions { edge_width: 1.2, shadows: true, contact_shading: true, ground: true, grid: true, exposure: 0.0 }
+    }
+}
+
+/// The level new objects stand on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Level3dInfo {
+    /// Empty: no level is current, objects stand at `elevation`.
+    pub name: String,
+    pub elevation: f64,
+    /// Floor to floor; `null` without a current level.
+    pub height: Option<f64>,
+}
+
+/// An object the 3D view could not build.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Problem3d {
+    pub handle: String,
+    pub message: String,
+}
+
+/// Categories, layers and objects the 3D view leaves out (the drawing does not change).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Hidden3d {
+    /// As objects store them: `wall`, `coldWater`, …
+    pub categories: Vec<String>,
+    pub layers: Vec<String>,
+    pub handles: Vec<String>,
+}
+
+/// The 3D view of the active drawing (`StateDelta.view3d` when any of it changed).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct View3dInfo {
+    /// The canvas shows the drawing in 3D (never in a layout).
+    pub on: bool,
+    pub style: View3dStyle,
+    /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
+    pub walking: bool,
+    /// Drawn without a GPU: flat faces, no shadows, no textures.
+    pub approximate: bool,
+    pub level: Level3dInfo,
+    /// The objects that could not be built, `MAX_PROBLEMS_3D` at most, and how many there are.
+    pub problems: Vec<Problem3d>,
+    pub problem_count: u32,
+    /// Objects in the scene and the box around them (`null`: nothing to show).
+    pub objects: u32,
+    pub bounds: Option<Box3>,
+    pub section_box: Option<Box3>,
+    pub section_plane: Option<Plane3>,
+    pub hidden: Hidden3d,
+    pub options: View3dOptions,
+    /// The scene and its lengths in metres.
+    pub metres_per_unit: f64,
+}
+
+/// The camera (`camera3d` event, at most once per frame while it moves). `right`, `up` and
+/// `forward` are its axes, for a view cube.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Camera3dInfo {
+    pub eye: Point3,
+    pub target: Point3,
+    pub right: Point3,
+    pub up: Point3,
+    pub forward: Point3,
+    pub distance: f64,
+    /// The direction it looks in, clockwise from +Y.
+    pub azimuth: f64,
+    /// How far it looks down.
+    pub elevation: f64,
+    /// Angle of view across the larger side of the canvas.
+    pub fov: f64,
+    pub parallel: bool,
+    /// A transition runs.
+    pub moving: bool,
+}
+
+/// Work of the 3D view in the last frame (`FrameStats.view3d`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats3dInfo {
+    /// Evaluating the drawing's 3D objects, the last time.
+    pub scene_ms: f64,
+    /// CPU time of the last frame.
+    pub draw_ms: f64,
+    pub draws: u32,
+    pub triangles: f64,
+    /// Objects in view.
+    pub nodes: u32,
+    /// Meshes and material images still to come.
+    pub waiting: u32,
+    /// Meshes too large for this device.
+    pub too_large: u32,
+}
+
+/// `view3d.info`
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct View3dStatus {
+    pub view: View3dInfo,
+    pub camera: Camera3dInfo,
+}
+
+/// `view3d.orbit`: how far the camera travels around the middle of the selection (else of what
+/// is in the middle of the canvas), radians. For dragging the view cube.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Orbit3dParams {
+    pub right: f64,
+    pub up: f64,
+}
+
+/// `view3d.turn`: look in a direction, at the same thing from the same distance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Turn3dParams {
+    pub azimuth: f64,
+    pub elevation: f64,
+    /// Turn there in a moment instead of at once.
+    #[serde(default)]
+    pub smooth: bool,
+}
+
+/// `view3d.section`: replaces both sections; one left out or `null` is removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Section3dParams {
+    #[ts(optional = nullable)]
+    pub r#box: Option<Box3>,
+    #[ts(optional = nullable)]
+    pub plane: Option<Plane3>,
+}
+
+/// `view3d.walk`: start walking in front of what is shown, or stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Walk3dParams {
+    pub on: bool,
+}
+
+/// `view3d.scene`: the scene as the render workers take it (the answer's `bytes`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Scene3dParams {
+    /// A camera of the drawing by name or handle. Without one: what the 3D view shows while it is
+    /// on, else the current camera, else a view of the whole model.
+    #[ts(optional = nullable)]
+    pub camera: Option<String>,
+    /// Leave out what the 3D view hides.
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Scene3dFile {
+    pub byte_length: u32,
+    /// The camera used; empty: the 3D view or an automatic one.
+    pub camera: String,
+    /// The drawing's render settings.
+    pub width: u32,
+    pub height: u32,
+    pub samples: u32,
+    pub triangles: f64,
+}
+
+/// `view3d.export`: the parameters of the `export3d` command (without `path`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Export3dParams {
+    pub params: serde_json::Value,
+}
+
+/// One file of an export: `length` bytes at `offset` of the answer's `bytes`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ExportedFile {
+    pub name: String,
+    pub mime: String,
+    pub offset: u32,
+    pub length: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct Exported3d {
+    pub format: String,
+    /// The model first, then what goes with it.
+    pub files: Vec<ExportedFile>,
+    pub problems: Vec<Problem3d>,
+    pub message: String,
+}

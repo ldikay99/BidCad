@@ -199,7 +199,7 @@ impl Engine {
     /// Something changed since the last frame.
     #[wasm_bindgen(js_name = wantsFrame)]
     pub fn wants_frame(&self) -> bool {
-        self.facade.renderer.wants_frame()
+        self.facade.wants_frame()
     }
 
     /// Run one renderer frame now (`now`: ms); whether it wants another.
@@ -212,6 +212,7 @@ impl Engine {
     #[wasm_bindgen(js_name = invalidate)]
     pub fn invalidate(&mut self) {
         self.facade.renderer.scene.mark_dirty();
+        self.facade.view3d.view.mark_dirty();
     }
 
     /// Renderer statistics: `{ frames, listBuilds, buildMs, meshBuilds, meshMs, prepareMs,
@@ -359,14 +360,31 @@ fn post_notes(scope: &DedicatedWorkerGlobalScope, e: &mut Engine) {
     }
 }
 
+/// Post what the last frame changed in the 3D view: its camera, and its state.
+fn post_view3d(scope: &DedicatedWorkerGlobalScope, e: &mut Engine) {
+    let (camera, delta) = e.facade.after_frame();
+    let messages = camera.map(WorkerMessage::Camera3d).into_iter().chain(delta.map(|d| WorkerMessage::Delta { delta: Box::new(d) }));
+    for m in messages {
+        if let Ok(msg) = to_js(&m) {
+            post(scope, &msg);
+        }
+    }
+}
+
 /// Post a `frame` event when frames were drawn since the last one.
 fn post_frame_stats(scope: &DedicatedWorkerGlobalScope, e: &Engine) {
     let stats = &e.facade.renderer.scene.stats;
-    if stats.frames == POSTED_FRAMES.with(Cell::get) {
+    let frames = stats.frames + e.facade.view3d.frames;
+    if frames == POSTED_FRAMES.with(Cell::get) {
         return;
     }
-    POSTED_FRAMES.with(|f| f.set(stats.frames));
-    if let Ok(msg) = to_js(&WorkerMessage::Frame(crate::render::frame_stats(stats, heap_bytes()))) {
+    POSTED_FRAMES.with(|f| f.set(frames));
+    let stats = bidcad_protocol::FrameStats {
+        frames: frames as f64,
+        view3d: e.facade.view3d.frame_stats(),
+        ..crate::render::frame_stats(stats, heap_bytes())
+    };
+    if let Ok(msg) = to_js(&WorkerMessage::Frame(stats)) {
         post(scope, &msg);
     }
 }
@@ -383,9 +401,10 @@ fn schedule_frame(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine
         let now = now.as_f64().filter(|t| t.is_finite()).unwrap_or_else(crate::render::now_ms);
         let again = match e2.try_borrow_mut() {
             Ok(mut e) => {
-                let again = e.facade.frame(now);
+                e.facade.frame(now);
                 post_notes(&s2, &mut e);
-                again
+                post_view3d(&s2, &mut e);
+                e.wants_frame()
             }
             // A request is being answered: try on the next frame.
             Err(_) => true,
@@ -415,6 +434,7 @@ fn start_poll_timer(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engi
             if let Ok(mut e) = engine.try_borrow_mut() {
                 e.facade.frame(crate::render::now_ms());
                 post_notes(&s2, &mut e);
+                post_view3d(&s2, &mut e);
             }
             schedule_frame(&s2, &engine);
         }

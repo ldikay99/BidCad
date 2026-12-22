@@ -13,6 +13,18 @@ fn samples() -> Vec<ExtRequest> {
         ExtRequest::VfsList(VfsListParams { dir: Some("plans".into()), recursive: true }),
         ExtRequest::VfsRemove(VfsPathParams { path: "plans".into() }),
         ExtRequest::VfsMkdir(VfsPathParams { path: "lib".into() }),
+        ExtRequest::View3dInfo,
+        ExtRequest::View3dOrbit(Orbit3dParams { right: 0.5, up: -0.25 }),
+        ExtRequest::View3dTurn(Turn3dParams { azimuth: 1.0, elevation: 0.5, smooth: true }),
+        ExtRequest::View3dSection(
+            serde_json::from_value(json!({"plane": {"point": {"x": 0.0, "y": 0.0, "z": 1.5}, "normal": {"x": 0.0, "y": 0.0, "z": 1.0}}})).unwrap(),
+        ),
+        ExtRequest::View3dHide(Hidden3d { categories: vec!["wall".into()], layers: vec!["0".into()], handles: vec!["1A".into()] }),
+        ExtRequest::View3dOptions(View3dOptions { edge_width: 2.0, grid: false, ..Default::default() }),
+        ExtRequest::View3dWalk(Walk3dParams { on: true }),
+        ExtRequest::View3dScene(Scene3dParams { camera: Some("Garden".into()), hidden: true }),
+        ExtRequest::View3dExport(Export3dParams { params: json!({"format": "glb"}) }),
+        ExtRequest::DebugDropGpu,
     ]
 }
 
@@ -85,6 +97,10 @@ fn typescript_export_includes_the_added_types() {
         "VfsListing.ts",
         "VfsEntryInfo.ts",
         "VfsRemoved.ts",
+        "View3dStatus.ts",
+        "Camera3dInfo.ts",
+        "Scene3dFile.ts",
+        "Exported3d.ts",
         "extMethods.ts",
     ] {
         assert!(files.iter().any(|n| n == f), "{f} in {files:?}");

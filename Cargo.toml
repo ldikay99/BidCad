@@ -121,6 +121,14 @@ opt-level = "s"
 opt-level = "s"
 [profile.wasm-release.package.bidcad-protocol]
 opt-level = "z"
+# 3D objects are evaluated once per edit and only those that changed; dragging the camera runs none of
+# this (docs/performance.md, "Engine wasm size").
+[profile.wasm-release.package.bidcad-mesh]
+opt-level = "s"
+[profile.wasm-release.package.bidcad-scene]
+opt-level = "z"
+[profile.wasm-release.package.bidcad-raytrace]
+opt-level = "z"
 
 [profile.wasm-release.package.tiny-skia]
 opt-level = 3
@@ -149,6 +157,14 @@ opt-level = 3
 [profile.wasm-release.package.crc32fast]
 opt-level = 3
 [profile.wasm-release.package.serde-wasm-bindgen]
+opt-level = 3
+
+# The path tracer's module: patterns and the tracer run for every sample.
+[profile.wasm-render]
+inherits = "wasm-release"
+[profile.wasm-render.package.bidcad-scene]
+opt-level = 3
+[profile.wasm-render.package.bidcad-raytrace]
 opt-level = 3
 
 # `cargo xtask wasm --dev`: quick builds for development and the browser tests.

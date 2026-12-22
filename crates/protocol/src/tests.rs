@@ -32,6 +32,7 @@ fn samples() -> Vec<Request> {
             world: Some(Point::new(1.0, 2.0)),
             time: 12.5,
             pointer: Some(PointerType::Touch),
+            pointer_id: None,
         }),
         Request::InputWheel(WheelEvent { x: 1.0, y: 2.0, delta_x: 0.0, delta_y: -100.0, delta_mode: 0, modifiers: Modifiers::default() }),
         Request::InputKey(KeyEvent {

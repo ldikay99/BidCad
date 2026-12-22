@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 use crate::dto::View;
 use crate::input::{Committed, GripRef, Point};
+use crate::view3d::{Point3, View3dInfo};
 
 /// What a prompt accepts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -167,6 +168,14 @@ pub struct Cursor {
     /// Selection cycling marks the cursor: overlapping objects a click would choose between.
     #[serde(default)]
     pub cycling: bool,
+    /// The snapped point in space (the 3D view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub point3d: Option<Point3>,
+    /// The object under the cursor (the 3D view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hovered: Option<CycleCandidate>,
 }
 
 /// One object a selection-cycling list offers.
@@ -315,4 +324,8 @@ pub struct StateDelta {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::double_option")]
     #[ts(optional)]
     pub mtext_edit: Option<Option<MTextEdit>>,
+    /// The 3D view when anything about it changed (its camera has an event of its own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view3d: Option<View3dInfo>,
 }

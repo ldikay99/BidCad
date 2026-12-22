@@ -23,6 +23,7 @@
 mod camera;
 mod gpu;
 mod lists;
+mod over;
 mod pick;
 
 use std::cell::OnceCell;
@@ -37,6 +38,8 @@ pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SP
 pub use gpu::SHADER as SHADER_3D;
 pub(crate) use gpu::Target;
 pub use lists::FlatFace;
+pub(crate) use over::DASH;
+pub use over::{MAX_OVER_LINES, Over3d};
 pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};
 
 use crate::RenderError;
@@ -230,6 +233,8 @@ pub struct View3d {
     style: Style3d,
     options: Options3d,
     look: Look3d,
+    theme: Theme,
+    over: Over3d,
     section_box: Option<(Vec3, Vec3)>,
     section_plane: Option<(Vec3, Vec3)>,
     /// Kept where `n.p + d >= 0`.
@@ -290,6 +295,8 @@ impl View3d {
             style: Style3d::default(),
             options: Options3d::default(),
             look: Look3d::of(&Theme::dark()),
+            theme: Theme::dark(),
+            over: Over3d::default(),
             section_box: None,
             section_plane: None,
             planes: Vec::new(),
@@ -469,6 +476,8 @@ impl View3d {
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
+        self.dirty |= self.theme != *theme;
+        self.theme = theme.clone();
         self.set_look(Look3d::of(theme));
     }
 
@@ -566,6 +575,11 @@ impl View3d {
         self.dirty = true;
     }
 
+    /// The view as it is now was shown by other means (tests of hosts without a device).
+    pub fn drawn_elsewhere(&mut self) {
+        (self.dirty, self.waiting, self.drawn) = (false, false, Some(self.camera.clone()));
+    }
+
     /// Draw into the canvas and present. `now` is the host's clock (moves transitions on).
     /// [`RenderError::Lost`] means the device is gone: reconnect as for the 2D view, then draw
     /// again.
@@ -575,7 +589,12 @@ impl View3d {
         self.dirty = true;
         let Some((texture, suboptimal)) = gpu.acquire()? else { return Ok(Stats3d::default()) };
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut stats = self.draw_to(&gpu.target(&view));
+        let over = self.over_meshes();
+        let marks = over.iter().any(|m| !m.is_empty());
+        if marks {
+            gpu.upload_over(&over, self.camera.canvas().dpr);
+        }
+        let mut stats = self.draw_to(&gpu.target(&view, marks));
         gpu.present(texture, suboptimal);
         stats.presented = Presented::Frame;
         Ok(stats)
@@ -591,7 +610,8 @@ impl View3d {
         let faces = self.flat_faces(MAX_FLAT_FACES);
         let edge = self.style.sees_through().then_some("rgb(90,100,115)");
         canvas.render_faces(&faces, [self.look.top, self.look.bottom], edge, self.camera.canvas().dpr);
-        (self.dirty, self.waiting, self.drawn) = (false, false, Some(self.camera.clone()));
+        canvas.render_over(&self.over_meshes(), self.camera.canvas().dpr);
+        self.drawn_elsewhere();
         Stats3d {
             presented: Presented::Frame,
             draws: faces.len() as u32,

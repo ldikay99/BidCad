@@ -17,6 +17,7 @@ use bidcad_engine::geom::Vec2;
 use bidcad_engine::snap::SnapHit;
 use bidcad_engine::{Drag, Session};
 use bidcad_protocol::CanvasTheme;
+use bidcad_render_gpu::view3d::{Stats3d, View3d};
 use bidcad_render_gpu::{CursorOverlay, Theme};
 
 /// What the cursor shows right now: crosshair position, snap marker and the running command's
@@ -68,6 +69,45 @@ pub trait Renderer {
     /// wanted.
     fn frame(&mut self, _session: &Session, _now: f64) -> bool {
         false
+    }
+    /// Draw the 3D view into the same canvas, if it changed. `None`: nothing was drawn (no canvas,
+    /// no GPU yet, no change).
+    fn frame3d(&mut self, _view: &mut View3d, _now: f64) -> Option<Stats3d> {
+        None
+    }
+    /// It can draw now.
+    fn ready(&self) -> bool {
+        false
+    }
+    /// A connection is on its way or was lost: call for frames whatever changed.
+    fn wants_poll(&self) -> bool {
+        false
+    }
+    /// It uses the images of material patterns.
+    fn textures(&self) -> bool {
+        false
+    }
+    /// Drawn without a GPU: the 3D view is only an approximation.
+    fn approximate(&self) -> bool {
+        false
+    }
+    /// Destroy the device (test hook).
+    fn lose_device(&self) {}
+    /// Changes with every new device.
+    fn device(&self) -> u64 {
+        0
+    }
+}
+
+/// The worker's clock, milliseconds (0 where nothing measures: native tests).
+pub(crate) fn now() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        now_ms()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0.0
     }
 }
 
@@ -146,6 +186,7 @@ pub fn frame_stats(s: &bidcad_render_gpu::FrameStats, heap_bytes: f64) -> bidcad
         prims: n(s.prims),
         verts: n(s.verts),
         heap_bytes: if heap_bytes.is_finite() { heap_bytes.max(0.0) } else { 0.0 },
+        view3d: None,
     }
 }
 
@@ -161,9 +202,24 @@ pub struct NoopRenderer {
     pub last_preview: usize,
     pub last_cursor: Option<Vec2>,
     pub theme: Option<CanvasTheme>,
+    /// Pretend to draw the 3D view, and how often it was.
+    pub draws3d: bool,
+    pub frames3d: u32,
 }
 
 impl Renderer for NoopRenderer {
+    fn ready(&self) -> bool {
+        self.draws3d
+    }
+    fn frame3d(&mut self, view: &mut View3d, now: f64) -> Option<Stats3d> {
+        if !self.draws3d || !view.needs_redraw() {
+            return None;
+        }
+        self.frames3d = self.frames3d.saturating_add(1);
+        view.camera_mut().tick(now);
+        view.drawn_elsewhere();
+        Some(Stats3d::default())
+    }
     #[cfg(target_arch = "wasm32")]
     fn attach_canvas(&mut self, canvas: web_sys::OffscreenCanvas) {
         self.canvas = Some(canvas);
@@ -196,6 +252,7 @@ mod gpu {
     use bidcad_protocol::{CanvasTheme, GpuState, GpuStatus};
     use bidcad_render_gpu::canvas2d::Canvas2d;
     use bidcad_render_gpu::recovery::{Plan, Recovery};
+    use bidcad_render_gpu::view3d::{Stats3d, View3d};
     use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Presented, RenderError, Scene};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::Closure;
@@ -220,6 +277,8 @@ mod gpu {
         /// Where the connection task leaves its result.
         connecting: Slot,
         in_flight: bool,
+        /// Devices connected so far.
+        devices: u64,
         recovery: Recovery,
         msaa: bool,
         /// Set by the canvas's `webglcontextlost` event.
@@ -242,6 +301,7 @@ mod gpu {
                 soft: None,
                 connecting: Rc::new(RefCell::new(None)),
                 in_flight: false,
+                devices: 0,
                 recovery: Recovery::new(BackendChoice::Auto),
                 msaa: true,
                 context_lost: Rc::new(Cell::new(false)),
@@ -358,6 +418,7 @@ mod gpu {
                     });
                     self.info = Some(c.info.clone());
                     self.soft = Some(c);
+                    self.devices += 1;
                     self.scene.set_linear_out(false);
                     self.scene.invalidate_gpu();
                     self.apply_size();
@@ -415,6 +476,7 @@ mod gpu {
                         self.recovery.connected(g.info.backend);
                         self.notes.push(format!("GPU: {} on {} ({}, {}x MSAA)", g.info.backend, g.info.adapter, g.info.format, g.info.samples));
                         self.scene.set_linear_out(g.linear_out());
+                        self.devices += 1;
                         self.info = Some(g.info.clone());
                         self.gpu = Some(g);
                         self.context_lost.set(false);
@@ -522,6 +584,53 @@ mod gpu {
                 }
             }
             self.wants_frame()
+        }
+
+        fn frame3d(&mut self, view: &mut View3d, now: f64) -> Option<Stats3d> {
+            let before = self.devices;
+            self.poll(now);
+            if self.devices != before {
+                view.mark_dirty();
+            }
+            if self.device_size().is_none() || !view.needs_redraw() {
+                return None;
+            }
+            let drawn = match (self.gpu.as_mut(), self.soft.as_mut()) {
+                (Some(gpu), _) => view.draw(gpu, now),
+                (None, Some(soft)) => Ok(view.draw_2d(soft, now)),
+                (None, None) => return None,
+            };
+            match drawn {
+                Ok(s) => (s.presented == Presented::Frame).then_some(s),
+                Err(e) => {
+                    self.lost(now, &e.to_string());
+                    None
+                }
+            }
+        }
+
+        fn ready(&self) -> bool {
+            self.gpu_ready() && self.device_size().is_some()
+        }
+
+        fn wants_poll(&self) -> bool {
+            self.canvas.is_some() && (self.in_flight || self.context_lost.get())
+        }
+
+        fn textures(&self) -> bool {
+            self.gpu.is_some()
+        }
+
+        fn approximate(&self) -> bool {
+            self.soft.is_some()
+        }
+
+        fn lose_device(&self) {
+            GpuRenderer::lose_device(self);
+        }
+
+        fn device(&self) -> u64 {
+            self.devices
         }
     }
 }

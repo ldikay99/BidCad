@@ -80,6 +80,10 @@ pub struct PointerEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pointer: Option<PointerType>,
+    /// Which finger it is (DOM `pointerId`): two of them pan and pinch in the 3D view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pointer_id: Option<i32>,
 }
 
 fn no_button() -> i16 {

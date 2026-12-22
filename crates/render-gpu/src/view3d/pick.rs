@@ -293,11 +293,37 @@ impl View3d {
     /// What a ray hits first among the visible objects. Material cut away by the section is not
     /// there; a cut solid is hit on its cut face.
     pub fn pick_ray(&self, ray: Ray) -> Option<Hit> {
-        if !(ray.origin.is_finite() && ray.dir.is_finite()) {
-            return None;
-        }
-        let (near, mut far, cap) = self.uncut(&ray)?;
         let mut best: Option<Hit> = None;
+        self.cast(ray, |h| {
+            best = Some(h);
+            true
+        });
+        best
+    }
+
+    /// Every object a ray goes through, nearest first, `limit` at most.
+    pub fn pick_through(&self, ray: Ray, limit: usize) -> Vec<Hit> {
+        let mut found: Vec<Hit> = Vec::new();
+        self.cast(ray, |h| {
+            match found.iter_mut().find(|f| f.handle == h.handle) {
+                Some(f) if f.distance > h.distance => *f = h,
+                Some(_) => {}
+                None => found.push(h),
+            }
+            false
+        });
+        found.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        found.truncate(limit);
+        found
+    }
+
+    /// Where a ray first meets each node. `found` says whether what lies farther is of no
+    /// interest any more.
+    fn cast(&self, ray: Ray, mut found: impl FnMut(Hit) -> bool) {
+        if !(ray.origin.is_finite() && ray.dir.is_finite()) {
+            return;
+        }
+        let Some((near, mut far, cap)) = self.uncut(&ray) else { return };
         for n in self.nodes.iter().filter(|n| n.visible) {
             // The bounding sphere first.
             let to = n.center - ray.origin;
@@ -310,7 +336,6 @@ impl View3d {
             let (o, d) = n.place.ray(&ray);
             let Some((t, first)) = bvh.hit(&mesh.data, o, d, near, far) else { continue };
             let Some([a, b, c]) = triangle(&mesh.data, first) else { continue };
-            far = t;
             let out = n.place.normal((b - a).cross(c - a));
             let inside = out.dot(ray.dir) > 0.0;
             let hit = Hit {
@@ -320,12 +345,14 @@ impl View3d {
                 normal: if inside { -out } else { out },
                 distance: t,
             };
-            best = Some(match cap {
+            let hit = match cap {
                 Some(normal) if inside => Hit { point: ray.origin + ray.dir * near, normal, distance: near, ..hit },
                 _ => hit,
-            });
+            };
+            if found(hit) {
+                far = t;
+            }
         }
-        best
     }
 
     /// The ray through a CSS pixel, starting in front of everything in a parallel view.

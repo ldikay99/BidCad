@@ -16,7 +16,16 @@ export interface Chunk {
   readonly file: string;
   /** The file name without its content hash (`index`, `worker`, `LayerManagerDialog`, ...). */
   readonly name: string;
-  readonly role: "entry" | "initial" | "worker" | "route" | "lazy" | "css" | "wasm";
+  readonly role:
+    | "entry"
+    | "initial"
+    | "worker"
+    | "render-js"
+    | "route"
+    | "lazy"
+    | "css"
+    | "wasm"
+    | "render-wasm";
   readonly raw: number;
   readonly gzip: number;
   readonly brotli: number;
@@ -35,6 +44,10 @@ export interface SizeReport {
  * keeps meaning "the largest dialog".
  */
 const ROUTE_CHUNKS: ReadonlySet<string> = new Set(["App"]);
+
+/** The path tracer of realistic renders: a module and a worker of its own, fetched with the first render. */
+const RENDER_WASM = "bidcad_wasm_render_bg";
+const RENDER_WORKER = "renderWorker";
 
 const gz = (b: Buffer): number => gzipSync(b, { level: 9 }).length;
 const br = (b: Buffer): number =>
@@ -75,7 +88,9 @@ export function measureDist(dist: string): SizeReport {
     const name = chunkName(file);
     const role: Chunk["role"] =
       ext === ".wasm"
-        ? "wasm"
+        ? name === RENDER_WASM
+          ? "render-wasm"
+          : "wasm"
         : ext === ".css"
           ? "css"
           : file === entry
@@ -84,9 +99,11 @@ export function measureDist(dist: string): SizeReport {
               ? "initial"
               : name === "worker"
                 ? "worker"
-                : ROUTE_CHUNKS.has(name)
-                  ? "route"
-                  : "lazy";
+                : name === RENDER_WORKER
+                  ? "render-js"
+                  : ROUTE_CHUNKS.has(name)
+                    ? "route"
+                    : "lazy";
     // Development engines export the test hooks (`loseGpu`); release engines never do.
     const dev = role === "wasm" && bytes.includes("loseGpu");
     if (dev) devWasm = true;
@@ -97,7 +114,7 @@ export function measureDist(dist: string): SizeReport {
       role,
       raw: bytes.length,
       gzip: dev ? 0 : gz(bytes),
-      brotli: role === "wasm" && !dev ? br(bytes) : 0,
+      brotli: ext === ".wasm" && !dev ? br(bytes) : 0,
     });
   }
   const sum = (list: readonly Chunk[], key: "raw" | "gzip" | "brotli"): number =>
@@ -105,11 +122,20 @@ export function measureDist(dist: string): SizeReport {
   const of = (...roles: Chunk["role"][]): Chunk[] => chunks.filter((c) => roles.includes(c.role));
   const wasm = of("wasm");
   const lazy = of("lazy");
+  const render = of("render-wasm");
   const largestLazy = [...lazy].sort((a, b) => b.gzip - a.gzip)[0];
   const measured: Measured[] = [
     { id: "size.wasm.raw", value: sum(wasm, "raw") },
     { id: "size.wasm.gzip", value: sum(wasm, "gzip") },
     { id: "size.wasm.brotli", value: sum(wasm, "brotli") },
+    {
+      id: "size.render.wasm.raw",
+      value: sum(render, "raw"),
+      detail: "not in the first download",
+    },
+    { id: "size.render.wasm.gzip", value: sum(render, "gzip") },
+    { id: "size.render.wasm.brotli", value: sum(render, "brotli") },
+    { id: "size.render.js.gzip", value: sum(of("render-js"), "gzip") },
     {
       id: "size.js.initial.raw",
       value: sum(of("entry", "initial"), "raw"),
@@ -124,7 +150,10 @@ export function measureDist(dist: string): SizeReport {
       ...(largestLazy ? { detail: largestLazy.name } : {}),
     },
     { id: "size.js.route.gzip", value: sum(of("route"), "gzip") },
-    { id: "size.js.total.gzip", value: sum(of("entry", "initial", "worker", "route", "lazy"), "gzip") },
+    {
+      id: "size.js.total.gzip",
+      value: sum(of("entry", "initial", "worker", "render-js", "route", "lazy"), "gzip"),
+    },
     { id: "size.css.gzip", value: sum(of("css"), "gzip") },
   ];
   return { measured, chunks, devWasm };
@@ -136,11 +165,21 @@ function arg(argv: readonly string[], name: string): string | undefined {
 }
 
 function chunkTable(chunks: readonly Chunk[]): string {
-  const order = { entry: 0, initial: 1, worker: 2, css: 3, wasm: 4, route: 5, lazy: 6 } as const;
+  const order = {
+    entry: 0,
+    initial: 1,
+    worker: 2,
+    css: 3,
+    wasm: 4,
+    "render-wasm": 5,
+    "render-js": 6,
+    route: 7,
+    lazy: 8,
+  } as const;
   const rows = [...chunks].sort((a, b) => order[a.role] - order[b.role] || b.gzip - a.gzip);
   const kb = (n: number): string => `${(n / 1024).toFixed(1)} KB`.padStart(12);
   const lines = rows.map(
-    (c) => `  ${c.role.padEnd(8)} ${c.name.padEnd(32)} raw ${kb(c.raw)}  gzip ${kb(c.gzip)}`,
+    (c) => `  ${c.role.padEnd(11)} ${c.name.padEnd(32)} raw ${kb(c.raw)}  gzip ${kb(c.gzip)}`,
   );
   return `${lines.join("\n")}\n`;
 }

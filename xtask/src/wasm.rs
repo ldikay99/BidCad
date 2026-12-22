@@ -4,8 +4,8 @@
 //! tracer, loaded only by render workers).
 //!
 //! 1. Check that the `wasm-bindgen` CLI is the version `Cargo.lock` pins for the crates.
-//! 2. `cargo build -p <package> --target wasm32-unknown-unknown` with the `wasm-release`
-//!    profile (`--dev`: `wasm-dev`, the engine with the `test-hooks` feature).
+//! 2. `cargo build -p <package> --target wasm32-unknown-unknown` with the module's
+//!    release profile (`--dev`: `wasm-dev`, the engine with the `test-hooks` feature).
 //! 3. `wasm-bindgen --target web` into `packages/engine-client/wasm/` (git-ignored).
 //! 4. `wasm-opt -O3` (release only).
 //! 5. Print raw, gzip and brotli sizes.
@@ -19,6 +19,8 @@ const OUT: &str = "packages/engine-client/wasm";
 /// A browser module: a `cdylib` package and what is special about it.
 struct Module {
     package: &'static str,
+    /// Profile of release builds (workspace `Cargo.toml`).
+    profile: &'static str,
     /// Features of development builds.
     dev_features: &'static [&'static str],
     /// Largest gzip size of a release build, in bytes.
@@ -26,8 +28,8 @@ struct Module {
 }
 
 const MODULES: &[Module] = &[
-    Module { package: "bidcad-wasm", dev_features: &["test-hooks"], max_gzip: None },
-    Module { package: "bidcad-wasm-render", dev_features: &[], max_gzip: Some(400 << 10) },
+    Module { package: "bidcad-wasm", profile: "wasm-release", dev_features: &["test-hooks"], max_gzip: None },
+    Module { package: "bidcad-wasm-render", profile: "wasm-render", dev_features: &[], max_gzip: Some(400 << 10) },
 ];
 
 impl Module {
@@ -86,7 +88,7 @@ pub fn build(root: &Path, dev: bool) -> Result<(), String> {
 
 fn build_module(root: &Path, dev: bool, module: &Module) -> Result<(), String> {
     let (package, name) = (module.package, module.name());
-    let profile = if dev { "wasm-dev" } else { "wasm-release" };
+    let profile = if dev { "wasm-dev" } else { module.profile };
     let mut c = super::cargo()?;
     c.args(["build", "-p", package, "--lib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
     if dev && !module.dev_features.is_empty() {
