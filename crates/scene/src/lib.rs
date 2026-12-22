@@ -5,6 +5,7 @@
 
 mod build;
 pub mod components;
+pub mod library;
 pub mod pattern;
 mod types;
 

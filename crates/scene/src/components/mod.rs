@@ -6,7 +6,11 @@
 //! down from z = 0; an object with four equal sides is centred on the origin in x and starts at
 //! y = 0 too).
 
+mod build;
+
 use bidcad_doc::Category3d;
+
+pub use build::{Built, BuiltLight, BuiltPart, build};
 
 /// A parameter with its default. `w` (along the back), `d` (depth) and `h` (height) are lengths
 /// in metres; the others are counts, watts or seeds.
