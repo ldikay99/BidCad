@@ -18,6 +18,15 @@
 
 ## 2026-12-22
 
+### 2026-12-22 12:30 -05 — 3D camera, loading states and layers by group merged; renders on any graphics card started; a program to sell noted for later; no gate yet
+- **What:** Merged P11.15 (7e3fb28 camera, 022c57a loading states for files, 3D view, dialogs and renders, smaller controls, texts that fit in Spanish) and P11.17 (9d5ac74 layers by group with search, selection of several, isolate and ready-made views). The Object submenu was twice in Modify (dd1d6bd, with a test for every menu). Owner requests recorded: picture formats P11.20, camera tours with video P11.21, renders on any graphics card P11.22, viewing modes P11.23, rules R-46 to R-49, and Phase 14 (one executable to sell, on hold until the owner says so). Measured in Chrome on the AMD RX 560: WebGPU compute works; H.264, VP9 and AV1 encoders are available at 1080p and 2160p, in software; the processor renderer is built without vector instructions; the living room at 640x360 took 71 and 94 s, not less than the 63 s of the morning.
+- **Files:** see commits
+- **Agents / models:** finished: cad-interaction-engineer (opus) P11.15, frontend-engineer (sonnet) P11.17. Running: cad-geometry-engineer (opus) P11.12a, performance-engineer (opus) P11.16, gpu-renderer-engineer (opus) P11.22, frontend-engineer (sonnet) P11.20
+- **Tests / gate:** scoped only: wasm, protocol and render-gpu 137; workbench files touched 39, 77, 28, 29 and 5, after five time-outs on the loaded machine that passed when repeated; two expectations older than the 3D menu and the fonts check corrected. The full gate has NOT run on any 3D commit.
+- **Commit / push:** local main only; not pushed (needs a green gate)
+- **Cleanup:** two merged worktrees and branches removed; 32 GB free
+- **Next:** new engine in the owner's browser, P11.16, P11.12a and P11.22 when they report, then P11.19, P11.21, P11.23, end-to-end proof and the three-browser gate.
+
 ### 2026-12-22 10:04 -05 — 3D interface, light files, smaller engine, faster renders and complete Spanish merged; the owner tried the house in the browser; no gate yet
 - **What:** The furnished house was opened, turned into 3D and rendered in the real browser (63 s for a 640x360 draft of the living room before the faster renderer). Merged: 3D interface (dba3173), furniture blocks with a base point away from their origin (3c3679f), DXF with 3D objects 61.6 to 4.9 MB and GLB 40 to 10.7 MB with Blender pictures that match ours (c3c6d46), engine module 6.73 to 6.00 MB gzip and recovery snapshots without triangles (e355905), Spanish catalogue 100 % (98a7faf), renderer about twice as fast, water, white balance, one-piece facades (41b5ab4). Owner feedback after trying it: nothing said that it was loading, and the 3D camera was hard to move; P11.15 answers both. Creating the model takes 9 s in the browser, nearly all in pattern images, scene build and plan symbols: P11.16.
 - **Files:** see commits
