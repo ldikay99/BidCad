@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
+use crate::model;
 
 pub fn tool_definitions(has_ui: bool) -> Value {
     let mut tools = vec![
@@ -40,7 +41,28 @@ pub fn tool_definitions(has_ui: bool) -> Value {
         tools.push(json!({"name": "ui_inspect", "description": "UI state: panels, canvas rect, view, cursor and snap, performance.", "inputSchema": {"type": "object", "properties": {}}}));
         tools.push(json!({"name": "ui_click", "description": "Click in the drawing area at world coordinates (or screen with space:\"screen\"). Right button = Enter.", "inputSchema": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "space": {"type": "string"}, "button": {"type": "string"}}, "required": ["x", "y"]}}));
     }
+    for t in &mut tools {
+        annotate(t);
+    }
+    tools.extend(model::definitions());
     json!({ "tools": tools })
+}
+
+/// What each drawing tool may do: whether it only reads, may destroy work, and may be repeated.
+fn annotate(tool: &mut Value) {
+    let (read_only, destructive, idempotent) = match tool["name"].as_str().unwrap_or_default() {
+        "list_commands" | "inspect_drawing" | "query_entities" | "find_text" | "ui_inspect" => (true, false, true),
+        "render" | "screenshot" => (false, false, true),
+        "save" => (false, true, true),
+        "new_drawing" | "open" | "cancel" => (false, false, false),
+        _ => (false, true, false),
+    };
+    if let Some(o) = tool.as_object_mut() {
+        o.insert(
+            "annotations".into(),
+            json!({"readOnlyHint": read_only, "destructiveHint": destructive, "idempotentHint": idempotent, "openWorldHint": false}),
+        );
+    }
 }
 
 fn text(v: &Value) -> Value {
@@ -115,6 +137,10 @@ fn command_matches(c: &Value, f: &str) -> bool {
 /// Run a tool. `Err` is a protocol error (unknown tool, or arguments that don't fit its input
 /// schema), answered with JSON-RPC invalid params; a failing tool is an `isError` result.
 pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> Result<Value, String> {
+    // The 3D tools answer bad arguments with a tool error that names the field.
+    if model::is_model_tool(name) {
+        return Ok(model::call(b, name, args));
+    }
     let a = check_args(name, args)?;
     let r = match name {
         "command_line" => b.call("cmdline.input", a),

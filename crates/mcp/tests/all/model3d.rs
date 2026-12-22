@@ -1,0 +1,306 @@
+//! The 3D tools through the protocol, on a small house.
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use bidcad_mcp::render::{self, RenderWatch};
+use bidcad_mcp::{Backend, Headless, Server};
+use proptest::prelude::*;
+use serde_json::{Value, json};
+
+const NAMES: [&str; 9] =
+    ["model_help", "model_from_plan", "model_apply", "model_read", "model_list", "model_schedule", "model_render", "model_export", "model_views"];
+
+fn server() -> Server {
+    Server::new(Box::new(Headless::default()))
+}
+
+fn call(s: &mut Server, name: &str, args: Value) -> Value {
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}});
+    let reply = s.handle(msg).expect("reply");
+    assert!(reply.get("error").is_none(), "{name}: {reply}");
+    reply["result"].clone()
+}
+
+/// The result of a call that must work.
+fn ok(s: &mut Server, name: &str, args: Value) -> Value {
+    let r = call(s, name, args);
+    assert_ne!(r["isError"], json!(true), "{name}: {r}");
+    r
+}
+
+fn error_of(s: &mut Server, name: &str, args: Value) -> String {
+    let r = call(s, name, args);
+    assert_eq!(r["isError"], json!(true), "{name} should fail: {r}");
+    r["content"][0]["text"].as_str().unwrap_or_default().to_string()
+}
+
+fn text(r: &Value) -> &str {
+    r["content"][0]["text"].as_str().unwrap_or_default()
+}
+
+fn house() -> Value {
+    json!({
+        "units": "m",
+        "levels": [{"name": "Ground floor", "elevation": 0, "height": 2.7}],
+        "walls": [
+            {"id": "south", "points": [[0, 0], [5, 0]], "windows": [{"id": "W1", "middle": 2.5, "width": 2}]},
+            {"id": "east", "points": [[5, 0], [5, 4]]},
+            {"id": "north", "points": [[5, 4], [0, 4]]},
+            {"id": "west", "points": [[0, 4], [0, 0]], "doors": [{"id": "D1", "middle": 0.8}]}
+        ],
+        "rooms": [{"id": "studio", "name": "Studio", "at": [2, 2], "floor": "floor.oak"}],
+        "roof": {"id": "roof", "kind": "flat"},
+        "furniture": [{"id": "sofa", "component": "sofa", "wall": "north", "along": 2.2}],
+        "cameras": [{"id": "view", "name": "From the door", "from": [0.4, 3.7], "to": [4, 1], "lens": 20}]
+    })
+}
+
+fn built() -> Server {
+    let mut s = server();
+    ok(&mut s, "new_drawing", json!({"metric": true}));
+    let r = ok(&mut s, "model_apply", json!({"document": house()}));
+    assert_eq!(r["structuredContent"]["ok"], true, "{r}");
+    s
+}
+
+/// The size in the header of a PNG given as base64.
+fn png_size(data: &str) -> (u32, u32) {
+    let bytes = bidcad_engine::cmd::file::base64_decode(data).expect("base64");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let at = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    (at(16), at(20))
+}
+
+#[test]
+fn the_tools_are_listed_with_strict_schemas_and_annotations() {
+    let mut s = server();
+    let list = s.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for t in tools {
+        let a = &t["annotations"];
+        for k in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
+            assert!(a[k].is_boolean(), "{}: {k}", t["name"]);
+        }
+    }
+    for name in NAMES {
+        let t = tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("{name} is missing"));
+        assert_eq!(t["inputSchema"]["type"], "object");
+        assert_eq!(t["inputSchema"]["additionalProperties"], false);
+        assert!(t["description"].as_str().unwrap().len() > 80);
+    }
+    let of = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
+    assert_eq!(of("model_apply")["inputSchema"]["required"], json!(["document"]));
+    assert_eq!(of("model_read")["annotations"]["readOnlyHint"], true);
+    assert_eq!(of("model_apply")["annotations"]["destructiveHint"], true);
+    // The example of the schema is a document that works.
+    let example = of("model_apply")["inputSchema"]["properties"]["document"]["examples"][0].clone();
+    ok(&mut s, "new_drawing", json!({"metric": true}));
+    let r = ok(&mut s, "model_apply", json!({"document": example}));
+    assert_eq!(r["structuredContent"]["ok"], true, "{r}");
+}
+
+#[test]
+fn an_agent_makes_checks_looks_at_changes_and_exports_a_house() {
+    let mut s = server();
+    ok(&mut s, "new_drawing", json!({"metric": true}));
+    let help = ok(&mut s, "model_help", json!({}));
+    assert!(text(&help).contains("model3d.apply"), "{help}");
+    let found = ok(&mut s, "model_help", json!({"topic": "components", "search": "sofa"}));
+    assert!(text(&found).contains("sofa"), "{found}");
+    let example = ok(&mut s, "model_help", json!({"example": "room"}));
+    assert!(text(&example).contains("\"walls\""), "{example}");
+
+    let dry = ok(&mut s, "model_apply", json!({"document": house(), "dryRun": true}));
+    assert_eq!(dry["structuredContent"]["dryRun"], true);
+    assert!(text(&dry).starts_with("It would be"), "{dry}");
+    let none = ok(&mut s, "model_list", json!({}));
+    assert_eq!(none["structuredContent"]["count"], 0);
+
+    let made = ok(&mut s, "model_apply", json!({"document": house()}));
+    assert_eq!(made["structuredContent"]["ok"], true, "{made}");
+    assert!(text(&made).contains("Ids: "), "{made}");
+    let again = ok(&mut s, "model_apply", json!({"document": house()}));
+    assert_eq!(again["structuredContent"]["added"], 0, "{again}");
+
+    let read = ok(&mut s, "model_read", json!({"lists": ["furniture"]}));
+    assert_eq!(read["structuredContent"]["document"]["furniture"][0]["id"], "sofa", "{read}");
+    assert!(text(&read).contains("\"sofa\""));
+
+    let page = ok(&mut s, "model_list", json!({"limit": 2, "offset": 1}));
+    assert_eq!(page["structuredContent"]["returned"], 2);
+    assert!(text(&page).contains("offset 3"), "{page}");
+
+    let rooms = ok(&mut s, "model_schedule", json!({"kind": "rooms"}));
+    assert!(text(&rooms).contains("Studio"), "{rooms}");
+
+    // Move the sofa and add a window, then look again.
+    let change =
+        json!({"units": "m", "furniture": [{"id": "sofa", "wall": "north", "along": 3}], "windows": [{"id": "W2", "wall": "east", "middle": 2}]});
+    let r = ok(&mut s, "model_apply", json!({"document": change}));
+    assert_eq!(r["structuredContent"]["ok"], true, "{r}");
+
+    for view in ["exterior", "interior", "top"] {
+        let r = ok(&mut s, "model_render", json!({"view": view, "width": 64, "height": 36, "samples": 1}));
+        assert_eq!(r["content"][0]["type"], "image", "{view}");
+        assert_eq!(r["content"][0]["mimeType"], "image/png");
+        assert_eq!(png_size(r["content"][0]["data"].as_str().unwrap()), (64, 36));
+        let line = r["content"][1]["text"].as_str().unwrap();
+        assert!(line.contains("Camera \"") && line.contains("64 x 36") && line.contains("1 samples"), "{line}");
+    }
+    let named = ok(&mut s, "model_render", json!({"camera": "From the door", "width": 32, "height": 32, "samples": 1}));
+    assert!(named["content"][1]["text"].as_str().unwrap().contains("From the door"), "{named}");
+    let free = ok(
+        &mut s,
+        "model_render",
+        json!({"camera": {"from": [-4000, -6000, 3000], "to": [2500, 2000, 1000]}, "width": 32, "height": 24, "samples": 1}),
+    );
+    assert_eq!(png_size(free["content"][0]["data"].as_str().unwrap()), (32, 24));
+
+    let glb = ok(&mut s, "model_export", json!({"format": "glb"}));
+    assert_eq!(glb["content"][1]["type"], "resource");
+    assert_eq!(glb["content"][1]["resource"]["mimeType"], "model/gltf-binary");
+    let blob = glb["content"][1]["resource"]["blob"].as_str().unwrap();
+    assert!(blob.starts_with("Z2xURg"), "a GLB starts with glTF");
+    assert!(glb["structuredContent"]["files"][0].get("data").is_none(), "the bytes are sent once");
+
+    let dir = std::env::temp_dir().join(format!("bidcad-mcp-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("house.glb").to_string_lossy().into_owned();
+    let saved = ok(&mut s, "model_export", json!({"format": "blender", "path": path}));
+    assert!(dir.join("house.glb").is_file() && dir.join("house.py").is_file(), "{saved}");
+    assert!(text(&saved).contains("house.py"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let views = ok(&mut s, "model_views", json!({"views": "plan"}));
+    assert!(views["structuredContent"]["views"].as_array().is_some_and(|v| !v.is_empty()), "{views}");
+}
+
+#[test]
+fn a_floor_plan_becomes_a_model() {
+    let mut s = server();
+    ok(&mut s, "new_drawing", json!({"metric": true}));
+    ok(&mut s, "execute", json!({"command": "layer.new", "params": {"name": "A-WALL", "current": true}}));
+    ok(&mut s, "command_line", json!({"text": "rectang 0,0 5000,4000"}));
+    ok(&mut s, "command_line", json!({"text": "rectang 200,200 4800,3800"}));
+    let preview = ok(&mut s, "model_from_plan", json!({"preview": true}));
+    assert!(text(&preview).starts_with("The plan would become"), "{preview}");
+    let made = ok(&mut s, "model_from_plan", json!({"roof": "gable", "wallHeight": 2.6}));
+    assert!(made["structuredContent"]["made"].as_u64().unwrap() > 0, "{made}");
+    let walls = ok(&mut s, "model_list", json!({"category": "wall"}));
+    assert!(walls["structuredContent"]["count"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn bad_input_names_the_field() {
+    let mut s = built();
+    // Wrong entries of a document are problems with their path, and the rest is done.
+    let r = ok(&mut s, "model_apply", json!({"document": {"furniture": [{"id": "x", "component": "sofaa", "at": [1, 1]}]}}));
+    assert_eq!(r["structuredContent"]["ok"], false, "{r}");
+    assert_eq!(r["structuredContent"]["problems"][0]["path"], "furniture[0].component");
+    assert!(text(&r).contains("furniture[0].component") && text(&r).contains("Problems"), "{r}");
+
+    for (tool, args, says) in [
+        ("model_apply", json!({}), "`document` is required"),
+        ("model_apply", json!({"document": 5}), "`document` must be object or string"),
+        ("model_apply", json!({"document": {"walls": 3}}), "`document.walls` must be array or object"),
+        ("model_apply", json!({"document": {}, "dryRun": "yes"}), "`dryRun` must be boolean"),
+        ("model_apply", json!({"document": {}, "dry_run": true}), "`dry_run` is not a known field"),
+        ("model_render", json!({"view": "side"}), "`view` must be one of"),
+        ("model_render", json!({"camera": {"from": [0, 0, 0]}}), "`camera.to` is required"),
+        ("model_render", json!({"width": 100000}), "`width` must be at most"),
+        ("model_render", json!({"width": 2048, "height": 2048}), "at most"),
+        ("model_render", json!({"camera": "nobody"}), "no camera"),
+        ("model_export", json!({"format": "fbx"}), "`format` must be one of"),
+        ("model_list", json!({"limit": 0}), "`limit` must be at least"),
+        ("model_from_plan", json!({"roof": "dome"}), "roof"),
+        ("model_help", json!({"search": "sofa"}), "topic components"),
+        ("model_help", json!([1]), "must be object"),
+    ] {
+        let e = error_of(&mut s, tool, args.clone());
+        assert!(e.contains(says), "{tool} {args}: {e}");
+    }
+    let mut empty = server();
+    ok(&mut empty, "new_drawing", json!({"metric": true}));
+    assert!(error_of(&mut empty, "model_render", json!({})).contains("nothing to see"));
+    assert!(error_of(&mut empty, "model_export", json!({})).contains("nothing to export"));
+}
+
+#[test]
+fn a_render_stops_when_cancelled_or_out_of_time() {
+    let mut b = Headless::default();
+    b.call("engine.execute", json!({"command": "new", "params": {"metric": true}})).unwrap();
+    b.call("engine.execute", json!({"command": "model3d.apply", "params": {"document": house()}})).unwrap();
+    let ask = json!({"command": "render3d", "params": {"view": "exterior", "width": 320, "height": 180, "samples": 64}});
+    let stop = RenderWatch { cancel: Some(Arc::new(AtomicBool::new(true))), ..Default::default() };
+    let e = render::watched(stop, || b.call("engine.execute", ask.clone())).unwrap_err();
+    assert!(e.contains("cancelled"), "{e}");
+    let late = RenderWatch { deadline: Some(Arc::new(std::sync::RwLock::new(Some(std::time::Instant::now())))), ..Default::default() };
+    let e = render::watched(late, || b.call("engine.execute", ask)).unwrap_err();
+    assert!(e.contains("stopped after"), "{e}");
+}
+
+#[test]
+fn a_cancelled_request_is_not_answered() {
+    let input = [
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "model_help", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}),
+    ];
+    let input: String = input.iter().map(|m| format!("{m}\n")).collect();
+    let mut out = Vec::new();
+    server().serve_watched(Cursor::new(input.into_bytes()), &mut out).unwrap();
+    let ids: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].clone()).collect();
+    assert_eq!(ids, [json!(1), json!(3)]);
+}
+
+fn hostile_value() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::from),
+        any::<i64>().prop_map(Value::from),
+        prop_oneof![Just(1e308), Just(-1e308), Just(0.0), -1.0e6..1.0e6f64].prop_map(Value::from),
+        ".{0,12}".prop_map(Value::from),
+        prop_oneof![Just("all"), Just("top"), Just("glb"), Just("{"), Just("walls")].prop_map(Value::from),
+    ];
+    leaf.prop_recursive(3, 24, 4, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..4).prop_map(Value::from),
+            prop::collection::btree_map(
+                prop_oneof![
+                    Just("document".to_string()),
+                    Just("walls".to_string()),
+                    Just("points".to_string()),
+                    Just("furniture".to_string()),
+                    Just("component".to_string()),
+                    Just("topic".to_string()),
+                    Just("camera".to_string()),
+                    Just("from".to_string()),
+                    Just("to".to_string()),
+                    Just("width".to_string()),
+                    Just("lists".to_string()),
+                    Just("kind".to_string()),
+                    "[a-z]{1,8}",
+                ],
+                inner,
+                0..4
+            )
+            .prop_map(|m| Value::Object(m.into_iter().collect())),
+        ]
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn hostile_arguments_never_panic(tool in 0..NAMES.len(), args in hostile_value()) {
+        let mut s = server();
+        ok(&mut s, "new_drawing", json!({"metric": true}));
+        let r = call(&mut s, NAMES[tool], args);
+        prop_assert!(r["content"][0].is_object(), "{}", r);
+        prop_assert!(!r.to_string().contains("internal error"), "{}", r);
+    }
+}

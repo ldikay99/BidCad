@@ -220,6 +220,7 @@ pub struct Headless {
 
 impl Default for Headless {
     fn default() -> Self {
+        crate::render::ensure_installed();
         Headless { session: Session::new() }
     }
 }

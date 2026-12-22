@@ -235,7 +235,11 @@ name = "bidcad-mcp"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
+ "bidcad-io",
+ "bidcad-raytrace",
  "bidcad-render",
+ "bidcad-scene",
+ "proptest",
  "serde_json",
 ]
 

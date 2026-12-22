@@ -5,4 +5,5 @@ mod drafting_spacing;
 mod help;
 mod mcp_connect;
 mod skipped_records;
+mod threed;
 mod undrawn_entities;

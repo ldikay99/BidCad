@@ -9,6 +9,9 @@
 //! bidcad-cli perf [N]                            timing table on a synthetic N-entity drawing
 //! bidcad-cli perf FILE                           canvas display-list build of a drawing, zoomed in step by step
 //! bidcad-cli sample (bracket|floorplan) OUT       write a built-in sample drawing
+//! bidcad-cli 3d PLAN.dxf | 3d apply MODEL.json    a 3D model, pictures and 3D files (`3d --help`)
+//! bidcad-cli render DRAWING PICTURE.png           picture of the 3D model (`render --help`)
+//! bidcad-cli export3d DRAWING OUT                 GLB, OBJ, STL or Blender (`export3d --help`)
 //! ```
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -25,6 +28,8 @@ macro_rules! outln {
         }
     }};
 }
+
+mod threed;
 
 use std::process::ExitCode;
 
@@ -63,6 +68,10 @@ const USAGE: &str = "usage:
   bidcad-cli mcp [--connect HOST:PORT [--lazy] [--launch]]
   bidcad-cli perf [N | FILE]
   bidcad-cli sample (bracket|floorplan) OUT.(dxf|dwg|svg|png)
+  bidcad-cli 3d PLAN.dxf [--out MODEL.dxf] [--render P.png] [--glb F] [--blender DIR] ... (3d --help)
+  bidcad-cli 3d apply MODEL.json [BASE.dxf] [the same outputs]
+  bidcad-cli render DRAWING PICTURE.png [--view V] [--size WxH] [--samples N] (render --help)
+  bidcad-cli export3d DRAWING OUT [--format glb|blender|obj|stl] (export3d --help)
   bidcad-cli --version
 
 image framing (png 2400x1600, svg, pdf; always model space):
@@ -611,11 +620,19 @@ fn mcp(args: &[String]) -> Result<(), String> {
             Ok(r) => Box::new(r),
             Err(e) => return Err(format!("bidcad-cli: cannot connect to {addr}: {e}")),
         },
-        McpTarget::Headless => Box::new(bidcad_mcp::Headless::default()),
+        McpTarget::Headless => {
+            let mut limits = bidcad_mcp::render::RenderLimits::agent();
+            if let Some(n) = std::env::var("BIDCAD_RENDER_THREADS").ok().and_then(|t| t.parse().ok()).filter(|n| (1..=256).contains(n)) {
+                limits.threads = n;
+            }
+            bidcad_mcp::render::install(limits);
+            Box::new(bidcad_mcp::Headless::default())
+        }
     };
-    let stdin = std::io::stdin();
+    let input = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout();
-    bidcad_mcp::Server::new(backend).serve(stdin.lock(), stdout.lock()).map_err(|e| e.to_string())
+    // Reads while a tool runs, so that a cancelled or abandoned render stops.
+    bidcad_mcp::Server::new(backend).serve_watched(input, stdout.lock()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -670,6 +687,15 @@ fn cli() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest: Vec<String> = args.iter().skip(1).cloned().collect();
     let r = match args.first().map(String::as_str) {
+        Some(command @ ("3d" | "render" | "export3d")) => {
+            return match threed::run(command, &rest) {
+                Ok(code) => ExitCode::from(code),
+                Err(f) => {
+                    eprintln!("bidcad-cli: {}", f.message);
+                    ExitCode::from(f.code)
+                }
+            };
+        }
         Some("info") => validate_options("info", &rest, NO_OPTIONS).and_then(|_| rest.first().ok_or_else(|| USAGE.to_string())).and_then(|p| info(p)),
         Some("convert") => convert(&rest),
         Some("run") => run(&rest),

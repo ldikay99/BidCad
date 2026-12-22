@@ -1,10 +1,14 @@
 //! JSON-RPC 2.0 framing and the MCP lifecycle / tools / resources methods.
 
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
+use crate::render::{RenderWatch, watched};
 use crate::tools::{call_tool, tool_definitions};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -15,10 +19,79 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-const INSTRUCTIONS: &str = "BidCad is a 2D/3D CAD drafting app. Coordinates are drawing units, \
+const INSTRUCTIONS: &str = "BidCad is a 2D/3D CAD drafting app. For a 3D building use the model_* tools: \
+model_help, then model_apply (dryRun first) or model_from_plan on an opened floor plan, then model_render to look, \
+correct what `problems` and `advice` name, and model_export. For 2D drafting: coordinates are drawing units, \
 y up. Fastest path: command_line with the usual CAD command-line syntax, e.g. `line 0,0 10,0 10,5 c`, `circle 5,2.5 1`, \
 `rectang 0,0 4,3`, `offset 1` then pick, `zoom e`. Or execute with JSON (list_commands shows ids and params). \
 Verify with inspect_drawing / query_entities and look with render.";
+
+/// How long work that is already asked for may still run once the client has closed its end.
+const GONE_GRACE: Duration = Duration::from_secs(30);
+/// Most requests read ahead of the one being answered.
+const QUEUE: usize = 1024;
+
+/// What the reading side tells the side that answers.
+#[derive(Default)]
+struct Watched {
+    /// The request being answered and its cancel flag.
+    current: Mutex<Option<(Value, Arc<AtomicBool>)>>,
+    /// Requests cancelled before their turn.
+    cancelled: Mutex<Vec<Value>>,
+    /// Set when the client is gone.
+    deadline: Arc<RwLock<Option<Instant>>>,
+}
+
+impl Watched {
+    /// Note a `notifications/cancelled` message.
+    fn heard(&self, line: &str) {
+        if !line.contains("notifications/cancelled") {
+            return;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(line) else { return };
+        if msg["method"] != "notifications/cancelled" {
+            return;
+        }
+        let id = &msg["params"]["requestId"];
+        // Held while the list changes, so that the request cannot start in between.
+        let Ok(current) = self.current.lock() else { return };
+        match current.as_ref() {
+            Some((running, flag)) if running == id => flag.store(true, Ordering::Relaxed),
+            _ => {
+                if let Ok(mut list) = self.cancelled.lock() {
+                    // Late notices of answered requests are dropped as new ones come.
+                    if list.len() >= QUEUE {
+                        list.remove(0);
+                    }
+                    list.push(id.clone());
+                }
+            }
+        }
+    }
+
+    /// Make `id` the request being answered; its cancel flag, already set when it was cancelled
+    /// before its turn.
+    fn start(&self, id: Value) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut current) = self.current.lock() {
+            if !id.is_null()
+                && let Ok(mut list) = self.cancelled.lock()
+                && let Some(at) = list.iter().position(|c| *c == id)
+            {
+                list.remove(at);
+                cancel.store(true, Ordering::Relaxed);
+            }
+            *current = Some((id, cancel.clone()));
+        }
+        cancel
+    }
+
+    fn finished(&self) {
+        if let Ok(mut current) = self.current.lock() {
+            *current = None;
+        }
+    }
+}
 
 pub struct Server {
     backend: Box<dyn Backend>,
@@ -48,6 +121,48 @@ impl Server {
         for line in input.lines() {
             let line = line?;
             if let Some(reply) = self.handle_line(&line) {
+                output.write_all(reply.as_bytes())?;
+                output.write_all(b"\n")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Server::serve`] that keeps reading while a tool runs, so that a long render stops when the
+    /// client cancels the request (`notifications/cancelled`), and soon after it closes the input.
+    pub fn serve_watched(&mut self, input: impl BufRead + Send + 'static, mut output: impl Write) -> std::io::Result<()> {
+        let watch = Arc::new(Watched::default());
+        let (send, receive) = mpsc::sync_channel::<std::io::Result<String>>(QUEUE);
+        let reader = watch.clone();
+        std::thread::Builder::new().name("mcp-input".into()).spawn(move || {
+            for line in input.lines() {
+                if let Ok(line) = &line {
+                    reader.heard(line);
+                }
+                let failed = line.is_err();
+                if send.send(line).is_err() || failed {
+                    break;
+                }
+            }
+            if let Ok(mut d) = reader.deadline.write() {
+                *d = Instant::now().checked_add(GONE_GRACE);
+            }
+        })?;
+        for line in receive {
+            let line = line?;
+            let id = serde_json::from_str::<Value>(&line).ok().and_then(|m| m.get("id").cloned()).unwrap_or(Value::Null);
+            let cancel = watch.start(id);
+            // A request cancelled before its turn is not run.
+            let reply = if cancel.load(Ordering::Relaxed) {
+                None
+            } else {
+                let how = RenderWatch { cancel: Some(cancel.clone()), deadline: Some(watch.deadline.clone()), progress: None };
+                watched(how, || self.handle_line(&line))
+            };
+            watch.finished();
+            // A cancelled request gets no answer.
+            if let Some(reply) = reply.filter(|_| !cancel.load(Ordering::Relaxed)) {
                 output.write_all(reply.as_bytes())?;
                 output.write_all(b"\n")?;
                 output.flush()?;
