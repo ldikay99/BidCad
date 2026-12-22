@@ -1,0 +1,203 @@
+//! What objects of one container (model space, or a block) mean to each other: which walls meet,
+//! and which walls stand under a roof.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bidcad_doc::{Drawing, EntityKind, EntityStore, Handle, Layer, Model3d, Shape3d};
+use bidcad_geom::{Mat3, Mat4, Vec2, Vec3};
+
+use super::joints::{Ends, WallLine, resolve};
+use super::roof::{Form, Gable};
+use super::shape::Eval;
+use super::{Cache, mat, wall};
+
+/// A roof over a wall that is too high for it.
+#[derive(Clone)]
+pub(crate) struct Over {
+    pub form: Arc<Form>,
+    /// Definition of the roof, to recognise it later.
+    pub shape: Shape3d,
+    /// Coordinates of the roof to those of the wall, metres.
+    pub place: Mat4,
+}
+
+/// What the evaluation of one object needs from its neighbours.
+#[derive(Clone, Default)]
+pub(crate) struct Around {
+    pub ends: Option<Ends>,
+    pub over: Vec<Over>,
+    pub gables: Option<Vec<Gable>>,
+    /// Material of the walls under a roof, for its gables.
+    pub gable_material: String,
+}
+
+pub(crate) type Context = BTreeMap<Handle, Around>;
+
+/// An upright placement: plan part (metres, keeps lengths), level and scale.
+pub(crate) struct Upright {
+    pub plan: Mat3,
+    pub z: f64,
+    pub scale: f64,
+}
+
+/// `None` when the object is tilted or stretched unevenly. `k`: metres per unit of the container.
+pub(crate) fn upright(m: &Mat4, k: f64) -> Option<Upright> {
+    if !mat::is_usable(m) {
+        return None;
+    }
+    let [x, y, z] = mat::columns(m);
+    let s = z.z;
+    let eps = 1e-6 * s.abs();
+    let level = x.z.abs() < eps && y.z.abs() < eps && z.x.abs() < eps && z.y.abs() < eps;
+    let even = (x.len() - s).abs() < eps && (y.len() - s).abs() < eps && x.dot(y).abs() < eps * s.abs();
+    if !(s > 0.0 && level && even) {
+        return None;
+    }
+    let o = mat::origin(m) * k;
+    let i = 1.0 / s;
+    let plan = Mat3 { a: x.x * i, b: x.y * i, c: y.x * i, d: y.y * i, e: o.x, f: o.y };
+    Some(Upright { plan, z: o.z, scale: super::tidy(s) })
+}
+
+/// Material key of `info` that keeps a wall from being cut by roofs.
+const KEEP: &str = "roofCut";
+
+struct Wall<'a> {
+    handle: Handle,
+    model: &'a Model3d,
+    at: Upright,
+}
+
+/// Studies the visible walls and roofs of a container. `k`: metres per unit in it.
+pub(crate) fn study(d: &Drawing, store: &EntityStore, k: f64, tol: f64, cache: &mut Cache) -> Context {
+    let mut out = Context::new();
+    let mut walls: Vec<Wall> = Vec::new();
+    let mut lines: Vec<WallLine> = Vec::new();
+    let mut roofs: Vec<(Handle, &Model3d, Upright)> = Vec::new();
+    for e in store.iter() {
+        let EntityKind::Model3d(m) = &e.kind else { continue };
+        if !matches!(m.shape, Shape3d::Wall { .. } | Shape3d::Roof { .. })
+            || !e.common.visible
+            || d.is_hidden_object(e.handle)
+            || !d.layer(&e.common.layer).is_none_or(Layer::visible)
+        {
+            continue;
+        }
+        let Some(at) = upright(&m.placement, k) else { continue };
+        if let Shape3d::Roof { .. } = m.shape {
+            roofs.push((e.handle, m, at));
+            continue;
+        }
+        let Ok(mut l) = wall::line(&m.shape, k * at.scale) else { continue };
+        l.curves.iter_mut().for_each(|c| *c = c.transformed(&at.plan));
+        if at.plan.is_mirroring() {
+            (l.left, l.right) = (-l.right, -l.left);
+        }
+        l.z = (at.z, at.z + l.z.1);
+        lines.push(l);
+        walls.push(Wall { handle: e.handle, model: m, at });
+    }
+    let ends = resolve(&lines);
+    for ((w, mut e), l) in walls.iter().zip(ends).zip(&lines) {
+        let Some(back) = w.at.plan.inverse() else { continue };
+        // A wall that meets no other is the same wherever it stands.
+        let alone = e.cuts.is_empty() && e.extra.is_empty() && resolve(std::slice::from_ref(l)).first() == Some(&e);
+        e.transform(&back);
+        out.insert(w.handle, Around { ends: (!alone).then_some(e), ..Around::default() });
+    }
+    for (h, m, at) in &roofs {
+        let Ok(form) = cache.form(&m.shape, k * at.scale, tol) else { continue };
+        if !form.is_sloping() {
+            continue;
+        }
+        let Some(back) = at.plan.inverse() else { continue };
+        let mut gables: Vec<Gable> = Vec::new();
+        let mut material = String::new();
+        for (w, l) in walls.iter().zip(&lines) {
+            // The wall in the coordinates of the roof.
+            let own: Vec<_> = l.curves.iter().map(|c| c.transformed(&back)).collect();
+            let (top, foot) = (l.z.1 - at.z, l.z.0 - at.z);
+            let thick = l.left - l.right;
+            let (mut lowest, mut cut, mut under) = (f64::INFINITY, false, false);
+            for c in &own {
+                let n = ((c.len() / 0.4).ceil() as usize).clamp(1, 60);
+                let flip = if back.is_mirroring() { -1.0 } else { 1.0 };
+                for i in 0..=n {
+                    let s = c.len() * i as f64 / n as f64;
+                    for side in [l.left, l.right] {
+                        if let Some(z) = form.underside(c.beside(s, side * flip)) {
+                            under = true;
+                            lowest = lowest.min(z);
+                            cut |= top > z + 0.001;
+                        }
+                    }
+                }
+            }
+            if !under || foot > lowest - 0.3 {
+                continue;
+            }
+            if cut && top < form.top() + 1.5 && !matches!(w.model.info.get(KEEP).map(String::as_str), Some("no" | "false" | "0")) {
+                // Roof to container to wall.
+                let place = lift(&w.at).and_then(|m| mat::inverse(&m)).map(|b| lift(at).map(|r| b.mul(&r)));
+                if let (Some(Some(place)), Some(a)) = (place, out.get_mut(&w.handle)) {
+                    a.over.push(Over { form: form.clone(), shape: m.shape.clone(), place });
+                }
+            }
+            let ring = form.walls.outer();
+            for (side, (a, b)) in ring.iter().zip(ring.iter().cycle().skip(1)).enumerate() {
+                let (mid, dir) = (a.mid(*b), (*b - *a).normalized());
+                let along = own.iter().any(|c| {
+                    let s = c.station(mid);
+                    s > -0.1 && s < c.len() + 0.1 && c.dir(s).cross(dir).abs() < 0.05 && c.at(s).dist(mid) < thick + 0.2
+                });
+                if along {
+                    let g = Gable { side, top, thickness: thick };
+                    match gables.iter_mut().find(|g| g.side == side) {
+                        Some(o) if o.top >= g.top => {}
+                        Some(o) => *o = g,
+                        None => gables.push(g),
+                    }
+                    if material.is_empty() {
+                        material.clone_from(&w.model.material);
+                    }
+                }
+            }
+        }
+        out.insert(*h, Around { gables: Some(gables), gable_material: material, ..Around::default() });
+    }
+    out
+}
+
+fn lift(at: &Upright) -> Option<Mat4> {
+    let mut m = Mat4::from_mat3(&at.plan);
+    m.m[2][3] = at.z;
+    mat::is_usable(&m).then_some(m)
+}
+
+impl Around {
+    pub fn eval(&self, k: f64, tol: f64, pattern: Option<f64>) -> Eval<'_> {
+        Eval { k, tol, joints: self.ends.as_ref(), gables: self.gables.as_deref(), pattern }
+    }
+}
+
+impl Form {
+    /// Height of the underside over a point of the plan, or `None` beside the roof.
+    pub fn underside(&self, p: Vec2) -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for [a, b, c] in self.faces() {
+            let (u, v, q) = ((*b - *a).xy(), (*c - *a).xy(), p - a.xy());
+            let area = u.cross(v);
+            let (s, t) = (q.cross(v) / area, u.cross(q) / area);
+            if s >= -1e-9 && t >= -1e-9 && s + t <= 1.0 + 1e-9 {
+                let z = a.z + (b.z - a.z) * s + (c.z - a.z) * t - self.drop;
+                best = Some(best.map_or(z, |b| b.max(z)));
+            }
+        }
+        best
+    }
+
+    pub fn top(&self) -> f64 {
+        self.faces().iter().flatten().map(|p: &Vec3| p.z).fold(f64::NEG_INFINITY, f64::max)
+    }
+}

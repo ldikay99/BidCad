@@ -1,10 +1,42 @@
 //! From a drawing to its [`Scene`].
+//!
+//! Every object is evaluated in its own coordinates, in metres, once per definition: chairs,
+//! windows of the same size and repeated blocks share one mesh. Where an object stands only
+//! decides the transform of its node, so meshes stay small and precise however far from the
+//! origin the drawing is. [`Cache`] keeps the meshes between builds.
 
-use std::collections::BTreeSet;
+mod body;
+mod cells;
+mod context;
+mod hash;
+mod joints;
+mod mat;
+mod opening;
+mod path;
+mod plan_objects;
+mod railing;
+mod roof;
+mod run;
+mod shape;
+mod stair;
+mod walk;
+mod wall;
 
-use bidcad_doc::{Drawing, Handle, MeshData3d, Model3d};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
-use crate::Scene;
+use bidcad_doc::{Drawing, Entity, Handle, MeshData3d, Model3d, Shape3d};
+use bidcad_geom::{Mat4, Vec3};
+use bidcad_mesh::TriMesh;
+
+use crate::components::BuiltLight;
+use crate::{Scene, SceneMesh};
+use body::{Baked, bake};
+use context::Around;
+use hash::Hash;
+
+/// Evaluators report problems as sentences for the user.
+pub(crate) type Res<T> = Result<T, String>;
 
 /// What to evaluate and how finely.
 #[derive(Clone, Debug)]
@@ -23,18 +55,54 @@ impl Default for BuildOptions {
     }
 }
 
+impl BuildOptions {
+    fn tolerance(&self) -> f64 {
+        if self.tolerance.is_finite() { self.tolerance.clamp(1e-5, 1.0) } else { 0.002 }
+    }
+}
+
 /// Evaluate the drawing's model space. Never fails as a whole: an object that cannot be built is
 /// left out and reported in [`Scene::problems`].
 pub fn build(d: &Drawing, options: &BuildOptions) -> Scene {
-    let _ = options;
-    Scene { settings: d.scene3d.clone(), ..Scene::default() }
+    build_with(d, options, None)
+}
+
+/// [`build`] that remembers what it made: with the same cache, only objects that changed (and the
+/// walls next to a changed wall) are evaluated again, and unchanged objects keep their
+/// `Arc<SceneMesh>`, so a renderer can tell what it already has. The cache may be used with
+/// different drawings and options.
+pub fn build_with(d: &Drawing, options: &BuildOptions, cache: Option<&mut Cache>) -> Scene {
+    let mut own = Cache::default();
+    let cache = cache.unwrap_or(&mut own);
+    cache.begin();
+    let scene = walk::scene(d, options, cache);
+    cache.sweep();
+    scene
 }
 
 /// One object's triangles in its local coordinates and drawing units (DXF, volumes, selection).
 /// Lights and cameras have none.
 pub fn evaluate(d: &Drawing, m: &Model3d) -> Result<MeshData3d, String> {
-    let _ = (d, m);
-    Ok(MeshData3d::default())
+    let s = solid(d, m)?;
+    let mut out = MeshData3d { points: Vec::with_capacity(s.points.len()), triangles: s.tris, ..MeshData3d::default() };
+    out.points.extend(s.points.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]));
+    Ok(out)
+}
+
+/// [`evaluate`] in double precision, with a part number for every triangle. An object of several
+/// solids (a stair, a wall with its doors) gives them side by side, each of them closed, so its
+/// volume is that of the material in it.
+pub fn solid(d: &Drawing, m: &Model3d) -> Result<TriMesh, String> {
+    // Joinery and profiles have real sizes, so the scale of the object counts.
+    let s = even_scale(&m.placement).unwrap_or(1.0);
+    let k = metres_per_unit(d) * s;
+    let body = shape::evaluate(&m.shape, &Around::default().eval(k, BuildOptions::default().tolerance, None))?;
+    let mut out = TriMesh::default();
+    for s in &body.solids {
+        out.append(s).map_err(body::text)?;
+    }
+    out.points.iter_mut().for_each(|p| *p = *p * (1.0 / k));
+    Ok(out)
 }
 
 /// Metres per drawing unit (INSUNITS; a unitless drawing counts as millimetres when metric and
@@ -54,4 +122,273 @@ pub fn metres_per_unit(d: &Drawing) -> f64 {
         _ if d.header.i64("MEASUREMENT", 0) == METRIC => 0.001,
         _ => 0.0254,
     }
+}
+
+/// Mean scale of a placement, with rounding noise removed.
+fn even_scale(m: &Mat4) -> Option<f64> {
+    if !mat::is_usable(m) {
+        return None;
+    }
+    let s = tidy(mat::det(m).abs().cbrt());
+    (s.is_finite() && s > 0.0).then_some(s)
+}
+
+/// A number without the noise that turning an object leaves in its last digits.
+fn tidy(v: f64) -> f64 {
+    if v.abs() < 1e-10 {
+        return 0.0;
+    }
+    let unit = 10f64.powi(9 - v.abs().log10().floor() as i32);
+    (v * unit).round() / unit
+}
+
+/// Everything that decides what a mesh looks like, apart from materials.
+#[derive(Clone)]
+struct Key {
+    shape: Shape3d,
+    k: f64,
+    tol: f64,
+    pattern: Option<f64>,
+    ends: Option<joints::Ends>,
+    over: Vec<(Shape3d, Mat4)>,
+    gables: Option<Vec<roof::Gable>>,
+    /// Applied to the finished object: mirroring and uneven scale.
+    warp: Option<Mat4>,
+}
+
+impl Key {
+    fn hash(&self) -> u64 {
+        let mut h = Hash::new();
+        h.shape(&self.shape);
+        h.fs([self.k, self.tol, self.pattern.unwrap_or(-1.0)]);
+        for c in self.ends.iter().flat_map(|e| &e.caps).flatten() {
+            h.v2(c.left);
+            h.v2(c.right);
+        }
+        for c in self.ends.iter().flat_map(|e| &e.cuts) {
+            h.v2(c.left.0);
+            h.fs([c.void.0, c.void.1]);
+        }
+        for (s, m) in &self.over {
+            h.shape(s);
+            h.mat(m);
+        }
+        for g in self.gables.iter().flatten() {
+            h.fs([g.side as f64, g.top, g.thickness]);
+        }
+        if let Some(m) = &self.warp {
+            h.mat(m);
+        }
+        h.done()
+    }
+
+    fn is(&self, o: &Key) -> bool {
+        self.k == o.k
+            && self.tol == o.tol
+            && self.pattern == o.pattern
+            && self.warp == o.warp
+            && self.ends == o.ends
+            && self.gables == o.gables
+            && self.over == o.over
+            && same(&self.shape, &o.shape)
+    }
+}
+
+/// Equality that does not read two copies of a large mesh when they are the same one.
+fn same(a: &Shape3d, b: &Shape3d) -> bool {
+    match (a, b) {
+        (Shape3d::Mesh { mesh: a }, Shape3d::Mesh { mesh: b }) => Arc::ptr_eq(a, b) || a == b,
+        _ => a == b,
+    }
+}
+
+/// A finished object without materials.
+struct Made {
+    baked: Baked,
+    lamps: Vec<BuiltLight>,
+    notes: Vec<String>,
+}
+
+struct Entry {
+    key: Key,
+    made: Result<Arc<Made>, String>,
+    dress: Dress,
+    used: u64,
+}
+
+/// A mesh with materials: one for every set of material numbers in use.
+#[derive(Default)]
+struct Dress(Vec<(Vec<u32>, Arc<SceneMesh>, u64)>);
+
+impl Dress {
+    fn get(&mut self, baked: &Baked, materials: &[u32], now: u64) -> Arc<SceneMesh> {
+        if let Some(m) = self.0.iter_mut().find(|m| m.0 == materials) {
+            m.2 = now;
+            return m.1.clone();
+        }
+        let mut mesh = baked.mesh.clone();
+        for (p, m) in mesh.parts.iter_mut().zip(materials) {
+            p.material = *m;
+        }
+        let mesh = Arc::new(mesh);
+        self.0.push((materials.to_vec(), mesh.clone(), now));
+        mesh
+    }
+}
+
+struct FormEntry {
+    shape: Shape3d,
+    k: f64,
+    tol: f64,
+    form: Result<Arc<roof::Form>, String>,
+    used: u64,
+}
+
+struct FlatEntry {
+    entity: Arc<Entity>,
+    key: (f64, f64, Option<Mat4>),
+    made: Option<Arc<Made>>,
+    dress: Dress,
+    used: u64,
+}
+
+/// Meshes of earlier builds, for [`build_with`].
+#[derive(Default)]
+pub struct Cache {
+    now: u64,
+    shapes: HashMap<u64, Vec<Entry>>,
+    forms: HashMap<u64, Vec<FormEntry>>,
+    /// 2D objects, by address: the entry keeps the object, so the address stays its own.
+    flats: HashMap<usize, Vec<FlatEntry>>,
+}
+
+/// Builds after which an unused mesh is forgotten.
+const KEEP: u64 = 4;
+
+impl Cache {
+    fn begin(&mut self) {
+        self.now += 1;
+    }
+
+    fn sweep(&mut self) {
+        let old = self.now.saturating_sub(KEEP);
+        self.shapes.retain(|_, v| {
+            v.retain_mut(|e| {
+                e.dress.0.retain(|d| d.2 > old);
+                e.used > old
+            });
+            !v.is_empty()
+        });
+        self.forms.retain(|_, v| {
+            v.retain(|e| e.used > old);
+            !v.is_empty()
+        });
+        self.flats.retain(|_, v| {
+            v.retain_mut(|e| {
+                e.dress.0.retain(|d| d.2 > old);
+                e.used > old
+            });
+            !v.is_empty()
+        });
+    }
+
+    /// Number of different meshes it holds.
+    pub fn len(&self) -> usize {
+        self.shapes.values().map(Vec::len).sum::<usize>() + self.flats.values().map(Vec::len).sum::<usize>()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn form(&mut self, shape: &Shape3d, k: f64, tol: f64) -> Result<Arc<roof::Form>, String> {
+        let mut h = Hash::new();
+        h.shape(shape);
+        h.fs([k, tol]);
+        let list = self.forms.entry(h.done()).or_default();
+        if let Some(e) = list.iter_mut().find(|e| e.k == k && e.tol == tol && e.shape == *shape) {
+            e.used = self.now;
+            return e.form.clone();
+        }
+        let form = roof::form(shape, k, tol).map(Arc::new);
+        list.push(FormEntry { shape: shape.clone(), k, tol, form: form.clone(), used: self.now });
+        form
+    }
+
+    /// The finished object for a key, made now if needed.
+    fn made(&mut self, key: Key, around: &Around) -> Option<&mut Entry> {
+        let now = self.now;
+        let list = self.shapes.entry(key.hash()).or_default();
+        let i = match list.iter().position(|e| e.key.is(&key)) {
+            Some(i) => i,
+            None => {
+                let made = make(&key, around).map(Arc::new);
+                list.push(Entry { key, made, dress: Dress::default(), used: now });
+                list.len() - 1
+            }
+        };
+        let e = list.get_mut(i)?;
+        e.used = now;
+        Some(e)
+    }
+
+    /// The surface of a 2D object, or `None` when it has none.
+    fn flat(&mut self, entity: &Arc<Entity>, k: f64, tol: f64, warp: Option<Mat4>) -> Option<&mut FlatEntry> {
+        let now = self.now;
+        let list = self.flats.entry(Arc::as_ptr(entity).addr()).or_default();
+        let key = (k, tol, warp);
+        let i = match list.iter().position(|e| Arc::ptr_eq(&e.entity, entity) && e.key == key) {
+            Some(i) => i,
+            None => {
+                let made = plan_objects::surface(entity, k, tol).and_then(|mut b| {
+                    if let Some(m) = &key.2 {
+                        b.transform(m).ok()?;
+                    }
+                    let baked = bake(&b).ok()?;
+                    Some(Arc::new(Made { baked, lamps: Vec::new(), notes: b.notes }))
+                });
+                list.push(FlatEntry { entity: entity.clone(), key, made, dress: Dress::default(), used: now });
+                list.len() - 1
+            }
+        };
+        let e = list.get_mut(i)?;
+        e.used = now;
+        Some(e)
+    }
+}
+
+fn make(key: &Key, around: &Around) -> Res<Made> {
+    let e = around.eval(key.k, key.tol, key.pattern);
+    let lamps = match &key.shape {
+        Shape3d::Component { id, params } => shape::built(id, params, key.k)?.lights,
+        _ => Vec::new(),
+    };
+    // A mesh that brings its own normals or texture coordinates keeps them.
+    if let Shape3d::Mesh { mesh } = &key.shape
+        && let Some(baked) = body::given(mesh, key.k, key.warp.as_ref())
+    {
+        return Ok(Made { baked: baked?, lamps, notes: Vec::new() });
+    }
+    let mut body = shape::evaluate(&key.shape, &e)?;
+    for o in &around.over {
+        let mut tool = o.form.above()?;
+        tool.transform(&o.place).map_err(body::text)?;
+        shape::cut(&mut body, &[tool])?;
+    }
+    if let Some(m) = &key.warp {
+        body.transform(m)?;
+    }
+    let notes = std::mem::take(&mut body.notes);
+    Ok(Made { baked: bake(&body)?, lamps, notes })
+}
+
+/// Bounds of points moved by a transform.
+fn moved_bounds(points: &[[f32; 3]], m: &Mat4) -> Option<(Vec3, Vec3)> {
+    let at = |[x, y, z]: [f32; 3]| m.apply(Vec3::new(f64::from(x), f64::from(y), f64::from(z)));
+    points.iter().map(|p| at(*p)).map(|p| (p, p)).reduce(body::join)
+}
+
+/// Named materials of a model's parts, without empty names.
+fn overrides(m: &Model3d) -> BTreeMap<&str, &str> {
+    m.parts.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.as_str(), v.as_str())).collect()
 }

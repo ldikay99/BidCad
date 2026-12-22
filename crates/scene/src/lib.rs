@@ -9,5 +9,5 @@ pub mod library;
 pub mod pattern;
 mod types;
 
-pub use build::{BuildOptions, build, evaluate, metres_per_unit};
+pub use build::{BuildOptions, Cache, build, build_with, evaluate, metres_per_unit, solid};
 pub use types::*;

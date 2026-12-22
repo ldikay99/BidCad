@@ -7,7 +7,6 @@ use serde_json::json;
 use super::model3d::{Rig, close};
 
 #[test]
-#[ignore = "needs scene evaluation"]
 fn combined_solids_have_exact_volumes() {
     let mut r = Rig::new();
     let mut b = |x: f64| r.make("box", json!({ "at": [x, 0], "size": [10, 10, 10] }));
@@ -25,7 +24,6 @@ fn combined_solids_have_exact_volumes() {
 }
 
 #[test]
-#[ignore = "needs scene evaluation"]
 fn a_result_with_nothing_left_is_refused() {
     let mut r = Rig::new();
     let mut b = |x: f64| r.make("box", json!({ "at": [x, 0], "size": [10, 10, 10] }));
@@ -34,7 +32,6 @@ fn a_result_with_nothing_left_is_refused() {
 }
 
 #[test]
-#[ignore = "needs scene evaluation"]
 fn exported_files_have_the_objects_and_come_back() {
     let mut r = Rig::new();
     let a = r.make("box", json!({ "at": [0, 0], "size": [1000, 2000, 3000], "name": "Crate" }));
@@ -52,14 +49,27 @@ fn exported_files_have_the_objects_and_come_back() {
 }
 
 #[test]
-#[ignore = "needs scene evaluation"]
 fn saved_drawings_carry_the_triangles() {
     let mut r = Rig::new();
     r.make("sphere", json!({ "at": [0, 0, 0], "radius": 100 }));
     let d = r.0.doc().unwrap();
     let with = bidcad_io::write_with_meshes(d, "a.dxf", &bidcad_io::SaveOptions::default(), Some(&|m| bidcad_scene::evaluate(d, m).ok())).unwrap();
     let without = bidcad_io::write(d, "a.dxf").unwrap();
-    assert!(with.len() > without.len() * 2);
+    // The box that stands in without the evaluator has 8 corners; the ball has its own.
+    let corners = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let start = lines.iter().position(|l| *l == "AcDbSubDMesh").unwrap();
+        let at = lines[start..].iter().position(|l| *l == "92").unwrap();
+        lines[start + at + 1].parse::<usize>().unwrap()
+    };
+    let ball = d.model.iter().find_map(|e| match &e.kind {
+        EntityKind::Model3d(m) => bidcad_scene::evaluate(d, m).ok(),
+        _ => None,
+    });
+    let ball = ball.unwrap();
+    assert!(ball.points.len() > 100, "{} points", ball.points.len());
+    assert_eq!((corners(&with), corners(&without)), (ball.points.len(), 8));
     let back = bidcad_io::read(&with, "a.dxf").unwrap();
     assert!(back.model.iter().any(|e| matches!(&e.kind, EntityKind::Model3d(m) if matches!(m.shape, Shape3d::Sphere { .. }))));
 }
