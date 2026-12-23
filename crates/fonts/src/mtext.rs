@@ -210,20 +210,7 @@ fn font_switch(a: &str) -> Option<TextFont> {
             _ => {}
         }
     }
-    let style = match (bold, italic) {
-        (true, true) => Some("bold italic"),
-        (true, false) => Some("bold"),
-        (false, true) => Some("italic"),
-        _ => None,
-    };
-    if let Some(st) = style {
-        for cand in [format!("{name} {st}"), format!("{name}-{}", st.replace(' ', "")), format!("{name}{}", if bold { "bd" } else { "i" })] {
-            if let Some(f) = crate::ttf::find(&cand) {
-                return Some(TextFont::Outline(f));
-            }
-        }
-    }
-    Some(TextFont::resolve(name))
+    Some(TextFont::styled(name, bold, italic))
 }
 
 /// Parse MTEXT contents into words, spaces and paragraph breaks with their formats.

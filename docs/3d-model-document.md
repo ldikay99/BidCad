@@ -97,6 +97,7 @@ the examples are run by the tests of the program.
 | `slabs`, `roofs` (or one `roof`), `stairs`, `railings` | |
 | `columns`, `beams`, `footings` | |
 | `furniture` | A `component` of the library and where: against a `wall`, `around` a table, `on` a piece, `center`, `at` |
+| `texts` | Letters in space: `text`, `at`, `facing`, `height`, `depth`, `font`, `radius` |
 | `services` | Pipes, ducts and cables along `points` |
 | `lights`, `cameras`, `sun`, `site`, `render` | |
 | `objects` | Whole definitions, for what no other list can say |
@@ -173,6 +174,42 @@ at its right, `display.text` is its destination sign). `"params": {"lights": 1}`
 `parts` gives materials to parts by name (`{"legs": "metal.black"}`), and `info` keeps free texts. Two
 of these change the model: `patternAngle` turns the pattern of a floor or a wall (degrees), and
 `"roofCut": "no"` keeps a wall from being cut by the roof over it, for a parapet or a fire wall.
+
+### Letters
+
+A sign over a shop, a name on a roof or a number on a wall is one entry of `texts`:
+
+```json
+{
+  "texts": [
+    { "id": "sign", "text": "THEATRE", "wall": "south", "along": 6, "above": 4.5,
+      "height": 0.9, "depth": 0.15, "bold": true, "parts": { "front": "lamp.warm", "sides": "metal.black" } },
+    { "id": "roof", "text": "HOTEL", "at": [12, 0.4, 9.5], "facing": "south", "height": 1.5, "spacing": 1.3 },
+    { "id": "round", "text": "CORNER HOUSE", "at": [30, -8, 5], "facing": "south", "radius": 8 }
+  ]
+}
+```
+
+- `wall` sets them on the outside of a wall, `along` metres from its start (its middle when left out)
+  and `above` the floor. On a round wall they follow it. `side` (`left` or `right`, looking along the
+  wall) or `room` choose the other side, and `gap` leaves a space behind them.
+- Without a wall, `at` is the foot of the last line at the back of the letters, its third number the
+  height over the floor, and `facing` the side they are read from. Letters that end up inside a wall
+  are told in `advice`.
+- Along the line that point is the middle, or an end with `align`: `left` or `right`.
+- `height` is that of a capital letter (0.3 m when left out) and `depth` how far they stand out (a
+  fifth of the height).
+- `font` is one the program has: `Liberation Sans` (the usual one), `Liberation Serif`,
+  `Liberation Mono`, or a font loaded into it; `bold` and `italic` pick its other faces. A font that is
+  not here is told in the notes of the scene, and another one draws the text.
+- `spacing` 1.2 sets the letters wider. A line break in `text` starts another line.
+- `radius` bends the line round a front: that of the wall for a round building, and below zero (`-8`)
+  on the inside of a round room. With `wall` it is known. A line longer than its circle is refused.
+- The parts are `front` and `sides`. A material with `emission` makes letters that shine.
+
+The letters keep their curves and their holes, are solids like any other object (they can be moved,
+cut, joined and exported) and are stored as text, so that what they say can change later. In the
+program they are made with `text3d` (3D > Solids > 3D Text).
 
 ## The answer
 

@@ -553,7 +553,7 @@ mod tests {
                 }
             }
             let loops: Vec<Vec<Vec2>> =
-                crate::cdt::trace_loops(&points, &edges).iter().map(|l| crate::outline::straighten(&points, l, 1e-9)).collect();
+                crate::cdt::trace_loops(&points, &edges).iter().map(|l| crate::outline::straighten(&points, l, 1e-9, &[])).collect();
             if loops.is_empty() {
                 continue;
             }

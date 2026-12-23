@@ -22,8 +22,22 @@ pub fn shapes() -> Value {
     serde_json::from_str(include_str!("examples/shapes.json")).unwrap_or(Value::Null)
 }
 
-const TOPICS: [&str; 13] =
-    ["overview", "document", "walls", "openings", "rooms", "roofs", "stairs", "furniture", "services", "lights", "cameras", "materials", "examples"];
+const TOPICS: [&str; 14] = [
+    "overview",
+    "document",
+    "walls",
+    "openings",
+    "rooms",
+    "roofs",
+    "stairs",
+    "furniture",
+    "texts",
+    "services",
+    "lights",
+    "cameras",
+    "materials",
+    "examples",
+];
 
 const OVERVIEW: &[&str] = &[
     "One JSON document describes a building or a change to one. model3d.apply {\"document\": ...} makes it in one step that one undo takes back; model3d.read gives the document of what is in the drawing.",
@@ -77,6 +91,12 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "Streets: car, car.taxi, car.van and bus.city take {\"lights\": 1}; signal.traffic and signal.pedestrian take `light`; lamp.street.tall, hydrant, flagpole, food.cart, bench.street, kiosk, barrier and bollard. A barrier or a fence is as long as its `width`.",
             "model3d.components {\"search\": \"chair\"} lists the library with usual sizes; {\"group\": \"street\"} or {\"group\": \"people\"} what belongs together.",
         ],
+        "texts" => &[
+            "Letters in space, as deep as you say: {\"texts\": [{\"id\": \"sign\", \"text\": \"THEATRE\", \"wall\": \"south\", \"along\": 6, \"above\": 4.5, \"height\": 0.9, \"depth\": 0.15, \"bold\": true}]}. `wall` sets them on the outside of that wall, and round it where it is round; `side` or `room` choose the other side.",
+            "Without a wall `at` is the foot of the last line, at the back of the letters, and `facing` the side they are read from; `radius` bends the line round a front, and -8 sets it on the inside of a round room of 8 m.",
+            "`parts` gives the `front` and the `sides` of the letters their own materials: {\"front\": \"sign glow\", \"sides\": \"metal.black\"}. Letters that shine have a material with `emission` and `emissionStrength`.",
+            "A text of a drawing in the plan is another thing: this one is a solid, and is exported as such.",
+        ],
         "services" => &[
             "Pipes, ducts and cables follow their points; heights are over the floor of the level. `kind` and `system` belong together: pipe with coldWater, hotWater, drainage, vent or gas; duct with supplyAir, returnAir or exhaustAir; cable with electrical or data.",
         ],
@@ -105,6 +125,7 @@ fn kinds(topic: &str) -> Vec<&'static Kind> {
         "roofs" => vec![&fields::ROOFS],
         "stairs" => vec![&fields::STAIRS, &fields::RAILINGS],
         "furniture" => vec![&fields::FURNITURE],
+        "texts" => vec![&fields::TEXTS],
         "services" => vec![&fields::SERVICES],
         "lights" => vec![&fields::LIGHTS, &fields::SUN],
         "cameras" => vec![&fields::CAMERAS, &fields::RENDER],
@@ -214,6 +235,7 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
         "sun" => "lights",
         "render" | "pictures" => "cameras",
         "slabs" => "rooms",
+        "letters" | "signs" | "sign" => "texts",
         t => TOPICS.iter().copied().find(|x| *x == t || x.trim_end_matches('s') == t).unwrap_or(""),
     };
     if topic.is_empty() {
@@ -316,7 +338,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Help for Building Documents", help)
             .params(
-                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
+                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|texts|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
             )
             .enabled(|_| Ok(()))
             .noundo(),

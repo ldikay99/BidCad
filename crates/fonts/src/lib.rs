@@ -320,6 +320,19 @@ impl TextFont {
             other => other,
         }
     }
+    /// The font called `name`, in its bold or italic face when it has one.
+    pub fn styled(name: &str, bold: bool, italic: bool) -> TextFont {
+        let style = match (bold, italic) {
+            (true, true) => "bold italic",
+            (true, false) => "bold",
+            (false, true) => "italic",
+            _ => return TextFont::resolve(name),
+        };
+        [format!("{name} {style}"), format!("{name}-{}", style.replace(' ', "")), format!("{name}{}", if bold { "bd" } else { "i" })]
+            .iter()
+            .find_map(|n| ttf::find(n))
+            .map_or_else(|| TextFont::resolve(name), TextFont::Outline)
+    }
     pub fn is_outline(&self) -> bool {
         matches!(self, TextFont::Outline(_))
     }

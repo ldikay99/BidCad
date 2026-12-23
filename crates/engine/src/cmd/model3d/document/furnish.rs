@@ -1,7 +1,7 @@
 //! Furniture of a document: where each component stands, alone, along a wall or round a table.
 
 use bidcad_doc::{Category3d, Model3d, Shape3d};
-use bidcad_geom::{Bounds2, Polyline, Vec2, Vec3};
+use bidcad_geom::{Bounds2, Polyline, Segment, Vec2, Vec3};
 use bidcad_scene::components::SITS;
 use serde_json::Value;
 
@@ -94,7 +94,7 @@ impl Site<'_> {
             return Ok(vec![(None, stand(middle - dir * (size.y / 2.0), hi.z + above.unwrap_or(0.0), facing))]);
         }
         if let Some(w) = text(e, "wall") {
-            let (at, facing) = self.against(e, w, floor)?;
+            let (at, facing, _) = self.against(e, w, floor, true)?;
             return Ok(vec![(None, stand(at, z(at), facing))]);
         }
         if e.contains_key("along") || e.contains_key("side") {
@@ -189,8 +189,10 @@ impl Site<'_> {
         super::super::visible(self.s).into_iter().map(|(_, m)| m).find(|m| of(m))
     }
 
-    /// With its back to a wall.
-    pub(super) fn against(&self, e: &Entry, wall: &str, floor: f64) -> Made<(Vec2, f64)> {
+    /// With its back to a wall: the place, the way it looks, and the radius of a round wall there
+    /// (below zero on its hollow side, 0 for a straight one). When nothing names the side, it is
+    /// the one `within` the building or the other.
+    pub(super) fn against(&self, e: &Entry, wall: &str, floor: f64, within: bool) -> Made<(Vec2, f64, f64)> {
         let (_, w) = (self.find)(wall).ok_or_else(|| self.missing("wall", wall))?;
         let Shape3d::Wall { path, closed, thickness, side, .. } = &w.shape else {
             return Err(fault("wall", format!("\"{wall}\" is not a wall."), "Give the id of a wall."));
@@ -229,7 +231,7 @@ impl Site<'_> {
             }
             _ => {
                 let rooms = [true, false].map(|left| self.room_at(beside(left), floor).is_some());
-                match rooms {
+                let inner = match rooms {
                     [true, false] => true,
                     [false, true] => false,
                     [true, true] => {
@@ -248,13 +250,18 @@ impl Site<'_> {
                         }
                         None => true,
                     },
-                }
+                };
+                inner == within
             }
         };
         let out = if left { dir.perp() } else { -dir.perp() };
         let q = p + dir.perp() * if left { l } else { r } + out * num(e, "gap").unwrap_or(0.0);
         let normal = world(q + out) - world(q);
-        Ok((world(q), normal.angle().to_degrees()))
+        let radius = match line.segment_at(along).and_then(|i| line.segments.get(i)) {
+            Some(Segment::Arc { arc, .. }) => arc.center.dist(q) * if (arc.center - q).dot(out) > 0.0 { -1.0 } else { 1.0 },
+            _ => 0.0,
+        };
+        Ok((world(q), normal.angle().to_degrees(), radius))
     }
 
     /// Places round a table: the back of each chair, and the way it looks.

@@ -176,6 +176,8 @@ static LIBRARY: &[Row] = &[
     Row { emission: [1.0, 0.52, 0.1], emission_strength: 2.2, ..base("flame", [0.9, 0.5, 0.15], 0.9) },
     Row { emission: [1.0, 0.82, 0.62], emission_strength: 1.1, ..base("lamp.shade", [0.93, 0.89, 0.82], 0.9) },
     Row { emission: [1.0, 0.04, 0.015], emission_strength: 2.0, ..base("lamp.red", [0.45, 0.02, 0.015], 0.3) },
+    // Weaker than a signal, which is seen in full sun: at night a stronger red burns white.
+    Row { emission: [1.0, 0.02, 0.008], emission_strength: 0.07, ..base("lamp.rear", [0.45, 0.015, 0.012], 0.3) },
     Row { emission: [1.0, 0.38, 0.02], emission_strength: 2.5, ..base("lamp.amber", [0.6, 0.25, 0.02], 0.3) },
     Row { emission: [0.03, 1.0, 0.42], emission_strength: 2.5, ..base("lamp.green", [0.03, 0.4, 0.2], 0.3) },
     // Services

@@ -47,6 +47,8 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("pyramid", &["5", "0,0"], true),
     ("sphere", &["0,0"], true),
     ("torus", &["0,0"], true),
+    ("text3d", &["OPEN", "400", "", "0,0"], true),
+    ("text3d", &["OPEN", "font", "Liberation Serif", "align", "left", "curve", "9000", "", "", "0,0"], true),
     ("extrude", &["10000,100", "", "250"], true),
     ("presspull", &["10100,100", "300"], true),
     ("revolve", &["10000,100", "", "9000,0", "9000,100"], true),

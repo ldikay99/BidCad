@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::{Problem, model};
 
 /// Every kind of shape, by the name it has in JSON.
-pub const TYPES: [&str; 21] = [
+pub const TYPES: [&str; 22] = [
     "box",
     "wedge",
     "cylinder",
@@ -30,6 +30,7 @@ pub const TYPES: [&str; 21] = [
     "component",
     "light",
     "camera",
+    "text",
 ];
 
 /// A complete example of a kind of shape: its fields, for reports.
@@ -59,6 +60,9 @@ pub fn example(kind: &str) -> Option<Value> {
         "component" => json!({"id":"chair.dining","params":{}}),
         "light" => json!({"kind":"point","power":60.0,"color":[1.0,1.0,1.0],"size":{"x":0.0,"y":0.0},"angle":0.0,"blend":0.0}),
         "camera" => json!({"fov":1.0,"ortho":0.0,"exposure":1.0}),
+        "text" => {
+            json!({"text":"A","font":"","bold":false,"italic":false,"height":1.0,"depth":1.0,"spacing":1.0,"align":"center","radius":0.0})
+        }
         _ => return None,
     };
     v.as_object_mut()?.insert("type".into(), json!(kind));

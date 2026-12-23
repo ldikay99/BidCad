@@ -58,6 +58,12 @@ pub(super) fn symbol(m: &Model3d, k: f64) -> Res<(PlanSymbol, f64)> {
             return Ok((s, -size(*thickness)?));
         }
         Shape3d::Roof { .. } => return Ok((roof_lines(m, k)?, 0.0)),
+        Shape3d::Text { .. } => {
+            let (band, z) = crate::build::letter_plan(&m.shape, k)?;
+            let o = Outline::new(&band, &[], TOL).map_err(|e| e.to_string())?;
+            o.loops().for_each(|l| s.ring(PlanPen::Main, l));
+            return Ok((s, z[0]));
+        }
         Shape3d::Stair { railing, .. } => return Ok((stair(&sizes(&m.shape, k)?, *railing), 0.0)),
         Shape3d::Railing { path, glass, .. } => return Ok((balustrade(&metres(path, k)?, *glass)?, 0.0)),
         _ => return Err("It has no symbol of its own.".into()),

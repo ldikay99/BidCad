@@ -3,8 +3,8 @@
 
 use crate::order::Arrange as _;
 use bidcad_doc::{
-    LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, MAX_TOUR_STOPS, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Material3d, Model3d, Opening3d, Placed3d,
-    Profile3d, RoofKind, Shape3d, TourStop3d, Track3d,
+    LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, MAX_TEXT3D, MAX_TOUR_STOPS, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Material3d, Model3d, Opening3d,
+    Placed3d, Profile3d, RoofKind, Shape3d, TourStop3d, Track3d,
 };
 use bidcad_geom::{Line, MAX_COORD, Mat4, PolyVertex, Polyline, Vec2, Vec3, line_line};
 use serde_json::{Value, json};
@@ -413,6 +413,21 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
                 return fail("angle", "The angle of the beam must be from 1 to 180 degrees.");
             }
             if blend.is_finite() && (0.0..=1.0).contains(blend) { Ok(()) } else { fail("blend", "The soft edge goes from 0 to 1.") }
+        }
+        Shape3d::Text { text, font, height, depth, spacing, radius, .. } => {
+            if text.chars().all(|c| c.is_whitespace() || c.is_control()) {
+                return fail("text", "Write what it says: it has no letters.");
+            }
+            if text.chars().take(MAX_TEXT3D + 1).count() > MAX_TEXT3D {
+                return fail("text", format!("A text in space has at most {MAX_TEXT3D} characters."));
+            }
+            name("font", "font", font)?;
+            size("height", "height of the letters", *height)?;
+            size("depth", "depth of the letters", *depth)?;
+            if !(spacing.is_finite() && (0.2..=10.0).contains(spacing)) {
+                return fail("spacing", "The spacing of the letters goes from 0.2 to 10; 1 is the usual one.");
+            }
+            number("radius", "radius", *radius)
         }
         Shape3d::Camera { fov, ortho, exposure } => {
             size0("ortho", "width of the view", *ortho)?;

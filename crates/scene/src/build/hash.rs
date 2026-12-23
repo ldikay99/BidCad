@@ -176,6 +176,12 @@ impl Hash {
             Shape3d::Light { .. } => self.n(20),
             Shape3d::Camera { .. } => self.n(21),
             Shape3d::Tour { .. } => self.n(22),
+            Shape3d::Text { text, font, bold, italic, height, depth, spacing, align, radius } => {
+                let flags = u8::from(*bold) | u8::from(*italic) << 1 | (*align as u8) << 2;
+                kind(self, 23, &[*height, *depth, *spacing, *radius, f64::from(flags)]);
+                self.text(text);
+                self.text(font);
+            }
         }
     }
 }

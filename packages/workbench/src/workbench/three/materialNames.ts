@@ -96,6 +96,7 @@ export function materialNames(t: ReturnType<typeof useI18n>["t"]): Readonly<Reco
     flame: t("Flame"),
     "lamp.shade": t("Lamp shade"),
     "lamp.red": t("Red light"),
+    "lamp.rear": t("Tail light"),
     "lamp.amber": t("Amber light"),
     "lamp.green": t("Green light"),
     "pipe.cold": t("Cold water pipe"),

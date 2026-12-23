@@ -330,6 +330,10 @@ fn local_outlines(s: &Shape3d) -> Outlines {
             let h = Vec2::new(size.x / 2.0, if size.y > 0.0 { size.y } else { size.x } / 2.0);
             vec![(rect(-h.x, -h.y, h.x, h.y), true)]
         }
+        Shape3d::Text { .. } => match bidcad_scene::letter_plan(s, 1.0) {
+            Ok((band, _)) => vec![(band, true)],
+            Err(_) => s.about().map(|(a, b)| (rect(a.x, a.y, b.x, b.y), true)).into_iter().collect(),
+        },
         Shape3d::Stair { kind, width, run, .. } => match kind {
             StairKind::Straight => vec![(rect(0.0, 0.0, *width, *run), true)],
             // Half the climb along +Y, a square landing, and the other half to the right.
@@ -371,7 +375,13 @@ pub fn bounds2(m: &Model3d) -> Bounds2 {
 pub fn picked_inside(m: &Model3d, p: Vec2) -> bool {
     let filled = matches!(
         m.shape,
-        Shape3d::Wall { .. } | Shape3d::Component { .. } | Shape3d::Run { .. } | Shape3d::Stair { .. } | Shape3d::Light { .. } | Shape3d::Mesh { .. }
+        Shape3d::Text { .. }
+            | Shape3d::Wall { .. }
+            | Shape3d::Component { .. }
+            | Shape3d::Run { .. }
+            | Shape3d::Stair { .. }
+            | Shape3d::Light { .. }
+            | Shape3d::Mesh { .. }
     );
     filled && outlines(m).into_iter().filter(|(_, c)| *c).filter(|(v, _)| Polyline { vertices: v.clone(), closed: true }.contains(p)).count() % 2 == 1
 }
@@ -549,6 +559,10 @@ pub fn local_box(s: &Shape3d, depth: usize) -> Option<Box3> {
             Some((Vec3::new(-s.x / 2.0, 0.0, low), Vec3::new(s.x / 2.0, s.y, high)))
         }
         Shape3d::Light { .. } => flat(&local_outlines(s), 0.0, 0.0),
+        Shape3d::Text { .. } => match bidcad_scene::letter_plan(s, 1.0) {
+            Ok((band, z)) => flat(&vec![(band, true)], z[0], z[1]),
+            Err(_) => s.about(),
+        },
         Shape3d::Camera { .. } => None,
         Shape3d::Tour { stops, .. } => around(stops.iter().map(|s| s.position)),
     }

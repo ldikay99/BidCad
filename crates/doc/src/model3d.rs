@@ -20,6 +20,10 @@ pub use tour::*;
 
 /// Deepest nesting of boolean operands that is read, evaluated or written.
 pub const MAX_SHAPE_DEPTH: usize = 24;
+/// Most characters of a text that stands in space.
+pub const MAX_TEXT3D: usize = 1_000;
+/// The font of such a text that names none.
+pub const TEXT3D_FONT: &str = "Liberation Sans";
 /// Most triangles one stored mesh may have.
 pub const MAX_MESH_TRIANGLES: usize = 5_000_000;
 
@@ -373,6 +377,26 @@ pub enum Shape3d {
         #[serde(default)]
         blend: f64,
     },
+    /// Letters in space, read from +Y: their back on y = 0, the baseline of the last line on z = 0.
+    /// `height` is that of a capital letter and `spacing` 1 the usual one. `radius` sets them along
+    /// a round front: in front of it above zero, on its inside below.
+    Text {
+        text: String,
+        #[serde(default)]
+        font: String,
+        #[serde(default)]
+        bold: bool,
+        #[serde(default)]
+        italic: bool,
+        height: f64,
+        depth: f64,
+        #[serde(default = "one")]
+        spacing: f64,
+        #[serde(default)]
+        align: TextAlign3d,
+        #[serde(default)]
+        radius: f64,
+    },
     /// Looks along local -Z with +Y up. `fov` is horizontal; `ortho` > 0 is an orthographic width.
     Camera {
         fov: f64,
@@ -394,6 +418,16 @@ pub enum Shape3d {
         #[serde(flatten)]
         other: BTreeMap<String, serde_json::Value>,
     },
+}
+
+/// Which end of its lines stands on the origin of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextAlign3d {
+    Left,
+    #[default]
+    Center,
+    Right,
 }
 
 impl Default for Shape3d {
@@ -575,6 +609,7 @@ impl Shape3d {
             Shape3d::Run { .. } => "Pipe or Duct",
             Shape3d::Component { .. } => "Component",
             Shape3d::Light { .. } => "Light",
+            Shape3d::Text { .. } => "Text",
             Shape3d::Camera { .. } => "Camera",
             Shape3d::Tour { .. } => "Camera Tour",
         }
@@ -694,6 +729,28 @@ fn hull(mut pts: Vec<Vec2>) -> Vec<Vec2> {
 const MAX_LOOKED_AT: usize = 1000;
 
 impl Shape3d {
+    /// Calls `f` with this shape and every shape it is combined from.
+    pub fn each(&self, f: &mut dyn FnMut(&Shape3d)) {
+        self.each_at(0, f);
+    }
+
+    fn each_at(&self, depth: usize, f: &mut dyn FnMut(&Shape3d)) {
+        f(self);
+        if let Shape3d::Boolean { base, tools, .. } = self
+            && depth < MAX_SHAPE_DEPTH
+        {
+            std::iter::once(base.as_ref()).chain(tools).for_each(|p| p.shape.each_at(depth + 1, f));
+        }
+    }
+
+    /// The box around a text, near enough without its font.
+    pub fn about(&self) -> Option<(Vec3, Vec3)> {
+        let Shape3d::Text { .. } = self else { return None };
+        let (lo, hi) = self.heights();
+        let b = self.local_footprint().into_iter().map(|(vertices, closed)| Polyline { vertices, closed }.bounds()).reduce(|a, b| a.union(&b))?;
+        Some((b.min.to3(lo), b.max.to3(hi)))
+    }
+
     /// Everything the shape covers in the plan of its own coordinates: a wall with its thickness,
     /// a component by its box, a pipe by its width. [`Shape3d::plan_outline`] is the path alone.
     fn local_footprint(&self) -> Vec<(Vec<PolyVertex>, bool)> {
@@ -744,6 +801,23 @@ impl Shape3d {
                     _ => Vec::new(),
                 }
             }
+            // The letters themselves need their font, which the document does not have.
+            Shape3d::Text { text, height, depth, spacing, align, radius, .. } => {
+                let w = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * height * spacing;
+                let (a, b) = match align {
+                    TextAlign3d::Left => (-w, 0.0),
+                    TextAlign3d::Center => (-w / 2.0, w / 2.0),
+                    TextAlign3d::Right => (0.0, w),
+                };
+                if *radius == 0.0 {
+                    return rect(a, 0.0, b, *depth);
+                }
+                let r = radius.abs();
+                let turn = (a.abs().max(b) / r).min(std::f64::consts::PI);
+                let side = |v: f64| v.signum() * if v == 0.0 { 0.0 } else { r * turn.min(std::f64::consts::FRAC_PI_2).sin() + depth };
+                let back = radius * (turn.cos() - 1.0);
+                rect(side(a), back.min(0.0) - depth, side(b), back.max(0.0) + depth)
+            }
             Shape3d::Mesh { mesh } => {
                 let (mut lo, mut hi) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
                 for [x, y, _] in &mesh.points {
@@ -776,6 +850,7 @@ impl Shape3d {
             Shape3d::Torus { tube, .. } => (-tube, *tube),
             Shape3d::Slab { thickness, .. } => (-thickness, 0.0),
             Shape3d::Component { params, .. } => (0.0, params.get("h").copied().unwrap_or(0.0)),
+            Shape3d::Text { text, height, .. } => (-0.3 * height, height * (1.6 * text.lines().count().max(1) as f64 - 0.3)),
             Shape3d::Mesh { mesh } => {
                 let z = mesh.points.iter().map(|p| f64::from(p[2])).filter(|z| z.is_finite());
                 z.fold((0.0, 0.0), |(a, b), z| (f64::min(a, z), f64::max(b, z)))

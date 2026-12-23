@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 564 |
-| With an interactive form (prompts) | 430 |
+| Commands in the registry | 565 |
+| With an interactive form (prompts) | 431 |
 | JSON form only | 134 |
-| In a menu | 384 |
+| In a menu | 385 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 311 |
-| Of those, with a documented example | 310 |
+| JSON form needs parameters | 312 |
+| Of those, with a documented example | 311 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 374 |
+| Commands with an example (all) | 375 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -546,6 +546,7 @@ None.
 | `tablestyle` | Table Style... | Format > Table Style... | no | no | not needed |  |
 | `tablestyle.cellstyle` | Table Cell Style |  | yes | yes | yes |  |
 | `text` | Single Line Text | Draw > Text > Single Line Text | yes | yes | yes |  |
+| `text3d` | 3D Text | 3D > Solids > 3D Text | yes | yes | yes |  |
 | `textedit` | Edit Text... | Modify > Object > Edit Text... | yes | yes | yes |  |
 | `texts` | Query Texts |  | no | no | not needed |  |
 | `texttofront` | Bring Annotations to Front |  | yes | no | not needed |  |

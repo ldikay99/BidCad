@@ -329,6 +329,42 @@ pub static LIGHTS: Kind = Kind {
         f("blend", F::Num, "Soft edge of a spot, 0 to 1"),
     ],
 };
+pub static TEXTS: Kind = Kind {
+    list: "texts",
+    one: "text",
+    about: "Letters in space: signs over shops, names on a roof, numbers on a wall",
+    common: true,
+    fields: &[
+        f("text", F::Text, "What it says; a line break starts another line"),
+        f("wall", F::Text, "On this wall (id), on its outside. Say where with `along` and `above`; on a round wall it follows it"),
+        f(
+            "along",
+            F::Len,
+            "With `wall`: distance along the wall to the middle of the text, or to an end with `align`; the middle of the wall when left out",
+        ),
+        f("side", F::Choice(&["left", "right"]), "With `wall`: the side of the wall, looking along it; left out: the side without a room"),
+        f("room", F::Text, "With `wall`: inside, in this room (id)"),
+        f("gap", F::Len, "With `wall`: the space behind the letters"),
+        f(
+            "at",
+            F::Point3,
+            "Or: its foot, the middle of its back (an end with `align`); the third number is the height of its last line over the floor",
+        ),
+        f("facing", F::Facing, "With `at`: the side it is read from; south when left out"),
+        f("height", F::Size, "Height of a capital letter; 0.3 m when left out"),
+        f("depth", F::Size, "How far the letters stand out; a fifth of their height when left out"),
+        f("font", F::Text, "Font: \"Liberation Sans\" (the usual one), \"Liberation Serif\", \"Liberation Mono\", or another the program has"),
+        f("bold", F::Flag, "Its bold face"),
+        f("italic", F::Flag, "Its italic face"),
+        f("spacing", F::Num, "From letter to letter: 1 is the usual one, 1.2 wider"),
+        f("align", F::Choice(super::super::solids::ALIGNS), "Which part of each line stands at `at`"),
+        f(
+            "radius",
+            F::Len,
+            "Along a round front of this radius: above zero in front of a round building, below zero inside a round room. With `wall` it is that of the wall",
+        ),
+    ],
+};
 pub static CAMERAS: Kind = Kind {
     list: "cameras",
     one: "camera",
@@ -346,9 +382,9 @@ pub static CAMERAS: Kind = Kind {
 };
 
 /// The kinds of entries, in the order they are made.
-pub static KINDS: [&Kind; 16] = [
-    &WALLS, &DOORS, &WINDOWS, &OPENINGS, &STAIRS, &ROOMS, &SLABS, &FOOTINGS, &COLUMNS, &BEAMS, &ROOFS, &RAILINGS, &FURNITURE, &SERVICES, &LIGHTS,
-    &CAMERAS,
+pub static KINDS: [&Kind; 17] = [
+    &WALLS, &DOORS, &WINDOWS, &OPENINGS, &STAIRS, &ROOMS, &SLABS, &FOOTINGS, &COLUMNS, &BEAMS, &ROOFS, &RAILINGS, &FURNITURE, &SERVICES, &TEXTS,
+    &LIGHTS, &CAMERAS,
 ];
 
 pub static LEVELS: Kind = Kind {
@@ -762,6 +798,7 @@ fn example_of(k: &Kind) -> String {
         "services" => r#"{"kind": "pipe", "system": "coldWater", "points": [[0, 0, 2.5], [3, 0, 2.5]]}"#,
         "lights" => r#"{"kind": "point", "at": [2, 2]}"#,
         "cameras" => r#"{"from": [0, 0], "to": [3, 3]}"#,
+        "texts" => r#"{"id": "sign", "text": "CAFE", "wall": "w1", "along": 2.5, "above": 2.2, "height": 0.4}"#,
         "levels" => r#"{"name": "Ground floor", "elevation": 0, "height": 3}"#,
         "floor" | "ceiling" => r#"{"material": "floor.oak"}"#,
         "railings" => r#"{"points": [[0, 0], [3, 0]]}"#,

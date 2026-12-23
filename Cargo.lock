@@ -337,6 +337,7 @@ version = "0.1.0"
 dependencies = [
  "bidcad-color",
  "bidcad-doc",
+ "bidcad-fonts",
  "bidcad-geom",
  "bidcad-mesh",
  "serde",

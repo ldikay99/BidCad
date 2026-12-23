@@ -43,6 +43,7 @@ mod mesh;
 mod outline;
 mod planar;
 mod predicates;
+mod region;
 mod shade;
 mod skeleton;
 mod solids;

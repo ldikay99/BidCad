@@ -6,7 +6,7 @@ use bidcad_geom::{Bounds2, PolyVertex, Polyline, Vec2, region};
 use serde_json::{Map, Value, json};
 
 use super::super::wallpath::{WallPath, faces};
-use super::super::{building, catalogue, check, layers3d, lights, openings, plan, services, xf};
+use super::super::{building, catalogue, check, layers3d, lights, openings, plan, services, solids, xf};
 use super::entry::{self, Entry, Storeys};
 use super::fields::Kind;
 use crate::Session;
@@ -214,6 +214,34 @@ impl Site<'_> {
                     &[("at", at), ("target", self.lifted(e, "target", floor, 0.0).unwrap_or(Value::Null))],
                 );
                 one(self.built(lights::build_light(s, &p), "Check its numbers.")?)?
+            }
+            "texts" => {
+                let (at, facing, round) = match text(e, "wall") {
+                    Some(w) => self.against(e, w, floor, false)?,
+                    None if e.contains_key("along") || e.contains_key("side") => {
+                        return Err(fault("wall", "`along` and `side` are about a wall, and none is named.", "Give the id of the wall in `wall`."));
+                    }
+                    None => {
+                        let at = point(e, "at").ok_or_else(|| {
+                            let how = "For example \"wall\": \"south\", \"along\": 2, \"above\": 3; or \"at\": [2, 0, 3].";
+                            fault("at", "Say where the text goes: on a `wall`, or `at` a point, its foot.", how)
+                        })?;
+                        (at, self.facing(e, at)?.unwrap_or(270.0), 0.0)
+                    }
+                };
+                let high = e.get("at").and_then(|v| v.get(2)).and_then(Value::as_f64).map_or(z, |h| floor + h);
+                let p = pass(
+                    e,
+                    &["text", "font", "bold", "italic", "depth", "spacing", "align"],
+                    &[
+                        ("at", json!([at.x, at.y, high])),
+                        ("height", json!(num(e, "height").unwrap_or(self.u(0.3)))),
+                        // Read from the south it runs along +X.
+                        ("rotation", json!(facing - 270.0)),
+                        ("radius", json!(num(e, "radius").unwrap_or(round))),
+                    ],
+                );
+                one(self.built(solids::build_text(s, &p), "Give what it says as `text`, and look at its sizes.")?)?
             }
             "cameras" => {
                 let eye = self

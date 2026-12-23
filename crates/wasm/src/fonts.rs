@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use bidcad_engine::doc::{Drawing, Entity, EntityKind};
+use bidcad_engine::doc::{Drawing, Entity, EntityKind, Shape3d, TEXT3D_FONT};
 use bidcad_engine::{Session, doc::EntityStore};
 use bidcad_fonts::ttf;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, FontNeed, FontNeeds, TextScript};
@@ -156,6 +156,13 @@ impl Scan {
                     self.text(&a.text.value);
                 }
             }
+            EntityKind::Model3d(m) => m.shape.each(&mut |s| {
+                if let Shape3d::Text { text, font, bold, italic, .. } = s {
+                    self.text(text);
+                    let name = if font.is_empty() { TEXT3D_FONT } else { font.trim() };
+                    self.family(FontNeed { name: name.to_string(), bold: *bold, italic: *italic });
+                }
+            }),
             _ => {}
         }
     }

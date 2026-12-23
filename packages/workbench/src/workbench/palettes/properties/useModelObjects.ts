@@ -2,6 +2,7 @@ import type { JsonValue } from "@bidcad/engine-client";
 import { useEffect, useState } from "react";
 import { activeDocument, useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { asArray, asObject, num, str } from "../../dialogs/common/json.ts";
+import { fontListFromEngine, fontOptions } from "../../dialogs/textstyle/model.ts";
 import { materialsOf } from "../../three/materialsData.ts";
 import { type Levels, levelsOf, loadScene } from "../../three/queries.ts";
 
@@ -22,6 +23,10 @@ export interface ModelObject {
   /** The library id of a component, else empty. */
   component: string;
   numbers: Readonly<Record<string, number>>;
+  /** The words of its shape: what letters say, their font. */
+  words: Readonly<Record<string, string>>;
+  /** What of its shape is on or off. */
+  flags: Readonly<Record<string, boolean>>;
   params: Readonly<Record<string, number>>;
   openings: readonly Opening[];
   material: string;
@@ -37,6 +42,8 @@ export interface ModelData {
   materials: readonly string[];
   levels: Levels;
   metresPerUnit: number;
+  /** The fonts the engine has, asked when letters are selected. */
+  fonts: readonly string[];
 }
 
 const numbersOf = (value: JsonValue | undefined): Record<string, number> =>
@@ -55,6 +62,12 @@ export function modelObjectsOf(value: JsonValue | undefined): ModelObject[] {
       shape: str(shape.type),
       component: str(shape.id),
       numbers: numbersOf(o.shape),
+      words: Object.fromEntries(
+        Object.entries(shape).flatMap(([k, v]) => (typeof v === "string" ? [[k, v] as const] : [])),
+      ),
+      flags: Object.fromEntries(
+        Object.entries(shape).flatMap(([k, v]) => (typeof v === "boolean" ? [[k, v] as const] : [])),
+      ),
       params: numbersOf(shape.params),
       openings: asArray(shape.openings).map((w) => {
         const opening = asObject(w);
@@ -97,10 +110,14 @@ export function useModelObjects(): ModelData | null {
       try {
         // Refused when nothing of the selection is 3D.
         const objects = modelObjectsOf(await session.runCommand("model3d.get", { handles: [...selection] }));
-        const [materials, levels, scene] = await Promise.all([
+        const letters = objects.some((o) => o.shape === "text");
+        const [materials, levels, scene, fonts] = await Promise.all([
           session.runCommand("model3d.materials", {}),
           session.runCommand("level", {}),
           loadScene(session),
+          letters
+            ? session.runCommand("fonts.list", {}).then((v) => fontOptions(fontListFromEngine(v), []))
+            : [],
         ]);
         if (!current) return;
         setData({
@@ -108,6 +125,7 @@ export function useModelObjects(): ModelData | null {
           materials: materialsOf(materials).map((m) => m.name),
           levels: levelsOf(levels),
           metresPerUnit: scene.metresPerUnit,
+          fonts: fonts.map((f) => f.name),
         });
       } catch {
         if (current) setData(null);

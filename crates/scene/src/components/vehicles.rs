@@ -43,7 +43,7 @@ fn front_lamps(k: &mut Kit, lit: bool) {
     k.mat("lamps", if lit { "lamp.neutral" } else { "lacquer.white" });
 }
 fn rear_lamps(k: &mut Kit, lit: bool) {
-    k.mat("lamps.rear", if lit { "lamp.red" } else { "plastic.red" });
+    k.mat("lamps.rear", if lit { "lamp.rear" } else { "plastic.red" });
 }
 /// What two lit headlights throw on the road from both sides of the middle.
 fn beams(k: &mut Kit, x: f64, y: f64, z: f64) {

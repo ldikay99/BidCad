@@ -112,6 +112,24 @@ fn the_tools_are_listed_with_strict_schemas_and_annotations() {
     assert_eq!(r["structuredContent"]["ok"], true, "{r}");
 }
 
+/// What the engine explains and reads, the tools offer.
+#[test]
+fn the_tools_know_every_topic_and_every_list_of_the_engine() {
+    let mut s = server();
+    let list = s.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let schema = |name: &str| list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["inputSchema"].clone();
+    let (topics, lists) = (schema("model_help"), schema("model_apply"));
+    let (topics, lists) = (&topics["properties"]["topic"]["enum"], &lists["properties"]["document"]["properties"]);
+    let mut e = bidcad_engine::Session::new();
+    let help = |e: &mut bidcad_engine::Session, p: Value| e.execute("model3d.help", &p).unwrap();
+    for t in help(&mut e, json!({}))["topics"].as_array().unwrap().clone() {
+        assert!(topics.as_array().unwrap().contains(&t), "model_help has no topic {t}");
+        for k in help(&mut e, json!({"topic": t}))["lists"].as_array().into_iter().flatten() {
+            assert!(lists.get(k["list"].as_str().unwrap()).is_some(), "model_apply does not show the list {}", k["list"]);
+        }
+    }
+}
+
 #[test]
 fn an_agent_makes_checks_looks_at_changes_and_exports_a_house() {
     let mut s = server();

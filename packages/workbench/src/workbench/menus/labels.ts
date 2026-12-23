@@ -37,6 +37,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     Pyramid: t("Pyramid"),
     Sphere: t("Sphere"),
     Torus: t("Torus"),
+    "3D Text": t("3D Text"),
     Extrude: t("Extrude"),
     "Press or Pull": t("Press or Pull"),
     Revolve: t("Revolve"),

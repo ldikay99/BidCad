@@ -54,6 +54,13 @@ export const TorusSolidIcon = defineIcon("TorusSolidIcon", [
   ["p", "M8.25 11.25c.6 1.2 2 2 3.75 2s3.15-.8 3.75-2M9.3 12.45c.6-.8 1.6-1.2 2.7-1.2s2.1.4 2.7 1.2"],
 ]);
 
+/** A capital A with its thickness behind. */
+export const TextSolidIcon = defineIcon("TextSolidIcon", [
+  ["p", "M3.75 20.25l5.25-13.5h1.5l5.25 13.5h-2.25l-1.5-4.125H7.5L6 20.25z"],
+  ["p", "M8.25 13.875h3L9.75 9.75z"],
+  ["s", "M9 6.75l3.75-3h1.5l-3.75 3M14.25 3.75l5.25 13.5-3.75 3"],
+]);
+
 export const ExtrudeIcon = defineIcon("ExtrudeIcon", [
   ["a", "M4.5 17.25l7.5-3 7.5 3-7.5 3z"],
   ["p", "M4.5 17.25l7.5-3 7.5 3-7.5 3z"],

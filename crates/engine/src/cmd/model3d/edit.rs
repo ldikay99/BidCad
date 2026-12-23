@@ -141,6 +141,7 @@ const MAKERS: &[&str] = &[
     "cable",
     "light",
     "camera",
+    "text3d",
     "material.new",
     "level.new",
 ];

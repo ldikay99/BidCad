@@ -289,6 +289,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("pyramid", r#"{"at":[0,0],"sides":5,"radius":3,"height":10}"#),
     ("sphere", r#"{"at":[0,0,5],"radius":5}"#),
     ("torus", r#"{"at":[0,0],"radius":10,"tube":2}"#),
+    ("text3d", r#"{"text":"A1","at":[0,0],"height":10}"#),
     ("extrude", r#"{"handles":["$RECT1"],"height":10,"taper":2}"#),
     ("presspull", r#"{"handles":["$BOX3"],"height":5}"#),
     ("revolve", r#"{"handles":["$RECT1"],"axis":[[60,0],[60,10]],"angle":180}"#),

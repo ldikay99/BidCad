@@ -5,7 +5,7 @@ use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3};
 use bidcad_mesh::{LoftSection, Op, Outline, SweepPath, TriMesh};
 
 use super::body::{Body, CREASE, Finish, Part, Uv, text};
-use super::{Res, mat, path, railing, roof, run, stair, wall};
+use super::{Res, letters, mat, path, railing, roof, run, stair, wall};
 use crate::components;
 
 /// What the evaluators need to know besides the definition.
@@ -97,6 +97,7 @@ fn shape_at(shape: &Shape3d, e: &Eval, depth: usize, budget: &mut usize) -> Res<
         Shape3d::Railing { path, height, glass } => railing::evaluate(&points(path, k)?, size(*height, "height")?, *glass, e.tol),
         Shape3d::Run { path, size, corner } => run::evaluate(&points(path, k)?, *size * k, corner * k, e.fittings, e.tol),
         Shape3d::Component { id, params } => built(id, params, k).map(assembled),
+        Shape3d::Text { .. } => letters::evaluate(shape, e),
         Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. } => {
             if depth == 0 {
                 Ok(Body::default())

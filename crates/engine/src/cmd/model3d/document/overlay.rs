@@ -20,6 +20,7 @@ fn rules(k: &Kind) -> &'static [Rule] {
             (&["around"], &["at", "center", "facing", "above"]),
             (&["on"], &["at", "center", "facing", "above", "around", "count", "gap"]),
         ],
+        "texts" => &[(&["wall"], &["at", "facing", "radius"])],
         "rooms" => &[(&["at"], &["outline", "holes"]), (&["outline"], &["at", "holes"])],
         "roofs" => &[(&["over"], &["outline"]), (&["outline"], &["over"])],
         "lights" => &[(&["temperature"], &["lightColor"]), (&["lightColor"], &["temperature"])],

@@ -251,7 +251,7 @@ pub fn section(mesh: &TriMesh, plane: &Plane) -> Result<Vec<SectionOutline>> {
     let tol = mesh.aabb().tolerance();
     let mut out = Vec::with_capacity(groups.len());
     for (loops, part) in groups {
-        let mut loops = loops.iter().map(|l| straighten(&flat, l, tol)).filter(|l| l.len() > 2);
+        let mut loops = loops.iter().map(|l| straighten(&flat, l, tol, &[])).filter(|l| l.len() > 2);
         if let Some(outer) = loops.next() {
             out.push(SectionOutline { outline: Outline::from_clean(outer, loops.collect()), part });
         }

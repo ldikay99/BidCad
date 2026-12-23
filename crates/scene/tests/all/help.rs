@@ -133,6 +133,28 @@ pub fn hostile() -> Vec<Shape3d> {
             Shape3d::Component { id: "no such thing".into(), params: BTreeMap::from([("w".into(), b)]) },
             Shape3d::Light { kind: LightKind::Spot, power: b, color: [b as f32; 3], size: Vec2::new(b, b), angle: b, blend: b },
             Shape3d::Camera { fov: b, ortho: b, exposure: b },
+            Shape3d::Text {
+                text: "\u{0}\u{202e}A\u{10ffff}\n".repeat(400),
+                font: "\u{0}../x".into(),
+                bold: true,
+                italic: true,
+                height: b,
+                depth: 1.0,
+                spacing: 1.0,
+                align: TextAlign3d::Left,
+                radius: 1.0,
+            },
+            Shape3d::Text {
+                text: "A".into(),
+                font: String::new(),
+                bold: false,
+                italic: false,
+                height: 1.0,
+                depth: b,
+                spacing: b,
+                align: TextAlign3d::Right,
+                radius: b,
+            },
         ]);
     }
     all

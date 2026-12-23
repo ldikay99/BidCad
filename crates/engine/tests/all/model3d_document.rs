@@ -507,7 +507,7 @@ fn help_has_every_topic_and_its_samples_work() {
     }
     assert!(r.refused("model3d.help", json!({ "topic": "wals" })).contains("\"walls\""));
     r.good(json!({ "units": "m", "walls": [{ "id": "w1", "points": [[0, 0], [5, 0], [5, 4], [0, 4]], "close": true }] }));
-    for l in ["rooms", "roofs", "furniture", "stairs", "services", "lights", "cameras"] {
+    for l in ["rooms", "roofs", "furniture", "stairs", "texts", "services", "lights", "cameras"] {
         for k in r.run("model3d.help", json!({ "topic": l }))["lists"].as_array().unwrap().clone() {
             if k.get("example").is_some() {
                 let v = r.apply(json!({ "units": "m", k["list"].as_str().unwrap(): [k["example"]] }));
@@ -524,4 +524,94 @@ fn help_has_every_topic_and_its_samples_work() {
     let d = r.read_doc();
     let v = r.good(d);
     assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+}
+
+#[test]
+fn letters_stand_on_the_wall_that_is_named() {
+    let mut r = Rig::new();
+    r.good(room());
+    // A front of its own: 10 m along X, a quarter of a circle of 6 m to the north, seen from outside.
+    r.good(json!({ "units": "m", "walls": [{ "id": "front", "points": [[20, 0], [30, 0, 0.414213562373095], [36, 6]], "height": 5, "thickness": 0.3, "side": "left" }] }));
+    let v = r.good(json!({ "units": "m", "texts": [
+        { "id": "a", "text": "ON", "wall": "front", "along": 4, "above": 2.4 },
+        { "id": "b", "text": "ROUND", "wall": "front", "along": 10.0 + 1.5 * std::f64::consts::PI, "above": 3 },
+        { "id": "c", "text": "BACK", "wall": "front", "along": 10.0 + 1.5 * std::f64::consts::PI, "side": "left", "gap": 0.1 },
+        { "id": "d", "text": "STREET", "wall": "south" },
+        { "id": "e", "text": "HALL", "wall": "south", "room": "living" },
+    ] }));
+    assert_eq!((&v["advice"], &v["added"]), (&json!([]), &json!(5)), "{v:#}");
+    let d = r.read_doc();
+    let of = |d: &Value, id: &str| d["texts"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    let near = |v: &Value, want: f64| (v.as_f64().unwrap_or(0.0) - want).abs() < 2e-3;
+    let is = |id: &str, x: f64, y: f64, facing: f64, radius: f64| {
+        let t = of(&d, id);
+        let turn = (t["facing"].as_f64().unwrap() - facing).rem_euclid(360.0);
+        assert!(near(&t["at"][0], x) && near(&t["at"][1], y) && turn.min(360.0 - turn) < 0.1 && near(&t["radius"], radius), "{t}");
+    };
+    // The wall lies to the right of its path: that is where its outside is.
+    is("a", 24.0, -0.3, 270.0, 0.0);
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    is("b", 30.0 + 6.3 * s, 6.0 - 6.3 * s, 315.0, 6.3);
+    is("c", 30.0 + 5.9 * s, 6.0 - 5.9 * s, 135.0, -5.9);
+    let (street, hall) = (of(&d, "d"), of(&d, "e"));
+    assert!(near(&street["facing"], 270.0) && near(&hall["facing"], 90.0), "{street} {hall}");
+    // Buried in the wall: said, with what to write.
+    let v = r.good(json!({ "units": "m", "texts": [{ "id": "a", "at": [24, 0, 2.4] }] }));
+    assert!(v["advice"][0]["suggestion"].as_str().unwrap().contains("\"wall\": \"front\""), "{v:#}");
+    let v = r.good(json!({ "units": "m", "texts": [{ "id": "a", "wall": "front", "along": 2 }] }));
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    for (entry, path) in [
+        (json!({ "text": "A", "along": 2 }), "texts[0].wall"),
+        (json!({ "text": "A", "wall": "nowhere" }), "texts[0].wall"),
+        (json!({ "text": "A", "wall": "front", "along": 99 }), "texts[0].along"),
+    ] {
+        let v = r.apply(json!({ "units": "m", "texts": [entry.clone()] }));
+        assert_eq!(v["problems"][0]["path"], path, "{entry}: {v:#}");
+    }
+}
+
+#[test]
+fn letters_are_written_and_read_back() {
+    let mut r = Rig::new();
+    r.good(room());
+    let v = r.good(json!({ "units": "m", "texts": [
+        { "id": "sign", "text": "THE ROOM\nUPSTAIRS", "at": [2.5, -0.075, 2.2], "height": 0.4, "bold": true, "parts": { "front": "brass" } },
+        { "id": "round", "text": "ROUND", "at": [9, 0], "facing": "east", "above": 3.5, "align": "left", "radius": 4, "spacing": 1.3, "font": "Liberation Serif" },
+    ] }));
+    assert_eq!((&v["advice"], &v["added"]), (&json!([]), &json!(2)), "{v:#}");
+    let d = r.read_doc();
+    let of = |d: &Value, id: &str| d["texts"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    let sign = of(&d, "sign");
+    assert_eq!((&sign["at"], &sign["above"], &sign["level"]), (&json!([2.5, -0.075]), &json!(2.2), &Value::Null), "{sign}");
+    assert_eq!((&sign["facing"], &sign["depth"], &sign["font"]), (&json!(270.0), &json!(0.08), &Value::Null), "{sign}");
+    let round = of(&d, "round");
+    assert_eq!((&round["facing"], &round["level"], &round["above"]), (&json!(0.0), &json!("First"), &json!(0.5)), "{round}");
+    assert_eq!((&round["radius"], &round["align"], &round["spacing"]), (&json!(4.0), &json!("left"), &json!(1.3)), "{round}");
+    // The letters stand on the outside of the wall, readable from there.
+    let (_, m) = r.models().into_iter().find(|(_, m)| m.info.get("id").is_some_and(|i| i == "sign")).unwrap();
+    let (lo, hi) = bidcad_pick::outline::box_of(&m);
+    let k = bidcad_scene::metres_per_unit(r.0.doc().unwrap());
+    assert!((hi.y * k + 0.075).abs() < 1e-6 && (lo.y * k + 0.155).abs() < 1e-6, "{lo:?} {hi:?}");
+    assert!(((lo.x + hi.x) * k / 2.0 - 2.5).abs() < 1e-3 && lo.z * k > 2.1 && hi.z * k < 3.3);
+    // The same document changes nothing, and one field changes alone.
+    let v = r.good(d);
+    assert_eq!((&v["added"], &v["updated"]), (&json!(0), &json!(0)), "{v:#}");
+    r.good(json!({ "units": "m", "texts": [{ "id": "sign", "text": "CLOSED" }] }));
+    let now = of(&r.read_doc(), "sign");
+    assert_eq!((&now["text"], &now["bold"], &now["above"]), (&json!("CLOSED"), &json!(true), &json!(2.2)), "{now}");
+    r.good(json!({ "units": "m", "texts": [{ "id": "sign", "at": [2.5, -0.075, 1] }] }));
+    assert_eq!(of(&r.read_doc(), "sign")["above"], 1.0);
+    for (entry, path, says) in [
+        (json!({ "at": [0, 0] }), "texts[0]", "text"),
+        (json!({ "text": "A" }), "texts[0].at", "point"),
+        (json!({ "text": "A", "at": [0, 0], "height": 0 }), "texts[0].height", ""),
+        (json!({ "text": "A", "at": [0, 0], "spacing": 99 }), "texts[0]", "spacing"),
+        (json!({ "text": "ALL THE WAY ROUND", "at": [0, 0], "radius": 0.5 }), "texts[0]", "circle"),
+        (json!({ "text": "x".repeat(2000), "at": [0, 0] }), "texts[0].text", ""),
+        (json!({ "text": ["A"], "at": [0, 0] }), "texts[0].text", ""),
+    ] {
+        let v = r.apply(json!({ "units": "m", "texts": [entry.clone()] }));
+        let p = &v["problems"][0];
+        assert!(p["path"].as_str().unwrap().starts_with(path) && p["message"].as_str().unwrap().contains(says), "{entry}: {v:#}");
+    }
 }

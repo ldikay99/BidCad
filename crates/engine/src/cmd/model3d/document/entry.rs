@@ -84,6 +84,7 @@ pub fn usual(k: &Kind, e: &Entry) -> (&'static str, Category3d, &'static str) {
         "beams" => ("Beam", C::Structure, "concrete"),
         "lights" => ("Lamp", C::Lighting, ""),
         "cameras" => ("Camera", C::Generic, ""),
+        "texts" => ("Text", C::Generic, ""),
         "services" => match e.get("kind").and_then(Value::as_str) {
             Some("duct") => ("Duct", C::SupplyAir, ""),
             Some("cable") => ("Cable", C::Electrical, ""),
@@ -139,6 +140,7 @@ pub fn kind_of(m: &Model3d) -> Option<&'static Kind> {
         Shape3d::Component { .. } => &fields::FURNITURE,
         Shape3d::Light { .. } => &fields::LIGHTS,
         Shape3d::Camera { .. } => &fields::CAMERAS,
+        Shape3d::Text { .. } => &fields::TEXTS,
         Shape3d::Cylinder { .. } if m.category == C::Structure => &fields::COLUMNS,
         Shape3d::Box { size } if m.category == C::Structure => {
             if size.z >= size.x.max(size.y) {
@@ -365,6 +367,30 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
             usual_above = building::usual_height(id).map_or(f64::NAN, |v| v * st.per_metre);
             // On a table of an upper floor it is still over the floor of that level.
             z = o.z - if usual_above.is_nan() { 0.5 * st.per_metre } else { 0.0 };
+        }
+        Shape3d::Text { text, font, bold, italic, height, depth, spacing, align, radius } => {
+            put("text", json!(text));
+            put("at", json!([o.x, o.y]));
+            put("facing", json!(facing(heading)));
+            put("height", json!(height));
+            put("depth", json!(depth));
+            if !font.is_empty() {
+                put("font", json!(font));
+            }
+            for (key, on) in [("bold", bold), ("italic", italic)] {
+                if *on {
+                    put(key, json!(true));
+                }
+            }
+            if *spacing != 1.0 {
+                put("spacing", json!(spacing));
+            }
+            if *align != bidcad_doc::TextAlign3d::Center {
+                put("align", json!(align));
+            }
+            if *radius != 0.0 {
+                put("radius", json!(radius));
+            }
         }
         Shape3d::Light { kind, power, color, size, angle, blend } => {
             z = o.z - 0.05 * st.per_metre;

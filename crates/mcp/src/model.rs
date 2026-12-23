@@ -24,7 +24,7 @@ const IMAGE_PIXELS: u64 = 2048 * 1152;
 
 const STOREY_ACTIONS: [&str; 9] = ["list", "propose", "accept", "set", "add", "remove", "reorder", "repeat", "align"];
 
-const HELP_TOPICS: [&str; 14] = [
+const HELP_TOPICS: [&str; 15] = [
     "overview",
     "document",
     "walls",
@@ -33,6 +33,7 @@ const HELP_TOPICS: [&str; 14] = [
     "roofs",
     "stairs",
     "furniture",
+    "texts",
     "services",
     "lights",
     "cameras",
@@ -221,7 +222,7 @@ pub fn definitions() -> Vec<Value> {
             "model_apply",
             "Make or change the building",
             "Make or change a 3D building from one JSON document, in one undo step: levels, walls with doors and windows, rooms, \
-             roof, stairs, furniture, services, lights, cameras, sun. Every entry has your own `id`; sending an id that exists \
+             roof, stairs, furniture, letters, services, lights, cameras, sun. Every entry has your own `id`; sending an id that exists \
              changes only the fields you send, `remove` deletes ids, and the same document twice changes nothing. Wrong entries \
              are left out and reported in `problems` with their path; `advice` names what looks wrong (blocked doors, furniture in \
              walls). Try dryRun: true first. Lengths are in `units` (m by default). Example: \
@@ -251,6 +252,7 @@ pub fn definitions() -> Vec<Value> {
                             "footings": {"type": ["array", "object"]},
                             "furniture": {"type": ["array", "object"]},
                             "services": {"type": ["array", "object"]},
+                            "texts": {"type": ["array", "object"]},
                             "lights": {"type": ["array", "object"]},
                             "cameras": {"type": ["array", "object"]},
                             "sun": {"type": ["object", "boolean"]},

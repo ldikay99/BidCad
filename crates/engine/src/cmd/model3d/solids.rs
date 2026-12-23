@@ -1,12 +1,12 @@
 //! Basic solids by their sizes.
 
-use bidcad_doc::{Category3d, Model3d, Shape3d};
+use bidcad_doc::{Category3d, Model3d, Shape3d, TextAlign3d};
 use bidcad_geom::Vec3;
 use serde_json::Value;
 
 use super::guide::{self, COMMON, ELEVATION, Guide, MATERIAL, Q, ROTATION, dist, dist_from, guide, num, point};
-use super::{count_opt, elevation, make, num_opt, pt3, pt3_opt, radius, size_opt, standing, with_common, xf};
-use crate::cmd::{CommandSpec, bad};
+use super::{angle_opt, count_opt, elevation, flag, make, num_opt, per_metre, pt3, pt3_opt, radius, size_opt, standing, with_common, xf};
+use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
 fn solid(name: &str, shape: Shape3d) -> Model3d {
@@ -125,6 +125,40 @@ fn build_torus(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     Ok(vec![standing("torus", p, at, solid("Torus", Shape3d::Torus { radius, tube }))?])
 }
 
+pub const ALIGNS: &[&str] = &["center", "left", "right"];
+
+/// Letters in space. They read along `rotation`, as a text of the plan does; in their own
+/// coordinates they are read from +Y.
+pub fn build_text(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
+    let cmd = "text3d";
+    let text = str_param(p, "text").filter(|t| !t.trim().is_empty()).ok_or_else(|| bad(cmd, "`text` (what it says) is required"))?;
+    let at = pt3(cmd, p, "at", elevation(cmd, s, p)?)?;
+    let height = size_opt(cmd, p, "height")?.unwrap_or(0.3 * per_metre(s));
+    let align = match str_param(p, "align").map(str::to_ascii_lowercase).as_deref() {
+        None | Some("center") => TextAlign3d::Center,
+        Some("left") => TextAlign3d::Left,
+        Some("right") => TextAlign3d::Right,
+        Some(_) => return Err(bad(cmd, format!("`align` must be one of: {}", ALIGNS.join(", ")))),
+    };
+    let shape = Shape3d::Text {
+        text: text.trim().into(),
+        font: str_param(p, "font").unwrap_or_default().trim().into(),
+        bold: flag(cmd, p, "bold", false)?,
+        italic: flag(cmd, p, "italic", false)?,
+        height,
+        depth: size_opt(cmd, p, "depth")?.unwrap_or(height / 5.0),
+        spacing: num_opt(cmd, p, "spacing")?.unwrap_or(1.0),
+        align,
+        radius: num_opt(cmd, p, "radius")?.unwrap_or(0.0),
+    };
+    // Whether it fits its circle and has letters at all, only the font can say.
+    super::check::shape(&shape).map_err(|e| bad(cmd, e.message))?;
+    bidcad_scene::letter_plan(&shape, 1.0 / per_metre(s)).map_err(|e| refused(cmd, e))?;
+    let mut m = solid("Text", shape);
+    m.placement = super::upright_at(at, std::f64::consts::PI + angle_opt(cmd, p, "rotation")?.unwrap_or(0.0));
+    Ok(vec![m])
+}
+
 const CORNER: Q = Q::Corner { key: "to", msg: "Specify opposite corner", from: "at" };
 const HEIGHT: Q = dist_from("height", "Specify height", "at", 1000.0, 36.0);
 const BOX: Guide = guide("box", &[point("at", "Specify first corner of the box"), CORNER, HEIGHT]).options(COMMON).preview(build_box);
@@ -150,6 +184,29 @@ const TORUS: Guide = guide(
 )
 .options(COMMON)
 .preview(build_torus);
+
+const FONT: (&str, Q) = ("Font", Q::Text { key: "font", msg: "Enter font name", optional: true });
+const SPACING: (&str, Q) = ("Spacing", num("spacing", "Enter spacing of the letters (1 is the usual one)", 1.0));
+const CURVE: (&str, Q) = ("Curve", num("radius", "Enter radius of the front they follow (0 for a straight one)", 0.0));
+const ALIGN: (&str, Q) = (
+    "Align",
+    Q::Choice {
+        key: "align",
+        msg: "Which part of the text goes to the point?",
+        options: &[("Center", "center"), ("Left", "left"), ("Right", "right")],
+    },
+);
+const TEXT: Guide = guide(
+    "text3d",
+    &[
+        Q::Text { key: "text", msg: "Enter text", optional: false },
+        dist("height", "Specify height of a capital letter", 300.0, 12.0),
+        dist("depth", "Specify depth of the letters", 60.0, 2.5),
+        point("at", "Specify the foot of the text"),
+    ],
+)
+.options(&[FONT, SPACING, ALIGN, CURVE, ELEVATION, ROTATION, MATERIAL])
+.preview(build_text);
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -185,5 +242,11 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "Solids", "Torus"])
             .alias(&["tor"])
             .params(with_common!("at: [x, y, z?] (the centre), radius | diameter (of the ring), tube? (its radius)")),
+        CommandSpec::new("text3d", "3D Text", |s, p| make(s, p, "text3d", build_text))
+            .interactive(|_| guide::run(&TEXT))
+            .menu(&["3D", "Solids", "3D Text"])
+            .params(with_common!(
+                "text, at: [x, y, z?] (the foot of its last line), height? (of a capital letter), depth?, font?, bold?, italic?, spacing? (1), align?: center|left|right, radius? (of a round front: above zero in front of it, below zero inside)"
+            )),
     ]
 }

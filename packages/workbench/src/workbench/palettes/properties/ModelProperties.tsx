@@ -52,6 +52,7 @@ export function ModelProperties({ data }: { data: ModelData }) {
     label: string,
     pick: (o: ModelObject) => number | undefined,
     to: (units: number) => { [k: string]: JsonValue },
+    positive = true,
   ) => {
     const values = objects.map(pick);
     if (values.some((v) => v === undefined)) return null;
@@ -63,7 +64,7 @@ export function ModelProperties({ data }: { data: ModelData }) {
         label={label}
         value={shared === null ? "" : length(shared)}
         {...(shared === null ? { placeholder: t("Varies") } : {})}
-        onCommit={(text) => read(text, (n) => patch(to(units(n, mpu))))}
+        onCommit={(text) => read(text, (n) => patch(to(units(n, mpu))), positive)}
       />
     );
   };
@@ -168,6 +169,7 @@ export function ModelProperties({ data }: { data: ModelData }) {
           label,
           (o) => o.numbers[key],
           (v) => ({ shape: { [key]: v } }),
+          key !== "radius" || objects.some((o) => o.shape !== "text"),
         ),
       )}
       {one === undefined
@@ -196,6 +198,9 @@ export function ModelProperties({ data }: { data: ModelData }) {
                 />
               );
             })}
+      {one?.shape === "text" ? (
+        <TextFields object={one} fonts={data.fonts} mpu={mpu} patch={patch} read={read} />
+      ) : null}
       {one?.shape === "light" ? <LightFields object={one} run={run} patch={patch} read={read} /> : null}
       {one?.shape === "camera" ? (
         <ValueField
@@ -259,6 +264,80 @@ function LightFields({
           }
         />
       )}
+    </>
+  );
+}
+
+/** What letters in space say, and how: the height is among the sizes every shape has. */
+function TextFields({
+  object,
+  fonts,
+  mpu,
+  patch,
+  read,
+}: {
+  object: ModelObject;
+  fonts: readonly string[];
+  mpu: number;
+  patch: (p: { [key: string]: JsonValue }) => Promise<string | null>;
+  read: Read;
+}) {
+  const { t, locale } = useI18n();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false });
+  const set = (shape: { [key: string]: JsonValue }) => patch({ shape });
+  const length = (value: number | undefined) =>
+    number.format(Math.round(metres(value ?? 0, mpu) * 1000) / 1000);
+  const flag = (key: string, label: string) => (
+    <SelectField
+      label={label}
+      value={object.flags[key] === true ? "yes" : "no"}
+      varies={false}
+      options={[
+        { value: "no", label: t("No") },
+        { value: "yes", label: t("Yes") },
+      ]}
+      onCommit={(v) => set({ [key]: v === "yes" })}
+    />
+  );
+  return (
+    <>
+      <ValueField
+        label={t("Text")}
+        value={(object.words.text ?? "").replaceAll("\n", "\\n")}
+        onCommit={(text) => set({ text: text.replaceAll("\\n", "\n") })}
+      />
+      <SelectField
+        label={t("Font")}
+        value={object.words.font ?? ""}
+        varies={false}
+        options={[{ value: "", label: t("Usual font") }, ...fonts.map((f) => ({ value: f, label: f }))]}
+        onCommit={(font) => set({ font })}
+      />
+      {flag("bold", t("Bold"))}
+      {flag("italic", t("Italic"))}
+      <ValueField
+        numeric
+        label={t("Depth (m)")}
+        value={length(object.numbers.depth)}
+        onCommit={(text) => read(text, (n) => set({ depth: units(n, mpu) }))}
+      />
+      <ValueField
+        numeric
+        label={t("Letter spacing")}
+        value={number.format(object.numbers.spacing ?? 1)}
+        onCommit={(text) => read(text, (spacing) => set({ spacing }))}
+      />
+      <SelectField
+        label={t("Alignment")}
+        value={object.words.align ?? "center"}
+        varies={false}
+        options={[
+          { value: "left", label: t("Left") },
+          { value: "center", label: t("Center") },
+          { value: "right", label: t("Right") },
+        ]}
+        onCommit={(align) => set({ align })}
+      />
     </>
   );
 }

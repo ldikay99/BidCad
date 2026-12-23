@@ -106,6 +106,54 @@ describe("3D object properties", () => {
     );
   });
 
+  it("changes what letters say and how", async () => {
+    const sign: JsonValue = {
+      handle: "1A",
+      name: "Text",
+      category: "generic",
+      material: "",
+      parts: {},
+      min: [0, 0, 0],
+      shape: {
+        type: "text",
+        text: "OPEN\nALL DAY",
+        font: "",
+        bold: false,
+        height: 400,
+        depth: 80,
+        spacing: 1,
+        align: "center",
+        radius: 0,
+      },
+    };
+    const fonts = { stroke: "BidCad Stroke", registered: ["liberation serif"], system: [] };
+    const engine = await select({ objects: [sign] }, { "model3d.set": {}, "fonts.list": fonts });
+    const panel = await group();
+    const text = within(panel).getByRole("textbox", { name: "Text" }) as HTMLInputElement;
+    expect(text.value).toBe("OPEN\\nALL DAY");
+    const sent = (shape: JsonValue) =>
+      waitFor(() =>
+        expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+          id: "model3d.set",
+          params: { handles: ["1A"], patch: { shape } },
+        }),
+      );
+    await userEvent.clear(text);
+    await userEvent.type(text, "CLOSED\\nTODAY{Enter}");
+    await sent({ text: "CLOSED\nTODAY" });
+    await userEvent.click(within(panel).getByRole("combobox", { name: "Font" }));
+    await userEvent.click(await screen.findByRole("option", { name: "liberation serif" }));
+    await sent({ font: "liberation serif" });
+    await userEvent.click(within(panel).getByRole("combobox", { name: "Bold" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Yes" }));
+    await sent({ bold: true });
+    // A round front may curve the other way: below zero.
+    const radius = within(panel).getByRole("textbox", { name: "Radius (m)" });
+    await userEvent.clear(radius);
+    await userEvent.type(radius, "-4{Enter}");
+    await sent({ radius: -4000 });
+  });
+
   it("adds nothing when the selection holds no 3D object", async () => {
     const engine = await select(new Error("Nothing 3D is selected."));
     await waitFor(() =>

@@ -5,7 +5,7 @@ use crate::order::Arrange as _;
 use std::collections::BTreeMap;
 
 use bidcad_doc::{Category3d, Handle, Model3d, OpeningKind, Shape3d};
-use bidcad_geom::{Bounds2, Polyline, Vec2};
+use bidcad_geom::{Bounds2, Polyline, Vec2, Vec3};
 use serde_json::{Value, json};
 
 use super::super::measure::Unit;
@@ -233,6 +233,7 @@ pub fn about(s: &Session, unit: &Unit, touched: Option<&BTreeMap<Handle, String>
         .collect();
     sizes(&mut l, &list, shown);
     against_walls(&mut l, &things, &walls, shown);
+    letters(&mut l, &list, &walls, shown);
     together(&mut l, &things);
     standing(&mut l, s, &things, &list);
     chairs(&mut l, &things);
@@ -330,6 +331,19 @@ fn against_walls(l: &mut Look, things: &[Thing], walls: &[(Handle, Wall)], shown
                 l.say(t.h, &t.id, format!("\"{}\" needs a wall behind it, and there is none near.", t.id), "Place it with `wall`.");
             }
             None => {}
+        }
+    }
+}
+
+/// Letters nobody can read: they are in a wall and not on it.
+fn letters(l: &mut Look, list: &[(Handle, Model3d)], walls: &[(Handle, Wall)], shown: &dyn Fn(Handle) -> String) {
+    for (h, m) in list.iter().filter(|(_, m)| plan::upright(&m.placement)) {
+        let Shape3d::Text { height, depth, .. } = &m.shape else { continue };
+        let p = m.placement.apply(Vec3::new(0.0, depth / 2.0, height / 2.0));
+        let within = |w: &Wall| w.lo < p.z && w.hi > p.z && w.bounds.contains(p.xy()) && inside(&w.m, p.xy());
+        if let Some((w, _)) = walls.iter().filter(|_| l.asked(*h)).find(|(_, w)| within(w)) {
+            let (id, wall) = (shown(*h), shown(*w));
+            l.say(*h, &id, format!("The letters \"{id}\" are inside the wall \"{wall}\"."), format!("Place them with \"wall\": \"{wall}\"."));
         }
     }
 }

@@ -11,6 +11,7 @@ pub(crate) mod context;
 pub(crate) mod fittings;
 pub(crate) mod hash;
 pub(crate) mod joints;
+mod letters;
 pub(crate) mod mat;
 pub(crate) mod opening;
 pub(crate) mod path;
@@ -37,6 +38,7 @@ use body::{Baked, Baking, Body, bake};
 use context::Around;
 use hash::Hash;
 
+pub use letters::letter_plan;
 pub use steps::{OnScreen, Steps};
 
 /// Evaluators report problems as sentences for the user.
@@ -294,6 +296,8 @@ pub struct Cache {
     /// Plain boxes for what is not evaluated yet, by size.
     boxes: HashMap<[u64; 6], Arc<SceneMesh>>,
     numbers: steps::Numbers,
+    /// State of the fonts the letters were made with.
+    fonts: u64,
     /// Bounds of placed objects, by the address of the object and the bits of its transform. Every
     /// scene of one [`Steps`] asks for the same ones, and until the last nothing is forgotten.
     reach: HashMap<(usize, [[u64; 4]; 4]), Option<(Vec3, Vec3)>>,
@@ -306,6 +310,18 @@ impl Cache {
     fn begin(&mut self) {
         self.reach.clear();
         self.now += 1;
+        let fonts = bidcad_fonts::ttf::generation();
+        if self.fonts != fonts {
+            self.fonts = fonts;
+            // The same words may have other letters now.
+            for v in self.shapes.values_mut() {
+                v.retain(|e| {
+                    let mut letters = false;
+                    e.key.shape.each(&mut |s| letters |= matches!(s, Shape3d::Text { .. }));
+                    !letters
+                });
+            }
+        }
     }
 
     fn sweep(&mut self) {

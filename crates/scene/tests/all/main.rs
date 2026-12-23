@@ -11,6 +11,7 @@ mod ground;
 mod help;
 #[path = "../houses.rs"]
 mod houses;
+mod letters;
 mod plan;
 mod storeys;
 mod tour;

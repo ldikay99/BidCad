@@ -600,6 +600,7 @@ pub fn installed() -> Vec<String> {
 impl Db {
     /// Forget name lookups and the fallback search after the set of fonts changed.
     fn forget_lookups(&mut self) {
+        changed();
         self.resolved.clear();
         self.fallback = Fallback::default();
     }
@@ -671,6 +672,7 @@ pub fn font_alt() -> String {
 
 /// Set FONTALT ("" or "." clears it).
 pub fn set_font_alt(name: &str) {
+    changed();
     prefs().alt = clean_name(name);
 }
 
@@ -681,6 +683,7 @@ pub fn fallback_fonts() -> String {
 
 /// Set FONTFALLBACK from a comma- or semicolon-separated list ("" or "." clears it).
 pub fn set_fallback_fonts(list: &str) {
+    changed();
     prefs().fallback = split_list(list);
 }
 
@@ -747,6 +750,16 @@ const UPEM: f32 = 1000.0;
 struct Pen {
     contours: Vec<Vec<Vec2>>,
     cur: Vec<Vec2>,
+    /// Largest distance between a curve and its straight pieces; none: as fine as a sheet needs.
+    tol: Option<f64>,
+}
+
+/// Straight pieces that keep within `tol` of a curve whose chord, in one piece, would be `bow`
+/// away: the distance falls with the square of their number.
+fn pieces(bow: f64, tol: Option<f64>, usual: u32) -> u32 {
+    let Some(tol) = tol else { return usual };
+    let n = (bow / tol).sqrt().ceil();
+    if n.is_finite() { n.clamp(1.0, 64.0) as u32 } else { usual }
 }
 
 impl Pen {
@@ -779,8 +792,9 @@ impl OutlinePen for Pen {
         let a = self.cur.last().copied().unwrap_or_default();
         let c = Self::pt(cx0, cy0);
         let b = Self::pt(x, y);
-        for i in 1..=6 {
-            let t = f64::from(i) / 6.0;
+        let n = pieces((a - c * 2.0 + b).len() / 4.0, self.tol, 6);
+        for i in 1..=n {
+            let t = f64::from(i) / f64::from(n);
             let u = 1.0 - t;
             self.cur.push(a * (u * u) + c * (2.0 * u * t) + b * (t * t));
         }
@@ -790,8 +804,10 @@ impl OutlinePen for Pen {
         let c0 = Self::pt(cx0, cy0);
         let c1 = Self::pt(cx1, cy1);
         let b = Self::pt(x, y);
-        for i in 1..=8 {
-            let t = f64::from(i) / 8.0;
+        // The second derivative of a cubic is largest at one of its ends.
+        let n = pieces((a - c0 * 2.0 + c1).len().max((c0 - c1 * 2.0 + b).len()) * 0.75, self.tol, 8);
+        for i in 1..=n {
+            let t = f64::from(i) / f64::from(n);
             let u = 1.0 - t;
             self.cur.push(a * (u * u * u) + c0 * (3.0 * u * u * t) + c1 * (3.0 * u * t * t) + b * (t * t * t));
         }
@@ -832,6 +848,27 @@ pub fn glyph_contours(face: &Face, gid: u16) -> Arc<[Vec<Vec2>]> {
     glyph_by_id(face, u32::from(gid)).contours.clone()
 }
 
+/// Contours of a glyph at 1000 font units per em whose straight pieces keep within `tol` units
+/// of its curves, for letters larger than those on a sheet. Not cached.
+pub fn glyph_outline(face: &Face, gid: u16, tol: f64) -> Vec<Vec<Vec2>> {
+    let mut pen = Pen { contours: Vec::new(), cur: Vec::new(), tol: Some(tol.max(0.01)) };
+    if let Some(g) = face.font().and_then(|f| f.outline_glyphs().get(GlyphId::new(u32::from(gid)))) {
+        let _ = g.draw(DrawSettings::unhinted(Size::new(UPEM), LocationRef::default()), &mut pen);
+        pen.flush();
+    }
+    pen.contours
+}
+
+/// Changes whenever a name may resolve to another font than before: what was made from text is
+/// to be made again.
+pub fn generation() -> u64 {
+    GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn changed() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn outline(face: &Face, k: GlyphKey) -> Arc<GlyphOutline> {
     let key = (face.bytes.as_ptr() as usize, face.bytes.len(), face.index, k);
     if let Some(g) = glyph_cache().read().unwrap_or_else(PoisonError::into_inner).get(&key) {
@@ -843,7 +880,7 @@ fn outline(face: &Face, k: GlyphKey) -> Arc<GlyphOutline> {
         GlyphKey::Id(id) => Some(GlyphId::new(id)),
     };
     let gid = mapped.unwrap_or_default();
-    let mut pen = Pen { contours: Vec::new(), cur: Vec::new() };
+    let mut pen = Pen { contours: Vec::new(), cur: Vec::new(), tol: None };
     if let Some(g) = f.outline_glyphs().get(gid) {
         let _ = g.draw(DrawSettings::unhinted(Size::new(UPEM), LocationRef::default()), &mut pen);
         pen.flush();

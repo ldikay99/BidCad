@@ -452,11 +452,13 @@ fn clean(loops: &[Vec<Vec2>]) -> Result<Outline> {
     let edges: Vec<(u32, u32)> = borders.iter().filter(|b| solid(b.0) && !solid(b.1)).map(|b| (b.2, b.3)).collect();
     let mut outer: Vec<Vec<u32>> = Vec::new();
     let mut holes: Vec<Vec<Vec2>> = Vec::new();
-    for l in trace_loops(&points, &edges) {
+    let loops = trace_loops(&points, &edges);
+    let meet = meetings(&loops, points.len());
+    for l in loops {
         if loop_area(&points, &l) > 0.0 {
             outer.push(l);
         } else {
-            holes.push(straighten(&points, &l, tol));
+            holes.push(straighten(&points, &l, tol, &meet));
         }
     }
     let mut outer = outer.into_iter();
@@ -475,7 +477,7 @@ fn clean(loops: &[Vec<Vec2>]) -> Result<Outline> {
         l.rotate_left(j);
         main.splice(k..k, l);
     }
-    let outer = straighten(&points, &main, tol);
+    let outer = straighten(&points, &main, tol, &meet);
     if outer.len() < 3 || shoelace(&outer) <= tol * tol {
         return Err(flat_error());
     }
@@ -483,11 +485,25 @@ fn clean(loops: &[Vec<Vec2>]) -> Result<Outline> {
     Ok(Outline::from_clean(outer, holes))
 }
 
+/// The points several loops go through, or one loop more than once: of `count` points.
+pub(crate) fn meetings(loops: &[Vec<u32>], count: usize) -> Vec<bool> {
+    let (mut seen, mut twice) = (vec![false; count], vec![false; count]);
+    for i in loops.iter().flatten() {
+        if seen.at(*i) {
+            twice.put(*i, true);
+        }
+        seen.put(*i, true);
+    }
+    twice
+}
+
 /// Drops points that do not turn a corner: every dropped point is within `tol` of the straight
-/// line that replaces it.
-pub(crate) fn straighten(points: &[Vec2], l: &[u32], tol: f64) -> Vec<Vec2> {
+/// line that replaces it. The points in `fixed` stay: where another loop touches a side, both
+/// need the point, or what is built on them would not close.
+pub(crate) fn straighten(points: &[Vec2], l: &[u32], tol: f64, fixed: &[bool]) -> Vec<Vec2> {
     let n = l.len();
-    let at = |i: usize| points.at(l.at(i % n.max(1)));
+    let id = |i: usize| l.at(i % n.max(1));
+    let at = |i: usize| points.at(id(i));
     // The lowest point (the leftmost of several) is always a corner.
     let start = (0..n).min_by(|i, j| at(*i).y.total_cmp(&at(*j).y).then(at(*i).x.total_cmp(&at(*j).x))).unwrap_or(0);
     let mut out: Vec<Vec2> = Vec::with_capacity(n);
@@ -498,7 +514,7 @@ pub(crate) fn straighten(points: &[Vec2], l: &[u32], tol: f64) -> Vec<Vec2> {
         let d = next - a;
         let len = d.len();
         let between = |q: &Vec2| (d.cross(*q - a) / len).abs() <= tol && (*q - a).dot(d) > 0.0 && (next - *q).dot(d) > 0.0;
-        if !out.is_empty() && len > tol && skipped.len() < 256 && between(&p) && skipped.iter().all(between) {
+        if !out.is_empty() && !fixed.at(id(i)) && len > tol && skipped.len() < 256 && between(&p) && skipped.iter().all(between) {
             skipped.push(p);
         } else {
             skipped.clear();
