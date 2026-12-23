@@ -135,7 +135,15 @@ async function grade(g: string): Promise<void> {
 let screen: { canvas: OffscreenCanvas; context: GPUCanvasContext } | null = null;
 async function frame(m: CardRequest & { type: "frame" }): Promise<void> {
   if (!studio) throw new CardLost("the graphics card is not open");
-  const texture = await studio.frame(m.spec, tasks.get(m.id)?.abort.signal);
+  // A frame of many samples takes long, and the page takes silence for a card that stopped. Only work that the card
+  // gives back counts: one that hangs stays silent.
+  let told = performance.now();
+  const texture = await studio.frame(m.spec, tasks.get(m.id)?.abort.signal, () => {
+    const now = performance.now();
+    if (now - told < 1000) return;
+    told = now;
+    post({ type: "progress", id: m.id, fraction: 0, samples: null });
+  });
   const { width, height } = m.spec;
   if (!screen || screen.canvas.width !== width || screen.canvas.height !== height) {
     const canvas = new OffscreenCanvas(width, height);

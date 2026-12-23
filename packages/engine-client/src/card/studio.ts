@@ -257,9 +257,9 @@ export class Studio {
 
   /**
    * A frame of a video: like `picture`, but what the last frame found of the light on the same surfaces counts
-   * here too, and the brightness follows the camera without jumps.
+   * here too, and the brightness follows the camera without jumps. `onPart`: the card gave back a piece of the work.
    */
-  frame(p: PictureSpec, signal?: AbortSignal): Promise<GPUTexture> {
+  frame(p: PictureSpec, signal?: AbortSignal, onPart: () => void = () => undefined): Promise<GPUTexture> {
     return this.#turn(async () => {
       const { width, height, samples, seed = 1, denoise = true } = p;
       // This frame goes where the one before the last was.
@@ -273,6 +273,10 @@ export class Studio {
         const all = { x: 0, y: 0, width, height };
         await this.#tracer.sample(view, film, all, seed, 0, samples, {
           clean: denoise ? CLEAN : CLEAN_ALONE,
+          onPart: () => {
+            onPart();
+            return true;
+          },
           ...(signal ? { signal } : {}),
         });
         if (last && last.film.width === width && last.film.height === height && last.film !== film)
