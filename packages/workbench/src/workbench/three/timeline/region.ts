@@ -1,6 +1,7 @@
 import { useStore } from "zustand";
-import { useEngineSession } from "../../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useUi } from "../../../state/ui.ts";
+import { is3d } from "../actions.ts";
 import { timelinePrefsOf } from "./prefs.ts";
 
 /** Closing the timeline leaves its strip, as the other panels do, and the keyboard goes from one to the other. */
@@ -23,4 +24,10 @@ export function useTimelineRegion() {
       requestFocus("close:timeline");
     },
   };
+}
+
+/** The timeline is on the screen: it is open, and so is the 3D view. */
+export function useTimelineShown(): boolean {
+  const open = useStore(timelinePrefsOf(useEngineSession()), (s) => s.open);
+  return useEngineState((s) => s.status === "ready" && is3d(s)) && open;
 }

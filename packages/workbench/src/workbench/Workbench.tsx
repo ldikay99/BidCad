@@ -28,6 +28,7 @@ import { DocumentTitle } from "./tabs/DocumentTitle.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { StartPage } from "./tabs/StartPage.tsx";
 import { ThreeLayer } from "./three/ThreeLayer.tsx";
+import { useTimelineShown } from "./three/timeline/region.ts";
 import { TimelineDock } from "./three/timeline/TimelineDock.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
 import { ToolsRegion } from "./toolbars/ToolsRegion.tsx";
@@ -65,6 +66,7 @@ function WorkbenchLayout() {
   useKeyboardInset(rootRef);
   const { layout, width } = useShellLayout();
   const only = useUi((state) => state.onlyDrawing);
+  const timeline = useTimelineShown();
   const [panel, setPanel] = useState<ShellPanel>(null);
 
   // A drawer left open while the viewport grows past its breakpoint would reopen when it shrinks again.
@@ -145,7 +147,7 @@ function WorkbenchLayout() {
             }
           >
             <ErrorBoundary>
-              <CommandLine compact={layout.commandLine === "docked-row"} floating={only} />
+              <CommandLine compact={layout.commandLine === "docked-row" || timeline} floating={only} />
             </ErrorBoundary>
           </div>
         </div>

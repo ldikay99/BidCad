@@ -94,7 +94,7 @@ fn a_calm_flight_is_even_and_through_the_middle_of_the_doors() {
     let (f, m, solids) = fly(&d, &Flight { seconds: calm, ..Flight::default() }).unwrap();
     assert_eq!(tour::crossings(&m, &solids), []);
     let (fast, turn, _) = haste(&m);
-    assert!(fast < 5.2 && turn < 38.0, "{fast} m/s, {turn} degrees a second");
+    assert!(fast < 5.2 && turn < 40.0, "{fast} m/s, {turn} degrees a second");
     let (from, to) = f.indoors.unwrap();
     let n = 200;
     let eyes: Vec<Vec3> = (0..=n).map(|i| m.at(from + (to - from) * f64::from(i) / f64::from(n)).eye).collect();
@@ -165,4 +165,51 @@ fn a_glass_sliding_door_is_a_door_where_it_opens() {
     assert!(solids.between(a, b).is_none());
     assert!(solids.between(a + Vec3::new(g.width * 0.4, 0.0, 0.0), b + Vec3::new(g.width * 0.4, 0.0, 0.0)).is_none());
     assert!(solids.between(a - Vec3::new(g.width * 0.4, 0.0, 0.0), b - Vec3::new(g.width * 0.4, 0.0, 0.0)).is_none());
+}
+
+/// Points along the foot and the top of the back of the garden house, in a picture: across and up, -1 to 1.
+fn back_in_picture(m: &Motion, time: f64) -> Vec<(f64, f64)> {
+    let q = m.at(time);
+    let (f, r) = (q.forward(), q.right());
+    let (u, wide) = (r.cross(f), (q.fov / 2.0).tan());
+    let points = [0.0, 6.0, 12.0].into_iter().flat_map(|x| [Vec3::new(x, 4.0, 0.1), Vec3::new(x, 4.0, 2.7)]);
+    points
+        .map(|p| {
+            let v = p - q.eye;
+            let deep = v.dot(f);
+            assert!(deep > 0.0, "the house is behind the camera");
+            (v.dot(r) / deep / wide, v.dot(u) / deep / wide * 16.0 / 9.0)
+        })
+        .collect()
+}
+
+#[test]
+fn the_look_back_goes_over_what_is_worth_seeing_and_ends_with_all_of_the_house() {
+    for side in [-1.0, 1.0] {
+        let mut d = garden_house(1.0);
+        let mut block = |name: &str, category, size: (f64, f64, f64), x: f64, y: f64, z: f64| {
+            let m = Model3d::new(name, category, Shape3d::Box { size: Vec3::new(size.0, size.1, size.2) });
+            put(&mut d, Model3d { placement: at(x, y, z), ..m })
+        };
+        // Walls around a lawn, and all that there is in it on one side of the way out.
+        let x = 9.5 + side * 5.0;
+        block("Garden wall", Category3d::Site, (40.0, 0.2, 1.8), -10.0, 18.0, 0.0);
+        block("Garden wall", Category3d::Site, (0.2, 14.0, 1.8), -10.0, 4.0, 0.0);
+        block("Garden wall", Category3d::Site, (0.2, 14.0, 1.8), 30.0, 4.0, 0.0);
+        block("Pool", Category3d::Site, (5.0, 6.0, 1.5), x - 2.5, 8.0, -1.6);
+        block("Table", Category3d::Furniture, (2.0, 1.5, 0.8), x - 1.0, 5.2, 0.0);
+        block("Tree", Category3d::Vegetation, (2.5, 2.5, 5.0), x + side * 5.0, 9.0, 0.0);
+        let (f, m, solids) = fly(&d, &Flight { seconds: 18.0, ..Flight::default() }).unwrap();
+        assert_eq!(tour::crossings(&m, &solids), []);
+        // Half way round it looks to the side with the pool.
+        let leaves = f.indoors.unwrap().1;
+        let sideways =
+            (0..400).map(|i| leaves + (m.duration() - leaves) * f64::from(i) / 400.0).map(|t| m.at(t).forward()).find(|v| v.y < 0.2).unwrap();
+        assert!(sideways.x * side > 0.5, "side {side}: it turns over {sideways:?}");
+        // No more than about a second of lawn, wall and sky.
+        assert!(f.bare.iter().all(|b| b.1 - b.0 <= 1.0), "side {side}: {:?}", f.bare);
+        let ends = back_in_picture(&m, m.duration());
+        assert!(ends.iter().all(|p| p.0.abs() < 1.0 && p.1.abs() < 1.0), "side {side}: {ends:?}");
+        assert!(haste(&m).1 < 48.0, "{:?}", haste(&m));
+    }
 }

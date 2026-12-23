@@ -406,3 +406,19 @@ fn a_tour_goes_on_without_what_was_erased() {
     let (v, _) = ext(&mut f, ExtRequest::View3dFilm(p::Film3dParams { tour: h, fps: 10.0, shape: 1.5 })).unwrap();
     assert!(!serde_json::from_value::<p::Film3dFile>(v).unwrap().opens);
 }
+
+#[test]
+fn who_steps_out_on_the_way_sees_it_from_beside() {
+    let (mut f, _) = facade();
+    // Straight at the tower: all of the way lies in the picture of its first key.
+    let stops = json!([{ "from": [0, -20, 1.6], "to": [0, 5, 1.6], "seconds": 4 }, { "from": [0, 0, 1.6], "to": [0, 5, 1.6] }]);
+    let h = exec(&mut f, "model3d.tour.new", json!({ "stops": stops }))["handle"].as_str().unwrap().to_string();
+    tour(&mut f, p::Tour3dParams { tour: Some(h), time: Some(0.0), ..act(A::Seek) });
+    go(&mut f, 2000.0);
+    let on = camera(&mut f).camera.eye;
+    assert!((on.y + 20.0).abs() < 1e-6, "{on:?}");
+    tour(&mut f, p::Tour3dParams { look: Some(p::TourLook::Free), still: Some(true), ..act(A::Show) });
+    go(&mut f, 3000.0);
+    let out = camera(&mut f).camera.eye;
+    assert!(out.z > 5.0, "{out:?}");
+}

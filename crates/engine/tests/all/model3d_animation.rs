@@ -392,6 +392,10 @@ fn a_film_is_one_step_and_a_drawing_like_any_other() {
     assert_eq!(check["ok"], json!(true), "{check}");
     r.run("undo", json!({}));
     assert!(!r.0.doc().unwrap().model.iter().any(|e| matches!(&e.kind, EntityKind::Model3d(m) if matches!(m.shape, Shape3d::Tour { .. }))));
+    let v = r.run("model3d.tour.film", json!({ "name": "Paseo", "outside": " Fuera " }));
+    assert_eq!(v["name"], json!("Paseo"), "{v}");
+    let names: Vec<&str> = v["shots"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()).collect();
+    assert!(names.contains(&"Fuera") && !names.contains(&"Outside"), "{names:?}");
     let mut empty = Rig::new();
     empty.refused("model3d.tour.film", json!({}));
 }

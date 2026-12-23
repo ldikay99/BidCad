@@ -346,7 +346,10 @@ fn hands3d_a_closet_on_foot_has_an_inside_only_while_it_is_open() {
     frames(&mut f, 1.5);
     assert!(f.view3d.hands.now().iter().all(|s| *s == 0.0));
     assert_eq!(closet(&f).indices.len(), shut);
-    assert!(!f.view3d.wishes.remake && !f.wants_frame(), "and it rests");
+    assert!(!f.view3d.wishes.remake && !f.view3d.hands.moving());
+    // The page has been told where the camera went: then nothing is left to do.
+    f.after_frame();
+    assert!(!f.wants_frame(), "and it rests");
 }
 
 #[test]

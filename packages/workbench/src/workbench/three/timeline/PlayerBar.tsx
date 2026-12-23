@@ -67,7 +67,7 @@ export function PlayerBar({
       aria-label={t("Player")}
       className="flex min-h-9 shrink-0 items-center gap-0.5 border-b border-panel-border bg-chrome-alt px-1"
     >
-      <div className="hidden w-32 shrink-0 @min-[44rem]:block @min-[60rem]:w-44">
+      <div className="hidden w-24 shrink-0 @min-[43rem]:block @min-[48rem]:w-32 @min-[60rem]:w-44">
         <Select
           aria-label={t("Animation")}
           value={animation.handle}
@@ -81,14 +81,14 @@ export function PlayerBar({
         icon="to-start"
         label={t("To the start (Home)")}
         onClick={() => void control.seek(0)}
-        className="hidden @min-[36rem]:inline-flex"
+        className="@max-[36rem]:hidden!"
       />
       <IconButton icon="key-previous" label={t("Key before (Up)")} onClick={() => control.stepKey(-1)} />
       <IconButton
         icon="frame-back"
         label={t("One image back (Left)")}
         onClick={() => control.step(-1)}
-        className="hidden @min-[48rem]:inline-flex"
+        className="@max-[48rem]:hidden!"
       />
       <IconButton
         icon={playing ? "pause" : "play"}
@@ -102,14 +102,14 @@ export function PlayerBar({
         icon="frame-forward"
         label={t("One image on (Right)")}
         onClick={() => control.step(1)}
-        className="hidden @min-[48rem]:inline-flex"
+        className="@max-[48rem]:hidden!"
       />
       <IconButton icon="key-next" label={t("Key after (Down)")} onClick={() => control.stepKey(1)} />
       <IconButton
         icon="to-end"
         label={t("To the end (End)")}
         onClick={() => void control.seek(animation.seconds)}
-        className="hidden @min-[36rem]:inline-flex"
+        className="@max-[36rem]:hidden!"
       />
       <span className="ms-1.5 flex items-center gap-1.5">
         <TimeField control={control} fps={fps} />

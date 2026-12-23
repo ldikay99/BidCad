@@ -24,6 +24,11 @@ shape?: number | null,
  */
 moment?: Tour3dMoment | null, 
 /**
+ * With `moment`, for all images of the tour: what opens in it is as it is drawn and still knows how it
+ * moves, instead of as open as at that moment.
+ */
+film?: boolean | null, 
+/**
  * The view of an earlier picture (`Scene3dFile::view`) instead of what the 3D view shows now.
  */
 view?: Array<number> | null, };

@@ -30,6 +30,8 @@ const LOW = 560;
 const LOWER = 420;
 /** And lower than this nowhere: the wheel, drags, fingers and the toolbar do the same. */
 const FLAT = 300;
+/** What the switch of the views above takes of it. */
+const SWITCH = 40;
 
 /**
  * Everything the 3D view draws over the canvas: the view cube with the ways to move, the toolbar, walking,
@@ -100,7 +102,7 @@ export default function View3dOverlay() {
               {/* In a half with hardly any room the toolbar below wraps to three rows. */}
               <ViewCube small={height < FLAT} />
             </Overlay3dPart>
-            {walking || height < FLAT || !drawn ? null : (
+            {walking || height < (under ? FLAT + SWITCH : FLAT) || !drawn ? null : (
               <Overlay3dPart
                 region="navigation"
                 tab={t("Navigation")}
@@ -171,7 +173,7 @@ export default function View3dOverlay() {
             closeName={t("Hide the 3D view tools")}
             closeAt="above"
           >
-            <ViewToolbar />
+            <ViewToolbar low={height < LOWER} />
           </Overlay3dPart>
         )}
       </div>

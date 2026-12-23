@@ -42,6 +42,15 @@ fn about(cmd: &str, s: &Session, p: &Value) -> Result<About> {
         .ok_or_else(|| refused(cmd, "The 3D view shows nothing: say what the shot is of (`object`, `room` or `of`: building)."))
 }
 
+/// What the person calls the building as a whole: the words of their language in the names of the shots.
+fn call_outside(p: &Value, shots: &mut [Shot]) {
+    if let Some(n) = str_param(p, "outside").map(str::trim).filter(|n| !n.is_empty()) {
+        for s in shots.iter_mut().filter(|s| s.handle.is_none() && s.name == motion::OUTSIDE) {
+            s.name = n.chars().take(200).collect();
+        }
+    }
+}
+
 /// Put the stops of a shot into a tour, after the shot that shows at `at` (the last one without it).
 /// The numbers they have.
 fn insert(cmd: &str, t: &mut Tour, stops: Vec<TourStop3d>, at: Option<f64>, metres: f64) -> Result<Vec<usize>> {
@@ -91,11 +100,12 @@ fn run_shot(s: &mut Session, p: &Value) -> Result<Value> {
     // Before the work, so that a wrong name says so at once.
     let named = p.get("tour").is_some_and(|v| !v.is_null()) || !tours(s).is_empty();
     let old = if named { Some(which(cmd, s, p)?) } else { None };
-    let shot = {
+    let mut shot = {
         let rooms = motion::rooms(s.doc()?);
         let (scene, solids) = model(s)?;
         Director::new(&scene, &solids, &rooms).shot(kind, &what, seconds).map_err(|e| refused(cmd, e))?
     };
+    call_outside(p, std::slice::from_mut(&mut shot));
     let mut stops = in_units(shot.stops.clone(), per);
     if let Some(f) = stops.first_mut() {
         f.name = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&shot.name).chars().take(200).collect();
@@ -127,11 +137,12 @@ fn run_film(s: &mut Session, p: &Value) -> Result<Value> {
     in_model_space(cmd, s)?;
     let per = per_metre(s);
     let dusk = flag(cmd, p, "dusk", false)?;
-    let shots = {
+    let mut shots = {
         let rooms = motion::rooms(s.doc()?);
         let (scene, solids) = model(s)?;
         Director::new(&scene, &solids, &rooms).film().map_err(|e| refused(cmd, e))?
     };
+    call_outside(p, &mut shots);
     let stops = in_units(motion::cut_together(&shots), per);
     let q = if dusk { with(p, "tracks", evening(s, &shots)) } else { p.clone() };
     let t = keep(cmd, s, &q, "Film", stops, false)?;
@@ -176,11 +187,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("model3d.tour.shot", "Add Shot", run_shot)
             .menu(&["3D", MENU, "Add Shot"])
-            .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), object?: handle | objects?: [handles] | room?: name or handle | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
+            .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), object?: handle | objects?: [handles] | room?: name or handle | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), outside? (what a shot of the whole building is called), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
             .interactive(|_| guide::run(&SHOT)),
         CommandSpec::new("model3d.tour.film", "Film of the Building", run_film)
             .menu(&["3D", MENU, "Film of the Building"])
-            .params("{name?, tour? (put it in this one), seconds? (whole film), dusk? (the sun goes down in the last shot)} (6 to 10 shots with cuts: outside, the rooms with the best pictures, outside again) \u{2192} the answer of model3d.tour.keys, made: [{kind, of, handle, score}]")
+            .params("{name?, tour? (put it in this one), seconds? (whole film), dusk? (the sun goes down in the last shot), outside? (what the shots of the whole building are called)} (6 to 10 shots with cuts: outside, the rooms with the best pictures, outside again) \u{2192} the answer of model3d.tour.keys, made: [{kind, of, handle, score}]")
             .interactive(|_| guide::run(&FILM)),
     ]
 }

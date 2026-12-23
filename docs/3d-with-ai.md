@@ -201,7 +201,8 @@ places. `model3d.tour.shot { "kind": "slide", "room": "Kitchen" }` adds one shot
 
 `model3d.tour.flight {}` is the way to a film that moves: 15 seconds without a cut. The camera comes down
 to the main door from outside, flies through the middle of the doors and the largest rooms at 1.5 m, over
-the furniture and between the lamps, leaves by the large glass door, rises and looks back at the house. It
+the furniture and between the lamps, leaves by the large glass door, rises and turns back over the side
+where there is more to see, until all of the back of the house is in the picture. It
 flies at an even speed, looks where it will be a moment later, turns slowly and keeps the horizon level (`lean` lets it lean into its turns).
 Doors on the way are opened; one undo takes all of it back.
 
@@ -212,7 +213,7 @@ Doors on the way are opened; one undo takes all of it back.
 | "Lower and slower" | `model3d.tour.flight { "tour": "Flight", "height": 3, "seconds": 25 }` |
 | "As if I walked through it" | `model3d.tour.flight { "style": "walk", "seconds": 40 }` |
 
-The answer says in `calm` how many seconds do not hurry, and in `indoors` when the camera is inside: the
+The answer says in `calm` how many seconds do not hurry, in `bare` when there is little to see outside, and in `indoors` when the camera is inside: the
 moment to let the sun move unseen, with tracks as in `model3d.tour.new`:
 
 ```json

@@ -12,6 +12,7 @@ mod motion;
 pub(crate) mod nav;
 mod ready;
 mod route;
+mod seen;
 mod shots;
 pub(crate) mod solid;
 mod tracks;
@@ -24,7 +25,7 @@ pub use flight::{Flight, Flown, Place, Style as FlightStyle, flight};
 pub use motion::{Motion, Pose, ShotSpan};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
 pub use route::{Leg, route};
-pub use shots::{About, CLEAR, Director, Shot, ShotKind, cut_together};
+pub use shots::{About, CLEAR, Director, OUTSIDE, Shot, ShotKind, cut_together};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
 pub use tracks::{CHANNELS, Light, Tracks, bounds, open_channel, opens};
 

@@ -19,6 +19,8 @@ use crate::Scene;
 
 /// Nothing in a picture is closer to the lens than this, metres.
 pub const CLEAR: f64 = 0.4;
+/// What the shots of the whole building are called.
+pub const OUTSIDE: &str = "Outside";
 /// Height over width of a picture.
 const TALL: f64 = 9.0 / 16.0;
 /// Rays of a picture: to compare places, and to judge a move.
@@ -165,7 +167,7 @@ pub struct Picture {
     pub depth: f64,
 }
 
-fn content(c: Category3d) -> bool {
+pub(super) fn content(c: Category3d) -> bool {
     use Category3d as C;
     matches!(c, C::Furniture | C::Fixture | C::Appliance | C::Decoration | C::Lighting | C::Vegetation | C::Vehicle | C::Stair | C::Railing)
 }
@@ -767,7 +769,7 @@ impl<'a> Director<'a> {
 
     fn house_subject(&self) -> Option<Subject> {
         let (lo, hi) = self.building?;
-        Some(Subject { handles: Vec::new(), lo, hi, name: "Outside".into(), handle: None, outside: true, whole: true, less: 0.0 })
+        Some(Subject { handles: Vec::new(), lo, hi, name: OUTSIDE.into(), handle: None, outside: true, whole: true, less: 0.0 })
     }
 
     /// The best shot of a kind of something.

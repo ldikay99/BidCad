@@ -1,7 +1,7 @@
 import type { Loading } from "@bidcad/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../../test/helpers.ts";
@@ -17,10 +17,12 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   resetStorage();
-  localStorage.removeItem(TIMELINE_STORAGE_KEY);
   localStorage.removeItem("bidcad:tour-video");
   await page.viewport(1440, 900);
 });
+
+// An open timeline makes the 3D view of the next tests low.
+afterEach(resetStorage);
 
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 
@@ -137,11 +139,44 @@ describe("the timeline", () => {
     await waitFor(() => expect(asked().at(-1)).toMatchObject({ action: "show", time: 2 }));
   });
 
+  it("leaves a small screen a view: one row of tools and one line for the commands", async () => {
+    await page.viewport(1280, 720);
+    const { button, line } = await open();
+    const canvas = () => screen.getByTestId("canvas-host").getBoundingClientRect().height;
+    const history = () => document.querySelector("[role=log]") as Element;
+    expect(history().getClientRects()).toHaveLength(0);
+    expect(within(line).getByRole("combobox", { name: "Animation" }).getClientRects()).toHaveLength(1);
+    const tools = screen.getByRole("toolbar", { name: "3D view tools" });
+    const seen = () =>
+      [...tools.querySelectorAll("button")].filter((b) => getComputedStyle(b).visibility === "visible");
+    const rows = () => new Set(seen().map((b) => Math.round(b.getBoundingClientRect().top / 20))).size;
+    await waitFor(() => expect(rows()).toBe(1));
+    // Half of it, beside the plan: the others are behind a button.
+    const engine = screen.getByTestId("view3d-overlay");
+    engine.style.width = "340px";
+    const more = await within(tools).findByRole("button", { name: "More tools" });
+    await waitFor(() => expect(rows()).toBe(1));
+    expect(tools.getBoundingClientRect().width).toBeLessThanOrEqual(340);
+    expect(within(tools).getByRole("button", { name: "Animation timeline" })).toBeTruthy();
+    expect(within(tools).queryByRole("button", { name: "Export the 3D model" })).toBeNull();
+    await userEvent.click(more);
+    await within(tools).findByRole("button", { name: "Export the 3D model" });
+    await userEvent.click(within(tools).getByRole("button", { name: "Fewer tools" }));
+    await waitFor(() => expect(rows()).toBe(1));
+    engine.style.width = "";
+    await waitFor(() => expect(within(tools).queryByRole("button", { name: "More tools" })).toBeNull());
+    // Closing the timeline gives the history its place back.
+    const low = canvas();
+    await userEvent.click(await button("Close the timeline"));
+    await waitFor(() => expect(history().getClientRects()).toHaveLength(1));
+    expect(canvas()).toBeGreaterThan(low);
+  });
+
   it("says what to do when there is nothing, with the two buttons that do it", async () => {
     const { line, button, ran } = await open({ keys: [] });
     await within(line).findByText(/where your video begins/);
     await userEvent.click(await button("Make a film of the house"));
-    await waitFor(() => expect(ran("model3d.tour.film")).toHaveLength(1));
+    await waitFor(() => expect(ran("model3d.tour.film")).toEqual([{ name: "Film", outside: "Outside" }]));
     await button(/^Key 4/);
     await button("Shot 2");
   });
@@ -432,7 +467,9 @@ describe("the timeline", () => {
     await userEvent.click(await button("Add a shot"));
     await userEvent.click(await screen.findByRole("button", { name: "Rise" }));
     await screen.findAllByText("There is nothing in front of the camera.");
-    expect(ran("model3d.tour.shot")).toEqual([{ kind: "rise", seconds: 5, tour: "A1", of: "view" }]);
+    expect(ran("model3d.tour.shot")).toEqual([
+      { kind: "rise", seconds: 5, outside: "Outside", tour: "A1", of: "view" },
+    ]);
   });
 
   it("draws only what moves when one of two hundred keys is dragged", async () => {

@@ -527,6 +527,12 @@ fn a_door_that_hits_a_wardrobe_opens_the_other_way() {
     let (mut r, _) = one_room(door(json!({ "kind": "slidingDoor" })));
     r.make("component", json!({ "id": "wardrobe", "at": [1450, 600], "width": 1200 }));
     assert!(of_kind(&mut r, "door-blocked").is_empty());
+    // One that slides along the wall needs the wall beside it.
+    let (mut r, wall) = one_room(door(json!({ "kind": "wallSlidingDoor", "hinge": "end" })));
+    assert!(of_kind(&mut r, "door-blocked").is_empty());
+    let closet = r.make("component", json!({ "id": "wardrobe", "at": [2600, 90], "width": 1200 }));
+    let f = of_kind(&mut r, "door-blocked");
+    assert_eq!((f.len(), &f[0]["handles"]), (1, &json!([wall, closet])), "{f:#?}");
     // Chairs and people make way.
     let (mut r, _) = one_room(door(json!({})));
     for id in ["chair.dining", "person", "rug"] {

@@ -6,6 +6,7 @@ import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { timelineOf } from "./control.ts";
+import { filmWords } from "./names.ts";
 import { Quantity } from "./Quantity.tsx";
 import { Searching } from "./Searching.tsx";
 import { SHOT_KINDS, ShotDrawing, type ShotKind } from "./ShotDrawing.tsx";
@@ -74,7 +75,7 @@ function Shots({ close }: { close: () => void }) {
     still: t("Still"),
   };
   const add = async (kind: ShotKind) => {
-    const params: Record<string, JsonValue> = { kind, seconds };
+    const params: Record<string, JsonValue> = { kind, seconds, outside: t("Outside") };
     if (control.handle !== null) params.tour = control.handle;
     if (around === CHOSEN && selected !== null) params.object = selected;
     else if (around === VIEW || around === BUILDING) params.of = around;
@@ -82,7 +83,7 @@ function Shots({ close }: { close: () => void }) {
     if (await control.begin("model3d.tour.shot", params)) close();
   };
   const film = async () => {
-    if (await control.begin("model3d.tour.film", {})) close();
+    if (await control.begin("model3d.tour.film", filmWords(t))) close();
   };
   return (
     <div className="flex flex-col gap-2 p-2">

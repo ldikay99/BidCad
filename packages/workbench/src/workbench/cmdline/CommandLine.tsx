@@ -16,7 +16,8 @@ const LIVE_LINES = 3;
 
 export interface CommandLineProps {
   /**
-   * One docked row: the history stays hidden until it is expanded (small screens and short viewports). The
+   * One docked row: the history stays hidden until it is expanded (small screens and short viewports,
+   * and while the timeline is open: the drawing needs that height). The
    * command line is always docked below the drawing, never over it, and never wider than 960 px.
    */
   compact?: boolean;

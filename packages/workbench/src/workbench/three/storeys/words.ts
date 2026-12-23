@@ -571,7 +571,7 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
     }
   };
 
-  const suggestion = (code: string): string | null => {
+  const suggestion = ({ code, params: p }: Coded): string | null => {
     switch (code) {
       case "outdated":
         return t("Bring the model up to date first.");
@@ -808,7 +808,7 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
     option,
     finding: (f) => ({
       message: message(f) ?? f.message,
-      suggestion: suggestion(f.code) ?? f.suggestion,
+      suggestion: suggestion(f) ?? f.suggestion,
     }),
     conflict: (c) => ({
       message: conflict(c, c.message),

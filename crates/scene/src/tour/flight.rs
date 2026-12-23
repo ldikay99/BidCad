@@ -12,6 +12,7 @@ use bidcad_geom::{Vec2, Vec3};
 
 use super::ready::building;
 use super::route::Ground;
+use super::seen::Worth;
 use super::solid::crossing;
 use super::{EYE_HEIGHT, Motion, Pose, Room, Solids, fov_of, heading, lens_of, wrap};
 use crate::Scene;
@@ -87,6 +88,8 @@ pub struct Flown {
     pub calm: f64,
     /// It ends outside.
     pub out: bool,
+    /// When there is nearly nothing to see outside: from, to, seconds.
+    pub bare: Vec<(f64, f64)>,
 }
 
 /// Where a storey is free to fly at one height.
@@ -311,20 +314,6 @@ fn smooth(s: f64) -> f64 {
     s * s * (3.0 - 2.0 * s)
 }
 
-/// From 0 to 1 at an even pace with soft ends.
-fn even(s: f64) -> f64 {
-    const END: f64 = 0.22;
-    let s = s.clamp(0.0, 1.0);
-    let v = 1.0 / (1.0 - END);
-    if s < END {
-        v * s * s / (2.0 * END)
-    } else if s > 1.0 - END {
-        1.0 - v * (1.0 - s) * (1.0 - s) / (2.0 * END)
-    } else {
-        v * (s - END / 2.0)
-    }
-}
-
 fn bezier(p: [Vec3; 4]) -> Vec<Vec3> {
     let [a, b, c, d] = p;
     let n = (((b - a).len() + (c - b).len() + (d - c).len()) / STEP).ceil().clamp(4.0, 2000.0) as usize;
@@ -396,6 +385,10 @@ fn soften(v: &[f64], sec: f64) -> Vec<f64> {
     (0..n).map(|i| weights.iter().zip(-r..=r).map(|(w, k)| w * value(i + k)).sum::<f64>() / all).collect()
 }
 
+fn lens_for(o: &Flight) -> f64 {
+    o.lens.filter(|l| l.is_finite()).unwrap_or(if o.style == Style::Drone { 22.0 } else { 24.0 })
+}
+
 fn azimuth(d: Vec3) -> f64 {
     d.x.atan2(d.y)
 }
@@ -408,6 +401,9 @@ struct Pilot<'a> {
     /// Over the floor: through the rooms, and outside.
     low: f64,
     high: f64,
+    /// Half as wide as a picture is one metre before the lens.
+    wide: f64,
+    worth: Worth<'a>,
     airs: Vec<(f64, Option<Air>)>,
 }
 
@@ -483,45 +479,141 @@ impl Pilot<'_> {
         self.clear_line(&near, 0.2).then_some(near)
     }
 
-    /// Out of the door, up and to one side; the side it goes to, seen from inside: 1 left, -1 right.
-    fn departure(&self, g: &Gate) -> Option<(Vec<Vec3>, f64)> {
+    /// Out of the door, up, and a look back at all of the building from where most of it is seen, over
+    /// the side where there is more to see on the way.
+    fn departure(&self, g: &Gate) -> Option<(Vec<Vec3>, End)> {
         let out = g.outward.to3(0.0);
-        let left = g.outward.perp().to3(0.0);
         let begin = g.at + Vec3::Z * self.low + out * 0.7;
         if self.style == Style::Walk {
             return [4.0, 2.5, 1.4].into_iter().find_map(|d| {
                 let line = bezier([begin, begin + out * (d * 0.3), begin + out * (d * 0.6), begin + out * d]);
-                self.clear_line(&line, 0.25).then_some((line, 0.0))
+                self.clear_line(&line, 0.25).then_some((line, End::On))
             });
         }
-        for (o, w) in [(8.5, 6.0), (9.0, 4.0), (9.0, 2.5), (7.0, 4.5), (7.0, 2.5), (5.5, 3.5), (5.5, 1.5), (4.0, 2.0), (3.0, 1.0)] {
-            for (h, late) in [(1.0, 0.3), (0.8, 0.45), (0.55, 0.45), (0.36, 0.5)] {
-                let of = |s: f64| {
-                    let end = g.at + out * o + left * (s * w) + Vec3::Z * (self.high * h).max(self.low);
-                    let line = bezier([begin, begin + out * (o * late), end - out * (o * 0.3) - left * (s * w * 0.25), end]);
-                    let look = self.house_from(g, s) - end;
-                    let long = look.len();
-                    let seen = long > 1.0 && self.solids.free(end, look * (1.0 / long), long) > (long - 3.0).max(long * 0.6);
-                    (seen && self.clear_line(&line, 0.35)).then(|| {
-                        // On the way back to the house it looks over the other side.
-                        let middle = line.get(line.len() / 2).copied().unwrap_or(end);
-                        let far = |k: f64| self.solids.free(middle, (out * k.cos() - left * (s * k.sin()) - Vec3::Z * 0.15).normalized(), 15.0);
-                        ([0.4, 0.8, 1.2, 1.6].map(far).iter().sum::<f64>(), line, s)
-                    })
-                };
-                if let Some((_, line, s)) = [of(1.0), of(-1.0)].into_iter().flatten().max_by(|a, b| a.0.total_cmp(&b.0)) {
-                    return Some((line, s));
+        let back = self.back_of(g);
+        let left = g.outward.perp().to3(0.0);
+        let long = (back.to - back.from).clamp(8.0, 45.0);
+        let mut ends: Vec<(f64, Vec3, f64, f64)> = Vec::new();
+        for d in [3.0, 5.5, 8.0].into_iter().chain([0.45, 0.6, 0.7, 0.8, 0.95, 1.1].map(|k| k * long)) {
+            for c in [-0.1, 0.1, 0.3, 0.5, 0.7, 0.9, 1.1] {
+                let (o, l) = (back.out + d, back.from + (back.to - back.from) * c);
+                if l.abs() > o * 1.2 + 1.0 {
+                    continue;
+                }
+                for h in [1.0, 1.35, 1.7, 0.75, 0.5] {
+                    let end = g.at + out * o + left * l + Vec3::Z * (self.high * h).max(self.low);
+                    let (v, azimuth, tilt) = self.seen_from(end, &back);
+                    if v > 0.3 {
+                        ends.push((v - 0.03 * ((end - begin).len() - 10.0).max(0.0) - 0.05 * (h - 1.0).abs(), end, azimuth, tilt));
+                    }
                 }
             }
         }
+        ends.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut best: Option<(f64, Vec<Vec3>, End)> = None;
+        let mut tried = [0; 2];
+        for (v, end, azimuth, tilt) in ends {
+            let l = (end - g.at).dot(left);
+            let Some(tried) = tried.get_mut(usize::from(l < 0.0)).filter(|t| **t < 4) else { continue };
+            let o = (end - g.at).dot(out);
+            let line = [0.3, 0.45].into_iter().find_map(|late| {
+                let line = bezier([begin, begin + out * (o * late), end - out * (o * 0.3) - left * (l * 0.25), end]);
+                self.clear_line(&line, 0.35).then_some(line)
+            });
+            let Some(line) = line else { continue };
+            *tried += 1;
+            // A post right before the lens is no pleasure.
+            let near = line.iter().skip(4).filter(|q| self.solids.touching(**q, 0.9)).count() as f64 / line.len() as f64;
+            let v = v * 1.2 - near * 1.5;
+            if let Some((look, end)) = self.look_back(g, &line, azimuth, tilt)
+                && best.as_ref().is_none_or(|b| v + look > b.0)
+            {
+                best = Some((v + look, line, end));
+            }
+        }
+        if let Some((_, line, end)) = best {
+            return Some((line, end));
+        }
         // There is no place to look back from.
         let line = vec![begin, begin + out * 1.2];
-        self.clear_line(&line, 0.2).then_some((line, 0.0))
+        self.clear_line(&line, 0.2).then_some((line, End::On))
     }
 
-    /// What it looks back at: the house beside the door, on the side away from the camera.
-    fn house_from(&self, g: &Gate, side: f64) -> Vec3 {
-        g.at + g.outward.perp().to3(0.0) * (-side * (2.4 + g.width * 0.4)) + Vec3::Z * 1.1
+    /// The side of the building where the door leads out.
+    fn back_of(&self, g: &Gate) -> Back {
+        let left = g.outward.perp();
+        let mut b = Back { corners: Vec::new(), out: 0.0, from: 0.0, to: 0.0 };
+        let mut top = g.at.z + 2.6;
+        for r in self.rooms {
+            for p in &r.outline {
+                let v = *p - g.at.xy();
+                (b.out, b.from, b.to) = (b.out.max(v.dot(g.outward) + 0.2), b.from.min(v.dot(left) - 0.2), b.to.max(v.dot(left) + 0.2));
+            }
+            top = top.max(r.z + 2.9);
+        }
+        const N: usize = 8;
+        for i in 0..=N {
+            let p = g.at.xy() + g.outward * (b.out + 0.1) + left * (b.from + (b.to - b.from) * i as f64 / N as f64);
+            b.corners.extend([p.to3(g.at.z + 0.2), p.to3(top)]);
+        }
+        b
+    }
+
+    /// How well the back of the building is seen from a place, and where to look for that: azimuth and
+    /// elevation.
+    fn seen_from(&self, eye: Vec3, back: &Back) -> (f64, f64, f64) {
+        let (Some(first), Some(last)) = (back.corners.first(), back.corners.last()) else { return (0.0, 0.0, 0.0) };
+        let (a, b) = (azimuth(*first - eye), azimuth(*last - eye));
+        let look = a + wrap(b - a) / 2.0;
+        let up = |p: &Vec3| (p.z - eye.z).atan2((*p - eye).xy().len());
+        let (low, high) = back.corners.iter().map(up).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), e| (l.min(e), h.max(e)));
+        // The building a little over the middle: there is more to see before it than over it.
+        let tilt = ((low + high) / 2.0 - 0.05).clamp(-0.6, 0.1);
+        let q = Pose { eye, azimuth: look, elevation: -tilt, distance: 5.0, ..Pose::default() };
+        let (f, r) = (q.forward(), q.right());
+        let u = r.cross(f);
+        let (mut inside, mut free) = (0.0, 0.0);
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in &back.corners {
+            let v = *p - eye;
+            let deep = v.dot(f);
+            if deep < 0.5 {
+                continue;
+            }
+            let (x, y) = (v.dot(r) / deep / self.wide, v.dot(u) / deep / self.wide * 16.0 / 9.0);
+            (left, right) = (left.min(x), right.max(x));
+            if x.abs() < 0.95 && y.abs() < 0.95 {
+                inside += 1.0;
+                let far = v.len();
+                if self.solids.free(eye, v * (1.0 / far), far) > far - 0.6 {
+                    free += 1.0;
+                }
+            }
+        }
+        let all = back.corners.len() as f64;
+        let large = ((right.min(1.0) - left.max(-1.0)) / 2.0).clamp(0.0, 1.0);
+        (inside / all + 0.6 * free / all + 0.5 * large - 0.5, look, tilt)
+    }
+
+    /// Which way to turn on the way out to look back at the end, and how much is seen meanwhile.
+    fn look_back(&self, g: &Gate, line: &[Vec3], to: f64, tilt: f64) -> Option<(f64, End)> {
+        const EVERY: f64 = 0.5;
+        let first = azimuth(g.outward.to3(0.0));
+        let track = Track::new(line);
+        [1.0, -1.0]
+            .into_iter()
+            .filter_map(|side| {
+                let by = ((to - first) * side).rem_euclid(std::f64::consts::TAU);
+                if by > 4.2 {
+                    return None;
+                }
+                let n = ((by * 1.2 / TURN + 0.6).max(track.long() / 3.2) / EVERY).ceil().clamp(4.0, 60.0);
+                let places: Vec<Vec3> = (0..=n as usize).map(|i| track.at(track.long() * i as f64 / n)).collect();
+                let t = self.worth.turning(&places, EVERY, (first, by * side), self.wide, TURN);
+                // A long turn is a slow end.
+                Some((t.value - n * EVERY * 0.03, End::Back { azimuth: to, tilt, side }))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// From one place inside to another.
@@ -623,8 +715,18 @@ enum End {
     On,
     /// To one direction.
     View(f64),
-    /// Back at a point, turning over its right (1) or its left (-1).
-    Back(Vec3, f64),
+    /// Back at the building, turning over its right (1) or its left (-1).
+    Back { azimuth: f64, tilt: f64, side: f64 },
+}
+
+/// One side of a building, seen from a door in it.
+struct Back {
+    /// Points along its foot and its top.
+    corners: Vec<Vec3>,
+    /// How far it is before the door, and from where to where it goes to the left of it.
+    out: f64,
+    from: f64,
+    to: f64,
 }
 
 /// The line of a flight and what happens on it.
@@ -647,7 +749,17 @@ pub fn flight(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Flight) -> Res
         Style::Drone => (INDOORS, o.height.unwrap_or(HIGH).clamp(0.5, 200.0)),
         Style::Walk => (eye, eye),
     };
-    let mut p = Pilot { scene, solids, rooms, style: o.style, low, high, airs: Vec::new() };
+    let mut p = Pilot {
+        scene,
+        solids,
+        rooms,
+        style: o.style,
+        low,
+        high,
+        wide: (fov_of(lens_for(o)) / 2.0).tan(),
+        worth: Worth::new(solids, rooms),
+        airs: Vec::new(),
+    };
     let plan = planned(&mut p, o)?;
     let mut best: Option<(usize, Flown)> = None;
     // Less smooth where a smoother one would touch something.
@@ -662,7 +774,12 @@ pub fn flight(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Flight) -> Res
             break;
         }
     }
-    best.map(|b| b.1).ok_or_else(|| "There is no way for a camera here.".into())
+    let mut flown = best.map(|b| b.1).ok_or("There is no way for a camera here.")?;
+    if let Some(m) = Motion::new(&flown.stops, false) {
+        let (from, to) = flown.indoors.unwrap_or((f64::INFINITY, f64::INFINITY));
+        flown.bare = p.worth.bare(&m).into_iter().filter(|b| b.1 < from || b.0 > to).collect();
+    }
+    Ok(flown)
 }
 
 fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
@@ -742,26 +859,26 @@ fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
             plan.line.extend(way);
             let out = g.outward.to3(0.0);
             let door = g.at + Vec3::Z * p.low;
-            let (line, side) = match o.to {
+            let (line, end) = match o.to {
                 Some(Place::At(v)) => {
                     let begin = door + out * 0.7;
                     let d = (v - begin).len();
                     let own = bezier([begin, begin + out * (d * 0.35), v - (v - begin) * 0.3, v]);
-                    let side = if (v - g.at).dot(g.outward.perp().to3(0.0)) < 0.0 { -1.0 } else { 1.0 };
-                    if p.clear_line(&own, 0.3) {
-                        (own, side)
+                    let line = if p.clear_line(&own, 0.3) {
+                        own
                     } else {
-                        (Ground::new(p.scene, p.solids).between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1, side)
-                    }
+                        Ground::new(p.scene, p.solids).between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1
+                    };
+                    let (seen, azimuth, tilt) = p.seen_from(v, &p.back_of(&g));
+                    let end = if p.style == Style::Drone && seen > 0.0 { p.look_back(&g, &line, azimuth, tilt) } else { None };
+                    (line, end.map_or(End::On, |e| e.1))
                 }
                 _ => p.departure(&g).ok_or("There is no room outside the way out.")?,
             };
             plan.line.push(door);
             plan.line.extend(line);
             plan.exit = Some(g.door);
-            if side != 0.0 && p.style == Style::Drone {
-                plan.end = End::Back(p.house_from(&g, side), side);
-            }
+            plan.end = end;
             return Ok(plan);
         }
         if asked {
@@ -828,6 +945,38 @@ fn view_from(p: &Pilot, line: &[Vec3]) -> f64 {
     come + wrap(best as f64 * turn)
 }
 
+/// The turn back to the building, by steps of a film.
+struct Turning {
+    from: f64,
+    by: f64,
+    /// Steps between two of its places.
+    every: f64,
+    turned: super::seen::Turned,
+}
+
+impl Turning {
+    /// From the step `i` of the film, whose steps take `dt` seconds.
+    fn new(p: &Pilot, at: &[Vec3], i: usize, dt: f64, (from, by): (f64, f64)) -> Turning {
+        let left = at.len().saturating_sub(i + 1);
+        let n = ((left as f64 * dt / 0.4).round() as usize).clamp(1, 60);
+        let every = left as f64 / n as f64;
+        let places: Vec<Vec3> = (0..=n).filter_map(|k| at.get(i + (k as f64 * every).round() as usize)).copied().collect();
+        Turning { from, by, every, turned: p.worth.turning(&places, every * dt, (from, by), p.wide, TURN * 0.9) }
+    }
+
+    /// Azimuth and how far down, `i` steps after its begin.
+    fn at(&self, i: usize) -> (f64, f64) {
+        let x = i as f64 / self.every.max(1e-9);
+        let k = x as usize;
+        let get = |v: &[f64]| {
+            let a = v.get(k).or(v.last()).copied().unwrap_or(0.0);
+            let b = v.get(k + 1).copied().unwrap_or(a);
+            a + (b - a) * (x - k as f64).clamp(0.0, 1.0)
+        };
+        (self.from + get(&self.turned.turn), -get(&self.turned.tilt))
+    }
+}
+
 /// The camera on a line, by time.
 fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, String> {
     let line = evenly(line);
@@ -849,15 +998,14 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
     let after = leave.map_or(0.0, |s| long - s);
     // A look back takes its time.
     let turned = match plan.end {
-        End::Back(at, side) => {
-            let end = track.at(long);
+        End::Back { azimuth: to, side, .. } => {
             let first = leave.map_or(0.0, |s| azimuth(track.at((s + 1.0).min(long)) - track.at(s - 0.5)));
-            (azimuth(at - end) - first) * side
+            (to - first) * side
         }
         _ => 0.0,
     }
     .rem_euclid(std::f64::consts::TAU);
-    let exit_speed = if turned > 0.0 { (after / (turned * 1.3 / TURN + 0.6)).clamp(0.8, 3.2) } else { inside };
+    let exit_speed = if turned > 0.0 { (after / (turned * 1.2 / TURN + 0.6)).clamp(0.8, 3.2) } else { inside };
     let base: Vec<f64> = (0..line.len())
         .map(|i| {
             let s = track.far.get(i).copied().unwrap_or(0.0);
@@ -920,7 +1068,7 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
     let (enters, leaves) = (enter.map(time_at), leave.map(time_at));
     let (mut turn, mut tilt) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
     let mut last: Option<f64> = None;
-    let mut held = 0.0;
+    let mut back: Option<(usize, Turning)> = None;
     for (i, eye) in at.iter().enumerate() {
         let t = time(i);
         let s = far_at(t);
@@ -939,22 +1087,20 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
         let steady = last.map_or(look, |l| l + wrap(look - l));
         let mut out = steady;
         match plan.end {
-            End::Back(target, side) => {
-                let begin = leaves.map_or(0.0, |l| l + 0.1);
-                let share = even((t - begin) / (seconds - 0.3 - begin).max(0.3));
-                if t <= begin {
-                    held = steady;
+            End::Back { azimuth: to, tilt, side } => {
+                // It begins to turn when it is out of the door.
+                if back.is_none() && leaves.is_some_and(|l| t >= l + 0.2) {
+                    let by = ((to - steady) * side).rem_euclid(std::f64::consts::TAU) * side;
+                    back = Some((i, Turning::new(p, &at, i, seconds / n as f64, (steady, by))));
                 }
-                if share > 0.0 {
-                    let f = target - *eye;
-                    let all = {
-                        let end = at.last().copied().unwrap_or(*eye);
-                        ((azimuth(target - end) - held) * side).rem_euclid(std::f64::consts::TAU) * side
-                    };
-                    let there = held + all;
-                    let goal = there + wrap(azimuth(f) - there) * share;
-                    out = held + (goal - held) * share;
-                    down += ((-f.z).atan2(f.xy().len().max(0.5)) - down) * smooth(share);
+                if let Some((from, b)) = &back {
+                    let (o, d) = b.at(i - from);
+                    out = o;
+                    // Half way round it begins to look at the building as it will at the end.
+                    let round = (o - b.from).abs() / b.by.abs().max(1e-6);
+                    let share = smooth(1.0 - (seconds - t) / 1.6).max(smooth(round * 2.0 - 1.0));
+                    down += (d - down) * smooth((i - from) as f64 * seconds / n as f64 / 1.0);
+                    down += (-tilt - down) * share;
                 }
             }
             End::View(a) => {
@@ -975,7 +1121,7 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
     };
     let mut calmer = soften(&turn, 0.5);
     for wide in [0.7, 0.9, 1.15, 1.4, 1.7] {
-        if rates(&calmer).iter().all(|r| r.abs() <= TURN) {
+        if rates(&calmer).iter().all(|r| r.abs() <= TURN * 1.1) {
             break;
         }
         calmer = soften(&turn, wide);
@@ -985,7 +1131,7 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
     let lean: Vec<f64> = rates(&calmer).iter().map(|r| (r * LEAN).clamp(-most, most)).collect();
     let lean = soften(&lean, 0.6);
 
-    let lens = o.lens.unwrap_or(if drone { 22.0 } else { 24.0 });
+    let lens = lens_for(o);
     let keys = ((seconds / KEY).round() as usize).clamp(4, MOST_KEYS);
     let round = |v: f64, to: f64| (v / to).round() * to;
     let stops: Vec<TourStop3d> = (0..=keys)
@@ -1012,5 +1158,12 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
             seen.push((r.name.clone(), r.handle));
         }
     }
-    Ok(Flown { stops, rooms: seen, indoors: enters.or(leaves.map(|_| 0.0)).map(|a| (a, leaves.unwrap_or(seconds))), calm, out: plan.exit.is_some() })
+    Ok(Flown {
+        stops,
+        rooms: seen,
+        indoors: enters.or(leaves.map(|_| 0.0)).map(|a| (a, leaves.unwrap_or(seconds))),
+        calm,
+        out: plan.exit.is_some(),
+        bare: Vec::new(),
+    })
 }

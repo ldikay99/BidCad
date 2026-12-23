@@ -107,11 +107,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if hurried {
         text += &format!(" It is fast for this way: {calm} s are calm.");
     }
+    let empty = made.bare.iter().filter(|b| b.1 - b.0 > 1.2).max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    if let Some((a, b)) = empty {
+        text += &format!(" There is little to see from {} s to {} s.", guide::number_text(round(*a)), guide::number_text(round(*b)));
+    }
     let mut r = report(CMD, s, p, &t, text)?;
     r.insert("rooms".into(), json!(made.rooms.iter().map(|(n, h)| json!({ "room": n, "handle": h.hex() })).collect::<Vec<_>>()));
     r.insert("indoors".into(), json!(made.indoors.map(|(a, b)| [round(a), round(b)])));
     r.insert("calm".into(), json!(calm));
     r.insert("fast".into(), json!(hurried));
+    r.insert("bare".into(), json!(made.bare.iter().map(|(a, b)| [round(*a), round(*b)]).collect::<Vec<_>>()));
     r.insert("doorsOpened".into(), json!(opened));
     Ok(Value::Object(r))
 }
@@ -125,7 +130,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Flight Through the Building", run)
             .menu(&["3D", "Camera Tours", "Flight Through the Building"])
-            .params("{seconds? (15), style?: drone (from above, down to the way in, through the house, out and up again with a look back) | walk (at the height of the eyes), from?, through?: [places], to?: a place is outside | name or handle of a room | [x, y, z] (left out: in by the main door from outside, through the largest rooms and out by the large glass door), height? (outside for drone, 4.6 m; of the eyes for walk), lens? (mm, 22), lean? (how far it may lean into its turns, degrees; 0: the horizon stays level), name?, tour? (change this one), tracks? (as model3d.tour.new: let the sun move while the camera is indoors), doors?: open|keep (doors on the way are opened)}. One take without cuts at an even speed, for a film that flows \u{2192} the answer of model3d.tour.new and rooms: [{room, handle}], indoors: [from, to] (seconds), calm (seconds that do not hurry), fast, doorsOpened")
+            .params("{seconds? (15), style?: drone (from above, down to the way in, through the house, out and up again with a look back) | walk (at the height of the eyes), from?, through?: [places], to?: a place is outside | name or handle of a room | [x, y, z] (left out: in by the main door from outside, through the largest rooms and out by the large glass door), height? (outside for drone, 4.6 m; of the eyes for walk), lens? (mm, 22), lean? (how far it may lean into its turns, degrees; 0: the horizon stays level), name?, tour? (change this one), tracks? (as model3d.tour.new: let the sun move while the camera is indoors), doors?: open|keep (doors on the way are opened)}. One take without cuts at an even speed, for a film that flows \u{2192} the answer of model3d.tour.new and rooms: [{room, handle}], indoors: [from, to] (seconds), calm (seconds that do not hurry), fast, bare: [[from, to]] (seconds outside with little to see), doorsOpened")
             .interactive(|_| guide::run(&FLIGHT)),
     ]
 }

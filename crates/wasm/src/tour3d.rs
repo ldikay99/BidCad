@@ -31,6 +31,8 @@ const NEAR: f64 = 0.5;
 /// looked down at, radians.
 const OUTSIDE_MARGIN: f64 = 0.3;
 const OUTSIDE_ELEVATION: f64 = 0.45;
+/// From this far off a way is seen from beside it, as a share of how far the way goes.
+const BESIDE: f64 = 0.25;
 
 /// A tour in metres, ready to be shown.
 #[derive(Clone)]
@@ -423,8 +425,9 @@ impl Host3d {
         Ok(())
     }
 
-    /// Who steps out of the camera sees its way: from there when most of it is in sight, else from as far
-    /// back as it takes for all of it and the model.
+    /// Who steps out of the camera sees its way: from there when it is seen from beside it, else from as
+    /// far back as it takes for all of it and the model. On the way itself the camera looks along it or
+    /// through walls at it, whatever part of it lies in the picture.
     fn step_out(&mut self, still: bool) {
         let Some(q) = &self.tours.play else { return };
         let (m, c) = (&q.tour.motion, self.view.camera());
@@ -435,7 +438,10 @@ impl Host3d {
             c.project(**v)
                 .is_some_and(|(at, depth)| depth > NEAR && (0.0..=canvas.css_width).contains(&at[0]) && (0.0..=canvas.css_height).contains(&at[1]))
         };
-        if way.iter().filter(seen).count() * 2 > way.len() {
+        let eye = c.eye();
+        let near = way.iter().map(|v| (*v - eye).len()).fold(f64::INFINITY, f64::min);
+        let long = way.first().map_or(0.0, |a| way.iter().map(|v| (*v - *a).len()).fold(0.0, f64::max));
+        if near > long * BESIDE && way.iter().filter(seen).count() * 2 > way.len() {
             return;
         }
         let mut all = way;

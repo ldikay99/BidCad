@@ -265,7 +265,8 @@ class Tracer {
   async #before(stage: CardStage, i: number): Promise<void> {
     const { altitude, azimuth, cut, opens } = lightAt(this.#poses, i);
     const was = this.#light;
-    const moved = opens || Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
+    const moved =
+      opens || Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
     if (i > 0 && !cut && !moved) return;
     await Promise.allSettled([...this.#tasks.values()].map((t) => t.result));
     if (moved) await stage.load(await this.#scene(i));

@@ -4,6 +4,7 @@ import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { useFocusTarget } from "../../shell/regions.ts";
 import { timelineOf } from "./control.ts";
+import { filmWords } from "./names.ts";
 import { useTimelineRegion } from "./region.ts";
 import { Searching } from "./Searching.tsx";
 
@@ -37,7 +38,7 @@ export function EmptyTimeline({ loading }: { loading: boolean }) {
               <Icon name="key-add" size={16} />
               {t("Add the first key")}
             </Button>
-            <Button disabled={busy} onClick={() => void control.begin("model3d.tour.film", {})}>
+            <Button disabled={busy} onClick={() => void control.begin("model3d.tour.film", filmWords(t))}>
               <Icon name="film" size={16} />
               {t("Make a film of the house")}
             </Button>

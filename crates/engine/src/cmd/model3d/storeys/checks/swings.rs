@@ -157,6 +157,13 @@ fn seen_from(o: &Opens, opening: usize, k: f64, p: Vec2) -> Option<(f64, f64, f6
     Some((q.dot(dir), q.dot(dir.perp()), x.width * k, thickness * k))
 }
 
+/// Whether the leaves of an opening stay in the plane of their wall.
+fn slides(m: &Model3d, opening: usize) -> bool {
+    use OpeningKind as K;
+    let Shape3d::Wall { openings, .. } = &m.shape else { return false };
+    openings.get(opening).is_some_and(|x| matches!(x.kind, K::SlidingDoor | K::WallSlidingDoor | K::BypassDoor | K::GlassSlider))
+}
+
 /// How far one leaf opens before it meets something, and what that is.
 fn stopped<'s, 'a>(o: &Opens, mover: usize, opening: Option<usize>, all: &'s [Stands<'a>], k: f64) -> Option<(f64, &'s Stands<'a>)> {
     let near: Vec<&'s Stands<'a>> = {
@@ -172,13 +179,15 @@ fn stopped<'s, 'a>(o: &Opens, mover: usize, opening: Option<usize>, all: &'s [St
     if near.is_empty() {
         return None;
     }
+    let sliding = opening.is_some_and(|i| slides(o.m, i));
     // What it stands in when it is closed is a matter of the plan, not of the way it opens.
     let hits = |share: f64| -> Vec<&'s Stands<'a>> {
         let mut out: Vec<&'s Stands<'a>> = Vec::new();
         for s in o.swings.at(&with(o, mover, share), mover) {
             for p in along(&s) {
                 let own = opening.and_then(|i| seen_from(o, i, k, p));
-                let within = own.is_some_and(|(a, b, w, t)| a.abs() < w / 2.0 + 0.05 && b.abs() < t / 2.0 + 0.07);
+                // One that slides goes into its own wall, or along it.
+                let within = own.is_some_and(|(a, b, w, t)| (sliding || a.abs() < w / 2.0 + 0.05) && b.abs() < t / 2.0 + 0.07);
                 for x in &near {
                     let own = x.h == o.h && (opening.is_none() || within);
                     if !own && !x.stair && x.hi > s.low + LOW && x.lo < s.high - LOW && x.covers(p) && !out.iter().any(|y| y.h == x.h) {

@@ -46,6 +46,9 @@ export function channelNames(t: T): Readonly<Record<string, ChannelName>> {
   };
 }
 
+/** The names the engine gives to a film and its shots of the whole house, in the person's language. */
+export const filmWords = (t: T) => ({ name: t("Film"), outside: t("Outside") });
+
 export function shotName(t: T, s: Shot): string {
   // The engine calls the ones without a name by their numbers.
   return s.name === "" || s.name === `Shot ${s.shot}` ? t("Shot {n}", { n: s.shot }) : s.name;
