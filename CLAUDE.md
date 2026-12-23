@@ -25,6 +25,7 @@ BidCad is a complete, production-grade web CAD application that replaces industr
 ## Machine notes
 - The repo lives on an NTFS (`fuseblk`) disk: build outputs go to the Linux filesystem — `export CARGO_TARGET_DIR=$HOME/.cache/bidcad/targets/<task-id-or-main>`. Git uses `core.fileMode=false`.
 - 8 cores / 16 GB RAM, shared with the owner's daily work (REGLAS R-35): builds/tests always `nice -n 19 ionice -c3`, `CARGO_BUILD_JOBS=2`, nextest `--test-threads 2`, Vitest `--maxWorkers 2`, Playwright `--workers 1`; max 2 build-heavy agents in parallel.
+- Turns for heavy work (R-55): run every build, test run, render and browser run as `scripts/heavy.sh COMMAND...`. Three run at a time, each at full speed; the others wait. It sets priority, cores and `CARGO_BUILD_JOBS`; never add own waiting loops on the load.
 - Shared compile cache (R-55): in a new target directory `export RUSTC_WRAPPER=sccache SCCACHE_DIR=$HOME/.cache/bidcad/sccache`; libraries another agent already built are not built again. The orchestrator starts and stops its server.
 - Tools: Rust 1.99.1 (+ wasm32), wasm-bindgen 0.2.129, wasm-opt 133 (`~/.local/bin`), cargo-nextest, cargo-deny, cargo-audit, cargo-machete, Node 24, pnpm 12, Docker 29 + Compose v2. Run `source ~/.cargo/env` if `cargo` is not on `PATH`.
 
