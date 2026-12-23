@@ -379,6 +379,11 @@ pub enum Shape3d {
         #[serde(default)]
         blend: f64,
     },
+    /// Storeys round an outline with their windows: see [`Building3d`].
+    Building {
+        #[serde(flatten)]
+        rule: Box<Building3d>,
+    },
     /// Letters in space, read from +Y: their back on y = 0, the baseline of the last line on z = 0.
     /// `height` is that of a capital letter and `spacing` 1 the usual one. `radius` sets them along
     /// a round front: in front of it above zero, on its inside below.
@@ -420,6 +425,121 @@ pub enum Shape3d {
         #[serde(flatten)]
         other: BTreeMap<String, serde_json::Value>,
     },
+}
+
+/// What the storeys of a building show outside.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Front3d {
+    #[default]
+    Windows,
+    /// Glass from end to end between bands of wall.
+    Ribbon,
+    /// Glass before the floors, with a grid of bars.
+    Curtain,
+    /// A deep grid of piers and beams with glass behind it.
+    Grid,
+}
+
+/// The ground floor of a building.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ground3d {
+    #[default]
+    Shops,
+    /// As the storeys over it.
+    Same,
+    Blind,
+}
+
+/// Mouldings round a building.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Bands3d {
+    None,
+    /// Over the ground floor and at the top of every tier.
+    #[default]
+    Tiers,
+    /// At every floor too.
+    Floors,
+}
+
+/// Storeys with one outline: that of the tier below, set back by `inset`, or one of their own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Tier3d {
+    pub floors: u32,
+    pub inset: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Vec<PolyVertex>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub front: Option<Front3d>,
+}
+
+/// A building by rule, its ground at z = 0. A size of zero is chosen by the rule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Building3d {
+    pub profile: Profile3d,
+    /// From the ground up.
+    pub tiers: Vec<Tier3d>,
+    pub floor_height: f64,
+    pub ground_height: f64,
+    pub front: Front3d,
+    pub ground: Ground3d,
+    /// From the middle of a window to that of the next.
+    pub bay: f64,
+    /// Share of the shops with an awning, 0 to 1.
+    pub awnings: f64,
+    pub window_width: f64,
+    pub window_height: f64,
+    pub sill: f64,
+    pub bands: Bands3d,
+    /// Height of the wall round its roofs.
+    pub parapet: f64,
+    /// Machines on its roof.
+    pub plant: bool,
+    /// Share of the windows with light, 0 to 1, and which ones.
+    pub lit: f64,
+    pub seed: f64,
+    /// For buildings far away: flat windows, no bars and no awnings.
+    pub simple: bool,
+    /// A point near every front without windows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blind: Vec<Vec2>,
+}
+
+impl Default for Building3d {
+    fn default() -> Self {
+        Building3d {
+            profile: Profile3d::default(),
+            tiers: Vec::new(),
+            floor_height: 3.4,
+            ground_height: 4.5,
+            front: Front3d::Windows,
+            ground: Ground3d::Shops,
+            bay: 0.0,
+            awnings: 0.35,
+            window_width: 0.0,
+            window_height: 0.0,
+            sill: 0.0,
+            bands: Bands3d::Tiers,
+            parapet: 1.0,
+            plant: true,
+            lit: 0.0,
+            seed: 1.0,
+            simple: false,
+            blind: Vec::new(),
+        }
+    }
+}
+
+impl Building3d {
+    /// Height of its last roof.
+    pub fn height(&self) -> f64 {
+        let storeys: u64 = self.tiers.iter().map(|t| u64::from(t.floors)).sum();
+        self.ground_height + self.floor_height * storeys.saturating_sub(1) as f64
+    }
 }
 
 /// Which end of its lines stands on the origin of a text.
@@ -647,6 +767,7 @@ impl Shape3d {
             Shape3d::Component { .. } => "Component",
             Shape3d::Light { .. } => "Light",
             Shape3d::Text { .. } => "Text",
+            Shape3d::Building { .. } => "Building",
             Shape3d::Camera { .. } => "Camera",
             Shape3d::Tour { .. } => "Camera Tour",
         }
@@ -668,6 +789,11 @@ impl Shape3d {
             Shape3d::Torus { radius, tube } => circle(radius + tube),
             Shape3d::Extrude { profile, .. } | Shape3d::Slab { profile, .. } => {
                 std::iter::once(&profile.outer).chain(&profile.holes).map(|l| (l.clone(), true)).collect()
+            }
+            // Its walls on the ground and the outlines given for its tiers.
+            Shape3d::Building { rule: b } => {
+                let own = b.tiers.iter().filter_map(|t| t.outline.as_ref());
+                std::iter::once(&b.profile.outer).chain(&b.profile.holes).chain(own).map(|l| (l.clone(), true)).collect()
             }
             Shape3d::Wall { path, closed, .. } => vec![(path.clone(), *closed)],
             Shape3d::Roof { outline, .. } => vec![(outline.clone(), true)],
@@ -780,9 +906,9 @@ impl Shape3d {
         }
     }
 
-    /// The box around a text, near enough without its font.
+    /// The box around a building, and that around a text, near enough without its font.
     pub fn about(&self) -> Option<(Vec3, Vec3)> {
-        let Shape3d::Text { .. } = self else { return None };
+        let (Shape3d::Text { .. } | Shape3d::Building { .. }) = self else { return None };
         let (lo, hi) = self.heights();
         let b = self.local_footprint().into_iter().map(|(vertices, closed)| Polyline { vertices, closed }.bounds()).reduce(|a, b| a.union(&b))?;
         Some((b.min.to3(lo), b.max.to3(hi)))
@@ -838,6 +964,9 @@ impl Shape3d {
                     _ => Vec::new(),
                 }
             }
+            Shape3d::Building { rule } => {
+                std::iter::once(&rule.profile.outer).chain(rule.tiers.iter().filter_map(|t| t.outline.as_ref())).map(|o| (o.clone(), true)).collect()
+            }
             // The letters themselves need their font, which the document does not have.
             Shape3d::Text { text, height, depth, spacing, align, radius, .. } => {
                 let w = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * height * spacing;
@@ -887,6 +1016,7 @@ impl Shape3d {
             Shape3d::Torus { tube, .. } => (-tube, *tube),
             Shape3d::Slab { thickness, .. } => (-thickness, 0.0),
             Shape3d::Component { params, .. } => (0.0, params.get("h").copied().unwrap_or(0.0)),
+            Shape3d::Building { rule } => (0.0, rule.height() + rule.parapet.max(0.0)),
             Shape3d::Text { text, height, .. } => (-0.3 * height, height * (1.6 * text.lines().count().max(1) as f64 - 0.3)),
             Shape3d::Mesh { mesh } => {
                 let z = mesh.points.iter().map(|p| f64::from(p[2])).filter(|z| z.is_finite());

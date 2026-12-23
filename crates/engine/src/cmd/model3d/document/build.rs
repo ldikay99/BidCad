@@ -6,7 +6,7 @@ use bidcad_geom::{Bounds2, PolyVertex, Polyline, Vec2, region};
 use serde_json::{Map, Value, json};
 
 use super::super::wallpath::{WallPath, faces};
-use super::super::{building, catalogue, check, layers3d, lights, openings, plan, services, solids, xf};
+use super::super::{building, catalogue, check, fronts, layers3d, lights, openings, plan, services, solids, xf};
 use super::entry::{self, Entry, Storeys};
 use super::fields::Kind;
 use crate::Session;
@@ -214,6 +214,13 @@ impl Site<'_> {
                     &[("at", at), ("target", self.lifted(e, "target", floor, 0.0).unwrap_or(Value::Null))],
                 );
                 one(self.built(lights::build_light(s, &p), "Check its numbers.")?)?
+            }
+            "buildings" => {
+                self.need(e, "outline", 3)?;
+                let flat = |h: &Vec<PolyVertex>| h.iter().map(|v| json!([v.p.x, v.p.y, v.bulge])).collect::<Value>();
+                let holes = self.holes(e)?.unwrap_or_default().iter().map(flat).collect::<Value>();
+                let p = pass(e, &fronts::KEYS, &[("elevation", json!(z)), ("holes", holes)]);
+                one(self.built(fronts::build_building(s, &p), "Look at its outline, its storeys and its insets.")?)?
             }
             "texts" => {
                 let (at, facing, round) = match text(e, "wall") {

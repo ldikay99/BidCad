@@ -201,6 +201,7 @@ export function ModelProperties({ data }: { data: ModelData }) {
       {one?.shape === "text" ? (
         <TextFields object={one} fonts={data.fonts} mpu={mpu} patch={patch} read={read} />
       ) : null}
+      {one?.shape === "building" ? <BuildingFields object={one} mpu={mpu} patch={patch} read={read} /> : null}
       {one?.shape === "light" ? <LightFields object={one} run={run} patch={patch} read={read} /> : null}
       {one?.shape === "camera" ? (
         <ValueField
@@ -264,6 +265,90 @@ function LightFields({
           }
         />
       )}
+    </>
+  );
+}
+
+/** The rule a building is made by. */
+function BuildingFields({
+  object,
+  mpu,
+  patch,
+  read,
+}: {
+  object: ModelObject;
+  mpu: number;
+  patch: (p: { [key: string]: JsonValue }) => Promise<string | null>;
+  read: Read;
+}) {
+  const { t, locale } = useI18n();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false });
+  const set = (shape: { [key: string]: JsonValue }) => patch({ shape });
+  const { numbers, words } = object;
+  const field = (key: string, label: string, length: boolean, positive = true) => (
+    <ValueField
+      key={key}
+      numeric
+      label={label}
+      value={number.format(
+        length ? Math.round(metres(numbers[key] ?? 0, mpu) * 1000) / 1000 : (numbers[key] ?? 0),
+      )}
+      onCommit={(text) => read(text, (n) => set({ [key]: length ? units(n, mpu) : n }), positive)}
+    />
+  );
+  const choice = (key: string, label: string, options: { value: string; label: string }[]) => (
+    <SelectField
+      key={key}
+      label={label}
+      value={words[key] ?? null}
+      varies={false}
+      options={options}
+      onCommit={(v) => set({ [key]: v })}
+    />
+  );
+  return (
+    <>
+      {numbers.floors === undefined ? null : (
+        <ValueField
+          numeric
+          label={t("Storeys")}
+          value={number.format(numbers.floors)}
+          onCommit={(text) => read(text, (floors) => set({ tiers: [{ floors: Math.round(floors) }] }))}
+        />
+      )}
+      {field("floorHeight", t("Storey height (m)"), true)}
+      {field("groundHeight", t("Ground floor height (m)"), true)}
+      {choice("front", t("Fronts"), [
+        { value: "windows", label: t("Windows") },
+        { value: "ribbon", label: t("Bands of glass") },
+        { value: "curtain", label: t("Curtain wall") },
+        { value: "grid", label: t("Deep grid") },
+      ])}
+      {choice("ground", t("Ground floor"), [
+        { value: "shops", label: t("Shops") },
+        { value: "same", label: t("As the other storeys") },
+        { value: "blind", label: t("No openings") },
+      ])}
+      {words.ground === "shops" ? field("awnings", t("Share of shops with an awning"), false, false) : null}
+      {field("bay", t("Window spacing (m), 0 for the usual one"), true, false)}
+      {choice("bands", t("Mouldings"), [
+        { value: "none", label: t("None") },
+        { value: "tiers", label: t("At the top") },
+        { value: "floors", label: t("At every floor") },
+      ])}
+      {field("parapet", t("Parapet (m)"), true, false)}
+      {field("lit", t("Share of lit windows"), false, false)}
+      {field("seed", t("Variant"), false, false)}
+      <SelectField
+        label={t("Detail")}
+        value={object.flags.simple === true ? "simple" : "full"}
+        varies={false}
+        options={[
+          { value: "full", label: t("Full") },
+          { value: "simple", label: t("Simple, for far away") },
+        ]}
+        onCommit={(v) => set({ simple: v === "simple" })}
+      />
     </>
   );
 }

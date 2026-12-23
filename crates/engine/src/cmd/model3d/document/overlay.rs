@@ -27,6 +27,7 @@ fn rules(k: &Kind) -> &'static [Rule] {
         "cameras" => &[(&["fov"], &["lens"]), (&["lens"], &["fov"])],
         "columns" => &[(&["diameter"], &["width", "depth"]), (&["width", "depth"], &["diameter"])],
         "services" => &[(&["diameter"], &["width", "height"]), (&["width", "height"], &["diameter"])],
+        "buildings" => &[(&["floors"], &["tiers"]), (&["height"], &["tiers", "floors"]), (&["tiers"], &["floors"])],
         "doors" | "windows" | "openings" => &[
             (&["at"], &["middle", "offset"]),
             (&["middle"], &["at", "offset"]),
@@ -85,6 +86,12 @@ pub fn overlay(k: &Kind, old: &Entry, patch: &Entry, u: &Unit) -> Entry {
         }
         let was = old.get(f.key);
         let v = match f.form {
+            // Entries without a name of their own only make sense together.
+            F::List(kind) if kind.field("id").is_none() => {
+                let list = v.as_array().into_iter().flatten().filter_map(Value::as_object).map(|o| Value::Object(clean(o))).collect();
+                out.insert(f.key.into(), Value::Array(list));
+                continue;
+            }
             F::List(kind) => {
                 let list = merged(kind, was.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default(), v, u);
                 out.insert(f.key.into(), list);

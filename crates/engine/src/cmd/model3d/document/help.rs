@@ -22,7 +22,7 @@ pub fn shapes() -> Value {
     serde_json::from_str(include_str!("examples/shapes.json")).unwrap_or(Value::Null)
 }
 
-const TOPICS: [&str; 14] = [
+const TOPICS: [&str; 15] = [
     "overview",
     "document",
     "walls",
@@ -31,6 +31,7 @@ const TOPICS: [&str; 14] = [
     "roofs",
     "stairs",
     "furniture",
+    "buildings",
     "texts",
     "services",
     "lights",
@@ -91,6 +92,16 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "Streets: car, car.taxi, car.van and bus.city take {\"lights\": 1}; signal.traffic and signal.pedestrian take `light`; lamp.street.tall, hydrant, flagpole, food.cart, bench.street, kiosk, barrier and bollard. A barrier or a fence is as long as its `width`.",
             "model3d.components {\"search\": \"chair\"} lists the library with usual sizes; {\"group\": \"street\"} or {\"group\": \"people\"} what belongs together.",
         ],
+        "buildings" => &[
+            "A whole building in one entry, for streets and cities: {\"buildings\": [{\"id\": \"corner\", \"outline\": [[0, 0], [24, 0], [24, 18], [0, 18]], \"floors\": 12, \"lit\": 0.3, \"material\": \"brick\"}]}. It is one object of some fifteen parts, however many windows it has: use it for what is seen from outside, and `walls` with `rooms` for a building one goes into.",
+            "`front` is windows (a masonry front with a cornice), ribbon (bands of glass), curtain (a glass tower with a grid of bars) or grid (deep piers and beams). {\"id\": \"tower\", \"outline\": [...], \"height\": 146, \"front\": \"curtain\", \"lit\": 0.4} is a glass tower of 146 m.",
+            "`tiers` for one that steps back: [{\"floors\": 6}, {\"height\": 80, \"inset\": 4, \"front\": \"curtain\"}]. A tier may have its own `outline` instead of an `inset`.",
+            "A third number of a point bends the side that follows: [[0, 0], [20, 0, 0.414], [28, 8], ...] is a round corner. Outlines may be concave; windows are fitted to every front, and an inset never crosses itself.",
+            "The ground floor has shops with boards in two colours and `awnings` (share of the shops); `ground` same or blind makes others. `bands` is tiers, floors or none. `blind` has a point near every front without windows, such as one against a neighbour: it also makes the building lighter.",
+            "`lit` 0.3 lights three windows in ten, by rooms and with warm, cool and dim lamps; `seed` says which, and changes the colours of the shops. Give every building another seed.",
+            "`parts` recolours wall, glass, lit, lit.cool, lit.dim, frames, shops, fascia, signs, signs.2, awnings, awnings.2, bands, parapet, roof, plant and tanks: {\"wall\": \"brick\", \"bands\": \"concrete\"}.",
+            "Far behind, \"simple\": true draws a building with a fraction of the triangles.",
+        ],
         "texts" => &[
             "Letters in space, as deep as you say: {\"texts\": [{\"id\": \"sign\", \"text\": \"THEATRE\", \"wall\": \"south\", \"along\": 6, \"above\": 4.5, \"height\": 0.9, \"depth\": 0.15, \"bold\": true}]}. `wall` sets them on the outside of that wall, and round it where it is round; `side` or `room` choose the other side.",
             "Without a wall `at` is the foot of the last line, at the back of the letters, and `facing` the side they are read from; `radius` bends the line round a front, and -8 sets it on the inside of a round room of 8 m.",
@@ -128,6 +139,7 @@ fn kinds(topic: &str) -> Vec<&'static Kind> {
         "roofs" => vec![&fields::ROOFS],
         "stairs" => vec![&fields::STAIRS, &fields::RAILINGS],
         "furniture" => vec![&fields::FURNITURE],
+        "buildings" => vec![&fields::BUILDINGS],
         "texts" => vec![&fields::TEXTS],
         "services" => vec![&fields::SERVICES],
         "lights" => vec![&fields::LIGHTS, &fields::SUN],
@@ -239,6 +251,7 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
         "render" | "pictures" => "cameras",
         "slabs" => "rooms",
         "letters" | "signs" | "sign" => "texts",
+        "building" | "towers" | "tower" | "facades" | "fronts" | "city" => "buildings",
         t => TOPICS.iter().copied().find(|x| *x == t || x.trim_end_matches('s') == t).unwrap_or(""),
     };
     if topic.is_empty() {
@@ -353,7 +366,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Help for Building Documents", help)
             .params(
-                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|texts|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
+                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|buildings|texts|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
             )
             .enabled(|_| Ok(()))
             .noundo(),

@@ -556,12 +556,12 @@ const WALL: Guide = guide(
 .preview(build_wall);
 
 /// Something to follow or fill was given another way than by a pick.
-fn by_pick(a: &Map<String, Value>) -> bool {
+pub fn by_pick(a: &Map<String, Value>) -> bool {
     !a.contains_key("handles") && !a.contains_key("outline")
 }
 const INSIDE: Q = Q::If { when: by_pick, ask: &point("at", "Pick a point inside the room") };
-const BY_OBJECTS: (&str, Q) = ("Objects", objects("Select closed outlines"));
-const BY_OUTLINE: (&str, Q) =
+pub const BY_OBJECTS: (&str, Q) = ("Objects", objects("Select closed outlines"));
+pub const BY_OUTLINE: (&str, Q) =
     ("oUtline", Q::Points { key: "outline", first: "Specify first corner", next: "Specify next corner", min: 3, close: true, rise: false });
 const FLOOR: Guide = guide("floor", &[INSIDE, dist("thickness", "Specify thickness", 200.0, 8.0)])
     .options(&[BY_OBJECTS, BY_OUTLINE, ELEVATION, MATERIAL])

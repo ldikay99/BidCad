@@ -143,6 +143,8 @@ static LIBRARY: &[Row] = &[
     Row { transmission: 1.0, ior: 1.5, ..base("glass", [0.97, 0.99, 0.98], 0.01) },
     Row { transmission: 1.0, ior: 1.5, ..base("glass.frosted", [0.95, 0.97, 0.96], 0.35) },
     Row { transmission: 0.6, ior: 1.5, ..base("glass.dark", [0.1, 0.11, 0.12], 0.03) },
+    // Windows from outside: what is behind them is not there, so they are not seen through.
+    Row { ior: 1.6, clearcoat: 1.0, ..base("glass.facade", [0.035, 0.05, 0.06], 0.04) },
     Row { metallic: 1.0, ..base("mirror", [0.95, 0.95, 0.95], 0.01) },
     Row { clearcoat: 0.6, ..base("screen", [0.02, 0.02, 0.025], 0.08) },
     // Ceramic, lacquer and plastic
@@ -186,6 +188,15 @@ static LIBRARY: &[Row] = &[
     Row { emission: [1.0, 0.92, 0.8], emission_strength: 6.0, ..base("lamp.neutral", [1.0, 0.98, 0.94], 0.5) },
     Row { emission: [1.0, 0.52, 0.1], emission_strength: 2.2, ..base("flame", [0.9, 0.5, 0.15], 0.9) },
     Row { emission: [1.0, 0.82, 0.62], emission_strength: 1.1, ..base("lamp.shade", [0.93, 0.89, 0.82], 0.9) },
+    // Rooms behind their windows: warm, the cool white of an office, and behind a curtain.
+    Row { emission: [1.0, 0.76, 0.46], emission_strength: 0.9, ..base("window.lit", [0.5, 0.42, 0.32], 0.1) },
+    Row { emission: [0.86, 0.94, 1.0], emission_strength: 0.7, ..base("window.lit.cool", [0.42, 0.46, 0.5], 0.1) },
+    Row { emission: [1.0, 0.68, 0.4], emission_strength: 0.3, ..base("window.lit.dim", [0.4, 0.33, 0.26], 0.3) },
+    // Boxes over shops.
+    Row { emission: [0.9, 0.06, 0.05], emission_strength: 0.5, ..base("sign.red", [0.7, 0.07, 0.06], 0.3) },
+    Row { emission: [0.06, 0.25, 0.85], emission_strength: 0.6, ..base("sign.blue", [0.07, 0.2, 0.62], 0.3) },
+    Row { emission: [1.0, 0.55, 0.06], emission_strength: 0.5, ..base("sign.amber", [0.88, 0.5, 0.08], 0.3) },
+    Row { emission: [0.05, 0.6, 0.25], emission_strength: 0.5, ..base("sign.green", [0.06, 0.42, 0.2], 0.3) },
     Row { emission: [1.0, 0.04, 0.015], emission_strength: 2.0, ..base("lamp.red", [0.45, 0.02, 0.015], 0.3) },
     // Weaker than a signal, which is seen in full sun: at night a stronger red burns white.
     Row { emission: [1.0, 0.02, 0.008], emission_strength: 0.07, ..base("lamp.rear", [0.45, 0.015, 0.012], 0.3) },

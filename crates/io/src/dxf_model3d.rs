@@ -879,7 +879,7 @@ fn extent(s: &Shape3d, unit: f64, level: usize) -> Option<(Vec3, Vec3)> {
             let (w, d, h) = (get(["width", "w"]), get(["depth", "d"]), get(["height", "h"]));
             Some((Vec3::new(-w / 2.0, 0.0, 0.0), Vec3::new(w / 2.0, d, h)))
         }
-        Shape3d::Text { .. } => s.about(),
+        Shape3d::Text { .. } | Shape3d::Building { .. } => s.about(),
         // A small marker.
         Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. } => round(0.05 / unit, 0.0, 0.1 / unit),
     }

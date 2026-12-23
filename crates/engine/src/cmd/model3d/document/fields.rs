@@ -329,6 +329,56 @@ pub static LIGHTS: Kind = Kind {
         f("blend", F::Num, "Soft edge of a spot, 0 to 1"),
     ],
 };
+static TIERS: Kind = Kind {
+    list: "tiers",
+    one: "tier",
+    about: "Storeys with one outline, from the ground up",
+    common: false,
+    fields: &[
+        f("floors", F::Count(400), "How many storeys; the first tier has the ground floor too"),
+        f("height", F::Size, "Or: its height, from which its storeys are counted"),
+        f("inset", F::Len, "How far its fronts stand back from those of the tier below"),
+        f("outline", F::Vertices, "Or: an outline of its own"),
+        f("front", F::Choice(super::super::fronts::FRONTS), "Its fronts, when they are not those of the building"),
+    ],
+};
+pub static BUILDINGS: Kind = Kind {
+    list: "buildings",
+    one: "building",
+    about: "Whole buildings by rule, for streets and cities: an outline with storeys, windows, shops, bands, parapet and what stands on the roof, as one object",
+    common: true,
+    fields: &[
+        f("outline", F::Vertices, "Its outline on the ground; a third number bends the side that follows. It may be concave"),
+        f("holes", F::Holes, "Courtyards"),
+        f("floors", F::Count(400), "Storeys with the ground floor, all with the same outline; 5 when left out"),
+        f("height", F::Size, "Or: height of its roof; its storeys are fitted to it"),
+        f("tiers", F::List(&TIERS), "Or: storeys in tiers, for a building that steps back: [{\"floors\": 12}, {\"floors\": 20, \"inset\": 4}]"),
+        f("floorHeight", F::Size, "Height of a storey; 3.4 m when left out"),
+        f("groundHeight", F::Size, "Height of the ground floor; 4.5 m when left out"),
+        f(
+            "front",
+            F::Choice(super::super::fronts::FRONTS),
+            "Separate windows, bands of glass, a curtain wall of glass with a grid of bars, or a deep grid of piers and beams with glass behind",
+        ),
+        f("ground", F::Choice(super::super::fronts::GROUNDS), "Shops, the same as over it, or no openings"),
+        f("awnings", F::Num, "Share of its shops with an awning, 0 to 1; 0.35 when left out"),
+        f(
+            "bay",
+            F::Len,
+            "From window to window, or from bar to bar; left out: 1.6 m for curtain, about 3 m for the others. It is fitted to every front",
+        ),
+        f("windowWidth", F::Size, "Width of its windows; left out: by the bay"),
+        f("windowHeight", F::Size, "Height of its windows; left out: by the storey"),
+        f("sill", F::Size, "Wall under its windows; left out: by the storey"),
+        f("bands", F::Choice(super::super::fronts::BANDS), "Mouldings: at the top of every tier and over the shops, at every floor too, or none"),
+        f("parapet", F::Len, "Height of the wall round its roofs; 1 m when left out, 0 for none"),
+        f("plant", F::Flag, "Machines on the roof; true when left out"),
+        f("lit", F::Num, "Share of its windows with light, 0 to 1"),
+        f("seed", F::Num, "Another number lights other windows, gives the shops other colours and moves the machines"),
+        f("simple", F::Flag, "Less detail, for buildings far away: flat windows, no bars and no awnings"),
+        f("blind", F::Vertices, "A point near every front without windows, such as one against a neighbour: [[10, 5]]"),
+    ],
+};
 pub static TEXTS: Kind = Kind {
     list: "texts",
     one: "text",
@@ -382,9 +432,9 @@ pub static CAMERAS: Kind = Kind {
 };
 
 /// The kinds of entries, in the order they are made.
-pub static KINDS: [&Kind; 17] = [
-    &WALLS, &DOORS, &WINDOWS, &OPENINGS, &STAIRS, &ROOMS, &SLABS, &FOOTINGS, &COLUMNS, &BEAMS, &ROOFS, &RAILINGS, &FURNITURE, &SERVICES, &TEXTS,
-    &LIGHTS, &CAMERAS,
+pub static KINDS: [&Kind; 18] = [
+    &WALLS, &DOORS, &WINDOWS, &OPENINGS, &STAIRS, &ROOMS, &SLABS, &FOOTINGS, &COLUMNS, &BEAMS, &ROOFS, &RAILINGS, &FURNITURE, &SERVICES, &BUILDINGS,
+    &TEXTS, &LIGHTS, &CAMERAS,
 ];
 
 pub static LEVELS: Kind = Kind {
@@ -798,6 +848,7 @@ fn example_of(k: &Kind) -> String {
         "services" => r#"{"kind": "pipe", "system": "coldWater", "points": [[0, 0, 2.5], [3, 0, 2.5]]}"#,
         "lights" => r#"{"kind": "point", "at": [2, 2]}"#,
         "cameras" => r#"{"from": [0, 0], "to": [3, 3]}"#,
+        "buildings" => r#"{"id": "tower", "outline": [[0, 0], [24, 0], [24, 18], [0, 18]], "floors": 12, "lit": 0.3}"#,
         "texts" => r#"{"id": "sign", "text": "CAFE", "wall": "w1", "along": 2.5, "above": 2.2, "height": 0.4}"#,
         "levels" => r#"{"name": "Ground floor", "elevation": 0, "height": 3}"#,
         "floor" | "ceiling" => r#"{"material": "floor.oak"}"#,

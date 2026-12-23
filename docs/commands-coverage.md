@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 571 |
-| With an interactive form (prompts) | 436 |
+| Commands in the registry | 572 |
+| With an interactive form (prompts) | 437 |
 | JSON form only | 135 |
-| In a menu | 390 |
+| In a menu | 391 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 317 |
-| Of those, with a documented example | 316 |
+| JSON form needs parameters | 318 |
+| Of those, with a documented example | 317 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 380 |
+| Commands with an example (all) | 381 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -119,6 +119,7 @@ None.
 | `breakline` | Break-line Symbol | Tools > Express Tools > Break-line Symbol | yes | yes | yes |  |
 | `bsave` | Save Block |  | no | no | not needed |  |
 | `bsaveas` | Save Block As |  | yes | no | not needed |  |
+| `building` | Building | 3D > Building > Building | yes | yes | yes |  |
 | `burst` | Explode Attributes to Text | Tools > Express Tools > Explode Attributes to Text | yes | no | not needed |  |
 | `cable` | Cable | 3D > Building > Cable | yes | yes | yes |  |
 | `cal` | QuickCalc | Tools > Inquiry > QuickCalc | yes | yes | yes |  |

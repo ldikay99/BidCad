@@ -1,0 +1,256 @@
+//! Buildings by rule: closed walls with their windows, whatever the outline.
+
+use bidcad_doc::{Bands3d, Building3d, Front3d, Ground3d, Model3d, Profile3d, Shape3d, Tier3d};
+use bidcad_geom::{PolyVertex, Vec2};
+use bidcad_mesh::TriMesh;
+use bidcad_scene::{BuildOptions, Scene, build, building_plan, solid};
+
+use crate::help::{metres, model, put};
+
+fn outline(v: &[[f64; 3]]) -> Vec<PolyVertex> {
+    v.iter().map(|[x, y, b]| PolyVertex::with_bulge(Vec2::new(*x, *y), *b)).collect()
+}
+/// A building in metres, bare: only walls, windows and roof.
+fn bare(o: &[[f64; 3]], floors: u32) -> Building3d {
+    Building3d {
+        profile: Profile3d { outer: outline(o), holes: Vec::new() },
+        tiers: vec![Tier3d { floors, ..Tier3d::default() }],
+        ground: Ground3d::Same,
+        bands: Bands3d::None,
+        parapet: 0.0,
+        plant: false,
+        bay: 3.0,
+        ..Building3d::default()
+    }
+}
+fn object(b: &Building3d) -> Model3d {
+    model(Shape3d::Building { rule: Box::new(b.clone()) })
+}
+fn mesh(b: &Building3d) -> Result<TriMesh, String> {
+    solid(&metres(), &object(b))
+}
+fn scene(b: &Building3d) -> Scene {
+    let mut d = metres();
+    put(&mut d, object(b));
+    build(&d, &BuildOptions::default())
+}
+/// Triangles of a part of a building with this name or one that begins with it and a point.
+fn count(b: &Building3d, part: &str) -> usize {
+    let s = scene(b);
+    assert_eq!((s.nodes.len(), s.problems.len()), (1, 0), "{:?}", s.problems);
+    s.meshes[s.nodes[0].mesh as usize].parts.iter().filter(|p| p.name.split('.').next() == Some(part)).map(|p| p.count as usize / 3).sum()
+}
+
+const BLOCK: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [24.0, 0.0, 0.0], [24.0, 15.0, 0.0], [0.0, 15.0, 0.0]];
+/// An L with a round corner outside and a round one inside.
+const BENT: [[f64; 3]; 8] = [
+    [0.0, 0.0, 0.0],
+    [20.0, 0.0, 0.414],
+    [28.0, 8.0, 0.0],
+    [28.0, 12.0, 0.0],
+    [16.0, 12.0, -0.414],
+    [12.0, 16.0, 0.0],
+    [12.0, 30.0, 0.0],
+    [0.0, 30.0, 0.0],
+];
+
+#[test]
+fn every_wall_is_closed_and_as_big_as_its_outline() {
+    for front in [Front3d::Windows, Front3d::Ribbon, Front3d::Curtain, Front3d::Grid] {
+        let b = Building3d { front, ..bare(&BLOCK, 6) };
+        let m = mesh(&b).unwrap();
+        assert!(m.check().is_closed(), "{front:?}");
+        let full = 24.0 * 15.0 * (4.5 + 5.0 * 3.4);
+        // The windows stand back, the bars are little.
+        assert!(m.volume() < full * 1.01 && m.volume() > full * 0.92, "{front:?}: {} of {full}", m.volume());
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(lo.z.abs() < 1e-9 && (hi.z - 21.5).abs() < 1e-9);
+        let bent = mesh(&Building3d { front, ..bare(&BENT, 6) }).unwrap();
+        assert!(bent.check().is_closed(), "{front:?}");
+    }
+}
+
+#[test]
+fn windows_follow_the_bays_and_the_seed_lights_them() {
+    let b = bare(&BLOCK, 6);
+    // 24 and 15 m in bays of 3 m, six storeys, a pane of two triangles each.
+    let all = count(&b, "glass");
+    assert!((2 * 6 * 2 * (7 + 4)..=2 * 6 * 2 * (8 + 5)).contains(&all), "{all}");
+    let half = Building3d { lit: 0.5, ..b.clone() };
+    let lit = count(&half, "lit");
+    assert_eq!(lit + count(&half, "glass"), all);
+    assert!((all / 3..all * 2 / 3).contains(&lit), "{lit} of {all}");
+    assert_eq!(count(&Building3d { lit: 1.0, ..b.clone() }, "glass"), 0);
+    // The same seed lights the same windows, another one others.
+    assert_eq!(mesh(&half), mesh(&half));
+    assert_ne!(mesh(&half), mesh(&Building3d { seed: 2.0, ..half.clone() }));
+    // Warm, cool and dim ones.
+    let s = scene(&half);
+    let kinds: Vec<&str> = s.meshes[0].parts.iter().map(|p| p.name.as_str()).filter(|n| n.starts_with("lit")).collect();
+    assert_eq!(kinds, ["lit", "lit.cool", "lit.dim"]);
+    // A front against a neighbour has none.
+    let blind = Building3d { blind: vec![Vec2::new(12.0, 16.0)], ..b.clone() };
+    assert!((count(&blind, "glass") as f64) < all as f64 * 0.8);
+    let own = Building3d { window_width: 2.0, window_height: 2.2, sill: 0.4, ..b };
+    let area = |b: &Building3d| mesh(b).unwrap().only_part(1).area();
+    let n = count(&own, "glass") / 2;
+    assert!((area(&own) - n as f64 * 4.4).abs() < 1e-6, "{} for {n}", area(&own));
+}
+
+#[test]
+fn tiers_shops_bands_and_what_stands_on_the_roof() {
+    let full = Building3d {
+        tiers: vec![
+            Tier3d { floors: 4, ..Tier3d::default() },
+            Tier3d { floors: 5, inset: 3.0, front: Some(Front3d::Curtain), ..Tier3d::default() },
+            Tier3d { floors: 1, outline: Some(outline(&[[5.0, 7.0, 1.0], [19.0, 7.0, 1.0]])), ..Tier3d::default() },
+        ],
+        ground: Ground3d::Shops,
+        bands: Bands3d::Floors,
+        parapet: 1.0,
+        plant: true,
+        lit: 0.3,
+        awnings: 0.5,
+        ..bare(&BLOCK, 1)
+    };
+    let s = scene(&full);
+    assert!(s.problems.is_empty(), "{:?}", s.problems);
+    let names: Vec<&str> = s.meshes[s.nodes[0].mesh as usize].parts.iter().map(|p| p.name.as_str()).collect();
+    for part in ["wall", "glass", "lit", "frames", "shops", "fascia", "signs", "awnings", "bands", "parapet", "roof", "plant"] {
+        assert_eq!(names.iter().filter(|n| **n == part).count(), 1, "{part} in {names:?}");
+    }
+    assert!(mesh(&full).unwrap().check().is_closed());
+    // A tank of water stands on a wide roof; the small round one above has room for the head of the stair only.
+    assert_eq!(count(&full, "tanks"), 0);
+    assert!(count(&Building3d { plant: true, ..bare(&BLOCK, 3) }, "tanks") > 0);
+    let plan = building_plan(&full, 1.0).unwrap();
+    assert_eq!(plan.len(), 3);
+    assert!(plan[2].len() > 20, "the last tier is round");
+    // The bent outline splits when it stands back far enough, and each piece goes on.
+    let split =
+        Building3d { tiers: vec![Tier3d { floors: 2, ..Tier3d::default() }, Tier3d { floors: 2, inset: 4.5, ..Tier3d::default() }], ..full.clone() };
+    let ring = Building3d { profile: Profile3d { outer: outline(&BENT), holes: Vec::new() }, ..split };
+    assert!(mesh(&ring).unwrap().check().is_closed());
+}
+
+#[test]
+fn every_little_thing_is_a_solid_of_its_own() {
+    // Awnings, signs, blocks under the cornice, the tank: each part closed and the right way out.
+    let b = Building3d { ground: Ground3d::Shops, bands: Bands3d::Tiers, parapet: 1.0, plant: true, awnings: 1.0, bay: 0.0, ..bare(&BENT, 5) };
+    let m = mesh(&b).unwrap();
+    for part in 5..17 {
+        let one = m.only_part(part);
+        // Glass, shops and roof are faces of the walls; the others stand alone.
+        if ![6, 14].contains(&part) && !one.is_empty() {
+            assert!(one.check().is_closed() && one.volume() > 0.0, "part {part}: {}", one.volume());
+        }
+    }
+    // An awning is a cloth of 5 cm that hangs 1.3 m before the shop.
+    let cloth: f64 = [10, 11].iter().map(|p| m.only_part(*p).volume()).sum();
+    assert!(cloth > 0.0);
+}
+
+#[test]
+fn far_away_a_building_is_light() {
+    let full = Building3d { ground: Ground3d::Shops, bands: Bands3d::Tiers, parapet: 1.0, plant: true, lit: 0.3, bay: 0.0, ..bare(&BLOCK, 12) };
+    let all = |b: &Building3d| mesh(b).unwrap().tris.len();
+    for front in [Front3d::Windows, Front3d::Ribbon, Front3d::Curtain, Front3d::Grid] {
+        let near = Building3d { front, ..full.clone() };
+        let far = Building3d { simple: true, ..near.clone() };
+        let (n, f) = (all(&near), all(&far));
+        assert!(n < 25_000 && f < 3_500 && f < n, "{front:?}: {n} and {f}");
+        // A curtain wall has little to leave out: it is flat, and light when near too.
+        assert!(front == Front3d::Curtain || f * 2 < n, "{front:?}: {n} and {f}");
+        assert!(mesh(&far).unwrap().check().is_closed());
+        // As many windows with light, near and far. Without shops: their doors are faces of their own when near.
+        let lit = |b: &Building3d| count(&Building3d { ground: Ground3d::Same, ..b.clone() }, "lit");
+        assert!(lit(&near) > 0);
+        assert_eq!(lit(&near), lit(&far), "{front:?}");
+    }
+}
+
+#[test]
+fn courtyards_have_windows_too() {
+    let hole = outline(&[[8.0, 5.0, 0.0], [16.0, 5.0, 0.0], [16.0, 10.0, 0.0], [8.0, 10.0, 0.0]]);
+    let b = bare(&BLOCK, 3);
+    let with = Building3d { profile: Profile3d { holes: vec![hole], ..b.profile.clone() }, ..b.clone() };
+    assert!(count(&with, "glass") > count(&b, "glass"));
+    let m = mesh(&with).unwrap();
+    assert!(m.check().is_closed() && m.volume() < mesh(&b).unwrap().volume());
+}
+
+#[test]
+fn outlines_no_building_can_have() {
+    let b = bare(&BLOCK, 3);
+    // Set back until nothing is left; no storeys; too many; a line; one that crosses itself is put in order or refused.
+    let gone =
+        Building3d { tiers: vec![Tier3d { floors: 2, ..Tier3d::default() }, Tier3d { floors: 1, inset: 9.0, ..Tier3d::default() }], ..b.clone() };
+    assert!(mesh(&gone).unwrap_err().contains("tier 2"));
+    for floors in [0, 100_000, u32::MAX] {
+        assert!(mesh(&bare(&BLOCK, floors)).is_err());
+    }
+    assert!(mesh(&bare(&[[0.0, 0.0, 0.0], [9.0, 0.0, 0.0]], 3)).is_err());
+    let eight = mesh(&bare(&[[0.0, 0.0, 0.0], [20.0, 20.0, 0.0], [20.0, 0.0, 0.0], [0.0, 20.0, 0.0]], 3));
+    assert!(eight.is_err() || eight.unwrap().check().is_closed());
+    assert!(
+        mesh(&Building3d { bay: 0.41, ..bare(&[[0.0, 0.0, 0.0], [900.0, 0.0, 0.0], [900.0, 900.0, 0.0], [0.0, 900.0, 0.0]], 390) })
+            .unwrap_err()
+            .contains("windows")
+    );
+    for v in [f64::NAN, f64::INFINITY, -1.0, 0.0, 1e-300, 1e300] {
+        for change in 0..12 {
+            let mut b = Building3d { lit: 0.5, ..b.clone() };
+            match change {
+                0 => b.floor_height = v,
+                1 => b.ground_height = v,
+                2 => b.bay = v,
+                3 => b.window_width = v,
+                4 => b.window_height = v,
+                5 => b.sill = v,
+                6 => b.parapet = v,
+                7 => b.lit = v,
+                8 => b.seed = v,
+                9 => b.tiers[0].inset = v,
+                10 => (b.awnings, b.ground) = (v, Ground3d::Shops),
+                _ => b.blind = vec![Vec2::new(v, v)],
+            }
+            if let Ok(m) = mesh(&b) {
+                assert!(m.check().is_closed() && m.volume() > 0.0, "{change} {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn odd_outlines_never_cross_themselves() {
+    // Outlines in polar form with bends: concave, thin, with needles.
+    for seed in 0..24u32 {
+        let r = |i: u32| {
+            let x = (seed * 7919 + i * 104_729 + 13).wrapping_mul(2_654_435_761);
+            f64::from(x >> 8) / f64::from(u32::MAX >> 8)
+        };
+        let n = 4 + seed % 6;
+        let v: Vec<[f64; 3]> = (0..n)
+            .map(|i| {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                let l = 6.0 + r(i) * 18.0;
+                [a.cos() * l, a.sin() * l, if r(i + 50) > 0.6 { r(i + 90) * 0.8 - 0.3 } else { 0.0 }]
+            })
+            .collect();
+        for front in [Front3d::Windows, Front3d::Curtain, Front3d::Grid] {
+            let b = Building3d {
+                front,
+                bands: Bands3d::Floors,
+                parapet: 1.0,
+                ground: Ground3d::Shops,
+                plant: true,
+                tiers: vec![Tier3d { floors: 2, ..Tier3d::default() }, Tier3d { floors: 1, inset: 1.5 + r(200) * 2.0, ..Tier3d::default() }],
+                ..bare(&v, 1)
+            };
+            match mesh(&b) {
+                Ok(m) => assert!(m.check().is_closed() && m.volume() > 0.0, "{seed} {front:?}"),
+                Err(e) => assert!(e.contains("tier 2") || e.contains("outline"), "{seed}: {e}"),
+            }
+        }
+    }
+}

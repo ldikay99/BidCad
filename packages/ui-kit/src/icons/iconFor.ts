@@ -156,6 +156,7 @@ const ALIASES: Readonly<Record<string, IconName>> = {
   sphere: "solid-sphere",
   torus: "solid-torus",
   text3d: "solid-text",
+  building: "building",
   convtosolid: "convert-solid",
   floor: "floor-slab",
   window: "house-window",

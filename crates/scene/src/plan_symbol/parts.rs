@@ -58,6 +58,12 @@ pub(super) fn symbol(m: &Model3d, k: f64) -> Res<(PlanSymbol, f64)> {
             return Ok((s, -size(*thickness)?));
         }
         Shape3d::Roof { .. } => return Ok((roof_lines(m, k)?, 0.0)),
+        Shape3d::Building { rule } => {
+            for (i, l) in crate::build::building_plan(rule, k)?.iter().enumerate() {
+                s.ring(if i == 0 { PlanPen::Main } else { PlanPen::Fine }, l);
+            }
+            return Ok((s, 0.0));
+        }
         Shape3d::Text { .. } => {
             let (band, z) = crate::build::letter_plan(&m.shape, k)?;
             let o = Outline::new(&band, &[], TOL).map_err(|e| e.to_string())?;

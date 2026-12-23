@@ -35,6 +35,7 @@ pub fn of(m: &Model3d) -> &'static str {
     match m.shape {
         Shape3d::Camera { .. } | Shape3d::Tour { .. } => CAMERA_LAYER,
         Shape3d::Light { .. } => layer_of(Category3d::Lighting),
+        Shape3d::Building { .. } => layer_of(Category3d::Site),
         _ => layer_of(m.category),
     }
 }

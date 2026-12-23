@@ -9,6 +9,7 @@ pub(crate) mod body;
 pub(crate) mod cells;
 pub(crate) mod context;
 pub(crate) mod fittings;
+mod front;
 pub(crate) mod hash;
 pub(crate) mod joints;
 mod letters;
@@ -38,6 +39,7 @@ use body::{Baked, Baking, Body, bake};
 use context::Around;
 use hash::Hash;
 
+pub use front::building_plan;
 pub use letters::letter_plan;
 pub use steps::{OnScreen, Steps};
 

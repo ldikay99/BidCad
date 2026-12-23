@@ -507,7 +507,7 @@ fn help_has_every_topic_and_its_samples_work() {
     }
     assert!(r.refused("model3d.help", json!({ "topic": "wals" })).contains("\"walls\""));
     r.good(json!({ "units": "m", "walls": [{ "id": "w1", "points": [[0, 0], [5, 0], [5, 4], [0, 4]], "close": true }] }));
-    for l in ["rooms", "roofs", "furniture", "stairs", "texts", "services", "lights", "cameras"] {
+    for l in ["rooms", "roofs", "furniture", "stairs", "buildings", "texts", "services", "lights", "cameras"] {
         for k in r.run("model3d.help", json!({ "topic": l }))["lists"].as_array().unwrap().clone() {
             if k.get("example").is_some() {
                 let v = r.apply(json!({ "units": "m", k["list"].as_str().unwrap(): [k["example"]] }));
@@ -614,4 +614,49 @@ fn letters_are_written_and_read_back() {
         let p = &v["problems"][0];
         assert!(p["path"].as_str().unwrap().starts_with(path) && p["message"].as_str().unwrap().contains(says), "{entry}: {v:#}");
     }
+}
+
+#[test]
+fn buildings_by_rule_are_written_and_read_back() {
+    let mut r = Rig::new();
+    let v = r.good(json!({ "units": "m", "buildings": [
+        { "id": "plain", "outline": [[0, 0], [24, 0], [24, 18], [0, 18]], "floors": 12, "lit": 0.3, "material": "brick" },
+        { "id": "steps", "outline": [[40, 0], [60, 0, 0.414], [68, 8], [68, 30], [40, 30]], "front": "curtain", "bands": "none", "blind": [[40, 15]],
+          "tiers": [{ "floors": 6 }, { "height": 68, "inset": 4, "front": "ribbon" }, { "floors": 2, "outline": [[46, 6], [56, 6], [56, 20], [46, 20]] }] },
+    ] }));
+    assert_eq!((&v["advice"], &v["added"]), (&json!([]), &json!(2)), "{v:#}");
+    // One object each.
+    assert_eq!(r.models().len(), 2);
+    let d = r.read_doc();
+    let of = |d: &Value, id: &str| d["buildings"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    let plain = of(&d, "plain");
+    assert_eq!(
+        (&plain["floors"], &plain["lit"], &plain["ground"], &plain["tiers"]),
+        (&json!(12), &json!(0.3), &json!("shops"), &Value::Null),
+        "{plain}"
+    );
+    assert_eq!(plain["outline"], json!([[0.0, 0.0], [24.0, 0.0], [24.0, 18.0], [0.0, 18.0]]), "{plain}");
+    let steps = of(&d, "steps");
+    assert_eq!(
+        (&steps["tiers"][1]["floors"], &steps["tiers"][1]["inset"], &steps["tiers"][1]["front"], &steps["blind"]),
+        (&json!(20), &json!(4.0), &json!("ribbon"), &json!([[40.0, 15.0]])),
+        "{steps}"
+    );
+    assert_eq!(steps["tiers"][2]["outline"][0], json!([46.0, 6.0]), "{steps}");
+    let v = r.good(d);
+    assert_eq!((&v["added"], &v["updated"]), (&json!(0), &json!(0)), "{v:#}");
+    // A height counts the storeys and is met.
+    r.good(json!({ "units": "m", "buildings": [{ "id": "plain", "height": 80 }] }));
+    let now = of(&r.read_doc(), "plain");
+    let (n, h) = (now["floors"].as_f64().unwrap(), now["floorHeight"].as_f64().unwrap());
+    assert!(n == 23.0 && (4.5 + (n - 1.0) * h - 80.0).abs() < 0.03, "{now}");
+    // New tiers take the place of the old ones, and the rest stays.
+    r.good(json!({ "units": "m", "buildings": [{ "id": "steps", "tiers": [{ "floors": 3 }, { "floors": 4, "inset": 2 }] }] }));
+    let now = of(&r.read_doc(), "steps");
+    assert_eq!((now["tiers"].as_array().unwrap().len(), &now["front"]), (2, &json!("curtain")), "{now}");
+    r.good(json!({ "units": "m", "buildings": [{ "id": "steps", "floors": 7 }] }));
+    let now = of(&r.read_doc(), "steps");
+    assert_eq!((&now["floors"], &now["tiers"]), (&json!(7), &Value::Null), "{now}");
+    let (path, says) = r.problem(json!({ "units": "m", "buildings": [{ "outline": [[0, 0], [9, 0], [9, 9], [0, 9]], "tiers": [{ "floors": 2 }, { "floors": 2, "inset": 6 }] }] }));
+    assert!(path.starts_with("buildings[0]") && says.contains("tier 2"), "{path}: {says}");
 }

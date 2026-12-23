@@ -98,6 +98,19 @@ fn shape(s: &mut Shape3d, k: f64, depth: usize) {
         Shape3d::Component { params, .. } => params.iter_mut().filter(|(n, _)| Component::is_length(n)).for_each(|(_, v)| *v *= k),
         Shape3d::Light { size, .. } => *size = Vec2::new(size.x * k, size.y * k),
         Shape3d::Camera { ortho, .. } => *ortho *= k,
+        Shape3d::Building { rule: b } => {
+            profile(&mut b.profile, k);
+            for v in [&mut b.floor_height, &mut b.ground_height, &mut b.bay, &mut b.window_width, &mut b.window_height, &mut b.sill, &mut b.parapet] {
+                *v *= k;
+            }
+            for t in &mut b.tiers {
+                t.inset *= k;
+                if let Some(o) = &mut t.outline {
+                    points(o, k);
+                }
+            }
+            b.blind.iter_mut().for_each(|p| *p = *p * k);
+        }
         Shape3d::Text { height, depth, radius, .. } => [height, depth, radius].into_iter().for_each(|v| *v *= k),
         Shape3d::Tour { stops, .. } => stops.iter_mut().for_each(|s| (s.position, s.target, s.focus) = (s.position * k, s.target * k, s.focus * k)),
     }

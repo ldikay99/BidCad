@@ -16,6 +16,7 @@ mod edit;
 pub(crate) mod exchange3d;
 pub(crate) mod follow;
 mod from_plan;
+mod fronts;
 pub(crate) mod guide;
 mod layers3d;
 mod lights;
@@ -60,6 +61,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(combine::specs());
     v.extend(place::specs());
     v.extend(building::specs());
+    v.extend(fronts::specs());
     v.extend(openings::specs());
     v.extend(services::specs());
     v.extend(lights::specs());

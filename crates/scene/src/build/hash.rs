@@ -176,6 +176,36 @@ impl Hash {
             Shape3d::Light { .. } => self.n(20),
             Shape3d::Camera { .. } => self.n(21),
             Shape3d::Tour { .. } => self.n(22),
+            Shape3d::Building { rule: b } => {
+                let form = (b.front as u8 | (b.ground as u8) << 2 | (b.bands as u8) << 4) | u8::from(b.plant) << 6 | u8::from(b.simple) << 7;
+                kind(
+                    self,
+                    24,
+                    &[
+                        b.floor_height,
+                        b.ground_height,
+                        b.bay,
+                        b.window_width,
+                        b.window_height,
+                        b.sill,
+                        b.parapet,
+                        b.lit,
+                        b.seed,
+                        b.awnings,
+                        f64::from(form),
+                    ],
+                );
+                self.profile(&b.profile);
+                self.n(b.tiers.len() as u64);
+                for t in &b.tiers {
+                    self.n(u64::from(t.floors) << 3 | t.front.map_or(0, |f| f as u64 + 1));
+                    self.f(t.inset);
+                    if let Some(o) = &t.outline {
+                        self.vertices(o);
+                    }
+                }
+                b.blind.iter().for_each(|p| [p.x, p.y].iter().for_each(|v| self.f(*v)));
+            }
             Shape3d::Text { text, font, bold, italic, height, depth, spacing, align, radius } => {
                 let flags = u8::from(*bold) | u8::from(*italic) << 1 | (*align as u8) << 2;
                 kind(self, 23, &[*height, *depth, *spacing, *radius, f64::from(flags)]);

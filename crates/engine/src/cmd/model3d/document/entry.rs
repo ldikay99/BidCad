@@ -85,6 +85,8 @@ pub fn usual(k: &Kind, e: &Entry) -> (&'static str, Category3d, &'static str) {
         "lights" => ("Lamp", C::Lighting, ""),
         "cameras" => ("Camera", C::Generic, ""),
         "texts" => ("Text", C::Generic, ""),
+        "buildings" if e.get("front").and_then(Value::as_str) == Some("curtain") => ("Building", C::Generic, "lacquer.dark"),
+        "buildings" => ("Building", C::Generic, "concrete"),
         "services" => match e.get("kind").and_then(Value::as_str) {
             Some("duct") => ("Duct", C::SupplyAir, ""),
             Some("cable") => ("Cable", C::Electrical, ""),
@@ -141,6 +143,7 @@ pub fn kind_of(m: &Model3d) -> Option<&'static Kind> {
         Shape3d::Light { .. } => &fields::LIGHTS,
         Shape3d::Camera { .. } => &fields::CAMERAS,
         Shape3d::Text { .. } => &fields::TEXTS,
+        Shape3d::Building { .. } => &fields::BUILDINGS,
         Shape3d::Cylinder { .. } if m.category == C::Structure => &fields::COLUMNS,
         Shape3d::Box { size } if m.category == C::Structure => {
             if size.z >= size.x.max(size.y) {
@@ -367,6 +370,49 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
             usual_above = building::usual_height(id).map_or(f64::NAN, |v| v * st.per_metre);
             // On a table of an upper floor it is still over the floor of that level.
             z = o.z - if usual_above.is_nan() { 0.5 * st.per_metre } else { 0.0 };
+        }
+        Shape3d::Building { rule: b } => {
+            put("outline", vertices(m, &b.profile.outer));
+            if !b.profile.holes.is_empty() {
+                put("holes", json!(b.profile.holes.iter().map(|h| vertices(m, h)).collect::<Vec<_>>()));
+            }
+            match b.tiers.as_slice() {
+                [t] if t.inset == 0.0 && t.outline.is_none() && t.front.is_none() => put("floors", json!(t.floors)),
+                tiers => {
+                    let tier = |t: &bidcad_doc::Tier3d| {
+                        let mut o = Entry::new();
+                        o.insert("floors".into(), json!(t.floors));
+                        if t.inset != 0.0 {
+                            o.insert("inset".into(), json!(t.inset));
+                        }
+                        o.extend(t.outline.as_ref().map(|v| ("outline".to_string(), vertices(m, v))));
+                        o.extend(t.front.map(|f| ("front".to_string(), json!(f))));
+                        Value::Object(o)
+                    };
+                    put("tiers", tiers.iter().map(tier).collect());
+                }
+            }
+            for (key, v) in [("floorHeight", b.floor_height), ("groundHeight", b.ground_height), ("parapet", b.parapet)] {
+                put(key, json!(v));
+            }
+            for (key, v) in [("bay", b.bay), ("windowWidth", b.window_width), ("windowHeight", b.window_height), ("sill", b.sill)] {
+                if v > 0.0 {
+                    put(key, json!(v));
+                }
+            }
+            put("front", json!(b.front));
+            put("ground", json!(b.ground));
+            put("bands", json!(b.bands));
+            put("plant", json!(b.plant));
+            put("lit", json!(b.lit));
+            put("awnings", json!(b.awnings));
+            put("seed", json!(b.seed));
+            if b.simple {
+                put("simple", json!(true));
+            }
+            if !b.blind.is_empty() {
+                put("blind", json!(b.blind.iter().map(|p| m.placement.apply(p.to3(0.0))).map(|p| json!([p.x, p.y])).collect::<Vec<_>>()));
+            }
         }
         Shape3d::Text { text, font, bold, italic, height, depth, spacing, align, radius } => {
             put("text", json!(text));

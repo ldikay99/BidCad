@@ -97,6 +97,7 @@ the examples are run by the tests of the program.
 | `slabs`, `roofs` (or one `roof`), `stairs`, `railings` | |
 | `columns`, `beams`, `footings` | |
 | `furniture` | A `component` of the library and where: against a `wall`, `around` a table, `on` a piece, `center`, `at` |
+| `buildings` | Whole buildings by rule: `outline`, `floors`, `height` or `tiers`, `front`, `ground`, `lit` |
 | `texts` | Letters in space: `text`, `at`, `facing`, `height`, `depth`, `font`, `radius` |
 | `services` | Pipes, ducts and cables along `points` |
 | `lights`, `cameras`, `sun`, `site`, `render` | |
@@ -174,6 +175,53 @@ at its right, `display.text` is its destination sign). `"params": {"lights": 1}`
 `parts` gives materials to parts by name (`{"legs": "metal.black"}`), and `info` keeps free texts. Two
 of these change the model: `patternAngle` turns the pattern of a floor or a wall (degrees), and
 `"roofCut": "no"` keeps a wall from being cut by the roof over it, for a parapet or a fire wall.
+
+### Buildings by rule
+
+A street or a city needs buildings that are seen from outside. One entry of `buildings` makes one, with
+its windows, its shops with their boards and awnings, cornices, parapet and what stands on its roof:
+
+```json
+{
+  "buildings": [
+    { "id": "corner", "outline": [[0, 0], [20, 0, 0.414], [28, 8], [28, 30], [0, 30]], "floors": 9,
+      "material": "brick", "parts": { "bands": "concrete" }, "lit": 0.3, "blind": [[0, 15]] },
+    { "id": "tower", "outline": [[40, 0], [70, 0], [70, 26], [40, 26]], "height": 146, "front": "curtain", "lit": 0.4 },
+    { "id": "steps", "outline": [[80, 0], [112, 0], [112, 30], [80, 30]], "front": "grid",
+      "tiers": [{ "floors": 8 }, { "height": 80, "inset": 4 }, { "floors": 3, "inset": 3, "front": "ribbon" }] },
+    { "id": "behind", "outline": [[0, 90], [40, 90], [40, 120], [0, 120]], "height": 90, "simple": true }
+  ]
+}
+```
+
+- `outline` is any closed outline, also a concave one; the third number of a point bends the side that
+  follows (0.414 is a quarter of a circle). `holes` are courtyards.
+- `front` is what the storeys show: `windows` (a masonry front with a cornice), `ribbon` (bands of
+  glass), `curtain` (glass with a grid of bars) or `grid` (deep piers and beams with glass behind).
+- `floors` counts the storeys with the ground floor; or `height` is that of the roof, and the storeys
+  are fitted to it. Instead, `tiers` lists them from the ground up: each has its `floors` or its
+  `height` (rounded to whole storeys), a `front` when it is another one, and an `inset`, how far it
+  stands back from the tier below, or an `outline` of its own. An inset never makes an outline that
+  crosses itself: what becomes too narrow closes, and a tier can split in two.
+- `ground` is `shops`, `same` (as the storeys over it) or `blind`. `awnings` is the share of the shops
+  with an awning. The boards and the awnings of a building have two colours each, by its `seed`.
+- `bands` is `tiers` (a cornice at the top of every tier and a band over the shops), `floors` (one at
+  every floor too) or `none`, as a curtain wall has it when nothing is said.
+- `bay` is the distance from window to window; every front fits a whole number of them. `floorHeight`,
+  `groundHeight`, `windowWidth`, `windowHeight` and `sill` set the other sizes.
+- `parapet` is the height of the wall round the roofs (0 for none), and `plant` puts machines, and a
+  water tank on a masonry building, on the last one.
+- `lit` is the share of windows with light. They are lit by rooms, some storeys more than others, with
+  warm, cool and dim lamps; another `seed` lights other ones.
+- `blind` has a point near every front without windows, such as one against a neighbour.
+- `simple` draws it with a fraction of the triangles, for what is far away.
+
+Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
+`lit.cool`, `lit.dim`, `frames`, `shops`, `fascia`, `signs`, `signs.2`, `awnings`, `awnings.2`, `bands`,
+`parapet`, `roof`, `plant` and `tanks`; `material` is that of the walls, the bands and the parapet. A
+building has at most 400 storeys and 60,000 windows. For a building one goes into, use `walls` and
+`rooms`. In the program it is made with `building` (3D > Building > Building) from any closed outline of
+the plan.
 
 ### Letters
 

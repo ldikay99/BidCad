@@ -54,6 +54,13 @@ export const TorusSolidIcon = defineIcon("TorusSolidIcon", [
   ["p", "M8.25 11.25c.6 1.2 2 2 3.75 2s3.15-.8 3.75-2M9.3 12.45c.6-.8 1.6-1.2 2.7-1.2s2.1.4 2.7 1.2"],
 ]);
 
+/** Two tiers of storeys with their windows. */
+export const TowerIcon = defineIcon("TowerIcon", [
+  ["p", "M4.5 20.25V9.75h15v10.5zM7.5 9.75v-6h9v6"],
+  ["s", "M10.5 6v1.5M13.5 6v1.5M7.5 12v1.5M10.5 12v1.5M13.5 12v1.5M16.5 12v1.5M7.5 16.5V18M16.5 16.5V18"],
+  ["p", "M10.5 20.25v-3.75h3v3.75"],
+]);
+
 /** A capital A with its thickness behind. */
 export const TextSolidIcon = defineIcon("TextSolidIcon", [
   ["p", "M3.75 20.25l5.25-13.5h1.5l5.25 13.5h-2.25l-1.5-4.125H7.5L6 20.25z"],

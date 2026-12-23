@@ -154,6 +154,60 @@ describe("3D object properties", () => {
     await sent({ radius: -4000 });
   });
 
+  it("changes the rule of a building", async () => {
+    const tower: JsonValue = {
+      handle: "1A",
+      name: "Building",
+      category: "generic",
+      material: "Brick",
+      parts: {},
+      min: [0, 0, 0],
+      shape: {
+        type: "building",
+        tiers: [{ floors: 12, inset: 0 }],
+        floorHeight: 3400,
+        groundHeight: 4500,
+        bay: 3000,
+        front: "windows",
+        ground: "shops",
+        bands: "tiers",
+        parapet: 1000,
+        lit: 0.3,
+        awnings: 0.35,
+        seed: 1,
+        simple: false,
+      },
+    };
+    const engine = await select({ objects: [tower] }, { "model3d.set": {} });
+    const panel = await group();
+    const sent = (shape: JsonValue) =>
+      waitFor(() =>
+        expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+          id: "model3d.set",
+          params: { handles: ["1A"], patch: { shape } },
+        }),
+      );
+    const type = async (name: string, text: string) => {
+      const box = within(panel).getByRole("textbox", { name });
+      await userEvent.clear(box);
+      await userEvent.type(box, `${text}{Enter}`);
+    };
+    await type("Storeys", "20");
+    await sent({ tiers: [{ floors: 20 }] });
+    await type("Share of lit windows", "0");
+    await sent({ lit: 0 });
+    await type("Share of shops with an awning", "0.5");
+    await sent({ awnings: 0.5 });
+    await type("Window spacing (m), 0 for the usual one", "2.5");
+    await sent({ bay: 2500 });
+    await userEvent.click(within(panel).getByRole("combobox", { name: "Fronts" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Curtain wall" }));
+    await sent({ front: "curtain" });
+    await userEvent.click(within(panel).getByRole("combobox", { name: "Detail" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Simple, for far away" }));
+    await sent({ simple: true });
+  });
+
   it("adds nothing when the selection holds no 3D object", async () => {
     const engine = await select(new Error("Nothing 3D is selected."));
     await waitFor(() =>

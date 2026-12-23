@@ -61,7 +61,13 @@ export function modelObjectsOf(value: JsonValue | undefined): ModelObject[] {
       category: str(o.category),
       shape: str(shape.type),
       component: str(shape.id),
-      numbers: numbersOf(o.shape),
+      numbers: {
+        ...numbersOf(o.shape),
+        // A building without tiers: its storeys.
+        ...(asArray(shape.tiers).length === 1
+          ? { floors: num(asObject(asArray(shape.tiers)[0]).floors, 1) }
+          : {}),
+      },
       words: Object.fromEntries(
         Object.entries(shape).flatMap(([k, v]) => (typeof v === "string" ? [[k, v] as const] : [])),
       ),

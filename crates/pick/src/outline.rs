@@ -563,6 +563,7 @@ pub fn local_box(s: &Shape3d, depth: usize) -> Option<Box3> {
             Ok((band, z)) => flat(&vec![(band, true)], z[0], z[1]),
             Err(_) => s.about(),
         },
+        Shape3d::Building { .. } => s.about(),
         Shape3d::Camera { .. } => None,
         Shape3d::Tour { stops, .. } => around(stops.iter().map(|s| s.position)),
     }

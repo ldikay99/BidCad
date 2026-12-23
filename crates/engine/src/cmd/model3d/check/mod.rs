@@ -9,6 +9,7 @@ use bidcad_doc::{
 use bidcad_geom::{Line, MAX_COORD, Mat4, PolyVertex, Polyline, Vec2, Vec3, line_line};
 use serde_json::{Value, json};
 
+use super::fronts::MAX_TIERS;
 use super::wallpath::WallPath;
 use super::xf;
 pub use read::{normalize_shape, read};
@@ -413,6 +414,39 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
                 return fail("angle", "The angle of the beam must be from 1 to 180 degrees.");
             }
             if blend.is_finite() && (0.0..=1.0).contains(blend) { Ok(()) } else { fail("blend", "The soft edge goes from 0 to 1.") }
+        }
+        Shape3d::Building { rule: b } => {
+            profile("profile", &b.profile)?;
+            size("floorHeight", "height of a storey", b.floor_height)?;
+            size("groundHeight", "height of the ground floor", b.ground_height)?;
+            for (at, what, v) in [
+                ("bay", "width of a bay", b.bay),
+                ("windowWidth", "width of the windows", b.window_width),
+                ("windowHeight", "height of the windows", b.window_height),
+                ("sill", "height under the windows", b.sill),
+                ("parapet", "height of the parapet", b.parapet),
+            ] {
+                size0(at, what, v)?;
+            }
+            for (at, what, v) in [("lit", "lit windows", b.lit), ("awnings", "shops with an awning", b.awnings)] {
+                if !(0.0..=1.0).contains(&v) {
+                    return fail(at, format!("The share of {what} goes from 0 to 1."));
+                }
+            }
+            number("seed", "seed", b.seed)?;
+            if b.tiers.is_empty() || b.tiers.len() > MAX_TIERS {
+                return fail("tiers", format!("A building has from 1 to {MAX_TIERS} tiers."));
+            }
+            for (i, t) in b.tiers.iter().enumerate() {
+                size0(&format!("tiers[{i}].inset"), "inset", t.inset)?;
+                if let Some(o) = &t.outline {
+                    outline(&format!("tiers[{i}].outline"), "outline of the tier", o)?;
+                }
+            }
+            if b.blind.len() > MAX_TIERS || !b.blind.iter().all(|p| p.is_finite()) {
+                return fail("blind", format!("`blind` has at most {MAX_TIERS} points, all of them numbers."));
+            }
+            Ok(())
         }
         Shape3d::Text { text, font, height, depth, spacing, radius, .. } => {
             if text.chars().all(|c| c.is_whitespace() || c.is_control()) {

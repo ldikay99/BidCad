@@ -73,6 +73,7 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("placeon", &["6000,100", "", "6800,700"], true),
     ("wall", &["0,9000", "4000,9000"], true),
     ("floor", &["2000,1500"], true),
+    ("building", &["outline", "30000,0", "42000,0", "42000,9000", "30000,9000", "close", "4", "ribbon"], true),
     ("ceiling", &["2000,1500"], true),
     ("roof", &["2000,1500"], true),
     ("roof", &["2000,1500", "flat"], true),
