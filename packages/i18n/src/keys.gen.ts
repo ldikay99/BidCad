@@ -3122,7 +3122,6 @@ export const MESSAGE_KEYS = [
   "Warnings",
   "Washing machine",
   "Waste bin",
-  "Watch it",
   "Water",
   "Way to the next key",
   "Weathered concrete",

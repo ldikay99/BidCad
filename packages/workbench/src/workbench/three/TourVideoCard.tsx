@@ -26,37 +26,22 @@ function Preview({ image }: { image: ImageBitmap }) {
   );
 }
 
-/** The finished video, to look at before it is kept. */
+/** The finished video, to look at before it is kept: played, wound and shown on the whole screen. */
 function Watch({ url, name }: { url: string; name: string }) {
-  const { t } = useI18n();
-  const ref = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
   // A host page may not let the page play what it made; the file is as good.
   const [barred, setBarred] = useState(false);
-  const toggle = () => {
-    const v = ref.current;
-    if (v === null) return;
-    if (v.paused) void v.play().catch(() => setPlaying(false));
-    else v.pause();
-  };
   if (barred) return null;
   return (
-    <div className="flex flex-col items-start gap-1">
-      <video
-        ref={ref}
-        src={url}
-        aria-label={name}
-        muted
-        playsInline
-        preload="auto"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onError={() => setBarred(true)}
-        className="max-h-48 w-full"
-      />
-      <Button onClick={toggle}>{playing ? t("Pause") : t("Watch it")}</Button>
-    </div>
+    <video
+      src={url}
+      aria-label={name}
+      controls
+      muted
+      playsInline
+      preload="auto"
+      onError={() => setBarred(true)}
+      className="max-h-48 w-full"
+    />
   );
 }
 
@@ -71,7 +56,9 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
   const fraction = progress && progress.frames > 0 ? progress.done / progress.frames : 0;
   const card = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (status !== "running") card.current?.scrollIntoView({ block: "nearest" });
+    card.current?.scrollIntoView({ block: "nearest" });
+    // Each of its states has other buttons.
+    void status;
   }, [status]);
 
   const start = async () => {
@@ -164,8 +151,6 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
           </svg>
         </div>
       ) : null}
-      {video.preview === null ? null : <Preview image={video.preview} />}
-      {result?.url ? <Watch url={result.url} name={video.name} /> : null}
       {status === "done" && result !== null && result.url === null ? (
         <p className="text-xs text-text-dim">{t("Saved as {name}.", { name: video.file ?? "" })}</p>
       ) : null}
@@ -200,6 +185,8 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
           </>
         )}
       </div>
+      {video.preview === null ? null : <Preview image={video.preview} />}
+      {result?.url ? <Watch url={result.url} name={video.name} /> : null}
     </li>
   );
 }

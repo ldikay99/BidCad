@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type Plugin, type ResolvedConfig } from "vite";
 import { type BuiltFile, buildPrecacheManifest } from "../src/sw/manifest.ts";
@@ -36,7 +36,7 @@ export function bidcadServiceWorker(): Plugin {
     },
     async closeBundle() {
       // Only the app build (not the worker sub-build, which has no index.html).
-      const outDir = join(config.root, config.build.outDir);
+      const outDir = resolve(config.root, config.build.outDir);
       const files = listFiles(outDir);
       if (!files.some((f) => f.path === "index.html")) return;
       const manifest = buildPrecacheManifest(files);

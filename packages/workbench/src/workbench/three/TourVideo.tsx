@@ -26,14 +26,13 @@ import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos
 /** Samples of each pixel of a realistic image. */
 const SAMPLES: Readonly<Record<Quality, number>> = { draft: 16, good: 64, best: 256 };
 
-/** The choices of a video of `tour`, and the videos made so far. */
+/** The videos made so far, the newest first, and under them the choices of one of `tour`. */
 export function TourVideo({ tour }: { tour: Tour | null }) {
   const { t } = useI18n();
   const videos = tourVideosOf(useEngineSession());
   const made = useStore(videos.store, (s) => s.videos);
   return (
     <>
-      {tour === null ? null : <Choices tour={tour} />}
       {made.length === 0 ? null : (
         <ul aria-label={t("Videos")} className="flex flex-col gap-2">
           {[...made].reverse().map((v) => (
@@ -41,11 +40,13 @@ export function TourVideo({ tour }: { tour: Tour | null }) {
           ))}
         </ul>
       )}
+      {tour === null ? null : <Choices tour={tour} below={made.length > 0} />}
     </>
   );
 }
 
-function Choices({ tour }: { tour: Tour }) {
+/** `below`: a video stands over them, which is what one looks at. */
+function Choices({ tour, below }: { tour: Tour; below: boolean }) {
   const { t, locale } = useI18n();
   const session = useEngineSession();
   const prefs = tourPrefsOf(session);
@@ -75,9 +76,10 @@ function Choices({ tour }: { tour: Tour }) {
   useEffect(() => {
     if (known.current) return;
     known.current = format !== null;
+    if (below) return;
     // (A promise in some browsers, which an effect must not return.)
     root.current?.scrollIntoView({ block: "nearest" });
-  }, [format]);
+  }, [format, below]);
 
   const qualities: Record<VideoQuality, string> = {
     small: t("Small file"),

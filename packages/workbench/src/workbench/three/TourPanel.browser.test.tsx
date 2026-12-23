@@ -368,7 +368,9 @@ describe("videos of a tour", () => {
     await userEvent.click(await button("Stop here and keep it"));
     await within(dialog).findByText(/1920 × 1080, 90 images/);
     expect(videos[0]?.stopped).toBe(true);
-    await button("Download");
+    // What was made stands over the choices, with what one does with it.
+    const [get, again] = [await button("Download"), await button("Export the video")];
+    expect(get.compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     vi.unstubAllGlobals();
   });
 
