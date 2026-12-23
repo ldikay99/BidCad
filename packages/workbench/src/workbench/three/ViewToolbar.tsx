@@ -29,7 +29,7 @@ export function ViewToolbar() {
   const rendered = useEngineState(
     (s) => s.view3d?.mode === "rendered" && s.view3d.sectionBox === null && s.view3d.sectionPlane === null,
   );
-  const toggle = (next: "components" | "materials" | "render" | "tours" | "storeys") =>
+  const toggle = (next: "components" | "materials" | "render" | "colour" | "tours" | "storeys") =>
     session.three.setState({ panel: panel === next ? null : next });
   const home = () =>
     void session
@@ -80,6 +80,12 @@ export function ViewToolbar() {
         text={t("Render")}
         aria-pressed={panel === "render"}
         onClick={() => toggle("render")}
+      />
+      <ToolButton
+        icon="picture-colour"
+        label={t("Colour of the pictures")}
+        aria-pressed={panel === "colour"}
+        onClick={() => toggle("colour")}
       />
       <ToolButton
         icon="tour"

@@ -16,6 +16,7 @@ const View3dOverlay = lazy(() => import("./View3dOverlay.tsx"));
 const SplitLayer = lazy(() => import("./SplitLayer.tsx"));
 const PanelHost = lazy(() => import("./PanelHost.tsx"));
 const RenderFrame = lazy(() => import("./RenderFrame.tsx"));
+const PictureStage = lazy(() => import("./colour/PictureStage.tsx"));
 const StoreyOutline = lazy(() => import("./storeys/StoreyOutline.tsx"));
 
 /**
@@ -58,6 +59,13 @@ export function ThreeLayer() {
         <ErrorBoundary>
           <Suspense fallback={null}>
             <RenderFrame shown={on} />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {panel === "colour" ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <PictureStage />
           </Suspense>
         </ErrorBoundary>
       ) : null}

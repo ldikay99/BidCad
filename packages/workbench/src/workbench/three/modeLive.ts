@@ -18,6 +18,17 @@ export function liveOf(session: EngineSession): LiveStore {
   return store;
 }
 
+interface LiveTries {
+  /** Show the live picture with another grade (JSON) than the drawing has; `null`: with that again. */
+  grade: (grade: string | null) => void;
+  /** Its light, for the darkroom. */
+  light: LiveRender["light"];
+}
+const tries = new WeakMap<EngineSession, LiveTries>();
+
+/** What the Colour palette asks of the live picture; `undefined` when there is none. */
+export const liveTries = (session: EngineSession): LiveTries | undefined => tries.get(session);
+
 /** The traced picture shows the whole model: a cut one stays drawn. */
 export const isCut = (s: Pick<EngineState, "view3d">) =>
   s.view3d !== null && (s.view3d.sectionBox !== null || s.view3d.sectionPlane !== null);
@@ -32,6 +43,10 @@ export function keepLive(
     new LiveRender(engine, { shelf: shelfOf(session).shelf }),
 ): () => void {
   const store = liveOf(session);
+  tries.set(session, {
+    grade: (grade) => live?.render.tryGrade(grade),
+    light: async () => (await live?.render.light()) ?? null,
+  });
   let live: { engine: EngineApi; render: LiveRender } | null = null;
   const end = () => {
     live?.render.close();
@@ -65,5 +80,6 @@ export function keepLive(
   return () => {
     stop();
     end();
+    tries.delete(session);
   };
 }

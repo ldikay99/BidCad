@@ -7,6 +7,7 @@ import { useI18n } from "../../i18n/index.ts";
 import { useUi } from "../../state/ui.ts";
 import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
+import { coloursOf } from "./colour/colours.ts";
 import { OwnSizes } from "./OwnSizes.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
 import { PictureCard } from "./PictureCard.tsx";
@@ -14,7 +15,6 @@ import { loadScene } from "./queries.ts";
 import { RenderTime } from "./RenderTime.tsx";
 import { canTurn, type Quality } from "./renderFormats.ts";
 import { chosenPicture, MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
-import { renderQueueOf } from "./renderQueue.ts";
 import { ShapePicker } from "./ShapePicker.tsx";
 import { SizeFields } from "./SizeFields.tsx";
 import { shapeName } from "./shapeLabels.ts";
@@ -31,7 +31,8 @@ export default function RenderPanel() {
   const session = useEngineSession();
   // Without a graphics processor for 3D, pictures are made by the processor too.
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
-  const queue = renderQueueOf(session);
+  // Finished pictures follow the colours of the drawing from now on.
+  const { queue } = coloursOf(session);
   const prefs = renderPrefsOf(session);
   const pictures = useStore(queue.store, (s) => s.pictures);
   const state = useStore(

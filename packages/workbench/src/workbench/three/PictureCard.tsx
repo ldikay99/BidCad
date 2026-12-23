@@ -5,38 +5,13 @@ import { useShallow } from "zustand/react/shallow";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
-import {
-  EXTENSIONS,
-  encodePicture,
-  FILE_TYPES,
-  type FileType,
-  fileSizeText,
-  UnsupportedFileType,
-} from "./fileTypes.ts";
+import { coloursOf } from "./colour/colours.ts";
+import { Drawn } from "./colour/LookGrid.tsx";
+import { EXTENSIONS, FILE_TYPES, type FileType, fileSizeText, UnsupportedFileType } from "./fileTypes.ts";
 import { renderPrefsOf } from "./renderPrefs.ts";
 import { clockText, type RenderPicture, renderQueueOf } from "./renderQueue.ts";
 
 const TYPE_NAMES: Readonly<Record<FileType, string>> = { png: "PNG", jpeg: "JPEG", webp: "WebP" };
-
-function Preview({ image }: { image: ImageBitmap }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const { t } = useI18n();
-  useEffect(() => {
-    const canvas = ref.current;
-    if (canvas === null || image.width === 0) return;
-    canvas.width = image.width;
-    canvas.height = image.height;
-    canvas.getContext("2d")?.drawImage(image, 0, 0);
-  }, [image]);
-  return (
-    <canvas
-      ref={ref}
-      role="img"
-      aria-label={t("Preview of the picture")}
-      className="max-h-48 w-full object-contain"
-    />
-  );
-}
 
 /** Whole seconds since `running` began. */
 function useSeconds(running: boolean): number {
@@ -52,30 +27,33 @@ function useSeconds(running: boolean): number {
 }
 
 interface Written {
-  of: Blob;
   key: string;
   file: Blob | null;
   error: unknown;
 }
 
 /** The finished picture as a file of the chosen type: `null` while it is being written. */
-function useFile(png: Blob | null, type: FileType, quality: number) {
+function useFile(picture: RenderPicture, type: FileType, quality: number) {
+  const queue = renderQueueOf(useEngineSession());
   const [written, setWritten] = useState<Written | null>(null);
-  const key = `${type} ${quality}`;
+  const { result, kept, grade } = picture;
+  // As the renderer wrote it.
+  const ready = type === "png" && result !== null && (kept === null || grade === result.grade);
+  const key = `${type} ${quality} ${grade}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only these change the file, not its progress
   useEffect(() => {
-    if (png === null || type === "png") return;
+    if (ready) return;
     let live = true;
-    const key = `${type} ${quality}`;
-    encodePicture(png, type, quality).then(
-      (file) => live && setWritten({ of: png, key, file, error: null }),
-      (error: unknown) => live && setWritten({ of: png, key, file: null, error }),
+    queue.file(picture, type, quality).then(
+      (file) => live && setWritten({ key, file, error: null }),
+      (error: unknown) => live && setWritten({ key, file: null, error }),
     );
     return () => {
       live = false;
     };
-  }, [png, type, quality]);
-  if (type === "png" || png === null) return { file: png, error: null };
-  const now = written !== null && written.of === png && written.key === key ? written : null;
+  }, [queue, ready, key, kept, result]);
+  if (ready) return { file: result.blob, error: null };
+  const now = written !== null && written.key === key ? written : null;
   return { file: now?.file ?? null, error: now?.error ?? null };
 }
 
@@ -90,20 +68,20 @@ function Download({ picture, name }: { picture: RenderPicture; name: string }) {
   const quality = type === "jpeg" ? jpegQuality : type === "webp" ? webpQuality : 100;
   // The slider moves at once; the file is written when it is let go.
   const [dragged, setDragged] = useState<number | null>(null);
-  const { file, error } = useFile(picture.result?.blob ?? null, type, quality);
+  const { file, error } = useFile(picture, type, quality);
   const setQuality = (value: number) => {
     setDragged(null);
     prefs.setState(type === "webp" ? { webpQuality: value } : { jpegQuality: value });
   };
   const download = () => {
     if (file === null || picture.result === null) return;
-    const url = type === "png" ? picture.result.url : URL.createObjectURL(file);
+    const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
     a.download = `${name}.${EXTENSIONS[type]}`;
     a.click();
     // The browser reads the file after the click returns.
-    if (type !== "png") setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
   const percent = dragged ?? quality;
   return (
@@ -200,7 +178,8 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
   const copy = async () => {
     if (picture.result === null) return;
     try {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": picture.result.blob })]);
+      const png = queue.file(picture, "png", 100);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
       setCopied(t("Copied."));
     } catch (e) {
       setCopied(t("The picture could not be copied: {reason}", { reason: errorText(e) }));
@@ -275,7 +254,11 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
       ) : null}
       {picture.preview !== null ? (
         <figure className="relative m-0">
-          <Preview image={picture.preview} />
+          <Drawn
+            image={picture.preview}
+            label={t("Preview of the picture")}
+            className="max-h-48 w-full object-contain"
+          />
           {picture.result === null ? (
             <figcaption className="absolute start-1 top-1 rounded-sm bg-chrome-alt px-1.5 text-xs font-semibold text-text">
               {t("Preview")}
@@ -283,7 +266,13 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           ) : null}
         </figure>
       ) : null}
-      {picture.result !== null ? (
+      {picture.small !== null ? (
+        <Drawn
+          image={picture.small}
+          label={t("Rendered picture: {name}", { name: picture.label })}
+          className="max-h-48 w-full object-contain"
+        />
+      ) : picture.result !== null ? (
         <img
           onLoad={reveal}
           src={picture.result.url}
@@ -306,6 +295,16 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
         ) : (
           <>
             {picture.status === "done" ? <Button onClick={() => void copy()}>{t("Copy")}</Button> : null}
+            {picture.kept !== null ? (
+              <Button
+                onClick={() => {
+                  coloursOf(session).choose(picture.options.camera ?? "", picture.id);
+                  session.three.setState({ panel: "colour" });
+                }}
+              >
+                {t("Colour")}
+              </Button>
+            ) : null}
             <Button variant="ghost" onClick={() => queue.remove(picture.id)}>
               {t("Remove")}
             </Button>

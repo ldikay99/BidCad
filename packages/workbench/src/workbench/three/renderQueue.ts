@@ -1,5 +1,6 @@
 import {
   CardShelf,
+  Darkroom,
   type EngineApi,
   type PictureJob,
   type PictureOptions,
@@ -11,6 +12,7 @@ import {
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
+import { encodePicture, type FileType } from "./fileTypes.ts";
 
 /*
  * Pictures being made. They live beside the session, not in the panel: closing it lets them go on while
@@ -28,7 +30,12 @@ export interface RenderPicture {
   progress: Render3dProgress | null;
   /** The picture so far (closed when replaced). */
   preview: ImageBitmap | null;
-  result: { blob: Blob; url: string; width: number; height: number; samples: number } | null;
+  result: { blob: Blob; url: string; width: number; height: number; samples: number; grade: string } | null;
+  /** Its light in the darkroom, so that its colour can change; `null` when it is no longer kept. */
+  kept: number | null;
+  /** What is done with that light now, as JSON (`render.grade`), and how it looks then when that is not `result`. */
+  grade: string;
+  small: ImageBitmap | null;
   error: string | null;
 }
 
@@ -48,13 +55,23 @@ export interface RenderQueue {
   cancel(id: number): void;
   /** Forget a finished picture (its memory too). */
   remove(id: number): void;
+  /** Another grade (JSON) for a finished picture: nothing is rendered again. */
+  setGrade(id: number, grade: string): void;
+  /** A finished picture as a file, with the colours it has now; `quality` is a percent. */
+  file(picture: RenderPicture, type: FileType, quality: number): Promise<Blob>;
+  /** Where the light of finished pictures is kept. */
+  darkroom: Darkroom;
 }
 
 /** How many finished pictures are kept. */
 const KEPT = 12;
+/** The light of pictures takes eight bytes a pixel; of the oldest it is given up beyond this. */
+const LIGHT_BYTES = 256 * 1024 * 1024;
+/** Longest side of a picture in its card, twice for fine screens. */
+const SMALL = 800;
 
-/** Commands that move the view or write a file: the model is as it was. */
-const VIEW_COMMAND = /^(view3d|-?view$|zoom|pan$|camera$|regen|redraw|q?save|saveas)/i;
+/** Commands that move the view, write a file or change the colour of pictures: the model is as it was. */
+const VIEW_COMMAND = /^(view3d|render\.(grade|look)$|-?view$|zoom|pan$|camera$|regen|redraw|q?save|saveas)/i;
 
 /** Whether what a delta reports done can have changed the model. */
 export function changesModel(d: StateDelta): boolean {
@@ -93,7 +110,11 @@ export function shelfOf(session: EngineSession): { shelf: CardShelf; watch: (eng
   return own;
 }
 
-export function createRenderQueue(session: EngineSession, render: Renderer3d): RenderQueue {
+export function createRenderQueue(
+  session: EngineSession,
+  render: Renderer3d,
+  darkroom = new Darkroom(),
+): RenderQueue {
   const store = createStore<RenderState>()(() => ({ pictures: [] }));
   const { shelf, watch } = shelfOf(session);
   let job: { id: number; job: PictureJob } | null = null;
@@ -105,7 +126,21 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
 
   const release = (p: RenderPicture) => {
     p.preview?.close();
+    p.small?.close();
+    if (p.kept !== null) darkroom.forget(p.kept);
     if (p.result !== null) URL.revokeObjectURL(p.result.url);
+  };
+
+  /** Give up the light of the oldest pictures when it is more than this computer should hold. */
+  const spare = () => {
+    let bytes = 0;
+    for (const p of [...store.getState().pictures].reverse()) {
+      if (p.kept === null || p.result === null) continue;
+      bytes += p.result.width * p.result.height * 8;
+      if (bytes <= LIGHT_BYTES) continue;
+      darkroom.forget(p.kept);
+      patch(p.id, { kept: null });
+    }
   };
 
   const next = () => {
@@ -115,7 +150,7 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
     const engine = session.engine;
     if (engine === null) return;
     watch(engine);
-    const running = render(engine, { ...picture.options, keep: shelf });
+    const running = render(engine, { ...picture.options, keep: shelf, light: true });
     job = { id: picture.id, job: running };
     patch(picture.id, { status: "running", progress: running.progress });
     const offDevice = running.onDevice((device) => patch(picture.id, { device }));
@@ -132,15 +167,18 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
       next();
     };
     running.result.then(
-      ({ blob, image, width, height, samples }) => {
+      ({ blob, image, width, height, samples, grade, light }) => {
         find(picture.id)?.preview?.close();
         image?.close();
         patch(picture.id, {
           status: "done",
           preview: null,
           progress: running.progress,
-          result: { blob, url: URL.createObjectURL(blob), width, height, samples },
+          result: { blob, url: URL.createObjectURL(blob), width, height, samples, grade },
+          grade,
+          kept: light === null ? null : darkroom.open(width, height, light),
         });
+        spare();
         done();
       },
       (e: unknown) => {
@@ -159,6 +197,35 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
 
   return {
     store,
+    darkroom,
+    async file({ result, kept, grade }, type, quality) {
+      if (result === null) throw new Error("The picture is not finished.");
+      if (kept === null || grade === result.grade) return encodePicture(result.blob, type, quality);
+      return darkroom.file(kept, grade, { format: type, quality });
+    },
+    setGrade(id, grade) {
+      const picture = find(id);
+      if (picture === undefined || picture.kept === null || picture.grade === grade) return;
+      patch(id, { grade });
+      if (grade === picture.result?.grade) {
+        picture.small?.close();
+        patch(id, { small: null });
+        return;
+      }
+      darkroom.small(picture.kept, [grade], SMALL).then(
+        ([image]) => {
+          const now = find(id);
+          if (image === undefined) return;
+          if (now?.grade !== grade || now.kept === null) {
+            image.close();
+            return;
+          }
+          now.small?.close();
+          patch(id, { small: image });
+        },
+        () => undefined,
+      );
+    },
     add(requests) {
       const added: RenderPicture[] = requests.map((r) => ({
         id: ++serial,
@@ -169,6 +236,9 @@ export function createRenderQueue(session: EngineSession, render: Renderer3d): R
         progress: null,
         preview: null,
         result: null,
+        kept: null,
+        grade: "",
+        small: null,
         error: null,
       }));
       let pictures = [...store.getState().pictures, ...added];

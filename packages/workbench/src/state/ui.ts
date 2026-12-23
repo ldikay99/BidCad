@@ -79,7 +79,15 @@ export type RegionKey = (typeof REGION_KEYS)[number];
 export type Regions = Readonly<Record<RegionKey, boolean>>;
 
 /** The palettes over the 3D view: each shrinks to its title; rendering and tours also have a small form. */
-export const PALETTES_3D = ["fromPlan", "components", "materials", "render", "tours", "storeys"] as const;
+export const PALETTES_3D = [
+  "fromPlan",
+  "components",
+  "materials",
+  "render",
+  "tours",
+  "storeys",
+  "colour",
+] as const;
 export type Palette3d = (typeof PALETTES_3D)[number];
 
 const ALL_OPEN: Regions = {

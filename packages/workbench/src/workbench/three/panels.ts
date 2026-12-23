@@ -8,6 +8,8 @@ export const PANEL_COMMANDS: Readonly<Record<string, ThreePanel>> = {
   "material.edit": "materials",
   "material.delete": "materials",
   render3d: "render",
+  "render.grade": "colour",
+  "render.look": "colour",
   "model3d.fromplan": "fromPlan",
   "model3d.tour.list": "tours",
   "model3d.storeys": "storeys",
