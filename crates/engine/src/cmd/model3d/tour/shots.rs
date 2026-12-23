@@ -6,16 +6,14 @@ use serde_json::{Map, Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{flag, in_model_space, num_opt, per_metre, with};
-use super::{KNOWN, NAME, TOLERANCE, Tour, add, chosen_rooms, find, free_name, in_units, keep, keys, num, pose_of, range, tours, view_stop, which};
+use super::{NAME, Tour, add, chosen_rooms, find, free_name, in_units, keep, keys, num, pose_of, range, tours, view_stop, which};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
 /// The model as the pictures of a shot see it: with the leaves of its doors as they are.
 fn model(s: &Session) -> Result<(bidcad_scene::Scene, Solids)> {
     let d = s.doc()?;
-    let mut cache = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let o = bidcad_scene::BuildOptions { tolerance: TOLERANCE, only: None, plan_objects: false };
-    let scene = bidcad_scene::build_with(d, &o, Some(cache.get_or_insert_default()));
+    let scene = super::built(d);
     let solids = Solids::as_drawn(d, &scene);
     Ok((scene, solids))
 }

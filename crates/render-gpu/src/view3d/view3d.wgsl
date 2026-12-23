@@ -24,9 +24,10 @@ struct Frame {
   ground: vec4f, // level, fade radius, cell, fill opacity
   mid: vec4f, // fade centre, drawing origin
   opt: vec4f, // style, edge half width px, edge depth bias, 1 linear output, 2 light
-  cut: vec4f, // plane count, outline px, how far the picture is moved within a pixel (clip space)
+  cut: vec4f, // plane count, outline px, push of one object over another: share of the distance, step of depth
   planes: array<vec4f, 8>,
   place: vec4f, // what makes a position the place in the drawing, the moment in seconds
+  shift: vec4f, // how far the picture is moved within a pixel (clip space)
 }
 struct Material {
   color: vec4f, // linear, w: opacity
@@ -63,7 +64,7 @@ struct Inst {
   b: vec4f,
   c: vec4f,
   color: vec4f,
-  flags: u32, // 1 selected, 2 hovered, 4 mirrored
+  flags: u32, // 1 selected, 2 hovered, 4 mirrored, from 256 on how many it is laid over
   dress: u32, // where the materials of its parts begin
 }
 struct V {
@@ -117,6 +118,11 @@ fn place(i: Inst, p: vec3f) -> vec3f {
 fn to_clip(w: vec3f) -> vec4f {
   let q = vec4f(w - f.eye.xyz, 1.0);
   return vec4f(dot(f.clip[0], q), dot(f.clip[1], q), dot(f.clip[2], q), dot(f.clip[3], q));
+}
+// Pushed towards the eye by so many steps: who wins where two faces are in one plane. It stays in place in the picture.
+fn over(p: vec4f, steps: f32) -> vec4f {
+  let share = select(f.cut.z * 0.03, p.z * f.cut.z, f.eye.w > 0.5);
+  return vec4f(p.xy, p.z + steps * (share + f.cut.w * p.w), p.w);
 }
 fn to_sun(w: vec3f) -> vec3f {
   let q = vec4f(w, 1.0);
@@ -191,7 +197,7 @@ fn room(n: vec3f) -> vec3f {
 }
 // From the eye through a pixel. A parallel view looks along one direction: its sky is that of a wide lens.
 fn through(p: vec2f) -> vec3f {
-  let s = (p * f.size.zw * 2.0 - 1.0) * vec2f(1.0, -1.0) - f.cut.zw;
+  let s = (p * f.size.zw * 2.0 - 1.0) * vec2f(1.0, -1.0) - f.shift.xy;
   let k = select(vec2f(0.4 * f.size.x * f.size.w, 0.4), vec2f(f.right.w, f.up.w), f.eye.w > 0.5);
   return normalize(f.fwd.xyz + f.right.xyz * s.x * k.x + f.up.xyz * s.y * k.y);
 }
@@ -213,10 +219,16 @@ fn through(p: vec2f) -> vec3f {
 fn mesh_corner(v: Vert, i: Inst) -> V {
   var o: V;
   o.w = place(i, v.pos);
-  o.at = to_clip(o.w);
   let n = unoct(v.oct);
   let c = vec3f(dot(cross(i.b.xyz, i.c.xyz), n), dot(cross(i.c.xyz, i.a.xyz), n), dot(cross(i.a.xyz, i.b.xyz), n));
   o.n = select(c, -c, (i.flags & 4u) != 0u);
+  // Laid over others: its faces come out a little, those that show, and win where depth is coarse.
+  let steps = f32(i.flags >> 8u);
+  if steps > 0.0 {
+    let out = o.n * inverseSqrt(max(dot(o.n, o.n), 1e-30));
+    o.w += out * (sign(dot(out, to_eye(o.w))) * steps * 1.5e-4);
+  }
+  o.at = over(to_clip(o.w), steps);
   o.uv = v.uv;
   o.color = i.color;
   o.flags = i.flags;
@@ -229,7 +241,8 @@ fn mesh_corner(v: Vert, i: Inst) -> V {
   var o: V;
   let reach = select(f.ground.y, max(f.ground.y, f.haze.z * 12.0), f.haze.w > 0.5);
   o.w = vec3f(select(p.xy, f.mid.xy + p.xy * reach, p.z > 0.5), f.ground.x);
-  o.at = to_clip(o.w);
+  // Everything that stands on the ground hides it.
+  o.at = over(to_clip(o.w), -2.0);
   o.n = vec3f(0.0, 0.0, 1.0);
   o.uv = o.w.xy - f.mid.zw;
   return o;

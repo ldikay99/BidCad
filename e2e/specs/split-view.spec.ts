@@ -19,11 +19,35 @@ test.beforeEach(({ page }) => {
     if (isConsoleError(m)) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(e.message));
+  return countUnfinished(page);
 });
 
 test.afterEach(() => {
   expect(errors).toEqual([]);
 });
+
+/** Remembers how many meshes and images of the 3D view are still to come, from what the engine says of its frames. */
+async function countUnfinished(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const Original = window.Worker;
+    window.Worker = class extends Original {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", ({ data }) => {
+          if (data?.type === "frame" && data.view3d)
+            Object.assign(window, { unfinished3d: data.view3d.waiting });
+        });
+      }
+    };
+  });
+}
+
+/**
+ * The 3D view has its best images. They come after "loading", a little in each frame, and change the
+ * picture once more: until then two pictures in a row can be alike and still not the last.
+ */
+const complete = (page: Page) =>
+  expect.poll(() => page.evaluate(() => Reflect.get(window, "unfinished3d"))).toBe(0);
 
 const mark = (page: Page) => page.getByTestId("half-in-use");
 const divider = (page: Page) => page.getByRole("separator", { name: "Divide the plan and the 3D view" });
@@ -72,6 +96,7 @@ async function picture(page: Page, half: "plan" | "model"): Promise<string> {
 
 /** The pictures of both halves once nothing changes any more. */
 async function still(page: Page): Promise<{ plan: string; model: string }> {
+  await complete(page);
   let last = { plan: "", model: "" };
   await expect
     .poll(

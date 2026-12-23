@@ -5,6 +5,7 @@
 
 mod build;
 pub mod components;
+pub mod coplanar;
 pub mod edges;
 pub mod ground;
 pub mod hidden_line;

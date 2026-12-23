@@ -121,8 +121,8 @@ pub(crate) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
         return Ok(b);
     }
     let (flights, landing) = s.flights();
-    for f in &flights {
-        flight(&mut b, &s, f)?;
+    for (i, f) in (1..).zip(&flights) {
+        flight(&mut b, &s, f, i == flights.len())?;
     }
     if let Some((o, size)) = landing {
         let along = if size.x > size.y { mat::X } else { mat::Y };
@@ -145,8 +145,11 @@ pub(crate) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
 
 /// Above the line through the nosings, where the stringers end and the railings stand.
 const EDGE: f64 = 0.04;
+/// Between the last riser and the floor it arrives at: their faces are not in one plane.
+const JOINT: f64 = 0.002;
 
-fn flight(b: &mut Body, s: &Sizes, f: &Flight) -> Res<()> {
+/// `arrives`: at a floor that ends where the stair does, and not at a landing of its own.
+fn flight(b: &mut Body, s: &Sizes, f: &Flight, arrives: bool) -> Res<()> {
     let across = -f.dir.perp();
     // From the coordinates of the flight: x to the right, y forward.
     let place = mat::basis(across.to3(0.0), f.dir.to3(0.0), Vec3::Z, f.o);
@@ -161,9 +164,11 @@ fn flight(b: &mut Body, s: &Sizes, f: &Flight) -> Res<()> {
     let nose = NOSING.min(s.going * 0.3);
     let board = BOARD.min(s.rise * 0.5);
     let thin = RISER.min(s.going * 0.2);
+    let before = if arrives { thin + JOINT } else { 0.0 };
     for i in 0..f.risers {
         let (y, z) = (f64::from(i) * s.going, f64::from(i) * s.rise);
         let last = i + 1 == f.risers;
+        let y = if last { y - before } else { y };
         own.add(make::cube(Vec3::new(x0, y, z), Vec3::new(x1, y + thin, z + s.rise - if last { 0.0 } else { board })), p.riser);
         if !last {
             let back = y + s.going + if i + 2 == f.risers { 0.0 } else { thin };
@@ -172,7 +177,7 @@ fn flight(b: &mut Body, s: &Sizes, f: &Flight) -> Res<()> {
     }
     // The stringers follow the nosings, from the floor to the level where the flight ends.
     let slope = s.rise / s.going;
-    let (y0, y1) = (-nose - 0.01, f64::from(f.risers - 1) * s.going + thin);
+    let (y0, y1) = (-nose - 0.01, f64::from(f.risers - 1) * s.going + thin - before);
     let top = f64::from(f.risers) * s.rise;
     let line = |y: f64| (y / s.going + 1.0) * s.rise + EDGE;
     let deep = (0.3 / (slope.atan().cos())).max(s.rise + EDGE + 0.05);

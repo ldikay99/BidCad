@@ -474,3 +474,80 @@ fn a_stair_with_a_landing_is_one_stair() {
     assert_eq!(r.models().iter().filter(|(_, m)| matches!(m.shape, Shape3d::Stair { .. })).count(), 2);
     clean(&mut r);
 }
+
+/// Boxes of `[at, size, material]`, by name.
+fn blocks(list: &[(&str, [f64; 3], [f64; 3], &str)]) -> Rig {
+    let mut r = Rig::new();
+    r.run("new", json!({ "units": "metric" }));
+    for (name, at, size, material) in list {
+        r.run("box", json!({ "at": at, "size": size }));
+        let h = r.models().last().unwrap().0.hex();
+        r.run("model3d.set", json!({ "handles": [h], "patch": { "name": name } }));
+        r.run("material.assign", json!({ "handles": [h], "material": material }));
+    }
+    r
+}
+
+#[test]
+fn faces_in_one_place_are_found_and_put_apart() {
+    let floor = ("Floor", [0.0, 0.0, -200.0], [8000.0, 6000.0, 200.0], "wood.oak");
+    let (rug, mat) =
+        (("Rug", [1000.0, 1000.0, -10.0], [2000.0, 1500.0, 10.0], "brick"), ("Mat", [1500.0, 1200.0, -8.0], [600.0, 900.0, 8.0], "concrete"));
+    let mut r = blocks(&[rug, floor]);
+    let f = found(&mut r, "same-place");
+    assert_eq!(
+        (f.len(), &f[0]["code"], &f[0]["params"]["area"], &f[0]["severity"]),
+        (1, &json!("same-place"), &json!(3.0), &json!("warning")),
+        "{f:#?}"
+    );
+    assert!(f[0]["message"].as_str().unwrap().contains("\"Rug\" has a face in the same place as \"Floor\", on about 3.00 m2"), "{f:#?}");
+    let (h, by) = (named(&r, "Rug"), json!([0.0, 0.0, 3.0]));
+    assert_eq!(f[0]["command"], json!({ "id": "3dmove", "params": { "handles": h, "by": by } }));
+    // Said to be right, and told again.
+    let v = r.run("model3d.check.dismiss", json!({ "finding": f[0]["id"], "reason": "it is a print" }));
+    assert_eq!((&v["clean"], v["dismissed"].as_array().unwrap().len()), (&json!(true), 1), "{v:#}");
+    r.run("model3d.check.restore", json!({ "finding": "all" }));
+    correct(&mut r);
+    clean(&mut r);
+
+    // Three on top of each other, and one of them twice.
+    let mut r = blocks(&[floor, rug, mat, ("Mat", [2300.0, 1200.0, -8.0], [500.0, 900.0, 8.0], "concrete")]);
+    correct(&mut r);
+    clean(&mut r);
+    assert_eq!(r.models().iter().map(|(_, m)| (m.origin().z * 1e6).round() / 1e6).collect::<Vec<_>>(), [-200.0, -7.0, -2.0, -2.0]);
+}
+
+#[test]
+fn a_panel_as_thick_as_its_wall_is_cut_out_of_it() {
+    let mut r =
+        blocks(&[("Wall", [0.0, 0.0, 0.0], [5000.0, 200.0, 2800.0], "brick"), ("Panel", [1000.0, 0.0, 900.0], [1200.0, 200.0, 1100.0], "wood.oak")]);
+    let f = found(&mut r, "same-place");
+    assert_eq!((f.len(), &f[0]["command"]["id"], &f[0]["params"]["area"]), (1, &json!("model3d.set"), &json!(2.64)), "{f:#?}");
+    correct(&mut r);
+    clean(&mut r);
+    assert_eq!(r.models().len(), 2);
+}
+
+#[test]
+fn faces_that_nobody_can_tell_apart_are_no_finding() {
+    let wall = ("Wall", [0.0, 0.0, 0.0], [5000.0, 200.0, 2800.0], "brick");
+    let ground = ("Ground", [-1000.0, -1000.0, -200.0], [8000.0, 3000.0, 200.0], "concrete");
+    // The same look.
+    clean(&mut blocks(&[
+        ("Wall", [0.0, 0.0, 0.0], [5000.0, 200.0, 2800.0], "paint.white"),
+        ("Post", [1000.0, 0.0, 0.0], [300.0, 200.0, 2800.0], "paint.white"),
+    ]));
+    // On it; beside it; heads under a slab; one a little further out.
+    for more in [
+        vec![("Post", [1000.0, 200.0, 0.0], [300.0, 200.0, 2800.0], "wood.oak")],
+        vec![("Post", [5000.0, 0.0, 0.0], [300.0, 200.0, 2800.0], "wood.oak")],
+        vec![
+            ("Post", [1000.0, 50.0, 0.0], [300.0, 100.0, 2800.0], "wood.oak"),
+            ("Slab", [-500.0, -500.0, 2800.0], [6000.0, 1500.0, 200.0], "concrete"),
+        ],
+        vec![("Post", [1000.0, -2.0, 0.0], [300.0, 204.0, 2802.0], "wood.oak")],
+    ] {
+        let list: Vec<_> = [wall, ground].into_iter().chain(more).collect();
+        clean(&mut blocks(&list));
+    }
+}

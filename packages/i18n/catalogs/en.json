@@ -1591,6 +1591,7 @@
     "Move Material Layer": "Move Material Layer",
     "Move a level's objects with it": "Move a level's objects with it",
     "Move down": "Move down",
+    "Move one of them out by a few millimetres, or cut one where the other is.": "Move one of them out by a few millimetres, or cut one where the other is.",
     "Move the storey there, or dismiss this if it is meant to be so.": "Move the storey there, or dismiss this if it is meant to be so.",
     "Move the view": "Move the view",
     "Move up": "Move up",
@@ -3229,6 +3230,7 @@
     "{chord} now runs {action}.": "{chord} now runs {action}.",
     "{chord} would type at the command line: use a function key or Ctrl or Alt with it.": "{chord} would type at the command line: use a function key or Ctrl or Alt with it.",
     "{columns} by {rows}": "{columns} by {rows}",
+    "{count} objects such as “{second}” have a face in the same place as “{first}”, on about {area}, and they look different.": "{count} objects such as “{second}” have a face in the same place as “{first}”, on about {area}, and they look different.",
     "{done} of {total}": "{done} of {total}",
     "{dpi} dpi": "{dpi} dpi",
     "{file} could not be kept in this browser; it is used until the page is closed.": "{file} could not be kept in this browser; it is used until the page is closed.",
@@ -3326,6 +3328,7 @@
     "{w} × {h}, {n} samples": "{w} × {h}, {n} samples",
     "“{level}” has neither a storey nor a roof over it on about {area}.": "“{level}” has neither a storey nor a roof over it on about {area}.",
     "“{level}” has no floor on about {area}, and neither a stair nor a shaft goes through there.": "“{level}” has no floor on about {area}, and neither a stair nor a shaft goes through there.",
+    "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.": "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.",
     "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}.": "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}."
   },
   "plurals": {

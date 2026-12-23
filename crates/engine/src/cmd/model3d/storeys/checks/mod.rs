@@ -10,6 +10,7 @@
 //! engineer, and every answer says so.
 
 mod cover;
+mod faces;
 mod plan;
 mod signs;
 mod stairs;
@@ -37,7 +38,7 @@ pub(crate) const NOTE: &str = "These checks look at the shape of the model. They
 /// Most findings told at once.
 const MOST: usize = 300;
 /// What is looked for, by the kind of its findings.
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 18] = [
     "outdated",
     "unsupported",
     "misaligned",
@@ -55,6 +56,7 @@ const KINDS: [&str; 17] = [
     "shaft",
     "riser",
     "sign-white",
+    "same-place",
 ];
 
 /// How much it matters.
@@ -353,8 +355,9 @@ fn tidy(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
-/// Everything there is to say about the building, the worst first.
-fn all(s: &Session, r: &Read, behind: usize) -> Result<Vec<Finding>> {
+/// Everything there is to say about the building, the worst first. `faces`: those in one place too, for
+/// which every object is looked at as it is seen.
+fn all(s: &Session, r: &Read, behind: usize, faces: bool) -> Result<Vec<Finding>> {
     let h = house(s, r, behind)?;
     let mut out = Vec::new();
     plan::outdated(&h, &mut out);
@@ -363,6 +366,9 @@ fn all(s: &Session, r: &Read, behind: usize) -> Result<Vec<Finding>> {
     cover::check(&h, &mut out);
     plan::check(&h, &mut out);
     signs::check(&h, &mut out);
+    if faces {
+        faces::check(&h, &mut out);
+    }
     // Two alike are told apart by a number, so that each can be dismissed.
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for f in &mut out {
@@ -409,7 +415,7 @@ fn finding(r: &Read, f: &Finding) -> Value {
 
 /// The findings for the answer of a command that built or changed the model.
 pub(crate) fn put(s: &Session, r: &Read, into: &mut Map<String, Value>) -> Result<usize> {
-    Ok(put_all(&all(s, r, 0)?, r, into))
+    Ok(put_all(&all(s, r, 0, false)?, r, into))
 }
 
 fn put_all(l: &[Finding], r: &Read, into: &mut Map<String, Value>) -> usize {
@@ -434,11 +440,11 @@ pub(crate) fn told(n: usize) -> String {
 
 /// How many are open, for the line that is said after a change.
 pub(crate) fn count(s: &Session, r: &Read) -> usize {
-    all(s, r, 0).map(|l| parted(&l, &r.storeys).0.len()).unwrap_or(0)
+    all(s, r, 0, false).map(|l| parted(&l, &r.storeys).0.len()).unwrap_or(0)
 }
 
 fn answer(s: &Session, r: &Read) -> Result<Value> {
-    let l = all(s, r, behind(s))?;
+    let l = all(s, r, behind(s), true)?;
     let (open, done) = parted(&l, &r.storeys);
     let mut o = Map::new();
     let n = put_all(&l, r, &mut o);
@@ -500,7 +506,7 @@ fn reason(p: &Value) -> Result<String> {
 fn dismiss(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, why) = (meant(DISMISS, p)?, reason(p)?);
     let r = now(DISMISS, s)?;
-    let l = all(s, &r, behind(s))?;
+    let l = all(s, &r, behind(s), true)?;
     let f = l.iter().find(|f| f.id() == id).ok_or_else(|| {
         let ids: Vec<String> = l.iter().map(Finding::id).collect();
         let near = closest(&id, ids.iter().map(String::as_str)).map(|n| format!(" Did you mean \"{n}\"?")).unwrap_or_default();
@@ -558,7 +564,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CHECK, "Check Building", check)
             .alias(&["check3d"])
-            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end, signs so bright that pictures show them white. It does not replace the structural calculation of an engineer"))
+            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end, signs so bright that pictures show them white, faces of two objects in one place that look different. It does not replace the structural calculation of an engineer"))
             .noundo(),
         CommandSpec::new(DISMISS, "Dismiss Finding", dismiss)
             .params(with_findings!("{finding: id, reason: text}: it is not told again until what it comes from changes; the reason is kept in the drawing"))

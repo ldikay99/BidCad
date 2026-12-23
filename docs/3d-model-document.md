@@ -434,7 +434,8 @@ the model that was made before: `model3d.update {}` does, in one undo step.
 ### Checks
 
 `model3d.check {}` tells what is wrong with the building. `model3d.fromPlan`, `model3d.update` and the
-model that follows its plan tell it too, after every build.
+model that follows its plan tell it too, after every build; only `same-place` is looked for by
+`model3d.check` alone.
 
 ```json
 {
@@ -463,6 +464,12 @@ model that follows its plan tell it too, after every build.
 | `two-plans`, `no-plan` | Two plans in the area of one storey, a storey without a plan |
 | `shaft`, `riser` | Shafts and upright pipes that do not go on in the next storey |
 | `sign-white` | Bright light in one colour without a `glow` layer, which pictures show white |
+| `same-place` | Faces of two objects in one plane, or nearer than 1 mm, on 250 cm² or more, that are both seen and look different |
+
+Of two faces in one place BidCad always shows the same one: what is put on others before what carries
+them (a rug before the floor), then the smaller object, then the later one. Other programs that open the
+model may flicker there, so it is better to keep them 3 mm apart, which is what `command` does. An
+object that shows on both sides of another, such as a door as thick as its wall, is cut out of it.
 
 `command` corrects it and is ready to run; it is null when somebody has to decide. A finding
 that is right as it is can be dismissed: `model3d.check.dismiss {"finding": "...", "reason": "..."}`. It

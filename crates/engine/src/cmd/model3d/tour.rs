@@ -10,7 +10,7 @@ pub mod video;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use bidcad_doc::{Category3d, Ease3d, Handle, MAX_TOUR_STOPS, Model3d, Shape3d, TourStop3d, Track3d};
+use bidcad_doc::{Category3d, Drawing, Ease3d, Handle, MAX_TOUR_STOPS, Model3d, Shape3d, TourStop3d, Track3d};
 use bidcad_geom::Vec3;
 use bidcad_scene::tour::{self as motion, Motion, Orbit, Pose, Room, RoomTour, Sample, Solids};
 use bidcad_scene::{BuildOptions, Scene};
@@ -316,6 +316,13 @@ fn stretch_to(stops: &mut [TourStop3d], closed: bool, seconds: f64) {
 /// The meshes of the last look at the model: the next one is quick.
 static KNOWN: Mutex<Option<bidcad_scene::Cache>> = Mutex::new(None);
 
+/// The 3D objects of the drawing as meshes.
+pub(super) fn built(d: &Drawing) -> Scene {
+    let mut cache = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let o = BuildOptions { tolerance: TOLERANCE, only: None, plan_objects: false };
+    bidcad_scene::build_with(d, &o, Some(cache.get_or_insert_default()))
+}
+
 /// The model, evaluated for looking at what is in the way.
 struct Model {
     scene: Scene,
@@ -325,9 +332,7 @@ struct Model {
 impl Model {
     fn new(s: &Session, region: Option<(Vec3, Vec3)>) -> Result<Model> {
         let d = s.doc()?;
-        let mut cache = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        let o = BuildOptions { tolerance: TOLERANCE, only: None, plan_objects: false };
-        let scene = bidcad_scene::build_with(d, &o, Some(cache.get_or_insert_default()));
+        let scene = built(d);
         let solids = Solids::new(d, &scene, region);
         Ok(Model { scene, solids })
     }

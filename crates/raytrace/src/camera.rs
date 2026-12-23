@@ -176,7 +176,7 @@ pub fn interior_camera(scene: &Scene) -> Option<SceneCamera> {
     let mut stacks = Stacks::new();
     let mut part = scene.clone();
     part.nodes.retain(|n| encloses(n.category));
-    let shell = Accel::build(&part, &mats, origin, &mut |_| ());
+    let shell = Accel::build(&part, &[], &mats, origin, &mut |_| ());
     // Plants count where they stand under a roof; a garden is not part of a room.
     part.nodes = scene.nodes.clone();
     part.nodes.retain(|n| match n.category {
@@ -184,7 +184,7 @@ pub fn interior_camera(scene: &Scene) -> Option<SceneCamera> {
         Category3d::Vegetation => top_of(scene, n, origin).is_some_and(|p| shell.closest(&mut stacks, p, v3(0.0, 0.0, 1.0), 12.0).is_some()),
         _ => true,
     });
-    let accel = Accel::build(&part, &mats, origin, &mut |_| ());
+    let accel = Accel::build(&part, &[], &mats, origin, &mut |_| ());
     let half = (hi - lo) * 0.5;
     let (hx, hy, hz) = (half.x as f32, half.y as f32, half.z as f32);
     const GRID: i32 = 16;

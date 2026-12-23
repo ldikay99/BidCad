@@ -468,3 +468,23 @@ proptest! {
         prop_assert!(!r.to_string().contains("internal error"), "{}", r);
     }
 }
+
+/// Hundreds of faces in one plane are moved apart with two looks at the scene, not one for each.
+#[test]
+fn faces_in_one_plane_are_corrected_together() {
+    let (mut looks, mut moves) = (0, 0);
+    let (done, now) = bidcad_mcp::model::correct(
+        &mut |id, _| {
+            if id != "model3d.check" {
+                moves += 1;
+                return Ok(json!({}));
+            }
+            looks += 1;
+            let one = |i: usize| json!({ "id": format!("same-place:{i}"), "kind": "same-place", "command": { "id": "3dmove", "params": { "handles": [i] } } });
+            Ok(json!({ "findings": if looks == 1 { (0..150).map(one).collect() } else { Vec::new() } }))
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!((done.len(), looks, moves, &now["findings"]), (150, 2, 150, &json!([])));
+}

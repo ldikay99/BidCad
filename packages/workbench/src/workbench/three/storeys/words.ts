@@ -420,6 +420,21 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
           second: s(p, "second"),
           area: len.area(n(p, "area")),
         });
+      case "same-place":
+        return t(
+          "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.",
+          { first: s(p, "first"), second: s(p, "second"), area: len.area(n(p, "area")) },
+        );
+      case "same-place-many":
+        return t(
+          "{count} objects such as “{second}” have a face in the same place as “{first}”, on about {area}, and they look different.",
+          {
+            count: n(p, "count"),
+            first: s(p, "first"),
+            second: s(p, "second"),
+            area: len.area(n(p, "area")),
+          },
+        );
       case "level-mark":
         return t("The floor of “{storey}” is at {floor}, and its plan says {mark} in “{room}”.", {
           storey,
@@ -545,6 +560,9 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
       case "slab-overlap":
       case "roof-overlap":
         return t("Erase one of them, or cut it where the other is.");
+      case "same-place":
+      case "same-place-many":
+        return t("Move one of them out by a few millimetres, or cut one where the other is.");
       case "level-mark":
         return t("Put the storey where the plan says, or dismiss this if the plan is wrong.");
       case "level-mark-repeat":

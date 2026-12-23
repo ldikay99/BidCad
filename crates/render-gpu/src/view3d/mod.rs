@@ -34,6 +34,7 @@ mod moving;
 mod near;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
+mod order;
 mod over;
 mod pages;
 mod pick;
@@ -349,6 +350,8 @@ struct NodeRec {
     visible: bool,
     /// 1 selected, 2 hovered, 4 mirrored.
     flags: u32,
+    /// How many objects it is laid over: [`order`].
+    rank: u8,
     color: [u8; 3],
     /// Where its materials begin in [`View3d::dresses`].
     dress: u32,
@@ -438,6 +441,7 @@ pub struct View3d {
     /// The picture of an image that is drawn now, and whether it is one of light.
     shot: cinema::Shot,
     light_out: bool,
+    order: order::Order,
     gpu: Option<gpu::Resources>,
     /// Another rounding of depth: the near plane times this, and whether it goes out to what shows.
     #[cfg(test)]
@@ -493,10 +497,14 @@ fn same_settings(a: &Scene, b: &Scene) -> bool {
     a.settings == other
 }
 
+/// The same meshes, by their `Arc`.
+fn same_shapes(a: &Scene, b: &Scene) -> bool {
+    a.meshes.len() == b.meshes.len() && a.meshes.iter().zip(&b.meshes).all(|(p, q)| Arc::ptr_eq(p, q))
+}
+
 /// The same objects, materials, light and shapes: they look the same.
 fn same_look(a: &Scene, b: &Scene) -> bool {
-    let shapes = a.meshes.len() == b.meshes.len() && a.meshes.iter().zip(&b.meshes).all(|(p, q)| Arc::ptr_eq(p, q));
-    shapes
+    same_shapes(a, b)
         && a.nodes == b.nodes
         && a.materials == b.materials
         && a.lights == b.lights
@@ -595,6 +603,7 @@ impl View3d {
             film: None,
             shot: cinema::Shot::default(),
             light_out: false,
+            order: order::Order::default(),
             gpu: None,
             #[cfg(test)]
             shake: (1.0, true),
@@ -706,6 +715,7 @@ impl View3d {
                 radius,
                 visible: true,
                 flags: 0,
+                rank: 0,
                 color: [200; 3],
                 dress,
                 free: detail::stands_free(n.category),
@@ -745,6 +755,7 @@ impl View3d {
             self.skies = light::Skies::default();
             self.light_gen += 1;
         }
+        let same = same_shapes(&self.scene, &scene) && self.scene.nodes == scene.nodes;
         if !same_look(&self.scene, &scene) {
             self.model_gen = self.model_gen.wrapping_add(1);
         }
@@ -752,6 +763,7 @@ impl View3d {
         self.moving = self.scene.materials.iter().any(living::moves);
         self.materials_gen += 1;
         self.casters_gen += 1;
+        self.begin_order(same);
         self.refresh();
         if !self.placed
             && let Some((lo, hi)) = self.bounds
@@ -1209,6 +1221,7 @@ impl View3d {
         self.light_out = self.film.is_some() && target.deep > 0 && self.style.lit() && self.picture.is_none();
         let light = Target { format: cinema::LIGHT, samples: target.deep, msaa: None, over: None, ..*target };
         let scene = if self.light_out { light } else { *target };
+        let ordering = self.find_order();
         let mut res = match self.gpu.take() {
             Some(r) if r.fits(&scene) => r,
             _ => gpu::Resources::new(&scene),
@@ -1217,7 +1230,7 @@ impl View3d {
         self.gpu = Some(res);
         self.textures.clear();
         self.dirty = false;
-        self.waiting = stats.waiting > 0 || adapting;
+        self.waiting = stats.waiting > 0 || adapting || ordering;
         self.drawn = Some(self.camera.clone());
         stats
     }

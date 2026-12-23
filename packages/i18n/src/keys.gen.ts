@@ -1590,6 +1590,7 @@ export const MESSAGE_KEYS = [
   "Move Material Layer",
   "Move a level's objects with it",
   "Move down",
+  "Move one of them out by a few millimetres, or cut one where the other is.",
   "Move the storey there, or dismiss this if it is meant to be so.",
   "Move the view",
   "Move up",
@@ -3228,6 +3229,7 @@ export const MESSAGE_KEYS = [
   "{chord} now runs {action}.",
   "{chord} would type at the command line: use a function key or Ctrl or Alt with it.",
   "{columns} by {rows}",
+  "{count} objects such as “{second}” have a face in the same place as “{first}”, on about {area}, and they look different.",
   "{done} of {total}",
   "{dpi} dpi",
   "{file} could not be kept in this browser; it is used until the page is closed.",
@@ -3325,6 +3327,7 @@ export const MESSAGE_KEYS = [
   "{w} × {h}, {n} samples",
   "“{level}” has neither a storey nor a roof over it on about {area}.",
   "“{level}” has no floor on about {area}, and neither a stair nor a shaft goes through there.",
+  "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.",
   "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}.",
 ] as const;
 export type MessageKey = (typeof MESSAGE_KEYS)[number];

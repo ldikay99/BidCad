@@ -6,6 +6,7 @@ mod build_shapes;
 mod build_steps;
 mod build_walls;
 mod buildings;
+mod coplanar;
 mod drawing2d_lines;
 mod drawing2d_plan;
 mod ground;

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use bidcad_geom::Vec3;
+use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::edges::{self, Corner, KEPT};
 use bidcad_scene::layer::NO_EDGE;
 use bidcad_scene::{Scene, SceneMesh, Shared};
@@ -164,14 +164,15 @@ pub struct Accel {
 }
 
 impl Accel {
-    /// `done` hears now and then which share of the work is behind.
-    pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3, done: &mut dyn FnMut(f32)) -> Accel {
+    /// `moved`: the nodes that stand elsewhere, in order. `done` hears now and then which share of the work is behind.
+    pub fn build(scene: &Scene, moved: &[(u32, Mat4)], mats: &[Mat], origin: Vec3, done: &mut dyn FnMut(f32)) -> Accel {
         let mut uses = vec![0usize; scene.meshes.len()];
-        let placed: Vec<_> = scene
-            .nodes
-            .iter()
-            .filter_map(|n| {
-                let at = placement(&n.transform, origin)?;
+        let mut moved = moved.iter().peekable();
+        let placed: Vec<_> = (0u32..)
+            .zip(&scene.nodes)
+            .filter_map(|(i, n)| {
+                let m = moved.next_if(|m| m.0 == i).map_or(&n.transform, |m| &m.1);
+                let at = placement(m, origin)?;
                 *uses.get_mut(n.mesh as usize)? += 1;
                 Some((n.mesh as usize, at))
             })

@@ -107,3 +107,56 @@ fn layers_show_and_leave_the_others_as_they_were() {
         assert!((same.0[k] - bare.0[k]).abs() <= 6, "{:?} {:?}", same.0, bare.0);
     }
 }
+
+/// The images of a pattern as the browser makes them.
+fn images(m: &Material3d, side: u32) -> Textures3d {
+    let b = bidcad_scene::pattern::bake(m, side);
+    Textures3d {
+        width: b.width,
+        height: b.height,
+        color: b.base_color,
+        roughness: b.roughness_metallic.as_chunks::<4>().0.iter().map(|c| c[1]).collect(),
+        normal: b.normal,
+        size: b.size.map(|v| v as f32),
+    }
+}
+
+#[test]
+fn an_undone_edit_gives_the_same_picture_and_only_better_images_change_it() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let grass = bidcad_scene::library::builtin("grass").unwrap();
+    let scene = || {
+        let mut s = two(Material3d::default());
+        s.settings.ground_material = "grass".into();
+        s.materials.push(grass.clone());
+        s
+    };
+    let mut view = view_of(scene(), 480.0, 360.0);
+    view.camera_mut().fit(v(0.0, 0.0, 0.0), v(4.0, 2.0, 2.0), 0.05);
+    let shoot = |view: &mut View3d| gpu.shoot(view, 1, 480, 360).0;
+    assert!(view.set_textures(2, images(&grass, 512)));
+    let best = shoot(&mut view);
+
+    let mut moved = scene();
+    moved.nodes[0].transform = at(v(0.0, 1.0, 0.0), 0.0, v(1.0, 1.0, 1.0));
+    view.set_scene(Arc::new(moved));
+    assert!(shoot(&mut view) != best, "the edit shows");
+    view.set_scene(Arc::new(scene()));
+    assert_eq!(view.pattern_uses()[0].side, 512, "its images are kept");
+    assert!(shoot(&mut view) == best, "undone, it is the same picture");
+
+    let grain = |px: &[u8]| {
+        let row = |y: usize| (20..460).map(move |x| i32::from(px[(y * 480 + x) * 4 + 1]) - i32::from(px[(y * 480 + x - 1) * 4 + 1]));
+        (320..350).flat_map(row).map(|d| f64::from(d.abs())).sum::<f64>() / (30.0 * 440.0)
+    };
+    // Over a house and its garden a pixel shows more than one point of the images: with half of their detail the
+    // grain is stronger. So the picture changes once more when the best images come, after the "loading".
+    view.camera_mut().fit(v(-8.0, -8.0, 0.0), v(8.0, 8.0, 3.0), 0.05);
+    let best = grain(&shoot(&mut view));
+    assert!(view.set_textures(2, images(&grass, 256)));
+    let fair = grain(&shoot(&mut view));
+    assert!(fair > best * 1.2, "{fair} {best}");
+}

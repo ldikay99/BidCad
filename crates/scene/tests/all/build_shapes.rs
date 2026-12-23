@@ -105,6 +105,17 @@ fn a_stair_with_a_hole_keeps_its_parts() {
 }
 
 #[test]
+fn a_stair_ends_a_little_before_the_floor_it_arrives_at() {
+    // Its last riser would be in one plane with the edge of that floor.
+    let mut d = metres();
+    put(&mut d, model(Shape3d::Stair { kind: StairKind::Straight, width: 1.0, height: 3.0, run: 4.0, steps: 16, railing: false }));
+    let s = build(&d, &BuildOptions::default());
+    check(&s);
+    let far = s.meshes.iter().flat_map(|m| m.positions.iter()).filter(|p| p[2] > 2.9).map(|p| p[1]).fold(f32::MIN, f32::max);
+    assert!((3.99..3.9995).contains(&far), "{far}");
+}
+
+#[test]
 fn meshes_with_and_without_normals() {
     let cube = MeshData3d {
         points: (0..8u8).map(|i| [f32::from(i & 1), f32::from(i >> 1 & 1), f32::from(i >> 2)]).collect(),

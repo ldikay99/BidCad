@@ -865,7 +865,7 @@ fn view3d_hostile_scenes_are_harmless() {
     for style in Style3d::ALL {
         view.set_style(style);
         let _ = (view.lists(), view.casters(super::lists::Casters::Sun), view.sun(), view.flat_faces(10));
-        assert_eq!(frame_bytes(&view, (640, 480), false, view.sun().as_ref(), true).len(), FRAME);
+        assert_eq!(frame_bytes(&view, (640, 480), false, view.sun().as_ref(), true, false).len(), FRAME);
     }
     let _ = (view.pick([10.0, 10.0]), view.pick([f64::NAN, 0.0]), view.snap([f64::NAN, 1.0], f64::NAN, SnapModes::ALL));
     let _ = view.pick_window([f64::NAN, 0.0], [1.0, 1.0], true);
@@ -972,7 +972,7 @@ fn valid(source: &str) {
     let mut layouter = naga::proc::Layouter::default();
     layouter.update(module.to_ctx()).unwrap();
     assert_eq!(layouter[frame.0].size as usize, FRAME);
-    assert_eq!(frame_bytes(&view, (800, 600), false, view.sun().as_ref(), true).len(), FRAME);
+    assert_eq!(frame_bytes(&view, (800, 600), false, view.sun().as_ref(), true, false).len(), FRAME);
 }
 
 /// Both depth mappings: near is 1, far 0, and the shader's rows agree with `project`.
@@ -981,7 +981,7 @@ fn view3d_uniform_agrees_with_the_camera() {
     for parallel in [false, true] {
         let mut view = view_of(house(), 800.0, 600.0);
         view.camera_mut().set_parallel(parallel);
-        let b = frame_bytes(&view, (800, 600), false, None, false);
+        let b = frame_bytes(&view, (800, 600), false, None, false, false);
         let f: Vec<f64> = b.as_chunks::<4>().0.iter().map(|b| f64::from(f32::from_le_bytes(*b))).collect();
         let mut last = f64::INFINITY;
         let (lo, hi) = view.bounds().unwrap();
@@ -1013,7 +1013,7 @@ fn view3d_ground_fills_the_picture_from_far_away() {
         for distance in [20.0, 60.0, 300.0] {
             let pose = Pose3d { distance, ..view.camera().pose() };
             view.camera_mut().set_pose(pose);
-            let b = frame_bytes(&view, (w as u32, h as u32), false, None, false);
+            let b = frame_bytes(&view, (w as u32, h as u32), false, None, false, false);
             let near = f64::from(f32::from_le_bytes(b.as_chunks::<4>().0[11]));
             let r = view.camera().ray_from([w / 2.0, h - 1.0], 0.0);
             let ground = r.origin + r.dir * ((view.scene().settings.ground_level - r.origin.z) / r.dir.z);

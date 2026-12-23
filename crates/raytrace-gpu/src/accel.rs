@@ -4,7 +4,7 @@
 use bidcad_geom::Vec3;
 use bidcad_scene::edges::{self, Corner};
 use bidcad_scene::layer::NO_EDGE;
-use bidcad_scene::{Scene, SceneMesh};
+use bidcad_scene::{Scene, SceneMesh, coplanar};
 
 use crate::material::Mat;
 use crate::math::{V3, Xf, placement};
@@ -111,8 +111,12 @@ impl Accel {
         let mut worn: Vec<Option<Vec<[Corner; 3]>>> = scene.meshes.iter().map(|_| None).collect();
         let wears = |m: u32| mats.get(m as usize).or(mats.first()).is_some_and(|m| m.layers.need_edges());
         let any_wears = mats.iter().any(|m| m.layers.need_edges());
-        for n in &scene.nodes {
-            let Some((to_world, to_local)) = placement(&n.transform, origin) else { continue };
+        // Of faces in one plane the same one wins as everywhere.
+        let moved = coplanar::settled(scene);
+        let mut moved = moved.iter().peekable();
+        for (i, n) in (0u32..).zip(&scene.nodes) {
+            let m = moved.next_if(|m| m.0 == i).map_or(&n.transform, |m| &m.1);
+            let Some((to_world, to_local)) = placement(m, origin) else { continue };
             let (Some(mesh), Some(slot)) = (scene.meshes.get(n.mesh as usize), of_mesh.get_mut(n.mesh as usize)) else { continue };
             let tris = slot.get_or_insert_with(|| triangles_of(mesh, mats));
             let mut all = Aabb::EMPTY;

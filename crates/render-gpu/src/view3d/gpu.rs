@@ -49,7 +49,7 @@ const GROUND_VERTEX: u64 = 12;
 /// Bytes that name an object: its number in the list of objects.
 const INSTANCE: u64 = 4;
 /// Bytes of [`Frame`] in the shader: 40 vectors.
-pub(super) const FRAME: usize = 44 * 16;
+pub(super) const FRAME: usize = 45 * 16;
 /// The ground is lost in the haze at least this far from the model, metres.
 const HAZE: f64 = 320.0;
 /// How far below the ground level the ground is drawn, so floors at that level win.
@@ -213,6 +213,8 @@ pub(super) struct Resources {
     id: u64,
     format: wgpu::TextureFormat,
     samples: u32,
+    /// Depth from -1 to 1, in steps of 2^-24.
+    webgl: bool,
     frame: wgpu::Buffer,
     /// What objects are like, the materials of their parts, and what those are like.
     objects: Table,
@@ -531,7 +533,7 @@ fn ground_shown(v: &View3d) -> bool {
 }
 
 /// The uniform the whole frame shares.
-pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: Option<&Sun>, shadows: bool) -> Vec<u8> {
+pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: Option<&Sun>, shadows: bool, webgl: bool) -> Vec<u8> {
     let c = &v.camera;
     let (pose, b, eye) = (c.pose(), c.basis(), c.eye());
     let (tx, ty) = c.half_tangents();
@@ -613,13 +615,15 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     let dpr = c.canvas().dpr as f32;
     let width = if v.options.edge_width.is_finite() { v.options.edge_width.clamp(0.25, 16.0) } else { 1.0 };
     put(&mut out, &[v.style.code(), width * dpr / 2.0, 0.002, if v.light_out { 2.0 } else { f32::from(u8::from(linear_out)) }]);
-    put(&mut out, &[v.planes.len().min(8) as f32, 2.0 * dpr, jx as f32, jy as f32]);
+    let [far_push, step] = super::order::push(webgl);
+    put(&mut out, &[v.planes.len().min(8) as f32, 2.0 * dpr, far_push, step]);
     for i in 0..8 {
         let p = v.planes.get(i).map_or([0.0; 4], |(n, d)| v4(*n, d + n.dot(v.origin)));
         put(&mut out, &p);
     }
     let [x, y, z] = bidcad_scene::layer::world(&v.scene, [v.origin.x, v.origin.y, v.origin.z]);
     put(&mut out, &[x, y, z, v.time as f32]);
+    put(&mut out, &[jx as f32, jy as f32, 0.0, 0.0]);
     out
 }
 
@@ -835,6 +839,7 @@ impl Resources {
             id: t.id,
             format: t.format,
             samples: t.samples,
+            webgl: device.adapter_info().backend == wgpu::Backend::Gl,
             frame,
             objects,
             dresses,
@@ -1333,7 +1338,7 @@ impl Resources {
         let contact = warm && lit && v.options.contact_shading;
         let filled = ground_shown(v);
         let ground_on = warm && v.bounds.is_some() && (v.options.grid || filled);
-        t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows));
+        t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows, self.webgl));
         if self.sky_gen != v.light_gen {
             let (width, height, data) = &v.light().sky;
             t.queue.write_texture(
@@ -1537,7 +1542,7 @@ fn put_object(out: &mut Vec<u8>, v: &View3d, n: &super::NodeRec) {
     }
     // Whole numbers below 2^24 are exact.
     let [r, g, b] = n.color.map(u32::from);
-    put(out, &[(r << 16 | g << 8 | b) as f32, n.flags as f32, n.dress as f32, 0.0]);
+    put(out, &[(r << 16 | g << 8 | b) as f32, n.word() as f32, n.dress as f32, 0.0]);
 }
 
 /// What every program has.

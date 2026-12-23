@@ -13,7 +13,7 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 | `model_help` | The rules, fields, examples, JSON schema and component library, by topic |
 | `model_from_plan` | The 2D floor plan of the drawing becomes a model; with `update` the model follows what changed in the plan |
 | `model_storeys` | Which plan is which storey, how high each one is and why: list, answer the questions, change, repeat, align |
-| `model_check` | What is wrong with the building; `correct` runs the commands that correct it, `dismiss` keeps one with a reason |
+| `model_check` | What is wrong with the building, and faces of two objects in one place that would flicker in other programs; `correct` runs the commands that correct it, `dismiss` keeps one with a reason |
 | `model_apply` | Makes or changes the building from one document; `dryRun` first |
 | `model_read` | The model as the same document, whole or in parts |
 | `model_list` | One line per 3D object, filtered and paged |

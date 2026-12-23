@@ -206,7 +206,7 @@ pub fn definitions() -> Vec<Value> {
             "Check the building",
             "What is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end \
              short or have no opening or headroom, floors and roofs with gaps or in each other, heights that contradict the levels on \
-             the plan, openings above their wall, two plans in one storey, shafts and pipes that end. Each finding has its place, a \
+             the plan, openings above their wall, two plans in one storey, shafts and pipes that end, faces of two objects in one place that look different. Each finding has its place, a \
              reason, and `command` when a command corrects it. correct runs those commands and looks again; dismiss keeps one from being \
              told again, with a reason, until what it comes from changes. These checks do not replace the structural calculation of an \
              engineer. Examples: {}; {\"correct\": \"all\"}; {\"correct\": [\"unsupported:2F\"]}; \
@@ -766,20 +766,26 @@ pub fn correct(run: &mut dyn FnMut(&str, Value) -> Result<Value, String>, only: 
     loop {
         let now = run("model3d.check", json!({}))?;
         let behind = |f: &Value| field(f, "kind") == "outdated";
-        let next = items(&now, "findings").iter().find(|f| {
+        let mut next = items(&now, "findings").iter().filter(|f| {
             let asked = only.is_none_or(|l| l.iter().any(|x| x == field(f, "id"))) || (behind(f) && !done.is_empty());
             asked && command(f).is_some_and(|c| behind(f) || !tried.contains(&format!("{} {c}", field(f, "id"))))
         });
-        let Some(f) = next.filter(|_| done.len() < MAX_CORRECTIONS) else { return Ok((done, now)) };
-        tried.insert(format!("{} {}", field(f, "id"), command(f).unwrap_or_default()));
-        let (id, params) = (f.pointer("/command/id").and_then(Value::as_str).unwrap_or_default(), f.pointer("/command/params").cloned());
-        let r = run(id, params.unwrap_or_else(|| json!({})));
-        let failed = r.is_err();
-        let error = r.err();
-        done.push(json!({ "finding": field(f, "id"), "message": field(f, "message"), "command": f.get("command"), "error": error }));
-        if failed && behind(f) {
-            // Without it every other correction would be of an old model.
-            return Ok((done, now));
+        // Faces in one plane are moved apart all at once: each move is right whatever the others do, and
+        // in a large scene there are hundreds.
+        let moves = |f: &Value| field(f, "kind") == "same-place" && f.pointer("/command/id").is_some_and(|c| c == "3dmove");
+        let Some(first) = next.next().filter(|_| done.len() < MAX_CORRECTIONS) else { return Ok((done, now)) };
+        let rest: Vec<&Value> = if moves(first) { next.filter(|f| moves(f)).collect() } else { Vec::new() };
+        for f in std::iter::once(first).chain(rest) {
+            tried.insert(format!("{} {}", field(f, "id"), command(f).unwrap_or_default()));
+            let (id, params) = (f.pointer("/command/id").and_then(Value::as_str).unwrap_or_default(), f.pointer("/command/params").cloned());
+            let r = run(id, params.unwrap_or_else(|| json!({})));
+            let failed = r.is_err();
+            let error = r.err();
+            done.push(json!({ "finding": field(f, "id"), "message": field(f, "message"), "command": f.get("command"), "error": error }));
+            if failed && behind(f) {
+                // Without it every other correction would be of an old model.
+                return Ok((done, now));
+            }
         }
     }
 }

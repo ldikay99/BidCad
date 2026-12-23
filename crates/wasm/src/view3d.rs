@@ -699,6 +699,11 @@ impl Host3d {
         self.prepare_walk(WALK_MS);
         // A new scene has the light of the drawing.
         self.light_tour();
+        // The step of a move comes before what is marked: that would be seen from the frame before, and
+        // stay so when the move ends. It also ends where nothing draws (no canvas).
+        if self.view.camera().moving() {
+            self.view.camera_mut().tick(now);
+        }
         self.mark_cameras(s);
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
@@ -731,9 +736,6 @@ impl Host3d {
                 waiting: d.waiting,
                 too_large: d.too_large,
             };
-        } else if self.view.camera().moving() {
-            // Nothing draws (no canvas): transitions still end.
-            self.view.camera_mut().tick(now);
         }
         // What was not drawn has changed as well.
         self.view.turn();

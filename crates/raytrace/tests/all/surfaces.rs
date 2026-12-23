@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
-use bidcad_doc::{LightKind, Material3d, Scene3d};
+use bidcad_doc::{Category3d, LightKind, Material3d, Scene3d};
 use bidcad_geom::Mat4;
-use bidcad_raytrace::{Conductor, Developer, Film, Options, Part, Renderer, Task, Tile, TileSamples, scene_from_bytes, scene_to_bytes};
+use bidcad_raytrace::{
+    Conductor, Developer, Environment, Exposure, Film, Options, Part, Renderer, Task, Tile, TileSamples, scene_from_bytes, scene_to_bytes,
+};
 use bidcad_scene::Scene;
 
 use crate::util::*;
@@ -241,4 +243,33 @@ fn remembered_light_is_the_light_there_is() {
     let off = (0..120).map(|k| (block(&picture, k % 12, k / 12) - block(&exact, k % 12, k / 12)).abs());
     let (worst, sum) = off.fold((0f64, 0.0), |(m, s), x| (m.max(x), s + x));
     assert!(worst < 12.0 && sum / 120.0 < 2.5, "{worst} {}", sum / 120.0);
+}
+
+/// A wall across a street far from the middle of a large scene, red, and a green sign in one plane with it: the
+/// pixels of the sign that show the wall, and those that show the sign.
+fn sign_in_a_wall(category: Category3d) -> (usize, usize) {
+    let mut b = Build::dark();
+    let (red, green) = (b.paint([0.8, 0.02, 0.02], 1.0), b.paint([0.02, 0.8, 0.02], 1.0));
+    let (s, c) = 0.52f64.sin_cos();
+    let mut at = shift(612.0, -431.0, 0.0);
+    (at.m[0][0], at.m[0][1], at.m[1][0], at.m[1][1]) = (c, -s, s, c);
+    let (wall, sign) = (b.mesh(cuboid(v(-6.0, 0.0, 0.0), v(7.0, 0.3, 9.0)), red), b.mesh(cuboid(v(-2.0, 0.0, 2.0), v(3.1, 0.2, 5.3)), green));
+    b.place(sign, at);
+    b.scene.nodes.last_mut().unwrap().category = category;
+    b.place(wall, at);
+    let far = b.mesh(square(1.0), red);
+    b.place(far, shift(-900.0, 700.0, 0.0));
+    let camera = bidcad_raytrace::look_at("c", at.apply(v(2.5, -9.0, 1.7)), at.apply(v(0.5, 0.0, 3.6)), 0.25);
+    let o = Options { environment: Environment::Uniform([1.0; 3]), denoise: false, exposure: Exposure::Fixed, ..options(camera, 160, 2) };
+    let i = bidcad_raytrace::render(Arc::new(b.scene), o, &|_| true).unwrap();
+    let count = |k: usize| i.rgba.as_chunks::<4>().0.iter().filter(|p| p[k] > p[1 - k].saturating_add(30)).count();
+    (count(0), count(1))
+}
+
+#[test]
+fn of_two_faces_in_one_plane_the_same_one_always_shows() {
+    let (wall, sign) = sign_in_a_wall(Category3d::Decoration);
+    // Plants are not looked at: so it was for everything.
+    println!("a sign in the plane of a wall: {wall} pixels of the wall in it, {} without an order", sign_in_a_wall(Category3d::Vegetation).0);
+    assert_eq!((wall, sign), (0, 160 * 160));
 }

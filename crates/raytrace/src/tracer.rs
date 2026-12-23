@@ -276,7 +276,7 @@ impl World {
         for m in &mut mats {
             m.emission = m.emission * lamps;
         }
-        let accel = made.unwrap_or_else(|| Accel::build(scene, &mats, origin, done));
+        let accel = made.unwrap_or_else(|| Accel::build(scene, &bidcad_scene::coplanar::settled(scene), &mats, origin, done));
         mats.push(Mat::new(&bidcad_scene::ground::material(scene), scene.time));
         let ground = Ground::new(scene, origin, mats.len() as u32 - 1);
         let lights = Lights::new(scene, &accel, &mats, origin, sun, lamps);
