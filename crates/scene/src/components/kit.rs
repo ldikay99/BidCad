@@ -246,6 +246,23 @@ impl Kit {
         self.frame = before;
     }
 
+    /// Shapes added by `shapes` are drawn at rest and carried to where `f` puts their points, before
+    /// the frame applies.
+    pub fn moved(&mut self, f: &dyn Fn(Vec3) -> Vec3, shapes: impl FnOnce(&mut Kit)) {
+        let known: Vec<[usize; 2]> = self.parts.iter().map(|p| [p.mesh.points.len(), p.mesh.tris.len()]).collect();
+        let frame = std::mem::replace(&mut self.frame, Mat4::IDENTITY);
+        shapes(self);
+        self.frame = frame;
+        let [x, y, z] = std::array::from_fn(|c| v(frame.m[0][c], frame.m[1][c], frame.m[2][c]));
+        for (i, p) in self.parts.iter_mut().enumerate() {
+            let [points, tris] = known.get(i).copied().unwrap_or_default();
+            p.mesh.points.iter_mut().skip(points).for_each(|p| *p = frame.apply(f(*p)));
+            if x.cross(y).dot(z) < 0.0 {
+                p.mesh.tris.iter_mut().skip(tris).for_each(|t| t.swap(1, 2));
+            }
+        }
+    }
+
     /// Triangles as they are, in the current frame. `solid`: closed, to be turned the right way
     /// round if needed.
     pub fn add(&mut self, points: &[Vec3], tris: impl Iterator<Item = [u32; 3]>, solid: bool) {

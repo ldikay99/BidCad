@@ -19,6 +19,12 @@
 //!   from their middle;
 //! - the pool lies below z = 0 with its coping 4 cm above; the ground needs an opening there.
 //!
+//! `person.sitting` has the place of the chair it sits on: put both at the same point, facing the
+//! same way (the seat is 0.45 m high, the feet stand on z = 0). `h` of a person is its height as it
+//! stands, walks or sits. The arm of `signal.traffic` reaches from its mast at -X towards +X, with
+//! `mirror` = 1 the other way; its lights face +Y, as do those of `signal.pedestrian`. The arm of a
+//! street lamp reaches towards +Y. The doors of `bus.city` are at its right as it drives, at +X.
+//!
 //! A kitchen island is worked at from its front, with an overhang for stools at its back. The
 //! chaise of a corner sofa is on the -X side, with `mirror` = 1 on the +X side.
 //!
@@ -26,7 +32,7 @@
 //! `set.outdoor` and `table.meeting` (`seats` of them, all facing the table) stand outside it by up
 //! to 65 cm, and what stands on
 //! an object (pillows, the lamp of a nightstand, a television, taps, the mirror of a vanity), come
-//! on top of it, as do the mirrors of a car, and the chaise of a corner sofa is as long as its own parameter says. Lengths may
+//! on top of it, as do the mirrors of a car, what a person carries, and the chaise of a corner sofa is as long as its own parameter says. Lengths may
 //! go from a quarter of the default to six times it.
 
 mod bathroom;
@@ -41,12 +47,16 @@ mod lamps;
 mod living;
 mod outdoor;
 mod people;
+mod rig;
 mod services;
+mod street;
 mod study;
 #[cfg(test)]
 mod tests;
 mod vegetation;
 mod vehicles;
+
+use std::collections::BTreeMap;
 
 use bidcad_doc::Category3d;
 
@@ -55,7 +65,8 @@ pub use build::{Built, BuiltLight, BuiltPart, build};
 /// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
 /// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are
 /// lengths in metres; the others are counts, watts of light, how white it is (0
-/// warm, 1 neutral), seeds, or 1 for yes (`sink`, `mirror`).
+/// warm, 1 neutral), seeds, choices ([`Component::choices`]), or 1 for yes (`sink`, `mirror`,
+/// `coat`, `lights`).
 pub type Param = (&'static str, f64);
 
 /// One entry of the catalogue.
@@ -73,6 +84,23 @@ impl Component {
     pub fn is_length(param: &str) -> bool {
         matches!(param, "w" | "d" | "h" | "chaise" | "sink_x" | "mirror_h")
     }
+    /// The words for the values 0, 1, 2... of a parameter that is a choice; none for any other.
+    pub fn choices(&self, param: &str) -> &'static [&'static str] {
+        match param {
+            "build" => &["average", "slim", "broad"],
+            "hair" => &["short", "long", "tied", "cap"],
+            "bag" => &["none", "backpack", "handbag"],
+            "step" => &["heel down", "passing", "pushing off"],
+            "light" if self.id == "signal.pedestrian" => &["off", "stop", "walk"],
+            "light" => &["off", "red", "amber", "green"],
+            "coat" | "lights" | "mirror" | "sink" => &["no", "yes"],
+            _ => &[],
+        }
+    }
+    /// The value of a word for a parameter that is a choice.
+    pub fn choice(&self, param: &str, word: &str) -> Option<f64> {
+        self.choices(param).iter().position(|w| w.eq_ignore_ascii_case(word.trim())).map(|i| i as f64)
+    }
     /// The listed default of a parameter.
     pub fn default(&self, param: &str) -> Option<f64> {
         self.params.iter().find(|(n, _)| *n == param).map(|(_, v)| *v)
@@ -87,6 +115,18 @@ pub fn catalogue() -> &'static [Component] {
 /// The component with this id.
 pub fn find(id: &str) -> Option<&'static Component> {
     CATALOGUE.iter().find(|c| c.id == id)
+}
+
+/// What `person.sitting` is made for, in metres: the height of the seat, and its depth from the
+/// person's own back line to where the knees bend. A `chair.dining` in the same place fits it.
+pub const SITS: (f64, f64) = (0.45, 0.55);
+
+/// How high one sits on a component, in metres over where it stands; `None` if it has no seat.
+/// `params` are in metres.
+pub fn seat(id: &str, params: &BTreeMap<String, f64>) -> Option<f64> {
+    let made = build(id, params).ok()?;
+    let seat = made.parts.iter().find(|p| p.name == "seat")?;
+    seat.mesh.points.iter().map(|p| p.z).max_by(f64::total_cmp)
 }
 
 const fn c(id: &'static str, name: &'static str, category: Category3d, group: &'static str, params: &'static [Param]) -> Component {
@@ -183,6 +223,7 @@ static CATALOGUE: &[Component] = &[
     c("lamp.linear", "Linear light", Category3d::Lighting, "lamps", &[("w", 1.2), ("d", 0.08), ("h", 0.06), ("power", 10.0), ("white", 1.0)]),
     c("lamp.ceiling", "Ceiling lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 0.4), ("h", 0.1), ("power", 10.0), ("white", 0.0)]),
     c("lamp.street", "Street lamp", Category3d::Lighting, "lamps", &[("w", 0.4), ("d", 1.2), ("h", 5.0), ("power", 20.0), ("white", 1.0)]),
+    c("lamp.street.tall", "Tall street lamp", Category3d::Lighting, "lamps", &[("w", 0.36), ("d", 2.6), ("h", 9.0), ("power", 60.0), ("white", 1.0)]),
     // Decoration
     c("rug", "Rug", Category3d::Decoration, "decoration", &[("w", 2.0), ("d", 3.0), ("h", 0.015)]),
     c("curtain", "Curtains", Category3d::Decoration, "decoration", &[("w", 2.4), ("d", 0.12), ("h", 2.5)]),
@@ -210,7 +251,25 @@ static CATALOGUE: &[Component] = &[
     c("shrub", "Shrub", Category3d::Vegetation, "vegetation", &[("w", 0.9), ("d", 0.9), ("h", 0.9), ("seed", 1.0)]),
     c("hedge", "Hedge", Category3d::Vegetation, "vegetation", &[("w", 3.0), ("d", 0.6), ("h", 1.4), ("seed", 1.0)]),
     c("grass.tuft", "Ornamental grass", Category3d::Vegetation, "vegetation", &[("w", 0.6), ("d", 0.6), ("h", 0.7), ("seed", 1.0)]),
-    c("car", "Car", Category3d::Vehicle, "vehicles", &[("w", 1.85), ("d", 4.6), ("h", 1.5)]),
+    c("car", "Car", Category3d::Vehicle, "vehicles", &[("w", 1.85), ("d", 4.6), ("h", 1.5), ("lights", 0.0)]),
+    c("car.taxi", "Taxi", Category3d::Vehicle, "vehicles", &[("w", 1.85), ("d", 4.75), ("h", 1.62), ("lights", 0.0)]),
+    c("car.van", "Delivery van", Category3d::Vehicle, "vehicles", &[("w", 2.0), ("d", 5.4), ("h", 2.4), ("lights", 0.0)]),
+    c("bus.city", "City bus", Category3d::Vehicle, "vehicles", &[("w", 2.55), ("d", 12.0), ("h", 3.1), ("lights", 0.0)]),
     c("bicycle", "Bicycle", Category3d::Vehicle, "vehicles", &[("w", 0.6), ("d", 1.75), ("h", 1.05)]),
-    c("person", "Person, standing", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.35), ("h", 1.72)]),
+    // Street
+    c("signal.traffic", "Traffic signal", Category3d::Site, "street", &[("w", 5.5), ("d", 0.6), ("h", 6.0), ("light", 1.0), ("mirror", 0.0)]),
+    c("signal.pedestrian", "Pedestrian signal", Category3d::Site, "street", &[("w", 0.45), ("d", 0.42), ("h", 2.9), ("light", 1.0)]),
+    c("hydrant", "Fire hydrant", Category3d::Site, "street", &[("w", 0.42), ("d", 0.38), ("h", 0.78)]),
+    c("flagpole", "Flagpole with flag", Category3d::Site, "street", &[("w", 2.4), ("d", 0.4), ("h", 9.0), ("seed", 1.0)]),
+    c("food.cart", "Food cart", Category3d::Furniture, "street", &[("w", 1.9), ("d", 1.5), ("h", 2.3)]),
+    c("bench.street", "Street bench", Category3d::Furniture, "street", &[("w", 1.8), ("d", 0.62), ("h", 0.85)]),
+    c("kiosk", "Newspaper kiosk", Category3d::Structure, "street", &[("w", 2.8), ("d", 2.2), ("h", 2.8), ("lights", 0.0)]),
+    c("barrier", "Crowd barrier", Category3d::Site, "street", &[("w", 2.3), ("d", 0.55), ("h", 1.1)]),
+    c("bollard", "Bollard", Category3d::Site, "street", &[("w", 0.2), ("d", 0.2), ("h", 0.95)]),
+    c("person", "Person, standing", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.35), ("h", 1.72), ("build", 0.0), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
+    c("person.walking", "Person, walking", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.9), ("h", 1.7), ("step", 0.0), ("build", 0.0), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
+    c("person.sitting", "Person, sitting", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.85), ("h", 1.33), ("build", 0.0), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
+    c("person.phone", "Person with a telephone", Category3d::Generic, "people", &[("w", 0.5), ("d", 0.5), ("h", 1.71), ("build", 0.0), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
+    c("person.talking", "Person, talking", Category3d::Generic, "people", &[("w", 0.6), ("d", 0.57), ("h", 1.71), ("build", 0.0), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
+    c("person.child", "Child, standing", Category3d::Generic, "people", &[("w", 0.36), ("d", 0.25), ("h", 1.2), ("hair", 0.0), ("coat", 0.0), ("bag", 0.0), ("mirror", 0.0)]),
 ];

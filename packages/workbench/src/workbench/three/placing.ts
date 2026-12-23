@@ -47,16 +47,18 @@ export async function clickAt(session: EngineSession, x: number, y: number): Pro
 
 /**
  * Starts the `component` command with the component chosen: the engine then shows it under the pointer
- * and places it where the person clicks (or at `at`, for a drop). A size the person edited is applied to
- * what was placed, as the command's prompts have no size options.
+ * and places it where the person clicks (or at `at`, for a drop). A size or an option the person edited
+ * is applied to what was placed, as the command's prompts do not ask for them.
  */
 export async function placeComponent(
   session: EngineSession,
   id: string,
   size: Size | null,
+  options: Readonly<Record<string, number>> = {},
   at?: { x: number; y: number },
 ): Promise<void> {
-  const before = size === null ? [] : await componentHandles(session);
+  const edited = size !== null || Object.keys(options).length > 0;
+  const before = edited ? await componentHandles(session) : [];
   // Both at once, and not after what the palettes are still reading: clicks in the drawing do not wait for
   // that either, and one made right away must find the command with what it places.
   await Promise.all([
@@ -64,10 +66,11 @@ export async function placeComponent(
     session.call("cmd.line", { text: id }),
   ]);
   if (at !== undefined) await clickAt(session, at.x, at.y);
-  if (size === null) return;
+  if (!edited) return;
   await commandEnded(session);
   const placed = (await componentHandles(session)).filter((h) => !before.includes(h));
   if (placed.length === 0) return;
-  const patch: JsonValue = { shape: { params: { w: size.width, d: size.depth, h: size.height } } };
+  const sides = size === null ? {} : { w: size.width, d: size.depth, h: size.height };
+  const patch: JsonValue = { shape: { params: { ...sides, ...options } } };
   await session.runCommand("model3d.set", { handles: placed, patch });
 }

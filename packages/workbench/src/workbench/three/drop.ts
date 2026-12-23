@@ -46,7 +46,7 @@ export function acceptDrops(anchor: HTMLElement, session: EngineSession): () => 
     const component = e.dataTransfer.getData(COMPONENT_DRAG);
     const material = e.dataTransfer.getData(MATERIAL_DRAG);
     const done = component
-      ? placeComponent(session, component, null, { x, y })
+      ? placeComponent(session, component, null, {}, { x, y })
       : assignAt(session, material, x, y);
     done.catch((error: unknown) => pushHistory(session.store, [{ text: errorText(error), kind: "error" }]));
   };

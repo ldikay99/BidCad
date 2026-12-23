@@ -2,6 +2,7 @@
 
 use bidcad_doc::{Category3d, Model3d, Shape3d};
 use bidcad_geom::{Bounds2, Polyline, Vec2, Vec3};
+use bidcad_scene::components::SITS;
 use serde_json::Value;
 
 use super::super::wallpath::{WallPath, faces};
@@ -33,7 +34,17 @@ impl Site<'_> {
                         if names.is_empty() { "It only has `width`, `depth` and `height`.".into() } else { format!("It has {}.", names.join(", ")) };
                     return Err(fault(&format!("params.{k}"), format!("\"{}\" has no number `{k}`.", c.id), how));
                 }
-                params.extend(v.as_f64().map(|v| (k.clone(), v)));
+                if v.is_null() {
+                    continue;
+                }
+                let v = catalogue::param_value(c, k, v).map_err(|what| {
+                    fault(
+                        &format!("params.{k}"),
+                        format!("`{k}` must be {what}."),
+                        format!("model3d.components {{\"search\": \"{}\"}} shows its options.", c.id),
+                    )
+                })?;
+                params.insert(k.clone(), v);
             }
         }
         for (key, short) in [("width", "w"), ("depth", "d"), ("height", "h")] {
@@ -52,8 +63,11 @@ impl Site<'_> {
         let z = |at: Vec2| {
             floor + above.unwrap_or_else(|| building::usual_height(c.id).map_or_else(|| self.ceiling_over(at, level, floor), |v| self.u(v)))
         };
+        let sits = c.id == "person.sitting";
         if let Some(t) = text(e, "around") {
-            let spots = self.around(e, t, size)?;
+            // Who sits has the place of the chair.
+            let chair = if sits { Vec3::new(size.x, self.u(SITS.1), size.z) } else { size };
+            let spots = self.around(e, t, chair)?;
             return Ok(spots
                 .into_iter()
                 .enumerate()
@@ -69,6 +83,10 @@ impl Site<'_> {
         }
         if let Some(base) = text(e, "on") {
             let (_, b) = (self.find)(base).ok_or_else(|| self.missing("on", base))?;
+            if sits {
+                let (at, z, facing) = self.seated(e, &b)?;
+                return Ok(vec![(None, stand(at, z + above.unwrap_or(0.0), facing))]);
+            }
             let (lo, hi) = plan::box_of(&b);
             let facing = self.facing(e, (lo.xy() + hi.xy()) * 0.5)?.unwrap_or(xf::heading(&b.placement).to_degrees() + 90.0);
             let dir = Vec2::from_angle(facing.to_radians());
@@ -99,6 +117,35 @@ impl Site<'_> {
             None => self.nearest_face(at, floor, self.u(0.4)).map_or(90.0, |(_, f)| f),
         };
         Ok(vec![(None, stand(at, z(at), facing))])
+    }
+
+    /// Where someone sits on an object: the middle of their back line, the height of their feet and
+    /// the way they look. On a seat of the library the knees bend at its front edge, `at` tells
+    /// where along a wide one; on anything else they sit on its top.
+    fn seated(&self, e: &Entry, base: &Model3d) -> Made<(Vec2, f64, f64)> {
+        let ahead = xf::heading(&base.placement).to_degrees() + 90.0;
+        let (high, deep) = (self.u(SITS.0), self.u(SITS.1));
+        // From the back line to the middle of the hips, around which they turn.
+        let hips = self.u(0.24);
+        if let (Some(seat), Shape3d::Component { id, params }) = (catalogue::seat(base, self.st.per_metre), &base.shape) {
+            let size = catalogue::component_size(id, params);
+            let along = point(e, "at").or_else(|| point(e, "center")).and_then(|p| Some(xf::inverse(&base.placement)?.apply(p.to3(0.0)).x));
+            let room = (size.x / 2.0 - self.u(0.25)).max(0.0);
+            let y = (size.y - deep).max(self.u(-0.15)) + hips;
+            let q = base.placement.apply(Vec3::new(along.unwrap_or(0.0).clamp(-room, room), y, 0.0));
+            let facing = self.facing(e, q.xy())?.unwrap_or(ahead);
+            // Cushions give way, and nobody's feet hang from a chair.
+            let lift = if (seat - high).abs() < self.u(0.1) { 0.0 } else { seat - high };
+            return Ok((q.xy() - Vec2::from_angle(facing.to_radians()) * hips, q.z + lift, facing));
+        }
+        let (lo, hi) = plan::box_of(base);
+        let middle = (lo.xy() + hi.xy()) * 0.5;
+        let given = point(e, "at").or_else(|| point(e, "center"));
+        let facing = self.facing(e, given.unwrap_or(middle))?.unwrap_or(ahead);
+        let dir = Vec2::from_angle(facing.to_radians());
+        let half = (hi.xy() - lo.xy()) * 0.5;
+        let front = half.x * dir.x.abs() + half.y * dir.y.abs();
+        Ok((given.unwrap_or(middle + dir * (front - deep)), hi.z - high, facing))
     }
 
     pub(super) fn missing(&self, field: &str, id: &str) -> Fault {

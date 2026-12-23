@@ -269,7 +269,7 @@ pub static FOOTINGS: Kind = Kind {
 pub static FURNITURE: Kind = Kind {
     list: "furniture",
     one: "piece of furniture",
-    about: "Anything of the component library: furniture, bathroom and kitchen fittings, appliances, lamps, plants, cars",
+    about: "Anything of the component library: furniture, bathroom and kitchen fittings, appliances, lamps, plants, vehicles, street furniture, people",
     common: true,
     fields: &[
         f("component", F::Text, "Id in the library (model3d.components lists them): \"sofa\", \"chair.dining\""),
@@ -281,13 +281,13 @@ pub static FURNITURE: Kind = Kind {
         f("room", F::Text, "With `wall`: id of the room it stands in, to choose the side"),
         f("around", F::Text, "Or: `count` of them around this table (id), facing it. They get the ids <id>.1, <id>.2 ..."),
         f("count", F::Count(200), "With `around`: how many; 4 when left out"),
-        f("on", F::Text, "Or: on top of this piece (id), in its middle unless `at` says where"),
+        f("on", F::Text, "Or: on top of this piece (id), in its middle unless `at` says where; person.sitting sits down on it"),
         f("gap", F::Len, "With `wall` or `around`: the space left; 0 to a wall, 0.05 m to a table when left out"),
         f("facing", F::Facing, "Where its front looks; away from the wall when it is near one and this is left out"),
         f("width", F::Size, "Size along its back"),
         f("depth", F::Size, "Size from back to front"),
         f("height", F::Size, "Height"),
-        f("params", F::Numbers, "Other numbers of the component: {\"seats\": 6}"),
+        f("params", F::Numbers, "Other options of the component, numbers or the words of a choice: {\"seats\": 6}, {\"hair\": \"long\"}"),
     ],
 };
 pub static SERVICES: Kind = Kind {
@@ -556,6 +556,9 @@ impl Reader<'_> {
                         Value::Null => Value::Null,
                         _ if numbers && Component::is_length(key) && unit.read(x).is_some() => json!(unit.read(x)),
                         Value::Number(n) if numbers => json!(n.as_f64()),
+                        // The word of a choice: the component tells what it stands for.
+                        Value::String(t) if numbers && t.len() < 40 => json!(t),
+                        Value::Bool(b) if numbers => json!(f64::from(u8::from(*b))),
                         _ if numbers => {
                             self.say(&join(at, key), format!("`{key}` must be a number."), "For example 6.");
                             return None;
@@ -793,7 +796,7 @@ pub fn schema(k: &Kind) -> Value {
             F::Holes => json!({ "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "array", "items": point }] } }),
             F::Choice(names) => json!({ "enum": names }),
             F::Texts => json!({ "type": "object", "additionalProperties": { "type": "string" } }),
-            F::Numbers => json!({ "type": "object", "additionalProperties": { "type": "number" } }),
+            F::Numbers => json!({ "type": "object", "additionalProperties": { "type": ["number", "string"] } }),
             F::List(kind) => json!({ "type": "array", "items": schema(kind) }),
             F::Part(kind) => json!({ "anyOf": [{ "type": "boolean" }, { "type": "string" }, schema(kind)] }),
         };

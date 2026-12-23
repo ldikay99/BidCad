@@ -7,7 +7,9 @@ use bidcad_geom::Mat4;
 use bidcad_mesh::TriMesh;
 
 use super::kit::{Kit, Span};
-use super::{Component, bathroom, bedroom, decoration, dining, kitchen, lamps, living, outdoor, people, services, study, vegetation, vehicles};
+use super::{
+    Component, bathroom, bedroom, decoration, dining, kitchen, lamps, living, outdoor, people, services, street, study, vegetation, vehicles,
+};
 
 /// One part of a component: everything in it has the same name and material.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +63,11 @@ impl Args {
         self.get(name).clamp(0.0, 1000.0) as usize
     }
 
+    /// The same options with other sizes.
+    pub fn sized(&self, w: f64, d: f64, h: f64) -> Args {
+        Args { w, d, h, others: self.others.clone() }
+    }
+
     pub fn read(c: &Component, params: &BTreeMap<String, f64>) -> Result<Args, String> {
         if let Some(name) = params.keys().find(|k| c.default(k).is_none()) {
             let known: Vec<&str> = c.params.iter().map(|(n, _)| *n).collect();
@@ -109,8 +116,13 @@ fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Res
         "seed" => ("seed", -1e12, 1e12, ""),
         "seats" => ("number of seats", 0.0, 40.0, ""),
         "basins" => ("number of basins", 0.0, 6.0, ""),
-        _ => (name, 0.0, 1.0, ""),
+        _ => (name, 0.0, c.choices(name).len().max(2) as f64 - 1.0, ""),
     };
+    let words = c.choices(name);
+    if !words.is_empty() && !(value.fract() == 0.0 && (low..=high).contains(&value)) {
+        let list: Vec<String> = words.iter().enumerate().map(|(i, w)| format!("{i} ({w})")).collect();
+        return Err(format!("{}: {what} is one of {}, not {value}.", c.name, list.join(", ")));
+    }
     let round = |x: f64| (x * 1e4).round() / 1e4;
     if !(low..=high).contains(&value) {
         return Err(format!("{}: the {what} must be between {} and {}{unit}, not {value}.", c.name, round(low), round(high)));
@@ -130,6 +142,8 @@ fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Res
 /// - what stands on an object or belongs above it is not part of `h`: headboard and pillows of a
 ///   bed, the lamp of a nightstand, the television, taps, the mirror of a vanity;
 /// - the mirrors of a car stand out at its sides;
+/// - `w`, `d` and `h` of a person are those of the usual build without a bag: a broad one, a
+///   coat and a handbag take more room at the sides, a backpack and long hair at the back;
 /// - the chaise of a corner sofa reaches as far as its own length;
 /// - `w`, `d` and `h` of a table with chairs are those of the table.
 pub(super) fn space(id: &str, a: &Args) -> [Span; 3] {
@@ -139,7 +153,17 @@ pub(super) fn space(id: &str, a: &Args) -> [Span; 3] {
         "lamp.downlight" | "lamp.pendant" | "lamp.chandelier" | "lamp.linear" | "lamp.ceiling" => [x, y, [-a.h, 0.0]],
         "diffuser.supply" | "grille.return" | "fan.exhaust" | "smoke.alarm" => [x, y, [-a.h, 0.0]],
         "pool" => [x, y, [-a.h, 0.04]],
-        "car" => [x.map(|x| x * 1.12), y, z],
+        "car" | "car.taxi" => [x.map(|x| x * 1.12), y, z],
+        "car.van" | "bus.city" => [x.map(|x| x * 1.16), y, z],
+        _ if id.starts_with("person") => {
+            let wide = if a.count("build") == 2 || a.count("coat") + a.count("bag") > 0 { 1.3 } else { 1.0 };
+            let behind = match (a.count("bag"), a.count("hair")) {
+                (1, _) => 0.5,
+                (_, 1 | 2) => 0.1,
+                _ => 0.0,
+            };
+            [x.map(|x| x * wide), [-a.d * behind, a.d], z]
+        }
         "sofa.corner" => [x, [0.0, a.d.max(a.get("chaise"))], z],
         "kitchen.sink" => [x, y, [-a.h, 0.4]],
         "cooktop.gas" => [x, y, [-a.h * 0.25, a.h * 0.75]],
@@ -172,6 +196,7 @@ pub(super) fn draft(c: &Component, a: &Args) -> Kit {
         "outdoor" => outdoor::make,
         "vegetation" => vegetation::make,
         "vehicles" => vehicles::make,
+        "street" => street::make,
         _ => people::make,
     };
     group(c.id, a, &mut k);

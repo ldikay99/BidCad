@@ -53,6 +53,7 @@ pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
                 k.bulb(v(0.0, cy, -h * 0.72), (h * 0.2).min(r * 0.4), glow.power, glow.color());
             }
         }
+        "lamp.street.tall" => tall_street_lamp(k, w, d, h, glow),
         _ => street_lamp(k, w, d, h, glow),
     }
 }
@@ -198,4 +199,32 @@ fn street_lamp(k: &mut Kit, w: f64, d: f64, h: f64, glow: Glow) {
     if glow.power > 0.0 {
         k.spot(v(0.0, d - head * 0.47, z - 0.012), hw * 0.4, 130.0, glow.power, glow.color());
     }
+}
+
+/// Tall mast whose upper part bends over the road in one curve, with a head that follows it.
+fn tall_street_lamp(k: &mut Kit, w: f64, d: f64, h: f64, glow: Glow) {
+    let r = 0.1f64.min(w * 0.24).min(d * 0.06);
+    let y = r * 2.0;
+    k.mat("body", "galvanized");
+    k.lathe(0.0, y, &[(r * 2.0, 0.0), (r * 2.0, h * 0.003), (r * 1.3, h * 0.008), (r * 1.25, h * 0.12), (r, h * 0.13)], 20);
+    // A quarter of an ellipse from the mast to a little before the head.
+    let long = (d * 0.36).min(h * 0.12);
+    let (bend, end, top) = (h * 0.72, d - long * 0.9, h - long * 0.31);
+    let (tilt, steps) = (76.0f64, 14);
+    let arc = (0..=steps).map(|i| {
+        let (s, c) = (tilt * f64::from(i) / f64::from(steps)).to_radians().sin_cos();
+        let q = tilt.to_radians();
+        (v(0.0, y + (end - y) * (1.0 - c) / (1.0 - q.cos()), bend + (top - bend) * s / q.sin()), r * (0.72 - 0.3 * f64::from(i) / f64::from(steps)))
+    });
+    k.limb(&std::iter::once((v(0.0, y, h * 0.12), r)).chain(arc).collect::<Vec<_>>(), 14, 1.0);
+    let hw = w * 0.5;
+    k.at(&[tr(0.0, end, top), rx(90.0 - tilt)], |k| {
+        let t = long * 0.09;
+        k.slab([-hw, hw], [-long * 0.12, long * 0.9], [-t * 0.8, t], hw * 0.8, t * 0.5, 6, 2);
+        k.mat("bulb", glow.material());
+        k.slab([-hw * 0.72, hw * 0.72], [long * 0.12, long * 0.8], [-t * 0.95, -t * 0.7], hw * 0.5, t * 0.05, 4, 1);
+        if glow.power > 0.0 {
+            k.at(&[tr(0.0, long * 0.46, -t * 1.05), rx(tilt - 90.0)], |k| k.spot(v(0.0, 0.0, 0.0), hw * 0.4, 135.0, glow.power, glow.color()));
+        }
+    });
 }

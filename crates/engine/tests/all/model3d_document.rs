@@ -227,6 +227,95 @@ fn chairs_follow_their_table() {
     assert_eq!(r.models().len(), 4 + 2 + 1 + 2);
 }
 
+/// Position (metres), turn (degrees) and parameters of the object with this name in the document.
+fn seat_of(r: &Rig, id: &str) -> ([f64; 3], f64, std::collections::BTreeMap<String, f64>) {
+    let (_, m) = r.models().into_iter().find(|(_, m)| m.info.get("id").is_some_and(|i| i == id)).unwrap_or_else(|| panic!("no {id}"));
+    let (o, x) = (m.origin(), m.placement.apply(bidcad_geom::Vec3::new(1.0, 0.0, 0.0)) - m.origin());
+    let Shape3d::Component { params, .. } = &m.shape else { panic!("{id} is not a component") };
+    let round = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
+    let u = r.0.doc().unwrap();
+    let k = bidcad_scene::metres_per_unit(u);
+    ([round(o.x * k), round(o.y * k), round(o.z * k)], round(x.y.atan2(x.x).to_degrees()), params.clone())
+}
+
+#[test]
+fn people_sit_down_on_seats_and_around_tables() {
+    let mut r = Rig::new();
+    r.good(room());
+    let v = r.good(json!({ "units": "m", "furniture": [
+        { "id": "chair", "component": "chair.dining", "at": [0.6, 0.6], "facing": "east" },
+        { "id": "bench", "component": "bench.street", "at": [3, 0.5], "facing": "north" },
+        { "id": "stool", "component": "stool.bar", "at": [4.5, 1], "facing": "north" },
+        { "id": "a", "component": "person.sitting", "on": "chair" },
+        { "id": "b", "component": "person.sitting", "on": "bench", "at": [3.4, 0.7] },
+        { "id": "c", "component": "person.sitting", "on": "stool" },
+        { "id": "t", "component": "table.dining", "center": [2.6, 2.6], "facing": "east" },
+        { "id": "seats", "component": "chair.dining", "around": "t", "count": 4 },
+        { "id": "guests", "component": "person.sitting", "around": "t", "count": 4, "params": { "bag": "handbag" } },
+    ] }));
+    assert_eq!(v["advice"], json!([]), "{v:#}");
+    // On a chair the person has its place; on a bench where asked, with the knees at its edge.
+    let (at, turn, _) = seat_of(&r, "a");
+    assert_eq!((at, turn), ([0.6, 0.6, 0.0], -90.0));
+    let (at, turn, _) = seat_of(&r, "b");
+    assert_eq!((at, turn), ([3.4, 0.57, 0.0], 0.0));
+    // A bar stool lifts them.
+    let (at, ..) = seat_of(&r, "c");
+    assert!(at[2] > 0.1 && at[2] < 0.5 && (at[0] - 4.5).abs() < 1e-3, "{at:?}");
+    for i in 1..=4 {
+        let (chair, guest) = (seat_of(&r, &format!("seats.{i}")), seat_of(&r, &format!("guests.{i}")));
+        assert_eq!((chair.0, chair.1), (guest.0, guest.1));
+        assert_eq!(guest.2["bag"], 2.0);
+    }
+    // On something that is not a seat: on its top, at the edge they face.
+    r.good(json!({ "units": "m",
+        "slabs": [{ "id": "step", "outline": [[1, 3], [2, 3], [2, 3.8], [1, 3.8]], "thickness": 0.5, "above": 0.5 }],
+        "furniture": [{ "id": "d", "component": "person.sitting", "on": "step", "facing": "south" }] }));
+    let (at, turn, _) = seat_of(&r, "d");
+    assert_eq!((at, turn.abs()), ([1.5, 3.55, 0.05], 180.0));
+    // The guests are one entry again, and the same document changes nothing.
+    let d = r.read_doc();
+    let guests = d["furniture"].as_array().unwrap().iter().find(|f| f["id"] == "guests").unwrap();
+    assert_eq!((&guests["around"], &guests["count"]), (&json!("t"), &json!(4)), "{guests}");
+    let v = r.good(d);
+    assert_eq!((v["added"].as_u64(), v["updated"].as_u64()), (Some(0), Some(0)), "{v:#}");
+}
+
+#[test]
+fn options_of_components_take_words_and_say_which() {
+    let mut r = Rig::new();
+    r.good(json!({ "units": "m", "furniture": [
+        { "id": "p", "component": "person.walking", "at": [0, 0], "facing": 90, "params": { "step": "Passing", "hair": "long", "coat": true, "bag": 1 } },
+        { "id": "s", "component": "signal.traffic", "at": [5, 0], "facing": 90, "params": { "light": "amber" } },
+    ] }));
+    let p = seat_of(&r, "p").2;
+    assert_eq!((p["step"], p["hair"], p["coat"], p["bag"], p["build"]), (1.0, 1.0, 1.0, 1.0, 0.0));
+    assert_eq!(seat_of(&r, "s").2["light"], 2.0);
+    // One option changes, the others stay.
+    r.good(json!({ "units": "m", "furniture": [{ "id": "p", "params": { "hair": "cap" } }] }));
+    let p = seat_of(&r, "p").2;
+    assert_eq!((p["step"], p["hair"]), (1.0, 3.0));
+    for (params, path, says) in [
+        (json!({ "hair": "blue" }), "furniture[0].params.hair", "short, long, tied, cap"),
+        (json!({ "hair": [] }), "furniture[0].params.hair", "number"),
+        (json!({ "coat": "long" }), "furniture[0].params.coat", "no, yes"),
+        (json!({ "hat": 1 }), "furniture[0].params.hat", "no number `hat`"),
+        (json!({ "hair": "x".repeat(5000) }), "furniture[0].params.hair", "number"),
+    ] {
+        let (at, message) = r.problem(json!({ "furniture": [{ "component": "person", "at": [3, 3], "params": params }] }));
+        assert!(at == path && message.contains(says), "{at}: {message}");
+    }
+    // The command takes them as well, and the library shows them.
+    let h = r.make("component", json!({ "id": "signal.pedestrian", "at": [0, 0], "params": { "light": "walk" } }));
+    assert!(matches!(r.model(&h).shape, Shape3d::Component { ref params, .. } if params["light"] == 2.0));
+    assert!(r.0.execute("component", &json!({ "id": "person", "at": [0, 0], "params": { "hair": "none" } })).is_err());
+    let v = r.run("model3d.components", json!({ "group": "street" }));
+    let signal = v["components"].as_array().unwrap().iter().find(|c| c["id"] == "signal.traffic").unwrap();
+    assert_eq!(signal["choices"]["light"], json!(["off", "red", "amber", "green"]), "{signal}");
+    let v = r.run("model3d.help", json!({ "topic": "furniture" }));
+    assert!(v["components"]["person"].as_str().unwrap().contains("hair 0 (0 short, 1 long, 2 tied, 3 cap)"), "{}", v["components"]["person"]);
+}
+
 #[test]
 fn problems_name_the_place_and_the_rest_is_done() {
     let mut r = Rig::new();

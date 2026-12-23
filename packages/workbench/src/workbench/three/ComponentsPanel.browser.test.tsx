@@ -1,5 +1,5 @@
 import type { JsonValue } from "@bidcad/engine-client";
-import { waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -20,8 +20,8 @@ const LIBRARY: JsonValue = {
   ],
 };
 
-async function open(components: Answer) {
-  const engine = threeEngine({ "model3d.components": components });
+async function open(components: Answer, extra: Record<string, Answer> = {}) {
+  const engine = threeEngine({ "model3d.components": components, ...extra });
   await renderWithEngine(engine);
   show3dView(engine);
   return { engine, panel: await openFromToolbar("Components") };
@@ -51,6 +51,38 @@ describe("component library", () => {
     await userEvent.click(within(panel).getByRole("button", { name: "Place in the drawing" }));
     await waitFor(() => expect(paramsOf(engine, "cmd.line")).toEqual([{ text: "sofa.three" }]));
     expect(paramsOf(engine, "cmd.start")).toEqual([{ name: "component" }]);
+  });
+
+  it("offers the choices of a component and gives them to what is placed", async () => {
+    const signal = {
+      id: "signal.pedestrian",
+      name: "Pedestrian signal",
+      group: "street",
+      size: [450, 420, 2900],
+      params: { w: 450, d: 420, h: 2900, light: 1 },
+    };
+    // What is placed shows up after the command.
+    let asked = 0;
+    const { engine, panel } = await open(
+      { components: [signal] },
+      {
+        "model3d.list": () => ({ objects: asked++ === 0 ? [] : [{ handle: "2F" }] }),
+        "model3d.set": {},
+      },
+    );
+    await within(panel).findByRole("textbox", { name: "Search components" });
+    await userEvent.click(item(panel, "signal.pedestrian") as HTMLElement);
+    const light = within(panel).getByRole("combobox", { name: "Light that is on" });
+    expect(light.textContent).toBe("Stop");
+    await userEvent.click(light);
+    await userEvent.click(await screen.findByRole("option", { name: "Walk" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Place in the drawing" }));
+    await waitFor(() =>
+      expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+        id: "model3d.set",
+        params: { handles: ["2F"], patch: { shape: { params: { light: 2 } } } },
+      }),
+    );
   });
 
   it("shows loading and the engine's refusal", async () => {

@@ -8,6 +8,7 @@ import { asArray, asObject, num, str } from "../dialogs/common/json.ts";
 import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
 import { componentNames, groupNames } from "./componentNames.ts";
+import { componentOption } from "./componentOptions.ts";
 import { COMPONENT_DRAG } from "./drop.ts";
 import { lengthText, metres, units } from "./lengths.ts";
 import { Panel3d } from "./PanelFrame3d.tsx";
@@ -20,6 +21,8 @@ export interface LibraryComponent {
   name: string;
   group: string;
   size: readonly [number, number, number];
+  /** Every number it takes, with its usual value. */
+  params: Readonly<Record<string, number>>;
 }
 
 export function libraryOf(value: JsonValue | undefined): LibraryComponent[] {
@@ -31,6 +34,7 @@ export function libraryOf(value: JsonValue | undefined): LibraryComponent[] {
       name: str(o.name),
       group: str(o.group),
       size: [num(size[0], 1), num(size[1], 1), num(size[2], 1)],
+      params: Object.fromEntries(Object.entries(asObject(o.params)).map(([k, v]) => [k, num(v, 0)])),
     };
   });
 }
@@ -63,6 +67,7 @@ export default function ComponentsPanel() {
   const [group, setGroup] = useState("all");
   const [chosen, setChosen] = useState<string | null>(null);
   const [size, setSize] = useState<Size | null>(null);
+  const [options, setOptions] = useState<Readonly<Record<string, number>>>({});
   const [error, setError] = useState<string | null>(null);
   const searchId = useId();
   const widthId = useId();
@@ -91,13 +96,15 @@ export default function ComponentsPanel() {
   const choose = (c: LibraryComponent) => {
     setChosen(c.id);
     setSize(null);
+    setOptions({});
     setError(null);
   };
   const place = (c: LibraryComponent, at?: { x: number; y: number }) => {
     setError(null);
     // A narrow window's sheet would cover where to tap.
     if (window.matchMedia("(width < 40rem)").matches) session.three.setState({ panel: null });
-    placeComponent(session, c.id, c.id === chosen ? size : null, at).catch((e: unknown) =>
+    const own = c.id === chosen;
+    placeComponent(session, c.id, own ? size : null, own ? options : {}, at).catch((e: unknown) =>
       setError(errorText(e)),
     );
   };
@@ -141,6 +148,20 @@ export default function ComponentsPanel() {
                 />
               </Field>
             ))}
+            {Object.entries(current.params).map(([param, usual]) => {
+              const option = componentOption(t, current.id, param);
+              if (option?.words === undefined) return null;
+              return (
+                <Field key={param} label={option.label}>
+                  <Select
+                    aria-label={option.label}
+                    value={String(options[param] ?? usual)}
+                    onValueChange={(v) => setOptions({ ...options, [param]: Number(v) })}
+                    options={option.words.map((label, i) => ({ value: String(i), label }))}
+                  />
+                </Field>
+              );
+            })}
             <Button variant="primary" onClick={() => place(current)}>
               {t("Place in the drawing")}
             </Button>

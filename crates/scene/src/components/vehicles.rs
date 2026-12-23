@@ -1,13 +1,20 @@
-//! A car and a bicycle, both facing +Y.
+//! Cars and a bicycle, all facing +Y.
 
 use bidcad_geom::Vec3;
 
 use super::build::Args;
-use super::kit::{Kit, Ring, Span, bend, circle, lerp, mid, oval, rx, ry, rz, scale, spread, tr, v};
+use super::kit::{Kit, NEUTRAL, Ring, Span, bend, circle, lerp, mid, oval, rect, rx, ry, rz, scale, split, spread, tr, v};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
-        "car" => car(k, a.w, a.d, a.h),
+        "car" => car(k, a, &FAMILY),
+        "car.taxi" => {
+            let roof = a.h * 0.925;
+            car(k, &a.sized(a.w, a.d, roof), &SALOON);
+            roof_sign(k, a, roof);
+        }
+        "car.van" => van(k, a),
+        "bus.city" => bus(k, a),
         _ => bicycle(k, a.w, a.d, a.h),
     }
 }
@@ -29,6 +36,20 @@ fn curve(table: &[(f64, f64)], x: f64) -> f64 {
     let (m, n) = (slope(i - 1) * w, slope(i) * w);
     let (t2, t3) = (t * t, t * t * t);
     a.1 * (2.0 * t3 - 3.0 * t2 + 1.0) + m * (t3 - 2.0 * t2 + t) + b.1 * (3.0 * t2 - 2.0 * t3) + n * (t3 - t2)
+}
+
+/// Lamps at both ends: white glass and red glass, glowing when they are lit.
+fn front_lamps(k: &mut Kit, lit: bool) {
+    k.mat("lamps", if lit { "lamp.neutral" } else { "lacquer.white" });
+}
+fn rear_lamps(k: &mut Kit, lit: bool) {
+    k.mat("lamps.rear", if lit { "lamp.red" } else { "plastic.red" });
+}
+/// What two lit headlights throw on the road from both sides of the middle.
+fn beams(k: &mut Kit, x: f64, y: f64, z: f64) {
+    for x in [-x, x] {
+        k.at(&[tr(x, y, z), rx(84.0)], |k| k.spot(v(0.0, 0.0, 0.0), 0.05, 75.0, 6.0, NEUTRAL));
+    }
 }
 
 /// Half an outline seen from above, from the middle of the back (u = 0) round the corner (1),
@@ -107,8 +128,46 @@ fn both(k: &mut Kit, f: impl Fn(&mut Kit)) {
     k.at(&[scale(-1.0, 1.0, 1.0)], f);
 }
 
-/// Family car with five doors, drawn at 1.85 x 4.6 x 1.5 m and stretched; its wheels stay round.
-fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
+/// The lines of a car, drawn at 1.85 x 4.6 x 1.5 m.
+struct Lines {
+    /// Height of the shoulder and of the middle line along the car.
+    shoulder: &'static [(f64, f64)],
+    ridge: &'static [(f64, f64)],
+    /// The cabin where it leaves the body and at the edge of the roof, whose height is `roof`.
+    sill: Outline,
+    eave: Outline,
+    roof: &'static [(f64, f64)],
+    /// Joints of the doors.
+    joints: [f64; 3],
+    /// A boot with a lid of its own.
+    boot: bool,
+    paint: &'static str,
+}
+
+const FAMILY: Lines = Lines {
+    shoulder: &[(0.0, 0.9), (0.5, 0.93), (2.4, 0.9), (3.3, 0.89), (3.9, 0.835), (4.3, 0.75), (4.6, 0.68)],
+    ridge: &[(0.0, 0.94), (0.5, 0.96), (3.2, 0.97), (3.6, 0.95), (4.1, 0.875), (4.45, 0.775), (4.6, 0.72)],
+    sill: Outline { half: 0.8, y: [0.12, 3.5], ends: [0.4, 0.75], power: 2.8 },
+    eave: Outline { half: 0.6, y: [0.5, 2.42], ends: [0.3, 0.45], power: 3.2 },
+    roof: &[(0.4, 1.405), (1.5, 1.45), (2.5, 1.4)],
+    joints: [1.42, 2.36, 3.28],
+    boot: false,
+    paint: "paint.car",
+};
+const SALOON: Lines = Lines {
+    shoulder: &[(0.0, 0.93), (0.5, 0.96), (2.4, 0.91), (3.3, 0.89), (3.9, 0.835), (4.3, 0.75), (4.6, 0.68)],
+    ridge: &[(0.0, 0.985), (0.4, 1.03), (1.1, 1.0), (3.2, 0.97), (3.6, 0.95), (4.1, 0.875), (4.45, 0.775), (4.6, 0.72)],
+    sill: Outline { half: 0.79, y: [0.62, 3.5], ends: [0.55, 0.75], power: 2.8 },
+    eave: Outline { half: 0.6, y: [1.12, 2.5], ends: [0.25, 0.4], power: 3.2 },
+    roof: &[(1.1, 1.41), (1.8, 1.45), (2.5, 1.405)],
+    joints: [1.34, 2.2, 3.22],
+    boot: true,
+    paint: "lacquer.yellow",
+};
+
+/// Car with four doors, drawn at 1.85 x 4.6 x 1.5 m and stretched; its wheels stay round.
+fn car(k: &mut Kit, a: &Args, lines: &Lines) {
+    let (w, d, h, lit) = (a.w, a.d, a.h, a.get("lights") > 0.0);
     let (sx, sy, sz) = (w / 1.85, d / 4.6, h / 1.5);
     // Everything but the wheels is drawn at the usual size.
     let r = (0.335 * sz).min(0.4 * sy);
@@ -117,8 +176,8 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
     let arch = 1.17;
     let line = Outline { half: 0.9, y: [0.0, 4.6], ends: [0.5, 0.72], power: 2.7 };
 
-    let shoulder = |y: f64| curve(&[(0.0, 0.9), (0.5, 0.93), (2.4, 0.9), (3.3, 0.89), (3.9, 0.835), (4.3, 0.75), (4.6, 0.68)], y);
-    let ridge = |y: f64| curve(&[(0.0, 0.94), (0.5, 0.96), (3.2, 0.97), (3.6, 0.95), (4.1, 0.875), (4.45, 0.775), (4.6, 0.72)], y);
+    let shoulder = |y: f64| curve(lines.shoulder, y);
+    let ridge = |y: f64| curve(lines.ridge, y);
     let lower = |y: f64| {
         let sill = curve(&[(0.0, 0.33), (0.5, 0.24), (1.4, 0.2), (3.2, 0.2), (4.2, 0.2), (4.6, 0.24)], y);
         axles.iter().fold(sill, |low, c| {
@@ -145,14 +204,13 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
         p
     };
     // t: 0 the shoulder, 1 the edge of the roof, 2 near its middle line.
-    let (sill, eave) =
-        (Outline { half: 0.8, y: [0.12, 3.5], ends: [0.4, 0.75], power: 2.8 }, Outline { half: 0.6, y: [0.5, 2.42], ends: [0.3, 0.45], power: 3.2 });
+    let (sill, eave) = (&lines.sill, &lines.eave);
     let cabin = |u: f64, t: f64| {
         let ([ax, ay], [nx, ny]) = sill.at(u);
         let ([bx, by], _) = eave.at(u);
         let s = t.min(1.0);
         let bow = 0.14 * s * (1.0 - s);
-        let edge = curve(&[(0.4, 1.405), (1.5, 1.45), (2.5, 1.4)], by);
+        let edge = curve(lines.roof, by);
         let mut p = v(lerp(ax, bx, s) + nx * bow, lerp(ay, by, s) + ny * bow, lerp(shoulder(ay) - 0.02, edge, s));
         if t > 1.0 {
             let s = t - 1.0;
@@ -164,19 +222,10 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
     };
 
     k.at(&[scale(sx, sy, sz)], |k| {
-        // Stations of the body: close together at the ends and around the wheels.
-        let mut us: Vec<f64> = spread([0.06, 0.94], 9).chain(spread([1.0, 2.0], 13)).chain(spread([2.08, 2.94], 9)).collect();
-        for c in axles {
-            let at = |y: f64| line.u(y);
-            us.retain(|u| (line.at(*u).0[1] - c).abs() > ry_ * arch + 0.02);
-            us.extend(spread([-1.0, 1.0], 15).map(|t| at(c + ry_ * arch * (t * std::f64::consts::FRAC_PI_2).sin() * 0.9999)));
-            us.extend([at(c - ry_ * arch * 1.0005), at(c + ry_ * arch * 1.0005)]);
-        }
-        us.sort_by(f64::total_cmp);
-        let us: Vec<f64> = us.iter().copied().chain(us.iter().rev().map(|u| -u)).collect();
+        let us = stations(&line, spread([0.06, 0.94], 9).chain(spread([1.0, 2.0], 13)).chain(spread([2.08, 2.94], 9)).collect(), &axles, ry_ * arch);
         // -u is the other half in both directions of the outline.
         let ring = |f: &dyn Fn(f64, f64) -> Vec3, t: f64| us.iter().map(|u| f(*u, t)).collect::<Ring>();
-        k.mat("body", "paint.car");
+        k.mat("body", lines.paint);
         k.skin(&[0.0, 0.05, 0.12, 0.25, 0.4, 0.52, 0.6, 0.7, 0.78, 0.9, 1.0, 1.08, 1.25, 1.55, 2.0].map(|t| ring(&body, t)), false);
         k.skin(&[0.0, 0.2, 0.4, 0.6, 0.8, 0.95, 1.0, 1.06, 1.25, 1.6, 2.0].map(|t| ring(&cabin, t)), false);
 
@@ -207,15 +256,19 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
         k.mat("gaps", "plastic.black");
         both(k, |k| {
             // Joints of the doors and of the bonnet.
-            for (y, low) in [(1.42, 0.05), (2.36, 0.05), (3.28, 0.05)] {
+            let [back, middle, front] = lines.joints;
+            for y in lines.joints {
                 let u = line.u(y);
-                patch(k, &body, &[(u - 0.0018, low, 1.02), (u + 0.0018, low, 1.02)], 0.0007);
+                patch(k, &body, &[(u - 0.0018, 0.05, 1.02), (u + 0.0018, 0.05, 1.02)], 0.0007);
             }
-            patch(k, &body, &[(line.u(1.42), 0.06, 0.072), (line.u(2.3), 0.06, 0.072), (line.u(3.28), 0.06, 0.072)], 0.0007);
+            patch(k, &body, &[(line.u(back), 0.06, 0.072), (line.u(middle - 0.06), 0.06, 0.072), (line.u(front), 0.06, 0.072)], 0.0007);
             patch(k, &body, &spread([line.u(3.3), 2.9], 14).map(|u| (u, 1.1, 1.13)).collect::<Vec<_>>(), 0.0007);
         });
-        // Back door.
+        // Back door, or the lid of the boot.
         patch(k, &body, &row([-0.8, 0.8], 21, 0.57, 0.583), 0.0007);
+        if lines.boot {
+            both(k, |k| patch(k, &body, &spread([0.8, line.u(0.62)], 7).map(|u| (u, 1.08, 1.11)).collect::<Vec<_>>(), 0.0007));
+        }
         k.mat("trim", "plastic.black");
         both(k, |k| {
             let (a, b) = (axles[0] + ry_ * arch * 1.02, axles[1] - ry_ * arch * 1.02);
@@ -226,11 +279,15 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
         patch(k, &body, &row([2.7, 3.3], 11, 0.52, 0.7), 0.003);
         k.mat("metal", "chrome");
         patch(k, &body, &row([2.68, 3.32], 11, 0.605, 0.625), 0.006);
-        k.mat("lamps", "lacquer.white");
+        front_lamps(k, lit);
         both(k, |k| {
             patch(k, &body, &[(2.2, 0.82, 0.88), (2.3, 0.76, 0.9), (2.4, 0.71, 0.91), (2.5, 0.68, 0.9), (2.6, 0.67, 0.86), (2.68, 0.67, 0.8)], 0.004);
         });
-        k.mat("lamps.rear", "plastic.red");
+        if lit {
+            let p = body(2.45, 0.8);
+            beams(k, p.x, p.y + 0.05, p.z);
+        }
+        rear_lamps(k, lit);
         both(k, |k| {
             patch(
                 k,
@@ -244,13 +301,13 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
         k.at(&[tr(0.0, body(0.0, 0.66).y - 0.004, 0.67)], |k| k.block(mid(0.0, 0.5), [-0.006, 0.03], mid(0.0, 0.11), 0.002));
         k.mat("handles", "metal.black");
         both(k, |k| {
-            for y in [1.56, 2.5] {
+            for y in [lines.joints[0] + 0.14, lines.joints[1] + 0.14] {
                 let p = body(line.u(y), 0.84);
                 k.slab([p.x - 0.012, p.x + 0.026], mid(y, 0.19), mid(p.z, 0.026), 0.012, 0.008, 3, 2);
             }
         });
         // Mirrors.
-        k.mat_soft("body.mirrors", "paint.car");
+        k.mat_soft("body.mirrors", lines.paint);
         both(k, |k| {
             let p = v(0.84, 3.0, 1.0);
             k.soft_by([p.x, p.x + 0.17], [p.y - 0.05, p.y + 0.07], [p.z - 0.06, p.z + 0.08], 0.05, 0.0, 4, &|q| v(q.x, q.y - (q.x - p.x) * 0.2, q.z));
@@ -258,7 +315,7 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
             k.limb(&[(v(0.74, 3.02, 0.92), 0.03), (v(0.88, 3.0, 0.97), 0.024)], 10, 0.7);
             k.mat("glass", "screen");
             k.block([p.x + 0.02, p.x + 0.155], [p.y - 0.095, p.y - 0.045], [p.z - 0.04, p.z + 0.06], 0.004);
-            k.mat_soft("body.mirrors", "paint.car");
+            k.mat_soft("body.mirrors", lines.paint);
         });
         k.mat("underbody", "plastic.black");
         k.block(mid(0.0, 1.3), [0.35, 4.25], [0.17, 0.4], 0.0);
@@ -269,6 +326,308 @@ fn car(k: &mut Kit, w: f64, d: f64, h: f64) {
     for (i, c) in axles.into_iter().enumerate() {
         both(k, |k| k.at(&[tr(0.862 * sx - 0.0, c * sy, r), ry(90.0), rz(20.0 * i as f64)], |k| wheel(k, r, (0.215 * sx).min(r * 0.8))));
     }
+}
+
+/// Where an outline is drawn: closer together over the axles, whose arches reach `reach` to both
+/// sides. First the half at +X from the back to the front, then the other one back again.
+fn stations(line: &Outline, mut us: Vec<f64>, axles: &[f64], reach: f64) -> Vec<f64> {
+    for c in axles {
+        us.retain(|u| (line.at(*u).0[1] - c).abs() > reach + 0.02);
+        us.extend(spread([-1.0, 1.0], 15).map(|t| line.u(c + reach * (t * std::f64::consts::FRAC_PI_2).sin() * 0.9999)));
+        us.extend([line.u(c - reach * 1.0005), line.u(c + reach * 1.0005)]);
+    }
+    us.sort_by(f64::total_cmp);
+    us.iter().copied().chain(us.iter().rev().map(|u| -u)).collect()
+}
+
+/// The lit box on the roof of a taxi, `z` over the road.
+fn roof_sign(k: &mut Kit, a: &Args, z: f64) {
+    let (y, h) = (a.d * 0.39, a.h - z);
+    let (half, deep) = (a.w * 0.16, a.d * 0.022);
+    k.mat("sign.base", "metal.black");
+    k.block(mid(0.0, half * 2.1), mid(y, deep * 2.2), [z - h * 0.35, z + h * 0.12], 0.004);
+    k.mat("sign", if a.get("lights") > 0.0 { "lamp.warm" } else { "plastic.white" });
+    let ring = |z: f64, s: f64| rect(mid(0.0, half * 2.0 * s), mid(y, deep * 2.0 * s.powi(3)), z, 0.012, 2);
+    k.skin(&[ring(z + h * 0.1, 1.0), ring(z + h * 0.2, 1.0), ring(z + h * 0.9, 0.9), ring(z + h, 0.86)], false);
+}
+
+/// The body of a van or a bus: one skin whose nose leans back as it goes up.
+struct Hull {
+    line: Outline,
+    /// Against height: the share of its half width, and where the front is.
+    half: &'static [(f64, f64)],
+    front: &'static [(f64, f64)],
+    /// The nose leans from here on.
+    nose: f64,
+    /// Heights of the lower edge, of the line under the windows and of the edge of the roof.
+    z: [f64; 3],
+    axles: [f64; 2],
+    /// Half length and height of the wheel arches over the axles.
+    arch: [f64; 2],
+    /// Where the outline is drawn on one side, and at which heights above the line under the windows.
+    us: Vec<f64>,
+    glass: Span,
+}
+
+impl Hull {
+    /// t: 0 the lower edge, 1 under the windows, 2 the edge of the roof, 3 near its middle.
+    fn at(&self, u: f64, t: f64) -> Vec3 {
+        let ([x, y], _) = self.line.at(u);
+        let [sill, belt, top] = self.z;
+        let low = self.axles.iter().fold(sill, |low, c| {
+            let s = 1.0 - ((y - c) / self.arch[0]).powi(2);
+            if s >= 0.0 { low.max(self.arch[1] * (0.86 + s.sqrt())) } else { low }
+        });
+        let z = if t < 1.0 { lerp(low, belt, t) } else { lerp(belt, top, (t - 1.0).min(1.0)) };
+        let lean = ((y - self.nose) / (self.line.y[1] - self.nose)).clamp(0.0, 1.0);
+        let mut p = v(x * curve(self.half, z), y - (self.line.y[1] - curve(self.front, z)) * lean, z);
+        if t > 2.0 {
+            // The roof: smaller rings around its middle, a little higher.
+            let (s, half) = (t - 2.0, (curve(self.front, top) - self.line.y[0]) * 0.5);
+            p.y += (self.line.y[0] + half - p.y) * s * self.line.half * 0.75 / half;
+            p.x *= 1.0 - 0.75 * s;
+            p.z += 0.05 * (1.0 - (1.0 - s).powi(2));
+        }
+        p
+    }
+    /// The `t` of a height on the sides, away from the wheels.
+    fn t(&self, z: f64) -> f64 {
+        let [sill, belt, top] = self.z;
+        if z < belt { (z - sill) / (belt - sill) } else { 1.0 + (z - belt) / (top - belt) }
+    }
+    fn body(&self, k: &mut Kit, look: &'static str) {
+        let us = stations(&self.line, self.us.clone(), &self.axles, self.arch[0]);
+        k.mat("body", look);
+        let [low, high] = self.glass.map(|z| self.t(z));
+        let rings = [0.0, 0.05, 0.25, 0.55, 0.85, 1.0, low, lerp(low, high, 0.5), high, 1.94, 1.98, 2.0, 2.06, 2.2, 2.6, 3.0];
+        k.skin(&rings.map(|t| us.iter().map(|u| self.at(*u, t)).collect::<Ring>()), false);
+        k.mat("underbody", "plastic.black");
+        let (x, [a, b]) = (self.line.half * 0.72, self.line.y);
+        k.block([-x, x], [a + 0.3, b - 0.4], [self.z[0] * 0.8, self.z[1] * 0.6], 0.0);
+        for c in self.axles {
+            k.block(mid(0.0, x * 1.9), mid(c, self.arch[0] * 2.2), [self.z[0], self.arch[1] * 1.9], 0.0);
+        }
+    }
+    /// A plate on the side at +X (or on an end) between two places and two heights.
+    fn plate(&self, k: &mut Kit, u: Span, z: Span, out: f64) {
+        // On the round ends it follows the facets of the body.
+        let round = self.us.iter().copied().filter(|u| !(1.0..=2.0).contains(u));
+        let inside = round.clone().map(|u| -u).chain(round.clone()).chain(round.map(|u| 6.0 - u)).filter(|x| *x > u[0] + 1e-3 && *x < u[1] - 1e-3);
+        let mut us: Vec<f64> = u.into_iter().chain(inside).collect();
+        us.sort_by(f64::total_cmp);
+        let rows: Vec<_> = us.into_iter().map(|u| (u, self.t(z[0]), self.t(z[1]))).collect();
+        patch(k, &|u, t| self.at(u, t), &rows, out);
+    }
+    /// Along the side from `y[0]` to `y[1]`.
+    fn side(&self, k: &mut Kit, y: Span, z: Span, out: f64) {
+        self.plate(k, y.map(|y| self.line.u(y)), z, out);
+    }
+}
+
+/// Plain wheels with a steel disc, on both ends of the axles of a hull.
+fn steel_wheels(k: &mut Kit, x: f64, axles: &[f64], r: f64, wide: f64) {
+    for c in axles {
+        both(k, |k| {
+            k.at(&[tr(x, *c, r), ry(90.0)], |k| {
+                let s = wide * 0.1;
+                k.mat("tyres", "rubber");
+                k.hoop(
+                    0.0,
+                    0.0,
+                    &[(r * 0.62, -s), (r * 0.7, -s * 0.2), (r * 0.94, 0.0), (r, -s), (r, -wide + s), (r * 0.94, -wide), (r * 0.62, -wide)],
+                    32,
+                );
+                k.mat("wheels", "aluminium");
+                k.lathe(
+                    0.0,
+                    0.0,
+                    &[
+                        (r * 0.63, -wide * 0.6),
+                        (r * 0.63, -s * 0.8),
+                        (r * 0.57, -s * 0.6),
+                        (r * 0.52, -s * 3.0),
+                        (r * 0.3, -s * 2.4),
+                        (r * 0.24, -s * 0.8),
+                        (r * 0.18, -s * 0.5),
+                    ],
+                    24,
+                );
+            });
+        });
+    }
+}
+
+/// Delivery van with a closed load space, drawn at 2 x 5.4 x 2.4 m.
+fn van(k: &mut Kit, a: &Args) {
+    let (sx, sy, sz) = (a.w / 2.0, a.d / 5.4, a.h / 2.4);
+    let r = (0.35 * sz).min(0.42 * sy);
+    let hull = Hull {
+        line: Outline { half: 0.98, y: [0.0, 5.4], ends: [0.16, 0.8], power: 3.0 },
+        half: &[(0.3, 0.95), (0.6, 1.0), (1.05, 0.985), (1.2, 0.96), (2.0, 0.87), (2.24, 0.82), (2.33, 0.76)],
+        front: &[(0.25, 5.3), (0.5, 5.4), (0.85, 5.32), (1.08, 5.05), (1.2, 4.86), (2.1, 4.02), (2.33, 3.72)],
+        nose: 3.5,
+        z: [0.26, 1.1, 2.33],
+        axles: [0.98, 4.42],
+        arch: [r / sy * 1.17, r / sz * 1.13],
+        us: spread([0.06, 0.94], 7).chain(spread([1.0, 2.0], 12)).chain(spread([2.08, 2.94], 9)).collect(),
+        glass: [1.22, 2.14],
+    };
+    let lit = a.get("lights") > 0.0;
+    k.at(&[scale(sx, sy, sz)], |k| {
+        hull.body(k, "lacquer.white");
+        k.mat("glass", "screen");
+        hull.plate(k, [2.2, 3.8], hull.glass, 0.006);
+        both(k, |k| {
+            hull.side(k, [3.42, 4.42], [1.2, 2.02], 0.005);
+            hull.plate(k, [0.08, 0.62], [1.3, 1.95], 0.005);
+        });
+        k.mat("gaps", "plastic.black");
+        both(k, |k| {
+            for y in [3.3, 4.56] {
+                hull.side(k, [y - 0.004, y + 0.004], [0.36, 2.12], 0.001);
+            }
+            hull.side(k, [1.75, 3.3], [1.108, 1.13], 0.002);
+            hull.side(k, [1.75, 1.758], [0.36, 2.16], 0.001);
+        });
+        hull.plate(k, [-0.0015, 0.0015], [0.48, 2.2], 0.001);
+        k.mat("trim", "plastic.black");
+        both(k, |k| hull.side(k, [1.5, 3.88], [0.27, 0.46], 0.012));
+        hull.plate(k, [2.3, 3.7], [0.28, 0.5], 0.01);
+        hull.plate(k, [2.55, 3.45], [0.62, 0.78], 0.004);
+        hull.plate(k, [-0.86, 0.86], [0.28, 0.46], 0.02);
+        both(k, |k| {
+            k.mat("trim", "plastic.black");
+            hull.plate(k, [2.2, 2.55], [0.68, 0.96], 0.004);
+            front_lamps(k, lit);
+            hull.plate(k, [2.26, 2.49], [0.73, 0.92], 0.012);
+        });
+        if lit {
+            let p = hull.at(2.45, 0.7);
+            beams(k, p.x, p.y + 0.05, p.z);
+        }
+        rear_lamps(k, lit);
+        both(k, |k| hull.plate(k, [0.76, 0.99], [0.8, 1.35], 0.008));
+        number_plates(k, hull.at(3.0, 0.2).y, 0.0, [0.36, 0.56]);
+        k.mat("handles", "metal.black");
+        both(k, |k| {
+            for y in [3.42, 3.16] {
+                let p = hull.at(hull.line.u(y), 0.95);
+                k.slab([p.x - 0.012, p.x + 0.026], mid(y, 0.16), mid(p.z, 0.028), 0.01, 0.006, 2, 1);
+            }
+        });
+        mirrors(k, v(0.92, 4.26, 1.26), [0.15, 0.09, 0.28]);
+    });
+    steel_wheels(k, 0.955 * sx, &hull.axles.map(|y| y * sy), r, (0.23 * sx).min(r * 0.8));
+}
+
+fn number_plates(k: &mut Kit, front: f64, back: f64, z: Span) {
+    k.mat("plate", "plastic.white");
+    k.block(mid(0.0, 0.5), [front - 0.02, front + 0.012], mid(z[0], 0.11), 0.002);
+    k.block(mid(0.0, 0.5), [back - 0.008, back + 0.03], mid(z[1], 0.11), 0.002);
+}
+
+/// Mirrors on arms, `p` where their inner lower corner is.
+fn mirrors(k: &mut Kit, p: Vec3, size: [f64; 3]) {
+    let [w, d, h] = size;
+    both(k, |k| {
+        k.mat("mirrors", "plastic.black");
+        k.slab([p.x + 0.05, p.x + 0.05 + w], [p.y, p.y + d], [p.z, p.z + h], 0.03, 0.02, 2, 1);
+        k.limb(&[(v(p.x - 0.05, p.y + d * 0.6, p.z + h * 0.2), 0.022), (v(p.x + 0.08, p.y + d * 0.5, p.z + h * 0.24), 0.018)], 8, 1.0);
+        k.mat("glass", "screen");
+        k.block([p.x + 0.065, p.x + 0.035 + w], [p.y - 0.004, p.y + 0.01], [p.z + 0.02, p.z + h - 0.02], 0.002);
+    });
+}
+
+/// City bus with two doors at its right, drawn at 2.55 x 12 x 3.1 m.
+fn bus(k: &mut Kit, a: &Args) {
+    let (sx, sy, sz) = (a.w / 2.55, a.d / 12.0, a.h / 3.1);
+    let r = (0.48 * sz).min(0.52 * sy);
+    let hull = Hull {
+        line: Outline { half: 1.265, y: [0.0, 12.0], ends: [0.3, 0.5], power: 4.2 },
+        half: &[(0.3, 0.98), (0.55, 1.0), (1.4, 1.0), (2.6, 0.975), (2.86, 0.95), (2.96, 0.9), (3.0, 0.84)],
+        front: &[(0.3, 11.92), (0.6, 12.0), (1.2, 11.97), (2.6, 11.76), (3.0, 11.6)],
+        nose: 11.2,
+        z: [0.3, 1.05, 3.0],
+        axles: [3.35, 9.25],
+        arch: [r / sy * 1.14, r / sz * 1.1],
+        us: spread([0.06, 0.94], 7).chain(spread([1.0, 2.0], 9)).chain(spread([2.06, 2.94], 9)).collect(),
+        glass: [1.27, 2.52],
+    };
+    let lit = a.get("lights") > 0.0;
+    let doors = [[10.12, 11.28], [5.7, 7.05]];
+    k.at(&[scale(sx, sy, sz)], |k| {
+        hull.body(k, "lacquer.white");
+        // A band of colour under the windows and around the back.
+        k.mat("band", "lacquer.green");
+        k.at(&[scale(-1.0, 1.0, 1.0)], |k| hull.side(k, [0.4, 11.4], [1.07, 1.2], 0.004));
+        for y in [[0.4, 5.6], [7.15, 10.02]] {
+            hull.side(k, y, [1.07, 1.2], 0.004);
+        }
+        k.mat("glass", "screen");
+        let glass = hull.glass;
+        hull.plate(k, [2.12, 3.88], [1.08, 2.5], 0.008);
+        hull.plate(k, [-0.68, 0.68], [1.55, 2.5], 0.006);
+        k.at(&[scale(-1.0, 1.0, 1.0)], |k| {
+            for y in split([0.55, 11.2], 7).0 {
+                hull.side(k, mid(y, 1.46), glass, 0.006);
+            }
+        });
+        for (y, n) in [([0.55, 5.6], 3), ([7.15, 10.02], 2)] {
+            let (middles, step) = split(y, n);
+            for y in middles {
+                hull.side(k, mid(y, step - 0.06), glass, 0.006);
+            }
+        }
+        for [a, b] in doors {
+            let m = (a + b) * 0.5;
+            k.mat("doors", "metal.black");
+            hull.side(k, [a, b], [0.34, 2.6], 0.004);
+            k.mat("glass", "screen");
+            for y in [[a + 0.06, m - 0.035], [m + 0.035, b - 0.06]] {
+                hull.side(k, y, [0.46, 2.52], 0.007);
+            }
+        }
+        // Where it goes: signs of light on a dark panel, in front and beside the first door.
+        k.mat("display", "plastic.black");
+        hull.plate(k, [2.3, 3.7], [2.56, 2.9], 0.004);
+        hull.side(k, [8.7, 9.95], [2.6, 2.84], 0.005);
+        k.mat("display.text", "lamp.amber");
+        let glyphs = [0.05, 0.03, 0.05, 0.05, 0.02, 0.05, 0.05, 0.03, 0.05];
+        let mut x = -0.47;
+        for (i, w) in glyphs.into_iter().enumerate() {
+            let y = hull.at(3.0, hull.t(2.73)).y;
+            k.block([x, x + w * 1.7], [y - 0.01, y + 0.012], [2.66, if i % 3 == 1 { 2.77 } else { 2.81 }], 0.0);
+            x += w * 1.7 + 0.03;
+        }
+        k.mat("trim", "plastic.black");
+        hull.plate(k, [2.3, 3.7], [0.32, 0.5], 0.012);
+        hull.plate(k, [-0.7, 0.7], [0.65, 1.15], 0.006);
+        hull.plate(k, [-0.86, 0.86], [0.32, 0.46], 0.014);
+        k.mat("gaps", "plastic.black");
+        both(k, |k| {
+            for y in [1.4, 2.4, 4.4, 8.1] {
+                hull.side(k, [y - 0.004, y + 0.004], [0.36, 1.02], 0.001);
+            }
+        });
+        both(k, |k| {
+            k.mat("trim", "plastic.black");
+            hull.plate(k, [2.3, 2.72], [0.58, 0.88], 0.004);
+            front_lamps(k, lit);
+            hull.plate(k, [2.38, 2.64], [0.64, 0.82], 0.014);
+        });
+        if lit {
+            let p = hull.at(2.55, hull.t(0.74));
+            beams(k, p.x, p.y + 0.05, p.z);
+        }
+        rear_lamps(k, lit);
+        both(k, |k| hull.plate(k, [0.74, 0.97], [0.75, 1.3], 0.008));
+        number_plates(k, hull.at(3.0, hull.t(0.41)).y + 0.01, 0.0, [0.41, 0.55]);
+        k.mat("roof.unit", "plastic.white");
+        k.slab(mid(0.0, 1.7), [6.6, 9.0], [2.98, 3.1], 0.12, 0.05, 3, 2);
+        k.slab(mid(0.0, 1.5), [1.2, 2.6], [2.98, 3.09], 0.12, 0.04, 3, 2);
+        mirrors(k, v(1.16, 11.72, 1.75), [0.14, 0.1, 0.42]);
+    });
+    steel_wheels(k, 1.24 * sx, &hull.axles.map(|y| y * sy), r, (0.3 * sx).min(r * 0.8));
 }
 
 /// Wheel around the Z axis; its outer face is at z = 0.

@@ -72,7 +72,10 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "Say where: `wall` with `along` (its back against the wall), `center` or `at` (middle of its back) with `facing`, `around` a table with `count`, or `on` another piece.",
             "`facing` is where its front looks. Pieces near a wall turn their back to it by themselves.",
             "When a wall has rooms on both sides, say which with `room` or `side`. Lamps that hang go up to the ceiling by themselves, and things that go on a counter to its height.",
-            "model3d.components {\"search\": \"chair\"} lists the library with usual sizes.",
+            "`params` are the options of a component, listed below with their usual values; a choice takes its word or its number: {\"component\": \"person.walking\", \"params\": {\"step\": \"passing\", \"build\": \"slim\", \"hair\": \"long\", \"coat\": 1, \"bag\": \"backpack\", \"mirror\": 1}}. `parts` gives a part another material: {\"jumper\": \"fabric.green\"}; people have jumper, trousers, shoes, hair, skin, coat, bag, straps, cap.",
+            "Vary step, build, hair, coat, bag, mirror and colours, and no two people of a crowd look the same. person.sitting has the place of its chair: `on` any seat (with `at` to say where on a bench), or `around` a table with the `count` and `gap` of its chairs.",
+            "Streets: car, car.taxi, car.van and bus.city take {\"lights\": 1}; signal.traffic and signal.pedestrian take `light`; lamp.street.tall, hydrant, flagpole, food.cart, bench.street, kiosk, barrier and bollard. A barrier or a fence is as long as its `width`.",
+            "model3d.components {\"search\": \"chair\"} lists the library with usual sizes; {\"group\": \"street\"} or {\"group\": \"people\"} what belongs together.",
         ],
         "services" => &[
             "Pipes, ducts and cables follow their points; heights are over the floor of the level. `kind` and `system` belong together: pipe with coldWater, hotWater, drainage, vent or gas; duct with supplyAir, returnAir or exhaustAir; cable with electrical or data.",
@@ -274,7 +277,19 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
             .map(|c| {
                 let z = catalogue::component_size(c.id, &catalogue::complete_params(c.id, &std::collections::BTreeMap::new(), u));
                 let m = |v: f64| super::super::measure::round(v / u, 2);
-                let more: Vec<String> = c.params.iter().filter(|(n, _)| !matches!(*n, "w" | "d" | "h")).map(|(n, v)| format!("{n} {v}")).collect();
+                let more: Vec<String> = c
+                    .params
+                    .iter()
+                    .filter(|(n, _)| !matches!(*n, "w" | "d" | "h"))
+                    .map(|(n, v)| {
+                        let words: Vec<String> = c.choices(n).iter().enumerate().map(|(i, w)| format!("{i} {w}")).collect();
+                        match words.len() {
+                            0 => format!("{n} {v}"),
+                            2 => format!("{n} {v} (0 or 1)"),
+                            _ => format!("{n} {v} ({})", words.join(", ")),
+                        }
+                    })
+                    .collect();
                 let more = if more.is_empty() { String::new() } else { format!("; params: {}", more.join(", ")) };
                 (c.id.to_string(), json!(format!("{}: {} x {} x {} m{more}", c.name, m(z.x), m(z.y), m(z.z))))
             })

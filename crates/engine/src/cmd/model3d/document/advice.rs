@@ -387,8 +387,8 @@ fn standing(l: &mut Look, s: &Session, things: &[Thing], list: &[(Handle, Model3
         if !l.asked(t.h) {
             continue;
         }
-        // Built into cabinets at a height of the owner's choice, or let into the ground.
-        if matches!(t.kind.as_str(), "oven" | "microwave" | "pool") {
+        // Built into cabinets at a height of the owner's choice, let into the ground, or sitting.
+        if matches!(t.kind.as_str(), "oven" | "microwave" | "pool" | "person.sitting") {
             continue;
         }
         if catalogue::hangs(&t.kind) || building::usual_height(&t.kind).unwrap_or(0.0) > 0.0 {

@@ -492,7 +492,7 @@ fn build_component(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     if let Some(o) = p.get("params").filter(|v| !v.is_null()) {
         let o = o.as_object().ok_or_else(|| bad(cmd, "`params` must be an object of numbers"))?;
         for (k, v) in o {
-            params.insert(k.clone(), v.as_f64().ok_or_else(|| bad(cmd, format!("`params.{k}` must be a number")))?);
+            params.insert(k.clone(), catalogue::param_value(c, k, v).map_err(|what| bad(cmd, format!("`params.{k}` must be {what}")))?);
         }
     }
     for (key, short) in [("width", "w"), ("depth", "d"), ("height", "h")] {

@@ -12,7 +12,19 @@ export function PlanSymbol({ id, width, depth }: { id: string; width: number; de
   const kind = id.split(".")[0];
   const round =
     id === "table.round" ||
-    ["tree", "shrub", "vase", "grass", "umbrella", "lamp", "diffuser", "fan", "smoke"].includes(kind ?? "");
+    [
+      "tree",
+      "shrub",
+      "vase",
+      "grass",
+      "umbrella",
+      "lamp",
+      "diffuser",
+      "fan",
+      "smoke",
+      "bollard",
+      "hydrant",
+    ].includes(kind ?? "");
   return (
     <svg viewBox="0 0 40 40" className="size-12 text-text-dim" aria-hidden="true">
       <g fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinejoin="round">

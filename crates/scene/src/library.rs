@@ -140,6 +140,7 @@ static LIBRARY: &[Row] = &[
     Row { clearcoat: 0.4, ..base("lacquer.grey", [0.45, 0.46, 0.46], 0.25) },
     Row { clearcoat: 0.4, ..base("lacquer.dark", [0.1, 0.11, 0.12], 0.25) },
     Row { clearcoat: 0.3, ..base("lacquer.green", [0.22, 0.31, 0.26], 0.28) },
+    Row { clearcoat: 0.6, ..base("lacquer.yellow", [0.93, 0.6, 0.05], 0.22) },
     base("plastic.white", [0.9, 0.9, 0.89], 0.4),
     base("plastic.black", [0.05, 0.05, 0.05], 0.4),
     base("plastic.grey", [0.5, 0.5, 0.5], 0.45),
@@ -174,6 +175,9 @@ static LIBRARY: &[Row] = &[
     Row { emission: [1.0, 0.92, 0.8], emission_strength: 6.0, ..base("lamp.neutral", [1.0, 0.98, 0.94], 0.5) },
     Row { emission: [1.0, 0.52, 0.1], emission_strength: 2.2, ..base("flame", [0.9, 0.5, 0.15], 0.9) },
     Row { emission: [1.0, 0.82, 0.62], emission_strength: 1.1, ..base("lamp.shade", [0.93, 0.89, 0.82], 0.9) },
+    Row { emission: [1.0, 0.04, 0.015], emission_strength: 2.0, ..base("lamp.red", [0.45, 0.02, 0.015], 0.3) },
+    Row { emission: [1.0, 0.38, 0.02], emission_strength: 2.5, ..base("lamp.amber", [0.6, 0.25, 0.02], 0.3) },
+    Row { emission: [0.03, 1.0, 0.42], emission_strength: 2.5, ..base("lamp.green", [0.03, 0.4, 0.2], 0.3) },
     // Services
     base("pipe.cold", [0.1, 0.35, 0.75], 0.4),
     base("pipe.hot", [0.8, 0.16, 0.12], 0.4),

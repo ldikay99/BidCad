@@ -77,6 +77,35 @@ describe("3D object properties", () => {
     expect((await within(panel).findByRole("alert")).textContent).toBe("The wall is locked.");
   });
 
+  it("shows the options of a component by their words", async () => {
+    const person: JsonValue = {
+      handle: "1A",
+      name: "Person",
+      category: "generic",
+      material: "",
+      parts: {},
+      min: [0, 0, 0],
+      shape: {
+        type: "component",
+        id: "person.walking",
+        params: { w: 500, d: 900, h: 1700, hair: 1, seed: 3 },
+      },
+    };
+    const engine = await select({ objects: [person] }, { "model3d.set": {} });
+    const panel = await group();
+    const hair = within(panel).getByRole("combobox", { name: "Hair" });
+    expect(hair.textContent).toBe("Long");
+    expect((within(panel).getByRole("textbox", { name: "Variant" }) as HTMLInputElement).value).toBe("3");
+    await userEvent.click(hair);
+    await userEvent.click(await screen.findByRole("option", { name: "Cap" }));
+    await waitFor(() =>
+      expect(paramsOf(engine, "cmd.execute")).toContainEqual({
+        id: "model3d.set",
+        params: { handles: ["1A"], patch: { shape: { params: { hair: 3 } } } },
+      }),
+    );
+  });
+
   it("adds nothing when the selection holds no 3D object", async () => {
     const engine = await select(new Error("Nothing 3D is selected."));
     await waitFor(() =>

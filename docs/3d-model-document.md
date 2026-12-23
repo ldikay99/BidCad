@@ -107,7 +107,7 @@ The fields of each are in `model3d.help {"topic": ...}`, and the JSON schema of 
 
 ### Components, parts and infos
 
-`model3d.help {"topic": "furniture"}` lists the library (about a hundred components) with sizes and with the
+`model3d.help {"topic": "furniture"}` lists the library (about 125 components) with sizes and with the
 `params` some have besides `width`, `depth` and `height`:
 
 - `sink` = 1 puts a sink into `cabinet.base` and `kitchen.island`, `sink_x` to one side of their middle.
@@ -116,6 +116,59 @@ The fields of each are in `model3d.help {"topic": ...}`, and the JSON schema of 
 - `seats` is the number of chairs of `set.dining`, `set.outdoor` and `table.meeting`; these stand
   outside the size of the table.
 - What hangs on a wall or from a ceiling gets its height by itself; `above` sets another.
+
+An option that is a choice takes its word or its number: `"params": {"hair": "long"}` is the same as
+`{"hair": 1}`. `model3d.components` shows the words of each in `choices`.
+
+**People.** `person` stands at ease, `person.walking` walks (`step`: `heel down`, `passing`,
+`pushing off`), `person.sitting` sits, `person.phone` looks at a telephone, `person.talking` raises a
+hand, and `person.child` is one of 1.2 m. All of them have:
+
+| Option | Values |
+|---|---|
+| `build` (not the child) | `average`, `slim`, `broad` |
+| `hair` | `short`, `long`, `tied`, `cap` |
+| `coat` | 0 or 1 |
+| `bag` | `none`, `backpack`, `handbag`; who sits has it on the lap |
+| `mirror` | 1 swaps left and right |
+
+Their `parts` are `jumper`, `trousers`, `shoes`, `soles`, `hair`, `skin`, `coat`, `bag`, `straps`,
+`cap` and `phone`. Another step, build, hair, side and colour for each makes a crowd without twins:
+
+```json
+{ "furniture": [
+  { "id": "p1", "component": "person.walking", "at": [2, 5], "facing": 80,
+    "params": { "step": "passing", "build": "slim", "hair": "long", "bag": "handbag" },
+    "parts": { "jumper": "fabric.rust", "trousers": "fabric.blue" } },
+  { "id": "p2", "component": "person.talking", "at": [4, 5], "facing": "west", "height": 1.8,
+    "params": { "coat": 1, "mirror": 1 } },
+  { "id": "bench", "component": "bench.street", "at": [6, 5], "facing": 90 },
+  { "id": "p3", "component": "person.sitting", "on": "bench", "at": [6.4, 5] },
+  { "id": "guests", "component": "person.sitting", "around": "table", "count": 4 }
+] }
+```
+
+`on` a seat of the library puts somebody at its front edge, looking as the seat does; `at` says where
+along a bench. On anything else (steps, a wall, a planter) they sit on its top, at the edge they face.
+`around` a table they have the places of the chairs, given the same `count` and `gap`. The feet stand
+0.45 m under the seat. A person who sits has the origin of the chair: `at` and `facing` can also be
+copied from it.
+
+**Vehicles.** `car`, `car.taxi` (a saloon with a sign on its roof), `car.van` and `bus.city` (12 m; doors
+at its right, `display.text` is its destination sign). `"params": {"lights": 1}` lights the headlights
+(`lamps`), the tail lights (`lamps.rear`) and what they throw on the road. `body` is the paint.
+
+**Streets.**
+
+| Component | Options and parts |
+|---|---|
+| `signal.traffic` | `light`: `off`, `red`, `amber`, `green`. The lights look where it faces. For who sees them, the mast is at the right end of its `width` and the arm reaches to the left over the lanes, with a head every 3 m; `mirror` = 1 swaps them |
+| `signal.pedestrian` | `light`: `off`, `stop`, `walk` |
+| `lamp.street.tall` | 9 m, its arm reaches forward; `power` in watts of light, `white` |
+| `flagpole` | `seed` gives another wave. Parts `flag`, `flag.band` |
+| `barrier` | As long as its `width`, in pieces of about 2.3 m |
+| `kiosk` | `lights` = 1 lights the `sign` round its roof |
+| `food.cart`, `bench.street`, `hydrant`, `bollard` | |
 
 `parts` gives materials to parts by name (`{"legs": "metal.black"}`), and `info` keeps free texts. Two
 of these change the model: `patternAngle` turns the pattern of a floor or a wall (degrees), and

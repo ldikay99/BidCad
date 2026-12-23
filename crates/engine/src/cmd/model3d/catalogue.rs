@@ -21,7 +21,34 @@ pub fn similar(id: &str) -> Vec<&'static str> {
 pub fn component_json(c: &Component, per_metre: f64) -> Value {
     let params: BTreeMap<String, f64> = complete_params(c.id, &BTreeMap::new(), per_metre);
     let size: Vec<f64> = SIDES.iter().filter_map(|k| params.get(*k).copied()).collect();
-    json!({ "id": c.id, "name": c.name, "category": c.category, "group": c.group, "size": size, "params": params })
+    let choices: BTreeMap<&str, &[&str]> = c.params.iter().map(|(k, _)| (*k, c.choices(k))).filter(|(_, w)| !w.is_empty()).collect();
+    let mut o = json!({ "id": c.id, "name": c.name, "category": c.category, "group": c.group, "size": size, "params": params });
+    if !choices.is_empty()
+        && let Some(o) = o.as_object_mut()
+    {
+        o.insert("choices".into(), json!(choices));
+    }
+    o
+}
+
+/// The number of a component's parameter: a number, or a word when it is a choice. The error lists
+/// what it takes.
+pub fn param_value(c: &Component, key: &str, v: &Value) -> std::result::Result<f64, String> {
+    let words = c.choices(key);
+    match v {
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::String(t) => c.choice(key, t),
+        v => v.as_f64(),
+    }
+    .ok_or_else(|| if words.is_empty() { "a number".into() } else { format!("one of: {}", words.join(", ")) })
+}
+
+/// How high one sits on this object over where it stands, when it is a seat of the library.
+/// `per_metre`: drawing units in a metre.
+pub fn seat(m: &bidcad_doc::Model3d, per_metre: f64) -> Option<f64> {
+    let bidcad_doc::Shape3d::Component { id, params } = &m.shape else { return None };
+    let metres = params.iter().map(|(k, v)| (k.clone(), if Component::is_length(k) { v / per_metre } else { *v })).collect();
+    bidcad_scene::components::seat(id, &metres).map(|z| z * per_metre)
 }
 
 /// The built-in materials.

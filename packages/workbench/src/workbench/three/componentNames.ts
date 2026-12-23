@@ -82,6 +82,7 @@ export function componentNames(t: I18n["t"]): Readonly<Record<string, string>> {
     "lamp.linear": t("Linear light"),
     "lamp.ceiling": t("Ceiling lamp"),
     "lamp.street": t("Street lamp"),
+    "lamp.street.tall": t("Tall street lamp"),
     rug: t("Rug"),
     curtain: t("Curtains"),
     painting: t("Framed picture"),
@@ -107,8 +108,25 @@ export function componentNames(t: I18n["t"]): Readonly<Record<string, string>> {
     hedge: t("Hedge"),
     "grass.tuft": t("Ornamental grass"),
     car: t("Car"),
+    "car.taxi": t("Taxi"),
+    "car.van": t("Delivery van"),
+    "bus.city": t("City bus"),
     bicycle: t("Bicycle"),
+    "signal.traffic": t("Traffic signal"),
+    "signal.pedestrian": t("Pedestrian signal"),
+    hydrant: t("Fire hydrant"),
+    flagpole: t("Flagpole with flag"),
+    "food.cart": t("Food cart"),
+    "bench.street": t("Street bench"),
+    kiosk: t("Newspaper kiosk"),
+    barrier: t("Crowd barrier"),
+    bollard: t("Bollard"),
     person: t("Person, standing"),
+    "person.walking": t("Person, walking"),
+    "person.sitting": t("Person, sitting"),
+    "person.phone": t("Person with a telephone"),
+    "person.talking": t("Person, talking"),
+    "person.child": t("Child, standing"),
   };
 }
 
@@ -127,6 +145,7 @@ export function groupNames(t: I18n["t"]): Readonly<Record<string, string>> {
     outdoor: t("Outdoors"),
     vegetation: t("Plants"),
     vehicles: t("Vehicles"),
+    street: t("Street"),
     people: t("People"),
   };
 }

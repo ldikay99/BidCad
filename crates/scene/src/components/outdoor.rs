@@ -183,7 +183,7 @@ fn grill(k: &mut Kit, w: f64, d: f64, h: f64) {
 }
 
 /// Eight-sided canopy on a central mast.
-fn umbrella(k: &mut Kit, w: f64, d: f64, h: f64) {
+pub(super) fn umbrella(k: &mut Kit, w: f64, d: f64, h: f64) {
     const SIDES: usize = 8;
     let (hw, cy) = (w * 0.5, d * 0.5);
     let (rim, top, drop) = (h * 0.79, h * 0.965, h * 0.04);

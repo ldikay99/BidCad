@@ -5,6 +5,7 @@ import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { errorText } from "../../dialogs/common/errors.ts";
 import { componentNames } from "../../three/componentNames.ts";
+import { componentOption } from "../../three/componentOptions.ts";
 import { CATEGORIES, categoryName, categoryNames } from "../../three/labels.ts";
 import { metres, units } from "../../three/lengths.ts";
 import { materialNames } from "../../three/materialNames.ts";
@@ -173,15 +174,28 @@ export function ModelProperties({ data }: { data: ModelData }) {
         ? null
         : Object.entries(one.params)
             .filter(([k]) => !["w", "d", "h"].includes(k))
-            .map(([key, value]) => (
-              <ValueField
-                key={key}
-                numeric
-                label={key}
-                value={number.format(value)}
-                onCommit={(text) => read(text, (n) => patch({ shape: { params: { [key]: n } } }), false)}
-              />
-            ))}
+            .map(([key, value]) => {
+              const option = componentOption(t, one.component, key);
+              const set = (n: number) => patch({ shape: { params: { [key]: n } } });
+              return option?.words === undefined ? (
+                <ValueField
+                  key={key}
+                  numeric
+                  label={option?.label ?? key}
+                  value={number.format(value)}
+                  onCommit={(text) => read(text, set, false)}
+                />
+              ) : (
+                <SelectField
+                  key={key}
+                  label={option.label}
+                  value={String(value)}
+                  varies={false}
+                  options={option.words.map((label, i) => ({ value: String(i), label }))}
+                  onCommit={(v) => set(Number(v))}
+                />
+              );
+            })}
       {one?.shape === "light" ? <LightFields object={one} run={run} patch={patch} read={read} /> : null}
       {one?.shape === "camera" ? (
         <ValueField

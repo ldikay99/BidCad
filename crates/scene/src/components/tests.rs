@@ -134,7 +134,8 @@ fn every_component_is_sound_at_its_usual_size() {
             need((-1e-3..0.0121).contains(&low), format!("{} stands at {low}", c.id));
         }
         let most = match c.id {
-            "car" => 20_000,
+            "car" | "car.taxi" => 20_000,
+            "car.van" | "bus.city" => 12_000,
             "sofa" | "sofa.corner" | "sofa.outdoor" | "bed.double" | "bed.single" | "hedge" | "bookcase" => 15_000,
             "tree" | "tree.conifer" | "tree.palm" => 40_000,
             "set.dining" | "set.outdoor" | "table.meeting" => 6_000 * 9,
@@ -177,7 +178,7 @@ fn components_take_any_mixture_of_parameters() {
                     "basins" => rng.f(0.0, 7.0).floor().min(6.0),
                     "power" => rng.f(0.0, 200.0),
                     "seed" => rng.f(-1e6, 1e6),
-                    _ => rng.f(0.0, 2.0).floor().min(1.0),
+                    name => rng.f(0.0, c.choices(name).len().max(2) as f64).floor(),
                 };
                 p.insert((*name).to_string(), v);
             }
@@ -292,6 +293,12 @@ fn components_face_forward() {
         ("bench.outdoor", "back"),
         ("bin", "wheels"),
         ("car", "lamps.rear"),
+        ("car.taxi", "lamps.rear"),
+        ("car.van", "lamps.rear"),
+        ("bus.city", "lamps.rear"),
+        ("bench.street", "back"),
+        ("signal.traffic", "pole"),
+        ("signal.pedestrian", "pole"),
         ("bicycle", "lamps.rear"),
         ("bicycle", "saddle"),
     ];
@@ -332,6 +339,16 @@ fn components_face_forward() {
         ("lamp.wall", "shade"),
         ("lamp.wall.outdoor", "bulb"),
         ("lamp.street", "bulb"),
+        ("lamp.street.tall", "bulb"),
+        ("car.taxi", "lamps"),
+        ("car.van", "lamps"),
+        ("bus.city", "lamps"),
+        ("bus.city", "display"),
+        ("signal.traffic", "light.red"),
+        ("signal.pedestrian", "light.green"),
+        ("food.cart", "board"),
+        ("kiosk", "counter"),
+        ("person.phone", "phone"),
         ("grill", "knobs"),
         ("grill", "doors"),
         ("painting", "art.sun"),
@@ -498,7 +515,7 @@ fn component_lamps_give_their_power_and_are_not_in_their_own_way() {
                 ("lamp.pendant", _) => 0.3,
                 (_, LightKind::Point) => 0.6,
                 // Its own mast.
-                ("lamp.street", _) => 0.97,
+                ("lamp.street" | "lamp.street.tall", _) => 0.97,
                 _ => 0.99,
             };
             assert!(free as f64 >= least * all as f64, "{}: {free} of {all} directions are free", c.id);
@@ -545,4 +562,145 @@ fn lamps_are_as_white_as_asked() {
         assert!(make(c.id, &[("white", 1.0)]).parts.iter().any(|p| p.material == "lamp.neutral"), "{}", c.id);
     }
     assert!(build("lamp.wall", &std::iter::once(("white".to_string(), 1.5)).collect()).is_err());
+}
+
+/// People at rest are in many drawings: no option may change them.
+#[test]
+fn a_person_without_options_is_the_one_it_always_was() {
+    let b = make("person", &[]);
+    let parts: Vec<(&str, usize)> = b.parts.iter().map(|p| (p.name, p.mesh.tris.len())).collect();
+    assert_eq!(parts, [("jumper", 1332), ("skin", 1380), ("trousers", 784), ("soles", 376), ("shoes", 568), ("hair", 500)]);
+    let litres: Vec<f64> = b.parts.iter().map(|p| (p.mesh.volume() * 1e6).round() / 1e3).collect();
+    assert_eq!(litres, [40.617, 5.073, 26.778, 0.841, 2.447, 3.337]);
+}
+
+const PEOPLE: [&str; 6] = ["person", "person.walking", "person.sitting", "person.phone", "person.talking", "person.child"];
+
+/// Every person with every option: `f` sees the options and what they make.
+fn each_person(mut f: impl FnMut(&str, &BTreeMap<String, f64>, &Built)) {
+    for id in PEOPLE {
+        let c = find(id).unwrap();
+        for i in 0..24u32 {
+            let options = c.params.iter().filter(|(n, _)| !Component::is_length(n)).enumerate();
+            let p = options.map(|(k, (n, _))| ((*n).to_string(), f64::from((i + i / (k as u32 + 2)) % c.choices(n).len().max(2) as u32))).collect();
+            f(id, &p, &build(id, &p).unwrap());
+        }
+    }
+}
+
+#[test]
+fn people_stand_on_their_feet_and_cost_little() {
+    each_person(|id, p, b| {
+        assert!(triangles(b) <= 6_100, "{id} {p:?}: {} triangles", triangles(b));
+        let soles = part(b, "soles");
+        assert!(soles[2][0].abs() < 2e-3, "{id} {p:?}: the soles are at {:?}", soles[2]);
+        // The whole height is used, whatever they wear.
+        let (h, top) = (find(id).unwrap().default("h").unwrap(), bounds(b)[2][1]);
+        assert!(top > h * 0.97, "{id} {p:?}: {top} of {h}");
+    });
+    // In a pose, half the triangles go to the joints: a plain one is lighter than one at rest.
+    for id in PEOPLE.iter().filter(|id| id.starts_with("person.")) {
+        assert!(triangles(&make(id, &[])) < 4_940 || *id == "person.child", "{id}: {}", triangles(&make(id, &[])));
+    }
+}
+
+/// Seven and a half heads: from the chin to the crown, for a grown person.
+#[test]
+fn people_have_human_proportions() {
+    for id in ["person", "person.walking"] {
+        for build in 0..3 {
+            let b = make(id, &[("build", f64::from(build))]);
+            let top = bounds(&b)[2][1];
+            // The chin is the lowest point of the face ahead of the neck.
+            let hair = part(&b, "hair");
+            let ahead = hair[1][1] - 0.03;
+            let skin = b.parts.iter().find(|p| p.name == "skin").unwrap();
+            let chin = skin.mesh.points.iter().filter(|p| p.z > top * 0.8 && p.y > ahead && p.x.abs() < 0.03).map(|p| p.z).fold(f64::MAX, f64::min);
+            let heads = find(id).unwrap().default("h").unwrap() / (top - chin);
+            assert!((6.8..8.2).contains(&heads), "{id}, build {build}: {heads} heads high");
+        }
+    }
+}
+
+#[test]
+fn who_sits_fits_a_dining_chair() {
+    let (chair, person) = (make("chair.dining", &[]), make("person.sitting", &[]));
+    let seat = seat("chair.dining", &BTreeMap::new()).unwrap();
+    assert!((seat - SITS.0).abs() < 0.04, "{seat}");
+    // The thighs press the cushion in, the shins are in front of it and the back before the backrest.
+    let trousers: Vec<Vec3> = person.parts.iter().filter(|p| p.name == "trousers").flat_map(|p| p.mesh.points.iter().copied()).collect();
+    let thighs = trousers.iter().filter(|p| (0.2..0.45).contains(&p.y)).map(|p| p.z).fold(f64::MAX, f64::min);
+    assert!((0.0..0.06).contains(&(seat - thighs)), "{thighs} on {seat}");
+    let shins = trousers.iter().filter(|p| p.z < 0.38).map(|p| p.y).fold(f64::MAX, f64::min);
+    assert!(shins > part(&chair, "seat")[1][1] - 0.02, "{shins}");
+    assert!(part(&person, "jumper")[1][0] > part(&chair, "back")[1][0] + 0.03);
+    // A bag is on the lap, not in the back of the chair.
+    for bag in [1.0, 2.0] {
+        let bag = part(&make("person.sitting", &[("bag", bag)]), "bag");
+        assert!(bag[1][0] > 0.2 && bag[2][0] > seat + 0.1, "{bag:?}");
+    }
+    assert!(super::seat("stool.bar", &BTreeMap::new()).unwrap() > 0.55);
+    assert!(super::seat("table.dining", &BTreeMap::new()).is_none() && super::seat("no", &BTreeMap::new()).is_none());
+}
+
+#[test]
+fn choices_have_a_word_for_every_value() {
+    for c in catalogue() {
+        for (name, default) in c.params {
+            let words = c.choices(name);
+            if words.is_empty() {
+                continue;
+            }
+            assert!((*default as usize) < words.len(), "{} {name}", c.id);
+            for (i, w) in words.iter().enumerate() {
+                assert_eq!(c.choice(name, &w.to_uppercase()), Some(i as f64), "{} {name} {w}", c.id);
+                build(c.id, &params(&[(name, i as f64)])).unwrap();
+            }
+            assert!(build(c.id, &params(&[(name, words.len() as f64)])).is_err() && c.choice(name, "purple").is_none());
+        }
+    }
+    let e = build("person", &params(&[("hair", 4.0)])).unwrap_err();
+    assert_eq!(e, "Person, standing: hair is one of 0 (short), 1 (long), 2 (tied), 3 (cap), not 4.");
+    let e = build("signal.pedestrian", &params(&[("light", 0.5)])).unwrap_err();
+    assert_eq!(e, "Pedestrian signal: light is one of 0 (off), 1 (stop), 2 (walk), not 0.5.");
+}
+
+#[test]
+fn signals_light_one_lamp_and_vehicles_both_ends() {
+    let glows = |b: &Built| -> Vec<&str> {
+        b.parts.iter().filter(|p| library::builtin(p.material).unwrap().emission_strength > 0.0).map(|p| p.name).collect()
+    };
+    for (id, lit) in [("signal.traffic", &["light.red", "light.amber", "light.green"][..]), ("signal.pedestrian", &["light.red", "light.green"])] {
+        assert!(glows(&make(id, &[("light", 0.0)])).is_empty(), "{id}");
+        for (i, name) in lit.iter().enumerate() {
+            assert_eq!(glows(&make(id, &[("light", i as f64 + 1.0)])), [*name], "{id}");
+        }
+    }
+    for id in ["car", "car.taxi", "car.van", "bus.city"] {
+        let (off, on) = (make(id, &[]), make(id, &[("lights", 1.0)]));
+        assert!(off.lights.is_empty() && on.lights.len() == 2, "{id}");
+        assert!(["lamps", "lamps.rear"].iter().all(|n| glows(&on).contains(n) && !glows(&off).contains(n)), "{id}: {:?}", glows(&on));
+        // The beams start in front of the bodywork and go ahead and a little down.
+        let front = bounds(&on)[1][1];
+        for l in &on.lights {
+            let (o, to) = (l.transform.apply(Vec3::ZERO), l.transform.apply(-Vec3::Z));
+            assert!((to - o).y > 0.9 && (to - o).z < 0.0 && o.y > front * 0.93, "{id}: {o:?} to {to:?}");
+        }
+        assert_eq!(triangles(&off), triangles(&on), "{id}");
+    }
+}
+
+/// However a vehicle is stretched, its wheels are round and stand on the road under its arches.
+#[test]
+fn wheels_stay_round() {
+    for id in ["car", "car.taxi", "car.van", "bus.city"] {
+        for by in [[1.0; 3], [1.2, 1.3, 0.9], [0.9, 0.7, 1.3]] {
+            let b = build(id, &sized(find(id).unwrap(), by)).unwrap();
+            let tyres: Vec<Vec3> = b.parts.iter().filter(|p| p.name == "tyres").flat_map(|p| p.mesh.points.iter().copied()).collect();
+            let middle = bounds(&b)[1][1] * 0.5;
+            let back = span(tyres.iter().copied().filter(|p| p.y < middle));
+            let (long, high) = (back[1][1] - back[1][0], back[2][1] - back[2][0]);
+            assert!((long - high).abs() < 0.01 * high && back[2][0].abs() < 0.01, "{id} x {by:?}: {back:?}");
+        }
+    }
 }
