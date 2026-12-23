@@ -5,50 +5,210 @@
       "Solo el {n} objeto seleccionado",
       "Solo los {n} objetos seleccionados"
     ],
+    "Only {n} storey|{n} equal storeys": [
+      "Solo {n} piso",
+      "{n} pisos iguales"
+    ],
     "The Model tab shows {n} viewport.|The Model tab shows {n} viewports.": [
       "La pestaña Modelo muestra {n} ventana gráfica.",
       "La pestaña Modelo muestra {n} ventanas gráficas."
+    ],
+    "The building has {n} open error.|The building has {n} open errors.": [
+      "El edificio tiene {n} error sin resolver.",
+      "El edificio tiene {n} errores sin resolver."
+    ],
+    "The levels of {n} storey, {height} apart, are written on it|The levels of {n} storeys, {height} apart, are written on it": [
+      "Tiene escritos los niveles de {n} piso, separados {height}",
+      "Tiene escritos los niveles de {n} pisos, separados {height}"
+    ],
+    "The model is older than the plan and its storeys: {n} object would be different now. The other findings are those of the old model.|The model is older than the plan and its storeys: {n} objects would be different now. The other findings are those of the old model.": [
+      "El modelo es anterior al plano y sus pisos: ahora cambiaría {n} objeto. Los demás hallazgos son del modelo antiguo.",
+      "El modelo es anterior al plano y sus pisos: ahora cambiarían {n} objetos. Los demás hallazgos son del modelo antiguo."
+    ],
+    "The titles leave {n} storey between it and the next plan|The titles leave {n} storeys between it and the next plan": [
+      "Los títulos dejan {n} piso entre este y el plano siguiente",
+      "Los títulos dejan {n} pisos entre este y el plano siguiente"
+    ],
+    "The whole plan moved and its model moved with it; {n} 3D object added by hand stayed where it was.|The whole plan moved and its model moved with it; {n} 3D objects added by hand stayed where they were.": [
+      "Se movió todo el plano y su modelo con él; {n} objeto 3D agregado a mano se quedó donde estaba.",
+      "Se movió todo el plano y su modelo con él; {n} objetos 3D agregados a mano se quedaron donde estaban."
     ],
     "The {n} selected object|The {n} selected objects": [
       "El {n} objeto seleccionado",
       "Los {n} objetos seleccionados"
     ],
-    "{n} block|{n} blocks": ["{n} bloque", "{n} bloques"],
-    "{n} column|{n} columns": ["{n} columna", "{n} columnas"],
-    "{n} comes back|{n} come back": ["{n} vuelve", "{n} vuelven"],
-    "{n} command|{n} commands": ["{n} comando", "{n} comandos"],
-    "{n} constraint|{n} constraints": ["{n} restricción", "{n} restricciones"],
-    "{n} data row|{n} data rows": ["{n} fila de datos", "{n} filas de datos"],
-    "{n} drawing|{n} drawings": ["{n} dibujo", "{n} dibujos"],
+    "{n} block|{n} blocks": [
+      "{n} bloque",
+      "{n} bloques"
+    ],
+    "{n} column of “{level}” has nothing under it: no floor, no wall and no column.|{n} columns of “{level}” have nothing under them: no floor, no wall and no column.": [
+      "{n} pilar de «{level}» no tiene nada debajo: ni losa, ni muro, ni pilar.",
+      "{n} pilares de «{level}» no tienen nada debajo: ni losa, ni muro, ni pilar."
+    ],
+    "{n} column of “{level}” stands more than {out} out from every wall and column below.|{n} columns of “{level}” stand more than {out} out from every wall and column below.": [
+      "{n} pilar de «{level}» sobresale más de {out} de todos los muros y pilares de abajo.",
+      "{n} pilares de «{level}» sobresalen más de {out} de todos los muros y pilares de abajo."
+    ],
+    "{n} column of “{level}” stands on a floor without a column or a wall under it.|{n} columns of “{level}” stand on a floor without a column or a wall under them.": [
+      "{n} pilar de «{level}» se apoya en una losa sin pilar ni muro debajo.",
+      "{n} pilares de «{level}» se apoyan en una losa sin pilar ni muro debajo."
+    ],
+    "{n} column|{n} columns": [
+      "{n} columna",
+      "{n} columnas"
+    ],
+    "{n} comes back|{n} come back": [
+      "{n} vuelve",
+      "{n} vuelven"
+    ],
+    "{n} command|{n} commands": [
+      "{n} comando",
+      "{n} comandos"
+    ],
+    "{n} constraint|{n} constraints": [
+      "{n} restricción",
+      "{n} restricciones"
+    ],
+    "{n} data row|{n} data rows": [
+      "{n} fila de datos",
+      "{n} filas de datos"
+    ],
+    "{n} door of “{level}” is only {height} high.|{n} doors of “{level}” are only {height} high.": [
+      "{n} puerta de «{level}» mide solo {height} de alto.",
+      "{n} puertas de «{level}» miden solo {height} de alto."
+    ],
+    "{n} drawing|{n} drawings": [
+      "{n} dibujo",
+      "{n} dibujos"
+    ],
+    "{n} equal storey|{n} equal storeys": [
+      "{n} piso igual",
+      "{n} pisos iguales"
+    ],
+    "{n} error|{n} errors": [
+      "{n} error",
+      "{n} errores"
+    ],
     "{n} font is missing: add it to draw the text as it was designed.|{n} fonts are missing: add them to draw the text as it was designed.": [
       "Falta {n} fuente: añádala para dibujar el texto como se diseñó.",
       "Faltan {n} fuentes: añádalas para dibujar el texto como se diseñó."
     ],
-    "{n} found|{n} found": ["{n} encontrada", "{n} encontradas"],
-    "{n} hatch selected|{n} hatches selected": ["{n} sombreado seleccionado", "{n} sombreados seleccionados"],
-    "{n} is gone|{n} are gone": ["{n} ya no está", "{n} ya no están"],
-    "{n} is new|{n} are new": ["{n} es nuevo", "{n} son nuevos"],
-    "{n} later edit|{n} later edits": ["{n} edición posterior", "{n} ediciones posteriores"],
-    "{n} layer|{n} layers": ["{n} capa", "{n} capas"],
-    "{n} match|{n} matches": ["{n} coincidencia", "{n} coincidencias"],
-    "{n} more|{n} more": ["{n} más", "{n} más"],
-    "{n} object changes|{n} objects change": ["{n} objeto cambia", "{n} objetos cambian"],
-    "{n} object selected|{n} objects selected": ["{n} objeto seleccionado", "{n} objetos seleccionados"],
-    "{n} object|{n} objects": ["{n} objeto", "{n} objetos"],
-    "{n} point picked|{n} points picked": ["{n} punto elegido", "{n} puntos elegidos"],
-    "{n} point|{n} points": ["{n} punto", "{n} puntos"],
+    "{n} found|{n} found": [
+      "{n} encontrada",
+      "{n} encontradas"
+    ],
+    "{n} hatch selected|{n} hatches selected": [
+      "{n} sombreado seleccionado",
+      "{n} sombreados seleccionados"
+    ],
+    "{n} is gone|{n} are gone": [
+      "{n} ya no está",
+      "{n} ya no están"
+    ],
+    "{n} is new|{n} are new": [
+      "{n} es nuevo",
+      "{n} son nuevos"
+    ],
+    "{n} later edit|{n} later edits": [
+      "{n} edición posterior",
+      "{n} ediciones posteriores"
+    ],
+    "{n} layer|{n} layers": [
+      "{n} capa",
+      "{n} capas"
+    ],
+    "{n} match|{n} matches": [
+      "{n} coincidencia",
+      "{n} coincidencias"
+    ],
+    "{n} more finding is not listed.|{n} more findings are not listed.": [
+      "Hay {n} hallazgo más que no se muestra.",
+      "Hay {n} hallazgos más que no se muestran."
+    ],
+    "{n} more|{n} more": [
+      "{n} más",
+      "{n} más"
+    ],
+    "{n} object changes|{n} objects change": [
+      "{n} objeto cambia",
+      "{n} objetos cambian"
+    ],
+    "{n} object selected|{n} objects selected": [
+      "{n} objeto seleccionado",
+      "{n} objetos seleccionados"
+    ],
+    "{n} object|{n} objects": [
+      "{n} objeto",
+      "{n} objetos"
+    ],
+    "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.|{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high.": [
+      "{n} vano de «{level}» llega a {top} sobre el piso en un muro que solo mide {wall}.",
+      "{n} vanos de «{level}» llegan a {top} sobre el piso en un muro que solo mide {wall}."
+    ],
+    "{n} plan has a title of the same storey|{n} plans have a title of the same storey": [
+      "{n} plano tiene un título del mismo piso",
+      "{n} planos tienen un título del mismo piso"
+    ],
+    "{n} point picked|{n} points picked": [
+      "{n} punto elegido",
+      "{n} puntos elegidos"
+    ],
+    "{n} point|{n} points": [
+      "{n} punto",
+      "{n} puntos"
+    ],
     "{n} problem in the 3D model|{n} problems in the 3D model": [
       "{n} problema en el modelo 3D",
       "{n} problemas en el modelo 3D"
+    ],
+    "{n} question before building|{n} questions before building": [
+      "{n} pregunta antes de construir",
+      "{n} preguntas antes de construir"
     ],
     "{n} reference of this block|{n} references of this block": [
       "{n} referencia de este bloque",
       "{n} referencias de este bloque"
     ],
-    "{n} reference|{n} references": ["{n} referencia", "{n} referencias"],
-    "{n} replacement|{n} replacements": ["{n} reemplazo", "{n} reemplazos"],
-    "{n} selected|{n} selected": ["{n} seleccionada", "{n} seleccionadas"],
-    "{n} viewport|{n} viewports": ["{n} ventana gráfica", "{n} ventanas gráficas"]
+    "{n} reference|{n} references": [
+      "{n} referencia",
+      "{n} referencias"
+    ],
+    "{n} replacement|{n} replacements": [
+      "{n} reemplazo",
+      "{n} reemplazos"
+    ],
+    "{n} selected|{n} selected": [
+      "{n} seleccionada",
+      "{n} seleccionadas"
+    ],
+    "{n} storey|{n} storeys": [
+      "{n} piso",
+      "{n} pisos"
+    ],
+    "{n} thing to look at in the building|{n} things to look at in the building": [
+      "{n} cosa por revisar en el edificio",
+      "{n} cosas por revisar en el edificio"
+    ],
+    "{n} viewport|{n} viewports": [
+      "{n} ventana gráfica",
+      "{n} ventanas gráficas"
+    ],
+    "{n} wall of “{level}” has nothing under it: no floor, no wall and no column.|{n} walls of “{level}” have nothing under them: no floor, no wall and no column.": [
+      "{n} muro de «{level}» no tiene nada debajo: ni losa, ni muro, ni pilar.",
+      "{n} muros de «{level}» no tienen nada debajo: ni losa, ni muro, ni pilar."
+    ],
+    "{n} wall of “{level}” stands more than {out} out from every wall and column below.|{n} walls of “{level}” stand more than {out} out from every wall and column below.": [
+      "{n} muro de «{level}» sobresale más de {out} de todos los muros y pilares de abajo.",
+      "{n} muros de «{level}» sobresalen más de {out} de todos los muros y pilares de abajo."
+    ],
+    "{n} wall that belongs together|{n} walls that belong together": [
+      "{n} muro que forma conjunto",
+      "{n} muros que forman conjunto"
+    ],
+    "{n} warning|{n} warnings": [
+      "{n} advertencia",
+      "{n} advertencias"
+    ]
   },
   "messages": {
     "(current)": "(actual)",
