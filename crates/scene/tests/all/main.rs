@@ -17,5 +17,6 @@ mod plan;
 mod storeys;
 mod tour;
 mod tour_film;
+mod tour_flight;
 mod tour_shots;
 mod walk;

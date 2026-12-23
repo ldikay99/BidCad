@@ -2,6 +2,7 @@
 //! ([`Shape3d::Tour`]); how the camera moves between them, what is in its way and the ready-made
 //! ones are in [`bidcad_scene::tour`].
 
+mod flight;
 mod keys;
 mod shots;
 pub mod video;
@@ -1155,6 +1156,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ];
     v.extend(keys::specs());
     v.extend(shots::specs());
+    v.extend(flight::specs());
     v.extend(video::specs());
     v
 }

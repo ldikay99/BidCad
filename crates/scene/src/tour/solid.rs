@@ -9,6 +9,7 @@ use bidcad_mesh::{Bvh, TriMesh};
 
 use super::Motion;
 use super::boxes::Boxes;
+use crate::build::opening::Fill;
 use crate::build::{mat, path};
 use crate::{Node, Scene, SceneMesh};
 
@@ -60,6 +61,9 @@ impl Door {
     /// How far to open it for a camera that goes through and stops at `eyes`: all of it, unless
     /// the open leaf would stand between one of them and the room.
     pub fn opening(&self, eyes: &[Vec3]) -> f64 {
+        if self.kind == OpeningKind::GlassSlider {
+            return 1.0;
+        }
         let (across, half) = (self.along.perp(), self.width / 2.0);
         let near = |p: Vec2| {
             let v = p - self.at.xy();
@@ -69,7 +73,7 @@ impl Door {
         if eyes.iter().any(|e| near(e.xy())) { AJAR } else { 1.0 }
     }
     fn leaf(&self) -> bool {
-        self.kind.is_door() && self.kind != OpeningKind::GlassSlider
+        self.kind.is_door()
     }
     /// Whether the way from `a` to `b` goes through it.
     pub fn passed(&self, a: Vec3, b: Vec3) -> bool {
@@ -143,7 +147,15 @@ pub(crate) fn doors(d: &Drawing) -> Vec<Door> {
             if o.sill * k > STEP_OVER || o.kind.is_window() {
                 continue;
             }
+            let mut width = o.width;
             let mut s = o.offset + o.width / 2.0;
+            if o.kind == OpeningKind::GlassSlider {
+                // One goes through where it opens, not through the pane that stays.
+                let (a, b) = Fill::new(o, (o.width * k, o.height * k, thickness * k)).way_through();
+                if b > a && k > 0.0 {
+                    (s, width) = (o.offset + a.midpoint(b) / k, (b - a) / k);
+                }
+            }
             let Some(c) = curves.iter().find(|c| {
                 let here = s <= c.len();
                 if !here {
@@ -161,7 +173,7 @@ pub(crate) fn doors(d: &Drawing) -> Vec<Door> {
             if !at.is_finite() || along == Vec2::ZERO || !scale.is_finite() {
                 continue;
             }
-            let (width, height, thickness) = (o.width * scale, o.height * scale, thickness * scale);
+            let (width, height, thickness) = (width * scale, o.height * scale, thickness * scale);
             out.push(Door { wall, index, mark: o.mark.clone(), kind: o.kind, at, along, width, height, thickness, open: o.open });
         }
     }

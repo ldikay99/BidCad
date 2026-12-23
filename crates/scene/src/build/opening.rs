@@ -225,6 +225,41 @@ impl Fill {
         if n > 2 && n.is_multiple_of(4) { vec![(n / 2, false), (n / 2, true)] } else { vec![(n, self.hinge_end)] }
     }
 
+    /// Where one can go through a sliding door that is all open, from its start: only some of its
+    /// panes move.
+    pub fn way_through(&self) -> (f64, f64) {
+        let (clear, stile, n) = (self.between(), self.stile(), self.count());
+        let at = |i: u32| {
+            let (x, each) = self.pane(i, clear.1 - clear.0, stile);
+            (clear.0 + x, clear.0 + x + each)
+        };
+        if n < 2 {
+            return clear;
+        }
+        if n > 2 && n.is_multiple_of(2) {
+            return (at(n / 2 - 1).0 + stile, at(n / 2).1 - stile);
+        }
+        // The pane that moves nearest to the side it opens at.
+        let i = if self.hinge_end { n - 2 } else { 1 };
+        if self.hinge_end {
+            (if i == 0 { clear.0 } else { at(i - 1).1 }, at(i).1 - stile)
+        } else {
+            (at(i).0 + stile, if i + 1 == n { clear.1 } else { at(i + 1).0 })
+        }
+    }
+
+    /// Where the uprights of the frame of a slider end.
+    fn between(&self) -> (f64, f64) {
+        let j = if self.kind.is_door() { 0.045f64 } else { 0.035 }.min(self.w * 0.05).min(self.h * 0.06);
+        (j, self.w - j)
+    }
+
+    /// How wide the uprights of the panes of a slider are.
+    fn stile(&self) -> f64 {
+        let (a, b) = self.between();
+        if self.kind.is_door() { 0.06f64 } else { 0.045 }.min((b - a) / f64::from(self.count()) * 0.2)
+    }
+
     /// 1 when it opens to the left of the wall, -1 to the right.
     pub fn out(&self) -> f64 {
         if self.swing_right { -1.0 } else { 1.0 }
@@ -601,12 +636,12 @@ fn slider(b: &mut Body, f: &Fill) -> Res<()> {
     let depth = if door { 0.13f64 } else { 0.09 }.min(f.t * 0.95);
     let parts = boards(b, "frame", finish);
     let hole = Pane { x: (0.0, f.w), z: (low, f.h) };
-    let j = if door { 0.045f64 } else { 0.035 }.min(f.w * 0.05).min(f.h * 0.06);
+    let j = f.between().0;
     let w = Widths { low: j * 0.6, ..Widths::all(j) };
     frame(b, hole, w, (-depth / 2.0, depth / 2.0), parts);
     let clear = hole.inside(w);
     let n = f.count();
-    let stile = if door { 0.06f64 } else { 0.045 }.min(clear.width() / f64::from(n) * 0.2);
+    let stile = f.stile();
     let track = depth * 0.24;
     let thick = depth * 0.4;
     let mut mover = 0;

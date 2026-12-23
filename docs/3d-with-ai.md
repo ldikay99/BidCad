@@ -129,6 +129,7 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.check` | What the camera would go through, with the command that corrects it |
 | `model3d.tour.route` | Corrects one stretch: through the doors, or around the building |
 | `model3d.tour.path` | The exact camera of every image at a number of images a second |
+| `model3d.tour.flight` | One take that flows: down from outside like a drone, in by the door, through the rooms, out into the garden and a look back at the house |
 | `model3d.tour.film` | A short film of the building: 6 to 10 shots with cuts, outside and in the best rooms |
 | `model3d.tour.shot` | One ready-made shot of an object, a room, the building or what the view shows |
 | `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
@@ -195,6 +196,29 @@ places. `model3d.tour.shot { "kind": "slide", "room": "Kitchen" }` adds one shot
 | `crane` | goes up or down and towards it |
 | `follow` | goes along at walking pace |
 | `still` | does not move |
+
+### One flight in one take
+
+`model3d.tour.flight {}` is the way to a film that moves: 15 seconds without a cut. The camera comes down
+to the main door from outside, flies through the middle of the doors and the largest rooms at 1.5 m, over
+the furniture and between the lamps, leaves by the large glass door, rises and looks back at the house. It
+flies at an even speed, looks where it will be a moment later, turns slowly and keeps the horizon level (`lean` lets it lean into its turns).
+Doors on the way are opened; one undo takes all of it back.
+
+| Said | Call |
+|---|---|
+| "Fly from the street through the house, 15 seconds" | `model3d.tour.flight {}` |
+| "Through the hall and the kitchen, and end in the living room" | `model3d.tour.flight { "through": ["hall", "kitchen"], "to": "living" }` |
+| "Lower and slower" | `model3d.tour.flight { "tour": "Flight", "height": 3, "seconds": 25 }` |
+| "As if I walked through it" | `model3d.tour.flight { "style": "walk", "seconds": 40 }` |
+
+The answer says in `calm` how many seconds do not hurry, and in `indoors` when the camera is inside: the
+moment to let the sun move unseen, with tracks as in `model3d.tour.new`:
+
+```json
+{ "tour": "Flight", "changes": [
+  { "do": "track", "channel": "sunAltitude", "keys": [ { "time": 5.8, "value": 17 }, { "time": 9.4, "value": 27 } ] } ] }
+```
 
 ### A tour as an animation
 

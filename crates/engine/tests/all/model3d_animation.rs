@@ -354,6 +354,32 @@ fn shots_are_added_one_after_another_and_undone_one_by_one() {
 }
 
 #[test]
+fn a_flight_is_one_take_in_one_step() {
+    let (mut r, _) = rooms();
+    assert!(r.refused("model3d.tour.flight", json!({})).contains("No door leads from outside"));
+    let outer = r.0.doc().unwrap().model.iter().next().unwrap().handle.hex();
+    r.run("door", json!({ "wall": outer, "offset": 4400, "width": 950 }));
+    let v = r.run("model3d.tour.flight", json!({}));
+    close(v["seconds"].as_f64().unwrap(), 15.0);
+    assert_eq!((v["name"].as_str(), v["shots"].is_null(), v["ok"].as_bool()), (Some("Flight"), true, Some(true)), "{v:#}");
+    assert!(v["stops"].as_array().unwrap().iter().all(|s| s["cut"] == json!(false)));
+    assert!(v["indoors"][0].as_f64() < v["indoors"][1].as_f64() && v["calm"].as_f64() > Some(4.0), "{v:#}");
+    // Said in part and in small letters.
+    let room = v["rooms"][0]["room"].as_str().unwrap().to_lowercase();
+    let v = r.run("model3d.tour.flight", json!({ "to": &room[..4], "style": "walk", "seconds": 20, "name": "In" }));
+    assert_eq!(v["rooms"].as_array().unwrap().last().unwrap()["room"].as_str().unwrap().to_lowercase(), room);
+    r.0.undo().unwrap();
+    r.0.undo().unwrap();
+    assert_eq!(r.run("model3d.tour.list", json!({}))["count"], json!(0));
+    assert!(r.refused("model3d.tour.flight", json!({ "to": "Cellar" })).contains("Rooms: "));
+    r.refused("model3d.tour.flight", json!({ "style": "bird" }));
+    r.refused("model3d.tour.flight", json!({ "seconds": 0 }));
+    r.refused("model3d.tour.flight", json!({ "from": [1] }));
+    r.refused("model3d.tour.flight", json!({ "through": [["a", 2]] }));
+    Rig::new().refused("model3d.tour.flight", json!({}));
+}
+
+#[test]
 fn a_film_is_one_step_and_a_drawing_like_any_other() {
     let (mut r, _) = rooms();
     let v = r.run("model3d.tour.film", json!({ "dusk": true }));

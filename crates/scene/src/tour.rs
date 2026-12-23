@@ -7,6 +7,7 @@
 
 mod boxes;
 mod fit;
+mod flight;
 mod motion;
 pub(crate) mod nav;
 mod ready;
@@ -19,6 +20,7 @@ use bidcad_doc::{Handle, TourStop3d, Track3d};
 use bidcad_geom::{Mat4, Vec3};
 
 pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at};
+pub use flight::{Flight, Flown, Place, Style as FlightStyle, flight};
 pub use motion::{Motion, Pose, ShotSpan};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
 pub use route::{Leg, route};

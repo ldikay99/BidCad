@@ -12,10 +12,10 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 579 |
-| With an interactive form (prompts) | 442 |
+| Commands in the registry | 580 |
+| With an interactive form (prompts) | 443 |
 | JSON form only | 137 |
-| In a menu | 396 |
+| In a menu | 397 |
 | With a shortcut | 25 |
 | With aliases | 165 |
 | JSON form needs parameters | 319 |
@@ -414,6 +414,7 @@ None.
 | `model3d.tour.edit` | Change Tour | 3D > Camera Tours > Change Tour | yes | no | not needed |  |
 | `model3d.tour.editstop` | Change Tour Stop | 3D > Camera Tours > Change Stop | yes | no | not needed |  |
 | `model3d.tour.film` | Film of the Building | 3D > Camera Tours > Film of the Building | yes | no | not needed |  |
+| `model3d.tour.flight` | Flight Through the Building | 3D > Camera Tours > Flight Through the Building | yes | no | not needed |  |
 | `model3d.tour.keys` | Keys of an Animation |  | no | no | not needed |  |
 | `model3d.tour.list` | List Tours | 3D > Camera Tours > List Tours | no | no | not needed |  |
 | `model3d.tour.movestop` | Reorder Tour Stops | 3D > Camera Tours > Reorder Stops | yes | no | not needed |  |

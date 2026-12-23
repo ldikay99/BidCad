@@ -34,12 +34,14 @@ pub struct WayIn {
     pub at: Vec3,
     /// Away from the door, clockwise from +Y.
     pub azimuth: f64,
+    /// Its number among the doors.
+    pub door: usize,
 }
 
 /// Where people come into a building, the main door first.
 pub fn ways_in(doors: &[Door], rooms: &[Room]) -> Vec<WayIn> {
     let mut out: Vec<(f64, WayIn)> = Vec::new();
-    for d in doors {
+    for (door, d) in doors.iter().enumerate() {
         let across = d.along.perp();
         let side = |s: f64| {
             let p = d.at.xy() + across * (s * (d.thickness / 2.0 + 0.5));
@@ -62,7 +64,7 @@ pub fn ways_in(doors: &[Door], rooms: &[Room]) -> Vec<WayIn> {
         let living = ["living", "sala", "salon"].iter().any(|w| name.contains(w));
         let score = kind - if hall { 30.0 } else { 0.0 } - if living { 20.0 } else { 0.0 } - room.area.min(40.0) * 0.4;
         let at = (d.at.xy() + inside * (d.thickness / 2.0 + 0.7)).to3(room.z);
-        out.push((score, WayIn { at, azimuth: inside.x.atan2(inside.y) }));
+        out.push((score, WayIn { at, azimuth: inside.x.atan2(inside.y), door }));
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.into_iter().map(|w| w.1).collect()
