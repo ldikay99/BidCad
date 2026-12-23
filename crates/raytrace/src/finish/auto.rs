@@ -59,14 +59,15 @@ pub(super) fn automatic(light: &Light) -> Grade3d {
     }
     if n > all.len() as f64 * 0.03 {
         let [r, gr, b] = sum.map(|s| log2((s / n) as f32));
-        // A third of the cast stays: the light of an evening is not to be measured away.
+        // Part of the cast stays: the light of an evening is not to be measured away. Of green less is
+        // taken: a sky or a lawn has it of its own, and white walls turn pink without it.
         let warm = 0.65 * (r - b);
-        let green = 0.65 * (gr - 0.5 * (r + b));
+        let green = 0.35 * (gr - 0.5 * (r + b));
         let warm = if warm.abs() < 0.03 { 0.0 } else { warm };
         let green = if green.abs() < 0.02 { 0.0 } else { green };
         // (Stops between red and blue, and of green, for a full turn of each.)
         g.set("temperature", f64::from((-warm / 1.55 * 100.0).round().clamp(-45.0, 45.0)));
-        g.set("tint", f64::from((green / 0.30 * 100.0).round().clamp(-40.0, 40.0)));
+        g.set("tint", f64::from((green / 0.30 * 100.0).round().clamp(-12.0, 12.0)));
     }
     g
 }

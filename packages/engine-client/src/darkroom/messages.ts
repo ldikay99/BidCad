@@ -17,8 +17,11 @@ export type DarkroomRequest =
   /** `light`: eight bytes a pixel. */
   | { type: "open"; picture: number; width: number; height: number; light: ArrayBuffer }
   | { type: "close"; picture: number }
-  /** Of one place where pictures are shown only the newest is made. */
-  | { type: "show"; id: number; picture: number; grade: string; seed: number; place: string }
+  /**
+   * Of one place where pictures are shown only the newest is made. The processor makes it no larger than `side`
+   * pixels (0: whole), to keep up with a slider.
+   */
+  | { type: "show"; id: number; picture: number; grade: string; seed: number; place: string; side: number }
   /** The same picture small, with each of these. */
   | { type: "small"; id: number; picture: number; grades: string[]; side: number }
   | { type: "automatic"; id: number; picture: number; grade: string }

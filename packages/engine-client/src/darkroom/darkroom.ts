@@ -50,10 +50,16 @@ export class Darkroom {
 
   /**
    * The picture with a grade; `null` when another one was asked for in the same `place` before this one was
-   * begun. The caller closes it.
+   * begun. The caller closes it. `side`: the longest side that is seen of it; without a card it is made no
+   * larger than about that (0: always whole).
    */
-  async show(picture: number, grade: string, place = "", seed = 1): Promise<ImageBitmap | null> {
-    const m = await this.#ask({ type: "show", picture, grade, seed, place });
+  async show(
+    picture: number,
+    grade: string,
+    place = "",
+    { seed = 1, side = 0 }: { seed?: number; side?: number } = {},
+  ): Promise<ImageBitmap | null> {
+    const m = await this.#ask({ type: "show", picture, grade, seed, place, side });
     return m.type === "images" ? (m.images[0] ?? null) : null;
   }
 

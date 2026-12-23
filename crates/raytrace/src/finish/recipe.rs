@@ -263,7 +263,8 @@ impl Tone {
             let light = smooth(0.45, 0.85, l) * (1.0 - 0.75 * smooth(0.9, 1.0, l)) * smooth(0.0, 0.03, 1.0 - l);
             a += self.dark.0 * dark + self.light.0 * light;
             b += self.dark.1 * dark + self.light.1 * light;
-            c = within(from_even([l, a, b]));
+            // (No colour takes a channel to the end: skin and white walls keep their tones there.)
+            c = within(from_even([l, a, b]), c.max_part().clamp(NEAR_WHITE, 1.0));
         }
         c.map(encode)
     }
@@ -293,12 +294,15 @@ fn from_even([l, a, b]: [f32; 3]) -> V3 {
     )
 }
 
-/// A colour no screen can show, as strong as one can: closer to the grey as bright as it.
-fn within(c: V3) -> V3 {
-    let grey = c.lum().clamp(0.0, 1.0);
+/// How far a colour that is made stronger may take its strongest channel, linear.
+const NEAR_WHITE: f32 = 0.96;
+
+/// A colour with a channel over `top`, as strong as it can be: closer to the grey as bright as it.
+fn within(c: V3, top: f32) -> V3 {
+    let grey = c.lum().max(0.0).min(top);
     let room = |x: f32| {
-        if x > 1.0 {
-            (1.0 - grey) / (x - grey)
+        if x > top {
+            (top - grey) / (x - grey)
         } else if x < 0.0 {
             grey / (grey - x)
         } else {

@@ -18,7 +18,13 @@ interface Kept {
   light: Uint8Array<ArrayBuffer>;
   /** On the processor; made when it is needed. */
   room: Darkroom | null;
-  small: { side: number; room: Darkroom } | null;
+  small: Smaller | null;
+  /** As large as it is seen, for a processor that has to keep up. */
+  seen: Smaller | null;
+}
+interface Smaller {
+  side: number;
+  room: Darkroom;
 }
 const pictures = new Map<number, Kept>();
 let card: CardFinish | null = null;
@@ -68,20 +74,27 @@ async function show(m: DarkroomRequest & { type: "show" }): Promise<void> {
       card = null;
     }
   }
-  image ??= await bitmap(room(k).picture(m.grade, m.seed), k.width, k.height);
+  if (image === null) {
+    // In steps, so that a window that is made larger does not ask for a new one all the time.
+    const side = Math.ceil(m.side / 256) * 256;
+    const from = side > 0 && side < Math.max(k.width, k.height) ? smaller(k, "seen", side) : room(k);
+    image = await bitmap(from.picture(m.grade, m.seed), from.width, from.height);
+  }
   post({ type: "images", id: m.id, images: [image] }, [image]);
 }
 
-/** The small copy that previews are made of. */
-function small(k: Kept, side: number): Darkroom {
-  if (k.small?.side !== side) {
-    k.small?.room.free();
-    // (Straight from the light when the large one is not there: it is thrown away again.)
-    const whole = k.room ?? new Darkroom(k.width, k.height, k.light);
-    k.small = { side, room: whole.smaller(side) };
-    if (k.room === null) whole.free();
-  }
-  return k.small.room;
+/** A smaller copy, made when the last one had another size. */
+function smaller(k: Kept, as: "small" | "seen", side: number): Darkroom {
+  const had = k[as];
+  if (had?.side === side) return had.room;
+  had?.room.free();
+  k[as] = null;
+  // (Straight from the light when the large one is not there: it is thrown away again.)
+  const whole = k.room ?? new Darkroom(k.width, k.height, k.light);
+  const room = whole.smaller(side);
+  if (k.room === null) whole.free();
+  k[as] = { side, room };
+  return room;
 }
 
 async function file(k: Kept, grade: string, seed: number, o: FileOptions): Promise<Blob> {
@@ -130,12 +143,14 @@ async function handle(m: DarkroomRequest): Promise<void> {
         light: new Uint8Array(m.light),
         room: null,
         small: null,
+        seen: null,
       });
       break;
     case "close": {
       const k = pictures.get(m.picture);
       k?.room?.free();
       k?.small?.room.free();
+      k?.seen?.room.free();
       pictures.delete(m.picture);
       break;
     }
@@ -143,13 +158,13 @@ async function handle(m: DarkroomRequest): Promise<void> {
       await show(m);
       break;
     case "small": {
-      const s = small(kept(m.picture), m.side);
+      const s = smaller(kept(m.picture), "small", m.side);
       const images = await Promise.all(m.grades.map((g) => bitmap(s.picture(g, 1), s.width, s.height)));
       post({ type: "images", id: m.id, images }, images);
       break;
     }
     case "automatic":
-      post({ type: "text", id: m.id, text: small(kept(m.picture), 256).automatic(m.grade) });
+      post({ type: "text", id: m.id, text: smaller(kept(m.picture), "small", 256).automatic(m.grade) });
       break;
     case "file": {
       const k = kept(m.picture);

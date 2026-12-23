@@ -38,9 +38,9 @@ describe("Darkroom", () => {
     expect(createWorker).not.toHaveBeenCalled();
     const picture = room.open(2, 1, new ArrayBuffer(16));
     expect(worker.seen.map((m) => m.type)).toEqual(["load", "open"]);
-    const shown = room.show(picture, "{}", "stage");
+    const shown = room.show(picture, "{}", "stage", { side: 700 });
     const { id } = worker.last();
-    expect(worker.last()).toMatchObject({ type: "show", picture, place: "stage" });
+    expect(worker.last()).toMatchObject({ type: "show", picture, place: "stage", seed: 1, side: 700 });
     const automatic = room.automatic(picture, "");
     worker.say({ type: "text", id: worker.last().id, text: '{"exposure":1}' });
     expect(await automatic).toBe('{"exposure":1}');

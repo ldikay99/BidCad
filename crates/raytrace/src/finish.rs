@@ -497,6 +497,36 @@ mod tests {
     }
 
     #[test]
+    fn looks_do_not_clip_skin() {
+        // Linear, from dark to pale, each from two stops under to one stop over a good exposure.
+        let skins = [v3(0.069, 0.025, 0.014), v3(0.205, 0.084, 0.041), v3(0.392, 0.178, 0.082), v3(0.631, 0.356, 0.212), v3(0.847, 0.584, 0.434)];
+        let light = Light::new(80, 50, |i| (skins[(i / 80 / 10) % 5] * fast::exp2((i % 80 / 10) as f32 * 3.0 / 7.0 - 2.0), 1.0));
+        let mut d = Darkroom::new(light);
+        for l in &LOOKS {
+            let p = d.picture(&Grade3d { look: l.name.into(), ..Grade3d::default() }, 0);
+            for skin in 0..5 {
+                let row: Vec<[i32; 3]> = (0..8).map(|x| std::array::from_fn(|i| i32::from(p[((skin * 10 + 5) * 80 + x * 10 + 5) * 4 + i]))).collect();
+                assert!(row.iter().flatten().all(|v| *v < 254), "{} clips skin {skin}: {row:?}", l.name);
+                assert!(row.windows(2).all(|w| w[1][1] > w[0][1] && w[1][0] >= w[0][0]), "{}: skin {skin} loses its tones: {row:?}", l.name);
+                // (In the dark a look for the night may be blue; a face that is lit may not.)
+                let mut lit = row.iter().skip(4);
+                assert!(l.name.contains("white") || lit.all(|c| c[0] > c[2]), "{}: skin {skin} is blue: {row:?}", l.name);
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_leaves_white_walls_white_under_a_green_sky() {
+        // More than half is a greenish evening sky, the rest a white wall with a trace of it.
+        let light = Light::new(80, 60, |i| (if i < 2800 { v3(0.80, 0.86, 0.66) } else { v3(0.44, 0.48, 0.42) }, 1.0));
+        let d = Darkroom::new(light.clone()).automatic();
+        assert!(d.tint.abs() <= 12.0, "{d:?}");
+        let p = Darkroom::new(light).picture(&d, 0);
+        let wall: [i32; 3] = std::array::from_fn(|i| i32::from(p[(55 * 80 + 40) * 4 + i]));
+        assert!(wall[0] - wall[1] < 6 && wall[2] - wall[1] < 6, "{wall:?}");
+    }
+
+    #[test]
     fn automatic_brightens_the_dark_and_whitens_the_yellow() {
         let light = |k: V3| Light::new(80, 60, |i| (k * (0.1 + 0.9 * (i % 80) as f32 / 80.0), 1.0));
         let dark = Darkroom::new(light(V3::splat(0.12))).automatic();

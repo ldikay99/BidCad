@@ -13,7 +13,9 @@ function useShown(place: string, light: number | null, grade: string | null) {
   useEffect(() => {
     if (light === null || grade === null) return;
     let live = true;
-    colours.queue.darkroom.show(light, grade, place).then(
+    const box = ref.current?.getBoundingClientRect();
+    const side = Math.ceil(Math.max(box?.width ?? 0, box?.height ?? 0) * devicePixelRatio);
+    colours.queue.darkroom.show(light, grade, place, { side }).then(
       (image) => {
         const canvas = ref.current;
         if (image === null) return;
