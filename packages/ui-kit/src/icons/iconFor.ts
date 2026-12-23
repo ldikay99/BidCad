@@ -207,6 +207,7 @@ const ALIASES: Readonly<Record<string, IconName>> = {
   "model3d-tour-path": "tour",
   view3d: "cube",
   "view3d-split": "view-split",
+  "view3d-mode": "mode-materials",
   "view3d-style": "view-style",
   "view3d-standard": "cube",
   "view3d-fit": "view-fit",

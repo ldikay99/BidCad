@@ -20,6 +20,9 @@ const STEPS: f32 = 1.4;
 const RANGE: f32 = 9.0;
 /// Rows of numbers before the grid.
 const HEAD: usize = 8;
+/// Rows of a grade at most, for which `card/developer.ts` has room on the card.
+#[cfg(test)]
+const MOST_ROWS: usize = HEAD + 30 * 30 * 27;
 
 /// How pictures are developed.
 #[derive(Clone, Copy, Debug)]
@@ -247,6 +250,20 @@ impl Grid {
 mod tests {
     use super::*;
     use crate::balance;
+
+    #[test]
+    fn the_card_has_room_for_pictures_of_every_shape() {
+        let g = Grading { white: 0.5, even: true, indoors: false, fixed: false, exposure: 1.0, level: 1.0 };
+        let mut most = 0;
+        for (w, h, step) in [(240u32, 240usize, 1), (852, 173, 4), (1920, 135, 8), (57, 240, 1), (1, 1, 1), (239, 240, 1)] {
+            let across = w.div_ceil(step) as usize;
+            let measured: Vec<f32> = (0..across * h).flat_map(|i| [(i % 97) as f32 * 0.1, 0.5, 0.5, 0.0, 0.5, 0.5, 0.5, 1.0]).collect();
+            let rows = grade(&measured, w, step, &g).len() / 4;
+            assert!(rows <= MOST_ROWS, "{rows} rows for {w} x {h}");
+            most = most.max(rows);
+        }
+        assert_eq!(most, MOST_ROWS);
+    }
 
     /// A room in lamplight with a window: rows as the card measures them.
     fn room(window: bool) -> (usize, Vec<f32>) {

@@ -14,6 +14,8 @@ const walkParts = () => import("./WalkOverlay.tsx");
 const WalkOverlay = lazy(walkParts);
 const WalkPad = lazy(() => walkParts().then((m) => ({ default: m.WalkPad })));
 
+const ModeStatus = lazy(() => import("./ModeStatus.tsx"));
+
 /** In a narrower half the first-time card does not fit beside the switch of the views. */
 const NARROW = 480;
 /** Lower halves than this have room for the small controls only. */
@@ -34,6 +36,7 @@ export default function View3dOverlay() {
   const wide = panel === "fromPlan" || panel === "render" || panel === "storeys";
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
+  const rendered = useEngineState((s) => s.view3d?.mode === "rendered");
   const empty = useEngineState(
     (s) => s.view3d !== null && !s.view3d.building && s.view3d.objects === 0 && s.running === null,
   );
@@ -96,7 +99,7 @@ export default function View3dOverlay() {
       {/* On a wide window the tools move aside of an open palette. */}
       <div
         className={cx(
-          "absolute inset-x-0 bottom-2 flex flex-col items-center gap-1 px-2",
+          "absolute inset-x-0 bottom-2 @container flex flex-col items-center gap-1 px-2",
           panel !== null && box === undefined && (wide ? "lg:ps-[27rem]" : "lg:ps-[21rem]"),
         )}
       >
@@ -107,6 +110,11 @@ export default function View3dOverlay() {
           >
             {t("This computer has no graphics processor for 3D: the view is approximate.")}
           </p>
+        ) : null}
+        {rendered && !empty ? (
+          <Suspense fallback={null}>
+            <ModeStatus />
+          </Suspense>
         ) : null}
         {walking ? (
           <Suspense fallback={null}>

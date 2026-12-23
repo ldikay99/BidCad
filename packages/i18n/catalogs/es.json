@@ -13,90 +13,30 @@
       "El {n} objeto seleccionado",
       "Los {n} objetos seleccionados"
     ],
-    "{n} block|{n} blocks": [
-      "{n} bloque",
-      "{n} bloques"
-    ],
-    "{n} column|{n} columns": [
-      "{n} columna",
-      "{n} columnas"
-    ],
-    "{n} comes back|{n} come back": [
-      "{n} vuelve",
-      "{n} vuelven"
-    ],
-    "{n} command|{n} commands": [
-      "{n} comando",
-      "{n} comandos"
-    ],
-    "{n} constraint|{n} constraints": [
-      "{n} restricción",
-      "{n} restricciones"
-    ],
-    "{n} data row|{n} data rows": [
-      "{n} fila de datos",
-      "{n} filas de datos"
-    ],
-    "{n} drawing|{n} drawings": [
-      "{n} dibujo",
-      "{n} dibujos"
-    ],
+    "{n} block|{n} blocks": ["{n} bloque", "{n} bloques"],
+    "{n} column|{n} columns": ["{n} columna", "{n} columnas"],
+    "{n} comes back|{n} come back": ["{n} vuelve", "{n} vuelven"],
+    "{n} command|{n} commands": ["{n} comando", "{n} comandos"],
+    "{n} constraint|{n} constraints": ["{n} restricción", "{n} restricciones"],
+    "{n} data row|{n} data rows": ["{n} fila de datos", "{n} filas de datos"],
+    "{n} drawing|{n} drawings": ["{n} dibujo", "{n} dibujos"],
     "{n} font is missing: add it to draw the text as it was designed.|{n} fonts are missing: add them to draw the text as it was designed.": [
       "Falta {n} fuente: añádala para dibujar el texto como se diseñó.",
       "Faltan {n} fuentes: añádalas para dibujar el texto como se diseñó."
     ],
-    "{n} found|{n} found": [
-      "{n} encontrada",
-      "{n} encontradas"
-    ],
-    "{n} hatch selected|{n} hatches selected": [
-      "{n} sombreado seleccionado",
-      "{n} sombreados seleccionados"
-    ],
-    "{n} is gone|{n} are gone": [
-      "{n} ya no está",
-      "{n} ya no están"
-    ],
-    "{n} is new|{n} are new": [
-      "{n} es nuevo",
-      "{n} son nuevos"
-    ],
-    "{n} later edit|{n} later edits": [
-      "{n} edición posterior",
-      "{n} ediciones posteriores"
-    ],
-    "{n} layer|{n} layers": [
-      "{n} capa",
-      "{n} capas"
-    ],
-    "{n} match|{n} matches": [
-      "{n} coincidencia",
-      "{n} coincidencias"
-    ],
-    "{n} more|{n} more": [
-      "{n} más",
-      "{n} más"
-    ],
-    "{n} object changes|{n} objects change": [
-      "{n} objeto cambia",
-      "{n} objetos cambian"
-    ],
-    "{n} object selected|{n} objects selected": [
-      "{n} objeto seleccionado",
-      "{n} objetos seleccionados"
-    ],
-    "{n} object|{n} objects": [
-      "{n} objeto",
-      "{n} objetos"
-    ],
-    "{n} point picked|{n} points picked": [
-      "{n} punto elegido",
-      "{n} puntos elegidos"
-    ],
-    "{n} point|{n} points": [
-      "{n} punto",
-      "{n} puntos"
-    ],
+    "{n} found|{n} found": ["{n} encontrada", "{n} encontradas"],
+    "{n} hatch selected|{n} hatches selected": ["{n} sombreado seleccionado", "{n} sombreados seleccionados"],
+    "{n} is gone|{n} are gone": ["{n} ya no está", "{n} ya no están"],
+    "{n} is new|{n} are new": ["{n} es nuevo", "{n} son nuevos"],
+    "{n} later edit|{n} later edits": ["{n} edición posterior", "{n} ediciones posteriores"],
+    "{n} layer|{n} layers": ["{n} capa", "{n} capas"],
+    "{n} match|{n} matches": ["{n} coincidencia", "{n} coincidencias"],
+    "{n} more|{n} more": ["{n} más", "{n} más"],
+    "{n} object changes|{n} objects change": ["{n} objeto cambia", "{n} objetos cambian"],
+    "{n} object selected|{n} objects selected": ["{n} objeto seleccionado", "{n} objetos seleccionados"],
+    "{n} object|{n} objects": ["{n} objeto", "{n} objetos"],
+    "{n} point picked|{n} points picked": ["{n} punto elegido", "{n} puntos elegidos"],
+    "{n} point|{n} points": ["{n} punto", "{n} puntos"],
     "{n} problem in the 3D model|{n} problems in the 3D model": [
       "{n} problema en el modelo 3D",
       "{n} problemas en el modelo 3D"
@@ -105,22 +45,10 @@
       "{n} referencia de este bloque",
       "{n} referencias de este bloque"
     ],
-    "{n} reference|{n} references": [
-      "{n} referencia",
-      "{n} referencias"
-    ],
-    "{n} replacement|{n} replacements": [
-      "{n} reemplazo",
-      "{n} reemplazos"
-    ],
-    "{n} selected|{n} selected": [
-      "{n} seleccionada",
-      "{n} seleccionadas"
-    ],
-    "{n} viewport|{n} viewports": [
-      "{n} ventana gráfica",
-      "{n} ventanas gráficas"
-    ]
+    "{n} reference|{n} references": ["{n} referencia", "{n} referencias"],
+    "{n} replacement|{n} replacements": ["{n} reemplazo", "{n} reemplazos"],
+    "{n} selected|{n} selected": ["{n} seleccionada", "{n} seleccionadas"],
+    "{n} viewport|{n} viewports": ["{n} ventana gráfica", "{n} ventanas gráficas"]
   },
   "messages": {
     "(current)": "(actual)",
@@ -146,15 +74,18 @@
     "3D Standard Views": "Vistas estándar 3D",
     "3D Status": "Estado del 3D",
     "3D View": "Vista 3D",
+    "3D View Mode": "Modo de la vista 3D",
     "3D View Style": "Estilo de vista 3D",
     "3D from Plan": "3D desde el plano",
     "3D model": "Modelo 3D",
     "3D object": "Objeto 3D",
     "3D only": "Solo 3D",
     "3D view": "Vista 3D",
+    "3D view mode": "Modo de la vista 3D",
     "3D view tools": "Herramientas de la vista 3D",
     "4 Viewports": "4 ventanas gráficas",
     "A bearing housing: three views, sections, dimensions, tolerances and a parts list.": "Un soporte de rodamiento: tres vistas, secciones, cotas, tolerancias y lista de piezas.",
+    "A cut model has no realistic picture: remove the section to see one.": "Un modelo cortado no tiene imagen realista: quita la sección para verla.",
     "A file from this computer": "Un archivo de este equipo",
     "A layer named {name} already exists.": "Ya existe una capa llamada {name}.",
     "A layout exports its whole sheet.": "Una presentación exporta la hoja completa.",
@@ -165,6 +96,7 @@
     "A page setup with this name already exists.": "Ya existe una configuración de página con este nombre.",
     "A path the drawing keeps": "Una ruta que conserva el dibujo",
     "A quick look, a little grainy.": "Un vistazo rápido, con algo de grano.",
+    "A realistic picture that gets better while the view rests": "Una imagen realista que mejora mientras la vista está quieta",
     "A saved camera keeps its own view. Tick Current view to frame the picture here.": "Una cámara guardada tiene su propia vista. Marca Vista actual para encuadrar la imagen aquí.",
     "A short tour: draw a line, snap, change a colour, add a layer, undo and save.": "Un recorrido corto: dibuje una línea, use referencias, cambie un color, añada una capa, deshaga y guarde.",
     "A two-storey house: plans, doors and windows, a section, an elevation and sheets.": "Una casa de dos pisos: plantas, puertas y ventanas, una sección, un alzado y hojas.",
@@ -1131,7 +1063,8 @@
     "Hidden (.5x) _ _ _ _ _": "Oculta (0,5x) _ _ _ _ _",
     "Hidden (2x) ____ ____ ____": "Oculta (2x) ____ ____ ____",
     "Hidden __ __ __ __": "Oculta __ __ __ __",
-    "Hidden lines": "Líneas ocultas",
+    "Hidden lines faint": "Líneas ocultas tenues",
+    "Hidden lines gone": "Sin líneas ocultas",
     "Hide": "Ocultar",
     "Hide All": "Ocultar todo",
     "Hide All Constraint Bars": "Ocultar todas las barras de restricciones",
@@ -1338,6 +1271,8 @@
     "Linear dimensions": "Cotas lineales",
     "Linear light": "Luz lineal",
     "Lines": "Líneas",
+    "Lines on paper": "Líneas sobre papel",
+    "Lines only: the lightest for the computer": "Solo líneas: lo más ligero para el equipo",
     "Linetype": "Tipo de línea",
     "Linetype Manager": "Administrador de tipos de línea",
     "Linetype Scale": "Escala del tipo de línea",
@@ -1417,6 +1352,7 @@
     "Make...": "Crear...",
     "Making one image to know how long it takes…": "Haciendo una imagen para saber cuánto tarda…",
     "Making the file…": "Creando el archivo…",
+    "Making the realistic picture": "Haciendo la imagen realista",
     "Making the video {name}": "Haciendo el video {name}",
     "Manage levels…": "Gestionar niveles…",
     "Marble": "Mármol",
@@ -1429,6 +1365,7 @@
     "Material": "Material",
     "Material of {part}": "Material de {part}",
     "Materials": "Materiales",
+    "Materials, sun and sky": "Materiales, sol y cielo",
     "Math functions": "Funciones matemáticas",
     "Measure": "Medir",
     "Measure 3D Objects": "Medir objetos 3D",
@@ -1458,6 +1395,7 @@
     "Mirrored": "Reflejado",
     "Missing: drawn with {font}": "Falta: se dibuja con {font}",
     "Miter": "Inglete",
+    "Mode": "Modo",
     "Model": "Modelo",
     "Model and layouts": "Modelo y presentaciones",
     "Model of this plan": "Modelo de este plano",
@@ -1795,6 +1733,7 @@
     "Place on the sheet": "Posición en el dibujo",
     "Place setting": "Cubierto de mesa",
     "Placement": "Ubicación",
+    "Plain volumes in a neutral light": "Volúmenes lisos con luz neutra",
     "Plan and 3D": "Plano y 3D",
     "Plan and 3D Side by Side": "Plano y 3D a la vez",
     "Plan and 3D side by side": "Plano y 3D a la vez",
@@ -1871,6 +1810,7 @@
     "Preparing the 3D view": "Preparando la vista 3D",
     "Preparing the engine": "Preparando el motor",
     "Preparing the preview…": "Preparando la vista previa…",
+    "Preparing the realistic picture": "Preparando la imagen realista",
     "Preparing the scene: {n}%": "Preparando la escena: {n} %",
     "Preparing the scene…": "Preparando la escena…",
     "Preparing {name} for printing": "Preparando {name} para imprimir",
@@ -1947,6 +1887,8 @@
     "Ready-made": "Predefinidas",
     "Ready-made views and the layer states saved in the drawing.": "Vistas predefinidas y estados de capa guardados en el dibujo.",
     "Realistic": "Realista",
+    "Realistic picture finished": "Imagen realista terminada",
+    "Realistic picture: {n} of {total} samples": "Imagen realista: {n} de {total} muestras",
     "Realistic quality": "Calidad realista",
     "Realtime": "Tiempo real",
     "Reason: {reason}": "Motivo: {reason}",
@@ -2009,6 +1951,7 @@
     "Render a picture": "Renderizar una imagen",
     "Render picture": "Renderizar imagen",
     "Render {n} pictures": "Renderizar {n} imágenes",
+    "Rendered": "Renderizado",
     "Rendered picture: {name}": "Imagen renderizada: {name}",
     "Rendering {name}": "Renderizando {name}",
     "Repeat": "Repetir",
@@ -2495,7 +2438,10 @@
     "The plans were matched": "Se hicieron coincidir los planos",
     "The preview appears here.": "La vista previa aparece aquí.",
     "The print of {name} was cancelled.": "Se canceló la impresión de {name}.",
+    "The processor makes it, because the graphics card cannot: it is smaller and takes longer.": "La hace el procesador, porque la tarjeta gráfica no puede: es más pequeña y tarda más.",
     "The product and its version.": "El producto y su versión.",
+    "The realistic picture could not be made: {why}": "No se pudo hacer la imagen realista: {why}",
+    "The realistic picture starts when the view rests": "La imagen realista empieza cuando la vista se queda quieta",
     "The references of {name} now match its attribute definitions.": "Las referencias de {name} coinciden ahora con sus definiciones de atributos.",
     "The roofs “{first}” and “{second}” are in each other on about {area}.": "Las cubiertas «{first}» y «{second}» se superponen en unos {area}.",
     "The shaft “{name}” of “{level}” does not go on in “{to}”, and it is there again higher up.": "El ducto «{name}» de «{level}» no continúa en «{to}», y vuelve a aparecer más arriba.",
@@ -2513,6 +2459,7 @@
     "The stair of “{level}” runs into “{name}”: the floor over it has no opening there.": "La escalera de «{level}» choca con «{name}»: la losa de encima no tiene hueco ahí.",
     "The stairs of both are in the same place": "Las escaleras de ambos están en el mismo sitio",
     "The sun is {n}° above the horizon.": "El sol está {n}° sobre el horizonte.",
+    "The sun shows in the modes Materials and Rendered.": "El sol se ve en los modos Materiales y Renderizado.",
     "The table was cancelled.": "Se canceló la tabla.",
     "The type of {name} was changed.": "Se cambió el tipo de {name}.",
     "The vent pipe of “{level}” has no pipe over it in “{to}”: it must reach the open air.": "La tubería de ventilación de «{level}» no tiene tubería encima en «{to}»: debe llegar al aire libre.",

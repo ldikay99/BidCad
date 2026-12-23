@@ -9,8 +9,12 @@ struct Frame {
   size: vec4f, // target px, 1 / target px
   sun_dir: vec4f, // w: 1 when it casts shadows
   sun: vec4f, // w: ambient occlusion strength
-  sky: vec4f, // w: exposure
-  bounce: vec4f, // w: shadow texel in metres
+  around: array<vec4f, 6>, // light of the sky and the ground on a surface facing +x, -x, +y, -y, +z, -z
+  below: vec4f, // light from below the horizon, w: shadow texel in metres
+  room: vec4f, // light in rooms, w: exposure
+  roof: vec4f, // middle and 1 / half side of the map of roofs, w: 1 when there is one
+  high: vec4f, // its top and 1 / depth, exposure in rooms and in the open (times that of the frame)
+  haze: vec4f, // horizontal direction of the sun, metres until the ground is lost in the haze, 1 for a real sky
   top: vec4f, // display colours from here on
   bottom: vec4f,
   ink: vec4f,
@@ -27,7 +31,7 @@ struct Material {
   color: vec4f, // linear, w: opacity
   emit: vec4f, // linear, w: roughness
   prop: vec4f, // metallic, reflectance, clear coat, textured
-  uv: vec4f, // repeats per metre, bump
+  uv: vec4f, // repeats per metre, bump, 1 for a pattern that never repeats (a lawn)
 }
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(1) @binding(0) var sun_map: texture_depth_2d;
@@ -35,6 +39,8 @@ struct Material {
 @group(1) @binding(2) var img: texture_2d<f32>;
 @group(1) @binding(3) var img2: texture_2d<f32>;
 @group(1) @binding(4) var smooth_s: sampler;
+@group(1) @binding(5) var roof_map: texture_depth_2d;
+@group(1) @binding(6) var sky_t: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> m: Material;
 @group(2) @binding(1) var base_t: texture_2d<f32>; // sRGB colour, roughness
 @group(2) @binding(2) var bump_t: texture_2d<f32>;
@@ -103,19 +109,64 @@ fn to_srgb(c: vec3f) -> vec3f {
 fn put(c: vec3f, a: f32) -> vec4f {
   return vec4f(select(c, to_linear(c), f.opt.w > 0.5) * a, a);
 }
-// Filmic curve, linear light in, display colour out.
-fn film(c: vec3f) -> vec3f {
-  let x = c * f.sky.w;
-  return to_srgb(clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0)));
+// From light to a display colour as the path tracer does it: only the brightest third bends, colours keep their
+// hue, and far beyond white they fade to white.
+fn film(c: vec3f, exposure: f32) -> vec3f {
+  let x = max(c, vec3f(0.0)) * exposure;
+  let peak = max(x.r, max(x.g, x.b));
+  let t = max(peak - 0.7, 0.0) / 0.3;
+  let top = min(select(peak, 0.7 + 0.3 * t * (1.0 + t * 0.00131) / (1.0 + t), peak > 0.7), 1.0);
+  let y = x * (top / max(peak, 1e-6));
+  return to_srgb(mix(vec3f(top), y, 1.0 / (1.0 + 0.3 * max(peak - top, 0.0))));
+}
+// Exposure where a share of the light is that of a room.
+fn exposure(inside: f32) -> f32 {
+  return f.room.w * mix(f.high.w, f.high.z, inside);
+}
+// A pixel's worth of noise hides the steps of a slow gradient.
+fn grain(p: vec2f) -> f32 {
+  return (fract(52.98 * fract(dot(p, vec2f(0.0671, 0.00584)))) - 0.5) / 255.0;
+}
+// Light of the sky, that of the horizon for directions below it.
+fn sky(d: vec3f) -> vec3f {
+  let c = dot(d.xy, f.haze.xy) / max(length(d.xy), 1e-5);
+  let uv = vec2f(acos(clamp(c, -1.0, 1.0)) * 0.3183099 * 31.0 + 0.5, sqrt(max(d.z, 0.0)) * 47.0 + 0.5);
+  return textureSampleLevel(sky_t, smooth_s, uv / vec2f(32.0, 48.0), 0.0).rgb;
+}
+// Light on a surface from the sky and the ground.
+fn around(n: vec3f) -> vec3f {
+  let q = n * n;
+  let x = select(f.around[1].rgb, f.around[0].rgb, n.x > 0.0);
+  let y = select(f.around[3].rgb, f.around[2].rgb, n.y > 0.0);
+  let z = select(f.around[5].rgb, f.around[4].rgb, n.z > 0.0);
+  return x * q.x + y * q.y + z * q.z;
+}
+// Light in a room: a little different on every side, or its corners vanish.
+fn room(n: vec3f) -> vec3f {
+  return f.room.rgb * (1.0 + dot(n, vec3f(0.10, -0.06, 0.12)));
 }
 
 @vertex fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
 }
+// From the eye through a pixel. A parallel view looks along one direction: its sky is that of a wide lens.
+fn through(p: vec2f) -> vec3f {
+  let s = (p * f.size.zw * 2.0 - 1.0) * vec2f(1.0, -1.0);
+  let k = select(vec2f(0.4 * f.size.x * f.size.w, 0.4), vec2f(f.right.w, f.up.w), f.eye.w > 0.5);
+  return normalize(f.fwd.xyz + f.right.xyz * s.x * k.x + f.up.xyz * s.y * k.y);
+}
 @fragment fn fs_back(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  // A pixel's worth of noise hides the steps of a slow gradient.
-  let n = fract(52.98 * fract(dot(p.xy, vec2f(0.0671, 0.00584)))) - 0.5;
-  return put(mix(f.top.rgb, f.bottom.rgb, smoothstep(0.0, 1.0, p.y * f.size.w)) + n / 255.0, 1.0);
+  if f.haze.w < 0.5 {
+    return put(mix(f.top.rgb, f.bottom.rgb, smoothstep(0.0, 1.0, p.y * f.size.w)) + grain(p.xy), 1.0);
+  }
+  let d = through(p.xy);
+  var c = sky(d);
+  // Without a ground the haze goes on a little below the horizon.
+  if f.ground.w < 0.5 { c = mix(c, f.below.rgb, smoothstep(0.0, 0.0714, -d.z)); }
+  // The disc of the sun with the glare of a lens.
+  let off = max(1.0 - dot(d, f.sun_dir.xyz), 0.0);
+  c += f.sun.rgb * step(0.0, d.z) * (30.0 * (1.0 - smoothstep(0.00006, 0.00012, off)) + 0.25 * exp(-off * 900.0));
+  return put(film(c, exposure(0.0)) + grain(p.xy), 1.0);
 }
 
 @vertex fn vs_mesh(v: Vert, i: Inst) -> V {
@@ -133,7 +184,8 @@ fn film(c: vec3f) -> vec3f {
 // z 0: a point of the ground near its openings. 1: a corner of the ground, as far away as it reaches.
 @vertex fn vs_ground(@location(0) p: vec3f) -> V {
   var o: V;
-  o.w = vec3f(select(p.xy, f.mid.xy + p.xy * f.ground.y, p.z > 0.5), f.ground.x);
+  let reach = select(f.ground.y, max(f.ground.y, f.haze.z * 12.0), f.haze.w > 0.5);
+  o.w = vec3f(select(p.xy, f.mid.xy + p.xy * reach, p.z > 0.5), f.ground.x);
   o.at = to_clip(o.w);
   o.n = vec3f(0.0, 0.0, 1.0);
   o.uv = o.w.xy - f.mid.zw;
@@ -145,6 +197,13 @@ fn film(c: vec3f) -> vec3f {
   o.at = vec4f(to_sun(o.w), 1.0);
   return o;
 }
+// The model from straight above, to know what stands under a roof.
+@vertex fn vs_roof(@location(0) pos: vec3f, i: Inst) -> V {
+  var o: V;
+  o.w = place(i, pos);
+  o.at = vec4f((o.w.xy - f.roof.xy) * f.roof.z, (f.high.x - o.w.z) * f.high.y, 1.0);
+  return o;
+}
 @fragment fn fs_sun(v: V) {
   if is_cut(v.w) { discard; }
 }
@@ -152,7 +211,7 @@ fn film(c: vec3f) -> vec3f {
 // 0 in full shadow, 1 in the sun.
 fn sunlight(w: vec3f, n: vec3f) -> f32 {
   if f.sun_dir.w < 0.5 { return 1.0; }
-  let s = to_sun(w + n * f.bounce.w * 2.0);
+  let s = to_sun(w + n * f.below.w * 2.0);
   let uv = vec2f(s.x, -s.y) * 0.5 + 0.5;
   let texel = 1.0 / f32(textureDimensions(sun_map).x);
   var sum = 0.0;
@@ -164,12 +223,24 @@ fn sunlight(w: vec3f, n: vec3f) -> f32 {
   let e = smoothstep(0.92, 1.0, max(abs(s.x), abs(s.y)));
   return mix(sum / 9.0, 1.0, e);
 }
-fn sky_at(d: vec3f, rough: f32) -> vec3f {
-  let k = 0.08 + rough * 0.9;
-  return mix(f.bounce.rgb, f.sky.rgb * (1.0 + 0.5 * (1.0 - abs(d.z)) * (1.0 - rough)), smoothstep(-k, k, d.z));
+// How much of what lies in front of a surface has a roof over it: 0 in the open, 1 in a room. Walls ask a step
+// away from themselves, so that eaves do not count. `reach`: how far around the point it asks, metres.
+fn indoors(w: vec3f, n: vec3f, reach: f32) -> f32 {
+  if f.roof.w < 0.5 { return 0.0; }
+  let p = w + vec3f(n.xy * 1.1, 0.1 + 0.3 * n.z);
+  let s = vec3f((p.xy - f.roof.xy) * f.roof.z, max((f.high.x - p.z) * f.high.y, 0.0));
+  if max(abs(s.x), abs(s.y)) >= 1.0 { return 0.0; }
+  let uv = vec2f(s.x, -s.y) * 0.5 + 0.5;
+  let r = reach * f.roof.z;
+  var open = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let o = vec2f(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * 2.0;
+    open += textureSampleCompareLevel(roof_map, sun_cmp, uv + o * r, s.z);
+  }
+  return 1.0 - open * 0.25;
 }
 struct Lit { diffuse: vec3f, shine: vec3f, edge: f32 }
-fn lit(albedo: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, n: vec3f, geo: vec3f, w: vec3f, ao: f32) -> Lit {
+fn lit(albedo: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, n: vec3f, geo: vec3f, w: vec3f, ao: f32, inside: f32) -> Lit {
   let v = to_eye(w);
   let nv = max(dot(n, v), 1e-3);
   let l = f.sun_dir.xyz;
@@ -190,14 +261,44 @@ fn lit(albedo: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, n: vec3f, geo:
   let env = spec0 * (q.z - 1.04 * e) + (q.w + 1.04 * e);
   let up = reflect(-v, n);
   let gloss = coat * (0.04 + 0.96 * pow(1.0 - nv, 5.0));
+  let ambient = mix(around(n), room(n), inside);
+  // What shines back: the sky and the ground, or the room; blurred by roughness.
+  var clear = vec3f(0.0);
+  if r < 0.7 || coat > 0.0 { clear = mix(mix(sky(up), f.below.rgb, smoothstep(0.0, 0.12, -up.z)), room(up), inside); }
+  let blurred = mix(clear, mix(around(up), room(up), inside), smoothstep(0.1, 0.7, r));
   var o: Lit;
-  o.diffuse = albedo * (1.0 - metal) * (sun + sky_at(n, 1.0) * ao);
-  o.shine = sun * fr * min(a2 / (d * d) * 0.5 / max(g, 1e-4), 20.0) + (sky_at(up, r) * env + sky_at(up, 0.0) * gloss) * ao;
+  o.diffuse = albedo * (1.0 - metal) * (sun + ambient * ao);
+  o.shine = sun * fr * min(a2 / (d * d) * 0.5 / max(g, 1e-4), 20.0) + (blurred * env + clear * gloss) * ao;
   o.edge = max(env.g, gloss);
   return o;
 }
 fn occlusion(p: vec4f) -> f32 {
   return mix(1.0, textureSampleLevel(img, smooth_s, p.xy * f.size.zw, 0.0).r, f.sun.w);
+}
+fn hash(p: vec2f) -> f32 {
+  let q = fract(vec3f(p.x, p.y, p.x) * 0.1031);
+  let k = q + dot(q, q.yzx + 33.33);
+  return fract((k.x + k.y) * k.z);
+}
+fn noise(p: vec2f) -> f32 {
+  let i = floor(p);
+  let t = p - i;
+  let u = t * t * (3.0 - 2.0 * t);
+  return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), u.x), mix(hash(i + vec2f(0.0, 1.0)), hash(i + 1.0), u.x), u.y);
+}
+// A lawn, metres in: two turns of its image that take over from each other, light and dark patches as wide as
+// steps and as beds, and from far away its mean colour, where the image would only repeat.
+fn lawn(p: vec2f) -> vec4f {
+  let a = textureSample(base_t, tile_s, p * m.uv.xy);
+  let b = textureSample(base_t, tile_s, vec2f(dot(p, vec2f(0.55, 0.42)), dot(p, vec2f(-0.42, 0.55))) * m.uv.xy + 0.37);
+  let mean = textureSampleLevel(base_t, tile_s, vec2f(0.5), 12.0);
+  let foot = max(fwidth(p.x * m.uv.x), fwidth(p.y * m.uv.y));
+  var c = mix(a, b, smoothstep(0.35, 0.65, noise(p * 1.3)));
+  c = mix(c, mean, 0.9 * smoothstep(0.004, 0.06, foot));
+  let beds = noise(p * 0.09);
+  let wide = beds * 0.6 + noise(p * 0.37 + 7.3) * 0.4 - 0.5;
+  let dry = abs(2.0 * beds - 1.0) - 0.5;
+  return vec4f(c.rgb * (1.0 + 0.35 * wide) * vec3f(1.0 + 0.16 * dry, 1.0, 1.0 - 0.16 * dry), c.a);
 }
 fn tint(c: vec3f, flags: u32) -> vec3f {
   let s = mix(c, f.selected.rgb, select(0.0, 0.42, (flags & 1u) != 0u));
@@ -209,9 +310,31 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
   if is_cut(v.w) || front != ((v.flags & 4u) != 0u) { discard; }
   return put(tint(f.cap.rgb, v.flags), 1.0);
 }
+// Faces without the light of the scene, for weak computers: no images, no shadows.
+@fragment fn fs_plain(v: V) -> @location(0) vec4f {
+  if is_cut(v.w) { discard; }
+  let style = i32(f.opt.x);
+  if style == 3 { return put(tint(vec3f(1.0), v.flags), 1.0); }
+  let eye = to_eye(v.w);
+  var n = normalize(v.n);
+  if dot(n, eye) < 0.0 { n = -n; }
+  let nv = max(dot(n, eye), 0.0);
+  if style == 5 { return put(tint(v.color.rgb, v.flags), 0.10 + 0.4 * pow(1.0 - nv, 3.0) + 0.2 * f32(v.flags & 1u)); }
+  // The light of a studio: over the viewer's left shoulder, softer from above. Colours keep some grey, so that
+  // white ones do not vanish into each other.
+  let key = max(dot(n, normalize(-f.fwd.xyz * 0.75 - f.right.xyz * 0.45 + f.up.xyz * 0.5)), 0.0);
+  let c = mix(v.color.rgb, vec3f(0.7), 0.15);
+  return put(tint(c * (0.42 + 0.44 * key + 0.10 * (0.5 + 0.5 * n.z) + 0.06 * nv), v.flags), 1.0);
+}
+// Only the depth is written: faces that hide the lines behind them.
+@fragment fn fs_hide(v: V) -> @location(0) vec4f {
+  if is_cut(v.w) { discard; }
+  return vec4f(0.0);
+}
 @fragment fn fs_mesh(v: V) -> @location(0) vec4f {
   let uv = v.uv * m.uv.xy;
-  let tex = textureSample(base_t, tile_s, uv);
+  var tex: vec4f;
+  if m.uv.w > 0.5 { tex = lawn(v.uv); } else { tex = textureSample(base_t, tile_s, uv); }
   let bump = textureSample(bump_t, tile_s, uv).xyz * 2.0 - 1.0;
   let px = dpdx(v.w);
   let py = dpdy(v.w);
@@ -223,16 +346,13 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
   if dot(n, eye) < 0.0 { n = -n; }
   let geo = n;
   let style = i32(f.opt.x);
-  if style >= 3 {
-    if style == 3 { return put(tint(vec3f(1.0), v.flags), 1.0); }
-    let nv = abs(dot(n, eye));
-    if style == 4 { return put(tint(v.color.rgb * (0.68 + 0.32 * nv), v.flags), 1.0); }
-    return put(tint(v.color.rgb, v.flags), 0.10 + 0.4 * pow(1.0 - nv, 3.0) + 0.2 * f32(v.flags & 1u));
-  }
   let ao = occlusion(v.at);
+  // Half a wall to each side; walls have the room in front of them.
+  // The top of a wall across, no wider than half of what it asks about, is no roof.
+  let inside = smoothstep(0.55, 1.0, indoors(v.w, geo, 0.2 - 0.15 * abs(geo.z)));
   if style == 2 {
-    let c = lit(vec3f(0.78), 0.9, 0.0, 0.03, 0.0, n, geo, v.w, ao);
-    return put(tint(film(c.diffuse + c.shine), v.flags), m.color.w);
+    let c = lit(vec3f(0.78), 0.9, 0.0, 0.03, 0.0, n, geo, v.w, ao, inside);
+    return put(tint(film(c.diffuse + c.shine, exposure(inside)), v.flags), m.color.w);
   }
   var albedo = m.color.rgb;
   var rough = m.emit.w;
@@ -248,10 +368,10 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
     n = normalize(n * max(bump.z, 0.1) + (t * bump.x + s * bump.y) * k);
     if dot(n, eye) < 0.02 { n = geo; }
   }
-  let c = lit(albedo, rough, m.prop.x, m.prop.y, m.prop.z, n, geo, v.w, ao);
+  let c = lit(albedo, rough, m.prop.x, m.prop.y, m.prop.z, n, geo, v.w, ao, inside);
   // Clear materials keep their reflections and lose the rest.
   let a = mix(m.color.w, 1.0, clamp(c.edge, 0.0, 1.0));
-  return put(tint(film((c.diffuse * m.color.w + c.shine) / a + m.emit.rgb), v.flags), a);
+  return put(tint(film((c.diffuse * m.color.w + c.shine) / a + m.emit.rgb, exposure(inside)), v.flags), a);
 }
 
 fn grid(p: vec2f, cell: f32) -> f32 {
@@ -262,20 +382,38 @@ fn grid(p: vec2f, cell: f32) -> f32 {
   return max(l.x, l.y);
 }
 @fragment fn fs_ground(v: V) -> @location(0) vec4f {
-  let minor = grid(v.uv, f.ground.z);
-  let major = grid(v.uv, f.ground.z * 10.0);
-  let w = fwidth(v.uv);
-  let tex = textureSample(base_t, tile_s, v.uv * m.uv.xy);
-  let away = length(v.w.xy - f.mid.xy) / f.ground.y;
-  let eye = to_eye(v.w);
-  let fade = (1.0 - smoothstep(0.35, 1.0, away)) * smoothstep(0.0, 0.06, abs(eye.z));
-  var a = f.ground.w * fade;
+  // The ground goes on for kilometres: where a pixel meets it is exact only when worked out from the eye.
+  var at = v.w;
+  let ray = through(v.at.xy);
+  if f.eye.w > 0.5 && ray.z * (f.ground.x - f.eye.z) > 0.0 { at = f.eye.xyz + ray * ((f.ground.x - f.eye.z) / ray.z); }
+  let uv = at.xy - f.mid.zw;
+  var minor = 0.0;
+  var major = 0.0;
+  if f.ink.w > 0.5 {
+    minor = grid(uv, f.ground.z);
+    major = grid(uv, f.ground.z * 10.0);
+  }
+  let w = fwidth(uv);
+  var tex: vec4f;
+  if m.uv.w > 0.5 { tex = lawn(uv); } else { tex = textureSample(base_t, tile_s, uv * m.uv.xy); }
+  let far = length(at.xy - f.mid.xy);
+  let eye = to_eye(at);
+  let fade = (1.0 - smoothstep(0.35, 1.0, far / f.ground.y)) * smoothstep(0.0, 0.06, abs(eye.z));
+  let real = f.haze.w > 0.5;
+  var a = f.ground.w * select(fade, 1.0, real);
   var c = f.bottom.rgb;
   let n = vec3f(0.0, 0.0, 1.0);
   if a > 0.0 {
     let albedo = select(m.color.rgb, tex.rgb, m.prop.w > 0.5);
-    let l = lit(select(albedo, vec3f(0.6), f.opt.x > 1.5), 0.95, 0.0, 0.02, 0.0, n, n, v.w, occlusion(v.at));
-    c = film(l.diffuse + l.shine);
+    // The ground is in a room only where nothing around it is open: beside a house it lies under eaves.
+    let inside = smoothstep(0.75, 1.0, indoors(at, n, 1.2));
+    let l = lit(select(albedo, vec3f(0.6), f.opt.x > 1.5), 0.95, 0.0, 0.02, 0.0, n, n, at, occlusion(v.at), inside);
+    var light = l.diffuse + l.shine;
+    if real {
+      let k = min(far, length(at - f.eye.xyz)) / f.haze.z;
+      light = mix(sky(vec3f(-eye.xy, 0.0)), light, exp(-k * k));
+    }
+    c = film(light, exposure(inside)) + select(0.0, grain(v.at.xy), real);
   }
   if f.ink.w > 0.5 {
     let line = max(minor * 0.12, major * 0.28) * fade * (1.0 - 0.4 * f.ground.w);
@@ -283,11 +421,11 @@ fn grid(p: vec2f, cell: f32) -> f32 {
     c = mix(c, f.ink.rgb, line / max(k, 1e-4));
     a = k;
     // Axes through the drawing's origin: X red, Y green.
-    let ax = (1.0 - smoothstep(vec2f(0.8), vec2f(1.6), abs(v.uv.yx) / max(w.yx, vec2f(1e-6)))) * fade * 0.8;
+    let ax = (1.0 - smoothstep(vec2f(0.8), vec2f(1.6), abs(uv.yx) / max(w.yx, vec2f(1e-6)))) * fade * 0.8;
     c = mix(mix(c, vec3f(0.80, 0.27, 0.27), ax.x), vec3f(0.30, 0.65, 0.32), ax.y);
     a = max(a, max(ax.x, ax.y));
   }
-  if a < 0.004 || is_cut(v.w) { discard; }
+  if a < 0.004 || is_cut(at) { discard; }
   return put(c, a);
 }
 
@@ -339,6 +477,10 @@ struct E {
 @fragment fn fs_edge(v: E) -> @location(0) vec4f {
   if is_cut(v.w) { discard; }
   return put(v.color.rgb, v.color.a);
+}
+@fragment fn fs_faint(v: E) -> @location(0) vec4f {
+  if is_cut(v.w) { discard; }
+  return put(v.color.rgb, v.color.a * 0.16);
 }
 
 // Contact darkening: normals and log depth at half size, then sampled around each pixel.
@@ -401,6 +543,10 @@ fn at_px(p: vec2f, z: f32, half_px: vec2f) -> vec3f {
 @fragment fn fs_mask(v: V) -> @location(0) vec4f {
   if is_cut(v.w) { discard; }
   return vec4f(f32(v.flags & 1u), f32((v.flags >> 1u) & 1u), 0.0, 1.0);
+}
+// A picture made elsewhere, in place of the model.
+@fragment fn fs_picture(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return put(textureSampleLevel(img, smooth_s, p.xy * f.size.zw, 0.0).rgb, 1.0);
 }
 @fragment fn fs_outline(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let uv = p.xy * f.size.zw;

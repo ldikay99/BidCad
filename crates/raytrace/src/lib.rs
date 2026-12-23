@@ -54,7 +54,8 @@ pub use denoise::Noisy;
 pub use film::{Film, MAX_PIXELS, MAX_SAMPLES, MAX_SIDE, Tile, TileSamples};
 pub use flat::Source;
 pub use render::{Developer, Job, Renderer, TILE, active_camera, render};
-pub use sky::{SKY_IRRADIANCE, SUN_IRRADIANCE};
+pub use sky::{Daylight, SKY_IRRADIANCE, SUN_IRRADIANCE};
+pub use tonemap::FIXED as FIXED_EXPOSURE;
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {

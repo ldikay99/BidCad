@@ -139,8 +139,11 @@ describe.each([
     await wait(100);
     expect(await colours(s.canvas)).toBeGreaterThan(8);
 
-    // Idle: no frames.
-    await wait(400);
+    // Idle: no frames, once the last images are in (that takes a while without a graphics card).
+    for (let n = -1, k = 0; k < 40 && n !== s.stats()?.frames; k++) {
+      n = s.stats()?.frames ?? 0;
+      await wait(500);
+    }
     const idle = s.stats()?.frames;
     await wait(400);
     expect(s.stats()?.frames).toBe(idle);
@@ -155,9 +158,10 @@ describe.each([
     const hover = await s.pointer("move", top);
     expect(hover.cursor?.hovered?.handle).toBeDefined();
     expect(hover.cursor?.point3d?.z).toBeCloseTo(1, 4);
-    const picked = await s.pointer("down", top, 0);
+    // The press may start a drag: what was clicked is known when the button comes up.
+    await s.pointer("down", top, 0);
+    const picked = await s.pointer("up", top, 0);
     expect(picked.selection).toEqual([hover.cursor?.hovered?.handle]);
-    await s.pointer("up", top, 0);
     await s.c.call("selection.set", { handles: [] });
 
     // A box on the table, from its corner.
@@ -199,6 +203,65 @@ describe("the 3D view's own methods", () => {
     await wait(200);
     expect(await colours(s.canvas)).toBeGreaterThan(8);
   });
+
+  it.each(["webgl", "canvas2d"] as const)(
+    "changes how it looks, shows a picture of itself and survives a lost device with %s",
+    async (gpu) => {
+      const s = await stage({ gpu });
+      const states: string[] = [];
+      s.c.onGpu((g) => states.push(g.state));
+      const seen = new Map<string, number>();
+      for (const mode of ["wireframe", "solid", "materials", "rendered"] as const) {
+        await s.c.execute("view3d.mode", { mode });
+        await until(mode, () => s.view()?.mode === mode);
+        await wait(150);
+        seen.set(mode, hash(await pixels(s.canvas)));
+      }
+      expect(new Set([...seen.values()].slice(0, 3)).size).toBe(3);
+
+      // A picture of the view fills it, but only one of the view as it is.
+      const picture = async () => {
+        const g = new OffscreenCanvas(64, 40).getContext("2d");
+        if (!g) throw new Error("no 2D context");
+        g.fillStyle = "rgb(200, 40, 40)";
+        g.fillRect(0, 0, 64, 40);
+        return createImageBitmap(g.canvas);
+      };
+      const red = async () => {
+        const p = await pixels(s.canvas);
+        const at = (40 * s.canvas.width + 40) * 4;
+        return (p[at] ?? 0) > 150 && (p[at + 1] ?? 255) < 90;
+      };
+      /** Drawing takes its time without a graphics card. */
+      const settles = async (shown: boolean) => {
+        for (const end = performance.now() + 15_000; performance.now() < end && (await red()) !== shown; )
+          await wait(50);
+        return red();
+      };
+      const show = async () => s.c.showPicture(await picture(), s.camera()?.turn ?? -1);
+      expect(await red()).toBe(false);
+      await show();
+      expect(await settles(true)).toBe(true);
+      s.c.showPicture(await picture(), -5);
+      await s.c.execute("view3d.standard", { view: "front" });
+      expect(await settles(false)).toBe(false);
+
+      if (gpu === "canvas2d") return;
+      // A device lost while a picture shows: the new one shows it again, takes the next, and draws the model.
+      await show();
+      expect(await settles(true)).toBe(true);
+      states.length = 0;
+      await s.c.ext("debug.dropGpu");
+      await until("the new device", () => states.includes("ready"));
+      expect(await settles(true)).toBe(true);
+      await show();
+      await wait(300);
+      expect(await red()).toBe(true);
+      await s.c.execute("view3d.mode", { mode: "materials" });
+      expect(await settles(false)).toBe(false);
+      expect(await colours(s.canvas)).toBeGreaterThan(8);
+    },
+  );
 });
 
 const hex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (b) => Number.parseInt(b, 16));
@@ -325,6 +388,7 @@ describe("3D files", () => {
     await import3d(s.c, files());
     expect(s.delta().prompt ?? null).not.toBeNull();
     await s.pointer("down", s.px(4, -3, 0), 0);
+    await s.pointer("up", s.px(4, -3, 0), 0);
     await until("the second import", () => (s.view()?.objects ?? 0) > n);
     await expect(import3d(s.c, [{ name: "x.txt", bytes: new ArrayBuffer(1) }])).rejects.toThrow(/GLB/);
   });

@@ -393,6 +393,35 @@ export const StyleIcon = defineIcon("StyleIcon", [
   ["p", "M12 3.750v16.500"],
 ]);
 
+/* The modes of the 3D view, from the lightest: the same solid as lines, as a volume, with a material, in the light. */
+
+export const WireframeModeIcon = defineIcon("WireframeModeIcon", [
+  ["p", CUBE],
+  ["p", CUBE_EDGES],
+  ["h", "M4.5 16.250l7.500-4.250 7.500 4.250M12 3.750v8.250"],
+]);
+
+export const SolidModeIcon = defineIcon("SolidModeIcon", [
+  ["f", "M12 3.75L19.5 8 12 12.25 4.5 8z"],
+  ["a", "M4.500 8l7.500 4.250v8l-7.500-4z"],
+  ["p", CUBE],
+  ["p", CUBE_EDGES],
+]);
+
+export const MaterialsModeIcon = defineIcon("MaterialsModeIcon", [
+  ["p", CUBE],
+  ["p", CUBE_EDGES],
+  ["h", "M4.500 12.125l7.500 4.250M8.250 10.125v4M10.500 15.500v3.750M7.500 5.875v0"],
+  ["a", "M12 12.250l7.500-4.250v8.250l-7.500 4z"],
+  ["h", "M8.250 5.875l7.500 4.250"],
+]);
+
+export const RenderedModeIcon = defineIcon("RenderedModeIcon", [
+  ["p", "M20.250 12a8.250 8.250 0 1 1-8.250-8.250"],
+  ["a", "M12 20.250a8.250 8.250 0 0 0 8.250-8.250c-4 3-9 3.500-13.500-6.250A8.250 8.250 0 0 0 12 20.250z"],
+  ["f", "M18 2.250l1.125 2.625L21.750 6l-2.625 1.125L18 9.750l-1.125-2.625L14.250 6l2.625-1.125z"],
+]);
+
 export const SunPathIcon = defineIcon("SunPathIcon", [
   ["p", "M3 18.750h18"],
   ["p", "M4.500 18.750a7.500 7.500 0 0 1 15 0"],

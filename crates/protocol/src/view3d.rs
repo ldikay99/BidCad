@@ -59,8 +59,26 @@ pub enum View3dStyle {
     Flat,
     White,
     HiddenLine,
+    /// Lines only, those behind something faint.
     Wireframe,
+    /// Lines only, without those behind something.
+    VisibleLines,
     XRay,
+}
+
+/// How much work the 3D view takes, from the lightest (`view3d.mode`). Every mode has its own styles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum View3dMode {
+    /// Lines only: `wireframe`, `visibleLines`, `hiddenLine`.
+    Wireframe,
+    /// Plain volumes in a neutral light: `flat`, `xRay`.
+    Solid,
+    /// Materials under the sun and the sky of the drawing: `shaded`, `shadedEdges`, `white`.
+    #[default]
+    Materials,
+    /// The host traces the picture while the view rests. The worker draws `shaded` meanwhile.
+    Rendered,
 }
 
 /// What the 3D view shows besides the model.
@@ -74,6 +92,7 @@ pub struct View3dOptions {
     pub contact_shading: bool,
     /// The ground surface, when the drawing has one.
     pub ground: bool,
+    /// Until it is chosen: only where there is no ground surface to stand on.
     pub grid: bool,
     /// Stops added to the drawing's exposure.
     pub exposure: f32,
@@ -187,6 +206,7 @@ pub struct View3dInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub split: Option<Split3dInfo>,
+    pub mode: View3dMode,
     pub style: View3dStyle,
     /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
     pub walking: bool,
@@ -237,6 +257,14 @@ pub struct Camera3dInfo {
     pub moving: bool,
     /// Where the tour in the view is, seconds.
     pub tour_time: Option<f64>,
+    /// Changes with all that a picture of the view shows (where it is seen from, how large, the model): a
+    /// `picture` message answers one of these.
+    pub turn: u32,
+    /// Changes when the model, its light or what is hidden changes.
+    pub scene: u32,
+    /// Of the canvas or its half, device pixels.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Work of the 3D view in the last frame (`FrameStats.view3d`).

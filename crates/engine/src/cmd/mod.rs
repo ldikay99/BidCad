@@ -36,7 +36,7 @@ pub mod plotters;
 mod props;
 pub use draw2::breakline::BreaklineOptions;
 pub use model3d::render3d::{Render3d, Render3dHook, Shot, set_render3d};
-pub use model3d::{Memory as Model3dMemory, SplitView, View3dState};
+pub use model3d::{Memory as Model3dMemory, SplitView, View3dState, ViewMode};
 pub use props::MatchProps;
 mod qselect;
 mod selecttools;

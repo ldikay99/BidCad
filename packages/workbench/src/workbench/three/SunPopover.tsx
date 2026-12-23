@@ -24,6 +24,9 @@ function SunSettings({ view, settings }: { view: View3dInfo; settings: SceneSett
   const latitudeId = useId();
   const longitudeId = useId();
   const options = view.options;
+  // Shadows and brightness are those of the drawn picture: the traced one has its own light.
+  const drawn = view.mode === "materials";
+  const lit = drawn || view.mode === "rendered";
   const setOptions = (patch: Partial<View3dOptions>) =>
     void view3dRequest(session, "view3d.options", { ...options, ...patch });
 
@@ -55,35 +58,46 @@ function SunSettings({ view, settings }: { view: View3dInfo; settings: SceneSett
 
   return (
     <div className="flex flex-col gap-3">
+      {lit ? null : (
+        <p className="text-xs text-text-dim">{t("The sun shows in the modes Materials and Rendered.")}</p>
+      )}
       <div className="grid grid-cols-2 gap-1">
-        <Checkbox checked={options.shadows} onCheckedChange={(v) => setOptions({ shadows: v === true })}>
-          {t("Shadows")}
-        </Checkbox>
-        <Checkbox
-          checked={options.contactShading}
-          onCheckedChange={(v) => setOptions({ contactShading: v === true })}
-        >
-          {t("Soft corners")}
-        </Checkbox>
-        <Checkbox checked={options.ground} onCheckedChange={(v) => setOptions({ ground: v === true })}>
-          {t("Ground")}
-        </Checkbox>
-        <Checkbox checked={options.grid} onCheckedChange={(v) => setOptions({ grid: v === true })}>
-          {t("Grid")}
-        </Checkbox>
+        {drawn ? (
+          <>
+            <Checkbox checked={options.shadows} onCheckedChange={(v) => setOptions({ shadows: v === true })}>
+              {t("Shadows")}
+            </Checkbox>
+            <Checkbox
+              checked={options.contactShading}
+              onCheckedChange={(v) => setOptions({ contactShading: v === true })}
+            >
+              {t("Soft corners")}
+            </Checkbox>
+            <Checkbox checked={options.ground} onCheckedChange={(v) => setOptions({ ground: v === true })}>
+              {t("Ground")}
+            </Checkbox>
+          </>
+        ) : null}
+        {view.mode === "rendered" ? null : (
+          <Checkbox checked={options.grid} onCheckedChange={(v) => setOptions({ grid: v === true })}>
+            {t("Grid")}
+          </Checkbox>
+        )}
       </div>
-      <div className="flex flex-col">
-        <span className="text-xs text-text-dim">{t("Brightness")}</span>
-        <Slider
-          label={t("Brightness")}
-          min={-4}
-          max={4}
-          step={0.25}
-          value={options.exposure}
-          valueText={t("{n} stops", { n: new Intl.NumberFormat(locale).format(options.exposure) })}
-          onValueChange={(exposure) => setOptions({ exposure })}
-        />
-      </div>
+      {drawn ? (
+        <div className="flex flex-col">
+          <span className="text-xs text-text-dim">{t("Brightness")}</span>
+          <Slider
+            label={t("Brightness")}
+            min={-4}
+            max={4}
+            step={0.25}
+            value={options.exposure}
+            valueText={t("{n} stops", { n: new Intl.NumberFormat(locale).format(options.exposure) })}
+            onValueChange={(exposure) => setOptions({ exposure })}
+          />
+        </div>
+      ) : null}
       <Checkbox
         checked={on}
         onCheckedChange={(v) => {

@@ -46,6 +46,7 @@ import type { StartupPhase, StartupStatus } from "./startup.ts";
 export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
   return {
     on: false,
+    mode: "materials",
     style: "shaded",
     walking: false,
     building: false,
@@ -89,6 +90,10 @@ export function fakeCamera3d(over: Partial<Camera3dInfo> = {}): Camera3dInfo {
     parallel: false,
     moving: false,
     tourTime: null,
+    turn: 1,
+    scene: 1,
+    width: 1200,
+    height: 800,
     ...over,
   };
 }
@@ -180,6 +185,8 @@ export interface FakeEngineOptions {
 export interface FakeEngine extends EngineApi {
   /** Every call, in order. */
   readonly calls: FakeCall[];
+  /** Turns of the camera that pictures were shown for (`showPicture`). */
+  readonly pictures: readonly number[];
   /** Canvases handed to `attachCanvas`. */
   readonly canvases: OffscreenCanvas[];
   readonly terminated: boolean;
@@ -282,6 +289,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   let drafting: DraftingSettings = { ...FAKE_DRAFTING, ...options.drafting };
   const calls: FakeCall[] = [];
   const canvases: OffscreenCanvas[] = [];
+  const pictures: number[] = [];
   const handlers = new Map<Method, FakeHandler<Method>>();
   const extHandlers = new Map<ExtMethod, FakeExtHandler<ExtMethod>>();
   const registered = new Set<string>((options.fonts ?? []).map(fontNameKey));
@@ -527,6 +535,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const fake: FakeEngine = {
     calls,
     canvases,
+    pictures,
     files,
     get instanceId() {
       return "fake";
@@ -590,6 +599,10 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     ext,
     attachCanvas(canvas) {
       canvases.push(canvas);
+    },
+    showPicture(image, turn) {
+      pictures.push(turn);
+      image.close();
     },
     terminate() {
       terminated = true;

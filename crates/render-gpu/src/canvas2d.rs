@@ -474,7 +474,14 @@ mod web {
 
         /// Paint the 3D view's flat faces over its background, with `edge` lines around them.
         /// `dpr` is device pixels per CSS pixel.
-        pub(crate) fn render_faces(&mut self, faces: &[crate::view3d::FlatFace], back: [crate::Rgba; 2], edge: Option<&str>, dpr: f64) {
+        pub(crate) fn render_faces(
+            &mut self,
+            faces: &[crate::view3d::FlatFace],
+            back: [crate::Rgba; 2],
+            picture: Option<&web_sys::ImageBitmap>,
+            edge: Option<&str>,
+            dpr: f64,
+        ) {
             let ctx = &self.ctx;
             let (w, h) = (f64::from(self.canvas.width()), f64::from(self.canvas.height()));
             if ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).is_err() {
@@ -485,6 +492,9 @@ mod web {
             let _ = gradient.add_color_stop(0.0, &top).and_then(|()| gradient.add_color_stop(1.0, &bottom));
             ctx.set_fill_style_canvas_gradient(&gradient);
             ctx.fill_rect(0.0, 0.0, w, h);
+            if let Some(p) = picture {
+                let _ = ctx.draw_image_with_image_bitmap_and_dw_and_dh(p, 0.0, 0.0, w, h);
+            }
             let _ = ctx.set_line_dash(&js_sys::Array::new());
             ctx.set_line_join("round");
             ctx.set_line_width(1.0);

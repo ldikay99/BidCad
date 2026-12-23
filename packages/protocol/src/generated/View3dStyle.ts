@@ -3,4 +3,4 @@
 /**
  * How the 3D view draws the model.
  */
-export type View3dStyle = "shaded" | "shadedEdges" | "flat" | "white" | "hiddenLine" | "wireframe" | "xRay";
+export type View3dStyle = "shaded" | "shadedEdges" | "flat" | "white" | "hiddenLine" | "wireframe" | "visibleLines" | "xRay";

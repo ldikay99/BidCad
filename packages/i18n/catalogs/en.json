@@ -24,15 +24,18 @@
     "3D Standard Views": "3D Standard Views",
     "3D Status": "3D Status",
     "3D View": "3D View",
+    "3D View Mode": "3D View Mode",
     "3D View Style": "3D View Style",
     "3D from Plan": "3D from Plan",
     "3D model": "3D model",
     "3D object": "3D object",
     "3D only": "3D only",
     "3D view": "3D view",
+    "3D view mode": "3D view mode",
     "3D view tools": "3D view tools",
     "4 Viewports": "4 Viewports",
     "A bearing housing: three views, sections, dimensions, tolerances and a parts list.": "A bearing housing: three views, sections, dimensions, tolerances and a parts list.",
+    "A cut model has no realistic picture: remove the section to see one.": "A cut model has no realistic picture: remove the section to see one.",
     "A file from this computer": "A file from this computer",
     "A layer named {name} already exists.": "A layer named {name} already exists.",
     "A layout exports its whole sheet.": "A layout exports its whole sheet.",
@@ -43,6 +46,7 @@
     "A page setup with this name already exists.": "A page setup with this name already exists.",
     "A path the drawing keeps": "A path the drawing keeps",
     "A quick look, a little grainy.": "A quick look, a little grainy.",
+    "A realistic picture that gets better while the view rests": "A realistic picture that gets better while the view rests",
     "A saved camera keeps its own view. Tick Current view to frame the picture here.": "A saved camera keeps its own view. Tick Current view to frame the picture here.",
     "A short tour: draw a line, snap, change a colour, add a layer, undo and save.": "A short tour: draw a line, snap, change a colour, add a layer, undo and save.",
     "A two-storey house: plans, doors and windows, a section, an elevation and sheets.": "A two-storey house: plans, doors and windows, a section, an elevation and sheets.",
@@ -1009,7 +1013,8 @@
     "Hidden (.5x) _ _ _ _ _": "Hidden (.5x) _ _ _ _ _",
     "Hidden (2x) ____ ____ ____": "Hidden (2x) ____ ____ ____",
     "Hidden __ __ __ __": "Hidden __ __ __ __",
-    "Hidden lines": "Hidden lines",
+    "Hidden lines faint": "Hidden lines faint",
+    "Hidden lines gone": "Hidden lines gone",
     "Hide": "Hide",
     "Hide All": "Hide All",
     "Hide All Constraint Bars": "Hide All Constraint Bars",
@@ -1216,6 +1221,8 @@
     "Linear dimensions": "Linear dimensions",
     "Linear light": "Linear light",
     "Lines": "Lines",
+    "Lines on paper": "Lines on paper",
+    "Lines only: the lightest for the computer": "Lines only: the lightest for the computer",
     "Linetype": "Linetype",
     "Linetype Manager": "Linetype Manager",
     "Linetype Scale": "Linetype Scale",
@@ -1295,6 +1302,7 @@
     "Make...": "Make...",
     "Making one image to know how long it takes…": "Making one image to know how long it takes…",
     "Making the file…": "Making the file…",
+    "Making the realistic picture": "Making the realistic picture",
     "Making the video {name}": "Making the video {name}",
     "Manage levels…": "Manage levels…",
     "Marble": "Marble",
@@ -1307,6 +1315,7 @@
     "Material": "Material",
     "Material of {part}": "Material of {part}",
     "Materials": "Materials",
+    "Materials, sun and sky": "Materials, sun and sky",
     "Math functions": "Math functions",
     "Measure": "Measure",
     "Measure 3D Objects": "Measure 3D Objects",
@@ -1336,6 +1345,7 @@
     "Mirrored": "Mirrored",
     "Missing: drawn with {font}": "Missing: drawn with {font}",
     "Miter": "Miter",
+    "Mode": "Mode",
     "Model": "Model",
     "Model and layouts": "Model and layouts",
     "Model of this plan": "Model of this plan",
@@ -1673,6 +1683,7 @@
     "Place on the sheet": "Place on the sheet",
     "Place setting": "Place setting",
     "Placement": "Placement",
+    "Plain volumes in a neutral light": "Plain volumes in a neutral light",
     "Plan and 3D": "Plan and 3D",
     "Plan and 3D Side by Side": "Plan and 3D Side by Side",
     "Plan and 3D side by side": "Plan and 3D side by side",
@@ -1749,6 +1760,7 @@
     "Preparing the 3D view": "Preparing the 3D view",
     "Preparing the engine": "Preparing the engine",
     "Preparing the preview…": "Preparing the preview…",
+    "Preparing the realistic picture": "Preparing the realistic picture",
     "Preparing the scene: {n}%": "Preparing the scene: {n}%",
     "Preparing the scene…": "Preparing the scene…",
     "Preparing {name} for printing": "Preparing {name} for printing",
@@ -1825,6 +1837,8 @@
     "Ready-made": "Ready-made",
     "Ready-made views and the layer states saved in the drawing.": "Ready-made views and the layer states saved in the drawing.",
     "Realistic": "Realistic",
+    "Realistic picture finished": "Realistic picture finished",
+    "Realistic picture: {n} of {total} samples": "Realistic picture: {n} of {total} samples",
     "Realistic quality": "Realistic quality",
     "Realtime": "Realtime",
     "Reason: {reason}": "Reason: {reason}",
@@ -1887,6 +1901,7 @@
     "Render a picture": "Render a picture",
     "Render picture": "Render picture",
     "Render {n} pictures": "Render {n} pictures",
+    "Rendered": "Rendered",
     "Rendered picture: {name}": "Rendered picture: {name}",
     "Rendering {name}": "Rendering {name}",
     "Repeat": "Repeat",
@@ -2373,7 +2388,10 @@
     "The plans were matched": "The plans were matched",
     "The preview appears here.": "The preview appears here.",
     "The print of {name} was cancelled.": "The print of {name} was cancelled.",
+    "The processor makes it, because the graphics card cannot: it is smaller and takes longer.": "The processor makes it, because the graphics card cannot: it is smaller and takes longer.",
     "The product and its version.": "The product and its version.",
+    "The realistic picture could not be made: {why}": "The realistic picture could not be made: {why}",
+    "The realistic picture starts when the view rests": "The realistic picture starts when the view rests",
     "The references of {name} now match its attribute definitions.": "The references of {name} now match its attribute definitions.",
     "The roofs “{first}” and “{second}” are in each other on about {area}.": "The roofs “{first}” and “{second}” are in each other on about {area}.",
     "The shaft “{name}” of “{level}” does not go on in “{to}”, and it is there again higher up.": "The shaft “{name}” of “{level}” does not go on in “{to}”, and it is there again higher up.",
@@ -2391,6 +2409,7 @@
     "The stair of “{level}” runs into “{name}”: the floor over it has no opening there.": "The stair of “{level}” runs into “{name}”: the floor over it has no opening there.",
     "The stairs of both are in the same place": "The stairs of both are in the same place",
     "The sun is {n}° above the horizon.": "The sun is {n}° above the horizon.",
+    "The sun shows in the modes Materials and Rendered.": "The sun shows in the modes Materials and Rendered.",
     "The table was cancelled.": "The table was cancelled.",
     "The type of {name} was changed.": "The type of {name} was changed.",
     "The vent pipe of “{level}” has no pipe over it in “{to}”: it must reach the open air.": "The vent pipe of “{level}” has no pipe over it in “{to}”: it must reach the open air.",
@@ -2870,10 +2889,7 @@
       "Only the {n} selected object",
       "Only the {n} selected objects"
     ],
-    "Only {n} storey|{n} equal storeys": [
-      "Only {n} storey",
-      "{n} equal storeys"
-    ],
+    "Only {n} storey|{n} equal storeys": ["Only {n} storey", "{n} equal storeys"],
     "The Model tab shows {n} viewport.|The Model tab shows {n} viewports.": [
       "The Model tab shows {n} viewport.",
       "The Model tab shows {n} viewports."
@@ -2902,10 +2918,7 @@
       "The {n} selected object",
       "The {n} selected objects"
     ],
-    "{n} block|{n} blocks": [
-      "{n} block",
-      "{n} blocks"
-    ],
+    "{n} block|{n} blocks": ["{n} block", "{n} blocks"],
     "{n} column of “{level}” has nothing under it: no floor, no wall and no column.|{n} columns of “{level}” have nothing under them: no floor, no wall and no column.": [
       "{n} column of “{level}” has nothing under it: no floor, no wall and no column.",
       "{n} columns of “{level}” have nothing under them: no floor, no wall and no column."
@@ -2918,94 +2931,37 @@
       "{n} column of “{level}” stands on a floor without a column or a wall under it.",
       "{n} columns of “{level}” stand on a floor without a column or a wall under them."
     ],
-    "{n} column|{n} columns": [
-      "{n} column",
-      "{n} columns"
-    ],
-    "{n} comes back|{n} come back": [
-      "{n} comes back",
-      "{n} come back"
-    ],
-    "{n} command|{n} commands": [
-      "{n} command",
-      "{n} commands"
-    ],
-    "{n} constraint|{n} constraints": [
-      "{n} constraint",
-      "{n} constraints"
-    ],
-    "{n} data row|{n} data rows": [
-      "{n} data row",
-      "{n} data rows"
-    ],
+    "{n} column|{n} columns": ["{n} column", "{n} columns"],
+    "{n} comes back|{n} come back": ["{n} comes back", "{n} come back"],
+    "{n} command|{n} commands": ["{n} command", "{n} commands"],
+    "{n} constraint|{n} constraints": ["{n} constraint", "{n} constraints"],
+    "{n} data row|{n} data rows": ["{n} data row", "{n} data rows"],
     "{n} door of “{level}” is only {height} high.|{n} doors of “{level}” are only {height} high.": [
       "{n} door of “{level}” is only {height} high.",
       "{n} doors of “{level}” are only {height} high."
     ],
-    "{n} drawing|{n} drawings": [
-      "{n} drawing",
-      "{n} drawings"
-    ],
-    "{n} equal storey|{n} equal storeys": [
-      "{n} equal storey",
-      "{n} equal storeys"
-    ],
-    "{n} error|{n} errors": [
-      "{n} error",
-      "{n} errors"
-    ],
+    "{n} drawing|{n} drawings": ["{n} drawing", "{n} drawings"],
+    "{n} equal storey|{n} equal storeys": ["{n} equal storey", "{n} equal storeys"],
+    "{n} error|{n} errors": ["{n} error", "{n} errors"],
     "{n} font is missing: add it to draw the text as it was designed.|{n} fonts are missing: add them to draw the text as it was designed.": [
       "{n} font is missing: add it to draw the text as it was designed.",
       "{n} fonts are missing: add them to draw the text as it was designed."
     ],
-    "{n} found|{n} found": [
-      "{n} found",
-      "{n} found"
-    ],
-    "{n} hatch selected|{n} hatches selected": [
-      "{n} hatch selected",
-      "{n} hatches selected"
-    ],
-    "{n} is gone|{n} are gone": [
-      "{n} is gone",
-      "{n} are gone"
-    ],
-    "{n} is new|{n} are new": [
-      "{n} is new",
-      "{n} are new"
-    ],
-    "{n} later edit|{n} later edits": [
-      "{n} later edit",
-      "{n} later edits"
-    ],
-    "{n} layer|{n} layers": [
-      "{n} layer",
-      "{n} layers"
-    ],
-    "{n} match|{n} matches": [
-      "{n} match",
-      "{n} matches"
-    ],
+    "{n} found|{n} found": ["{n} found", "{n} found"],
+    "{n} hatch selected|{n} hatches selected": ["{n} hatch selected", "{n} hatches selected"],
+    "{n} is gone|{n} are gone": ["{n} is gone", "{n} are gone"],
+    "{n} is new|{n} are new": ["{n} is new", "{n} are new"],
+    "{n} later edit|{n} later edits": ["{n} later edit", "{n} later edits"],
+    "{n} layer|{n} layers": ["{n} layer", "{n} layers"],
+    "{n} match|{n} matches": ["{n} match", "{n} matches"],
     "{n} more finding is not listed.|{n} more findings are not listed.": [
       "{n} more finding is not listed.",
       "{n} more findings are not listed."
     ],
-    "{n} more|{n} more": [
-      "{n} more",
-      "{n} more"
-    ],
-    "{n} object changes|{n} objects change": [
-      "{n} object changes",
-      "{n} objects change"
-    ],
-    "{n} object selected|{n} objects selected": [
-      "{n} object selected",
-      "{n} objects selected"
-    ],
-    "{n} object|{n} objects": [
-      "{n} object",
-      "{n} objects"
-    ],
+    "{n} more|{n} more": ["{n} more", "{n} more"],
+    "{n} object changes|{n} objects change": ["{n} object changes", "{n} objects change"],
+    "{n} object selected|{n} objects selected": ["{n} object selected", "{n} objects selected"],
+    "{n} object|{n} objects": ["{n} object", "{n} objects"],
     "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.|{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high.": [
       "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.",
       "{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high."
@@ -3014,14 +2970,8 @@
       "{n} plan has a title of the same storey",
       "{n} plans have a title of the same storey"
     ],
-    "{n} point picked|{n} points picked": [
-      "{n} point picked",
-      "{n} points picked"
-    ],
-    "{n} point|{n} points": [
-      "{n} point",
-      "{n} points"
-    ],
+    "{n} point picked|{n} points picked": ["{n} point picked", "{n} points picked"],
+    "{n} point|{n} points": ["{n} point", "{n} points"],
     "{n} problem in the 3D model|{n} problems in the 3D model": [
       "{n} problem in the 3D model",
       "{n} problems in the 3D model"
@@ -3034,30 +2984,15 @@
       "{n} reference of this block",
       "{n} references of this block"
     ],
-    "{n} reference|{n} references": [
-      "{n} reference",
-      "{n} references"
-    ],
-    "{n} replacement|{n} replacements": [
-      "{n} replacement",
-      "{n} replacements"
-    ],
-    "{n} selected|{n} selected": [
-      "{n} selected",
-      "{n} selected"
-    ],
-    "{n} storey|{n} storeys": [
-      "{n} storey",
-      "{n} storeys"
-    ],
+    "{n} reference|{n} references": ["{n} reference", "{n} references"],
+    "{n} replacement|{n} replacements": ["{n} replacement", "{n} replacements"],
+    "{n} selected|{n} selected": ["{n} selected", "{n} selected"],
+    "{n} storey|{n} storeys": ["{n} storey", "{n} storeys"],
     "{n} thing to look at in the building|{n} things to look at in the building": [
       "{n} thing to look at in the building",
       "{n} things to look at in the building"
     ],
-    "{n} viewport|{n} viewports": [
-      "{n} viewport",
-      "{n} viewports"
-    ],
+    "{n} viewport|{n} viewports": ["{n} viewport", "{n} viewports"],
     "{n} wall of “{level}” has nothing under it: no floor, no wall and no column.|{n} walls of “{level}” have nothing under them: no floor, no wall and no column.": [
       "{n} wall of “{level}” has nothing under it: no floor, no wall and no column.",
       "{n} walls of “{level}” have nothing under them: no floor, no wall and no column."
@@ -3070,9 +3005,6 @@
       "{n} wall that belongs together",
       "{n} walls that belong together"
     ],
-    "{n} warning|{n} warnings": [
-      "{n} warning",
-      "{n} warnings"
-    ]
+    "{n} warning|{n} warnings": ["{n} warning", "{n} warnings"]
   }
 }

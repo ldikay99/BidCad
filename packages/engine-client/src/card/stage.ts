@@ -49,6 +49,9 @@ export interface CardWatch {
   /** Longest side of previews (default 1600; 0: none) and the time between them, ms (default 700). */
   previewSize?: number;
   previewEveryMs?: number;
+  /** Samples of the first one (default 1), and how many times longer each wait is than the last (default 1). */
+  previewFrom?: number;
+  previewSlower?: number;
 }
 
 interface Waiting {
@@ -143,6 +146,8 @@ export class CardStage {
       spec,
       previewSize: previews,
       previewEveryMs: watch.previewEveryMs ?? 700,
+      ...(watch.previewFrom === undefined ? {} : { previewFrom: watch.previewFrom }),
+      ...(watch.previewSlower === undefined ? {} : { previewSlower: watch.previewSlower }),
     }));
   }
 

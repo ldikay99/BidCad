@@ -798,6 +798,8 @@ pub struct Session {
     pub model3d: cmd::Model3dMemory,
     /// How the plan and the 3D view share the canvas when both show.
     pub split_view: cmd::SplitView,
+    /// How the 3D view shows the model ([`cmd::ViewMode`]).
+    pub view_mode: cmd::ViewMode,
     /// Where `clipboard` came from and the layers, styles and blocks its objects need.
     pub clipboard_source: Option<cmd::clipboard::ClipSource>,
     /// The window last picked with PLOTWINDOW (the Plot dialog's "Window <").
@@ -879,6 +881,7 @@ impl Session {
             last_used: LastUsed::default(),
             model3d: cmd::Model3dMemory::default(),
             split_view: cmd::SplitView::default(),
+            view_mode: cmd::ViewMode::default(),
             clipboard_source: None,
             plot_window: None,
             vfs: vfs::Vfs::new(),

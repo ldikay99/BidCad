@@ -62,6 +62,8 @@ export class CardShelf {
   /** Settles when the stage lent last is given back. */
   #free: Promise<void> = Promise.resolve();
   #drops = 0;
+  readonly #wanted = new Set<() => void>();
+  #busy = false;
   readonly #lent = new WeakMap<CardStage, { drops: number; free: () => void }>();
 
   constructor(idleMs = CARD_IDLE_MS) {
@@ -74,10 +76,16 @@ export class CardShelf {
    */
   async take(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
     const before = this.#free;
+    if (this.#busy) for (const l of [...this.#wanted]) l();
+    this.#busy = true;
     let free: () => void = () => undefined;
     this.#free = new Promise((resolve) => {
-      free = resolve;
+      free = () => {
+        if (this.#free === mine) this.#busy = false;
+        resolve();
+      };
     });
+    const mine = this.#free;
     await before;
     const drops = this.#drops;
     let stage = this.#unshelve();
@@ -90,6 +98,20 @@ export class CardShelf {
     }
     this.#lent.set(stage, { drops, free });
     return stage;
+  }
+
+  /** Somebody asks for the stage while it is lent: who can do without it for a while should give it back. */
+  onWanted(l: () => void): () => void {
+    this.#wanted.add(l);
+    return () => this.#wanted.delete(l);
+  }
+
+  /** Settles when the stage is not lent. */
+  async free(): Promise<void> {
+    for (let f = this.#free; ; f = this.#free) {
+      await f;
+      if (f === this.#free) return;
+    }
   }
 
   /** A picture is done with the stage. */

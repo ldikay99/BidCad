@@ -46,6 +46,7 @@ async function picture(m: CardRequest & { type: "picture" }): Promise<void> {
   let shown = 0;
   let told = 0;
   let every = 0;
+  let wait = m.previewEveryMs;
   const bitmap = async (texture: GPUTexture) => {
     on.show(texture, context);
     const k = Math.min(1, m.previewSize / Math.max(width, height));
@@ -64,13 +65,14 @@ async function picture(m: CardRequest & { type: "picture" }): Promise<void> {
         post({ type: "progress", id: m.id, fraction, samples: samples > every ? samples : null });
         [every, told] = [samples, now];
       }
-      const due = m.previewSize > 0 && samples > 0 && now - shown >= m.previewEveryMs;
+      const due = m.previewSize > 0 && samples >= (m.previewFrom ?? 1) && now - shown >= wait;
       if (!due && !task.paused && !task.stop) return true;
       return (async () => {
         if (due) {
           const image = await bitmap(await show(m.spec.denoise ?? true));
           post({ type: "preview", id: m.id, samples, image }, [image]);
           shown = performance.now();
+          wait *= m.previewSlower ?? 1;
         }
         if (task.paused) await task.paused;
         // Every pixel has one sample at least.

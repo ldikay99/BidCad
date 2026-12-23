@@ -726,7 +726,8 @@ fn view3d_draws_glass_back_to_front_and_joins_chairs() {
     assert_eq!(marked, [(6, 3), (7, 1)], "neighbours together");
     view.set_style(Style3d::Wireframe);
     let l = view.lists();
-    assert!(l.solid.is_empty() && l.clear.is_empty() && !l.edges.is_empty());
+    assert!(!l.solid.is_empty() && l.clear.is_empty() && !l.edges.is_empty(), "faces only for their depth");
+    assert!(l.solid.iter().all(|d| d.material == u32::MAX), "without materials");
     // Looking away, nothing is left to draw.
     view.camera_mut().look(PI, 0.0);
     assert_eq!(view.lists().nodes, 0);
@@ -761,7 +762,7 @@ fn view3d_hostile_scenes_are_harmless() {
     assert_eq!(view.nodes.len(), 1);
     for style in Style3d::ALL {
         view.set_style(style);
-        let _ = (view.lists(), view.casters(true), view.sun(), view.flat_faces(10));
+        let _ = (view.lists(), view.casters(super::lists::Casters::Sun), view.sun(), view.flat_faces(10));
         assert_eq!(frame_bytes(&view, (640, 480), false, view.sun().as_ref(), true).len(), FRAME);
     }
     let _ = (view.pick([10.0, 10.0]), view.pick([f64::NAN, 0.0]), view.snap([f64::NAN, 1.0], f64::NAN, SnapModes::ALL));
@@ -1089,12 +1090,16 @@ fn view3d_renders_a_house_in_every_style() {
     let spot = |view: &View3d, p: Vec3| view.camera().project(p).unwrap().0;
     // Facing the sun, in the shade of the eaves, on the roof.
     let wall = v(7.5, 0.0, 1.0);
-    let mut shots = Vec::new();
+    let (mut shots, mut light) = (Vec::new(), Vec::new());
     for style in Style3d::ALL {
         view.set_style(style);
         let (px, stats) = gpu.shoot(&mut view, 1, w, h);
         assert!(stats.draws > 5 && stats.nodes == 14 && stats.too_large == 0, "{stats:?}");
         keep(&format!("{style:?}"), &px, w, h);
+        if style == Style3d::Flat || style.bare() {
+            assert!(!stats.shadows, "{style:?} needs no maps");
+        }
+        light.push((style, px.iter().map(|b| u64::from(*b)).sum::<u64>()));
         shots.push((style, pixel(&px, w, spot(&view, wall)), pixel(&px, w, [3.0, 3.0])));
     }
     let of = |s: Style3d| shots.iter().find(|x| x.0 == s).unwrap().1;
@@ -1105,6 +1110,10 @@ fn view3d_renders_a_house_in_every_style() {
     assert!(flat[0] > flat[2] + 25, "the layer's colour: {flat:?}");
     let white = of(Style3d::White);
     assert!((white[0] - white[1]).abs() < 25 && white[0] > 150, "{white:?}");
+    // Lines on the background: those behind something are faint, or gone.
+    let light = |s: Style3d| light.iter().find(|x| x.0 == s).unwrap().1;
+    assert!(light(Style3d::Wireframe) < light(Style3d::VisibleLines), "more ink");
+    assert!(of(Style3d::VisibleLines)[0] > 210, "nothing on a wall: {:?}", of(Style3d::VisibleLines));
     // The same frame again uploads nothing and keeps the shadows.
     view.set_style(Style3d::Shaded);
     gpu.shoot(&mut view, 1, w, h);
@@ -1144,6 +1153,40 @@ fn view3d_renders_a_house_in_every_style() {
     view.set_style(Style3d::ShadedEdges);
     let (px, _) = gpu.shoot(&mut view, 1, w, h);
     keep("parallel-dark", &px, w, h);
+}
+
+/// Four walls without a roof: the tops of the walls across are no roof, so a sunlit wall is as bright near the
+/// corner as in its middle.
+#[test]
+fn view3d_walls_without_a_roof_are_lit_evenly() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let (w, h) = (800u32, 500u32);
+    let t = 0.2;
+    let walls = boxes(&[
+        (v(0.0, 0.0, 0.0), v(6.0, t, 2.7), 0),
+        (v(0.0, 4.0 - t, 0.0), v(6.0, 4.0, 2.7), 0),
+        (v(0.0, t, 0.0), v(t, 4.0 - t, 2.7), 0),
+        (v(6.0 - t, t, 0.0), v(6.0, 4.0 - t, 2.7), 0),
+    ]);
+    let mut scene = scene_of(vec![walls], vec![node(0, 1, "walls", Category3d::Wall, Mat4::IDENTITY)]);
+    scene.materials = vec![Material3d { color: [0.4; 3], ..Material3d::default() }];
+    // From the south, high: the north wall is lit all along its upper edge.
+    (scene.settings.sun, scene.settings.north, scene.settings.sun_azimuth, scene.settings.sun_altitude) = (true, PI / 2.0, PI, 1.0);
+    let mut view = view_of(scene, f64::from(w), f64::from(h));
+    view.camera_mut().set_pose(Pose3d { azimuth: 0.0, elevation: 0.7, ..Pose3d::default() });
+    view.camera_mut().fit(v(0.0, 0.0, 0.0), v(6.0, 4.0, 2.7), 0.05);
+    let (px, stats) = gpu.shoot(&mut view, 1, w, h);
+    keep("walls", &px, w, h);
+    assert!(stats.waiting == 0);
+    let at = |x: f64| pixel(&px, w, view.camera().project(v(x, 4.0 - t, 2.3)).unwrap().0)[1];
+    let middle = at(3.0);
+    assert!(middle > 90, "in the sun: {middle}");
+    for x in (2..59).map(|i| f64::from(i) * 0.1) {
+        assert!(at(x) < middle + 4, "{} at {x}, {middle} in the middle", at(x));
+    }
 }
 
 /// A street of houses 300 m long under a low sun: lit faces stay even (no shadow acne, no depth
@@ -1226,5 +1269,109 @@ fn view3d_frame_cost() {
             }
             println!("{name} {style:?}: {cpu:.2} ms on the CPU, {all:.2} ms in all, {last:?}");
         }
+    }
+}
+
+/// Pictures of a real scene, to look at (run by hand): `BIDCAD_SCENE` names a file made with
+/// `bidcad_raytrace::scene_to_bytes`, `BIDCAD_VIEW3D_OUT` a folder. Its cameras, from the outside and from
+/// above, by day and in the evening.
+#[test]
+#[ignore = "pictures to look at, not a check"]
+fn view3d_pictures_of_a_scene() {
+    let (Some(gpu), Ok(file)) = (Offscreen::new(), std::env::var("BIDCAD_SCENE")) else { return };
+    let scene = bidcad_raytrace::scene_from_bytes(&std::fs::read(file).unwrap()).unwrap();
+    let only = std::env::var("BIDCAD_LOOK").unwrap_or_default();
+    let (w, h) = (1200u32, 750u32);
+    for (time, altitude) in [("day", None), ("evening", Some(2.5f64))] {
+        let mut scene = scene.clone();
+        if let Some(a) = altitude {
+            scene.settings.sun_altitude = a.to_radians();
+        }
+        let mut view = view_of(scene.clone(), f64::from(w), f64::from(h));
+        view.set_options(Options3d { grid: false, ..view.options() });
+        for (i, m) in scene.materials.iter().enumerate().filter(|m| m.1.pattern != Pattern3d::None) {
+            let b = bidcad_scene::pattern::bake(m, 512);
+            let roughness = b.roughness_metallic.as_chunks::<4>().0.iter().map(|c| c[1]).collect();
+            let t = Textures3d { width: b.width, height: b.height, color: b.base_color, roughness, normal: b.normal, size: b.size.map(|v| v as f32) };
+            assert!(view.set_textures(i, t));
+        }
+        let middle = view.camera().pose().target;
+        let mut looks: Vec<(String, Camera3d)> = Vec::new();
+        for c in &scene.cameras {
+            let mut camera = view.camera().clone();
+            camera.set_pose(camera.from_scene(c, 5.0).unwrap());
+            looks.push((c.name.replace([' ', '/'], "_"), camera));
+        }
+        for (name, distance, elevation) in [("around", 38.0, 0.35), ("above", 55.0, 1.3), ("far", 160.0, 0.5), ("low", 26.0, 0.03)] {
+            let mut camera = view.camera().clone();
+            camera.set_pose(Pose3d { target: middle, distance, azimuth: 0.6, elevation, ..camera.pose() });
+            looks.push((name.into(), camera));
+        }
+        for (name, camera) in looks.into_iter().filter(|l| only.is_empty() || only.split(',').any(|o| l.0.contains(o))) {
+            *view.camera_mut() = camera;
+            let (px, _) = gpu.shoot(&mut view, 1, w, h);
+            keep(&format!("{name}-{time}"), &px, w, h);
+        }
+    }
+}
+
+#[test]
+fn view3d_shows_a_picture_of_itself_until_anything_changes() {
+    let (w, h) = (320u32, 200u32);
+    let mut view = view_of(house(), f64::from(w), f64::from(h));
+    let (lo, hi) = view.bounds().unwrap();
+    view.camera_mut().fit(lo, hi, 0.05);
+    let green = || super::Picture3d::Pixels { width: 8, height: 5, rgba: [10, 200, 30, 255].repeat(40) };
+    let (turn, model) = view.turn();
+    assert!(view.show_picture(green(), turn) && view.has_picture());
+    // Of something else, or no picture at all: what is there stays.
+    assert!(!view.show_picture(green(), turn.wrapping_sub(1)));
+    assert!(!view.show_picture(super::Picture3d::Pixels { width: 8, height: 5, rgba: vec![0; 3] }, turn));
+    assert!(!view.show_picture(super::Picture3d::Pixels { width: 0, height: 5, rgba: Vec::new() }, turn));
+    // Selecting something and an equal scene (a change of the plan) keep it.
+    let same = Scene::clone(view.scene());
+    view.set_scene(Arc::new(same));
+    view.highlight(&[Handle(1)], None);
+    assert_eq!(view.turn(), (turn, model));
+    assert!(view.has_picture());
+    if let Some(gpu) = Offscreen::new() {
+        for id in [1, 2] {
+            // The second device is a new one: the picture comes along.
+            let (px, stats) = gpu.shoot(&mut view, id, w, h);
+            let colors: Vec<[i32; 3]> =
+                (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| pixel(&px, w, [f64::from(x), f64::from(y)])).collect();
+            let greens = colors.iter().filter(|c| **c == [10, 200, 30]).count();
+            // Only the outline of the selection is over it.
+            assert!(greens > colors.len() * 3 / 4 && greens < colors.len(), "{greens} of {}", colors.len());
+            assert!(!stats.shadows && stats.draws < 6, "the model is not drawn: {stats:?}");
+        }
+    } else {
+        println!("no adapter: skipped");
+    }
+    let mut last = (turn, model);
+    type Change = fn(&mut View3d);
+    let changes: [(Change, bool); 5] = [
+        (|v| v.camera_mut().orbit(0.1, 0.0, None), false),
+        (|v| v.resize(Canvas::new(300.0, 200.0, 1.0)), false),
+        (|v| v.set_hidden(&[], &["roof".to_string()], &[]), true),
+        (|v| v.set_section_plane(Some((Vec3::Z, Vec3::Z))), true),
+        (
+            |v| {
+                let mut s = Scene::clone(v.scene());
+                s.settings.north += 0.5;
+                v.set_scene(Arc::new(s));
+            },
+            true,
+        ),
+    ];
+    for (i, (change, of_model)) in changes.into_iter().enumerate() {
+        let now = view.turn();
+        assert!(view.show_picture(green(), now.0));
+        change(&mut view);
+        assert!(!view.show_picture(green(), now.0), "change {i}: a picture on its way");
+        assert!(!view.has_picture(), "change {i}");
+        let next = view.turn();
+        assert!(next.0 != last.0 && (next.1 != last.1) == of_model, "change {i}: {last:?} {next:?}");
+        last = next;
     }
 }

@@ -318,6 +318,7 @@ name = "bidcad-render-gpu"
 version = "0.1.0"
 dependencies = [
  "bidcad-engine",
+ "bidcad-raytrace",
  "bidcad-scene",
  "criterion",
  "js-sys",

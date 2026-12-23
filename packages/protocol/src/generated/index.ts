@@ -128,6 +128,7 @@ export type * from "./VfsPathParams";
 export type * from "./VfsRemoved";
 export type * from "./View";
 export type * from "./View3dInfo";
+export type * from "./View3dMode";
 export type * from "./View3dOptions";
 export type * from "./View3dStatus";
 export type * from "./View3dStyle";

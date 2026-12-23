@@ -7,6 +7,7 @@ import { useUiStore } from "../../state/ui.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { is3d } from "./actions.ts";
 import { acceptDrops } from "./drop.ts";
+import { keepMode } from "./modes.ts";
 import { usePlanStatus } from "./planStatus.ts";
 import { keepSplit, wantsSplit } from "./split.ts";
 import { ViewSwitch } from "./ViewSwitch.tsx";
@@ -31,6 +32,7 @@ export function ThreeLayer() {
   const panel = useStore(session.three, (s) => s.panel);
   const ui = useUiStore();
   useEffect(() => keepSplit(session, ui), [session, ui]);
+  useEffect(() => keepMode(session, ui), [session, ui]);
   const behind = usePlanStatus().status?.behind === true;
   useEffect(() => {
     if (!ready) session.three.setState({ panel: null });

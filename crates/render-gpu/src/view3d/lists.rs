@@ -1,8 +1,8 @@
 //! What a frame draws (pure): objects in view, the order of see-through parts, the area the sun
 //! shadow map covers, and the painter's view for a canvas without a GPU.
 
-use bidcad_engine::doc::LightKind;
-use bidcad_engine::geom::Vec3;
+use bidcad_engine::doc::{Category3d, LightKind};
+use bidcad_engine::geom::{Vec2, Vec3};
 
 use super::pick::vertex;
 use super::{Style3d, View3d};
@@ -50,6 +50,27 @@ pub(super) struct Sun {
     pub reach: f64,
 }
 
+/// What [`View3d::casters`] lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Casters {
+    /// Everything that throws a shadow.
+    Sun,
+    /// What takes part in contact darkening in the picture.
+    InView,
+    /// What rooms are made of: no plants or furniture.
+    Roofs,
+}
+
+/// The part of the scene the map of roofs covers, from straight above.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Roofs {
+    pub center: Vec2,
+    /// Half its side, metres.
+    pub half: f64,
+    pub top: f64,
+    pub depth: f64,
+}
+
 /// A triangle in canvas pixels (CSS) with its colour, for a canvas without a GPU.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlatFace {
@@ -76,7 +97,6 @@ impl View3d {
 
     pub(super) fn lists(&self) -> Lists {
         let mut l = Lists::default();
-        let faces = self.style != Style3d::Wireframe;
         let blend_all = self.style == Style3d::XRay;
         let eye = self.camera.eye();
         let forward = self.camera.basis().forward;
@@ -112,7 +132,7 @@ impl View3d {
                         }
                     }
                 }
-                if faces && !blend_all && self.style.lit() {
+                if self.style.lit() {
                     let depth = (n.center - eye).dot(forward);
                     clear.extend(
                         m.clear.iter().map(|&(start, count, material)| (depth, Draw { mesh, start, count, material, first: k, last: k + 1 })),
@@ -120,18 +140,16 @@ impl View3d {
                 }
             }
             l.edges.extend(edge_run.map(|(a, b)| whole(a, b)));
-            if faces {
-                // Without lights, glass is a face like any other.
-                let also = if self.style.lit() { &[][..] } else { m.clear.as_slice() };
-                for &(first, last) in &runs {
-                    let to = if blend_all { &mut l.clear } else { &mut l.solid };
-                    if self.style.lit() && self.style != Style3d::White {
-                        to.extend(m.solid.iter().map(|&(start, count, material)| Draw { mesh, start, count, material, first, last }));
-                    } else {
-                        // One material for all: neighbouring parts draw together.
-                        for (start, count) in joined(m.solid.iter().chain(also)) {
-                            to.push(Draw { mesh, start, count, material: u32::MAX, first, last });
-                        }
+            // Without lights glass is a face like any other, but no wire is hidden behind it.
+            let also = if self.style.lit() || self.style.bare() { &[][..] } else { m.clear.as_slice() };
+            for &(first, last) in &runs {
+                let to = if blend_all { &mut l.clear } else { &mut l.solid };
+                if self.style.lit() && self.style != Style3d::White {
+                    to.extend(m.solid.iter().map(|&(start, count, material)| Draw { mesh, start, count, material, first, last }));
+                } else {
+                    // One material for all: neighbouring parts draw together.
+                    for (start, count) in joined(m.solid.iter().chain(also)) {
+                        to.push(Draw { mesh, start, count, material: u32::MAX, first, last });
                     }
                 }
             }
@@ -142,8 +160,13 @@ impl View3d {
         l
     }
 
-    /// Everything that throws a shadow (or takes part in contact darkening when `in_view`).
-    pub(super) fn casters(&self, in_view: bool) -> Vec<Draw> {
+    /// The model without its clear parts, for a map of it.
+    pub(super) fn casters(&self, which: Casters) -> Vec<Draw> {
+        use Category3d::{Ceiling, Floor, Foundation, Generic, Roof, Stair, Structure, Wall};
+        let roofs = |n: &super::NodeRec| {
+            let c = self.scene.nodes.get(n.source as usize).map(|s| s.category);
+            c.is_some_and(|c| matches!(c, Generic | Wall | Floor | Ceiling | Roof | Stair | Structure | Foundation))
+        };
         let mut out = Vec::new();
         for (i, m) in self.meshes.iter().enumerate() {
             let nodes = self.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
@@ -155,7 +178,12 @@ impl View3d {
                 }
             };
             for (k, n) in (m.first..).zip(nodes) {
-                if !n.visible || in_view && self.seen(n.center, n.radius).is_none_or(|px| px < 12.0) {
+                let left_out = match which {
+                    Casters::Sun => false,
+                    Casters::InView => self.seen(n.center, n.radius).is_none_or(|px| px < 12.0),
+                    Casters::Roofs => !roofs(n),
+                };
+                if !n.visible || left_out {
                     continue;
                 }
                 match &mut run {
@@ -166,6 +194,23 @@ impl View3d {
             close(run);
         }
         out
+    }
+
+    /// Where to look for roofs: over the whole scene, or around what is looked at in a large one.
+    pub(super) fn roofs(&self) -> Option<Roofs> {
+        /// Half the side of the map at most, metres: a hand's breadth per pixel.
+        const REACH: f64 = 60.0;
+        let (lo, hi) = self.bounds?;
+        let half = ((hi.x - lo.x).max(hi.y - lo.y) / 2.0 + 1.0).max(4.0);
+        let (top, depth) = (hi.z + 0.5, hi.z - lo.z + 1.0);
+        let mid = (lo.xy() + hi.xy()) * 0.5;
+        if half <= REACH {
+            return Some(Roofs { center: mid, half, top, depth });
+        }
+        let t = self.camera.pose().target;
+        let snap = |v: f64| (v / 16.0).round() * 16.0;
+        let center = Vec2::new(snap(t.x.clamp(lo.x, hi.x)), snap(t.y.clamp(lo.y, hi.y)));
+        Some(Roofs { center, half: REACH, top, depth })
     }
 
     /// The sun of the scene's settings, or of its first sun light.
@@ -204,16 +249,20 @@ impl View3d {
     pub fn flat_faces(&self, limit: usize) -> Vec<FlatFace> {
         let mut out: Vec<FlatFace> = Vec::new();
         let b = self.camera.basis();
-        for n in self.nodes.iter().filter(|n| n.visible && self.seen(n.center, n.radius).is_some_and(|px| px > 2.0)) {
+        // Over a picture only what is selected shows, as a tint.
+        let over = self.has_picture();
+        for n in self.nodes.iter().filter(|n| n.visible && (!over || n.flags & 3 != 0) && self.seen(n.center, n.radius).is_some_and(|px| px > 2.0)) {
             let Some(m) = self.meshes.get(n.mesh as usize) else { continue };
             for &(start, count, material) in m.solid.iter().chain(&m.clear) {
                 let mat = self.scene.materials.get(material as usize);
                 let base = match self.style {
                     Style3d::White | Style3d::HiddenLine => [235; 3],
+                    // As good as nothing, but it hides the lines behind it.
+                    Style3d::VisibleLines => [self.look.bottom.0, self.look.bottom.1, self.look.bottom.2],
                     Style3d::Shaded | Style3d::ShadedEdges => mat.map_or([200; 3], |m| m.color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8)),
                     _ => n.color,
                 };
-                let alpha = mat.map_or(1.0, super::coverage).clamp(0.2, 1.0) * if self.style.sees_through() { 0.35 } else { 1.0 };
+                let alpha = mat.map_or(1.0, super::coverage).clamp(0.2, 1.0) * if over || self.style.sees_through() { 0.35 } else { 1.0 };
                 let idx = m.data.indices.get(start as usize..(start + count) as usize).unwrap_or(&[]);
                 for [i, j, k] in idx.as_chunks::<3>().0 {
                     let (Some(p), Some(q), Some(r)) = (vertex(&m.data, *i), vertex(&m.data, *j), vertex(&m.data, *k)) else { continue };
@@ -224,7 +273,8 @@ impl View3d {
                     }
                     let [Some(a), Some(bb), Some(c)] = w.map(|v| self.camera.project(v)) else { continue };
                     let nrm = (w[1] - w[0]).cross(w[2] - w[0]).normalized();
-                    let k = (0.55 + 0.3 * nrm.dot(b.forward).abs() + 0.15 * nrm.z.abs()) as f32;
+                    let k =
+                        if self.style == Style3d::VisibleLines { 1.0 } else { (0.55 + 0.3 * nrm.dot(b.forward).abs() + 0.15 * nrm.z.abs()) as f32 };
                     let [r, g, bl] = if n.flags & 3 != 0 { [self.look.selection.0, self.look.selection.1, self.look.selection.2] } else { base }
                         .map(|v| (f32::from(v) * k) as u8);
                     out.push(FlatFace {

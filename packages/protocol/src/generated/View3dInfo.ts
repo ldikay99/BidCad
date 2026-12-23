@@ -7,6 +7,7 @@ import type { Problem3d } from "./Problem3d";
 import type { Shown3dTour } from "./Shown3dTour";
 import type { Split3dInfo } from "./Split3dInfo";
 import type { Tool3d } from "./Tool3d";
+import type { View3dMode } from "./View3dMode";
 import type { View3dOptions } from "./View3dOptions";
 import type { View3dStyle } from "./View3dStyle";
 
@@ -21,7 +22,7 @@ on: boolean,
 /**
  * The plan and the 3D view were asked for side by side.
  */
-split?: Split3dInfo, style: View3dStyle, 
+split?: Split3dInfo, mode: View3dMode, style: View3dStyle, 
 /**
  * The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
  */

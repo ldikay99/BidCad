@@ -348,6 +348,37 @@ fn the_view_says_what_to_show() {
 }
 
 #[test]
+fn the_3d_view_has_four_modes_that_keep_their_style() {
+    let mut r = Rig::new();
+    r.make("box", json!({ "at": [0, 0], "size": [2000, 2000, 2000] }));
+    let steps = r.0.state().unwrap().undo.len();
+    let is = |v: &serde_json::Value, mode: &str, style: &str, on: bool| {
+        assert_eq!((v["mode"].clone(), v["style"].clone(), v["on"].clone()), (json!(mode), json!(style), json!(on)), "{v}");
+    };
+    // What a host remembers is set without a 3D view, which then still starts with everything in view.
+    is(&r.run("view3d.mode", json!({ "mode": "solid", "show": false })), "solid", "flat", false);
+    let v = r.run("view3d", json!({ "on": true }));
+    is(&v, "solid", "flat", true);
+    near(serde_json::from_value(v["target"].clone()).unwrap(), (1.0, 1.0, 1.0));
+    // A style brings its mode, and every mode comes back as it was left.
+    is(&r.run("view3d.style", json!({ "style": "shadedEdges" })), "materials", "shadedEdges", true);
+    is(&r.run("view3d.mode", json!({ "mode": "wireframe", "hiddenLines": "gone" })), "wireframe", "visibleLines", true);
+    is(&r.run("view3d.mode", json!({ "mode": "rendered" })), "rendered", "shaded", true);
+    is(&r.run("view3d.mode", json!({ "mode": "materials" })), "materials", "shadedEdges", true);
+    is(&r.run("view3d.mode", json!({ "mode": "Wireframe" })), "wireframe", "visibleLines", true);
+    is(&r.run("view3d.mode", json!({ "hiddenLines": "faint" })), "wireframe", "wireframe", true);
+    is(&r.run("view3d.mode", json!({ "style": "xRay" })), "solid", "xRay", true);
+    // It is the workspace's, not a drawing's, and no edit.
+    assert_eq!(r.0.state().unwrap().undo.len(), steps, "looking is not an edit");
+    for bad in
+        [json!({}), json!({ "mode": "fast" }), json!({ "mode": 3 }), json!({ "mode": "solid", "style": "white" }), json!({ "hiddenLines": "dashed" })]
+    {
+        r.refused("view3d.mode", bad);
+    }
+    is(&r.run("view3d.get", json!({})), "solid", "xRay", true);
+}
+
+#[test]
 fn the_plan_and_the_3d_view_side_by_side() {
     let mut r = Rig::new();
     r.make("box", json!({ "at": [0, 0], "size": [2000, 2000, 2000] }));

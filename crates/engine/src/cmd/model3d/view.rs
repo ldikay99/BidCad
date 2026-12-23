@@ -22,8 +22,6 @@ pub struct View3dState {
     pub on: bool,
     /// The plan and the 3D view show side by side (never without `on`).
     pub split: bool,
-    /// One of [`STYLES`].
-    pub style: &'static str,
     /// The point the view turns about, metres.
     pub target: Vec3,
     /// From the eye to the target, metres.
@@ -47,7 +45,6 @@ impl Default for View3dState {
             revision: 0,
             on: false,
             split: false,
-            style: "shaded",
             target: Vec3::ZERO,
             distance: 20.0,
             azimuth: std::f64::consts::FRAC_PI_4,
@@ -89,7 +86,49 @@ impl Default for SplitView {
 }
 
 /// The styles the 3D view knows, by their JSON name.
-pub const STYLES: [&str; 7] = ["shaded", "shadedEdges", "flat", "white", "hiddenLine", "wireframe", "xRay"];
+pub const STYLES: [&str; 8] = ["shaded", "shadedEdges", "flat", "white", "hiddenLine", "wireframe", "visibleLines", "xRay"];
+/// How much work the 3D view takes, by the JSON name of the mode, from the lightest: lines only, plain
+/// volumes, materials in the sun, and the path tracer live in the view.
+pub const MODES: [&str; 4] = ["wireframe", "solid", "materials", "rendered"];
+
+/// How the 3D view shows the model. Like [`SplitView`] it belongs to the workspace, and hosts
+/// remember it. Every mode keeps the style it was used with.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewMode {
+    /// One of [`MODES`].
+    pub mode: &'static str,
+    /// The styles of the first three modes, from [`STYLES`].
+    pub wireframe: &'static str,
+    pub solid: &'static str,
+    pub materials: &'static str,
+}
+
+impl Default for ViewMode {
+    fn default() -> Self {
+        ViewMode { mode: "materials", wireframe: "wireframe", solid: "flat", materials: "shaded" }
+    }
+}
+
+impl ViewMode {
+    /// The style shown. The live render stands in for the shaded view until its picture is there.
+    pub fn style(&self) -> &'static str {
+        match self.mode {
+            "wireframe" => self.wireframe,
+            "solid" => self.solid,
+            "materials" => self.materials,
+            _ => "shaded",
+        }
+    }
+    /// Show a style, in the mode it belongs to.
+    fn show(&mut self, style: &'static str) {
+        match style {
+            "wireframe" | "visibleLines" | "hiddenLine" => (self.mode, self.wireframe) = ("wireframe", style),
+            "flat" | "xRay" => (self.mode, self.solid) = ("solid", style),
+            _ => (self.mode, self.materials) = ("materials", style),
+        }
+    }
+}
 /// Nearest and farthest the eye goes from its target, metres.
 const REACH: (f64, f64) = (0.01, 1e7);
 
@@ -119,9 +158,11 @@ impl View3dState {
         self.distance = (radius / (self.fov / 2.0).sin().max(0.01) * 1.05).clamp(REACH.0, REACH.1);
         self.fit = Some(b);
     }
-    fn json(&self) -> Value {
+    fn json(&self, how: ViewMode) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         if let Some(o) = v.as_object_mut() {
+            o.insert("mode".into(), how.mode.into());
+            o.insert("style".into(), how.style().into());
             let eye = self.eye();
             o.insert("eye".into(), json!({ "x": eye.x, "y": eye.y, "z": eye.z }));
         }
@@ -157,7 +198,22 @@ fn update(s: &mut Session, f: impl FnOnce(&mut View3dState)) -> Result<Value> {
         st.view3d.revision = before.revision.wrapping_add(1);
         st.revision += 1;
     }
-    Ok(st.view3d.json())
+    let v = st.view3d.clone();
+    Ok(v.json(s.view_mode))
+}
+
+/// Change how the model shows. A view that shows goes up a revision; one that never did must still
+/// know that it never did.
+fn show_as(s: &mut Session, how: ViewMode) -> Result<()> {
+    if how != s.view_mode {
+        let st = s.state_mut()?;
+        if st.view3d.on {
+            st.view3d.revision = st.view3d.revision.wrapping_add(1);
+        }
+        st.revision += 1;
+        s.view_mode = how;
+    }
+    Ok(())
 }
 
 fn run_view(s: &mut Session, p: &Value) -> Result<Value> {
@@ -165,13 +221,17 @@ fn run_view(s: &mut Session, p: &Value) -> Result<Value> {
     let on = flag("view3d", p, "on", !now)?;
     let first = s.state()?.view3d.revision == 0;
     let all = everything(s, None).filter(|_| on && first);
-    let style = style_param("view3d", p, "style")?;
+    let mut how = s.view_mode;
+    if let Some(m) = one_of("view3d", p, "mode", &MODES)? {
+        how.mode = m;
+    }
+    if let Some(t) = style_param("view3d", p, "style")? {
+        how.show(t);
+    }
+    show_as(s, how)?;
     update(s, |v| {
         // Asked for alone, plan or 3D: not side by side any more.
         (v.on, v.split) = (on, false);
-        if let Some(t) = style {
-            v.style = t;
-        }
         // The first time there is something to look at: show all of it.
         if let Some(b) = all {
             v.show(b);
@@ -179,10 +239,9 @@ fn run_view(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Show the plan and the 3D view side by side, or change how they share the canvas.
-fn run_split(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "view3d.split";
-    let one = |key: &str, of: &'static [&'static str]| match p.get(key) {
+/// A name out of a list, if one is given.
+fn one_of(cmd: &str, p: &Value, key: &str, of: &'static [&'static str]) -> Result<Option<&'static str>> {
+    match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
             let t = v.as_str().unwrap_or_default().trim();
@@ -192,12 +251,17 @@ fn run_split(s: &mut Session, p: &Value) -> Result<Value> {
                 .map(Some)
                 .ok_or_else(|| bad(cmd, format!("`{key}` must be one of: {}", of.join(", "))))
         }
-    };
+    }
+}
+
+/// Show the plan and the 3D view side by side, or change how they share the canvas.
+fn run_split(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "view3d.split";
     let ratio = num_opt(cmd, p, "ratio")?;
     if ratio.is_some_and(|r| !(0.0..=1.0).contains(&r)) {
         return Err(bad(cmd, "`ratio` is the share of the plan, from 0 to 1"));
     }
-    let (direction, active) = (one("direction", &DIRECTIONS)?, one("active", &HALVES)?);
+    let (direction, active) = (one_of(cmd, p, "direction", &DIRECTIONS)?, one_of(cmd, p, "active", &HALVES)?);
     let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
     let mut to = s.split_view;
     to.ratio = ratio.map_or(to.ratio, |r| r.clamp(SHARE.0, SHARE.1));
@@ -246,9 +310,44 @@ fn style_param(cmd: &str, p: &Value, key: &str) -> Result<Option<&'static str>> 
 
 fn run_style(s: &mut Session, p: &Value) -> Result<Value> {
     let t = style_param("view3d.style", p, "style")?.ok_or_else(|| bad("view3d.style", format!("`style` is required: {}", STYLES.join(", "))))?;
+    let mut how = s.view_mode;
+    how.show(t);
+    show_as(s, how)?;
+    update(s, |v| v.on = true)
+}
+
+/// Choose how much work the 3D view takes, and how it looks in that mode.
+fn run_mode(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "view3d.mode";
+    let mode = one_of(cmd, p, "mode", &MODES)?;
+    let style = style_param(cmd, p, "style")?;
+    let hidden = one_of(cmd, p, "hiddenLines", &["faint", "gone"])?;
+    if mode.is_none() && style.is_none() && hidden.is_none() {
+        return Err(bad(cmd, format!("`mode` is required: {}", MODES.join(", "))));
+    }
+    let mut how = s.view_mode;
+    if let Some(h) = hidden {
+        how.wireframe = if h == "gone" { "visibleLines" } else { "wireframe" };
+    }
+    if let Some(t) = style {
+        how.show(t);
+        if mode.is_some_and(|m| m != how.mode) {
+            return Err(bad(cmd, format!("The style {t} belongs to the mode {}.", how.mode)));
+        }
+    }
+    if let Some(m) = mode {
+        how.mode = m;
+    }
+    // `show: false` only sets it, as hosts do with what they remember.
+    let show = flag(cmd, p, "show", true)?;
+    let first = s.state()?.view3d.revision == 0;
+    let all = everything(s, None).filter(|_| show && first);
+    show_as(s, how)?;
     update(s, |v| {
-        v.style = t;
-        v.on = true;
+        v.on |= show;
+        if let Some(b) = all {
+            v.show(b);
+        }
     })
 }
 
@@ -432,8 +531,17 @@ const STYLE: Guide = guide(
             ("wHite", "white"),
             ("hidden Line", "hiddenLine"),
             ("Wireframe", "wireframe"),
+            ("Visible lines", "visibleLines"),
             ("X-ray", "xRay"),
         ],
+    }],
+);
+const MODE: Guide = guide(
+    "view3d.mode",
+    &[Q::Choice {
+        key: "mode",
+        msg: "How should the 3D view show the model?",
+        options: &[("Wireframe", "wireframe"), ("Solid", "solid"), ("Materials", "materials"), ("Rendered", "rendered")],
     }],
 );
 const STANDARD: Guide = guide(
@@ -473,7 +581,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("view3d", "3D View", run_view)
             .menu(&["View", "3D View", "Show or Hide"])
-            .params("{on? (else the other way round), style?} → the 3D view: {revision, on, split, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
+            .params("{on? (else the other way round), mode?, style?} → the 3D view: {revision, on, split, mode, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
             .noundo()
             .interactive(|_| guide::run(&VIEW)),
         CommandSpec::new("view3d.split", "Plan and 3D Side by Side", run_split)
@@ -486,9 +594,18 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo()
             .transparent()
             .interactive(|_| guide::run(&SPLIT)),
+        CommandSpec::new("view3d.mode", "3D View Mode", run_mode)
+            .menu(&["View", "3D View", "Mode"])
+            .alias(&["viewmode", "visualmode"])
+            .params(
+                "{mode: wireframe|solid|materials|rendered, from the lightest to the most realistic, style? (as view3d.style, of that mode), hiddenLines?: faint|gone (wireframe), show? (true; false only sets it and leaves the plan)} → the 3D view",
+            )
+            .noundo()
+            .transparent()
+            .interactive(|_| guide::run(&MODE)),
         CommandSpec::new("view3d.style", "3D View Style", run_style)
             .menu(&["View", "3D View", "Style"])
-            .params("{style: shaded|shadedEdges|flat|white|hiddenLine|wireframe|xRay} → the 3D view")
+            .params("{style: wireframe|visibleLines|hiddenLine (mode wireframe), flat|xRay (solid), shaded|shadedEdges|white (materials)} → the 3D view")
             .noundo()
             .interactive(|_| guide::run(&STYLE)),
         CommandSpec::new("view3d.standard", "3D Standard Views", run_standard)
@@ -507,8 +624,8 @@ pub fn specs() -> Vec<CommandSpec> {
             )
             .noundo()
             .interactive(|_| guide::run(&CAMERA)),
-        CommandSpec::new("view3d.get", "Get 3D View", |s, _| Ok(s.state()?.view3d.json()))
-            .params("{} → the 3D view: {revision, on, split, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
+        CommandSpec::new("view3d.get", "Get 3D View", |s, _| Ok(s.state()?.view3d.json(s.view_mode)))
+            .params("{} → the 3D view: {revision, on, split, mode, style, target, distance, azimuth, elevation, fov, parallel, fit, eye} in metres and radians")
             .noundo(),
         CommandSpec::new("view3d.fromcamera", "Look Through Camera", run_through)
             .menu(&["View", "3D View", "Look Through Camera"])

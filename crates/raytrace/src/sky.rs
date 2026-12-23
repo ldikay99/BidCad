@@ -261,9 +261,62 @@ impl Sky {
     }
 }
 
+/// The sun and sky a picture of a drawing has, for views that want to look like it.
+pub struct Daylight {
+    sky: Sky,
+    sun: Option<Sun>,
+}
+
+impl Daylight {
+    /// Columns and rows of [`Daylight::table`].
+    pub const SIZE: (u32, u32) = (COLS as u32, ROWS as u32);
+
+    pub fn of(s: &Scene3d) -> Daylight {
+        let (sky, sun) = Sky::daylight(s);
+        Daylight { sky, sun }
+    }
+
+    /// Light of the sky along rays that rise from the horizon: columns, rows and the colours, row
+    /// by row. The row is the root of the ray's height (0 on the horizon, 1 straight up), the
+    /// column how far it turns away from [`Daylight::side`] (0 towards it, 1 opposite).
+    pub fn table(&self) -> Vec<[f32; 3]> {
+        self.sky.table.iter().flatten().map(|c| <[f32; 3]>::from(*c)).collect()
+    }
+
+    /// Horizontal direction of the sun.
+    pub fn side(&self) -> [f32; 2] {
+        [self.sky.side.x, self.sky.side.y]
+    }
+
+    /// Light from a direction, the ground of the scene below the horizon.
+    pub fn radiance(&self, d: [f32; 3]) -> [f32; 3] {
+        self.sky.radiance(V3::from(d)).into()
+    }
+
+    /// The direction to the sun and its light on a surface that faces it.
+    pub fn sun(&self) -> Option<([f32; 3], [f32; 3])> {
+        self.sun.map(|s| (s.dir.into(), s.irradiance.into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_for_views_is_the_sky_of_the_picture() {
+        let light = Daylight::of(&Scene3d::default());
+        let ((w, h), t) = (Daylight::SIZE, light.table());
+        assert_eq!(t.len(), (w * h) as usize);
+        let [x, y] = light.side();
+        let (dir, power) = light.sun().unwrap();
+        assert!(dir[0] * x + dir[1] * y > 0.0 && power[0] > 1.0);
+        // Straight up, and on the horizon towards the sun.
+        for (d, at) in [([0.0, 0.0, 1.0], (h - 1) * w), ([x, y, 0.0], 0)] {
+            let (a, b) = (light.radiance(d), t[at as usize]);
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.02 * b), "{a:?} {b:?}");
+        }
+    }
 
     #[test]
     fn sun_follows_the_compass() {

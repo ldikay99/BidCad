@@ -207,6 +207,7 @@ export const TOOL_SETS: readonly ToolSetLayout[] = [
       { id: "model3d.fromplan" },
       { id: "view3d" },
       { id: "view3d.split" },
+      { id: "view3d.mode" },
       { id: "box" },
       { id: "cylinder" },
       { id: "sphere" },

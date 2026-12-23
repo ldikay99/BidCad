@@ -125,6 +125,7 @@ export {
   requestPersistentStorage,
   vfsKey,
 } from "./journal.ts";
+export { LiveRender, type LiveRenderOptions, type LiveRenderState } from "./live/render.ts";
 export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } from "./localFonts.ts";
 export {
   defaultRenderWorkers,

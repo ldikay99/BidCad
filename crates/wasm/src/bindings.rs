@@ -9,6 +9,8 @@
 //! - `{ type: "canvas", canvas, gpu?, msaa? }`: the drawing canvas as an `OffscreenCanvas`
 //!   (transferred once); the renderer draws into it (`gpu: "webgl"` forces WebGL2; `"webgpu"` and
 //!   `"auto"` prefer WebGPU; `msaa: 1` or `false` turns multisampling off, `4` keeps it).
+//! - `{ type: "picture", image, turn }`: an `ImageBitmap` (transferred) to show in place of the 3D model;
+//!   `turn` is that of the camera it was made from, and a picture of anything else is closed.
 //!
 //! The renderer draws on the worker's animation frames, only while something changed (a
 //! request, a pointer move, a pending rebuild); a slow timer moves on a GPU connection that waits
@@ -318,6 +320,20 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
         let wants = e.wants_frame();
         drop(e);
         start_poll_timer(scope, engine);
+        if wants {
+            schedule_frame(scope, engine);
+        }
+        return;
+    }
+    if kind.as_deref() == Some("picture") {
+        let field = |k: &str| js_sys::Reflect::get(&data, &JsValue::from_str(k)).ok();
+        let image = field("image").and_then(|i| i.dyn_into::<web_sys::ImageBitmap>().ok());
+        let turn = field("turn").and_then(|v| v.as_f64()).filter(|t| (0.0..=f64::from(u32::MAX)).contains(t));
+        if let (Some(image), Some(turn)) = (image, turn) {
+            e.facade.show_picture(bidcad_render_gpu::view3d::Picture3d::Bitmap(image), turn as u32);
+        }
+        let wants = e.wants_frame();
+        drop(e);
         if wants {
             schedule_frame(scope, engine);
         }

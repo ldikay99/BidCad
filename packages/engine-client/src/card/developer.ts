@@ -8,8 +8,8 @@ const RO = "read-only-storage";
 const RW = "storage";
 /** Pixels measured along the longer side, about. */
 const MEASURED = 240;
-/** Rows of numbers a grade has at most: see `grade.rs`. */
-const GRADE_BYTES = 256 * 1024;
+/** What a grade takes at most, for a square picture: `MOST_ROWS` in `grade.rs`, four numbers each. */
+const GRADE_BYTES = (8 + 30 * 30 * 27) * 16;
 /** The rows of the settings that tell the camera. */
 const CAMERA_BYTES = 4 * 16;
 export const PICTURE_FORMAT = "rgba8unorm";

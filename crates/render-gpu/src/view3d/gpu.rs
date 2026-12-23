@@ -8,13 +8,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bidcad_engine::doc::Material3d;
+use bidcad_engine::doc::{Material3d, Pattern3d};
 use bidcad_engine::geom::{Vec2, Vec3};
 use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
-use super::lists::{Draw, Sun};
-use super::{Stats3d, Style3d, View3d, coverage, pattern_key};
+use super::lists::{Casters, Draw, Lists, Sun};
+use super::{Picture3d, Stats3d, Style3d, View3d, coverage, pattern_key};
 use crate::theme::Rgba;
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -24,6 +24,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DATA: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Side of the sun shadow map.
 const SUN_SIDE: u32 = 2048;
+/// Side of the map of what stands under a roof.
+const ROOF_SIDE: u32 = 1024;
 /// Most vertex data uploaded in one frame, and the time it may take, ms.
 const UPLOAD_BUDGET: u64 = 24 << 20;
 const UPLOAD_MS: f64 = 12.0;
@@ -35,8 +37,10 @@ const VERTEX: u64 = 24;
 const EDGE_VERTEX: u64 = 24;
 const GROUND_VERTEX: u64 = 12;
 const INSTANCE: u64 = 56;
-/// Bytes of [`Frame`] in the shader: 34 vectors.
-pub(super) const FRAME: usize = 34 * 16;
+/// Bytes of [`Frame`] in the shader: 40 vectors.
+pub(super) const FRAME: usize = 43 * 16;
+/// The ground is lost in the haze at least this far from the model, metres.
+const HAZE: f64 = 320.0;
 /// How far below the ground level the ground is drawn, so floors at that level win.
 const GROUND_DROP: f64 = 0.02;
 
@@ -128,13 +132,21 @@ struct Pipes {
     ground: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
+    /// Faces without lights, images or shadows; the same see-through; and only their depth.
+    plain: wgpu::RenderPipeline,
+    plain_clear: wgpu::RenderPipeline,
+    hide: wgpu::RenderPipeline,
+    /// Edges behind something.
+    faint: wgpu::RenderPipeline,
     sun: wgpu::RenderPipeline,
+    roof: wgpu::RenderPipeline,
     pre: wgpu::RenderPipeline,
     pre_ground: wgpu::RenderPipeline,
     ao: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     mask: wgpu::RenderPipeline,
     outline: wgpu::RenderPipeline,
+    picture: wgpu::RenderPipeline,
 }
 
 /// Textures of the target's size.
@@ -178,11 +190,22 @@ pub(super) struct Resources {
     /// When it was drawn, and whether meshes have come since.
     sun_at: f64,
     sun_old: bool,
+    /// The model from above: what it was drawn for, as the shadow map.
+    roof_map: wgpu::TextureView,
+    roof_key: Option<([i64; 5], u64)>,
+    roof_at: f64,
+    roof_old: bool,
+    /// The sky, and the light it was written for.
+    sky: wgpu::Texture,
+    sky_view: wgpu::TextureView,
+    sky_gen: u64,
     compare: wgpu::Sampler,
     linear: wgpu::Sampler,
     repeat: wgpu::Sampler,
     white: wgpu::TextureView,
     g_plain: wgpu::BindGroup,
+    /// The picture shown in place of the model, and which one it is.
+    picture: Option<(u64, wgpu::BindGroup)>,
     sized: Option<Sized>,
     meshes: MeshStore<MeshGpu>,
     /// Two triangles per edge, for the mesh with the most edges.
@@ -412,7 +435,8 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     let mut out = Vec::with_capacity(FRAME);
     if pose.parallel {
         // Room for the ground, which reaches farther than the scene.
-        (near, far) = (near - ground_radius, far + ground_radius);
+        let reach = if v.style.real() { ground_radius.max(radius * 72.0).max(HAZE * 12.0) } else { ground_radius };
+        (near, far) = (near - reach, far + reach);
         put(&mut out, &v4(b.right * (1.0 / hx), 0.0));
         put(&mut out, &v4(b.up * (1.0 / hy), 0.0));
         put(&mut out, &v4(b.forward * (-1.0 / (far - near)), far / (far - near)));
@@ -435,18 +459,29 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     put(&mut out, &v4(b.forward, if pose.parallel { near } else { 0.0 }));
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     put(&mut out, &[w, h, 1.0 / w, 1.0 / h]);
-    // Light: a warm low sun, a white high one, and a sky that dims with the sun gone.
-    let high = sun.map_or(0.0, |s| (s.dir.z / 0.5).clamp(0.0, 1.0));
-    let glow = |a: f64, b: f64| a + (b - a) * high;
-    let power = sun.map_or(0.0, |s| 3.0 * s.strength.min(10.0) * glow(0.35, 1.0));
-    let sky = if set.sky_strength.is_finite() { set.sky_strength.clamp(0.0, 10.0) } else { 1.0 } * if sun.is_some() { glow(0.7, 1.0) } else { 0.55 };
-    let light = Vec3::new(1.0, glow(0.72, 0.95), glow(0.45, 0.87)) * power;
+    let light = v.light();
+    let rgb = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
+    // The sun of the settings as the path tracer has it; a sun placed as a light is warm when low.
+    let direct = sun.map_or([0.0; 3], |s| {
+        light.sun.unwrap_or_else(|| {
+            let high = (s.dir.z / 0.5).clamp(0.0, 1.0) as f32;
+            [1.0, 0.72 + 0.23 * high, 0.45 + 0.42 * high].map(|c| c * s.strength.min(100.0) as f32 / std::f32::consts::PI)
+        })
+    });
     put(&mut out, &v4(sun.map_or(Vec3::Z, |s| s.dir), f64::from(u8::from(shadows))));
-    put(&mut out, &v4(light, if v.options.contact_shading { 1.0 } else { 0.0 }));
+    put(&mut out, &rgb(direct, if v.options.contact_shading { 1.0 } else { 0.0 }));
+    light.around.iter().for_each(|c| put(&mut out, &rgb(*c, 0.0)));
+    put(&mut out, &rgb(light.ground, sun.map_or(0.0, |s| (2.0 * s.radius / f64::from(SUN_SIDE)) as f32)));
     let stops = (set.exposure + f64::from(v.options.exposure)).clamp(-10.0, 10.0);
-    put(&mut out, &v4(Vec3::new(0.62, 0.74, 0.92) * sky, 0.33 * f64::from(v.adapted) * 2f64.powf(if stops.is_finite() { stops } else { 0.0 })));
-    let bounce = Vec3::new(0.34, 0.32, 0.29) * sky + light * (0.05 * sun.map_or(0.0, |s| s.dir.z));
-    put(&mut out, &v4(bounce, sun.map_or(0.0, |s| 2.0 * s.radius / f64::from(SUN_SIDE))));
+    let [exposure, rooms, open] = light.exposure(v.adapted);
+    put(&mut out, &rgb(light.room, exposure * 2f64.powf(if stops.is_finite() { stops } else { 0.0 }) as f32));
+    let roofs = v.roofs().unwrap_or_default();
+    let on = f32::from(u8::from(v.style.lit() && roofs.half > 0.0));
+    let (over, per) = (roofs.center - v.origin.xy(), 1.0 / roofs.half.max(1e-3));
+    put(&mut out, &[over.x as f32, over.y as f32, per as f32, on]);
+    put(&mut out, &[(roofs.top - v.origin.z) as f32, (1.0 / roofs.depth.max(1e-3)) as f32, rooms, open]);
+    let real = f32::from(u8::from(v.style.real()));
+    put(&mut out, &[light.side[0], light.side[1], (radius * 6.0).max(HAZE) as f32, real]);
     let look = &v.look;
     put(&mut out, &srgb(look.top, 0.0));
     put(&mut out, &srgb(look.bottom, 0.0));
@@ -496,7 +531,8 @@ impl Resources {
         };
         let l_frame = layout(&[uniform]);
         let comparing = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison);
-        let l_image = layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering]);
+        let l_image =
+            layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering, sampled(wgpu::TextureSampleType::Depth), float]);
         let l_material = layout(&[uniform, float, float, filtering]);
         let full = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("view3d"),
@@ -527,16 +563,16 @@ impl Resources {
                     depth: DepthUse,
                     blend: bool| {
             // Drawn into the target itself, with its samples.
-            let main = matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge");
+            let main = matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture");
             let shadow = format.is_none();
             let targets = [Some(wgpu::ColorTargetState {
                 format: format.unwrap_or(DATA),
                 blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
+                write_mask: if fs == "fs_hide" { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
             })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
-                layout: Some(if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap") { &small } else { &full }),
+                layout: Some(if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide") { &small } else { &full }),
                 vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
@@ -571,13 +607,19 @@ impl Resources {
             ground: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, true)), true),
             grid: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, false)), true),
             edge: pipe("vs_edge", "fs_edge", &edge, out, Some((GreaterEqual, false)), true),
+            plain: pipe("vs_mesh", "fs_plain", &mesh, out, Some((GreaterEqual, true)), false),
+            plain_clear: pipe("vs_mesh", "fs_plain", &mesh, out, Some((GreaterEqual, false)), true),
+            hide: pipe("vs_mesh", "fs_hide", &mesh, out, Some((GreaterEqual, true)), false),
+            faint: pipe("vs_edge", "fs_faint", &edge, out, Some((Less, false)), true),
             sun: pipe("vs_sun", "fs_sun", &mesh, None, Some((Less, true)), false),
+            roof: pipe("vs_roof", "fs_sun", &mesh, None, Some((Less, true)), false),
             pre: pipe("vs_mesh", "fs_pre", &mesh, Some(DATA), Some((GreaterEqual, true)), false),
             pre_ground: pipe("vs_ground", "fs_pre", &plate, Some(DATA), Some((GreaterEqual, true)), false),
             ao: pipe("vs_full", "fs_ao", &[], Some(DATA), None, false),
             blur: pipe("vs_full", "fs_blur", &[], Some(DATA), None, false),
             mask: pipe("vs_mesh", "fs_mask", &mesh, Some(DATA), None, false),
             outline: pipe("vs_full", "fs_outline", &[], out, None, true),
+            picture: pipe("vs_full", "fs_picture", &[], out, Some((Always, false)), false),
         };
 
         let frame = buffer(device, FRAME as u64, BufferUsages::UNIFORM);
@@ -603,7 +645,20 @@ impl Resources {
             (sampler(Some(wgpu::CompareFunction::LessEqual), clamp), sampler(None, clamp), sampler(None, wgpu::AddressMode::Repeat));
         let white = image(t, (1, 1), vec![255; 4], DATA);
         let sun_map = texture(device, (SUN_SIDE, SUN_SIDE), DEPTH, 1);
-        let g_plain = images(device, &l_image, &sun_map, &compare, [&white, &white], &linear);
+        let roof_map = texture(device, (ROOF_SIDE, ROOF_SIDE), DEPTH, 1);
+        let (columns, rows) = bidcad_raytrace::Daylight::SIZE;
+        let sky = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("view3d_sky"),
+            size: wgpu::Extent3d { width: columns, height: rows, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let sky_view = sky.create_view(&Default::default());
+        let g_plain = images(device, &l_image, [&sun_map, &roof_map], &compare, [&white, &white], &linear, &sky_view);
         Resources {
             id: t.id,
             format: t.format,
@@ -617,11 +672,19 @@ impl Resources {
             sun_key: None,
             sun_at: 0.0,
             sun_old: true,
+            roof_map,
+            roof_key: None,
+            roof_at: 0.0,
+            roof_old: true,
+            sky,
+            sky_view,
+            sky_gen: 0,
             compare,
             linear,
             repeat,
             white,
             g_plain,
+            picture: None,
             sized: None,
             meshes: MeshStore::new(),
             quads: (buffer(device, 0, BufferUsages::INDEX), 0),
@@ -642,7 +705,10 @@ impl Resources {
         let half = (t.size.0.div_ceil(2), t.size.1.div_ceil(2));
         let data = |size| texture(t.device, size, DATA, 1);
         let (pre, ao_raw, ao, mask) = (data(half), data(half), data(half), data(t.size));
-        let group = |a, b| images(t.device, &self.l_image, &self.sun_map, &self.compare, [a, b], &self.linear);
+        let group = |a, b| {
+            let maps = [&self.sun_map, &self.roof_map];
+            images(t.device, &self.l_image, maps, &self.compare, [a, b], &self.linear, &self.sky_view)
+        };
         self.sized = Some(Sized {
             size: t.size,
             depth: texture(t.device, t.size, DEPTH, t.samples),
@@ -702,7 +768,8 @@ impl Resources {
                     &mut b,
                     &[fin(m.metallic, 0.0).clamp(0.0, 1.0), f0, fin(m.clearcoat, 0.0).clamp(0.0, 1.0), if tex.is_some() { 1.0 } else { 0.0 }],
                 );
-                put(&mut b, &[size[0], size[1], 1.0, 0.0]);
+                let natural = tex.is_some() && matches!(m.pattern, Pattern3d::Grass | Pattern3d::Gravel);
+                put(&mut b, &[size[0], size[1], 1.0, f32::from(u8::from(natural))]);
                 let uniform = t.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("view3d_material"),
                     contents: &b,
@@ -811,6 +878,62 @@ impl Resources {
         }
     }
 
+    /// Bring the picture that shows in place of the model. False without one, or when the device cannot have it.
+    fn bring_picture(&mut self, t: &Target<'_>, v: &View3d) -> bool {
+        let Some(p) = &v.picture else {
+            self.picture = None;
+            return false;
+        };
+        if self.picture.as_ref().is_some_and(|q| q.0 == v.picture_gen) {
+            return true;
+        }
+        let (width, height) = p.size();
+        if width.max(height) > t.device.limits().max_texture_dimension_2d {
+            self.picture = None;
+            return false;
+        }
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let texture = t.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("view3d_picture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DATA,
+            // The browser draws its pictures into it.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        match p {
+            Picture3d::Pixels { rgba, .. } => {
+                let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) };
+                t.queue.write_texture(texture.as_image_copy(), rgba, rows, size);
+            }
+            #[cfg(target_arch = "wasm32")]
+            Picture3d::Bitmap(b) => t.queue.copy_external_image_to_texture(
+                &wgpu::CopyExternalImageSourceInfo {
+                    source: wgpu::ExternalImageSource::ImageBitmap(b.clone()),
+                    origin: wgpu::Origin2d::ZERO,
+                    flip_y: false,
+                },
+                wgpu::CopyExternalImageDestInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                    color_space: wgpu::PredefinedColorSpace::Srgb,
+                    premultiplied_alpha: false,
+                },
+                size,
+            ),
+        }
+        let view = texture.create_view(&Default::default());
+        let maps = [&self.sun_map, &self.roof_map];
+        let group = images(t.device, &self.l_image, maps, &self.compare, [&view, &self.white], &self.linear, &self.sky_view);
+        self.picture = Some((v.picture_gen, group));
+        true
+    }
+
     pub fn draw(&mut self, t: &Target<'_>, v: &View3d) -> Stats3d {
         let mut stats = Stats3d::default();
         self.resize(t);
@@ -828,13 +951,24 @@ impl Resources {
             let corners = (b.len() as u64 / GROUND_VERTEX) as u32;
             self.ground = Plate { buffer: t.device.create_buffer_init(&contents), corners, of };
         }
-        let lit = v.style.lit();
+        let pictured = self.bring_picture(t, v);
+        let lit = v.style.lit() && !pictured;
         let sun = if lit { v.sun() } else { None };
         let shadows = v.options.shadows && sun.is_some();
         let contact = lit && v.options.contact_shading;
         let filled = ground_shown(v);
         let ground_on = v.bounds.is_some() && (v.options.grid || filled);
         t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows));
+        if self.sky_gen != v.light_gen {
+            let (width, height, data) = &v.light().sky;
+            t.queue.write_texture(
+                self.sky.as_image_copy(),
+                data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 8), rows_per_image: Some(*height) },
+                wgpu::Extent3d { width: *width, height: *height, depth_or_array_layers: 1 },
+            );
+            self.sky_gen = v.light_gen;
+        }
         let lists = v.lists();
         stats.nodes = lists.nodes;
         let mut encoder = t.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("view3d") });
@@ -851,7 +985,21 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, None, Some((&self.sun_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.sun);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(false), false, &mut stats);
+                self.meshes(&mut pass, v, &v.casters(Casters::Sun), false, &mut stats);
+            }
+        }
+        if let Some(area) = v.roofs().filter(|_| lit) {
+            let q = |x: f64| (x * 4096.0).round() as i64;
+            let key = [q(area.center.x), q(area.center.y), q(area.half), q(area.top), q(area.depth)];
+            self.roof_old |= stats.uploaded > 0 || self.roof_key.is_none_or(|k| k.1 != v.casters_gen);
+            let now = (v.clock)();
+            let due = stats.waiting == 0 || now - self.roof_at >= SHADOW_MS;
+            if self.roof_key.is_none_or(|k| k.0 != key) || self.roof_old && due {
+                (self.roof_key, self.roof_at, self.roof_old) = (Some((key, v.casters_gen)), now, false);
+                let mut pass = color_pass(&mut encoder, None, Some((&self.roof_map, 1.0, true)));
+                pass.set_pipeline(&self.pipes.roof);
+                pass.set_bind_group(0, &self.g_frame, &[]);
+                self.meshes(&mut pass, v, &v.casters(Casters::Roofs), false, &mut stats);
             }
         }
         let Some(z) = &self.sized else { return stats };
@@ -861,7 +1009,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), Some((&z.pre_depth, 0.0, false)));
                 pass.set_pipeline(&self.pipes.pre);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(true), false, &mut stats);
+                self.meshes(&mut pass, v, &v.casters(Casters::InView), false, &mut stats);
                 if filled {
                     pass.set_pipeline(&self.pipes.pre_ground);
                     pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
@@ -877,39 +1025,11 @@ impl Resources {
             // With marks to come the multisampled picture is kept, and resolved after them.
             let resolve = t.msaa.map(|_| t.view).filter(|_| t.over.is_none());
             let mut pass = color_pass(&mut encoder, Some((t.msaa.unwrap_or(t.view), resolve, blank(0.0))), Some((&z.depth, 0.0, false)));
-            self.full(&mut pass, &self.pipes.back, if contact { &z.g_main } else { &self.g_plain });
-            pass.set_pipeline(&self.pipes.mesh);
-            self.meshes(&mut pass, v, &lists.solid, true, &mut stats);
-            if !v.planes.is_empty() {
-                pass.set_pipeline(&self.pipes.cap);
-                self.meshes(&mut pass, v, &lists.solid, false, &mut stats);
-            }
-            if ground_on && let Some(g) = self.materials.last() {
-                pass.set_bind_group(2, g, &[]);
-                // The surface hides what is under it, a bare grid does not.
-                pass.set_pipeline(if filled { &self.pipes.ground } else { &self.pipes.grid });
-                pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
-                pass.draw(0..self.ground.corners, 0..1);
-            }
-            if v.style == Style3d::XRay {
-                pass.set_pipeline(&self.pipes.clear);
-                self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
-            }
-            if !lists.edges.is_empty() {
-                pass.set_pipeline(&self.pipes.edge);
-                pass.set_vertex_buffer(1, self.instances.0.slice(..));
-                pass.set_index_buffer(self.quads.0.slice(..), wgpu::IndexFormat::Uint32);
-                for d in &lists.edges {
-                    let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
-                    let Some(e) = &g.edges else { continue };
-                    pass.set_vertex_buffer(0, e.slice(..));
-                    pass.draw_indexed(0..g.edge_count.min(self.quads.1) * 6, 0, d.first..d.last);
-                    stats.draws += 1;
-                }
-            }
-            if v.style != Style3d::XRay && !lists.clear.is_empty() {
-                pass.set_pipeline(&self.pipes.clear);
-                self.meshes(&mut pass, v, &lists.clear, true, &mut stats);
+            if let Some((_, g)) = &self.picture {
+                self.full(&mut pass, &self.pipes.picture, g);
+            } else {
+                self.full(&mut pass, &self.pipes.back, if contact { &z.g_main } else { &self.g_plain });
+                self.model(&mut pass, v, &lists, (lit, filled, ground_on), &mut stats);
             }
         }
         if let Some((g, part)) = t.over {
@@ -927,6 +1047,49 @@ impl Resources {
         }
         t.queue.submit(std::iter::once(encoder.finish()));
         stats
+    }
+
+    /// The model, its ground and its lines. `lit`: with the light of the scene; `filled` and `ground`: the ground
+    /// hides what is under it, and shows at all.
+    fn model(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, lists: &Lists, (lit, filled, ground): (bool, bool, bool), stats: &mut Stats3d) {
+        pass.set_pipeline(match v.style {
+            s if s.bare() => &self.pipes.hide,
+            s if s.lit() => &self.pipes.mesh,
+            _ => &self.pipes.plain,
+        });
+        self.meshes(pass, v, &lists.solid, lit, stats);
+        if !v.planes.is_empty() {
+            pass.set_pipeline(&self.pipes.cap);
+            self.meshes(pass, v, &lists.solid, false, stats);
+        }
+        if ground && let Some(g) = self.materials.last() {
+            pass.set_bind_group(2, g, &[]);
+            // The surface hides what is under it, a bare grid does not.
+            pass.set_pipeline(if filled { &self.pipes.ground } else { &self.pipes.grid });
+            pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
+            pass.draw(0..self.ground.corners, 0..1);
+        }
+        if v.style == Style3d::XRay {
+            pass.set_pipeline(&self.pipes.plain_clear);
+            self.meshes(pass, v, &lists.clear, false, stats);
+        }
+        let kinds = [(v.style == Style3d::Wireframe).then_some(&self.pipes.faint), Some(&self.pipes.edge)];
+        for pipe in kinds.into_iter().flatten().filter(|_| !lists.edges.is_empty()) {
+            pass.set_pipeline(pipe);
+            pass.set_vertex_buffer(1, self.instances.0.slice(..));
+            pass.set_index_buffer(self.quads.0.slice(..), wgpu::IndexFormat::Uint32);
+            for d in &lists.edges {
+                let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
+                let Some(e) = &g.edges else { continue };
+                pass.set_vertex_buffer(0, e.slice(..));
+                pass.draw_indexed(0..g.edge_count.min(self.quads.1) * 6, 0, d.first..d.last);
+                stats.draws += 1;
+            }
+        }
+        if v.style != Style3d::XRay && !lists.clear.is_empty() {
+            pass.set_pipeline(&self.pipes.clear);
+            self.meshes(pass, v, &lists.clear, true, stats);
+        }
     }
 
     /// A pass over the whole target.
@@ -953,11 +1116,12 @@ fn group<const N: usize>(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, 
 fn images(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    sun: &wgpu::TextureView,
+    [sun, roofs]: [&wgpu::TextureView; 2],
     compare: &wgpu::Sampler,
     [a, b]: [&wgpu::TextureView; 2],
     linear: &wgpu::Sampler,
+    sky: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     use wgpu::BindingResource::{Sampler, TextureView};
-    group(device, layout, [TextureView(sun), Sampler(compare), TextureView(a), TextureView(b), Sampler(linear)])
+    group(device, layout, [TextureView(sun), Sampler(compare), TextureView(a), TextureView(b), Sampler(linear), TextureView(roofs), TextureView(sky)])
 }

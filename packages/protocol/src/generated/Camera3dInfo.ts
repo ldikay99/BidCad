@@ -25,4 +25,17 @@ moving: boolean,
 /**
  * Where the tour in the view is, seconds.
  */
-tourTime: number | null, };
+tourTime: number | null, 
+/**
+ * Changes with all that a picture of the view shows (where it is seen from, how large, the model): a
+ * `picture` message answers one of these.
+ */
+turn: number, 
+/**
+ * Changes when the model, its light or what is hidden changes.
+ */
+scene: number, 
+/**
+ * Of the canvas or its half, device pixels.
+ */
+width: number, height: number, };

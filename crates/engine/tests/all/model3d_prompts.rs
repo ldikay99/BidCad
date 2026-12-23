@@ -124,6 +124,7 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("import3d", &["part.stl", "0,0"], true),
     ("view3d", &["y"], false),
     ("view3d.split", &["y"], false),
+    ("view3d.mode", &["solid"], false),
     ("view3d.style", &["wireframe"], false),
     ("view3d.standard", &["top"], false),
     ("view3d.fit", &[], false),

@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 bidcad-engine = { workspace = true }
 bidcad-scene = { workspace = true }
+# The sky of its pictures is the sky of the 3D view.
+bidcad-raytrace = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 # WebGPU in the browser with a WebGL2 fallback (one WGSL shader for both). No native backends:
@@ -23,7 +25,7 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.129"
 js-sys = "0.3.106"
-web-sys = { version = "0.3.106", features = ["CanvasGradient", "CanvasWindingRule", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "Path2d"] }
+web-sys = { version = "0.3.106", features = ["CanvasGradient", "CanvasWindingRule", "ImageBitmap", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "Path2d"] }
 
 [dev-dependencies]
 # Validates the shader for WebGPU and translates it to GLSL ES 3.0 (the WebGL2 path).

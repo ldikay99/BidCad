@@ -598,6 +598,42 @@ long as for the single view: seconds, spread over slices (see above).
 Side by side and with nothing happening, nothing is drawn: 0 frames in 3 s after entering, after an orbit, after
 the wheel in either half and with the pointer resting over either (a small drawing of four walls).
 
+### The four viewing modes (December 2026)
+
+Wireframe, Solid, Materials and Rendered (`view3d.mode`), with the furnished house, release modules, WebGPU on the
+graphics card (RX 560), headless browser. "Before" is the 3D view without modes. The machine was never quiet: four
+of its eight cores, the lowest priority and a load of 14 to 39 from other work. Frames per second and worker times
+swing by half from one stroke to the next under such a load, so they only show the order of magnitude. The times of
+the card come from its own clock (timestamps around every pass), which other work hardly moves.
+
+| Time of the card for a frame of an orbit, window 1920 x 1080 (ms, 10th percentile / median) | Alone | Side by side, median |
+|---|---|---|
+| Before | 3.72 / 3.78 | 2.33 |
+| Materials | 4.53 / 5.25 | 2.35 |
+| Materials after the last saving in the shader (fewer reads of images and noise for the lawn) | 4.40 / 5.45 | not measured |
+
+**Alone, Materials costs the card 18 % more than before (10th percentile), over the goal of 15 %.** All of it is in the
+main pass (2.58 ms before, 3.48 then, 3.38 now), where most of the picture is lawn. Without asking what stands
+under a roof the pass takes 3.05 ms, with the lawn a plain image 3.08 ms: those are the two places to save.
+
+| Window 1440 x 900, three strokes | Alone, fps | Alone, worker ms (median) | Side by side, fps | Side by side, worker ms (median) |
+|---|---|---|---|---|
+| Before | 31, 37, 47 | 3.98, 3.70, 2.64 | 45, 49, 44 | 3.49, 2.44, 3.98 |
+| Wireframe | 51, 52, 48 | 1.73, 1.44, 1.43 | 20, 43, 39 | 5.26, 4.05, 2.23 |
+| Solid | 49, 43, 50 | 1.47, 1.52, 1.34 | 37, 40, 34 | 3.75, 5.17, 1.45 |
+| Materials | 48, 56, 48 | 1.72, 1.55, 1.80 | 32, 26, 32 | 6.17, 4.60, 6.02 |
+| Rendered, while turning | 39, 53, 41 | 2.81, 2.05, 3.94 | 44, 55, 50 | 2.26, 3.53, 4.09 |
+
+The load was 14 for the single view and 18 to 20 side by side.
+
+| Rendered, on the card | Alone (852 x 692) | Side by side |
+|---|---|---|
+| First picture after choosing the mode (the scene and the kernels go to the card) | 7.1 s | 8.7 s |
+| First picture after turning the model | 0.38 s | 0.20 s |
+| 64 samples after turning | 4.7 s | under 2.4 s |
+| Finished (256 samples) after turning | 5.7 s | 2.4 s |
+| Frames drawn in 2.5 s once finished | 0 | 0 |
+
 ### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |

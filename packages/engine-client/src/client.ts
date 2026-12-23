@@ -418,6 +418,16 @@ export class EngineClient {
     this.#worker?.postMessage(message, [canvas]);
   }
 
+  /**
+   * Show a picture of the 3D view, made elsewhere, in place of the model, under the selection. `turn`: that of
+   * the camera it was made from (`Camera3dInfo.turn`). The engine takes the picture and closes it; one of
+   * anything but what the view shows now is not shown.
+   */
+  showPicture(image: ImageBitmap, turn: number): void {
+    if (this.#worker) this.#worker.postMessage({ type: "picture", image, turn }, [image]);
+    else image.close();
+  }
+
   /** Stop the engine for good. */
   terminate(): void {
     this.#closed = true;
@@ -1139,6 +1149,7 @@ export type EngineApi = Pick<
   | "call"
   | "ext"
   | "attachCanvas"
+  | "showPicture"
   | "terminate"
   | "restoreFromJournal"
   | "discardJournal"

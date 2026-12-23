@@ -1,4 +1,5 @@
 import { isLanguageCode, type LanguageCode } from "@bidcad/i18n";
+import type { View3dMode, View3dStyle } from "@bidcad/protocol";
 import { createContext, useContext } from "react";
 import { useStore } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
@@ -47,6 +48,17 @@ export interface SplitPrefs {
   open: boolean;
 }
 
+/** The styles of the modes of the 3D view that have some, by mode. */
+export const MODE_STYLES = {
+  wireframe: ["wireframe", "visibleLines", "hiddenLine"],
+  solid: ["flat", "xRay"],
+  materials: ["shaded", "shadedEdges", "white"],
+} as const satisfies Partial<Record<View3dMode, readonly View3dStyle[]>>;
+export type StyledMode = keyof typeof MODE_STYLES;
+
+/** How the 3D view shows the model: the mode, and the style each mode was used with. */
+export type ModePrefs = { mode: View3dMode } & Record<StyledMode, View3dStyle>;
+
 /** The smallest and the largest share of the plan the engine takes. */
 const SPLIT_RATIO = { min: 0.1, max: 0.9 } as const;
 
@@ -60,6 +72,7 @@ interface UiData {
   rightClickDelay: number;
   uiScale: UiScale;
   split: SplitPrefs;
+  mode3d: ModePrefs;
 }
 
 export interface UiState extends UiData {
@@ -81,6 +94,7 @@ export const UI_DEFAULTS: UiData = {
   rightClickDelay: RIGHT_CLICK_DELAY.initial,
   uiScale: "100",
   split: { ratio: 0.5, swap: false, open: false },
+  mode3d: { mode: "materials", wireframe: "wireframe", solid: "flat", materials: "shaded" },
 };
 
 export function clampRightClickDelay(value: number): number {
@@ -147,6 +161,16 @@ export function sanitize(persisted: unknown): Partial<UiData> {
       open: open === true,
     };
   }
+  if (typeof data.mode3d === "object" && data.mode3d !== null) {
+    const { mode, ...styles } = data.mode3d as Record<string, unknown>;
+    const next: ModePrefs = { ...UI_DEFAULTS.mode3d };
+    for (const m of Object.keys(MODE_STYLES) as StyledMode[]) {
+      if (mode === m) next.mode = m;
+      next[m] = MODE_STYLES[m].find((s) => s === styles[m]) ?? next[m];
+    }
+    if (mode === "rendered") next.mode = mode;
+    out.mode3d = next;
+  }
   return out;
 }
 
@@ -190,6 +214,7 @@ export function createUiStore(initial: UiInitial = {}) {
           rightClickDelay: state.rightClickDelay,
           uiScale: state.uiScale,
           split: state.split,
+          mode3d: state.mode3d,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
         migrate: (persisted, version) => {

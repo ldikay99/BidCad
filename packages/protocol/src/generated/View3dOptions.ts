@@ -15,7 +15,11 @@ contactShading: boolean,
 /**
  * The ground surface, when the drawing has one.
  */
-ground: boolean, grid: boolean, 
+ground: boolean, 
+/**
+ * Until it is chosen: only where there is no ground surface to stand on.
+ */
+grid: boolean, 
 /**
  * Stops added to the drawing's exposure.
  */

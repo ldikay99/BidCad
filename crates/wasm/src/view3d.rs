@@ -14,7 +14,7 @@ use bidcad_engine::geom::Vec3;
 use bidcad_engine::{Session, cmd::View3dState};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::Canvas;
-use bidcad_render_gpu::view3d::{Options3d, Pose3d, Style3d, View3d, WalkInput};
+use bidcad_render_gpu::view3d::{Options3d, Picture3d, Pose3d, Style3d, View3d, WalkInput};
 use bidcad_scene::Scene;
 
 use crate::loading::Progress;
@@ -72,6 +72,8 @@ struct Extras {
     section_plane: Option<(Vec3, Vec3)>,
     hidden: p::Hidden3d,
     options: p::View3dOptions,
+    /// The grid was chosen, not left to the mode.
+    grid: bool,
 }
 
 /// What the view shows now.
@@ -189,8 +191,18 @@ pub(crate) fn style_of(name: &str) -> (Style3d, p::View3dStyle) {
         "white" => (Style3d::White, P::White),
         "hiddenLine" => (Style3d::HiddenLine, P::HiddenLine),
         "wireframe" => (Style3d::Wireframe, P::Wireframe),
+        "visibleLines" => (Style3d::VisibleLines, P::VisibleLines),
         "xRay" => (Style3d::XRay, P::XRay),
         _ => (Style3d::Shaded, P::Shaded),
+    }
+}
+
+fn mode_of(name: &str) -> p::View3dMode {
+    match name {
+        "wireframe" => p::View3dMode::Wireframe,
+        "solid" => p::View3dMode::Solid,
+        "rendered" => p::View3dMode::Rendered,
+        _ => p::View3dMode::Materials,
     }
 }
 
@@ -234,7 +246,16 @@ impl Host3d {
                 self.making.work(&mut self.view, QUICK_MS);
             }
         }
-        self.view.set_style(style_of(state.style).0);
+        self.view.set_style(style_of(s.view_mode.style()).0);
+        if s.view_mode.mode != "rendered" {
+            self.view.drop_picture();
+        }
+        // The grid comes and goes with the style and the ground of the scene.
+        let grid =
+            self.docs.get(&uid).map_or_else(|| self.options(&Extras::default(), self.view.style()), |x| self.options(x, self.view.style())).grid;
+        if grid != self.view.options().grid {
+            self.dress(uid);
+        }
         let moved = other || self.shown.as_ref().is_none_or(|k| k.revision != state.revision);
         // Asked for before the canvas had a size.
         let unfitted = state.fit.is_some() && !self.view.camera().moving();
@@ -289,7 +310,14 @@ impl Host3d {
     /// Section, hidden things and options of a drawing.
     fn dress(&mut self, uid: u64) {
         let x = self.docs.get(&uid).cloned().unwrap_or_default();
-        dress(&mut self.view, x.section_box, x.section_plane, &x.hidden, &x.options);
+        let o = self.options(&x, self.view.style());
+        dress(&mut self.view, x.section_box, x.section_plane, &x.hidden, &o);
+    }
+
+    /// The options as they apply: a real sky and a lawn have no grid unless someone wants it.
+    fn options(&self, x: &Extras, style: Style3d) -> p::View3dOptions {
+        let bare = !(style.real() && self.view.scene().settings.ground && x.options.ground);
+        p::View3dOptions { grid: if x.grid { x.options.grid } else { bare }, ..x.options }
     }
 
     fn change(&mut self, f: impl FnOnce(&mut Extras)) {
@@ -338,7 +366,9 @@ impl Host3d {
         if !(o.edge_width.is_finite() && (0.0..=20.0).contains(&o.edge_width) && o.exposure.is_finite() && o.exposure.abs() <= 16.0) {
             return Err(ErrorInfo::new(ErrorCode::BadParams, "`edgeWidth` must be from 0 to 20 pixels and `exposure` from -16 to 16 stops"));
         }
-        self.change(|x| x.options = o);
+        let shown = self.shown.as_ref().and_then(|k| self.docs.get(&k.uid)).cloned().unwrap_or_default();
+        let grid = shown.grid || self.options(&shown, self.view.style()).grid != o.grid;
+        self.change(|x| (x.options, x.grid) = (o, grid));
         Ok(())
     }
 
@@ -654,6 +684,8 @@ impl Host3d {
             // Nothing draws (no canvas): transitions still end.
             self.view.camera_mut().tick(now);
         }
+        // What was not drawn has changed as well.
+        self.view.turn();
         // Images when there is nothing more urgent.
         let idle = !self.making.building() && !self.view.needs_redraw() && self.input.drag.is_none() && !pressed;
         if idle && self.making.wants_images() && r.textures() {
@@ -696,6 +728,7 @@ impl Host3d {
     pub fn leave(&mut self) {
         if std::mem::take(&mut self.active) {
             self.stop_walking();
+            self.view.drop_picture();
             self.keys = 0;
             self.tours.pause();
             self.input = crate::input3d::Input3d::default();
@@ -752,6 +785,8 @@ impl Host3d {
     pub fn camera(&self) -> p::Camera3dInfo {
         let c = self.view.camera();
         let (q, b, k) = (c.pose(), c.basis(), 1.0 / self.metres);
+        let (canvas, (turn, scene)) = (c.canvas(), self.view.last_turn());
+        let pixels = |v: f64| (v * canvas.dpr).round().clamp(0.0, 65_536.0) as u32;
         p::Camera3dInfo {
             eye: (c.eye() * k).into(),
             target: (q.target * k).into(),
@@ -765,18 +800,30 @@ impl Host3d {
             parallel: q.parallel,
             moving: c.moving(),
             tour_time: self.tours.time(),
+            turn,
+            scene,
+            width: pixels(canvas.css_width),
+            height: pixels(canvas.css_height),
         }
+    }
+
+    /// Show a picture of the view in place of the model, if the view is as it was when it was made and the mode
+    /// asks for pictures.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn show_picture(&mut self, s: &Session, picture: Picture3d, turn: u32) -> bool {
+        s.view_mode.mode == "rendered" && showing(s) && self.view.show_picture(picture, turn)
     }
 
     /// `on`: it is on the canvas; `split`: beside the plan.
     pub fn info<R: Renderer>(&self, s: &Session, r: &R, on: bool, split: Option<p::Split3dInfo>) -> p::View3dInfo {
         let Ok(st) = s.state() else { return p::View3dInfo::default() };
-        let (style, level) = (style_of(st.view3d.style).1, level(&st.doc));
+        let (mode, style, level) = (mode_of(s.view_mode.mode), style_of(s.view_mode.style()).1, level(&st.doc));
         if self.shown.as_ref().is_none_or(|k| k.uid != st.uid) {
             let metres_per_unit = bidcad_scene::metres_per_unit(&st.doc);
             return p::View3dInfo {
                 on,
                 split,
+                mode,
                 style,
                 level,
                 metres_per_unit,
@@ -793,6 +840,7 @@ impl Host3d {
         p::View3dInfo {
             on,
             split,
+            mode,
             style,
             walking: self.walking,
             building: self.making.building(),
@@ -810,8 +858,8 @@ impl Host3d {
             bounds: self.view.bounds().map(of),
             section_box: x.section_box.map(of),
             section_plane: x.section_plane.map(|(at, n)| p::Plane3 { point: (at * k).into(), normal: n.into() }),
+            options: self.options(&x, style_of(s.view_mode.style()).0),
             hidden: x.hidden,
-            options: x.options,
             metres_per_unit: self.metres,
             tour: self.tours.shown(),
             recording: self.tours.recording(),

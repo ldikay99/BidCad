@@ -1,8 +1,9 @@
 import { useStore } from "zustand";
-import { useEngineSession } from "../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useDialogs } from "../dialogs/DialogsProvider.tsx";
 import { LevelPopover } from "./LevelPopover.tsx";
+import { ModeSwitch } from "./ModeSwitch.tsx";
 import { ProblemsPopover } from "./ProblemsPopover.tsx";
 import { SectionPopover } from "./SectionPopover.tsx";
 import { StylePopover } from "./StylePopover.tsx";
@@ -21,6 +22,10 @@ export function ViewToolbar() {
   const dialogs = useDialogs();
   const parallel = useStore(session.camera, (s) => s.camera?.parallel ?? false);
   const panel = useStore(session.three, (s) => s.panel);
+  // The traced picture shows the whole model.
+  const rendered = useEngineState(
+    (s) => s.view3d?.mode === "rendered" && s.view3d.sectionBox === null && s.view3d.sectionPlane === null,
+  );
   const toggle = (next: "components" | "materials" | "render" | "tours" | "storeys") =>
     session.three.setState({ panel: panel === next ? null : next });
   const home = () =>
@@ -33,6 +38,9 @@ export function ViewToolbar() {
       aria-label={t("3D view tools")}
       className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg"
     >
+      <ModeSwitch />
+      <StylePopover />
+      {SEPARATOR}
       <ToolButton icon="view-home" label={t("Home view")} onClick={home} />
       <ViewsPopover />
       <ToolButton
@@ -41,11 +49,10 @@ export function ViewToolbar() {
         aria-pressed={parallel}
         onClick={() => void session.executeCommand("view3d.camera", { parallel: !parallel })}
       />
-      <StylePopover />
       {SEPARATOR}
       <StoreysButton open={panel === "storeys"} onClick={() => toggle("storeys")} />
       <LevelPopover />
-      <SectionPopover />
+      {rendered ? null : <SectionPopover />}
       <VisibilityPopover />
       <SunPopover />
       {SEPARATOR}

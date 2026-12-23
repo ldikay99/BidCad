@@ -115,7 +115,7 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 - Side by side (`view3d.split`) the canvas stays one: pointer and wheel events are in its pixels and the
   worker sends them to the half they are in; a press belongs to the half it began in until every button and
   finger is up. `view.zoom`, `view.pan` and `input.key` act on `half` (`plan`, `model`), else on the half in use.
-- `view3d.*` is what is not a command: `view3d` (on, off, style), `view3d.split`, `view3d.standard`, `view3d.camera`, `export3d`,
+- `view3d.*` is what is not a command: `view3d` (on, off, style), `view3d.mode`, `view3d.split`, `view3d.standard`, `view3d.camera`, `export3d`,
   `import3d` go through `cmd.execute`. Points and lengths are in drawing units, angles in radians.
 
 `engine-client` methods: `call(method, params?, { bytes?, signal? })` for core methods, `ext(...)`
@@ -148,7 +148,7 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `errors` | `ErrorInfo[]` | Non-fatal errors outside the request's own result. |
 | `committed` | `Committed[]` | State-changing commands completed during the request (journal, collaboration, audit). |
 | `view?` | `View` | When the view or canvas size changed: `center`, `height`, `viewportWidth`, `viewportHeight`, `dpr`, `pixelSize`; `origin?` where the plan begins on the canvas beside the 3D view (the sizes are then those of its half), `narrow` when the canvas is too small for both. |
-| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`; `split?` while the plan and the 3D view were asked for side by side (`shown`, `plan` and `model` rectangles, `stacked`, `ratio`, `swap`, `direction`, `active`). |
+| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `mode` (`wireframe`, `solid`, `materials`, `rendered`), `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`; `split?` while the plan and the 3D view were asked for side by side (`shown`, `plan` and `model` rectangles, `stacked`, `ratio`, `swap`, `direction`, `active`). |
 | `cycling?` | `CyclingList` | A click on overlapping objects asks which one: `x`, `y`, `shift`, `candidates`. |
 
 ### Cursor
@@ -179,7 +179,7 @@ Every message has a `type`.
 | `crash` | `message` | The engine panicked; the worker is about to trap. |
 | `frame` | `frames`, `listBuilds`, `buildMs`, `meshBuilds`, `meshMs`, `prepareMs`, `uploadMs`, `encodeMs`, `uploadBytes`, `prims`, `verts`, `heapBytes`, `view3d?` (`sceneMs`, `drawMs`, `draws`, `triangles`, `nodes`, `waiting`, `tooLarge`) | At most four a second, only when frames were drawn since the last one. |
 | `loading` | `{ loading: { stage, done, total } \| null }` | Something that may take long starts, gets on or is over. `stage`: `reading`, `building`, `drawing` (a file), `scene`, `plants`, `details` (the 3D view, already usable in part once `done` > 0), `fromPlan`, `importing`, `exporting`, `saving`. `total` 0: not known. Posted before the work; then at most ten times a second. |
-| `camera3d` | `Camera3dInfo`: `eye`, `target`, `right`, `up`, `forward`, `distance`, `azimuth`, `elevation`, `fov`, `parallel`, `moving` | The camera of the 3D view moved; at most once per frame. |
+| `camera3d` | `Camera3dInfo`: `eye`, `target`, `right`, `up`, `forward`, `distance`, `azimuth`, `elevation`, `fov`, `parallel`, `moving`, `turn`, `scene`, `width`, `height` | The camera of the 3D view moved, or what it shows changed; at most once per frame. `turn` changes with everything a picture of the view shows but the selection, `scene` only with the model, its materials, light, hidden objects and cuts; the size is in device pixels. |
 | `gpu` | `state` (`waiting`, `connecting`, `ready`, `lost`, `failed`), `backend?`, `adapter?`, `format?`, `samples?`, `message?` | The renderer's GPU connection changed. |
 | `log` | `level`, `message` | Diagnostics (GPU notes, encoding problems). |
 
@@ -190,6 +190,10 @@ Main thread to worker, besides requests: `{ type: "init", wasmUrl? }` (sent by t
 and `{ type: "canvas", canvas, gpu?, msaa? }` with the `OffscreenCanvas` transferred
 (`attachCanvas(canvas, { gpu: "auto" | "webgpu" | "webgl", msaa: 1 | 4 })`; `webgl` forces WebGL2,
 `webgpu` and `auto` prefer WebGPU and fall back to WebGL2, `msaa: 1` turns multisampling off).
+
+`{ type: "picture", image, turn }` (`client.showPicture`) hands over an `ImageBitmap` of the 3D view made elsewhere (the
+path tracer, in the mode `rendered`), transferred. It shows in place of the model, marks and selection over it, only
+while the view is as it was at that `turn`; otherwise it is closed at once. Nothing is answered.
 
 ## Canvas theme
 

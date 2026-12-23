@@ -929,3 +929,85 @@ fn view3d_renders_reuse_the_scene_of_the_view() {
     assert_eq!(whole.nodes.len(), 3);
     assert!(!f.view3d.making.building());
 }
+
+fn mode(f: &mut Facade, params: Value) -> p::View3dInfo {
+    let r = Request::CmdExecute(p::CmdExecuteParams { id: "view3d.mode".into(), params });
+    ok(f, r).1.view3d.unwrap()
+}
+
+#[test]
+fn view3d_modes_change_the_look_and_the_grid_and_are_told() {
+    let (mut f, _) = facade();
+    let first = f.view3d.info(&f.session, &f.renderer, true, None);
+    assert_eq!((first.mode, first.style), (p::View3dMode::Materials, p::View3dStyle::Shaded));
+    let seen = |m: &str| json!({"mode": m});
+    let solid = mode(&mut f, seen("solid"));
+    assert_eq!((solid.mode, solid.style, solid.options.grid), (p::View3dMode::Solid, p::View3dStyle::Flat, true));
+    let lines = mode(&mut f, json!({"mode": "wireframe", "hiddenLines": "gone"}));
+    assert_eq!((lines.mode, lines.style), (p::View3dMode::Wireframe, p::View3dStyle::VisibleLines));
+    // Each mode keeps its own look, and nothing of this makes the scene again.
+    assert_eq!(mode(&mut f, seen("rendered")).style, p::View3dStyle::Shaded);
+    assert_eq!(mode(&mut f, seen("solid")).style, p::View3dStyle::Flat);
+    assert_eq!(mode(&mut f, seen("wireframe")).style, p::View3dStyle::VisibleLines);
+    assert_eq!(f.view3d.making.builds, 1);
+}
+
+#[test]
+fn view3d_pictures_show_in_rendered_only_and_never_a_stale_one() {
+    use bidcad_render_gpu::view3d::Picture3d;
+    let picture = || Picture3d::Pixels { width: 4, height: 3, rgba: vec![255; 48] };
+    let (mut f, _) = facade();
+    let mut now = 1000.0;
+    // A frame, and the number of what it shows.
+    let mut frame = |f: &mut Facade| {
+        now += 16.0;
+        f.frame(now);
+        let heard = f.after_frame().0;
+        let c = f.view3d.camera();
+        assert_eq!((c.width, c.height), (W as u32, H as u32));
+        (heard.map(|h| h.turn), c.turn, c.scene)
+    };
+    let (_, turn, _) = frame(&mut f);
+    assert!(!f.show_picture(picture(), turn), "only the realistic mode asks for pictures");
+    mode(&mut f, json!({"mode": "rendered"}));
+    let (_, turn, scene) = frame(&mut f);
+    assert!(f.show_picture(picture(), turn));
+    assert!(f.wants_frame(), "it is drawn");
+    // Drawn, and the selection too: it stays.
+    assert_eq!(frame(&mut f).1, turn);
+    let at = px(&f, 1.5, 1.0, 1.0);
+    click(&mut f, at);
+    assert_eq!((frame(&mut f).1, selection(&f).len()), (turn, 1));
+    assert!(f.view3d.view.has_picture());
+    // A line of the plan is no change of the model.
+    exec(&mut f, "line", json!({"points": [[20, 20], [30, 20]]}));
+    frame(&mut f);
+    assert_eq!(frame(&mut f).1, turn);
+    // Another object is; so are taking it back and turning the view. The page hears of each.
+    let (mut last, mut model) = (turn, scene);
+    let changes: [fn(&mut Facade); 3] = [
+        |f| drop(exec(f, "box", json!({"at": [5, 5], "to": [6, 6], "height": 1}))),
+        |f| drop(ok(f, Request::CmdLine(p::TextParams { text: "u".into() }))),
+        |f| drag(f, 1, [400.0, 300.0], [500.0, 340.0]),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        change(&mut f);
+        let (heard, turn, now) = frame(&mut f);
+        assert!(turn != last && heard == Some(turn), "change {i}: {heard:?} {turn}");
+        assert_eq!(now != model, i < 2, "change {i}: turning is no other model");
+        model = now;
+        assert!(!f.show_picture(picture(), last) && !f.view3d.view.has_picture(), "change {i}");
+        assert!(f.show_picture(picture(), turn));
+        last = turn;
+    }
+    // Another mode, a layout and the plan show none.
+    mode(&mut f, json!({"mode": "materials"}));
+    frame(&mut f);
+    assert!(!f.view3d.view.has_picture());
+    mode(&mut f, json!({"mode": "rendered"}));
+    let (_, turn, _) = frame(&mut f);
+    assert!(f.show_picture(picture(), turn));
+    exec(&mut f, "view3d", json!({"on": false}));
+    f.frame(9000.0);
+    assert!(!f.view3d.view.has_picture() && !f.show_picture(picture(), turn));
+}

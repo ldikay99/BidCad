@@ -80,10 +80,22 @@ function freeOnChange(session: EngineSession, shelf: CardShelf): (engine: Engine
   };
 }
 
+const shelves = new WeakMap<EngineSession, { shelf: CardShelf; watch: (engine: EngineApi) => void }>();
+
+/** The scene on the graphics card: the live view and the pictures of a workbench share one. */
+export function shelfOf(session: EngineSession): { shelf: CardShelf; watch: (engine: EngineApi) => void } {
+  let own = shelves.get(session);
+  if (own === undefined) {
+    const shelf = new CardShelf();
+    own = { shelf, watch: freeOnChange(session, shelf) };
+    shelves.set(session, own);
+  }
+  return own;
+}
+
 export function createRenderQueue(session: EngineSession, render: Renderer3d): RenderQueue {
   const store = createStore<RenderState>()(() => ({ pictures: [] }));
-  const shelf = new CardShelf();
-  const watch = freeOnChange(session, shelf);
+  const { shelf, watch } = shelfOf(session);
   let job: { id: number; job: PictureJob } | null = null;
   let serial = 0;
 

@@ -378,6 +378,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("import3d", r#"{"path":"$STL3","at":[5,5,0]}"#),
     ("view3d", r#"{"on":true,"style":"white"}"#),
     ("view3d.split", r#"{"on":true,"ratio":0.4,"direction":"columns"}"#),
+    ("view3d.mode", r#"{"mode":"solid"}"#),
     ("view3d.style", r#"{"style":"wireframe"}"#),
     ("view3d.standard", r#"{"view":"southWest"}"#),
     ("view3d.fit", r#"{"handles":["$BOX3"]}"#),

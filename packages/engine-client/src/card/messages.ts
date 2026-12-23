@@ -5,7 +5,16 @@ import type { CardCamera, PictureSpec } from "./studio.ts";
 export type CardRequest =
   /** Sent again, it puts another scene in place of the first. */
   | { type: "open"; scene: ArrayBuffer; wasmUrl?: string }
-  | { type: "picture"; id: number; spec: PictureSpec; previewSize: number; previewEveryMs: number }
+  | {
+      type: "picture";
+      id: number;
+      spec: PictureSpec;
+      previewSize: number;
+      previewEveryMs: number;
+      /** Samples of the first preview, and how many times longer each wait is than the last. */
+      previewFrom?: number;
+      previewSlower?: number;
+    }
   /** Times in microseconds, as video encoders count them. */
   | { type: "frame"; id: number; spec: PictureSpec; timestamp: number; duration: number }
   /** The next frame begins another take. */

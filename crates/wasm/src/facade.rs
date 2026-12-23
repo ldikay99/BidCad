@@ -332,6 +332,12 @@ impl<R: Renderer> Facade<R> {
             || ((!in3d || self.halves.layout.is_some()) && self.renderer.wants_frame())
     }
 
+    /// Show a picture of the 3D view made elsewhere ([`crate::view3d::Host3d::show_picture`]).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn show_picture(&mut self, picture: bidcad_render_gpu::view3d::Picture3d, turn: u32) -> bool {
+        self.view3d.show_picture(&self.session, picture, turn)
+    }
+
     /// What a frame changed that the main thread should hear of: the camera, when it moved, and
     /// a delta when the state of the 3D view changed (the scene was made).
     pub fn after_frame(&mut self) -> (Option<p::Camera3dInfo>, Option<StateDelta>) {

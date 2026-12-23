@@ -22,6 +22,7 @@
 
 mod camera;
 mod gpu;
+mod light;
 mod lists;
 mod over;
 mod pick;
@@ -60,13 +61,24 @@ pub enum Style3d {
     White,
     /// White faces, black edges.
     HiddenLine,
+    /// Lines only, those behind something faint.
     Wireframe,
+    /// Lines only, without those behind something.
+    VisibleLines,
     XRay,
 }
 
 impl Style3d {
-    pub const ALL: [Style3d; 7] =
-        [Style3d::Shaded, Style3d::ShadedEdges, Style3d::Flat, Style3d::White, Style3d::HiddenLine, Style3d::Wireframe, Style3d::XRay];
+    pub const ALL: [Style3d; 8] = [
+        Style3d::Shaded,
+        Style3d::ShadedEdges,
+        Style3d::Flat,
+        Style3d::White,
+        Style3d::HiddenLine,
+        Style3d::Wireframe,
+        Style3d::VisibleLines,
+        Style3d::XRay,
+    ];
 
     /// The number the shader knows it by.
     fn code(self) -> f32 {
@@ -77,15 +89,23 @@ impl Style3d {
             Style3d::HiddenLine => 3.0,
             Style3d::Flat => 4.0,
             Style3d::XRay => 5.0,
-            Style3d::Wireframe => 6.0,
+            Style3d::Wireframe | Style3d::VisibleLines => 6.0,
         }
     }
     /// Sun, sky, shadows and contact darkening apply.
     pub fn lit(self) -> bool {
         matches!(self, Style3d::Shaded | Style3d::ShadedEdges | Style3d::White)
     }
+    /// Under the sky of the scene, down to the horizon: a preview of its picture.
+    pub fn real(self) -> bool {
+        matches!(self, Style3d::Shaded | Style3d::ShadedEdges)
+    }
     pub fn edges(self) -> bool {
         self != Style3d::Shaded && self != Style3d::White
+    }
+    /// No faces: they only hide the lines behind them.
+    pub fn bare(self) -> bool {
+        matches!(self, Style3d::Wireframe | Style3d::VisibleLines)
     }
     /// Hidden parts of the model show.
     pub fn sees_through(self) -> bool {
@@ -256,10 +276,21 @@ pub struct View3d {
     dirty: bool,
     drawn: Option<Camera3d>,
     waiting: bool,
-    /// How much brighter the picture is made: the eye gets used to a roofed room.
+    /// How much the eye is used to a roofed room, 0 to 1: the picture is made brighter there.
     adapted: f32,
     /// The step the brightness takes with the next frame, when a video says so.
     pace: Option<f32>,
+    /// Made when first needed, and again when the settings or the lamps of the scene change.
+    light: OnceCell<light::Light>,
+    light_gen: u64,
+    /// Shows in place of the model, and which one it is.
+    picture: Option<Picture3d>,
+    picture_gen: u64,
+    /// Changes with what a picture of the view shows besides where it is seen from.
+    model_gen: u32,
+    /// Changes with all of it, and what it was counted for.
+    turn: u32,
+    turned: Option<(Pose3d, Canvas, u32)>,
     /// Milliseconds from any start: a frame stops uploading when it took long enough. Without a
     /// clock (it stands still) only bytes count.
     pub clock: fn() -> f64,
@@ -278,6 +309,45 @@ fn coverage(m: &Material3d) -> f32 {
     let k = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
     let through = if m.pattern == Pattern3d::Water { 0.3 } else { 0.86 };
     k(m.opacity) * (1.0 - through * k(m.transmission))
+}
+
+/// A picture of the view made by other means (the path tracer): it shows in place of the model.
+pub enum Picture3d {
+    /// Rows from the top, sRGB, four bytes per pixel.
+    Pixels { width: u32, height: u32, rgba: Vec<u8> },
+    /// The browser's own, closed when it is no longer shown.
+    #[cfg(target_arch = "wasm32")]
+    Bitmap(web_sys::ImageBitmap),
+}
+
+impl Picture3d {
+    pub(crate) fn size(&self) -> (u32, u32) {
+        match self {
+            Picture3d::Pixels { width, height, .. } => (*width, *height),
+            #[cfg(target_arch = "wasm32")]
+            Picture3d::Bitmap(b) => (b.width(), b.height()),
+        }
+    }
+}
+
+impl Drop for Picture3d {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Picture3d::Bitmap(b) = self {
+            b.close();
+        }
+    }
+}
+
+/// The same objects, materials, light and shapes: they look the same.
+fn same_look(a: &Scene, b: &Scene) -> bool {
+    let shapes = a.meshes.len() == b.meshes.len() && a.meshes.iter().zip(&b.meshes).all(|(p, q)| Arc::ptr_eq(p, q));
+    shapes
+        && a.nodes == b.nodes
+        && a.materials == b.materials
+        && a.lights == b.lights
+        && a.settings == b.settings
+        && a.ground_openings == b.ground_openings
 }
 
 /// Where a pattern shows, in the view as it is ([`View3d::pattern_uses`]).
@@ -338,8 +408,15 @@ impl View3d {
             dirty: true,
             drawn: None,
             waiting: false,
-            adapted: 1.0,
             pace: None,
+            picture: None,
+            picture_gen: 0,
+            model_gen: 1,
+            turn: 1,
+            turned: None,
+            adapted: 0.0,
+            light: OnceCell::new(),
+            light_gen: 1,
             clock: || 0.0,
             gpu: None,
         }
@@ -415,6 +492,13 @@ impl View3d {
             let r = |n: &NodeRec, s: f64| n.center + Vec3::new(s, s, s) * n.radius;
             pick::bounds_of(self.nodes.iter().flat_map(|n| [r(n, -1.0), r(n, 1.0)]))
         });
+        if self.scene.settings != scene.settings || self.scene.lights != scene.lights {
+            self.light = OnceCell::new();
+            self.light_gen += 1;
+        }
+        if !same_look(&self.scene, &scene) {
+            self.model_gen = self.model_gen.wrapping_add(1);
+        }
         self.scene = scene;
         self.materials_gen += 1;
         self.casters_gen += 1;
@@ -443,6 +527,10 @@ impl View3d {
         }
         self.nodes_gen += 1;
         self.dirty = true;
+    }
+
+    fn light(&self) -> &light::Light {
+        self.light.get_or_init(|| light::Light::of(&self.scene))
     }
 
     /// Lowest and highest corner of the scene, metres.
@@ -544,14 +632,18 @@ impl View3d {
             }
         }
         self.casters_gen += 1;
+        self.model_gen = self.model_gen.wrapping_add(1);
         self.dirty = true;
     }
 
     /// Hide whole categories, layers and single objects (each list replaces the last one).
     pub fn set_hidden(&mut self, categories: &[Category3d], layers: &[String], handles: &[Handle]) {
-        self.hidden_categories = categories.iter().copied().collect();
-        self.hidden_layers = layers.iter().cloned().collect();
-        self.hidden_handles = handles.iter().copied().collect();
+        let now = (categories.iter().copied().collect(), layers.iter().cloned().collect(), handles.iter().copied().collect());
+        let before = (std::mem::take(&mut self.hidden_categories), std::mem::take(&mut self.hidden_layers), std::mem::take(&mut self.hidden_handles));
+        if before != now {
+            self.model_gen = self.model_gen.wrapping_add(1);
+        }
+        (self.hidden_categories, self.hidden_layers, self.hidden_handles) = now;
         self.casters_gen += 1;
         self.refresh();
     }
@@ -635,6 +727,50 @@ impl View3d {
         true
     }
 
+    /// Numbers for what the view shows: the first changes with everything but the selection, the second only with
+    /// the model. A picture of anything else is forgotten.
+    pub fn turn(&mut self) -> (u32, u32) {
+        let now = (self.camera.pose(), self.camera.canvas(), self.model_gen);
+        if self.turned != Some(now) {
+            self.turned = Some(now);
+            self.turn = self.turn.wrapping_add(1);
+            self.drop_picture();
+        }
+        (self.turn, self.model_gen)
+    }
+
+    /// The numbers as they were in the last [`View3d::turn`].
+    pub fn last_turn(&self) -> (u32, u32) {
+        (self.turn, self.turned.map_or(self.model_gen, |t| t.2))
+    }
+
+    /// Show a picture in place of the model, with the selection outlined over it. False when it is not of what
+    /// shows now (`turn`: the number then).
+    pub fn show_picture(&mut self, picture: Picture3d, turn: u32) -> bool {
+        let (w, h) = picture.size();
+        if self.turn().0 != turn || w == 0 || h == 0 {
+            return false;
+        }
+        if let Picture3d::Pixels { rgba, .. } = &picture
+            && rgba.len() as u64 != u64::from(w) * u64::from(h) * 4
+        {
+            return false;
+        }
+        self.picture = Some(picture);
+        self.picture_gen += 1;
+        self.dirty = true;
+        true
+    }
+
+    /// Show the model again.
+    pub fn drop_picture(&mut self) {
+        self.dirty |= self.picture.take().is_some();
+    }
+
+    pub fn has_picture(&self) -> bool {
+        self.picture.is_some()
+    }
+
     /// Something changed since the last frame drawn, a transition runs or meshes wait for upload.
     pub fn needs_redraw(&self) -> bool {
         self.dirty || self.waiting || self.camera.moving() || self.drawn.as_ref() != Some(&self.camera)
@@ -661,6 +797,8 @@ impl View3d {
     /// again.
     pub fn draw(&mut self, gpu: &mut Gpu, part: Option<Part>, now: f64) -> Result<Stats3d, RenderError> {
         self.camera.tick(now);
+        // Before the first pixel: an old picture is never seen.
+        self.turn();
         // Until a frame is presented (no texture this time, a lost device) one is still due.
         self.dirty = true;
         let (view, screen) = match part {
@@ -694,9 +832,11 @@ impl View3d {
         /// More would take the 2D context too long per frame.
         const MAX_FLAT_FACES: usize = 40_000;
         self.camera.tick(now);
+        self.turn();
         let faces = self.flat_faces(MAX_FLAT_FACES);
-        let edge = self.style.sees_through().then_some("rgb(90,100,115)");
-        canvas.render_faces(&faces, [self.look.top, self.look.bottom], edge, self.camera.canvas().dpr);
+        let edge = (self.style.bare() || self.style.sees_through()).then_some("rgb(90,100,115)");
+        let picture = self.picture.as_ref().and_then(|p| if let Picture3d::Bitmap(b) = p { Some(b) } else { None });
+        canvas.render_faces(&faces, [self.look.top, self.look.bottom], picture, edge, self.camera.canvas().dpr);
         canvas.render_over(&self.over_meshes(), self.camera.canvas().dpr);
         self.drawn_elsewhere();
         Stats3d {
@@ -710,13 +850,12 @@ impl View3d {
 
     /// Move the brightness towards what suits where the eye is. True while it still changes.
     fn adapt(&mut self) -> bool {
-        const INDOORS: f32 = 2.0;
         let eye = self.camera.eye();
         // Nobody is in a room from outside the model's bounds (and no picking tree is built).
         let within = self.bounds.is_some_and(|(lo, hi)| eye.x > lo.x && eye.y > lo.y && eye.x < hi.x && eye.y < hi.y && eye.z < hi.z);
         let look_up = within && self.style.lit() && !self.camera.pose().parallel;
         let roofed = look_up && self.pick_ray(Ray { origin: eye, dir: Vec3::Z }).is_some_and(|h| h.distance < 12.0);
-        let to = if roofed { INDOORS } else { 1.0 };
+        let to = if roofed { 1.0 } else { 0.0 };
         // The first frame starts adapted. The images of a video take one step each, however often they
         // are drawn until all is there.
         let paced = self.pace.is_some();
