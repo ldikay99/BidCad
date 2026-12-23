@@ -112,6 +112,7 @@
 - **R-57** · 2026-12-23 · **Very detailed plans and models run smoothly**, in the plan (many lines), in the 3D view and in the render. Times Square is the example that quality, detail, performance and objects are measured with.
 - **R-58** · 2026-12-23 · **The way of the camera is seen as a line in the 3D space**, it can be shown and hidden, and the line itself can be moved.
 - **R-59** · 2026-12-23 · **Doors, windows and other objects can be used**: one opens and closes doors, windows and other interactive objects. Each knows how it opens and closes, also double doors, double windows, display cabinets and closets.
+- **R-60** · 2026-12-23 · **BidCad itself turns PDF plans into plans that can be edited**, and from them 3D and renders. On import, all the sheets are shown side by side in a horizontal viewer and the person chooses which ones to convert; only those are converted, so that descriptions and other texts are not redrawn as lines.
 
 ## Derived operating rules (from the above, binding)
 
