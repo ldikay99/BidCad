@@ -65,11 +65,13 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
 
   // Dragging in the dimmed part and in the picture both turn the view.
   const cube = page.getByTestId("view-cube");
+  // Between the palette and the switch of the views.
+  const x = surface.x + surface.width * 0.66;
   for (const y of [surface.y + 8, surface.y + surface.height / 2]) {
     const before = await cube.getAttribute("data-camera");
-    await page.mouse.move(surface.x + surface.width * 0.75, y);
+    await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(surface.x + surface.width * 0.75 - 60, y + 4, { steps: 5 });
+    await page.mouse.move(x - 60, y + 4, { steps: 5 });
     await page.mouse.up();
     await expect.poll(() => cube.getAttribute("data-camera"), { timeout: 30_000 }).not.toBe(before);
   }
@@ -87,7 +89,8 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
   await page.getByRole("option", { name: "JPEG" }).click();
   const download = page.waitForEvent("download");
   await pictures.getByRole("button", { name: "Download JPEG" }).click();
-  expect((await download).suggestedFilename()).toBe("Current view.jpg");
+  // One browser writes the space as "_".
+  expect((await download).suggestedFilename()).toMatch(/^Current[ _]view\.jpg$/);
   await expect(pictures.getByRole("listitem")).toHaveCount(1);
 
   // Remembered on this computer.
@@ -98,5 +101,7 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
   await expect(render.getByRole("radio", { name: "Custom, your size" })).toBeChecked({ timeout: 30_000 });
   await expect(render.getByRole("list", { name: "My sizes" })).toContainText("Thumbnail");
 
-  expect(errors).toEqual([]);
+  // One browser reports what the reload above cancelled as errors of the service worker.
+  const cancelled = /A ServiceWorker intercepted the request and encountered an unexpected error/;
+  expect(errors.filter((e) => !cancelled.test(e))).toEqual([]);
 });
