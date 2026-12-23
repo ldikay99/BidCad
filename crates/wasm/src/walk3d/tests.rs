@@ -136,7 +136,7 @@ fn walk3d_keys_stop_at_walls_and_end_a_way() {
     assert!(!f.view3d.on_a_trip() && e.last().unwrap().x < e[0].x);
 }
 
-/// One room of 6 m by 4.5 m under a ceiling, shown in a drawing area of this size.
+/// One room of 6 m by 4.5 m under a bare slab, which is what the view from outside looks at, shown in a drawing area of this size.
 fn small_room(width: f64, height: f64) -> Facade {
     let (mut f, _) = facade();
     exec(&mut f, "selectall", json!({}));
@@ -156,7 +156,9 @@ fn walk3d_every_click_ahead_walks_in_any_shape_of_the_picture() {
         // Floor from well above the tools at the lower edge, though the wall is near.
         let mut f = small_room(w, h);
         let size = format!("{w} x {h}");
-        let floor = f.view3d.view.pick([w * 0.5, h * 0.72]).unwrap();
+        let eye = f.view3d.view.camera().eye();
+        assert!((eye.z - 1.6).abs() < 0.02, "{size}: inside, not on the roof: {eye:?}");
+        let floor = f.view3d.view.pick([w * 0.5, h * 0.72]).unwrap_or_else(|| panic!("{size}: no floor {:?}", f.view3d.view.camera().pose()));
         assert!(floor.point.z.abs() < 0.01 && floor.distance > 1.7, "{size}: {floor:?}");
         // The first click counts, also when nobody knows yet where one can walk.
         let from = f.view3d.view.camera().eye();
@@ -167,7 +169,7 @@ fn walk3d_every_click_ahead_walks_in_any_shape_of_the_picture() {
         for (up, what) in [(0.4, "wall"), (0.03, "above")] {
             place(&mut f, [1.0, 1.0], 0.95);
             frames(&mut f, 0.1);
-            let hit = f.view3d.view.pick([w * 0.5, h * up]).unwrap();
+            let hit = f.view3d.view.pick([w * 0.5, h * up]).unwrap_or_else(|| panic!("{size}: no {what}"));
             click(&mut f, [w * 0.5, h * up]);
             assert!(f.view3d.on_a_trip() && selection(&f).is_empty(), "{size}: {what}");
             let e = *frames(&mut f, 5.0).last().unwrap();
@@ -182,6 +184,17 @@ fn walk3d_every_click_ahead_walks_in_any_shape_of_the_picture() {
         frames(&mut f, 1.5);
         assert_eq!(f.view3d.view.camera().pose().fov, before.fov);
     }
+}
+
+#[test]
+fn walk3d_on_an_open_terrace_one_looks_along_its_floor() {
+    let mut f = small_room(540.0, 400.0);
+    let roof = f.session.doc().ok().and_then(|d| d.model.iter().last().map(|e| e.handle.hex())).unwrap();
+    // Asked for by name the roof is a place like any other.
+    status(&mut f, walk(p::Walk3dParams { room: Some(roof), ..Default::default() }));
+    let eye = f.view3d.view.camera().eye();
+    let floor = f.view3d.view.pick([270.0, 288.0]).unwrap();
+    assert!((eye.z - 4.5).abs() < 0.02 && (floor.point.z - 2.9).abs() < 0.01, "{eye:?} {floor:?}");
 }
 
 #[test]

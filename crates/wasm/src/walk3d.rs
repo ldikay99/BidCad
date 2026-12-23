@@ -45,6 +45,10 @@ const FLOOR_AT: f64 = 0.25;
 const NOD_DOWN: (f64, f64) = (0.1, 0.28);
 /// Something low, like a sofa, shortens a view to what lies this far behind it, metres.
 const OVER_LOW: f64 = 1.5;
+/// Where the floor ends before this, there is not much to see that way, metres.
+const FLOOR_AHEAD: f64 = 3.0;
+/// A floor open to the sky with a room this far under it is a roof, metres.
+const STOREY: f64 = 1.8;
 /// Openings with a sill this low let people through, metres.
 const STEP_OVER: f64 = 0.4;
 
@@ -178,6 +182,27 @@ impl Host3d {
         (far.min(near + OVER_LOW).min(LONG_VIEW), near)
     }
 
+    /// Whether there is something to stand on so far from an eye that way.
+    fn floor_ahead(&self, eye: Vec3, azimuth: f64, metres: f64) -> bool {
+        self.free_way(eye + heading(azimuth) * metres, -Vec3::Z) < EYE_HEIGHT + STEP_OVER
+    }
+
+    /// The same as `long_view` for somebody who stands on a floor: nobody is made to look over its edge.
+    fn view_over_floor(&self, eye: Vec3, azimuth: f64) -> (f64, f64) {
+        let (far, near) = self.long_view(eye, EYE_HEIGHT - KNEE, azimuth);
+        let ends = far > FLOOR_AHEAD && !self.floor_ahead(eye, azimuth, FLOOR_AHEAD);
+        (if ends { FLOOR_AHEAD } else { far }, near)
+    }
+
+    /// Whether a floor is the roof of a room: nothing over it nor around it, and rooms below.
+    fn is_roof(&self, r: &Room, at: Vec2, rooms: &[Room]) -> bool {
+        let eye = Vec3::new(at.x, at.y, r.z + EYE_HEIGHT);
+        let turn = std::f64::consts::TAU / HEADINGS as f64;
+        rooms.iter().any(|l| l.z < r.z - STOREY && l.holds(at))
+            && self.free_way(eye, Vec3::Z).is_infinite()
+            && (0..HEADINGS).filter(|i| self.free_way(eye, heading(*i as f64 * turn)) > LONG_VIEW).count() * 2 > HEADINGS
+    }
+
     /// Look the way `azimuth` from where one stands so that there is floor in the picture, whatever
     /// its shape.
     fn look_in(&mut self, azimuth: f64) {
@@ -185,7 +210,10 @@ impl Host3d {
         let (w, h) = (c.canvas().css_width.max(1.0), c.canvas().css_height.max(1.0));
         let long = (if w >= h { LENS.0 * w / h } else { LENS.1 * h / w }).clamp(LENS_RANGE.0, LENS_RANGE.1);
         let tall = if w >= h { long * h / w } else { long };
-        let far = self.long_view(c.eye(), EYE_HEIGHT - KNEE, azimuth).0.max(0.5);
+        let wall = self.long_view(c.eye(), EYE_HEIGHT - KNEE, azimuth).0.max(0.5);
+        // To the end of the floor, where one is drawn.
+        let floor = (1..=LONG_VIEW as u32).take_while(|m| self.floor_ahead(c.eye(), azimuth, f64::from(*m))).last();
+        let far = floor.map_or(wall, |m| wall.min(f64::from(m) + 1.0));
         let down = (EYE_HEIGHT / far).atan() - (FLOOR_AT * tall).atan();
         let pose = Pose3d { azimuth, fov: 2.0 * long.atan(), ..c.pose() };
         let eye = c.eye();
@@ -207,7 +235,7 @@ impl Host3d {
             }
             let above = self.free_way(eye, Vec3::Z);
             let turn = std::f64::consts::TAU / HEADINGS as f64;
-            let (views, low): (Vec<f64>, Vec<f64>) = (0..HEADINGS).map(|i| self.long_view(eye, EYE_HEIGHT - KNEE, i as f64 * turn)).unzip();
+            let (views, low): (Vec<f64>, Vec<f64>) = (0..HEADINGS).map(|i| self.view_over_floor(eye, i as f64 * turn)).unzip();
             let room = views.iter().chain(&low).copied().fold(f64::INFINITY, f64::min);
             if room < ELBOW || above < 0.2 {
                 continue;
@@ -239,7 +267,7 @@ impl Host3d {
                     continue;
                 }
                 let away = |i: usize| w.azimuth + (i as f64 - HEADINGS as f64 / 2.0) * turn;
-                let views: Vec<f64> = (0..=HEADINGS).map(|i| self.long_view(eye, EYE_HEIGHT - KNEE, away(i)).0).collect();
+                let views: Vec<f64> = (0..=HEADINGS).map(|i| self.view_over_floor(eye, away(i)).0).collect();
                 if views.iter().copied().fold(f64::INFINITY, f64::min) < ELBOW * 0.7 {
                     continue;
                 }
@@ -276,6 +304,7 @@ impl Host3d {
                 let camera = self.view.camera();
                 r.area.sqrt() / camera.pixel_size(camera.depth(*at)) > c.css_width.min(c.css_height) * 0.3
             })
+            .filter(|(_, at, r)| !self.is_roof(r, at.xy(), rooms))
             .map(|found| found.2)
     }
 
