@@ -713,6 +713,78 @@ The load was 14 for the single view and 18 to 20 side by side.
 | Finished (256 samples) after turning | 5.7 s | 2.4 s |
 | Frames drawn in 2.5 s once finished | 0 | 0 |
 
+### A city square in 3D (December 2026)
+
+A square with its streets is what the furnished house is not: many small meshes, and many copies of a few detailed
+ones. The first one (a 27 MB DXF) has 7,704 things in view; the new one, with a crowd of modelled people, 11,042. Release
+modules, WebGPU on the graphics card (RX 560), headless browser, a scene of more than 1.5 million triangles.
+
+| Counts, which no other work on the machine changes | Before | After |
+|---|---:|---:|
+| First square, triangles in a frame | 9,783,802 | 1,296,551 |
+| New square, triangles in a frame | 12,730,800 | about 2,500,000 |
+| New square, draw calls | 14,886 | about 2,590 |
+| New square, DXF | 267.0 MB | 60.5 MB |
+| New square, engine memory with the 60.5 MB file, before and after the last three points below | 768 MB | 338 MB |
+
+`bidcad info` on the new square (median of 3, load 17 to 20): CPU 4.05 s to 1.18 s, memory 1,237 to 330 MB. "Before" is the
+old file read by the new build.
+
+The last three points below by themselves, the 60.5 MB file, two pairs one after the other. The machine was busy, and runs of
+the same build differ by a factor of two and more:
+
+| | Before | After | Before | After |
+|---|---:|---:|---:|---:|
+| Load when the 3D view was opened | 17 | 19 | 18 | 14 |
+| File read, tab there (s) | 9.67 | 6.21 | 6.85 | 4.98 |
+| Plan at rest (s) | 21.9 | 10.7 | 13.1 | 9.8 |
+| Half of the objects on the screen (s) | 30.1 | 8.8 | 23.3 | 15.4 |
+| 3D complete (s) | 113.8 | 14.4 | 49.9 | 36.7 |
+| CPU until then, all processes (s) | 59.2 | 19.8 | 40.8 | 29.0 |
+| Orbit, middle time between frames (ms) | 174 | 106 | 55 | 58 |
+| Orbit, CPU for a frame, all processes (ms) | 167 | 90 | 81 | 110 |
+| Orbit, frames in 4 s | 14 | 26 | 58 | 11 |
+
+**What this shows, and what not.** Loading takes less CPU in both pairs. **An orbit is not shown to be faster**: one pair says
+yes, the other no, although there is a sixth of the draw calls. The reading of the file is the same code in both columns, so its
+row shows how much the machine alone changes. Goals: 3D complete in 15 s was reached in one run of two, the file read in 5 s in
+one of two (4.98), and no picture later than 0.2 s in none (the longest gaps were 0.46 and 1.06 s). The last frame of the
+second run after had 4.1 million triangles instead of 2.5; the reason is not known.
+
+**What changed**
+
+- **Fewer triangles for small things** (`view3d/detail.rs`), only in a large scene. A mesh gets up to five copies in which
+  the corners in one cell of a grid are one, and the copy for a size on the screen has cells of a pixel. A copy is kept
+  until its size has changed by a quarter, so nothing changes back and forth. The shadow map chooses by its own pixels.
+- **What stands on a wall keeps its detail** (`detail::stands_free`). With copies of everything the ribs of a facade grew into
+  a plate that hid the windows behind them, and the average difference of the picture was only 0.1 of 255. So pictures are
+  compared by their worst square of 12 pixels: 68.6 for that defect.
+- **Many meshes in few buffers** (`view3d/pages.rs`), pages of up to 8 MB. Edges are made for a style that shows them.
+- **Shadows are drawn again only when a mesh they show has arrived**, and the programs of the card are made two in a frame.
+- **Fewer partial pictures where one takes long** (`Making::picture_ms`).
+- **People of every size are one figure** (`components::alike`): height, width and side are in the placement of the object.
+- **The colours of a shape share its triangles** (`Shared` in `bidcad-scene`): a mesh in other materials has its own list of
+  parts and nothing else. `SceneMesh::form` tells which meshes are the same shape; GLB writes it once.
+- **Tables for objects and materials** (`view3d/table.rs`): a corner looks up its object, a pixel its material. In a large
+  scene all plain materials of a shape, and all its colours, are one draw.
+- **Small things that are there once are drawn in runs**: their corners know their object, so neighbours in a buffer are one
+  draw. What is out of view between them is drawn as well, up to 1,000 triangles. 4,002 draws of the test became 5.
+
+The path tracer, exports, picking and snapping read the scene, which has no copies.
+
+**How it looks.** Of the 26 test pictures that the build before the last three points makes too, 20 are the same to the byte.
+In two of the small house (Flat, XRay) three colour values of 1.3 million pixels differ by 1 of 255. In four of a large scene the same
+two pixels differ, by up to 43. The causes were not looked for; two runs of one build give the same bytes.
+In a large scene the see-through style (XRay) looks different from before where objects overlap: it lays them over each
+other in the order they are drawn, never sorted, and that order is another one now. From straight above, where none is
+behind another, it is equal, which `view3d_looked_up_materials_look_the_same` checks.
+
+**Size of the engine**, the last three points: 18,490,768 to 18,559,317 bytes raw (+68,549), gzip +22,944,
+brotli 5,081,331 to 5,100,268 (+18,937). It was far over its budget before (gzip 7.33 of 5.18 million bytes) and is a little more so.
+
+**What is left.** Single objects that take 0.8 to 1 s to evaluate, the wait for the card at the first picture, edges (still
+one draw for each mesh), and the path tracer on the CPU, which makes a tree for every set of colours of a shape.
+
 ### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |
