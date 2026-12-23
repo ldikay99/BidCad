@@ -37,7 +37,11 @@ mod session;
 #[cfg(target_arch = "wasm32")]
 mod bindings;
 #[cfg(target_arch = "wasm32")]
-pub use bindings::{PathTracer, PictureMaker, PreparedScene, RenderOptions, SpeedTest, material_picture};
+mod finishing;
+#[cfg(target_arch = "wasm32")]
+pub use bindings::{Darkroom, PathTracer, PictureMaker, PreparedScene, RenderOptions, SpeedTest, material_picture};
+#[cfg(target_arch = "wasm32")]
+pub use finishing::{FinishPlan, finish_recipe, finish_source};
 
 pub use materials::material_image;
 pub use measure::Measure;

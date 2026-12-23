@@ -38,6 +38,8 @@ pub enum F {
     List(&'static Kind),
     /// `false`: none; a text: its material; an object: everything.
     Part(&'static Kind),
+    /// What is done with the light of pictures: `{contrast: 10, look: "natural"}`.
+    Grade,
 }
 
 #[derive(Debug)]
@@ -428,6 +430,8 @@ pub static CAMERAS: Kind = Kind {
         f("ortho", F::Len, "Or: width of a view without perspective"),
         f("exposure", F::Num, "Brightness of its picture; 1 is normal"),
         f("active", F::Flag, "Make it the camera of the pictures"),
+        f("grade", F::Grade, "The colour of its own pictures, in place of `render.grade`"),
+        f("look", F::Text, "The look of its own pictures (render.look lists them), or none"),
     ],
 };
 
@@ -680,6 +684,13 @@ impl Reader<'_> {
                 }
                 _ => self.entry(kind, v, at).map(Value::Object),
             },
+            F::Grade => match super::super::grade::checked(v) {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    self.say(at, e, "For example {\"contrast\": 10, \"temperature\": 8}; render.grade tells the names.");
+                    None
+                }
+            },
         }
     }
 
@@ -887,6 +898,7 @@ pub fn schema(k: &Kind) -> Value {
             F::Numbers => json!({ "type": "object", "additionalProperties": { "type": ["number", "string"] } }),
             F::List(kind) => json!({ "type": "array", "items": schema(kind) }),
             F::Part(kind) => json!({ "anyOf": [{ "type": "boolean" }, { "type": "string" }, schema(kind)] }),
+            F::Grade => super::super::grade::schema(),
         };
         if let Some(o) = v.as_object_mut() {
             o.insert("description".into(), json!(f.about));
@@ -937,5 +949,7 @@ pub static RENDER: Kind = Kind {
         f("samples", F::Count(100_000), "Rays for each pixel: more is cleaner and slower"),
         f("exposure", F::Num, "Brighter or darker, in stops; 0 is normal"),
         f("skyStrength", F::Num, "Light of the sky; 1 is a clear day"),
+        f("grade", F::Grade, "Light and colour of the finished pictures, all of it; nothing is rendered again"),
+        f("look", F::Text, "A ready-made look of the pictures, not of a material (render.look lists them), or none"),
     ],
 };

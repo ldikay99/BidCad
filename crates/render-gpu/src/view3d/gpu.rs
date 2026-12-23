@@ -930,7 +930,7 @@ impl Resources {
             (Some(self.pages.add(t.device, t.queue, size, |base| mesh_bytes(m, base))), size[0] + size[1])
         });
         self.pages.flush(t.queue);
-        (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting + v.unmade, failed);
+        (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting + if v.more { 0 } else { v.unmade }, failed);
         for m in used().filter(|_| v.large) {
             let has = |n: &u8| self.meshes.get(m.copy(*n).0).is_some();
             let copies = m.details.as_ref().map_or(0, |d| d.steps().len() as u8);

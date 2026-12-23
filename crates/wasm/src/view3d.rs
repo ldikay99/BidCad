@@ -693,6 +693,7 @@ impl Host3d {
         if self.view.needs_redraw() {
             self.making.look_for_images();
         }
+        self.view.pace(self.making.building(), if moving { 0.0 } else { self.making.picture_ms() });
         let t0 = crate::render::now();
         if let Some(d) = r.frame3d(&mut self.view, now) {
             self.frames += 1;
@@ -787,7 +788,11 @@ impl Host3d {
     /// The camera when it moved since the last call.
     pub fn take_camera(&mut self) -> Option<p::Camera3dInfo> {
         let c = self.camera();
-        (self.sent_camera.replace(c) != Some(c)).then_some(c)
+        let new = self.sent_camera.as_ref() != Some(&c);
+        if new {
+            self.sent_camera = Some(c.clone());
+        }
+        new.then_some(c)
     }
 
     /// The view's state when it changed since the last call.
@@ -831,6 +836,7 @@ impl Host3d {
             scene,
             width: pixels(canvas.css_width),
             height: pixels(canvas.css_height),
+            grade: self.view.scene().settings.grade.text(),
         }
     }
 
@@ -910,6 +916,7 @@ impl Host3d {
         }
         let wanted = q.camera.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let mut name = String::new();
+        let mut view = None;
         if let Some(at) = &q.moment {
             let d = self.document().ok_or_else(|| refused("There is no drawing.".into()))?;
             let (mut c, light) = crate::tour3d::moment(d, at)?;
@@ -926,13 +933,19 @@ impl Host3d {
                 .ok_or_else(|| refused(format!("There is no camera called \"{}\".", t.chars().take(60).collect::<String>())))?;
             name.clone_from(&c.name);
             scene.settings.camera = c.handle.hex();
-        } else if showing(s) {
+        } else if q.view.is_some() || showing(s) {
             let camera = self.view.camera();
-            let (transform, fov, ortho) = camera.to_scene();
-            let (across, up) = camera.half_tangents();
-            // A handle no object has: 0 is never given out.
-            let mut c = bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 };
-            narrow(&mut c, q.shape, across / up);
+            let (mut c, shape) = match &q.view {
+                Some(v) => view_camera(v).ok_or_else(|| refused("This is not the view of a picture.".into()))?,
+                None => {
+                    let (transform, fov, ortho) = camera.to_scene();
+                    let (across, up) = camera.half_tangents();
+                    // A handle no object has: 0 is never given out.
+                    (bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 }, across / up)
+                }
+            };
+            view = Some(view_numbers(&c, shape));
+            narrow(&mut c, q.shape, shape);
             scene.settings.camera = c.handle.hex();
             scene.cameras.insert(0, c);
         } else if let Some(c) = scene.cameras.iter().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim())) {
@@ -943,6 +956,9 @@ impl Host3d {
             && let Some(c) = scene.cameras.iter_mut().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim()))
         {
             narrow(c, q.shape, SAVED_SHAPE);
+        }
+        if let Some(d) = self.document() {
+            scene.settings.grade = bidcad_scene::picture_looks::grade_for(d, Handle::parse_hex(&scene.settings.camera));
         }
         let triangles: f64 = scene.nodes.iter().filter_map(|n| scene.meshes.get(n.mesh as usize)).map(|m| (m.indices.len() / 3) as f64).sum();
         scene.time = q.moment.as_ref().map_or(self.view.time(), |m| m.time);
@@ -955,6 +971,8 @@ impl Host3d {
             height: set.height,
             samples: set.samples,
             triangles,
+            grade: set.grade.text(),
+            view,
         };
         Ok((file, bytes))
     }
@@ -987,6 +1005,34 @@ pub(crate) fn dress(
 
 /// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
 pub(crate) const SAVED_SHAPE: f64 = 4.0 / 3.0;
+
+/// A view as numbers: its matrix by rows, the angle and the width it sees, and the shape of its canvas.
+fn view_numbers(c: &bidcad_scene::SceneCamera, shape: f64) -> Vec<f64> {
+    c.transform.m.iter().flatten().copied().chain([c.fov, c.ortho, shape]).collect()
+}
+
+/// The camera and the shape of [`view_numbers`]; `None` for numbers no view has.
+fn view_camera(v: &[f64]) -> Option<(bidcad_scene::SceneCamera, f64)> {
+    let (matrix, rest) = v.split_first_chunk::<16>()?;
+    let &[fov, ortho, shape] = rest else { return None };
+    let mut transform = bidcad_engine::geom::Mat4::IDENTITY;
+    for (to, from) in transform.m.iter_mut().flatten().zip(matrix) {
+        *to = *from;
+    }
+    // It turns and moves, and nothing else.
+    let [x, y, z, last] = &transform.m;
+    let axes = [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
+    let straight = axes.iter().enumerate().all(|(i, a)| {
+        axes.iter().enumerate().all(|(j, b)| {
+            let dot: f64 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+            (dot - if i == j { 1.0 } else { 0.0 }).abs() < 1e-6
+        })
+    });
+    let near = matrix.iter().all(|x| x.abs() < 1e9) && *last == [0.0, 0.0, 0.0, 1.0];
+    let sees = fov > 0.0 && fov < std::f64::consts::PI && (0.0..1e9).contains(&ortho) && shape > 1e-3 && shape < 1e3;
+    (straight && near && sees)
+        .then_some((bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 }, shape))
+}
 
 /// Makes a camera see less across for a picture narrower than the view (`shape` and `view`: width over
 /// height), so that the picture is the middle of the view and as tall as it.

@@ -79,6 +79,33 @@ declare module "#wasm-render" {
     light(): Uint8Array | undefined;
     merge(part: Uint8Array): void;
     image(denoise: boolean): Pixels;
+    /** The light of the picture so far, eight bytes a pixel, for a `Darkroom`. */
+    kept(denoise: boolean): Uint8Array;
+    /** What is done with it, as JSON. */
+    setGrade(grade: string): void;
+  }
+  /** Pictures of one kept light with any grade (JSON). */
+  export class Darkroom {
+    constructor(width: number, height: number, light: Uint8Array);
+    readonly width: number;
+    readonly height: number;
+    smaller(side: number): Darkroom;
+    /** For a transparent background: edges without the sky that shone through them. */
+    cutOut(): Darkroom;
+    picture(grade: string, seed: number): Uint8ClampedArray;
+    deep(grade: string, seed: number): Uint16Array;
+    automatic(grade: string): string;
+    free(): void;
+  }
+  export function finishSource(): string;
+  export function finishRecipe(grade: string, seed: number, always: boolean): Uint32Array;
+  export class FinishPlan {
+    constructor(width: number, height: number);
+    readonly rows: number;
+    shrink(from: number, to: number, held: number): Uint32Array;
+    maps(needs: number): Uint32Array;
+    finish(from: number, to: number, held: number): Uint32Array;
+    free(): void;
   }
   export class Pixels {
     readonly width: number;

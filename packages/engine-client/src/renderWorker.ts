@@ -117,8 +117,10 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       break;
     }
     case "open":
-      if (m.picture) picture = new PictureMaker(shared(m.scene), settings(m.options));
-      else tracer = new PathTracer(shared(m.scene), settings(m.options));
+      if (m.picture) {
+        picture = new PictureMaker(shared(m.scene), settings(m.options));
+        if (m.grade !== undefined) picture.setGrade(m.grade);
+      } else tracer = new PathTracer(shared(m.scene), settings(m.options));
       post({ type: "open" });
       break;
     case "remember":
@@ -177,6 +179,9 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       post({ type: "preview", samples: m.samples, image }, image ? [image] : []);
       break;
     }
+    case "grade":
+      picture?.setGrade(m.grade);
+      break;
     case "finish": {
       if (!picture) return;
       const { width, height } = picture;
@@ -184,7 +189,8 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       const rgba = made.take();
       const blob = await encodePng(rgba, width, height);
       const image = await bitmap(rgba, width, height, picture, Number.POSITIVE_INFINITY);
-      post({ type: "finish", blob, image }, image ? [image] : []);
+      const light = m.light ? own(picture.kept(m.denoise)) : null;
+      post({ type: "finish", blob, image, light }, [...(image ? [image] : []), ...(light ? [light] : [])]);
       break;
     }
     case "material": {

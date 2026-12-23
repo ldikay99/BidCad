@@ -2,7 +2,7 @@
 
 use bidcad_doc::{EntityKind, Model3d, Shape3d, Space};
 use bidcad_engine::Input;
-use bidcad_engine::cmd::{Render3d, Shot, set_render3d};
+use bidcad_engine::cmd::{Render3d, Rendered3d, Shot, set_render3d};
 use bidcad_geom::{Bounds2, Vec2, Vec3};
 use serde_json::{Value, json};
 
@@ -165,7 +165,12 @@ fn pictures_are_made_by_the_host() {
                 format!("{} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c.name, o.x, o.y, o.z, f.x, f.y, f.z, c.ortho)
             }
         };
-        Ok(format!("{}x{}x{} {c}", what.width, what.height, what.samples).into_bytes())
+        // As if the picture were a stop too dark.
+        let mut grade = what.grade.clone();
+        if what.automatic {
+            grade.exposure += 1.0;
+        }
+        Ok(Rendered3d { bytes: format!("{}x{}x{} {c}", what.width, what.height, what.samples).into_bytes(), grade })
     });
     let mut said = |p: Value| -> String {
         let v = r.run("render3d", p);
@@ -203,6 +208,25 @@ fn pictures_are_made_by_the_host() {
     }
     let mut empty = Rig::new();
     assert!(empty.refused("render3d", json!({})).contains("nothing to see"));
+    // The colour: of the drawing, of the camera, and asked for with the picture.
+    let small = |more: Value| {
+        let mut p = json!({ "width": 10, "height": 10, "samples": 1 });
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    assert!(r.run("render3d", small(json!({}))).get("grade").is_none());
+    r.run("render.grade", json!({ "contrast": 20 }));
+    r.run("render.look", json!({ "target": "From the door", "look": "Winter" }));
+    let mut of = |p: Value| r.run("render3d", small(p))["grade"].clone();
+    assert_eq!(of(json!({ "view": "exterior" })), json!({ "contrast": 20.0 }));
+    assert_eq!(of(json!({ "camera": "From the door" })), json!({ "look": "winter", "contrast": 20.0 }));
+    assert_eq!(
+        of(json!({ "view": "exterior", "grade": "warmer", "look": "magazine" })),
+        json!({ "look": "magazine", "contrast": 20.0, "temperature": 16.0 })
+    );
+    assert_eq!(of(json!({ "view": "exterior", "automatic": true })), json!({ "contrast": 20.0, "exposure": 1.0 }));
+    assert!(r.refused("render3d", json!({ "look": "nobody" })).contains("magazine"));
+    r.run("render.grade", json!({ "reset": true, "copyTo": "all" }));
     let dir = crate::support::TempDir::new("render3d");
     let path = dir.path().join("a.png").to_string_lossy().into_owned();
     let v = r.run("render3d", json!({ "path": path, "width": 10, "height": 10 }));

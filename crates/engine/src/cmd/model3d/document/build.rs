@@ -261,7 +261,12 @@ impl Site<'_> {
                 // One of the three ways to say how wide it sees.
                 let lens = if num(e, "fov").is_some() { "fov" } else { "lens" };
                 let p = pass(e, &[lens, "ortho", "exposure"], &[("from", eye), ("to", to)]);
-                one(self.built(lights::build_camera(s, &p), "It must look at a point away from it.")?)?
+                let mut list = one(self.built(lights::build_camera(s, &p), "It must look at a point away from it.")?)?;
+                if e.contains_key("grade") || e.contains_key("look") {
+                    let g = super::super::grade::of_entry(e).map_err(|m| fault("look", m, "Use one of these names, or none."))?;
+                    list.iter_mut().for_each(|(_, m)| m.set_grade(Some(&g)));
+                }
+                list
             }
             _ => return Err(fault("", "This kind of entry cannot be made here.", "")),
         };

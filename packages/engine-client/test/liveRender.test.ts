@@ -36,6 +36,8 @@ class PretendCard {
 /** Opens scenes; pictures are made by hand. */
 const opens = (w: PretendCard, m: CardRequest) => {
   if (m.type === "open") w.say({ type: "open", card: "maker model" });
+  if (m.type === "control" && m.what === "cancel")
+    w.say({ type: "failed", id: m.id, reason: "cancelled", message: "cancelled" });
 };
 
 function setup(script: (w: PretendCard, m: CardRequest) => void = opens, processor?: typeof render3d) {
@@ -78,7 +80,7 @@ function setup(script: (w: PretendCard, m: CardRequest) => void = opens, process
     const card = cards.at(-1);
     const id = pictures().at(-1)?.id ?? 0;
     const image = bitmap();
-    if (done) card?.say({ type: "picture", id, samples, blob: new Blob([]), image });
+    if (done) card?.say({ type: "picture", id, samples, blob: new Blob([]), image, light: null });
     else card?.say({ type: "preview", id, samples, image });
     await vi.advanceTimersByTimeAsync(0);
     return image;
@@ -147,6 +149,48 @@ describe("LiveRender", () => {
     expect(s.asked("open")).toHaveLength(1);
     await s.refine(4);
     expect(s.shown.map((p) => p.turn)).toEqual([4]);
+  });
+
+  it("changes colours without tracing again, also while they are only tried", async () => {
+    const s = setup();
+    s.look({ grade: '{"contrast":5}' });
+    s.live.want(true);
+    await rest();
+    expect(s.pictures()[0]).toMatchObject({ spec: { grade: '{"contrast":5}' }, keep: true });
+    await s.refine(64, true);
+    const card = s.cards[0];
+    const grades = () => card?.seen.flatMap((m) => (m.type === "grade" ? [m.grade] : []));
+    // The drawing got another grade: the engine tells, and what is seen stays the same.
+    s.look({ grade: '{"contrast":9}' });
+    expect(grades()).toEqual(['{"contrast":9}']);
+    const image = bitmap();
+    card?.say({ type: "graded", id: s.pictures()[0]?.id ?? 0, image });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.shown.at(-1)).toEqual({ image, turn: 1 });
+    // A slider moves; what the drawing says meanwhile waits.
+    s.live.tryGrade('{"contrast":12}');
+    s.live.tryGrade('{"contrast":12}');
+    s.look({ grade: "" });
+    s.live.tryGrade(null);
+    expect(grades()).toEqual(['{"contrast":9}', '{"contrast":12}', ""]);
+    await rest();
+    expect(s.pictures()).toHaveLength(1);
+    // Its light, for the previews of the looks.
+    const light = s.live.light();
+    const asked = card?.seen.find((m) => m.type === "light");
+    card?.say({
+      type: "light",
+      id: asked?.type === "light" ? asked.id : 0,
+      width: 3,
+      height: 2,
+      light: new ArrayBuffer(48),
+    });
+    expect(await light).toMatchObject({ width: 3, height: 2 });
+    // The next picture begins with the newest.
+    s.live.tryGrade('{"glow":5}');
+    s.look({ turn: 2 });
+    await rest();
+    expect(s.pictures()[1]).toMatchObject({ spec: { grade: '{"glow":5}' } });
   });
 
   it("takes the new scene when the model changed, on the same card", async () => {

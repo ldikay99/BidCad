@@ -15,6 +15,7 @@ sequence of calls.
 | `model3d.follow` | Does so by itself after every change of the plan |
 | `model3d.status` | Tells whether the model is behind the plan, and by how many objects |
 | `render3d` | Makes a picture |
+| `render.grade`, `render.look` | Light and colour of finished pictures (looks of the picture, not of materials) |
 | `model3d.views` | Makes 2D drawings: plans, elevations, sections, axonometric views, sheets |
 
 Commands run with their JSON parameters through every door of the program: the command line
@@ -488,6 +489,68 @@ from, as `like` or as they are: `asphalt.wet`, `asphalt.puddles`, `paving.wet`, 
   that start with `3D-View`. `{"line": [[x, y], [x, y]]}` cuts a section, `"level": "all"` draws every
   storey, and `{"sheet": "House", "scale": 50}` puts the drawings on a layout at 1:50. Drawing a view
   again replaces the old one in its place. These lengths are in drawing units.
+
+### Colour of the pictures
+
+A picture keeps its light, so what a photographer does after taking it happens without rendering
+again: in the 3D view, in finished pictures and in videos. It is kept with the drawing, or with a
+camera or an animation whose pictures should look different, and is one undo step.
+
+- `render.grade {"contrast": 10, "temperature": 8}` sets what it names and leaves the rest.
+  `"add": {"contrast": 5}` adds to what is there. `"words": "warmer, a little more contrast"` (or
+  "más cálido, menos color") does it in words. `"grade": {...}` is a whole one, `"reset": true` removes it.
+- `"target": "Sofa"` is a camera or an animation; without it all pictures that have none of their
+  own change. `"copyTo": "all"`, or names of cameras, gives them the same.
+- `render.look {"look": "warm evening", "amount": 70}` takes a ready-made look of the picture; what `render.grade`
+  sets is added to it. Without a name it lists the looks with what they do.
+- `render3d` takes `grade` and `look` for one picture only, and `"automatic": true` measures exposure
+  and white from the picture; its answer has the grade that came out, to be kept with `render.grade`.
+
+In the document they are `"render": {"grade": {...}, "look": "natural"}`, and the same two fields of a
+camera. A `grade` in a document is a whole one: what it does not name is not done. With nothing set
+a picture is exactly what the renderer makes.
+
+| Adjustment | Range | |
+|---|---|---|
+| `exposure` | -5 to 5 | Brighter or darker, in stops |
+| `contrast` | -100 to 100 | Distance between dark and bright |
+| `highlights` | -100 to 100 | Bright parts; under 0 brings back a view or a sky that is too bright |
+| `shadows` | -100 to 100 | Dark parts; over 0 opens them |
+| `whites` | -100 to 100 | The brightest tones |
+| `blacks` | -100 to 100 | The darkest tones; under 0 makes them deeper |
+| `temperature` | -100 to 100 | Under 0 cooler (blue), over 0 warmer (orange) |
+| `tint` | -100 to 100 | Under 0 greener, over 0 more magenta |
+| `saturation` | -100 to 100 | Strength of all colours; -100 is black and white |
+| `vibrance` | -100 to 100 | Strength of the pale colours; skin and wood stay natural |
+| `shadowsAmount` | 0 to 100 | How much of `shadowsColor` the dark parts take |
+| `lightsAmount` | 0 to 100 | How much of `lightsColor` the bright parts take |
+| `sharpness` | 0 to 100 | Clearer edges and textures |
+| `glow` | 0 to 100 | Light round lamps, windows and signs |
+| `vignette` | -100 to 100 | Darker corners; under 0 brighter ones |
+| `grain` | 0 to 100 | Grain of film |
+| `softness` | 0 to 100 | A soft lens, most in the corners |
+| `shadowsColor`, `lightsColor` | `#rrggbb` | The colours of the two above |
+| `curve` | up to 16 points `[from, to]`, 0 to 1 | From the brightness of the picture to that wanted |
+| `lookAmount` | 0 to 100 | How much of the look; 100 when it is left out |
+
+| Look | |
+|---|---|
+| `natural` | A little more depth and colour; right for nearly everything |
+| `clean architecture` | Pure whites, calm colours, crisp lines |
+| `real estate bright` | Open, light and friendly rooms |
+| `magazine` | Muted colours, warm light, soft dark tones |
+| `nordic calm` | Pale, even and quiet |
+| `warm evening` | Lamplight and the last sun |
+| `golden hour` | Low sun over everything |
+| `blue hour` | Deep blue dusk with warm windows |
+| `neon night` | Signs and lamps that shine in deep darks |
+| `winter` | Cold clear air |
+| `soft film` | Gentle contrast and faded darks |
+| `cinema` | Teal darks against warm light |
+| `vivid` | Strong clear colours |
+| `high contrast` | Deep darks and bright lights |
+| `black and white` | Without colour, full of depth |
+| `warm black and white` | Without colour, on warm paper |
 
 ## Limits
 

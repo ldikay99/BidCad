@@ -1,5 +1,7 @@
 // From light to a picture, on the card: noise removal, white balance, even light, exposure, the curve
-// (`shaders/denoise.wgsl`, `shaders/grade.wgsl`). Only a sample of the pixels goes through the processor.
+// (`shaders/denoise.wgsl`, `shaders/grade.wgsl`). Only a sample of the pixels goes through the processor. What a
+// person does with the finished light (`render.grade`) is done from its kept copy (`finisher.ts`).
+import { Finisher, type FinishModule } from "./finisher.ts";
 import { BufferUse, TextureUse } from "./flags.ts";
 import type { Film, PackedScene, PackedView } from "./tracer.ts";
 import { type Kernels, PIECE_MS, WAITING, type Work } from "./work.ts";
@@ -22,8 +24,9 @@ const DENOISE: Kernels = {
 };
 // biome-ignore format: a table
 const GRADE: Kernels = {
-  name: "grade", which: 6, entries: ["measure", "develop"],
-  uses: [["settings", "uniform"], ["table", RO], ["before", RO], ["guides", RO], ["measured", RW], ["how", RO]],
+  name: "grade", which: 6, entries: ["measure", "develop", "keep"],
+  uses: [["settings", "uniform"], ["table", RO], ["before", RO], ["guides", RO], ["measured", RW], ["how", RO],
+    ["kept", RW]],
 };
 // biome-ignore format: a table
 const REUSE: Kernels = {
@@ -39,18 +42,32 @@ export class Developer<S extends PackedScene> {
   readonly #scene: S;
   #size = "";
   #picture: GPUTexture | null = null;
+  readonly #finisher: Finisher;
+  /** Keeps the light of the film developed last; `null` when it is kept, or none was developed. */
+  #keep: (() => Promise<void>) | null = null;
+  /** The light of the film developed last is in the buffer `before`. */
+  #kept = false;
+  /** Something is being developed: the light and the picture are not to be touched. */
+  #busy = false;
+  #regrading: Promise<unknown> = Promise.resolve();
   /** The card's time for a megapixel, ms, by kernel. */
   readonly #cost = new Map<string, number>();
 
   /** Compile the kernels: they are the same for every scene. */
   static async compile(work: Work): Promise<void> {
-    await Promise.all([work.compile(DENOISE), work.compile(REUSE), work.compile(GRADE, PICTURE_FORMAT)]);
+    await Promise.all([
+      work.compile(DENOISE),
+      work.compile(REUSE),
+      work.compile(GRADE, PICTURE_FORMAT),
+      Finisher.compile(work),
+    ]);
   }
 
   /** `work` must have the kernels (`compile`) and the scene (`CardTracer`). */
-  constructor(work: Work, scene: S) {
+  constructor(work: Work, scene: S, module: FinishModule) {
     this.#work = work;
     this.#scene = scene;
+    this.#finisher = new Finisher(work, module);
     work.buffer("how", GRADE_BYTES, BufferUse.STORAGE);
     work.buffer("lastCamera", CAMERA_BYTES, BufferUse.UNIFORM);
   }
@@ -133,8 +150,68 @@ export class Developer<S extends PackedScene> {
     return all.slice(0, CAMERA_BYTES / 4);
   }
 
-  /** The picture of a film, on the card until the next is developed. */
+  /**
+   * The picture of a film, on the card until the next is developed. `grade`: what is done with its light
+   * (JSON), asked for when the light is there, so that it is the newest.
+   */
   async develop(
+    view: PackedView<S>,
+    film: Film,
+    clean: boolean,
+    change?: (grade: Float32Array) => void,
+    grade: () => string = () => "",
+    seed = 0,
+  ): Promise<GPUTexture> {
+    this.#busy = true;
+    await this.#regrading;
+    this.#kept = false;
+    this.#finisher.forget();
+    try {
+      const picture = await this.#develop(view, film, clean, change);
+      const recipe = this.#finisher.recipe(grade(), seed);
+      if (recipe === null) await this.#plain?.();
+      else {
+        await this.keep();
+        await this.#finisher.finish(this.#work.named("before"), picture, recipe);
+      }
+      return picture;
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  /** Makes the picture of the film developed last without a grade. */
+  #plain: (() => Promise<void>) | null = null;
+
+  /** Keep the light of the film developed last, eight bytes a pixel (`crates/raytrace/src/finish.rs`). */
+  async keep(): Promise<GPUBuffer> {
+    if (!this.#kept) await this.#keep?.();
+    this.#kept = true;
+    return this.#work.named("before");
+  }
+
+  /** Where the light of the picture developed last is; `null`: it was not kept, or the next is on its way. */
+  kept(): { buffer: GPUBuffer; width: number; height: number } | null {
+    if (this.#busy || !this.#kept || this.#picture === null) return null;
+    const { width, height } = this.#picture;
+    return { buffer: this.#work.named("before"), width, height };
+  }
+
+  /** The picture developed last with another grade; `null` when there is none, or the next is on its way. */
+  async regrade(grade: string, seed = 0): Promise<GPUTexture | null> {
+    const picture = this.#picture;
+    if (this.#busy || !this.#kept || picture === null) return null;
+    // A grade that changes nothing goes the same way here: the light is what is left.
+    const recipe = this.#finisher.always(grade, seed);
+    const work = this.#regrading.then(() =>
+      this.#finisher.finish(this.#work.named("before"), picture, recipe),
+    );
+    this.#regrading = work.catch(() => undefined);
+    await work;
+    return picture;
+  }
+
+  async #develop(
     view: PackedView<S>,
     film: Film,
     clean: boolean,
@@ -162,7 +239,7 @@ export class Developer<S extends PackedScene> {
     } else {
       await this.#over(view, film, [{ kernel: "plain", group: there }]);
     }
-    const group = w.group("grade", { ...own, before: b }, picture.createView());
+    const group = w.group("grade", { ...own, before: b, kept: a }, picture.createView());
     const step = Math.max(1, Math.ceil(Math.max(film.width, film.height) / MEASURED));
     const [across, down] = [Math.ceil(film.width / step), Math.ceil(film.height / step)];
     w.write("settings", view.settings(this.#scene, 0, 0, 0, film.width, film.height, step, 0, 0, false, 0));
@@ -171,11 +248,13 @@ export class Developer<S extends PackedScene> {
     const numbers = view.grade(measured, step);
     change?.(numbers);
     w.write("how", numbers);
-    await this.#over(view, film, [{ kernel: "develop", group }]);
+    this.#plain = () => this.#over(view, film, [{ kernel: "develop", group }]);
+    this.#keep = () => this.#over(view, film, [{ kernel: "keep", group }]);
     return picture;
   }
 
   dispose(): void {
+    this.#finisher.dispose();
     this.#picture?.destroy();
     this.#picture = null;
   }

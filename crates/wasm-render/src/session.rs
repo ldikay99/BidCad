@@ -1,5 +1,6 @@
 //! One render in its workers, without anything of the browser.
 
+use bidcad_doc::Grade3d;
 use bidcad_raytrace::{
     Conductor, Developer, Error, Exposure, Options, Part, Renderer, Round, Source, Task, exterior_camera, interior_camera, scene_from_bytes,
 };
@@ -188,6 +189,17 @@ impl Picture {
 
     pub fn progress(&self) -> f32 {
         self.conductor.progress()
+    }
+
+    /// Its light, to be made into pictures with any grade (`Darkroom`): width, height, eight bytes a pixel.
+    pub fn kept(&self, denoise: bool) -> (u32, u32, Vec<u8>) {
+        let l = self.conductor.light(denoise);
+        (l.width, l.height, l.bytes())
+    }
+
+    /// What is done with the light of the pictures from now on, as JSON.
+    pub fn set_grade(&mut self, json: &str) {
+        self.conductor.set_grade(Grade3d::read(json));
     }
 
     /// The picture so far as width, height and RGBA bytes: at first a small sketch of it.

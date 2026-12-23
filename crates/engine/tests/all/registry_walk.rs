@@ -731,7 +731,7 @@ fn install_host_hooks() {
     });
     file::set_entity_codec(EntityCodec { groups: bidcad_io::entity_groups, entity: bidcad_io::entity_from_groups });
     file::set_deliver(|_name, _mime, _bytes| Ok(()));
-    bidcad_engine::cmd::set_render3d(|_, _| Ok(b"picture".to_vec()));
+    bidcad_engine::cmd::set_render3d(|_, what| Ok(bidcad_engine::cmd::Rendered3d { bytes: b"picture".to_vec(), grade: what.grade.clone() }));
 }
 
 /// Runs the walk in an empty directory of its own: commands that save, export or write a script

@@ -201,6 +201,46 @@ fn view3d_a_copy_for_the_picture_leaves_the_shadows() {
     assert!(next.uploaded > 0 && !next.shadows, "{next:?}");
 }
 
+/// While a scene is being made, copies that are missing do not make the view draw again and again: that took
+/// the time for making it. When it is complete they follow, and all of them.
+#[test]
+fn view3d_missing_copies_wait_for_the_scene() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    thread_local!(static TIME: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) });
+    fn clock() -> f64 {
+        TIME.set(TIME.get() + 5.0);
+        TIME.get()
+    }
+    let picture = gpu.target(300, 200);
+    // Forty meshes (the same one again would be kept once), and time for the copies of one in a frame. Some
+    // frames follow the first one in any case, as the pipelines are made.
+    let mut scene = balls(20);
+    scene.meshes = (0..40).map(|_| Arc::new(ball())).collect();
+    (0u32..).zip(&mut scene.nodes).for_each(|(i, n)| n.mesh = i % 40);
+    let mut view = view_of(scene, 300.0, 200.0);
+    view.clock = clock;
+    view.pace(true, 0.0);
+    let mut frames = 0;
+    while view.needs_redraw() {
+        view.draw_to(&picture.of(&gpu, 1));
+        frames += 1;
+        assert!(frames < 20, "it draws on and on");
+    }
+    assert!(view.unmade > 0, "all copies were made at once: this says nothing");
+    view.pace(false, 0.0);
+    assert!(view.needs_redraw(), "the last copies would never come");
+    while view.needs_redraw() {
+        view.draw_to(&picture.of(&gpu, 1));
+        frames += 1;
+        assert!(frames < 100, "it draws on and on");
+    }
+    assert_eq!(view.unmade, 0);
+    assert!(view.meshes.iter().all(|m| m.details.is_some()));
+}
+
 #[test]
 fn view3d_many_small_meshes_share_few_buffers() {
     let Some(gpu) = Offscreen::new() else {

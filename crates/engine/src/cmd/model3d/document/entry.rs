@@ -2,7 +2,7 @@
 //! making it again gives the same object; anything else is kept as a whole definition.
 
 use crate::order::Arrange as _;
-use bidcad_doc::{Category3d, Drawing, Handle, Level3d, Model3d, OpeningKind, RoofKind, Shape3d, WallSide};
+use bidcad_doc::{Category3d, Drawing, GRADE_INFO, Handle, Level3d, Model3d, OpeningKind, RoofKind, Shape3d, WallSide};
 use bidcad_geom::{PolyVertex, Vec2, Vec3};
 use serde_json::{Map, Value, json};
 
@@ -21,7 +21,7 @@ pub const AROUND: &str = "around";
 pub const AREA: &str = "area";
 /// The space left to that table, in metres, when it was given.
 pub const GAP: &str = "aroundGap";
-const OWN: [&str; 7] = [ID, OF, AROUND, GAP, AREA, super::super::from_plan::FROM, "distance"];
+const OWN: [&str; 8] = [ID, OF, AROUND, GAP, AREA, super::super::from_plan::FROM, "distance", GRADE_INFO];
 
 pub fn reserved(key: &str) -> bool {
     OWN.contains(&key)
@@ -483,6 +483,9 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
             if d.scene3d.camera.eq_ignore_ascii_case(&h.hex()) {
                 put("active", json!(true));
             }
+            if let Some(g) = m.grade() {
+                put("grade", json!(g));
+            }
             own_height = false;
         }
         _ => return None,
@@ -658,7 +661,7 @@ pub fn color_json(c: bidcad_color::Color) -> Value {
 
 /// What an object is, apart from how its definition is laid out: texts, and numbers in the world.
 fn signature(m: &Model3d) -> (String, Vec<f64>) {
-    let info: Vec<_> = m.info.iter().filter(|(k, _)| !reserved(k)).collect();
+    let info: Vec<_> = m.info.iter().filter(|(k, _)| !reserved(k) || *k == GRADE_INFO).collect();
     let mut words = format!("{}|{:?}|{}|{}|{:?}|{info:?}", m.shape.type_name(), m.category, m.name, m.material.to_ascii_lowercase(), m.parts);
     let mut n: Vec<f64> = Vec::new();
     let path = |vs: &[PolyVertex], n: &mut Vec<f64>| {

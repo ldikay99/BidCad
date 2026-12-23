@@ -1,7 +1,7 @@
 // Realistic renders: the engine sends the scene once and one worker makes it ready for all; a pool of workers
 // traces it in small tasks, and one more says which and gathers them into the picture. The page and the engine
 // stay free; everything ends with the render.
-import type { ExtMethod } from "@bidcad/protocol";
+import type { ExtMethod, Scene3dParams } from "@bidcad/protocol";
 import type { EngineClient } from "./client.ts";
 import { EngineError } from "./errors.ts";
 import { learn, loading, newWorker, work } from "./renderSpeed.ts";
@@ -10,7 +10,7 @@ import { learn, loading, newWorker, work } from "./renderSpeed.ts";
 export type RenderWorkerRequest =
   | { type: "load"; module?: WebAssembly.Module; wasmUrl?: string }
   | { type: "prepare"; scene: ArrayBuffer; options: TraceOptions; shared: boolean }
-  | { type: "open"; picture: boolean; scene: ArrayBufferLike; options: TraceOptions }
+  | { type: "open"; picture: boolean; scene: ArrayBufferLike; options: TraceOptions; grade?: string }
   | { type: "remember"; light: ArrayBuffer }
   /** Nothing is traced any more: the scene can go. */
   | { type: "forget" }
@@ -22,7 +22,9 @@ export type RenderWorkerRequest =
   | { type: "next"; last: boolean }
   /** `samples`: those every pixel has by now, of so many. */
   | { type: "preview"; side: number; samples: number; of: number }
-  | { type: "finish"; denoise: boolean }
+  /** Another grade (JSON) from now on. */
+  | { type: "grade"; grade: string }
+  | { type: "finish"; denoise: boolean; light: boolean }
   | { type: "measure"; ms: number }
   /** A small picture of one material, no scene needed. */
   | { type: "material"; id: number; material: string; shape: string; side: number; time: number };
@@ -47,7 +49,7 @@ export type RenderWorkerMessage =
   | { type: "brought"; id: number; task: ArrayBuffer }
   | { type: "part"; id: number; part: ArrayBuffer }
   | { type: "preview"; samples: number; image: ImageBitmap | null }
-  | { type: "finish"; blob: Blob; image: ImageBitmap | null }
+  | { type: "finish"; blob: Blob; image: ImageBitmap | null; light: ArrayBuffer | null }
   | { type: "speed"; paths: number; ms: number }
   | { type: "material"; id: number; image: ImageBitmap | null }
   | { type: "crash"; message: string };
@@ -73,6 +75,8 @@ export interface TraceOptions {
 export interface Render3dOptions {
   /** A camera of the drawing, by name or handle. Default: what the 3D view shows (its active camera in 2D). */
   camera?: string;
+  /** Without a camera: the view of an earlier picture (`Render3dResult.view`) instead of that of now. */
+  view?: readonly number[];
   /** Pixels (default: the drawing's render settings). Give one and the other follows the drawing's shape. */
   width?: number;
   height?: number;
@@ -86,6 +90,10 @@ export interface Render3dOptions {
   fixedExposure?: boolean;
   /** The same number gives the same picture, bit for bit (default 1). */
   seed?: number;
+  /** What is done with the finished light, as JSON (default: what the camera or the drawing has, `render.grade`). */
+  grade?: string;
+  /** Hand over the light of the picture as well, so that its colour can change later (`Darkroom`). */
+  light?: boolean;
   /** Workers that trace (default `defaultRenderWorkers()`). */
   workers?: number;
   /** Longest side of the previews, pixels (default 1600; 0: none). */
@@ -149,6 +157,25 @@ export interface Render3dResult {
   elapsedMs: number;
   /** The camera's name (empty: the view's own). */
   camera: string;
+  /** The view it was made from when that is no camera of the drawing; for `Render3dOptions.view`. */
+  view: readonly number[] | null;
+  /** What was done with its light, as JSON (empty: nothing). */
+  grade: string;
+  /** Its light, when it was asked for: eight bytes a pixel. */
+  light: ArrayBuffer | null;
+}
+
+/** What `view3d.scene` is asked for a picture. */
+export function sceneQuery(o: Render3dOptions): Scene3dParams {
+  const { camera, view, width, height } = o;
+  return {
+    hidden: o.hidden ?? true,
+    ...(camera !== undefined && camera !== "" ? { camera } : view !== undefined ? { view: [...view] } : {}),
+    // A vertical picture takes the middle of the view.
+    ...(width !== undefined && height !== undefined && width > 0 && height > 0
+      ? { shape: width / height }
+      : {}),
+  };
 }
 
 export type Render3dErrorCode =
@@ -251,6 +278,12 @@ export function renderSize(
   return { width, height };
 }
 
+/** A picture that the processor makes. */
+export interface ProcessorJob extends RenderJob {
+  /** What is done with the light from now on, as JSON: the picture on its way goes on. */
+  setGrade(grade: string): void;
+}
+
 interface Task extends RoundTask {
   id: number;
   /** Its place in the round. */
@@ -271,13 +304,13 @@ interface Tracer {
 let compiled: { url: string; module: WebAssembly.Module | undefined } | null = null;
 
 /** Start a realistic render of the 3D model. */
-export function render3d(engine: RenderSource, options: Render3dOptions = {}): RenderJob {
+export function render3d(engine: RenderSource, options: Render3dOptions = {}): ProcessorJob {
   return new Job(engine, options);
 }
 
-class Job implements RenderJob {
+class Job implements ProcessorJob {
   readonly result: Promise<Render3dResult>;
-  readonly #options: Render3dOptions;
+  #options: Render3dOptions;
   readonly #progressListeners = new Set<(p: Render3dProgress) => void>();
   readonly #previewListeners = new Set<(p: Render3dPreview) => void>();
   #resolve: (r: Render3dResult) => void = () => undefined;
@@ -289,6 +322,8 @@ class Job implements RenderJob {
   #module: WebAssembly.Module | undefined;
   #triangles = 0;
   #camera = "";
+  #view: readonly number[] | null = null;
+  #grade = "";
   #trace: TraceOptions = { width: 0, height: 0, samples: 0, seed: 1, fixedExposure: false, denoise: true };
   #builder: Worker | null = null;
   #tracers = new Set<Tracer>();
@@ -397,6 +432,15 @@ class Job implements RenderJob {
     this.#halt();
   }
 
+  setGrade(grade: string): void {
+    this.#options = { ...this.#options, grade };
+    this.#grade = grade;
+    const message: RenderWorkerRequest = { type: "grade", grade };
+    if (!this.#over && this.#filmReady) this.#film?.postMessage(message);
+    // The next preview shows it, whether there are more samples or not.
+    this.#previewed.samples = -1;
+  }
+
   cancel(): void {
     this.#end("cancelled", new Render3dError("cancelled", "The render was cancelled."));
   }
@@ -408,14 +452,7 @@ class Job implements RenderJob {
   async #prepare(engine: RenderSource): Promise<void> {
     const o = this.#options;
     const method: ExtMethod = "view3d.scene";
-    const reply = await engine.ext(method, {
-      hidden: o.hidden ?? true,
-      ...(o.camera !== undefined && o.camera !== "" ? { camera: o.camera } : {}),
-      // A vertical picture takes the middle of the view.
-      ...(o.width !== undefined && o.height !== undefined && o.width > 0 && o.height > 0
-        ? { shape: o.width / o.height }
-        : {}),
-    });
+    const reply = await engine.ext(method, sceneQuery(o));
     if (this.#over) return;
     if (!reply.bytes) throw new Render3dError("crashed", "The engine sent no scene.");
     const file = reply.value;
@@ -430,6 +467,8 @@ class Job implements RenderJob {
       denoise: o.denoise ?? true,
     };
     this.#camera = file.camera;
+    this.#view = file.view ?? null;
+    this.#grade = o.grade ?? file.grade;
     this.#triangles = file.triangles;
     const n = o.workers ?? defaultRenderWorkers(reply.bytes.byteLength);
     this.#asked = Math.min(32, Math.max(1, Math.round(n)));
@@ -502,6 +541,7 @@ class Job implements RenderJob {
       picture,
       scene: this.#scene,
       options: this.#trace,
+      ...(picture && this.#options.grade !== undefined ? { grade: this.#grade } : {}),
     };
     worker.postMessage(message);
   }
@@ -547,11 +587,12 @@ class Job implements RenderJob {
         else if (m.type === "preview") this.#showPreview(m);
         else if (m.type === "finish") {
           const { width, height } = this.#trace;
-          const { blob, image } = m;
+          const { blob, image, light } = m;
           const samples = this.#samplesDone;
           const elapsedMs = this.#elapsed();
           learn({ finishing: (performance.now() - this.#finishingAt) / (width * height) });
-          this.#resolve({ blob, image, width, height, samples, elapsedMs, camera: this.#camera });
+          const [camera, view, grade] = [this.#camera, this.#view, this.#grade];
+          this.#resolve({ blob, image, width, height, samples, elapsedMs, camera, view, grade, light });
           this.#end("done");
         }
       },
@@ -763,7 +804,11 @@ class Job implements RenderJob {
   #write(): void {
     for (const t of this.#tracers) t.worker.terminate();
     this.#tracers.clear();
-    const message: RenderWorkerRequest = { type: "finish", denoise: this.#trace.denoise };
+    const message: RenderWorkerRequest = {
+      type: "finish",
+      denoise: this.#trace.denoise,
+      light: this.#options.light === true,
+    };
     this.#film?.postMessage(message);
   }
 

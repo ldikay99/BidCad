@@ -9,5 +9,11 @@
 
 #[cfg(target_arch = "wasm32")]
 mod bindings;
+// The same as in the module of the processor: the page finishes pictures with either.
+#[cfg(target_arch = "wasm32")]
+#[path = "../../wasm-render/src/finishing.rs"]
+mod finishing;
 #[cfg(target_arch = "wasm32")]
 pub use bindings::{CardScene, CardView};
+#[cfg(target_arch = "wasm32")]
+pub use finishing::{FinishPlan, finish_recipe, finish_source};

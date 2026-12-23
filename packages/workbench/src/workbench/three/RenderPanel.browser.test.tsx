@@ -113,6 +113,9 @@ vi.mock("@bidcad/engine-client", async (original) => ({
           samples: options.samples ?? 0,
           elapsedMs: 10,
           camera: "",
+          view: null,
+          grade: "",
+          light: null,
         }),
       fail: (message) => {
         report({ state: "failed" });

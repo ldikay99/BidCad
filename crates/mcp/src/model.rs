@@ -349,7 +349,8 @@ pub fn definitions() -> Vec<Value> {
              interior (the largest roofed room), top (plan view from above; remove the roof or ceilings to see inside) or current; \
              or camera: a camera name, or {\"from\": [x,y,z], \"to\": [x,y,z], \"fov\": degrees} in drawing units. With neither, \
              the drawing's active camera. Default 960 x 540 with 48 samples (seconds to minutes); raise them for a final \
-             picture. To save a picture to a file, use execute with command render3d and {\"view\": \"exterior\", \"path\": \"a.png\"}. \
+             picture. grade, look and automatic change this picture only; to keep them in the drawing use execute with \
+             render.grade or render.look. To save a picture to a file, use execute with command render3d and {\"view\": \"exterior\", \"path\": \"a.png\"}. \
              Examples: {\"view\": \"exterior\"}; {\"camera\": {\"from\": [0, -6000, 2000], \"to\": [2500, 2000, 1000]}, \"samples\": 24}.",
             object(
                 json!({
@@ -363,6 +364,9 @@ pub fn definitions() -> Vec<Value> {
                     "width": {"type": "integer", "minimum": 16, "maximum": IMAGE_SIDE},
                     "height": {"type": "integer", "minimum": 16, "maximum": IMAGE_SIDE},
                     "samples": {"type": "integer", "minimum": 1, "maximum": 4096},
+                    "grade": {"type": ["string", "object"], "description": "Light and colour of the finished picture over those of the drawing: words (\"warmer, a little more contrast\") or numbers ({\"contrast\": 10, \"temperature\": 8})."},
+                    "look": {"type": "string", "description": "A ready-made look of the picture, not of a material: natural, real estate bright, warm evening, blue hour... (render.look lists them), or none."},
+                    "automatic": flag("Measure exposure and white from the picture."),
                     "time": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds: water, rain and signs that move are where they are then."}
                 }),
                 &[],
@@ -938,6 +942,10 @@ fn picture(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
     let text = match render::take_report() {
         Some(r) => format!("Camera \"{}\", {size}, {} samples, {:.1} s.", r.camera, r.samples, r.seconds),
         None => format!("Picture of {size}."),
+    };
+    let text = match data.get("grade") {
+        Some(g) => format!("{text} Grade: {g}."),
+        None => text,
     };
     Ok(json!({"content": [{"type": "image", "data": png, "mimeType": "image/png"}, {"type": "text", "text": text}]}))
 }

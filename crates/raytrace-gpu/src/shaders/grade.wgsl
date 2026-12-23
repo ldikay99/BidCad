@@ -7,7 +7,10 @@
 @group(0) @binding(4) var<storage, read_write> sample: array<vec4f>;
 /// Eight rows of numbers, then the blurred brightness of the picture: value and weight.
 @group(0) @binding(5) var<storage, read> how: array<vec4f>;
-@group(0) @binding(6) var picture: texture_storage_2d<rgba8unorm, write>;
+/// The light as it is kept (`bidcad_raytrace::finish`): half floats, red and green, blue and how much of
+/// the pixel shows something.
+@group(0) @binding(6) var<storage, read_write> kept: array<vec2u>;
+@group(0) @binding(7) var picture: texture_storage_2d<rgba8unorm, write>;
 
 fn direction(x: vec2f) -> vec3f {
   let r = 2.0 * x / vec2f(S.image.xy) - 1.0;
@@ -92,11 +95,7 @@ fn curve(c: vec3f) -> vec3f {
 
 // how[0]: gain of the room's light, exposure | 1: of the light outside | 2: middle, of the view taken,
 // even light, windows known | 3: size of the grid | 4: pixels a cell, range, steps
-@compute @workgroup_size(8, 8)
-fn develop(@builtin(global_invocation_id) id: vec3u) {
-  let p = vec2u(id.x, id.y + S.region.y);
-  if (any(p >= S.image.xy)) { return; }
-  let i = p.y * S.image.x + p.x;
+fn exposed(p: vec2u, i: u32) -> vec3f {
   var c = max(light[i].xyz, vec3f(0.0));
   let known = how[2].w > 0.5;
   let base = overall(p, log(max(lum(c), 1e-12)) - how[2].x);
@@ -109,5 +108,25 @@ fn develop(@builtin(global_invocation_id) id: vec3u) {
     let over = 0.55 * more * more / (more + 0.4);
     c *= exp(-select(over, how[2].y * part + over * (1.0 - part), known));
   }
-  textureStore(picture, p, vec4f(curve(c * how[0].w), 1.0));
+  return c * how[0].w;
+}
+
+/// The picture.
+@compute @workgroup_size(8, 8)
+fn develop(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2u(id.x, id.y + S.region.y);
+  if (any(p >= S.image.xy)) { return; }
+  textureStore(picture, p, vec4f(curve(exposed(p, p.y * S.image.x + p.x)), 1.0));
+}
+
+/// Its light, to be finished later and again (`finish.wgsl`).
+@compute @workgroup_size(8, 8)
+fn keep(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2u(id.x, id.y + S.region.y);
+  if (any(p >= S.image.xy)) { return; }
+  let i = p.y * S.image.x + p.x;
+  let c = exposed(p, i);
+  let clean = select(vec3f(0.0), min(c, vec3f(4096.0)), c > vec3f(0.0));
+  let shows = clamp((1.0 - unpack_guide(guides[i]).depth * 1e-4) * 1.1, 0.0, 1.0);
+  kept[i] = vec2u(pack2x16float(clean.xy), pack2x16float(vec2f(clean.z, shows)));
 }

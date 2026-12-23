@@ -190,6 +190,8 @@ const ALIASES: Readonly<Record<string, IconName>> = {
   import3d: "import-3d",
   export3d: "export-3d",
   render3d: "render",
+  "render-grade": "picture-colour",
+  "render-look": "picture-colour",
   "model3d-fromplan": "from-plan",
   "model3d-views": "view-2d",
   "model3d-tour-rooms": "tour",

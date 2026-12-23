@@ -38,4 +38,9 @@ scene: number,
 /**
  * Of the canvas or its half, device pixels.
  */
-width: number, height: number, };
+width: number, height: number, 
+/**
+ * What is done with the light of pictures of the view (`render.grade`), as JSON; empty: nothing. It
+ * changes neither `turn` nor `scene`: the light of a picture stays right.
+ */
+grade: string, };

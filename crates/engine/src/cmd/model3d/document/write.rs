@@ -134,6 +134,9 @@ fn settings(sc: &Scene3d, u: &Unit, index: &Index, doc: &mut Map<String, Value>)
             render.insert(k.into(), json!(v));
         }
     }
+    if !sc.grade.is_plain() {
+        render.insert("grade".into(), json!(sc.grade));
+    }
     for (k, o) in [("site", site), ("render", render)] {
         if !o.is_empty() {
             doc.insert(k.into(), Value::Object(o));

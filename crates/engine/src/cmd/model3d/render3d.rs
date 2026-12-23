@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use bidcad_doc::{Drawing, EntityKind, Handle, Shape3d};
+use bidcad_doc::{Drawing, EntityKind, Grade3d, Handle, Shape3d};
 use bidcad_geom::Vec3;
 use bidcad_scene::SceneCamera;
 use bidcad_scene::tour::Light;
@@ -44,12 +44,25 @@ pub struct Render3d {
     pub height: u32,
     /// Light paths per pixel.
     pub samples: u32,
+    /// What is done with its light, its look included.
+    pub grade: Grade3d,
+    /// Measure exposure and white from the picture first; the rest of the grade is added to that.
+    pub automatic: bool,
     /// The moment, seconds: water, rain and signs that move are where they are then.
     pub time: f64,
 }
 
-/// Make a picture of a drawing: the bytes of a PNG file.
-pub type Render3dHook = fn(&Drawing, &Render3d) -> std::result::Result<Vec<u8>, String>;
+/// A picture made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rendered3d {
+    /// The bytes of a PNG file.
+    pub bytes: Vec<u8>,
+    /// The grade it has: another than asked for when it was measured.
+    pub grade: Grade3d,
+}
+
+/// Make a picture of a drawing.
+pub type Render3dHook = fn(&Drawing, &Render3d) -> std::result::Result<Rendered3d, String>;
 
 static RENDER: OnceLock<Render3dHook> = OnceLock::new();
 
@@ -148,6 +161,26 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
     })
 }
 
+/// What the picture is graded with: `grade` and `look` over that of its camera or of the drawing.
+fn grade(s: &Session, p: &Value, shot: &Shot) -> Result<Grade3d> {
+    let d = s.doc()?;
+    let tour = p.get("camera").filter(|c| c.get("tour").is_some()).map(|c| super::tour::handle_of(CMD, s, c)).transpose()?;
+    let with = match shot {
+        Shot::Camera(c) if c.handle.0 != 0 => Some(c.handle),
+        Shot::Active => u64::from_str_radix(d.scene3d.camera.trim(), 16).ok().map(Handle),
+        _ => tour,
+    };
+    let mut g = bidcad_scene::picture_looks::grade_for(d, with);
+    if let Some(v) = p.get("grade").filter(|v| !v.is_null()) {
+        g = super::grade::from_fields(CMD, &g, v)?;
+    }
+    if let Some(l) = p.get("look").filter(|v| !v.is_null()) {
+        g.look = super::grade::look_checked(CMD, l.as_str().ok_or_else(|| bad(CMD, "`look` must be the name of a look"))?)?;
+        g.look_amount = 100.0;
+    }
+    Ok(g)
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let set = &s.doc()?.scene3d;
     let (w0, h0, n0) = (u64::from(set.width), u64::from(set.height), u64::from(set.samples));
@@ -183,7 +216,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "`time` must be from 0 to 86400 seconds"));
     }
     let small = |v: u64| u32::try_from(v).unwrap_or(1);
-    let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples), time };
+    let grade = grade(s, p, &shot)?;
+    let automatic = super::flag(CMD, p, "automatic", false)?;
+    let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples), time, grade, automatic };
     let Some(render) = RENDER.get() else {
         return Err(refused(
             CMD,
@@ -200,12 +235,15 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         // The sun of that moment of the tour.
         light.put(&mut d.to_mut().scene3d);
     }
-    let bytes = render(&d, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
+    let Rendered3d { bytes, grade } = render(&d, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
     let mut o = Map::new();
     o.insert("format".into(), json!("png"));
     o.insert("width".into(), json!(width));
     o.insert("height".into(), json!(height));
     o.insert("bytes".into(), json!(bytes.len()));
+    if !grade.is_plain() {
+        o.insert("grade".into(), json!(grade));
+    }
     let message = match path {
         Some(f) => {
             exchange::write_file(CMD, f, &bytes)?;
@@ -238,7 +276,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Render Picture", run)
             .menu(&["3D", "Render Picture"])
             .params(
-                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | {tour: name, time: seconds} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), time? (seconds, for water, rain and signs that move; default: that of the tour, or 0), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, path? | data, message}",
+                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | {tour: name, time: seconds} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), time? (seconds, for water, rain and signs that move; default: that of the tour, or 0), grade?: {contrast: 10, ...} | \"warmer, more contrast\", look?: name|none, automatic? (measure exposure and white), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, grade?, path? | data, message}",
             )
             .noundo()
             .interactive(|_| guide::run(&RENDER3D)),

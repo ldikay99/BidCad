@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use bidcad_doc::{
-    Blend3d, Category3d, Handle, LAYER_KINDS, Layer3d, LayerMask3d, LayerSpace3d, LightKind, MAX_LAYERS, MaskBy3d, Material3d, Pattern3d, Scene3d,
+    Blend3d, Category3d, Grade3d, Handle, LAYER_KINDS, Layer3d, LayerMask3d, LayerSpace3d, LightKind, MAX_LAYERS, MaskBy3d, Material3d, Pattern3d,
+    Scene3d,
 };
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
@@ -202,6 +203,7 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
     w.f64s(&[t.sun_azimuth, t.sun_altitude, t.sun_strength, t.sky_strength, t.north, t.ground_level, t.exposure]);
     w.text(&t.ground_material);
     w.text(&t.camera);
+    w.text(&t.grade.text());
     [t.width, t.height, t.samples].into_iter().for_each(|v| w.u32(v));
     w.f64s(&[s.time]);
     if let Some((a, b)) = s.bounds {
@@ -364,6 +366,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         ground_material: r.text()?,
         exposure,
         camera: r.text()?,
+        grade: Grade3d::read(&r.text()?),
         width: r.u32()?,
         height: r.u32()?,
         samples: r.u32()?,

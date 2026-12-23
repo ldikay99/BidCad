@@ -51,6 +51,8 @@ export interface VideoOptions {
   file?: FileSystemFileHandle | null;
   /** Realistic: per pixel, what makes them, and the card's scene kept for later. */
   samples?: number;
+  /** What is done with the light of every image, as JSON (default: what the animation or the drawing has). */
+  grade?: string;
   device?: "auto" | "card" | "processor";
   keep?: CardShelf;
   card?: CardStageOptions;
@@ -185,6 +187,7 @@ class Tracer {
   readonly #poses: Float64Array;
   #stage: CardStage | null = null;
   #samples = 64;
+  #grade = "";
   #tasks = new Map<number, CardTask<VideoFrame>>();
   #job: RenderJob | null = null;
   #closed = false;
@@ -228,6 +231,7 @@ class Tracer {
     });
     if (!reply.bytes) throw new VideoError("crashed", "The engine sent no scene.");
     this.#samples = Math.max(1, Math.round(this.#o.samples ?? reply.value.samples));
+    this.#grade = this.#o.grade ?? reply.value.grade;
     return reply.bytes;
   }
 
@@ -274,7 +278,14 @@ class Tracer {
       const { fps, size } = this.#p;
       const at = Math.round((i * 1e6) / fps);
       const camera = poseAt(this.#poses, i, this.#light.stops);
-      const spec = { camera, ...size, samples: this.#samples, seed: i + 1, time: i / fps };
+      const spec = {
+        camera,
+        ...size,
+        samples: this.#samples,
+        seed: i + 1,
+        time: i / fps,
+        grade: this.#grade,
+      };
       const task = stage.frame(spec, at, Math.round(((i + 1) * 1e6) / fps) - at);
       this.#tasks.set(i, task);
       return task;
@@ -313,6 +324,7 @@ class Tracer {
       ...this.#p.size,
       samples: this.#samples,
       seed: i + 1,
+      grade: this.#grade,
       previewSize: 1,
     });
     this.#job = job;

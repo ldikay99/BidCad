@@ -431,7 +431,10 @@ fn view3d_sections_hides_and_refuses_nonsense() {
         (ExtRequest::View3dHide(p::Hidden3d { handles: vec!["zz".into()], ..p::Hidden3d::default() }), ErrorCode::BadParams),
         (ExtRequest::View3dOptions(p::View3dOptions { edge_width: f32::INFINITY, ..options }), ErrorCode::BadParams),
         (ExtRequest::View3dOrbit(p::Orbit3dParams { right: f64::INFINITY, up: 0.0 }), ErrorCode::Protocol),
-        (ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false, shape: None, moment: None }), ErrorCode::BadParams),
+        (
+            ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false, shape: None, moment: None, view: None }),
+            ErrorCode::BadParams,
+        ),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!([1]) }), ErrorCode::BadParams),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!({"format": "dance"}) }), ErrorCode::BadParams),
     ] {
@@ -473,8 +476,10 @@ fn view3d_sends_the_scene_with_the_view_as_its_camera() {
     assert!((c.transform.m[0][3] - eye.x).abs() < 1e-9 && (c.transform.m[2][3] - eye.z).abs() < 1e-9);
     let hidden = p::Hidden3d { categories: vec!["generic".into(), "structure".into()], ..p::Hidden3d::default() };
     status(&mut f, ExtRequest::View3dHide(hidden));
-    let less =
-        f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true, shape: None, moment: None }), None).bytes.unwrap();
+    let less = f
+        .handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true, shape: None, moment: None, view: None }), None)
+        .bytes
+        .unwrap();
     assert!(less.len() < bytes.len());
 }
 
@@ -910,6 +915,32 @@ fn a_vertical_picture_is_the_middle_of_the_view() {
     }
     for broken in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(seen(Some(broken)), (across, wide));
+    }
+}
+
+#[test]
+fn a_picture_can_be_made_again_from_the_same_view() {
+    let (mut f, _) = facade();
+    f.frame(2000.0);
+    let ask = |f: &mut Facade, view: Option<Vec<f64>>, shape: Option<f64>| {
+        let q = p::Scene3dParams { view, shape, ..Default::default() };
+        f.view3d.scene_for_render(&f.session, &q)
+    };
+    let (first, bytes) = ask(&mut f, None, Some(0.5)).unwrap();
+    let view = first.view.clone().unwrap();
+    // Somebody looks elsewhere meanwhile.
+    exec(&mut f, "view3d", json!({"direction": "top"}));
+    f.frame(9000.0);
+    assert_ne!(ask(&mut f, None, Some(0.5)).unwrap().1, bytes);
+    let (again, same) = ask(&mut f, Some(view.clone()), Some(0.5)).unwrap();
+    assert_eq!((again.view, same == bytes), (first.view, true));
+    let broken = |i: usize, x: f64| {
+        let mut v = view.clone();
+        v[i] = x;
+        v
+    };
+    for v in [vec![], vec![0.0; 19], vec![1.0; 20], broken(0, 9.0), broken(3, f64::NAN), broken(3, 1e300), broken(16, 7.0), broken(18, 0.0)] {
+        assert!(ask(&mut f, Some(v), None).is_err());
     }
 }
 

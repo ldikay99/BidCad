@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use bidcad_engine::cmd::{Render3d, Shot, set_render3d};
+use bidcad_engine::cmd::{Render3d, Rendered3d, Shot, set_render3d};
 use bidcad_engine::doc::Drawing;
 
 /// What one picture may cost.
@@ -157,12 +157,13 @@ fn check(what: &Render3d, l: &RenderLimits) -> Result<(), String> {
 }
 
 /// The hook of `render3d`.
-fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
+fn render(d: &Drawing, what: &Render3d) -> Result<Rendered3d, String> {
     let limits = limits();
     check(what, &limits)?;
     let start = Instant::now();
     let watch = WATCH.with(|c| c.borrow().clone());
     let mut scene = bidcad_scene::build(d, &bidcad_scene::BuildOptions::default());
+    scene.settings.grade.clone_from(&what.grade);
     scene.time = what.time;
     if scene.nodes.is_empty() {
         return Err("There is nothing to see: no visible 3D object could be built.".into());
@@ -200,7 +201,17 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
         }
         true
     };
-    let image = bidcad_raytrace::render(Arc::new(scene), options, &progress).map_err(|e| match e {
+    let mut grade = what.grade.clone();
+    let made = if what.automatic {
+        bidcad_raytrace::render_light(Arc::new(scene), options, &progress).map(|light| {
+            let mut room = bidcad_raytrace::Darkroom::new(light);
+            grade = room.corrected(&grade);
+            bidcad_raytrace::Image { width: what.width, height: what.height, rgba: room.picture(&grade, 0) }
+        })
+    } else {
+        bidcad_raytrace::render(Arc::new(scene), options, &progress)
+    };
+    let image = made.map_err(|e| match e {
         bidcad_raytrace::Error::Cancelled if cancelled() => "The render was cancelled.".to_string(),
         bidcad_raytrace::Error::Cancelled => {
             format!("The render was stopped after {} seconds: use fewer samples or a smaller picture.", start.elapsed().as_secs())
@@ -219,7 +230,7 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
             seconds: start.elapsed().as_secs_f64(),
         });
     });
-    Ok(png)
+    Ok(Rendered3d { bytes: png, grade })
 }
 
 #[cfg(test)]
@@ -229,7 +240,9 @@ mod tests {
     #[test]
     fn requests_above_the_limits_are_refused_with_what_is_allowed() {
         let l = RenderLimits::server();
-        let ask = |width, height, samples| check(&Render3d { shot: Shot::Active, width, height, samples, time: 0.0 }, &l);
+        let ask = |width, height, samples| {
+            check(&Render3d { shot: Shot::Active, width, height, samples, time: 0.0, grade: Default::default(), automatic: false }, &l)
+        };
         assert_eq!(ask(960, 540, 64), Ok(()));
         assert!(ask(4000, 100, 1).unwrap_err().contains("2048"));
         assert!(ask(2048, 2048, 1).unwrap_err().contains("2.1 million"));

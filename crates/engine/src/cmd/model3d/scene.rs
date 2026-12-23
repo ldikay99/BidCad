@@ -1,7 +1,7 @@
 //! Sun, sky, picture settings and building levels.
 
 use crate::order::Arrange as _;
-use bidcad_doc::{Level3d, Scene3d};
+use bidcad_doc::{Grade3d, Level3d, Scene3d};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, num};
@@ -15,7 +15,7 @@ pub fn settings_json(sc: &Scene3d) -> Value {
         "sun": sc.sun, "azimuth": sc.sun_azimuth.to_degrees(), "altitude": sc.sun_altitude.to_degrees(), "sunStrength": sc.sun_strength,
         "skyStrength": sc.sky_strength, "north": sc.north.to_degrees(), "ground": sc.ground, "groundLevel": sc.ground_level,
         "groundMaterial": sc.ground_material, "exposure": sc.exposure, "camera": sc.camera, "width": sc.width, "height": sc.height,
-        "samples": sc.samples, "levels": sc.levels, "currentLevel": sc.current_level,
+        "samples": sc.samples, "grade": sc.grade, "levels": sc.levels, "currentLevel": sc.current_level,
     })
 }
 
@@ -96,6 +96,8 @@ fn run_settings(s: &mut Session, p: &Value) -> Result<Value> {
         "width",
         "height",
         "samples",
+        "grade",
+        "look",
     ];
     if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !known.contains(&k.as_str()))) {
         return Err(bad(cmd, format!("There is no setting `{k}`: use {}.", known.join(", "))));
@@ -132,6 +134,14 @@ fn run_settings(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(refused(cmd, format!("There is no material \"{t}\": model3d.materials lists them.")));
         }
         sc.ground_material = t.trim().to_string();
+    }
+    if let Some(v) = p.get("grade").filter(|v| !v.is_null()) {
+        // A whole one: what is not named is not done.
+        let base = if v.is_string() { sc.grade.clone() } else { Grade3d::default() };
+        sc.grade = super::grade::from_fields(cmd, &base, v)?;
+    }
+    if let Some(t) = str_param(p, "look") {
+        (sc.grade.look, sc.grade.look_amount) = (super::grade::look_checked(cmd, t)?, 100.0);
     }
     if p.get("camera").is_some_and(|v| v.as_str() == Some("")) {
         sc.camera.clear();

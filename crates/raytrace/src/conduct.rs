@@ -9,9 +9,12 @@
 
 use std::ops::Range;
 
+use bidcad_doc::Grade3d;
+
 use crate::Error;
 use crate::denoise::{Noisy, REACH};
 use crate::film::{Film, Tile, TileSamples};
+use crate::finish::Light;
 use crate::flat::{Reader, Writer, words};
 use crate::math::V3;
 use crate::memory::{Memory, Patch, Spot, from_numbers, patches, to_numbers};
@@ -278,6 +281,22 @@ impl Conductor {
 
     /// The picture so far: the sketch until every pixel has a sample of its own.
     pub fn image(&self, denoise: bool) -> Image {
+        let (film, light) = self.colors(denoise);
+        self.developer.picture(film, light)
+    }
+
+    /// Its light, to be made into pictures with any grade.
+    pub fn light(&self, denoise: bool) -> Light {
+        let (film, light) = self.colors(denoise);
+        self.developer.kept(film, light)
+    }
+
+    /// See [`Developer::set_grade`].
+    pub fn set_grade(&mut self, g: Grade3d) {
+        self.developer.set_grade(g);
+    }
+
+    fn colors(&self, denoise: bool) -> (&Film, Vec<V3>) {
         let film = if self.film.samples() == 0 && self.sketch.samples() > 0 { &self.sketch } else { &self.film };
         let light = if !denoise {
             crate::denoise::colors(film)
@@ -286,7 +305,7 @@ impl Conductor {
         } else {
             Noisy::of(film, 0..film.height).cleaned(0..film.height as usize)
         };
-        self.developer.picture(film, light)
+        (film, light)
     }
 }
 

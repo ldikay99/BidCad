@@ -12,6 +12,7 @@ pub mod layer;
 pub mod library;
 pub mod looks;
 pub mod pattern;
+pub mod picture_looks;
 pub mod plan;
 mod plan_symbol;
 pub mod tour;

@@ -25,7 +25,7 @@ impl Rig {
     }
     /// The only problem of a document.
     #[track_caller]
-    fn problem(&mut self, d: Value) -> (String, String) {
+    pub fn problem(&mut self, d: Value) -> (String, String) {
         let v = self.apply(d);
         let p = v["problems"].as_array().unwrap();
         assert_eq!(p.len(), 1, "{v:#}");

@@ -73,11 +73,12 @@ pub(crate) fn for_a_room(light: &[V3], surfaces: &[Option<V3>], outside: &[f32])
     Some((ROOM / LAMPLIGHT) * det::pow(LAMPLIGHT / mean, ADAPT))
 }
 
-pub(crate) fn curve(c: V3, exposure: f32) -> [u8; 4] {
+/// The film: light times `exposure` as a linear colour from 0 to 1.
+pub(crate) fn film(c: V3, exposure: f32) -> V3 {
     let c = c.map(|x| if x.is_finite() { (x * exposure).max(0.0) } else { 0.0 });
     let peak = c.max_part();
     if peak <= 0.0 {
-        return [0, 0, 0, 255];
+        return V3::ZERO;
     }
     let bend = |x: f32| {
         if x <= BEND {
@@ -92,8 +93,11 @@ pub(crate) fn curve(c: V3, exposure: f32) -> [u8; 4] {
     // Over-bright colours lose their colour gradually.
     let over = (peak - top).max(0.0);
     let fade = 1.0 - 1.0 / (1.0 + 0.30 * over);
-    let c = c.lerp(V3::splat(top), fade);
-    let [r, g, b] = <[f32; 3]>::from(c).map(|x| (linear_to_srgb(x) * 255.0 + 0.5) as u8);
+    c.lerp(V3::splat(top), fade)
+}
+
+pub(crate) fn curve(c: V3, exposure: f32) -> [u8; 4] {
+    let [r, g, b] = <[f32; 3]>::from(film(c, exposure)).map(|x| (linear_to_srgb(x) * 255.0 + 0.5) as u8);
     [r, g, b, 255]
 }
 

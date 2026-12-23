@@ -103,6 +103,11 @@ closes the input. Limits of one picture for an agent: 2048 x 1152 pixels in `mod
 and 1024 samples through `render3d`, 10 minutes, half the processor threads. The environment
 variable `BIDCAD_RENDER_THREADS` sets the number of threads.
 
+The colour of a picture changes without rendering it again. `model_render` takes `grade`
+(`"warmer, a little more contrast"` or numbers), `look` and `automatic` for one picture, and says which
+grade it has; `execute` with `render.grade` or `render.look` keeps one in the drawing, for all pictures
+or for one camera. See [Colour of the pictures](3d-model-document.md#colour-of-the-pictures).
+
 A server that offers these tools installs the renderer with its own limits
 (`bidcad_mcp::render::install(RenderLimits::server())`), calls each tool from a blocking task and
 sets the cancel flag of `bidcad_mcp::render::watched` when its client goes away.
@@ -163,6 +168,9 @@ bidcad-cli 3d apply changes.json house.dxf --out house.dxf --report json
 # Pictures and files of a drawing that has 3D objects
 bidcad-cli render house.dxf photo.png --view exterior --size 1920x1080 --samples 256
 bidcad-cli export3d house.dxf house.glb
+
+# With another light and colour: a ready-made look of the picture, words, and exposure and white by themselves
+bidcad-cli render house.dxf room.png --view interior --look "real estate bright" --grade "warmer" --automatic
 ```
 
 `bidcad-cli 3d --help` lists every option. Progress goes to standard error and the report

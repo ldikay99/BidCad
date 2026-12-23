@@ -3,6 +3,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use bidcad_doc::Grade3d;
+use bidcad_scene::picture_looks::whole;
 use bidcad_scene::{Scene, SceneCamera};
 
 use crate::accel::Accel;
@@ -11,6 +13,7 @@ use crate::camera::{Lens, exterior_camera, look_at};
 use crate::conduct::{Conductor, tiles};
 use crate::denoise::Noisy;
 use crate::film::{Film, GUIDE_SAMPLES, MAX_SAMPLES, SUMS, Sample, Tile, TileSamples};
+use crate::finish::{self, Darkroom, Light};
 use crate::flat::{Reader, Source, Writer, words};
 use crate::lights::Outlook;
 use crate::math::V3;
@@ -73,6 +76,8 @@ pub struct Developer {
     indoors: bool,
     /// The windows of the building, for a camera inside.
     windows: Vec<Outlook>,
+    /// What is done with the light of the finished picture.
+    grade: Grade3d,
 }
 
 /// What [`Renderer::write`] begins with.
@@ -101,7 +106,16 @@ impl Developer {
             .into_iter()
             .find_map(|c| Lens::new(&c, w, h, origin).map(|l| (l, c)))
             .ok_or(Error::Camera)?;
-        Ok(Developer { lens, camera, options: options.clone(), exposure, level: 1.0, indoors: false, windows: Vec::new() })
+        Ok(Developer {
+            lens,
+            camera,
+            options: options.clone(),
+            exposure,
+            level: 1.0,
+            indoors: false,
+            windows: Vec::new(),
+            grade: scene.settings.grade.clone(),
+        })
     }
 
     /// The first part of what [`Renderer::write`] wrote.
@@ -319,22 +333,40 @@ impl Developer {
 
     /// Like [`Developer::finish`], choosing whether to denoise: previews may skip it.
     pub fn develop(&self, film: &Film, clean: bool) -> Result<Image, Error> {
+        Ok(self.picture(film, self.clean(film, clean)?))
+    }
+
+    fn clean(&self, film: &Film, clean: bool) -> Result<Vec<V3>, Error> {
         if (film.width, film.height) != (self.options.width, self.options.height) {
             return Err(Error::Tile);
         }
-        let light = if clean { Noisy::of(film, 0..film.height).cleaned(0..film.height as usize) } else { denoise::colors(film) };
-        Ok(self.picture(film, light))
+        Ok(if clean { Noisy::of(film, 0..film.height).cleaned(0..film.height as usize) } else { denoise::colors(film) })
     }
 
     /// The picture of the light of a film of any size.
     pub(crate) fn picture(&self, film: &Film, mut light: Vec<V3>) -> Image {
+        let k = self.expose(film, &mut light);
+        let (width, height) = (film.width, film.height);
+        if !whole(&self.grade).is_plain() {
+            let kept = self.keep(film, &light, k);
+            return Image { width, height, rgba: Darkroom::new(kept).picture(&self.grade, 0) };
+        }
+        let mut rgba = vec![0; light.len() * 4];
+        for (out, c) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&light) {
+            out.copy_from_slice(&tonemap::curve(*c, k));
+        }
+        Image { width, height, rgba }
+    }
+
+    /// Balance the light; the factor that exposes it.
+    fn expose(&self, film: &Film, light: &mut [V3]) -> f32 {
         let settings = balance::Settings {
             white: self.options.white_balance,
             even: self.options.even_light && self.options.exposure == Exposure::Automatic,
             indoors: self.indoors,
         };
         let (surfaces, outside) = (denoise::surfaces(film), self.outside(film));
-        balance::balance(&mut light, &surfaces, &outside, film.width as usize, &settings);
+        balance::balance(light, &surfaces, &outside, film.width as usize, &settings);
         let k = match self.options.exposure {
             Exposure::Fixed => tonemap::FIXED * self.level,
             Exposure::Automatic => {
@@ -342,12 +374,35 @@ impl Developer {
                 let room = self.indoors.then(|| tonemap::for_a_room(&scene, &surfaces, &outside)).flatten();
                 room.unwrap_or_else(|| tonemap::automatic(&scene)) * self.level
             }
-        } * self.exposure;
-        let mut rgba = vec![0; light.len() * 4];
-        for (out, c) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&light) {
-            out.copy_from_slice(&tonemap::curve(*c, k));
-        }
-        Image { width: film.width, height: film.height, rgba }
+        };
+        k * self.exposure
+    }
+
+    fn keep(&self, film: &Film, light: &[V3], k: f32) -> Light {
+        Light::new(film.width, film.height, |i| {
+            let n = f64::from(film.counts.get(i).map_or(1, |c| c[0].max(1)));
+            let far = (film.sums.get(i * SUMS + SUMS - 1).copied().unwrap_or(1e4 * n) / n) as f32;
+            (light.get(i).copied().unwrap_or_default() * k, finish::covered(far))
+        })
+    }
+
+    /// The light of the picture of [`Developer::develop`], to be made into pictures later.
+    pub fn light(&self, film: &Film, clean: bool) -> Result<Light, Error> {
+        Ok(self.kept(film, self.clean(film, clean)?))
+    }
+
+    pub(crate) fn kept(&self, film: &Film, mut light: Vec<V3>) -> Light {
+        let k = self.expose(film, &mut light);
+        self.keep(film, &light, k)
+    }
+
+    /// What is done with the light of the pictures.
+    pub fn grade(&self) -> &Grade3d {
+        &self.grade
+    }
+
+    pub fn set_grade(&mut self, g: Grade3d) {
+        self.grade = g;
     }
 }
 
@@ -457,17 +512,30 @@ fn tent(u: f32) -> f32 {
 /// Render the whole image, on `options.threads` cores where there are threads. `progress` gets
 /// the finished share, 0 to 1, now and then, and stops the render by returning false.
 pub fn render(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Image, Error> {
+    let denoise = options.denoise;
+    here(options, move |o| Ok(trace(scene, o, progress)?.image(denoise)))
+}
+
+/// The light of the picture [`render`] makes: any number of pictures can be made of it
+/// ([`Darkroom`]) without tracing again.
+pub fn render_light(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Light, Error> {
+    let denoise = options.denoise;
+    here(options, move |o| Ok(trace(scene, o, progress)?.light(denoise)))
+}
+
+/// With as many threads as the options say.
+fn here<T: Send>(options: Options, work: impl FnOnce(Options) -> Result<T, Error> + Send) -> Result<T, Error> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let threads = options.threads.clamp(1, 256);
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|_| Error::Threads)?;
-        pool.install(|| render_here(scene, options, progress))
+        pool.install(|| work(options))
     }
     #[cfg(target_arch = "wasm32")]
-    render_here(scene, options, progress)
+    work(options)
 }
 
-fn render_here(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Image, Error> {
+fn trace(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Conductor, Error> {
     if !progress(0.0) {
         return Err(Error::Cancelled);
     }
@@ -479,7 +547,7 @@ fn render_here(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> b
             r.remember(l)?;
         }
         if round.tasks.is_empty() {
-            return Ok(c.image(r.options().denoise));
+            return Ok(c);
         }
         for batch in round.tasks.chunks(64) {
             #[cfg(not(target_arch = "wasm32"))]

@@ -17,6 +17,7 @@ pub(crate) mod exchange3d;
 pub(crate) mod follow;
 mod from_plan;
 mod fronts;
+mod grade;
 pub(crate) mod guide;
 mod layers3d;
 mod lights;
@@ -76,6 +77,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(document::specs());
     v.extend(views::specs());
     v.extend(render3d::specs());
+    v.extend(grade::specs());
     v.extend(query::specs());
     v.extend(schedule::specs());
     v.extend(exchange3d::specs());

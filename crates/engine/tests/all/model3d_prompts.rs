@@ -140,6 +140,8 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("view3d.camera", &["0,-9000", "0,0"], false),
     ("view3d.fromcamera", &[], false),
     ("view3d.tocamera", &["South"], true),
+    ("render.grade", &["warmer, a little more contrast"], true),
+    ("render.look", &["cinema", "60"], true),
     ("3dorbit", &["45", "10"], false),
     ("model3d.views", &["s", "-1000,1500", "6000,1500", "0,9000"], true),
     ("model3d.views", &["elevations", "20000,0"], true),

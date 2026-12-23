@@ -2,6 +2,15 @@
 declare module "#wasm-trace" {
   export default function init(options?: { module_or_path: string | URL }): Promise<unknown>;
   export function kernelSource(which: number, living: boolean): string;
+  export function finishRecipe(grade: string, seed: number, always: boolean): Uint32Array;
+  export class FinishPlan {
+    constructor(width: number, height: number);
+    readonly rows: number;
+    shrink(from: number, to: number, held: number): Uint32Array;
+    maps(needs: number): Uint32Array;
+    finish(from: number, to: number, held: number): Uint32Array;
+    free(): void;
+  }
   export class CardScene {
     constructor(scene: Uint8Array);
     counts(): Uint32Array;

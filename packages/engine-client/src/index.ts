@@ -38,6 +38,8 @@ export {
   type RegisterFontOptions,
   type Reply,
 } from "./client.ts";
+export { Darkroom, type DarkroomOptions } from "./darkroom/darkroom.ts";
+export type { FileFormat, FileOptions } from "./darkroom/messages.ts";
 export {
   type CrashReason,
   EngineCrashed,
@@ -130,6 +132,7 @@ export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } fro
 export { type MaterialPictureRequest, MaterialPictures } from "./materialPicture.ts";
 export {
   defaultRenderWorkers,
+  type ProcessorJob,
   Render3dError,
   type Render3dErrorCode,
   type Render3dOptions,

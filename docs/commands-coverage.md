@@ -12,10 +12,10 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 572 |
-| With an interactive form (prompts) | 437 |
+| Commands in the registry | 574 |
+| With an interactive form (prompts) | 439 |
 | JSON form only | 135 |
-| In a menu | 391 |
+| In a menu | 393 |
 | With a shortcut | 25 |
 | With aliases | 165 |
 | JSON form needs parameters | 318 |
@@ -496,6 +496,8 @@ None.
 | `region` | Region | Draw > Region | no | no | not needed |  |
 | `reinit` | Reinitialize |  | no | no | not needed |  |
 | `rename` | Rename... | Format > Rename... | yes | yes | yes |  |
+| `render.grade` | Colour of the Picture | 3D > Colour of the Picture | yes | no | not needed |  |
+| `render.look` | Look of the Picture | 3D > Look of the Picture | yes | no | not needed |  |
 | `render3d` | Render Picture | 3D > Render Picture | yes | no | yes |  |
 | `revcloud` | Rectangular | Draw > Revision Cloud > Rectangular | yes | yes | yes |  |
 | `revcloud.freehand` | Freehand | Draw > Revision Cloud > Freehand | yes | yes | yes |  |

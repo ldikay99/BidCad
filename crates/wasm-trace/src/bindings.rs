@@ -16,7 +16,7 @@ fn fail(e: impl std::fmt::Display) -> JsError {
 }
 
 /// The source of a kernel: 0 cells, 1 flow, 2 trace, 3 shade, 4 args, 5 denoise, 6 grade,
-/// 7 reuse. `living`: for scenes that are ([`CardScene::living`]).
+/// 7 reuse, 8 finish. `living`: for scenes that are ([`CardScene::living`]).
 #[wasm_bindgen(js_name = kernelSource)]
 pub fn kernel_source(which: u32, living: bool) -> String {
     Kernel::ALL.get(which as usize).map(|k| shader(*k, living)).unwrap_or_default()

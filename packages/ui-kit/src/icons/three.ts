@@ -449,6 +449,13 @@ export const WarningListIcon = defineIcon("WarningListIcon", [
   ["d", 12, 16.5, 1],
 ]);
 
+export const PictureColourIcon = defineIcon("PictureColourIcon", [
+  ["p", "M3.75 6.75h7.500M15.750 6.750h4.500M3.750 12h2.250M10.500 12h9.750M3.750 17.250h9M17.250 17.250h3"],
+  ["c", 13.5, 6.75, 2.25],
+  ["c", 8.25, 12, 2.25],
+  ["d", 15, 17.25, 2.25],
+]);
+
 export const TourIcon = defineIcon("TourIcon", [
   ["p", "M3.75 5.25h8.250v6H3.750zM12 8.250l4.500-2.250v4.500z"],
   ["s", "M7.500 14.250v2.250a2.250 2.250 0 0 0 2.250 2.250h6.750"],

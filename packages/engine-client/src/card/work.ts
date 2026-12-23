@@ -125,13 +125,17 @@ export class Work {
   }
 
   /** What a file of kernels works on; `other` stands in for buffers by name. */
-  group(kernels: string, other: Record<string, GPUBuffer> = {}, picture?: GPUTextureView): GPUBindGroup {
+  group(
+    kernels: string,
+    other: Record<string, GPUBuffer | GPUBufferBinding> = {},
+    picture?: GPUTextureView,
+  ): GPUBindGroup {
     const l = this.#layouts.get(kernels);
     if (!l) throw new Error(`no kernels ${kernels}`);
-    const entries: GPUBindGroupEntry[] = l.uses.map((b, binding) => ({
-      binding,
-      resource: { buffer: other[b] ?? this.named(b) },
-    }));
+    const entries: GPUBindGroupEntry[] = l.uses.map((b, binding) => {
+      const buffer = other[b] ?? this.named(b);
+      return { binding, resource: "buffer" in buffer ? buffer : { buffer } };
+    });
     if (picture) entries.push({ binding: entries.length, resource: picture });
     return this.card.device.createBindGroup({ layout: l.layout, entries });
   }

@@ -29,6 +29,8 @@ export interface CardPicture {
   blob: Blob;
   image: ImageBitmap;
   samples: number;
+  /** Its light, when it was asked for: eight bytes a pixel, for a `Darkroom`. */
+  light: ArrayBuffer | null;
 }
 
 /** A picture being made. */
@@ -52,6 +54,12 @@ export interface CardWatch {
   /** Samples of the first one (default 1), and how many times longer each wait is than the last (default 1). */
   previewFrom?: number;
   previewSlower?: number;
+  /** Hand over the light of the finished picture as well. */
+  light?: boolean;
+  /** Keep the light on the card, for `grade`; there is no file then. */
+  keep?: boolean;
+  /** The picture with the grade asked for last (`grade`); the caller closes it. */
+  onGraded?: (image: ImageBitmap) => void;
 }
 
 interface Waiting {
@@ -70,6 +78,12 @@ export class CardStage {
   #heard = performance.now();
   #timer: ReturnType<typeof setInterval> | null = null;
   #dead: Error | null = null;
+  /** The last picture that may be graded again. */
+  #graded: { id: number; tell: (image: ImageBitmap) => void } | null = null;
+  readonly #lights = new Map<
+    number,
+    (l: { width: number; height: number; light: ArrayBuffer } | null) => void
+  >();
   #live: ((samples: number, ms: number) => void) | null = null;
   #card = "";
   readonly #wasmUrl: string | null;
@@ -148,7 +162,27 @@ export class CardStage {
       previewEveryMs: watch.previewEveryMs ?? 700,
       ...(watch.previewFrom === undefined ? {} : { previewFrom: watch.previewFrom }),
       ...(watch.previewSlower === undefined ? {} : { previewSlower: watch.previewSlower }),
+      ...(watch.light ? { light: true } : {}),
+      ...(watch.keep ? { keep: true } : {}),
     }));
+  }
+
+  /**
+   * Another grade (JSON) for the picture made with `keep` or `light` last, on its way or finished: its
+   * `onGraded` hears of it. Nothing is traced again.
+   */
+  grade(grade: string): void {
+    if (this.#graded !== null) this.#send({ type: "grade", id: this.#graded.id, grade });
+  }
+
+  /** The light of that picture as it is now, for a `Darkroom`; `null` when there is none just now. */
+  light(): Promise<{ width: number; height: number; light: ArrayBuffer } | null> {
+    if (this.#graded === null || this.#dead !== null) return Promise.resolve(null);
+    const id = this.#next++;
+    return new Promise((resolve) => {
+      this.#lights.set(id, resolve);
+      this.#send({ type: "light", id });
+    });
   }
 
   /**
@@ -196,6 +230,7 @@ export class CardStage {
         return;
       }
       this.#waiting.set(id, { resolve: resolve as (r: never) => void, reject, watch });
+      if (watch.onGraded) this.#graded = { id, tell: watch.onGraded };
     });
     result.catch(() => undefined);
     this.#heard = performance.now();
@@ -233,6 +268,18 @@ export class CardStage {
       this.#end(new CardUnavailable(m.message));
       return;
     }
+    if (m.type === "graded") {
+      if (this.#graded?.id === m.id) this.#graded.tell(m.image);
+      else m.image.close();
+      return;
+    }
+    const lit = this.#lights.get(m.id);
+    if (lit !== undefined && (m.type === "light" || m.type === "failed")) {
+      this.#lights.delete(m.id);
+      const { width, height, light } = m.type === "light" ? m : { width: 0, height: 0, light: null };
+      lit(light === null ? null : { width, height, light });
+      return;
+    }
     const w = this.#waiting.get(m.id);
     if (!w) {
       if (m.type === "preview" || m.type === "picture") m.image.close();
@@ -248,7 +295,13 @@ export class CardStage {
         else m.image.close();
         return;
       case "picture":
-        w.resolve({ blob: m.blob, image: m.image, samples: m.samples } as never);
+        // (Without a file when it only shows: `keep`.)
+        w.resolve({
+          blob: m.blob ?? new Blob(),
+          image: m.image,
+          samples: m.samples,
+          light: m.light,
+        } as never);
         break;
       case "frame":
         w.resolve(m.frame as never);
@@ -273,5 +326,7 @@ export class CardStage {
     this.#opening = null;
     for (const w of this.#waiting.values()) w.reject(why);
     this.#waiting.clear();
+    for (const lit of this.#lights.values()) lit(null);
+    this.#lights.clear();
   }
 }

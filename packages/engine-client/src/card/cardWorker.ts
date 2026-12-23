@@ -1,6 +1,6 @@
 // The worker of the graphics card's path tracer: one scene, pictures, a live view and video frames
 // (`studio.ts`). It has its own small wasm module, which only packs scenes and measures pictures.
-import init, { CardScene, CardView, kernelSource } from "#wasm-trace";
+import init, { CardScene, CardView, FinishPlan, finishRecipe, kernelSource } from "#wasm-trace";
 import { NoCard } from "./device.ts";
 import { LiveView } from "./live.ts";
 import type { CardReply, CardRequest } from "./messages.ts";
@@ -17,6 +17,7 @@ const post = (m: CardReply, transfer: Transferable[] = []) => scope.postMessage(
 interface Task {
   abort: AbortController;
   stop: boolean;
+  grade: string;
   paused: Promise<void> | null;
   resume: () => void;
   /** Settles when the task no longer uses the card. */
@@ -57,8 +58,20 @@ async function picture(m: CardRequest & { type: "picture" }): Promise<void> {
     };
     return createImageBitmap(canvas, resize);
   };
+  const keep = m.keep === true || m.light === true;
+  regrade = keep
+    ? async (grade) => {
+        task.grade = grade;
+        const texture = await on.regrade(grade, m.spec.seed);
+        if (texture === null) return;
+        const image = await bitmap(texture);
+        post({ type: "graded", id: m.id, image }, [image]);
+      }
+    : null;
   const { texture, samples } = await on.picture(m.spec, {
     signal: task.abort.signal,
+    grade: () => task.grade,
+    keep,
     onPart: (fraction, samples, show) => {
       const now = performance.now();
       if (samples > every || now - told > 200) {
@@ -81,11 +94,42 @@ async function picture(m: CardRequest & { type: "picture" }): Promise<void> {
     },
   });
   post({ type: "progress", id: m.id, fraction: 1, samples });
-  on.show(texture, context);
-  const blob = await canvas.convertToBlob({ type: "image/png" });
+  let blob: Blob | null = null;
+  if (m.keep !== true) {
+    on.show(texture, context);
+    blob = await canvas.convertToBlob({ type: "image/png" });
+  }
   on.show(texture, context);
   const image = canvas.transferToImageBitmap();
-  post({ type: "picture", id: m.id, samples, blob, image }, [image]);
+  const light = m.light ? await on.light(width, height) : null;
+  post({ type: "picture", id: m.id, samples, blob, image, light }, light ? [image, light] : [image]);
+}
+
+/** The light of the picture kept for `grade`, as it is now. */
+async function giveLight(id: number): Promise<void> {
+  const kept = regrade === null ? null : ((await studio?.keptLight()) ?? null);
+  const { width = 0, height = 0, light = null } = kept ?? {};
+  post({ type: "light", id, width, height, light }, light ? [light] : []);
+}
+
+/** Another grade for the picture on its way or made last, when its light is kept. */
+let regrade: ((grade: string) => Promise<void>) | null = null;
+/** The newest one asked for, while one is being made. */
+let next: string | null = null;
+let grading = false;
+async function grade(g: string): Promise<void> {
+  next = g;
+  if (grading) return;
+  grading = true;
+  try {
+    while (next !== null && regrade !== null) {
+      const now: string = next;
+      next = null;
+      await regrade(now);
+    }
+  } finally {
+    grading = false;
+  }
 }
 
 let screen: { canvas: OffscreenCanvas; context: GPUCanvasContext } | null = null;
@@ -107,10 +151,11 @@ async function frame(m: CardRequest & { type: "frame" }): Promise<void> {
   post({ type: "frame", id: m.id, frame: out }, [out as unknown as Transferable]);
 }
 
-function begin(id: number, work: () => Promise<void>): void {
+function begin(id: number, work: () => Promise<void>, grade = ""): void {
   const task: Task = {
     abort: new AbortController(),
     stop: false,
+    grade,
     paused: null,
     resume: () => undefined,
     over: Promise.resolve(),
@@ -141,7 +186,7 @@ async function open(m: CardRequest & { type: "open" }): Promise<void> {
       screen = null;
     }
     studio = await Studio.open(
-      { CardScene, CardView, kernelSource } as unknown as TraceModule,
+      { CardScene, CardView, FinishPlan, finishRecipe, kernelSource } as unknown as TraceModule,
       new Uint8Array(m.scene),
     );
   } catch (e) {
@@ -159,10 +204,16 @@ scope.onmessage = (e) => {
       open(m).catch((e: unknown) => post({ type: "refused", card: true, message: text(e) }));
       break;
     case "picture":
-      begin(m.id, () => picture(m));
+      begin(m.id, () => picture(m), m.spec.grade);
       break;
     case "frame":
       begin(m.id, () => frame(m));
+      break;
+    case "light":
+      giveLight(m.id).catch((e: unknown) => failed(m.id, e));
+      break;
+    case "grade":
+      grade(m.grade).catch((e: unknown) => failed(m.id, e));
       break;
     case "cut":
       studio?.cut();

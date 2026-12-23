@@ -24,7 +24,7 @@ fn samples() -> Vec<ExtRequest> {
         ExtRequest::View3dWalk(Walk3dParams { on: true, room: Some("2F".into()) }),
         ExtRequest::View3dTool(Tool3dParams { tool: crate::Tool3d::Slide }),
         ExtRequest::View3dRooms,
-        ExtRequest::View3dScene(Scene3dParams { camera: Some("Garden".into()), hidden: true, shape: None, moment: None }),
+        ExtRequest::View3dScene(Scene3dParams { camera: Some("Garden".into()), hidden: true, shape: None, moment: None, view: None }),
         ExtRequest::View3dTour(Tour3dParams { tour: Some("A1".into()), time: Some(1.5), ..Default::default() }),
         ExtRequest::View3dFilm(Film3dParams { tour: "A1".into(), fps: 30.0, shape: 1.5 }),
         ExtRequest::View3dExport(Export3dParams { params: json!({"format": "glb"}) }),

@@ -32,8 +32,11 @@ mod cells;
 mod conduct;
 mod denoise;
 mod film;
+pub mod finish;
 mod flat;
 mod ground;
+#[doc(hidden)]
+pub mod lean;
 mod lights;
 mod material;
 mod math;
@@ -53,9 +56,10 @@ pub use camera::{exterior_camera, interior_camera, look_at};
 pub use conduct::{Conductor, Part, Round, Task};
 pub use denoise::Noisy;
 pub use film::{Film, MAX_PIXELS, MAX_SAMPLES, MAX_SIDE, Tile, TileSamples};
+pub use finish::{Darkroom, Light, Recipe};
 pub use flat::Source;
 pub use preview::{MAX_PREVIEW, Shape, preview};
-pub use render::{Developer, Job, Renderer, TILE, active_camera, render};
+pub use render::{Developer, Job, Renderer, TILE, active_camera, render, render_light};
 pub use sky::{Daylight, SKY_IRRADIANCE, SUN_IRRADIANCE};
 pub use tonemap::FIXED as FIXED_EXPOSURE;
 

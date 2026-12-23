@@ -20,6 +20,9 @@ thiserror = { workspace = true }
 [dev-dependencies]
 # Reads the kernels as browsers do, so that a mistake in one is found without a card.
 naga = { version = "30.0.1", features = ["wgsl-in"] }
+# Runs the kernels that finish pictures on whatever adapter the machine has, to compare them with the
+# processor (skipped without one). As in `bidcad-render-gpu`; never part of what is shipped.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "gles"] }
 
 [[test]]
 name = "all"

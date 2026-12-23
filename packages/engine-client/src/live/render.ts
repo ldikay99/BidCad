@@ -6,7 +6,8 @@ import type { CardShelf } from "../card/render.ts";
 import { type CardStage, type CardStageOptions, type CardTask, CardUnavailable } from "../card/stage.ts";
 import type { CameraPose } from "../card/studio.ts";
 import type { EngineClient } from "../client.ts";
-import { type RenderJob, type RenderSource, render3d } from "../render3d.ts";
+import { Darkroom, type DarkroomOptions } from "../darkroom/darkroom.ts";
+import { type ProcessorJob, type Render3dResult, type RenderSource, render3d } from "../render3d.ts";
 
 /** What is asked of the engine. */
 export type LiveEngine = RenderSource & Pick<EngineClient, "onCamera3d" | "showPicture">;
@@ -31,6 +32,7 @@ export interface LiveRenderOptions {
   card?: CardStageOptions;
   /** The processor's renderer (tests). */
   render?: typeof render3d;
+  darkroom?: DarkroomOptions;
   /** Samples at which it stops: on the card and on the processor. */
   limits?: { card: number; processor: number };
   /** How long the camera rests first, ms. */
@@ -88,7 +90,11 @@ export class LiveRender {
   /** The scene on the stage: `Camera3dInfo.scene`. */
   #loaded: number | null = null;
   #task: CardTask<unknown> | null = null;
-  #job: RenderJob | null = null;
+  #job: ProcessorJob | null = null;
+  /** The light of the processor's finished picture. */
+  #light: { room: Darkroom; picture: number; width: number; height: number; light: ArrayBuffer } | null =
+    null;
+  #tried: string | null = null;
   #failures = 0;
   /** The card is given to another picture for a while. */
   #lending = false;
@@ -135,10 +141,48 @@ export class LiveRender {
 
   /** The camera of the view: the engine tells of every change, this is for the one before. */
   look(c: Camera3dInfo): void {
-    const same = this.#camera?.turn === c.turn && this.#camera.moving === c.moving;
+    const was = this.#camera;
+    const same = was?.turn === c.turn && was.moving === c.moving;
     this.#camera = c;
     // The engine has already thrown away a picture of what was there before.
     if (!same && this.#wanted) this.#restart();
+    else if (this.#wanted && this.#tried === null && was?.grade !== c.grade) this.#regrade(c);
+  }
+
+  /**
+   * Show the picture with another grade (JSON; empty: none) than the drawing has, while somebody tries one;
+   * `null`: that of the drawing again. It answers in the same frame.
+   */
+  tryGrade(grade: string | null): void {
+    const was = this.#grade;
+    this.#tried = grade;
+    if (this.#wanted && this.#camera !== null && was !== this.#grade) this.#regrade(this.#camera);
+  }
+
+  get #grade(): string {
+    return this.#tried ?? this.#camera?.grade ?? "";
+  }
+
+  /** The light of the picture as it is now, for a `Darkroom`; `null` when there is none yet. */
+  async light(): Promise<{ width: number; height: number; light: ArrayBuffer } | null> {
+    if (this.#state.on === "card") return (await this.#stage?.light()) ?? null;
+    const l = this.#light;
+    return l === null ? null : { width: l.width, height: l.height, light: l.light.slice(0) };
+  }
+
+  /** The same light with other colours: nothing is traced again. */
+  #regrade(c: Camera3dInfo): void {
+    const grade = this.#grade;
+    this.#job?.setGrade(grade);
+    if (this.#state.on === "card") this.#stage?.grade(grade);
+    else if (this.#light !== null) {
+      const run = this.#run;
+      const { room, picture } = this.#light;
+      room.show(picture, grade).then(
+        (image) => image && this.#show(run, c, image, this.#state.samples),
+        () => undefined,
+      );
+    }
   }
 
   #set(s: LiveRenderState): void {
@@ -161,6 +205,8 @@ export class LiveRender {
     this.#task = null;
     this.#job?.cancel();
     this.#job = null;
+    this.#light?.room.close();
+    this.#light = null;
   }
 
   #restart(after?: number): void {
@@ -212,9 +258,17 @@ export class LiveRender {
     const show = (image: ImageBitmap, samples: number) => this.#show(run, c, image, samples);
     this.#patch({ phase: "refining" });
     const task = stage.picture(
-      { camera: poseOf(c, this.#metres), width, height, samples: this.#state.limit },
+      {
+        camera: poseOf(c, this.#metres),
+        width,
+        height,
+        samples: this.#state.limit,
+        grade: this.#grade,
+      },
       {
         onPreview: show,
+        keep: true,
+        onGraded: (image) => this.#show(run, c, image, this.#state.samples),
         previewSize: Math.max(width, height),
         previewEveryMs: FIRST_EVERY_MS,
         previewFrom: FIRST_SAMPLES,
@@ -261,6 +315,8 @@ export class LiveRender {
       width: Math.max(1, Math.round(c.width * k)),
       height: Math.max(1, Math.round(c.height * k)),
       samples: this.#state.limit,
+      grade: this.#grade,
+      light: true,
       previewSize: PROCESSOR_SIDE,
       previewEveryMs: 1000,
     });
@@ -273,7 +329,7 @@ export class LiveRender {
         if (run === this.#run) this.#patch({ phase: "refining" });
       }
     });
-    let last: { image: ImageBitmap | null; samples: number };
+    let last: Render3dResult;
     try {
       last = await job.result;
     } catch (e) {
@@ -284,6 +340,11 @@ export class LiveRender {
     if (run !== this.#run) return;
     this.#job = null;
     this.#patch({ phase: "done" });
+    const { width, height, light } = last;
+    if (light === null) return;
+    const room = new Darkroom(this.#options.darkroom);
+    this.#light = { room, picture: room.open(width, height, light.slice(0)), width, height, light };
+    if (this.#grade !== last.grade) this.#regrade(c);
   }
 
   #show(run: number, c: Camera3dInfo, image: ImageBitmap, samples: number): void {

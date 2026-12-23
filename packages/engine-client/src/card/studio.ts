@@ -3,6 +3,7 @@
 // changes between pictures is only the camera (ADR-0008).
 import { Developer, PICTURE_FORMAT } from "./developer.ts";
 import { type Card, openCard } from "./device.ts";
+import type { FinishModule } from "./finisher.ts";
 import { TextureUse } from "./flags.ts";
 import { CardTracer, type Film, type PackedScene, type PackedView } from "./tracer.ts";
 import { CardLost, type Tally, Work } from "./work.ts";
@@ -32,12 +33,18 @@ export interface PictureSpec {
   denoise?: boolean;
   /** The same brightness for every picture. */
   fixedExposure?: boolean;
+  /** What is done with the finished light (`render.grade`), as JSON; empty or left out: nothing. */
+  grade?: string;
   /** The moment shown, seconds: moving materials follow it. That of the scene when left out. */
   time?: number;
 }
 
 export interface PictureWatch {
   signal?: AbortSignal;
+  /** The grade of the moment, when it may change on the way. */
+  grade?: () => string;
+  /** Keep the light of the picture for `regrade` and `light`. */
+  keep?: boolean;
   /**
    * After every piece of work, some ten times a second or more: the share that is done and the samples that
    * every pixel has. `show` develops what is there. `false` ends the picture with the samples it has.
@@ -50,7 +57,7 @@ export interface PictureWatch {
 }
 
 /** The wasm module, as far as it is needed here. */
-export interface TraceModule {
+export interface TraceModule extends FinishModule {
   kernelSource(which: number, living: boolean): string;
   CardScene: new (scene: Uint8Array) => Scene;
   CardView: {
@@ -133,7 +140,7 @@ export class Studio {
       let d: Developer<Scene> | undefined;
       const fits = await work.fits(() => {
         t = new CardTracer(work, scene);
-        d = new Developer(work, scene);
+        d = new Developer(work, scene, module);
       });
       if (!fits || !t || !d) throw new CardLost("the scene does not fit on the graphics card");
       const s = new Studio(on, module, scene, t, d);
@@ -224,12 +231,16 @@ export class Studio {
   picture(p: PictureSpec, watch: PictureWatch = {}): Promise<{ texture: GPUTexture; samples: number }> {
     return this.#turn(async () => {
       const { width, height, samples, seed = 1, denoise = true } = p;
-      const { signal, onPart } = watch;
+      const { signal, onPart, grade = () => p.grade ?? "", keep = false } = watch;
       this.#before = null;
       const film = await this.#room(width, height);
       const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
       if (p.time !== undefined) view.setTime(p.time);
-      const show = (clean: boolean) => this.#developer.develop(view, film, clean);
+      const show = async (clean: boolean) => {
+        const texture = await this.#developer.develop(view, film, clean, undefined, grade, seed);
+        if (keep) await this.#developer.keep();
+        return texture;
+      };
       try {
         const all = { x: 0, y: 0, width, height };
         const done = await this.#tracer.sample(view, film, all, seed, 0, samples, {
@@ -267,18 +278,40 @@ export class Studio {
         if (last && last.film.width === width && last.film.height === height && last.film !== film)
           await this.#developer.reuse(view, film, last.film, last.camera, samples * REMEMBERED);
         this.#before = { film, camera: this.#developer.camera(view) };
-        return await this.#developer.develop(view, film, denoise, (grade) => {
+        const follow = (grade: Float32Array) => {
           const before = this.#grade;
           for (const i of before ? FOLLOWING : []) {
             const [a, b] = [before?.[i] ?? 0, grade[i] ?? 0];
             grade[i] = a > 0 && b > 0 ? a * (b / a) ** FOLLOW : a + (b - a) * FOLLOW;
           }
           this.#grade = grade.slice(0, 12);
-        });
+        };
+        return await this.#developer.develop(view, film, denoise, follow, () => p.grade ?? "", seed);
       } finally {
         view.free();
       }
     });
+  }
+
+  /**
+   * The last picture that kept its light, with another grade: at once, also while the next one gathers light.
+   * `null` when there is none, or one is just being developed (it has the grade of the moment then).
+   */
+  regrade(grade: string, seed = 1): Promise<GPUTexture | null> {
+    return this.#developer.regrade(grade, seed);
+  }
+
+  /** The light of the last picture that kept it: eight bytes a pixel (`Darkroom`). */
+  light(width: number, height: number): Promise<ArrayBuffer> {
+    return this.#turn(async () => this.#tracer.work.read(await this.#developer.keep(), width * height * 8));
+  }
+
+  /** The same at once, also while more light is gathered; `null` when there is none, or it is just changing. */
+  async keptLight(): Promise<{ width: number; height: number; light: ArrayBuffer } | null> {
+    const kept = this.#developer.kept();
+    if (kept === null) return null;
+    const { buffer, width, height } = kept;
+    return { width, height, light: await this.#tracer.work.read(buffer, width * height * 8) };
   }
 
   /** The next frame begins another take: neither its light nor its brightness come from the last one. */

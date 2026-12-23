@@ -78,11 +78,12 @@ impl Session {
     }
 }
 
-/// Whether two scenes differ in nothing but their moment, their cameras, which one is active and the size and
-/// samples asked for: none of these is part of what is packed.
+/// Whether two scenes differ in nothing but their moment, their cameras, which one is active, what is done
+/// with the finished light and the size and samples asked for: none of these is part of what is packed.
 fn same_world(a: &Scene, b: &Scene) -> bool {
     let mut settings = b.settings.clone();
     settings.camera.clone_from(&a.settings.camera);
+    settings.grade.clone_from(&a.settings.grade);
     (settings.width, settings.height, settings.samples) = (a.settings.width, a.settings.height, a.settings.samples);
     settings == a.settings
         && a.bounds == b.bounds

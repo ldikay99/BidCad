@@ -1,5 +1,6 @@
 //! Integration tests of the packed scene and the kernels.
 
+mod finish;
 mod kernels;
 mod session;
 #[allow(dead_code)]

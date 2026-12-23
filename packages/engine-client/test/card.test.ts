@@ -45,7 +45,14 @@ const good = (w: CardWorker, m: CardRequest) => {
     w.say({ type: "progress", id: m.id, fraction: 0.5, samples: 2 });
     w.say({ type: "preview", id: m.id, samples: 2, image: bitmap() });
     w.say({ type: "progress", id: m.id, fraction: 1, samples: m.spec.samples });
-    w.say({ type: "picture", id: m.id, samples: m.spec.samples, blob: new Blob(["x"]), image: bitmap() });
+    w.say({
+      type: "picture",
+      id: m.id,
+      samples: m.spec.samples,
+      blob: new Blob(["x"]),
+      image: bitmap(),
+      light: null,
+    });
   }
   if (m.type === "frame") {
     const frame = { timestamp: m.timestamp, close: vi.fn() } as unknown as VideoFrame;
@@ -67,7 +74,7 @@ const processor = () =>
     if (m.type === "prepare") w.say({ type: "prepared", scene: new ArrayBuffer(8) });
     if (m.type === "open") w.say({ type: "open" });
     if (m.type === "next") w.say({ type: "round", tasks: [], light: null, progress: 1, last: true });
-    if (m.type === "finish") w.say({ type: "finish", blob: new Blob(["cpu"]), image: null });
+    if (m.type === "finish") w.say({ type: "finish", blob: new Blob(["cpu"]), image: null, light: null });
   }) as unknown as Worker;
 
 const engine = (): RenderSource => ({

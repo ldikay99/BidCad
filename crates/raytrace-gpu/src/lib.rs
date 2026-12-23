@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+use bidcad_raytrace::lean;
+
 mod accel;
 mod energy;
 mod grade;
@@ -38,12 +40,6 @@ mod tonemap;
 pub use pack::{MAX_TRIANGLES, Part, SETTINGS};
 pub use session::{Error, MAX_SIDE, Session, View};
 
-const COMMON: &str = include_str!("shaders/common.wgsl");
-const BVH: &str = include_str!("shaders/bvh.wgsl");
-const CACHE: &str = include_str!("shaders/cache.wgsl");
-const GUIDE: &str = include_str!("shaders/guide.wgsl");
-const LIGHTS: &str = include_str!("shaders/lights.wgsl");
-
 /// The kernels, by file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kernel {
@@ -55,11 +51,12 @@ pub enum Kernel {
     Denoise,
     Grade,
     Reuse,
+    Finish,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 8] =
-        [Kernel::Cells, Kernel::Flow, Kernel::Trace, Kernel::Shade, Kernel::Args, Kernel::Denoise, Kernel::Grade, Kernel::Reuse];
+    pub const ALL: [Kernel; 9] =
+        [Kernel::Cells, Kernel::Flow, Kernel::Trace, Kernel::Shade, Kernel::Args, Kernel::Denoise, Kernel::Grade, Kernel::Reuse, Kernel::Finish];
 }
 
 /// The WGSL of a kernel: the same for every scene, so it can be compiled while the scene is packed.
@@ -68,24 +65,30 @@ impl Kernel {
 pub fn shader(k: Kernel, living: bool) -> String {
     let living = format!("const LIVING = {living};\n");
     let stack = format!("const STACK = {}u;\n", tree::MOST_WAITING);
+    let common = lean!(include_str!("shaders/common.wgsl"));
+    let bvh = lean!(include_str!("shaders/bvh.wgsl"));
+    let cache = lean!(include_str!("shaders/cache.wgsl"));
+    let guide = lean!(include_str!("shaders/guide.wgsl"));
+    let lights = lean!(include_str!("shaders/lights.wgsl"));
     let parts: &[&str] = match k {
-        Kernel::Cells => &[&stack, COMMON, BVH, LIGHTS, include_str!("shaders/cells.wgsl")],
-        Kernel::Flow => &[COMMON, CACHE, GUIDE, include_str!("shaders/flow.wgsl")],
-        Kernel::Trace => &[&stack, COMMON, BVH, include_str!("shaders/trace.wgsl")],
+        Kernel::Cells => &[&stack, common, bvh, lights, lean!(include_str!("shaders/cells.wgsl"))],
+        Kernel::Flow => &[common, cache, guide, lean!(include_str!("shaders/flow.wgsl"))],
+        Kernel::Trace => &[&stack, common, bvh, lean!(include_str!("shaders/trace.wgsl"))],
         Kernel::Shade => &[
             &living,
-            COMMON,
-            CACHE,
-            bidcad_scene::layer::WGSL,
-            include_str!("shaders/pattern.wgsl"),
-            include_str!("shaders/bsdf.wgsl"),
-            LIGHTS,
-            include_str!("shaders/shade.wgsl"),
+            common,
+            cache,
+            lean!(bidcad_scene::layer::WGSL),
+            lean!(include_str!("shaders/pattern.wgsl")),
+            lean!(include_str!("shaders/bsdf.wgsl")),
+            lights,
+            lean!(include_str!("shaders/shade.wgsl")),
         ],
-        Kernel::Args => &[include_str!("shaders/args.wgsl")],
-        Kernel::Denoise => &[COMMON, GUIDE, include_str!("shaders/denoise.wgsl")],
-        Kernel::Grade => &[COMMON, GUIDE, include_str!("shaders/grade.wgsl")],
-        Kernel::Reuse => &[COMMON, GUIDE, include_str!("shaders/reuse.wgsl")],
+        Kernel::Args => &[lean!(include_str!("shaders/args.wgsl"))],
+        Kernel::Denoise => &[common, guide, lean!(include_str!("shaders/denoise.wgsl"))],
+        Kernel::Grade => &[common, guide, lean!(include_str!("shaders/grade.wgsl"))],
+        Kernel::Reuse => &[common, guide, lean!(include_str!("shaders/reuse.wgsl"))],
+        Kernel::Finish => &[&bidcad_raytrace::finish::card::shader()],
     };
     parts.concat()
 }

@@ -1011,6 +1011,11 @@ fn run_path(s: &mut Session, p: &Value) -> Result<Value> {
     )
 }
 
+/// The tour a value names.
+pub fn handle_of(cmd: &str, s: &Session, p: &Value) -> Result<Handle> {
+    Ok(which(cmd, s, p)?.handle)
+}
+
 /// The camera of a tour at a moment (metres) and its light, for a picture of it.
 pub fn camera_at(cmd: &str, s: &Session, p: &Value) -> Result<(bidcad_scene::SceneCamera, motion::Light)> {
     let t = which(cmd, s, p)?;

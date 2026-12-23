@@ -12,10 +12,12 @@ use bidcad_geom::{Mat3, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 mod from_plan;
+mod grade;
 mod layers;
 mod storeys;
 mod tour;
 pub use from_plan::*;
+pub use grade::*;
 pub use layers::*;
 pub use storeys::*;
 pub use tour::*;
@@ -698,6 +700,10 @@ pub struct Scene3d {
     pub ground_material: String,
     /// Photographic exposure in stops.
     pub exposure: f64,
+    /// What is done with the light of its pictures; cameras and animations may have their own
+    /// ([`Model3d::grade`]).
+    #[serde(skip_serializing_if = "Grade3d::is_plain")]
+    pub grade: Grade3d,
     /// Handle of the active camera (hex), or empty.
     pub camera: String,
     pub width: u32,
@@ -730,6 +736,7 @@ impl Default for Scene3d {
             ground_level: 0.0,
             ground_material: "grass".into(),
             exposure: 0.0,
+            grade: Grade3d::default(),
             camera: String::new(),
             width: 1600,
             height: 900,

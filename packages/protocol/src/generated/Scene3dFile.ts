@@ -8,4 +8,13 @@ camera: string,
 /**
  * The drawing's render settings.
  */
-width: number, height: number, samples: number, triangles: number, };
+width: number, height: number, samples: number, triangles: number, 
+/**
+ * What is done with the light of the picture (`render.grade`), as JSON; empty: nothing.
+ */
+grade: string, 
+/**
+ * The view that was used when it is not a camera of the drawing: give it back to see the same again.
+ * Its place and directions, how wide it sees and the shape of the canvas.
+ */
+view?: Array<number> | null, };

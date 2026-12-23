@@ -176,6 +176,7 @@ fn form(f: F) -> String {
         F::Numbers => "{name: number}".into(),
         F::List(k) => format!("list of {}", k.list),
         F::Part(_) => "name of a material, false, or an object".into(),
+        F::Grade => format!("object of numbers: {}", super::super::grade::names()),
     }
 }
 

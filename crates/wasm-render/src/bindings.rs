@@ -2,7 +2,8 @@
 
 use std::sync::Once;
 
-use bidcad_raytrace::{Error, Source};
+use bidcad_doc::Grade3d;
+use bidcad_raytrace::{Error, Light, Source};
 use wasm_bindgen::Clamped;
 use wasm_bindgen::prelude::*;
 
@@ -231,6 +232,18 @@ impl PictureMaker {
         self.0.progress()
     }
 
+    /// The light of the picture so far, eight bytes a pixel (half floats: red, green, blue, and how much of it
+    /// shows something), for a `Darkroom`.
+    pub fn kept(&self, denoise: bool) -> Vec<u8> {
+        self.0.kept(denoise).2
+    }
+
+    /// What is done with the light of the pictures from now on, as JSON.
+    #[wasm_bindgen(js_name = setGrade)]
+    pub fn set_grade(&mut self, json: &str) {
+        self.0.set_grade(json);
+    }
+
     /// The picture so far: at first a sketch of it, smaller than the picture.
     pub fn image(&self, denoise: bool) -> Pixels {
         let (width, height, rgba) = self.0.image(denoise);
@@ -251,6 +264,57 @@ impl Pixels {
     /// The colours, once.
     pub fn take(&mut self) -> Clamped<Vec<u8>> {
         Clamped(std::mem::take(&mut self.rgba))
+    }
+}
+
+/// Makes pictures of one kept light, whenever the grade changes: nothing is traced again.
+#[wasm_bindgen]
+pub struct Darkroom(bidcad_raytrace::Darkroom);
+
+#[wasm_bindgen]
+impl Darkroom {
+    /// `light`: eight bytes a pixel, as [`PictureMaker::kept`] and the card give them.
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32, light: &[u8]) -> Result<Darkroom, JsError> {
+        tell_of_panics();
+        let light = Light::from_bytes(width, height, light).ok_or_else(|| JsError::new("not the light of a picture of this size"))?;
+        Ok(Darkroom(bidcad_raytrace::Darkroom::new(light)))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.0.light().width
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.0.light().height
+    }
+
+    /// The same picture smaller, at most `side` pixels along its longer side.
+    pub fn smaller(&self, side: u32) -> Darkroom {
+        Darkroom(bidcad_raytrace::Darkroom::new(self.0.light().small(side)))
+    }
+
+    /// For a transparent background: its edges without the sky that shone through them.
+    #[wasm_bindgen(js_name = cutOut)]
+    pub fn cut_out(&self) -> Darkroom {
+        Darkroom(bidcad_raytrace::Darkroom::new(self.0.light().cut_out()))
+    }
+
+    /// The picture with a grade (JSON), for an `ImageData`. `seed` changes the grain.
+    pub fn picture(&mut self, grade: &str, seed: u32) -> Clamped<Vec<u8>> {
+        Clamped(self.0.picture(&Grade3d::read(grade), seed))
+    }
+
+    /// The same finer, 65535 the brightest, four numbers a pixel: the fourth is how much of it shows something.
+    pub fn deep(&mut self, grade: &str, seed: u32) -> Vec<u16> {
+        self.0.deep(&Grade3d::read(grade), seed).into_flattened()
+    }
+
+    /// A grade (JSON) with exposure and white as they are best for this picture.
+    pub fn automatic(&self, grade: &str) -> String {
+        self.0.corrected(&Grade3d::parse(grade)).text()
     }
 }
 

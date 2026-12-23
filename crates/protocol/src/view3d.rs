@@ -262,7 +262,7 @@ pub struct View3dInfo {
 
 /// The camera (`camera3d` event, at most once per frame while it moves). `right`, `up` and
 /// `forward` are its axes, for a view cube.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Camera3dInfo {
     pub eye: Point3,
@@ -290,6 +290,9 @@ pub struct Camera3dInfo {
     /// Of the canvas or its half, device pixels.
     pub width: u32,
     pub height: u32,
+    /// What is done with the light of pictures of the view (`render.grade`), as JSON; empty: nothing. It
+    /// changes neither `turn` nor `scene`: the light of a picture stays right.
+    pub grade: String,
 }
 
 /// Work of the 3D view in the last frame (`FrameStats.view3d`).
@@ -397,6 +400,9 @@ pub struct Scene3dParams {
     /// The camera of a tour at a moment, instead of `camera`.
     #[ts(optional = nullable)]
     pub moment: Option<Tour3dMoment>,
+    /// The view of an earlier picture (`Scene3dFile::view`) instead of what the 3D view shows now.
+    #[ts(optional = nullable)]
+    pub view: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -410,6 +416,12 @@ pub struct Scene3dFile {
     pub height: u32,
     pub samples: u32,
     pub triangles: f64,
+    /// What is done with the light of the picture (`render.grade`), as JSON; empty: nothing.
+    pub grade: String,
+    /// The view that was used when it is not a camera of the drawing: give it back to see the same again.
+    /// Its place and directions, how wide it sees and the shape of the canvas.
+    #[ts(optional = nullable)]
+    pub view: Option<Vec<f64>>,
 }
 
 /// `view3d.export`: the parameters of the `export3d` command (without `path`).

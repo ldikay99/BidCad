@@ -11,6 +11,7 @@ import {
   type RenderSource,
   render3d,
   renderSize,
+  sceneQuery,
 } from "../render3d.ts";
 import {
   CardCancelled,
@@ -271,14 +272,7 @@ class Job implements PictureJob {
 
   async #onCard(): Promise<void> {
     const o = this.#options;
-    const reply = await this.#engine.ext("view3d.scene", {
-      hidden: o.hidden ?? true,
-      ...(o.camera !== undefined && o.camera !== "" ? { camera: o.camera } : {}),
-      // A vertical picture takes the middle of the view.
-      ...(o.width !== undefined && o.height !== undefined && o.width > 0 && o.height > 0
-        ? { shape: o.width / o.height }
-        : {}),
-    });
+    const reply = await this.#engine.ext("view3d.scene", sceneQuery(o));
     if (this.#over) return;
     if (!reply.bytes) throw new Render3dError("crashed", "The engine sent no scene.");
     const file = reply.value;
@@ -286,6 +280,7 @@ class Job implements PictureJob {
     if (!(samples >= 1 && samples <= MAX_SAMPLES))
       throw new Render3dError("bad-params", `The samples must be from 1 to ${MAX_SAMPLES}.`);
     this.#samples = samples;
+    const grade = o.grade ?? file.grade;
     this.#size = renderSize(o, file);
     this.#prepared = { done: 1, total: 2 };
     this.#emit();
@@ -306,10 +301,12 @@ class Job implements PictureJob {
         seed: Math.max(0, Math.round(o.seed ?? 1)) % 2 ** 32,
         denoise: o.denoise ?? true,
         fixedExposure: o.fixedExposure ?? false,
+        grade,
       },
       {
         previewSize: o.previewSize ?? 1600,
         previewEveryMs: o.previewEveryMs ?? 700,
+        ...(o.light ? { light: true } : {}),
         onProgress: (fraction, n) => {
           this.#fraction = Math.max(this.#fraction, fraction);
           if (n !== null) this.#done = n;
@@ -323,7 +320,7 @@ class Job implements PictureJob {
         },
       },
     );
-    const { blob, image, samples: got } = await this.#task.result;
+    const { blob, image, samples: got, light } = await this.#task.result;
     this.#task = null;
     if (this.#over) {
       image.close();
@@ -332,7 +329,18 @@ class Job implements PictureJob {
     this.#clock(false);
     this.#done = got;
     this.#fraction = 1;
-    this.#resolve({ blob, image, ...this.#size, samples: got, elapsedMs: this.#active, camera: file.camera });
+    const { camera, view = null } = file;
+    this.#resolve({
+      blob,
+      image,
+      ...this.#size,
+      samples: got,
+      elapsedMs: this.#active,
+      camera,
+      view,
+      grade,
+      light,
+    });
     this.#end("done");
   }
 

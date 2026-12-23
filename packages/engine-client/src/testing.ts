@@ -94,6 +94,7 @@ export function fakeCamera3d(over: Partial<Camera3dInfo> = {}): Camera3dInfo {
     tourTime: null,
     turn: 1,
     scene: 1,
+    grade: "",
     width: 1200,
     height: 800,
     ...over,

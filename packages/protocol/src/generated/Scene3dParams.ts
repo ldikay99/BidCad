@@ -22,4 +22,8 @@ shape?: number | null,
 /**
  * The camera of a tour at a moment, instead of `camera`.
  */
-moment?: Tour3dMoment | null, };
+moment?: Tour3dMoment | null, 
+/**
+ * The view of an earlier picture (`Scene3dFile::view`) instead of what the 3D view shows now.
+ */
+view?: Array<number> | null, };

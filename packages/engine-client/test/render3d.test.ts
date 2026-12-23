@@ -78,7 +78,8 @@ class FakeWorker {
     } else if (m.type === "bring") this.say({ type: "brought", id: m.id, task: new ArrayBuffer(4) });
     else if (m.type === "task") this.say({ type: "part", id: m.id, part: new ArrayBuffer(4) });
     else if (m.type === "merge") this.merged += 1;
-    else if (m.type === "finish") this.say({ type: "finish", blob: new Blob(["x"]), image: null });
+    else if (m.type === "finish")
+      this.say({ type: "finish", blob: new Blob(["x"]), image: null, light: null });
   }
 }
 

@@ -85,14 +85,17 @@ exit codes: 0 done, 1 failed, 2 wrong command line, 3 done with problems, 4 Blen
 5 the storeys have open questions and nothing was made.";
 
 pub const HELP_RENDER: &str = "usage:
-  bidcad-cli render DRAWING PICTURE.png [--view V]... [--size WxH] [--samples N] [--time S] [--threads N] [--report json|text]
+  bidcad-cli render DRAWING PICTURE.png [--view V]... [--size WxH] [--samples N] [--time S] [--grade WORDS|JSON]
+    [--look NAME] [--automatic] [--threads N] [--report json|text]
 
 Renders the 3D objects of a drawing. --view: exterior, interior, top, all, or a camera name;
-without it the drawing's active camera.
+without it the drawing's active camera. --grade: light and colour of the finished picture, in
+words (\"warmer, a little more contrast\") or as {\"contrast\": 10}; --look: a ready-made look of the picture
+(render.look lists them); --automatic: exposure and white measured from the picture.
 
 examples:
   bidcad-cli render house.dxf house.png --view exterior --size 1920x1080 --samples 256
-  bidcad-cli render house.dxf room.png --view interior --samples 48";
+  bidcad-cli render house.dxf room.png --view interior --samples 48 --look \"natural\" --grade \"warmer\"";
 
 pub const HELP_EXPORT3D: &str = "usage:
   bidcad-cli export3d DRAWING OUT [--format glb|blender|obj|stl] [--report json|text]
@@ -134,6 +137,8 @@ struct Options {
     views: Vec<String>,
     size: Option<(u32, u32)>,
     samples: Option<u32>,
+    /// Of the picture: `grade`, `look`, `automatic` of render3d.
+    colour: Map<String, Value>,
     /// The moment of the picture, seconds.
     time: Option<f64>,
     threads: Option<usize>,
@@ -165,6 +170,9 @@ const OUTPUT_FLAGS: &[&str] = &[
     "--view",
     "--size",
     "--samples",
+    "--grade",
+    "--look",
+    "--automatic",
     "--time",
     "--threads",
     "--glb",
@@ -216,6 +224,10 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
                 o.accept = true;
                 continue;
             }
+            "--automatic" => {
+                o.colour.insert("automatic".into(), json!(true));
+                continue;
+            }
             _ => {}
         }
         let v = it.next().filter(|v| !v.starts_with("--")).ok_or_else(|| usage(format!("{a} needs a value"), help))?;
@@ -241,6 +253,13 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
             "--samples" => {
                 let n = v.parse::<u32>().ok().filter(|n| (1..=4096).contains(n));
                 o.samples = Some(n.ok_or_else(|| usage(format!("--samples needs a number from 1 to 4096, not `{v}`"), help))?);
+            }
+            "--grade" => {
+                let g = serde_json::from_str::<Value>(v).ok().filter(Value::is_object);
+                o.colour.insert("grade".into(), g.unwrap_or_else(|| json!(v)));
+            }
+            "--look" => {
+                o.colour.insert("look".into(), json!(v));
             }
             "--time" => {
                 let n = v.parse::<f64>().ok().filter(|n| (0.0..=86_400.0).contains(n));
@@ -296,8 +315,12 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
     }
     // Commands that render only when asked: the picture's options need the picture.
     let asked = known.iter().any(|k| k.contains(&"--render"));
-    if asked && o.picture.is_none() && o.blender_render.is_none() && (!o.views.is_empty() || o.size.is_some() || o.samples.is_some()) {
-        return Err(usage("--view, --size and --samples need --render PICTURE.png", help));
+    if asked
+        && o.picture.is_none()
+        && o.blender_render.is_none()
+        && (!o.views.is_empty() || o.size.is_some() || o.samples.is_some() || !o.colour.is_empty())
+    {
+        return Err(usage("--view, --size, --samples, --grade, --look and --automatic need --render PICTURE.png", help));
     }
     Ok(o)
 }
@@ -454,6 +477,7 @@ fn pictures(s: &mut Session, o: &Options, path: &str, done: &mut Done) -> Result
         if let Some(n) = o.samples {
             params.insert("samples".into(), json!(n));
         }
+        params.extend(o.colour.clone());
         if let Some(t) = o.time {
             params.insert("time".into(), json!(t));
         }
@@ -853,7 +877,7 @@ fn check(args: &[String]) -> Result<u8, Failure> {
 
 fn render_drawing(args: &[String]) -> Result<u8, Failure> {
     let start = Instant::now();
-    let known: &[&str] = &["--view", "--size", "--samples", "--time", "--threads", "--report"];
+    let known: &[&str] = &["--view", "--size", "--samples", "--time", "--grade", "--look", "--automatic", "--threads", "--report"];
     let mut o = parse(args, &[known], HELP_RENDER)?;
     let [drawing, picture] = o.files.as_slice() else { return Err(usage("render needs a drawing and a picture", HELP_RENDER)) };
     let (drawing, picture) = (drawing.clone(), picture.clone());

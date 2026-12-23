@@ -14,9 +14,9 @@ fn every_kernel_is_sound_on_every_card() {
         for living in [false, true] {
             let text = shader(k, living);
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{k:?} {}", e.emit_to_string(&text)));
-            // No optional feature: none is asked for in the text either.
+            // No optional feature: none is asked for in the text either. (Packing half floats is in WGSL itself.)
             assert!(!text.contains("enable "));
-            let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module);
+            let info = Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32).validate(&module);
             let info = info.unwrap_or_else(|e| panic!("{k:?} {}", e.emit_to_string(&text)));
             assert!(!module.entry_points.is_empty());
             for (i, entry) in module.entry_points.iter().enumerate() {

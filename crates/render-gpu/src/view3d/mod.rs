@@ -306,8 +306,9 @@ struct NodeRec {
     shade: u8,
 }
 
-/// Time for simpler copies of meshes in one frame, ms.
+/// Time for simpler copies of meshes in one frame, ms: at least, and at most where a picture takes long.
 const DETAILS_MS: f64 = 8.0;
+const DETAILS_MOST_MS: f64 = 40.0;
 
 /// A 3D view of a scene.
 pub struct View3d {
@@ -349,6 +350,9 @@ pub struct View3d {
     large: bool,
     /// Meshes whose simpler copies wait for the next frame.
     unmade: u32,
+    /// More of the scene is on its way, so another picture follows anyway; and the time for copies, ms.
+    more: bool,
+    details_ms: f64,
     /// How much the eye is used to a roofed room, 0 to 1: the picture is made brighter there.
     adapted: f32,
     /// The step the brightness takes with the next frame, when a video says so.
@@ -415,6 +419,13 @@ impl Drop for Picture3d {
     }
 }
 
+/// The same settings but for what is done with finished pictures: that changes nothing here.
+fn same_settings(a: &Scene, b: &Scene) -> bool {
+    let mut other = b.settings.clone();
+    other.grade.clone_from(&a.settings.grade);
+    a.settings == other
+}
+
 /// The same objects, materials, light and shapes: they look the same.
 fn same_look(a: &Scene, b: &Scene) -> bool {
     let shapes = a.meshes.len() == b.meshes.len() && a.meshes.iter().zip(&b.meshes).all(|(p, q)| Arc::ptr_eq(p, q));
@@ -422,7 +433,7 @@ fn same_look(a: &Scene, b: &Scene) -> bool {
         && a.nodes == b.nodes
         && a.materials == b.materials
         && a.lights == b.lights
-        && a.settings == b.settings
+        && same_settings(a, b)
         && a.ground_openings == b.ground_openings
 }
 
@@ -496,6 +507,8 @@ impl View3d {
             light_gen: 1,
             large: false,
             unmade: 0,
+            more: false,
+            details_ms: DETAILS_MS,
             clock: || 0.0,
             time: 0.0,
             moving: false,
@@ -583,7 +596,7 @@ impl View3d {
             let r = |n: &NodeRec, s: f64| n.center + Vec3::new(s, s, s) * n.radius;
             pick::bounds_of(self.nodes.iter().flat_map(|n| [r(n, -1.0), r(n, 1.0)]))
         });
-        if self.scene.settings != scene.settings || self.scene.lights != scene.lights {
+        if !same_settings(&self.scene, &scene) || self.scene.lights != scene.lights {
             self.light = OnceCell::new();
             self.light_gen += 1;
         }
@@ -880,6 +893,15 @@ impl View3d {
         self.picture.is_some()
     }
 
+    /// How the next frames are used. `more`: the scene is still being made, and nothing is drawn again only
+    /// for the simpler copies of meshes that are missing: they come with the next part of it. `picture`:
+    /// how long a picture takes, ms. Copies get as much time, or most of it would go into drawing.
+    pub fn pace(&mut self, more: bool, picture: f64) {
+        self.waiting |= self.more && !more && self.unmade > 0;
+        self.more = more;
+        self.details_ms = if self.camera.moving() { DETAILS_MS } else { picture.clamp(DETAILS_MS, DETAILS_MOST_MS) };
+    }
+
     /// Something changed since the last frame drawn, a transition runs or meshes wait for upload.
     pub fn needs_redraw(&self) -> bool {
         self.dirty || self.waiting || self.camera.moving() || self.drawn.as_ref() != Some(&self.camera)
@@ -1010,7 +1032,7 @@ impl View3d {
                 .collect();
             let Some(m) = self.meshes.get_mut(i) else { continue };
             if m.details.is_none() && levels.iter().any(|l| l.0.max(l.1) > Some(0)) {
-                if self.unmade > 0 || (self.clock)() - start > DETAILS_MS {
+                if self.unmade > 0 || (self.clock)() - start > self.details_ms {
                     self.unmade += 1;
                     m.wanted = 0;
                     continue;
