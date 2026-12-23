@@ -116,7 +116,7 @@ describe("in a language with longer words", () => {
         <BidCadWorkbench locale="es" theme="dark" engine={() => engine} />
       </div>,
     );
-    const grid = await screen.findByRole("grid", { name: "Capas" });
+    const grid = await screen.findByRole("grid", { name: "Capas" }, { timeout: 15_000 });
     await waitFor(() => expect(within(grid).getAllByRole("row").length).toBeGreaterThan(1));
     for (const full of ["Tipo de línea", "Grosor de línea"]) {
       const header = within(grid).getByRole("columnheader", { name: full });

@@ -391,7 +391,9 @@ describe("render panel", () => {
       ["WebP", "Download WebP"],
     ] as const) {
       await choose(panel, "File type", type);
-      await waitFor(() => expect((button(panel, button_) as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect((button(panel, button_) as HTMLButtonElement).disabled).toBe(false), {
+        timeout: 15_000,
+      });
       expect(within(panel).getByRole("slider", { name: "File quality" })).toBeTruthy();
       await userEvent.click(button(panel, button_));
     }

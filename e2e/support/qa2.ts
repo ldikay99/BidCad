@@ -235,6 +235,8 @@ export async function reachable(page: Page, target: Locator, opener: RegExp): Pr
       if (await on()) return null;
       await page.waitForTimeout(100);
     }
+    // Another drawer opened: a person closes it and tries the next button.
+    await closeDialogs(page);
   }
   return "not inside the viewport, and no on-screen button reveals it";
 }
