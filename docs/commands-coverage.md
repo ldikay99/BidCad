@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 574 |
-| With an interactive form (prompts) | 439 |
+| Commands in the registry | 576 |
+| With an interactive form (prompts) | 441 |
 | JSON form only | 135 |
-| In a menu | 393 |
+| In a menu | 395 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 318 |
-| Of those, with a documented example | 317 |
+| JSON form needs parameters | 319 |
+| Of those, with a documented example | 318 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 381 |
+| Commands with an example (all) | 382 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -411,6 +411,7 @@ None.
 | `model3d.tour.deletestop` | Delete Tour Stop | 3D > Camera Tours > Delete Stop | yes | no | not needed |  |
 | `model3d.tour.edit` | Change Tour | 3D > Camera Tours > Change Tour | yes | no | not needed |  |
 | `model3d.tour.editstop` | Change Tour Stop | 3D > Camera Tours > Change Stop | yes | no | not needed |  |
+| `model3d.tour.film` | Film of the Building | 3D > Camera Tours > Film of the Building | yes | no | not needed |  |
 | `model3d.tour.keys` | Keys of an Animation |  | no | no | not needed |  |
 | `model3d.tour.list` | List Tours | 3D > Camera Tours > List Tours | no | no | not needed |  |
 | `model3d.tour.movestop` | Reorder Tour Stops | 3D > Camera Tours > Reorder Stops | yes | no | not needed |  |
@@ -420,6 +421,7 @@ None.
 | `model3d.tour.record` | Keep Recorded Walk |  | no | no | yes |  |
 | `model3d.tour.rooms` | Tour of the Rooms | 3D > Camera Tours > Tour of the Rooms | yes | no | not needed |  |
 | `model3d.tour.route` | Go Round Obstacles | 3D > Camera Tours > Go Round Obstacles | yes | no | not needed |  |
+| `model3d.tour.shot` | Add Shot | 3D > Camera Tours > Add Shot | yes | yes | yes |  |
 | `model3d.update` | Update 3D from Plan | 3D > Update 3D from Plan | yes | no | yes |  |
 | `model3d.views` | Drawings from the Model | 3D > Drawings from the Model | yes | no | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |

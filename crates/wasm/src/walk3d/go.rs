@@ -415,7 +415,7 @@ impl Host3d {
         let z = usize::try_from(i).ok().and_then(|i| self.walk.storeys.get(i)).ok_or_else(none)?.1;
         let here = self.view.camera().eye().xy().to3(z);
         // Where the storey is smaller: its best room.
-        let place = self.walk.floors.as_ref().and_then(|f| f.near(here, 12.0, None)).or_else(|| {
+        let place = self.walk.floors.as_ref().and_then(|f| f.near_level(here, 12.0)).or_else(|| {
             let rooms = super::rooms(self.document()?, self.metres);
             rooms.iter().filter(|r| (r.z - z).abs() < 0.6).find_map(|r| self.spot(r)).map(|s| s.at)
         });

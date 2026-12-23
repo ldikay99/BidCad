@@ -106,9 +106,9 @@ impl Nav {
         tries.into_iter().filter(|t| t.len() > long * 0.05).find_map(|t| stand(p.xy() + t)).unwrap_or(p)
     }
 
-    /// The nearest place to stand comfortably, not farther from `at` than `reach`, and in the part
-    /// `part` when one is given.
-    pub fn close_to(&self, at: Vec3, reach: f64, part: Option<u32>) -> Option<u32> {
+    /// The nearest place to stand comfortably, not farther from `at` than `reach` in the plan and
+    /// `high` up or down, and in the part `part` when one is given.
+    pub fn close_to(&self, at: Vec3, reach: f64, high: f64, part: Option<u32>) -> Option<u32> {
         let mut best: Option<(f64, u32)> = None;
         let n = (reach / self.cell).ceil().clamp(0.0, 200.0) as i64;
         let c = self.column(at.xy())?;
@@ -124,7 +124,7 @@ impl Nav {
             for i in *a..*b {
                 let Some(p) = self.place(i) else { continue };
                 let (room, off) = (f64::from(p.clear), (f64::from(p.z) - at.z).abs());
-                if room < TIGHT || off > 0.6 || part.is_some_and(|k| k != self.part(i)) {
+                if room < TIGHT || off > high || part.is_some_and(|k| k != self.part(i)) {
                     continue;
                 }
                 let price = far + off * 2.0 + (COMFORT - room).max(0.0) * 3.0;

@@ -45,7 +45,8 @@ export default defineConfig({
       command: "pnpm --filter web build && pnpm --filter web preview",
       url: ORIGIN,
       reuseExistingServer: false,
-      timeout: 180_000,
+      // It builds first, which takes its time on a busy machine.
+      timeout: 600_000,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     },
     {

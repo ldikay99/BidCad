@@ -24,6 +24,8 @@ const WHOLE: f64 = 90.0;
 const EDGE: f64 = 12.0;
 /// How far from walls and edges is only told up to here, metres.
 const FREE: f64 = 1.2;
+/// A place up to this much higher or lower still is the one that was asked for, metres.
+const STEP: f64 = 0.6;
 
 /// A place just inside a door that leads outside.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,16 +130,22 @@ impl Floors {
             Some(f) => Some(self.nav.part(self.foot(f)?)),
             None => None,
         };
-        self.nav.point(self.nav.close_to(at, reach, part)?)
+        self.nav.point(self.nav.close_to(at, reach, STEP, part)?)
+    }
+
+    /// The nearest good place to stand of the floor at that height: the top of a wall or of a ceiling a
+    /// bit lower is none.
+    pub fn near_level(&self, at: Vec3, reach: f64) -> Option<Vec3> {
+        self.nav.point(self.nav.close_to(at, reach, 0.2, None)?)
     }
 
     fn foot(&self, at: Vec3) -> Option<u32> {
-        self.nav.under(at, 0.3, 0.3).filter(|i| self.nav.part(*i) != 0).or_else(|| self.nav.close_to(at, 0.6, None))
+        self.nav.under(at, 0.3, 0.3).filter(|i| self.nav.part(*i) != 0).or_else(|| self.nav.close_to(at, 0.6, STEP, None))
     }
 
     /// The way from one place to another, a point every tenth of a metre.
     pub fn way(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        let (a, b) = (self.foot(from)?, self.nav.close_to(to, 0.3, None)?);
+        let (a, b) = (self.foot(from)?, self.nav.close_to(to, 0.3, STEP, None)?);
         if self.nav.part(a) != self.nav.part(b) {
             return None;
         }
