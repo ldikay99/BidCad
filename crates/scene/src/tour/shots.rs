@@ -29,6 +29,9 @@ const FAR: f64 = 400.0;
 /// Places looked from in a room, and the best ones that get a move.
 const MOST_PLACES: usize = 44;
 const MOVED: usize = 12;
+/// Moves that are looked at with more rays, and places on each side of a thing that are tried with all lenses.
+const CLOSELY: usize = 4;
+const FROM_A_SIDE: usize = 5;
 /// Rooms a film looks into.
 const MOST_ROOMS: usize = 24;
 /// A film has so many shots at least, if there is something to see, and its shots are at least so good.
@@ -616,30 +619,49 @@ impl<'a> Director<'a> {
                 if hidden && !s.outside {
                     continue;
                 }
-                let mut best: Option<(f64, Frame)> = None;
-                for lens in lenses {
-                    // As wide as shows it with something around.
-                    if s.size() / away > 1.7 * (fov_of(*lens) / 2.0).tan() && *lens > 26.0 {
-                        continue;
-                    }
-                    // Outside: how far under the middle it is.
-                    let lows: &[f64] = if s.outside { &[0.0, 0.2] } else { &[0.0] };
-                    for (side, low) in [1.0, -1.0].into_iter().flat_map(|a| lows.iter().map(move |b| (a, *b))) {
-                        let f = self.frame(*eye, s, *lens, side, low);
-                        let q = f.from(*eye);
-                        let mut w = worth(&picture(self.solids, &q, s, COARSE), s.outside) + self.angle(*eye, s) - s.less;
-                        // Long lenses look like cinema, wide ones like an advertisement.
-                        w += (lens - 24.0) * 0.006;
-                        if best.as_ref().is_none_or(|b| w > b.0) {
-                            best = Some((w, f));
-                        }
-                    }
-                }
-                out.extend(best.map(|(w, f)| (w, f, n)));
+                // At first only as wide as it goes.
+                out.extend(self.framed(*eye, s, lenses.get(..1).unwrap_or_default(), &[0.0]).map(|(w, f)| (w, f, n)));
+            }
+        }
+        out.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // The best from every side are looked at with all lenses.
+        let mut done: HashMap<(usize, i64), usize> = HashMap::new();
+        for q in &mut out {
+            let Some(s) = subjects.get(q.2) else { continue };
+            let v = (q.1.eye - s.middle()).xy();
+            let side = done.entry((q.2, (v.y.atan2(v.x) / (TAU / 8.0)).floor() as i64)).or_insert(0);
+            *side += 1;
+            if *side <= FROM_A_SIDE
+                && let Some((w, f)) = self.framed(q.1.eye, s, lenses, if s.outside { &[0.0, 0.2] } else { &[0.0] })
+            {
+                (q.0, q.1) = (w, f);
             }
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
         out
+    }
+
+    /// The best way to hold a subject from a place; `lows`: how far under the middle it is.
+    fn framed(&self, eye: Vec3, s: &Subject, lenses: &[f64], lows: &[f64]) -> Option<(f64, Frame)> {
+        let away = (s.middle() - eye).len();
+        let mut best: Option<(f64, Frame)> = None;
+        for lens in lenses {
+            // As wide as shows it with something around.
+            if s.size() / away > 1.7 * (fov_of(*lens) / 2.0).tan() && *lens > 26.0 {
+                continue;
+            }
+            for (side, low) in [1.0, -1.0].into_iter().flat_map(|a| lows.iter().map(move |b| (a, *b))) {
+                let f = self.frame(eye, s, *lens, side, low);
+                let q = f.from(eye);
+                let mut w = worth(&picture(self.solids, &q, s, COARSE), s.outside) + self.angle(eye, s) - s.less;
+                // Long lenses look like cinema, wide ones like an advertisement.
+                w += (lens - 24.0) * 0.006;
+                if best.as_ref().is_none_or(|b| w > b.0) {
+                    best = Some((w, f));
+                }
+            }
+        }
+        best
     }
 
     /// A house is seen best from a corner and from its front.
@@ -653,7 +675,7 @@ impl<'a> Director<'a> {
     }
 
     /// How good a move is, all of it; `None` when the camera would go through something.
-    fn judge(&self, stops: &[TourStop3d], s: &Subject, kind: ShotKind) -> Option<f64> {
+    fn judge(&self, stops: &[TourStop3d], s: &Subject, kind: ShotKind, rays: (usize, usize), moments: usize) -> Option<f64> {
         let m = Motion::new(stops, false)?;
         if (0..m.stretches()).any(|i| crossing(&m, i, self.solids).is_some()) {
             return None;
@@ -661,12 +683,12 @@ impl<'a> Director<'a> {
         let long = m.duration();
         let mut worst = f64::INFINITY;
         let (mut sum, mut first, mut last) = (0.0, 0.0, 0.0);
-        const N: usize = 5;
-        for i in 0..N {
-            let q = m.at(long * i as f64 / (N - 1) as f64);
-            let p = picture(self.solids, &q, s, FINE);
+        for i in 0..moments {
+            let part = i as f64 / (moments.max(2) - 1) as f64;
+            let q = m.at(long * part);
+            let p = picture(self.solids, &q, s, rays);
             let mut w = worth(&p, s.outside);
-            if kind == ShotKind::Reveal && i < 2 && p.touching == 0.0 && p.filled < 0.42 && p.bare < 0.7 {
+            if kind == ShotKind::Reveal && part < 0.4 && p.touching == 0.0 && p.filled < 0.42 && p.bare < 0.7 {
                 // It is meant not to show it yet.
                 w = w.max(0.6);
             }
@@ -676,7 +698,7 @@ impl<'a> Director<'a> {
             last = p.seen;
             (worst, sum) = (worst.min(w), sum + w);
         }
-        let mut score = worst * 0.65 + sum / N as f64 * 0.35;
+        let mut score = worst * 0.65 + sum / moments.max(1) as f64 * 0.35;
         if kind == ShotKind::Reveal {
             score += (last - first).clamp(-0.5, 0.5) * 0.6;
         }
@@ -685,24 +707,25 @@ impl<'a> Director<'a> {
 
     /// The best shot of a kind from the best places.
     fn shoot(&self, kind: ShotKind, seconds: f64, frames: &[Rated], subjects: &[Subject]) -> Option<(Shot, Frame)> {
-        let mut best: Option<(Shot, Frame)> = None;
+        let mut found: Vec<(Shot, &Frame, &Subject, f64)> = Vec::new();
+        let mut most = f64::NEG_INFINITY;
         for (still, f, n) in frames.iter().take(MOVED) {
             let Some(s) = subjects.get(*n) else { continue };
             // No move is much better than the place it is made from.
-            if best.as_ref().is_some_and(|b| b.0.score > still + 0.25) {
+            if most > still + 0.25 {
                 break;
             }
             for amount in [1.0, 0.6, 0.35] {
                 let mut any = false;
                 for side in [1.0, -1.0] {
                     let stops = stops_of(&f.go(kind, side, amount, seconds), seconds);
-                    let Some(score) = self.judge(&stops, s, kind) else { continue };
+                    let Some(score) = self.judge(&stops, s, kind, COARSE, 3) else { continue };
                     // A move that is hardly one is no shot.
-                    let score = score - (1.0 - amount) * 0.12 - s.less;
+                    let less = (1.0 - amount) * 0.12 + s.less;
+                    let score = score - less;
                     any |= score > 0.0;
-                    if best.as_ref().is_none_or(|b| score > b.0.score) {
-                        best = Some((Shot { kind, stops, name: s.name.clone(), handle: s.handle, score }, f.clone()));
-                    }
+                    most = most.max(score);
+                    found.push((Shot { kind, stops, name: s.name.clone(), handle: s.handle, score }, f, s, less));
                     if matches!(kind, ShotKind::PushIn | ShotKind::PullOut | ShotKind::Rise | ShotKind::Crane | ShotKind::Follow | ShotKind::Still) {
                         break;
                     }
@@ -712,7 +735,13 @@ impl<'a> Director<'a> {
                 }
             }
         }
-        best
+        // The few best are looked at closely.
+        found.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
+        let close = found.into_iter().take(CLOSELY).filter_map(|(mut shot, f, s, less)| {
+            shot.score = self.judge(&shot.stops, s, kind, FINE, 5)? - less;
+            Some((shot, f.clone()))
+        });
+        close.reduce(|a, b| if b.0.score > a.0.score { b } else { a })
     }
 
     /// Places around something in the open, in a ring.
