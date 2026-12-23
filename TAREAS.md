@@ -199,6 +199,7 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
 - [ ] P11.41 Final suite of the whole 3D phase: full gate with three browsers, corrections, push, logbook with today's push and the public repository, `.claude/agent-state.md`, tick everything proven — orchestrator · no 3D commit has passed the full gate yet
 - [ ] P11.42 Material to show and sell — orchestrator · done: brochure, 8 s video, tower, garden house; waiting for the owner: exact Instagram user and telephone prefix for the brochure, leave to delete the draft videos and `estilo/`; ideas offered: night falls on the house, the house comes apart
 - [~] P11.43 Things that open (R-59): moving parts as data for doors, windows (single, double, sliding, folding, tilting), closets, drawers, kitchen and appliances; lamps on and off; click, key E or a slider; insides worth seeing; kept in the drawing, keys on the timeline, the same in the plan, checks that a leaf hits nothing, commands for an AI — `cad-geometry-engineer` (opus) · dispatched 2026-12-23
+- [~] P11.44 Films asked for in words (owner request 2026-12-23): video export by command and MCP without a browser, quality in plain steps (draft, fast, high, realistic) with the time said beforehand, a contact sheet the AI can look at, examples with cuts and with one flight — `mcp-engineer` (opus) · dispatched 2026-12-23
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
