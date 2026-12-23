@@ -14,6 +14,7 @@ pub mod obj;
 mod png;
 pub(crate) mod simplify;
 pub mod stl;
+mod tours;
 mod triangulate;
 
 use std::collections::BTreeMap;

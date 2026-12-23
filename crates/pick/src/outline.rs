@@ -550,6 +550,7 @@ pub fn local_box(s: &Shape3d, depth: usize) -> Option<Box3> {
         }
         Shape3d::Light { .. } => flat(&local_outlines(s), 0.0, 0.0),
         Shape3d::Camera { .. } => None,
+        Shape3d::Tour { stops, .. } => around(stops.iter().map(|s| s.position)),
     }
 }
 
@@ -615,6 +616,10 @@ pub fn grips(m: &Model3d) -> Vec<(Vec2, Grip3d)> {
             let w = WallPath::new(&flat, false);
             out.push((w.at(w.length / 2.0).map_or(m.origin().xy(), |(p, _)| at(p)), Grip3d::Move));
             out.extend(path.iter().enumerate().map(|(i, p)| (m.placement.apply(*p).xy(), Grip3d::Vertex(i))));
+        }
+        Shape3d::Tour { stops, .. } => {
+            out.push((bounds2(m).center(), Grip3d::Move));
+            out.extend(stops.iter().enumerate().map(|(i, s)| (m.placement.apply(s.position).xy(), Grip3d::Vertex(i))));
         }
         _ => out.push((m.origin().xy(), Grip3d::Move)),
     }

@@ -140,7 +140,8 @@ fn everything(s: &Session, handles: Option<&[(bidcad_doc::Handle, bidcad_doc::Mo
             &all
         }
     };
-    let solid = list.iter().filter(|(_, m)| handles.is_some() || !matches!(m.shape, Shape3d::Camera { .. } | Shape3d::Light { .. }));
+    let solid =
+        list.iter().filter(|(_, m)| handles.is_some() || !matches!(m.shape, Shape3d::Camera { .. } | Shape3d::Light { .. } | Shape3d::Tour { .. }));
     let b = solid.map(|(_, m)| plan::box_of(m)).reduce(|a, b| {
         (Vec3::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y), a.0.z.min(b.0.z)), Vec3::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y), a.1.z.max(b.1.z)))
     })?;

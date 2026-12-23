@@ -41,6 +41,7 @@ mod model3d_dxf;
 mod model3d_gltf;
 mod model3d_meshes;
 mod model3d_scene;
+mod model3d_tours;
 mod model_layout_plot_type;
 mod mtext_columns_roundtrip;
 mod mtext_embedded_object;

@@ -1,0 +1,360 @@
+import type {
+  JsonValue,
+  Tour3dParams,
+  VideoCost,
+  VideoJob,
+  VideoOptions,
+  VideoProgress,
+  VideoResult,
+} from "@bidcad/engine-client";
+import { fakeCamera3d } from "@bidcad/engine-client/testing";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import "../../../test/styles.ts";
+import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
+import { renderWithEngine } from "../../../test/render.tsx";
+import { type Answer, openFromToolbar, show3dView, threeEngine } from "../../../test/three.ts";
+
+/** Stands in for the maker of videos: the test ends each one itself. */
+const videos = vi.hoisted(
+  () =>
+    [] as {
+      options: VideoOptions;
+      cancelled: boolean;
+      progress: (p: Partial<VideoProgress>) => void;
+      finish: (r?: Partial<VideoResult>) => void;
+      fail: (message: string) => void;
+    }[],
+);
+const cost = vi.hoisted(() => ({ asked: 0, answer: null as VideoCost | null }));
+
+vi.mock("@bidcad/engine-client", async (original) => ({
+  ...(await original<typeof import("@bidcad/engine-client")>()),
+  chooseEncoding: async () => ({
+    container: "mp4",
+    hardware: true,
+    config: { codec: "avc1.640028", bitrate: 8_000_000, width: 1920, height: 1080 },
+  }),
+  measureVideo: async () => {
+    cost.asked++;
+    return cost.answer;
+  },
+  renderVideo: (_engine: unknown, options: VideoOptions): VideoJob => {
+    let listener: ((p: VideoProgress) => void) | undefined;
+    let now: VideoProgress = {
+      state: "preparing",
+      done: 0,
+      frames: 300,
+      bytes: 0,
+      elapsedMs: 0,
+      remainingMs: null,
+    };
+    let resolve: (r: VideoResult) => void = () => undefined;
+    let reject: (e: Error) => void = () => undefined;
+    const result = new Promise<VideoResult>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    const report = (p: Partial<VideoProgress>) => {
+      now = { ...now, ...p };
+      listener?.(now);
+    };
+    const entry = {
+      options,
+      cancelled: false,
+      progress: report,
+      finish: (r: Partial<VideoResult> = {}) => {
+        report({ state: "done", done: 300 });
+        resolve({
+          blob: new Blob(["video"], { type: "video/mp4" }),
+          container: "mp4",
+          codec: "avc1.640028",
+          width: options.width,
+          height: options.height,
+          fps: options.fps ?? 30,
+          frames: 300,
+          seconds: 10,
+          bytes: 5,
+          elapsedMs: 10,
+          device: "Card",
+          ...r,
+        });
+      },
+      fail: (message: string) => {
+        report({ state: "failed" });
+        reject(new Error(message));
+      },
+    };
+    videos.push(entry);
+    return {
+      result,
+      get progress() {
+        return now;
+      },
+      encoding: null,
+      onProgress: (l) => {
+        listener = l;
+        return () => undefined;
+      },
+      onPreview: () => () => undefined,
+      pause: () => report({ state: "paused" }),
+      resume: () => report({ state: "rendering" }),
+      cancel: () => {
+        entry.cancelled = true;
+        report({ state: "cancelled" });
+        reject(new Error("cancelled"));
+      },
+    };
+  },
+}));
+
+const stop = (n: number, over: Record<string, JsonValue> = {}): JsonValue => ({
+  stop: n,
+  from: [n, 0, 1.6],
+  to: [n, 1, 1.6],
+  lens: 24,
+  seconds: 5,
+  pause: 0,
+  flow: 1,
+  ...over,
+});
+const VISIT: JsonValue = {
+  handle: "A1",
+  name: "Visit",
+  closed: false,
+  seconds: 10,
+  arrivals: [0, 5, 10],
+  stops: [stop(1), stop(2, { pause: 1 }), stop(3)],
+};
+const FINDING: JsonValue = {
+  kind: "crosses",
+  stretch: [1, 2],
+  seconds: 2.5,
+  message: "Between stops 1 and 2 the camera goes through wall W1.",
+  fix: { command: "model3d.tour.route", params: { tour: "A1", stop: 1 } },
+};
+
+beforeEach(async () => {
+  videos.length = 0;
+  cost.asked = 0;
+  resetStorage();
+  localStorage.removeItem("bidcad:tour-video");
+  await page.viewport(1440, 900);
+});
+
+async function open(answers: Record<string, Answer> = {}) {
+  const engine = threeEngine({
+    "model3d.tour.list": { tours: [VISIT], count: 1 },
+    "model3d.tour.check": { ok: true, findings: [] },
+    ...answers,
+  });
+  await renderWithEngine(engine);
+  show3dView(engine);
+  const dialog = await openFromToolbar("Camera tours and videos");
+  const ran = (id: string) =>
+    engine.calls
+      .filter((c) => c.method === "cmd.execute")
+      .map((c) => c.params as { id: string; params: Record<string, unknown> })
+      .filter((c) => c.id === id)
+      .map((c) => c.params);
+  const asked = () =>
+    engine.calls.filter((c) => c.method === "view3d.tour").map((c) => c.params as Tour3dParams);
+  return { engine, dialog, ran, asked };
+}
+
+const button = (name: string | RegExp) => screen.findByRole("button", { name }, { timeout: DIALOG_TIMEOUT });
+
+describe("the tours palette", () => {
+  it("offers ready-made tours when there are none, and shows the one it made", async () => {
+    let made = false;
+    const { engine, ran, asked } = await open({
+      "model3d.tour.list": () => ({ tours: made ? [VISIT] : [], count: made ? 1 : 0 }),
+      "model3d.tour.rooms": () => {
+        made = true;
+        return { handle: "A1", name: "Visit", ok: true, findings: [] };
+      },
+    });
+    await screen.findByText(/There are no tours yet/);
+    await userEvent.click(await button("Through the rooms"));
+    await waitFor(() => expect(ran("model3d.tour.rooms")).toHaveLength(1));
+    // As the engine tells every change, whoever made it.
+    act(() =>
+      engine.pushDelta({
+        committed: [
+          { kind: "execute", id: "model3d.tour.rooms", params: {}, pickfirst: [], snapshot: false },
+        ],
+      }),
+    );
+    await screen.findByRole("list", { name: "Stops" });
+    await waitFor(() => expect(asked()).toContainEqual({ action: "show", tour: "A1" }));
+  });
+
+  it("says why a tour cannot be made", async () => {
+    const { dialog } = await open({
+      "model3d.tour.rooms": new Error("There are no rooms: a room is a floor with walls around it."),
+    });
+    await userEvent.click(await button("Through the rooms"));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("There are no rooms");
+  });
+
+  it("plays, pauses and scrubs", async () => {
+    const { engine, asked } = await open();
+    const play = await button("Play");
+    await userEvent.click(play);
+    expect(asked()).toContainEqual({ action: "play", tour: "A1", speed: 1, repeat: false });
+    act(() => {
+      show3dView(engine, { tour: { handle: "A1", playing: true, duration: 10 } });
+      engine.emitCamera3d(fakeCamera3d({ tourTime: 5.2 }));
+    });
+    await userEvent.click(await button("Pause"));
+    expect(asked().at(-1)).toEqual({ action: "pause", tour: "A1" });
+    const slider = screen.getByRole("slider", { name: "Moment of the tour" });
+    await waitFor(() => expect(slider.getAttribute("aria-valuetext")).toBe("0:05.2 of 0:10.0"));
+    act(() => slider.focus());
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() => expect(asked().at(-1)).toMatchObject({ action: "seek", tour: "A1" }));
+    expect(asked().at(-1)?.time).toBeCloseTo(5.3);
+    // The stop it passes is marked.
+    expect(screen.getByRole("button", { name: /^Stop 2/ }).getAttribute("aria-current")).toBe("step");
+  });
+
+  it("changes stops with the keyboard and with the buttons", async () => {
+    const { ran } = await open();
+    const second = await button(/^Stop 2/);
+    act(() => second.focus());
+    await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    await waitFor(() =>
+      expect(ran("model3d.tour.movestop")).toEqual([{ tour: "A1", stop: 2, to: 1, check: false }]),
+    );
+    await userEvent.click(second);
+    await userEvent.click(await button("Later"));
+    await waitFor(() => expect(ran("model3d.tour.movestop").at(-1)).toMatchObject({ stop: 2, to: 3 }));
+    await userEvent.click(await button(/^Stop 1/));
+    const seconds = await screen.findByLabelText("Seconds to the next");
+    await userEvent.clear(seconds);
+    await userEvent.type(seconds, "8");
+    await waitFor(() =>
+      expect(ran("model3d.tour.editstop")).toContainEqual({ tour: "A1", stop: 1, seconds: 8, check: false }),
+    );
+    await userEvent.click(await button("Add the view after stop 1"));
+    await waitFor(() =>
+      expect(ran("model3d.tour.addstop")).toEqual([{ tour: "A1", after: 1, check: false }]),
+    );
+    const third = await button(/^Stop 3/);
+    act(() => third.focus());
+    await userEvent.keyboard("{Delete}");
+    await waitFor(() =>
+      expect(ran("model3d.tour.deletestop")).toEqual([{ tour: "A1", stop: 3, check: false }]),
+    );
+  });
+
+  it("says what is in the way and corrects it with the command of the finding", async () => {
+    let fixed = false;
+    const { ran, asked } = await open({
+      "model3d.tour.check": () => (fixed ? { ok: true, findings: [] } : { ok: false, findings: [FINDING] }),
+      "model3d.tour.route": () => {
+        fixed = true;
+        return { handle: "A1", ok: true, findings: [] };
+      },
+    });
+    await screen.findByText("Between stops 1 and 2 the camera goes through wall W1.");
+    await userEvent.click(await button("See it"));
+    expect(asked()).toContainEqual({ action: "seek", tour: "A1", time: 2.5 });
+    await userEvent.click(await button("Go round it"));
+    await screen.findByText("Nothing is in the way of the camera.", {}, { timeout: 5000 });
+    expect(ran("model3d.tour.route")).toEqual([{ tour: "A1", stop: 1, check: false }]);
+  });
+
+  it("records a walk", async () => {
+    const { engine, asked, ran } = await open({ "model3d.tour.record": { handle: "A1" } });
+    await userEvent.click(await button("Record a walk"));
+    await waitFor(() => expect(asked()).toContainEqual({ action: "record" }));
+    show3dView(engine, { recording: true });
+    await userEvent.click(await button("Stop and keep the walk"));
+    await waitFor(() => expect(ran("model3d.tour.record")).toHaveLength(1));
+    expect(ran("model3d.tour.record")[0]).toMatchObject({
+      metres: true,
+      samples: [[0, 0, 0, 1.6, 0, 0, 74]],
+    });
+  });
+
+  it("opens the video choices in sight and never scrolls sideways", async () => {
+    const { dialog } = await open();
+    await userEvent.click(await button("Make a video"));
+    await screen.findByTestId("video-summary");
+    // The button that starts it is in sight at once.
+    const start = await button("Export the video");
+    await waitFor(() =>
+      expect(start.getBoundingClientRect().bottom).toBeLessThanOrEqual(dialog.getBoundingClientRect().bottom),
+    );
+    for (const e of [dialog, ...dialog.querySelectorAll("*")]) {
+      if (/auto|scroll/.test(getComputedStyle(e).overflowX))
+        expect(e.scrollWidth, e.className).toBeLessThanOrEqual(e.clientWidth);
+    }
+  });
+
+  it("stays usable when small, and keeps inside a narrow window", async () => {
+    const { dialog } = await open();
+    await userEvent.click(await button("Make small to see the view"));
+    expect(within(dialog).getByRole("button", { name: "Play" })).toBeDefined();
+    expect(screen.queryByRole("list", { name: "Stops" })).toBeNull();
+    await page.viewport(390, 700);
+    await waitFor(() => {
+      const r = dialog.getBoundingClientRect();
+      expect(r.left).toBeGreaterThanOrEqual(0);
+      expect(r.right).toBeLessThanOrEqual(390);
+      expect(r.bottom).toBeLessThanOrEqual(700);
+    });
+    cleanup();
+  });
+});
+
+describe("videos of a tour", () => {
+  it("makes one at 1080p and 30 images a second, tells how far it is and can stop it", async () => {
+    const { dialog } = await open();
+    vi.stubGlobal("showSaveFilePicker", undefined);
+    await userEvent.click(await button("Make a video"));
+    await waitFor(() =>
+      expect(screen.getByTestId("video-summary").textContent).toContain("1920 × 1080 pixels, 300 images"),
+    );
+    const start = await button("Export the video");
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    await userEvent.click(start);
+    await waitFor(() => expect(videos).toHaveLength(1));
+    expect(videos[0]?.options).toMatchObject({
+      tour: "A1",
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      picture: "view",
+    });
+    act(() => videos[0]?.progress({ state: "rendering", done: 120, remainingMs: 65_000 }));
+    await within(dialog).findByText(/Image 120 of 300/);
+    await userEvent.click(await button("Cancel"));
+    await waitFor(() => expect(videos[0]?.cancelled).toBe(true));
+    vi.unstubAllGlobals();
+  });
+
+  it("says how long a realistic one takes before it begins", async () => {
+    cost.answer = { frames: 300, seconds: 10, frameMs: 2000, totalMs: 600_000, device: "Card" };
+    await open();
+    vi.stubGlobal("showSaveFilePicker", undefined);
+    await userEvent.click(await button("Make a video"));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Picture" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Realistic" }));
+    const start = await button("Export the video");
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    await userEvent.click(start);
+    await screen.findByText(/It will take about .*300 images, 2 s each/);
+    expect(cost.asked).toBe(1);
+    expect(videos).toHaveLength(0);
+    await userEvent.click(await button("Start"));
+    await waitFor(() => expect(videos).toHaveLength(1));
+    expect(videos[0]?.options).toMatchObject({ picture: "realistic", samples: 16 });
+    act(() => videos[0]?.fail("The card was lost."));
+    await screen.findByText(/The card was lost/);
+    vi.unstubAllGlobals();
+  });
+});

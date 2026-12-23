@@ -137,6 +137,7 @@ impl Ids {
             Shape3d::Stair { .. } => "stair".into(),
             Shape3d::Roof { .. } => "roof".into(),
             Shape3d::Camera { .. } => "camera".into(),
+            Shape3d::Tour { .. } => "tour".into(),
             s => slug(if m.name.is_empty() { s.type_name() } else { &m.name }),
         };
         let id = self.fresh(&base);

@@ -33,7 +33,7 @@ const COLORS: &[(&str, Rgb)] = &[
 /// The layer an object belongs on.
 pub fn of(m: &Model3d) -> &'static str {
     match m.shape {
-        Shape3d::Camera { .. } => CAMERA_LAYER,
+        Shape3d::Camera { .. } | Shape3d::Tour { .. } => CAMERA_LAYER,
         Shape3d::Light { .. } => layer_of(Category3d::Lighting),
         _ => layer_of(m.category),
     }

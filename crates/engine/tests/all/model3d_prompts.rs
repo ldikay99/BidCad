@@ -6,8 +6,8 @@ use serde_json::json;
 
 use super::model3d::Rig;
 
-/// A wall with a door, two boxes that overlap, outlines, a path, a camera, a level, a material
-/// and a closed outline with thickness.
+/// A wall with a door around a floor, two boxes that overlap, outlines, a path, two cameras, a
+/// tour, a level, a material and a closed outline with thickness.
 fn drawing() -> Rig {
     let mut r = Rig::new();
     r.run("level.new", json!({ "name": "Ground", "elevation": 0, "height": 2700 }));
@@ -25,6 +25,9 @@ fn drawing() -> Rig {
     r.run("circle", json!({ "center": [10250, 2000], "radius": 100 }));
     r.run("line", json!({ "points": [[12000, 0], [13000, 0]] }));
     r.run("camera", json!({ "from": [0, -3000, 1600], "to": [0, 0, 1600] }));
+    r.run("camera", json!({ "from": [3500, 2500, 1600], "to": [0, 0, 1000] }));
+    r.run("floor", json!({ "outline": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "thickness": 200 }));
+    r.run("model3d.tour.new", json!({ "stops": [{ "from": [20000, 0, 1600] }, { "from": [22000, 0, 1600] }] }));
     r.0.vfs
         .put(
             "part.stl",
@@ -98,6 +101,20 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("sun", &["direction", "180", "30"], true),
     ("sun", &["date", "2026-06-21"], true),
     ("scene.settings", &["800"], true),
+    ("model3d.tour.rooms", &["Inside"], true),
+    ("model3d.tour.orbit", &["20"], true),
+    ("model3d.tour.cameras", &[], true),
+    ("model3d.tour.new", &["Mine"], true),
+    ("model3d.tour.edit", &["", "Longer", "20"], true),
+    ("model3d.tour.edit", &["", "", "closed", "y"], true),
+    ("model3d.tour.addstop", &["pause", "2"], true),
+    ("model3d.tour.editstop", &["", "1", "8"], true),
+    ("model3d.tour.editstop", &["", "1", "from", "20000,500"], true),
+    ("model3d.tour.movestop", &["", "1", "2"], true),
+    ("model3d.tour.deletestop", &["", "2"], true),
+    ("model3d.tour.route", &[], true),
+    ("model3d.tour.check", &[], false),
+    ("model3d.tour.delete", &[], true),
     ("level", &["0"], true),
     ("level.new", &[""], true),
     ("level.edit", &["Ground", "First"], true),

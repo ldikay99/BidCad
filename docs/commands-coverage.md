@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 545 |
-| With an interactive form (prompts) | 417 |
-| JSON form only | 128 |
-| In a menu | 370 |
+| Commands in the registry | 560 |
+| With an interactive form (prompts) | 429 |
+| JSON form only | 131 |
+| In a menu | 383 |
 | With a shortcut | 25 |
 | With aliases | 164 |
 | JSON form needs parameters | 310 |
 | Of those, with a documented example | 309 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 371 |
+| Commands with an example (all) | 373 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -395,6 +395,21 @@ None.
 | `model3d.storeys.reorder` | Order Storeys |  | yes | yes | yes |  |
 | `model3d.storeys.repeat` | Repeat Storey |  | yes | yes | yes |  |
 | `model3d.storeys.set` | Set Storey |  | yes | yes | yes |  |
+| `model3d.tour.addstop` | Add Tour Stop | 3D > Camera Tours > Add Stop | yes | no | not needed |  |
+| `model3d.tour.cameras` | Tour from Cameras | 3D > Camera Tours > Tour from Cameras | yes | no | not needed |  |
+| `model3d.tour.check` | Check Tour | 3D > Camera Tours > Check Tour | yes | no | not needed |  |
+| `model3d.tour.delete` | Delete Tour | 3D > Camera Tours > Delete Tour | yes | no | not needed |  |
+| `model3d.tour.deletestop` | Delete Tour Stop | 3D > Camera Tours > Delete Stop | yes | no | not needed |  |
+| `model3d.tour.edit` | Change Tour | 3D > Camera Tours > Change Tour | yes | no | not needed |  |
+| `model3d.tour.editstop` | Change Tour Stop | 3D > Camera Tours > Change Stop | yes | no | not needed |  |
+| `model3d.tour.list` | List Tours | 3D > Camera Tours > List Tours | no | no | not needed |  |
+| `model3d.tour.movestop` | Reorder Tour Stops | 3D > Camera Tours > Reorder Stops | yes | no | not needed |  |
+| `model3d.tour.new` | New Tour | 3D > Camera Tours > New Tour | yes | no | yes |  |
+| `model3d.tour.orbit` | Tour Around the Building | 3D > Camera Tours > Tour Around the Building | yes | no | not needed |  |
+| `model3d.tour.path` | Tour Frames |  | no | no | not needed |  |
+| `model3d.tour.record` | Keep Recorded Walk |  | no | no | yes |  |
+| `model3d.tour.rooms` | Tour of the Rooms | 3D > Camera Tours > Tour of the Rooms | yes | no | not needed |  |
+| `model3d.tour.route` | Go Round Obstacles | 3D > Camera Tours > Go Round Obstacles | yes | no | not needed |  |
 | `model3d.update` | Update 3D from Plan | 3D > Update 3D from Plan | yes | no | yes |  |
 | `model3d.views` | Drawings from the Model | 3D > Drawings from the Model | yes | no | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |

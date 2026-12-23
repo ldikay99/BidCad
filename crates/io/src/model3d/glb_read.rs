@@ -14,6 +14,7 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::tours::tour_of;
 use super::{
     ImportOptions, Imported, MAX_IMPORT_OBJECTS, UpAxis, check_import, clean_material, clean_text, import_scale, is_finite, mesh_object, to_srgb,
     too_many_objects, too_many_triangles, unique_name,
@@ -634,6 +635,12 @@ impl Reader<'_> {
         if !text("bidcad_role").is_empty() {
             return Ok(());
         }
+        if let Some(t) = extras.and_then(|e| e.get("bidcad_tour")) {
+            if let Some(m) = tour_of(t, &clean_text(&n.name), world, self.scale) {
+                self.push(m, bidcad_scene::plan::CAMERA_LAYER.to_string())?;
+            }
+            return Ok(());
+        }
         let light_ref = n.extensions.light.as_ref();
         if n.mesh.is_none() && n.camera.is_none() && light_ref.is_none() {
             return Ok(());
@@ -779,7 +786,7 @@ pub fn read_gltf(bytes: &[u8], opts: &ImportOptions) -> Result<Imported> {
     };
     note(!own && !doc.textures.is_empty(), "Texture images were not imported: materials have their plain colours.".into());
     note(
-        !doc.skins.is_empty() || !doc.animations.is_empty(),
+        !own && (!doc.skins.is_empty() || !doc.animations.is_empty()),
         "Skeletons and animations were not imported: objects are in their resting position.".into(),
     );
     note(doc.meshes.iter().flat_map(|m| &m.primitives).any(|p| !p.targets.is_empty()), "Morph shapes were not imported.".into());

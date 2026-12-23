@@ -96,6 +96,9 @@ fn shot(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
         if view.is_some() {
             return Err(bad(CMD, "Give `camera` or `view`, not both"));
         }
+        if v.get("tour").is_some() {
+            return Ok(Shot::Camera(super::tour::camera_at(CMD, s, v)?));
+        }
         if v.is_object() {
             let k = 1.0 / per_metre(s);
             let (from, to) = (pt3_opt(CMD, v, "from", 0.0)?, pt3_opt(CMD, v, "to", 0.0)?);
@@ -167,8 +170,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             "Pictures are not made here. Open the 3D view and choose Render, use the command-line program, or export the model for Blender (EXPORT3D, format blender) and render it there.",
         ));
     };
-    if !s.doc()?.model.iter().any(|e| matches!(&e.kind, EntityKind::Model3d(m) if !matches!(m.shape, Shape3d::Camera { .. } | Shape3d::Light { .. })))
-    {
+    if !s.doc()?.model.iter().any(
+        |e| matches!(&e.kind, EntityKind::Model3d(m) if !matches!(m.shape, Shape3d::Camera { .. } | Shape3d::Light { .. } | Shape3d::Tour { .. })),
+    ) {
         return Err(refused(CMD, "There is nothing to see: make 3D objects first."));
     }
     let bytes = render(s.doc()?, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
@@ -209,7 +213,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Render Picture", run)
             .menu(&["3D", "Render Picture"])
             .params(
-                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, path? | data, message}",
+                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | {tour: name, time: seconds} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, path? | data, message}",
             )
             .noundo()
             .interactive(|_| guide::run(&RENDER3D)),

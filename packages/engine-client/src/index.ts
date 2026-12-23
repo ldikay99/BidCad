@@ -162,4 +162,19 @@ export {
   userFontKey,
   userFontLibrary,
 } from "./userFonts.ts";
+// Videos of a tour: a function of their own too, for the same reason.
+export { type Container, chooseEncoding, type Encoding, type VideoQuality } from "./video/codecs.ts";
+export {
+  measureVideo,
+  renderVideo,
+  type VideoCost,
+  VideoError,
+  type VideoErrorCode,
+  type VideoJob,
+  type VideoOptions,
+  type VideoPicture,
+  type VideoProgress,
+  type VideoResult,
+  type VideoState,
+} from "./video/video.ts";
 export { type ZipEntry, zipFiles } from "./zip.ts";

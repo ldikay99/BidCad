@@ -127,7 +127,7 @@ fn furniture(list: &Objects) -> Schedule {
     for (_, m) in list {
         let furnishes =
             matches!(m.category, Category3d::Furniture | Category3d::Fixture | Category3d::Appliance | Category3d::Decoration | Category3d::Lighting);
-        if !furnishes || matches!(m.shape, Shape3d::Camera { .. }) {
+        if !furnishes || matches!(m.shape, Shape3d::Camera { .. } | Shape3d::Tour { .. }) {
             continue;
         }
         let id = if let Shape3d::Component { id, .. } = &m.shape { id.clone() } else { String::new() };
@@ -145,7 +145,7 @@ fn furniture(list: &Objects) -> Schedule {
 fn by_material(s: &Session, list: &Objects, u: &Units) -> Schedule {
     let mut groups: BTreeMap<(String, String), (usize, f64, f64)> = BTreeMap::new();
     for (_, m) in list {
-        if matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. }) {
+        if matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. }) {
             continue;
         }
         let g = groups.entry((m.material.clone(), catalogue::category_name(m.category))).or_default();

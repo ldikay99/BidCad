@@ -36,6 +36,13 @@ pub struct Over3d {
     pub grip: f32,
 }
 
+/// The way of a camera tour, metres.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Path3d {
+    pub line: Vec<Vec3>,
+    pub stops: Vec<Vec3>,
+}
+
 impl SnapKind {
     /// The object snap whose marker shows it.
     fn marker(self) -> u32 {
@@ -55,6 +62,16 @@ impl View3d {
     pub fn set_over(&mut self, over: Over3d) {
         self.dirty |= self.over != over;
         self.over = over;
+    }
+
+    /// Draw the way of a tour over the model; an empty one draws nothing.
+    pub fn set_path(&mut self, path: Path3d) {
+        self.dirty |= self.path != path;
+        self.path = path;
+    }
+
+    pub fn path(&self) -> &Path3d {
+        &self.path
     }
 
     /// A stretch between two points of the scene on screen, CSS pixels: the part in front of the
@@ -101,6 +118,20 @@ impl View3d {
         let px = |p: [f64; 2]| p.map(|c| (c * dpr).clamp(-1e6, 1e6) as f32);
         let (o, t) = (&self.over, &self.theme);
         let (halo, line) = (t.background.premul(), t.crosshair.premul());
+        let ends = || self.path.line.iter().zip(self.path.line.iter().skip(1)).take(MAX_OVER_LINES);
+        for (color, width) in [(halo, 4.0), (t.grip.premul(), 2.0)] {
+            for s in ends().filter_map(|(a, b)| self.segment(*a, *b)) {
+                solid.wide(px(s[0]), px(s[1]), color, width, 0.0);
+            }
+        }
+        for p in self.path.stops.iter().take(overlay::MAX_GRIPS) {
+            // Behind the eye there is nothing to mark.
+            if (self.camera.pose().parallel || self.camera.depth(*p) > 0.05)
+                && let Some((q, _)) = self.camera.project(*p)
+            {
+                overlay::grip(&mut solid, px(q), 4.0, ppp, GripState::Cold, t);
+            }
+        }
         for [a, b] in o.lines.iter().take(MAX_OVER_LINES) {
             if let Some(s) = self.segment(*a, *b) {
                 // A band of the background under it keeps the line legible over any material.

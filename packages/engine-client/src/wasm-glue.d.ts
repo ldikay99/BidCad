@@ -12,6 +12,22 @@ declare module "#wasm" {
     render(job: unknown): unknown;
     clear(): void;
   }
+  /** The 3D view drawn for a video (`crates/wasm/src/film.rs`). */
+  export class Film {
+    private constructor();
+    static open(
+      canvas: OffscreenCanvas,
+      scene: Uint8Array,
+      look: unknown,
+      width: number,
+      height: number,
+      gpu: string,
+    ): Promise<Film>;
+    readonly drawnWith: string;
+    place(pose: Float64Array, seconds: number): void;
+    draw(): boolean;
+    free(): void;
+  }
 }
 
 // The path tracer's module (`crates/wasm-render`), loaded by the workers of realistic renders only.

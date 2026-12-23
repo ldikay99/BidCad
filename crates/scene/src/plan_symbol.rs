@@ -131,6 +131,7 @@ impl<'a> PlanSymbols<'a> {
             }
             Shape3d::Run { .. } => return runs::symbols(&[m], k).into_iter().next().unwrap_or_default(),
             Shape3d::Light { .. } | Shape3d::Camera { .. } => return parts::glyph(m, k),
+            Shape3d::Tour { stops, closed } => return parts::tour(stops, *closed, m, k),
             _ => {}
         }
         let own = upright(&m.placement, k).and_then(|at| {

@@ -9,6 +9,7 @@ export const PANEL_COMMANDS: Readonly<Record<string, ThreePanel>> = {
   "material.delete": "materials",
   render3d: "render",
   "model3d.fromplan": "fromPlan",
+  "model3d.tour.list": "tours",
 };
 
 /** The palette a command opens, if it opens one. */

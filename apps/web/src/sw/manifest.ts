@@ -39,11 +39,13 @@ export function isLatinFont(path: string): boolean {
 
 /**
  * Files used by few and only after a click (the path tracers of realistic renders, on the processor and on the
- * graphics card, with their workers): the first download goes without them, and the worker keeps them when
+ * graphics card, and the maker of videos, with their workers): the first download goes without them, and the worker keeps them when
  * they are first used.
  */
 export function isOnDemand(path: string): boolean {
-  return /^assets\/(bidcad_wasm_render|renderWorker|bidcad_wasm_trace|cardWorker)[-_.]/.test(path);
+  return /^assets\/(bidcad_wasm_render|renderWorker|bidcad_wasm_trace|cardWorker|videoWorker)[-_.]/.test(
+    path,
+  );
 }
 
 /** The URL a built file is served at. `index.html` is the shell, served at `/`. */

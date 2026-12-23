@@ -141,6 +141,18 @@ impl<R: Renderer> Facade<R> {
                 let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
                 return json(&self.view3d.rooms(&d));
             }
+            ExtRequest::View3dTour(q) => {
+                let now = self.view3d.clock;
+                let r = self.view3d.tour(&self.session, &q, now)?;
+                self.view3d.store(&mut self.session);
+                return json(&r);
+            }
+            ExtRequest::View3dFilm(q) => {
+                let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
+                let (file, bytes) = self.view3d.film(&d, &q)?;
+                *out = Some(bytes);
+                return json(&file);
+            }
             ExtRequest::View3dScene(q) => {
                 let (file, bytes) = self.view3d.scene_for_render(&self.session, &q)?;
                 *out = Some(bytes);

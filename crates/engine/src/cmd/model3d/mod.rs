@@ -32,6 +32,7 @@ mod services;
 mod solar;
 mod solids;
 pub(crate) mod storeys;
+mod tour;
 mod view;
 mod views;
 
@@ -72,6 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(schedule::specs());
     v.extend(exchange3d::specs());
     v.extend(view::specs());
+    v.extend(tour::specs());
     v
 }
 

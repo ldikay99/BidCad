@@ -405,3 +405,21 @@ export const WarningListIcon = defineIcon("WarningListIcon", [
   ["p", "M12 10.500v3.750"],
   ["d", 12, 16.5, 1],
 ]);
+
+export const TourIcon = defineIcon("TourIcon", [
+  ["p", "M3.75 5.25h8.250v6H3.750zM12 8.250l4.500-2.250v4.500z"],
+  ["s", "M7.500 14.250v2.250a2.250 2.250 0 0 0 2.250 2.250h6.750"],
+  ["c", 18.75, 18.75, 2],
+  ["d", 7.5, 13.5, 1],
+]);
+
+export const PlayIcon = defineIcon("PlayIcon", [["p", "M7.500 5.250l11.250 6.750-11.250 6.750z"]]);
+
+export const PauseIcon = defineIcon("PauseIcon", [
+  ["p", "M7.500 5.250h3v13.500h-3zM13.500 5.250h3v13.500h-3z"],
+]);
+
+export const RecordIcon = defineIcon("RecordIcon", [
+  ["c", 12, 12, 7.5],
+  ["d", 12, 12, 3.5],
+]);

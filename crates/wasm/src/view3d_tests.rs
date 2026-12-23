@@ -431,7 +431,7 @@ fn view3d_sections_hides_and_refuses_nonsense() {
         (ExtRequest::View3dHide(p::Hidden3d { handles: vec!["zz".into()], ..p::Hidden3d::default() }), ErrorCode::BadParams),
         (ExtRequest::View3dOptions(p::View3dOptions { edge_width: f32::INFINITY, ..options }), ErrorCode::BadParams),
         (ExtRequest::View3dOrbit(p::Orbit3dParams { right: f64::INFINITY, up: 0.0 }), ErrorCode::Protocol),
-        (ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false, shape: None }), ErrorCode::BadParams),
+        (ExtRequest::View3dScene(p::Scene3dParams { camera: Some("nobody".into()), hidden: false, shape: None, moment: None }), ErrorCode::BadParams),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!([1]) }), ErrorCode::BadParams),
         (ExtRequest::View3dExport(p::Export3dParams { params: json!({"format": "dance"}) }), ErrorCode::BadParams),
     ] {
@@ -473,7 +473,8 @@ fn view3d_sends_the_scene_with_the_view_as_its_camera() {
     assert!((c.transform.m[0][3] - eye.x).abs() < 1e-9 && (c.transform.m[2][3] - eye.z).abs() < 1e-9);
     let hidden = p::Hidden3d { categories: vec!["generic".into(), "structure".into()], ..p::Hidden3d::default() };
     status(&mut f, ExtRequest::View3dHide(hidden));
-    let less = f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true, shape: None }), None).bytes.unwrap();
+    let less =
+        f.handle_ext(1, ExtRequest::View3dScene(p::Scene3dParams { camera: None, hidden: true, shape: None, moment: None }), None).bytes.unwrap();
     assert!(less.len() < bytes.len());
 }
 

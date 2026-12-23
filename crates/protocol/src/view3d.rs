@@ -4,6 +4,7 @@
 //!
 //! Lengths and points are in drawing units, angles in radians, unless a field says otherwise.
 
+use crate::{Shown3dTour, Tour3dMoment};
 use bidcad_engine::geom::Vec3;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -208,6 +209,10 @@ pub struct View3dInfo {
     pub options: View3dOptions,
     /// The scene and its lengths in metres.
     pub metres_per_unit: f64,
+    /// The tour in the view.
+    pub tour: Option<Shown3dTour>,
+    /// How the view moves is being remembered (`view3d.tour`).
+    pub recording: bool,
 }
 
 /// The camera (`camera3d` event, at most once per frame while it moves). `right`, `up` and
@@ -230,6 +235,8 @@ pub struct Camera3dInfo {
     pub parallel: bool,
     /// A transition runs.
     pub moving: bool,
+    /// Where the tour in the view is, seconds.
+    pub tour_time: Option<f64>,
 }
 
 /// Work of the 3D view in the last frame (`FrameStats.view3d`).
@@ -334,6 +341,9 @@ pub struct Scene3dParams {
     /// as tall as it; without this every picture is as wide as the view.
     #[ts(optional = nullable)]
     pub shape: Option<f64>,
+    /// The camera of a tour at a moment, instead of `camera`.
+    #[ts(optional = nullable)]
+    pub moment: Option<Tour3dMoment>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]

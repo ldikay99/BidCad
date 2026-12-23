@@ -21,6 +21,7 @@ pub mod export;
 mod export3d;
 mod ext;
 mod facade;
+pub mod film;
 pub mod fonts;
 pub mod hooks;
 mod input3d;
@@ -28,6 +29,7 @@ mod loading;
 pub mod render;
 mod scene3d;
 mod split;
+mod tour3d;
 mod view3d;
 mod walk3d;
 

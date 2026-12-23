@@ -11,7 +11,7 @@ use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
 use super::steps::{self, Later};
 use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, tidy};
-use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, library};
+use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library};
 
 /// Most objects of a scene, copies in block references included.
 const MAX_NODES: usize = 500_000;
@@ -241,6 +241,15 @@ impl Walk<'_> {
                     ortho: (ortho * p.k).max(0.0),
                     exposure: exposure.max(0.0),
                 });
+                return;
+            }
+            Shape3d::Tour { stops, closed } => {
+                let stops = crate::tour::placed(stops, &full, unit);
+                if stops.len() > bidcad_doc::MAX_TOUR_STOPS || !stops.iter().all(crate::tour::usable) {
+                    self.problem(handle, format!("{name}: a tour needs stops made of finite numbers."));
+                    return;
+                }
+                self.out.tours.push(SceneTour { name, handle, stops, closed: *closed });
                 return;
             }
             _ => {}

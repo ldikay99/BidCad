@@ -175,6 +175,7 @@ impl Hash {
             }
             Shape3d::Light { .. } => self.n(20),
             Shape3d::Camera { .. } => self.n(21),
+            Shape3d::Tour { .. } => self.n(22),
         }
     }
 }

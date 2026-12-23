@@ -328,6 +328,33 @@ pub(super) fn glyph(m: &Model3d, unit: f64) -> PlanSymbol {
     s
 }
 
+/// The way of a camera tour with an arrow where it ends, and its stops with the way they look.
+pub(super) fn tour(stops: &[bidcad_doc::TourStop3d], closed: bool, m: &Model3d, unit: f64) -> PlanSymbol {
+    let mut s = PlanSymbol::default();
+    let list = crate::tour::placed(stops, &m.placement, unit);
+    let Some(way) = crate::tour::Motion::new(&list, closed) else { return s };
+    let mut line: Vec<Vec2> = Vec::new();
+    // Long tours get fewer points for each stretch.
+    let each = (MAX_POINTS / 2 / way.stretches().max(1)).clamp(1, 12);
+    for p in way.line(each) {
+        if !line.last().is_some_and(|l| l.dist(p.xy()) < TOL) {
+            line.push(p.xy());
+        }
+    }
+    if line.len() > 1 {
+        arrow(&mut s, line, 0.2);
+    }
+    for k in list.iter().filter(|k| crate::tour::usable(k)) {
+        let c = k.position.xy();
+        s.circle(PlanPen::Main, c, 0.06);
+        let d = (k.target - k.position).xy();
+        if d.len() > 0.05 {
+            s.line(PlanPen::Fine, [c + d.normalized() * 0.06, c + d.normalized() * 0.35]);
+        }
+    }
+    s
+}
+
 /// Something to see and to pick for an object that cannot be drawn: its outline from the
 /// definition, or a cross.
 pub(super) fn fallback(m: &Model3d, unit: f64) -> PlanSymbol {

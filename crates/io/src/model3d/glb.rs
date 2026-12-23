@@ -7,17 +7,18 @@
 //!
 //! What glTF has no field for goes in `extras`, all keys starting with `bidcad_`: on objects the
 //! handle, layer, category and schedule data; on lights and cameras their exact definition; on
-//! materials the BidCad material.
+//! materials the BidCad material; on tours (cameras with an animation) their stops.
 
 use std::collections::{BTreeMap, HashMap};
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
-use bidcad_scene::{Scene, SceneCamera, SceneLight, SceneMesh};
+use bidcad_scene::{Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
 use serde_json::{Map, Value, json};
 
 use super::jpeg::{self, Keep};
 use super::simplify::Fast;
+use super::tours;
 use super::{
     BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, columns, diagonal, is_finite, mesh_parts, mirrors,
     to_linear, unit, vec3,
@@ -62,6 +63,7 @@ struct Glb {
     images: Vec<Value>,
     lights: Vec<Value>,
     cameras: Vec<Value>,
+    animations: Vec<Value>,
     extensions: std::collections::BTreeSet<&'static str>,
 }
 
@@ -320,6 +322,46 @@ impl Glb {
         self.node(n)
     }
 
+    /// Numbers of an animation, `N` for each moment.
+    fn track<const N: usize>(&mut self, data: &[[f32; N]], kind: &str) -> usize {
+        let bytes: Vec<u8> = data.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.view(&bytes, None);
+        let mut a = json!({"bufferView": view, "componentType": FLOAT, "count": data.len(), "type": kind});
+        // The specification wants to know when it begins and ends.
+        if let (1, Some(o), Some(first), Some(last)) = (N, a.as_object_mut(), data.first(), data.last()) {
+            o.insert("min".into(), json!(first.as_slice()));
+            o.insert("max".into(), json!(last.as_slice()));
+        }
+        self.accessor(a)
+    }
+
+    /// A tour: a group with its stops, and in it a camera with an animation of the tour's name.
+    fn tour(&mut self, t: &SceneTour, aspect: f64, far: f64) -> Option<usize> {
+        let p = tours::Path::new(t)?;
+        let name = named(&t.name, "Tour");
+        let (place, turn, angle) = (*p.places.first()?, *p.turns.first()?, *p.angles.first()?);
+        let yfov = 2.0 * ((f64::from(angle) / 2.0).tan() / aspect).atan();
+        self.cameras
+            .push(json!({"name": name, "type": "perspective", "perspective": {"yfov": yfov, "aspectRatio": aspect, "znear": 0.05, "zfar": far}}));
+        // glTF has no lens that changes: who can use it finds it here.
+        let camera = self.node(json!({
+            "name": name, "camera": self.cameras.len() - 1, "translation": place, "rotation": turn,
+            "extras": {"bidcad_role": "tour", "bidcad_handle": t.handle.hex(), "bidcad_angles": p.angles},
+        }));
+        let times: Vec<[f32; 1]> = p.times.iter().map(|t| [*t]).collect();
+        let input = self.track(&times, "SCALAR");
+        let (places, turns) = (self.track(&p.places, "VEC3"), self.track(&p.turns, "VEC4"));
+        self.animations.push(json!({
+            "name": name,
+            "samplers": [{"input": input, "output": places, "interpolation": "LINEAR"}, {"input": input, "output": turns, "interpolation": "LINEAR"}],
+            "channels": [{"sampler": 0, "target": {"node": camera, "path": "translation"}}, {"sampler": 1, "target": {"node": camera, "path": "rotation"}}],
+        }));
+        Some(self.node(json!({
+            "name": name, "children": [camera],
+            "extras": {"bidcad_group": "tour", "bidcad_handle": t.handle.hex(), "bidcad_tour": tours::stops_json(t)},
+        })))
+    }
+
     /// The file: a header, the JSON chunk and the binary chunk (GLB container).
     fn finish(mut self, name: &str, root: usize) -> Result<Vec<u8>> {
         let mut doc = Map::new();
@@ -350,6 +392,7 @@ impl Glb {
             ("textures", self.textures),
             ("images", self.images),
             ("cameras", self.cameras),
+            ("animations", self.animations),
         ] {
             if !list.is_empty() {
                 doc.insert(key.into(), Value::Array(list));
@@ -624,6 +667,10 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
     let cameras: Vec<usize> = scene.cameras.iter().filter(|c| is_finite(&c.transform)).map(|c| g.camera(c, aspect(&scene.settings), far)).collect();
     if !cameras.is_empty() {
         top.push(g.group("Cameras", "cameras", cameras));
+    }
+    let tours: Vec<usize> = scene.tours.iter().filter_map(|t| g.tour(t, aspect(&scene.settings), far)).collect();
+    if !tours.is_empty() {
+        top.push(g.group("Tours", "tours", tours));
     }
     if let Some(at) = ground.and_then(|m| g.mesh(&m, "Ground", materials, None)) {
         top.push(g.node(json!({"name": "Ground", "mesh": at, "extras": {"bidcad_role": "ground", "bidcad_category": "site"}})));

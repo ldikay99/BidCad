@@ -20,7 +20,7 @@ export function ViewToolbar() {
   const dialogs = useDialogs();
   const parallel = useStore(session.camera, (s) => s.camera?.parallel ?? false);
   const panel = useStore(session.three, (s) => s.panel);
-  const toggle = (next: "components" | "materials" | "render") =>
+  const toggle = (next: "components" | "materials" | "render" | "tours") =>
     session.three.setState({ panel: panel === next ? null : next });
   const home = () =>
     void session
@@ -68,6 +68,12 @@ export function ViewToolbar() {
         text={t("Render")}
         aria-pressed={panel === "render"}
         onClick={() => toggle("render")}
+      />
+      <ToolButton
+        icon="tour"
+        label={t("Camera tours and videos")}
+        aria-pressed={panel === "tours"}
+        onClick={() => toggle("tours")}
       />
       <ToolButton
         icon="export-3d"

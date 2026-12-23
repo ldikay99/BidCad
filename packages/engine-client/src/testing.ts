@@ -17,6 +17,8 @@ import type {
   SettingsInfo,
   StateDelta,
   TablesSummary,
+  Tour3dParams,
+  Tour3dStatus,
   View,
   View3dInfo,
 } from "@bidcad/protocol";
@@ -66,6 +68,8 @@ export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
       exposure: 0,
     },
     metresPerUnit: 1,
+    tour: null,
+    recording: false,
     ...over,
   };
 }
@@ -84,6 +88,7 @@ export function fakeCamera3d(over: Partial<Camera3dInfo> = {}): Camera3dInfo {
     fov: 0.8,
     parallel: false,
     moving: false,
+    tourTime: null,
     ...over,
   };
 }
@@ -446,6 +451,28 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         return { rooms: [] };
       case "view3d.scene":
         return { byteLength: 0, camera: "", width: 1600, height: 900, samples: 128, triangles: 0 };
+      case "view3d.tour": {
+        const p = params as Tour3dParams;
+        const kept = p.action === "keep" ? [[0, 0, 0, 1.6, 0, 0, 74] as Tour3dStatus["samples"][number]] : [];
+        const handle = p.tour ?? view3d.tour?.handle;
+        if (p.action === "record" || p.action === "keep") {
+          view3d = { ...view3d, recording: p.action === "record" };
+        } else if (p.action === "close" || handle === undefined) {
+          view3d = { ...view3d, tour: null };
+          camera3d = { ...camera3d, tourTime: null };
+        } else {
+          view3d = { ...view3d, tour: { handle, playing: p.action === "play", duration: 10 } };
+          camera3d = { ...camera3d, tourTime: p.time ?? camera3d.tourTime ?? 0 };
+        }
+        return {
+          tour: view3d.tour,
+          time: camera3d.tourTime ?? 0,
+          recording: view3d.recording,
+          samples: kept,
+        };
+      }
+      case "view3d.film":
+        return { name: "", seconds: 0, frames: 0, byteLength: 0, layers: [] };
       case "view3d.export":
         return { format: "glb", files: [], problems: [], message: "" };
       case "view3d.turn":

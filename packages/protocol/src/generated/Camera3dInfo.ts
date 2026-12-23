@@ -21,4 +21,8 @@ fov: number, parallel: boolean,
 /**
  * A transition runs.
  */
-moving: boolean, };
+moving: boolean, 
+/**
+ * Where the tour in the view is, seconds.
+ */
+tourTime: number | null, };

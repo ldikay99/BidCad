@@ -103,8 +103,12 @@ pub(crate) struct Host3d {
     keys_at: Option<Vec3>,
     /// The frame before moved the view for keys held.
     stepping: bool,
+    /// The frame before played a tour.
+    touring: bool,
     pub input: crate::input3d::Input3d,
-    clock: f64,
+    /// The tour in the view, and what is being recorded.
+    pub(crate) tours: crate::tour3d::Tours3d,
+    pub(crate) clock: f64,
     device: u64,
     stats: p::Stats3dInfo,
     /// Meshes that wait for the graphics card.
@@ -142,7 +146,9 @@ impl Default for Host3d {
             keys: 0,
             keys_at: None,
             stepping: false,
+            touring: false,
             input: crate::input3d::Input3d::default(),
+            tours: crate::tour3d::Tours3d::default(),
             clock: 0.0,
             device: 0,
             stats: p::Stats3dInfo::default(),
@@ -175,7 +181,7 @@ pub(crate) fn level(d: &Drawing) -> p::Level3dInfo {
     }
 }
 
-fn style_of(name: &str) -> (Style3d, p::View3dStyle) {
+pub(crate) fn style_of(name: &str) -> (Style3d, p::View3dStyle) {
     use p::View3dStyle as P;
     match name {
         "shadedEdges" => (Style3d::ShadedEdges, P::ShadedEdges),
@@ -211,6 +217,8 @@ impl Host3d {
         if other {
             self.input = crate::input3d::Input3d::default();
             self.stop_walking();
+            self.tours = crate::tour3d::Tours3d::default();
+            self.view.set_path(bidcad_render_gpu::view3d::Path3d::default());
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
         }
@@ -251,6 +259,7 @@ impl Host3d {
             _ => doc,
         };
         self.shown = Some(Shown { uid, doc, revision: state.revision });
+        self.follow_tour(s);
         self.view.highlight(&s.selection(), self.input.hovered);
         self.store(s);
     }
@@ -280,22 +289,7 @@ impl Host3d {
     /// Section, hidden things and options of a drawing.
     fn dress(&mut self, uid: u64) {
         let x = self.docs.get(&uid).cloned().unwrap_or_default();
-        self.view.set_section_box(x.section_box);
-        self.view.set_section_plane(x.section_plane);
-        self.view.set_hidden(
-            &x.hidden.categories.iter().filter_map(|c| category(c)).collect::<Vec<_>>(),
-            &x.hidden.layers,
-            &map::handles(&x.hidden.handles).unwrap_or_default(),
-        );
-        let o = x.options;
-        self.view.set_options(Options3d {
-            edge_width: o.edge_width,
-            shadows: o.shadows,
-            contact_shading: o.contact_shading,
-            ground: o.ground,
-            grid: o.grid,
-            exposure: o.exposure,
-        });
+        dress(&mut self.view, x.section_box, x.section_plane, &x.hidden, &x.options);
     }
 
     fn change(&mut self, f: impl FnOnce(&mut Extras)) {
@@ -359,6 +353,12 @@ impl Host3d {
 
     /// The camera `k` times farther from what it looks at, in the view and in the engine's state.
     pub fn look_from(&mut self, s: &mut Session, k: f64) {
+        // A tour says where its camera is, on any canvas; farther back there may be a wall.
+        if self.on_tour() {
+            self.pose_tour();
+            self.store(s);
+            return;
+        }
         let Ok(st) = s.state_mut() else { return };
         if !(k.is_finite() && k > 0.0) || k == 1.0 {
             return;
@@ -613,9 +613,12 @@ impl Host3d {
             if self.walking { self.step(ms) } else { self.move_by_keys(self.keys, ms / 1000.0) }
         }
         self.stepping = pressed;
+        let ms = if self.touring { (now - self.clock).clamp(0.0, 250.0) } else { 0.0 };
+        self.step_tour(now, ms);
+        self.touring = self.tours.running();
         self.clock = now;
         // Whoever moves the camera wants to see it move, and uploading takes its share.
-        let moving = self.input.drag.is_some() || pressed || self.view.camera().moving();
+        let moving = self.input.drag.is_some() || pressed || self.touring || self.view.camera().moving();
         let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
         // Going through a large drawing took this frame; setting up the first picture takes another.
@@ -694,6 +697,7 @@ impl Host3d {
         if std::mem::take(&mut self.active) {
             self.stop_walking();
             self.keys = 0;
+            self.tours.pause();
             self.input = crate::input3d::Input3d::default();
             if self.loading.in_frames() {
                 self.loading.done();
@@ -713,6 +717,7 @@ impl Host3d {
             || self.view.camera().moving()
             || self.held != 0
             || self.keys != 0
+            || self.tours.running()
     }
 
     fn unsent<R: Renderer>(&self, s: &Session, r: &R, (on, split): (bool, Option<p::Split3dInfo>)) -> bool {
@@ -759,6 +764,7 @@ impl Host3d {
             fov: q.fov,
             parallel: q.parallel,
             moving: c.moving(),
+            tour_time: self.tours.time(),
         }
     }
 
@@ -807,6 +813,8 @@ impl Host3d {
             hidden: x.hidden,
             options: x.options,
             metres_per_unit: self.metres,
+            tour: self.tours.shown(),
+            recording: self.tours.recording(),
         }
     }
 
@@ -827,7 +835,14 @@ impl Host3d {
         }
         let wanted = q.camera.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let mut name = String::new();
-        if let Some(t) = wanted {
+        if let Some(at) = &q.moment {
+            let d = self.document().ok_or_else(|| refused("There is no drawing.".into()))?;
+            let mut c = crate::tour3d::moment(d, at)?;
+            name.clone_from(&c.name);
+            narrow(&mut c, q.shape, SAVED_SHAPE);
+            scene.settings.camera = c.handle.hex();
+            scene.cameras.insert(0, c);
+        } else if let Some(t) = wanted {
             let c = scene
                 .cameras
                 .iter()
@@ -847,7 +862,8 @@ impl Host3d {
         } else if let Some(c) = scene.cameras.iter().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim())) {
             name.clone_from(&c.name);
         }
-        if !name.is_empty()
+        if q.moment.is_none()
+            && !name.is_empty()
             && let Some(c) = scene.cameras.iter_mut().find(|c| c.handle.hex().eq_ignore_ascii_case(scene.settings.camera.trim()))
         {
             narrow(c, q.shape, SAVED_SHAPE);
@@ -867,12 +883,37 @@ impl Host3d {
     }
 }
 
+/// What the person set for the view: sections in metres, hidden things and options.
+pub(crate) fn dress(
+    view: &mut View3d,
+    section_box: Option<(Vec3, Vec3)>,
+    section_plane: Option<(Vec3, Vec3)>,
+    hidden: &p::Hidden3d,
+    o: &p::View3dOptions,
+) {
+    view.set_section_box(section_box);
+    view.set_section_plane(section_plane);
+    view.set_hidden(
+        &hidden.categories.iter().filter_map(|c| category(c)).collect::<Vec<_>>(),
+        &hidden.layers,
+        &map::handles(&hidden.handles).unwrap_or_default(),
+    );
+    view.set_options(Options3d {
+        edge_width: o.edge_width,
+        shadows: o.shadows,
+        contact_shading: o.contact_shading,
+        ground: o.ground,
+        grid: o.grid,
+        exposure: o.exposure,
+    });
+}
+
 /// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
-const SAVED_SHAPE: f64 = 4.0 / 3.0;
+pub(crate) const SAVED_SHAPE: f64 = 4.0 / 3.0;
 
 /// Makes a camera see less across for a picture narrower than the view (`shape` and `view`: width over
 /// height), so that the picture is the middle of the view and as tall as it.
-fn narrow(c: &mut bidcad_scene::SceneCamera, shape: Option<f64>, view: f64) {
+pub(crate) fn narrow(c: &mut bidcad_scene::SceneCamera, shape: Option<f64>, view: f64) {
     let Some(shape) = shape.filter(|s| s.is_finite() && *s > 0.0) else { return };
     let k = shape / view;
     if k.is_finite() && k > 0.0 && k < 1.0 {

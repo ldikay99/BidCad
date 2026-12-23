@@ -299,6 +299,7 @@ fn run_scene(s: &mut Session, _: &Value) -> Result<Value> {
         "count": list.len(), "categories": counts, "min": bounds.map(|b| point_json(b.0)), "max": bounds.map(|b| point_json(b.1)),
         "lights": list.iter().filter(|(_, m)| matches!(m.shape, Shape3d::Light { .. }) || m.category == Category3d::Lighting).count(),
         "cameras": list.iter().filter(|(_, m)| matches!(m.shape, Shape3d::Camera { .. })).map(|(h, m)| json!({ "handle": h.hex(), "name": m.name })).collect::<Vec<_>>(),
+        "tours": list.iter().filter(|(_, m)| matches!(m.shape, Shape3d::Tour { .. })).map(|(h, m)| json!({ "handle": h.hex(), "name": m.name })).collect::<Vec<_>>(),
         "materials": d.materials3d.len(), "metresPerUnit": bidcad_scene::metres_per_unit(d), "settings": scene::settings_json(&d.scene3d), "problems": problems,
     }))
 }

@@ -15,6 +15,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::tour3d::{Film3dParams, Tour3dParams};
 use crate::view3d::{
     Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Tool3dParams, Turn3dParams, View3dOptions, Walk3dParams,
 };
@@ -106,6 +107,12 @@ pub enum ExtRequest {
     View3dTool(Tool3dParams),
     #[serde(rename = "view3d.rooms")]
     View3dRooms,
+    /// Play, scrub or record a tour.
+    #[serde(rename = "view3d.tour")]
+    View3dTour(Tour3dParams),
+    /// The cameras of a tour's video, as the response's `bytes`.
+    #[serde(rename = "view3d.film")]
+    View3dFilm(Film3dParams),
     /// The scene for the render workers, as the response's `bytes`.
     #[serde(rename = "view3d.scene")]
     View3dScene(Scene3dParams),
@@ -136,6 +143,8 @@ pub const EXT_METHODS: &[(&str, &str)] = &[
     ("view3d.walk", "View3dStatus"),
     ("view3d.tool", "View3dStatus"),
     ("view3d.rooms", "Rooms3d"),
+    ("view3d.tour", "Tour3dStatus"),
+    ("view3d.film", "Film3dFile"),
     ("view3d.scene", "Scene3dFile"),
     ("view3d.export", "Exported3d"),
     ("debug.dropGpu", "View3dStatus"),
@@ -162,6 +171,8 @@ impl ExtRequest {
             ExtRequest::View3dWalk(_) => "view3d.walk",
             ExtRequest::View3dTool(_) => "view3d.tool",
             ExtRequest::View3dRooms => "view3d.rooms",
+            ExtRequest::View3dTour(_) => "view3d.tour",
+            ExtRequest::View3dFilm(_) => "view3d.film",
             ExtRequest::View3dScene(_) => "view3d.scene",
             ExtRequest::View3dExport(_) => "view3d.export",
             ExtRequest::DebugDropGpu => "debug.dropGpu",

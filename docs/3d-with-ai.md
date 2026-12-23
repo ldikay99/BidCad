@@ -100,6 +100,37 @@ A server that offers these tools installs the renderer with its own limits
 (`bidcad_mcp::render::install(RenderLimits::server())`), calls each tool from a blocking task and
 sets the cancel flag of `bidcad_mcp::render::watched` when its client goes away.
 
+## Camera tours
+
+A tour is a path of cameras kept in the drawing (layer `3D-Cameras`, never plotted). Each of its
+stops has a position, a target, a lens, the seconds to the next stop and an optional pause; the
+camera goes smoothly from one to the next. Every tour is made and changed with commands:
+
+| Command | What it does |
+|---|---|
+| `model3d.tour.rooms` | A walk through all the rooms, or the named ones, opening the doors on the way |
+| `model3d.tour.orbit` | Once around the building, or around the objects of `around` |
+| `model3d.tour.cameras` | From saved camera to saved camera, round whatever stands between them |
+| `model3d.tour.new`, `.edit`, `.delete`, `.list` | A tour of your own stops |
+| `model3d.tour.addstop`, `.editstop`, `.movestop`, `.deletestop` | One stop |
+| `model3d.tour.check` | What the camera would go through, with the command that corrects it |
+| `model3d.tour.route` | Corrects one stretch: through the doors, or around the building |
+| `model3d.tour.path` | The exact camera of every image at a number of images a second |
+
+```json
+{ "name": "Visit", "stops": [
+  { "from": [2000, 1000, 1600], "to": [4000, 1000, 1600], "seconds": 4 },
+  { "from": [6000, 1000, 1600], "to": [8000, 1000, 1500], "lens": 24, "pause": 1 } ] }
+```
+
+Your stops are never changed on their own: an answer with `ok: false` has `findings`, and each has
+a `fix` to run. Lengths are drawing units. The "Camera Tours" palette of the 3D view plays the
+tours, records a walk and exports videos (MP4 or WebM, whichever the browser makes).
+
+GLB files and Blender packages hold every tour as a camera with an animation of its name. In
+Blender, `--tour NAME` follows one of them and `--frame N` chooses a frame of it. glTF has no lens
+that changes: other programs keep the first lens of a tour, the Blender script uses all of them.
+
 ## For a person or a script: the command line
 
 ```sh

@@ -39,7 +39,7 @@ pub use gpu::SHADER as SHADER_3D;
 pub(crate) use gpu::Target;
 pub use lists::FlatFace;
 pub(crate) use over::DASH;
-pub use over::{MAX_OVER_LINES, Over3d};
+pub use over::{MAX_OVER_LINES, Over3d, Path3d};
 pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};
 
 use crate::RenderError;
@@ -235,6 +235,7 @@ pub struct View3d {
     look: Look3d,
     theme: Theme,
     over: Over3d,
+    path: Path3d,
     section_box: Option<(Vec3, Vec3)>,
     section_plane: Option<(Vec3, Vec3)>,
     /// Kept where `n.p + d >= 0`.
@@ -257,6 +258,8 @@ pub struct View3d {
     waiting: bool,
     /// How much brighter the picture is made: the eye gets used to a roofed room.
     adapted: f32,
+    /// The step the brightness takes with the next frame, when a video says so.
+    pace: Option<f32>,
     /// Milliseconds from any start: a frame stops uploading when it took long enough. Without a
     /// clock (it stands still) only bytes count.
     pub clock: fn() -> f64,
@@ -317,6 +320,7 @@ impl View3d {
             look: Look3d::of(&Theme::dark()),
             theme: Theme::dark(),
             over: Over3d::default(),
+            path: Path3d::default(),
             section_box: None,
             section_plane: None,
             planes: Vec::new(),
@@ -335,6 +339,7 @@ impl View3d {
             drawn: None,
             waiting: false,
             adapted: 1.0,
+            pace: None,
             clock: || 0.0,
             gpu: None,
         }
@@ -502,6 +507,10 @@ impl View3d {
         self.set_look(Look3d::of(theme));
     }
 
+    pub fn look(&self) -> Look3d {
+        self.look
+    }
+
     pub fn set_look(&mut self, look: Look3d) {
         self.dirty |= self.look != look;
         self.look = look;
@@ -631,6 +640,12 @@ impl View3d {
         self.dirty || self.waiting || self.camera.moving() || self.drawn.as_ref() != Some(&self.camera)
     }
 
+    /// For the images of a video: the brightness goes `share` (0 to 1) of the way to what suits where
+    /// the eye is, once, and not with every frame drawn.
+    pub fn adapt_by(&mut self, share: f32) {
+        self.pace = Some(share.clamp(0.0, 1.0));
+    }
+
     /// Draw another frame even if nothing changed (a new device, the canvas shown again).
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
@@ -702,13 +717,15 @@ impl View3d {
         let look_up = within && self.style.lit() && !self.camera.pose().parallel;
         let roofed = look_up && self.pick_ray(Ray { origin: eye, dir: Vec3::Z }).is_some_and(|h| h.distance < 12.0);
         let to = if roofed { INDOORS } else { 1.0 };
-        // The first frame starts adapted.
-        let step = if self.drawn.is_none() { 1.0 } else { 0.15 };
+        // The first frame starts adapted. The images of a video take one step each, however often they
+        // are drawn until all is there.
+        let paced = self.pace.is_some();
+        let step = if self.drawn.is_none() { 1.0 } else { self.pace.replace(0.0).unwrap_or(0.15) };
         self.adapted += (to - self.adapted) * step;
         if (to - self.adapted).abs() < 0.01 {
             self.adapted = to;
         }
-        self.adapted != to
+        self.adapted != to && !paced
     }
 
     /// Draw into a target (the canvas's texture, or any other one of the same kind).

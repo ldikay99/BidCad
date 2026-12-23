@@ -141,6 +141,17 @@ pub fn normalize_shape(v: &mut Value, depth: usize) {
         outline_json(l);
     }
     each(o.get_mut("path"), if kind == "wall" { vertex } else { point3 });
+    each(o.get_mut("stops"), |s| {
+        let Some(s) = s.as_object_mut() else { return };
+        for (short, name) in [("from", "position"), ("to", "target")] {
+            if let Some(p) = s.remove(short) {
+                s.insert(name.into(), p);
+            }
+            if let Some(p) = s.get_mut(name) {
+                point3(p);
+            }
+        }
+    });
     if let Some(s) = o.get_mut("size") {
         match kind.as_str() {
             "box" | "wedge" => point3(s),

@@ -2,7 +2,10 @@
 //! of the field it is in. All commands, `model3d.add` and `model3d.set` go through here.
 
 use crate::order::Arrange as _;
-use bidcad_doc::{LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, Material3d, Model3d, Opening3d, Placed3d, Profile3d, RoofKind, Shape3d};
+use bidcad_doc::{
+    LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, MAX_TOUR_STOPS, Material3d, Model3d, Opening3d, Placed3d, Profile3d, RoofKind, Shape3d,
+    TourStop3d,
+};
 use bidcad_geom::{Line, MAX_COORD, Mat4, PolyVertex, Polyline, Vec2, Vec3, line_line};
 use serde_json::{Value, json};
 
@@ -421,11 +424,45 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
                 fail("fov", "The angle of view must be from 1 to 175 degrees.")
             }
         }
+        Shape3d::Tour { stops, .. } => tour(stops),
     }
 }
 
+fn tour(stops: &[TourStop3d]) -> Check {
+    use bidcad_scene::tour::{LENS, LONGEST};
+    if stops.is_empty() {
+        return fail("stops", "A tour needs at least one stop.");
+    }
+    if stops.len() > MAX_TOUR_STOPS {
+        return fail("stops", format!("A tour can have at most {MAX_TOUR_STOPS} stops."));
+    }
+    for (i, s) in stops.iter().enumerate() {
+        let at = |key: &str| format!("stops[{i}].{key}");
+        for (key, p) in [("from", s.position), ("to", s.target)] {
+            if ![p.x, p.y, p.z].iter().all(|v| bidcad_geom::in_range(*v)) {
+                return fail(at(key), "This point is not usable: give finite coordinates.");
+            }
+        }
+        if (s.target - s.position).len() < 1e-9 {
+            return fail(at("to"), "The camera must look at a point away from it.");
+        }
+        if !(s.lens.is_finite() && (LENS.0..=LENS.1).contains(&s.lens)) {
+            return fail(at("lens"), format!("The lens must be from {} to {} millimetres.", LENS.0, LENS.1));
+        }
+        for (key, v, least) in [("seconds", s.seconds, bidcad_scene::tour::SHORTEST), ("pause", s.pause, 0.0)] {
+            if !(v.is_finite() && (least..=LONGEST).contains(&v)) {
+                return fail(at(key), format!("Use a time from {least} to {LONGEST} seconds."));
+            }
+        }
+        if !(s.flow.is_finite() && (0.0..=1.0).contains(&s.flow)) {
+            return fail(at("flow"), "Use a number from 0 (it stops here) to 1 (it goes through without slowing down).");
+        }
+    }
+    Ok(())
+}
+
 fn operand(p: &Placed3d, depth: usize, parts: &mut usize) -> Check {
-    if matches!(p.shape, Shape3d::Light { .. } | Shape3d::Camera { .. }) {
+    if matches!(p.shape, Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. }) {
         return fail("shape", "Lights and cameras cannot be combined with solids.");
     }
     placement("placement", &p.placement)?;

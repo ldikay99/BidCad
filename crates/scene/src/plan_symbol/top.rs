@@ -173,7 +173,7 @@ fn evaluated(key: &Key) -> Res<Baked> {
 }
 
 fn from_above(key: &Key, turn: Option<&Mat4>, plant: bool, baked: Option<Baked>) -> Res<(PlanSymbol, f64)> {
-    if matches!(key.shape, Shape3d::Light { .. } | Shape3d::Camera { .. }) {
+    if matches!(key.shape, Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. }) {
         return Err("It has no surface.".into());
     }
     let mut s = PlanSymbol::default();

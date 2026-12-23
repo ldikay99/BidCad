@@ -185,6 +185,8 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("mleaderedit.add", r#"{"handle":"$MLEADER","points":[[8,8]]}"#),
     ("mline", r#"{"points":[[0,0],[10,0]]}"#),
     ("mocoro", r#"{"handles":["$LINE"],"base":[0,0],"ops":[{"copy":[0,3]}]}"#),
+    ("model3d.tour.new", r#"{"name":"Visit","stops":[{"from":[0,0,1600],"to":[0,3000,1600],"seconds":4},{"from":[2000,0,1600],"lens":35}]}"#),
+    ("model3d.tour.record", r#"{"metres":true,"samples":[[0,0,0,1.6,90,0,74],[1,1,0,1.6,90,0,74],[2,2,0,1.6,45,5,74]]}"#),
     ("move", r#"{"handles":["$LINE"],"delta":[1,1]}"#),
     ("mtext", r#"{"at":[0,0],"text":"Hello","height":1}"#),
     ("ncopy", r#"{"handle":"$BLOCKREF","delta":[0,5]}"#),

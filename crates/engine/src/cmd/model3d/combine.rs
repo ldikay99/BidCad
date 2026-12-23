@@ -23,7 +23,7 @@ pub fn solids(s: &Session, hs: &[Handle]) -> Result<Vec<(Handle, Model3d)>> {
 }
 
 fn solid_only(cmd: &str, list: &[(Handle, Model3d)]) -> Result<()> {
-    if list.iter().any(|(_, m)| matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. })) {
+    if list.iter().any(|(_, m)| matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. })) {
         return Err(refused(cmd, "Lights and cameras cannot be combined with solids: leave them out of the selection."));
     }
     Ok(())
@@ -209,7 +209,8 @@ fn run_interfere(s: &mut Session, p: &Value) -> Result<Value> {
         None if s.selection().is_empty() => super::visible(s),
         _ => models(cmd, s, p)?,
     };
-    let list: Vec<_> = list.into_iter().filter(|(_, m)| !matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. })).collect();
+    let list: Vec<_> =
+        list.into_iter().filter(|(_, m)| !matches!(m.shape, Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. })).collect();
     if list.len() < 2 {
         return Err(refused(cmd, "Select at least two solids to compare."));
     }

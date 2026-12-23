@@ -24,6 +24,7 @@ mod export;
 mod ext;
 mod input;
 pub mod map;
+mod tour3d;
 mod view3d;
 
 pub use delta::*;
@@ -32,6 +33,7 @@ pub use envelope::*;
 pub use export::{export_typescript, ext_methods_ts, methods_ts};
 pub use ext::*;
 pub use input::*;
+pub use tour3d::*;
 pub use view3d::*;
 
 /// Bumped on every change that is not backward compatible. The client checks it against the

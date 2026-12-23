@@ -5,6 +5,7 @@ const FromPlanPanel = lazy(() => import("./FromPlanPanel.tsx"));
 const ComponentsPanel = lazy(() => import("./ComponentsPanel.tsx"));
 const MaterialsPanel = lazy(() => import("./MaterialsPanel.tsx"));
 const RenderPanel = lazy(() => import("./RenderPanel.tsx"));
+const TourPanel = lazy(() => import("./TourPanel.tsx"));
 
 /** The floating palette that is open. */
 export default function PanelHost({ panel }: { panel: ThreePanel }) {
@@ -14,6 +15,7 @@ export default function PanelHost({ panel }: { panel: ThreePanel }) {
       {panel === "components" ? <ComponentsPanel /> : null}
       {panel === "materials" ? <MaterialsPanel /> : null}
       {panel === "render" ? <RenderPanel /> : null}
+      {panel === "tours" ? <TourPanel /> : null}
     </Suspense>
   );
 }

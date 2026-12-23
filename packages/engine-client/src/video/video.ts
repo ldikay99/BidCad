@@ -1,0 +1,646 @@
+// A video of a tour: `renderVideo(engine, options)` starts one and returns its job.
+//
+// Pictures come from the 3D view (drawn by the video worker with an engine module of its own) or from the
+// path tracer, image by image: on the graphics card, and on the processor when that cannot. Image `i` shows
+// the tour at exactly `i / fps` seconds. The page only passes images on, a few at a time.
+import type { Film3dFile, View3dStatus } from "@bidcad/protocol";
+import type { CardShelf } from "../card/render.ts";
+import { CardCancelled, type CardStage, type CardStageOptions, type CardTask } from "../card/stage.ts";
+import type { CameraPose } from "../card/studio.ts";
+import {
+  Render3dError,
+  type Render3dOptions,
+  type RenderJob,
+  type RenderSource,
+  render3d,
+} from "../render3d.ts";
+import { type Container, chooseEncoding, type Encoding, evenSize, type VideoQuality } from "./codecs.ts";
+import type { FilmScene, VideoReply, VideoRequest } from "./messages.ts";
+
+export type VideoPicture = "view" | "realistic";
+export type VideoErrorCode =
+  | "bad-params"
+  | "unsupported"
+  | "encoder"
+  | "file"
+  | "gpu"
+  | "crashed"
+  | "cancelled";
+
+export class VideoError extends Error {
+  override readonly name = "VideoError";
+  readonly code: VideoErrorCode;
+  constructor(code: VideoErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface VideoOptions {
+  /** Handle of the tour. */
+  tour: string;
+  width: number;
+  height: number;
+  /** Images a second (default 30). */
+  fps?: number;
+  quality?: VideoQuality;
+  /** Only this kind of file; without it, the best one the browser makes. */
+  container?: Container;
+  picture?: VideoPicture;
+  /** Where to write it as it is made; memory without it. */
+  file?: FileSystemFileHandle | null;
+  /** Realistic: per pixel, what makes them, and the card's scene kept for later. */
+  samples?: number;
+  device?: "auto" | "card" | "processor";
+  keep?: CardShelf;
+  card?: CardStageOptions;
+  render?: Pick<Render3dOptions, "wasmUrl" | "workerUrl" | "workers">;
+  /** The colours of the page around the model (`CanvasTheme`). */
+  theme?: unknown;
+  /** Longest side of the previews (default 480; 0: none), and the time between them, ms. */
+  previewSize?: number;
+  previewEveryMs?: number;
+  signal?: AbortSignal;
+  workerUrl?: string | URL;
+  wasmUrl?: string | URL;
+  /** The interface that draws the 3D view (tests). */
+  gpu?: string;
+}
+
+export type VideoState = "preparing" | "rendering" | "paused" | "finishing" | "done" | "failed" | "cancelled";
+
+export interface VideoProgress {
+  state: VideoState;
+  /** Images in the video, and how many it will have. */
+  done: number;
+  frames: number;
+  bytes: number;
+  elapsedMs: number;
+  /** `null` until it is known. */
+  remainingMs: number | null;
+}
+
+export interface VideoResult {
+  /** The video, unless it went to `file`. */
+  blob: Blob | null;
+  container: Container;
+  codec: string;
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  seconds: number;
+  bytes: number;
+  elapsedMs: number;
+  /** What made the images. */
+  device: string;
+}
+
+export interface VideoJob {
+  readonly result: Promise<VideoResult>;
+  readonly progress: VideoProgress;
+  readonly encoding: Encoding | null;
+  onProgress(l: (p: VideoProgress) => void): () => void;
+  /** An image of it now and then; the last one asked closes it. */
+  onPreview(l: (image: ImageBitmap, index: number) => void): () => void;
+  pause(): void;
+  resume(): void;
+  cancel(): void;
+}
+
+export interface VideoCost {
+  frames: number;
+  seconds: number;
+  /** One image, and all of them. */
+  frameMs: number;
+  totalMs: number;
+  /** What makes them. */
+  device: string;
+}
+
+/** Images asked of the card ahead of the one that is due. */
+const AHEAD = 2;
+/** Times of the last images that tell how long the rest takes. */
+const RECENT = 40;
+
+const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The camera of image `i` in metres, from the numbers of `view3d.film`. */
+export function poseAt(poses: Float64Array, i: number): CameraPose {
+  const [x = 0, y = 0, z = 0, azimuth = 0, elevation = 0, distance = 1, fov = 1] = poses.subarray(
+    i * 7,
+    i * 7 + 7,
+  );
+  const [sa, ca] = [Math.sin(azimuth), Math.cos(azimuth)];
+  const [se, ce] = [Math.sin(elevation), Math.cos(elevation)];
+  const d = Math.max(0.01, distance);
+  return {
+    eye: [x, y, z],
+    target: [x + sa * ce * d, y + ca * ce * d, z - se * d],
+    // Also when it looks straight down.
+    up: [sa * se, ca * se, ce],
+    fov,
+  };
+}
+
+interface Prepared {
+  file: Film3dFile;
+  poses: ArrayBuffer;
+  fps: number;
+  size: { width: number; height: number };
+}
+
+async function prepare(engine: RenderSource, o: VideoOptions): Promise<Prepared> {
+  const fps = o.fps ?? 30;
+  const ok = (v: number) => Number.isFinite(v) && v >= 16 && v <= 8192;
+  if (!ok(o.width) || !ok(o.height))
+    throw new VideoError("bad-params", "A video is from 16 to 8192 pixels wide and tall.");
+  const size = evenSize(o);
+  const film = await engine.ext("view3d.film", { tour: o.tour, fps, shape: size.width / size.height });
+  if (!film.bytes) throw new VideoError("crashed", "The engine sent no cameras.");
+  return { file: film.value, poses: film.bytes, fps, size };
+}
+
+/** Makes the images of the path tracer, one or a few at a time. */
+class Tracer {
+  readonly #engine: RenderSource;
+  readonly #o: VideoOptions;
+  readonly #p: Prepared;
+  readonly #poses: Float64Array;
+  #stage: CardStage | null = null;
+  #samples = 64;
+  #tasks = new Map<number, CardTask<VideoFrame>>();
+  #job: RenderJob | null = null;
+  #closed = false;
+  device = "";
+
+  constructor(engine: RenderSource, o: VideoOptions, p: Prepared) {
+    this.#engine = engine;
+    this.#o = o;
+    this.#p = p;
+    this.#poses = new Float64Array(p.poses);
+  }
+
+  /** How many images may be asked for at once. */
+  get ahead(): number {
+    return this.#stage ? AHEAD : 1;
+  }
+
+  async open(): Promise<void> {
+    if (this.#o.device !== "processor") {
+      try {
+        await this.#onCard();
+        return;
+      } catch (e) {
+        if (this.#o.device === "card" || e instanceof CardCancelled || this.#closed) throw e;
+      }
+    }
+    await this.#onProcessor();
+  }
+
+  async #scene() {
+    const { width, height } = this.#p.size;
+    const reply = await this.#engine.ext("view3d.scene", {
+      hidden: true,
+      moment: { tour: this.#o.tour, time: 0 },
+      shape: width / height,
+    });
+    if (!reply.bytes) throw new VideoError("crashed", "The engine sent no scene.");
+    this.#samples = Math.max(1, Math.round(this.#o.samples ?? reply.value.samples));
+    return reply.bytes;
+  }
+
+  async #onCard(): Promise<void> {
+    // Loaded with the first realistic video only.
+    const { CardStage: Stage } = await import("../card/stage.ts");
+    const scene = await this.#scene();
+    const stage = this.#o.keep
+      ? await this.#o.keep.take(scene, this.#o.card)
+      : await Stage.open(scene, this.#o.card);
+    this.#stage = stage;
+    if (this.#closed) this.close();
+    stage.cut();
+    this.device = stage.card || "WebGPU";
+  }
+
+  async #onProcessor(): Promise<void> {
+    await this.#scene();
+    this.device = "";
+  }
+
+  /** Image `i`; when the card gives up the processor goes on. */
+  async image(i: number): Promise<VideoFrame | ImageBitmap> {
+    const stage = this.#stage;
+    if (stage) {
+      const { fps, size } = this.#p;
+      const at = Math.round((i * 1e6) / fps);
+      const spec = { camera: poseAt(this.#poses, i), ...size, samples: this.#samples, seed: i + 1 };
+      const task = stage.frame(spec, at, Math.round(((i + 1) * 1e6) / fps) - at);
+      this.#tasks.set(i, task);
+      try {
+        return await task.result;
+      } catch (e) {
+        if (e instanceof CardCancelled || this.#o.device === "card" || this.#closed) throw e;
+        this.#release();
+        await this.#onProcessor();
+      } finally {
+        this.#tasks.delete(i);
+      }
+    }
+    // One at a time: it takes all the processor may use.
+    while (this.#job) await this.#job.result.catch(() => undefined);
+    const moment = { tour: this.#o.tour, time: i / this.#p.fps };
+    const source: RenderSource = {
+      ext: ((method: string, params: object) =>
+        this.#engine.ext(
+          method as "view3d.scene",
+          { ...params, moment } as never,
+        )) as unknown as RenderSource["ext"],
+    };
+    const job = render3d(source, {
+      ...this.#o.render,
+      ...this.#p.size,
+      samples: this.#samples,
+      seed: i + 1,
+      previewSize: 1,
+    });
+    this.#job = job;
+    try {
+      const { image, blob } = await job.result;
+      return image ?? (await createImageBitmap(blob));
+    } finally {
+      this.#job = null;
+    }
+  }
+
+  pause(on: boolean): void {
+    for (const t of this.#tasks.values()) on ? t.pause() : t.resume();
+    if (on) this.#job?.pause();
+    else this.#job?.resume();
+  }
+
+  #release(): void {
+    const stage = this.#stage;
+    this.#stage = null;
+    for (const t of this.#tasks.values()) t.cancel();
+    if (!stage) return;
+    if (this.#o.keep) this.#o.keep.give(stage);
+    else stage.close();
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#release();
+    this.#job?.cancel();
+  }
+}
+
+/** Make one image of a realistic video to know how long all of them take. */
+export async function measureVideo(engine: RenderSource, o: VideoOptions): Promise<VideoCost> {
+  const p = await prepare(engine, o);
+  const tracer = new Tracer(engine, o, p);
+  const stop = () => tracer.close();
+  o.signal?.addEventListener("abort", stop, { once: true });
+  try {
+    await tracer.open();
+    // The first image on the card also warms it up: the one after it counts.
+    const middle = Math.floor(p.file.frames / 2);
+    const tries = tracer.ahead > 1 ? 2 : 1;
+    let frameMs = 0;
+    for (let k = 0; k < tries; k++) {
+      if (o.signal?.aborted) throw new VideoError("cancelled", "The video was cancelled.");
+      const begun = performance.now();
+      (await tracer.image(Math.min(p.file.frames - 1, middle + k))).close();
+      frameMs = performance.now() - begun;
+    }
+    const { frames, seconds } = p.file;
+    return { frames, seconds, frameMs, totalMs: frameMs * frames, device: tracer.device };
+  } catch (e) {
+    throw o.signal?.aborted ? new VideoError("cancelled", "The video was cancelled.") : asError(e);
+  } finally {
+    o.signal?.removeEventListener("abort", stop);
+    tracer.close();
+  }
+}
+
+export function renderVideo(engine: RenderSource, options: VideoOptions): VideoJob {
+  return new Job(engine, options);
+}
+
+function asError(e: unknown): Error {
+  if (e instanceof VideoError) return e;
+  if (e instanceof CardCancelled || (e instanceof Render3dError && e.code === "cancelled"))
+    return new VideoError("cancelled", "The video was cancelled.");
+  return new VideoError("crashed", text(e));
+}
+
+class Job implements VideoJob {
+  readonly result: Promise<VideoResult>;
+  readonly #engine: RenderSource;
+  readonly #o: VideoOptions;
+  readonly #progress = new Set<(p: VideoProgress) => void>();
+  readonly #previews = new Set<(image: ImageBitmap, index: number) => void>();
+  #resolve: (r: VideoResult) => void = () => undefined;
+  #reject: (e: Error) => void = () => undefined;
+  #state: VideoState = "preparing";
+  #worker: Worker | null = null;
+  #tracer: Tracer | null = null;
+  #prepared: Prepared | null = null;
+  #encoding: Encoding | null = null;
+  #device = "";
+  #done = 0;
+  #bytes = 0;
+  /** How many more images the worker takes, and who waits for that. */
+  #room = 0;
+  #roomy: () => void = () => undefined;
+  /** When each of the last images was done, in working time. */
+  #times: { at: number; done: number }[] = [];
+  #active = 0;
+  #startedAt: number | null = performance.now();
+  readonly #abort = () => this.cancel();
+
+  constructor(engine: RenderSource, options: VideoOptions) {
+    this.#engine = engine;
+    this.#o = options;
+    this.result = new Promise((resolve, reject) => {
+      this.#resolve = resolve;
+      this.#reject = reject;
+    });
+    this.result.catch(() => undefined);
+    if (options.signal?.aborted) {
+      this.cancel();
+      return;
+    }
+    options.signal?.addEventListener("abort", this.#abort, { once: true });
+    void this.#run().catch((e: unknown) => this.#fail(asError(e)));
+  }
+
+  get encoding(): Encoding | null {
+    return this.#encoding;
+  }
+
+  get progress(): VideoProgress {
+    const frames = this.#prepared?.file.frames ?? 0;
+    const first = this.#times[0];
+    const last = this.#times.at(-1);
+    const known = first && last && last.done > first.done && !this.#over;
+    return {
+      state: this.#state,
+      done: this.#done,
+      frames,
+      bytes: this.#bytes,
+      elapsedMs: this.#elapsed(),
+      remainingMs: known ? ((last.at - first.at) / (last.done - first.done)) * (frames - this.#done) : null,
+    };
+  }
+
+  onProgress(l: (p: VideoProgress) => void): () => void {
+    this.#progress.add(l);
+    return () => this.#progress.delete(l);
+  }
+  onPreview(l: (image: ImageBitmap, index: number) => void): () => void {
+    this.#previews.add(l);
+    return () => this.#previews.delete(l);
+  }
+
+  pause(): void {
+    if (this.#state !== "rendering") return;
+    this.#clock(false);
+    this.#set("paused");
+    this.#tracer?.pause(true);
+    this.#send({ type: "control", what: "pause" });
+  }
+  resume(): void {
+    if (this.#state !== "paused") return;
+    this.#clock(true);
+    this.#set("rendering");
+    this.#tracer?.pause(false);
+    this.#send({ type: "control", what: "resume" });
+  }
+  cancel(): void {
+    this.#fail(new VideoError("cancelled", "The video was cancelled."));
+  }
+
+  get #over(): boolean {
+    return this.#state === "done" || this.#state === "failed" || this.#state === "cancelled";
+  }
+
+  async #run(): Promise<void> {
+    const o = this.#o;
+    const p = await prepare(this.#engine, o);
+    if (this.#over) return;
+    this.#prepared = p;
+    this.#emit();
+    const encoding = await chooseEncoding(
+      { ...p.size, fps: p.fps, quality: o.quality ?? "good" },
+      o.container,
+    );
+    if (!encoding)
+      throw new VideoError(
+        "unsupported",
+        "This browser cannot encode a video of this size. Choose a smaller one or another browser.",
+      );
+    this.#encoding = encoding;
+    const realistic = o.picture === "realistic";
+    let film: FilmScene | null = null;
+    const transfer: Transferable[] = [];
+    if (realistic) {
+      this.#tracer = new Tracer(this.#engine, o, p);
+      await this.#tracer.open();
+      this.#device = this.#tracer.device;
+    } else {
+      const [scene, status] = await Promise.all([
+        this.#engine.ext("view3d.scene", { hidden: false, moment: { tour: o.tour, time: 0 } }),
+        this.#engine.ext("view3d.info", undefined),
+      ]);
+      if (!scene.bytes) throw new VideoError("crashed", "The engine sent no scene.");
+      film = {
+        scene: scene.bytes,
+        poses: p.poses,
+        look: { view: (status.value as View3dStatus).view, layers: p.file.layers, theme: o.theme ?? null },
+        ...(o.wasmUrl === undefined ? {} : { wasmUrl: String(o.wasmUrl) }),
+        ...(o.gpu === undefined ? {} : { gpu: o.gpu }),
+      };
+      transfer.push(scene.bytes, p.poses);
+    }
+    if (this.#over) return;
+    this.#start(
+      {
+        type: "open",
+        ...p.size,
+        fps: p.fps,
+        frames: p.file.frames,
+        encoding,
+        file: o.file ?? null,
+        film,
+        previewSize: o.previewSize ?? 480,
+        previewEveryMs: o.previewEveryMs ?? 400,
+      },
+      transfer,
+    );
+    if (this.#tracer) await this.#trace(this.#tracer, p.file.frames);
+  }
+
+  #start(open: VideoRequest, transfer: Transferable[]): void {
+    const custom = this.#o.workerUrl;
+    // The literal form, so bundlers emit the worker (see `client.ts`).
+    const worker =
+      custom === undefined
+        ? new Worker(new URL("./videoWorker.ts", import.meta.url), { type: "module", name: "bidcad-video" })
+        : new Worker(custom, { type: "module", name: "bidcad-video" });
+    this.#worker = worker;
+    worker.onerror = (e) => {
+      e.preventDefault();
+      this.#fail(new VideoError("crashed", e.message || "The worker of the video could not be loaded."));
+    };
+    worker.onmessage = (e: MessageEvent<VideoReply>) => this.#told(e.data);
+    this.#send(open, transfer);
+  }
+
+  /** Send the images of the path tracer in their order, as many at once as there is room for. */
+  async #trace(tracer: Tracer, frames: number): Promise<void> {
+    const made: Promise<VideoFrame | ImageBitmap>[] = [];
+    let asked = 0;
+    try {
+      for (let i = 0; i < frames; i++) {
+        while (asked < frames && made.length < tracer.ahead) {
+          const image = tracer.image(asked++);
+          image.catch(() => undefined);
+          made.push(image);
+        }
+        const next = await made.shift();
+        while (this.#room <= 0 && !this.#over)
+          await new Promise<void>((resolve) => {
+            this.#roomy = resolve;
+          });
+        if (!next) return;
+        if (this.#over) {
+          next.close();
+          return;
+        }
+        this.#device = tracer.device;
+        this.#room -= 1;
+        this.#send({ type: "frame", index: i, frame: next }, [next]);
+      }
+    } finally {
+      for (const m of made) void m.then((f) => f.close()).catch(() => undefined);
+      tracer.close();
+    }
+  }
+
+  #told(m: VideoReply): void {
+    if (this.#over) {
+      if (m.type === "preview") m.image.close();
+      return;
+    }
+    switch (m.type) {
+      case "open":
+        if (m.drawn) this.#device = m.drawn;
+        // Until it says otherwise it takes two.
+        this.#room = AHEAD;
+        this.#roomy();
+        // The time to get ready says nothing about the images.
+        this.#times = [{ at: this.#elapsed(), done: 0 }];
+        this.#set("rendering");
+        return;
+      case "progress": {
+        this.#done = m.done;
+        this.#bytes = m.bytes;
+        this.#room = m.room;
+        this.#roomy();
+        this.#times.push({ at: this.#elapsed(), done: m.done });
+        if (this.#times.length > RECENT) this.#times.shift();
+        if (m.done >= (this.#prepared?.file.frames ?? 0) && this.#state === "rendering")
+          this.#set("finishing");
+        else this.#emit();
+        return;
+      }
+      case "preview": {
+        const to = [...this.#previews];
+        if (to.length === 0) m.image.close();
+        for (const l of to) quietly(() => l(m.image, m.index));
+        return;
+      }
+      case "failed":
+        this.#fail(new VideoError(m.reason === "crash" ? "crashed" : m.reason, m.message));
+        return;
+      case "done": {
+        const p = this.#prepared;
+        const e = this.#encoding;
+        if (!p || !e) return;
+        this.#clock(false);
+        this.#bytes = m.bytes;
+        this.#done = p.file.frames;
+        this.#resolve({
+          blob: m.blob,
+          container: e.container,
+          codec: e.config.codec,
+          ...p.size,
+          fps: p.fps,
+          frames: p.file.frames,
+          seconds: p.file.frames / p.fps,
+          bytes: m.bytes,
+          elapsedMs: this.#active,
+          device: this.#device,
+        });
+        this.#end("done");
+      }
+    }
+  }
+
+  #send(m: VideoRequest, transfer: Transferable[] = []): void {
+    this.#worker?.postMessage(m, transfer);
+  }
+
+  #elapsed(): number {
+    return this.#active + (this.#startedAt === null ? 0 : performance.now() - this.#startedAt);
+  }
+  #clock(run: boolean): void {
+    this.#active = this.#elapsed();
+    this.#startedAt = run ? performance.now() : null;
+  }
+  #set(state: VideoState): void {
+    this.#state = state;
+    this.#emit();
+  }
+  #emit(): void {
+    const p = this.progress;
+    for (const l of [...this.#progress]) quietly(() => l(p));
+  }
+
+  #fail(e: Error): void {
+    if (this.#over) return;
+    this.#reject(e);
+    this.#end(e instanceof VideoError && e.code === "cancelled" ? "cancelled" : "failed");
+  }
+
+  #end(state: VideoState): void {
+    this.#clock(false);
+    this.#o.signal?.removeEventListener("abort", this.#abort);
+    this.#set(state);
+    this.#roomy();
+    this.#tracer?.close();
+    const worker = this.#worker;
+    this.#worker = null;
+    if (worker) {
+      worker.onmessage = null;
+      worker.onerror = null;
+      if (state === "done") worker.terminate();
+      else {
+        // Time to throw away what it wrote.
+        worker.postMessage({ type: "control", what: "cancel" } satisfies VideoRequest);
+        setTimeout(() => worker.terminate(), 1500);
+      }
+    }
+    this.#progress.clear();
+    this.#previews.clear();
+  }
+}
+
+function quietly(f: () => void): void {
+  try {
+    f();
+  } catch {
+    // A failing listener must not stop the video.
+  }
+}

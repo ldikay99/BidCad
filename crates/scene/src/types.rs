@@ -5,6 +5,8 @@ use std::sync::Arc;
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Scene3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 
+pub use crate::tour::SceneTour;
+
 /// Triangles ready to draw.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneMesh {
@@ -81,6 +83,8 @@ pub struct Scene {
     pub materials: Vec<Material3d>,
     pub lights: Vec<SceneLight>,
     pub cameras: Vec<SceneCamera>,
+    /// Cameras that move, in the order of the drawing.
+    pub tours: Vec<SceneTour>,
     pub settings: Scene3d,
     /// Lowest and highest corner in metres; `None` for an empty scene.
     pub bounds: Option<(Vec3, Vec3)>,

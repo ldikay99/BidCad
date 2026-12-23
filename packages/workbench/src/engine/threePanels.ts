@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 
 /** The 3D palettes that float beside the drawing without blocking it. */
-export type ThreePanel = "components" | "materials" | "render" | "fromPlan";
+export type ThreePanel = "components" | "materials" | "render" | "fromPlan" | "tours";
 
 export interface ThreeState {
   panel: ThreePanel | null;

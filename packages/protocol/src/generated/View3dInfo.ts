@@ -4,6 +4,7 @@ import type { Hidden3d } from "./Hidden3d";
 import type { Level3dInfo } from "./Level3dInfo";
 import type { Plane3 } from "./Plane3";
 import type { Problem3d } from "./Problem3d";
+import type { Shown3dTour } from "./Shown3dTour";
 import type { Split3dInfo } from "./Split3dInfo";
 import type { Tool3d } from "./Tool3d";
 import type { View3dOptions } from "./View3dOptions";
@@ -48,4 +49,12 @@ objects: number, bounds: Box3 | null, sectionBox: Box3 | null, sectionPlane: Pla
 /**
  * The scene and its lengths in metres.
  */
-metresPerUnit: number, };
+metresPerUnit: number, 
+/**
+ * The tour in the view.
+ */
+tour: Shown3dTour | null, 
+/**
+ * How the view moves is being remembered (`view3d.tour`).
+ */
+recording: boolean, };

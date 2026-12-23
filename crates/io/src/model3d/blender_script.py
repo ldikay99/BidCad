@@ -16,6 +16,11 @@ FROM A TERMINAL, in any folder
 
     After "--": --render FILE, --save FILE, --samples N, --threads N, --size WIDTHxHEIGHT,
     --camera NAME and --exposure STOPS (brighter above 0, darker below).
+
+CAMERA TOURS
+    Every tour of the drawing is a camera with its movement in the timeline, 30 frames a second:
+    make it the scene's camera (View > Cameras > Set Active Object as Camera), or start with
+    --tour NAME, and render the animation with Ctrl+F12. --frame N chooses one frame of it.
 """
 
 import argparse
@@ -86,6 +91,8 @@ def options():
     p.add_argument("--threads", type=int, help="processor threads; 0 uses all")
     p.add_argument("--size", metavar="WxH", help="picture size in pixels")
     p.add_argument("--camera", metavar="NAME", help="camera to render from")
+    p.add_argument("--tour", metavar="NAME", help="camera tour to follow in the timeline")
+    p.add_argument("--frame", type=int, help="frame of the timeline, from 1")
     p.add_argument("--exposure", metavar="STOPS", type=float, default=0.0, help="brighter above 0, darker below")
     return p.parse_args(args)
 
@@ -415,13 +422,13 @@ def set_glass():
             bpy.data.materials.remove(m)
 
 
-def set_cameras(scene, objects, wanted):
+def set_cameras(scene, objects, wanted, moving):
     """Exact lenses, and the camera to render from. Returns its brightness in stops."""
     cameras = [o for o in objects if o.type == "CAMERA"]
     low, high = Vector(SETTINGS["low"]), Vector(SETTINGS["high"])
     size = max((high - low).length, 1.0)
     for o in cameras:
-        d = plain(o.get("bidcad_camera")) or {}
+        d = {} if o in moving else plain(o.get("bidcad_camera")) or {}
         o.data.sensor_fit = "HORIZONTAL"
         if d.get("ortho", 0) > 0:
             o.data.type = "ORTHO"
@@ -436,7 +443,8 @@ def set_cameras(scene, objects, wanted):
         if not chosen:
             fail("there is no camera named %s. Cameras: %s" % (wanted, ", ".join(o.name for o in cameras) or "none"))
     else:
-        chosen = next((o for o in cameras if o.get("bidcad_handle") == SETTINGS["camera"]), cameras[0] if cameras else None)
+        still = [o for o in cameras if o not in moving]
+        chosen = next((o for o in still if o.get("bidcad_handle") == SETTINGS["camera"]), (still or cameras or [None])[0])
     if not chosen:
         # No camera in the model: look at all of it from above a corner.
         data = bpy.data.cameras.new("Camera")
@@ -452,6 +460,74 @@ def set_cameras(scene, objects, wanted):
     scene.camera = chosen
     exposure = (plain(chosen.get("bidcad_camera")) or {}).get("exposure", 1.0)
     return math.log2(exposure) if exposure > 0 else 0.0
+
+
+def read_tours(path):
+    """The movement of the tours as BidCad wrote it: seconds, places, turns and angles by camera.
+    Read here and not by the importer, which turns the axes of every node of the file."""
+    with open(path, "rb") as file:
+        data = file.read()
+    size = int.from_bytes(data[12:16], "little")
+    doc = json.loads(data[20:20 + size])
+    start = 20 + size + 8
+
+    def numbers(index, wide):
+        a = doc["accessors"][index]
+        view = doc["bufferViews"][a["bufferView"]]
+        got = numpy.frombuffer(data, "<f4", a["count"] * wide, start + view.get("byteOffset", 0))
+        return got.reshape(-1, wide).tolist()
+
+    tours = {}
+    for a in doc.get("animations", []):
+        place, turn = (a["samplers"][c["sampler"]] for c in a["channels"])
+        extras = doc["nodes"][a["channels"][0]["target"]["node"]].get("extras", {})
+        if extras.get("bidcad_role") == "tour":
+            tours[extras["bidcad_handle"]] = (
+                [t[0] for t in numbers(place["input"], 1)],
+                numbers(place["output"], 3),
+                numbers(turn["output"], 4),
+                extras.get("bidcad_angles", []),
+            )
+    return tours
+
+
+def set_tours(scene, objects, path, args):
+    """The cameras of the tours move in the timeline. Returns those cameras."""
+    moving = [o for o in objects if o.type == "CAMERA" and o.get("bidcad_role") == "tour"]
+    tours = read_tours(path) if moving else {}
+    rate = 30
+    if moving:
+        scene.render.fps, scene.render.fps_base = rate, 1.0
+        scene.frame_start = 1
+    ends = {}
+    for o in moving:
+        times, places, turns, angles = tours[o["bidcad_handle"]]
+        o.animation_data_clear()
+        # The importer numbers names that nodes of the file share.
+        o.name = o.data.name
+        o.rotation_mode = "QUATERNION"
+        o.scale = (1, 1, 1)
+        o.data.sensor_fit = "HORIZONTAL"
+        for i, (time, place, turn) in enumerate(zip(times, places, turns)):
+            frame = 1 + time * rate
+            o.location = place
+            o.rotation_quaternion = (turn[3], turn[0], turn[1], turn[2])
+            o.keyframe_insert("location", frame=frame)
+            o.keyframe_insert("rotation_quaternion", frame=frame)
+            if i < len(angles):
+                o.data.angle_x = angles[i]
+                if len(angles) > 1:
+                    o.data.keyframe_insert("lens", frame=frame)
+        # The last position is where the tour ends: the frame before it is the last one shown.
+        ends[o] = max(1, round(times[-1] * rate))
+    if moving:
+        wanted = next((o for o in moving if args.tour and o.name.lower() == args.tour.lower()), None)
+        scene.frame_end = ends[wanted] if wanted else max(ends.values())
+    if args.frame is not None:
+        scene.frame_set(min(max(args.frame, scene.frame_start), scene.frame_end))
+    elif moving:
+        scene.frame_set(1)
+    return moving
 
 
 def set_render(scene, args):
@@ -842,7 +918,8 @@ def main():
     set_daylight(scene)
     set_glass()
     set_glowing()
-    stops = set_cameras(scene, objects, args.camera) + SETTINGS["exposure"] + args.exposure
+    moving = set_tours(scene, objects, path, args)
+    stops = set_cameras(scene, objects, args.tour or args.camera, moving) + SETTINGS["exposure"] + args.exposure
     set_render(scene, args)
     factor, balance, middle, view = develop(scene, objects)
     if view:

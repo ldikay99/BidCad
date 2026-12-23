@@ -73,6 +73,10 @@ pub fn drag_grip(m: &Model3d, index: usize, to: Vec2) -> Option<Model3d> {
         (Shape3d::Slab { profile, .. } | Shape3d::Extrude { profile, .. }, Grip3d::Vertex(i)) => profile.outer.get_mut(i)?.p = local,
         (Shape3d::Slab { profile, .. } | Shape3d::Extrude { profile, .. }, Grip3d::Hole(h, i)) => profile.holes.get_mut(h)?.get_mut(i)?.p = local,
         (Shape3d::Roof { outline, .. }, Grip3d::Vertex(i)) => outline.get_mut(i)?.p = local,
+        (Shape3d::Tour { stops, .. }, Grip3d::Vertex(i)) => {
+            let p = &mut stops.get_mut(i)?.position;
+            *p = local.to3(p.z);
+        }
         (Shape3d::Run { path, .. } | Shape3d::Railing { path, .. } | Shape3d::Sweep { path, .. }, Grip3d::Vertex(i)) => {
             let v = path.get_mut(i)?;
             (v.x, v.y) = (local.x, local.y);

@@ -13,3 +13,4 @@ mod help;
 mod houses;
 mod plan;
 mod storeys;
+mod tour;

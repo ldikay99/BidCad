@@ -11,6 +11,7 @@ pub mod library;
 pub mod pattern;
 pub mod plan;
 mod plan_symbol;
+pub mod tour;
 mod types;
 
 pub use build::{BuildOptions, Cache, OnScreen, Steps, build, build_with, evaluate, metres_per_unit, solid};

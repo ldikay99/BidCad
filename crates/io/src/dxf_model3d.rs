@@ -880,7 +880,7 @@ fn extent(s: &Shape3d, unit: f64, level: usize) -> Option<(Vec3, Vec3)> {
             Some((Vec3::new(-w / 2.0, 0.0, 0.0), Vec3::new(w / 2.0, d, h)))
         }
         // A small marker.
-        Shape3d::Light { .. } | Shape3d::Camera { .. } => round(0.05 / unit, 0.0, 0.1 / unit),
+        Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. } => round(0.05 / unit, 0.0, 0.1 / unit),
     }
 }
 

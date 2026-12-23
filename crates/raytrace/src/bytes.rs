@@ -331,7 +331,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     };
     let ground_openings = r.list(4, |r| r.list(16, |r| r.f64s().map(|[x, y]| Vec2::new(x, y))))?;
     if r.0.is_empty() {
-        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, ground_openings, problems: Vec::new() })
+        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, ground_openings, tours: Vec::new(), problems: Vec::new() })
     } else {
         Err(Error::Bytes("extra data after the scene"))
     }
