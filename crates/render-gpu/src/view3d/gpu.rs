@@ -3,7 +3,8 @@
 //!
 //! Stays inside the WebGL2 limits: vertex, index and uniform buffers and sampled textures only,
 //! no base vertex, one sample in every texture that is read. Depth is reversed (1 near, 0 far) in
-//! a float buffer.
+//! a float buffer; WebGL2 rounds it to steps of 2^-24, so the near plane is as far out as it can
+//! be ([`View3d::clearance`]).
 
 use std::cell::LazyCell;
 use std::collections::HashMap;
@@ -481,8 +482,13 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
         put(&mut out, &v4(b.forward * (-1.0 / (far - near)), far / (far - near)));
         put(&mut out, &[0.0, 0.0, 0.0, 1.0]);
     } else {
+        near = v.clearance().map_or(near, |d| near.max(c.nearest(d)));
         if v.options.grid || ground_shown(v) {
             near = near.min(c.ground_near(level));
+        }
+        #[cfg(test)]
+        {
+            near *= v.shake.0;
         }
         // Reversed depth without a far plane.
         put(&mut out, &v4(b.right * (1.0 / tx), 0.0));

@@ -82,18 +82,25 @@ pub struct FlatFace {
 }
 
 impl View3d {
-    /// Size on screen (CSS pixels across) of each node in view, `None` for the others.
-    pub(super) fn seen(&self, center: Vec3, radius: f64) -> Option<f64> {
+    /// A ball of the scene is in the picture, whatever its size.
+    pub(super) fn within(&self, center: Vec3, radius: f64) -> bool {
+        self.ahead(center, radius).is_some()
+    }
+
+    /// How far ahead of the eye the middle of a ball in the picture is.
+    fn ahead(&self, center: Vec3, radius: f64) -> Option<f64> {
         let c = self.camera.basis().to_camera(center - self.camera.eye());
         let (tx, ty) = self.camera.half_tangents();
         let pose = self.camera.pose();
         let inside = |v: f64, t: f64| {
             if pose.parallel { v.abs() <= t * pose.distance + radius } else { v.abs() <= t * c.z.max(0.0) + radius * (1.0 + t * t).sqrt() }
         };
-        if !(inside(c.x, tx) && inside(c.y, ty) && (pose.parallel || c.z > -radius)) {
-            return None;
-        }
-        let px = 2.0 * radius / self.camera.pixel_size((c.z - radius).max(1e-3));
+        (inside(c.x, tx) && inside(c.y, ty) && (pose.parallel || c.z > -radius)).then_some(c.z)
+    }
+
+    /// Size on screen (CSS pixels across) of each node in view, `None` for the others.
+    pub(super) fn seen(&self, center: Vec3, radius: f64) -> Option<f64> {
+        let px = 2.0 * radius / self.camera.pixel_size((self.ahead(center, radius)? - radius).max(1e-3));
         (px >= MIN_PX).then_some(px)
     }
 

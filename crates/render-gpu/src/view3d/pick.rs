@@ -57,7 +57,7 @@ fn triangle(m: &SceneMesh, first: u32) -> Option<[Vec3; 3]> {
     Some([vertex(m, *a)?, vertex(m, *b)?, vertex(m, *c)?])
 }
 
-fn coord(v: Vec3, axis: usize) -> f64 {
+pub(super) fn coord(v: Vec3, axis: usize) -> f64 {
     match axis {
         0 => v.x,
         1 => v.y,
@@ -111,6 +111,11 @@ impl Bvh {
             }
         }
         Bvh { nodes, tris: items.into_iter().map(|t| t.1).collect() }
+    }
+
+    /// A box of the tree and the first of the two in it, none in a leaf.
+    pub(super) fn part(&self, i: u32) -> Option<(Vec3, Vec3, Option<u32>)> {
+        self.nodes.get(i as usize).filter(|_| !self.tris.is_empty()).map(|n| (n.lo, n.hi, (n.count == 0).then_some(n.at)))
     }
 
     /// The nearest triangle the ray (any direction length) crosses between `near` and `far`: the
@@ -188,8 +193,7 @@ pub struct Placement {
 impl Placement {
     /// `None` when it is degenerate or not finite.
     pub fn new(m: &Mat4) -> Option<Placement> {
-        let r = &m.m;
-        let [a, b, c] = [0, 1, 2].map(|i: usize| Vec3::new(*r[0].get(i).unwrap_or(&0.0), *r[1].get(i).unwrap_or(&0.0), *r[2].get(i).unwrap_or(&0.0)));
+        let [a, b, c] = columns(m);
         let det = a.dot(b.cross(c));
         if !m.m.iter().flatten().all(|v| v.is_finite()) || !det.is_finite() || det.abs() < 1e-18 {
             return None;
@@ -202,23 +206,36 @@ impl Placement {
     }
     /// Metres from a point of the scene to a box in the object's coordinates, about.
     pub fn distance(&self, p: Vec3, (lo, hi): (Vec3, Vec3)) -> f64 {
-        let [x, y, z, _] = self.m.m.map(|r| r[3]);
-        let q = self.local(p - Vec3::new(x, y, z));
+        let q = self.local_point(p);
         let near = upper(lower(q, hi), lo);
         (self.point(near) - p).len()
+    }
+    /// The object's own directions in the scene, as long as it is stretched along them.
+    pub(super) fn axes(&self) -> [Vec3; 3] {
+        columns(&self.m)
+    }
+    /// A point of the scene in the object's coordinates.
+    pub(super) fn local_point(&self, p: Vec3) -> Vec3 {
+        let [x, y, z, _] = self.m.m.map(|r| r[3]);
+        self.local(p - Vec3::new(x, y, z))
     }
     fn local(&self, v: Vec3) -> Vec3 {
         Vec3::new(self.inv[0].dot(v), self.inv[1].dot(v), self.inv[2].dot(v))
     }
     /// A ray in local coordinates; its parameter stays the distance in the scene.
     pub(super) fn ray(&self, r: &Ray) -> (Vec3, Vec3) {
-        let t = Vec3::new(self.m.m[0][3], self.m.m[1][3], self.m.m[2][3]);
-        (self.local(r.origin - t), self.local(r.dir))
+        (self.local_point(r.origin), self.local(r.dir))
     }
     /// A surface normal in the scene (inverse transpose).
     fn normal(&self, n: Vec3) -> Vec3 {
         (self.inv[0] * n.x + self.inv[1] * n.y + self.inv[2] * n.z).normalized()
     }
+}
+
+/// The columns of the linear part of a transform.
+fn columns(m: &Mat4) -> [Vec3; 3] {
+    let r = &m.m;
+    [0, 1, 2].map(|i: usize| Vec3::new(*r[0].get(i).unwrap_or(&0.0), *r[1].get(i).unwrap_or(&0.0), *r[2].get(i).unwrap_or(&0.0)))
 }
 
 /// What a ray hit.

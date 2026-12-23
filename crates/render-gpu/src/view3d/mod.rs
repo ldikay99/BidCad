@@ -28,6 +28,7 @@ mod lists;
 mod living;
 mod moment;
 mod moving;
+mod near;
 mod over;
 mod pages;
 mod pick;
@@ -376,6 +377,9 @@ pub struct View3d {
     time: f64,
     moving: bool,
     gpu: Option<gpu::Resources>,
+    /// Another rounding of depth: the near plane times this, and whether it goes out to what shows.
+    #[cfg(test)]
+    shake: (f64, bool),
 }
 
 impl Default for View3d {
@@ -514,6 +518,8 @@ impl View3d {
             time: 0.0,
             moving: false,
             gpu: None,
+            #[cfg(test)]
+            shake: (1.0, true),
         }
     }
 

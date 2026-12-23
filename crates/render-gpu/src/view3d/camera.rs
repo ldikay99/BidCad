@@ -539,7 +539,7 @@ impl Camera3d {
     }
 
     /// The least depth of what is `away` metres from the eye or farther, up to the corners of the view.
-    fn nearest(&self, away: f64) -> f64 {
+    pub(super) fn nearest(&self, away: f64) -> f64 {
         let (tx, ty) = self.half_tangents();
         (away * 0.9 / (1.0 + tx * tx + ty * ty).sqrt()).max(MIN_NEAR)
     }

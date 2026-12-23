@@ -10,6 +10,7 @@ use super::*;
 use crate::Canvas;
 use crate::overlay::GripState;
 
+mod fight;
 mod large;
 mod living;
 
@@ -952,7 +953,7 @@ fn view3d_uniform_agrees_with_the_camera() {
         let f: Vec<f64> = b.as_chunks::<4>().0.iter().map(|b| f64::from(f32::from_le_bytes(*b))).collect();
         let mut last = f64::INFINITY;
         let (lo, hi) = view.bounds().unwrap();
-        let first = view.camera().clip_range(lo, hi).0;
+        let first = if parallel { view.camera().clip_range(lo, hi).0 } else { f[11] };
         let (forward, eye) = (view.camera().basis().forward, view.camera().eye());
         for (i, p) in [v(1.0, 2.0, 3.0), v(8.0, 0.0, 0.5)].into_iter().chain((1..40).map(|i| eye + forward * (first + f64::from(i)))).enumerate() {
             let q = p - eye;
