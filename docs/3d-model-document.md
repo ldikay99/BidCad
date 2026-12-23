@@ -410,6 +410,7 @@ model that follows its plan tell it too, after every build.
 | `opening-height` | Openings above their wall, and doors that are too low |
 | `two-plans`, `no-plan` | Two plans in the area of one storey, a storey without a plan |
 | `shaft`, `riser` | Shafts and upright pipes that do not go on in the next storey |
+| `sign-white` | Bright light in one colour without a `glow` layer, which pictures show white |
 
 `command` corrects it and is ready to run; it is null when somebody has to decide. A finding
 that is right as it is can be dismissed: `model3d.check.dismiss {"finding": "...", "reason": "..."}`. It
@@ -454,7 +455,8 @@ is compiled and a changed number shows at once. What is left out comes from its 
 - `speed` moves water, rain, neon and screens with the time of the view, of a video and of
   `render3d {"time": 2.5}`. The same moment always gives the same picture.
 - `glow` and `screen` need a base that gives light (`emission`, `emissionStrength`). However bright it is, who
-  looks at it sees its colour and not a white spot, and what it lights gets all of its light.
+  looks at it sees its colour and not a white spot, and what it lights gets all of its light. `amount` of
+  `glow` is how deep it pulses: `{"kind": "glow", "amount": 0}` is a steady sign. Lamps do without the layer.
 - `on: false` hides a layer and keeps its values.
 
 The pictures of `render3d` and of videos, on the processor and on the graphics card, and the interactive 3D

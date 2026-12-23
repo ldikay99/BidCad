@@ -498,12 +498,13 @@ fn ly_lay(l: Layer, b0: Surf, s: Spot) -> Surf {
         }
         case 7u: { // stains
             let f = ly_fbm(p, z, 4u, seed);
-            let k = ly_spread(ly_even(f.v), a, 0.3);
+            let soft = select(0.6, 0.3, l.blend == 0u);
+            let k = ly_spread(ly_even(f.v), a, soft);
             var near = k.x;
-            var far = ly_spread_mean(a, 0.3);
+            var far = ly_spread_mean(a, soft);
             if l.blend != 0u {
-                near = (0.35 * k.x + 2.2 * k.x * (1.0 - k.x)) * (0.85 + f.fine);
-                far = 0.3 * far + 0.47 * 0.15 * min(4.33 * (1.0 - a), 1.0);
+                near = (0.35 * k.x + 1.3 * k.x * (1.0 - k.x)) * (0.85 + f.fine);
+                far = 0.3 * far + 0.57 * 0.15 * min(2.67 * (1.0 - a), 1.0);
             }
             o.k = clamp(mix(far, near, f.seen), 0.0, 1.0);
             o.g = f.g * (f.seen * k.y * ly_even_slope(f.v) * inv);

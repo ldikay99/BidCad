@@ -1013,6 +1013,8 @@
     "Equals": "Igual a",
     "Erase": "Borrar",
     "Erase it and update with the erased objects restored to get the one of the plan.": "Bórrelo y actualice restaurando los objetos borrados para obtener el del plano.",
+    "The light of “{material}” is so bright that pictures show it white and not in its colour.": "La luz de «{material}» es tan intensa que en las imágenes se ve blanca y no de su color.",
+    "Make it a steady sign that keeps its colour, or dismiss this if it is a lamp.": "Conviértalo en un rótulo fijo que conserve su color, o descarte este aviso si es una lámpara.",
     "Erase one of them, or cut it where the other is.": "Borre una de las dos, o recórtela donde está la otra.",
     "Error": "Error",
     "Even": "Constante",

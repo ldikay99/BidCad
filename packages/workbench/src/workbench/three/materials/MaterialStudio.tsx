@@ -105,32 +105,35 @@ export function MaterialStudio({
   };
 
   return (
-    <div className="flex flex-col gap-2 p-2">
-      <div className="flex items-center gap-1">
-        <IconButton icon="chevron-left" label={t("Back to all materials")} onClick={onBack} />
-        <h3 className="min-w-0 flex-1 truncate font-semibold">{named(material.name)}</h3>
-      </div>
-      <MaterialBall
-        material={shown}
-        shape={shape}
-        moving={moves(layersOf(shown), kinds)}
-        busy={draft !== null}
-        label={t("Picture of {name}", { name: named(material.name) })}
-        className="mx-auto w-full max-w-64"
-      />
-      <div className="flex flex-wrap items-center justify-center gap-1">
-        <Toggle pressed={shape === "ball"} onPressedChange={() => setShape("ball")}>
-          {t("Ball")}
-        </Toggle>
-        <Toggle pressed={shape === "wall"} onPressedChange={() => setShape("wall")}>
-          {t("Wall")}
-        </Toggle>
-        <Toggle pressed={comparing} onPressedChange={setComparing}>
-          {t("As it was")}
-        </Toggle>
-        <Button disabled={same(material.raw, before)} onClick={() => void edit(whole(before))}>
-          {t("Reset")}
-        </Button>
+    <div className="flex flex-col gap-2 px-2 pb-2">
+      {/* The picture stays in sight while the hand is on a slider further down. */}
+      <div className="sticky top-0 z-10 -mx-2 flex flex-col gap-1 border-b border-panel-border bg-panel p-2">
+        <div className="flex items-center gap-1">
+          <IconButton icon="chevron-left" label={t("Back to all materials")} onClick={onBack} />
+          <h3 className="min-w-0 flex-1 truncate font-semibold">{named(material.name)}</h3>
+          <Button disabled={same(material.raw, before)} onClick={() => void edit(whole(before))}>
+            {t("Reset")}
+          </Button>
+        </div>
+        <MaterialBall
+          material={shown}
+          shape={shape}
+          moving={moves(layersOf(shown), kinds)}
+          busy={draft !== null}
+          label={t("Picture of {name}", { name: named(material.name) })}
+          className="mx-auto w-[min(16rem,22vh)]"
+        />
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          <Toggle pressed={shape === "ball"} onPressedChange={() => setShape("ball")}>
+            {t("Ball")}
+          </Toggle>
+          <Toggle pressed={shape === "wall"} onPressedChange={() => setShape("wall")}>
+            {t("Wall")}
+          </Toggle>
+          <Toggle pressed={comparing} onPressedChange={setComparing}>
+            {t("As it was")}
+          </Toggle>
+        </div>
       </div>
       {error === null ? null : (
         <p role="alert" className="text-xs text-danger">

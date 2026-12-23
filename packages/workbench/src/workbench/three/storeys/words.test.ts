@@ -70,7 +70,7 @@ const REASONS = `answered set removed area-walls used-no-floor-plan used-twin us
 const FINDINGS = `outdated unsupported-air unsupported-column unsupported-out misaligned stair-nowhere
   stair-to-nothing stair-no-floor stair-short stair-long stair-opening stair-headroom slab-missing
   roof-missing slab-overlap roof-overlap level-mark level-mark-repeat level-mark-room two-plans two-titles
-  no-plan opening-above door-low shaft-gap shaft-ends riser-drain riser-vent`;
+  no-plan opening-above door-low shaft-gap shaft-ends riser-drain riser-vent sign-white`;
 const QUESTIONS = "storey-used storey-order storey-repeat storey-height storey-align";
 const OPTIONS =
   "used-yes used-no order repeat height height-one height-two align-proposed align-walls align-corners";

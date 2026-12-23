@@ -79,9 +79,10 @@ fn a_building_document_keeps_its_layers() {
             { "name": "old brick", "like": "brick", "layers": [{ "kind": "moss", "amount": 0.5, "mask": { "by": "ground", "from": 1.5, "to": 0 } }, "wet"] },
             { "name": "cloth", "color": [0.5, 0.1, 0.1], "sheen": 0.8, "thin": 0.2 },
         ],
-        "objects": [{ "type": "box", "center": [0, 0, 0], "size": [1, 1, 1], "material": "old brick" }],
+        "objects": [{ "shape": { "type": "box", "size": [1, 1, 1] }, "material": "old brick" }],
     });
-    r.run("model3d.apply", json!({ "document": doc }));
+    let v = r.run("model3d.apply", json!({ "document": doc }));
+    assert_eq!(v["problems"], json!([]));
     let out = r.run("model3d.read", json!({}));
     let find =
         |v: &Value, n: &str| v["materials"].as_array().unwrap().iter().find(|m| m["name"] == n).cloned().unwrap_or_else(|| panic!("no {n} in {v}"));
@@ -98,6 +99,44 @@ fn a_building_document_keeps_its_layers() {
     for (a, b) in before.iter().zip(&after) {
         assert_eq!((&a.name, &a.layers, a.sheen, a.thin), (&b.name, &b.layers, b.sheen, b.thin));
     }
+}
+
+#[test]
+fn a_steady_sign_is_kept_said_and_advised() {
+    let mut r = Rig::new();
+    let doc = json!({
+        "materials": [
+            { "name": "shop", "color": [0.1, 0.2, 0.9], "emission": [0.05, 0.2, 1.0], "emissionStrength": 9 },
+            { "name": "bulb", "color": [1, 1, 1], "emission": [1.0, 0.7, 0.4], "emissionStrength": 9 },
+        ],
+        "objects": [
+            { "shape": { "type": "box", "size": [2, 0.1, 0.5] }, "material": "shop" },
+            { "shape": { "type": "box", "size": [0.1, 0.1, 0.1] }, "at": [5, 0, 0], "material": "bulb" },
+        ],
+    });
+    let v = r.run("model3d.apply", json!({ "document": doc }));
+    assert_eq!(v["problems"], json!([]));
+    let v = r.run("model3d.check", json!({}));
+    let signs: Vec<&Value> = v["findings"].as_array().unwrap().iter().filter(|f| f["kind"] == "sign-white").collect();
+    assert_eq!(signs.len(), 1, "the lamp stays a lamp: {v:#}");
+    assert_eq!((&signs[0]["params"]["material"], signs[0]["handles"].as_array().unwrap().len()), (&json!("shop"), 1));
+    let fix = signs[0]["command"].clone();
+    r.run(fix["id"].as_str().unwrap(), fix["params"].clone());
+    assert!(!r.run("model3d.check", json!({})).to_string().contains("\"kind\":\"sign-white\""), "corrected");
+
+    // Reading and applying the document keeps an amount of nothing.
+    let out = r.run("model3d.read", json!({}));
+    let doc = if out["document"].is_object() { out["document"].clone() } else { out };
+    let mut again = Rig::new();
+    again.run("model3d.apply", json!({ "document": doc }));
+    let shop = again.0.doc().unwrap().materials3d.iter().find(|m| m.name == "shop").cloned().unwrap();
+    assert_eq!((shop.layers.len(), shop.layers[0].amount), (1, Some(0.0)));
+
+    let v = r.run("material.describe", json!({ "text": "blue sign" }));
+    assert_eq!((&v["material"]["layers"], &v["unknown"]), (&json!([{ "kind": "glow", "amount": 0.0 }]), &json!([])), "{v}");
+    let light = v["material"]["emission"].as_array().unwrap();
+    assert!(light[2].as_f64() > light[0].as_f64(), "{v}");
+    assert_eq!(kinds(&r.run("material.describe", json!({ "text": "wooden sign" }))), Vec::<&str>::new(), "wood does not shine");
 }
 
 #[test]

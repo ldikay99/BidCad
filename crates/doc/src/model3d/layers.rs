@@ -311,11 +311,11 @@ pub static LAYER_KINDS: [LayerInfo; 20] = [
         ..info(LayerKind3d::Wear, "wear", "rubbed off along the outer edges; `scale` is how far in")
     },
     LayerInfo {
-        color: Some([0.46, 0.38, 0.29]),
+        color: Some([0.56, 0.5, 0.42]),
         blend: Blend3d::Multiply,
         roughness: Some(0.75),
-        scale: 0.35,
-        amount: 0.35,
+        scale: 0.6,
+        amount: 0.3,
         ..info(LayerKind3d::Stains, "stains", "stains with a darker rim; brown with `blend` mix it is rust")
     },
     LayerInfo {
@@ -402,7 +402,11 @@ pub static LAYER_KINDS: [LayerInfo; 20] = [
         amount: 0.6,
         speed: 0.5,
         moves: "pulses per second",
-        ..info(LayerKind3d::Glow, "glow", "the light of the material (`emission`) pulses: neon")
+        ..info(
+            LayerKind3d::Glow,
+            "glow",
+            "the light of the material (`emission`) is a sign, seen in its colour however bright it is, and pulses by `amount`: 0 is a steady sign",
+        )
     },
     LayerInfo {
         color: Some([1.0, 1.0, 1.0]),

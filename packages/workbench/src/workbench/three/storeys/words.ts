@@ -493,6 +493,11 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
           level: lvl,
           to,
         });
+      case "sign-white":
+        return t(
+          "The light of “{material}” is so bright that pictures show it white and not in its colour.",
+          { material: s(p, "material") },
+        );
       default:
         return null;
     }
@@ -569,6 +574,8 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
         return t(
           "Draw where it goes up on the plan of the storey above, or dismiss this if it leaves through the wall.",
         );
+      case "sign-white":
+        return t("Make it a steady sign that keeps its colour, or dismiss this if it is a lamp.");
       default:
         return null;
     }

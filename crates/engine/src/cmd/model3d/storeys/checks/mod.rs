@@ -11,6 +11,7 @@
 
 mod cover;
 mod plan;
+mod signs;
 mod stairs;
 mod stands;
 
@@ -36,7 +37,7 @@ pub(crate) const NOTE: &str = "These checks look at the shape of the model. They
 /// Most findings told at once.
 const MOST: usize = 300;
 /// What is looked for, by the kind of its findings.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 17] = [
     "outdated",
     "unsupported",
     "misaligned",
@@ -53,6 +54,7 @@ const KINDS: [&str; 16] = [
     "no-plan",
     "shaft",
     "riser",
+    "sign-white",
 ];
 
 /// How much it matters.
@@ -360,6 +362,7 @@ fn all(s: &Session, r: &Read, behind: usize) -> Result<Vec<Finding>> {
     stairs::check(&h, &mut out);
     cover::check(&h, &mut out);
     plan::check(&h, &mut out);
+    signs::check(&h, &mut out);
     // Two alike are told apart by a number, so that each can be dismissed.
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for f in &mut out {
@@ -555,7 +558,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CHECK, "Check Building", check)
             .alias(&["check3d"])
-            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end. It does not replace the structural calculation of an engineer"))
+            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end, signs so bright that pictures show them white. It does not replace the structural calculation of an engineer"))
             .noundo(),
         CommandSpec::new(DISMISS, "Dismiss Finding", dismiss)
             .params(with_findings!("{finding: id, reason: text}: it is not told again until what it comes from changes; the reason is kept in the drawing"))

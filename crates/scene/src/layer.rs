@@ -264,10 +264,11 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 
 #[inline]
 fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
-        ^ (y as u32).wrapping_mul(0x85EB_CA77)
-        ^ (z as u32).wrapping_mul(0x27D4_EB2F)
-        ^ seed.wrapping_mul(0xC2B2_AE3D);
+    mixed((x as u32).wrapping_mul(ALONG[0]) ^ (y as u32).wrapping_mul(ALONG[1]) ^ (z as u32).wrapping_mul(ALONG[2]) ^ seed.wrapping_mul(ALONG[3]))
+}
+const ALONG: [u32; 4] = [0x9E37_79B1, 0x85EB_CA77, 0x27D4_EB2F, 0xC2B2_AE3D];
+#[inline]
+fn mixed(mut h: u32) -> u32 {
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -288,19 +289,15 @@ fn seen(z: f32) -> f32 {
     1.0 - smooth(0.35, 0.9, z)
 }
 
-/// Slope of the noise at a corner of its lattice, times `(x, y, z)`; and that slope.
-#[inline]
-fn corner(h: u32, x: f32, y: f32, z: f32) -> [f32; 4] {
-    let a = if h & 1 == 0 { 1.0 } else { -1.0 };
-    let b = if h & 2 == 0 { 1.0 } else { -1.0 };
-    let g = match h >> 2 & 3 {
-        0 => [a, b, 0.0],
-        1 => [a, 0.0, b],
-        2 => [0.0, a, b],
-        _ => [b, a, 0.0],
-    };
-    [g[0] * x + g[1] * y + g[2] * z, g[0], g[1], g[2]]
-}
+/// The twelve slopes the noise can have at a corner of its lattice (four of them twice), after a number for
+/// its value. A table: which one it is cannot be foreseen, so branches would cost more than the noise.
+#[rustfmt::skip]
+const LEAN: [[f32; 4]; 16] = [
+    [0.0, 1.0, 1.0, 0.0], [0.0, -1.0, 1.0, 0.0], [0.0, 1.0, -1.0, 0.0], [0.0, -1.0, -1.0, 0.0],
+    [0.0, 1.0, 0.0, 1.0], [0.0, -1.0, 0.0, 1.0], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, -1.0],
+    [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, -1.0, 1.0], [0.0, 0.0, 1.0, -1.0], [0.0, 0.0, -1.0, -1.0],
+    [0.0, 1.0, 1.0, 0.0], [0.0, 1.0, -1.0, 0.0], [0.0, -1.0, 1.0, 0.0], [0.0, -1.0, -1.0, 0.0],
+];
 
 /// Smooth noise around 0, and its slope: `[value, x, y, z]`.
 #[inline]
@@ -311,11 +308,19 @@ fn noise(p: F3, seed: u32) -> [f32; 4] {
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let slope = |t: f32| 30.0 * t * t * (t * (t - 2.0) + 1.0);
     let (u, v, w) = (fade(x), fade(y), fade(z));
-    let c = |a: i32, b: i32, c: i32| {
-        corner(hash(i.wrapping_add(a), j.wrapping_add(b), k.wrapping_add(c), seed), x - a as f32, y - b as f32, z - c as f32)
+    // As `hash` of the eight corners, which share most of its work.
+    let side = |i: i32, k: u32| {
+        let h = (i as u32).wrapping_mul(k);
+        [h, h.wrapping_add(k)]
     };
-    let (n000, n100, n010, n110) = (c(0, 0, 0), c(1, 0, 0), c(0, 1, 0), c(1, 1, 0));
-    let (n001, n101, n011, n111) = (c(0, 0, 1), c(1, 0, 1), c(0, 1, 1), c(1, 1, 1));
+    let ([i0, i1], [j0, j1], [k0, k1], own) = (side(i, ALONG[0]), side(j, ALONG[1]), side(k, ALONG[2]), seed.wrapping_mul(ALONG[3]));
+    let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
+    let c = |h: u32, x: f32, y: f32, z: f32| {
+        let [_, a, b, c] = LEAN[(mixed(h ^ own) & 15) as usize];
+        [a * x + b * y + c * z, a, b, c]
+    };
+    let (n000, n100, n010, n110) = (c(i0 ^ j0 ^ k0, x, y, z), c(i1 ^ j0 ^ k0, x1, y, z), c(i0 ^ j1 ^ k0, x, y1, z), c(i1 ^ j1 ^ k0, x1, y1, z));
+    let (n001, n101, n011, n111) = (c(i0 ^ j0 ^ k1, x, y, z1), c(i1 ^ j0 ^ k1, x1, y, z1), c(i0 ^ j1 ^ k1, x, y1, z1), c(i1 ^ j1 ^ k1, x1, y1, z1));
     let l = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
     let (x00, x10, x01, x11) = (l(n000, n100, u), l(n010, n110, u), l(n001, n101, u), l(n011, n111, u));
     let (y0, y1) = (l(x00, x10, v), l(x01, x11, v));
@@ -444,8 +449,9 @@ struct Shape {
 }
 
 impl Layers {
+    /// Those that do something: a `glow` that does not pulse still says that it is a sign.
     pub fn new(m: &Material3d) -> Layers {
-        Layers(m.layers.iter().filter(|l| l.on).take(MAX_LAYERS).map(Layer::new).filter(|l| l.amount > 0.0).collect())
+        Layers(m.layers.iter().filter(|l| l.on).take(MAX_LAYERS).map(Layer::new).filter(|l| l.amount > 0.0 || l.kind == Kind::Glow).collect())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -601,13 +607,14 @@ impl Layer {
             }
             Kind::Stains => {
                 let f = fbm(p, z, 4, seed);
-                let (k, dk) = spread(even(f.v), a, 0.3);
-                // What lies on top covers; what has soaked in left most at its rim.
+                // What lies on top covers; what has soaked in fades out and left most at its rim.
+                let soft = if self.blend == Blend3d::Mix { 0.3 } else { 0.6 };
+                let (k, dk) = spread(even(f.v), a, soft);
                 let (near, far) = if self.blend == Blend3d::Mix {
-                    (k, spread_mean(a, 0.3))
+                    (k, spread_mean(a, soft))
                 } else {
-                    let rims = 0.15 * (4.33 * (1.0 - a)).min(1.0);
-                    ((0.35 * k + 2.2 * k * (1.0 - k)) * (0.85 + f.fine), 0.3 * spread_mean(a, 0.3) + 0.47 * rims)
+                    let rims = 0.15 * (2.67 * (1.0 - a)).min(1.0);
+                    ((0.35 * k + 1.3 * k * (1.0 - k)) * (0.85 + f.fine), 0.3 * spread_mean(a, soft) + 0.57 * rims)
                 };
                 o.k = mix(far, near, f.seen).clamp(0.0, 1.0);
                 o.g = f.g * (f.seen * dk * even_slope(f.v) * inv);
@@ -1128,6 +1135,8 @@ mod tests {
         assert!(!covered(Layer3d::new(Kind::Dust), spot(0.0, 0.0, true, 0.0)), "dust does not lie on a wall");
         assert!(with(Layer3d { on: false, ..Layer3d::new(Kind::Dust) }).is_empty());
         assert!(with(Layer3d { amount: Some(0.0), ..Layer3d::new(Kind::Dust) }).is_empty());
+        let sign = with(Layer3d { amount: Some(0.0), ..Layer3d::new(Kind::Glow) });
+        assert!(sign.glows() && !sign.moving() && sign.pulse(0.3) == [1.0; 3]);
         let many = Material3d { layers: vec![Layer3d::new(Kind::Dust); 40], ..Material3d::default() };
         assert_eq!(Layers::new(&many).len(), MAX_LAYERS);
     }

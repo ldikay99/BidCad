@@ -236,6 +236,20 @@ describe("the layers of a material", () => {
     expect(within(panel).getByRole("button", { name: "Layers and finish…" })).toBeTruthy();
   });
 
+  it("keeps the picture in sight while a slider further down is used", async () => {
+    const { panel } = await studio([{ kind: "moss" }, { kind: "ripples" }, { kind: "moss" }]);
+    await page.viewport(1366, 768);
+    const last = within(panel).getAllByRole("slider").at(-1);
+    last?.scrollIntoView({ block: "end" });
+    const box = () =>
+      within(panel)
+        .getByRole("img", { name: /^Picture of/ })
+        .getBoundingClientRect();
+    await waitFor(() => expect(box().top).toBeGreaterThanOrEqual(panel.getBoundingClientRect().top));
+    expect(box().height).toBeGreaterThan(120);
+    expect(last?.getBoundingClientRect().top).toBeGreaterThan(box().bottom);
+  });
+
   it("fits a phone", async () => {
     const { panel } = await studio([{ kind: "moss" }, { kind: "ripples" }]);
     await userEvent.click(row(panel, "moss").getByRole("button", { name: "More" }));

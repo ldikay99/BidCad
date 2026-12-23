@@ -86,6 +86,7 @@ const BASES: &[(&str, &str)] = &[
     ("screen", "screen.scrolling"),
     ("display", "screen.scrolling"),
     ("neon", "neon.pink"),
+    ("sign", "lamp.red"),
     ("paint", "paint.white"),
     ("wall", "render.white"),
     ("leaf", "leaf"),
@@ -350,6 +351,11 @@ pub fn describe(text: &str) -> Described {
     }
     if let Some(c) = colors.first() {
         tint(&mut out.material, *c);
+    }
+    // A sign is seen in its colour however bright it is, and does not pulse unless it is said.
+    if out.understood.iter().any(|w| w == "sign") {
+        out.material.emission_strength = 5.0;
+        out.material.layers.push(layer(Kind::Glow, 0.0));
     }
     said.iter().for_each(|(w, much)| apply(&mut out.material, w, *much));
     // Water lies over dirt, and snow over both.
