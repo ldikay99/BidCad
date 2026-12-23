@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 533 |
-| With an interactive form (prompts) | 408 |
-| JSON form only | 125 |
+| Commands in the registry | 545 |
+| With an interactive form (prompts) | 417 |
+| JSON form only | 128 |
 | In a menu | 370 |
 | With a shortcut | 25 |
-| With aliases | 162 |
-| JSON form needs parameters | 303 |
-| Of those, with a documented example | 302 |
+| With aliases | 164 |
+| JSON form needs parameters | 310 |
+| Of those, with a documented example | 309 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 359 |
+| Commands with an example (all) | 371 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -370,6 +370,9 @@ None.
 | `mocoro` | Move/Copy/Rotate | Tools > Express Tools > Move/Copy/Rotate | yes | yes | yes |  |
 | `model3d.add` | Add 3D Objects |  | no | no | yes |  |
 | `model3d.apply` | Building from a Document |  | no | no | yes |  |
+| `model3d.check` | Check Building |  | no | no | yes |  |
+| `model3d.check.dismiss` | Dismiss Finding |  | yes | yes | yes |  |
+| `model3d.check.restore` | Restore Finding |  | yes | yes | yes |  |
 | `model3d.components` | Component Library |  | no | no | yes |  |
 | `model3d.follow` | Keep 3D Up to Date | 3D > Keep 3D Up to Date | yes | no | yes |  |
 | `model3d.fromplan` | 3D from Plan | 3D > 3D from Plan | yes | no | yes |  |
@@ -383,6 +386,15 @@ None.
 | `model3d.schedule` | Schedule | 3D > Building > Schedule | yes | no | yes |  |
 | `model3d.set` | Change 3D Objects |  | no | no | yes |  |
 | `model3d.status` | 3D Status |  | no | no | yes |  |
+| `model3d.storeys` | Storeys |  | no | no | yes |  |
+| `model3d.storeys.accept` | Accept Storeys |  | yes | no | yes |  |
+| `model3d.storeys.add` | Add Storey |  | yes | no | yes |  |
+| `model3d.storeys.align` | Align Storey |  | yes | yes | yes |  |
+| `model3d.storeys.propose` | Propose Storeys |  | no | no | yes |  |
+| `model3d.storeys.remove` | Remove Storey |  | yes | yes | yes |  |
+| `model3d.storeys.reorder` | Order Storeys |  | yes | yes | yes |  |
+| `model3d.storeys.repeat` | Repeat Storey |  | yes | yes | yes |  |
+| `model3d.storeys.set` | Set Storey |  | yes | yes | yes |  |
 | `model3d.update` | Update 3D from Plan | 3D > Update 3D from Plan | yes | no | yes |  |
 | `model3d.views` | Drawings from the Model | 3D > Drawings from the Model | yes | no | yes |  |
 | `move` | Move | Modify > Move | yes | yes | yes |  |

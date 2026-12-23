@@ -19,7 +19,7 @@ const ROUNDING: f64 = 1e-6;
 
 /// Lamps on the ceiling from the plan's symbols: blocks on a lighting layer or called lamps, and
 /// loose circles on such a layer.
-pub(super) fn drawn(s: &Sheet, marks: &[LampMark], ceiling: f64, inside: &dyn Fn(Vec2) -> bool) -> Vec<Item> {
+pub(super) fn drawn(s: &Sheet, marks: &[LampMark], ceiling: &dyn Fn(Vec2) -> f64, inside: &dyn Fn(Vec2) -> bool) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     let mut put = |id: &'static str, at: Vec2, along: Vec2, size: f64, src: &[u32]| {
         if out.len() >= 3_000 || out.iter().any(|i: &Item| i.center().dist(at) < 0.08) {
@@ -27,7 +27,7 @@ pub(super) fn drawn(s: &Sheet, marks: &[LampMark], ceiling: f64, inside: &dyn Fn
         }
         let mut i = plain(id, at, along.perp(), 0);
         i.src = src.to_vec();
-        i.z = if id == "lamp.wall" { 1.9 } else { ceiling };
+        i.z = if id == "lamp.wall" { 1.9 } else { ceiling(at) };
         match id {
             "lamp.linear" => i.w = size.clamp(0.3, 6.0),
             "lamp.ceiling" => (i.w, i.d) = (size.clamp(0.15, 1.2), size.clamp(0.15, 1.2)),

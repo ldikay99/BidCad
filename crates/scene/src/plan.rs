@@ -42,8 +42,9 @@
 //! one path with mitred corners.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use bidcad_doc::{Category3d, Drawing, Handle, Level3d, Model3d};
+use bidcad_doc::{Category3d, Drawing, Handle, Level3d, Model3d, Storey3d, Storeys3d, Worded3d};
 use bidcad_geom::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +62,8 @@ mod poly;
 mod rims;
 mod services;
 mod site;
+mod steps;
+mod storeys;
 mod symbols;
 mod views;
 mod walls;
@@ -275,6 +278,11 @@ pub struct PlanOptions {
     /// Checked in order; the first pattern that matches a layer wins.
     pub layers: Vec<LayerRule>,
     pub plans: PlanChoice,
+    /// The storeys of the drawing as they are known: what is settled in them is used as it is, and
+    /// the rest is read from the plan around it. They are in the drawing, not in these options'
+    /// text.
+    #[serde(skip)]
+    pub storeys: Option<Arc<Storeys3d>>,
     /// Finished floor to ceiling.
     pub wall_height: f64,
     /// Take the height from floor to floor from the levels written on the plans of two or more
@@ -316,6 +324,7 @@ impl Default for PlanOptions {
             metres_per_unit: None,
             layers: Vec::new(),
             plans: PlanChoice::All,
+            storeys: None,
             wall_height: 2.7,
             height_from_levels: true,
             wall_thickness: [0.05, 0.5],
@@ -475,6 +484,189 @@ pub struct PlanResult {
     pub levels: Vec<Level3d>,
     pub scene: PlanScene,
     pub report: PlanReport,
+    /// The storeys the model was made with, those that are not used at the end. Lengths and points
+    /// are drawing units.
+    pub storeys: Vec<Storey3d>,
+    /// For each of the levels the number of its storey: a plan that stands for several storeys has
+    /// as many levels.
+    pub storey_of: Vec<u32>,
+    /// What the plan leaves open: the objects were made with the proposed answers.
+    pub questions: Vec<Question>,
+    /// Upright shafts: of lifts, ducts and pipes.
+    pub shafts: Vec<Shaft>,
+    /// Plans that lie in the area of a storey that has another plan, or that carry the titles of
+    /// two storeys.
+    pub crowded: Vec<Crowded>,
+    /// The outer faces of the buildings on each level.
+    pub footprints: Vec<Footprint>,
+    /// How well the storeys whose place was settled stand over the one below.
+    pub fits: Vec<Fit>,
+    /// The levels written in the rooms.
+    pub marks: Vec<LevelMark>,
+}
+
+/// What a question is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Asked {
+    /// Whether a plan is a storey of its own.
+    Used,
+    /// What stands over what.
+    #[default]
+    Order,
+    /// How many storeys a plan stands for.
+    Repeat,
+    /// Height from floor to floor.
+    Height,
+    /// Where a storey stands over the one below.
+    Align,
+}
+
+impl Asked {
+    pub fn word(self) -> &'static str {
+        match self {
+            Asked::Used => "used",
+            Asked::Order => "order",
+            Asked::Repeat => "repeat",
+            Asked::Height => "height",
+            Asked::Align => "align",
+        }
+    }
+}
+
+/// What an answer decides. Heights are metres, points drawing units; storeys go by their number.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "set", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Decision {
+    Used {
+        storey: u32,
+        used: bool,
+    },
+    /// From the lowest up.
+    Order {
+        storeys: Vec<u32>,
+    },
+    Repeat {
+        storey: u32,
+        times: u32,
+    },
+    Height {
+        storey: u32,
+        height: f64,
+    },
+    /// `here` of its plan stands over `there` of the plan below.
+    Align {
+        storey: u32,
+        here: Vec2,
+        there: Vec2,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub text: String,
+    /// The text by its code, for an interface in another language.
+    pub said: Worded3d,
+    /// What is built when nobody answers.
+    pub proposed: bool,
+    pub decision: Decision,
+}
+
+/// Something about the storeys the plan does not say clearly.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Question {
+    /// "height:3": what it is about and the storey's number; "order".
+    pub id: String,
+    pub what: Asked,
+    pub storey: Option<u32>,
+    pub text: String,
+    /// The text by its code, for an interface in another language.
+    pub said: Worded3d,
+    /// What the proposal rests on, in plain words and by its codes.
+    pub why: String,
+    pub reasons: Vec<Worded3d>,
+    /// How sure it is, 0 to 1.
+    pub sure: f64,
+    /// Where the plan is, drawing units.
+    pub area: Option<[Vec2; 2]>,
+    /// The proposed one first.
+    pub options: Vec<Answer>,
+}
+
+/// An upright shaft in one storey.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Shaft {
+    pub name: String,
+    /// Index in [`PlanResult::levels`].
+    pub level: usize,
+    /// Two opposite corners in the building, drawing units.
+    pub min: Vec2,
+    pub max: Vec2,
+    /// The text that names it, or lines around it.
+    pub sources: Vec<Handle>,
+}
+
+/// A second plan where a storey has one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Crowded {
+    /// The storey's number.
+    pub storey: u32,
+    /// Position in [`PlanReport::plans`].
+    pub plan: usize,
+    /// The other title it has, when it looks like two plans in one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+/// What a building covers on a level.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Footprint {
+    /// Index in [`PlanResult::levels`].
+    pub level: usize,
+    /// In the building, drawing units.
+    pub outline: Vec<Vec2>,
+}
+
+/// How a storey stands over the one below.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Fit {
+    /// The storey's number.
+    pub storey: u32,
+    /// The part of its walls that stands over walls, 0 to 1, and what it would be where most of
+    /// them do.
+    pub part: f64,
+    pub best: f64,
+    /// That place: this point of its plan over that one of the plan below, drawing units.
+    pub here: Vec2,
+    pub there: Vec2,
+}
+
+/// The floor levels written in a room.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LevelMark {
+    /// The storey's number.
+    pub storey: u32,
+    pub room: String,
+    /// A point of the room on the sheet, drawing units.
+    pub at: Vec2,
+    /// What is written, counted from the ground floor, and the floor the room was given. Drawing
+    /// units.
+    pub levels: Vec<f64>,
+    pub floor: f64,
+    pub outdoors: bool,
+}
+
+/// Move the storeys of a drawing to where their plans are now, when plans were moved on the
+/// sheet: the walls each one is known by tell how far. Whether anything changed.
+pub fn moved_storeys(d: &Drawing, storeys: &mut Storeys3d) -> bool {
+    storeys::follow(d, storeys)
 }
 
 /// A plan found on the sheet.
@@ -492,6 +684,9 @@ pub struct FoundPlan {
     pub moved: Vec2,
     pub walls: usize,
     pub rooms: usize,
+    /// The number of the storey it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storey: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

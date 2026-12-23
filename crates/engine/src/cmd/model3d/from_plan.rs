@@ -13,7 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, point};
 use super::measure::{Unit, closest};
-use super::{check, flag, in_model_space, layers3d, per_metre, pick};
+use super::storeys::{self, Said, checks};
+use super::{check, flag, in_model_space, layers3d, pick};
 use crate::cmd::{CommandSpec, bad, refused};
 use crate::{Result, Session};
 
@@ -82,7 +83,7 @@ fn within(key: &str, v: f64, lo: f64, hi: f64) -> Result<()> {
 }
 
 /// What says what to do with it.
-const OWN: &[&str] = &["preview", "keep", "follow"];
+const OWN: &[&str] = &["preview", "keep", "follow", "answers", "accept"];
 
 fn unknown(at: &str, key: &str, known: &[&str]) -> crate::EngineError {
     let near = closest(key, known.iter().copied()).map(|n| format!(" Did you mean `{n}`?")).unwrap_or_default();
@@ -180,13 +181,7 @@ pub fn has_options(p: &Value) -> bool {
 /// The options of the recognition from the parameters of the command; what is not said is as in
 /// `base`.
 pub fn options(s: &Session, p: &Value, base: PlanOptions) -> Result<PlanOptions> {
-    let u = per_metre(s);
-    let unit = match p.get("units").filter(|v| !v.is_null()) {
-        _ if flag(CMD, p, "drawingUnits", false)? => Unit::named("drawing", u),
-        None => Unit::named("m", u),
-        Some(v) => v.as_str().and_then(|t| Unit::named(t, u)),
-    };
-    let unit = unit.ok_or_else(|| bad(CMD, "`units` must be one of: m, cm, mm, ft, in, drawing"))?;
+    let unit = storeys::unit_of(CMD, s, p)?;
     let l = Lengths(unit);
     let mut o = PlanOptions { roof: roof(p, &l, base.roof)?, ..base };
     if p.get("layers").is_some_and(|v| !v.is_null()) {
@@ -453,19 +448,29 @@ pub fn recognised(doc: &Arc<Drawing>, options: PlanOptions, keep: bool) -> (Arc<
 pub fn still_seen(doc: &Arc<Drawing>, options: PlanOptions, known: Arc<PlanResult>) {
     let mut l = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     l.retain(|x| x.options != options && x.doc.strong_count() > 0);
-    if l.len() < MAX_SEEN {
-        l.push(Seen { doc: Arc::downgrade(doc), options, found: known });
+    if l.len() >= MAX_SEEN {
+        l.remove(0);
     }
+    l.push(Seen { doc: Arc::downgrade(doc), options, found: known });
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     in_model_space(CMD, s)?;
     known_only(p, OWN)?;
-    let o = options(s, p, PlanOptions::default())?;
     let (preview, keep) = (flag(CMD, p, "preview", false)?, flag(CMD, p, "keep", false)?);
-    let (r, _) = recognised(&s.state()?.doc, o.clone(), preview);
+    let before = s.doc()?.scene3d.from_plan.clone().unwrap_or_default();
+    // A model beside another one is read by itself: the storeys are those of the first.
+    let own = !keep || before.runs.is_empty();
+    let stored = if own { storeys::kept(s.doc()?) } else { None };
+    let mut o = options(s, p, storeys::pending(stored.as_ref()).unwrap_or_default())?;
+    let read = storeys::read(CMD, &s.state()?.doc.clone(), storeys::choose_again(stored, p), o.clone(), &Said::of(CMD, p)?, true)?;
+    let r = read.found.clone();
+    // What was picked is in the storeys from here on.
+    o.storeys = None;
     let mut answer = report(&r);
     answer.insert("preview".into(), json!(preview));
+    answer.insert("storeys".into(), json!(storeys::storeys_json(&read, &storeys::unit_of(CMD, s, p)?)));
+    answer.insert("questions".into(), json!(storeys::questions_json(&read)));
     if preview {
         answer.insert("made".into(), json!(0));
         answer.insert("doubtful".into(), json!(r.objects.iter().filter_map(|x| doubtful(x, None)).take(LISTED).collect::<Vec<_>>()));
@@ -475,7 +480,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if r.objects.is_empty() {
         return Err(nothing(&r));
     }
-    let before = s.doc()?.scene3d.from_plan.clone().unwrap_or_default();
+    if let Some(why) = storeys::unanswered(&r).or_else(|| storeys::impossible(&read)) {
+        return Err(refused(CMD, why));
+    }
     let follow = flag(CMD, p, "follow", before.follow)?;
     if keep && before.runs.len() >= bidcad_doc::MAX_PLAN_RUNS {
         return Err(refused(CMD, "There are too many models made one beside the other: make this one without keeping the others."));
@@ -539,11 +546,17 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     } else if gone {
         sc.camera.clear();
     }
+    if own {
+        // (The settings of the proposal are those of the model now.)
+        sc.storeys = Some(Arc::new(bidcad_doc::Storeys3d { options: None, ..read.storeys.clone() }.sane()));
+    }
     let known = serde_json::from_value(settings.clone()).unwrap_or(o);
     let mut runs = if keep { before.runs.clone() } else { Vec::new() };
     runs.push(PlanRun3d { options: settings, newer, scene: super::follow::gave(&r), made: record });
     sc.from_plan = Some(Arc::new(FromPlan3d { follow, runs }));
-    still_seen(&s.state()?.doc, known, r.clone());
+    let doc = s.state()?.doc.clone();
+    let known = if own { super::follow::first_reading(&doc).unwrap_or(known) } else { known };
+    still_seen(&doc, known, r.clone());
     answer.insert("follow".into(), json!(follow));
     answer.insert("warnings".into(), json!(warnings));
     answer.insert("doubtful".into(), json!(unsure));
@@ -551,7 +564,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     answer.insert("replaced".into(), json!(old.len()));
     answer.insert("camera".into(), json!(camera.map(Handle::hex)));
     answer.insert("handles".into(), json!(made.iter().map(|h| h.hex()).collect::<Vec<_>>()));
-    answer.insert("message".into(), json!(sentence(&r, made.len(), old.len(), false)));
+    // One beside another is no building by itself: the first one is looked at.
+    let read = if own { read } else { storeys::now(CMD, s)? };
+    let open = checks::put(s, &read, &mut answer)?;
+    answer.insert("message".into(), json!(format!("{}{}", sentence(&r, made.len(), old.len(), false), checks::told(open))));
     Ok(Value::Object(answer))
 }
 
@@ -568,6 +584,9 @@ fn sentence(r: &PlanResult, made: usize, replaced: usize, preview: bool) -> Stri
         many(count("windows"), "window", "windows"),
         many(p.rooms.len(), "room", "rooms"),
     );
+    if preview && !r.questions.is_empty() {
+        t += &format!(" {} about the storeys to answer first: see `questions`.", many(r.questions.len(), "question", "questions"));
+    }
     if replaced > 0 {
         t += &format!(" It took the place of the {} made from the plan before.", many(replaced, "object", "objects"));
     }
@@ -600,6 +619,7 @@ const FROM_PLAN: Guide = guide(
 .options(&[
     ("fUrniture", Q::YesNo { key: "furniture", msg: "Furnish it from the plan?", default: true }),
     ("Keep", Q::YesNo { key: "keep", msg: "Keep what was made from the plan before?", default: false }),
+    ("Accept", Q::YesNo { key: "accept", msg: "Take what is proposed for the storeys where the plan does not say it?", default: true }),
 ])
 .fixed(&[("drawingUnits", true)]);
 
@@ -609,7 +629,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "3D from Plan"])
             .alias(&["planto3d", "3dfromplan"])
             .params(
-                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), follow? (true: keep the model up to date with the plan from here on), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, follow, counts, rooms, plans, levels, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], camera, handles, message}. The 2D plan stays as it is",
+                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), follow? (true: keep the model up to date with the plan from here on), answers? (to the `questions` a preview or model3d.storeys gives: {\"height:1\": 3.2, \"order\": [1, 2]} or {\"height:1\": {option: 0}}; nothing is built while one is open), accept? (true: what is not answered is as it is proposed), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, follow, counts, rooms, plans, levels, storeys, questions, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], camera, handles, findings: [as model3d.check], findingsMore, errors, dismissed (how many), note, message}. The 2D plan stays as it is",
             )
             .interactive(|_| guide::run(&FROM_PLAN)),
     ]

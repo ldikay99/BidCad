@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod backend;
-mod model;
+pub mod model;
 pub mod render;
 mod schema;
 mod server;

@@ -20,8 +20,8 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "BidCad is a 2D/3D CAD drafting app. For a 3D building use the model_* tools: \
-model_help, then model_apply (dryRun first) or model_from_plan on an opened floor plan, then model_render to look, \
-correct what `problems` and `advice` name, and model_export. For 2D drafting: coordinates are drawing units, \
+model_help, then model_apply (dryRun first) or model_from_plan on an opened floor plan (model_storeys first when it has \
+several floors), then model_check and model_render to look, correct what `findings`, `problems` and `advice` name, and model_export. For 2D drafting: coordinates are drawing units, \
 y up. Fastest path: command_line with the usual CAD command-line syntax, e.g. `line 0,0 10,0 10,5 c`, `circle 5,2.5 1`, \
 `rectang 0,0 4,3`, `offset 1` then pick, `zoom e`. Or execute with JSON (list_commands shows ids and params). \
 Verify with inspect_drawing / query_entities and look with render.";

@@ -272,6 +272,23 @@ impl Fixture {
                 self.tokens.insert(token.to_string(), "model".into());
                 "model".into()
             }
+            // Two plans whose storeys the drawing keeps.
+            "STOREYS3" => {
+                self.token("PLAN3");
+                self.make("rectang", json!({"p1": [2600, 0], "p2": [2860, 210]}));
+                self.make("rectang", json!({"p1": [2606, 6], "p2": [2854, 204]}));
+                let area = json!([[1990, -10], [2870, 220]]);
+                self.make("model3d.storeys.propose", json!({"window": area, "layers": {"*": "wall"}}));
+                self.tokens.insert(token.to_string(), "storeys".into());
+                "storeys".into()
+            }
+            // A finding that somebody dismissed.
+            "DISMISSED3" => {
+                self.token("MODEL3");
+                self.make("model3d.check.dismiss", json!({"finding": "outdated", "reason": "The plan is not finished"}));
+                self.tokens.insert(token.to_string(), "outdated".into());
+                "outdated".into()
+            }
             "DOORWALL" => {
                 let h = self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100}));
                 self.make("door", json!({"wall": h, "offset": 50, "width": 36, "height": 80}));

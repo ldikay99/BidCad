@@ -521,6 +521,130 @@ fn a_model_from_before_is_taken_over() {
     assert_eq!(none.run("model3d.status", json!({}))["model"], false);
 }
 
+/// How a plant grows follows from where it was drawn: nobody decides it, so nobody is asked.
+#[test]
+fn a_tree_that_moves_is_the_same_tree() {
+    let grown = |m: &Model3d| if let Shape3d::Component { params, .. } = &m.shape { params["seed"] } else { panic!("{m:?}") };
+    let sketch = || {
+        let mut r = plan("metric");
+        r.run("layer.new", json!({ "name": "L-PLNT-TREE", "current": true }));
+        r.run("circle", json!({ "center": [14000, 2000], "radius": 1500 }));
+        r.run("model3d.fromPlan", plain());
+        r
+    };
+    let mut r = sketch();
+    let ring = drawn(&r, "L-PLNT-TREE");
+    let (h, was) = named(&r, "Broadleaf tree");
+    r.run("move", json!({ "handles": ring, "delta": [-1700, 900] }));
+    let v = r.run("model3d.update", json!({}));
+    assert_eq!((&v["conflicts"], &v["changes"][0]["what"], v["changed"].as_u64()), (&json!([]), &json!(["position"]), Some(1)), "{v:#}");
+    let now = r.model(&h);
+    assert_eq!((grown(&now), &now.shape), (grown(&was), &was.shape));
+    assert!((now.origin().x - was.origin().x + 1700.0).abs() < 1e-6, "{now:?}");
+    quiet(&mut r);
+    // Made taller by hand: that is kept without a word, and so is how it grows.
+    let Shape3d::Component { mut params, .. } = now.shape else { panic!() };
+    params.insert("h".into(), 6123.0);
+    r.run("model3d.set", json!({ "handles": [h], "patch": { "shape": { "params": params } } }));
+    r.run("move", json!({ "handles": ring, "delta": [1100, 0] }));
+    let v = r.run("model3d.update", json!({}));
+    assert_eq!((&v["conflicts"], v["changed"].as_u64()), (&json!([]), Some(1)), "{v:#}");
+    let now = r.model(&h);
+    let Shape3d::Component { params, .. } = &now.shape else { panic!() };
+    assert_eq!((params["h"], grown(&now)), (6123.0, grown(&was)));
+    quiet(&mut r);
+
+    // One that grows in another way than the plan would have it, in a model of before the link and
+    // in one of after it, and then goes from the plan.
+    let other = |r: &mut Rig| {
+        let mut d = (*doc(r)).clone();
+        for x in d.model.handles() {
+            d.model.modify(x, |e| {
+                if let EntityKind::Model3d(m) = &mut e.kind
+                    && let Shape3d::Component { params, .. } = &mut m.shape
+                    && let Some(s) = params.get_mut("seed")
+                {
+                    *s = 777.0;
+                }
+            });
+        }
+        r.0.state_mut().unwrap().doc = Arc::new(d);
+    };
+    for before in [true, false] {
+        let mut r = sketch();
+        other(&mut r);
+        if before {
+            r.0.doc_mut().unwrap().scene3d.from_plan = None;
+        }
+        let v = r.run("model3d.update", json!({}));
+        let about: Vec<_> = v["conflicts"].as_array().unwrap().iter().filter(|c| !c["handle"].is_null()).collect();
+        assert!(about.is_empty(), "{v:#}");
+        assert_eq!(grown(&named(&r, "Broadleaf tree").1), 777.0);
+        quiet(&mut r);
+        let ring = drawn(&r, "L-PLNT-TREE");
+        r.run("erase", json!({ "handles": ring }));
+        let v = r.run("model3d.update", json!({}));
+        assert_eq!((&v["conflicts"], v["removed"].as_u64()), (&json!([]), Some(1)), "{v:#}");
+    }
+}
+
+/// Lamps nobody drew, how strong they are, and the views of a room are chosen by the recognition:
+/// what a person makes of them is no contradiction to the plan.
+#[test]
+fn what_the_plan_does_not_say_is_not_asked_about() {
+    for before in [true, false] {
+        let mut r = whole();
+        let mut changed = 0;
+        for (h, m) in r.models() {
+            let patch = match &m.shape {
+                Shape3d::Component { id, params } if id.starts_with("lamp.") => {
+                    let mut params = params.clone();
+                    params.insert("power".into(), 3.21);
+                    json!({ "shape": { "params": params } })
+                }
+                Shape3d::Camera { .. } => json!({ "rotation": 33.0 }),
+                _ => continue,
+            };
+            r.run("model3d.set", json!({ "handles": [h.hex()], "patch": patch }));
+            changed += 1;
+        }
+        assert!(changed > 2);
+        if before {
+            r.0.doc_mut().unwrap().scene3d.from_plan = None;
+        }
+        // The room gets longer: other lamps and other views would be right for it.
+        let about = |v: &Value| v["conflicts"].as_array().unwrap().iter().filter(|c| !c["handle"].is_null()).cloned().collect::<Vec<_>>();
+        let v = r.run("model3d.update", json!({}));
+        assert_eq!(about(&v), Vec::<Value>::new(), "{before}");
+        longer(&mut r, 1.0);
+        let v = r.run("model3d.update", json!({}));
+        assert_eq!(about(&v), Vec::<Value>::new(), "{before}");
+        let strong =
+            r.models().iter().filter(|(_, m)| matches!(&m.shape, Shape3d::Component { params, .. } if params.get("power") == Some(&3.21))).count();
+        assert!(strong > 0);
+    }
+}
+
+/// What is said has a code and its values besides the sentence, for an interface in another
+/// language.
+#[test]
+fn conflicts_and_changes_say_what_they_are_about() {
+    let mut r = built();
+    let (h, m) = wall_at(&r, 8.22, 2.0);
+    r.run("model3d.set", json!({ "handles": [h], "patch": { "shape": { "height": 3111.0 } } }));
+    let v = r.run("model3d.update", json!({ "wallHeight": 2.9 }));
+    let c = v["conflicts"].as_array().unwrap().iter().find(|c| c["handle"] == *h).unwrap();
+    assert_eq!((&c["code"], &c["params"]), (&json!("changed-on-both-sides"), &json!({ "name": m.name, "property": "height" })), "{c:#}");
+    for x in v["changes"].as_array().unwrap() {
+        let (what, props) = (x["what"].as_array().unwrap(), x["properties"].as_array().unwrap());
+        assert_eq!(what.len(), props.len(), "{x:#}");
+        assert!(props.iter().all(|p| p["property"].as_str().is_some_and(|k| !k.is_empty())), "{x:#}");
+    }
+    for c in v["conflicts"].as_array().unwrap() {
+        assert!(!c["code"].as_str().unwrap().is_empty() && c["params"].is_object(), "{c:#}");
+    }
+}
+
 #[test]
 fn it_follows_by_itself_in_the_step_of_the_change() {
     let mut r = built();

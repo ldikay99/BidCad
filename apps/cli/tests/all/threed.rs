@@ -148,6 +148,62 @@ fn a_drawing_with_a_model_is_updated_from_its_plan() {
     assert!(again["model"]["made"].as_u64().unwrap() > 0, "{again}");
 }
 
+/// Two plans side by side that say neither which one is below nor how high they are.
+fn two_plans(dir: &Path) {
+    let mut args = vec!["run".to_string(), "--metric".into(), "--cmd".into(), r#"layer.new {"name":"A-WALL","current":true}"#.into()];
+    for x in [0, 9000] {
+        for (a, b, c, d) in [(0, 0, 5000, 4000), (200, 200, 4800, 3800)] {
+            args.extend(["--cmd".into(), format!(r#"rectang {{"p1":[{},{b}],"p2":[{},{d}]}}"#, x + a, x + c)]);
+        }
+    }
+    args.extend(["--save".into(), "plan.dxf".into()]);
+    expect(&cli(dir, &args.iter().map(String::as_str).collect::<Vec<_>>()), 0);
+}
+
+#[test]
+fn storeys_are_asked_answered_built_checked_and_corrected() {
+    let f = Folder::new("storeys");
+    let dir = f.0.as_path();
+    two_plans(dir);
+    let report = |args: &[&str], code: i32| -> Value { serde_json::from_str(&expect(&cli(dir, args), code).0).unwrap() };
+    // Nothing is made while the plan leaves questions open; they are told with their options.
+    let (text, said) = expect(&cli(dir, &["3d", "plan.dxf", "--out", "m.dxf"]), 5);
+    assert!(said.contains("nothing was made") && text.contains("[height:1]") && text.contains("(proposed)"), "{said} {text}");
+    assert!(!dir.join("m.dxf").exists());
+    let asked = report(&["3d", "plan.dxf", "--out", "m.dxf", "--report", "json"], 5);
+    let ids: Vec<&str> = asked["model"]["questions"].as_array().unwrap().iter().map(|q| q["id"].as_str().unwrap()).collect();
+    assert_eq!((ids.as_slice(), &asked["ok"]), (&["order", "height:1"][..], &false.into()), "{asked:#}");
+    let told = report(&["3d", "storeys", "plan.dxf", "--report", "json"], 0);
+    assert_eq!(told["model"]["questions"], asked["model"]["questions"]);
+    // An answer that is none.
+    let (_, said) = expect(&cli(dir, &["3d", "plan.dxf", "--answers", r#"{"height:1":"tall"}"#]), 1);
+    assert!(said.contains("answers.height:1") || said.contains("height:1"), "{said}");
+
+    // Answered while it is made.
+    let made = report(&["3d", "plan.dxf", "--answers", r#"{"height:1":3.2}"#, "--accept", "--out", "a.dxf", "--report", "json"], 0);
+    assert_eq!((&made["model"]["levels"][1]["elevation"], &made["model"]["findings"]), (&3200.0.into(), &serde_json::json!([])), "{made:#}");
+    // Or before, and kept in the plan.
+    let set = r#"model3d.storeys.set {"storey":1,"height":3.4,"name":"Shop"}"#;
+    let (text, _) = expect(&cli(dir, &["3d", "storeys", "plan.dxf", "--accept", "--cmd", set, "--out", "s.dxf"]), 0);
+    assert!(text.contains("1 Shop: floor 0") && text.contains("height 3.4 (decided)") && !text.contains("Questions"), "{text}");
+    expect(&cli(dir, &["3d", "s.dxf", "--out", "m.dxf"]), 0);
+    let (text, _) = expect(&cli(dir, &["3d", "check", "m.dxf"]), 0);
+    assert!(text.contains("do not replace the structural calculation of an engineer"), "{text}");
+
+    // A storey that changes leaves the model behind it.
+    let set = r#"model3d.storeys.set {"storey":1,"height":3}"#;
+    expect(&cli(dir, &["3d", "storeys", "m.dxf", "--cmd", set, "--out", "n.dxf"]), 0);
+    let found = report(&["3d", "check", "n.dxf", "--report", "json"], 3);
+    assert_eq!(found["model"]["findings"][0]["kind"], "outdated", "{found:#}");
+    let done = report(&["3d", "check", "n.dxf", "--correct", "all", "--out", "o.dxf", "--report", "json"], 0);
+    assert_eq!((&done["model"]["clean"], &done["model"]["corrected"][0]["finding"]), (&true.into(), &"outdated".into()), "{done:#}");
+    expect(&cli(dir, &["3d", "check", "o.dxf"]), 0);
+    // Or it is dismissed with a reason, which stays in the drawing.
+    expect(&cli(dir, &["3d", "check", "n.dxf", "--dismiss", "outdated", "--reason", "later", "--out", "p.dxf"]), 0);
+    let (text, _) = expect(&cli(dir, &["3d", "check", "p.dxf"]), 0);
+    assert!(text.contains("Dismissed") && text.contains("Reason: later"), "{text}");
+}
+
 #[test]
 fn a_building_document_is_applied_and_problems_have_their_own_exit_code() {
     let f = Folder::new("apply");
@@ -196,6 +252,11 @@ fn wrong_command_lines_exit_with_two_and_failures_with_one() {
         &["3d", "a.dxf", "--colour", "red"],
         &["3d", "a.dxf", "--view", "top"],
         &["3d", "apply"],
+        &["3d", "storeys"],
+        &["3d", "storeys", "a.dxf", "--cmd", "model3d.storeys.set [1]"],
+        &["3d", "check", "a.dxf", "--dismiss", "x"],
+        &["3d", "check", "a.dxf", "--render", "a.png"],
+        &["3d", "a.dxf", "--answers", "[]"],
         &["render", "a.dxf"],
         &["render", "a.dxf", "a.jpg"],
         &["render", "a.dxf", "a.png", "--samples", "many"],

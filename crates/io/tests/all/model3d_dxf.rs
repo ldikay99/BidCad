@@ -320,6 +320,82 @@ fn a_damaged_link_to_the_plan_costs_only_the_link() {
     }
 }
 
+/// Storeys somebody decided: every value of a kind.
+fn storeys(d: &mut Drawing) {
+    let one = |id: u32, name: &str, floor: f64| Storey3d {
+        id,
+        name: Stated3d::decided(name.into(), "set"),
+        order: Stated3d::read(id as i32 - 1, 0.95, "its title says it"),
+        floor: Stated3d::decided(floor, "set"),
+        height: Stated3d {
+            value: 3200.0,
+            by: StatedBy::Accepted,
+            sure: 0.4,
+            why: "as \"Planta típica\"".into(),
+            reasons: vec![Worded3d::new("height-like", serde_json::json!({ "name": "Planta típica" }))],
+        },
+        area: Stated3d::read(Some([Vec2::new(1.0 / 3.0, -2.0), Vec2::new(9e5, 8e5)]), 1.0, "its walls"),
+        align: Stated3d::decided(Some([Vec2::new(14_000.0, 0.0), Vec2::ZERO]), "set"),
+        used: Stated3d::read(true, 1.0, ""),
+        repeat: Stated3d::decided(id, "set"),
+        parts: Stated3d::decided(vec![StoreyPart3d { floor: floor + 900.0, rooms: vec![Vec2::new(5.0, 6.0)] }], "set"),
+        marks: vec![PlanMark3d { handle: Handle(0x2A), at: Vec2::new(0.1, 0.2) }],
+    };
+    let dismissed = Dismissed3d { finding: "stair:2B".into(), cause: "2.95".into(), reason: "It leads to the garden \u{2014} no floor there".into() };
+    d.scene3d.storeys = Some(Arc::new(Storeys3d {
+        list: vec![one(1, "GROUND FLOOR", 0.0), one(2, "Planta típica", 3200.0)],
+        dismissed: vec![dismissed],
+        last: 2,
+        chosen: true,
+        options: Some(serde_json::json!({ "maxGap": 2.5 })),
+    }));
+}
+
+#[test]
+fn storeys_come_back_as_they_were_decided() {
+    let mut d = drawing(shapes());
+    storeys(&mut d);
+    from_plan(&mut d);
+    for (version, binary) in [(Version::R2000, false), (Version::R2007, false), (Version::R2018, false), (Version::R2018, true)] {
+        let back = read(&save(&d, version, binary), "x.dxf").unwrap();
+        assert_eq!(back.scene3d, d.scene3d, "{version} binary={binary}");
+    }
+    // A number that is none is not written: that value is read from the plan again.
+    let mut l = d.scene3d.storeys.as_deref().cloned().unwrap();
+    l.list[0].floor.value = f64::NAN;
+    d.scene3d.storeys = Some(Arc::new(l));
+    let back = read(&save(&d, Version::R2018, false), "x.dxf").unwrap().scene3d.storeys.unwrap();
+    assert_eq!((back.list.len(), back.list[0].floor.by, back.list[0].name.by), (2, StatedBy::Plan, StatedBy::Decided));
+}
+
+#[test]
+fn damaged_storeys_cost_only_what_is_damaged() {
+    let mut d = drawing(shapes());
+    d.scene3d.exposure = -0.5;
+    from_plan(&mut d);
+    let without = String::from_utf8(save(&d, Version::R2018, false)).unwrap();
+    storeys(&mut d);
+    let text = String::from_utf8(save(&d, Version::R2018, false)).unwrap();
+    let with = |a: &str, b: &str| {
+        assert!(text.contains(a), "{a}");
+        read(text.replacen(a, b, 1).as_bytes(), "x.dxf").unwrap().scene3d
+    };
+    // One storey that cannot be read.
+    let s = with("\"id\":1,", "\"id\":\"one\",");
+    assert_eq!(s.storeys.unwrap().list.iter().map(|s| s.id).collect::<Vec<_>>(), [2]);
+    assert!(s.from_plan.is_some());
+    // The whole of them.
+    let s = with("\"storeys\":{", "\"storeys\":[],\"x\":{");
+    assert_eq!((s.exposure, s.from_plan.is_some(), s.storeys.is_none_or(|s| s.list.is_empty())), (-0.5, true, true));
+    let s = with("\"last\":2", "\"last\":\"many\"");
+    assert_eq!((s.exposure, s.from_plan.is_some(), s.storeys.is_none()), (-0.5, true, true));
+    // The link to the plan, and not the storeys.
+    let s = with("\"runs\":[", "\"runs\":7,\"x\":[");
+    assert_eq!((s.exposure, s.from_plan.is_none(), s.storeys.is_some()), (-0.5, true, true));
+    // Drawings from before have none.
+    assert!(read(without.as_bytes(), "x.dxf").unwrap().scene3d.storeys.is_none());
+}
+
 #[test]
 fn an_object_another_program_changed_counts_as_changed_by_hand() {
     let mut d = drawing(shapes());

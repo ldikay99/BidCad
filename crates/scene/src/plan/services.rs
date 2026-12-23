@@ -9,7 +9,7 @@ use bidcad_doc::{Category3d, Shape3d};
 use bidcad_geom::{Vec2, Vec3};
 
 use super::{
-    LayerRole, PlanOptions, Work,
+    LayerRole, Work,
     bands::{self, Search},
     carrier::Carrier,
     emit::Made,
@@ -50,8 +50,9 @@ fn kind(role: LayerRole) -> Option<Kind> {
     }
 }
 
-/// The service runs of a plan, and a line for the report when there are any.
-pub(super) fn runs(s: &Sheet, o: &PlanOptions, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> (Vec<Made>, Option<String>) {
+/// The service runs of a plan, and a line for the report when there are any. `high` is the height
+/// of the ceiling at a place.
+pub(super) fn runs(s: &Sheet, high: &dyn Fn(Vec2) -> f64, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> (Vec<Made>, Option<String>) {
     let mut out: Vec<Made> = Vec::new();
     for role in [
         LayerRole::Cold,
@@ -66,7 +67,7 @@ pub(super) fn runs(s: &Sheet, o: &PlanOptions, inside: &dyn Fn(Vec2) -> bool, wo
         LayerRole::Data,
     ] {
         let Some(k) = kind(role) else { continue };
-        let z = if k.from_top { o.wall_height + k.z } else { k.z };
+        let z = |p: Vec2| if k.from_top { high(p) + k.z } else { k.z };
         let pick = |t| s.role(t) == role;
         let mut lines: Vec<(Vec2, Vec2, u32)> = Vec::new();
         if k.duct {
@@ -77,7 +78,7 @@ pub(super) fn runs(s: &Sheet, o: &PlanOptions, inside: &dyn Fn(Vec2) -> bool, wo
                 let (p, q) = (b.c.at(b.s0), b.c.at(b.s1));
                 let h = (0.6 * b.t).clamp(0.1, 0.3);
                 let shape = Shape3d::Run { path: vec![Vec3::ZERO, (q - p).to3(0.0)], size: Vec2::new(b.t, h), corner: 0.0 };
-                out.push(Made::new(k.name, k.category, shape, p.to3(o.wall_height - h / 2.0 - 0.04), "service runs").of(k.material).from(&b.src));
+                out.push(Made::new(k.name, k.category, shape, p.to3(high(p) - h / 2.0 - 0.04), "service runs").of(k.material).from(&b.src));
             }
             for f in f.faces.iter().filter(|f| f.used_len() < 0.2 * f.len() && f.len() > 0.5) {
                 lines.push((f.a, f.b, f.src.first().copied().unwrap_or(0)));
@@ -92,14 +93,14 @@ pub(super) fn runs(s: &Sheet, o: &PlanOptions, inside: &dyn Fn(Vec2) -> bool, wo
             let Some(o) = path.first().copied().filter(|_| len > 0.25 && out.len() < MAX_RUNS) else { continue };
             let p = path.iter().map(|p| (*p - o).to3(0.0)).collect();
             let shape = Shape3d::Run { path: p, size: Vec2::new(k.size, 0.0), corner: k.size };
-            out.push(Made::new(k.name, k.category, shape, o.to3(z), "service runs").of(k.material).from(&src));
+            out.push(Made::new(k.name, k.category, shape, o.to3(z(o)), "service runs").of(k.material).from(&src));
         }
         // Circles are pipes seen from above: risers through the storey.
         if matches!(role, LayerRole::Drain | LayerRole::Vent) {
             for (c, r, t) in s.circles.iter().filter(|c| pick(c.2) && (0.02..=0.12).contains(&c.1) && inside(c.0)) {
                 if out.len() < MAX_RUNS {
                     let shape =
-                        Shape3d::Run { path: vec![Vec3::ZERO, Vec3::new(0.0, 0.0, o.wall_height + 0.3)], size: Vec2::new(2.0 * r, 0.0), corner: 0.0 };
+                        Shape3d::Run { path: vec![Vec3::ZERO, Vec3::new(0.0, 0.0, high(*c) + 0.3)], size: Vec2::new(2.0 * r, 0.0), corner: 0.0 };
                     out.push(Made::new(format!("{} riser", k.name), k.category, shape, c.to3(0.0), "service runs").of(k.material).from(&[t.src]));
                 }
             }

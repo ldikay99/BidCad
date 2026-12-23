@@ -23,11 +23,13 @@ use bidcad_scene::plan;
 use serde_json::{Value, json};
 
 use super::guide::{self, Guide, Q, guide};
+use super::storeys::{self, Said, checks};
 use super::{flag, from_plan, layers3d};
 use crate::cmd::{CommandSpec, bad, refused};
 use crate::{EngineError, Result, Session};
 use compare::{Ask, Change, How, Note, Op, Update};
-pub use compare::{gave, keep_settings, model_of, prepared, record};
+pub use compare::{first_reading, first_settings, gave, keep_settings, model_of, prepared, record};
+use merge::Prop;
 
 pub const UPDATE: &str = "model3d.update";
 const FOLLOW: &str = "model3d.follow";
@@ -41,7 +43,7 @@ const LISTED: usize = 500;
 fn apply(s: &mut Session, mut u: Update) -> Result<Update> {
     let same_link = s.doc()?.scene3d.from_plan.as_deref() == Some(&u.link);
     let scene = u.levels.is_some() || u.north.is_some() || u.ground_level.is_some() || u.sun.is_some();
-    if u.ops.is_empty() && !scene && same_link {
+    if u.ops.is_empty() && !scene && same_link && !u.settled {
         return Ok(u);
     }
     let mut new = u.changes.iter_mut().filter(|c| c.how == How::New);
@@ -111,6 +113,9 @@ fn apply(s: &mut Session, mut u: Update) -> Result<Update> {
         sc.sun = v;
     }
     sc.from_plan = Some(Arc::new(u.link.clone()));
+    if let Some(x) = u.storeys.take() {
+        sc.storeys = Some(Arc::new(x));
+    }
     if removed {
         let left: Vec<Handle> = {
             let d = s.doc()?;
@@ -119,8 +124,10 @@ fn apply(s: &mut Session, mut u: Update) -> Result<Update> {
         s.set_selection(left);
     }
     // The plan is the one that was read: the next question about it is answered at once.
-    for (o, found) in &u.found {
-        from_plan::still_seen(&s.state()?.doc, o.clone(), found.clone());
+    let doc = s.state()?.doc.clone();
+    for (i, (o, found)) in u.found.iter().enumerate() {
+        let o = if i == 0 { first_reading(&doc) } else { None }.unwrap_or_else(|| o.clone());
+        from_plan::still_seen(&doc, o, found.clone());
     }
     Ok(u)
 }
@@ -177,16 +184,18 @@ fn change_json(c: &Change) -> Value {
         How::Gone => "gone",
         How::Back => "back",
     };
-    json!({ "change": how, "handle": c.handle.map(Handle::hex), "name": c.name, "what": c.what, "sources": hexes(&c.sources) })
+    json!({ "change": how, "handle": c.handle.map(Handle::hex), "name": c.name, "what": c.what.iter().map(ToString::to_string).collect::<Vec<_>>(), "properties": c.what.iter().map(Prop::json).collect::<Vec<_>>(), "sources": hexes(&c.sources) })
 }
 
 fn note_json(n: &Note) -> Value {
-    json!({ "handle": n.handle.map(Handle::hex), "name": n.name, "message": n.text, "suggestion": n.suggestion, "sources": hexes(&n.sources) })
+    json!({ "handle": n.handle.map(Handle::hex), "name": n.name, "code": n.code, "params": n.params, "message": n.text, "suggestion": n.suggestion, "sources": hexes(&n.sources) })
 }
 
 fn answer(u: &Update, preview: bool) -> Value {
+    let read = u.read.as_ref();
     json!({
         "preview": preview,
+        "questions": read.map(storeys::questions_json).unwrap_or_default(),
         "changed": u.count(How::Changed),
         "added": u.count(How::New),
         "removed": u.count(How::Gone),
@@ -215,7 +224,7 @@ fn mine(e: EngineError) -> EngineError {
 }
 
 fn update(s: &mut Session, p: &Value) -> Result<Value> {
-    from_plan::known_only(p, &["preview", "restore", "action"]).map_err(mine)?;
+    from_plan::known_only(p, &["preview", "restore", "action", "answers", "accept"]).map_err(mine)?;
     let action = match p.get("action") {
         None | Some(Value::Null) => "update",
         Some(v) => v
@@ -224,7 +233,11 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| bad(UPDATE, "`action` must be update, preview or restore"))?,
     };
     let preview = flag(UPDATE, p, "preview", action == "preview")?;
-    let ask = Ask { options: from_plan::has_options(p).then_some(p), restore: flag(UPDATE, p, "restore", action == "restore")? };
+    let ask = Ask {
+        options: from_plan::has_options(p).then_some(p),
+        restore: flag(UPDATE, p, "restore", action == "restore")?,
+        said: Said::of(UPDATE, p)?,
+    };
     let u = compare::compare(s, &ask).map_err(mine)?;
     if preview {
         return Ok(answer(&u, true));
@@ -233,7 +246,22 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(refused(UPDATE, why.clone()));
     }
     let u = apply(s, u)?;
-    Ok(answer(&u, false))
+    checked(s, &u, answer(&u, false))
+}
+
+/// The answer with what is wrong with the building as it is now.
+fn checked(s: &Session, u: &Update, mut a: Value) -> Result<Value> {
+    if let (Some(o), Some(r)) = (a.as_object_mut(), &u.read) {
+        let open = checks::put(s, r, o)?;
+        let t = format!("{}{}", o.get("message").and_then(Value::as_str).unwrap_or_default(), checks::told(open));
+        o.insert("message".into(), json!(t));
+    }
+    Ok(a)
+}
+
+/// How many objects of the model the plan would have otherwise now.
+pub(crate) fn behind(s: &Session) -> usize {
+    compare::compare(s, &Ask::default()).map_or(0, |u| u.changes.len())
 }
 
 fn follow(s: &mut Session, p: &Value) -> Result<Value> {
@@ -267,7 +295,7 @@ fn follow(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(o) = a.as_object_mut() {
         o.insert("message".into(), json!(format!("The 3D model follows the plan from here on. {}", sentence(&u, false))));
     }
-    Ok(a)
+    checked(s, &u, a)
 }
 
 fn status(s: &mut Session, p: &Value) -> Result<Value> {
@@ -299,7 +327,8 @@ fn status(s: &mut Session, p: &Value) -> Result<Value> {
 
 // ---------- by itself ----------
 
-/// Bring the model up to date after a command that changed the plan, when the drawing says so.
+/// Bring the model up to date after a command that changed the plan or its storeys, when the
+/// drawing says so.
 /// It is part of the command: one undo takes back both, and playing the commands again gives the
 /// same. `before` is the drawing the command started from and `uid` the document it started in.
 pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid: Option<u64>, ok: bool) {
@@ -309,7 +338,8 @@ pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid:
     // Inside a routine or while a block is edited in its place the plan is half way: it is read
     // when that ends.
     let half_way = st.block_edit.is_some() || st.doc.refedit.is_some() || s.lisp_groups_undo();
-    if !on || half_way || uid.is_some_and(|u| u != st.uid) || plan::same_plan(before, &st.doc) {
+    let as_it_was = || storeys::same(before, &st.doc) && plan::same_plan(before, &st.doc);
+    if !on || half_way || uid.is_some_and(|u| u != st.uid) || as_it_was() {
         return;
     }
     let as_drawn = st.doc.clone();
@@ -325,7 +355,8 @@ pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid:
             if let Some(why) = &u.refused {
                 s.echo(why.clone());
             } else if !u.changes.is_empty() {
-                s.echo(format!("3D model: {}.", counts(&u)));
+                let open = u.read.as_ref().map_or(0, |r| checks::count(s, r));
+                s.echo(format!("3D model: {}.{}", counts(&u), checks::told(open)));
             }
             for n in u.notes.iter().take(5) {
                 s.echo(n.text.clone());
@@ -364,7 +395,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "Update 3D from Plan"])
             .alias(&["update3d", "3dupdate"])
             .params(
-                "{preview? (true: only tell what would change), restore? (true: bring back what was erased from the model by hand); and any option of model3d.fromPlan to change the remembered ones} \u{2192} {changed, added, removed, restored, erased, upToDate, follow, changes: [{change: changed|new|gone|back, handle, name, what, sources}], conflicts: [{handle, name, message, suggestion, sources}], warnings, message}. Only what is different in the plan is changed; what was changed, added or erased by hand stays",
+                "{preview? (true: only tell what would change), restore? (true: bring back what was erased from the model by hand), answers?, accept? (to the questions about the storeys, as for model3d.fromPlan); and any option of model3d.fromPlan to change the remembered ones} \u{2192} {changed, added, removed, restored, erased, upToDate, follow, changes: [{change: changed|new|gone|back, handle, name, what, properties: [{property, opening?, part?}], sources}], conflicts: [{handle, name, code, params (the message for another language), message, suggestion, sources}], questions, warnings, findings: [as model3d.check], findingsMore, errors, dismissed (how many), note, message}. Only what is different in the plan is changed; what was changed, added or erased by hand stays",
             )
             .interactive(|_| guide::run(&UPDATE_GUIDE)),
         CommandSpec::new(FOLLOW, "Keep 3D Up to Date", follow)

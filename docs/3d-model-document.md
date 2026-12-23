@@ -176,13 +176,114 @@ only what is different:
 
 `{"preview": true}` only reports. The answer has `changes` (`changed`, `new`, `gone`, `back`, with
 handle, name, what and the plan objects) and `conflicts`: what changed on both sides, or could not
-be done, in plain words. Any option of `model3d.fromPlan` given here replaces the remembered one.
+be done, in plain words. What the plan does not say and the recognition only chose (how a plant
+grows, how strong a lamp is, the views of a room) is kept as it is without asking. Any option of `model3d.fromPlan` given here replaces the remembered one.
 It is one undo step, and none when there is nothing to do.
 
 `model3d.follow {"on": true}` keeps the model up to date by itself, in the undo step of the command
 that changed the plan. It is kept in the drawing and off at first. A model made before drawings
 kept these data is taken over by its first update: what is in it stays as it is and follows the
 plan from there on.
+
+### Storeys
+
+The plans of a building of several floors stand side by side on the sheet. Which one is which
+storey, how high each one is and what stands over what is data of the drawing: it is saved with it,
+undone and redone with it, and never drawn. The recognition only proposes it.
+
+`model3d.storeys {}` lists the storeys. Each value has who stated it (`plan`: read from the plan,
+`accepted`: the proposal was accepted, `decided`: somebody set it), how sure the reading is and why:
+
+```json
+{
+  "id": 1, "name": "GROUND FLOOR", "used": true, "order": 0, "floor": 0, "height": 3, "repeat": 1,
+  "area": [[0, -2400], [10000, 8900]], "align": null, "parts": [], "levels": ["GROUND FLOOR"],
+  "stated": { "height": { "by": "plan", "sure": 0.95, "why": "+0.00 is written in its rooms and +3.00 in \"LEVEL 2\"",
+              "reasons": [{ "code": "height-between", "params": { "low": 0, "lowIn": null, "high": 3, "highIn": "LEVEL 2" } }] } }
+}
+```
+
+- `order` counts from the ground storey: 0 that one, 1 the next above, -1 the basement.
+- `floor` is its finished floor and `height` goes from it to the next one, in metres unless `units` says
+  otherwise. They depend on each other: changing a height moves what is above it (and below the
+  ground, what is below it).
+- `repeat` is how many equal storeys its plan stands for.
+- `align` says that the point `here` of its plan stands over the point `there` of the plan below.
+- `parts` are rooms with a floor level of their own: a split level.
+
+What the plan does not say clearly is a question, asked before anything is built:
+
+```json
+{
+  "id": "height:1", "about": "height", "storey": 1, "name": "GROUND FLOOR", "sure": 0.4,
+  "text": "How high is \"GROUND FLOOR\" from floor to floor?", "why": "a usual height: the plans do not say it",
+  "options": [{ "text": "3.00 m", "proposed": true, "answer": 3, "command": { "id": "model3d.storeys.set", "params": { "storey": 1, "height": 3 } } }]
+}
+```
+
+`model3d.fromPlan` and `model3d.update` refuse to build while a question is open. Give
+`"answers": {"height:1": 3.2}` (the `answer` of an option, another value, or `{"option": 1}`), or
+`"accept": true` to take what is proposed; that is recorded too.
+
+| Command | What it does |
+|---|---|
+| `model3d.storeys.propose {}` | Reads the plans and keeps their storeys; takes `answers`, `accept`, the reading options of `model3d.fromPlan`, and `fresh` to forget what was decided |
+| `model3d.storeys.set {"storey": 1, "height": 3.4}` | Sets any value: `name`, `used`, `floor`, `height`, `repeat`, `area`, `align`, `parts`; `reset` gives values back to the plan |
+| `model3d.storeys.add {"area": [[x, y], [x, y]]}` | One more storey, `above` or `below` another |
+| `model3d.storeys.remove {"storey": 2}` | Out of the model; its plan stays |
+| `model3d.storeys.reorder {"storeys": [2, 1, 3]}` | All from the bottom up; or one storey `above` or `below` another; or which one is on the `ground` |
+| `model3d.storeys.repeat {"storey": 2, "times": 5}` | A typical storey |
+| `model3d.storeys.align {"storey": 2, "match": true}` | By the walls of both plans, or by the points `here` and `there` |
+| `model3d.storeys.accept {}` | Takes what is proposed for the open questions; `everything` settles every value as it is |
+
+A storey is told by its number or its name. A value that was set or accepted is never guessed
+again: not by an update, not while the model follows the plan. Changing a storey does not change
+the model that was made before: `model3d.update {}` does, in one undo step.
+
+### Checks
+
+`model3d.check {}` tells what is wrong with the building. `model3d.fromPlan`, `model3d.update` and the
+model that follows its plan tell it too, after every build.
+
+```json
+{
+  "findings": [{
+    "id": "stair-short:11E", "kind": "stair-short", "code": "stair-short", "severity": "error",
+    "message": "The stair of \"GROUND FLOOR\" climbs 3.00 m and ends 0.20 m under the floor of \"LEVEL 2\".",
+    "params": { "level": "GROUND FLOOR", "to": "LEVEL 2", "climbs": 3, "by": 0.2 },
+    "suggestion": "Make it as high as the floor it leads to, with as many steps as it needs.",
+    "storey": 1, "level": "GROUND FLOOR", "at": [4950, 7200, 3000], "handles": ["2F"], "sources": ["11E"],
+    "command": { "id": "model3d.set", "params": { "handles": ["2F"], "patch": { "shape": { "height": 3200, "steps": 19 } } } }
+  }],
+  "errors": 1, "dismissed": [], "clean": false
+}
+```
+
+| Kind | What it finds |
+|---|---|
+| `outdated` | The plan or its storeys changed after the model was made |
+| `unsupported` | Walls and columns with nothing under them |
+| `misaligned` | A storey that would stand better over the one below somewhere else |
+| `stair-short`, `stair-nowhere` | Stairs that end under or over the floor they lead to, or lead to none |
+| `stair-opening`, `stair-headroom` | No opening in the floor over a stair, or less than 2 m over a step |
+| `slab-missing`, `roof-missing`, `slab-overlap` | Rooms without a floor or without anything over them, floors or roofs in each other |
+| `level-mark` | A floor that contradicts the level written on the plan |
+| `opening-height` | Openings above their wall, and doors that are too low |
+| `two-plans`, `no-plan` | Two plans in the area of one storey, a storey without a plan |
+| `shaft`, `riser` | Shafts and upright pipes that do not go on in the next storey |
+
+`command` corrects it and is ready to run; it is null when somebody has to decide. A finding
+that is right as it is can be dismissed: `model3d.check.dismiss {"finding": "...", "reason": "..."}`. It
+is kept in the drawing with its reason, comes back when what it came from changes, and
+`model3d.check.restore` tells it again.
+
+`code` and `params` say the same as the sentence beside them, for an interface in another language:
+lengths are metres, areas square metres. Questions, their options, their reasons and the
+`conflicts` of an update have them too.
+
+These checks look at the shape of the model. **They do not replace the structural calculation of an
+engineer.** Findings and questions are never part of the drawing: no plot, picture, DXF, DWG or 3D
+file has them.
 
 ## Pictures and drawings
 

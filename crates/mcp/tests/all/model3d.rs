@@ -9,8 +9,19 @@ use bidcad_mcp::{Backend, Headless, Server};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const NAMES: [&str; 9] =
-    ["model_help", "model_from_plan", "model_apply", "model_read", "model_list", "model_schedule", "model_render", "model_export", "model_views"];
+const NAMES: [&str; 11] = [
+    "model_help",
+    "model_from_plan",
+    "model_storeys",
+    "model_check",
+    "model_apply",
+    "model_read",
+    "model_list",
+    "model_schedule",
+    "model_render",
+    "model_export",
+    "model_views",
+];
 
 fn server() -> Server {
     Server::new(Box::new(Headless::default()))
@@ -202,6 +213,59 @@ fn a_floor_plan_becomes_a_model() {
     ok(&mut s, "execute", longer);
     let same = ok(&mut s, "model_from_plan", json!({"update": true}));
     assert!(text(&same).starts_with("The 3D model is up to date"), "{same}");
+}
+
+/// The whole loop of an AI: read the storeys, answer, build, read the findings, correct them.
+#[test]
+fn storeys_are_decided_and_the_building_is_checked() {
+    let mut s = server();
+    ok(&mut s, "new_drawing", json!({"metric": true}));
+    ok(&mut s, "execute", json!({"command": "layer.new", "params": {"name": "A-WALL", "current": true}}));
+    for x in [0, 9000] {
+        ok(&mut s, "command_line", json!({"text": format!("rectang {},0 {},4000", x, x + 5000)}));
+        ok(&mut s, "command_line", json!({"text": format!("rectang {},200 {},3800", x + 200, x + 4800)}));
+    }
+    let refused = error_of(&mut s, "model_from_plan", json!({}));
+    assert!(refused.contains("[height:1]") && refused.contains("[order]"), "{refused}");
+    let told = ok(&mut s, "model_storeys", json!({}));
+    assert!(text(&told).contains("Questions (2)") && text(&told).contains("(proposed)"), "{}", text(&told));
+    let id = told["structuredContent"]["questions"][1]["id"].as_str().unwrap().to_string();
+    assert_eq!(id, "height:1");
+    let settled = ok(&mut s, "model_storeys", json!({"action": "accept", "answers": {id: 3.2}}));
+    assert_eq!(settled["structuredContent"]["questions"], json!([]), "{settled}");
+    assert!(text(&settled).contains("height 3.2 (decided)"), "{}", text(&settled));
+    let made = ok(&mut s, "model_from_plan", json!({}));
+    assert_eq!(made["structuredContent"]["findings"], json!([]), "{made}");
+    ok(&mut s, "model_check", json!({}));
+
+    // One thing wrong after the other, and all corrected.
+    ok(&mut s, "model_storeys", json!({"action": "set", "storey": 1, "height": 3.5}));
+    let bad = ok(&mut s, "model_check", json!({}));
+    assert!(text(&bad).contains("[outdated] error") && text(&bad).contains("corrected by: model3d.update"), "{}", text(&bad));
+    let good = ok(&mut s, "model_check", json!({"correct": "all"}));
+    assert_eq!((&good["structuredContent"]["clean"], good["structuredContent"]["corrected"].as_array().unwrap().len()), (&json!(true), 1), "{good}");
+    assert!(text(&good).contains("Corrected (1)") && text(&good).contains("do not replace the structural calculation"), "{}", text(&good));
+
+    // What stays as it is, with its reason.
+    ok(&mut s, "model_storeys", json!({"action": "set", "storey": 1, "height": 3.0}));
+    let kept = ok(&mut s, "model_check", json!({"dismiss": "outdated", "reason": "the plan is not finished"}));
+    assert!(text(&kept).contains("Reason: the plan is not finished"), "{}", text(&kept));
+    let back = ok(&mut s, "model_check", json!({"restore": "all"}));
+    assert_eq!(back["structuredContent"]["findings"][0]["id"], "outdated", "{back}");
+
+    for (tool, args, says) in [
+        ("model_storeys", json!({"action": "guess"}), "`action` must be one of"),
+        ("model_storeys", json!({"action": "set", "storey": 9, "height": 3}), "no storey"),
+        ("model_storeys", json!({"action": "set", "storey": 1, "height": 900}), "from 1 to 30"),
+        ("model_storeys", json!({"action": "repeat", "storey": 1, "times": 0}), "`times` must be at least"),
+        ("model_storeys", json!({"action": "set", "options": {"plans": "all"}}), "only for the action propose"),
+        ("model_check", json!({"dismiss": "outdated"}), "reason"),
+        ("model_check", json!({"dismiss": "nothing:1", "reason": "it is so"}), "no finding"),
+        ("model_check", json!({"correct": "all", "restore": "all"}), "one of"),
+    ] {
+        let e = error_of(&mut s, tool, args.clone());
+        assert!(e.contains(says), "{tool} {args}: {e}");
+    }
 }
 
 #[test]

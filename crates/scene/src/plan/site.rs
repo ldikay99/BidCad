@@ -423,31 +423,32 @@ fn plants(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, items: &mut V
     }
 }
 
-/// Columns as solids of the storey's height.
-pub(super) fn columns(s: &Sheet, others: &[(&'static str, Symbol)], o: &PlanOptions, inside: &dyn Fn(Vec2) -> bool) -> Vec<Made> {
+/// Columns as solids from the floor to the ceiling, `high` at their place.
+pub(super) fn columns(
+    s: &Sheet,
+    others: &[(&'static str, Symbol)],
+    high: &dyn Fn(Vec2) -> f64,
+    material: &str,
+    inside: &dyn Fn(Vec2) -> bool,
+) -> Vec<Made> {
     let mut out: Vec<Made> = Vec::new();
     let mut done: Vec<Vec2> = Vec::new();
     let mut add = |c: Vec2, m: Made| {
         // An outline and its hatch are one column.
         if inside(c) && done.len() < 5_000 && !done.iter().any(|d| d.dist(c) < 0.05) {
             done.push(c);
-            out.push(m.of(&o.materials.column));
+            out.push(m.of(material));
         }
     };
     let round = |c: Vec2, r: f64, src: u32| {
-        Made::new("Column", Category3d::Structure, Shape3d::Cylinder { radius: r, top_radius: r, height: o.wall_height }, c.to3(0.0), "columns")
+        Made::new("Column", Category3d::Structure, Shape3d::Cylinder { radius: r, top_radius: r, height: high(c) }, c.to3(0.0), "columns")
             .from(&[src])
     };
     let square = |p: &[Vec2], src: u32| -> Option<Made> {
         let (c, h, u) = poly::as_rect(p, 0.01)?;
         let corner = c - u * h.x - u.perp() * h.y;
-        let m = Made::new(
-            "Column",
-            Category3d::Structure,
-            Shape3d::Box { size: Vec3::new(h.x * 2.0, h.y * 2.0, o.wall_height) },
-            corner.to3(0.0),
-            "columns",
-        );
+        let m =
+            Made::new("Column", Category3d::Structure, Shape3d::Box { size: Vec3::new(h.x * 2.0, h.y * 2.0, high(c)) }, corner.to3(0.0), "columns");
         Some(m.facing(u.perp()).from(&[src]))
     };
     let fits = |v: f64| (0.06..=1.5).contains(&v);
@@ -459,8 +460,14 @@ pub(super) fn columns(s: &Sheet, others: &[(&'static str, Symbol)], o: &PlanOpti
         let made = square(p, src).or_else(|| {
             let (profile, at) = emit::profile(p, &[])?;
             Some(
-                Made::new("Column", Category3d::Structure, Shape3d::Extrude { profile, height: o.wall_height, taper: 0.0 }, at.to3(0.0), "columns")
-                    .from(&[src]),
+                Made::new(
+                    "Column",
+                    Category3d::Structure,
+                    Shape3d::Extrude { profile, height: high(b.center()), taper: 0.0 },
+                    at.to3(0.0),
+                    "columns",
+                )
+                .from(&[src]),
             )
         });
         if let Some(m) = made {
@@ -528,10 +535,22 @@ pub(super) struct Stair {
     /// What it takes out of the floor above.
     pub hole: Vec<Vec2>,
     pub at: Vec2,
+    /// The plan only says that it goes down.
+    pub down: bool,
+    /// It joins two floor levels of one storey.
+    pub within: bool,
+    /// Where it starts and ends over the storey's floor.
+    pub from: f64,
+    pub top: f64,
 }
 
+/// From a point before the first step, one behind the last, the number of steps and whether it is
+/// known which end is up: where the
+/// stair starts over the storey's floor, how high it climbs, and whether it stays in the storey.
+pub(super) type Climb<'a> = dyn Fn(Vec2, Vec2, usize, bool) -> (f64, f64, bool) + 'a;
+
 /// Stairs from equal parallel lines a tread apart.
-pub(super) fn stairs(s: &Sheet, others: &[(&'static str, Symbol)], rise: f64, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<Stair> {
+pub(super) fn stairs(s: &Sheet, others: &[(&'static str, Symbol)], how: &Climb, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<Stair> {
     let mut segs: Vec<(Vec2, Vec2, u32)> =
         s.lines.iter().filter(|l| s.role(l.tag) == LayerRole::Stair && inside(l.a.mid(l.b))).map(|l| (l.a, l.b, l.tag.src)).collect();
     for (_, y) in others.iter().filter(|(id, _)| *id == "@stair") {
@@ -580,7 +599,7 @@ pub(super) fn stairs(s: &Sheet, others: &[(&'static str, Symbol)], rise: f64, in
             }
             list.push(g.clone());
         }
-        out.extend(climb(list, &signs, &heads, rise));
+        out.extend(climb(list, &signs, &heads, how));
     }
     out
 }
@@ -679,16 +698,24 @@ fn arrow_heads(segs: &[(Vec2, Vec2, u32)]) -> Vec<Vec2> {
 }
 
 /// Turn the flights of one stair into solids, from the bottom up.
-fn climb(mut list: Vec<Flight>, signs: &[(Vec2, bool)], heads: &[Vec2], rise: f64) -> Option<Stair> {
+fn climb(mut list: Vec<Flight>, signs: &[(Vec2, bool)], heads: &[Vec2], how: &Climb) -> Option<Stair> {
     let far = |p: Vec2, f: &Flight| p.dist(f.a.mid(f.b)) > f.a.dist(f.b) / 2.0 + f.width;
     let ends: Vec<Vec2> = list.iter().flat_map(|f| [f.a, f.b]).collect();
-    // The end that is the bottom, with how it is known.
+    // The end that is the bottom, with how it is known. Where one starts to descend says the top.
     let mut bottom: Option<Vec2> = None;
+    let mut top: Option<Vec2> = None;
     let mut doubt = "";
     let nearest = |p: Vec2| ends.iter().copied().min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)));
+    let mut down = false;
     if let Some((p, up)) = signs.iter().filter(|(p, _)| list.iter().any(|f| !far(*p, f))).min_by_key(|(_, up)| !*up) {
         // "UP" stands where one starts to climb, "DN" where one starts to descend.
-        bottom = if *up { nearest(*p) } else { nearest(*p).and_then(|t| ends.iter().copied().max_by(|a, b| a.dist(t).total_cmp(&b.dist(t)))) };
+        down = !*up;
+        if *up {
+            bottom = nearest(*p);
+        } else {
+            top = nearest(*p);
+            bottom = top.and_then(|t| ends.iter().copied().max_by(|a, b| a.dist(t).total_cmp(&b.dist(t))));
+        }
     }
     if bottom.is_none()
         && let Some(h) = heads.iter().find(|h| list.iter().any(|f| !far(**h, f)))
@@ -696,11 +723,19 @@ fn climb(mut list: Vec<Flight>, signs: &[(Vec2, bool)], heads: &[Vec2], rise: f6
         bottom = nearest(*h).and_then(|t| ends.iter().copied().max_by(|a, b| a.dist(t).total_cmp(&b.dist(t))));
     }
     if list.len() == 2 {
-        // The two ends at the landing are close; the bottom is one of the others.
+        // The two ends at the landing are close; the bottom and the top are the others.
         let (f, g) = (list.first()?.clone(), list.get(1)?.clone());
         let pairs = [(f.b, f.a, g.a, g.b), (f.b, f.a, g.b, g.a), (f.a, f.b, g.a, g.b), (f.a, f.b, g.b, g.a)];
-        let (fl, fo, gl, go) = pairs.into_iter().min_by(|a, b| a.0.dist(a.2).total_cmp(&b.0.dist(b.2)))?;
-        let g_first = bottom.is_some_and(|p| p.dist(go) < p.dist(fo));
+        let known = top.or(bottom);
+        let apart = |x: &(Vec2, Vec2, Vec2, Vec2)| {
+            let landing = known.is_some_and(|p| p.dist(x.0).min(p.dist(x.2)) < p.dist(x.1).min(p.dist(x.3)));
+            x.0.dist(x.2) + if landing { f.width } else { 0.0 }
+        };
+        let (fl, fo, gl, go) = pairs.into_iter().min_by(|a, b| apart(a).total_cmp(&apart(b)))?;
+        let g_first = match top {
+            Some(t) => t.dist(fo) < t.dist(go),
+            None => bottom.is_some_and(|p| p.dist(go) < p.dist(fo)),
+        };
         if bottom.is_none() {
             doubt = "nothing on the plan says which end is the bottom";
         }
@@ -714,8 +749,18 @@ fn climb(mut list: Vec<Flight>, signs: &[(Vec2, bool)], heads: &[Vec2], rise: f6
         }
     }
     let risers: usize = list.iter().map(|f| f.lines).sum();
+    let beyond = |a: Vec2, b: Vec2| b + (b - a).normalized() * 0.4;
+    let ends = |l: &[Flight]| Some((l.first().map(|f| beyond(f.b, f.a))?, l.last().map(|f| beyond(f.a, f.b))?));
+    let (foot, head) = ends(&list)?;
+    let (mut from, mut rise, within) = how(foot, head, risers, doubt.is_empty());
+    if rise < 0.0 {
+        // Between two floors of one storey it is known which end is up.
+        list = list.into_iter().rev().map(|f| Flight { a: f.b, b: f.a, ..f }).collect();
+        (from, rise) = (from + rise, -rise);
+        doubt = "";
+    }
     let mut made = Vec::new();
-    let mut z = 0.0;
+    let mut z = from;
     let mut hole = Bounds2::EMPTY;
     let mut around: Vec<Vec2> = Vec::new();
     for (k, f) in list.iter().enumerate() {
@@ -764,7 +809,7 @@ fn climb(mut list: Vec<Flight>, signs: &[(Vec2, bool)], heads: &[Vec2], rise: f6
         hole.add(Vec2::new((*p - o).dot(x), (*p - o).dot(u)));
     }
     let ring = hole.corners().iter().map(|p| o + x * p.x + u * p.y).collect();
-    Some(Stair { made, hole: ring, at: list.first()?.a.mid(list.first()?.b) })
+    Some(Stair { made, hole: ring, at: list.first()?.a.mid(list.first()?.b), down, within, from, top: from + rise })
 }
 
 /// Direction of north from a north arrow, counter-clockwise from +X.
@@ -798,11 +843,11 @@ mod tests {
     fn a_flight_climbs_from_where_up_is_written() {
         let f = flights(&treads(12, 0.0, 1.0, 0.0), &mut Work::new());
         assert_eq!((f.len(), f[0].lines), (1, 12));
-        let s = climb(f.clone(), &[(Vec2::new(0.5, 3.2), true)], &[], 2.95).unwrap();
+        let s = climb(f.clone(), &[(Vec2::new(0.5, 3.2), true)], &[], &|_, _, _, _| (0.0, 2.95, false)).unwrap();
         let emit::Place::Stand { at, front } = s.made[0].place else { panic!() };
         assert!(front.near(Vec2::new(0.0, -1.0), 1e-9) && at.xy().near(Vec2::new(1.0, 3.08), 1e-9), "{at:?}");
         assert!(s.made[0].info.is_empty());
-        assert!(climb(f, &[], &[], 2.95).unwrap().made[0].info.contains_key("doubt"));
+        assert!(climb(f, &[], &[], &|_, _, _, _| (0.0, 2.95, false)).unwrap().made[0].info.contains_key("doubt"));
     }
 
     #[test]
@@ -811,7 +856,7 @@ mod tests {
         t.extend(treads(8, 1.1, 1.0, 0.0));
         let f = flights(&t, &mut Work::new());
         assert_eq!(f.len(), 2);
-        let s = climb(f, &[(Vec2::new(0.5, -0.2), true)], &[], 3.0).unwrap();
+        let s = climb(f, &[(Vec2::new(0.5, -0.2), true)], &[], &|_, _, _, _| (0.0, 3.0, false)).unwrap();
         assert_eq!(s.made.len(), 3);
         assert!((poly::area(&s.hole) - 2.1 * (1.96 + 1.0)).abs() < 1e-6, "{:?}", s.hole);
     }

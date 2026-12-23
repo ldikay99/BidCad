@@ -215,6 +215,20 @@ pub fn as_before(new: &mut Model3d, old: &Model3d) {
     }
 }
 
+/// Give a plant the way of growing of `old`: the recognition takes the number it grows from out of
+/// where it stands, and nobody sets it by hand.
+pub fn same_growth(new: &mut Model3d, old: &Model3d) {
+    const SEED: &str = "seed";
+    let (Shape3d::Component { id, params, .. }, Shape3d::Component { id: was, params: of, .. }) = (&mut new.shape, &old.shape) else { return };
+    if id != was {
+        return;
+    }
+    match of.get(SEED) {
+        Some(v) => params.insert(SEED.into(), *v),
+        None => params.remove(SEED),
+    };
+}
+
 fn turn_back(path: &mut Vec<PolyVertex>, closed: bool, side: &mut WallSide, openings: &mut [Opening3d]) {
     let length = WallPath::new(path, closed).length;
     let n = path.len();

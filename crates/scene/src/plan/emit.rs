@@ -10,7 +10,7 @@ use super::{
     flatten::Sheet,
     furnish::Item,
     layer_of,
-    walls::{Path, Wall},
+    walls::{OnPath, Path, Wall},
 };
 use crate::components::{self, Component};
 
@@ -27,6 +27,8 @@ pub(super) struct Made {
     pub info: BTreeMap<String, String>,
     /// Position in the list of storeys; heights are above its floor.
     pub level: Option<usize>,
+    /// It is made for this storey alone, and not for each one its plan stands for.
+    pub once: bool,
     pub src: Vec<u32>,
     /// What each opening of a wall was drawn with, in their order.
     pub openings: Vec<Vec<u32>>,
@@ -54,6 +56,7 @@ impl Made {
             material: String::new(),
             info: BTreeMap::new(),
             level: None,
+            once: false,
             src: Vec::new(),
             openings: Vec::new(),
             count,
@@ -75,6 +78,19 @@ impl Made {
     }
     pub fn on(mut self, level: Option<usize>) -> Made {
         self.level = level;
+        self
+    }
+    /// On this storey only.
+    pub fn only(mut self, level: usize) -> Made {
+        self.level = Some(level);
+        self.once = true;
+        self
+    }
+    /// Higher by `z` and further by `v`.
+    pub fn moved(mut self, v: Vec2, z: f64) -> Made {
+        match &mut self.place {
+            Place::Stand { at, .. } | Place::Look { at, .. } => *at = Vec3::new(at.x + v.x, at.y + v.y, at.z + z),
+        }
         self
     }
     pub fn from(mut self, src: &[u32]) -> Made {
@@ -129,14 +145,25 @@ pub(super) fn plate(
     Some(Made::new(name, category, Shape3d::Slab { profile, thickness }, o.to3(top), count))
 }
 
-/// A wall path with its openings, `rise` higher than the ceiling.
-pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -> Option<Made> {
+/// From where to where a wall stands, over the floor of its storey.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Upright {
+    pub base: f64,
+    pub top: f64,
+    /// Openings end here at the latest.
+    pub ceiling: f64,
+}
+
+/// A wall path with its openings. `floors` gives the heights the sill and the head of an opening
+/// count from; its argument says whether it is a plain passage.
+pub(super) fn wall(p: &Path, walls: &[Wall], up: Upright, floors: &dyn Fn(&OnPath, bool) -> (f64, f64), options: &PlanOptions) -> Option<Made> {
     let o = p.verts.first()?.p;
     let verts: Vec<PolyVertex> = p.verts.iter().map(|v| PolyVertex::with_bulge(v.p - o, v.bulge)).collect();
     let (mut openings, mut drawn) = (Vec::new(), Vec::new());
     for on in &p.opens {
         let Some((w, x)) = walls.get(on.wall).and_then(|w| Some((w, w.opens.get(on.open)?))) else { continue };
-        let (sill, head) = (x.sill.unwrap_or(0.0), x.head.unwrap_or(2.1).min(options.wall_height));
+        let (low, high) = floors(on, x.kind == OpeningKind::Hole);
+        let (sill, head) = ((low + x.sill.unwrap_or(0.0) - up.base).max(0.0), (high + x.head.unwrap_or(2.1)).min(up.ceiling) - up.base);
         if head - sill < 0.05 {
             continue;
         }
@@ -161,13 +188,15 @@ pub(super) fn wall(p: &Path, walls: &[Wall], rise: f64, options: &PlanOptions) -
         });
         drawn.push(x.src.clone());
     }
-    let shape =
-        Shape3d::Wall { path: verts, closed: p.closed, thickness: p.t, height: options.wall_height + rise, side: Default::default(), openings };
+    let shape = Shape3d::Wall { path: verts, closed: p.closed, thickness: p.t, height: up.top - up.base, side: Default::default(), openings };
     let mut src: Vec<u32> =
         p.walls.iter().filter_map(|w| walls.get(*w)).flat_map(|w| w.src.iter().chain(w.opens.iter().flat_map(|o| &o.src))).copied().collect();
     src.sort_unstable();
     src.dedup();
-    let mut m = Made::new("Wall", Category3d::Wall, shape, o.to3(0.0), "walls").of(&options.materials.wall).from(&src);
+    if up.top - up.base < 0.05 {
+        return None;
+    }
+    let mut m = Made::new("Wall", Category3d::Wall, shape, o.to3(up.base), "walls").of(&options.materials.wall).from(&src);
     m.openings = drawn;
     let doubts: Vec<&str> = p.opens.iter().filter_map(|on| walls.get(on.wall)?.opens.get(on.open)?.doubt).collect();
     if let Some(d) = doubts.first() {

@@ -12,7 +12,9 @@ use bidcad_geom::{Mat3, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 mod from_plan;
+mod storeys;
 pub use from_plan::*;
+pub use storeys::*;
 
 /// Deepest nesting of boolean operands that is read, evaluated or written.
 pub const MAX_SHAPE_DEPTH: usize = 24;
@@ -504,6 +506,9 @@ pub struct Scene3d {
     /// What was made from the floor plan of the drawing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_plan: Option<Arc<FromPlan3d>>,
+    /// The storeys of the building whose plans are in the drawing. `None`: not looked at yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storeys: Option<Arc<Storeys3d>>,
 }
 
 impl Default for Scene3d {
@@ -526,6 +531,7 @@ impl Default for Scene3d {
             levels: Vec::new(),
             current_level: String::new(),
             from_plan: None,
+            storeys: None,
         }
     }
 }

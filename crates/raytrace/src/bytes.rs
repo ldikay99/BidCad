@@ -321,6 +321,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         levels: Vec::new(),
         current_level: String::new(),
         from_plan: None,
+        storeys: None,
     };
     let bounds = if flags & 4 != 0 {
         let [a, b, c, d, e, f] = r.f64s()?;

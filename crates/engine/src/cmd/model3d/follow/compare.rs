@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bidcad_color::Color;
-use bidcad_doc::{Drawing, Entity, EntityKind, FromPlan3d, Handle, Level3d, Model3d, PlanGave3d, PlanMade3d, PlanRun3d, Shape3d};
+use bidcad_doc::{Drawing, Entity, EntityKind, FromPlan3d, Handle, Level3d, Model3d, PlanGave3d, PlanMade3d, PlanRun3d, Shape3d, Storeys3d};
 use bidcad_geom::{Bounds2, Mat4, Vec2};
 use bidcad_scene::plan::{self, PlanChoice, PlanObject, PlanOptions, PlanResult};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::merge::{Merged, Sides, merge};
+use super::merge::{Merged, Prop, Sides, merge};
 use super::pairs::{Storey, Thing, middle, pairs, same_place};
-use super::shape::as_before;
+use super::shape::{as_before, same_growth};
+use crate::cmd::model3d::storeys::{self, Read, Said};
 use crate::cmd::model3d::{check, complete, document::Ids, from_plan, per_metre};
 use crate::order::Arrange as _;
 use crate::{Result, Session};
@@ -57,7 +58,7 @@ pub struct Change {
     /// `None` for a new object that is not in the drawing yet.
     pub handle: Option<Handle>,
     pub name: String,
-    pub what: Vec<String>,
+    pub what: Vec<Prop>,
     pub sources: Vec<Handle>,
 }
 
@@ -67,8 +68,35 @@ pub struct Note {
     pub handle: Option<Handle>,
     pub name: String,
     pub text: String,
+    /// Which sentence it is and what goes into it, for an interface in another language.
+    pub code: &'static str,
+    pub params: Value,
     pub suggestion: &'static str,
     pub sources: Vec<Handle>,
+}
+
+/// Whether the plan does not say it and the recognition only chose it: how strong a lamp is, where
+/// the lamps of a room without any drawn are, and how it is looked at. What a person made of it is
+/// no contradiction to the plan, so there is nothing to ask.
+fn own_choice(d: &Drawing, x: &PlanObject, what: &Prop) -> bool {
+    match &x.model.shape {
+        Shape3d::Camera { .. } => true,
+        Shape3d::Component { id, .. } if id.starts_with("lamp.") => {
+            // One that is drawn comes from its symbol, the others from the name of the room.
+            let word = |h: &Handle| d.entity(*h).is_none_or(|e| matches!(e.kind, EntityKind::Text(_) | EntityKind::MText(_)));
+            ["power", "white"].contains(&what.key.as_str()) || x.sources.iter().all(word)
+        }
+        _ => false,
+    }
+}
+
+/// The parameters of a sentence about an object, with its name.
+fn with_name(name: &str, more: Value) -> Value {
+    let mut v = more;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("name".into(), json!(name));
+    }
+    v
 }
 
 /// Everything an update does.
@@ -88,6 +116,11 @@ pub struct Update {
     pub camera: Option<(usize, usize)>,
     /// What was read of the plan for each run, and with what.
     pub found: Vec<(PlanOptions, Arc<PlanResult>)>,
+    /// The storeys as they are read now, and as the drawing has to keep them.
+    pub read: Option<Read>,
+    pub storeys: Option<Storeys3d>,
+    /// Something that was decided about them is not kept yet.
+    pub settled: bool,
     /// Why nothing can be done, in a sentence.
     pub refused: Option<String>,
 }
@@ -105,6 +138,8 @@ pub struct Ask<'a> {
     pub options: Option<&'a Value>,
     /// Bring back what was erased from the model by hand.
     pub restore: bool,
+    /// What is said to the questions about the storeys.
+    pub said: Said<'a>,
 }
 
 /// The model of an entity of model space.
@@ -136,6 +171,22 @@ fn settings(d: &Drawing, run: &PlanRun3d) -> PlanOptions {
         }
     }
     o
+}
+
+/// The settings of the first model of the drawing, whose storeys are kept: they say which plans it
+/// is made of.
+pub fn first_settings(d: &Drawing) -> Option<PlanOptions> {
+    let o = settings(d, d.scene3d.from_plan.as_ref()?.runs.first()?);
+    Some(if d.scene3d.storeys.is_some() { PlanOptions { plans: PlanChoice::All, ..o } } else { o })
+}
+
+/// How its plan is read again.
+pub fn first_reading(d: &Drawing) -> Option<PlanOptions> {
+    let o = first_settings(d)?;
+    Some(match storeys::kept(d) {
+        Some(s) => storeys::asking(o, &s),
+        None => o,
+    })
 }
 
 /// Where the plan of each storey is now. The plans that were picked had a number that counted what
@@ -229,11 +280,35 @@ pub fn compare(s: &Session, ask: &Ask) -> Result<Update> {
     for (i, run) in runs.into_iter().enumerate() {
         let kept: PlanOptions = serde_json::from_value(run.options.clone()).unwrap_or_default();
         let mut o = settings(d, &run);
+        // The first model has the storeys of the drawing.
+        let first = i == 0;
+        let stored = if first { storeys::kept(d) } else { None };
+        let pending = storeys::pending(stored.as_ref());
+        if stored.is_some() {
+            o.plans = PlanChoice::All;
+        }
+        if let Some(p) = &pending {
+            o = p.clone();
+        }
         if let Some(p) = ask.options {
             o = from_plan::options(s, p, o)?;
         }
-        let used = o.clone();
-        let found = from_plan::recognised(&doc, used.clone(), true).0;
+        let (used, found) = if first {
+            // One made before the drawing had storeys was made with what was read.
+            let said = Said { answers: ask.said.answers, accept: ask.said.accept || stored.is_none(), only: None };
+            let stored = storeys::choose_again(stored, ask.options.unwrap_or(&Value::Null));
+            let read = storeys::read(from_plan::CMD, &doc, stored, o.clone(), &said, true)?;
+            let r = (read.options.clone(), read.found.clone());
+            u.refused = storeys::unanswered(&read.found).or_else(|| storeys::impossible(&read));
+            u.read = Some(read);
+            r
+        } else {
+            (o.clone(), from_plan::recognised(&doc, o.clone(), true).0)
+        };
+        if u.refused.is_some() {
+            u.link.runs.push(run);
+            continue;
+        }
         let walls = |m: &Model3d| matches!(m.shape, Shape3d::Wall { .. });
         let had = run.made.iter().any(|m| m.base.as_deref().or_else(|| model_of(d, m.handle).map(|x| x.1)).is_some_and(walls));
         if had && !found.objects.iter().any(|x| walls(&x.model)) {
@@ -241,8 +316,13 @@ pub fn compare(s: &Session, ask: &Ask) -> Result<Update> {
             u.link.runs.push(run);
             continue;
         }
+        if let Some(r) = u.read.as_ref().filter(|_| first) {
+            let next = Storeys3d { options: None, ..r.storeys.clone() }.sane();
+            u.settled = !storeys::same_settled(d.scene3d.storeys.as_deref(), &next);
+            u.storeys = (d.scene3d.storeys.as_deref() != Some(&next)).then_some(next);
+        }
         // How the plans were found is not a setting.
-        if let PlanChoice::Areas(_) = o.plans {
+        if ask.options.and_then(|p| p.get("plans")).is_none_or(Value::is_null) && pending.is_none() {
             o.plans = kept.plans.clone();
         }
         let one = One { s, d, i, ask, own: &own, adopting, metre: per_metre(s) };
@@ -261,6 +341,8 @@ pub fn compare(s: &Session, ask: &Ask) -> Result<Update> {
                 text:
                     "This model was made before the drawing kept what it comes from. What is in it stays as it is, and follows the plan from here on."
                         .into(),
+                code: "taken-over",
+                params: json!({}),
                 suggestion: "To have all of it as the plan says, make it again with 3D from Plan.",
                 sources: Vec::new(),
             },
@@ -426,6 +508,8 @@ impl One<'_> {
                     handle: None,
                     name: String::new(),
                     text: format!("The whole plan moved and its model moved with it; {hand} 3D objects added by hand stayed where they were."),
+                    code: "plan-moved",
+                    params: json!({ "count": hand }),
                     suggestion: "Move them too if they belong to the building.",
                     sources: Vec::new(),
                 });
@@ -516,6 +600,9 @@ impl One<'_> {
             _ => m.clone(),
         };
         as_before(&mut plan, &base);
+        // How a plant grows is nothing a person decides: it stays the plant it was.
+        let grown = model_of(d, m.handle).map_or(&base, |x| x.1);
+        same_growth(&mut plan, grown);
         if m.called == x.called {
             plan.name.clone_from(&base.name);
         } else if plan.name != base.name {
@@ -541,18 +628,23 @@ impl One<'_> {
             return next;
         };
         let name = if mine.name.is_empty() { mine.shape.type_name().to_string() } else { mine.name.clone() };
-        let note = |text: String, suggestion: &'static str| Note {
+        let note = |code: &'static str, more: Value, text: String, suggestion: &'static str| Note {
             handle: Some(m.handle),
             name: name.clone(),
             text,
+            code,
+            params: with_name(&name, more),
             suggestion,
             sources: x.sources.clone(),
         };
         if m.base.is_none() {
             // Nobody knows who changed it: it stays, and follows the plan from here on.
-            let same = merge(&Sides { base: mine, mine, plan: &plan, base_from: &[], plan_from: &x.openings, tol, metre: self.metre });
+            let mut same = merge(&Sides { base: mine, mine, plan: &plan, base_from: &[], plan_from: &x.openings, tol, metre: self.metre });
+            same.changed.retain(|p| !own_choice(d, x, p));
             if !same.changed.is_empty() {
                 u.notes.push(note(
+                    "not-as-the-plan",
+                    json!({ "properties": same.changed.iter().map(Prop::json).collect::<Vec<_>>() }),
                     format!(
                         "{name} is not as the plan says ({}); it is not known whether it was changed by hand, so it was left as it is.",
                         list(&same.changed)
@@ -571,34 +663,43 @@ impl One<'_> {
         }
         let layer = (m.layer != x.layer && e.common.layer.eq_ignore_ascii_case(&m.layer)).then(|| x.layer.clone());
         if layer.is_some() {
-            r.changed.push("layer".into());
+            r.changed.push(Prop::new("layer"));
         }
         let ready = r.model != *mine || layer.is_some();
         if ready && moved.is_some() {
-            r.changed.insert(0, "position".into());
+            r.changed.insert(0, Prop::new("position"));
         }
         if ready && entity.is_some() && crate::cmd::curves::is_locked(self.s, m.handle) {
-            u.notes.push(note(format!("{name} is on a locked layer and does not follow the plan."), "Unlock the layer and update again."));
+            u.notes.push(note(
+                "locked",
+                json!({ "layer": e.common.layer }),
+                format!("{name} is on a locked layer and does not follow the plan."),
+                "Unlock the layer and update again.",
+            ));
             return PlanMade3d { gone: None, ..m };
         }
         complete(self.s, &mut r.model);
         if ready && let Err(e) = check::model(&r.model) {
             u.notes.push(note(
+                "could-not-follow",
+                json!({ "reason": e.message }),
                 format!("{name} could not follow the plan with what was changed by hand: {} It was left as it is.", e.message),
                 "Correct it by hand, or erase it and update with the erased objects restored.",
             ));
             return next;
         }
-        for c in &r.clash {
+        for c in r.clash.iter().filter(|c| !own_choice(d, x, c)) {
             u.notes.push(note(
+                "changed-on-both-sides",
+                c.json(),
                 format!("{name}: its {c} was changed by hand and in the plan; what was done by hand was kept."),
                 "Set it again if the plan is right.",
             ));
         }
         for t in &r.notes {
-            u.notes.push(note(format!("{name}: {t}."), "Look at it in the 3D view."));
+            u.notes.push(note(t.code, t.params.clone(), format!("{name}: {}.", t.text), "Look at it in the 3D view."));
         }
-        let change = |how: How, what: Vec<String>| Change { how, handle: Some(m.handle), name: name.clone(), what, sources: x.sources.clone() };
+        let change = |how: How, what: Vec<Prop>| Change { how, handle: Some(m.handle), name: name.clone(), what, sources: x.sources.clone() };
         if let Some(e) = back {
             let mut common = e.common.clone();
             if let Some(l) = layer {
@@ -627,24 +728,33 @@ impl One<'_> {
             return None;
         }
         let name = if mine.name.is_empty() { mine.shape.type_name().to_string() } else { mine.name.clone() };
-        let note = |text: String, suggestion: &'static str| Note {
+        let note = |code: &'static str, text: String, suggestion: &'static str| Note {
             handle: Some(m.handle),
             name: name.clone(),
             text,
+            code,
+            params: with_name(&name, json!({})),
             suggestion,
             sources: m.sources.clone(),
         };
         if crate::cmd::curves::is_locked(self.s, m.handle) {
-            u.notes.push(note(format!("{name} is gone from the plan but is on a locked layer: it was left."), "Unlock the layer and update again."));
+            u.notes.push(note(
+                "gone-but-locked",
+                format!("{name} is gone from the plan but is on a locked layer: it was left."),
+                "Unlock the layer and update again.",
+            ));
             return Some(m);
         }
-        let by_hand = mine != by || !e.common.layer.eq_ignore_ascii_case(&m.layer) || e.common.color != Color::ByLayer || !e.common.visible;
+        let mut made = by.clone();
+        same_growth(&mut made, mine);
+        let by_hand = *mine != made || !e.common.layer.eq_ignore_ascii_case(&m.layer) || e.common.color != Color::ByLayer || !e.common.visible;
         u.changes.push(Change { how: How::Gone, handle: Some(m.handle), name: name.clone(), what: Vec::new(), sources: m.sources.clone() });
         u.ops.push(Op::Remove(m.handle));
         if !by_hand || m.base.is_none() {
             return None;
         }
         u.notes.push(note(
+            "gone",
             format!("{name} is gone from the plan, so it was taken out of the model although it was changed by hand."),
             "It comes back with its changes when the plan has it again; undo brings it back now.",
         ));
@@ -663,6 +773,8 @@ impl One<'_> {
                 handle: None,
                 name: m.name.clone(),
                 text: format!("{} could not be made: {}", m.name, e.message),
+                code: "not-made",
+                params: json!({ "name": m.name, "reason": e.message }),
                 suggestion: "Look at its lines in the plan.",
                 sources: x.sources.clone(),
             });
@@ -785,8 +897,9 @@ fn levels(mine: &[Level3d], base: &[Level3d], plan: &[Level3d], to: &[Option<usi
 }
 
 /// "path, height and material".
-pub fn list(what: &[String]) -> String {
-    match what {
+pub fn list(what: &[impl ToString]) -> String {
+    let what: Vec<String> = what.iter().map(ToString::to_string).collect();
+    match what.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),

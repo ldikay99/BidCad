@@ -459,6 +459,127 @@ pub fn storey(text: &str) -> Option<(i32, bool)> {
     None
 }
 
+/// Words for storeys, and for one.
+const STOREYS: &[&str] = &[
+    "floors",
+    "levels",
+    "storeys",
+    "stories",
+    "pisos",
+    "plantas",
+    "niveles",
+    "etages",
+    "niveaux",
+    "andares",
+    "pavimentos",
+    "piani",
+    "geschosse",
+    "obergeschosse",
+];
+const STOREY: &[&str] = &[
+    "floor",
+    "level",
+    "storey",
+    "story",
+    "piso",
+    "planta",
+    "nivel",
+    "etage",
+    "niveau",
+    "andar",
+    "pavimento",
+    "piano",
+    "geschoss",
+    "regelgeschoss",
+    "standardgeschoss",
+];
+
+/// Whether a text has a word for a storey.
+pub fn names_a_storey(text: &str) -> bool {
+    text.len() < 120 && words(text).iter().any(|x| STOREY.contains(&x.as_str()) || STOREYS.contains(&x.as_str()))
+}
+
+/// What a title says about a plan that stands for several storeys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Several {
+    /// It is called typical.
+    pub typical: bool,
+    /// The first and the last of them: "LEVELS 2-5".
+    pub span: Option<(i32, i32)>,
+}
+
+/// Whether one plan stands for several storeys: "TYPICAL FLOOR", "LEVELS 2 TO 5", "PLANTA TIPO (2-4)".
+pub fn several(text: &str) -> Several {
+    let w = words(text);
+    let is = |k: &[&str]| w.iter().any(|x| k.contains(&x.as_str()));
+    let typical = is(&["typical", "typ", "tipo", "tipica", "tipico", "courant", "courante", "regelgeschoss", "standardgeschoss"]);
+    let (plural, one) = (is(STOREYS), is(STOREY));
+    // Whole numbers, not the parts of a level or of a scale.
+    let mut numbers: Vec<(i32, usize, usize)> = Vec::new();
+    let mut from: Option<usize> = None;
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (from, c.is_ascii_digit()) {
+            (None, true) => from = Some(i),
+            (Some(a), false) => {
+                let point = |c: char| matches!(c, '.' | ',' | ':' | '/' | '\'');
+                let joined = |near: Option<char>, next: Option<char>| near.is_some_and(point) && next.is_some_and(|c| c.is_ascii_digit());
+                let (mut before, mut after) = (text.get(..a).unwrap_or("").chars().rev(), text.get(i..).unwrap_or("").chars());
+                let cut = joined(before.next(), before.next()) || joined(after.next(), after.next());
+                if let Some(n) = text.get(a..i).and_then(|t| t.parse::<i32>().ok()).filter(|n| !cut && (0..=199).contains(n)) {
+                    numbers.push((n, a, i));
+                }
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    let span = numbers.windows(2).find_map(|p| {
+        let [(a, _, end), (b, start, _)] = p else { return None };
+        let between = text.get(*end..*start)?;
+        let word = fold(between);
+        let dash = matches!(between.trim(), "-" | "\u{2013}" | "\u{2014}" | "\u{2012}");
+        let to = word.split(' ').any(|x| ["to", "a", "al", "bis", "au", "hasta", "through", "thru", "ate"].contains(&x));
+        let list = matches!(between.trim(), "," | "&" | "+") || matches!(word.trim(), "and" | "y" | "e" | "et" | "und");
+        let meant = if dash || list { typical || plural } else { to && (typical || plural || one) };
+        (b > a && meant).then_some((*a, *b))
+    });
+    // "LEVELS 2, 3 AND 4": the last of them.
+    let span = span.map(|(a, b)| {
+        let more = numbers.iter().map(|n| n.0).skip_while(|n| *n != b).skip(1);
+        (a, more.fold(b, |last, n| if n == last + 1 { n } else { last }))
+    });
+    Several { typical, span }
+}
+
+/// Whether a room is an upright shaft: a lift, ducts, pipes.
+pub fn is_shaft(text: &str) -> bool {
+    let w = words(text);
+    w.iter().any(|x| {
+        [
+            "shaft",
+            "elevator",
+            "lift",
+            "ascensor",
+            "ducto",
+            "ductos",
+            "patinillo",
+            "patinejo",
+            "gaine",
+            "aufzug",
+            "schacht",
+            "elevador",
+            "shafts",
+            "riser",
+            "risers",
+            "ascenseur",
+            "montacargas",
+            "ascensore",
+            "cavedio",
+        ]
+        .contains(&x.as_str())
+    })
+}
+
 /// Whether a title says that the drawing over it is not a floor plan.
 pub fn other_view(text: &str) -> bool {
     let w = words(text);
@@ -786,6 +907,32 @@ mod tests {
             assert_eq!(storey(t), Some(s), "{t}");
         }
         assert_eq!(storey("KITCHEN"), None);
+    }
+
+    #[test]
+    fn one_plan_may_stand_for_several_storeys() {
+        for (t, typical, span) in [
+            ("TYPICAL FLOOR", true, None),
+            ("LEVELS 2-5", false, Some((2, 5))),
+            ("PLANTA TIPO (2-4)", true, Some((2, 4))),
+            ("PISOS 2 AL 6", false, Some((2, 6))),
+            ("LEVEL 2 TO 4", false, Some((2, 4))),
+            ("2ND TO 5TH FLOOR PLAN", false, Some((2, 5))),
+            ("LEVELS 2, 3 AND 4", false, Some((2, 4))),
+            ("FLOORS 3 & 4", false, Some((3, 4))),
+            // None of these.
+            ("LEVEL 2", false, None),
+            ("LEVEL 2 - 1:100", false, None),
+            ("LEVEL 1 SCALE 1:50", false, None),
+            ("LEVEL 2 +3.20", false, None),
+            ("GROUND FLOOR 1/50", false, None),
+            ("LEVELS 5-2", false, None),
+            ("9999999999 LEVELS 2-99999999999", false, None),
+            ("", false, None),
+        ] {
+            assert_eq!(several(t), Several { typical, span }, "{t}");
+        }
+        assert!(is_shaft("ELEVATOR") && is_shaft("Ducto sanitario") && is_shaft("PIPE SHAFT") && !is_shaft("LIVING ROOM"));
     }
 
     #[test]

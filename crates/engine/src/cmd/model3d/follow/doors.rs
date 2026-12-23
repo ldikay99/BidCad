@@ -4,8 +4,9 @@
 
 use bidcad_doc::{Handle, Opening3d, OpeningKind};
 use bidcad_geom::Vec2;
+use serde_json::json;
 
-use super::merge::{Merged, Outline, Sides, Take};
+use super::merge::{Merged, Outline, Prop, Remark, Sides, Take};
 use super::shape::Placed;
 use crate::cmd::model3d::check::opening_name;
 use crate::cmd::model3d::wallpath::WallPath;
@@ -113,16 +114,20 @@ pub fn merge(m: &mut Merged, s: &Sides, d: &Doors) -> Vec<Opening3d> {
             continue;
         };
         let Some((k, p)) = now_of(j) else {
-            m.changed.push(format!("{what} taken out"));
+            m.changed.push(Prop::opening("gone", what));
             if h != b {
-                m.notes.push(format!("a {what} that was changed by hand is gone from the plan and was taken out of it"));
+                m.notes.push(Remark {
+                    code: "opening-gone",
+                    params: json!({ "opening": what }),
+                    text: format!("a {what} that was changed by hand is gone from the plan and was taken out of it"),
+                });
             }
             continue;
         };
         let mut o = h.clone();
         let mut num = |name: &str, x: f64, y: f64, z: f64| {
             let same = |a: f64, b: f64| (a - b).abs() <= s.tol;
-            if m.take(&format!("{name} of a {what}"), same(x, z), same(x, y), same(y, z)) == Take::Plan { z } else { y }
+            if m.take(Prop::opening(name, what), same(x, z), same(x, y), same(y, z)) == Take::Plan { z } else { y }
         };
         o.width = num("width", b.width, h.width, p.width);
         o.height = num("height", b.height, h.height, p.height);
@@ -130,16 +135,16 @@ pub fn merge(m: &mut Merged, s: &Sides, d: &Doors) -> Vec<Opening3d> {
         o.open = num("leaf", b.open, h.open, p.open);
         // Which way it goes is one thing.
         let way = |o: &Opening3d| (o.hinge_end, o.swing_right);
-        if m.take(&format!("side of a {what}"), way(b) == way(p), way(b) == way(h), way(h) == way(p)) == Take::Plan {
+        if m.take(Prop::opening("side", what), way(b) == way(p), way(b) == way(h), way(h) == way(p)) == Take::Plan {
             (o.hinge_end, o.swing_right) = way(p);
         }
-        if m.take(&format!("kind of a {what}"), b.kind == p.kind, b.kind == h.kind, h.kind == p.kind) == Take::Plan {
+        if m.take(Prop::opening("kind", what), b.kind == p.kind, b.kind == h.kind, h.kind == p.kind) == Take::Plan {
             o.kind = p.kind;
         }
-        if m.take(&format!("panels of a {what}"), b.panels == p.panels, b.panels == h.panels, h.panels == p.panels) == Take::Plan {
+        if m.take(Prop::opening("panels", what), b.panels == p.panels, b.panels == h.panels, h.panels == p.panels) == Take::Plan {
             o.panels = p.panels;
         }
-        if m.take(&format!("mark of a {what}"), b.mark == p.mark, b.mark == h.mark, h.mark == p.mark) == Take::Plan {
+        if m.take(Prop::opening("mark", what), b.mark == p.mark, b.mark == h.mark, h.mark == p.mark) == Take::Plan {
             o.mark.clone_from(&p.mark);
         }
         // Its place along the wall. The wall may start elsewhere now with the door where it was.
@@ -152,16 +157,16 @@ pub fn merge(m: &mut Merged, s: &Sides, d: &Doors) -> Vec<Opening3d> {
             (true, _, _) => ch,
             (false, false, Outline::Plan) => cp,
             (false, false, _) => {
-                m.changed.push(format!("place of a {what}"));
+                m.changed.push(Prop::opening("place", what));
                 wp.at(cp).and_then(|x| on(&to, x.0)).unwrap_or(cp)
             }
             (false, true, _) => {
-                m.clash.push(format!("place of a {what}"));
+                m.clash.push(Prop::opening("place", what));
                 carried(ch).unwrap_or(ch)
             }
         };
         if !still && !moved && d.from == Outline::Plan {
-            m.changed.push(format!("place of a {what}"));
+            m.changed.push(Prop::opening("place", what));
         }
         // To the last digit when nothing else was asked for.
         o.offset = match d.from {
@@ -179,10 +184,14 @@ pub fn merge(m: &mut Merged, s: &Sides, d: &Doors) -> Vec<Opening3d> {
         let at = if d.from == Outline::Plan { None } else { wp.at(mid(p)).and_then(|x| on(&to, x.0)) };
         let o = Opening3d { offset: at.map_or(p.offset, |x| x - p.width / 2.0), ..p.clone() };
         if out.iter().any(|(x, own, _)| *own && overlap(x, &o, s.tol)) {
-            m.notes.push(format!("the plan has a {what} now where an opening was added by hand: the one added by hand was kept"));
+            m.notes.push(Remark {
+                code: "opening-added",
+                params: json!({ "opening": what }),
+                text: format!("the plan has a {what} now where an opening was added by hand: the one added by hand was kept"),
+            });
             continue;
         }
-        m.changed.push(format!("new {what}"));
+        m.changed.push(Prop::opening("new", what));
         out.push((o, false, i));
     }
     out.arrange_by_key(|x| x.2);
@@ -198,14 +207,22 @@ fn settle(m: &mut Merged, s: &Sides, d: &Doors, to: &WallPath, list: Vec<(Openin
             let fits = to.segment_of(&o).is_some();
             let place = if fits { Some(o.offset) } else { to.segment_at(mid(&o)).and_then(|i| to.fit(i, mid(&o), o.width)) };
             let Some(x) = place else {
-                m.notes.push(format!("a {what} does not fit in it any more and was taken out"));
+                m.notes.push(Remark {
+                    code: "opening-no-room",
+                    params: json!({ "opening": what }),
+                    text: format!("a {what} does not fit in it any more and was taken out"),
+                });
                 continue;
             };
             o.offset = x;
         }
         if o.sill + o.height > d.height + s.tol {
             if d.height - o.sill < LEAST * s.metre {
-                m.notes.push(format!("a {what} is higher than the wall and was taken out"));
+                m.notes.push(Remark {
+                    code: "opening-too-high",
+                    params: json!({ "opening": what }),
+                    text: format!("a {what} is higher than the wall and was taken out"),
+                });
                 continue;
             }
             o.height = d.height - o.sill;
@@ -213,10 +230,12 @@ fn settle(m: &mut Merged, s: &Sides, d: &Doors, to: &WallPath, list: Vec<(Openin
         if let Some(k) = out.iter().position(|(x, _)| overlap(x, &o, s.tol)) {
             // What somebody added gives way only to what somebody else added.
             let other = out.get(k).is_some_and(|x| x.1);
-            m.notes.push(format!(
-                "two openings met at the same place: the {what} {} was kept",
-                if own && !other { "added by hand" } else { "that was there" }
-            ));
+            let hand = own && !other;
+            m.notes.push(Remark {
+                code: "openings-met",
+                params: json!({ "opening": what, "kept": if hand { "hand" } else { "earlier" } }),
+                text: format!("two openings met at the same place: the {what} {} was kept", if hand { "added by hand" } else { "that was there" }),
+            });
             if own && !other {
                 out.remove(k);
             } else {

@@ -1050,17 +1050,25 @@ pub(crate) fn scene_chunks(d: &Drawing) -> Option<Vec<String>> {
     }
     let mut scene = s.clone();
     scene.from_plan = s.from_plan.as_ref().map(|l| Arc::new(l.packed(d)));
+    scene.storeys = s.storeys.as_ref().map(|l| Arc::new((**l).clone().sane()));
     Some(json_chunks(&serde_json::to_string(&ScenePayload { version: 1, scene }).ok()?))
 }
 
 /// The settings of a file; `d` has its objects already.
 pub(crate) fn parse_scene(text: &str, d: &Drawing) -> Option<Scene3d> {
     let mut p: ScenePayload = serde_json::from_str(text).ok().or_else(|| {
-        // What the model comes from cannot be read: the settings are worth keeping without it.
-        let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
-        v.get_mut("scene")?.as_object_mut()?.remove("fromPlan")?;
-        serde_json::from_value(v).ok()
+        // What the model comes from, or its storeys, cannot be read: the rest is worth keeping.
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        [&["fromPlan"][..], &["storeys"], &["fromPlan", "storeys"]].iter().find_map(|gone| {
+            let mut v = v.clone();
+            let scene = v.get_mut("scene")?.as_object_mut()?;
+            gone.iter().for_each(|k| {
+                scene.remove(*k);
+            });
+            serde_json::from_value(v).ok()
+        })
     })?;
+    p.scene.storeys = p.scene.storeys.take().map(|l| Arc::new(Arc::unwrap_or_clone(l).sane()));
     if let Some(l) = p.scene.from_plan.take() {
         p.scene.from_plan = Some(Arc::new(Arc::unwrap_or_clone(l).unpacked(d)));
     }

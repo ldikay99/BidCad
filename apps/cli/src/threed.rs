@@ -3,8 +3,9 @@
 //! module only reads the arguments, names the files and tells what happened.
 //!
 //! Exit codes: 0 done; 1 something failed; 2 the command line is wrong; 3 done, but with
-//! `problems` (entries of a building document or objects that were left out); 4 Blender is
-//! missing or failed (everything else was written).
+//! `problems` (entries of a building document or objects that were left out) or with errors in the
+//! building; 4 Blender is missing or failed (everything else was written); 5 the plan leaves
+//! questions about its storeys open and nothing was made.
 
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use bidcad_engine::Session;
+use bidcad_mcp::model;
 use bidcad_mcp::render::{self, RenderLimits, RenderWatch};
 use serde_json::{Map, Value, json};
 
@@ -21,13 +23,17 @@ const MAX_DOCUMENT_BYTES: u64 = 32 << 20;
 
 pub const HELP_3D: &str = "usage:
   bidcad-cli 3d PLAN.dxf [PLAN OPTIONS] [OUTPUTS]
+  bidcad-cli 3d storeys PLAN.dxf [STOREY OPTIONS] [--out PLAN.dxf] [--report json|text]
+  bidcad-cli 3d check MODEL.dxf [CHECK OPTIONS] [--out MODEL.dxf] [--report json|text]
   bidcad-cli 3d apply MODEL.json [BASE.dxf] [--dry-run] [--all-or-none] [OUTPUTS]
 
 The first form turns a 2D floor plan into a 3D model. When the drawing already has a model made from
 its plan, only what changed in the plan is changed in it: what was edited, added or erased by hand
-stays. The second makes or changes a model from a
-building document (see `bidcad-cli run --metric --cmd 'model3d.help {}'`), in a new metric
-drawing or in BASE.
+stays. What the plan does not say about its storeys is asked: nothing is made until every question
+has an answer or the proposal is accepted. `3d storeys` tells which plan is which storey, how high
+each one is and why, and changes it. `3d check` looks for what is wrong with the building and
+corrects it. `3d apply` makes or changes a model from a building document (see
+`bidcad-cli run --metric --cmd 'model3d.help {}'`), in a new metric drawing or in BASE.
 
 plan options:
   --roof flat|gable|hip|none   kind of roof (default flat)
@@ -36,6 +42,16 @@ plan options:
   --preview                    only tell what would be made or changed
   --again                      make the model again from the start: changes by hand are lost
   --restore-erased             bring back what was erased from the model by hand
+  --answers JSON               answers by the id of the question, such as '{\"height:1\":3.2}'
+  --accept                     take what is proposed for the questions without an answer
+
+storey options (kept in the drawing with --out):
+  --answers JSON, --accept     as above
+  --cmd 'ID JSON'              a command such as 'model3d.storeys.set {\"storey\":1,\"height\":3.4}'; repeatable
+
+check options (kept in the drawing with --out):
+  --correct all|ID             run the command that corrects a finding; repeatable
+  --dismiss ID --reason TEXT   do not tell it again until what it comes from changes
 
 outputs (any number of them):
   --out MODEL.dxf              save the drawing with its 3D objects (.dxf or .dwg)
@@ -60,8 +76,12 @@ examples:
   bidcad-cli 3d apply house.json --out house.dxf --render house.png --view all
   bidcad-cli 3d apply changes.json house.dxf --out house.dxf --report json
   bidcad-cli 3d house.dxf --blender house-blender --blender-render photo.png
+  bidcad-cli 3d storeys flats.dxf --report json
+  bidcad-cli 3d flats.dxf --answers '{\"repeat:2\":5}' --accept --out flats-3d.dxf
+  bidcad-cli 3d check flats-3d.dxf --correct all --out flats-3d.dxf
 
-exit codes: 0 done, 1 failed, 2 wrong command line, 3 done with problems, 4 Blender failed.";
+exit codes: 0 done, 1 failed, 2 wrong command line, 3 done with problems, 4 Blender failed,
+5 the storeys have open questions and nothing was made.";
 
 pub const HELP_RENDER: &str = "usage:
   bidcad-cli render DRAWING PICTURE.png [--view V]... [--size WxH] [--samples N] [--threads N] [--report json|text]
@@ -127,6 +147,12 @@ struct Options {
     preview: bool,
     again: bool,
     restore: bool,
+    answers: Option<Value>,
+    accept: bool,
+    commands: Vec<(String, Value)>,
+    correct: Vec<String>,
+    dismiss: Option<String>,
+    reason: Option<String>,
     report: Report,
 }
 
@@ -145,7 +171,9 @@ const OUTPUT_FLAGS: &[&str] = &[
     "--blender-path",
     "--report",
 ];
-const PLAN_FLAGS: &[&str] = &["--roof", "--wall-height", "--plan-options", "--preview", "--again", "--restore-erased"];
+const PLAN_FLAGS: &[&str] = &["--roof", "--wall-height", "--plan-options", "--preview", "--again", "--restore-erased", "--answers", "--accept"];
+const STOREY_FLAGS: &[&str] = &["--answers", "--accept", "--cmd", "--out", "--report"];
+const CHECK_FLAGS: &[&str] = &["--correct", "--dismiss", "--reason", "--out", "--report"];
 
 /// Read the arguments of a command that accepts the flags of `known`.
 fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Failure> {
@@ -178,6 +206,10 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
             }
             "--restore-erased" => {
                 o.restore = true;
+                continue;
+            }
+            "--accept" => {
+                o.accept = true;
                 continue;
             }
             _ => {}
@@ -231,6 +263,20 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
                 Ok(Value::Object(more)) => o.plan.extend(more),
                 _ => return Err(usage("--plan-options needs a JSON object", help)),
             },
+            "--answers" => match serde_json::from_str::<Value>(v) {
+                Ok(v @ Value::Object(_)) => o.answers = Some(v),
+                _ => return Err(usage("--answers needs a JSON object, such as '{\"height:1\":3.2}'", help)),
+            },
+            "--cmd" => {
+                let (id, params) = v.trim().split_once(char::is_whitespace).unwrap_or((v.trim(), "{}"));
+                match serde_json::from_str::<Value>(params) {
+                    Ok(p @ Value::Object(_)) => o.commands.push((id.to_string(), p)),
+                    _ => return Err(usage(format!("--cmd needs a command and a JSON object, not `{v}`"), help)),
+                }
+            }
+            "--correct" => o.correct.push(v.clone()),
+            "--dismiss" => o.dismiss = Some(v.clone()),
+            "--reason" => o.reason = Some(v.clone()),
             "--format" => {
                 if !["glb", "blender", "obj", "stl"].contains(&v.as_str()) {
                     return Err(usage(format!("--format is glb, blender, obj or stl, not `{v}`"), help));
@@ -564,6 +610,20 @@ fn report_text(model: &Value, done: &Done) -> String {
         format!("{}: {} {}", field(v, "path"), field(v, "message"), field(v, "suggestion"))
     });
     findings(&mut out, "Advice", &model["advice"], |v| format!("{}: {} {}", field(v, "id"), field(v, "message"), field(v, "suggestion")));
+    let storeys = if model["units"].is_string() { format!("Storeys, in {}", field(model, "units")) } else { "Storeys".into() };
+    findings(&mut out, &storeys, &model["storeys"], model::storey);
+    findings(&mut out, "Questions", &model["questions"], model::question);
+    findings(&mut out, "Corrected", &model["corrected"], |v| {
+        let e = field(v, "error");
+        let how = if e.is_empty() { String::new() } else { format!(" was refused: {e}") };
+        format!("[{}] {} {}{how}", field(v, "finding"), v["command"]["id"].as_str().unwrap_or_default(), v["command"]["params"])
+    });
+    findings(&mut out, "Findings", &model["findings"], model::finding);
+    findings(&mut out, "Dismissed", &model["dismissed"], |v| format!("[{}] {} Reason: {}", field(v, "id"), field(v, "message"), field(v, "reason")));
+    let said = |n: &str| model["message"].as_str().is_some_and(|m| m.contains(n));
+    if let (Some(n), true) = (model["note"].as_str().filter(|n| !said(n)), model["findings"].is_array()) {
+        out.push(n.to_string());
+    }
     findings(&mut out, "Assumptions", &model["assumptions"], text);
     findings(&mut out, "Warnings", &model["warnings"], text);
     findings(&mut out, "To look at", &model["doubtful"], |v| {
@@ -593,7 +653,8 @@ fn report_text(model: &Value, done: &Done) -> String {
 
 /// Print the report and turn what happened into the exit code.
 fn finish(o: &Options, source: &str, model: Value, done: Done, later: Option<Failure>, start: Instant) -> Result<u8, Failure> {
-    let problems = model["problems"].as_array().map_or(0, Vec::len) + done.problems.len();
+    let errors = usize::try_from(model["errors"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX);
+    let problems = (model["problems"].as_array().map_or(0, Vec::len) + done.problems.len()).saturating_add(errors);
     match o.report {
         Report::Json => {
             let mut model = model;
@@ -691,7 +752,26 @@ fn from_plan(args: &[String]) -> Result<u8, Failure> {
     if update && o.restore {
         params.insert("restore".into(), json!(true));
     }
-    let mut model = execute(&mut s, if update { "model3d.update" } else { "model3d.fromplan" }, &Value::Object(params))?;
+    if let Some(a) = &o.answers {
+        params.insert("answers".into(), a.clone());
+    }
+    if o.accept {
+        params.insert("accept".into(), json!(true));
+    }
+    let command = if update { "model3d.update" } else { "model3d.fromplan" };
+    let mut model = match execute(&mut s, command, &Value::Object(params.clone())) {
+        Ok(m) => m,
+        Err(e) => {
+            // Open questions are no failure of the plan: they are told with their options.
+            params.insert("preview".into(), json!(true));
+            let asked = execute(&mut s, command, &Value::Object(params)).ok().filter(|m| m["questions"].as_array().is_some_and(|q| !q.is_empty()));
+            let Some(m) = asked.filter(|_| !o.preview) else { return Err(e) };
+            let keys = ["storeys", "questions", "warnings"];
+            let told: Map<String, Value> = keys.into_iter().map(|k| (k.to_string(), m[k].clone())).collect();
+            let later = Failure { code: 5, message: format!("nothing was made. {} (--answers and --accept)", e.message) };
+            return finish(&o, plan, Value::Object(told), Done::default(), Some(later), start);
+        }
+    };
     if let Some(m) = model.as_object_mut() {
         m.insert("seconds".into(), json!((t.elapsed().as_secs_f64() * 100.0).round() / 100.0));
     }
@@ -699,6 +779,65 @@ fn from_plan(args: &[String]) -> Result<u8, Failure> {
     let mut done = Done::default();
     let later = if o.preview { None } else { outputs(&mut s, &o, plan, &mut done)? };
     finish(&o, plan, model, done, later, start)
+}
+
+/// Which plan is which storey: tell it, answer the questions, change it.
+fn storeys(args: &[String]) -> Result<u8, Failure> {
+    let start = Instant::now();
+    let o = parse(args, &[STOREY_FLAGS], HELP_3D)?;
+    let [plan] = o.files.as_slice() else { return Err(usage("3d storeys needs one drawing with floor plans", HELP_3D)) };
+    let mut s = session(&o);
+    open(&mut s, plan)?;
+    let mut now = None;
+    if o.answers.is_some() || o.accept {
+        let p = json!({ "answers": o.answers.clone().unwrap_or_else(|| json!({})), "accept": o.accept });
+        now = Some(execute(&mut s, "model3d.storeys.propose", &p)?);
+    }
+    for (id, p) in &o.commands {
+        if !id.to_ascii_lowercase().starts_with("model3d.") {
+            return Err(failed(format!("--cmd runs the commands of the model, such as model3d.storeys.set, not `{id}`")));
+        }
+        now = Some(execute(&mut s, id, p)?);
+    }
+    let told = match now.filter(|n| n["storeys"].is_array() && n["units"].is_string()) {
+        Some(n) => n,
+        None => execute(&mut s, "model3d.storeys", &json!({}))?,
+    };
+    let mut done = Done::default();
+    if let Some(p) = &o.out {
+        save_drawing(&mut s, p, &mut done)?;
+    }
+    finish(&o, plan, told, done, None, start)
+}
+
+/// What is wrong with the building, and its corrections.
+fn check(args: &[String]) -> Result<u8, Failure> {
+    let start = Instant::now();
+    let o = parse(args, &[CHECK_FLAGS], HELP_3D)?;
+    let [drawing] = o.files.as_slice() else { return Err(usage("3d check needs one drawing with a 3D model", HELP_3D)) };
+    if o.dismiss.is_some() != o.reason.is_some() {
+        return Err(usage("--dismiss ID and --reason TEXT go together", HELP_3D));
+    }
+    let mut s = session(&o);
+    open(&mut s, drawing)?;
+    let mut corrected = Vec::new();
+    if !o.correct.is_empty() {
+        let only = (!o.correct.iter().any(|c| c.eq_ignore_ascii_case("all"))).then_some(o.correct.as_slice());
+        corrected = model::correct(&mut |id, p| s.execute(id, &p).map_err(|e| e.to_string()), only).map_err(failed)?.0;
+    }
+    if let (Some(f), Some(why)) = (&o.dismiss, &o.reason) {
+        execute(&mut s, "model3d.check.dismiss", &json!({ "finding": f, "reason": why }))?;
+    }
+    let mut told = execute(&mut s, "model3d.check", &json!({}))?;
+    if let Some(m) = told.as_object_mut().filter(|_| !corrected.is_empty()) {
+        m.insert("corrected".into(), json!(corrected));
+    }
+    let mut done = Done::default();
+    if let Some(p) = &o.out {
+        save_drawing(&mut s, p, &mut done)?;
+    }
+    let open = told["findings"].as_array().is_some_and(|l| !l.is_empty());
+    finish(&o, drawing, told, done, None, start).map(|code| if open { 3 } else { code })
 }
 
 fn render_drawing(args: &[String]) -> Result<u8, Failure> {
@@ -753,6 +892,8 @@ pub fn run(command: &str, args: &[String]) -> Result<u8, Failure> {
         "export3d" => export_drawing(args),
         _ => match args.first().map(String::as_str) {
             Some("apply") => apply(args.get(1..).unwrap_or_default()),
+            Some("storeys") => storeys(args.get(1..).unwrap_or_default()),
+            Some("check") => check(args.get(1..).unwrap_or_default()),
             _ => from_plan(args),
         },
     }
@@ -780,6 +921,8 @@ mod tests {
             (&["p.dxf", "--view", "top"], "need --render"),
             (&["p.dxf", "--plan-options", "[1]"], "JSON object"),
             (&["p.dxf", "--report", "xml"], "json or text"),
+            (&["p.dxf", "--answers", "3.2"], "JSON object"),
+            (&["p.dxf", "--correct", "all"], "unknown option --correct"),
         ] {
             let e = bad(a);
             assert_eq!(e.code, 2, "{a:?}");

@@ -6,10 +6,11 @@ use bidcad_doc::{Category3d, Drawing, Level3d, OpeningKind, Profile3d, RoofKind,
 use bidcad_geom::{Bounds2, PolyVertex, Vec2, Vec3, point_in_polygon};
 
 use super::{
-    FoundPlan, FoundRoom, LayerRole, LeftOut, MAX_OBJECTS, PlanChoice, PlanObject, PlanOptions, PlanReport, PlanResult, RoofChoice, RoomKind, Work,
+    Crowded, Footprint, FoundPlan, FoundRoom, LayerRole, LeftOut, MAX_OBJECTS, PlanChoice, PlanObject, PlanOptions, PlanReport, PlanResult,
+    RoofChoice, RoomKind, Shaft, Work,
     bands::{self, Band, Face, Search, connected},
     carrier::Carrier,
-    emit::{self, Made, Place},
+    emit::{self, Made, Place, Upright},
     flatten::{self, Sheet, Tag},
     furnish::{self, Item, Setting},
     graph::{self, Rooms},
@@ -17,14 +18,19 @@ use super::{
     openings::{self, Around, LINTEL, Schedule},
     poly,
     rims::{self, Rim},
-    services, site, symbols, views,
-    walls::{self, End, GapId, Open, Piece, Run, Wall},
+    services, site, steps,
+    steps::{Holes, Stack},
+    storeys::{self, Building},
+    symbols, views,
+    walls::{self, End, GapId, OnPath, Open, Piece, Run, Wall},
     words,
 };
 
 /// Finish laid on the structural floor.
 const FINISH: f64 = 0.02;
 const CEILING: f64 = 0.012;
+/// Room over the head on a stair.
+const HEADROOM: f64 = 2.05;
 /// Lower ones are left out.
 const LEAST_PARAPET: f64 = 0.02;
 /// What covers a parapet: how far it reaches over on each side, its height, its material.
@@ -62,16 +68,21 @@ fn signs(rooms: &Rooms, walls: &[Wall], labels: &[Label], room: usize) -> Vec<u3
 
 /// A plan on the sheet.
 #[derive(Clone, Debug, Default)]
-struct Plan {
-    bounds: Bounds2,
-    walls: Vec<usize>,
-    title: String,
-    storey: Option<(i32, bool)>,
+pub(super) struct Plan {
+    pub bounds: Bounds2,
+    pub walls: Vec<usize>,
+    pub title: String,
+    pub storey: Option<(i32, bool)>,
+    /// What the title says about several storeys with this plan.
+    pub several: words::Several,
     /// Titled as an elevation, a section or a roof plan.
-    other: bool,
-    area: f64,
-    level: Option<usize>,
-    moved: Vec2,
+    pub other: bool,
+    /// The title of another storey that lies as near.
+    pub second: String,
+    pub area: f64,
+    /// The lowest level it is built for.
+    pub level: Option<usize>,
+    pub moved: Vec2,
 }
 
 pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
@@ -86,11 +97,36 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     let (mut walls, rooms) = network(&sheet, &runs, &opens, o, &mut work);
     openings::marks(&sheet, &mut walls, &mut work);
 
-    let mut plans = plans(&sheet, &walls, &rooms, &mut work);
-    choose(&mut plans, &o.plans, &sheet, &mut report);
-    stack(&mut plans, &walls, &mut work);
-    let storey = if o.height_from_levels { storey_height(&sheet, &rooms, &plans, &mut report) } else { None };
-    let o = &PlanOptions { wall_height: storey.map_or(o.wall_height, |h| h - o.slab_thickness), ..o.clone() };
+    // What somebody drew around a plan parts it from the one beside it.
+    let areas: Vec<Bounds2> = o
+        .storeys
+        .iter()
+        .flat_map(|s| &s.list)
+        .filter(|x| x.area.is_settled())
+        .filter_map(|x| x.area.value)
+        .map(|a| Bounds2::from_points(a.map(|p| (p - sheet.origin) * sheet.mpu)))
+        .collect();
+    let mut plans = plans(&sheet, &walls, &rooms, &areas, &mut work);
+    let labels = labels(&sheet, &rooms, &mut work);
+    let asked = asked(&plans, &o.plans, &sheet);
+    let named = |r: usize| room_name(&labels, r);
+    let outdoors = |r: usize| labels.get(r).and_then(|l| l.kind).is_some_and(RoomKind::outdoors);
+    let b = storeys::read(d, &sheet, &rooms, &walls, &named, &outdoors, &mut plans, asked, o, &mut work);
+    for (p, l) in plans.iter_mut().zip(&b.of_plan) {
+        p.level = l.first().copied();
+    }
+    chosen(&plans, &b, o, &mut report);
+    let of_room = steps::owners(&plans, &rooms);
+    let parapet = if let RoofChoice::Flat { parapet } = o.roof { Some(if parapet > LEAST_PARAPET { parapet } else { 0.0 }) } else { None };
+    let stack = Stack { b: &b, plans: &plans, rooms: &rooms, walls: &walls, of_room: &of_room, slab: o.slab_thickness, parapet };
+    let first_level = |r: usize| of_room.get(r).copied().flatten().and_then(|p| plans.get(p)).and_then(|p| p.level);
+    // Per room: how far its floor is over the storey's, and its height.
+    let high: Vec<(f64, f64)> = (0..rooms.faces.len())
+        .map(|r| {
+            let lift = b.lift.get(r).copied().unwrap_or(0.0);
+            (lift, first_level(r).map_or(o.wall_height, |l| (stack.ceiling(l, r) - lift).max(1.0)))
+        })
+        .collect();
     let reach: Vec<(Bounds2, f64)> = plans.iter().map(|p| (p.bounds, (0.9 * p.bounds.width().max(p.bounds.height())).clamp(6.0, 25.0))).collect();
     let plan_of = |p: Vec2| -> Option<usize> {
         reach
@@ -103,7 +139,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     };
     let inside = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).is_some_and(|p| p.level.is_some());
 
-    let labels = labels(&sheet, &rooms, &mut work);
+    let clear_at = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).and_then(|p| p.level).map_or(o.wall_height, |l| stack.clear(l));
     let mut taken: BTreeSet<u32> = walls.iter().flat_map(|w| w.src.iter().chain(w.opens.iter().flat_map(|o| &o.src))).copied().collect();
     taken.extend(hints.list.iter().flat_map(|h| &h.src));
     let set = Setting {
@@ -119,58 +155,59 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         if o.furniture { furnish::furnish(&set, &mut work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
     let kinds = things.kinds.clone();
     let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, &mut work) } else { Vec::new() };
-    let defaults = settle_openings(&sheet, &mut walls, &rooms, &kinds, &things.items, &regions, o);
+    let (settled, defaults) = settle_openings(&sheet, &walls, &rooms, &kinds, &things.items, &regions, &high, o);
+    let walls = settled;
+    let stack = Stack { walls: &walls, ..stack };
     furnish::mirrors(&mut things.items, &walls);
 
     let mut made: Vec<Made> = Vec::new();
     let level_of = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).and_then(|p| p.level);
-    let wall_level = |i: usize| plans.iter().find(|p| p.walls.contains(&i)).and_then(|p| p.level);
-    let paths: Vec<(usize, walls::Path)> = walls::paths(&walls).into_iter().filter_map(|p| Some((wall_level(*p.walls.first()?)?, p))).collect();
-    let slabs = slabs(&plans, &rooms, &walls, &paths, o);
-    for (level, p) in &paths {
-        let over = slabs.iter().filter(|s| s.under == Some(*level)).filter_map(|s| Some((s, s.rim.as_ref()?)));
-        let pieces = over.map(|(s, r)| (s, r.pieces(p, &walls))).find(|(_, p)| p.iter().any(|p| p.1));
-        let (rise, pieces) = pieces.map_or((0.0, vec![(p.clone(), false)]), |(s, p)| (s.rise, p));
-        for (p, up) in pieces {
-            made.extend(emit::wall(&p, &walls, if up { rise } else { 0.0 }, o).map(|m| m.on(Some(*level))));
+    let wall_plan = |i: usize| plans.iter().position(|p| p.level.is_some() && p.walls.contains(&i));
+    let paths: Vec<(usize, walls::Path)> = walls::paths(&walls).into_iter().filter_map(|p| Some((wall_plan(*p.walls.first()?)?, p))).collect();
+    let slabs = slabs(&stack, &paths, o);
+    let sills = |on: &OnPath, passage: bool| stack.sills(on, passage);
+    for level in 0..b.levels.len() {
+        let (Some(plan), h) = (stack.plan(level), stack.clear(level)) else { continue };
+        let split = stack.stepped(level) || stack.stepped(level + 1);
+        let over: Vec<(&Slab, &Rim)> = slabs.iter().filter(|s| s.under == Some(level)).filter_map(|s| Some((s, s.rim.as_ref()?))).collect();
+        for (_, p) in paths.iter().filter(|p| p.0 == plan) {
+            if split {
+                let rim = over.first().map(|x| x.1);
+                made.extend(
+                    stack.walls(level, p, rim, &mut work).into_iter().filter_map(|(p, up)| Some(emit::wall(&p, &walls, up, &sills, o)?.only(level))),
+                );
+                continue;
+            }
+            let pieces = over.iter().map(|(s, r)| (s, r.pieces(p, &walls))).find(|(_, p)| p.iter().any(|p| p.1));
+            let (rise, pieces) = pieces.map_or((0.0, vec![(p.clone(), false)]), |(s, p)| (s.rise, p));
+            for (p, up) in pieces {
+                let up = Upright { base: 0.0, top: if up { h + rise } else { h }, ceiling: h };
+                made.extend(emit::wall(&p, &walls, up, &sills, o).map(|m| m.only(level)));
+            }
         }
     }
-    let count_levels = plans.iter().filter_map(|p| p.level).max().map_or(0, |l| l + 1);
-    let rise = o.wall_height + o.slab_thickness;
-    let stairs = site::stairs(&sheet, &things.others, rise, &inside, &mut work);
-    let mut holes: BTreeMap<usize, Vec<Vec<Vec2>>> = BTreeMap::new();
-    let placed: Vec<Option<(usize, Vec<Vec2>)>> = stairs
-        .iter()
-        .map(|s| {
-            let level = level_of(s.at)?;
-            let from = plans.iter().find(|p| p.level == Some(level)).map(|p| p.moved).unwrap_or_default();
-            Some((level, s.hole.iter().map(|p| *p + from).collect()))
-        })
-        .collect();
-    let covers = |hole: &[Vec2], p: Vec2| bidcad_geom::point_in_polygon(hole, p);
-    for (s, at) in stairs.iter().zip(&placed) {
-        let Some((level, hole)) = at else { continue };
-        // The plan of the last storey shows the stairs that arrive there, not new ones.
-        let middle = Bounds2::from_points(hole.iter().copied()).center();
-        if *level > 0 && level + 1 == count_levels && placed.iter().flatten().any(|(l, below)| l + 1 == *level && covers(below, middle)) {
-            continue;
-        }
-        holes.entry(*level).or_default().push(hole.clone());
-        made.extend(s.made.iter().cloned().map(|m| m.on(Some(*level))));
-    }
+    let count_levels = b.levels.len();
+    let climb = |foot: Vec2, head: Vec2, risers: usize, sure: bool| {
+        level_of(foot).map_or((0.0, o.wall_height + o.slab_thickness, false), |l| stack.climb(l, foot, head, risers, sure))
+    };
+    let stairs = site::stairs(&sheet, &things.others, &climb, &inside, &mut work);
+    let mut holes = place_stairs(&stairs, &stack, &plan_of, &mut made);
     if !stairs.is_empty() && count_levels < 2 {
+        let rise = b.levels.first().map_or(o.wall_height + o.slab_thickness, |l| l.rise);
         report.assumptions.push(format!("The stairs climb {rise:.2} m, one storey, although no plan of the storey above was found."));
     }
     let signs: Vec<Vec<u32>> = (0..rooms.faces.len()).map(|i| signs(&rooms, &walls, &labels, i)).collect();
-    shell(&plans, &rooms, &kinds, &labels, &signs, &slabs, &holes, o, &mut made, &mut report);
-    made.extend(site::columns(&sheet, &things.others, o, &inside).into_iter().map(|m| {
-        let l = at_of(&m).and_then(level_of);
-        m.on(l)
-    }));
-    made.extend(site::railings(&sheet, &inside).into_iter().map(|m| {
-        let l = at_of(&m).and_then(level_of);
-        m.on(l)
-    }));
+    let (shafts, through) = shafts(&stack, &labels, &signs, &sheet, &mut holes);
+    shell(&stack, &kinds, &labels, &signs, &slabs, &holes, &through, o, &mut made, &mut report);
+    let room_of = |p: Vec2| if b.split() { rooms.faces.iter().position(|f| point_in_polygon(&f.axis, p)) } else { None };
+    let raised = |p: Vec2| room_of(p).and_then(|r| high.get(r)).copied().unwrap_or_else(|| (0.0, clear_at(p)));
+    let lifted = |m: Made| {
+        let at = at_of(&m);
+        let (l, z) = (at.and_then(level_of), at.map_or(0.0, |p| raised(p).0));
+        m.on(l).moved(Vec2::ZERO, z)
+    };
+    made.extend(site::columns(&sheet, &things.others, &|p| raised(p).1, &o.materials.column, &inside).into_iter().map(lifted));
+    made.extend(site::railings(&sheet, &inside).into_iter().map(lifted));
     let mut paved: Vec<Vec<Vec2>> = Vec::new();
     if o.site {
         let mut garages = Vec::new();
@@ -196,20 +233,17 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         things.items.retain(|i| rooms.at(i.center()).is_some());
     }
     if o.services {
-        let (runs, note) = services::runs(&sheet, o, &inside, &mut work);
-        made.extend(runs.into_iter().map(|m| {
-            let l = at_of(&m).and_then(level_of);
-            m.on(l)
-        }));
+        let (runs, note) = services::runs(&sheet, &|p| raised(p).1, &inside, &mut work);
+        made.extend(runs.into_iter().map(lifted));
         report.assumptions.extend(note);
     }
-    lamps(&sheet, &rooms, &kinds, &signs, &mut things, &plans, &plan_of, o, &inside, &mut report);
+    lamps(&sheet, &rooms, &kinds, &signs, &mut things, &plans, &plan_of, &|p| raised(p).1, o, &inside, &mut report);
     for i in &mut things.items {
         let c = i.center();
         if matches!(i.id, "diffuser.supply" | "grille.return" | "fan.exhaust" | "smoke.alarm") {
-            i.z = o.wall_height - 0.05;
+            i.z = raised(c).1 - 0.05;
         }
-        if i.z == 0.0 && !rooms.indoors(c) && level_of(c).is_none_or(|l| l == 0) {
+        if i.z == 0.0 && !rooms.indoors(c) && level_of(c).is_none_or(|l| l == b.ground) {
             i.z = site::ground(&regions, &paved, c);
         }
         // Benches with a back are for the garden.
@@ -217,7 +251,8 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             i.id = "bench";
         }
         let level = level_of(c);
-        made.extend(emit::item(i, symbols::plural(i.id)).map(|m| m.on(level)));
+        let z = raised(c).0;
+        made.extend(emit::item(i, symbols::plural(i.id)).map(|m| m.on(level).moved(Vec2::ZERO, z)));
     }
     let mut camera = None;
     if o.cameras {
@@ -232,45 +267,61 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             }
             _ => None,
         };
+        let ground_plan = stack.plan(b.ground);
+        let on_ground = |p: Vec2| plans.len() < 2 || plan_of(p) == ground_plan;
+        let house = rooms.outlines.iter().find(|q| plans.len() < 2 || plan_near(&plans, q) == ground_plan).cloned();
         let ground = views::Ground {
             walls: &walls,
             rooms: &rooms,
             kinds: &kinds,
             items: &things.items,
             fences: made.iter().filter_map(flat).collect(),
-            outdoors: regions.iter().filter(|r| r.shown_from_outside()).map(|r| r.poly.clone()).collect(),
-            height: o.wall_height,
-            ceiling: o.wall_height,
+            outdoors: regions
+                .iter()
+                .filter(|r| r.shown_from_outside() && on_ground(r.poly.first().copied().unwrap_or_default()))
+                .map(|r| r.poly.clone())
+                .collect(),
+            house: house.as_deref(),
+            on_ground: &on_ground,
+            height: b.levels.last().map_or(o.wall_height, |l| l.floor + l.rise - o.slab_thickness - b.levels.get(b.ground).map_or(0.0, |g| g.floor)),
+            ceilings: high.iter().map(|h| h.1).collect(),
             door_open: o.door_open,
             sun: Vec2::from_angle(north - sun),
         };
-        cameras(&plans, &ground, &labels, &signs, &mut made, &plan_of);
+        cameras(&plans, &b, &high, &ground, &labels, &signs, &mut made, &plan_of);
         camera = (made.len() > first).then_some(first);
     }
 
     // Out into the drawing's units.
-    let floor = |l: usize| (l as f64 - ground_storey(&plans) as f64) * rise;
+    let floor = |l: usize| b.level(l).map_or(0.0, |l| l.floor);
     let mut objects: Vec<PlanObject> = Vec::new();
     let mut active = None;
-    for (k, m) in made.into_iter().enumerate() {
-        if objects.len() >= MAX_OBJECTS {
-            report.warnings.push(format!("More than {MAX_OBJECTS} objects were recognised; the rest was left out. Convert the plan in parts."));
-            break;
-        }
-        let level = m.level;
-        let moved = plans.iter().find(|p| p.level.is_some() && p.level == level).map(|p| p.moved).unwrap_or_default();
-        count(&mut report, &m);
-        if let Some(x) = emit::object(m, &sheet, level.map_or(0.0, floor), moved, level) {
-            if Some(k) == camera {
-                active = Some(objects.len());
+    'all: for (k, m) in made.into_iter().enumerate() {
+        // What is on a plan is on each storey the plan stands for.
+        let each: Vec<Option<usize>> = match m.level.and_then(|l| b.level(l)).and_then(|l| l.plan) {
+            Some(p) if !m.once => b.levels_of(Some(p)).iter().map(|l| Some(*l)).collect(),
+            _ => vec![m.level],
+        };
+        for level in each {
+            if objects.len() >= MAX_OBJECTS {
+                report.warnings.push(format!("More than {MAX_OBJECTS} objects were recognised; the rest was left out. Convert the plan in parts."));
+                break 'all;
             }
-            objects.push(x);
+            let moved = level.and_then(|l| stack.plan(l)).and_then(|p| plans.get(p)).map(|p| p.moved).unwrap_or_default();
+            count(&mut report, &m);
+            if let Some(x) = emit::object(m.clone(), &sheet, level.map_or(0.0, floor), moved, level) {
+                if Some(k) == camera && active.is_none() {
+                    active = Some(objects.len());
+                }
+                objects.push(x);
+            }
         }
     }
     number(&mut objects);
     report.doubtful = objects.iter().filter(|x| x.model.info.contains_key("confidence")).count();
     let north = site::north(&things.others);
-    let levels = levels(&plans, o, &sheet, count_levels, floor);
+    let levels: Vec<Level3d> =
+        b.levels.iter().map(|l| Level3d { name: l.name.clone(), elevation: sheet.length(l.floor), height: sheet.length(l.rise) }).collect();
     say(
         &sheet,
         &plans,
@@ -286,10 +337,28 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         &things.left,
         &level_of,
         &work,
-        storey,
+        &b,
         &mut report,
     );
+    let mut crowded: Vec<Crowded> = b.crowded.iter().map(|(storey, plan)| Crowded { storey: *storey, plan: *plan, title: String::new() }).collect();
+    let twice = plans.iter().enumerate().filter(|(_, p)| p.level.is_some() && !p.second.is_empty());
+    crowded.extend(twice.filter_map(|(i, p)| Some(Crowded { storey: b.of_storey(i)?, plan: i, title: p.second.clone() })));
+    let mut footprints: Vec<Footprint> = Vec::new();
+    for q in &rooms.outlines {
+        let Some(p) = plan_near(&plans, q) else { continue };
+        let moved = plans.get(p).map(|p| p.moved).unwrap_or_default();
+        let outline: Vec<Vec2> = q.iter().map(|v| sheet.out(*v + moved)).collect();
+        footprints.extend(b.levels_of(Some(p)).iter().take(MAX_LEFT).map(|l| Footprint { level: *l, outline: outline.clone() }));
+    }
     PlanResult {
+        storey_of: b.levels.iter().map(|l| b.storeys.get(l.storey).map_or(0, |s| s.id)).collect(),
+        storeys: b.storeys,
+        questions: b.questions,
+        fits: b.fits,
+        marks: b.marks,
+        shafts,
+        crowded,
+        footprints,
         objects,
         levels,
         scene: super::PlanScene { north, ground_level: if o.site { site::GROUND } else { 0.0 }, sun: o.sun, camera: active },
@@ -641,7 +710,7 @@ fn labels(s: &Sheet, rooms: &Rooms, work: &mut Work) -> Vec<Label> {
 }
 
 /// The separate plans of the sheet.
-fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan> {
+fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, areas: &[Bounds2], work: &mut Work) -> Vec<Plan> {
     let boxes: Vec<Bounds2> = walls
         .iter()
         .map(|w| {
@@ -652,6 +721,8 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
             Bounds2::from_points(p)
         })
         .collect();
+    let area = |b: &Bounds2| areas.iter().position(|a| a.contains(b.center()));
+    let own: Vec<Option<usize>> = boxes.iter().map(area).collect();
     let mut pairs = Vec::new();
     for (i, a) in boxes.iter().enumerate() {
         let e = a.expand(1.2);
@@ -659,7 +730,7 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
             if !work.take(1) {
                 break;
             }
-            if e.intersects(b) {
+            if e.intersects(b) && own.get(i) == own.get(j) {
                 pairs.push((i, j));
             }
         }
@@ -676,7 +747,7 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
     list.sort_by(|a, b| b.area.total_cmp(&a.area).then(b.walls.len().cmp(&a.walls.len())));
     let mut out: Vec<Plan> = Vec::new();
     for p in list {
-        match out.iter_mut().find(|q| q.bounds.expand(0.5).contains_box(&p.bounds)) {
+        match out.iter_mut().find(|q| q.bounds.expand(0.5).contains_box(&p.bounds) && area(&q.bounds) == area(&p.bounds)) {
             Some(q) => q.walls.extend(p.walls),
             None => out.push(p),
         }
@@ -684,18 +755,26 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
     // Titles.
     for t in &s.texts {
         let (storey, other) = (words::storey(&t.value), words::other_view(&t.value));
-        if storey.is_none() && !other || rooms.indoors(t.p) {
+        let several = words::several(&t.value);
+        let typical = several.span.is_some() || several.typical && words::names_a_storey(&t.value);
+        if storey.is_none() && !other && !typical || rooms.indoors(t.p) {
             continue;
         }
         let near =
             out.iter_mut().filter(|p| p.area > 0.0 || p.walls.len() > 3).map(|p| (outside_by(&p.bounds, t.p), p)).min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((away, p)) = near
-            && away < 8.0
-            && p.title.is_empty()
-        {
+        if let Some((away, p)) = near.filter(|n| n.0 < 8.0) {
+            if !p.title.is_empty() {
+                // Two storeys with the plans so near that they look like one.
+                let other = storey.zip(p.storey).is_some_and(|(a, b)| a != b);
+                if other && away < 4.0 && p.second.is_empty() {
+                    p.second = t.value.lines().next().unwrap_or("").trim().to_string();
+                }
+                continue;
+            }
             p.title = t.value.lines().next().unwrap_or("").trim().to_string();
             p.storey = storey;
-            p.other = other && storey.is_none();
+            p.several = if typical { several } else { words::Several::default() };
+            p.other = other && storey.is_none() && !typical;
         }
     }
     // An outbuilding belongs to the plan it stands beside; a second plan has a title of its own,
@@ -704,7 +783,9 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
     let mut main: Vec<Plan> = Vec::new();
     let mut small: Vec<Plan> = Vec::new();
     for p in out {
-        if !p.title.is_empty() || p.area >= 0.35 * most && p.area > 0.0 || main.is_empty() && small.is_empty() && most == 0.0 {
+        let first = main.is_empty() && small.is_empty() && most == 0.0;
+        let drawn = area(&p.bounds).is_some() && !main.iter().any(|q| area(&q.bounds) == area(&p.bounds));
+        if !p.title.is_empty() || p.area >= 0.35 * most && p.area > 0.0 || first || drawn {
             main.push(p);
         } else {
             small.push(p);
@@ -728,142 +809,149 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, work: &mut Work) -> Vec<Plan>
     main
 }
 
-/// Give the plans that are used their storey, from the bottom up.
-fn choose(plans: &mut [Plan], choice: &PlanChoice, s: &Sheet, report: &mut PlanReport) {
-    let order: Vec<usize> = match choice {
+/// The plans that were asked for, from the lowest up; `None`: all of them.
+fn asked(plans: &[Plan], choice: &PlanChoice, s: &Sheet) -> Option<Vec<usize>> {
+    match choice {
+        PlanChoice::All => None,
         PlanChoice::Pick(list) => {
             let mut seen = BTreeSet::new();
-            list.iter().copied().filter(|i| *i < plans.len() && seen.insert(*i)).collect()
+            Some(list.iter().copied().filter(|i| *i < plans.len() && seen.insert(*i)).collect())
         }
         PlanChoice::Areas(list) => {
             let mut left: Vec<(usize, Bounds2)> =
                 plans.iter().enumerate().map(|(i, p)| (i, Bounds2::from_points([s.out(p.bounds.min), s.out(p.bounds.max)]))).collect();
-            let size = |b: &Bounds2| b.width().max(0.0) * b.height().max(0.0);
-            let common = |a: &Bounds2, b: &Bounds2| {
-                let (lo, hi) = (Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y)), Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y)));
-                if hi.x > lo.x && hi.y > lo.y { (hi.x - lo.x) * (hi.y - lo.y) } else { 0.0 }
-            };
-            list.iter()
-                .filter_map(|[a, b]| {
-                    let area = Bounds2::from_points([*a, *b]);
-                    let share = |p: &Bounds2| common(&area, p) / (size(&area) + size(p) - common(&area, p));
-                    let best = left.iter().enumerate().map(|(k, (_, p))| (share(p), k)).filter(|x| x.0 > 0.0);
-                    let (_, k) = best.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
-                    Some(left.remove(k).0)
-                })
-                .collect()
-        }
-        PlanChoice::All => {
-            let used: Vec<usize> = (0..plans.len()).filter(|i| plans.get(*i).is_some_and(|p| !p.other)).collect();
-            let mut keyed: Vec<(i32, usize, usize)> = Vec::new();
-            let mut next = 0;
-            for (k, i) in used.iter().enumerate() {
-                let n = plans.get(*i).and_then(|p| p.storey).map(|s| s.0);
-                // A plan without a title comes after the one before it.
-                next = n.unwrap_or(next);
-                keyed.push((next, k, *i));
-            }
-            keyed.sort_unstable();
-            if used.len() > 1 && used.iter().any(|i| plans.get(*i).is_some_and(|p| p.storey.is_none())) {
-                report.warnings.push(
-                    "The sheet has several plans and not all have a title that names their storey; they were stacked in reading order. Write titles such as \"Ground floor\" and \"Level 2\" beside them, or pick the plans to use.".into(),
-                );
-            }
-            keyed.into_iter().map(|k| k.2).collect()
-        }
-    };
-    for (level, i) in order.iter().enumerate() {
-        if let Some(p) = plans.get_mut(*i) {
-            p.level = Some(level);
-        }
-    }
-    for p in plans.iter().filter(|p| p.level.is_none()) {
-        if p.other {
-            report.assumptions.push(format!("\"{}\" is not a floor plan and was left out.", p.title));
+            let found = list.iter().filter_map(|[a, b]| {
+                let area = Bounds2::from_points([*a, *b]);
+                let best = left.iter().enumerate().map(|(k, (_, p))| (storeys::share(&area, p), k)).filter(|x| x.0 > 0.0);
+                let (_, k) = best.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
+                Some(left.remove(k).0)
+            });
+            Some(found.collect())
         }
     }
 }
 
-/// Position of the ground storey in the list: the first that is not a basement.
-fn ground_storey(plans: &[Plan]) -> usize {
-    plans.iter().filter(|p| p.level.is_some() && p.storey.is_some_and(|s| s.0 < 0)).count()
+/// What the report says about the plans that are used.
+fn chosen(plans: &[Plan], b: &Building, o: &PlanOptions, report: &mut PlanReport) {
+    if o.plans == PlanChoice::All
+        && b.questions.iter().any(|q| q.what == super::Asked::Order)
+        && plans.iter().any(|p| p.level.is_some() && p.title.is_empty())
+    {
+        report.warnings.push(
+            "The sheet has several plans and not all have a title that names their storey; they were stacked in reading order. Write titles such as \"Ground floor\" and \"Level 2\" beside them, or say which plan is which storey.".into(),
+        );
+    }
+    for p in plans.iter().filter(|p| p.level.is_none() && p.other) {
+        report.assumptions.push(format!("\"{}\" is not a floor plan and was left out.", p.title));
+    }
 }
 
-/// Move the storeys over the lowest one, so that their walls coincide.
-fn stack(plans: &mut [Plan], walls: &[Wall], work: &mut Work) {
-    let Some(base) = plans.iter().find(|p| p.level == Some(0)).cloned() else { return };
-    let ends = |p: &Plan| -> Vec<(Vec2, Vec2)> {
-        let mut v: Vec<(Vec2, Vec2)> = p.walls.iter().filter_map(|i| walls.get(*i)).map(|w| (w.c.at(w.solid[0]), w.c.at(w.solid[1]))).collect();
-        v.sort_by(|a, b| b.0.dist(b.1).total_cmp(&a.0.dist(a.1)));
-        v.truncate(60);
-        v
-    };
-    let a = ends(&base);
-    for p in plans.iter_mut().filter(|p| p.level.is_some_and(|l| l > 0)) {
-        let b = ends(p);
-        // Shifts that lay a wall of one plan over a parallel one of the other, by direction.
-        let vote = |axis: Vec2| -> Vec<f64> {
-            let mut bins: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-            for (p0, p1) in &a {
-                for (q0, q1) in &b {
-                    let (u, v) = (*p1 - *p0, *q1 - *q0);
-                    if u.normalized().dot(axis).abs() < 0.02 && v.normalized().dot(axis).abs() < 0.02 {
-                        let s = (p0.mid(*p1) - q0.mid(*q1)).dot(axis);
-                        let e = bins.entry((s / 0.02).round() as i64).or_default();
-                        let w = u.len().min(v.len());
-                        *e = (e.0 + w, e.1 + w * s);
-                    }
-                }
+fn room_name(labels: &[Label], r: usize) -> String {
+    labels.get(r).map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", r + 1))
+}
+
+/// Put the stairs on their storeys and say what they leave open in the floors over them.
+fn place_stairs(stairs: &[site::Stair], stack: &Stack, plan_of: &dyn Fn(Vec2) -> Option<usize>, made: &mut Vec<Made>) -> Holes {
+    let (plans, b) = (stack.plans, stack.b);
+    let mut holes = Holes::new();
+    let mut all: Vec<(usize, usize, Vec<Vec2>)> = Vec::new();
+    for (i, s) in stairs.iter().enumerate() {
+        let Some((p, plan)) = plan_of(s.at).and_then(|p| Some((p, plans.get(p)?))) else { continue };
+        let hole: Vec<Vec2> = s.hole.iter().map(|p| *p + plan.moved).collect();
+        all.extend(b.levels_of(Some(p)).iter().map(|l| (i, *l, hole.clone())));
+    }
+    for (i, level, hole) in &all {
+        let Some(s) = stairs.get(*i) else { continue };
+        if s.within {
+            // From one part up to another it goes through the floor of the higher one, and needs
+            // room over the head under the storey above.
+            let middle = Bounds2::from_points(hole.iter().copied()).center();
+            if stack.floor_at(*level, middle).is_some_and(|z| z > s.from + 0.05) {
+                holes.entry(level.checked_sub(1)).or_default().push(hole.clone());
             }
-            let mut l: Vec<(f64, f64)> = bins.into_values().map(|(w, s)| (w, s / w.max(1e-9))).collect();
-            l.sort_by(|a, b| b.0.total_cmp(&a.0));
-            l.into_iter().take(10).map(|x| x.1).collect()
+            let over = stack.floor_at(level + 1, middle).zip(b.level(*level)).map(|(z, l)| l.rise + z - stack.slab);
+            if over.is_some_and(|z| z < s.top + HEADROOM) {
+                holes.entry(Some(*level)).or_default().push(hole.clone());
+            }
+            made.extend(s.made.iter().cloned().map(|m| m.only(*level)));
+            continue;
+        }
+        let last = level + 1 == b.levels.len();
+        // The plan of the last storey shows the stairs that arrive there, not new ones; so does
+        // any other one where they only go down.
+        let middle = Bounds2::from_points(hole.iter().copied()).center();
+        let below = |(k, l, h): &(usize, usize, Vec<Vec2>)| {
+            l + 1 == *level && point_in_polygon(h, middle) && stairs.get(*k).is_some_and(|s| !s.within && !s.down)
         };
-        let (mut xs, mut ys) = (vote(Vec2::X), vote(Vec2::Y));
-        let (m, n) = (base.bounds, p.bounds);
-        xs.extend([m.min.x - n.min.x, m.max.x - n.max.x]);
-        ys.extend([m.min.y - n.min.y, m.max.y - n.max.y]);
-        let mut best = (f64::MIN, m.min - n.min);
-        for x in &xs {
-            for y in &ys {
-                let t = Vec2::new(*x, *y);
-                if !work.take((a.len() * b.len()) as u64 / 4 + 1) {
-                    break;
-                }
-                let mut v = 0.0;
-                for (q0, q1) in &b {
-                    let (q0, q1) = (*q0 + t, *q1 + t);
-                    let d = (q1 - q0).normalized();
-                    let l = q0.dist(q1);
-                    for (p0, p1) in &a {
-                        if d.cross(*p0 - q0).abs() < 0.03 && d.cross(*p1 - q0).abs() < 0.03 {
-                            let (s, e) = ((*p0 - q0).dot(d), (*p1 - q0).dot(d));
-                            v += (s.max(e).min(l) - s.min(e).max(0.0)).max(0.0);
-                        }
-                    }
-                }
-                // With equal support, the nearer to lying over each other.
-                let far = (n.center() + t).dist(m.center());
-                let v = v - 0.2 * far;
-                if v > best.0 + 1e-9 {
-                    best = (v, t);
-                }
-            }
+        let arrives = *level > 0 && (last || s.down) && all.iter().any(below);
+        if arrives {
+            continue;
         }
-        p.moved = best.1;
+        let under = level
+            .checked_sub(1)
+            .filter(|u| s.down && b.level(*u).is_some_and(|l| l.plan.is_some() && l.plan != b.level(*level).and_then(|l| l.plan)));
+        if let Some(u) = under {
+            // Only the plan of the storey it arrives at shows it.
+            let by = |l: usize| b.level(l).and_then(|l| plans.get(l.plan?)).map(|p| p.moved).unwrap_or_default();
+            let v = by(*level) - by(u);
+            holes.entry(Some(u)).or_default().push(hole.clone());
+            made.extend(s.made.iter().cloned().map(|m| m.moved(v, 0.0).only(u)));
+            continue;
+        }
+        holes.entry(Some(*level)).or_default().push(hole.clone());
+        made.extend(s.made.iter().cloned().map(|m| m.only(*level)));
     }
+    holes
 }
 
-/// Kinds and heights of the openings. Returns how many heights are defaults.
+/// The upright shafts, and which rooms are open to the storey over them and under them. What a
+/// shaft takes out of a floor is added to `holes`.
+fn shafts(stack: &Stack, labels: &[Label], signs: &[Vec<u32>], sheet: &Sheet, holes: &mut Holes) -> (Vec<Shaft>, BTreeSet<(usize, usize, bool)>) {
+    let mut out: Vec<Shaft> = Vec::new();
+    let mut through = BTreeSet::new();
+    let mut all: Vec<(usize, usize, Vec<Vec2>)> = Vec::new();
+    for (level, l) in stack.b.levels.iter().enumerate() {
+        let Some((p, plan)) = l.plan.and_then(|p| Some((p, stack.plans.get(p)?))) else { continue };
+        for r in stack.rooms_of(p).filter(|r| labels.get(*r).is_some_and(|l| words::is_shaft(&l.name))) {
+            let Some(f) = stack.rooms.faces.get(r).filter(|f| f.area < 40.0 && all.len() < 2_000) else { continue };
+            let own: Vec<Vec2> = f.clear.iter().map(|p| *p + plan.moved).collect();
+            let b = Bounds2::from_points(own.iter().copied());
+            out.push(Shaft {
+                name: room_name(labels, r),
+                level,
+                min: sheet.out(b.min),
+                max: sheet.out(b.max),
+                sources: sheet.handles(signs.get(r).map(Vec::as_slice).unwrap_or_default()),
+            });
+            all.push((level, r, own));
+        }
+    }
+    for (level, r, own) in &all {
+        let middle = Bounds2::from_points(own.iter().copied()).center();
+        let next = all.iter().find(|(l, _, q)| *l == level + 1 && point_in_polygon(q, middle));
+        if let Some((_, over, q)) = next {
+            through.insert((*level, *r, true));
+            through.insert((level + 1, *over, false));
+            // The narrower of the two is open.
+            holes.entry(Some(*level)).or_default().push(if poly::area(own) <= poly::area(q) { own.clone() } else { q.clone() });
+        }
+    }
+    (out, through)
+}
+
+/// Kinds and heights of the openings: the walls with them, and how many heights are defaults.
+#[allow(clippy::too_many_arguments)]
 fn settle_openings(
     s: &Sheet,
-    walls: &mut [Wall],
+    walls: &[Wall],
     rooms: &Rooms,
     kinds: &[Option<RoomKind>],
     items: &[Item],
     regions: &[site::Region],
+    high: &[(f64, f64)],
     o: &PlanOptions,
-) -> usize {
+) -> (Vec<Wall>, usize) {
+    let mut walls = walls.to_vec();
     let schedule = Schedule::read(s);
     let mut defaults = 0;
     for (i, w) in walls.iter_mut().enumerate() {
@@ -888,12 +976,13 @@ fn settle_openings(
                 a.worktop = items.iter().any(|i| i.id == "cabinet.base" && (on(under(0.0), i) || on(under(1.0), i) && on(under(-1.0), i)));
                 a.blocked = a.worktop || [-1.0, 0.0, 1.0].iter().filter(|k| items.iter().any(|i| on(under(**k), i))).count() >= 2;
             }
-            if openings::settle(x, &a, &o.openings, &schedule, o.wall_height) && x.kind != OpeningKind::Hole {
+            let ceiling = [l, r].iter().flatten().filter_map(|r| high.get(*r)).map(|h| h.1).reduce(f64::max).unwrap_or(o.wall_height);
+            if openings::settle(x, &a, &o.openings, &schedule, ceiling) && x.kind != OpeningKind::Hole {
                 defaults += 1;
             }
         }
     }
-    defaults
+    (walls, defaults)
 }
 
 /// A slab to make: the floor of a storey, or a flat roof.
@@ -909,36 +998,43 @@ struct Slab {
     rim: Option<Rim>,
 }
 
-/// The slabs of all storeys, and which walls run up past them.
-fn slabs(plans: &[Plan], rooms: &Rooms, walls: &[Wall], paths: &[(usize, walls::Path)], o: &PlanOptions) -> Vec<Slab> {
-    let mut by_level: BTreeMap<usize, (Vec2, Vec<&Vec<Vec2>>)> = BTreeMap::new();
-    for p in plans {
-        let Some(l) = p.level else { continue };
-        let mine = rooms.outlines.iter().filter(|q| plan_near(plans, q).is_some_and(|k| std::ptr::eq(k, p))).collect();
-        by_level.insert(l, (p.moved, mine));
-    }
-    let rim = |level: usize, outline: &[Vec2]| {
-        let mine: Vec<&walls::Path> = paths.iter().filter(|p| p.0 == level).map(|p| &p.1).collect();
+/// The slabs of all storeys that are level, and which walls run up past them.
+fn slabs(k: &Stack, paths: &[(usize, walls::Path)], o: &PlanOptions) -> Vec<Slab> {
+    let (rooms, walls, n) = (k.rooms, k.walls, k.b.levels.len());
+    let of = |level: usize| -> Option<(usize, Vec2, Vec<&Vec<Vec2>>)> {
+        let plan = k.plan(level)?;
+        let mine = rooms.outlines.iter().filter(|q| plan_near(k.plans, q) == Some(plan)).collect();
+        Some((plan, k.plans.get(plan)?.moved, mine))
+    };
+    let rim = |plan: usize, outline: &[Vec2]| {
+        let mine: Vec<&walls::Path> = paths.iter().filter(|p| p.0 == plan).map(|p| &p.1).collect();
         Rim::new(outline, walls, &mine).filter(|r| r.inset(outline, 1.0, 0.0).is_some())
     };
     let mut out = Vec::new();
-    let last = by_level.keys().next_back().copied();
-    for (l, (moved, outlines)) in &by_level {
-        let below = l.checked_sub(1).and_then(|b| by_level.get(&b).map(|x| (b, x)));
-        for q in outlines.iter().filter(|_| o.floors) {
-            // The floor between two storeys covers the larger of them.
-            let wide = below.and_then(|(_, (m, list))| Some((m, list.iter().max_by(|a, b| poly::area(a).total_cmp(&poly::area(b)))?)));
-            let lower = wide.map(|(m, q)| q.iter().map(|p| *p + *m - *moved).collect::<Vec<_>>()).filter(|w| poly::area(w) > poly::area(q));
-            let outer = lower.unwrap_or_else(|| (*q).clone());
-            let rim = below.and_then(|(b, (m, _))| rim(b, &outer.iter().map(|p| *p + *moved - *m).collect::<Vec<_>>()));
-            out.push(Slab { level: *l, roof: false, outer, moved: *moved, under: below.map(|b| b.0), rise: o.slab_thickness, rim });
+    for l in 0..n {
+        let Some((plan, moved, outlines)) = of(l) else { continue };
+        if o.floors && !k.stepped(l) {
+            let below = l.checked_sub(1).and_then(of);
+            // The floor between two storeys covers both of them.
+            let all: Vec<Vec<Vec2>> = match &below {
+                Some((_, m, list)) => {
+                    let lower = list.iter().map(|q| q.iter().map(|p| *p + *m - moved).collect::<Vec<_>>());
+                    steps::joined(outlines.iter().map(|q| (*q).clone()).chain(lower).collect())
+                }
+                None => outlines.iter().map(|q| (*q).clone()).collect(),
+            };
+            for outer in all {
+                let rim = below.as_ref().and_then(|(b, m, _)| rim(*b, &outer.iter().map(|p| *p + moved - *m).collect::<Vec<_>>()));
+                out.push(Slab { level: l, roof: false, outer, moved, under: below.as_ref().map(|_| l - 1), rise: o.slab_thickness, rim });
+            }
         }
         if let RoofChoice::Flat { parapet } = o.roof
-            && Some(*l) == last
+            && l + 1 == n
+            && !k.stepped(n)
         {
             for q in outlines {
                 let rise = o.slab_thickness + if parapet > LEAST_PARAPET { parapet } else { 0.0 };
-                out.push(Slab { level: *l, roof: true, outer: (*q).clone(), moved: *moved, under: Some(*l), rise, rim: rim(*l, q) });
+                out.push(Slab { level: l, roof: true, outer: q.clone(), moved, under: Some(l), rise, rim: rim(plan, q) });
             }
         }
     }
@@ -948,91 +1044,122 @@ fn slabs(plans: &[Plan], rooms: &Rooms, walls: &[Wall], paths: &[(usize, walls::
 /// Floors, ceilings and the roof.
 #[allow(clippy::too_many_arguments)]
 fn shell(
-    plans: &[Plan],
-    rooms: &Rooms,
+    k: &Stack,
     kinds: &[Option<RoomKind>],
     labels: &[Label],
     signs: &[Vec<u32>],
     slabs: &[Slab],
-    holes: &BTreeMap<usize, Vec<Vec<Vec2>>>,
+    holes: &Holes,
+    through: &BTreeSet<(usize, usize, bool)>,
     o: &PlanOptions,
     made: &mut Vec<Made>,
     report: &mut PlanReport,
 ) {
-    // Holes for stairs, in the coordinates of a plan, when they lie inside an outline.
-    let cut = |level: Option<usize>, moved: Vec2, outer: &[Vec2]| -> Vec<Vec<Vec2>> {
-        level
-            .and_then(|l| holes.get(&l))
+    let (plans, rooms, n) = (k.plans, k.rooms, k.b.levels.len());
+    // What is open over a level, in the coordinates of a plan.
+    let open = |level: Option<usize>, moved: Vec2| -> Vec<Vec<Vec2>> {
+        holes.get(&level).into_iter().flatten().map(|h| h.iter().map(|p| *p - moved).collect::<Vec<_>>()).collect()
+    };
+    let floor_slab = |level: usize, moved: Vec2, outer: &[Vec2], lift: f64| -> Vec<Made> {
+        let t = o.slab_thickness - FINISH.min(o.slab_thickness / 2.0);
+        steps::opened(outer, &open(level.checked_sub(1), moved))
             .into_iter()
-            .flatten()
-            .map(|h| h.iter().map(|p| *p - moved).collect::<Vec<_>>())
-            .filter(|h| h.iter().all(|p| point_in_polygon(outer, *p)))
+            .filter_map(|(q, h)| emit::plate("Floor slab", Category3d::Structure, &q, &h, lift - FINISH, t, "floors"))
+            .map(|m| m.of(&o.materials.slab).only(level))
             .collect()
     };
     for s in slabs {
         if s.roof {
-            flat_roof(s, o, made);
+            flat_roof(s, k.clear(s.level), o, made);
             continue;
         }
         let inner = s.rim.as_ref().and_then(|r| r.inset(&s.outer, 1.0, 0.0));
-        let outer = inner.as_deref().unwrap_or(&s.outer);
-        let slab = emit::plate(
-            "Floor slab",
-            Category3d::Structure,
-            outer,
-            &cut(s.level.checked_sub(1), s.moved, outer),
-            -FINISH,
-            o.slab_thickness - FINISH.min(o.slab_thickness / 2.0),
-            "floors",
-        );
-        made.extend(slab.map(|m| m.of(&o.materials.slab).on(Some(s.level))));
+        made.extend(floor_slab(s.level, s.moved, inner.as_deref().unwrap_or(&s.outer), 0.0));
     }
-    let last = plans.iter().filter_map(|p| p.level).max();
-    if let Some(l) = last {
-        for q in rooms.outlines.iter().filter(|q| plan_near(plans, q).is_some_and(|p| p.level == last)) {
-            pitched_roof(q, l, o, made, report);
+    // Storeys with several floor levels.
+    for j in (0..n).filter(|j| o.floors && k.stepped(*j)) {
+        let moved = k.plan(j).and_then(|p| plans.get(p)).map(|p| p.moved).unwrap_or_default();
+        for p in k.pieces(j) {
+            made.extend(floor_slab(j, moved, &p.outline, p.lift));
         }
+    }
+    let Some(last) = n.checked_sub(1) else { return };
+    if k.stepped(n) && k.parapet.is_some() {
+        for p in k.pieces(n) {
+            stepped_roof(&p, last, k.clear(last), o, made);
+        }
+    }
+    let top = k.plan(last);
+    let highest = top.into_iter().flat_map(|p| k.rooms_of(p)).filter_map(|r| k.b.lift.get(r)).fold(0.0, |a: f64, b| a.max(*b));
+    for q in rooms.outlines.iter().filter(|q| top.is_some() && plan_near(plans, q) == top) {
+        pitched_roof(q, last, k.clear(last) + highest, o, made, report);
     }
     for (i, f) in rooms.faces.iter().enumerate() {
-        let Some(p) = plan_near(plans, &f.clear) else { continue };
-        let Some(l) = p.level else { continue };
+        let Some(plan) = k.of_room.get(i).copied().flatten() else { continue };
+        let Some(p) = plans.get(plan) else { continue };
         let kind = kinds.get(i).copied().flatten().unwrap_or_default();
         let own = labels.get(i).map(|l| l.name.clone()).unwrap_or_default();
-        let name = if own.is_empty() { format!("Room {}", i + 1) } else { own.clone() };
+        let name = room_name(labels, i);
         let src = signs.get(i).map(Vec::as_slice).unwrap_or_default();
+        let lift = k.b.lift.get(i).copied().unwrap_or(0.0);
         let m = &o.materials;
-        if o.floors {
-            let finish = m.floors.get(&kind).or_else(|| m.floors.get(&RoomKind::Other)).cloned().unwrap_or_default();
-            let floor =
-                emit::plate(&format!("Floor {name}"), Category3d::Floor, &f.axis, &cut(l.checked_sub(1), p.moved, &f.axis), 0.0, FINISH, "floors");
-            made.extend(floor.map(|m| {
-                m.of(&finish)
-                    .on(Some(l))
-                    .note("room", name.clone())
-                    .note("area", format!("{:.2} m2", f.area))
-                    .from(src)
-                    .called(format!("Floor {own}"))
-            }));
-        }
-        if o.ceilings && !kind.outdoors() {
-            let mut open = f.holes.clone();
-            open.extend(cut(Some(l).filter(|l| Some(*l) != last), p.moved, &f.clear));
-            let ceiling = emit::plate(&format!("Ceiling {name}"), Category3d::Ceiling, &f.clear, &open, o.wall_height, CEILING, "ceilings");
-            made.extend(ceiling.map(|x| x.of(&m.ceiling).on(Some(l)).note("room", name.clone()).from(src).called(format!("Ceiling {own}"))));
+        for l in k.b.levels_of(Some(plan)).iter().copied() {
+            if o.floors && !through.contains(&(l, i, false)) {
+                let finish = m.floors.get(&kind).or_else(|| m.floors.get(&RoomKind::Other)).cloned().unwrap_or_default();
+                let inner = if k.stepped(l) { k.finish(i) } else { None };
+                for (q, h) in steps::opened(inner.as_deref().unwrap_or(&f.axis), &open(l.checked_sub(1), p.moved)) {
+                    let floor = emit::plate(&format!("Floor {name}"), Category3d::Floor, &q, &h, lift, FINISH, "floors");
+                    made.extend(floor.map(|m| {
+                        m.of(&finish)
+                            .only(l)
+                            .note("room", name.clone())
+                            .note("area", format!("{:.2} m2", f.area))
+                            .from(src)
+                            .called(format!("Floor {own}"))
+                    }));
+                }
+            }
+            if o.ceilings && !kind.outdoors() && !through.contains(&(l, i, true)) {
+                for (q, mut h) in steps::opened(&f.clear, &if l == last { Vec::new() } else { open(Some(l), p.moved) }) {
+                    h.splice(0..0, f.holes.iter().filter(|x| x.iter().all(|v| point_in_polygon(&q, *v))).cloned());
+                    let ceiling = emit::plate(&format!("Ceiling {name}"), Category3d::Ceiling, &q, &h, k.ceiling(l, i), CEILING, "ceilings");
+                    made.extend(ceiling.map(|x| x.of(&m.ceiling).only(l).note("room", name.clone()).from(src).called(format!("Ceiling {own}"))));
+                }
+            }
         }
     }
 }
 
 /// The plan an outline belongs to.
-fn plan_near<'a>(plans: &'a [Plan], q: &[Vec2]) -> Option<&'a Plan> {
+pub(super) fn plan_near(plans: &[Plan], q: &[Vec2]) -> Option<usize> {
     let c = Bounds2::from_points(q.iter().copied()).center();
-    plans.iter().min_by(|a, b| outside_by(&a.bounds, c).total_cmp(&outside_by(&b.bounds, c)))
+    plans.iter().enumerate().min_by(|a, b| outside_by(&a.1.bounds, c).total_cmp(&outside_by(&b.1.bounds, c))).map(|p| p.0)
+}
+
+/// A flat roof over rooms of one level where the storey has several: the slab between the walls,
+/// and what covers those that stand over it.
+fn stepped_roof(p: &steps::Piece, level: usize, clear: f64, o: &PlanOptions, made: &mut Vec<Made>) {
+    let (h, t) = (p.lift + clear, o.slab_thickness);
+    made.extend(emit::plate("Roof slab", Category3d::Roof, &p.outline, &[], h + t, t, "roof parts").map(|m| m.of(&o.materials.roof).only(level)));
+    let RoofChoice::Flat { parapet } = o.roof else { return };
+    if parapet <= LEAST_PARAPET {
+        return;
+    }
+    for (a, b, wide) in p.open.iter().filter(|x| x.2 > 0.0 && x.0.dist(x.1) > 0.05) {
+        // To the outer side of the wall across at both ends.
+        let u = (*b - *a).normalized() * (wide / 2.0 + COPING.0);
+        let (a, b) = (*a - u, *b + u);
+        let path = vec![PolyVertex::new(Vec2::ZERO), PolyVertex::new(b - a)];
+        let shape =
+            Shape3d::Wall { path, closed: false, thickness: wide + 2.0 * COPING.0, height: COPING.1, side: Default::default(), openings: Vec::new() };
+        made.push(Made::new("Coping", Category3d::Roof, shape, a.to3(h + t + parapet), "roof parts").of(COPING.2).only(level));
+    }
 }
 
 /// A slab between the outer walls, which run up around it, with a coping on them.
-fn flat_roof(s: &Slab, o: &PlanOptions, made: &mut Vec<Made>) {
-    let (h, t) = (o.wall_height, o.slab_thickness);
-    let on = |m: Made, material: &str| m.of(material).on(Some(s.level));
+fn flat_roof(s: &Slab, h: f64, o: &PlanOptions, made: &mut Vec<Made>) {
+    let t = o.slab_thickness;
+    let on = |m: Made, material: &str| m.of(material).only(s.level);
     let slab = |q: &[Vec2]| emit::plate("Roof slab", Category3d::Roof, q, &[], h + t, t, "roof parts").map(|m| on(m, &o.materials.roof));
     let ring = |name: &str, line: &[Vec2], thickness: f64, from: f64, height: f64| {
         let first = line.first().copied().filter(|_| line.len() > 2)?;
@@ -1066,9 +1193,8 @@ fn flat_roof(s: &Slab, o: &PlanOptions, made: &mut Vec<Made>) {
     }
 }
 
-fn pitched_roof(q: &[Vec2], level: usize, o: &PlanOptions, made: &mut Vec<Made>, report: &mut PlanReport) {
-    let h = o.wall_height;
-    let on = |m: Made| m.of(&o.materials.pitched_roof).on(Some(level));
+fn pitched_roof(q: &[Vec2], level: usize, h: f64, o: &PlanOptions, made: &mut Vec<Made>, report: &mut PlanReport) {
+    let on = |m: Made| m.of(&o.materials.pitched_roof).only(level);
     let (angle, overhang, kind) = match o.roof {
         RoofChoice::None | RoofChoice::Flat { .. } => return,
         RoofChoice::Gable { angle, overhang } => (angle, overhang, RoofKind::Gable),
@@ -1111,7 +1237,7 @@ fn pitched_roof(q: &[Vec2], level: usize, o: &PlanOptions, made: &mut Vec<Made>,
                     let mut m =
                         Made::new("Gable wall", Category3d::Wall, Shape3d::Extrude { profile, height: wall, taper: 0.0 }, Vec3::ZERO, "roof parts");
                     m.place = Place::Look { at: corner.to3(h), to: out.to3(0.0) };
-                    let m = m.of(&o.materials.wall).on(Some(level));
+                    let m = m.of(&o.materials.wall).only(level);
                     made.push(m);
                 }
             }
@@ -1132,6 +1258,7 @@ fn lamps(
     things: &mut furnish::Furnished,
     plans: &[Plan],
     plan_of: &dyn Fn(Vec2) -> Option<usize>,
+    high: &dyn Fn(Vec2) -> f64,
     o: &PlanOptions,
     inside: &dyn Fn(Vec2) -> bool,
     report: &mut PlanReport,
@@ -1139,7 +1266,7 @@ fn lamps(
     if !o.lamps {
         return;
     }
-    let drawn = lights::drawn(s, &things.lamps, o.wall_height - CEILING, inside);
+    let drawn = lights::drawn(s, &things.lamps, &|p| high(p) - CEILING, inside);
     let mut dark = 0;
     let mut more = Vec::new();
     for (i, f) in rooms.faces.iter().enumerate() {
@@ -1150,7 +1277,7 @@ fn lamps(
         }
         dark += 1;
         let src = signs.get(i).cloned().unwrap_or_default();
-        more.extend(lights::layout(f, kind, &things.items, o.wall_height - CEILING).into_iter().map(|l| Item { src: src.clone(), ..l }));
+        more.extend(lights::layout(f, kind, &things.items, high(f.at) - CEILING).into_iter().map(|l| Item { src: src.clone(), ..l }));
     }
     if dark > 0 {
         report
@@ -1163,10 +1290,20 @@ fn lamps(
 }
 
 /// The views of the outside and one of each main room.
-fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], signs: &[Vec<u32>], made: &mut Vec<Made>, plan_of: &dyn Fn(Vec2) -> Option<usize>) {
-    let ground = ground_storey(plans);
-    if plans.iter().any(|p| p.level == Some(ground)) {
-        made.extend(views::exterior(g, site::GROUND));
+#[allow(clippy::too_many_arguments)]
+fn cameras(
+    plans: &[Plan],
+    b: &Building,
+    high: &[(f64, f64)],
+    g: &views::Ground,
+    labels: &[Label],
+    signs: &[Vec<u32>],
+    made: &mut Vec<Made>,
+    plan_of: &dyn Fn(Vec2) -> Option<usize>,
+) {
+    if let Some(ground) = b.level(b.ground).and_then(|l| plans.get(l.plan?)) {
+        // (They stand outside, on no storey, but where that storey is in the building.)
+        made.extend(views::exterior(g, site::GROUND).into_iter().map(|m| m.moved(ground.moved, 0.0)));
     }
     let mut left = 60;
     for (i, f) in g.rooms.faces.iter().enumerate() {
@@ -1184,24 +1321,11 @@ fn cameras(plans: &[Plan], g: &views::Ground, labels: &[Label], signs: &[Vec<u32
         let own = labels.get(i).map(|l| l.name.clone()).unwrap_or_default();
         let name = if own.is_empty() { format!("Room {}", i + 1) } else { own.clone() };
         let src = signs.get(i).map(Vec::as_slice).unwrap_or_default();
-        made.extend(views::interior(g, i, &name).into_iter().map(|m| m.on(Some(level)).from(src).called(format!("Camera {own}"))));
+        let lift = high.get(i).map_or(0.0, |h| h.0);
+        made.extend(
+            views::interior(g, i, &name).into_iter().map(|m| m.only(level).moved(Vec2::ZERO, lift).from(src).called(format!("Camera {own}"))),
+        );
     }
-}
-
-fn levels(plans: &[Plan], o: &PlanOptions, s: &Sheet, n: usize, floor: impl Fn(usize) -> f64) -> Vec<Level3d> {
-    let ground = ground_storey(plans);
-    (0..n)
-        .map(|l| {
-            let title = plans.iter().find(|p| p.level == Some(l)).map(|p| p.title.clone()).unwrap_or_default();
-            let name = match title {
-                t if !t.is_empty() => t,
-                _ if l == ground => "Ground floor".into(),
-                _ if l < ground => format!("Basement {}", ground - l),
-                _ => format!("Level {}", l - ground + 1),
-            };
-            Level3d { name, elevation: s.length(floor(l)), height: s.length(o.wall_height + o.slab_thickness) }
-        })
-        .collect()
 }
 
 fn count(report: &mut PlanReport, m: &Made) {
@@ -1255,20 +1379,21 @@ fn say(
     left: &[furnish::Left],
     level_of: &dyn Fn(Vec2) -> Option<usize>,
     work: &Work,
-    storey: Option<f64>,
+    b: &Building,
     report: &mut PlanReport,
 ) {
-    for p in plans {
-        let n = rooms.faces.iter().filter(|f| plan_near(plans, &f.clear).is_some_and(|k| std::ptr::eq(k, p))).count();
-        let (a, b) = if p.bounds.is_empty() { (Vec2::ZERO, Vec2::ZERO) } else { (p.bounds.min, p.bounds.max) };
+    for (i, p) in plans.iter().enumerate() {
+        let n = rooms.faces.iter().filter(|f| plan_near(plans, &f.clear) == Some(i)).count();
+        let (lo, hi) = if p.bounds.is_empty() { (Vec2::ZERO, Vec2::ZERO) } else { (p.bounds.min, p.bounds.max) };
         report.plans.push(FoundPlan {
             title: p.title.clone(),
-            min: s.out(a),
-            max: s.out(b),
+            min: s.out(lo),
+            max: s.out(hi),
             level: p.level,
             moved: Vec2::new(s.length(p.moved.x), s.length(p.moved.y)),
             walls: p.walls.len(),
             rooms: n,
+            storey: b.of_storey(i),
         });
     }
     for (i, f) in rooms.faces.iter().enumerate() {
@@ -1298,12 +1423,16 @@ fn say(
             "No walls were found. Put the walls on a layer named WALL, or give their layer the wall role.".into()
         });
     } else {
-        let h = o.wall_height;
-        report.assumptions.push(match storey {
-            Some(r) => {
-                format!("Walls are {h:.2} m high: the plans give {r:.2} m from floor to floor, and the slab is {:.2} m thick.", o.slab_thickness)
-            }
-            None => format!("Walls are {h:.2} m high; the plan does not give their height."),
+        let t = o.slab_thickness;
+        let first = b.levels.first().map_or(o.wall_height + t, |l| l.rise);
+        let h = first - t;
+        report.assumptions.push(if b.levels.iter().any(|l| (l.rise - first).abs() > 0.004) {
+            let list: Vec<String> = b.levels.iter().take(12).map(|l| format!("{} {:.2} m", l.name, l.rise)).collect();
+            format!("From floor to floor: {}. The walls are as high as the slab of {t:.2} m leaves.", list.join(", "))
+        } else if b.marked {
+            format!("Walls are {h:.2} m high: the plans give {first:.2} m from floor to floor, and the slab is {t:.2} m thick.")
+        } else {
+            format!("Walls are {h:.2} m high; the plan does not give their height.")
         });
         if rooms.faces.is_empty() {
             report.warnings.push("The walls do not enclose any room: close the gaps between them that are not doors or windows.".into());
@@ -1327,7 +1456,7 @@ fn say(
                 .into(),
         );
     }
-    elevations(s, rooms, labels, level_of, report);
+    elevations(s, rooms, labels, &b.lift, level_of, report);
     let mut out: Vec<LeftOut> = Vec::new();
     let mut add = |src: u32, what: String, reason: String, suggestion: String| {
         let handle = s.handle(src);
@@ -1382,18 +1511,21 @@ fn say(
 }
 
 /// Levels written in the rooms of one storey that differ from each other.
-fn elevations(s: &Sheet, rooms: &Rooms, labels: &[Label], level_of: &dyn Fn(Vec2) -> Option<usize>, report: &mut PlanReport) {
+fn elevations(s: &Sheet, rooms: &Rooms, labels: &[Label], lift: &[f64], level_of: &dyn Fn(Vec2) -> Option<usize>, report: &mut PlanReport) {
     let mut storeys: BTreeMap<usize, Vec<(usize, f64)>> = BTreeMap::new();
-    for (r, v) in marked(s, rooms) {
+    for (r, v) in storeys::written(s, rooms).into_iter().filter_map(|(r, l)| Some((r, *l.first()?))) {
+        if lift.get(r).is_some_and(|l| *l != 0.0) {
+            continue;
+        }
         if let Some(l) = rooms.faces.get(r).and_then(|f| level_of(f.at)) {
             storeys.entry(l).or_default().push((r, v));
         }
     }
     for found in storeys.values() {
-        let Some(usual) = most_common(found.iter().map(|x| x.1)) else { continue };
+        let Some((usual, _)) = storeys::most_common(found.iter().map(|x| x.1)) else { continue };
         let mut other: BTreeSet<String> = BTreeSet::new();
         for (r, v) in found.iter().filter(|(_, v)| (v - usual).abs() > 0.04) {
-            let name = labels.get(*r).map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", r + 1));
+            let name = room_name(labels, *r);
             other.insert(format!("{name} at {v:+.2}"));
         }
         if !other.is_empty() {
@@ -1406,54 +1538,4 @@ fn elevations(s: &Sheet, rooms: &Rooms, labels: &[Label], level_of: &dyn Fn(Vec2
 /// A number with the words that go with it.
 fn many(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
-}
-
-/// Finished levels written in rooms, metres; one per room.
-fn marked(s: &Sheet, rooms: &Rooms) -> Vec<(usize, f64)> {
-    let mut found: BTreeMap<usize, f64> = BTreeMap::new();
-    // (Texts at pipes, ducts and footings give their own level.)
-    let of_rooms = |t: Tag| matches!(s.role(t), LayerRole::Annotation | LayerRole::Unknown | LayerRole::Wall | LayerRole::Site | LayerRole::Pattern);
-    for t in s.texts.iter().filter(|t| of_rooms(t.tag)) {
-        if let (Some(v), Some(r)) = (words::elevation_text(&t.value), rooms.at(t.p)) {
-            // Levels are written in metres in most countries, in the drawing's unit elsewhere.
-            let v = if v.abs() >= 30.0 { v * s.mpu } else { v };
-            if v.abs() < 200.0 {
-                found.entry(r).or_insert(v);
-            }
-        }
-    }
-    found.into_iter().collect()
-}
-
-/// The value most of them have, to the centimetre; the lowest of several.
-fn most_common(list: impl Iterator<Item = f64>) -> Option<f64> {
-    let mut n: BTreeMap<i64, usize> = BTreeMap::new();
-    for v in list {
-        *n.entry((v * 100.0).round() as i64).or_default() += 1;
-    }
-    n.iter().rev().max_by_key(|(_, c)| **c).map(|(v, _)| *v as f64 / 100.0)
-}
-
-/// Height from floor to floor, from the levels written on the plans of two storeys or more.
-fn storey_height(s: &Sheet, rooms: &Rooms, plans: &[Plan], report: &mut PlanReport) -> Option<f64> {
-    let marked = marked(s, rooms);
-    let mut floors: Vec<(usize, f64)> = Vec::new();
-    for p in plans {
-        let Some(level) = p.level else { continue };
-        let own = marked.iter().filter(|(r, _)| rooms.faces.get(*r).is_some_and(|f| p.bounds.contains(f.at))).map(|x| x.1);
-        floors.extend(most_common(own).map(|v| (level, v)));
-    }
-    floors.sort_by_key(|f| f.0);
-    let rises: Vec<f64> = floors
-        .windows(2)
-        .filter_map(|w| if let [a, b] = w { Some((b.1 - a.1) / (b.0.checked_sub(a.0).filter(|n| *n > 0)? as f64)) } else { None })
-        .collect();
-    let rise = most_common(rises.iter().copied())?;
-    if !(2.3..=8.0).contains(&rise) {
-        return None;
-    }
-    if rises.iter().any(|r| (r - rise).abs() > 0.05) {
-        report.warnings.push(format!("The levels on the plans give storeys of different heights; all were made {rise:.2} m from floor to floor."));
-    }
-    Some(rise)
 }

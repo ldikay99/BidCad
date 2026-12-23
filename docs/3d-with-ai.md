@@ -12,6 +12,8 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 |---|---|
 | `model_help` | The rules, fields, examples, JSON schema and component library, by topic |
 | `model_from_plan` | The 2D floor plan of the drawing becomes a model; with `update` the model follows what changed in the plan |
+| `model_storeys` | Which plan is which storey, how high each one is and why: list, answer the questions, change, repeat, align |
+| `model_check` | What is wrong with the building; `correct` runs the commands that correct it, `dismiss` keeps one with a reason |
 | `model_apply` | Makes or changes the building from one document; `dryRun` first |
 | `model_read` | The model as the same document, whole or in parts |
 | `model_list` | One line per 3D object, filtered and paged |
@@ -23,6 +25,66 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 The working loop: `model_help`, `model_apply` with `dryRun`, `model_apply`, `model_render`, correct
 what `problems` and `advice` name, `model_export`. A floor plan starts with `open` and
 `model_from_plan` instead. Drawing files are opened and saved with `open` and `save`.
+
+### A building of several floors
+
+`model_storeys` → answer its questions → `model_from_plan` → `model_check` → `correct` → `model_render`.
+What the plan does not say is asked before anything is made, and what was answered or set is kept in
+the drawing and never guessed again.
+
+This is a real run, with the lists of rooms and assumptions left out (`…`). The two plans of the
+sheet do not say how high the storeys are, and the storey above is put 0.60 m beside its place on
+purpose, to see the checks answer.
+
+```text
+> open {"path": "house.dxf"}
+
+> model_from_plan {}
+The plan does not say everything about its storeys, so nothing was built yet. [height:1] How high
+is "GROUND FLOOR" from floor to floor? Proposed: 2.95 m. Why it is asked: a usual height: the plans
+do not say it. Answer with `answers`, for example {"height:1": {"option": 0}}, or with the
+model3d.storeys commands; or say `accept: true` to take what is proposed.
+
+> model_storeys {"action": "accept", "answers": {"height:1": 3.2}}
+2 plans are storeys, from the bottom up: "GROUND FLOOR" at 0.00 m, 3.20 m high; "LEVEL 2" at 3.20 m,
+2.95 m high.
+- 1 GROUND FLOOR: floor 0 (the heights of the model count from the ground floor, 100 % sure),
+  height 3.2 (decided)
+- 2 LEVEL 2: floor 3.2 (3.20 m over the floor of "GROUND FLOOR", 100 % sure), height 2.95 (a usual
+  height: the plans do not say it, 65 % sure)
+
+> model_storeys {"action": "align", "storey": 2, "here": [20000, 0], "there": [600, 0]}
+…
+
+> model_from_plan {}
+The plan became 66 3D objects: 12 walls, 5 doors, 12 windows, 6 rooms. VIEW3D shows the model.
+2 findings to look at: model3d.check lists them.
+Findings (2):
+- [unsupported:131] error: The wall "Wall 8" of "LEVEL 2" has nothing under it: no floor, no wall
+  and no column. -> Look whether the storey is where it belongs, or give it a wall, a column or a
+  floor below.
+- [misaligned:2] warning: "LEVEL 2" does not line up with the storey below: 47 % of its walls stand
+  over walls, and it would be 100 % if it were 0.60 m to the left on the sheet. -> Move the storey
+  there, or dismiss this if it is meant to be so.
+    corrected by: model3d.storeys.align {"here":[20000.0,0.0],"storey":2,"there":[0.0,0.0]}
+…
+
+> model_check {"correct": "all"}
+Nothing was found. These checks look at the shape of the model. They do not replace the structural
+calculation of an engineer.
+Corrected (2):
+- [misaligned:2] model3d.storeys.align {"here":[20000.0,0.0],"storey":2,"there":[0.0,0.0]}
+- [outdated] model3d.update {}
+
+> model_check {}
+Nothing was found. These checks look at the shape of the model. They do not replace the structural
+calculation of an engineer.
+```
+
+Questions and findings are answers only: they are never in the drawing, in a plot, in a render or in
+an exported file. A finding that is meant to be so is dismissed with a reason
+(`{"dismiss": "misaligned:2", "reason": "the upper storey stands out over the garden"}`) and comes
+back when what it comes from changes.
 
 Every answer has a short readable text; the result is also in `structuredContent` (`model_help` and
 `model_render` answer with content only). A wrong
@@ -49,6 +111,11 @@ bidcad-cli 3d house.dxf --out house-3d.dxf --render house.png --view exterior --
 bidcad-cli 3d house-3d.dxf --preview
 bidcad-cli 3d house-3d.dxf --out house-3d.dxf
 
+# Several floors: what the plan says of them, answers to what it does not say, and the checks
+bidcad-cli 3d storeys flats.dxf
+bidcad-cli 3d flats.dxf --answers '{"repeat:2": 5}' --accept --out flats-3d.dxf
+bidcad-cli 3d check flats-3d.dxf --correct all --out flats-3d.dxf
+
 # A building document to a model, with a picture from every camera
 bidcad-cli 3d apply house.json --out house.dxf --render house.png --view all
 
@@ -62,7 +129,8 @@ bidcad-cli export3d house.dxf house.glb
 
 `bidcad-cli 3d --help` lists every option. Progress goes to standard error and the report
 (`--report text` or `json`) to standard output. Exit codes: 0 done, 1 failed, 2 wrong command
-line, 3 done but with problems, 4 Blender missing or failed.
+line, 3 done but with problems or with errors in the building, 4 Blender missing or failed, 5 the
+storeys have open questions and nothing was made (they are in the report, with their options).
 
 `--blender-render picture.png` runs an installed Blender (4.2 or newer) without a window and at
 low priority on the package's script; give its program with `--blender-path` or `BIDCAD_BLENDER`

@@ -124,26 +124,42 @@ impl Rim {
                 }
             }
         }
-        let first = p.verts.first().map_or(lo, |v| w.c.param(v.p));
-        let backwards = p.verts.last().is_some_and(|v| w.c.param(v.p) < first);
-        out.into_iter()
-            .filter(|(a, b, _)| b - a > 1e-6)
-            .map(|(a, b, up)| {
-                let (from, to) = if backwards { (b, a) } else { (a, b) };
-                let mut q = Path { verts: vec![PolyVertex::new(w.c.at(from)), PolyVertex::new(w.c.at(to))], opens: Vec::new(), ..p.clone() };
-                let before = (from - first).abs();
-                for o in &p.opens {
-                    let mid = (o.from + o.to) / 2.0 - before;
-                    if mid > 0.0 && mid < b - a {
-                        let mut o = *o;
-                        (o.from, o.to) = ((o.from - before).max(0.0), (o.to - before).min(b - a));
-                        q.opens.push(o);
-                    }
-                }
-                (q, up)
-            })
-            .collect()
+        let kept: Vec<(f64, f64, bool)> = out.into_iter().filter(|(a, b, _)| b - a > 1e-6).collect();
+        let ranges: Vec<(f64, f64)> = kept.iter().map(|x| (x.0, x.1)).collect();
+        divide(p, w, &ranges).into_iter().filter_map(|(k, q)| Some((q, kept.get(k)?.2))).collect()
     }
+
+    /// Whether a wall rises at a place along it.
+    pub fn rises(&self, wall: usize, s: f64) -> bool {
+        self.raised.get(&wall).is_some_and(|l| l.iter().any(|(a, b)| s > *a && s < *b))
+    }
+}
+
+/// The pieces of a straight path between places along its wall, each with its openings. The
+/// answer says which range each one is.
+pub(super) fn divide(p: &Path, w: &Wall, ranges: &[(f64, f64)]) -> Vec<(usize, Path)> {
+    let lo = w.solid[0].min(w.solid[1]);
+    let first = p.verts.first().map_or(lo, |v| w.c.param(v.p));
+    let backwards = p.verts.last().is_some_and(|v| w.c.param(v.p) < first);
+    ranges
+        .iter()
+        .enumerate()
+        .filter(|(_, (a, b))| b - a > 1e-6)
+        .map(|(k, (a, b))| {
+            let (from, to) = if backwards { (*b, *a) } else { (*a, *b) };
+            let mut q = Path { verts: vec![PolyVertex::new(w.c.at(from)), PolyVertex::new(w.c.at(to))], opens: Vec::new(), ..p.clone() };
+            let before = (from - first).abs();
+            for o in &p.opens {
+                let mid = (o.from + o.to) / 2.0 - before;
+                if mid > 0.0 && mid < b - a {
+                    let mut o = *o;
+                    (o.from, o.to) = ((o.from - before).max(0.0), (o.to - before).min(b - a));
+                    q.opens.push(o);
+                }
+            }
+            (k, q)
+        })
+        .collect()
 }
 
 /// The part of the edge `a`-`b` that lies on a face of the wall, along the wall's axis.
@@ -204,6 +220,11 @@ fn to_corners((mut a, mut b): (f64, f64), own: usize, w: &Wall, walls: &[Wall]) 
 /// A closed outline with each edge moved inwards by its own distance. `None` if nothing sensible
 /// is left.
 pub(super) fn inset(q: &[Vec2], by: &[f64]) -> Option<Vec<Vec2>> {
+    shift(q, by).filter(|out| poly::area(out) <= poly::area(q) * (1.0 + 1e-9))
+}
+
+/// [`inset`] whose edges may also move outwards.
+pub(super) fn shift(q: &[Vec2], by: &[f64]) -> Option<Vec<Vec2>> {
     let sign = if shoelace(q) > 0.0 { 1.0 } else { -1.0 };
     // Edges without a length have no direction.
     let sides: Vec<(Vec2, Vec2, f64)> =
@@ -224,7 +245,7 @@ pub(super) fn inset(q: &[Vec2], by: &[f64]) -> Option<Vec<Vec2>> {
         }
     }
     let kept = shoelace(&out) * sign;
-    (out.len() > 2 && out.iter().all(|p| p.is_finite()) && kept > 0.3 * poly::area(q) && kept <= poly::area(q) * (1.0 + 1e-9)).then_some(out)
+    (out.len() > 2 && out.iter().all(|p| p.is_finite()) && kept > 0.3 * poly::area(q)).then_some(out)
 }
 
 #[cfg(test)]

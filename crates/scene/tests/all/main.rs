@@ -9,4 +9,7 @@ mod drawing2d_lines;
 mod drawing2d_plan;
 mod ground;
 mod help;
+#[path = "../houses.rs"]
+mod houses;
 mod plan;
+mod storeys;

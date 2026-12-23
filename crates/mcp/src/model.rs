@@ -14,11 +14,15 @@ const MAX_TEXT: usize = 120_000;
 const MAX_ROWS: usize = 500;
 /// Most lines of problems or advice in the readable answer.
 const MAX_LINES: usize = 40;
+/// Most corrections of one call.
+const MAX_CORRECTIONS: usize = 200;
 /// Most bytes of files returned inside an answer instead of saved to a path.
 const MAX_INLINE_BYTES: u64 = 4 << 20;
 /// Largest side and most pixels of a picture returned to the caller.
 const IMAGE_SIDE: u64 = 2048;
 const IMAGE_PIXELS: u64 = 2048 * 1152;
+
+const STOREY_ACTIONS: [&str; 9] = ["list", "propose", "accept", "set", "add", "remove", "reorder", "repeat", "align"];
 
 const HELP_TOPICS: [&str; 14] = [
     "overview",
@@ -62,6 +66,11 @@ pub fn definitions() -> Vec<Value> {
     let point = json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 3});
     let flag = |about: &str| json!({"type": "boolean", "description": about});
     let length = |about: &str| json!({"type": ["number", "string"], "description": about});
+    let storey = |about: &str| json!({"type": ["integer", "string"], "description": about});
+    let answers = json!({
+        "type": "object",
+        "description": "Answers to the questions about the storeys, by their id: the `answer` of one of the options, a value of your own, or {\"option\": n}. Such as {\"height:1\": 3.2, \"used:3\": false}."
+    });
     vec![
         tool(
             "model_help",
@@ -90,9 +99,11 @@ pub fn definitions() -> Vec<Value> {
             "Turn the 2D floor plan of the drawing (open it with `open`) into walls, doors, windows, floors, a roof and furniture, \
              in one undo step. The plan stays. After the plan changed, send update: true: only what differs in the plan is \
              changed in the model, and what was changed, added or erased by hand stays; read `changes` and `conflicts`. Without \
-             it, running again replaces what it made before, unless keep is true. Read \
-             `warnings`, `doubtful` and `leftOut`, then look with model_render and correct with model_apply. \
-             Examples: {\"preview\": true}; {\"roof\": \"gable\", \"wallHeight\": 2.7}; {\"update\": true}.",
+             it, running again replaces what it made before, unless keep is true. For a building of several floors read the \
+             storeys with model_storeys first: with open questions nothing is made until they get `answers` or `accept`. Read \
+             `findings` (model_check corrects them), `warnings`, `doubtful` and `leftOut`, then look with model_render and \
+             correct with model_apply. Examples: {\"preview\": true}; {\"roof\": \"gable\", \"wallHeight\": 2.7}; \
+             {\"answers\": {\"height:1\": 3.2}, \"accept\": true}; {\"update\": true}.",
             object(
                 json!({
                     "preview": flag("Only report what would be made."),
@@ -100,6 +111,8 @@ pub fn definitions() -> Vec<Value> {
                     "update": flag("Carry the changes of the plan over to the model that was made from it, with the settings it was made with."),
                     "restore": flag("With update: also bring back what was erased from the model by hand."),
                     "follow": flag("Keep the model up to date by itself from here on, whenever the plan changes."),
+                    "answers": answers,
+                    "accept": flag("Take what is proposed for the questions about the storeys that are not answered."),
                     "units": {"type": "string", "enum": ["m", "cm", "mm", "ft", "in", "drawing"], "description": "Unit of the lengths here; default m."},
                     "wallHeight": length("Height of the walls; default from the levels of the plan, else 2.7 m."),
                     "roof": {"type": ["string", "object", "boolean"], "description": "flat, gable, hip or none; or {kind, angle, overhang, parapet}. false: none."},
@@ -133,6 +146,75 @@ pub fn definitions() -> Vec<Value> {
             ),
             false,
             true,
+            true,
+        ),
+        tool(
+            "model_storeys",
+            "Storeys of the building",
+            "Which plan of the sheet is which storey, how high each one is and what stands over what. Every value says who stated it, how \
+             sure it is and why; what the plan does not say is a question with its options. A value that is set or accepted is \
+             never guessed again. Actions: list; propose (read the plans and keep their storeys; fresh forgets what was decided); accept \
+             (with answers, the proposed answer for the other questions); set; add; remove; reorder; repeat (one plan, N equal \
+             storeys); align (by a point of each plan, or match). After a change of a building that was made already, send \
+             model_from_plan with update. Examples: {}; {\"action\": \"accept\", \"answers\": {\"height:1\": 3.2}}; \
+             {\"action\": \"set\", \"storey\": \"GROUND FLOOR\", \"height\": 3.4}; {\"action\": \"repeat\", \"storey\": 2, \"times\": 5}; \
+             {\"action\": \"align\", \"storey\": 2, \"match\": true}; {\"action\": \"reorder\", \"storeys\": [2, 1, 3]}.",
+            object(
+                json!({
+                    "action": {"type": "string", "enum": STOREY_ACTIONS, "description": "Default list."},
+                    "units": {"type": "string", "enum": ["m", "cm", "mm", "ft", "in", "drawing"], "description": "Unit of floors and heights; default m."},
+                    "answers": answers,
+                    "accept": flag("propose: take what is proposed for the questions that are not answered."),
+                    "questions": {"type": "array", "items": {"type": "string"}, "description": "accept: only these questions."},
+                    "everything": flag("accept: all values stay as they are now, also those that were clear."),
+                    "fresh": flag("propose: forget what was decided."),
+                    "options": {"type": "object", "description": "propose: any option of model_from_plan about reading the plan, such as {\"plans\": [0, 2]}."},
+                    "storey": storey("The storey, by its number or its name."),
+                    "name": {"type": "string", "description": "set, add: what it is called."},
+                    "used": flag("set: whether the model has it."),
+                    "floor": length("set, add: level of its finished floor."),
+                    "height": length("set, add: from its floor to the next one."),
+                    "repeat": {"type": "integer", "minimum": 1, "maximum": 200, "description": "set, add: how many equal storeys its plan stands for."},
+                    "times": {"type": "integer", "minimum": 1, "maximum": 200, "description": "repeat: how many equal storeys its plan stands for."},
+                    "area": {"type": "array", "items": point, "minItems": 2, "maxItems": 2, "description": "set, add: two corners around its plan, in drawing units."},
+                    "align": {"type": "object", "description": "set: {here: [x, y], there: [x, y]}, a point of its plan and the point of the plan below it stands over."},
+                    "parts": {"type": "array", "items": {"type": "object"}, "description": "set: rooms with a floor level of their own: [{floor, rooms: [name or [x, y]]}]."},
+                    "reset": {"type": ["string", "array"], "description": "set: \"all\", or the values to read from the plan again."},
+                    "above": storey("add, reorder: put it over this storey."),
+                    "below": storey("add, reorder: put it under this storey."),
+                    "storeys": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "reorder: all of the model from the bottom up."},
+                    "ground": storey("reorder: the one on the ground."),
+                    "here": {"description": "align: a point of its plan.", "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 3},
+                    "there": {"description": "align: the same point in the plan of the storey below.", "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 3},
+                    "match": flag("align: lay the walls of both plans over each other.")
+                }),
+                &[],
+            ),
+            false,
+            false,
+            true,
+        ),
+        tool(
+            "model_check",
+            "Check the building",
+            "What is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end \
+             short or have no opening or headroom, floors and roofs with gaps or in each other, heights that contradict the levels on \
+             the plan, openings above their wall, two plans in one storey, shafts and pipes that end. Each finding has its place, a \
+             reason, and `command` when a command corrects it. correct runs those commands and looks again; dismiss keeps one from being \
+             told again, with a reason, until what it comes from changes. These checks do not replace the structural calculation of an \
+             engineer. Examples: {}; {\"correct\": \"all\"}; {\"correct\": [\"unsupported:2F\"]}; \
+             {\"dismiss\": \"unsupported:2F\", \"reason\": \"it hangs from the roof\"}; {\"restore\": \"all\"}.",
+            object(
+                json!({
+                    "correct": {"type": ["string", "array"], "items": {"type": "string"}, "description": "\"all\", or the ids of the findings to correct."},
+                    "dismiss": {"type": "string", "description": "Id of a finding."},
+                    "reason": {"type": "string", "description": "Why it is dismissed."},
+                    "restore": {"type": "string", "description": "Id of a dismissed finding, or \"all\"."}
+                }),
+                &[],
+            ),
+            false,
+            false,
             true,
         ),
         tool(
@@ -363,6 +445,8 @@ pub fn call(b: &mut dyn Backend, name: &str, args: &Value) -> Value {
     let r = match name {
         "model_help" => help(b, args),
         "model_from_plan" => from_plan(b, args),
+        "model_storeys" => storeys(b, args),
+        "model_check" => check(b, args),
         "model_apply" => apply(b, args),
         "model_read" => read(b, args),
         "model_list" => list(b, args),
@@ -528,6 +612,8 @@ fn from_plan(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
         text.push_str(&format!("\nFound: {}.", words(c)));
     }
     let sentence = |v: &Value| v.as_str().map_or_else(|| words(v), str::to_string);
+    section(&mut text, "Questions", items(&data, "questions"), question);
+    section(&mut text, "Findings", items(&data, "findings"), finding);
     section(&mut text, "Rooms", items(&data, "rooms"), sentence);
     section(&mut text, "Assumptions", items(&data, "assumptions"), sentence);
     section(&mut text, "Warnings", items(&data, "warnings"), sentence);
@@ -540,6 +626,155 @@ fn from_plan(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
     for key in ["rooms", "doubtful", "leftOut", "handles"] {
         trim_list(&mut data, key, MAX_ROWS);
     }
+    Ok(answer(text, data))
+}
+
+/// `model3d.storeys.set {"storey":1,"height":3.2}`: ready to send with `execute`.
+fn command(v: &Value) -> Option<String> {
+    let c = v.get("command").filter(|c| c.is_object())?;
+    let mut p = c.get("params").map(Value::to_string).unwrap_or_default();
+    if let Some((at, _)) = p.char_indices().nth(400) {
+        p.truncate(at);
+        p.push_str(" ... (whole in structuredContent)");
+    }
+    Some(format!("{} {p}", field(c, "id")))
+}
+
+/// A question about the storeys with its options.
+pub fn question(v: &Value) -> String {
+    let mut t = format!("[{}] {} Why it is asked: {}.", field(v, "id"), field(v, "text"), field(v, "why").trim_end_matches('.'));
+    for o in items(v, "options") {
+        let own = o.get("proposed").is_some_and(|p| *p == true);
+        let answer = o.get("answer").map(Value::to_string).unwrap_or_default();
+        t.push_str(&format!("\n    {}{}: {answer}", field(o, "text"), if own { " (proposed)" } else { "" }));
+    }
+    t
+}
+
+/// A finding of the checks with the command that corrects it.
+pub fn finding(v: &Value) -> String {
+    let mut t = format!("[{}] {}: {} -> {}", field(v, "id"), field(v, "severity"), field(v, "message"), field(v, "suggestion"));
+    if let Some(c) = command(v) {
+        t.push_str(&format!("\n    corrected by: {c}"));
+    }
+    t
+}
+
+/// A storey in a line: "2 LEVEL 2: floor 3, height 3.2 (decided)".
+pub fn storey(v: &Value) -> String {
+    let id = v.get("id").map(words).unwrap_or_default();
+    if v.get("used").is_some_and(|u| *u == false) {
+        let why = v.pointer("/stated/used/why").and_then(Value::as_str).unwrap_or_default();
+        return format!("{id} {}: not used ({why})", field(v, "name"));
+    }
+    let said = |k: &str| {
+        let s = v.pointer(&format!("/stated/{k}")).unwrap_or(&Value::Null);
+        match field(s, "by") {
+            "plan" => {
+                format!("{}, {} % sure", field(s, "why"), words(&json!((s.get("sure").and_then(Value::as_f64).unwrap_or(0.0) * 100.0).round())))
+            }
+            by => by.to_string(),
+        }
+    };
+    let value = |k: &str| v.get(k).map(words).unwrap_or_default();
+    let mut t = format!("{id} {}: floor {} ({}), height {} ({})", field(v, "name"), value("floor"), said("floor"), value("height"), said("height"));
+    if v.get("repeat").and_then(Value::as_u64).is_some_and(|n| n > 1) {
+        t.push_str(&format!(", {} equal storeys ({})", value("repeat"), said("repeat")));
+    }
+    for p in items(v, "parts") {
+        let names = p.get("names").map(words).unwrap_or_default();
+        t.push_str(&format!(", floor {} in {}", p.get("floor").map(words).unwrap_or_default(), if names.is_empty() { "a part" } else { &names }));
+    }
+    t
+}
+
+fn storeys(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
+    let mut take = |k: &str| args.as_object_mut().and_then(|o| o.remove(k));
+    let action = take("action").and_then(|a| a.as_str().map(str::to_string)).unwrap_or_else(|| "list".into());
+    if let Some(Value::Object(more)) = take("options") {
+        if action != "propose" {
+            return Err("`options` is only for the action propose".into());
+        }
+        if let Some(o) = args.as_object_mut() {
+            o.extend(more);
+        }
+    }
+    let id = if action == "list" { "model3d.storeys".to_string() } else { format!("model3d.storeys.{action}") };
+    let mut data = execute(b, &id, args)?;
+    let mut text = field(&data, "message").to_string();
+    section(&mut text, &format!("Storeys, in {}", field(&data, "units")), items(&data, "storeys"), storey);
+    section(&mut text, "Questions", items(&data, "questions"), question);
+    trim_list(&mut data, "storeys", MAX_ROWS);
+    Ok(answer(text, data))
+}
+
+/// Run the commands that correct findings, one at a time, and look again after each one: a
+/// correction can settle others or leave the model behind its storeys. `only`: the ids to correct;
+/// `None`: all that have a command. The answer: what was run, and the check after it.
+pub fn correct(run: &mut dyn FnMut(&str, Value) -> Result<Value, String>, only: Option<&[String]>) -> Result<(Vec<Value>, Value), String> {
+    let mut done: Vec<Value> = Vec::new();
+    let mut tried = std::collections::BTreeSet::new();
+    loop {
+        let now = run("model3d.check", json!({}))?;
+        let behind = |f: &Value| field(f, "kind") == "outdated";
+        let next = items(&now, "findings").iter().find(|f| {
+            let asked = only.is_none_or(|l| l.iter().any(|x| x == field(f, "id"))) || (behind(f) && !done.is_empty());
+            asked && command(f).is_some_and(|c| behind(f) || !tried.contains(&format!("{} {c}", field(f, "id"))))
+        });
+        let Some(f) = next.filter(|_| done.len() < MAX_CORRECTIONS) else { return Ok((done, now)) };
+        tried.insert(format!("{} {}", field(f, "id"), command(f).unwrap_or_default()));
+        let (id, params) = (f.pointer("/command/id").and_then(Value::as_str).unwrap_or_default(), f.pointer("/command/params").cloned());
+        let r = run(id, params.unwrap_or_else(|| json!({})));
+        let failed = r.is_err();
+        let error = r.err();
+        done.push(json!({ "finding": field(f, "id"), "message": field(f, "message"), "command": f.get("command"), "error": error }));
+        if failed && behind(f) {
+            // Without it every other correction would be of an old model.
+            return Ok((done, now));
+        }
+    }
+}
+
+fn check(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
+    let mut take = |k: &str| args.as_object_mut().and_then(|o| o.remove(k));
+    let (fix, dismiss, reason, restore) = (take("correct"), take("dismiss"), take("reason"), take("restore"));
+    if [fix.is_some(), dismiss.is_some(), restore.is_some()].iter().filter(|x| **x).count() > 1 {
+        return Err("Give one of `correct`, `dismiss` and `restore` at a time.".into());
+    }
+    let mut done = Vec::new();
+    let mut data = match (fix, dismiss, restore) {
+        (Some(which), ..) => {
+            let ids: Option<Vec<String>> = match &which {
+                Value::String(t) if t.eq_ignore_ascii_case("all") => None,
+                Value::String(t) => Some(vec![t.clone()]),
+                v => Some(v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()),
+            };
+            let (d, now) = correct(&mut |id, p| execute(b, id, p), ids.as_deref())?;
+            done = d;
+            now
+        }
+        (_, Some(f), _) => execute(b, "model3d.check.dismiss", json!({ "finding": f, "reason": reason }))?,
+        (_, _, Some(f)) => execute(b, "model3d.check.restore", json!({ "finding": f }))?,
+        _ => execute(b, "model3d.check", json!({}))?,
+    };
+    let mut text = field(&data, "message").to_string();
+    section(&mut text, "Corrected", &done, |v| {
+        let how = command(v).unwrap_or_default();
+        let e = field(v, "error");
+        if e.is_empty() { format!("[{}] {how}", field(v, "finding")) } else { format!("[{}] {how} was refused: {e}", field(v, "finding")) }
+    });
+    section(&mut text, "Findings", items(&data, "findings"), finding);
+    section(&mut text, "Dismissed", items(&data, "dismissed"), |v| {
+        format!("[{}] {} Reason: {}", field(v, "id"), field(v, "message"), field(v, "reason"))
+    });
+    let n = field(&data, "note");
+    if !text.contains(n) {
+        text.push_str(&format!("\n{n}"));
+    }
+    if let Some(o) = data.as_object_mut().filter(|_| !done.is_empty()) {
+        o.insert("corrected".into(), json!(done));
+    }
+    trim_list(&mut data, "findings", MAX_ROWS);
     Ok(answer(text, data))
 }
 
@@ -558,6 +793,8 @@ fn update(b: &mut dyn Backend, args: Value, follow: Option<bool>) -> Result<Valu
         let what = v.get("what").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())).map_or_else(String::new, |w| format!(": {}", words(w)));
         format!("{} {} {}{what}", field(v, "change"), field(v, "handle"), field(v, "name"))
     });
+    section(&mut text, "Questions", items(&data, "questions"), question);
+    section(&mut text, "Findings", items(&data, "findings"), finding);
     section(&mut text, "To look at", items(&data, "conflicts"), |v| {
         format!("{} {} -> {}", field(v, "handle"), field(v, "message"), field(v, "suggestion"))
     });

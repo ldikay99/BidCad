@@ -6,21 +6,82 @@ use std::collections::BTreeMap;
 
 use bidcad_doc::{Handle, Model3d, Shape3d};
 use bidcad_geom::{Mat4, Vec2};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::doors::{self, Doors};
 use super::shape::{Form, Placed, is_upright, set_form};
+
+/// A property of an object, or of an opening or a named part of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prop {
+    /// Its name in the definition: "material", "topRadius". Of an opening also "new" and "gone".
+    pub key: String,
+    /// What people call it.
+    word: String,
+    of: Of,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Of {
+    #[default]
+    Whole,
+    Opening(&'static str),
+    Part(String),
+}
+
+impl Prop {
+    pub fn new(key: &str) -> Self {
+        Prop { key: key.into(), word: key.into(), of: Of::Whole }
+    }
+    fn field(key: &str) -> Self {
+        let key = if let "w" | "d" | "h" | "id" = key { word(key) } else { key };
+        Prop { key: key.into(), word: word(key).into(), of: Of::Whole }
+    }
+    fn part(key: &str, part: &str) -> Self {
+        Prop { of: Of::Part(part.into()), ..Prop::new(key) }
+    }
+    pub fn opening(key: &str, what: &'static str) -> Self {
+        Prop { of: Of::Opening(what), ..Prop::new(key) }
+    }
+    pub fn json(&self) -> Value {
+        match &self.of {
+            Of::Whole => json!({ "property": self.key }),
+            Of::Opening(o) => json!({ "property": self.key, "opening": o }),
+            Of::Part(p) => json!({ "property": self.key, "part": p }),
+        }
+    }
+}
+
+impl std::fmt::Display for Prop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (&self.of, self.key.as_str()) {
+            (Of::Whole, _) => write!(f, "{}", self.word),
+            (Of::Part(p), _) => write!(f, "{} of its {p}", self.word),
+            (Of::Opening(o), "new") => write!(f, "new {o}"),
+            (Of::Opening(o), "gone") => write!(f, "{o} taken out"),
+            (Of::Opening(o), _) => write!(f, "{} of a {o}", self.word),
+        }
+    }
+}
+
+/// Something to say about an object: its code and what goes into it, for an interface in another
+/// language, and the same in a whole sentence without the name of the object.
+#[derive(Clone, Debug)]
+pub struct Remark {
+    pub code: &'static str,
+    pub params: Value,
+    pub text: String,
+}
 
 /// What an object becomes.
 #[derive(Clone, Debug, Default)]
 pub struct Merged {
     pub model: Model3d,
     /// The properties taken from the plan.
-    pub changed: Vec<String>,
+    pub changed: Vec<Prop>,
     /// The properties that changed on both sides: they stay as they were made by hand.
-    pub clash: Vec<String>,
-    /// Other things to say, in whole sentences without the name of the object.
-    pub notes: Vec<String>,
+    pub clash: Vec<Prop>,
+    pub notes: Vec<Remark>,
 }
 
 pub struct Sides<'a> {
@@ -45,17 +106,17 @@ pub enum Take {
 
 impl Merged {
     /// Decide a property from what is the same.
-    pub fn take(&mut self, what: &str, plan_same: bool, mine_same: bool, agree: bool) -> Take {
+    pub fn take(&mut self, what: Prop, plan_same: bool, mine_same: bool, agree: bool) -> Take {
         if plan_same || agree {
             return Take::Mine;
         }
         let list = if mine_same { &mut self.changed } else { &mut self.clash };
-        if !list.iter().any(|x| x == what) {
-            list.push(what.to_string());
+        if !list.contains(&what) {
+            list.push(what);
         }
         if mine_same { Take::Plan } else { Take::Mine }
     }
-    fn plain<T: PartialEq + Clone>(&mut self, what: &str, base: &T, mine: &T, plan: &T) -> T {
+    fn plain<T: PartialEq + Clone>(&mut self, what: Prop, base: &T, mine: &T, plan: &T) -> T {
         match self.take(what, plan == base, mine == base, mine == plan) {
             Take::Mine => mine.clone(),
             Take::Plan => plan.clone(),
@@ -63,14 +124,14 @@ impl Merged {
     }
     fn texts(
         &mut self,
-        what: &dyn Fn(&str) -> String,
+        what: &dyn Fn(&str) -> Prop,
         base: &BTreeMap<String, String>,
         mine: &BTreeMap<String, String>,
         plan: &BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
         let mut out = mine.clone();
         for k in base.keys().chain(plan.keys()) {
-            let v = self.plain(&what(k), &base.get(k), &mine.get(k), &plan.get(k));
+            let v = self.plain(what(k), &base.get(k), &mine.get(k), &plan.get(k));
             match v {
                 Some(v) => out.insert(k.clone(), v.clone()),
                 None => out.remove(k),
@@ -125,7 +186,7 @@ fn fields(m: &mut Merged, base: &Value, mine: &Value, plan: &Value, depth: usize
             out.insert(k.clone(), fields(m, x, y, z, depth + 1));
             continue;
         }
-        if m.take(word(k), alike(x, z), alike(x, y), alike(y, z)) == Take::Plan {
+        if m.take(Prop::field(k), alike(x, z), alike(x, y), alike(y, z)) == Take::Plan {
             if z.is_null() {
                 out.remove(k);
             } else {
@@ -199,7 +260,7 @@ fn outline(m: &mut Merged, s: &Sides) -> (Placed, Outline) {
     let plan_same = b.same(&p, s.tol);
     let mine_same = b.same(&h, s.tol);
     if plan_same || mine_same || !flat || h.same(&p, s.tol) {
-        return match m.take(what, plan_same, mine_same, h.same(&p, s.tol)) {
+        return match m.take(Prop::new(what), plan_same, mine_same, h.same(&p, s.tol)) {
             Take::Mine => (h, Outline::Mine),
             Take::Plan => (p, Outline::Plan),
         };
@@ -208,7 +269,7 @@ fn outline(m: &mut Merged, s: &Sides) -> (Placed, Outline) {
     if let Some(by) = b.moved_to(&p, s.tol)
         && b.moved_to(&h, s.tol).is_none()
     {
-        m.changed.push("position".into());
+        m.changed.push(Prop::new("position"));
         return (h.moved(by), Outline::Moved);
     }
     // Its edge on one side, its holes on the other.
@@ -223,10 +284,10 @@ fn outline(m: &mut Merged, s: &Sides) -> (Placed, Outline) {
         None
     };
     if let Some(x) = both {
-        m.changed.push(what.into());
+        m.changed.push(Prop::new(what));
         return (x, Outline::Plan);
     }
-    m.clash.push(what.into());
+    m.clash.push(Prop::new(what));
     (h, Outline::Mine)
 }
 
@@ -234,11 +295,11 @@ fn outline(m: &mut Merged, s: &Sides) -> (Placed, Outline) {
 pub fn merge(s: &Sides) -> Merged {
     let (b, h, p) = (s.base, s.mine, s.plan);
     let mut m = Merged::default();
-    let name = m.plain("name", &b.name, &h.name, &p.name);
-    let category = m.plain("category", &b.category, &h.category, &p.category);
-    let material = m.plain("material", &b.material, &h.material, &p.material);
-    let parts = m.texts(&|k| format!("material of its {k}"), &b.parts, &h.parts, &p.parts);
-    let info = m.texts(&|k| k.to_string(), &b.info, &h.info, &p.info);
+    let name = m.plain(Prop::new("name"), &b.name, &h.name, &p.name);
+    let category = m.plain(Prop::new("category"), &b.category, &h.category, &p.category);
+    let material = m.plain(Prop::new("material"), &b.material, &h.material, &p.material);
+    let parts = m.texts(&|k| Prop::part("material", k), &b.parts, &h.parts, &p.parts);
+    let info = m.texts(&Prop::new, &b.info, &h.info, &p.info);
     let (shape, placement) = solid(&mut m, s);
     m.model = Model3d { name, category, shape, placement, material, parts, info };
     if h == b && !m.changed.is_empty() {
@@ -258,13 +319,13 @@ fn solid(m: &mut Merged, s: &Sides) -> (Shape3d, Mat4) {
     if kind(&h.shape) != kind(&b.shape) || kind(&b.shape) != kind(&p.shape) {
         // Somebody made something else of it.
         let same = |x: &Model3d, y: &Model3d| x.shape == y.shape && x.placement == y.placement;
-        return match m.take("shape", false, same(b, h), false) {
+        return match m.take(Prop::new("shape"), false, same(b, h), false) {
             Take::Mine => (h.shape.clone(), h.placement),
             Take::Plan => (p.shape.clone(), p.placement),
         };
     }
     let z = |x: &Model3d| x.placement.m[2][3];
-    let height = match m.take("elevation", (z(b) - z(p)).abs() <= s.tol, (z(b) - z(h)).abs() <= s.tol, (z(h) - z(p)).abs() <= s.tol) {
+    let height = match m.take(Prop::new("elevation"), (z(b) - z(p)).abs() <= s.tol, (z(b) - z(h)).abs() <= s.tol, (z(h) - z(p)).abs() <= s.tol) {
         Take::Mine => z(h),
         Take::Plan => z(p),
     };
@@ -273,11 +334,11 @@ fn solid(m: &mut Merged, s: &Sides) -> (Shape3d, Mat4) {
         let xy = |x: &Model3d| place(&x.placement);
         let same = |x: &Model3d, y: &Model3d| xy(x).dist(xy(y)) <= s.tol;
         let mut at = h.placement;
-        if m.take("position", same(b, p), same(b, h), same(h, p)) == Take::Plan {
+        if m.take(Prop::new("position"), same(b, p), same(b, h), same(h, p)) == Take::Plan {
             put(&mut at, xy(p));
         }
         let turned = |x: &Model3d, y: &Model3d| turn_same(&x.placement, &y.placement);
-        if m.take("direction", turned(b, p), turned(b, h), turned(h, p)) == Take::Plan {
+        if m.take(Prop::new("direction"), turned(b, p), turned(b, h), turned(h, p)) == Take::Plan {
             let to = place(&at);
             at = p.placement;
             put(&mut at, to);

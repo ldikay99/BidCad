@@ -72,9 +72,12 @@ pub(super) struct Ground<'a> {
     pub fences: Vec<(Vec<Vec2>, f64)>,
     /// Pools and terraces.
     pub outdoors: Vec<Vec<Vec2>>,
-    /// Height of the outer walls and of the ceilings.
+    /// Outline of the building on the plan of the ground storey, and what else is on that plan.
+    pub house: Option<&'a [Vec2]>,
+    pub on_ground: &'a dyn Fn(Vec2) -> bool,
+    /// Height of the building over the ground storey's floor, and of the rooms.
     pub height: f64,
-    pub ceiling: f64,
+    pub ceilings: Vec<f64>,
     /// How far doors stand open, 0 to 1.
     pub door_open: f64,
     /// Towards the sun.
@@ -387,7 +390,7 @@ pub(super) fn interior(g: &Ground, room: usize, name: &str) -> Vec<Made> {
             }
         }
     }
-    let z = eye(g.kinds.get(room).copied().flatten(), g.ceiling);
+    let z = eye(g.kinds.get(room).copied().flatten(), g.ceilings.get(room).copied().unwrap_or(2.7));
     let inside = Inside { f, things, windows, ways, z };
     let shots = ROOMS.get(inside.key(), || best_views(inside));
     let named = |i: usize| if i == 0 { format!("Camera {name}") } else { format!("Camera {name} {}", i + 1) };
@@ -490,6 +493,9 @@ fn entrance(g: &Ground) -> Option<Vec2> {
                 (None, Some(r)) => (r, w.c.tangent(s).perp()),
                 _ => continue,
             };
+            if !(g.on_ground)(w.c.at(s)) {
+                continue;
+            }
             let kind = match g.kinds.get(room).copied().flatten() {
                 Some(RoomKind::Hall) => 2.0,
                 Some(RoomKind::Living) => 1.5,
@@ -522,6 +528,9 @@ fn garden(g: &Ground, house: &[Vec2]) -> Option<Vec2> {
                 .filter(|o| !matches!(o.kind, OpeningKind::Door | OpeningKind::DoubleDoor | OpeningKind::GarageDoor | OpeningKind::Hole))
             {
                 let s = (o.s0 + o.s1) / 2.0;
+                if !(g.on_ground)(w.c.at(s)) {
+                    continue;
+                }
                 match g.rooms.beside(i, s) {
                     (Some(_), None) => sum += -w.c.tangent(s).perp() * (o.s1 - o.s0),
                     (None, Some(_)) => sum += w.c.tangent(s).perp() * (o.s1 - o.s0),
@@ -535,7 +544,7 @@ fn garden(g: &Ground, house: &[Vec2]) -> Option<Vec2> {
 
 /// The views from outside: of the entrance, and of the garden when it is on another side.
 pub(super) fn exterior(g: &Ground, ground: f64) -> Vec<Made> {
-    let Some(house) = g.rooms.outlines.first() else { return Vec::new() };
+    let Some(house) = g.house else { return Vec::new() };
     let front = entrance(g).unwrap_or(Vec2::new(0.0, -1.0));
     let mut out = Vec::new();
     out.extend(outside(g, house, front, ground, false).map(|s| camera("Camera exterior".into(), s.0, s.1, s.2)));
@@ -551,7 +560,7 @@ type View = (Vec3, Vec3, f64);
 /// A view of the whole house from about the side `front`, over whatever is in the way.
 fn outside(g: &Ground, house: &[Vec2], front: Vec2, ground: f64, garden: bool) -> Option<View> {
     let c = Bounds2::from_points(house.iter().copied()).center();
-    let mut near: Vec<&Item> = g.items.iter().filter(|i| !g.rooms.indoors(i.center())).collect();
+    let mut near: Vec<&Item> = g.items.iter().filter(|i| !g.rooms.indoors(i.center()) && (g.on_ground)(i.center())).collect();
     near.sort_by(|a, b| a.center().dist(c).total_cmp(&b.center().dist(c)));
     let around: Vec<Thing> = near
         .into_iter()
