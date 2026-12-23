@@ -188,7 +188,10 @@ fn cameras_lights_and_the_sun() {
     let v = r.run("sun", json!({ "date": "2024-06-20", "time": "12:00", "latitude": 51.5, "longitude": 0 }));
     assert!((v["altitude"].as_f64().unwrap() - 61.9).abs() < 0.3, "{v}");
     let v = r.run("sun", json!({ "date": "2024-06-20", "time": "00:00", "latitude": 51.5, "longitude": 0 }));
-    assert_eq!(v["on"], json!(false));
+    // Night is the sun below the horizon, not a sun switched off (that is a grey day).
+    assert!(v["on"] == json!(true) && v["altitude"].as_f64().unwrap() < -10.0 && v["message"].as_str().unwrap().contains("horizon"), "{v}");
+    let v = r.run("sun", json!({ "altitude": -4 }));
+    assert_eq!(v["on"], json!(true));
     r.run("scene.settings", json!({ "width": 800, "height": 600, "camera": c }));
     assert_eq!(r.0.doc().unwrap().scene3d.width, 800);
     r.0.undo().unwrap();

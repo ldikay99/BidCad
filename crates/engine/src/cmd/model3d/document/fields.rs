@@ -813,7 +813,7 @@ pub static SUN: Kind = Kind {
     fields: &[
         f("on", F::Flag, "Whether it shines"),
         f("azimuth", F::Angle, "Direction, clockwise from north"),
-        f("altitude", F::Angle, "Height over the horizon"),
+        f("altitude", F::Angle, "Height over the horizon; under 0 it is evening (-1 to -6) or night"),
         f("strength", F::Num, "1 is a clear day"),
         f("date", F::Text, "Or: a day, \"2026-06-21\", with `latitude` and `longitude`"),
         f("time", F::Text, "Time of day there, \"14:30\""),

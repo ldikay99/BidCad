@@ -2,7 +2,8 @@
 //!
 //! The sky's colours come from integrating how air and haze scatter sunlight along each view
 //! ray (once, into a table); its brightness is set so that a clear day has the balance of sun and
-//! sky a photographer finds. A drawing without sun has an overcast sky.
+//! sky a photographer finds. With the sun below the horizon come the blue hour and the night. A
+//! drawing whose sun is switched off has an overcast sky.
 
 use bidcad_doc::Scene3d;
 use bidcad_scene::pattern::det;
@@ -153,6 +154,27 @@ fn scattered(view: V3, sun: V3) -> V3 {
     sum
 }
 
+/// Turns the colours of a sunset into those after it. `below`: the sine of how far the sun is under
+/// the horizon. What is left of the evening glows low on its side, everything else is blue.
+fn blue_hour(table: &mut [V3], below: f32) {
+    const ZENITH: V3 = v3(0.10, 0.19, 0.50);
+    const HORIZON: V3 = v3(0.27, 0.34, 0.58);
+    const GLOW: V3 = v3(1.05, 0.50, 0.24);
+    // All of it when the sun is six degrees down.
+    let t = (below / 0.105).min(1.0);
+    let much = t * (2.0 - t);
+    let mean = table.iter().map(|c| c.lum()).sum::<f32>() / table.len().max(1) as f32;
+    let left = det::exp(-below * 9.0);
+    for (i, row) in table.as_chunks_mut::<COLS>().0.iter_mut().enumerate() {
+        let y = i as f32 / (ROWS - 1) as f32;
+        for (j, c) in row.iter_mut().enumerate() {
+            let away = j as f32 / (COLS - 1) as f32;
+            let glow = left * (1.0 - away) * (1.0 - away) * det::exp(-7.0 * y * y);
+            *c = c.lerp(HORIZON.lerp(ZENITH, y).lerp(GLOW, glow) * (mean / 0.25), much);
+        }
+    }
+}
+
 impl Sky {
     pub fn uniform(light: V3) -> Sky {
         Sky { table: None, uniform: light, ground: light, side: v3(1.0, 0.0, 0.0) }
@@ -172,7 +194,8 @@ impl Sky {
             let ground = V3::splat(SKY_IRRADIANCE * sky * 0.07);
             return (Sky { table: Some(table), uniform: V3::ZERO, ground, side: v3(1.0, 0.0, 0.0) }, None);
         };
-        // After sunset the sky keeps the colours of a sun on the horizon and quickly darkens.
+        // After sunset the sky passes from the colours of a sun on the horizon to those of the blue
+        // hour, and quickly darkens.
         let low = dir.z.max(0.01);
         let flat = (1.0 - low * low).max(0.0).sqrt();
         let side = v3(dir.x, dir.y, 0.0).unit_or(v3(1.0, 0.0, 0.0));
@@ -186,6 +209,9 @@ impl Sky {
                 let (s, c) = det::sincos_turn(j as f32 / (COLS - 1) as f32 * 0.5);
                 table.push(scattered(v3(r * c, r * s, z), v3(sun_x, 0.0, sun_z)));
             }
+        }
+        if dir.z < 0.0 {
+            blue_hour(&mut table, -dir.z);
         }
         let mut out = Sky { table: Some(table), uniform: V3::ZERO, ground: V3::ZERO, side };
         // Light on level ground, summed over the sky.
@@ -267,5 +293,25 @@ mod tests {
         let night = Scene3d { sun_altitude: -0.4, ..Scene3d::default() };
         let (sky, sun) = Sky::daylight(&night);
         assert!(sun.is_none() && sky.radiance(v3(0.0, 0.0, 1.0)).lum() < 0.01 * up.lum());
+    }
+
+    #[test]
+    fn after_sunset_the_sky_is_blue_with_a_glow_where_the_sun_went() {
+        let at = |altitude: f64| Sky::daylight(&Scene3d { sun_altitude: altitude.to_radians(), ..Scene3d::default() });
+        let mut last = f32::MAX;
+        for altitude in [2.0, 0.0, -1.0, -3.0, -6.0, -10.0] {
+            let (sky, _) = at(altitude);
+            let l = sky.radiance(v3(0.0, 0.0, 1.0)).lum();
+            assert!(l < last, "darker and darker: {altitude} {l} {last}");
+            last = l;
+        }
+        let (sky, sun) = at(-4.0);
+        let up = sky.radiance(v3(0.0, 0.0, 1.0));
+        assert!(sun.is_none() && up.z > 1.8 * up.x, "{up:?}");
+        let (west, east) = (sky.radiance(sky.side), sky.radiance(-sky.side));
+        assert!(west.x > west.z && east.z > east.x, "{west:?} {east:?}");
+        // Switched off is something else: a grey day.
+        let (off, _) = Sky::daylight(&Scene3d { sun: false, ..Scene3d::default() });
+        assert!(off.radiance(v3(0.0, 0.0, 1.0)).lum() > 20.0 * up.lum());
     }
 }

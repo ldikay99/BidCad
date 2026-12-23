@@ -51,10 +51,7 @@ fn run_sun(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("date").is_some_and(|v| !v.is_null()) {
         let at = sun_from_place(cmd, p)?;
         (sc.sun_azimuth, sc.sun_altitude) = (at.azimuth, at.altitude);
-        sc.sun = at.altitude > 0.0;
-        if !sc.sun {
-            message = "The sun is below the horizon at that time: the scene has no sunlight.".into();
-        }
+        sc.sun = true;
     } else {
         if let Some(a) = angle_opt(cmd, p, "azimuth")? {
             sc.sun_azimuth = bidcad_geom::norm_angle(a);
@@ -62,10 +59,13 @@ fn run_sun(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(a) = range(cmd, p, "altitude", -90.0, 90.0)? {
             sc.sun_altitude = a.to_radians();
-            sc.sun = a > 0.0;
+            sc.sun = true;
         }
     }
     sc.sun = flag(cmd, p, "on", sc.sun)?;
+    if sc.sun && sc.sun_altitude <= 0.0 {
+        message = "The sun is below the horizon: it is evening or night, and the light comes from the sky and the lamps.".into();
+    }
     if let Some(k) = range(cmd, p, "strength", 0.0, 100.0)? {
         sc.sun_strength = k;
     }
