@@ -105,6 +105,9 @@ pub struct DisplayList {
     /// Plot style end, join and fill style per primitive (parallel to `prims`; missing entries
     /// are "use object"), turned into geometry by [`pen::apply`].
     pub pens: Vec<Pen>,
+    /// Something was left out or simplified because it is outside [`Options::view`]: a list
+    /// without it is the same for any view.
+    pub windowed: bool,
 }
 
 /// A glyph of plotted text: the font glyph and, in world coordinates, where it sits. It is
@@ -243,7 +246,8 @@ pub struct Options {
     /// "Display plot styles" on uses the layout's table; [`build_plot`] uses none.
     pub plot_style_table: Option<std::sync::Arc<bidcad_doc::PlotStyleTable>>,
     /// The area being looked at (world units of the space being built), for on-screen builds:
-    /// hatch patterns are only generated inside it. `None` = everywhere (plots, exports, picks).
+    /// hatch patterns are only generated inside it, and what is outside is drawn with less detail
+    /// ([`DisplayList::windowed`]). `None` = everywhere (plots, exports, picks).
     pub view: Option<Bounds2>,
     /// Draw objects with their transparency ([`DPrim::transparency`]). Off by default: the screen
     /// follows TRANSPARENCYDISPLAY, plots the page setup's "Plot transparency".
@@ -548,8 +552,56 @@ fn top_ctx<'a>(d: &'a Drawing, xf: Mat3, top: Handle, frozen: &'a [String], vp_c
     }
 }
 
+/// How much coarser curves, dashes and letters are outside the area being looked at: they are not
+/// seen until the view gets there, and then for the moment it moves (the list is built again when
+/// it rests).
+const FAR: f64 = 4.0;
+
+/// The options for what is outside [`Options::view`]; `None` when everything is drawn alike.
+fn far_options(opts: &Options) -> Option<Options> {
+    let far = opts.view.is_some() && opts.min_dash > 0.0;
+    far.then(|| Options { tolerance: opts.tolerance * FAR, min_dash: opts.min_dash * FAR, ..opts.clone() })
+}
+
+/// Whether top-level object `e` is surely outside `view`, for the kinds whose detail depends on
+/// the zoom and whose bounds are quick to find.
+fn outside(d: &Drawing, e: &Entity, view: &Bounds2) -> bool {
+    // A point of most of them tells at once that they are not.
+    let (anchor, wide) = match &e.kind {
+        EntityKind::LwPolyline(p) => {
+            (p.vertices.first().map(|v| v.p), p.vertices.iter().fold(p.const_width, |w, v| w.max(v.start_width).max(v.end_width)))
+        }
+        EntityKind::Circle(c) => (Some(c.center.xy()), 0.0),
+        EntityKind::Arc(a) => (Some(a.center.xy()), 0.0),
+        EntityKind::Ellipse(e) => (Some(e.center.xy()), 0.0),
+        EntityKind::Text(t) => (Some(t.insert.xy()), 0.0),
+        EntityKind::MText(t) => (Some(t.insert.xy()), 0.0),
+        _ => return false,
+    };
+    if anchor.is_none_or(|p| view.contains(p)) {
+        return false;
+    }
+    let b = bidcad_doc::entity_bounds(d, e, 0);
+    // The bounds of text are an estimate.
+    b.is_finite() && !b.is_empty() && !b.expand((b.width() + b.height()) * 0.5 + wide.abs()).intersects(view)
+}
+
+/// Draw top-level object `e`: with `far` options outside the view.
+fn top_entity<'a>(b: &mut Builder<'a>, ctx: &Ctx, e: &Entity, far: Option<&'a Options>) {
+    let near = b.opts;
+    if let (Some(far), Some(view)) = (far, near.view.as_ref())
+        && outside(ctx.d, e, view)
+    {
+        b.opts = far;
+        b.list.windowed = true;
+    }
+    entity(b, ctx, e);
+    b.opts = near;
+}
+
 fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> DisplayList {
     let opts = &with_point_view(d, space, opts);
+    let far = far_options(opts).filter(|_| !plotting);
     let styler = style_table(d, space, opts, plotting).map(|t| plotstyle::Styler::new(d, t));
     let plan = bidcad_scene::PlanSymbols::new(d);
     let mut b = Builder {
@@ -569,7 +621,7 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
         let paper = matches!(space, Space::Paper(_));
         #[cfg(not(target_arch = "wasm32"))]
         if !paper && !plotting && b.styles.is_none() && store.len() >= 2 * PARALLEL_CHUNK {
-            build_parallel(&mut b, d, store);
+            build_parallel(&mut b, d, store, far.as_ref());
             return b.list;
         }
         let mut viewports = 0usize;
@@ -584,7 +636,7 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
                 }
                 continue;
             }
-            entity(&mut b, &Ctx { store, ..top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]) }, e);
+            top_entity(&mut b, &Ctx { store, ..top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]) }, e, far.as_ref());
         }
     }
     // A layout is drawn in paper units, so its pens become geometry now.
@@ -604,7 +656,7 @@ const PARALLEL_CHUNK: usize = 256;
 /// stopped blocking the UI) and after every edit; one core made both slow on real drawings. Plots, layouts and plot styles keep the one-thread
 /// path (they run once, and their pens and per-primitive layers are built along the way).
 #[cfg(not(target_arch = "wasm32"))]
-fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore) {
+fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore, far: Option<&Options>) {
     use rayon::prelude::*;
     let ents: Vec<&std::sync::Arc<Entity>> = store.iter().collect();
     let budget = std::sync::atomic::AtomicUsize::new(0);
@@ -623,7 +675,7 @@ fn build_parallel(b: &mut Builder, d: &Drawing, store: &bidcad_doc::EntityStore)
                 transparency: 0,
             };
             for e in chunk {
-                entity(&mut part, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
+                top_entity(&mut part, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e, far);
             }
             part.list
         })
@@ -666,6 +718,7 @@ fn append(dst: &mut DisplayList, src: DisplayList) {
     dst.pens.extend(src.pens);
     dst.bounds = dst.bounds.union(&src.bounds);
     dst.expanded = dst.expanded.saturating_add(src.expanded);
+    dst.windowed |= src.windowed;
 }
 
 /// The plot style table a build draws with: the one in `opts`, else (on screen) the layout's

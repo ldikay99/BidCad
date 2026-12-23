@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bidcad_engine::doc::color::{Color, Rgb};
 use bidcad_engine::doc::{self as d, Block, Common, Drawing, Entity, EntityKind, Handle, Space};
-use bidcad_engine::geom::{PolyVertex, Vec2, Vec3};
+use bidcad_engine::geom::{Mat4, PolyVertex, Vec2, Vec3};
 use bidcad_engine::render::DisplayList;
 use bidcad_engine::{Session, View};
 use serde_json::json;
@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::drawing::{MAX_PIECE_PARTS, global_breaks, merge_groups, partition};
 use crate::mesh::{MeshData, build_highlight_mesh, build_mesh};
 use crate::scene::*;
-use crate::view::Canvas;
+use crate::view::{Canvas, band};
 
 fn v3(x: f64, y: f64) -> Vec3 {
     Vec3::new(x, y, 0.0)
@@ -532,7 +532,8 @@ fn an_open_is_drawn_piece_by_piece() {
     let mut s = open(30_000);
     let mut sc = new_scene();
     let mut shown = Vec::new();
-    let frames = until_built(&mut sc, &mut s, 2.0, &mut |sc, _, _| {
+    // The clock is read for every 64 objects.
+    let frames = until_built(&mut sc, &mut s, 0.25, &mut |sc, _, _| {
         shown.push(sc.drawing.order.len());
         if sc.rebuilding() {
             assert!(sc.progressive());
@@ -725,4 +726,133 @@ fn hostile_parts_never_panic() {
         let _ = sc.prepare(&s, 1000.0 * i as f64 + 500.0, &|| clock.read());
     }
     assert_eq!(bidcad_engine::render::font_fingerprint(), bidcad_engine::render::font_fingerprint());
+}
+
+/// Leaning back by `turn` about its lower edge, at a point of the plan.
+fn tilted(x: f64, y: f64, turn: f64) -> Mat4 {
+    let (s, c) = turn.sin_cos();
+    Mat4 { m: [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, 0.0], [0.0, 0.0, 0.0, 1.0]] }
+}
+
+/// `n` plates that lean, each of its own size (their symbols take time to work out), 10 apart.
+fn leaning(n: usize) -> Session {
+    use bidcad_engine::doc::{Category3d, Model3d, Shape3d};
+    let mut dr = Drawing::new_metric();
+    dr.header.set_i64("INSUNITS", 6);
+    for i in 0..n {
+        let mut m = Model3d::new("Plate", Category3d::Decoration, Shape3d::Box { size: Vec3::new(4.0 + i as f64 * 1e-3, 3.0, 0.1) });
+        m.placement = tilted((i % 80) as f64 * 10.0, (i / 80) as f64 * 10.0, 0.4);
+        dr.add(&Space::Model, Common::default(), EntityKind::Model3d(Box::new(m))).unwrap();
+    }
+    let mut s = Session::new();
+    s.viewport_px = (800.0, 600.0);
+    s.open_drawing(dr, "plates", None);
+    set_view(&mut s, Vec2::new(400.0, 200.0), 600.0);
+    s
+}
+
+/// Frames until nothing is left to do.
+fn until_still(sc: &mut Scene, s: &Session, clock: &dyn Fn() -> f64, now: &mut f64) -> usize {
+    let mut frames = 0;
+    while sc.wants_frame() || frames == 0 {
+        assert!(sc.prepare(s, *now, clock));
+        *now += 16.0;
+        frames += 1;
+        assert!(frames < 20_000, "it comes to rest");
+    }
+    frames
+}
+
+#[test]
+fn symbols_of_3d_objects_are_made_once_and_drawn_once() {
+    let mut s = leaning(4000);
+    let mut sc = new_scene();
+    let clock = Ticking(Cell::new(0.0), 0.5);
+    let clock = || clock.read();
+    let mut now = 5000.0;
+    until_still(&mut sc, &s, &clock, &mut now);
+    let chunks = s.doc().unwrap().model.chunk_slices().count() as u64;
+    assert!(sc.stats.part_builds <= 2 * chunks, "each part as outlines and once more: {} of {chunks}", sc.stats.part_builds);
+    // The list is what a host draws that waits for every symbol.
+    let mut fresh = new_scene();
+    frame(&mut fresh, &s, 0.0);
+    assert_lists_equal(&sc.drawing_list().unwrap(), &fresh.drawing_list().unwrap());
+    // Other zooms need them again, and they are there: one build of each part.
+    for height in [300.0, 100.0, 600.0] {
+        let before = sc.stats.part_builds;
+        set_view(&mut s, Vec2::new(400.0, 200.0), height);
+        sc.mark_dirty();
+        until_still(&mut sc, &s, &clock, &mut now);
+        assert_eq!(sc.stats.part_builds - before, chunks, "at {height}");
+    }
+}
+
+#[test]
+fn nothing_is_worked_out_while_the_view_moves() {
+    let mut s = leaning(3000);
+    let mut sc = new_scene();
+    let clock = Ticking(Cell::new(0.0), 0.5);
+    let clock = || clock.read();
+    let mut now = 5000.0;
+    while !sc.wants_frame() || sc.rebuilding() || sc.stats.frames == 0 {
+        assert!(sc.prepare(&s, now, &clock));
+        now += 16.0;
+    }
+    let before = sc.stats.part_builds;
+    for i in 0..50 {
+        set_view(&mut s, Vec2::new(400.0 + f64::from(i), 200.0), 600.0);
+        assert!(sc.prepare(&s, now, &clock));
+        assert!(sc.wants_frame(), "it goes on when the view rests");
+        now += 16.0;
+    }
+    assert_eq!(sc.stats.part_builds, before);
+}
+
+#[test]
+fn a_pan_keeps_the_parts_that_do_not_depend_on_the_area() {
+    let mut dr = Drawing::new_imperial();
+    for i in 0..5000 {
+        let (x, y) = (f64::from(i % 80) * 4.0, f64::from(i / 80) * 4.0);
+        dr.add(&Space::Model, Common::default(), EntityKind::Line(d::Line { a: v3(x, y), b: v3(x + 3.0, y + 2.0) })).unwrap();
+    }
+    let mut s = Session::new();
+    s.viewport_px = (800.0, 600.0);
+    s.open_drawing(dr, "lines", None);
+    set_view(&mut s, Vec2::new(100.0, 60.0), 40.0);
+    let mut sc = new_scene();
+    frame(&mut sc, &s, 0.0);
+    let before = sc.stats.part_builds;
+    set_view(&mut s, Vec2::new(250.0, 200.0), 40.0);
+    frame(&mut sc, &s, 1000.0);
+    frame(&mut sc, &s, 1000.0 + VIEW_SETTLE_MS + 1.0);
+    assert!(!sc.rebuilding());
+    assert_eq!(sc.stats.part_builds, before);
+    assert_matches_full(&sc, &s);
+}
+
+#[test]
+fn what_is_outside_the_view_is_drawn_with_less_detail() {
+    let mut dr = Drawing::new_imperial();
+    for i in 0..2000 {
+        let (x, y) = (f64::from(i % 80) * 40.0, f64::from(i / 80) * 40.0);
+        dr.add(&Space::Model, Common::default(), EntityKind::Circle(d::Circle { center: v3(x, y), radius: 15.0 })).unwrap();
+    }
+    let mut s = Session::new();
+    s.viewport_px = (800.0, 600.0);
+    s.open_drawing(dr, "circles", None);
+    set_view(&mut s, Vec2::new(0.0, 0.0), 40.0);
+    let mut sc = new_scene();
+    frame(&mut sc, &s, 0.0);
+    let l = sc.drawing_list().unwrap();
+    assert_eq!(l.prims.len(), 2000, "nothing is missing");
+    let first = l.prims[0].len;
+    let last = l.prims[1999].len;
+    assert!(last * 3 < first * 2, "{last} points against {first}");
+    // Inside the view a circle is as smooth as it is in a list for everywhere.
+    let whole = bidcad_engine::render::build(
+        s.doc().unwrap(),
+        &Space::Model,
+        &bidcad_engine::render::Options { tolerance: 2f64.powi(band(40.0 / 600.0)) * 0.5, ..Default::default() },
+    );
+    assert_eq!(whole.prims[0].len, first);
 }

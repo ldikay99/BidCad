@@ -184,10 +184,11 @@ identity and leaves the others shared with the drawing the renderer holds, so
   layers starts over. A part built out of drawing order counts the block expansions before it once all are
   built and is rebuilt in the rare case the shared budget (`MAX_BLOCK_EXPANSION`) ran out differently;
 - **a rebuild only the view asks for** (a new zoom band, the view leaving the built area, a vertex origin too
-  far from the view) starts once the view has rested 120 ms and is built a part at a time, each part's piece
-  meshed as soon as its parts are ready, within `SLICE_MS` (8 ms) per frame; the old list stays on screen,
-  moved and scaled by the uniform, until the new one is complete. An edit meanwhile updates the old list at
-  once and the background build keeps every part of an unchanged chunk. Zooming back cancels it.
+  far from the view) starts once the view has rested 120 ms and works within `SLICE_MS` (12 ms) per frame: a part
+  is built 64 objects at a time and a piece meshed a part at a time, so no step is long; the old list stays on
+  screen, moved and scaled by the uniform, until the new one is complete. An edit meanwhile updates the old list
+  at once and the background build keeps every part of an unchanged chunk. Zooming back cancels it. When only the
+  built area moved (a pan), the parts that do not depend on it (`DisplayList::windowed`) are kept as they are.
 
 Parts are grouped into **pieces** (runs of about four chunks, boundaries chosen by the chunks' identities so
 an edit moves only the boundaries next to it); a piece is one mesh and one set of GPU buffers. The drawing
@@ -550,8 +551,8 @@ larger compressed than "Parts".
   keeps the numbers of its lattice, and the sRGB curve is a table that gives the same bytes. Every pattern
   first gets 128 pixels, then 256, or 512 where it shows large, the largest on screen first; in the end, with
   nothing else to do, all in view get the 512 they always had. They are kept by content for the session.
-- **Plan symbols** of 3D objects: outlines first, the symbols in slices of 14 ms after the frame; none while only
-  the 3D view is shown.
+- **Plan symbols** of 3D objects: outlines first, the symbols in slices after the frame (see "Plans with very
+  many lines"); none while only the 3D view is shown.
 - **Upload** of meshes: by size on screen, 12 ms or 24 MB a frame; the shadow map is renewed at most five
   times a second while meshes arrive.
 
@@ -597,6 +598,84 @@ long as for the single view: seconds, spread over slices (see above).
 
 Side by side and with nothing happening, nothing is drawn: 0 frames in 3 s after entering, after an orbit, after
 the wheel in either half and with the pointer resting over either (a small drawing of four walls).
+
+### Plans with very many lines (December 2026)
+
+Four drawings, in Chrome with the release engine (`e2e/perf/plan.perf.ts`: open, pan, zoom from far to near and
+back, hover, snap, one line, a window over everything, and the same beside the 3D view):
+
+- **plan**: the plan of a city square, 4,423 objects;
+- **square**: the same with its 3D model, 19,635 objects, some 12,000 of them in 3D;
+- **new square**: the model with people, cars and street furniture as meshes, 13,897 objects;
+- **lines**: a generated plan of 200,000 objects.
+
+Before and after, the two builds one after the other for each drawing. The machine was very busy (one-minute load
+20 to 33 on 8 cores; the same steps took a third of the time at a load of 13), so read these as comparisons and the
+longest frames as an upper limit. Milliseconds unless it says seconds:
+
+| | plan | square | new square | lines |
+|---|---:|---:|---:|---:|
+| Frame while panning, 95 % | 3.9 → 2.8 | 617 → **2.7** | 11 → 6.7 | 5.6 → 3.6 |
+| Longest frame of that pan | 25 → 8 | 670 → **10** | 122 → 16 | 300 → 58 |
+| Frame at rest after zooming in, 95 % | 89 → 55 | 82 → 47 | 519 → **93** | 60 → 26 |
+| Longest one | 89 → 68 | 430 → 121 | 2,011 → **112** | 129 → 98 |
+| Zoomed in, until all is exact | 0.5 s → 1.3 s | 13.8 s → **2.7 s** | 47.9 s → **3.1 s** | 7.3 s → 8.1 s |
+| The same beside the 3D view | 0.3 s → 0.4 s | 21.7 s → **1.5 s** | - | - |
+| Longest frame beside the 3D view | 47 → 24 | 721 → **62** | - | - |
+| Cursor with object snap, 95 % | 3.6 → 1.6 | 4.1 → 3.7 | 30 → 23 | 3.8 → 11 |
+| Engine memory | 22 MB | 418 MB | 2,381 MB | 465 MB |
+
+("Before" of the new square is from a run two hours earlier: in the last one it did not come to rest in two minutes.
+The pan in the square ran into outlines that were still being made. The longer rest of the plan and the lines is
+smaller steps on a busy machine; the longer snap in the lines is not there without a browser: 1.1 and 1.4 ms.)
+
+The same walk without a browser, one thread, shows the work itself: the first picture of the new square with all its
+outlines took 52.6 s and 565 parts built, and takes 4.3 s and 24; a zoom step in it took 5 to 87 s, and takes 0.3 to
+2.3 s, but 12 and 19 s in slices for the two steps that first show the people and cars; in the square 1.9 to 4.0 s and 43 to 94 parts, and now 0.4 to 0.8 s and 20. Snapping in the
+new square went from 17.9 to 3.3 ms (95 %). In the lines a zoom step is the same work as before, in smaller steps.
+
+What the pictures show at rest is the same to the pixel for the plan and the lines. In the two squares up to 580 of
+the 530,000 pixels of the drawing differ faintly, where people and things of less than two pixels stand.
+
+**Where the time went.** Not in moving: a pan only changes a uniform. All of it was spent once the view came to
+rest. The outlines of 3D objects seen from above were remembered by number (2,000), and a site has 12,000: every
+zoom step worked out all of them again, and every 300 ms all parts of the plan were built again in one frame to
+show those that were ready. Then came whole parts and pieces as the smallest step of a rebuild, and the index for
+picking, made when the cursor first moved over the drawing.
+
+**What changed**
+
+- **Outlines of 3D objects are remembered by size** (128 MB), and a mesh that the drawing holds anyway does not
+  count. Equal objects share one outline wherever they stand and however they are turned in the plan.
+- **Only what can be seen is worked out** (`bidcad_scene::Shows`): an object of two pixels is its rectangle, one
+  outside the view its outline. A plot shows everything.
+- **A piece is drawn again once**, when all of its outlines are ready, and nothing is worked out while the view
+  moves.
+- **Small steps**: 64 objects, or one part of a mesh, between two looks at the clock.
+- **Less detail outside the view**: curves, dashes and texts in the margin around it are built four times coarser.
+  What is in view is not touched.
+- **A pan keeps the parts** that do not depend on the built area.
+- **The index for picking** is made after the first picture, in slices (`bidcad_pick::spatial::Warming`).
+- **Boxes of meshes** are found by address (`bidcad_scene::mesh_box`) and not in a list of 4,096, which a site with
+  more meshes than that searched, and filled again, at every move of the cursor.
+
+**What protects it**: tests that count work, not time. An outline is worked out once and each piece drawn once
+(`symbols_of_3d_objects_are_made_once_and_drawn_once`, `a_site_with_thousands_of_its_own_objects_is_worked_out_once`,
+`meshes_of_the_drawing_are_not_forgotten_for_their_size`, `every_large_mesh_is_measured_once`), nothing while the view
+moves (`nothing_is_worked_out_while_the_view_moves`), only what shows (`symbols_are_only_worked_out_where_they_show`,
+`what_is_outside_the_view_is_drawn_with_less_detail`), and a pan builds nothing again
+(`a_pan_keeps_the_parts_that_do_not_depend_on_the_area`).
+
+**What is left.** Reading the file is most of an opening (2 s for the square and 14 to 17 s for the new square, whose people and
+cars are stored one by one). The first time an object comes into view at a size that shows, its outline is worked out
+(about 3 ms for a person or a car): a new site is exact some seconds after it is on screen. Equal objects cost it once,
+which helps when files store them once. In a plan of 200,000 objects every zoom step still builds the whole list
+again, about a second of work in slices; keeping the lists of the last few zoom steps would save it. Selecting
+everything there takes one frame of 0.2 to 0.3 s for the highlight, and as long again to tell the page and answer its
+question about the properties.
+
+To measure a drawing: `BIDCAD_PERF_DRAWING=/path/plan.dxf` (or `generated`) and, for the 3D view beside it,
+`BIDCAD_PERF_SPLIT=1`; `BIDCAD_PERF_SHOTS=dir` keeps pictures. It has no budgets, and without a drawing it is skipped.
 
 ### The four viewing modes (December 2026)
 

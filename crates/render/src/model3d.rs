@@ -3,7 +3,7 @@
 
 use bidcad_doc::{Linetype, Model3d, Shape3d};
 use bidcad_geom::{Bounds2, Vec2};
-use bidcad_scene::{DASH, PlanPen};
+use bidcad_scene::{DASH, PlanPen, Shows};
 
 use crate::{Builder, Ctx, Ink, stroke_with};
 
@@ -11,8 +11,29 @@ use crate::{Builder, Ctx, Ink, stroke_with};
 /// and what stands in them still shows.
 const POCHE: u8 = 65;
 
+/// How much of an object that covers `area` can be told on the screen: nothing but a dot when it
+/// is two pixels at most, and outside the area being looked at its outline is enough. Plots and
+/// exports show everything.
+fn shows(b: &Builder, ctx: &Ctx, area: &Bounds2) -> Shows {
+    if b.plotting || b.opts.min_dash.is_nan() || b.opts.min_dash <= 0.0 {
+        return Shows::All;
+    }
+    let on_screen = Bounds2::from_points(area.corners().into_iter().map(|p| ctx.xf.apply(p)));
+    if !on_screen.is_finite() {
+        return Shows::All;
+    }
+    if on_screen.width().hypot(on_screen.height()) <= b.opts.min_dash {
+        Shows::Dot
+    } else if b.opts.view.is_some_and(|v| !v.intersects(&on_screen)) {
+        Shows::Outline
+    } else {
+        Shows::All
+    }
+}
+
 pub(crate) fn draw(b: &mut Builder, ctx: &Ctx, m: &Model3d, ink: Ink, lw: f32, lt: Option<&Linetype>, ltscale: f64) {
-    let s = b.plan.symbol(m, Some(ctx.store));
+    let (s, how) = b.plan.symbol_as(m, Some(ctx.store), &|covered| shows(b, ctx, covered));
+    b.list.windowed |= how == Shows::Outline;
     if s.screen_only && b.plotting {
         return;
     }

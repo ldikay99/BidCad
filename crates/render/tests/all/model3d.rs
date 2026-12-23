@@ -235,3 +235,40 @@ fn viewports_show_what_reaches_into_them() {
     // 10 mm of paper for every metre: the wall, and something for the object at (3, 3).
     assert!((b.width() - 50.0).abs() < 0.1 && b.height() > 30.0, "{b:?}");
 }
+
+/// Leaning back by `turn` about its lower edge, at a point of the plan.
+fn tilted(x: f64, y: f64, turn: f64) -> Mat4 {
+    let (s, c) = turn.sin_cos();
+    Mat4 { m: [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, 0.0], [0.0, 0.0, 0.0, 1.0]] }
+}
+
+/// Plates that lean, each of its own size: their symbols take time. 100 m apart.
+fn leaning(n: usize) -> Drawing {
+    let mut d = metres();
+    for i in 0..n {
+        let mut m = object(Category3d::Decoration, Shape3d::Box { size: Vec3::new(2.0 + i as f64 * 0.01, 1.0, 0.1) });
+        m.placement = tilted(i as f64 * 100.0, 0.0, 0.7);
+        put(&mut d, "0", m);
+    }
+    d
+}
+
+#[test]
+fn symbols_are_only_worked_out_where_they_show() {
+    let d = leaning(20);
+    let window = Some(Bounds2::new(Vec2::new(-10.0, -10.0), Vec2::new(410.0, 10.0)));
+    let wanted = |pixel: f64, view: Option<Bounds2>| {
+        let o = Options { tolerance: pixel / 2.0, min_dash: pixel * 2.0, view, ..Options::default() };
+        let (l, later) = bidcad_scene::outlines_first(|| SpaceBuild::new(&d, &Space::Model, &o).part(d.model.iter(), 0, 0));
+        // Nothing is ever missing.
+        let drawn: std::collections::HashSet<Handle> = l.prims.iter().map(|p| p.handle).collect();
+        assert_eq!(drawn.len(), 20);
+        (later.len(), l.windowed)
+    };
+    assert_eq!(wanted(0.01, None), (20, false));
+    assert_eq!(wanted(0.01, window), (5, true), "the others are outside the view");
+    assert_eq!(wanted(4.0, None), (0, false), "all of them are dots");
+    // Plots and exports show everything.
+    let (_, later) = bidcad_scene::outlines_first(|| bidcad_render::build_plot(&d, &Space::Model, &Options::default()));
+    assert_eq!(later.len(), 20);
+}

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bidcad_doc::*;
 use bidcad_geom::{Mat3, Mat4, PolyVertex, Vec2, Vec3};
-use bidcad_scene::{PlanPen, PlanSymbol, PlanSymbols, joins_changed, plan_symbol};
+use bidcad_scene::{PlanPen, PlanSymbol, PlanSymbols, Shows, joins_changed, plan_symbol};
 
 use crate::help::*;
 
@@ -447,4 +447,55 @@ fn outlines_come_first_when_asked_for() {
     assert!(later.is_empty());
     assert_eq!(ready, symbols(&d));
     assert_eq!(quick[3], ready[3], "walls never wait");
+}
+
+/// Leaning back by `turn` about its lower edge, at a point of the plan.
+fn tilted(x: f64, y: f64, turn: f64) -> Mat4 {
+    let (s, c) = turn.sin_cos();
+    Mat4 { m: [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, 0.0], [0.0, 0.0, 0.0, 1.0]] }
+}
+
+/// A plate that leans, each of its own size, so its symbol is worked out from its surface.
+fn leaning(i: usize) -> Model3d {
+    let mut m = model(Shape3d::Box { size: Vec3::new(1.0 + i as f64 * 1e-4, 0.5, 0.1) });
+    m.placement = tilted(i as f64 * 2.0, 0.0, 0.3);
+    m
+}
+
+#[test]
+fn a_site_with_thousands_of_its_own_objects_is_worked_out_once() {
+    let mut d = metres();
+    for i in 0..3000 {
+        put(&mut d, leaning(i));
+    }
+    let (_, later) = bidcad_scene::outlines_first(|| symbols(&d));
+    assert_eq!(later.len(), 3000);
+    later.iter().for_each(bidcad_scene::SymbolLater::make);
+    let (_, later) = bidcad_scene::outlines_first(|| symbols(&d));
+    assert_eq!(later.len(), 0, "all of them are remembered while the drawing is on screen");
+}
+
+#[test]
+fn only_what_can_be_told_apart_is_worked_out() {
+    let d = metres();
+    let all = PlanSymbols::new(&d);
+    let mut m = leaning(100_000);
+    m.name = "Seen as an outline".into();
+    let areas = std::cell::RefCell::new(Vec::new());
+    for shows in [Shows::Dot, Shows::Outline] {
+        let ((s, how), later) = bidcad_scene::outlines_first(|| {
+            all.symbol_as(&m, None, &|b| {
+                areas.borrow_mut().push(*b);
+                shows
+            })
+        });
+        assert!(how == shows && later.is_empty() && s.lines.len() == 1, "{s:?}");
+        // As large as the object is.
+        let (lo, hi) = bounds(&s);
+        let b = areas.borrow()[0];
+        assert!(lo.dist(b.min) < 1e-6 && hi.dist(b.max) < 1e-6 && (hi.x - lo.x - 11.0).abs() < 1e-6, "{b:?}");
+    }
+    // Walls and what has a symbol of its own cost nothing: they are drawn as they are.
+    let (s, how) = all.symbol_as(&model(Shape3d::Box { size: Vec3::new(1.0, 1.0, 1.0) }), None, &|_| Shows::Dot);
+    assert!(how == Shows::All && !s.lines.is_empty());
 }

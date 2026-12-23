@@ -31,13 +31,15 @@ struct Seen {
     plant: bool,
     made: Res<Arc<(PlanSymbol, f64)>>,
     used: u64,
+    /// What it keeps in memory, about, in bytes.
+    weight: usize,
 }
 
 /// Definitions seen from above before.
 #[derive(Default)]
 struct Known {
     now: u64,
-    count: usize,
+    weight: usize,
     list: BTreeMap<u64, Vec<Seen>>,
 }
 
@@ -96,8 +98,43 @@ pub fn outlines_first<T>(f: impl FnOnce() -> T) -> (T, Vec<SymbolLater>) {
     (r, LATER.replace(before).unwrap_or_default())
 }
 
-static KNOWN: Mutex<Known> = Mutex::new(Known { now: 0, count: 0, list: BTreeMap::new() });
-const MAX_KNOWN: usize = 2000;
+static KNOWN: Mutex<Known> = Mutex::new(Known { now: 0, weight: 0, list: BTreeMap::new() });
+/// Bytes that remembered symbols may take. By size and not by number: a site has tens of thousands
+/// of small objects of its own, and all of them must stay while it is on screen.
+const MAX_KNOWN: usize = 128 << 20;
+
+/// Bytes of a definition, about.
+fn weight(s: &Shape3d) -> usize {
+    let vertices = |n: usize| n * size_of::<bidcad_geom::PolyVertex>();
+    let profile = |p: &bidcad_doc::Profile3d| vertices(p.outer.len() + p.holes.iter().map(Vec::len).sum::<usize>());
+    let points = |p: &[Vec3]| size_of_val(p);
+    let more = match s {
+        Shape3d::Extrude { profile: p, .. } | Shape3d::Revolve { profile: p, .. } | Shape3d::Slab { profile: p, .. } => profile(p),
+        Shape3d::Sweep { profile: p, path, .. } => profile(p) + points(path),
+        Shape3d::Loft { sections, .. } => sections.iter().map(|s| size_of::<Mat4>() + vertices(s.outline.len())).sum(),
+        Shape3d::Mesh { mesh } => {
+            size_of_val(mesh.points.as_slice())
+                + size_of_val(mesh.triangles.as_slice())
+                + size_of_val(mesh.normals.as_slice())
+                + size_of_val(mesh.uvs.as_slice())
+        }
+        Shape3d::Boolean { base, tools, .. } => weight(&base.shape) + tools.iter().map(|t| size_of::<Mat4>() + weight(&t.shape)).sum::<usize>(),
+        Shape3d::Wall { path, openings, .. } => vertices(path.len()) + size_of_val(openings.as_slice()),
+        Shape3d::Roof { outline, .. } => vertices(outline.len()),
+        Shape3d::Railing { path, .. } | Shape3d::Run { path, .. } => points(path),
+        Shape3d::Component { params, .. } => params.len() * 64,
+        _ => 0,
+    };
+    size_of::<Shape3d>() + more
+}
+
+impl PlanSymbol {
+    /// Bytes in memory, about.
+    fn weight(&self) -> usize {
+        let lines: usize = self.lines.iter().map(|l| size_of::<super::PlanLine>() + size_of_val(l.points.as_slice())).sum();
+        lines + size_of_val(self.fills.as_slice())
+    }
+}
 
 impl Known {
     fn find(&mut self, hash: u64, key: &Key, turn: &Option<Mat4>, plant: bool) -> Option<Res<Arc<(PlanSymbol, f64)>>> {
@@ -110,10 +147,32 @@ impl Known {
 
     fn add(&mut self, hash: u64, mut s: Seen) {
         s.used = self.now;
+        s.weight = size_of::<Seen>() + weight(&s.key.shape) + s.made.as_ref().map_or(0, |m| m.0.weight());
+        self.weight += s.weight;
         self.list.entry(hash).or_default().push(s);
-        self.count += 1;
-        if self.count > MAX_KNOWN {
-            // Half of them stay: those that were used last.
+        if self.weight > MAX_KNOWN {
+            self.trim(MAX_KNOWN);
+        }
+    }
+
+    /// Down to `most` bytes: without the meshes that nobody else has any more, and if that is not
+    /// enough without the half that was used least lately. A mesh that the drawing has as well
+    /// takes no memory here.
+    fn trim(&mut self, most: usize) {
+        self.list.retain(|_, v| {
+            v.retain_mut(|s| match &s.key.shape {
+                Shape3d::Mesh { mesh } if Arc::strong_count(mesh) == 1 => false,
+                Shape3d::Mesh { .. } => {
+                    s.weight = size_of::<Seen>() + s.made.as_ref().map_or(0, |m| m.0.weight());
+                    true
+                }
+                _ => true,
+            });
+            !v.is_empty()
+        });
+        let sum = |k: &Known| k.list.values().flatten().map(|s| s.weight).sum();
+        self.weight = sum(self);
+        if self.weight > most {
             let mut ages: Vec<u64> = self.list.values().flatten().map(|s| s.used).collect();
             ages.sort_unstable();
             let old = ages.get(ages.len() / 2).copied().unwrap_or(0);
@@ -121,7 +180,7 @@ impl Known {
                 v.retain(|s| s.used >= old);
                 !v.is_empty()
             });
-            self.count = self.list.values().map(Vec::len).sum();
+            self.weight = sum(self);
         }
     }
 }
@@ -163,7 +222,7 @@ fn made(hash: u64, key: &Key, turn: &Option<Mat4>, plant: bool, baked: Option<Ba
     let found = known().find(hash, key, turn, plant);
     found.unwrap_or_else(|| {
         let made = from_above(key, turn.as_ref(), plant, baked).map(Arc::new);
-        known().add(hash, Seen { key: key.clone(), turn: *turn, plant, made: made.clone(), used: 0 });
+        known().add(hash, Seen { key: key.clone(), turn: *turn, plant, made: made.clone(), used: 0, weight: 0 });
         made
     })
 }
@@ -328,5 +387,33 @@ fn foliage(s: &mut PlanSymbol, hull: &[Vec2]) {
         for d in [Vec2::X, Vec2::Y] {
             s.line(PlanPen::Fine, [c - d * r.max(0.03), c + d * r.max(0.03)]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bidcad_doc::MeshData3d;
+
+    use super::*;
+
+    #[test]
+    fn meshes_of_the_drawing_are_not_forgotten_for_their_size() {
+        let mesh = |n: usize| Arc::new(MeshData3d { points: vec![[0.0; 3]; n], ..MeshData3d::default() });
+        let (of_the_drawing, gone) = ([mesh(10_000), mesh(10_001)], mesh(10_002));
+        let mut known = Known::default();
+        for (i, m) in of_the_drawing.iter().chain([&gone]).enumerate() {
+            let key = Key::alone(Shape3d::Mesh { mesh: m.clone() }, 1.0, COARSE, None);
+            let made = Ok(Arc::new((PlanSymbol::default(), 0.0)));
+            known.now += 1;
+            known.add(i as u64, Seen { key, turn: None, plant: false, made, used: 0, weight: 0 });
+        }
+        assert!(known.weight > 30_000 * 12);
+        drop(gone);
+        known.trim(100_000);
+        assert_eq!(known.list.keys().copied().collect::<Vec<_>>(), [0, 1]);
+        assert!(known.weight < 10_000);
+        // Without room for those either, half of them stay.
+        known.trim(known.weight - 1);
+        assert_eq!(known.list.keys().copied().collect::<Vec<_>>(), [1]);
     }
 }

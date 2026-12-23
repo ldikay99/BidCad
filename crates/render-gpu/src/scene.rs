@@ -24,10 +24,10 @@ use bidcad_engine::doc::{Drawing, Entity, EntityKind, Handle, Viewport};
 use bidcad_engine::geom::{Bounds2, Vec2};
 use bidcad_engine::render::clip::PolyClip;
 use bidcad_engine::render::{ContextChange, DisplayList, Options, SpaceBuild, ViewportBuild, context_change};
+use bidcad_engine::spatial::Warming;
 use bidcad_engine::{DocState, Drag, Session};
-use bidcad_scene::SymbolLater;
 
-use crate::drawing::{self, BuildKey, DrawingPieces, Fallback, HandleIndex, ListSet, Part, Pending, Source};
+use crate::drawing::{self, BuildKey, Built, DrawingPieces, Fallback, HandleIndex, ListSet, MeshWork, Part, Pending, Source, Symbols};
 use crate::mesh::{self, MeshData};
 use crate::overlay::{self, GridSpec, GripState};
 use crate::theme::{Rgba, Theme};
@@ -95,18 +95,15 @@ pub const VIEW_SETTLE_MS: f64 = 120.0;
 /// How long the view inside the working viewport rests before its contents are rebuilt at the
 /// exact zoom.
 pub const VP_SETTLE_MS: f64 = 150.0;
-/// Time a frame may spend on a rebuild that only the view asked for (building parts and meshing
-/// pieces), in milliseconds: the rest of the frame is left to input and drawing.
-pub const SLICE_MS: f64 = 8.0;
+/// Time a frame may spend on what can wait: a rebuild that only the view asked for (building
+/// parts and meshing pieces), the symbols of 3D objects, the index for picking. In milliseconds;
+/// the rest of the frame is left to input and drawing.
+pub const SLICE_MS: f64 = 12.0;
 /// Time a frame may spend on a progressive build (an open, a change every part draws): the
 /// pieces built so far are drawn every frame, input is answered between frames, and the build
 /// as a whole takes little longer than in one go (fewer frames, each with its own wait for the
 /// display). Below the 50 ms a task may take without delaying input noticeably.
 pub const OPEN_SLICE_MS: f64 = 40.0;
-/// How long into a frame it works on the symbols of 3D objects, and between two pictures of
-/// those that are ready, ms.
-const SYMBOLS_MS: f64 = 14.0;
-const SYMBOLS_SHOW_MS: f64 = 300.0;
 /// A vertex origin farther from the view centre than this many view heights is replaced (the
 /// f32 positions around the view lose precision): by a rebuild once the view rests, and beyond
 /// [`ORIGIN_HARD`] at once.
@@ -287,18 +284,21 @@ pub struct Scene {
     gc: bool,
     /// The view rests: work on the list being built this frame.
     build_now: bool,
-    /// What building one part and meshing one piece have recently cost (ms): a slice ends before
-    /// a step that would not fit.
+    /// What building a run of entities and meshing a part have recently cost (ms): a slice ends
+    /// before a step that would not fit.
     costs: (f64, f64),
     /// The drawing layer: its pieces and the order they are drawn in.
     pub drawing: DrawingPieces,
     /// Symbols of the shown list that are still outlines, and the list they are of.
-    symbols: (Vec<SymbolLater>, u64),
-    symbols_shown: f64,
+    symbols: (Symbols, u64),
     vp: VpContent,
     /// The paper view on the previous frame and when it last changed.
     last_view: Option<(Vec2, f64)>,
     view_moved_at: f64,
+    /// The index that picking needs, made ahead while there is time; and the drawing (uid,
+    /// revision) that has been seen to.
+    warming: Option<Warming>,
+    warmed: Option<(u64, u64)>,
     /// The hover pick: its inputs and result.
     hover: Option<((u64, u64, (u64, u64)), Option<Handle>)>,
     overlay: CursorOverlay,
@@ -358,13 +358,14 @@ impl Scene {
             shown_layout: Vec::new(),
             gc: false,
             build_now: false,
-            symbols: (Vec::new(), 0),
-            symbols_shown: 0.0,
+            symbols: (Symbols::default(), 0),
             costs: (0.0, 0.0),
             drawing: DrawingPieces::default(),
             vp: VpContent::default(),
             last_view: None,
             view_moved_at: 0.0,
+            warming: None,
+            warmed: None,
             hover: None,
             overlay: CursorOverlay::default(),
             marks: Default::default(),
@@ -574,8 +575,9 @@ impl Scene {
         self.clear = if sheet.is_some() { self.theme.paper_surround } else { self.theme.background };
         let lwdisplay = session.settings.lwdisplay;
         self.advance_building(bg, lwdisplay, clock, t0);
-        self.make_symbols(clock, t0);
+        self.make_symbols(bg, lwdisplay, now, clock, t0);
         self.ensure_pieces(bg, lwdisplay, clock);
+        self.warm_index(st, clock, t0);
 
         // The drawing: the shown list, or what a progressive build draws so far.
         let drawn = match self.building.as_ref().filter(|p| p.progressive) {
@@ -855,7 +857,7 @@ impl Scene {
                 bounds: Bounds2::EMPTY,
                 origin: fresh,
             };
-            self.building = Some(Pending::new(skeleton, reuse.then_some(&*set)));
+            self.building = Some(Pending::new(skeleton, Some(&*set)));
             self.gc = true;
         }
         // `advance_building` works on it this frame.
@@ -863,8 +865,9 @@ impl Scene {
     }
 
     /// Work on the list being built until `deadline` (only once the view rests): mesh each piece
-    /// as soon as its parts are built, else build the next part, so a frame overruns its slice by
-    /// one part or one piece at most. The list goes on screen once every piece is meshed.
+    /// as soon as its parts are built, else build on. Parts are built a run of entities at a time
+    /// and pieces meshed a part at a time, so a frame overruns its slice by one of those at most.
+    /// The list goes on screen once every piece is meshed.
     fn advance_building(&mut self, bg: Rgb, lwdisplay: bool, clock: &dyn Fn() -> f64, t0: f64) {
         let Some(p) = self.building.as_mut() else { return };
         self.again = true;
@@ -875,6 +878,8 @@ impl Scene {
         let t = clock();
         let (mut built, mut meshed, mut mesh_ms) = (0u64, 0u64, 0.0);
         let order = p.order.clone();
+        // Every frame does something, however little time is left.
+        let mut worked = false;
         'work: loop {
             for &i in &order {
                 if p.meshed.get(i).copied().flatten().is_some() {
@@ -884,29 +889,33 @@ impl Scene {
                 let key = drawing::piece_key(&parts, p.set.origin, bg, lwdisplay);
                 // Pieces meshed before an edit re-planned the build are taken as they are.
                 if !self.drawing.pieces.contains_key(&key) {
-                    if built + meshed > 0 && clock() + self.costs.1 >= deadline {
+                    if worked && clock() + self.costs.1 >= deadline {
                         break 'work;
                     }
+                    worked = true;
                     let tm = clock();
-                    self.drawing.insert(key, drawing::mesh_piece(&parts, p.set.origin, bg, lwdisplay));
-                    let ms = clock() - tm;
-                    mesh_ms += ms;
-                    self.costs.1 = learn(self.costs.1, ms);
+                    let mut work = p.mesh.take().filter(|w| w.key == key).unwrap_or_else(|| MeshWork::new(key, &parts));
+                    let done = work.advance(&parts, p.set.origin, bg, lwdisplay, &mut in_time(clock, deadline, &mut self.costs.1));
+                    mesh_ms += clock() - tm;
+                    if !done {
+                        p.mesh = Some(work);
+                        break 'work;
+                    }
+                    self.drawing.insert(key, work.mesh);
                     meshed += 1;
                 }
                 if let Some(slot) = p.meshed.get_mut(i) {
                     *slot = Some(key);
                 }
             }
-            if built + meshed > 0 && clock() + self.costs.0 >= deadline {
+            if worked && clock() + self.costs.0 >= deadline {
                 break;
             }
-            let tb = clock();
-            if !p.build_next(&mut self.serial, clock() > 0.0) {
-                break;
+            worked = true;
+            match p.build_next(&mut self.serial, clock() > 0.0, &mut in_time(clock, deadline, &mut self.costs.0)) {
+                Built::Part => built += 1,
+                Built::Started | Built::Nothing => break,
             }
-            self.costs.0 = learn(self.costs.0, clock() - tb);
-            built += 1;
         }
         if built > 0 {
             self.stats.build_ms = clock() - t - mesh_ms;
@@ -935,41 +944,65 @@ impl Scene {
     }
 
     /// Symbols of 3D objects that take time to work out show as outlines first: work on them for a
-    /// moment, and draw those that are ready now and then. (A host without a clock draws them at
-    /// once.)
-    fn make_symbols(&mut self, clock: &dyn Fn() -> f64, t0: f64) {
-        if self.progressive() {
+    /// moment while the view rests, and draw each piece again when all of its symbols are ready.
+    /// (A host without a clock draws them at once.)
+    fn make_symbols(&mut self, bg: Rgb, lwdisplay: bool, now: f64, clock: &dyn Fn() -> f64, t0: f64) {
+        // A list on its way is made with the symbols there are: those of the old one can wait.
+        if self.building.is_some() {
             return;
         }
         let Some(set) = self.shown.as_mut() else { return };
         if self.symbols.1 != self.list_gen {
-            self.symbols = (set.later(), self.list_gen);
+            self.symbols = (Symbols::of(set), self.list_gen);
         }
-        if self.symbols.0.is_empty() {
+        let symbols = &mut self.symbols.0;
+        if symbols.is_empty() {
             return;
         }
-        while let Some(s) = self.symbols.0.last() {
-            if s.step() {
-                self.symbols.0.pop();
-            }
-            if clock() - t0 >= SYMBOLS_MS {
-                break;
-            }
-        }
-        let (now, done) = (clock(), self.symbols.0.is_empty());
-        if !done && now - self.symbols_shown < SYMBOLS_SHOW_MS {
-            self.again = true;
+        let again = std::mem::replace(&mut self.again, true);
+        if now - self.view_moved_at < VIEW_SETTLE_MS {
             return;
         }
-        self.symbols_shown = now;
-        // The last time without outlines, whatever became of the symbols.
-        let built = set.refine(&mut self.serial, !done);
+        let deadline = t0 + SLICE_MS;
+        let Some(parts) = symbols.advance(set, &mut self.serial, &mut || clock() < deadline) else { return };
+        let key = drawing::piece_key(&parts, set.origin, bg, lwdisplay);
+        let mut work = symbols.mesh.take().filter(|w| w.key == key).unwrap_or_else(|| MeshWork::new(key, &parts));
+        if !work.advance(&parts, set.origin, bg, lwdisplay, &mut in_time(clock, deadline, &mut self.costs.1)) {
+            symbols.mesh = Some(work);
+            return;
+        }
+        self.drawing.insert(key, work.mesh);
+        let built = symbols.show(set);
         self.stats.part_builds += built as u64;
+        self.stats.piece_meshes += 1;
         self.stats.list_builds += 1;
         self.stats.prims = set.prims() as u64;
         self.stats.verts = set.verts() as u64;
         self.list_gen = self.list_gen.wrapping_add(1);
-        self.again |= !done;
+        self.symbols.1 = self.list_gen;
+        self.again = again || !self.symbols.0.is_empty();
+    }
+
+    /// Once the list is on screen, measure the drawing for picking and snapping: the first move of
+    /// the cursor over a large drawing would wait for it. (A host without a clock does it when it
+    /// is needed.)
+    fn warm_index(&mut self, st: &DocState, clock: &dyn Fn() -> f64, t0: f64) {
+        if self.building.is_some() || clock() <= 0.0 {
+            return;
+        }
+        let Some(store) = st.doc.space(&st.edit_space()) else { return };
+        let now = (st.uid, st.revision);
+        if self.warmed != Some(now) {
+            self.warmed = Some(now);
+            // From the start after any edit: layers and blocks count too.
+            self.warming = Warming::of(&st.doc, store);
+        }
+        let Some(w) = self.warming.as_mut() else { return };
+        if w.advance(&st.doc, &mut || clock() - t0 < SLICE_MS) {
+            self.warming = None;
+        } else {
+            self.again = true;
+        }
     }
 
     /// Make sure every piece of the shown list is meshed for `bg` and `lwdisplay`, and the
@@ -1351,7 +1384,8 @@ impl Scene {
             self.hover = None;
             return self.overlay.hover;
         };
-        if !session.previews_selection() || session.pending_window.is_some() {
+        // It would wait for the whole index.
+        if self.warming.is_some() || !session.previews_selection() || session.pending_window.is_some() {
             return None;
         }
         let k = (st.uid, st.revision, bits(p));
@@ -1521,6 +1555,18 @@ pub fn hovered(session: &Session, st: &DocState, p: Vec2, pixel: f64) -> Option<
     let filter = session.settings.previewfilter;
     bidcad_engine::select::pick(&st.doc, &st.edit_space(), p, aperture)
         .filter(|h| st.doc.entity(*h).is_none_or(|e| !bidcad_engine::select::preview_filtered(&st.doc, e, filter)))
+}
+
+/// Asked between two steps of a kind: whether there is time for one more until `deadline`, going
+/// by what they have cost (`cost`, which it keeps up to date).
+fn in_time<'a>(clock: &'a dyn Fn() -> f64, deadline: f64, cost: &'a mut f64) -> impl FnMut() -> bool + 'a {
+    let mut last = clock();
+    move || {
+        let now = clock();
+        *cost = learn(*cost, now - last);
+        last = now;
+        now + *cost < deadline
+    }
 }
 
 /// A running estimate (ms) of a step's cost after one that took `ms`: rises at once, falls

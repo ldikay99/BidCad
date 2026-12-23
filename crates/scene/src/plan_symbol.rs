@@ -21,8 +21,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bidcad_doc::{Category3d, Drawing, Entity, EntityKind, EntityStore, Layer, Model3d, Shape3d};
-use bidcad_geom::{Mat3, Vec2, Vec3};
+use bidcad_geom::{Bounds2, Mat3, Vec2, Vec3};
 
+pub use parts::mesh_box;
 pub use top::{SymbolLater, outlines_first};
 
 use crate::build::context::upright;
@@ -68,6 +69,17 @@ pub struct PlanSymbol {
     pub screen_only: bool,
 }
 
+/// How much of an object can be told on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    /// Every line of its symbol.
+    All,
+    /// Where it is and how large: it is outside the view for now.
+    Outline,
+    /// A dot: it is as small as a pixel or two.
+    Dot,
+}
+
 /// The symbols of one drawing's 3D objects.
 pub struct PlanSymbols<'a> {
     d: &'a Drawing,
@@ -100,25 +112,33 @@ impl<'a> PlanSymbols<'a> {
     /// The symbol of an object. `among`: the entities it stands with, whose walls and runs it may
     /// meet; an object that is not one of them (a preview) is drawn by itself.
     pub fn symbol(&self, m: &Model3d, among: Option<&EntityStore>) -> Arc<PlanSymbol> {
+        self.symbol_as(m, among, &|_| Shows::All).0
+    }
+
+    /// The symbol of an object as far as it can be seen. `shows` is asked about the area it
+    /// covers (drawing units), and only for objects whose symbol takes time to work out: those
+    /// that need no more are drawn as their outline. Returns also how it was drawn.
+    pub fn symbol_as(&self, m: &Model3d, among: Option<&EntityStore>, shows: &dyn Fn(&Bounds2) -> Shows) -> (Arc<PlanSymbol>, Shows) {
         if let (true, Some(store)) = (joins(m), among)
             && let Some(s) = self.joined(store).symbols.get(&address(m))
         {
-            return s.clone();
+            return (s.clone(), Shows::All);
         }
-        let mut s = self.alone(m);
+        let mut how = Shows::All;
+        let mut s = self.alone(m, shows, &mut how);
         s.lines.retain(|l| l.points.len() > 1 && l.points.iter().all(|p| p.is_finite()));
         if !s.fills.iter().all(|p| p.is_finite()) {
             s.fills.clear();
         }
         if s.lines.is_empty() {
-            s = parts::fallback(m, self.unit);
+            s = parts::fallback(m, self.unit, how == Shows::Dot);
         }
         s.transform(&Mat3::scale(1.0 / self.unit, 1.0 / self.unit));
-        Arc::new(s)
+        (Arc::new(s), how)
     }
 
-    /// In metres.
-    fn alone(&self, m: &Model3d) -> PlanSymbol {
+    /// In metres; nothing for an object that only shows as an outline (`how`).
+    fn alone(&self, m: &Model3d, shows: &dyn Fn(&Bounds2) -> Shows, how: &mut Shows) -> PlanSymbol {
         let k = self.unit;
         if !mat::is_usable(&m.placement) {
             return PlanSymbol::default();
@@ -139,7 +159,13 @@ impl<'a> PlanSymbols<'a> {
             s.transform(&at.plan);
             Some((s, at.z + low))
         });
-        let Some((mut s, low)) = own.or_else(|| top::symbol(m, k).ok()) else { return PlanSymbol::default() };
+        let own = own.or_else(|| {
+            if let Some(b) = parts::covered(m, k) {
+                *how = shows(&b);
+            }
+            if *how == Shows::All { top::symbol(m, k).ok() } else { None }
+        });
+        let Some((mut s, low)) = own else { return PlanSymbol::default() };
         if self.hangs(m.category, low) {
             s.lines.iter_mut().for_each(|l| l.pen = PlanPen::Dashed);
         }

@@ -126,6 +126,11 @@ impl SpatialIndex {
         let prev = prev.filter(|p| p.same_context(d));
         let old: std::collections::HashMap<usize, Arc<ChunkIx>> =
             prev.map(|p| p.chunks.iter().map(|(_, c)| (c.key, c.clone())).collect()).unwrap_or_default();
+        Self::of_chunks(d, store, &old)
+    }
+
+    /// `old`: chunks of `store` that are measured already, by key.
+    fn of_chunks(d: &Drawing, store: &EntityStore, old: &std::collections::HashMap<usize, Arc<ChunkIx>>) -> SpatialIndex {
         let mut chunks = Vec::new();
         let mut offset = 0u32;
         for (key, items) in store.chunk_slices() {
@@ -277,7 +282,10 @@ pub fn index_store(d: &Drawing, store: &EntityStore) -> Arc<SpatialIndex> {
     // The most recent index is the likeliest ancestor of this store (one edit ago): reuse its
     // unchanged chunks. Build outside the lock so other threads aren't blocked.
     let prev = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last().cloned();
-    let ix = Arc::new(SpatialIndex::build_from(d, store, prev.as_deref()));
+    keep(Arc::new(SpatialIndex::build_from(d, store, prev.as_deref())))
+}
+
+fn keep(ix: Arc<SpatialIndex>) -> Arc<SpatialIndex> {
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // Drop entries whose store this one supersedes cheaply: keep the most recent ones.
     while cache.len() >= CACHE_SIZE {
@@ -285,6 +293,47 @@ pub fn index_store(d: &Drawing, store: &EntityStore) -> Arc<SpatialIndex> {
     }
     cache.push(ix.clone());
     ix
+}
+
+/// An index being made ahead of its first use, a chunk at a time ([`Warming::advance`]): measuring
+/// everything at the first move of the cursor over a large drawing would hold that move up.
+pub struct Warming {
+    store: EntityStore,
+    done: std::collections::HashMap<usize, Arc<ChunkIx>>,
+}
+
+impl Warming {
+    /// Nothing to do (`None`) when `store` is scanned directly, or an index of it or of what it
+    /// was an edit ago is there.
+    pub fn of(d: &Drawing, store: &EntityStore) -> Option<Warming> {
+        if store.len() < MIN_INDEXED {
+            return None;
+        }
+        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = cache.last();
+        let known: std::collections::HashSet<usize> =
+            last.filter(|p| p.same_context(d)).map(|p| p.chunks.iter().map(|(_, c)| c.key).collect()).unwrap_or_default();
+        let missing = store.chunk_slices().filter(|(k, _)| !known.contains(k)).count();
+        if missing <= 2 || cache.iter().any(|ix| ix.matches(d, store)) {
+            return None;
+        }
+        Some(Warming { store: store.clone(), done: std::collections::HashMap::new() })
+    }
+
+    /// Measure on while `more` says there is time (it is asked after every chunk); `d` must be
+    /// the drawing given to [`Warming::of`], unchanged. True when the index is there.
+    pub fn advance(&mut self, d: &Drawing, more: &mut dyn FnMut() -> bool) -> bool {
+        for (key, items) in self.store.chunk_slices() {
+            if let std::collections::hash_map::Entry::Vacant(v) = self.done.entry(key) {
+                v.insert(Arc::new(ChunkIx::build(d, key, items)));
+                if !more() {
+                    return false;
+                }
+            }
+        }
+        keep(Arc::new(SpatialIndex::of_chunks(d, &self.store, &self.done)));
+        true
+    }
 }
 
 /// Drop every cached index (frees memory held by closed drawings).
@@ -715,5 +764,29 @@ mod tests {
         // A stale hint past the end is ignored.
         let mut hint = usize::MAX;
         assert_eq!(ix.entity_and_bounds(0, &mut hint).map(|(e, _)| Arc::as_ptr(e)), ix.entity(0).map(Arc::as_ptr));
+    }
+
+    #[test]
+    fn an_index_made_ahead_is_the_one_that_is_used() {
+        let mut d = drawing(77, 5000);
+        let chunks = d.model.chunk_slices().count();
+        assert!(chunks > 3);
+        let mut w = Warming::of(&d, &d.model).unwrap();
+        let mut steps = 0;
+        while !w.advance(&d, &mut || false) {
+            steps += 1;
+        }
+        assert_eq!(steps, chunks, "a chunk at a time");
+        // It is there now, and nothing is left to do.
+        assert!(Warming::of(&d, &d.model).is_none());
+        let (made, fresh) = (index_store(&d, &d.model), SpatialIndex::build(&d, &d.model));
+        let b = Bounds2::new(Vec2::new(20.0, 20.0), Vec2::new(60.0, 40.0));
+        assert_eq!(made.query(&b, true), fresh.query(&b, true));
+        // After an edit only its chunk is measured, when it is needed.
+        d.add(&Space::Model, Common::default(), EntityKind::Circle(bidcad_doc::Circle { center: v3(1.0, 1.0), radius: 1.0 })).unwrap();
+        assert!(Warming::of(&d, &d.model).is_none());
+        // Small drawings are looked through as they are.
+        let small = drawing(78, 100);
+        assert!(Warming::of(&small, &small.model).is_none());
     }
 }

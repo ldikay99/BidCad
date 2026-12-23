@@ -19,7 +19,7 @@ use bidcad_doc::{Drawing, Entity, EntityKind, Handle, Space};
 use bidcad_geom::{Bounds2, Mat3};
 
 use crate::paper::Sheet;
-use crate::{Builder, Ctx, DisplayList, MAX_VIEWPORTS, Options, entity, pen, plotstyle, style_table, top_ctx, viewport, with_point_view};
+use crate::{Builder, Ctx, DisplayList, MAX_VIEWPORTS, Options, entity, pen, plotstyle, style_table, top_ctx, top_entity, viewport, with_point_view};
 
 /// What every part of one on-screen build of a space shares: the drawing, the options (with the
 /// view height for relative point sizes resolved once), the plot style table a layout displays,
@@ -27,6 +27,8 @@ use crate::{Builder, Ctx, DisplayList, MAX_VIEWPORTS, Options, entity, pen, plot
 pub struct SpaceBuild<'a> {
     d: &'a Drawing,
     opts: Options,
+    /// For what is outside the area being looked at.
+    far: Option<Options>,
     styler: Option<plotstyle::Styler>,
     paper: bool,
     sheet: Option<Sheet>,
@@ -43,7 +45,8 @@ impl<'a> SpaceBuild<'a> {
             Space::Paper(name) => (true, crate::paper::sheet(d, name)),
             Space::Model => (false, None),
         };
-        SpaceBuild { d, opts, styler, paper, sheet, plan: bidcad_scene::PlanSymbols::new(d), store: d.space(space).unwrap_or(&d.model) }
+        let far = crate::far_options(&opts);
+        SpaceBuild { d, opts, far, styler, paper, sheet, plan: bidcad_scene::PlanSymbols::new(d), store: d.space(space).unwrap_or(&d.model) }
     }
 
     /// The paper sheet of a layout ([`DisplayList::sheet`] of the whole list).
@@ -83,7 +86,7 @@ impl<'a> SpaceBuild<'a> {
                 }
                 continue;
             }
-            entity(&mut b, &Ctx { store: self.store, ..top_ctx(self.d, Mat3::IDENTITY, e.handle, &[], &[]) }, e);
+            top_entity(&mut b, &Ctx { store: self.store, ..top_ctx(self.d, Mat3::IDENTITY, e.handle, &[], &[]) }, e, self.far.as_ref());
         }
         // A layout is drawn in paper units, so its pens become geometry now.
         if let Some(sheet) = self.sheet {

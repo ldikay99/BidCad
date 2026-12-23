@@ -3,10 +3,8 @@
 //! cheap enough for every move of the cursor.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::sync::{Arc, Weak};
 
-use bidcad_doc::{BoolOp, Drawing, Entity, EntityKind, MeshData3d, Model3d, Prim, Shape3d, Space, StairKind};
+use bidcad_doc::{BoolOp, Drawing, Entity, EntityKind, Model3d, Prim, Shape3d, Space, StairKind};
 use bidcad_geom::{Bounds2, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 
 use crate::offset::offset_polyline;
@@ -150,35 +148,6 @@ fn join(a: Option<Box3>, b: Option<Box3>) -> Option<Box3> {
         (Some(a), Some(b)) => around([a.0, a.1, b.0, b.1]),
         (a, b) => a.or(b),
     }
-}
-
-thread_local! {
-    /// Boxes of stored meshes, found once per mesh. A weak reference keeps the address from being
-    /// used again, so an entry can only be found for the mesh it was made for.
-    static MESH_BOXES: RefCell<Vec<(Weak<MeshData3d>, Option<Box3>)>> = const { RefCell::new(Vec::new()) };
-}
-/// Most mesh boxes remembered.
-const MAX_MESH_BOXES: usize = 4096;
-
-fn mesh_box(mesh: &Arc<MeshData3d>) -> Option<Box3> {
-    let measure = || around(mesh.points.iter().map(|p| Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))));
-    // A small mesh is measured faster than it is looked up.
-    if mesh.points.len() < 64 {
-        return measure();
-    }
-    MESH_BOXES.with(|c| {
-        let Ok(mut c) = c.try_borrow_mut() else { return measure() };
-        if let Some((_, b)) = c.iter().find(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(mesh))) {
-            return *b;
-        }
-        if c.len() >= MAX_MESH_BOXES {
-            c.retain(|(w, _)| w.strong_count() > 0);
-            c.truncate(MAX_MESH_BOXES / 2);
-        }
-        let b = measure();
-        c.push((Arc::downgrade(mesh), b));
-        b
-    })
 }
 
 /// Whether the object stands upright: its Z axis is the world's.
@@ -519,7 +488,7 @@ pub fn local_box(s: &Shape3d, depth: usize) -> Option<Box3> {
             let b = Polyline { vertices: c.outline.clone(), closed: true }.bounds();
             b.corners().into_iter().map(|p| c.placement.apply(p.to3(0.0)))
         })),
-        Shape3d::Mesh { mesh } => mesh_box(mesh),
+        Shape3d::Mesh { mesh } => bidcad_scene::mesh_box(mesh),
         Shape3d::Boolean { op, base, tools } => {
             let of = |p: &bidcad_doc::Placed3d| local_box(&p.shape, depth + 1).and_then(|b| around(corners(b).iter().map(|c| p.placement.apply(*c))));
             let first = of(base);

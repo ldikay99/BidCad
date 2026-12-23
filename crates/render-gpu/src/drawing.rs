@@ -121,6 +121,192 @@ impl Part {
     }
 }
 
+/// Entities built between two looks at the clock: a chunk full of hatches or 3D objects takes
+/// longer than a frame has.
+const RUN: usize = 64;
+
+/// The part of a chunk being built, a run of its entities at a time. The runs laid end to end are
+/// the part (as the parts are the list, see [`SpaceBuild::part`]).
+#[derive(Debug)]
+struct PartWork {
+    /// Position of the chunk in its set, and the chunk.
+    at: usize,
+    key: usize,
+    /// The first entity still to build.
+    next: usize,
+    list: DisplayList,
+    later: Vec<SymbolLater>,
+    /// What the parts before it used.
+    expanded: usize,
+    viewports: usize,
+}
+
+impl PartWork {
+    fn new(at: usize, key: usize, expanded: usize, viewports: usize) -> PartWork {
+        PartWork { at, key, next: 0, list: DisplayList::default(), later: Vec::new(), expanded, viewports }
+    }
+
+    /// Build on while `more` says there is time (it is asked after every run). True when the
+    /// chunk is done.
+    fn advance(&mut self, sb: &SpaceBuild, ents: &[Arc<Entity>], outlines: bool, more: &mut dyn FnMut() -> bool) -> bool {
+        while let Some(rest) = ents.get(self.next..).filter(|r| !r.is_empty()) {
+            let run = rest.get(..RUN).unwrap_or(rest);
+            let list = || sb.part(run, self.expanded.saturating_add(self.list.expanded), self.viewports);
+            let (list, later) = if outlines { bidcad_scene::outlines_first(list) } else { (list(), Vec::new()) };
+            if self.next == 0 {
+                // The runs of a chunk are much alike.
+                let runs = ents.len().div_ceil(RUN).saturating_sub(1);
+                self.list = list;
+                self.list.prims.reserve(self.list.prims.len().saturating_mul(runs));
+                self.list.verts.reserve(self.list.verts.len().saturating_mul(runs));
+            } else {
+                self.list.append(list);
+            }
+            self.later.extend(later);
+            self.viewports = self.viewports.saturating_add(bidcad_engine::render::viewports_in(run));
+            self.next = self.next.saturating_add(run.len());
+            if self.next < ents.len() && !more() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn finish(self, ents: &[Arc<Entity>], serial: u64) -> Part {
+        let viewports = bidcad_engine::render::viewports_in(ents);
+        Part { later: self.later, ..Part::of_list(self.key, self.list, ents, viewports, self.expanded, serial) }
+    }
+}
+
+/// The mesh of a piece being made, a part at a time.
+#[derive(Debug)]
+pub struct MeshWork {
+    /// The key of the piece ([`piece_key`]).
+    pub key: u64,
+    pub mesh: MeshData,
+    next: usize,
+}
+
+impl MeshWork {
+    pub fn new(key: u64, parts: &[Arc<Part>]) -> MeshWork {
+        let mut mesh = MeshData::default();
+        mesh::reserve_for(&mut mesh, parts.iter().map(|p| &p.list));
+        MeshWork { key, mesh, next: 0 }
+    }
+
+    /// Mesh on while `more` says there is time (it is asked after every part). True when it is
+    /// done.
+    pub fn advance(&mut self, parts: &[Arc<Part>], origin: Vec2, bg: Rgb, lwdisplay: bool, more: &mut dyn FnMut() -> bool) -> bool {
+        while let Some(p) = parts.get(self.next) {
+            mesh::build_mesh_into(&mut self.mesh, &p.list, origin, bg, lwdisplay);
+            self.next = self.next.saturating_add(1);
+            if self.next < parts.len() && !more() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// What came of a try to build the next part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Built {
+    /// A part is ready.
+    Part,
+    /// The time was over before it was.
+    Started,
+    /// There was none left.
+    Nothing,
+}
+
+/// Symbols of 3D objects of a shown set that are still outlines: they are worked out piece by
+/// piece, and each piece is drawn again once, when all of its symbols are ready.
+#[derive(Debug, Default)]
+pub struct Symbols {
+    /// Pieces (ranges of the set's parts) with outlines, the next one last.
+    pieces: Vec<Range<usize>>,
+    /// Those of the last piece.
+    wanted: Vec<SymbolLater>,
+    work: Option<PartWork>,
+    built: Vec<(usize, Arc<Part>)>,
+    pub mesh: Option<MeshWork>,
+}
+
+impl Symbols {
+    pub fn of(set: &ListSet) -> Symbols {
+        let mut pieces = partition(set.parts.iter().map(|p| p.key));
+        let wanted = |r: &Range<usize>| set.parts.get(r.clone()).unwrap_or(&[]).iter().map(|p| p.later.len()).sum::<usize>();
+        pieces.retain(|r| wanted(r) > 0);
+        // Those that are ready soonest first.
+        pieces.sort_by_key(|r| std::cmp::Reverse(wanted(r)));
+        let mut s = Symbols { pieces, ..Symbols::default() };
+        s.start(set);
+        s
+    }
+
+    fn start(&mut self, set: &ListSet) {
+        self.built.clear();
+        self.work = None;
+        self.mesh = None;
+        let parts = self.pieces.last().and_then(|r| set.parts.get(r.clone())).unwrap_or(&[]);
+        self.wanted = parts.iter().flat_map(|p| &p.later).cloned().collect();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
+    }
+
+    /// Work on the next piece while `more` says there is time. Its parts once they are all as
+    /// they should be: [`Symbols::show`] puts them into the set.
+    pub fn advance(&mut self, set: &ListSet, serial: &mut u64, more: &mut dyn FnMut() -> bool) -> Option<Vec<Arc<Part>>> {
+        let range = self.pieces.last()?.clone();
+        while let Some(s) = self.wanted.last() {
+            if s.step() {
+                self.wanted.pop();
+            }
+            if !more() {
+                return None;
+            }
+        }
+        let missing = |i: &usize| set.parts.get(*i).is_some_and(|p| !p.later.is_empty()) && !self.built.iter().any(|(j, _)| j == i);
+        let todo: Vec<usize> = range.clone().filter(missing).collect();
+        if !todo.is_empty() {
+            let slices = chunks(&set.doc, &set.key.space);
+            let sb = SpaceBuild::new(&set.doc, &set.key.space, &set.opts);
+            for i in todo {
+                let (Some(old), Some((_, ents))) = (set.parts.get(i), slices.get(i)) else { continue };
+                let before = set.parts.iter().take(i).map(|p| p.viewports).sum();
+                let mut work = self.work.take().filter(|w| w.at == i).unwrap_or_else(|| PartWork::new(i, old.key, old.expanded_at, before));
+                // Without outlines, whatever became of the symbols.
+                if !work.advance(&sb, ents, false, more) {
+                    self.work = Some(work);
+                    return None;
+                }
+                self.built.push((i, Arc::new(work.finish(ents, next_serial(serial)))));
+                if !more() {
+                    return None;
+                }
+            }
+        }
+        let new = |i: usize| self.built.iter().find(|(j, _)| *j == i).map(|(_, p)| p).or_else(|| set.parts.get(i));
+        Some(range.filter_map(new).cloned().collect())
+    }
+
+    /// Put the finished piece into the set. Returns how many parts are new.
+    pub fn show(&mut self, set: &mut ListSet) -> usize {
+        let n = self.built.len();
+        for (i, p) in self.built.drain(..) {
+            if let Some(slot) = set.parts.get_mut(i) {
+                *slot = p;
+            }
+        }
+        set.bounds = set.union_bounds();
+        self.pieces.pop();
+        self.start(set);
+        n
+    }
+}
+
 /// What a set's parts are built for besides the drawing: two sets with equal keys (and equal
 /// build windows) have interchangeable parts.
 #[derive(Clone, Debug, PartialEq)]
@@ -255,17 +441,6 @@ impl ListSet {
         built
     }
 
-    /// Symbols that its parts show as outlines.
-    pub fn later(&self) -> Vec<SymbolLater> {
-        self.parts.iter().flat_map(|p| &p.later).cloned().collect()
-    }
-
-    /// Build the parts again that show outlines, with the symbols made since. Returns how many.
-    pub fn refine(&mut self, serial: &mut u64, outlines: bool) -> usize {
-        let src = Source { uid: self.uid, revision: self.revision, doc: Arc::clone(&self.doc), fonts: self.fonts };
-        self.update(src, serial, outlines, &|p, _| !p.later.is_empty())
-    }
-
     /// The chunks of `doc` (a later revision of this set's drawing) whose parts a change of
     /// layers `ch` makes stale, and how many chunks of `doc` have no part here (edited ones).
     pub fn layer_stale(&self, doc: &Drawing, ch: &LayerChange) -> (HashSet<usize>, usize) {
@@ -340,6 +515,9 @@ pub struct Pending {
     pub fallback: Vec<Option<u64>>,
     /// The view a progressive build serves first.
     pub visible: Bounds2,
+    /// The part and the piece that a frame left half done.
+    work: Option<PartWork>,
+    pub mesh: Option<MeshWork>,
 }
 
 /// Entities of a chunk sampled to guess whether it shows in the view.
@@ -365,10 +543,14 @@ fn anchor(e: &Entity) -> Option<Vec2> {
 impl Pending {
     /// Start a rebuild for the view of `set` (its `parts` are ignored); parts of `reuse` are
     /// taken over where its build options are the same (a set that only needs a new vertex
-    /// origin re-meshes).
+    /// origin re-meshes), and where only the area built for differs, those that are the same for
+    /// any area (the view was panned).
     pub fn new(set: ListSet, reuse: Option<&ListSet>) -> Pending {
-        let same = reuse.filter(|r| r.key == set.key && options_equal(&r.opts, &set.opts) && Arc::ptr_eq(&r.doc, &set.doc));
-        let old: HashMap<usize, Arc<Part>> = same.map(|r| r.parts.iter().map(|q| (q.key, Arc::clone(q))).collect()).unwrap_or_default();
+        let same = reuse.filter(|r| r.key == set.key && Arc::ptr_eq(&r.doc, &set.doc) && r.fonts == set.fonts);
+        let all = same.is_some_and(|r| options_equal(&r.opts, &set.opts));
+        let any = same.is_some_and(|r| r.opts.view.is_some() && options_equal(&Options { view: set.opts.view, ..r.opts.clone() }, &set.opts));
+        let kept = same.iter().flat_map(|r| &r.parts).filter(|p| all || (any && !p.list.windowed));
+        let old: HashMap<usize, Arc<Part>> = kept.map(|q| (q.key, Arc::clone(q))).collect();
         Pending::start(set, &old, false, None, Bounds2::EMPTY)
     }
 
@@ -392,12 +574,16 @@ impl Pending {
             fallback_from,
             fallback: Vec::new(),
             visible,
+            work: None,
+            mesh: None,
         };
         p.plan(old);
         p
     }
 
     fn plan(&mut self, old: &HashMap<usize, Arc<Part>>) {
+        self.work = None;
+        self.mesh = None;
         let slices = chunks(&self.set.doc, &self.set.key.space);
         let keys: Vec<usize> = slices.iter().map(|(k, _)| *k).collect();
         let paper = matches!(self.set.key.space, Space::Paper(_));
@@ -471,26 +657,33 @@ impl Pending {
         self.order.iter().filter_map(|&i| self.pieces.get(i)).find_map(|r| r.clone().find(|&c| self.built.get(c).is_some_and(Option::is_none)))
     }
 
-    /// Build the next part (`outlines` as in [`Part::build`]). False when there was none left.
-    pub fn build_next(&mut self, serial: &mut u64, outlines: bool) -> bool {
-        let Some(i) = self.next_chunk() else { return self.revalidate() };
+    /// Build the next part (`outlines` as in [`Part::build`]) while `more` says there is time;
+    /// what is not ready by then goes on with the next call.
+    pub fn build_next(&mut self, serial: &mut u64, outlines: bool, more: &mut dyn FnMut() -> bool) -> Built {
+        let Some(i) = self.next_chunk() else { return if self.revalidate() { Built::Part } else { Built::Nothing } };
         let chunks = chunks(&self.set.doc, &self.set.key.space);
-        let (Some(&(k, ents)), Some(&key)) = (chunks.get(i), self.chunks.get(i)) else { return false };
+        let (Some(&(k, ents)), Some(&key)) = (chunks.get(i), self.chunks.get(i)) else { return Built::Nothing };
         if k != key {
             // The plan no longer matches the drawing (cannot happen: `follow` re-plans); start over.
             self.plan(&HashMap::new());
-            return true;
+            return Built::Part;
         }
-        // Out of drawing order the parts before it may not be built yet: their block expansions
-        // count as none, which `revalidate` checks once every part is built.
-        let expanded = self.built.iter().take(i).flatten().fold(0usize, |n, p| n.saturating_add(p.list.expanded));
-        let viewports = self.viewports.iter().take(i).fold(0usize, |n, v| n.saturating_add(*v));
         let sb = SpaceBuild::new(&self.set.doc, &self.set.key.space, &self.set.opts);
-        let part = Part::build(&sb, k, ents, expanded, viewports, next_serial(serial), outlines);
-        if let Some(slot) = self.built.get_mut(i) {
-            *slot = Some(Arc::new(part));
+        let mut work = self.work.take().filter(|w| (w.at, w.key) == (i, k)).unwrap_or_else(|| {
+            // Out of drawing order the parts before it may not be built yet: their block expansions
+            // count as none, which `revalidate` checks once every part is built.
+            let expanded = self.built.iter().take(i).flatten().fold(0usize, |n, p| n.saturating_add(p.list.expanded));
+            let viewports = self.viewports.iter().take(i).fold(0usize, |n, v| n.saturating_add(*v));
+            PartWork::new(i, k, expanded, viewports)
+        });
+        if !work.advance(&sb, ents, outlines, more) {
+            self.work = Some(work);
+            return Built::Started;
         }
-        true
+        if let Some(slot) = self.built.get_mut(i) {
+            *slot = Some(Arc::new(work.finish(ents, next_serial(serial))));
+        }
+        Built::Part
     }
 
     /// Every part is built: drop the first one built with a block budget that turned out
@@ -617,12 +810,9 @@ pub fn piece_key(parts: &[Arc<Part>], origin: Vec2, bg: Rgb, lwdisplay: bool) ->
 
 /// The mesh of a piece: its parts' meshes laid end to end.
 pub fn mesh_piece(parts: &[Arc<Part>], origin: Vec2, bg: Rgb, lwdisplay: bool) -> MeshData {
-    let mut m = MeshData::default();
-    mesh::reserve_for(&mut m, parts.iter().map(|p| &p.list));
-    for p in parts {
-        mesh::build_mesh_into(&mut m, &p.list, origin, bg, lwdisplay);
-    }
-    m
+    let mut w = MeshWork::new(0, parts);
+    w.advance(parts, origin, bg, lwdisplay, &mut || true);
+    w.mesh
 }
 
 /// One piece of the drawing's mesh, waiting for upload (`pending`) or uploaded (its CPU copy is

@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use bidcad_doc::{Category3d, LightKind, Model3d, Shape3d, StairKind};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_doc::{Category3d, LightKind, MeshData3d, Model3d, Shape3d, StairKind};
+use bidcad_geom::{Bounds2, PolyVertex, Vec2, Vec3};
 use bidcad_mesh::Outline;
 
 use super::draw::{arc, beside};
@@ -370,14 +371,111 @@ pub(super) fn tour(stops: &[bidcad_doc::TourStop3d], closed: bool, m: &Model3d, 
     s
 }
 
-/// Something to see and to pick for an object that cannot be drawn: its outline from the
-/// definition, or a cross.
-pub(super) fn fallback(m: &Model3d, unit: f64) -> PlanSymbol {
+/// What an object covers in the plan, in the coordinates of its container: a component of the
+/// library that does not say its size has the one it is listed with.
+fn footprint(m: &Model3d, unit: f64) -> Vec<(Vec<PolyVertex>, bool)> {
+    match &m.shape {
+        Shape3d::Component { id, params } if ["w", "d", "h"].iter().any(|n| !params.contains_key(*n)) => {
+            let Some(listed) = crate::components::find(id) else { return Vec::new() };
+            let mut params = params.clone();
+            for n in ["w", "d", "h"] {
+                if let Some(v) = listed.default(n) {
+                    params.entry(n.into()).or_insert(v / unit);
+                }
+            }
+            Model3d { shape: Shape3d::Component { id: id.clone(), params }, placement: m.placement, ..Model3d::default() }.footprint()
+        }
+        _ => m.footprint(),
+    }
+}
+
+/// Boxes around meshes, by the address of the mesh; it is the same mesh while the [`Weak`] finds
+/// it. People and cars are large meshes in many places, and each is measured once.
+static BOXES: Mutex<BTreeMap<usize, (Weak<MeshData3d>, Option<(Vec3, Vec3)>)>> = Mutex::new(BTreeMap::new());
+const MAX_BOXES: usize = 100_000;
+
+/// Lowest and highest corner of a stored mesh, in its own coordinates; nothing if it has no
+/// points.
+pub fn mesh_box(mesh: &Arc<MeshData3d>) -> Option<(Vec3, Vec3)> {
+    let measure = || {
+        let points = mesh.points.iter().map(|[x, y, z]| Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z)));
+        points.filter(|p| p.is_finite()).fold(None, |b: Option<(Vec3, Vec3)>, p| {
+            let (a, c) = b.unwrap_or((p, p));
+            Some((Vec3::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z)), Vec3::new(c.x.max(p.x), c.y.max(p.y), c.z.max(p.z))))
+        })
+    };
+    // A small mesh is measured faster than it is looked up.
+    if mesh.points.len() < 64 {
+        return measure();
+    }
+    let at = Arc::as_ptr(mesh).addr();
+    let boxes = || BOXES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((known, b)) = boxes().get(&at)
+        && std::ptr::eq(known.as_ptr(), Arc::as_ptr(mesh))
+    {
+        return *b;
+    }
+    let b = measure();
+    let mut boxes = boxes();
+    if boxes.len() >= MAX_BOXES {
+        boxes.retain(|_, (m, _)| m.strong_count() > 0);
+        if boxes.len() >= MAX_BOXES {
+            boxes.clear();
+        }
+    }
+    boxes.insert(at, (Arc::downgrade(mesh), b));
+    b
+}
+
+/// The rectangle that the symbol of an object stays within, in the coordinates of its container.
+pub(super) fn covered(m: &Model3d, unit: f64) -> Option<Bounds2> {
+    let mut b = Bounds2::EMPTY;
+    if let Shape3d::Mesh { mesh } = &m.shape {
+        let (lo, hi) = mesh_box(mesh)?;
+        for i in 0..8 {
+            let side = |bit: usize, lo: f64, hi: f64| if (i >> bit) & 1 == 0 { lo } else { hi };
+            b.add(m.placement.apply(Vec3::new(side(0, lo.x, hi.x), side(1, lo.y, hi.y), side(2, lo.z, hi.z))).xy());
+        }
+    } else {
+        for (vertices, closed) in footprint(m, unit) {
+            b = b.union(&bidcad_geom::Polyline { vertices, closed }.bounds());
+        }
+    }
+    if b.is_empty() || !b.is_finite() {
+        return None;
+    }
+    Some(match &m.shape {
+        // Chairs stand round their table, and a chaise beside its sofa.
+        Shape3d::Component { params, .. } => {
+            let [x, y, ..] = m.placement.m;
+            let scale = x.iter().take(2).chain(y.iter().take(2)).map(|v| v * v).sum::<f64>().sqrt();
+            let listed =
+                |n: &str| matches!(&m.shape, Shape3d::Component { id, .. } if crate::components::find(id).is_some_and(|c| c.default(n).is_some()));
+            let more = params.get("chaise").copied().filter(|v| v.is_finite()).unwrap_or(0.0).abs();
+            let round = if listed("seats") { SEATS / unit } else { 0.0 };
+            b.expand((more + round) * scale)
+        }
+        _ => b,
+    })
+}
+
+/// How far chairs stand outside the size of their table, metres.
+const SEATS: f64 = 0.65;
+
+/// Something to see and to pick for an object that cannot be drawn, or not yet: what it covers,
+/// or a cross. `dot`: it is so small on the screen that the rectangle around it says it all.
+pub(super) fn fallback(m: &Model3d, unit: f64, dot: bool) -> PlanSymbol {
     let mut s = PlanSymbol::default();
     let good = |p: &Vec2| p.is_finite() && p.len() < 1e12;
-    for (v, closed) in m.shape.plan_outline() {
-        let p = bidcad_geom::Polyline { vertices: v, closed }.tessellate(TOL / unit);
-        let p: Vec<Vec2> = p.iter().map(|p| m.placement.apply(p.to3(0.0)).xy() * unit).collect();
+    if dot && let Some(b) = covered(m, unit) {
+        s.rect(PlanPen::Main, b.min * unit, b.max * unit);
+        if s.lines.iter().flat_map(|l| &l.points).all(good) {
+            return s;
+        }
+        s.lines.clear();
+    }
+    for (v, closed) in footprint(m, unit) {
+        let p: Vec<Vec2> = bidcad_geom::Polyline { vertices: v, closed }.tessellate(TOL / unit).into_iter().map(|p| p * unit).collect();
         if p.len() > 1 && p.len() < MAX_POINTS && p.iter().all(good) && p.iter().any(|q| p.first().is_some_and(|f| f.dist(*q) > TOL)) {
             s.line(PlanPen::Main, p);
         }
@@ -389,4 +487,24 @@ pub(super) fn fallback(m: &Model3d, unit: f64) -> PlanSymbol {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_large_mesh_is_measured_once() {
+        let mesh =
+            |x: f32| Arc::new(MeshData3d { points: (0..70u8).map(|i| [x, f32::from(i), f32::NAN.min(1.0)]).collect(), ..MeshData3d::default() });
+        let all: Vec<_> = (0..5000u16).map(|i| mesh(f32::from(i))).collect();
+        for _ in 0..2 {
+            for (i, m) in all.iter().enumerate() {
+                assert_eq!(mesh_box(m), Some((Vec3::new(i as f64, 0.0, 1.0), Vec3::new(i as f64, 69.0, 1.0))));
+            }
+            let known = BOXES.lock().unwrap();
+            assert!(all.iter().all(|m| known.contains_key(&Arc::as_ptr(m).addr())));
+        }
+        assert_eq!(mesh_box(&Arc::new(MeshData3d::default())), None);
+    }
 }
