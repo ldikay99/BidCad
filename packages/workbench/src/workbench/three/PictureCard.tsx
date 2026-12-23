@@ -273,7 +273,16 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           )}
         </div>
       ) : null}
-      {picture.preview !== null ? <Preview image={picture.preview} /> : null}
+      {picture.preview !== null ? (
+        <figure className="relative m-0">
+          <Preview image={picture.preview} />
+          {picture.result === null ? (
+            <figcaption className="absolute start-1 top-1 rounded-sm bg-chrome-alt px-1.5 text-xs font-semibold text-text">
+              {t("Preview")}
+            </figcaption>
+          ) : null}
+        </figure>
+      ) : null}
       {picture.result !== null ? (
         <img
           onLoad={reveal}

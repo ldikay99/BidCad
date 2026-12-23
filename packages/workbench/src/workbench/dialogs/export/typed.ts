@@ -36,10 +36,10 @@ export function useExportTypedCommands(): void {
   const dialogs = useDialogs();
   useEffect(() => {
     session.setTypedCommandHandler((id) => {
-      // Pictures are made by the Render palette (the engine refuses them in the browser), and 3D from
-      // Plan shows what it found before it builds.
+      // Pictures are made by the Render palette (the engine refuses them in the browser), 3D from Plan
+      // shows what it found before it builds, and the storeys are worked on in their palette.
       const panel = panelFor(id);
-      if (panel === "render" || panel === "fromPlan") {
+      if (panel === "render" || panel === "fromPlan" || panel === "storeys") {
         session.three.setState({ panel });
         return true;
       }

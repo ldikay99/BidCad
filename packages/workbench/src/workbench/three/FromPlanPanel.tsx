@@ -21,6 +21,12 @@ import { ModelUpdate } from "./ModelUpdate.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
 import { usePlanStatus } from "./planStatus.ts";
 import { shownSplit } from "./split.ts";
+import { showArea } from "./storeys/actions.ts";
+import { buildingOf, takeCheck, useBuildingCheck } from "./storeys/building.ts";
+import { checkOf, hasFindings, type Question } from "./storeys/data.ts";
+import { useLengths } from "./storeys/lengths.ts";
+import { Questions } from "./storeys/Questions.tsx";
+import { wordsFor } from "./storeys/words.ts";
 
 const ITEM =
   "block w-full rounded-sm px-1 py-0.5 text-start hover:bg-control-hover focus-visible:bg-control-hover";
@@ -162,13 +168,15 @@ function Found({ preview }: { preview: PlanPreview }) {
 export default function FromPlanPanel() {
   const { t, tp } = useI18n();
   const session = useEngineSession();
+  const len = useLengths();
+  const words = wordsFor({ t, tp }, len);
   const selection = useEngineState((s) => s.selection);
   const [choices, setChoices] = useState<PlanChoices>(DEFAULT_CHOICES);
   // Clicking a finding selects it: the choice of "only the selected objects" keeps the first selection.
   const [chosenObjects] = useState(selection);
   const params = JSON.stringify(planParams(choices, chosenObjects));
-  const { state } = useEngineLoad(loadPreview, params);
-  const [working, setWorking] = useState<"create" | "update" | null>(null);
+  const { state, reload } = useEngineLoad(loadPreview, params);
+  const [working, setWorking] = useState<"create" | "update" | "answer" | null>(null);
   const busy = working !== null;
   const [error, setError] = useState<string | null>(null);
   const { status, refresh } = usePlanStatus(true);
@@ -180,6 +188,35 @@ export default function FromPlanPanel() {
   };
   const preview = state.status === "ready" ? state.data : null;
   const walls = preview?.counts.walls ?? 0;
+  const questions = preview?.questions ?? [];
+  const { check } = useBuildingCheck(status?.model === true);
+
+  /** What is decided about the storeys is kept in the drawing, and the plan is looked at again. */
+  const decide = async (decided: { [key: string]: JsonValue }) => {
+    setWorking("answer");
+    setError(null);
+    try {
+      await session.runCommand("model3d.storeys.propose", {
+        ...planParams(choices, chosenObjects),
+        ...decided,
+      });
+      reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setWorking(null);
+    }
+  };
+  const openStoreys = (tab: "storeys" | "checks") => {
+    buildingOf(session).setState({ tab });
+    session.three.setState({ panel: "storeys" });
+  };
+  const showQuestion = async (q: Question) => {
+    if (q.area === null) return;
+    const state = session.store.getState();
+    if (is3d(state) && shownSplit(state) === null) await show3d(session, false);
+    await showArea(session, q.area);
+  };
 
   /** The model follows the plan, now or from here on; the panel stays to say how it went. */
   const bringUp = async (id: string, params: JsonValue) => {
@@ -188,6 +225,7 @@ export default function FromPlanPanel() {
     try {
       const answer = await session.runCommand(id, params);
       setConflicts(conflictsOf(answer));
+      if (hasFindings(answer)) takeCheck(session, checkOf(answer));
       pushHistory(session.store, [{ text: str(asObject(answer).message), kind: "engine" }]);
       await refresh();
     } catch (e) {
@@ -223,7 +261,11 @@ export default function FromPlanPanel() {
       );
       const answer = asObject(made.value);
       pushHistory(session.store, [{ text: str(answer.message), kind: "engine" }]);
-      session.three.setState({ panel: null });
+      // Nothing that is wrong with the building goes unsaid.
+      const found = checkOf(made.value);
+      takeCheck(session, found);
+      if (found.findings.length > 0) openStoreys("checks");
+      else session.three.setState({ panel: null });
     } catch (e) {
       setError(errorText(e));
       if (!before) await show3d(session, false);
@@ -252,6 +294,11 @@ export default function FromPlanPanel() {
                 : t("Objects made from the plan before are replaced; what you added yourself stays.")}
             </p>
           ) : null}
+          {questions.length === 0 ? null : (
+            <p className="text-xs text-warn">
+              {t("Answer the questions about the storeys first. Nothing is built meanwhile.")}
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             {status?.model === true ? (
               <Button
@@ -264,7 +311,7 @@ export default function FromPlanPanel() {
             ) : null}
             <Button
               variant={status?.model === true ? "default" : "primary"}
-              disabled={busy || walls === 0}
+              disabled={busy || walls === 0 || questions.length > 0}
               onClick={() => void create()}
             >
               {working === "create" ? t("Creating…") : t("Create 3D model")}
@@ -278,6 +325,32 @@ export default function FromPlanPanel() {
         <p className="text-text-dim">
           {t("Builds walls, doors, windows, floors and furniture from the drawing.")}
         </p>
+        <Questions
+          questions={questions}
+          words={words}
+          len={len}
+          busy={busy}
+          onAnswer={(id, value) => void decide({ answers: { [id]: value } })}
+          onAcceptAll={() => void decide({ accept: true })}
+          onShow={(q) => void showQuestion(q)}
+        />
+        {preview === null || preview.storeys === 0 ? null : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p>{tp("{n} storey|{n} storeys", preview.storeys)}</p>
+            <Button onClick={() => openStoreys("storeys")}>{t("Storeys…")}</Button>
+          </div>
+        )}
+        {check === null || check.findings.length === 0 ? null : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-bc border border-warn/60 p-2">
+            <p role="status">
+              {tp(
+                "{n} thing to look at in the building|{n} things to look at in the building",
+                check.findings.length + check.more,
+              )}
+            </p>
+            <Button onClick={() => openStoreys("checks")}>{t("See them")}</Button>
+          </div>
+        )}
         {status?.model === true ? (
           <ModelUpdate
             status={status}

@@ -28,6 +28,10 @@ export interface DialogFrameProps {
   disabled?: boolean;
   /** Extra buttons on the left of the footer (for example "Reset"). */
   extraButtons?: ReactNode;
+  /** The text of OK when it says more than that. */
+  okLabel?: string;
+  /** Something to know before applying, above the buttons. */
+  notice?: ReactNode;
   children: ReactNode;
 }
 
@@ -47,6 +51,8 @@ export function DialogFrame({
   closeOnly = false,
   disabled = false,
   extraButtons,
+  okLabel,
+  notice,
   children,
 }: DialogFrameProps) {
   const { t } = useI18n();
@@ -93,6 +99,7 @@ export function DialogFrame({
               {error}
             </p>
           )}
+          {notice}
           <DialogFooter>
             {extraButtons === undefined ? null : <div className="me-auto flex gap-2">{extraButtons}</div>}
             {closeOnly ? (
@@ -102,7 +109,7 @@ export function DialogFrame({
             ) : (
               <>
                 <Button type="submit" form={formId} variant="primary" disabled={disabled || busy}>
-                  {t("OK")}
+                  {okLabel ?? t("OK")}
                 </Button>
                 <Button onClick={onClose}>{t("Cancel")}</Button>
                 {showApply ? (

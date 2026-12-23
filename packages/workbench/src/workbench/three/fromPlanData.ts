@@ -2,6 +2,7 @@ import type { JsonValue } from "@bidcad/engine-client";
 import type { EngineSession } from "../../engine/index.ts";
 import { asArray, asObject, num, str } from "../dialogs/common/json.ts";
 import { loadScene } from "./queries.ts";
+import { type Question, questionsOf, storeysOf } from "./storeys/data.ts";
 
 /* What `model3d.fromplan` answers, read into the shape the palette shows. */
 
@@ -75,6 +76,9 @@ export interface PlanPreview {
   metresPerUnit: number;
   /** 3D objects already in the drawing. */
   existing: number;
+  /** Storeys of the model, and what has to be answered before it can be built. */
+  storeys: number;
+  questions: readonly Question[];
 }
 
 const point = (value: JsonValue | undefined): [number, number] => {
@@ -122,11 +126,16 @@ export function previewOf(value: JsonValue | undefined, existing: number): PlanP
     leftOutMore: num(o.leftOutMore, 0),
     metresPerUnit: num(o.metresPerUnit, 1),
     existing,
+    storeys: storeysOf(value).storeys.filter((s) => s.used).length,
+    questions: questionsOf(value),
   };
 }
 
 /** Something an update left for a person to look at. */
 export interface PlanConflict {
+  /** What happened, as a code with its parameters. */
+  code: string;
+  params: Readonly<Record<string, JsonValue>>;
   /** The 3D object, and the objects of the plan it comes from. */
   handle: string;
   sources: readonly string[];
@@ -139,6 +148,8 @@ export function conflictsOf(value: JsonValue | undefined): PlanConflict[] {
   return asArray(asObject(value).conflicts).map((c) => {
     const item = asObject(c);
     return {
+      code: str(item.code),
+      params: asObject(item.params),
       handle: str(item.handle),
       sources: texts(item.sources),
       message: str(item.message),

@@ -341,6 +341,8 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     "model3d.fromplan",
     "model3d.update",
     "model3d.follow",
+    "model3d.storeys",
+    "model3d.check",
     "-",
     { sub: "Solids", from: ["3D", "Solids"] },
     { sub: "Building", from: ["3D", "Building"] },

@@ -2,7 +2,7 @@ import { Button, Checkbox, Field, IconButton, Select } from "@bidcad/ui-kit";
 import { useId, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { useEngineSession } from "../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
@@ -10,6 +10,7 @@ import { OwnSizes } from "./OwnSizes.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
 import { PictureCard } from "./PictureCard.tsx";
 import { loadScene } from "./queries.ts";
+import { RenderTime } from "./RenderTime.tsx";
 import { canTurn, type Quality } from "./renderFormats.ts";
 import { chosenPicture, MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
 import { renderQueueOf } from "./renderQueue.ts";
@@ -27,6 +28,8 @@ const CURRENT = "";
 export default function RenderPanel() {
   const { t } = useI18n();
   const session = useEngineSession();
+  // Without a graphics processor for 3D, pictures are made by the processor too.
+  const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
   const queue = renderQueueOf(session);
   const prefs = renderPrefsOf(session);
   const pictures = useStore(queue.store, (s) => s.pictures);
@@ -124,6 +127,14 @@ export default function RenderPanel() {
         <p role="status" className="text-text-dim">
           {t("There are no 3D objects to render yet.")}
         </p>
+      ) : null}
+      {!empty && fits && (device === "processor" || (device === "auto" && approximate)) ? (
+        <RenderTime
+          width={size.width}
+          height={size.height}
+          samples={samples ?? (quality === "draft" ? PROCESSOR_DRAFT : SAMPLES[quality])}
+          pictures={chosen.length}
+        />
       ) : null}
       {render}
     </div>

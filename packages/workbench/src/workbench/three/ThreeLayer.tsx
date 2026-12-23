@@ -15,6 +15,7 @@ const View3dOverlay = lazy(() => import("./View3dOverlay.tsx"));
 const SplitLayer = lazy(() => import("./SplitLayer.tsx"));
 const PanelHost = lazy(() => import("./PanelHost.tsx"));
 const RenderFrame = lazy(() => import("./RenderFrame.tsx"));
+const StoreyOutline = lazy(() => import("./storeys/StoreyOutline.tsx"));
 
 /**
  * The 3D layer of the canvas: the 2D / 3D switch in its corner and, when asked for, the 3D view's
@@ -55,6 +56,13 @@ export function ThreeLayer() {
         <ErrorBoundary>
           <Suspense fallback={null}>
             <View3dOverlay />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {panel === "storeys" ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <StoreyOutline />
           </Suspense>
         </ErrorBoundary>
       ) : null}

@@ -17,6 +17,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useEngineSession, useEngineState, useFileActions } from "../../../engine/index.ts";
 import { activeDocument } from "../../../engine/store.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useBuildingNotice } from "../../three/storeys/BuildingNotice.tsx";
 import { errorText } from "../common/errors.ts";
 import { asObject, num } from "../common/json.ts";
 import { usePick } from "../common/pick.tsx";
@@ -117,6 +118,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
   });
   const sheetRun = useRef<AbortController | null>(null);
   const pick = usePick();
+  const building = useBuildingNotice(onClose);
   const formId = useId();
   const ids = {
     format: useId(),
@@ -319,7 +321,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
   };
 
   const start = async () => {
-    if (missing !== null || busy || noDrawing) return;
+    if (missing !== null || busy || noDrawing || building.waiting) return;
     setNotice(null);
     const keep = layoutParams(values);
     if (Object.keys(keep).length > 0) {
@@ -342,7 +344,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
 
   /** Print: a print-ready PDF for the browser's print dialog (the tab, if one is needed, opens in this click). */
   const startPrint = async () => {
-    if (missing !== null || busy || noDrawing) return;
+    if (missing !== null || busy || noDrawing || building.waiting) return;
     const target = files.printTarget();
     setNotice(null);
     const keep = layoutParams(values);
@@ -436,6 +438,7 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
           {error}
         </p>
       )}
+      {busy ? null : building.notice}
       <DialogFooter>
         {busy ? (
           <>
@@ -451,11 +454,19 @@ export function PlotDialog({ onClose, tab }: { onClose: () => void; tab?: string
                 {t("Preview…")}
               </Button>
             )}
-            <Button disabled={noDrawing || missing !== null} onClick={() => void startPrint()}>
-              {t("Print…")}
+            <Button
+              disabled={noDrawing || missing !== null || building.waiting}
+              onClick={() => void startPrint()}
+            >
+              {building.open ? t("Print anyway…") : t("Print…")}
             </Button>
-            <Button type="submit" form={formId} variant="primary" disabled={noDrawing || missing !== null}>
-              {t("Plot")}
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              disabled={noDrawing || missing !== null || building.waiting}
+            >
+              {building.open ? t("Plot anyway") : t("Plot")}
             </Button>
             <Button onClick={onClose}>{t("Cancel")}</Button>
           </>

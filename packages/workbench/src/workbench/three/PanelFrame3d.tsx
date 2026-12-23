@@ -14,6 +14,7 @@ export function Panel3d({
   wide = false,
   tall = false,
   collapsed = false,
+  hidden = false,
   actions,
 }: {
   title: string;
@@ -24,6 +25,8 @@ export function Panel3d({
   tall?: boolean;
   /** Only as high as its content, so that the drawing beside it shows. */
   collapsed?: boolean;
+  /** Out of the way while something is picked in the drawing; what was typed stays. */
+  hidden?: boolean;
   /** Buttons in the header, before the one that closes. */
   actions?: ReactNode;
 }) {
@@ -53,7 +56,8 @@ export function Panel3d({
       tabIndex={-1}
       onKeyDown={handleKey}
       className={[
-        "absolute z-(--bc-z-overlay) flex min-h-0 flex-col overflow-hidden border border-panel-border bg-panel shadow-lg",
+        "absolute z-(--bc-z-overlay) min-h-0 flex-col overflow-hidden border border-panel-border bg-panel shadow-lg",
+        hidden ? "hidden" : "flex",
         "inset-x-0 bottom-0 rounded-t-bc",
         collapsed ? "sm:bottom-auto" : cx(tall ? "h-[92%]" : "h-[70%]", "sm:bottom-2 sm:h-auto"),
         "sm:top-2 sm:right-auto sm:left-2 sm:rounded-bc",

@@ -25,13 +25,22 @@ const jobs = vi.hoisted(
       progress: (p: Partial<Render3dProgress>) => void;
       finish: (png?: Blob) => void;
       fail: (message: string) => void;
+      preview: (image: ImageBitmap) => void;
     }[],
 );
 
 vi.mock("@bidcad/engine-client", async (original) => ({
   ...(await original<typeof import("@bidcad/engine-client")>()),
+  estimateRender3d: async () => ({
+    totalMs: 90_000,
+    preparingMs: 0,
+    tracingMs: 90_000,
+    finishingMs: 0,
+    fromRenders: false,
+  }),
   renderPicture: (_engine: unknown, options: PictureOptions): PictureJob => {
     let listener: ((p: Render3dProgress) => void) | undefined;
+    let previewListener: Parameters<PictureJob["onPreview"]>[0] | undefined;
     let deviceListener: ((d: RenderDevice) => void) | undefined;
     let device: RenderDevice | null = null;
     let now: Render3dProgress = {
@@ -73,7 +82,10 @@ vi.mock("@bidcad/engine-client", async (original) => ({
         listener = l;
         return () => undefined;
       },
-      onPreview: () => () => undefined,
+      onPreview: (l) => {
+        previewListener = l;
+        return () => undefined;
+      },
       pause: () => report({ state: "paused" }),
       resume: () => report({ state: "rendering" }),
       stop: () => undefined,
@@ -90,6 +102,8 @@ vi.mock("@bidcad/engine-client", async (original) => ({
         deviceListener?.(d);
       },
       progress: report,
+      preview: (image) =>
+        previewListener?.({ image } as Parameters<Parameters<PictureJob["onPreview"]>[0]>[0]),
       finish: (png = new Blob(["png"], { type: "image/png" })) =>
         resolve({
           blob: png,
@@ -447,6 +461,23 @@ describe("render panel", () => {
     });
     expect(drop.mock.calls.length).toBeGreaterThan(1);
     drop.mockRestore();
+  });
+
+  it("says how long the processor will take before it starts, and labels the preview", async () => {
+    const { panel } = await open();
+    await ready(panel);
+    const soon = /^It will take about .+ with the processor\.$/;
+    expect(within(panel).queryByText(soon)).toBeNull();
+    await choose(panel, "Make with", "Processor");
+    expect(await within(panel).findByText(soon)).toBeTruthy();
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    const image = await createImageBitmap(new ImageData(8, 6));
+    act(() => jobs[0]?.preview(image));
+    expect(within(panel).getByText("Preview", { selector: "figcaption" })).toBeTruthy();
+    act(() => jobs[0]?.finish());
+    await within(panel).findByRole("button", { name: "Download PNG" });
+    expect(within(panel).queryByText("Preview", { selector: "figcaption" })).toBeNull();
   });
 
   it("remembers the choices for the next time", async () => {

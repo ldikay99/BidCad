@@ -16,10 +16,21 @@ export interface ToolButtonProps extends Omit<React.ComponentProps<"button">, "c
   /** Short text shown beside the icon where there is room. */
   text?: string;
   badge?: number | undefined;
+  /** A badge that counts errors. */
+  badgeDanger?: boolean;
 }
 
 /** A button of the 3D view's toolbar: an icon with its name as the tooltip. */
-export function ToolButton({ icon, label, text, badge, className, ref, ...rest }: ToolButtonProps) {
+export function ToolButton({
+  icon,
+  label,
+  text,
+  badge,
+  badgeDanger = false,
+  className,
+  ref,
+  ...rest
+}: ToolButtonProps) {
   const tooltip = useTooltip({ content: label, side: "top" });
   return (
     <>
@@ -39,7 +50,14 @@ export function ToolButton({ icon, label, text, badge, className, ref, ...rest }
         <Icon name={icon} size={20} />
         {text === undefined ? null : <span className="hidden text-xs font-semibold md:inline">{text}</span>}
         {badge === undefined ? null : (
-          <span className="rounded-full bg-warn px-1.5 text-xs font-semibold text-chrome-alt">{badge}</span>
+          <span
+            className={cx(
+              "rounded-full px-1.5 text-xs font-semibold text-chrome-alt",
+              badgeDanger ? "bg-danger" : "bg-warn",
+            )}
+          >
+            {badge}
+          </span>
         )}
       </button>
       {tooltip.tooltip}

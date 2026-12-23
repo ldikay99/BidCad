@@ -7,6 +7,7 @@ import { ProblemsPopover } from "./ProblemsPopover.tsx";
 import { SectionPopover } from "./SectionPopover.tsx";
 import { StylePopover } from "./StylePopover.tsx";
 import { SunPopover } from "./SunPopover.tsx";
+import { StoreysButton } from "./storeys/StoreysButton.tsx";
 import { ToolButton } from "./ToolPopover.tsx";
 import { ViewsPopover } from "./ViewsPopover.tsx";
 import { VisibilityPopover } from "./VisibilityPopover.tsx";
@@ -20,7 +21,7 @@ export function ViewToolbar() {
   const dialogs = useDialogs();
   const parallel = useStore(session.camera, (s) => s.camera?.parallel ?? false);
   const panel = useStore(session.three, (s) => s.panel);
-  const toggle = (next: "components" | "materials" | "render" | "tours") =>
+  const toggle = (next: "components" | "materials" | "render" | "tours" | "storeys") =>
     session.three.setState({ panel: panel === next ? null : next });
   const home = () =>
     void session
@@ -42,6 +43,7 @@ export function ViewToolbar() {
       />
       <StylePopover />
       {SEPARATOR}
+      <StoreysButton open={panel === "storeys"} onClick={() => toggle("storeys")} />
       <LevelPopover />
       <SectionPopover />
       <VisibilityPopover />

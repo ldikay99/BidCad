@@ -31,7 +31,7 @@ export default function View3dOverlay() {
   const { t } = useI18n();
   const session = useEngineSession();
   const panel = useStore(session.three, (s) => s.panel);
-  const wide = panel === "fromPlan" || panel === "render";
+  const wide = panel === "fromPlan" || panel === "render" || panel === "storeys";
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
   const empty = useEngineState(

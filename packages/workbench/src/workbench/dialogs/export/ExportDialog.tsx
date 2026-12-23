@@ -16,6 +16,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useEngineSession, useEngineState, useFileActions } from "../../../engine/index.ts";
 import { activeDocument } from "../../../engine/store.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useBuildingNotice } from "../../three/storeys/BuildingNotice.tsx";
 import { errorText } from "../common/errors.ts";
 import { usePick } from "../common/pick.tsx";
 import { PAPERS } from "../new/model.ts";
@@ -63,6 +64,7 @@ export function ExportDialog({ onClose }: { onClose: () => void; tab?: string | 
   const [notice, setNotice] = useState<string | null>(null);
   const previewRun = useRef<AbortController | null>(null);
   const pick = usePick();
+  const building = useBuildingNotice(onClose);
   const formId = useId();
   const ids = {
     format: useId(),
@@ -142,7 +144,7 @@ export function ExportDialog({ onClose }: { onClose: () => void; tab?: string | 
   };
 
   const start = () => {
-    if (missing !== null || running !== null || noDrawing) return;
+    if (missing !== null || running !== null || noDrawing || building.waiting) return;
     setNotice(null);
     void runExport(session, files, optionsFrom(values), texts).then((r) => {
       if (r !== null) onClose();
@@ -182,6 +184,7 @@ export function ExportDialog({ onClose }: { onClose: () => void; tab?: string | 
           {error}
         </p>
       )}
+      {busy ? null : building.notice}
       <DialogFooter>
         {busy ? (
           <>
@@ -201,8 +204,13 @@ export function ExportDialog({ onClose }: { onClose: () => void; tab?: string | 
                 {previewBusy ? t("Previewing…") : t("Preview")}
               </Button>
             ) : null}
-            <Button type="submit" form={formId} variant="primary" disabled={noDrawing || missing !== null}>
-              {t("Export")}
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              disabled={noDrawing || missing !== null || building.waiting}
+            >
+              {building.open ? t("Export anyway") : t("Export")}
             </Button>
             <Button onClick={onClose}>{t("Cancel")}</Button>
           </>

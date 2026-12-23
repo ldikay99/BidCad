@@ -2,6 +2,8 @@ import { Checkbox } from "@bidcad/ui-kit";
 import { useI18n } from "../../i18n/index.ts";
 import type { PlanConflict } from "./fromPlanData.ts";
 import type { PlanStatus } from "./planStatus.ts";
+import { useLengths } from "./storeys/lengths.ts";
+import { wordsFor } from "./storeys/words.ts";
 
 /** How the model made from the plan stands to it, and the switch that makes it follow. */
 export function ModelUpdate({
@@ -20,6 +22,7 @@ export function ModelUpdate({
   onShow: (conflict: PlanConflict) => void;
 }) {
   const { t, tp } = useI18n();
+  const words = wordsFor({ t, tp }, useLengths());
   const parts = [
     status.changed === 0 ? null : tp("{n} object changes|{n} objects change", status.changed),
     status.added === 0 ? null : tp("{n} is new|{n} are new", status.added),
@@ -50,21 +53,24 @@ export function ModelUpdate({
       </div>
       {conflicts.length === 0 ? null : (
         <ul className="max-h-40 list-none overflow-auto">
-          {conflicts.map((c, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: one object can be listed for two reasons.
-            <li key={i}>
-              <button
-                type="button"
-                className="block w-full rounded-sm px-1 py-0.5 text-start hover:bg-control-hover focus-visible:bg-control-hover"
-                onClick={() => onShow(c)}
-              >
-                <span className="block">{c.message}</span>
-                {c.suggestion === "" ? null : (
-                  <span className="block text-xs text-text-dim">{c.suggestion}</span>
-                )}
-              </button>
-            </li>
-          ))}
+          {conflicts.map((c, i) => {
+            const said = words.conflict(c);
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: one object can be listed for two reasons.
+              <li key={i}>
+                <button
+                  type="button"
+                  className="block w-full rounded-sm px-1 py-0.5 text-start hover:bg-control-hover focus-visible:bg-control-hover"
+                  onClick={() => onShow(c)}
+                >
+                  <span className="block">{said.message}</span>
+                  {said.suggestion === "" ? null : (
+                    <span className="block text-xs text-text-dim">{said.suggestion}</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <Checkbox checked={status.follow} disabled={busy} onCheckedChange={(v) => onFollow(v === true)}>

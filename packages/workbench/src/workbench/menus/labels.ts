@@ -13,6 +13,8 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "3D from Plan": t("3D from Plan"),
     "Update 3D from Plan": t("Update 3D from Plan"),
     "Keep 3D Up to Date": t("Keep 3D Up to Date"),
+    Storeys: t("Storeys"),
+    "Check Building": t("Check Building"),
     Solids: t("Solids"),
     Building: t("Building"),
     Components: t("Components"),

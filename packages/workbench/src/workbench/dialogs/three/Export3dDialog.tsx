@@ -11,6 +11,7 @@ import { Field, Radio, RadioGroup, Select } from "@bidcad/ui-kit";
 import { useState } from "react";
 import { activeDocument, useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useBuildingNotice } from "../../three/storeys/BuildingNotice.tsx";
 import { DialogFrame } from "../common/DialogFrame.tsx";
 
 /** Saves the 3D model as a file other programs open. */
@@ -24,6 +25,7 @@ export function Export3dDialog({ onClose }: { onClose: () => void }) {
   const [where, setWhere] = useState<"download" | "folder">("download");
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [done, setDone] = useState<string | null>(null);
+  const building = useBuildingNotice(onClose);
   const stem = title.replace(/\.[^.]*$/, "") || "model";
   const about: Record<Export3dFormat, string> = {
     glb: t("One file that web viewers, games and most 3D programs open."),
@@ -58,7 +60,10 @@ export function Export3dDialog({ onClose }: { onClose: () => void }) {
       size="sm"
       onClose={onClose}
       onApply={apply}
-      showApply
+      showApply={!building.open}
+      disabled={building.waiting}
+      notice={building.notice}
+      {...(building.open ? { okLabel: t("Export anyway") } : {})}
     >
       <Field label={t("Format")}>
         <Select

@@ -2,6 +2,7 @@ import type { EngineSession } from "../../engine/index.ts";
 import { is3d, show3d } from "../three/actions.ts";
 import { panelFor } from "../three/panels.ts";
 import { showSplit, wantsSplit } from "../three/split.ts";
+import { buildingOf } from "../three/storeys/building.ts";
 import { readVar } from "./common/vars.ts";
 import type { DialogsApi } from "./DialogsProvider.tsx";
 import { dialogFor } from "./model.ts";
@@ -45,6 +46,9 @@ export function runCommandOrDialog(
   }
   const panel = panelFor(id);
   if (panel !== undefined) {
+    if (panel === "storeys") {
+      buildingOf(session).setState({ tab: id === "model3d.check" ? "checks" : "storeys" });
+    }
     session.three.setState({ panel });
     return;
   }
