@@ -71,6 +71,7 @@ const FINDINGS = `outdated unsupported-air unsupported-column unsupported-out mi
   stair-to-nothing stair-no-floor stair-short stair-long stair-opening stair-headroom slab-missing
   roof-missing slab-overlap roof-overlap level-mark level-mark-repeat level-mark-room two-plans two-titles
   no-plan opening-above door-low shaft-gap shaft-ends riser-drain riser-vent sign-white
+  door-blocked door-stair doors-meet door-way window-escape window-escape-small
   same-place same-place-many`;
 const QUESTIONS = "storey-used storey-order storey-repeat storey-height storey-align";
 const OPTIONS =

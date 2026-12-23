@@ -110,7 +110,7 @@ impl Path {
 }
 
 /// The turn of a transform that only turns and moves, as x, y, z, w.
-fn turn(m: &Mat4) -> [f64; 4] {
+pub(super) fn turn(m: &Mat4) -> [f64; 4] {
     let [[a, b, c, _], [d, e, f, _], [g, h, i, _], _] = m.m;
     let trace = a + e + i;
     let q = if trace > 0.0 {

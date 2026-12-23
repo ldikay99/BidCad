@@ -20,11 +20,11 @@ fn metres() -> ImportOptions {
     ImportOptions { drawing_unit: METRES, ..ImportOptions::default() }
 }
 
-fn u(v: &Value) -> usize {
+pub(super) fn u(v: &Value) -> usize {
     v.as_u64().unwrap_or_else(|| panic!("not a whole number: {v}")) as usize
 }
 
-fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+pub(super) fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     match v.get(key) {
         None => &[],
         Some(Value::Array(a)) => {
@@ -37,7 +37,7 @@ fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 
 /// Checks the GLB container and every rule of the glTF 2.0 specification the writer could break,
 /// and gives the document and its binary chunk.
-fn strict(glb: &[u8]) -> (Value, Vec<u8>) {
+pub(super) fn strict(glb: &[u8]) -> (Value, Vec<u8>) {
     let word = |i: usize| u32::from_le_bytes(glb[i..i + 4].try_into().unwrap()) as usize;
     assert_eq!((&glb[..4], word(4), word(8)), (b"glTF".as_slice(), 2, glb.len()));
     assert_eq!((word(12) % 4, &glb[16..20]), (0, b"JSON".as_slice()));

@@ -538,12 +538,12 @@ fn tour_tracks(tracks: &[Track3d]) -> Check {
             return fail(at("keys"), format!("A track can have at most {MAX_TRACK_KEYS} keys."));
         }
         // Channels of a newer version are not ours to judge.
-        let Some((_, lo, hi)) = bidcad_scene::tour::CHANNELS.iter().find(|c| c.0 == t.channel) else { continue };
+        let Some((lo, hi)) = bidcad_scene::tour::bounds(&t.channel) else { continue };
         for k in &t.keys {
             if !(k.time >= 0.0 && k.time <= 1e7) {
                 return fail(at("time"), "The time of a key is in seconds from 0.");
             }
-            if !(*lo..=*hi).contains(&k.value) {
+            if !(lo..=hi).contains(&k.value) {
                 return fail(at("value"), format!("Its values go from {lo} to {hi}."));
             }
             if k.ease.is_some_and(|e| !e.usable()) {

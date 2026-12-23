@@ -485,6 +485,10 @@ model that follows its plan tell it too, after every build; only `same-place` is
 | `opening-height` | Openings above their wall, and doors that are too low |
 | `two-plans`, `no-plan` | Two plans in the area of one storey, a storey without a plan |
 | `shaft`, `riser` | Shafts and upright pipes that do not go on in the next storey |
+| `door-blocked` | A door, or a leaf or drawer of furniture, that hits a wall or something else on its way |
+| `door-stair` | A door that opens over the steps of a stair |
+| `doors-meet`, `door-way` | Two doors that hit each other, and one that stands before another when it is open |
+| `window-escape` | A bedroom nobody gets out of through a window: a leaf that opens at least 0.5 m by 0.6 m, 0.53 m² in all, with its sill at most 1.12 m over the floor |
 | `sign-white` | Bright light in one colour without a `glow` layer, which pictures show white |
 | `same-place` | Faces of two objects in one plane, or nearer than 1 mm, on 250 cm² or more, that are both seen and look different |
 

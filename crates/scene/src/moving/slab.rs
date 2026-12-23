@@ -12,9 +12,9 @@ use crate::build::mat;
 /// neighbour that opens beside it.
 #[derive(Clone, Debug)]
 pub struct Slab {
-    steps: Vec<Step>,
-    place: Mat4,
-    boxes: Vec<(Vec3, Vec3)>,
+    pub(super) steps: Vec<Step>,
+    pub(super) place: Mat4,
+    pub(super) boxes: Vec<(Vec3, Vec3)>,
 }
 
 /// Where a slab stands: its outline from above, and its heights.

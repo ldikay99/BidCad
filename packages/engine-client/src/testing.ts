@@ -493,7 +493,17 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         };
       }
       case "view3d.film":
-        return { name: "", seconds: 0, frames: 0, numbers: 14, sunMoves: false, byteLength: 0, layers: [] };
+        return {
+          name: "",
+          seconds: 0,
+          frames: 0,
+          numbers: 15,
+          sunMoves: false,
+          opens: false,
+          tracks: "",
+          byteLength: 0,
+          layers: [],
+        };
       case "view3d.export":
         return { format: "glb", files: [], problems: [], message: "" };
       case "view3d.turn":

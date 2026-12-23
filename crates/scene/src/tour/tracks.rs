@@ -1,16 +1,48 @@
-//! What else than the camera changes during a tour: the light of the sun and the exposure.
+//! What else than the camera changes during a tour: the light of the sun, the exposure, and doors
+//! and drawers that open.
 
-use bidcad_doc::{Ease3d, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Scene3d, Track3d};
+use std::collections::BTreeMap;
+
+use bidcad_doc::{Drawing, Ease3d, EntityKind, Handle, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Scene3d, Track3d};
 
 use super::motion::{eased, level_rate, slopes};
+use crate::moving::{self, ByHand, Mover};
 
-/// The channels there are, with the lowest and highest value of their keys.
+/// Begins the names of channels of things that open: [`opens`].
+const OPEN: &str = "open:";
+
+/// The channels of the light, with the lowest and highest value of their keys.
 pub const CHANNELS: [(&str, f64, f64); 3] = [
     (Track3d::EXPOSURE, -20.0, 20.0),
     (Track3d::SUN_ALTITUDE, -90.0, 90.0),
     // More than a turn: the sun of several days.
     (Track3d::SUN_AZIMUTH, -36_000.0, 36_000.0),
 ];
+
+/// What an `open:` channel moves: an object, and which of its parts.
+pub fn opens(channel: &str) -> Option<(Handle, Option<u32>)> {
+    let what = channel.strip_prefix(OPEN)?;
+    match what.split_once('/') {
+        Some((h, part)) => Some((Handle::parse_hex(h)?, Some(part.parse().ok()?))),
+        None => Some((Handle::parse_hex(what)?, None)),
+    }
+}
+
+/// The channel of how far something stands open: `open:2F` for all that opens in an object,
+/// `open:2F/1` for its part 1 as `model3d.parts` counts them.
+pub fn open_channel(object: Handle, part: Option<u32>) -> String {
+    match part {
+        Some(p) => format!("{OPEN}{}/{p}", object.hex()),
+        None => format!("{OPEN}{}", object.hex()),
+    }
+}
+
+/// The lowest and highest value of the keys of a channel; `None` for one of a newer version.
+pub fn bounds(channel: &str) -> Option<(f64, f64)> {
+    let own = CHANNELS.iter().find(|c| c.0 == channel).map(|c| (c.1, c.2));
+    // From closed to all open, and below 0 what also opens the other way.
+    own.or_else(|| opens(channel).map(|_| (-1.0, 1.0)))
+}
 
 /// The light of the scene at a moment of a tour; `None` for what the tour leaves alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,6 +79,7 @@ struct Key {
 #[derive(Clone, Debug)]
 struct Channel {
     name: String,
+    opens: Option<(Handle, Option<u32>)>,
     keys: Vec<Key>,
 }
 
@@ -82,7 +115,7 @@ impl Channel {
                 _ => level_rate(p, h0, q, h1),
             };
         }
-        (!keys.is_empty()).then(|| Channel { name: t.channel.clone(), keys })
+        (!keys.is_empty()).then(|| Channel { name: t.channel.clone(), opens: opens(&t.channel), keys })
     }
 
     fn at(&self, time: f64) -> Option<f64> {
@@ -117,8 +150,74 @@ impl Tracks {
 
     /// The value of a channel at a moment, as its keys have it.
     pub fn value(&self, channel: &str, time: f64) -> Option<f64> {
-        let (_, lo, hi) = CHANNELS.iter().find(|c| c.0 == channel)?;
-        self.list.iter().find(|c| c.name == channel)?.at(if time.is_finite() { time } else { 0.0 }).map(|v| v.clamp(*lo, *hi))
+        let (lo, hi) = bounds(channel)?;
+        self.list.iter().find(|c| c.name == channel)?.at(if time.is_finite() { time } else { 0.0 }).map(|v| v.clamp(lo, hi))
+    }
+
+    /// Whether anything opens or closes in it.
+    pub fn opens(&self) -> bool {
+        self.list.iter().any(|c| c.opens.is_some())
+    }
+
+    /// The objects that open or close in it, each once and in the order of their handles.
+    pub fn objects(&self) -> Vec<Handle> {
+        let mut out: Vec<Handle> = self.list.iter().filter_map(|c| c.opens).map(|o| o.0).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// When the first and the last key of an object are.
+    pub fn span(&self, object: Handle) -> Option<(f64, f64)> {
+        let own = self.list.iter().filter(|c| c.opens.is_some_and(|o| o.0 == object));
+        let ends = own.filter_map(|c| Some((c.keys.first()?.time, c.keys.last()?.time)));
+        ends.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// How open the parts of an object are at a moment; `None` when the tour leaves it alone. Lamps
+    /// are as the drawing has them.
+    pub fn shares(&self, object: Handle, movers: &[Mover], time: f64) -> Option<Vec<f64>> {
+        let own = || self.list.iter().filter_map(|c| Some((c, c.opens.filter(|o| o.0 == object)?.1)));
+        own().next()?;
+        let mut out: Vec<f64> = movers.iter().map(|m| m.share).collect();
+        // All of it first, and then what single parts do.
+        for (c, part) in own().filter(|o| o.1.is_none()).chain(own().filter(|o| o.1.is_some())) {
+            let Some(v) = c.at(if time.is_finite() { time } else { 0.0 }) else { continue };
+            for (i, (s, m)) in out.iter_mut().zip(movers).enumerate() {
+                if !m.kind.is_switch() && part.is_none_or(|p| p as usize == i) {
+                    *s = v.clamp(m.low.min(0.0), 1.0);
+                }
+            }
+        }
+        Some(moving::allowed(movers, &out))
+    }
+
+    /// How open everything is at a moment, for the scene of that moment. Without a moment: as it is
+    /// drawn, with all there is to see when it opens.
+    pub fn by_hand(&self, d: &Drawing, time: Option<f64>) -> BTreeMap<Handle, ByHand> {
+        let metres = crate::metres_per_unit(d);
+        let one = |h: Handle| {
+            let EntityKind::Model3d(m) = &d.entity(h)?.kind else { return None };
+            let shares = match time {
+                Some(t) => Some(self.shares(h, &moving::movers(m, metres), t)?),
+                None => None,
+            };
+            Some((h, ByHand { shares, inside: time.is_none() }))
+        };
+        self.objects().into_iter().filter_map(one).collect()
+    }
+
+    /// Open and close the objects of a drawing as they are at a moment.
+    pub fn open(&self, d: &mut Drawing, time: f64) {
+        let metres = crate::metres_per_unit(d);
+        for (h, hand) in self.by_hand(d, Some(time)) {
+            d.model.modify(h, |e| {
+                if let (EntityKind::Model3d(m), Some(shares)) = (&mut e.kind, &hand.shares) {
+                    let all = moving::movers(m, metres);
+                    moving::keep(m, &all, shares);
+                }
+            });
+        }
     }
 
     pub fn at(&self, time: f64) -> Light {
@@ -128,5 +227,52 @@ impl Tracks {
             sun_altitude: get(Track3d::SUN_ALTITUDE).map(f64::to_radians),
             sun_azimuth: get(Track3d::SUN_AZIMUTH).map(f64::to_radians),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bidcad_doc::TrackKey3d;
+
+    use super::*;
+    use crate::moving::{MoverKind, Tie};
+
+    fn track(channel: &str, keys: &[(f64, f64)]) -> Track3d {
+        let keys = keys.iter().map(|(time, value)| TrackKey3d { time: *time, value: *value, ..Default::default() }).collect();
+        Track3d { channel: channel.into(), keys, ..Default::default() }
+    }
+
+    fn mover(kind: MoverKind, tie: Tie) -> Mover {
+        Mover { name: "leaf", kind, of: 0, low: 0.0, share: 0.0, tie, ready: true }
+    }
+
+    #[test]
+    fn a_channel_says_what_it_opens() {
+        for (text, what) in [("open:2F", Some((Handle(0x2f), None))), ("open:2F/3", Some((Handle(0x2f), Some(3))))] {
+            assert_eq!(opens(text), what);
+            let (h, part) = what.unwrap();
+            assert_eq!(open_channel(h, part), text);
+            assert_eq!(bounds(text), Some((-1.0, 1.0)));
+        }
+        for text in ["open", "open:", "open:zz", "open:2F/", "open:2F/-1", "open:2F/x", "exposure", ""] {
+            assert_eq!(opens(text), None, "{text}");
+        }
+        assert_eq!((bounds("exposure"), bounds("colour")), (Some((-20.0, 20.0)), None));
+    }
+
+    #[test]
+    fn a_door_opens_between_its_keys_and_its_second_leaf_after_the_first() {
+        let t = Tracks::new(&[track("open:2F", &[(1.0, 0.0), (2.0, 1.0)]), track("open:30/1", &[(0.0, 1.0)])]);
+        let leaves = [mover(MoverKind::Leaf, Tie::Free), mover(MoverKind::Leaf, Tie::After(0)), mover(MoverKind::Lamp, Tie::Free)];
+        let at = |time: f64| t.shares(Handle(0x2f), &leaves, time).unwrap();
+        assert_eq!((at(0.0), at(9.0)), (vec![0.0; 3], vec![1.0, 1.0, 0.0]));
+        let half = at(1.5);
+        assert!((half[0] - 0.5).abs() < 1e-9 && half[1] <= half[0] && half[2] == 0.0);
+        assert_eq!(t.shares(Handle(0x30), &leaves, 0.0).unwrap()[0], 0.0);
+        assert_eq!((t.shares(Handle(7), &leaves, 0.0), t.span(Handle(0x2f))), (None, Some((1.0, 2.0))));
+        assert_eq!(t.objects(), [Handle(0x2f), Handle(0x30)]);
+        // Times that are none, and values out of range.
+        let wild = Tracks::new(&[track("open:2F", &[(0.0, 9.0), (f64::NAN, 1.0)])]);
+        assert_eq!(wild.shares(Handle(0x2f), &leaves, f64::NAN).unwrap(), [1.0, 1.0, 0.0]);
     }
 }

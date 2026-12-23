@@ -243,3 +243,55 @@ fn hostile_values_are_refused_in_words() {
     assert_eq!(v["handles"], json!([]), "{v}");
     assert!(r.run("model3d.parts", json!({}))["count"].as_u64() == Some(1));
 }
+
+#[test]
+fn a_tour_opens_doors_and_drawers_at_their_time() {
+    let mut r = Rig::new();
+    let w = wall(&mut r, 0.0, json!([{ "kind": "doubleDoor", "mark": "D1" }, { "kind": "door" }]));
+    let c = r.make("component", json!({ "id": "dresser", "at": [2000, 3000], "name": "Dresser" }));
+    let lamp = r.make("component", json!({ "id": "lamp.floor", "at": [4000, 3000] }));
+    r.run(
+        "model3d.tour.new",
+        json!({ "name": "Film", "check": false, "stops": [
+        { "time": 0, "from": [0, -3000, 1600], "to": [0, 5000, 1600] },
+        { "time": 4, "from": [2000, -3000, 1600], "to": [2000, 5000, 1600] },
+    ] }),
+    );
+    let change = |r: &mut Rig, track: Value| r.run("model3d.tour.change", json!({ "changes": [track] }));
+    let keys = json!([{ "time": 1, "value": 0 }, { "time": 2, "value": 1 }]);
+    // A door is given by its leaves, and each has its row.
+    let v = change(&mut r, json!({ "do": "track", "channel": "open", "object": "D1", "keys": keys }));
+    let rows = v["tracks"].as_array().unwrap().clone();
+    assert_eq!(rows.iter().map(|t| t["channel"].as_str().unwrap()).collect::<Vec<_>>(), [format!("open:{w}/0"), format!("open:{w}/1")]);
+    assert!(rows.iter().all(|t| t["object"] == json!(w) && t["name"].as_str().is_some_and(|n| n.contains("D1"))), "{rows:#?}");
+    let v = change(&mut r, json!({ "do": "track", "channel": "open", "object": c, "keys": keys }));
+    assert_eq!(v["tracks"][2]["channel"], json!(format!("open:{c}")));
+    assert_eq!(v["tracks"][2]["name"], "Dresser");
+    // The name of its channel changes it as well, as a timeline does.
+    let v = change(&mut r, json!({ "do": "track", "channel": format!("open:{c}/1"), "keys": [{ "time": 3, "value": 0.5 }] }));
+    assert_eq!((v["tracks"].as_array().unwrap().len(), &v["tracks"][3]["part"]), (4, &json!(1)));
+    let v = change(&mut r, json!({ "do": "track", "channel": format!("open:{c}/1"), "keys": null }));
+    assert_eq!(v["tracks"].as_array().unwrap().len(), 3);
+    // Its curve, for programs.
+    let v = r.run("model3d.tour.curves", json!({ "channels": [format!("open:{w}/0")], "count": 5 }));
+    let curve = &v["channels"][0];
+    assert_eq!((&curve["channel"], &curve["unit"]), (&json!(format!("open:{w}/0")), &json!("share")), "{v:#}");
+    // Nothing of the drawing opens for it.
+    assert!(shares(&mut r, &w, 0).iter().all(|s| *s == 0.0));
+    // What has no keys says so.
+    let refused = |r: &mut Rig, track: Value| r.refused("model3d.tour.change", json!({ "changes": [track] }));
+    assert!(refused(&mut r, json!({ "do": "track", "channel": "open", "object": lamp, "keys": keys })).contains("Lamps"));
+    assert!(refused(&mut r, json!({ "do": "track", "channel": "open", "keys": keys })).contains("object"));
+    for (channel, keys) in [
+        ("open:zz", keys.clone()),
+        ("fog", keys.clone()),
+        ("open", json!([{ "time": 1, "value": 4 }])),
+        ("open", json!([{ "time": -1, "value": 1 }])),
+    ] {
+        refused(&mut r, json!({ "do": "track", "channel": channel, "object": "D1", "keys": keys }));
+    }
+    // One step back takes one change back.
+    r.0.undo().unwrap();
+    let v = r.run("model3d.tour.keys", json!({}));
+    assert_eq!(v["tracks"].as_array().unwrap().len(), 4, "{:#}", v["tracks"]);
+}

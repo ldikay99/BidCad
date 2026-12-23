@@ -26,7 +26,7 @@ pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through}
 pub use route::{Leg, route};
 pub use shots::{About, CLEAR, Director, Shot, ShotKind, cut_together};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
-pub use tracks::{CHANNELS, Light, Tracks};
+pub use tracks::{CHANNELS, Light, Tracks, bounds, open_channel, opens};
 
 /// Height of the eyes of somebody walking, metres.
 pub const EYE_HEIGHT: f64 = 1.6;

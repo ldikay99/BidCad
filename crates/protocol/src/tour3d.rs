@@ -126,13 +126,13 @@ pub struct Film3dParams {
 }
 
 /// Numbers `view3d.film` answers for each image.
-pub const FILM_NUMBERS: usize = 14;
+pub const FILM_NUMBERS: usize = 15;
 
 /// The answer to `view3d.film`. Its `bytes` are `numbers` little-endian doubles for each image: the eye (x, y,
 /// z, metres), the azimuth and elevation it looks in, the distance of what it looks at, the angle of view
 /// across the picture's width, how far it leans, how far away it is sharp (metres), the f-number (0: all of
-/// it is sharp), the exposure in stops, altitude and azimuth of the sun, and 1 for the first image of a
-/// shot. Angles are radians.
+/// it is sharp), the exposure in stops, altitude and azimuth of the sun, 1 for the first image of a
+/// shot, and 1 where something stands open otherwise than in the image before. Angles are radians.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Film3dFile {
@@ -142,6 +142,10 @@ pub struct Film3dFile {
     pub numbers: u32,
     /// The sun is not at the same place in all of them.
     pub sun_moves: bool,
+    /// Doors, drawers or anything else open or close in it.
+    pub opens: bool,
+    /// The tracks of what opens, for the one who draws the images ("" when nothing does).
+    pub tracks: String,
     pub byte_length: u32,
     /// Name and colour of the drawing's layers, for the styles that show them.
     pub layers: Vec<(String, [u8; 3])>,

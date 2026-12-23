@@ -14,6 +14,8 @@ use bidcad_scene::pattern;
 use bidcad_scene::tour::Pose;
 use bidcad_scene::{BuildOptions, build};
 
+use crate::opens::Opens;
+
 /// Seconds in which the brightness follows most of the way from a room to the outside.
 const ADAPTS: f64 = 0.45;
 /// How much of the time of an image the shutter of a film camera is open.
@@ -36,6 +38,7 @@ pub struct Shooting {
     /// Where the last cut was looked for, seconds of the tour.
     last: f64,
     cuts: Vec<f64>,
+    opens: Opens,
     parts: Parts,
 }
 
@@ -142,7 +145,10 @@ impl Shooting {
         let dpr = (w.min(h) / SCREEN).max(1.0);
         view.resize(Canvas::new(w / dpr, h / dpr, dpr));
         view.set_layer_colors(&layers(&v.doc));
-        view.set_scene(Arc::new(build(&v.doc, &BuildOptions::default())));
+        // What the tour opens is made with its inside.
+        let mut scene = build(&v.doc, &BuildOptions { by_hand: v.tracks.by_hand(&v.doc, None), ..BuildOptions::default() });
+        let opens = Opens::new(&mut scene, &v.tracks);
+        view.set_scene(Arc::new(scene));
         view.set_style(Style3d::Shaded);
         let parts = Parts::of(v.quality);
         view.set_options(parts.options());
@@ -153,7 +159,7 @@ impl Shooting {
         if stopped() {
             return Err(STOPPED.into());
         }
-        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps(), parts })
+        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps(), opens, parts })
     }
 
     /// What draws, for the person.
@@ -187,6 +193,9 @@ impl Shooting {
             light.sun_azimuth.unwrap_or(set.sun_azimuth),
             light.exposure.unwrap_or(set.exposure),
         );
+        for (node, place) in self.opens.at(&v.tracks, time) {
+            self.view.move_node(node, &place, true);
+        }
         // A new shot is another picture: nothing is left of the light of the last one.
         let cut = self.last < 0.0 || self.cuts.iter().any(|j| self.last < *j && *j <= time);
         self.last = time;

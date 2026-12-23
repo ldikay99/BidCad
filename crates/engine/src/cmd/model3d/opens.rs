@@ -274,6 +274,46 @@ fn nothing(list: &[(Thing, Vec<usize>)]) -> String {
     }
 }
 
+/// What a track of a tour opens: an object and one of its parts, or all of it. A door is always
+/// given by its leaves: its wall may have another door tomorrow.
+pub(super) fn for_track(cmd: &str, s: &Session, p: &Value) -> Result<Vec<(Handle, Option<u32>)>> {
+    let only: Map<String, Value> =
+        ["object", "at", "opening", "part", "all"].iter().filter_map(|k| Some((k.to_string(), p.get(*k)?.clone()))).collect();
+    if !["object", "at"].iter().any(|k| only.get(*k).is_some_and(|v| !v.is_null())) {
+        return Err(bad(cmd, "The channel `open` needs an `object`: what opens (its handle, its name or the mark of a door)"));
+    }
+    let single = only.get("part").is_some_and(|v| !v.is_null());
+    let mut out = Vec::new();
+    for (t, list) in chosen(cmd, s, &Value::Object(only))? {
+        let moves: Vec<usize> = list.into_iter().filter(|i| t.movers.get(*i).is_some_and(|m| !m.kind.is_switch())).collect();
+        if moves.is_empty() {
+            let why = if t.movers.is_empty() { nothing(&[(t, Vec::new())]) } else { "Lamps and screens have no keys: only what opens has.".into() };
+            return Err(refused(cmd, why));
+        }
+        if single || matches!(t.model.shape, Shape3d::Wall { .. }) {
+            out.extend(moves.into_iter().map(|i| (t.handle, Some(i as u32))));
+        } else {
+            out.push((t.handle, None));
+        }
+    }
+    Ok(out)
+}
+
+/// What people call an object that opens, or a part of it.
+pub(super) fn name_of(s: &Session, h: Handle, part: Option<u32>) -> Option<String> {
+    let bidcad_doc::EntityKind::Model3d(m) = &s.doc().ok()?.entity(h)?.kind else { return None };
+    let t = Thing::new(s, h, Model3d::clone(m));
+    let Some(i) = part.map(|p| p as usize) else {
+        return Some(if t.model.name.is_empty() { t.model.shape.type_name().to_string() } else { t.model.name.clone() });
+    };
+    let v = t.movers.get(i)?;
+    let whole = t.called(v);
+    let alone = t.movers.iter().filter(|m| m.of == v.of).count() < 2;
+    let text = if alone { whole } else { format!("{whole}, {}", label(&t.movers, i)) };
+    let mut c = text.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
 fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
     let share = num_opt(OPEN, p, "share")?;
     if share.is_some_and(|v| !(-1.0..=1.0).contains(&v)) {

@@ -7,20 +7,22 @@
 //!
 //! What glTF has no field for goes in `extras`, all keys starting with `bidcad_`: on objects the
 //! handle, layer, category and schedule data; on lights and cameras their exact definition; on
-//! materials the BidCad material; on tours (cameras with an animation) their stops.
+//! materials the BidCad material; on tours (cameras with an animation) their stops; on doors,
+//! drawers and all else that opens, which are nodes of their own ([`super::opens`]), how they move.
 
 use std::collections::{BTreeMap, HashMap};
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
-use bidcad_scene::{Form, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
+use bidcad_scene::{Form, Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
 use serde_json::{Map, Value, json};
 
 use super::jpeg::{self, Keep};
+use super::opens::{self, Course, Part};
 use super::simplify::Fast;
 use super::tours;
 use super::{
-    BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, columns, diagonal, is_finite, mesh_parts, mirrors,
+    BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, diagonal, fits_node, is_finite, mesh_parts, mirrors,
     to_linear, unit, vec3,
 };
 use crate::{IoError, MeshDetail, Result};
@@ -362,8 +364,57 @@ impl Glb {
         self.accessor(a)
     }
 
+    /// The parts of an object that open, each with its node in it. `patterned` as for [`Self::mesh`].
+    fn parts<'a, 'p>(
+        &mut self,
+        parts: &'p [Part],
+        light: &dyn Fn(u32) -> Option<&'a SceneMesh>,
+        n: &Node,
+        patterned: &[bool],
+        known: &mut HashMap<u32, Option<usize>>,
+    ) -> Vec<(usize, &'p Part)> {
+        let mut out = Vec::with_capacity(parts.len());
+        for p in parts {
+            let name = format!("{} {}", named(&n.name, "Object"), p.name());
+            let mesh = *known.entry(p.mesh).or_insert_with(|| light(p.mesh).and_then(|m| self.mesh(m, &name, patterned, None)));
+            let (Some(mesh), Some(place)) = (mesh, p.drawn()) else { continue };
+            let extras = json!({
+                "bidcad_handle": n.handle.hex(), "bidcad_layer": n.layer, "bidcad_category": category_key(n.category), "bidcad_opens": p.json(),
+            });
+            let mut v = json!({"name": name, "mesh": mesh, "extras": extras});
+            if let Some(o) = v.as_object_mut() {
+                place.put(o);
+            }
+            out.push((self.node(v), p));
+        }
+        out
+    }
+
+    /// What a tour opens: samplers and channels for its animation.
+    fn open(&mut self, t: &SceneTour, leaves: &[(usize, Handle, &Part)], samplers: &mut Vec<Value>, channels: &mut Vec<Value>) {
+        let tracks = bidcad_scene::tour::Tracks::new(&t.tracks);
+        let end = t.motion().map_or(0.0, |m| m.duration());
+        for (node, object, part) in leaves {
+            let Some(c) = Course::new(part, *object, &tracks, end) else { continue };
+            let times: Vec<[f32; 1]> = c.times.iter().map(|t| [*t]).collect();
+            let input = self.track(&times, "SCALAR");
+            let mut add = |output: usize, path: &str| {
+                channels.push(json!({"sampler": samplers.len(), "target": {"node": node, "path": path}}));
+                samplers.push(json!({"input": input, "output": output, "interpolation": "LINEAR"}));
+            };
+            add(self.track(&c.places, "VEC3"), "translation");
+            if !c.turns.is_empty() {
+                add(self.track(&c.turns, "VEC4"), "rotation");
+            }
+            if !c.sizes.is_empty() {
+                add(self.track(&c.sizes, "VEC3"), "scale");
+            }
+        }
+    }
+
     /// A tour: a group with its stops, and in it a camera with an animation of the tour's name.
-    fn tour(&mut self, t: &SceneTour, settings: &bidcad_doc::Scene3d, aspect: f64, far: f64) -> Option<usize> {
+    /// `leaves`: the nodes of what opens, with their objects.
+    fn tour(&mut self, t: &SceneTour, settings: &bidcad_doc::Scene3d, aspect: f64, far: f64, leaves: &[(usize, Handle, &Part)]) -> Option<usize> {
         let p = tours::Path::new(t, settings)?;
         let name = named(&t.name, "Tour");
         let (place, turn, angle) = (*p.places.first()?, *p.turns.first()?, *p.angles.first()?);
@@ -390,11 +441,11 @@ impl Glb {
         let times: Vec<[f32; 1]> = p.times.iter().map(|t| [*t]).collect();
         let input = self.track(&times, "SCALAR");
         let (places, turns) = (self.track(&p.places, "VEC3"), self.track(&p.turns, "VEC4"));
-        self.animations.push(json!({
-            "name": name,
-            "samplers": [{"input": input, "output": places, "interpolation": "LINEAR"}, {"input": input, "output": turns, "interpolation": "LINEAR"}],
-            "channels": [{"sampler": 0, "target": {"node": camera, "path": "translation"}}, {"sampler": 1, "target": {"node": camera, "path": "rotation"}}],
-        }));
+        let sampler = |output: usize| json!({"input": input, "output": output, "interpolation": "LINEAR"});
+        let channel = |i: usize, path: &str| json!({"sampler": i, "target": {"node": camera, "path": path}});
+        let (mut samplers, mut channels) = (vec![sampler(places), sampler(turns)], vec![channel(0, "translation"), channel(1, "rotation")]);
+        self.open(t, leaves, &mut samplers, &mut channels);
+        self.animations.push(json!({"name": name, "samplers": samplers, "channels": channels}));
         Some(self.node(json!({
             "name": name, "children": [camera],
             "extras": {"bidcad_group": "tour", "bidcad_handle": t.handle.hex(), "bidcad_tour": tours::stops_json(t)},
@@ -554,15 +605,6 @@ fn put_matrix(node: &mut Value, m: &Mat4) {
     }
 }
 
-/// Whether a node can carry `m`: glTF matrices are a move, a turn and a scale, never a shear or
-/// a collapse to a plane.
-fn fits_node(m: &Mat4) -> bool {
-    let [x, y, z] = columns(m);
-    let (a, b, c) = (x.len(), y.len(), z.len());
-    let square = |u: Vec3, v: Vec3, s: f64| u.dot(v).abs() <= 1e-5 * s;
-    a.min(b).min(c) > 0.0 && square(x, y, a * b) && square(y, z, b * c) && square(z, x, c * a)
-}
-
 /// The category as its name in files (`"coldWater"`).
 pub(super) fn category_key(c: Category3d) -> String {
     serde_json::to_value(c).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "generic".into())
@@ -661,11 +703,16 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
     }
     let materials: Vec<bool> = looks.iter().map(Look::has_images).collect();
     let materials = materials.as_slice();
+    let opened = opens::apart(scene);
+    // The same scene, with what opens in it as meshes of their own.
+    let (scene, objects) = opened.as_ref().map_or((scene, scene.nodes.len()), |o| (&o.scene, o.objects));
     let light = if detail == MeshDetail::Full { Vec::new() } else { super::lighten::meshes(scene) };
+    let mesh_of = |m: u32| usize::try_from(m).ok().and_then(|i| light.get(i).or(scene.meshes.get(i).map(AsRef::as_ref)));
+    let mut leaves: Vec<(usize, Handle, &Part)> = Vec::new();
     let mut shared: HashMap<u32, Option<usize>> = HashMap::new();
     let mut tree: BTreeMap<&str, BTreeMap<Category3d, Vec<usize>>> = BTreeMap::new();
-    for n in scene.nodes.iter().filter(|n| is_finite(&n.transform)) {
-        let Some(mesh) = usize::try_from(n.mesh).ok().and_then(|i| light.get(i).or(scene.meshes.get(i).map(AsRef::as_ref))) else { continue };
+    for n in scene.nodes.iter().take(objects).filter(|n| is_finite(&n.transform)) {
+        let Some(mesh) = mesh_of(n.mesh) else { continue };
         let own_name = named(&n.name, "Object");
         let fits = fits_node(&n.transform);
         let at = if fits {
@@ -673,13 +720,25 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
         } else {
             g.mesh(mesh, own_name, materials, Some(&n.transform))
         };
-        let Some(at) = at else { continue };
+        let parts = opened.as_ref().map_or(&[][..], |o| o.parts(n.mesh));
+        let inside = g.parts(parts, &mesh_of, n, materials, &mut shared);
+        leaves.extend(inside.iter().map(|(i, p)| (*i, n.handle, *p)));
+        // A curtain is nothing but what moves.
+        if at.is_none() && inside.is_empty() {
+            continue;
+        }
         let mut extras = json!({"bidcad_handle": n.handle.hex(), "bidcad_layer": n.layer, "bidcad_category": category_key(n.category)});
         let info = opts.info.map(|f| f(n.handle)).unwrap_or_default();
         if let (false, Some(o)) = (info.is_empty(), extras.as_object_mut()) {
             o.insert("bidcad_info".into(), json!(info));
         }
-        let mut v = json!({"name": own_name, "mesh": at, "extras": extras});
+        let mut v = json!({"name": own_name, "extras": extras});
+        if let Some(o) = v.as_object_mut() {
+            at.into_iter().for_each(|at| drop(o.insert("mesh".into(), json!(at))));
+            if !inside.is_empty() {
+                o.insert("children".into(), inside.iter().map(|p| p.0).collect());
+            }
+        }
         if fits {
             put_matrix(&mut v, &n.transform);
         }
@@ -707,7 +766,7 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
     if !cameras.is_empty() {
         top.push(g.group("Cameras", "cameras", cameras));
     }
-    let tours: Vec<usize> = scene.tours.iter().filter_map(|t| g.tour(t, &scene.settings, aspect(&scene.settings), far)).collect();
+    let tours: Vec<usize> = scene.tours.iter().filter_map(|t| g.tour(t, &scene.settings, aspect(&scene.settings), far, &leaves)).collect();
     if !tours.is_empty() {
         top.push(g.group("Tours", "tours", tours));
     }

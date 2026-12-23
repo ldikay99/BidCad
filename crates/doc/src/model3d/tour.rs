@@ -10,7 +10,7 @@ use serde_json::Value;
 /// Most stops one camera tour may have.
 pub const MAX_TOUR_STOPS: usize = 2000;
 /// Most tracks one camera tour may have, and most keys of one of them.
-pub const MAX_TOUR_TRACKS: usize = 16;
+pub const MAX_TOUR_TRACKS: usize = 64;
 pub const MAX_TRACK_KEYS: usize = 500;
 
 /// How a stretch passes in time.
@@ -164,7 +164,8 @@ pub struct TrackKey3d {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Track")]
 pub struct Track3d {
-    /// What changes ([`Track3d::EXPOSURE`]...). Names of a newer version are kept.
+    /// What changes ([`Track3d::EXPOSURE`]...), or `open:` and the handle of an object that opens, and
+    /// `/` and the number of one of its parts. Names of a newer version are kept.
     pub channel: String,
     /// In the order of their time.
     #[serde(skip_serializing_if = "Vec::is_empty")]

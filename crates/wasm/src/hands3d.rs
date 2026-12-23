@@ -18,7 +18,7 @@ use bidcad_engine::geom::{Mat4, Vec2, Vec3};
 use bidcad_protocol as p;
 use bidcad_render_gpu::view3d::{Hit, Ray, View3d};
 use bidcad_scene::moving::{ByHand, Going, Mover, Slab, Standing, allowed, ask, ask_all};
-use bidcad_scene::tour::Door;
+use bidcad_scene::tour::{Door, Tracks};
 use bidcad_scene::{Node, Scene, SceneMesh};
 
 /// A door that nobody opened by hand stays open while somebody is this near, metres.
@@ -56,6 +56,12 @@ impl Wishes {
     fn want(&mut self, h: Handle, w: ByHand) {
         self.list.insert(h, w);
         self.remake = true;
+    }
+
+    /// A tour opens it: its inside will be seen.
+    pub fn inside(&mut self, h: Handle) {
+        let w = self.list.entry(h).or_default();
+        self.remake |= !std::mem::replace(&mut w.inside, true);
     }
 
     /// Nobody walks any more.
@@ -124,6 +130,8 @@ struct Thing {
     kept: Vec<f64>,
     /// Somebody stands in its way.
     waits: bool,
+    /// It was shown on its way: its shadow is still elsewhere.
+    rough: bool,
 }
 
 impl Thing {
@@ -134,7 +142,7 @@ impl Thing {
     }
 
     fn put(&self, view: &mut View3d) {
-        let there = self.going.there() || self.waits;
+        let there = (self.going.there() || self.waits) && !self.rough;
         for (piece, node) in &self.nodes {
             if let Some(p) = self.mesh.pieces.get(*piece) {
                 view.move_node(*node, &self.rest.mul(&p.motion(&self.drawn, &self.going.now)), there);
@@ -283,6 +291,7 @@ impl Hands {
                 going,
                 kept,
                 waits: false,
+                rough: false,
             });
         }
         self.base = Some(scene);
@@ -395,6 +404,33 @@ impl Hands {
         {
             view.set_scene(Arc::clone(base));
         }
+    }
+
+    /// Put what a tour opens where it is at a moment, without a way there. `still`: it stays so for
+    /// a while. The answer: what has an inside that is not made.
+    pub fn show(&mut self, view: &mut View3d, tracks: &Tracks, time: f64, still: bool) -> Vec<Handle> {
+        if !self.of(view.scene()) {
+            return Vec::new();
+        }
+        let own = tracks.objects();
+        let of = |t: &Thing| own.binary_search(&t.handle).is_ok();
+        let list: Vec<usize> = self.things.iter().enumerate().filter(|(_, t)| of(t)).map(|(i, _)| i).collect();
+        self.prepare(list.clone());
+        while self.hang(view) {}
+        let mut hollow = Vec::new();
+        for i in list {
+            let Some(t) = self.things.get_mut(i) else { continue };
+            let Some(shares) = tracks.shares(t.handle, &t.mesh.movers, time) else { continue };
+            if t.mesh.movers.iter().any(|m| !m.ready && !m.kind.is_switch()) {
+                hollow.push(t.handle);
+            }
+            if shares != t.going.now || !t.going.there() || (still && t.rough) {
+                t.kept.clone_from(&shares);
+                (t.going, t.waits, t.rough) = (Going::new(shares), false, !still);
+                t.put(view);
+            }
+        }
+        hollow
     }
 
     pub fn moving(&self) -> bool {

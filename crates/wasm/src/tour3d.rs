@@ -11,7 +11,8 @@ use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::view3d::{Lens3d, Pose3d, View3d, corners};
-use bidcad_scene::tour::{Light, Motion, Pose, Tracks, placed};
+use bidcad_scene::moving::{self, Mover};
+use bidcad_scene::tour::{Motion, Pose, Tracks, opens, placed};
 use serde_json::Value;
 
 use crate::view3d::{Host3d, SAVED_SHAPE, narrow, showing};
@@ -106,6 +107,8 @@ pub(crate) struct Tours3d {
     pub play: Option<Play>,
     record: Option<Vec<Moment>>,
     versions: u64,
+    /// Things in the view are as open as a tour has them.
+    open: bool,
 }
 
 fn refused(m: impl Into<String>) -> ErrorInfo {
@@ -190,6 +193,25 @@ impl Host3d {
             q.tour.tracks.at(q.time).put(&mut s);
         }
         self.view.set_daylight(s.sun_altitude, s.sun_azimuth, s.exposure);
+        self.open_tour();
+    }
+
+    /// Doors and drawers are as open as the tour has them at the moment shown, and as they are drawn
+    /// once no tour says otherwise.
+    fn open_tour(&mut self) {
+        match self.tours.play.as_ref().filter(|q| q.tour.tracks.opens()) {
+            Some(q) => {
+                self.tours.open = true;
+                for h in self.hands.show(&mut self.view, &q.tour.tracks, q.time, !q.playing) {
+                    self.wishes.inside(h);
+                }
+            }
+            None if std::mem::take(&mut self.tours.open) && !self.hands.walked() => {
+                self.hands.end_walk(&mut self.view, &crate::hands3d::Wishes::default());
+                self.wishes.forget();
+            }
+            None => {}
+        }
     }
 
     /// Follow the drawing: the tour in the view may have changed or gone.
@@ -460,7 +482,7 @@ impl Host3d {
         if !(q.fps.is_finite() && (1.0..=240.0).contains(&q.fps) && q.shape.is_finite() && (0.05..=20.0).contains(&q.shape)) {
             return Err(refused("`fps` must be from 1 to 240 and `shape` a picture's width over its height"));
         }
-        let (_, Moving { name, motion, tracks, .. }) = Moving::named(d, &q.tour)?;
+        let (handle, Moving { name, motion, tracks, .. }) = Moving::named(d, &q.tour)?;
         let frames = motion.frames(q.fps);
         if frames > u64::from(p::MAX_FILM_FRAMES) {
             return Err(ErrorInfo::new(
@@ -471,6 +493,14 @@ impl Host3d {
         let mut bytes = Vec::with_capacity(frames as usize * p::FILM_NUMBERS * 8);
         let (jumps, set) = (motion.jumps(), &d.scene3d);
         let (mut sun_moves, mut last) = (false, -1.0);
+        // What opens in it, and how open it is.
+        let metres = bidcad_scene::metres_per_unit(d);
+        let movers = |h: Handle| match &d.entity(h)?.kind {
+            EntityKind::Model3d(m) => Some((h, moving::movers(m, metres))),
+            _ => None,
+        };
+        let things: Vec<(Handle, Vec<Mover>)> = tracks.objects().into_iter().filter_map(movers).collect();
+        let mut stood: Vec<Option<Vec<f64>>> = Vec::new();
         for i in 0..frames {
             let time = i as f64 / q.fps;
             let at = motion.at(time);
@@ -480,6 +510,9 @@ impl Host3d {
             sun_moves |= light.sun();
             let cut = i == 0 || jumps.iter().any(|j| last < *j && *j <= time);
             last = time;
+            let stands: Vec<Option<Vec<f64>>> = things.iter().map(|(h, m)| tracks.shares(*h, m, time)).collect();
+            let moved = i > 0 && stands != stood;
+            stood = stands;
             let numbers: [f64; p::FILM_NUMBERS] = [
                 at.eye.x,
                 at.eye.y,
@@ -495,6 +528,7 @@ impl Host3d {
                 light.sun_altitude.unwrap_or(set.sun_altitude),
                 light.sun_azimuth.unwrap_or(set.sun_azimuth),
                 f64::from(u8::from(cut)),
+                f64::from(u8::from(moved)),
             ];
             for v in numbers {
                 bytes.extend_from_slice(&v.to_le_bytes());
@@ -514,6 +548,8 @@ impl Host3d {
             frames: map::to_u32(frames as usize),
             numbers: map::to_u32(p::FILM_NUMBERS),
             sun_moves,
+            opens: !things.is_empty(),
+            tracks: if things.is_empty() { String::new() } else { opening_tracks(d, handle) },
             byte_length: map::to_u32(bytes.len()),
             layers,
         };
@@ -521,13 +557,21 @@ impl Host3d {
     }
 }
 
-/// The camera of a tour at a moment, for a picture `shape` wide over its height, and its light.
-pub(crate) fn moment(d: &Drawing, q: &p::Tour3dMoment) -> Result<(bidcad_scene::SceneCamera, Light), ErrorInfo> {
+/// The tracks of what opens in a tour, as text.
+fn opening_tracks(d: &Drawing, tour: Handle) -> String {
+    let Some(EntityKind::Model3d(m)) = d.entity(tour).map(|e| &e.kind) else { return String::new() };
+    let Shape3d::Tour { tracks, .. } = &m.shape else { return String::new() };
+    let own: Vec<_> = tracks.iter().filter(|t| opens(&t.channel).is_some()).collect();
+    serde_json::to_string(&own).unwrap_or_default()
+}
+
+/// The camera of a tour at a moment, for a picture `shape` wide over its height, and what else moves.
+pub(crate) fn moment(d: &Drawing, q: &p::Tour3dMoment) -> Result<(bidcad_scene::SceneCamera, Tracks), ErrorInfo> {
     if !q.time.is_finite() {
         return Err(refused("`time` must be a number"));
     }
     let (_, m) = Moving::named(d, &q.tour)?;
-    Ok((m.motion.at(q.time).camera(&m.name), m.tracks.at(q.time)))
+    Ok((m.motion.at(q.time).camera(&m.name), m.tracks))
 }
 
 #[cfg(test)]

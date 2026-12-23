@@ -489,7 +489,7 @@ fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourS
         return Ok(t);
     }
     let name = free_name(s, str_param(p, "name"), usual);
-    let tracks = keys::read_tracks(cmd, p, &[])?;
+    let tracks = keys::read_tracks(cmd, s, p, &[])?;
     add(cmd, s, name, stops, closed, tracks)
 }
 
@@ -533,7 +533,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             *c = closed;
         }
     }
-    let list = keys::read_tracks(cmd, p, t.tracks())?;
+    let list = keys::read_tracks(cmd, s, p, t.tracks())?;
     if let Shape3d::Tour { tracks, .. } = &mut t.model.shape {
         *tracks = list;
     }
@@ -1027,12 +1027,12 @@ pub fn handle_of(cmd: &str, s: &Session, p: &Value) -> Result<Handle> {
     Ok(which(cmd, s, p)?.handle)
 }
 
-/// The camera of a tour at a moment (metres) and its light, for a picture of it.
-pub fn camera_at(cmd: &str, s: &Session, p: &Value) -> Result<(bidcad_scene::SceneCamera, motion::Light)> {
+/// The camera of a tour at a moment (metres), what else moves in it, and the moment.
+pub fn camera_at(cmd: &str, s: &Session, p: &Value) -> Result<(bidcad_scene::SceneCamera, motion::Tracks, f64)> {
     let t = which(cmd, s, p)?;
     let m = t.motion(1.0 / per_metre(s)).ok_or_else(|| refused(cmd, "The tour has no usable stops."))?;
     let at = range(cmd, p, "time", 0.0, f64::MAX)?.unwrap_or(0.0);
-    Ok((m.at(at).camera(&t.model.name), motion::Tracks::new(t.tracks()).at(at)))
+    Ok((m.at(at).camera(&t.model.name), motion::Tracks::new(t.tracks()), at))
 }
 
 // ---------- step by step ----------

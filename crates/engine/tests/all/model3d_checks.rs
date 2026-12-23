@@ -475,6 +475,136 @@ fn a_stair_with_a_landing_is_one_stair() {
     clean(&mut r);
 }
 
+/// One room of 5 x 4 m around the origin, with these doors and windows in its south wall.
+fn one_room(openings: Value) -> (Rig, String) {
+    let mut r = Rig::new();
+    let south = r.make("wall", json!({ "points": [[0, 0], [5000, 0]], "thickness": 150, "height": 2700, "side": "center" }));
+    r.make("wall", json!({ "points": [[5000, 0], [5000, 4000], [0, 4000], [0, 0]], "thickness": 150, "height": 2700, "side": "center" }));
+    for mut o in openings.as_array().unwrap().iter().cloned() {
+        o["wall"] = json!(south);
+        let id = if o["kind"].as_str().is_some_and(|k| k.contains("indow")) { "window" } else { "door" };
+        r.run(id, o);
+    }
+    (r, south)
+}
+
+fn of_kind(r: &mut Rig, kind: &str) -> Vec<Value> {
+    let v = r.run(CHECK, json!({}));
+    whole(&v);
+    v["findings"].as_array().unwrap().iter().filter(|f| f["kind"] == kind).cloned().collect()
+}
+
+/// Do what a finding says, and look that it is gone.
+fn corrected(r: &mut Rig, kind: &str) -> Value {
+    let f = of_kind(r, kind)[0].clone();
+    assert!(f["command"].is_object(), "{f:#}");
+    r.run(f["command"]["id"].as_str().unwrap(), f["command"]["params"].clone());
+    assert_eq!(of_kind(r, kind), Vec::<Value>::new());
+    f
+}
+
+#[test]
+fn a_door_that_hits_a_wardrobe_opens_the_other_way() {
+    let door = |more: Value| {
+        let mut d = json!({ "offset": 1000, "width": 900, "height": 2100 });
+        d.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!([d])
+    };
+    let (mut r, _) = one_room(door(json!({})));
+    assert!(of_kind(&mut r, "door-blocked").is_empty(), "there is nothing in its way");
+    // The leaf is 82 cm wide and stands at the face of the wall: it just clears a closet at 90 cm.
+    let far = r.make("component", json!({ "id": "wardrobe", "at": [1450, 900], "width": 1200 }));
+    assert!(of_kind(&mut r, "door-blocked").is_empty());
+    r.run("erase", json!({ "handles": [far] }));
+    r.make("component", json!({ "id": "wardrobe", "at": [1450, 600], "width": 1200 }));
+    let f = of_kind(&mut r, "door-blocked")[0].clone();
+    assert_eq!((f["severity"].as_str(), f["handles"].as_array().map(Vec::len)), (Some("error"), Some(2)), "{f:#}");
+    let share = f["params"]["share"].as_f64().unwrap();
+    assert!((5.0..60.0).contains(&share), "{share}");
+    assert_eq!(f["params"]["way"], "other-side", "{f:#}");
+    corrected(&mut r, "door-blocked");
+    // A door that slides needs no room.
+    let (mut r, _) = one_room(door(json!({ "kind": "slidingDoor" })));
+    r.make("component", json!({ "id": "wardrobe", "at": [1450, 600], "width": 1200 }));
+    assert!(of_kind(&mut r, "door-blocked").is_empty());
+    // Chairs and people make way.
+    let (mut r, _) = one_room(door(json!({})));
+    for id in ["chair.dining", "person", "rug"] {
+        r.make("component", json!({ "id": id, "at": [1450, 500] }));
+    }
+    assert!(of_kind(&mut r, "door-blocked").is_empty());
+}
+
+#[test]
+fn a_door_beside_the_next_wall_is_hung_on_the_other_side() {
+    // Its hinge is at the far end, so that it swings against the wall on its left.
+    let (mut r, _) = one_room(json!([{ "offset": 80, "width": 900, "height": 2100 }]));
+    assert!(of_kind(&mut r, "door-blocked").is_empty(), "a leaf along the wall beside it");
+    // A cupboard whose doors open into a wall has nothing one could turn: it is told what to do.
+    r.make("component", json!({ "id": "wardrobe", "at": [2500, 3000], "width": 1200, "rotation": 0 }));
+    let f = of_kind(&mut r, "door-blocked");
+    assert!(f.iter().all(|f| f["command"].is_null() && f["severity"] == "warning"), "{f:#?}");
+    assert_eq!(f.len(), 1, "once for the cupboard, not for each of its doors: {f:#?}");
+}
+
+#[test]
+fn two_doors_that_meet_and_one_before_another() {
+    let (mut r, _) = one_room(json!([
+        { "offset": 1000, "width": 900, "height": 2100, "hinge": "end" },
+        { "offset": 1950, "width": 900, "height": 2100 },
+    ]));
+    let n = of_kind(&mut r, "doors-meet").len();
+    let mut s = Rig::new();
+    let a = s.make("wall", json!({ "points": [[0, 0], [5000, 0]], "thickness": 150, "height": 2700, "side": "center" }));
+    let b = s.make("wall", json!({ "points": [[0, 0], [0, 4000]], "thickness": 150, "height": 2700, "side": "center" }));
+    s.run("door", json!({ "wall": a, "offset": 300, "width": 900, "height": 2100 }));
+    s.run("door", json!({ "wall": b, "offset": 300, "width": 900, "height": 2100, "swing": "right" }));
+    let m = of_kind(&mut s, "doors-meet").len() + of_kind(&mut s, "door-way").len();
+    assert!(n + m > 0, "doors in a corner are in each other's way");
+    for r in [&mut r, &mut s] {
+        for _ in 0..4 {
+            let v = r.run(CHECK, json!({}));
+            let next = v["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| ["doors-meet", "door-way"].contains(&f["kind"].as_str().unwrap()) && f["command"].is_object())
+                .cloned();
+            let Some(f) = next else { break };
+            r.run(f["command"]["id"].as_str().unwrap(), f["command"]["params"].clone());
+        }
+        assert!(of_kind(r, "doors-meet").is_empty() && of_kind(r, "door-way").is_empty());
+    }
+}
+
+#[test]
+fn a_door_over_the_steps_of_a_stair_opens_to_the_other_side() {
+    let (mut r, _) = one_room(json!([{ "offset": 1000, "width": 900, "height": 2100 }]));
+    r.make("stair", json!({ "at": [1000, 150], "width": 1000, "height": 2700 }));
+    let f = corrected(&mut r, "door-stair");
+    assert_eq!(f["severity"], "error");
+    assert!(f["params"]["way"].is_string(), "{f:#}");
+}
+
+#[test]
+fn a_bedroom_needs_a_window_one_gets_out_of() {
+    let room = |name: &str, window: Value| {
+        let (mut r, _) = one_room(json!([window]));
+        r.run("floor", json!({ "outline": [[0, 0], [5000, 0], [5000, 4000], [0, 4000]], "thickness": 200, "name": name }));
+        of_kind(&mut r, "window-escape")
+    };
+    let window = |kind: &str, width: f64, sill: f64| json!({ "kind": kind, "offset": 1500, "width": width, "height": 1200, "sill": sill });
+    assert_eq!(room("Bedroom", window("window", 900.0, 900.0)), Vec::<Value>::new());
+    assert_eq!(room("Kitchen", window("fixedWindow", 900.0, 900.0)), Vec::<Value>::new());
+    for w in
+        [window("fixedWindow", 1500.0, 900.0), window("awningWindow", 900.0, 900.0), window("window", 450.0, 900.0), window("window", 900.0, 1400.0)]
+    {
+        let f = room("Bedroom 1", w.clone());
+        assert_eq!(f.len(), 1, "{w}");
+        assert!(f[0]["code"].as_str().unwrap().starts_with("window-escape"), "{:#}", f[0]);
+    }
+}
+
 /// Boxes of `[at, size, material]`, by name.
 fn blocks(list: &[(&str, [f64; 3], [f64; 3], &str)]) -> Rig {
     let mut r = Rig::new();

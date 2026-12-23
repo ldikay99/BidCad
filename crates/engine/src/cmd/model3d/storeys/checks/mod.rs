@@ -15,6 +15,7 @@ mod plan;
 mod signs;
 mod stairs;
 mod stands;
+mod swings;
 
 use std::collections::BTreeMap;
 
@@ -38,7 +39,7 @@ pub(crate) const NOTE: &str = "These checks look at the shape of the model. They
 /// Most findings told at once.
 const MOST: usize = 300;
 /// What is looked for, by the kind of its findings.
-const KINDS: [&str; 18] = [
+const KINDS: [&str; 23] = [
     "outdated",
     "unsupported",
     "misaligned",
@@ -56,6 +57,11 @@ const KINDS: [&str; 18] = [
     "shaft",
     "riser",
     "sign-white",
+    "door-blocked",
+    "door-stair",
+    "doors-meet",
+    "door-way",
+    "window-escape",
     "same-place",
 ];
 
@@ -366,6 +372,7 @@ fn all(s: &Session, r: &Read, behind: usize, faces: bool) -> Result<Vec<Finding>
     cover::check(&h, &mut out);
     plan::check(&h, &mut out);
     signs::check(&h, &mut out);
+    swings::check(&h, &mut out);
     if faces {
         faces::check(&h, &mut out);
     }

@@ -972,8 +972,20 @@ impl Host3d {
     pub fn scene_for_render(&mut self, s: &Session, q: &p::Scene3dParams) -> Result<(p::Scene3dFile, Vec<u8>), ErrorInfo> {
         let refused = |m: String| ErrorInfo::new(ErrorCode::BadParams, m);
         self.complete();
-        let mut scene = Scene::clone(self.view.scene());
-        self.hands.pose(&self.view, &mut scene);
+        let of_tour = match &q.moment {
+            Some(at) => Some(crate::tour3d::moment(self.document().ok_or_else(|| refused("There is no drawing.".into()))?, at)?),
+            None => None,
+        };
+        let time = q.moment.as_ref().map_or(0.0, |m| m.time);
+        let opened = of_tour.as_ref().filter(|(_, t)| t.opens()).and_then(|(_, t)| {
+            let d = &self.shown.as_ref()?.doc;
+            Some(self.making.whole(d, t.by_hand(d, (!q.film.unwrap_or(false)).then_some(time))))
+        });
+        let mut scene = opened.unwrap_or_else(|| {
+            let mut scene = Scene::clone(self.view.scene());
+            self.hands.pose(&self.view, &mut scene);
+            scene
+        });
         if scene.nodes.is_empty() {
             return Err(refused("There are no 3D objects to render yet: draw a wall or a solid first.".into()));
         }
@@ -987,10 +999,8 @@ impl Host3d {
         let wanted = q.camera.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let mut name = String::new();
         let mut view = None;
-        if let Some(at) = &q.moment {
-            let d = self.document().ok_or_else(|| refused("There is no drawing.".into()))?;
-            let (mut c, light) = crate::tour3d::moment(d, at)?;
-            light.put(&mut scene.settings);
+        if let Some((mut c, tracks)) = of_tour {
+            tracks.at(time).put(&mut scene.settings);
             name.clone_from(&c.name);
             narrow(&mut c, q.shape, SAVED_SHAPE);
             scene.settings.camera = c.handle.hex();

@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use bidcad_doc::{Drawing, EntityKind, Grade3d, Handle, Shape3d};
 use bidcad_geom::Vec3;
 use bidcad_scene::SceneCamera;
-use bidcad_scene::tour::Light;
+use bidcad_scene::tour::Tracks;
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Guide, Q, guide};
@@ -98,12 +98,12 @@ fn camera_of(s: &Session, h: Handle) -> Result<SceneCamera> {
 }
 
 /// A camera by handle or by name, or given by the points it looks from and to.
-fn shot(s: &Session, p: &Value, aspect: f64) -> Result<(Shot, Light)> {
+fn shot(s: &Session, p: &Value, aspect: f64) -> Result<(Shot, Option<(Tracks, f64)>)> {
     if let Some(v) = p.get("camera").filter(|v| v.get("tour").is_some() && p.get("view").is_none_or(Value::is_null)) {
-        let (camera, light) = super::tour::camera_at(CMD, s, v)?;
-        return Ok((Shot::Camera(camera), light));
+        let (camera, tracks, at) = super::tour::camera_at(CMD, s, v)?;
+        return Ok((Shot::Camera(camera), Some((tracks, at)).filter(|t| !t.0.is_empty())));
     }
-    still(s, p, aspect).map(|q| (q, Light::default()))
+    still(s, p, aspect).map(|q| (q, None))
 }
 
 fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
@@ -222,7 +222,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if path.is_some_and(|f| !f.to_ascii_lowercase().ends_with(".png")) {
         return Err(bad(CMD, "`path` must end in .png"));
     }
-    let (shot, light) = shot(s, p, width as f64 / height as f64)?;
+    let (shot, moves) = shot(s, p, width as f64 / height as f64)?;
     // A picture of a tour is of that moment of the tour.
     let of_tour = p.get("camera").filter(|c| c.get("tour").is_some()).unwrap_or(&Value::Null);
     let time = match num_opt(CMD, p, "time")? {
@@ -249,9 +249,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(refused(CMD, "There is nothing to see: make 3D objects first."));
     }
     let mut d = std::borrow::Cow::Borrowed(s.doc()?);
-    if light != Light::default() {
-        // The sun of that moment of the tour.
-        light.put(&mut d.to_mut().scene3d);
+    if let Some((tracks, at)) = &moves {
+        // The sun of that moment of the tour, and what is open then.
+        let d = d.to_mut();
+        tracks.at(*at).put(&mut d.scene3d);
+        tracks.open(d, *at);
     }
     let Rendered3d { bytes, grade } = render(&d, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
     let mut o = Map::new();

@@ -11,11 +11,13 @@
 //! from there to any other share without making a mesh again.
 
 mod slab;
+mod swings;
 
 use bidcad_doc::{Model3d, Shape3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 
 pub use slab::{Slab, Standing};
+pub use swings::Swings;
 
 use crate::build::mat;
 use crate::build::opening::Fill;

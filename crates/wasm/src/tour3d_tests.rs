@@ -335,3 +335,74 @@ fn a_free_look_leaves_the_view_alone() {
     tour(&mut f, p::Tour3dParams { look: Some(p::TourLook::Camera), ..act(A::Seek) });
     assert!(f.view3d.on_tour());
 }
+
+/// The tower and a wall with a double door, which opens in the tour between 1 and 2 seconds.
+fn opening() -> (Facade, String, String) {
+    let (mut f, h) = facade();
+    let w = exec(&mut f, "wall", json!({"points": [[-6, 4], [-1, 4]], "thickness": 0.2, "height": 2.7}))["handle"].as_str().unwrap().to_string();
+    exec(&mut f, "door", json!({"wall": w, "offset": 1.0, "width": 1.6, "height": 2.1, "kind": "doubleDoor"}));
+    let keys = json!([{ "time": 1, "value": 0, "ease": "linear" }, { "time": 2, "value": 1 }]);
+    exec(&mut f, "model3d.tour.change", json!({"tour": h, "changes": [{ "do": "track", "channel": "open", "object": w, "keys": keys }]}));
+    go(&mut f, 1100.0);
+    (f, h, w)
+}
+
+#[test]
+fn a_tour_opens_doors_in_the_view_and_leaves_the_drawing() {
+    let (mut f, h, _) = opening();
+    let doc = std::sync::Arc::clone(&f.session.state().unwrap().doc);
+    let at = |f: &mut Facade, time: f64, now: f64| {
+        tour(f, p::Tour3dParams { tour: Some(h.clone()), time: Some(time), ..act(A::Seek) });
+        go(f, now);
+        go(f, now + 16.0);
+        f.view3d.hands.now()
+    };
+    assert_eq!(at(&mut f, 0.5, 1200.0), [0.0, 0.0]);
+    let half = at(&mut f, 1.5, 1300.0);
+    assert!(half.iter().all(|s| (s - 0.5).abs() < 0.02), "{half:?}");
+    assert_eq!(at(&mut f, 3.0, 1400.0), [1.0, 1.0]);
+    assert_eq!(at(&mut f, 0.0, 1500.0), [0.0, 0.0], "and back");
+    assert_eq!(at(&mut f, 3.0, 1600.0), [1.0, 1.0]);
+    // Whoever closes the tour sees the drawing again, which nobody changed.
+    tour(&mut f, act(A::Close));
+    go(&mut f, 1700.0);
+    go(&mut f, 1716.0);
+    assert_eq!(f.view3d.hands.now(), [0.0, 0.0]);
+    assert!(std::sync::Arc::ptr_eq(&doc, &f.session.state().unwrap().doc));
+}
+
+#[test]
+fn a_film_says_when_something_moves_and_its_scene_can_open() {
+    let (mut f, h, _) = opening();
+    let (v, b) = ext(&mut f, ExtRequest::View3dFilm(p::Film3dParams { tour: h.clone(), fps: 10.0, shape: 1.5 })).unwrap();
+    let file: p::Film3dFile = serde_json::from_value(v).unwrap();
+    assert!(file.opens && file.tracks.contains("open:") && !file.sun_moves);
+    let all: Vec<f64> = b.unwrap().chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+    let moved: Vec<usize> = all.chunks(p::FILM_NUMBERS).enumerate().filter(|(_, q)| q[14] == 1.0).map(|q| q.0).collect();
+    assert!(moved.iter().all(|i| (10..=20).contains(i)) && moved.len() >= 9, "{moved:?}");
+    // For a picture of one moment everything is as open as then; for a whole film it still can move.
+    let scene = |f: &mut Facade, time: f64, film: bool| {
+        let q =
+            p::Scene3dParams { moment: Some(p::Tour3dMoment { tour: h.clone(), time }), shape: Some(1.5), film: Some(film), ..Default::default() };
+        let (_, b) = ext(f, ExtRequest::View3dScene(q)).unwrap();
+        bidcad_raytrace::scene_from_bytes(&b.unwrap()).unwrap()
+    };
+    let shares = |s: &bidcad_scene::Scene| s.meshes.iter().flat_map(|m| m.movers.iter().map(|m| m.share)).collect::<Vec<_>>();
+    assert_eq!(shares(&scene(&mut f, 3.0, false)), [1.0, 1.0]);
+    let s = scene(&mut f, 3.0, true);
+    assert_eq!(shares(&s), [0.0, 0.0]);
+    assert_eq!(s.meshes.iter().map(|m| m.pieces.len()).sum::<usize>(), 2);
+}
+
+#[test]
+fn a_tour_goes_on_without_what_was_erased() {
+    let (mut f, h, w) = opening();
+    f.handle(1, Request::SelectionSet(p::HandlesParams { handles: vec![w] }), None);
+    exec(&mut f, "erase", json!({}));
+    go(&mut f, 1200.0);
+    let t = tour(&mut f, p::Tour3dParams { tour: Some(h.clone()), time: Some(3.0), ..act(A::Seek) });
+    go(&mut f, 1300.0);
+    assert!(t.tour.is_some() && f.view3d.hands.now().is_empty());
+    let (v, _) = ext(&mut f, ExtRequest::View3dFilm(p::Film3dParams { tour: h, fps: 10.0, shape: 1.5 })).unwrap();
+    assert!(!serde_json::from_value::<p::Film3dFile>(v).unwrap().opens);
+}

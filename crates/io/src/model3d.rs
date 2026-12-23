@@ -11,6 +11,7 @@ mod glb_read;
 mod jpeg;
 mod lighten;
 pub mod obj;
+mod opens;
 mod png;
 pub(crate) mod simplify;
 pub mod stl;
@@ -277,6 +278,15 @@ fn is_finite(m: &Mat4) -> bool {
 pub(crate) fn mirrors(m: &Mat4) -> bool {
     let [x, y, z] = columns(m);
     x.cross(y).dot(z) < 0.0
+}
+
+/// Whether a node can carry `m`: glTF matrices are a move, a turn and a scale, never a shear or
+/// a collapse to a plane.
+fn fits_node(m: &Mat4) -> bool {
+    let [x, y, z] = columns(m);
+    let (a, b, c) = (x.len(), y.len(), z.len());
+    let square = |u: Vec3, v: Vec3, s: f64| u.dot(v).abs() <= 1e-5 * s;
+    a.min(b).min(c) > 0.0 && square(x, y, a * b) && square(y, z, b * c) && square(z, x, c * a)
 }
 
 /// Turns normals by the inverse transpose of `m` (its cofactors), whatever its scale.

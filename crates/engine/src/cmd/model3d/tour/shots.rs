@@ -112,7 +112,7 @@ fn run_shot(s: &mut Session, p: &Value) -> Result<Value> {
             (add(cmd, s, name, stops, false, Vec::new())?, touched)
         }
     };
-    let mut o = keys::keys_json(&t, per);
+    let mut o = keys::keys_json(s, &t, per);
     o.insert("selected".into(), json!(touched));
     o.insert("made".into(), shot_json(&shot));
     o.insert(
@@ -135,7 +135,7 @@ fn run_film(s: &mut Session, p: &Value) -> Result<Value> {
     let stops = in_units(motion::cut_together(&shots), per);
     let q = if dusk { with(p, "tracks", evening(s, &shots)) } else { p.clone() };
     let t = keep(cmd, s, &q, "Film", stops, false)?;
-    let mut o: Map<String, Value> = keys::keys_json(&t, per);
+    let mut o: Map<String, Value> = keys::keys_json(s, &t, per);
     o.insert("made".into(), json!(shots.iter().map(shot_json).collect::<Vec<_>>()));
     let long = o.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
     o.insert("message".into(), json!(format!("Film \"{}\": {} shots, {} s.", t.model.name, shots.len(), guide::number_text(number(long)))));

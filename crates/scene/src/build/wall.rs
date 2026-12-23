@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bidcad_doc::{Opening3d, OpeningKind, Shape3d, WallSide};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_mesh::{Op, TriMesh};
 
 use super::body::{Body, Finish, Part, Uv, UvFn, make, text};
@@ -435,19 +435,39 @@ pub(crate) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
         b.solids.push(mesh);
     }
     for o in &plan.openings {
-        let at = mat::basis(o.dir.to3(0.0), o.dir.perp().to3(0.0), Vec3::Z, o.at.to3(o.sill));
         if let Some(store) = e.pieces {
-            b.pieces.push((store.get(&o.fill)?, at, o.index as u32));
+            b.pieces.push((store.get(&o.fill)?, o.stands(), o.index as u32));
             continue;
         }
-        let mut f = opening::fill(&o.fill)?;
-        f.movers.iter_mut().for_each(|m| m.of = o.index as u32);
-        if !f.is_empty() {
-            f.transform(&at)?;
-            b.append(f)?;
-        }
+        o.put(&mut b)?;
     }
     b.notes.extend(plan.notes);
+    Ok(b)
+}
+
+impl Placed {
+    fn stands(&self) -> Mat4 {
+        mat::basis(self.dir.to3(0.0), self.dir.perp().to3(0.0), Vec3::Z, self.at.to3(self.sill))
+    }
+
+    /// Its door or window, where it is in the wall.
+    fn put(&self, b: &mut Body) -> Res<()> {
+        let mut f = opening::fill(&self.fill)?;
+        f.movers.iter_mut().for_each(|m| m.of = self.index as u32);
+        if !f.is_empty() {
+            f.transform(&self.stands())?;
+            b.append(f)?;
+        }
+        Ok(())
+    }
+}
+
+/// The doors and windows of a wall without the wall.
+pub(crate) fn filled(shape: &Shape3d, e: &Eval) -> Res<Body> {
+    let mut b = Body::default();
+    for o in &lay_loose(shape, e)?.openings {
+        o.put(&mut b)?;
+    }
     Ok(b)
 }
 

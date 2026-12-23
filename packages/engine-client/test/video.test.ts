@@ -293,9 +293,9 @@ describe("codecs", () => {
 describe("cameras of images", () => {
   it("look where the engine says, also straight down", () => {
     const poses = Float64Array.of(
-      ...[1, 2, 3, Math.PI / 2, 0, 4, 1, 0, 4, 0, 0, 0.9, 2, 1],
-      ...[0, 0, 10, 0, Math.PI / 2, 5, 0.8, 0, 5, 0, 2, 0.9, 2, 0],
-      ...[0, 0, 2, 0, 0, 5, 0.8, Math.PI / 2, 5, 0, 0, 0.9, 2, 1],
+      ...[1, 2, 3, Math.PI / 2, 0, 4, 1, 0, 4, 0, 0, 0.9, 2, 1, 0],
+      ...[0, 0, 10, 0, Math.PI / 2, 5, 0.8, 0, 5, 0, 2, 0.9, 2, 0, 1],
+      ...[0, 0, 2, 0, 0, 5, 0.8, Math.PI / 2, 5, 0, 0, 0.9, 2, 1, 0],
     );
     const a = poseAt(poses, 0);
     expect(a.target[0]).toBeCloseTo(5);
@@ -312,6 +312,7 @@ describe("cameras of images", () => {
     expect(c.up?.[0]).toBeCloseTo(1);
     expect(c.up?.[2]).toBeCloseTo(0);
     expect([0, 1, 2].map((i) => lightAt(poses, i).cut)).toEqual([true, false, true]);
+    expect([0, 1, 2].map((i) => lightAt(poses, i).opens)).toEqual([false, true, false]);
   });
 
   it("go on for half of the time the shutter is open, and never towards the next shot", () => {
@@ -330,6 +331,7 @@ describe("cameras of images", () => {
       0.9,
       2,
       cut,
+      0,
     ];
     const poses = Float64Array.of(
       ...[...image(0, 3.1, 1), ...image(1, -3.1), ...image(3, -3.1)],

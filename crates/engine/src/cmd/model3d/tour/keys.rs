@@ -2,7 +2,7 @@
 //! there is, `model3d.tour.change` changes it and `model3d.tour.curves` gives its curves.
 
 use bidcad_doc::{Ease3d, MAX_TOUR_STOPS, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, TourStop3d, Track3d, TrackKey3d};
-use bidcad_scene::tour::{CHANNELS, LONGEST, Light, Motion, SHORTEST, Tracks};
+use bidcad_scene::tour::{CHANNELS, LONGEST, Light, Motion, SHORTEST, Tracks, bounds, open_channel, opens};
 use serde_json::{Map, Value, json};
 
 use super::super::{flag, num_opt, per_metre, point_json, size_opt};
@@ -233,7 +233,7 @@ fn split(c: [f64; 4], x: f64) -> (Ease3d, Ease3d) {
 // ---------- tracks ----------
 
 fn read_keys(cmd: &str, channel: &str, v: &Value) -> Result<Vec<TrackKey3d>> {
-    let (_, lo, hi) = CHANNELS.iter().find(|c| c.0 == channel).copied().unwrap_or(("", f64::MIN, f64::MAX));
+    let (lo, hi) = bounds(channel).unwrap_or((f64::MIN, f64::MAX));
     let list = v.as_array().ok_or_else(|| bad(cmd, "The `keys` of a track must be a list: [{time, value, ease?}]"))?;
     if list.len() > MAX_TRACK_KEYS {
         return Err(bad(cmd, format!("A track can have at most {MAX_TRACK_KEYS} keys")));
@@ -257,15 +257,29 @@ fn read_keys(cmd: &str, channel: &str, v: &Value) -> Result<Vec<TrackKey3d>> {
     Ok(out)
 }
 
-fn set_track(cmd: &str, tracks: &mut Vec<Track3d>, p: &Value) -> Result<()> {
+/// The channels a change is about: one, or one for each leaf of a door.
+fn channels_of(cmd: &str, s: &Session, p: &Value) -> Result<Vec<String>> {
     let name = str_param(p, "channel").map(str::trim).unwrap_or_default();
-    let known = CHANNELS.iter().find(|c| c.0.eq_ignore_ascii_case(name)).map(|c| c.0);
-    let there = tracks.iter().position(|t| t.channel == known.unwrap_or(name));
+    if name.eq_ignore_ascii_case("open") {
+        return Ok(super::super::opens::for_track(cmd, s, p)?.into_iter().map(|(h, part)| open_channel(h, part)).collect());
+    }
+    let own = CHANNELS.iter().find(|c| c.0.eq_ignore_ascii_case(name)).map(|c| c.0.to_string());
+    let own = own.or_else(|| opens(name).map(|(h, part)| open_channel(h, part)));
+    Ok(vec![own.unwrap_or_else(|| name.to_string())])
+}
+
+fn set_track(cmd: &str, s: &Session, tracks: &mut Vec<Track3d>, p: &Value) -> Result<()> {
+    channels_of(cmd, s, p)?.iter().try_for_each(|c| set_channel(cmd, tracks, c, p))
+}
+
+fn set_channel(cmd: &str, tracks: &mut Vec<Track3d>, channel: &str, p: &Value) -> Result<()> {
+    let there = tracks.iter().position(|t| t.channel == channel);
     let keys = p.get("keys").filter(|v| !v.is_null());
-    let Some(channel) = known.or(there.filter(|_| keys.is_none()).map(|_| name)) else {
+    // One of a newer version can only go.
+    if bounds(channel).is_none() && (there.is_none() || keys.is_some()) {
         let names: Vec<&str> = CHANNELS.iter().map(|c| c.0).collect();
-        return Err(bad(cmd, format!("There is no channel \"{name}\". Channels: {}.", names.join(", "))));
-    };
+        return Err(bad(cmd, format!("There is no channel \"{channel}\". Channels: {}, open (with `object`).", names.join(", "))));
+    }
     let keys = keys.map_or(Ok(Vec::new()), |v| read_keys(cmd, channel, v))?;
     match there {
         Some(i) if keys.is_empty() => {
@@ -284,15 +298,15 @@ fn set_track(cmd: &str, tracks: &mut Vec<Track3d>, p: &Value) -> Result<()> {
 }
 
 /// The tracks after the `tracks` of the parameters: all of them, or `old` when it is not given.
-pub(super) fn read_tracks(cmd: &str, p: &Value, old: &[Track3d]) -> Result<Vec<Track3d>> {
+pub(super) fn read_tracks(cmd: &str, s: &Session, p: &Value, old: &[Track3d]) -> Result<Vec<Track3d>> {
     let Some(v) = p.get("tracks").filter(|v| !v.is_null()) else { return Ok(old.to_vec()) };
     let list = v.as_array().filter(|l| l.len() <= MAX_TOUR_TRACKS);
     let list =
         list.ok_or_else(|| bad(cmd, format!("`tracks` must be a list of at most {MAX_TOUR_TRACKS}: [{{channel, keys: [{{time, value, ease?}}]}}]")))?;
     // What a newer version wrote is not ours to delete.
-    let mut out: Vec<Track3d> = old.iter().filter(|t| !CHANNELS.iter().any(|c| c.0 == t.channel)).cloned().collect();
+    let mut out: Vec<Track3d> = old.iter().filter(|t| bounds(&t.channel).is_none()).cloned().collect();
     for t in list {
-        set_track(cmd, &mut out, t)?;
+        set_track(cmd, s, &mut out, t)?;
     }
     Ok(out)
 }
@@ -332,7 +346,7 @@ impl Editor<'_> {
             "copy" => self.copy(p),
             "delete" => self.delete(p),
             "length" => self.length(p),
-            "track" => set_track(self.cmd, &mut self.keys.tracks, p),
+            "track" => set_track(self.cmd, self.s, &mut self.keys.tracks, p),
             _ => Err(bad(self.cmd, "`do` must be add, set, move, stretch, copy, delete, length or track")),
         }
     }
@@ -631,7 +645,23 @@ pub fn preview(s: &Session, tour: bidcad_doc::Handle, changes: &Value) -> Result
 
 // ---------- answers ----------
 
-pub(super) fn keys_json(t: &Tour, per: f64) -> Map<String, Value> {
+/// The tracks for people and programs: what opens with its object, its part and its name.
+pub(super) fn tracks_json(s: &Session, t: &Tour) -> Value {
+    let one = |t: &Track3d| {
+        let mut v = json!(t);
+        if let (Some((h, part)), Some(o)) = (opens(&t.channel), v.as_object_mut()) {
+            o.insert("object".into(), json!(h.hex()));
+            part.into_iter().for_each(|p| drop(o.insert("part".into(), json!(p))));
+            if let Some(n) = super::super::opens::name_of(s, h, part) {
+                o.insert("name".into(), json!(n));
+            }
+        }
+        v
+    };
+    json!(t.tracks().iter().map(one).collect::<Vec<_>>())
+}
+
+pub(super) fn keys_json(s: &Session, t: &Tour, per: f64) -> Map<String, Value> {
     let world = t.world();
     let m = t.motion(1.0 / per);
     let (times, shots) = m.as_ref().map(|m| (m.arrivals(), m.shots())).unwrap_or_default();
@@ -662,13 +692,13 @@ pub(super) fn keys_json(t: &Tour, per: f64) -> Map<String, Value> {
     o.insert("seconds".into(), json!(round6(m.as_ref().map_or(0.0, Motion::duration))));
     o.insert("keys".into(), json!(keys));
     o.insert("shots".into(), json!(shots));
-    o.insert("tracks".into(), json!(t.tracks()));
+    o.insert("tracks".into(), tracks_json(s, t));
     o
 }
 
 fn run_keys(s: &mut Session, p: &Value) -> Result<Value> {
     let t = which("model3d.tour.keys", s, p)?;
-    Ok(Value::Object(keys_json(&t, per_metre(s))))
+    Ok(Value::Object(keys_json(s, &t, per_metre(s))))
 }
 
 fn run_change(s: &mut Session, p: &Value) -> Result<Value> {
@@ -678,7 +708,7 @@ fn run_change(s: &mut Session, p: &Value) -> Result<Value> {
     let (t, touched) = changed(cmd, s, t, p.get("changes").unwrap_or(&Value::Null))?;
     super::super::replace(s, cmd, t.handle, t.model.clone())?;
     let per = per_metre(s);
-    let mut o = keys_json(&t, per);
+    let mut o = keys_json(s, &t, per);
     o.insert("selected".into(), json!(touched));
     if look && let Some(m) = t.motion(1.0 / per) {
         let model = super::Model::new(s, reach_of(&m))?;
@@ -707,23 +737,36 @@ const CURVES: [(&str, &str); 14] = [
     ("distance", "drawing units"),
 ];
 
+/// The unit of what opens: 0 closed, 1 all open.
+const SHARE: &str = "share";
+/// Most curves of one answer.
+const MAX_CURVES: usize = 40;
+
 fn run_curves(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "model3d.tour.curves";
     let t = which(cmd, s, p)?;
     let per = per_metre(s);
     let m = t.motion(1.0 / per).ok_or_else(|| refused(cmd, "The tour has no usable stops."))?;
     let tracks = Tracks::new(t.tracks());
-    let wanted: Vec<(&str, &str)> = match p.get("channels").filter(|v| !v.is_null()) {
-        None => CURVES.iter().filter(|c| !CHANNELS.iter().any(|t| t.0 == c.0) || tracks.value(c.0, 0.0).is_some()).copied().collect(),
+    let own = |c: &(&str, &str)| (c.0.to_string(), c.1.to_string());
+    let wanted: Vec<(String, String)> = match p.get("channels").filter(|v| !v.is_null()) {
+        None => {
+            let used = CURVES.iter().filter(|c| bounds(c.0).is_none() || tracks.value(c.0, 0.0).is_some()).map(own);
+            // What opens comes last, as far as there is room for it.
+            used.chain(t.tracks().iter().filter(|t| opens(&t.channel).is_some()).map(|t| (t.channel.clone(), SHARE.into())))
+                .take(MAX_CURVES)
+                .collect()
+        }
         Some(v) => {
             let names = v.as_array().ok_or_else(|| bad(cmd, "`channels` must be a list of names"))?;
             let find = |v: &Value| {
                 let n = v.as_str().unwrap_or_default();
                 let all: Vec<&str> = CURVES.iter().map(|c| c.0).collect();
-                let c = CURVES.iter().find(|c| c.0.eq_ignore_ascii_case(n.trim())).copied();
+                let c = CURVES.iter().find(|c| c.0.eq_ignore_ascii_case(n.trim())).map(own);
+                let c = c.or_else(|| opens(n.trim()).map(|(h, part)| (open_channel(h, part), SHARE.into())));
                 c.ok_or_else(|| bad(cmd, format!("There is no channel \"{n}\". Channels: {}.", all.join(", "))))
             };
-            names.iter().take(CURVES.len()).map(find).collect::<Result<_>>()?
+            names.iter().take(MAX_CURVES).map(find).collect::<Result<_>>()?
         }
     };
     let count = super::count_opt(cmd, p, "count", MAX_VALUES)?.unwrap_or(200).max(2);
@@ -751,7 +794,7 @@ fn run_curves(s: &mut Session, p: &Value) -> Result<Value> {
         turned = Some(azimuth);
         let light = |name: &str, own: Option<f64>| tracks.value(name, time).or(own).unwrap_or(0.0);
         for ((name, _), out) in wanted.iter().zip(&mut values) {
-            let v = match *name {
+            let v = match name.as_str() {
                 "x" => q.eye.x * per,
                 "y" => q.eye.y * per,
                 "z" => q.eye.z * per,
@@ -765,7 +808,8 @@ fn run_curves(s: &mut Session, p: &Value) -> Result<Value> {
                 "speed" => m.speed(time),
                 "exposure" => light(name, scene.exposure),
                 "sunAltitude" => light(name, scene.sun_altitude.map(f64::to_degrees)),
-                _ => light(name, scene.sun_azimuth.map(f64::to_degrees)),
+                "sunAzimuth" => light(name, scene.sun_azimuth.map(f64::to_degrees)),
+                _ => light(name, None),
             };
             out.push(round6(v));
         }
@@ -783,7 +827,7 @@ fn run_curves(s: &mut Session, p: &Value) -> Result<Value> {
 
 macro_rules! keys_answer {
     () => {
-        " \u{2192} {handle, name, closed, seconds, keys: [{key, time, shot, cut, position, target, lens, roll, focus, blur, pause, flow, ease}], shots: [{shot, name, first, last, from, to}], tracks: [{channel, keys: [{time, value, ease?}]}]"
+        " \u{2192} {handle, name, closed, seconds, keys: [{key, time, shot, cut, position, target, lens, roll, focus, blur, pause, flow, ease}], shots: [{shot, name, first, last, from, to}], tracks: [{channel, keys: [{time, value, ease?}], object?, part?, name? (of what opens)}]"
     };
 }
 
@@ -793,12 +837,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .params(concat!("{tour?}", keys_answer!(), "} (a tour is an animation and its stops are its keys; `time` is when the camera arrives, `key` the number of the stop)"))
             .noundo(),
         CommandSpec::new("model3d.tour.change", "Change Animation", run_change).params(concat!(
-            "{tour?, changes: [{do: add, time, ...fields (left out: as the animation is then; view: true: the 3D view)} | {do: set, keys: [n], ...fields} | {do: move, keys: [n], by: seconds, ripple?: all later keys too} | {do: stretch, keys: [n], from: time, factor} | {do: copy, keys: [n], to: time} | {do: delete, keys: [n], ripple?} | {do: length, seconds (of all)} | {do: track, channel: exposure|sunAltitude|sunAzimuth, keys: [{time, value, ease?}] | null}] (all or none; numbers as at the start; fields: position, target, lens, roll, focus, blur, pause, seconds, flow, cut, name, ease), check?}",
+            "{tour?, changes: [{do: add, time, ...fields (left out: as the animation is then; view: true: the 3D view)} | {do: set, keys: [n], ...fields} | {do: move, keys: [n], by: seconds, ripple?: all later keys too} | {do: stretch, keys: [n], from: time, factor} | {do: copy, keys: [n], to: time} | {do: delete, keys: [n], ripple?} | {do: length, seconds (of all)} | {do: track, channel: exposure|sunAltitude|sunAzimuth, keys: [{time, value, ease?}] | null} | {do: track, channel: open, object: handle, name or mark, opening?, part? (as in model3d.open), keys: [{time, value: 0 closed to 1 open, ease?}] | null}] (all or none; numbers as at the start; fields: position, target, lens, roll, focus, blur, pause, seconds, flow, cut, name, ease), check?}",
             keys_answer!(),
             ", selected: [numbers of the changed keys]}"
         )),
         CommandSpec::new("model3d.tour.curves", "Curves of an Animation", run_curves)
-            .params("{tour?, channels?: [x|y|z|azimuth|elevation|roll|lens|focus|distance|blur|speed|exposure|sunAltitude|sunAzimuth], count? (200, at most 2000), from?, to? (seconds)} \u{2192} {seconds, from, to, count, channels: [{channel, unit, min, max, values}]} (at equal times)")
+            .params("{tour?, channels?: [x|y|z|azimuth|elevation|roll|lens|focus|distance|blur|speed|exposure|sunAltitude|sunAzimuth|open:handle/part (the `channel` of a track)], count? (200, at most 2000), from?, to? (seconds)} \u{2192} {seconds, from, to, count, channels: [{channel, unit, min, max, values}]} (at equal times)")
             .noundo(),
     ]
 }

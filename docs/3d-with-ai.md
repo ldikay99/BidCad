@@ -253,6 +253,20 @@ handles of a curve `[x1, y1, x2, y2]`. Channels of tracks are `exposure` (stops)
 moment is `render3d { "camera": { "tour": "Evening", "time": 6 } }`: look at a few of them before you
 make the video.
 
+A tour opens doors, drawers and curtains as well. The channel `open` takes an `object` as
+`model3d.open` does (handle, name or mark, with `part` for one leaf), and keys from 0 (closed) to 1:
+
+```json
+{ "tour": "Evening", "changes": [
+  { "do": "track", "channel": "open", "object": "D1", "keys": [ { "time": 2, "value": 0 }, { "time": 3.2, "value": 1 } ] },
+  { "do": "track", "channel": "open", "object": "closet", "keys": [ { "time": 6, "value": 0 }, { "time": 7, "value": 1 } ] } ] }
+```
+
+The answer lists the `tracks` with a `channel` such as `open:2F/0` for each leaf; that name changes it
+or takes it away (`"keys": null`) later. The drawing itself stays as it is: the doors open in the view
+while the tour plays, in its videos, and in pictures of one of its moments. Before the first key and
+after the last one things stay as those keys say.
+
 GLB files and Blender packages hold every tour as a camera with an animation of its name. In
 Blender, `--tour NAME` follows one of them and `--frame N` chooses a frame of it. glTF has no lens
 that changes: other programs keep the first lens of a tour, the Blender script uses all of them.
@@ -264,6 +278,10 @@ soft background take a lens of 50 or more and stand near what is to be sharp. Qu
 view while the animation plays show it; realistic pictures and videos are sharp from front to back.
 Quick videos also blur what the camera passes, by the way it makes in half of the time of an image; the
 choice "Motion blur" of the video changes that or turns it off.
+
+Every door leaf, sash, drawer and lid is an object of its own there, inside the object it belongs to.
+Its origin is on its hinge and it is closed when it is not turned or moved, so it opens by hand in any
+program; what a tour opens is part of its animation. `bidcad_opens` in its extras says how it moves.
 
 ## Opening doors and windows
 

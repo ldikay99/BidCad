@@ -3,6 +3,8 @@
 //! Little-endian, versioned, no padding. Feature edges and evaluation problems are left out: only
 //! the 3D view and the commands use them.
 
+mod moves;
+
 use std::sync::Arc;
 
 use bidcad_doc::{
@@ -15,7 +17,7 @@ use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 use crate::Error;
 
 const MAGIC: [u8; 4] = *b"BCRS";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 const CATEGORIES: [Category3d; 29] = [
     Category3d::Generic,
@@ -156,6 +158,7 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
             w.text(&p.name);
             [p.start, p.count, p.material].into_iter().for_each(|v| w.u32(v));
         }
+        moves::write(&mut w, m);
     }
     w.count(s.nodes.len());
     for n in &s.nodes {
@@ -289,15 +292,18 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     if r.u32()? != VERSION {
         return Err(Error::Bytes("the scene comes from another version of BidCad"));
     }
-    let meshes = r.list(20, |r| {
-        Ok(Arc::new(SceneMesh {
+    let meshes = r.list(28, |r| {
+        let mut m = SceneMesh {
             positions: r.rows(f32::from_le_bytes)?.into(),
             normals: r.rows(f32::from_le_bytes)?.into(),
             uvs: r.rows(f32::from_le_bytes)?.into(),
             indices: r.rows::<1, _>(u32::from_le_bytes)?.into_iter().map(|[i]| i).collect(),
             parts: r.list(16, |r| Ok(MeshPart { name: r.text()?, start: r.u32()?, count: r.u32()?, material: r.u32()? }))?,
             ..SceneMesh::default()
-        }))
+        };
+        let (movers, pieces) = moves::read(r)?;
+        (m.movers, m.pieces) = (movers.into(), pieces.into());
+        Ok(Arc::new(m))
     })?;
     let nodes = r.list(149, |r| {
         Ok(Node {

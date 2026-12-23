@@ -4,13 +4,13 @@ import { FILM_NUMBERS } from "./messages.ts";
 /** The place of the azimuth in the numbers of an image. */
 const AZIMUTH = 3;
 
-/** Exposure (stops), sun (altitude and azimuth) and whether a shot begins, of image `i`. */
+/** Exposure (stops), sun (altitude and azimuth), whether a shot begins and whether a door moved, of image `i`. */
 export function lightAt(poses: Float64Array, i: number) {
-  const [stops = 0, altitude = 0, azimuth = 0, cut = 0] = poses.subarray(
+  const [stops = 0, altitude = 0, azimuth = 0, cut = 0, opens = 0] = poses.subarray(
     i * FILM_NUMBERS + 10,
     (i + 1) * FILM_NUMBERS,
   );
-  return { stops, altitude, azimuth, cut: cut > 0.5 };
+  return { stops, altitude, azimuth, cut: cut > 0.5, opens: opens > 0.5 };
 }
 
 /**

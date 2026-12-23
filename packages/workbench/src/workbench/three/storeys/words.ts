@@ -47,6 +47,32 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
     }
   };
 
+  /** What to do about a door that is in the way. */
+  const hung = (way: string): string => {
+    switch (way) {
+      case "other-side":
+        return t("Let it open to the other side.");
+      case "other-hand":
+        return t("Hang it on the other side of the opening.");
+      case "both":
+        return t("Hang it on the other side of the opening and let it open to the other side.");
+      case "sliding":
+        return t("Take a sliding door.");
+      default:
+        return t("Move the door or what is in its way.");
+    }
+  };
+  /** A door as people call it, or another thing by its name. */
+  const called = (p: Params, name: "name" | "other"): string => {
+    const [thing, mark] =
+      name === "name" ? [s(p, "thing"), s(p, "mark")] : [s(p, "otherThing"), s(p, "otherMark")];
+    const word =
+      thing === "door" ? t("Door") : thing === "window" ? t("Window") : thing === "gate" ? t("Gate") : null;
+    if (word === null) return s(p, name);
+    return mark === "" ? word : `${word} ${mark}`;
+  };
+  const free = (p: Params) => ({ wide: length(p, "wide"), high: length(p, "high"), sill: length(p, "sill") });
+
   const reason = ({ code, params: p }: Coded): string | null => {
     switch (code) {
       case "answered":
@@ -395,6 +421,33 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
             needed: length(p, "needed"),
           },
         );
+      case "door-blocked":
+        return t("“{name}” hits “{other}” when it is opened: it opens only {share} % of its way.", {
+          name: called(p, "name"),
+          other: called(p, "other"),
+          share: n(p, "share"),
+        });
+      case "door-stair":
+        return t("“{name}” opens over the steps of “{other}”: there is no landing to stand on.", {
+          name: called(p, "name"),
+          other: called(p, "other"),
+        });
+      case "doors-meet":
+        return t("“{name}” and “{other}” hit each other when both are open.", {
+          name: called(p, "name"),
+          other: called(p, "other"),
+        });
+      case "door-way":
+        return t("When it is open, “{name}” stands before “{other}”.", {
+          name: called(p, "name"),
+          other: called(p, "other"),
+        });
+      case "window-escape":
+      case "window-escape-small":
+        return t(
+          "Nobody gets out of “{room}” through a window: “{name}” leaves {wide} × {high} free, {sill} over the floor.",
+          { room: s(p, "room"), name: called(p, "name"), ...free(p) },
+        );
       case "slab-missing":
         return t(
           "“{level}” has no floor on about {area}, and neither a stair nor a shaft goes through there.",
@@ -549,6 +602,15 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
         return t("Make the model again with the stair on the plan, or cut the opening into the floor.");
       case "stair-headroom":
         return t("Make the opening in the floor longer, or the stair steeper or turned.");
+      case "door-blocked":
+      case "door-stair":
+      case "doors-meet":
+      case "door-way":
+        return hung(s(p, "way"));
+      case "window-escape":
+        return t("Take a window with a leaf that opens all the way.");
+      case "window-escape-small":
+        return t("Make a window larger or its sill lower, with a leaf that opens all the way.");
       case "slab-missing":
         return t(
           "Make the model again from the plan, draw the slab, or dismiss this if the room below is as high as two storeys.",

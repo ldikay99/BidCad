@@ -3,7 +3,7 @@ import type { View3dInfo } from "@bidcad/protocol";
 import type { Encoding } from "./codecs.ts";
 
 /** Numbers of an image in the bytes of `view3d.film` (`Film3dFile`). */
-export const FILM_NUMBERS = 14;
+export const FILM_NUMBERS = 15;
 
 /**
  * What the images of a quick video have besides the model; all of it when left out. Each part takes time, so a
@@ -30,6 +30,8 @@ export interface FilmLook {
   layers: [string, number[]][];
   /** The colours of the page around the model (`CanvasTheme`). */
   theme: unknown;
+  /** What opens in the tour (`Film3dFile.tracks`). */
+  tracks?: string;
 }
 
 export interface FilmScene {

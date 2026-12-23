@@ -214,7 +214,7 @@ class Tracer {
 
   /** How many images may be asked for at once. */
   get ahead(): number {
-    return this.#stage && !this.#p.file.sunMoves ? AHEAD : 1;
+    return this.#stage && !this.#p.file.sunMoves && !this.#p.file.opens ? AHEAD : 1;
   }
 
   async open(): Promise<void> {
@@ -263,9 +263,9 @@ class Tracer {
 
   /** Take the next shot, or the scene with its new sun, to the card once the images before are done. */
   async #before(stage: CardStage, i: number): Promise<void> {
-    const { altitude, azimuth, cut } = lightAt(this.#poses, i);
+    const { altitude, azimuth, cut, opens } = lightAt(this.#poses, i);
     const was = this.#light;
-    const moved = Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
+    const moved = opens || Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
     if (i > 0 && !cut && !moved) return;
     await Promise.allSettled([...this.#tasks.values()].map((t) => t.result));
     if (moved) await stage.load(await this.#scene(i));
@@ -535,7 +535,7 @@ class Job implements VideoJob {
       this.#device = this.#tracer.device;
     } else {
       const [scene, status] = await Promise.all([
-        this.#engine.ext("view3d.scene", { hidden: false, moment: { tour: o.tour, time: 0 } }),
+        this.#engine.ext("view3d.scene", { hidden: false, moment: { tour: o.tour, time: 0 }, film: true }),
         this.#engine.ext("view3d.info", undefined),
       ]);
       if (!scene.bytes) throw new VideoError("crashed", "The engine sent no scene.");
@@ -547,6 +547,7 @@ class Job implements VideoJob {
           view: (status.value as View3dStatus).view,
           layers: p.file.layers,
           theme: o.theme ?? null,
+          tracks: p.file.tracks,
           ...(o.parts ? { parts: o.parts } : {}),
         },
         ...(o.wasmUrl === undefined ? {} : { wasmUrl: String(o.wasmUrl) }),

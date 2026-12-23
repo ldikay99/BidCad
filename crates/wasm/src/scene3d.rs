@@ -11,7 +11,7 @@ use bidcad_render_gpu::Rgba;
 use bidcad_render_gpu::view3d::{PatternUse, Textures3d, View3d, pattern_key};
 use bidcad_scene::moving::ByHand;
 use bidcad_scene::pattern::Baking;
-use bidcad_scene::{BuildOptions, Cache, Steps};
+use bidcad_scene::{BuildOptions, Cache, Scene, Steps};
 
 use crate::render::now;
 
@@ -122,6 +122,11 @@ impl Making {
             view.set_scene(Arc::new(scene));
             self.complete();
         }
+    }
+
+    /// All of a drawing at once, beside what is in the view, with things opened otherwise than in it.
+    pub fn whole(&mut self, d: &Drawing, by_hand: BTreeMap<Handle, ByHand>) -> Scene {
+        bidcad_scene::build_with(d, &BuildOptions { by_hand, ..BuildOptions::default() }, Some(&mut self.cache))
     }
 
     fn complete(&mut self) {

@@ -12,7 +12,7 @@ fn scene() -> Vec<u8> {
 
 /// A camera of a video: where it is, and the light of noon.
 fn camera(q: [f64; 7]) -> Vec<f64> {
-    q.into_iter().chain([0.0, q[5], 0.0, 0.0, 0.9, 2.0, 0.0]).collect()
+    q.into_iter().chain([0.0, q[5], 0.0, 0.0, 0.9, 2.0, 0.0, 0.0]).collect()
 }
 
 fn look() -> Look {

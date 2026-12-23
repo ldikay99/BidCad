@@ -4,13 +4,15 @@
 
 use std::sync::Arc;
 
+use bidcad_engine::doc::Track3d;
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
 use bidcad_render_gpu::view3d::{Film3d, Lens3d, Look3d, MOST_SHOTS, Options3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
-use bidcad_scene::tour::Pose;
+use bidcad_scene::tour::{Pose, Tracks};
 use serde::Deserialize;
 
+use crate::hands3d::Hands;
 use crate::scene3d::{Making, SLICE_MS};
 use crate::tour3d::view_pose;
 use crate::view3d::{dress, style_of};
@@ -24,6 +26,9 @@ pub struct Look {
     pub layers: Vec<(String, [u8; 3])>,
     #[serde(default)]
     pub theme: Option<p::CanvasTheme>,
+    /// What opens in it ([`p::Film3dFile::tracks`]).
+    #[serde(default)]
+    pub tracks: String,
     #[serde(default)]
     pub parts: Parts,
 }
@@ -61,7 +66,7 @@ const SKY: (Rgba, Rgba) = (Rgba::rgb(0x86, 0xb4, 0xe0), Rgba::rgb(0xdd, 0xe8, 0x
 
 /// The camera of an image and the last numbers of it: stops, height and side of the sun, 1 for a new shot.
 fn pose_of(q: &[f64]) -> Result<(Pose, [f64; 4]), ErrorInfo> {
-    let &[x, y, z, azimuth, elevation, distance, fov, roll, focus, blur, stops, altitude, side, cut] = q else {
+    let &[x, y, z, azimuth, elevation, distance, fov, roll, focus, blur, stops, altitude, side, cut, _moved] = q else {
         return Err(ErrorInfo::new(ErrorCode::BadParams, format!("A camera has {} numbers.", p::FILM_NUMBERS)));
     };
     if q.iter().any(|v| !v.is_finite()) {
@@ -73,6 +78,8 @@ fn pose_of(q: &[f64]) -> Result<(Pose, [f64; 4]), ErrorInfo> {
 pub struct Filming {
     pub view: View3d,
     making: Making,
+    hands: Hands,
+    tracks: Tracks,
     parts: Parts,
     /// Seconds from the first image.
     time: f64,
@@ -112,7 +119,12 @@ impl Filming {
                 ..o
             });
         }
-        Ok(Filming { view, making: Making::default(), parts: look.parts, time: 0.0 })
+        let tracks = Tracks::new(&serde_json::from_str::<Vec<Track3d>>(&look.tracks).unwrap_or_default());
+        let mut hands = Hands::default();
+        if tracks.opens() {
+            hands.follow(&mut view);
+        }
+        Ok(Filming { view, making: Making::default(), hands, tracks, parts: look.parts, time: 0.0 })
     }
 
     /// The camera of the next image, `seconds` after the last one, and its light (`view3d.film`).
@@ -134,6 +146,8 @@ impl Filming {
             self.time += seconds.max(0.0);
         }
         self.view.set_time(self.time);
+        // Every image is a picture of its own, with all of its shadows.
+        self.hands.show(&mut self.view, &self.tracks, self.time, true);
         self.view.mark_dirty();
         self.making.look_for_images();
         Ok(())

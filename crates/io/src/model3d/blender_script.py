@@ -164,8 +164,10 @@ def sort_objects(scene, objects):
             name = o.get("bidcad_category", "generic")
             name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
             name = name[:1].upper() + name[1:]
-        o.parent = None
-        o.matrix_world = places[o]
+        # Leaves and drawers stay with their door or cabinet.
+        if not opens(o):
+            o.parent = None
+            o.matrix_world = places[o]
         for c in list(o.users_collection):
             c.objects.unlink(o)
         collection(scene, name).objects.link(o)
@@ -174,6 +176,10 @@ def sort_objects(scene, objects):
         if o not in kept:
             bpy.data.objects.remove(o)
     return kept
+
+
+def opens(o):
+    return "bidcad_opens" in o and o.parent is not None
 
 
 def straighten(objects):
@@ -187,9 +193,20 @@ def straighten(objects):
         mesh.transform(turn)
         if custom:
             mesh.normals_split_custom_set((normals.reshape(-1, 3) @ numpy.array(turn.to_3x3()).T).tolist())
-    for o in objects:
-        if o.type == "MESH":
-            o.matrix_world = o.matrix_world @ turn.inverted()
+    bpy.context.view_layer.update()
+    places = {o: o.matrix_world @ turn.inverted() for o in objects if o.type == "MESH"}
+    # What opens comes last: it lies in the object it belongs to.
+    for leaf in (False, True):
+        for o in objects:
+            if o in places and opens(o) == leaf:
+                if leaf:
+                    o.animation_data_clear()
+                    o.rotation_mode = "QUATERNION"
+                    o.matrix_parent_inverse.identity()
+                    o.matrix_basis = o.parent.matrix_world.inverted() @ places[o]
+                else:
+                    o.matrix_world = places[o]
+        bpy.context.view_layer.update()
 
 
 def set_lights(objects):
@@ -463,7 +480,8 @@ def set_cameras(scene, objects, wanted, moving):
 
 
 def read_tours(path):
-    """The movement of the tours as BidCad wrote it: seconds, places, turns and angles by camera.
+    """The movement of the tours as BidCad wrote it: seconds, places, turns and angles by camera,
+    and what opens: seconds and values of each part by its object and number.
     Read here and not by the importer, which turns the axes of every node of the file."""
     with open(path, "rb") as file:
         data = file.read()
@@ -479,7 +497,14 @@ def read_tours(path):
 
     tours = {}
     for a in doc.get("animations", []):
-        place, turn = (a["samplers"][c["sampler"]] for c in a["channels"])
+        place, turn = (a["samplers"][c["sampler"]] for c in a["channels"][:2])
+        leaves = {}
+        for c in a["channels"][2:]:
+            own = doc["nodes"][c["target"]["node"]].get("extras", {})
+            s, path = a["samplers"][c["sampler"]], c["target"]["path"]
+            key = (own.get("bidcad_handle"), own.get("bidcad_opens", {}).get("piece"))
+            values = numbers(s["output"], 4 if path == "rotation" else 3)
+            leaves.setdefault(key, []).append((path, [t[0] for t in numbers(s["input"], 1)], values))
         extras = doc["nodes"][a["channels"][0]["target"]["node"]].get("extras", {})
         if extras.get("bidcad_role") == "tour":
             tours[extras["bidcad_handle"]] = (
@@ -487,9 +512,22 @@ def read_tours(path):
                 numbers(place["output"], 3),
                 numbers(turn["output"], 4),
                 extras.get("bidcad_angles", []),
-                {key: extras.get("bidcad_" + key, []) for key in ("focus", "exposure", "sun")},
+                {**{key: extras.get("bidcad_" + key, []) for key in ("focus", "exposure", "sun")}, "leaves": leaves},
             )
     return tours
+
+
+def move_leaf(o, paths, rate):
+    """A door, a drawer or a lid opens and closes in the timeline."""
+    for path, times, values in paths:
+        for time, v in zip(times, values):
+            if path == "rotation":
+                name, o.rotation_quaternion = "rotation_quaternion", (v[3], v[0], v[1], v[2])
+            elif path == "scale":
+                name, o.scale = "scale", v
+            else:
+                name, o.location = "location", v
+            o.keyframe_insert(name, frame=1 + time * rate)
 
 
 def set_tours(scene, objects, path, args):
@@ -537,6 +575,9 @@ def set_tours(scene, objects, path, args):
         for time, direction in zip(times, more["sun"] if sun else []):
             sun.rotation_quaternion = Vector(direction).to_track_quat("Z", "Y")
             sun.keyframe_insert("rotation_quaternion", frame=1 + time * rate)
+        for o in objects:
+            if opens(o):
+                move_leaf(o, more["leaves"].get((o.get("bidcad_handle"), plain(o["bidcad_opens"]).get("piece")), []), rate)
         for time, stops in zip(times, more["exposure"]):
             scene.view_settings.exposure = stops - SETTINGS["exposure"]
             scene.view_settings.keyframe_insert("exposure", frame=1 + time * rate)

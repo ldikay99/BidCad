@@ -96,7 +96,7 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `view3d.hide` | `{ categories, layers, handles }` (replaces what is hidden) | `View3dStatus` |
 | `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure, cameras, path }` (`cameras`: `none`, `active`, `all`: bodies of cameras that can be picked and moved, in the 3D view and in the plan; `path`: the line of the way of the camera) | `View3dStatus` |
 | `view3d.tour` | `{ action, tour?, time?, speed?, repeat?, from?, to?, preview?, look?, keys? }` (`action`: `show`, `play`, `pause`, `seek`, `close`, `record`, `keep`; `from`, `to`: the part that plays; `preview`: `{ changes }` as in `model3d.tour.change`, shown without changing the drawing, `null` ends it; `look`: `camera` or `free`; `keys`: numbers of the keys drawn selected) | `Tour3dStatus` |
-| `view3d.film` | `{ tour, fps, shape }` | `Film3dFile` + `bytes` (`numbers` doubles for each image) |
+| `view3d.film` | `{ tour, fps, shape }` | `Film3dFile` + `bytes` (`numbers` doubles for each image). `opens`: doors or drawers open in it, as `tracks` say |
 | `view3d.walk` | `{ on, room?, to?, jump?, storey?, fly?, pace?, eyes? }` (off returns to the view before; `to` a point to walk to, `jump` at once; `storey` 1 up, -1 down; `pace` metres a second, `eyes` metres over the floor; what somebody opens on foot stays open until the walk ends) | `View3dStatus` |
 | `view3d.steer` | `{ walk?: [forward, right], look?: [right, up], mouse?: [x, y] }` (sticks from -1 to 1, held until sent again; `mouse` how far it moved, in pixels) | `View3dStatus` |
 | `view3d.plan` | none | `Plan3d` `{ z, min, max, rooms, stairs, walls }`: the storey one is in, from above |
