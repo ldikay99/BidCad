@@ -18,6 +18,16 @@
 
 ## 2026-12-23
 
+### 2026-12-23 18:05 -05 — The studio of films works in the browser and is pushed; no gate yet
+- **What changed:** Pushed in two steps at the owner's word (16:11 and 17:49): faces in one place no longer flicker, pictures come from the graphics card again, walking starts in the open, furniture and lamps that open and switch, doors on the timeline, in exports and in the check, a flight that ends on what is worth seeing, the timeline on laptops, and the finished video first with a player of its own (P11.31, P11.33, P11.36, P11.43, P11.44)
+- **Files:** crates scene, wasm, engine, render-gpu, raytrace, protocol; packages workbench, engine-client, i18n; apps/web/vite/pwa.ts
+- **Commits:** a578bc1, 0dc28fe, 8b5198a, 795860f, 36383c9, cc4bdbb, 3402c71, be2b9ae, 3c2f245, ed62faf
+- **Gate:** not run. Scoped on the joined tree: Rust 1409 of 1410, the last one a pattern written again with the same pictures; clippy of the workspace, types, layers and branding clean; interface 62 of 63, the last one passed alone and is being repeated 25 times. By hand on the built copy at 1366 x 768: open, play, export 15 s at 1080p (63 s on a busy machine), watch, save, without an error
+- **Push:** origin/main at ed62faf, looked through for secrets first
+- **Agents/models:** cad-interaction-engineer, cad-geometry-engineer, mcp-engineer, gpu-renderer-engineer (all opus), orchestrator (opus)
+- **Cleanup:** kept for the work that goes on: join tree, shared compile cache, copies of engines 16 and 17
+- **Notes:** The module of the tracer is over its size limit (P11.40), so the wasm step of the gate is red until that is solved. The full gate is P11.41.
+
 ### 2026-12-23 14:14 -05 — Everything up to the videos without a browser pushed at the owner's word; no gate yet
 - **What changed:** 58 commits of the 3D work went to GitHub: tours with a timeline, flights and quick videos, colour after the render, pictures for print, walking, living surfaces, buildings with varied fronts, one draw per shape, plans with many lines, videos by command and MCP (P11.21 to P11.37, P11.44 part a). The doors and windows that open (P11.43 part a) are merged after it.
 - **Files:** 634 files, about 82,000 lines added since the push of 2026-12-22
