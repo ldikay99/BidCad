@@ -5,6 +5,7 @@
 //! no base vertex, one sample in every texture that is read. Depth is reversed (1 near, 0 far) in
 //! a float buffer.
 
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
 use super::lists::{Casters, Draw, Lists, Sun};
+use super::pages::{Pages, Place};
 use super::{Picture3d, Stats3d, Style3d, View3d, coverage, pattern_key};
 use crate::theme::Rgba;
 
@@ -31,9 +33,11 @@ const UPLOAD_BUDGET: u64 = 24 << 20;
 const UPLOAD_MS: f64 = 12.0;
 /// While meshes arrive the shadows follow this often, ms.
 const SHADOW_MS: f64 = 200.0;
+/// Programs made in one frame, of those that every picture needs.
+const PIPES_A_FRAME: usize = 2;
 /// Images kept for materials that are not in the scene now (undo, another tab).
 const SPARE_TEXTURES: usize = 12;
-const VERTEX: u64 = 24;
+pub(super) const VERTEX: u64 = 24;
 const EDGE_VERTEX: u64 = 24;
 const GROUND_VERTEX: u64 = 12;
 const INSTANCE: u64 = 56;
@@ -60,11 +64,9 @@ pub(crate) struct Target<'a> {
     pub over: Option<(&'a crate::Gpu, Option<crate::Part>)>,
 }
 
-struct MeshGpu {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    edges: Option<wgpu::Buffer>,
-    edge_count: u32,
+struct EdgesGpu {
+    corners: wgpu::Buffer,
+    count: u32,
 }
 
 /// Things kept per shared mesh: made once, dropped when no scene mesh needs them.
@@ -124,29 +126,33 @@ impl<T> MeshStore<T> {
     }
 }
 
+/// Made when something is first drawn with it: the browser compiles its program then, which can take
+/// tens of milliseconds.
+type Pipe = LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
+
 struct Pipes {
-    back: wgpu::RenderPipeline,
-    mesh: wgpu::RenderPipeline,
-    clear: wgpu::RenderPipeline,
-    cap: wgpu::RenderPipeline,
-    ground: wgpu::RenderPipeline,
-    grid: wgpu::RenderPipeline,
-    edge: wgpu::RenderPipeline,
+    back: Pipe,
+    mesh: Pipe,
+    clear: Pipe,
+    cap: Pipe,
+    ground: Pipe,
+    grid: Pipe,
+    edge: Pipe,
     /// Faces without lights, images or shadows; the same see-through; and only their depth.
-    plain: wgpu::RenderPipeline,
-    plain_clear: wgpu::RenderPipeline,
-    hide: wgpu::RenderPipeline,
+    plain: Pipe,
+    plain_clear: Pipe,
+    hide: Pipe,
     /// Edges behind something.
-    faint: wgpu::RenderPipeline,
-    sun: wgpu::RenderPipeline,
-    roof: wgpu::RenderPipeline,
-    pre: wgpu::RenderPipeline,
-    pre_ground: wgpu::RenderPipeline,
-    ao: wgpu::RenderPipeline,
-    blur: wgpu::RenderPipeline,
-    mask: wgpu::RenderPipeline,
-    outline: wgpu::RenderPipeline,
-    picture: wgpu::RenderPipeline,
+    faint: Pipe,
+    sun: Pipe,
+    roof: Pipe,
+    pre: Pipe,
+    pre_ground: Pipe,
+    ao: Pipe,
+    blur: Pipe,
+    mask: Pipe,
+    outline: Pipe,
+    picture: Pipe,
 }
 
 /// Textures of the target's size.
@@ -184,6 +190,8 @@ pub(super) struct Resources {
     l_image: wgpu::BindGroupLayout,
     l_material: wgpu::BindGroupLayout,
     pipes: Pipes,
+    /// How many of those that every picture needs are made.
+    warm: usize,
     sun_map: wgpu::TextureView,
     /// What the shadow map holds: the sun and the area, then the casters.
     sun_key: Option<([i64; 7], u64)>,
@@ -207,7 +215,10 @@ pub(super) struct Resources {
     /// The picture shown in place of the model, and which one it is.
     picture: Option<(u64, wgpu::BindGroup)>,
     sized: Option<Sized>,
-    meshes: MeshStore<MeshGpu>,
+    meshes: MeshStore<Place>,
+    pub(super) pages: Pages,
+    /// Made when a style shows them.
+    edges: MeshStore<EdgesGpu>,
     /// Two triangles per edge, for the mesh with the most edges.
     quads: (wgpu::Buffer, u32),
     instances: (wgpu::Buffer, u64),
@@ -293,8 +304,9 @@ fn oct(n: [f32; 3]) -> [u8; 4] {
     [a[0], a[1], b[0], b[1]]
 }
 
-/// Vertex, index and edge bytes of a mesh. Missing or broken values become harmless ones.
-pub(super) fn mesh_bytes(m: &SceneMesh) -> [Vec<u8>; 3] {
+/// Vertex and index bytes of a mesh whose first vertex gets the number `base`. Missing or broken
+/// values become harmless ones.
+pub(super) fn mesh_bytes(m: &SceneMesh, base: u32) -> [Vec<u8>; 2] {
     let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
     let mut v = Vec::with_capacity(m.positions.len() * VERTEX as usize);
     for (i, p) in m.positions.iter().enumerate() {
@@ -303,7 +315,11 @@ pub(super) fn mesh_bytes(m: &SceneMesh) -> [Vec<u8>; 3] {
         put(&mut v, &m.uvs.get(i).copied().unwrap_or_default().map(fin));
     }
     let n = m.positions.len();
-    let ix = m.indices.iter().flat_map(|&i| if (i as usize) < n { i } else { 0 }.to_le_bytes()).collect();
+    [v, m.indices.iter().flat_map(|&i| (base + if (i as usize) < n { i } else { 0 }).to_le_bytes()).collect()]
+}
+
+/// Four corners for every edge of a mesh.
+pub(super) fn edge_bytes(m: &SceneMesh) -> Vec<u8> {
     let mut e = Vec::with_capacity(m.edges.len() * 4 * EDGE_VERTEX as usize);
     for [a, b] in m.edges.iter().filter(|e| e.iter().flatten().all(|v| v.is_finite())) {
         for (p, q) in [(a, b), (a, b), (b, a), (b, a)] {
@@ -311,7 +327,7 @@ pub(super) fn mesh_bytes(m: &SceneMesh) -> [Vec<u8>; 3] {
             put(&mut e, q);
         }
     }
-    [v, ix, e]
+    e
 }
 
 fn texture(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat, samples: u32) -> wgpu::TextureView {
@@ -412,6 +428,11 @@ fn sun_rows(sun: &Sun, origin: Vec3) -> [[f32; 4]; 3] {
     let (cx, cy) = ((c.dot(x) / texel).round() * texel, (c.dot(y) / texel).round() * texel);
     let (k, d) = (1.0 / sun.radius, 0.5 / sun.reach);
     [v4(x * k, (origin.dot(x) - cx) * k), v4(y * k, (origin.dot(y) - cy) * k), v4(-sun.dir * d, 0.5 - (origin - c).dot(sun.dir) * d)]
+}
+
+/// Metres across of a pixel of the shadow map.
+pub(super) fn sun_texel(s: &Sun) -> f64 {
+    2.0 * s.radius / f64::from(SUN_SIDE)
 }
 
 /// The ground surface is drawn (seen from below it would only be in the way).
@@ -556,47 +577,53 @@ impl Resources {
         use wgpu::CompareFunction::{Always, GreaterEqual, Less};
         // Depth test and depth write; none for a pass without a depth buffer.
         type DepthUse = Option<(wgpu::CompareFunction, bool)>;
-        let pipe = |vs: &str,
-                    fs: &str,
-                    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+        let pipe = |vs: &'static str,
+                    fs: &'static str,
+                    buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
                     format: Option<wgpu::TextureFormat>,
                     depth: DepthUse,
-                    blend: bool| {
-            // Drawn into the target itself, with its samples.
-            let main = matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture");
-            let shadow = format.is_none();
-            let targets = [Some(wgpu::ColorTargetState {
-                format: format.unwrap_or(DATA),
-                blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: if fs == "fs_hide" { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
-            })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fs),
-                layout: Some(if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide") { &small } else { &full }),
-                vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(write),
-                    depth_compare: Some(compare),
-                    stencil: Default::default(),
-                    bias: match fs {
-                        "fs_sun" => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
-                        // Nearer, to win over a neighbour's face in the same plane.
-                        "fs_cap" => wgpu::DepthBiasState { constant: 32, slope_scale: 1.0, clamp: 0.0 },
-                        _ => Default::default(),
-                    },
-                }),
-                multisample: wgpu::MultisampleState { count: if main { t.samples } else { 1 }, ..Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fs),
-                    targets: if shadow { &[] } else { &targets },
-                    compilation_options: Default::default(),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+                    blend: bool|
+         -> Pipe {
+            let layout = if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide") { &small } else { &full }.clone();
+            let (device, module, buffers, samples) = (device.clone(), module.clone(), buffers.to_vec(), t.samples);
+            LazyCell::new(Box::new(move || {
+                // Drawn into the target itself, with its samples.
+                let main =
+                    matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture");
+                let shadow = format.is_none();
+                let targets = [Some(wgpu::ColorTargetState {
+                    format: format.unwrap_or(DATA),
+                    blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: if fs == "fs_hide" { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
+                })];
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fs),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers: &buffers, compilation_options: Default::default() },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: Some(write),
+                        depth_compare: Some(compare),
+                        stencil: Default::default(),
+                        bias: match fs {
+                            "fs_sun" => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+                            // Nearer, to win over a neighbour's face in the same plane.
+                            "fs_cap" => wgpu::DepthBiasState { constant: 32, slope_scale: 1.0, clamp: 0.0 },
+                            _ => Default::default(),
+                        },
+                    }),
+                    multisample: wgpu::MultisampleState { count: if main { samples } else { 1 }, ..Default::default() },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(fs),
+                        targets: if shadow { &[] } else { &targets },
+                        compilation_options: Default::default(),
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            }))
         };
         let out = Some(t.format);
         let pipes = Pipes {
@@ -668,6 +695,7 @@ impl Resources {
             l_image,
             l_material,
             pipes,
+            warm: 0,
             sun_map,
             sun_key: None,
             sun_at: 0.0,
@@ -687,6 +715,8 @@ impl Resources {
             picture: None,
             sized: None,
             meshes: MeshStore::new(),
+            pages: Pages::default(),
+            edges: MeshStore::new(),
             quads: (buffer(device, 0, BufferUsages::INDEX), 0),
             instances: (buffer(device, 0, BufferUsages::VERTEX), 0),
             nodes_gen: 0,
@@ -811,10 +841,11 @@ impl Resources {
 
     fn upload_meshes(&mut self, t: &Target<'_>, v: &View3d, stats: &mut Stats3d) {
         let max = t.device.limits().max_buffer_size;
-        let mut list: Vec<(f64, &Arc<SceneMesh>)> = v.meshes.iter().filter(|m| m.count > 0).map(|m| (0.0, &m.data)).collect();
+        let used = || v.meshes.iter().filter(|m| m.count > 0);
+        let mut list: Vec<(f64, &Arc<SceneMesh>)> = used().flat_map(|m| m.needed().map(|d| (0.0, d))).collect();
         if !self.meshes.has_all(list.iter().map(|m| m.1)) {
             // What is largest on the screen first.
-            for (at, m) in list.iter_mut().zip(v.meshes.iter().filter(|m| m.count > 0)) {
+            for (at, m) in list.iter_mut().zip(used().flat_map(|m| m.needed().map(move |_| m))) {
                 let nodes = v.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
                 at.0 = nodes.iter().filter(|n| n.visible).filter_map(|n| v.seen(n.center, n.radius)).fold(0.0, f64::max);
             }
@@ -824,28 +855,40 @@ impl Resources {
         let more = |bytes: u64| bytes < UPLOAD_BUDGET && (v.clock)() - start < UPLOAD_MS;
         let (made, bytes, waiting, failed) = self.meshes.sync(list.into_iter().map(|m| m.1), more, |m| {
             // Sizes first: nothing is packed for a mesh that cannot be uploaded.
-            if (m.positions.len() as u64) * VERTEX > max || (m.indices.len() as u64) * 4 > max || (m.edges.len() as u64) * 4 * EDGE_VERTEX > max {
+            let size = [m.positions.len() as u64 * VERTEX, m.indices.len() as u64 * 4];
+            if size[0].max(size[1]) > max {
                 log::warn!("3D view: a mesh of {} triangles is too large for this device", m.indices.len() / 3);
                 return (None, 0);
             }
-            let [vertices, indices, edges] = mesh_bytes(m);
-            if vertices.is_empty() || indices.is_empty() {
+            if size[0] == 0 || size[1] == 0 {
                 return (None, 0);
             }
-            let make = |contents: &[u8], usage| {
-                t.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("view3d_mesh"), contents, usage })
-            };
-            let g = MeshGpu {
-                vertices: make(&vertices, wgpu::BufferUsages::VERTEX),
-                indices: make(&indices, wgpu::BufferUsages::INDEX),
-                edges: (!edges.is_empty()).then(|| make(&edges, wgpu::BufferUsages::VERTEX)),
-                edge_count: (edges.len() as u64 / (4 * EDGE_VERTEX)) as u32,
-            };
-            (Some(g), (vertices.len() + indices.len() + edges.len()) as u64)
+            (Some(self.pages.add(t.device, t.queue, size, |base| mesh_bytes(m, base))), size[0] + size[1])
         });
-        (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting, failed);
+        self.pages.flush(t.queue);
+        (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting + v.unmade, failed);
+        for m in used().filter(|_| v.large) {
+            let has = |n: &u8| self.meshes.get(m.copy(*n).0).is_some();
+            let copies = m.details.as_ref().map_or(0, |d| d.steps().len() as u8);
+            let bits = (0..=copies).filter(has).fold(0, |bits, n| bits | 1 << n);
+            let new = bits & !m.ready.replace(bits) & m.thrown != 0;
+            (self.sun_old, self.roof_old) = (self.sun_old | new, self.roof_old | new);
+        }
+        // Edges are made for a style that shows them; those there are stay as long as their meshes.
+        let shows = v.style.edges();
+        let more = |bytes: u64| shows && more(bytes);
+        let (made, bytes, waiting, _) = self.edges.sync(used().flat_map(|m| m.needed()).filter(|m| !m.edges.is_empty()), more, |m| {
+            let edges = if m.edges.len() as u64 * 4 * EDGE_VERTEX > max { Vec::new() } else { edge_bytes(m) };
+            let contents = wgpu::util::BufferInitDescriptor { label: Some("view3d_edges"), contents: &edges, usage: wgpu::BufferUsages::VERTEX };
+            let count = (edges.len() as u64 / (4 * EDGE_VERTEX)) as u32;
+            ((count > 0).then(|| EdgesGpu { corners: t.device.create_buffer_init(&contents), count }), edges.len() as u64)
+        });
+        stats.upload_bytes += bytes;
+        if shows {
+            stats.waiting = stats.waiting.max(waiting);
+        }
         if made > 0 {
-            let most = self.meshes.items.values().filter_map(|m| m.1.as_ref()).map(|m| m.edge_count).max().unwrap_or(0);
+            let most = self.edges.items.values().filter_map(|m| m.1.as_ref()).map(|m| m.count).max().unwrap_or(0);
             if most > self.quads.1 {
                 let ix: Vec<u8> = (0..most).flat_map(|e| [0, 1, 2, 0, 2, 3].map(|k| e * 4 + k)).flat_map(u32::to_le_bytes).collect();
                 let b = buffer(t.device, ix.len() as u64, wgpu::BufferUsages::INDEX);
@@ -858,11 +901,11 @@ impl Resources {
     /// Draw the nodes of each item; `material` binds its material first.
     fn meshes(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, draws: &[Draw], material: bool, stats: &mut Stats3d) {
         pass.set_vertex_buffer(1, self.instances.0.slice(..));
-        let (mut mesh, mut mat) = (u32::MAX, None);
+        let (mut page, mut mat) = (None, None);
         for d in draws {
-            let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
-            if mesh != d.mesh {
-                mesh = d.mesh;
+            let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(m.copy(d.copy).0)) else { continue };
+            if page != Some(g.page) {
+                page = Some(g.page);
                 pass.set_vertex_buffer(0, g.vertices.slice(..));
                 pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
@@ -872,7 +915,7 @@ impl Resources {
                 let Some(b) = self.materials.get((d.material as usize).min(plain)) else { continue };
                 pass.set_bind_group(2, b, &[]);
             }
-            pass.draw_indexed(d.start..d.start + d.count, 0, d.first..d.last);
+            pass.draw_indexed(g.first + d.start..g.first + d.start + d.count, 0, d.first..d.last);
             stats.draws += 1;
             stats.triangles += u64::from(d.count / 3) * u64::from(d.last - d.first);
         }
@@ -951,13 +994,14 @@ impl Resources {
             let corners = (b.len() as u64 / GROUND_VERTEX) as u32;
             self.ground = Plate { buffer: t.device.create_buffer_init(&contents), corners, of };
         }
+        let warm = self.warm_up(v);
         let pictured = self.bring_picture(t, v);
         let lit = v.style.lit() && !pictured;
         let sun = if lit { v.sun() } else { None };
-        let shadows = v.options.shadows && sun.is_some();
-        let contact = lit && v.options.contact_shading;
+        let shadows = warm && v.options.shadows && sun.is_some();
+        let contact = warm && lit && v.options.contact_shading;
         let filled = ground_shown(v);
-        let ground_on = v.bounds.is_some() && (v.options.grid || filled);
+        let ground_on = warm && v.bounds.is_some() && (v.options.grid || filled);
         t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows));
         if self.sky_gen != v.light_gen {
             let (width, height, data) = &v.light().sky;
@@ -969,14 +1013,17 @@ impl Resources {
             );
             self.sky_gen = v.light_gen;
         }
-        let lists = v.lists();
+        let lists = if warm { v.lists() } else { Lists::default() };
         stats.nodes = lists.nodes;
+        if !warm {
+            stats.waiting = stats.waiting.max(1);
+        }
         let mut encoder = t.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("view3d") });
 
         if let Some(s) = sun.filter(|_| shadows) {
             let q = |x: f64| (x * 4096.0).round() as i64;
             let area = [q(s.dir.x), q(s.dir.y), q(s.dir.z), q(s.center.x), q(s.center.y), q(s.center.z), q(s.radius)];
-            self.sun_old |= stats.uploaded > 0 || self.sun_key.is_none_or(|k| k.1 != v.casters_gen);
+            self.sun_old |= stats.uploaded > 0 && !v.large || self.sun_key.is_none_or(|k| k.1 != v.casters_gen);
             let now = (v.clock)();
             let due = stats.waiting == 0 || now - self.sun_at >= SHADOW_MS;
             if self.sun_key.is_none_or(|k| k.0 != area) || self.sun_old && due {
@@ -988,10 +1035,10 @@ impl Resources {
                 self.meshes(&mut pass, v, &v.casters(Casters::Sun), false, &mut stats);
             }
         }
-        if let Some(area) = v.roofs().filter(|_| lit) {
+        if let Some(area) = v.roofs().filter(|_| warm && lit) {
             let q = |x: f64| (x * 4096.0).round() as i64;
             let key = [q(area.center.x), q(area.center.y), q(area.half), q(area.top), q(area.depth)];
-            self.roof_old |= stats.uploaded > 0 || self.roof_key.is_none_or(|k| k.1 != v.casters_gen);
+            self.roof_old |= stats.uploaded > 0 && !v.large || self.roof_key.is_none_or(|k| k.1 != v.casters_gen);
             let now = (v.clock)();
             let due = stats.waiting == 0 || now - self.roof_at >= SHADOW_MS;
             if self.roof_key.is_none_or(|k| k.0 != key) || self.roof_old && due {
@@ -1029,7 +1076,9 @@ impl Resources {
                 self.full(&mut pass, &self.pipes.picture, g);
             } else {
                 self.full(&mut pass, &self.pipes.back, if contact { &z.g_main } else { &self.g_plain });
-                self.model(&mut pass, v, &lists, (lit, filled, ground_on), &mut stats);
+                if warm {
+                    self.model(&mut pass, v, &lists, (lit, filled, ground_on), &mut stats);
+                }
             }
         }
         if let Some((g, part)) = t.over {
@@ -1079,10 +1128,9 @@ impl Resources {
             pass.set_vertex_buffer(1, self.instances.0.slice(..));
             pass.set_index_buffer(self.quads.0.slice(..), wgpu::IndexFormat::Uint32);
             for d in &lists.edges {
-                let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(&m.data)) else { continue };
-                let Some(e) = &g.edges else { continue };
-                pass.set_vertex_buffer(0, e.slice(..));
-                pass.draw_indexed(0..g.edge_count.min(self.quads.1) * 6, 0, d.first..d.last);
+                let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.edges.get(m.copy(d.copy).0)) else { continue };
+                pass.set_vertex_buffer(0, g.corners.slice(..));
+                pass.draw_indexed(0..g.count.min(self.quads.1) * 6, 0, d.first..d.last);
                 stats.draws += 1;
             }
         }
@@ -1090,6 +1138,25 @@ impl Resources {
             pass.set_pipeline(&self.pipes.clear);
             self.meshes(pass, v, &lists.clear, true, stats);
         }
+    }
+
+    /// Makes what every picture of the style is drawn with. All at once would hold up the browser for as
+    /// long as half a second; on the screen it takes some frames, which show the sky. True when all is
+    /// there, once and for all: what another style needs is made with its first picture.
+    fn warm_up(&mut self, v: &View3d) -> bool {
+        let p = &self.pipes;
+        let all: &[&Pipe] = match v.style {
+            s if s.lit() => &[&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur],
+            s if s.bare() => &[&p.back, &p.hide, &p.edge],
+            _ => &[&p.back, &p.plain, &p.edge],
+        };
+        // Without a clock nobody looks.
+        let to = if (v.clock)() > 0.0 { self.warm.saturating_add(PIPES_A_FRAME) } else { usize::MAX };
+        for pipe in all.iter().take(to).skip(self.warm) {
+            LazyCell::force(pipe);
+        }
+        self.warm = if to >= all.len() { usize::MAX } else { to };
+        self.warm == usize::MAX
     }
 
     /// A pass over the whole target.

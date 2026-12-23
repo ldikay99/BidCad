@@ -21,13 +21,15 @@
 //! - Without a GPU, `View3d::draw_2d` (wasm32) paints flat faces back to front with the 2D canvas.
 
 mod camera;
+mod detail;
 mod gpu;
 mod light;
 mod lists;
 mod over;
+mod pages;
 mod pick;
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -222,8 +224,63 @@ struct MeshRec {
     first: u32,
     count: u32,
     /// Index ranges with their material: opaque ones and the ones drawn with blending.
-    solid: Vec<(u32, u32, u32)>,
-    clear: Vec<(u32, u32, u32)>,
+    solid: detail::Ranges,
+    clear: detail::Ranges,
+    /// Simpler copies, once something small shows it in a large scene.
+    details: Option<detail::Details>,
+    /// Which of them (bits; the lowest: the mesh itself) nodes ask for, and which the card has.
+    wanted: u8,
+    ready: Cell<u8>,
+    /// Which of them the shadow map and the map of roofs show.
+    thrown: u8,
+}
+
+impl MeshRec {
+    /// The mesh itself (0) or one of its copies, with the index ranges of its parts.
+    fn copy(&self, number: u8) -> (&Arc<SceneMesh>, &detail::Ranges, &detail::Ranges) {
+        match self.details.as_ref().and_then(|d| d.step(number)) {
+            Some(s) => (&s.mesh, &s.solid, &s.clear),
+            None => (&self.data, &self.solid, &self.clear),
+        }
+    }
+
+    /// The copy to draw for a level of detail: until the card has it, the nearest that it has.
+    fn shown(&self, level: u8) -> u8 {
+        let Some(d) = &self.details else { return 0 };
+        let (want, ready) = (d.of(level), self.ready.get());
+        let has = |n: &u8| ready >> n & 1 == 1;
+        (want..=d.steps().len() as u8).find(has).or_else(|| (0..want).rev().find(has)).unwrap_or(want)
+    }
+
+    /// What the card needs of it: what it has stays.
+    fn needed(&self) -> impl Iterator<Item = &Arc<SceneMesh>> {
+        let bits = self.wanted | self.ready.get();
+        (0..detail::LEVELS as u8).filter(move |n| bits >> n & 1 == 1).map(|n| self.copy(n).0)
+    }
+
+    /// Tells its opaque parts from the ones to blend, in the copies too.
+    fn sort_parts(&mut self, opaque: &impl Fn(u32) -> bool) {
+        (self.solid, self.clear) = split_parts(&self.data, opaque);
+        for s in self.details.iter_mut().flat_map(|d| d.steps_mut()) {
+            (s.solid, s.clear) = split_parts(&s.mesh, opaque);
+        }
+    }
+}
+
+fn split_parts(m: &SceneMesh, opaque: &impl Fn(u32) -> bool) -> (detail::Ranges, detail::Ranges) {
+    let (mut solid, mut clear) = (Vec::new(), Vec::new());
+    let total = u32::try_from(m.indices.len()).unwrap_or(u32::MAX);
+    for p in &m.parts {
+        let start = p.start.min(total);
+        let count = p.count.min(total - start) / 3 * 3;
+        if count > 0 {
+            if opaque(p.material) { &mut solid } else { &mut clear }.push((start, count, p.material));
+        }
+    }
+    if m.parts.is_empty() && total >= 3 {
+        solid.push((0, total / 3 * 3, u32::MAX));
+    }
+    (solid, clear)
 }
 
 /// A node of the scene ready to draw; nodes are sorted by mesh.
@@ -239,7 +296,15 @@ struct NodeRec {
     /// 1 selected, 2 hovered, 4 mirrored.
     flags: u32,
     color: [u8; 3],
+    /// Nothing is built onto it: a simpler copy may stand for it.
+    free: bool,
+    /// Level of detail in the picture and in the shadow map.
+    level: u8,
+    shade: u8,
 }
+
+/// Time for simpler copies of meshes in one frame, ms.
+const DETAILS_MS: f64 = 8.0;
 
 /// A 3D view of a scene.
 pub struct View3d {
@@ -276,6 +341,10 @@ pub struct View3d {
     dirty: bool,
     drawn: Option<Camera3d>,
     waiting: bool,
+    /// Many triangles in all: small things are drawn with fewer.
+    large: bool,
+    /// Meshes whose simpler copies wait for the next frame.
+    unmade: u32,
     /// How much the eye is used to a roofed room, 0 to 1: the picture is made brighter there.
     adapted: f32,
     /// The step the brightness takes with the next frame, when a video says so.
@@ -417,6 +486,8 @@ impl View3d {
             adapted: 0.0,
             light: OnceCell::new(),
             light_gen: 1,
+            large: false,
+            unmade: 0,
             clock: || 0.0,
             gpu: None,
         }
@@ -450,19 +521,12 @@ impl View3d {
                         count: 0,
                         solid: Vec::new(),
                         clear: Vec::new(),
+                        details: None,
+                        wanted: 1,
+                        ready: Cell::new(0),
+                        thrown: 1,
                     });
-                    (rec.solid, rec.clear) = (Vec::new(), Vec::new());
-                    let total = u32::try_from(m.indices.len()).unwrap_or(u32::MAX);
-                    for p in &m.parts {
-                        let start = p.start.min(total);
-                        let count = p.count.min(total - start) / 3 * 3;
-                        if count > 0 {
-                            if opaque(p.material) { &mut rec.solid } else { &mut rec.clear }.push((start, count, p.material));
-                        }
-                    }
-                    if m.parts.is_empty() && total >= 3 {
-                        rec.solid.push((0, total / 3 * 3, u32::MAX));
-                    }
+                    rec.sort_parts(&opaque);
                     self.meshes.push(rec);
                     self.meshes.len() as u32 - 1
                 })
@@ -476,7 +540,20 @@ impl View3d {
             };
             let center = place.point((lo + hi) * 0.5);
             let radius = camera::corners(lo, hi).iter().map(|c| (place.point(*c) - center).len()).fold(0.0, f64::max);
-            self.nodes.push(NodeRec { mesh, source: i as u32, handle: n.handle, place, center, radius, visible: true, flags: 0, color: [200; 3] });
+            self.nodes.push(NodeRec {
+                mesh,
+                source: i as u32,
+                handle: n.handle,
+                place,
+                center,
+                radius,
+                visible: true,
+                flags: 0,
+                color: [200; 3],
+                free: detail::stands_free(n.category),
+                level: 0,
+                shade: 0,
+            });
         }
         self.nodes.sort_by_key(|n| n.mesh);
         self.meshes.iter_mut().for_each(|m| (m.first, m.count) = (0, 0));
@@ -487,6 +564,10 @@ impl View3d {
                 }
                 m.count += 1;
             }
+        }
+        self.large = detail::large(self.meshes.iter().map(|m| (m.data.indices.len() / 3) as u64 * u64::from(m.count)).sum());
+        if !self.large {
+            self.meshes.iter_mut().for_each(|m| (m.details, m.wanted, m.ready, m.thrown) = (None, 1, Cell::new(0), 1));
         }
         self.bounds = scene.bounds.filter(|b| b.0.is_finite() && b.1.is_finite()).or_else(|| {
             let r = |n: &NodeRec, s: f64| n.center + Vec3::new(s, s, s) * n.radius;
@@ -867,6 +948,59 @@ impl View3d {
         self.adapted != to && !paced
     }
 
+    /// In a large scene: how much detail each node needs for its size in the picture and in the shadow
+    /// map. Copies of meshes that this asks for are made now, as long as there is time in this frame.
+    fn choose_details(&mut self) {
+        self.unmade = 0;
+        if !self.large {
+            return;
+        }
+        let start = (self.clock)();
+        let dpr = self.camera.canvas().dpr;
+        let texel = self.sun().map(|s| gpu::sun_texel(&s)).filter(|_| self.options.shadows && self.style.lit());
+        let scene = Arc::clone(&self.scene);
+        let opaque = |i: u32| scene.materials.get(i as usize).is_none_or(|m| coverage(m) > 0.995);
+        for i in 0..self.meshes.len() {
+            let Some(m) = self.meshes.get(i).filter(|m| detail::worth(&m.data)) else { continue };
+            let all = m.first as usize..(m.first + m.count) as usize;
+            let levels: Vec<(Option<u8>, Option<u8>)> = self
+                .nodes
+                .get(all.clone())
+                .unwrap_or(&[])
+                .iter()
+                .map(|n| {
+                    if !n.visible {
+                        return (None, None);
+                    }
+                    if !n.free {
+                        return (Some(0), Some(0));
+                    }
+                    // The edge of a shadow is soft over some pixels of the map: half as many do.
+                    let shade = texel.map(|t| detail::level(n.radius / t, 0));
+                    (self.seen(n.center, n.radius).map(|px| detail::level(px * dpr, n.level)), shade)
+                })
+                .collect();
+            let Some(m) = self.meshes.get_mut(i) else { continue };
+            if m.details.is_none() && levels.iter().any(|l| l.0.max(l.1) > Some(0)) {
+                if self.unmade > 0 || (self.clock)() - start > DETAILS_MS {
+                    self.unmade += 1;
+                    m.wanted = 0;
+                    continue;
+                }
+                m.details = Some(detail::Details::new(&m.data, m.bounds.map_or(0.0, |(lo, hi)| (hi - lo).len())));
+                m.sort_parts(&opaque);
+            }
+            (m.wanted, m.thrown) = (0, 0);
+            for (n, (level, shade)) in self.nodes.get_mut(all).unwrap_or(&mut []).iter_mut().zip(levels) {
+                let shade = shade.or(level);
+                (n.level, n.shade) = (level.unwrap_or(n.level), shade.unwrap_or(n.shade));
+                let bit = |l: Option<u8>| l.map_or(0, |l| 1 << m.details.as_ref().map_or(0, |d| d.of(l)));
+                m.wanted |= bit(level) | bit(shade);
+                m.thrown |= bit(shade);
+            }
+        }
+    }
+
     /// Draw into a target (the canvas's texture, or any other one of the same kind).
     fn draw_to(&mut self, target: &Target<'_>) -> Stats3d {
         // A far-off origin would cost precision: move it with the camera.
@@ -878,6 +1012,7 @@ impl View3d {
             self.casters_gen += 1;
         }
         let adapting = self.adapt();
+        self.choose_details();
         let mut res = match self.gpu.take() {
             Some(r) if r.fits(target) => r,
             _ => gpu::Resources::new(target),

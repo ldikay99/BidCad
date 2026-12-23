@@ -16,6 +16,8 @@ use crate::render::now;
 /// Time given to this work in one frame, ms: alone, and beside a moving camera or an upload.
 pub(crate) const SLICE_MS: f64 = 28.0;
 pub(crate) const SHARED_MS: f64 = 10.0;
+/// The most in a frame that takes long anyway, for its picture: half of it, and nobody waits longer.
+pub(crate) const SLOW_MS: f64 = 100.0;
 /// For a request that waits: most edits are ready in this time.
 pub(crate) const QUICK_MS: f64 = 8.0;
 /// Between two pictures of a scene that is being made, ms.
@@ -42,13 +44,15 @@ pub(crate) struct Making {
     pub builds: u32,
     /// Working time of the last one, ms.
     pub scene_ms: f64,
+    /// How long the last two pictures took until the next frame, ms.
+    pictures: [f64; 2],
     /// The time, ms: another one in tests.
     pub clock: fn() -> f64,
 }
 
 impl Default for Making {
     fn default() -> Self {
-        Making { cache: Cache::default(), run: None, image: None, images: false, builds: 0, scene_ms: 0.0, clock: now }
+        Making { cache: Cache::default(), run: None, image: None, images: false, builds: 0, scene_ms: 0.0, pictures: [0.0; 2], clock: now }
     }
 }
 
@@ -67,15 +71,15 @@ struct Run {
 }
 
 impl Run {
-    /// Whether to show what there is.
-    fn due(&self, t: f64) -> bool {
+    /// Whether to show what there is. `picture`: how long a picture takes, ms.
+    fn due(&self, t: f64, picture: f64) -> bool {
         let (done, total) = self.steps.progress();
         match self.shown {
             _ if done == total => true,
             _ if !self.new => false,
             // Half a building only puzzles.
             _ if self.steps.building_waits() => false,
-            Some(at) => t - at >= SHOW_MS.max(self.show_ms * 6.0),
+            Some(at) => t - at >= SHOW_MS.max(self.show_ms * 6.0).max(picture * 3.0),
             None => !self.held || t - self.started >= HOLD_MS,
         }
     }
@@ -127,17 +131,29 @@ impl Making {
         self.images = true;
     }
 
+    /// A picture took `ms` until the next frame.
+    pub fn took(&mut self, ms: f64) {
+        self.pictures = [self.pictures[1], ms];
+    }
+
+    /// How long a picture takes: slow ones are shown less often. One that took long alone does not
+    /// count, like the first, for which the card gets its programs ready.
+    pub fn picture_ms(&self) -> f64 {
+        self.pictures[0].min(self.pictures[1])
+    }
+
     /// Evaluate objects for about `ms`, or show those that are ready when it is time to.
     pub fn work(&mut self, view: &mut View3d, ms: f64) {
+        let picture = self.picture_ms();
         let Some(r) = &mut self.run else { return };
         let t0 = (self.clock)();
-        if !r.due(t0) {
+        if !r.due(t0, picture) {
             while r.steps.step(&mut self.cache) && (self.clock)() - t0 < ms {}
             r.new = true;
             let t = (self.clock)();
             r.spent += t - t0;
             // Showing them takes time too: that is for the next frame when this one is full.
-            if t - t0 >= ms / 2.0 || !r.due(t) {
+            if t - t0 >= ms / 2.0 || !r.due(t, picture) {
                 return;
             }
         }
@@ -282,14 +298,21 @@ mod tests {
             new: false,
             held: false,
         };
-        assert!(r.due(1.0), "nothing is left to do");
+        assert!(r.due(1.0, 0.0), "nothing is left to do");
         let m = bidcad_engine::doc::Model3d { shape: bidcad_engine::doc::Shape3d::Sphere { radius: 1.0 }, ..Default::default() };
         let mut d = Drawing::default();
         d.add(&bidcad_engine::doc::Space::Model, Default::default(), bidcad_engine::doc::EntityKind::Model3d(Box::new(m))).unwrap();
         r.steps = Steps::new(Arc::new(d), BuildOptions::default(), &mut Cache::default(), &|_, r| r).0;
         assert_eq!(r.steps.progress(), (0, 1));
-        assert!(!r.due(1e6), "long ago, but there is nothing new to show");
+        assert!(!r.due(1e6, 0.0), "long ago, but there is nothing new to show");
         r.new = true;
-        assert!(r.due(1e6) && !r.due(1.0));
+        assert!(r.due(1e6, 0.0) && !r.due(1.0, 0.0));
+        let mut m = Making::default();
+        m.took(16.0);
+        m.took(600.0);
+        assert_eq!(m.picture_ms(), 16.0, "a stall is not a slow card");
+        m.took(500.0);
+        assert_eq!(m.picture_ms(), 500.0);
+        assert!(!r.due(1000.0, 500.0) && r.due(1500.0, 500.0), "a card that takes long for a picture makes fewer");
     }
 }

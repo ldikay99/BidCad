@@ -19,6 +19,8 @@ const MIN_SUN_RADIUS: f64 = 25.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Draw {
     pub mesh: u32,
+    /// Which copy of the mesh, 0 for itself.
+    pub copy: u8,
     pub start: u32,
     pub count: u32,
     pub material: u32,
@@ -101,33 +103,34 @@ impl View3d {
         let eye = self.camera.eye();
         let forward = self.camera.basis().forward;
         let mut clear: Vec<(f64, Draw)> = Vec::new();
-        let mut runs: Vec<(u32, u32)> = Vec::new();
+        let mut runs: Vec<(u32, u32, u8)> = Vec::new();
         for (i, m) in self.meshes.iter().enumerate() {
             let mesh = i as u32;
-            let whole = |first, last| Draw { mesh, start: 0, count: m.data.indices.len() as u32, material: 0, first, last };
+            let whole = |first, last, copy| Draw { mesh, copy, start: 0, count: m.copy(copy).0.indices.len() as u32, material: 0, first, last };
             runs.clear();
-            let mut edge_run: Option<(u32, u32)> = None;
+            let mut edge_run: Option<(u32, u32, u8)> = None;
             let nodes = self.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
             for (k, n) in (m.first..).zip(nodes) {
                 let px = if n.visible { self.seen(n.center, n.radius) } else { None };
                 let Some(px) = px else { continue };
                 l.nodes += 1;
+                let copy = m.shown(n.level);
                 match runs.last_mut() {
-                    Some(r) if r.1 == k => r.1 = k + 1,
-                    _ => runs.push((k, k + 1)),
+                    Some(r) if r.1 == k && r.2 == copy => r.1 = k + 1,
+                    _ => runs.push((k, k + 1, copy)),
                 }
                 if n.flags & 3 != 0 {
                     match l.marked.last_mut() {
-                        Some(d) if d.mesh == mesh && d.last == k => d.last = k + 1,
-                        _ => l.marked.push(whole(k, k + 1)),
+                        Some(d) if d.mesh == mesh && d.last == k && d.copy == copy => d.last = k + 1,
+                        _ => l.marked.push(whole(k, k + 1, copy)),
                     }
                 }
                 if self.style.edges() && !m.data.edges.is_empty() && px >= MIN_EDGE_PX {
                     match &mut edge_run {
-                        Some(r) if r.1 == k => r.1 = k + 1,
+                        Some(r) if r.1 == k && r.2 == copy => r.1 = k + 1,
                         r => {
-                            if let Some((a, b)) = r.replace((k, k + 1)) {
-                                l.edges.push(whole(a, b));
+                            if let Some((a, b, c)) = r.replace((k, k + 1, copy)) {
+                                l.edges.push(whole(a, b, c));
                             }
                         }
                     }
@@ -135,26 +138,30 @@ impl View3d {
                 if self.style.lit() {
                     let depth = (n.center - eye).dot(forward);
                     clear.extend(
-                        m.clear.iter().map(|&(start, count, material)| (depth, Draw { mesh, start, count, material, first: k, last: k + 1 })),
+                        m.copy(copy)
+                            .2
+                            .iter()
+                            .map(|&(start, count, material)| (depth, Draw { mesh, copy, start, count, material, first: k, last: k + 1 })),
                     );
                 }
             }
-            l.edges.extend(edge_run.map(|(a, b)| whole(a, b)));
-            // Without lights glass is a face like any other, but no wire is hidden behind it.
-            let also = if self.style.lit() || self.style.bare() { &[][..] } else { m.clear.as_slice() };
-            for &(first, last) in &runs {
+            l.edges.extend(edge_run.map(|(a, b, c)| whole(a, b, c)));
+            for &(first, last, copy) in &runs {
+                let (_, solid, clear) = m.copy(copy);
+                // Without lights glass is a face like any other, but no wire is hidden behind it.
+                let also = if self.style.lit() || self.style.bare() { &[][..] } else { clear.as_slice() };
                 let to = if blend_all { &mut l.clear } else { &mut l.solid };
                 if self.style.lit() && self.style != Style3d::White {
-                    to.extend(m.solid.iter().map(|&(start, count, material)| Draw { mesh, start, count, material, first, last }));
+                    to.extend(solid.iter().map(|&(start, count, material)| Draw { mesh, copy, start, count, material, first, last }));
                 } else {
                     // One material for all: neighbouring parts draw together.
-                    for (start, count) in joined(m.solid.iter().chain(also)) {
-                        to.push(Draw { mesh, start, count, material: u32::MAX, first, last });
+                    for (start, count) in joined(solid.iter().chain(also)) {
+                        to.push(Draw { mesh, copy, start, count, material: u32::MAX, first, last });
                     }
                 }
             }
         }
-        l.solid.sort_by_key(|d| (d.material, d.mesh));
+        l.solid.sort_by_key(|d| (d.material, d.mesh, d.copy));
         clear.sort_by(|a, b| b.0.total_cmp(&a.0));
         l.clear.extend(clear.into_iter().map(|c| c.1));
         l
@@ -168,27 +175,30 @@ impl View3d {
             c.is_some_and(|c| matches!(c, Generic | Wall | Floor | Ceiling | Roof | Stair | Structure | Foundation))
         };
         let mut out = Vec::new();
+        // In a large scene, what is smaller than a pixel of the shadow map throws no shadow.
+        let least = if self.large { self.sun().map_or(0.0, |s| super::gpu::sun_texel(&s) / 2.0) } else { 0.0 };
         for (i, m) in self.meshes.iter().enumerate() {
             let nodes = self.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
-            let mut run: Option<(u32, u32)> = None;
-            let ranges = joined(m.solid.iter());
-            let mut close = |r: Option<(u32, u32)>| {
-                if let Some((first, last)) = r {
-                    out.extend(ranges.iter().map(|&(start, count)| Draw { mesh: i as u32, start, count, material: 0, first, last }));
+            let mut run: Option<(u32, u32, u8)> = None;
+            let mut close = |r: Option<(u32, u32, u8)>| {
+                if let Some((first, last, copy)) = r {
+                    let ranges = joined(m.copy(copy).1.iter());
+                    out.extend(ranges.iter().map(|&(start, count)| Draw { mesh: i as u32, copy, start, count, material: 0, first, last }));
                 }
             };
             for (k, n) in (m.first..).zip(nodes) {
                 let left_out = match which {
-                    Casters::Sun => false,
+                    Casters::Sun => n.radius < least,
                     Casters::InView => self.seen(n.center, n.radius).is_none_or(|px| px < 12.0),
                     Casters::Roofs => !roofs(n),
                 };
                 if !n.visible || left_out {
                     continue;
                 }
+                let copy = m.shown(if which == Casters::InView { n.level } else { n.shade });
                 match &mut run {
-                    Some(r) if r.1 == k => r.1 = k + 1,
-                    r => close(r.replace((k, k + 1))),
+                    Some(r) if r.1 == k && r.2 == copy => r.1 = k + 1,
+                    r => close(r.replace((k, k + 1, copy))),
                 }
             }
             close(run);

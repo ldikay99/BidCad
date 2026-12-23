@@ -19,7 +19,7 @@ use bidcad_scene::Scene;
 
 use crate::loading::Progress;
 use crate::render::Renderer;
-use crate::scene3d::{Making, QUICK_MS, SHARED_MS, SLICE_MS};
+use crate::scene3d::{Making, QUICK_MS, SHARED_MS, SLICE_MS, SLOW_MS};
 
 /// How long the camera takes to a view a command asks for, ms.
 const TRANSITION_MS: f64 = 320.0;
@@ -112,6 +112,9 @@ pub(crate) struct Host3d {
     pub(crate) tours: crate::tour3d::Tours3d,
     pub(crate) clock: f64,
     device: u64,
+    /// When the last frame began, and whether it drew with more of the scene to come: then the next
+    /// one follows at once and tells how long the picture took.
+    last: (f64, bool),
     stats: p::Stats3dInfo,
     /// Meshes that wait for the graphics card.
     uploads: u32,
@@ -153,6 +156,7 @@ impl Default for Host3d {
             tours: crate::tour3d::Tours3d::default(),
             clock: 0.0,
             device: 0,
+            last: (0.0, false),
             stats: p::Stats3dInfo::default(),
             uploads: 0,
             frames: 0,
@@ -650,6 +654,13 @@ impl Host3d {
         // Whoever moves the camera wants to see it move, and uploading takes its share.
         let moving = self.input.drag.is_some() || pressed || self.touring || self.view.camera().moving();
         let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
+        let (since, drew) = (begun - self.last.0, std::mem::take(&mut self.last.1));
+        if drew {
+            self.making.took(since);
+        }
+        self.last.0 = begun;
+        // Where a picture takes long, short slices would leave most of the time unused.
+        let slice = if moving || !drew { slice } else { slice.max((self.making.picture_ms() / 2.0).min(SLOW_MS)) };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
@@ -670,6 +681,7 @@ impl Host3d {
         let t0 = crate::render::now();
         if let Some(d) = r.frame3d(&mut self.view, now) {
             self.frames += 1;
+            self.last.1 = self.making.building();
             self.uploads = d.waiting;
             self.stats = p::Stats3dInfo {
                 scene_ms: self.making.scene_ms,

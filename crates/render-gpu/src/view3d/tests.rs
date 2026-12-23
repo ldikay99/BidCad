@@ -5,10 +5,12 @@ use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d, Scene3d};
 use bidcad_engine::geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneMesh};
 
-use super::gpu::{FRAME, MeshStore, SHADER, Target, frame_bytes, mesh_bytes};
+use super::gpu::{FRAME, MeshStore, SHADER, Target, edge_bytes, frame_bytes, mesh_bytes};
 use super::*;
 use crate::Canvas;
 use crate::overlay::GripState;
+
+mod large;
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -767,7 +769,7 @@ fn view3d_hostile_scenes_are_harmless() {
     }
     let _ = (view.pick([10.0, 10.0]), view.pick([f64::NAN, 0.0]), view.snap([f64::NAN, 1.0], f64::NAN, SnapModes::ALL));
     let _ = view.pick_window([f64::NAN, 0.0], [1.0, 1.0], true);
-    let [vertices, indices, edges] = mesh_bytes(&broken);
+    let ([vertices, indices], edges) = (mesh_bytes(&broken, 0), edge_bytes(&broken));
     assert_eq!((vertices.len(), indices.len(), edges.len()), (3 * 24, 7 * 4, 4 * 24));
     assert!(vertices.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).step_by(6).all(f32::is_finite));
     assert!(!view.set_textures(0, Textures3d::default()));
@@ -1067,6 +1069,34 @@ fn planks() -> Textures3d {
 fn pixel(px: &[u8], w: u32, at: [f64; 2]) -> [i32; 3] {
     let i = ((at[1] as u32 * w + at[0] as u32) * 4) as usize;
     [i32::from(px[i]), i32::from(px[i + 1]), i32::from(px[i + 2])]
+}
+
+#[test]
+fn view3d_makes_its_programs_in_some_frames() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let (w, h) = (300, 200);
+    let (at_once, _) = gpu.shoot(&mut view_of(house(), 300.0, 200.0), 1, w, h);
+    let mut view = view_of(house(), 300.0, 200.0);
+    view.clock = || 1.0;
+    let picture = gpu.target(w, h);
+    // The sky alone comes first, and says that there is more to come.
+    let mut skies = 0;
+    let s = loop {
+        let s = view.draw_to(&picture.of(&gpu, 1));
+        if s.nodes > 0 {
+            break s;
+        }
+        assert!(s.waiting > 0 && !s.shadows && view.needs_redraw() && skies < 8, "{s:?}");
+        skies += 1;
+    };
+    assert!(skies > 1 && s.waiting == 0 && s.shadows, "{skies} pictures of the sky, then {s:?}");
+    // The other half of the split view, or the next drawing, does not wait again.
+    view.mark_dirty();
+    let (slowly, s) = gpu.shoot(&mut view, 1, w, h);
+    assert!(s.nodes > 0 && slowly == at_once);
 }
 
 #[test]
