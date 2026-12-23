@@ -47,7 +47,7 @@ export default function Timeline() {
   // Its way is drawn, and it can be played, as long as the timeline is open.
   useEffect(() => {
     if (handle === null || inView === handle || animation?.handle !== handle) return;
-    void control.ask({ action: "show", look: control.store.getState().look });
+    control.show(control.store.getState().time);
   }, [control, handle, inView, animation?.handle]);
   useEffect(
     () => () => {

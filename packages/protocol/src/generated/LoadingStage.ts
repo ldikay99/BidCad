@@ -3,4 +3,4 @@
 /**
  * Work people wait for.
  */
-export type LoadingStage = "reading" | "building" | "drawing" | "scene" | "plants" | "details" | "fromPlan" | "importing" | "exporting" | "saving";
+export type LoadingStage = "reading" | "building" | "drawing" | "scene" | "plants" | "details" | "fromPlan" | "importing" | "filming" | "exporting" | "saving";

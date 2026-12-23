@@ -239,7 +239,7 @@ fn key_body(q: &Play, i: usize) -> Option<Body> {
 }
 
 impl Host3d {
-    fn camera_options(&self, s: &Session) -> (p::Cameras3d, bool) {
+    pub(crate) fn camera_options(&self, s: &Session) -> (p::Cameras3d, bool) {
         let o = s.state().map(|st| self.options_of(st.uid)).unwrap_or_default();
         (o.cameras, o.path)
     }
@@ -322,8 +322,8 @@ impl Host3d {
         }
         let eye = self.view.camera().eye();
         let (through, free, playing) = (self.on_tour(), self.tours.play.as_ref().is_some_and(Play::free), self.tours.running());
-        // Whoever looks through the moving camera sees what it sees and nothing else.
-        let clear = playing && !free;
+        // Whoever looks through the moving camera, or walks, sees what is there and nothing else.
+        let clear = (playing && !free) || self.walking;
         let (mut marks, mut handles) = (Marks::default(), Vec::new());
         let (mut flat, mut only) = (Marks::default(), Marks::default());
         let (hover, held) = (self.cams.hover, self.cams.drag.as_ref().map(|d| d.what));

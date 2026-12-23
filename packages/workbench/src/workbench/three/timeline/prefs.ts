@@ -14,6 +14,8 @@ export const MAX_CHANNELS = 4;
 
 export interface TimelinePrefs {
   open: boolean;
+  /** It was closed: a strip under the 3D view brings it back. */
+  strip: boolean;
   /** Only the player. */
   slim: boolean;
   /** CSS pixels. */
@@ -32,6 +34,7 @@ export interface TimelinePrefs {
 
 export const TIMELINE_DEFAULTS: TimelinePrefs = {
   open: false,
+  strip: false,
   slim: false,
   height: HEIGHT.initial,
   snap: true,
@@ -51,7 +54,7 @@ export function sanitizeTimeline(stored: unknown): Partial<TimelinePrefs> {
   if (typeof stored !== "object" || stored === null) return {};
   const data = stored as Record<string, unknown>;
   const out: Partial<TimelinePrefs> = {};
-  for (const key of ["open", "slim", "snap", "ripple", "light", "knowsLine"] as const) {
+  for (const key of ["open", "strip", "slim", "snap", "ripple", "light", "knowsLine"] as const) {
     if (typeof data[key] === "boolean") out[key] = data[key];
   }
   if (typeof data.height === "number") out.height = clampHeight(data.height);

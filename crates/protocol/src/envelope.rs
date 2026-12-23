@@ -481,6 +481,8 @@ pub enum LoadingStage {
     FromPlan,
     /// A 3D file is put into the drawing.
     Importing,
+    /// The best places of a camera are looked for: a shot or a film.
+    Filming,
     /// The 3D model is written to a file.
     Exporting,
     /// The drawing is written to a file.

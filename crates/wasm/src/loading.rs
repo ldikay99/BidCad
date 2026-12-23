@@ -64,9 +64,12 @@ pub(crate) fn stage_of(request: &Request, running: Option<&str>) -> Option<Loadi
             "model3d.fromplan" if q.params.get("preview").and_then(serde_json::Value::as_bool) != Some(true) => Some(LoadingStage::FromPlan),
             "import3d" => Some(LoadingStage::Importing),
             "export3d" => Some(LoadingStage::Exporting),
+            "model3d.tour.shot" | "model3d.tour.film" => Some(LoadingStage::Filming),
             _ => None,
         },
         Request::CmdInput(_) if running == Some("import3d") => Some(LoadingStage::Importing),
+        // Its last answer starts the search, and the others are answered before anybody reads of it.
+        Request::CmdInput(_) if matches!(running, Some("model3d.tour.shot" | "model3d.tour.film")) => Some(LoadingStage::Filming),
         Request::InputPointer(e) if running == Some("import3d") && e.button == 0 && matches!(e.kind, PointerKind::Down | PointerKind::Up) => {
             Some(LoadingStage::Importing)
         }

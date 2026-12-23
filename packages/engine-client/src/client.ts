@@ -798,8 +798,6 @@ export class EngineClient {
 
   #onMessage(worker: Worker, data: unknown): void {
     if (worker !== this.#worker || !isMessage(data)) return;
-    // An engine that tells something has not stopped, however long the answer waits behind its work.
-    if (data.type !== "response") this.#armWatchdog();
     switch (data.type) {
       case "response": {
         const p = this.#pending.get(data.id);
@@ -845,6 +843,8 @@ export class EngineClient {
       case "ready":
         break;
     }
+    // An engine that tells something has not stopped, however long the answer waits behind its work.
+    if (data.type !== "response") this.#armWatchdog();
   }
 
   /** The watchdog watches the oldest pending request (the one the worker is running). */

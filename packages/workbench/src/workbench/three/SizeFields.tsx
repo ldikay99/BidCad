@@ -20,7 +20,7 @@ import {
   type Size,
   tallerThanView,
 } from "./renderFormats.ts";
-import { chosenPicture, renderPrefsOf } from "./renderPrefs.ts";
+import { chosenPicture, MAX_DPI, MIN_DPI, renderPrefsOf, SIZE_UNITS, type SizeUnit } from "./renderPrefs.ts";
 
 /** How the picture lies on the view: the view dashed, the picture filled, to scale. */
 function FramingDiagram({ picture, view }: { picture: Size; view: Size }) {
@@ -82,6 +82,76 @@ function Framing({ picture }: { picture: Size }) {
   );
 }
 
+/** The person's own size: in pixels, or as large as it is printed. */
+function OwnSize() {
+  const { t } = useI18n();
+  const prefs = renderPrefsOf(useEngineSession());
+  const { custom, unit, dpi } = useStore(
+    prefs,
+    useShallow((s) => ({ custom: s.custom, unit: s.unit, dpi: s.dpi })),
+  );
+  const widthId = useId();
+  const heightId = useId();
+  const dpiId = useId();
+  const units: Record<SizeUnit, string> = { px: t("Pixels"), cm: t("Centimetres"), in: t("Inches") };
+  const labels: Record<SizeUnit, [string, string]> = {
+    px: [t("Width (pixels)"), t("Height (pixels)")],
+    cm: [t("Width (cm)"), t("Height (cm)")],
+    in: [t("Width (inches)"), t("Height (inches)")],
+  };
+  const perUnit = unit === "px" ? 1 : unit === "cm" ? dpi / 2.54 : dpi;
+  const shown = (n: number) => (unit === "px" ? n : Math.round((n / perUnit) * 100) / 100);
+  const field = (id: string, label: string, side: "width" | "height") => (
+    <Field label={label} htmlFor={id}>
+      <NumberInput
+        id={id}
+        integer={unit === "px"}
+        min={MIN_SIDE / perUnit}
+        max={MAX_SIDE / perUnit}
+        value={shown(custom[side])}
+        onValueChange={(n) =>
+          prefs.getState().setCustom({
+            [side]: Math.min(MAX_SIDE, Math.max(MIN_SIDE, Math.round(n * perUnit))),
+          })
+        }
+      />
+    </Field>
+  );
+  return (
+    <>
+      <Field label={t("Measured in")}>
+        <Select
+          aria-label={t("Measured in")}
+          value={unit}
+          onValueChange={(v) => prefs.setState({ unit: v as SizeUnit })}
+          options={SIZE_UNITS.map((value) => ({ value, label: units[value] }))}
+          className="w-full"
+        />
+      </Field>
+      {field(widthId, labels[unit][0], "width")}
+      {field(heightId, labels[unit][1], "height")}
+      {unit === "px" ? null : (
+        <Field label={t("Dots per inch")} htmlFor={dpiId}>
+          <NumberInput
+            id={dpiId}
+            integer
+            min={MIN_DPI}
+            max={MAX_DPI}
+            value={dpi}
+            onValueChange={(next) => {
+              // It stays as large on paper.
+              const side = (n: number) =>
+                Math.min(MAX_SIDE, Math.max(MIN_SIDE, Math.round((n / dpi) * next)));
+              prefs.setState({ dpi: next });
+              prefs.getState().setCustom({ width: side(custom.width), height: side(custom.height) });
+            }}
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
 /** How many pixels, the person's own width and height, and what the frame will hold. */
 export function SizeFields() {
   const { t, locale } = useI18n();
@@ -99,8 +169,6 @@ export function SizeFields() {
     })),
   );
   const { resolution, size, fits: fitting } = chosenPicture(state);
-  const widthId = useId();
-  const heightId = useId();
   const custom = state.shape === "custom";
   const names: Partial<Record<Resolution, string>> = { s360: t("Small") };
   const sizeFor = (r: Resolution) => {
@@ -141,26 +209,7 @@ export function SizeFields() {
       </Field>
       {custom ? (
         <>
-          <Field label={t("Width (pixels)")} htmlFor={widthId}>
-            <NumberInput
-              id={widthId}
-              integer
-              min={MIN_SIDE}
-              max={MAX_SIDE}
-              value={state.custom.width}
-              onValueChange={(width) => prefs.getState().setCustom({ width })}
-            />
-          </Field>
-          <Field label={t("Height (pixels)")} htmlFor={heightId}>
-            <NumberInput
-              id={heightId}
-              integer
-              min={MIN_SIDE}
-              max={MAX_SIDE}
-              value={state.custom.height}
-              onValueChange={(height) => prefs.getState().setCustom({ height })}
-            />
-          </Field>
+          <OwnSize />
           <p className="text-xs text-text-dim">
             {t("Each side from {min} to {max} pixels.", { min: MIN_SIDE, max: MAX_SIDE })}
           </p>

@@ -10,7 +10,7 @@ import {
   type StateDelta,
 } from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import type { EngineSession } from "../../engine/index.ts";
+import { activeDocument, type EngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
 import { encodePicture, type FileType } from "./fileTypes.ts";
 
@@ -24,19 +24,38 @@ export interface RenderPicture {
   /** What it shows ("Current view", a camera's name). */
   label: string;
   options: PictureOptions;
+  /** Dots per inch when it is made for paper. */
+  dpi: number | null;
+  /** The drawing it is of: where it is, or its title when it was never saved. */
+  drawing: string;
   /** The graphics card or the processor, once that is known. */
   device: RenderDevice | null;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: Render3dProgress | null;
   /** The picture so far (closed when replaced). */
   preview: ImageBitmap | null;
-  result: { blob: Blob; url: string; width: number; height: number; samples: number; grade: string } | null;
+  result: {
+    blob: Blob;
+    url: string;
+    width: number;
+    height: number;
+    samples: number;
+    grade: string;
+    /** From where it was seen, when that is no camera of the drawing. */
+    view: readonly number[] | null;
+  } | null;
   /** Its light in the darkroom, so that its colour can change; `null` when it is no longer kept. */
   kept: number | null;
   /** What is done with that light now, as JSON (`render.grade`), and how it looks then when that is not `result`. */
   grade: string;
   small: ImageBitmap | null;
   error: string | null;
+}
+
+export interface PictureRequest {
+  label: string;
+  options: PictureOptions;
+  dpi?: number | null;
 }
 
 export interface RenderState {
@@ -47,7 +66,9 @@ export type Renderer3d = typeof renderPicture;
 
 export interface RenderQueue {
   store: StoreApi<RenderState>;
-  add(requests: readonly { label: string; options: PictureOptions }[]): void;
+  add(requests: readonly PictureRequest[]): void;
+  /** Make a picture once more from the drawing as it is now, seen from the same place. */
+  again(id: number): void;
   pause(id: number): void;
   resume(id: number): void;
   /** Finish with the samples taken so far. */
@@ -58,7 +79,7 @@ export interface RenderQueue {
   /** Another grade (JSON) for a finished picture: nothing is rendered again. */
   setGrade(id: number, grade: string): void;
   /** A finished picture as a file, with the colours it has now; `quality` is a percent. */
-  file(picture: RenderPicture, type: FileType, quality: number): Promise<Blob>;
+  file(picture: RenderPicture, type: FileType, quality: number, transparent?: boolean): Promise<Blob>;
   /** Where the light of finished pictures is kept. */
   darkroom: Darkroom;
 }
@@ -108,6 +129,12 @@ export function shelfOf(session: EngineSession): { shelf: CardShelf; watch: (eng
     shelves.set(session, own);
   }
   return own;
+}
+
+/** What tells the drawing that is open from others. */
+export function drawingOf(state: Parameters<typeof activeDocument>[0]): string {
+  const doc = activeDocument(state);
+  return doc?.path || doc?.title || "";
 }
 
 export function createRenderQueue(
@@ -167,14 +194,14 @@ export function createRenderQueue(
       next();
     };
     running.result.then(
-      ({ blob, image, width, height, samples, grade, light }) => {
+      ({ blob, image, width, height, samples, grade, light, view }) => {
         find(picture.id)?.preview?.close();
         image?.close();
         patch(picture.id, {
           status: "done",
           preview: null,
           progress: running.progress,
-          result: { blob, url: URL.createObjectURL(blob), width, height, samples, grade },
+          result: { blob, url: URL.createObjectURL(blob), width, height, samples, grade, view },
           grade,
           kept: light === null ? null : darkroom.open(width, height, light),
         });
@@ -195,13 +222,24 @@ export function createRenderQueue(
 
   const controls = (id: number) => (job?.id === id ? job.job : null);
 
-  return {
+  const queue: RenderQueue = {
     store,
     darkroom,
-    async file({ result, kept, grade }, type, quality) {
+    async file({ result, kept, grade, dpi }, type, quality, transparent = false) {
       if (result === null) throw new Error("The picture is not finished.");
-      if (kept === null || grade === result.grade) return encodePicture(result.blob, type, quality);
-      return darkroom.file(kept, grade, { format: type, quality });
+      if (kept === null) return encodePicture(result.blob, type, quality);
+      const plain = type === "png" && grade === result.grade && dpi === null && !transparent;
+      if (plain) return result.blob;
+      return darkroom.file(kept, grade, { format: type, quality, transparent, ...(dpi ? { dpi } : {}) });
+    },
+    again(id) {
+      const p = find(id);
+      if (p === undefined) return;
+      const view = p.result?.view ?? null;
+      const { view: _, ...options } = p.options;
+      queue.add([
+        { label: p.label, dpi: p.dpi, options: { ...options, ...(view === null ? {} : { view }) } },
+      ]);
     },
     setGrade(id, grade) {
       const picture = find(id);
@@ -227,10 +265,13 @@ export function createRenderQueue(
       );
     },
     add(requests) {
+      const drawing = drawingOf(session.store.getState());
       const added: RenderPicture[] = requests.map((r) => ({
         id: ++serial,
         label: r.label,
         options: r.options,
+        dpi: r.dpi ?? null,
+        drawing,
         device: null,
         status: "queued",
         progress: null,
@@ -266,6 +307,7 @@ export function createRenderQueue(
       store.setState((s) => ({ pictures: s.pictures.filter((p) => p.id !== id) }));
     },
   };
+  return queue;
 }
 
 const queues = new WeakMap<EngineSession, RenderQueue>();

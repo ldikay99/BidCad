@@ -18,7 +18,7 @@ function Strip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section
       aria-label={label}
-      className="flex min-h-8 shrink-0 items-center gap-2.5 overflow-x-auto overflow-y-hidden border-t border-panel-border bg-chrome-alt px-2 py-1"
+      className="flex min-h-8 shrink-0 items-center gap-2.5 @max-[46rem]:gap-1.5 overflow-x-auto overflow-y-hidden border-t border-panel-border bg-chrome-alt px-2 py-1"
     >
       {children}
     </section>
@@ -156,7 +156,7 @@ function CameraKeys({
         className="w-13!"
       />
       <span className="flex shrink-0 items-center gap-1.5">
-        <span aria-hidden="true" className="text-xs text-text-dim">
+        <span aria-hidden="true" className="text-xs text-text-dim @max-[46rem]:hidden">
           {t("Blur")}
         </span>
         <Select
@@ -187,7 +187,7 @@ function Remove({ count }: { count: number }) {
   const { t } = useI18n();
   const control = timelineOf(useEngineSession());
   return (
-    <span className="shrink-0">
+    <span className="sticky end-0 shrink-0 bg-chrome-alt">
       <IconButton
         icon="erase"
         label={count === 1 ? t("Delete the key (Delete)") : t("Delete the keys (Delete)")}

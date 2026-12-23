@@ -1,4 +1,4 @@
-import { Button, cx, Field, Select, Slider } from "@bidcad/ui-kit";
+import { Button, Checkbox, cx, Field, Select, Slider } from "@bidcad/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -7,11 +7,18 @@ import { useI18n } from "../../i18n/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
 import { coloursOf } from "./colour/colours.ts";
 import { Drawn } from "./colour/LookGrid.tsx";
-import { EXTENSIONS, FILE_TYPES, type FileType, fileSizeText, UnsupportedFileType } from "./fileTypes.ts";
+import {
+  EXTENSIONS,
+  FILE_TYPES,
+  type FileType,
+  fileSizeText,
+  hasQuality,
+  TYPE_NAMES,
+  UnsupportedFileType,
+} from "./fileTypes.ts";
 import { renderPrefsOf } from "./renderPrefs.ts";
 import { clockText, type RenderPicture, renderQueueOf } from "./renderQueue.ts";
-
-const TYPE_NAMES: Readonly<Record<FileType, string>> = { png: "PNG", jpeg: "JPEG", webp: "WebP" };
+import { PrintedSize, usePictureNames } from "./SavePictures.tsx";
 
 /** Whole seconds since `running` began. */
 function useSeconds(running: boolean): number {
@@ -33,18 +40,21 @@ interface Written {
 }
 
 /** The finished picture as a file of the chosen type: `null` while it is being written. */
-function useFile(picture: RenderPicture, type: FileType, quality: number) {
+function useFile(picture: RenderPicture, type: FileType, quality: number, transparent: boolean) {
   const queue = renderQueueOf(useEngineSession());
   const [written, setWritten] = useState<Written | null>(null);
-  const { result, kept, grade } = picture;
+  const { result, kept, grade, dpi } = picture;
   // As the renderer wrote it.
-  const ready = type === "png" && result !== null && (kept === null || grade === result.grade);
-  const key = `${type} ${quality} ${grade}`;
+  const ready =
+    type === "png" &&
+    result !== null &&
+    (kept === null || (grade === result.grade && dpi === null && !transparent));
+  const key = `${type} ${quality} ${transparent} ${grade}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: only these change the file, not its progress
   useEffect(() => {
     if (ready) return;
     let live = true;
-    queue.file(picture, type, quality).then(
+    queue.file(picture, type, quality, transparent).then(
       (file) => live && setWritten({ key, file, error: null }),
       (error: unknown) => live && setWritten({ key, file: null, error }),
     );
@@ -61,14 +71,19 @@ function useFile(picture: RenderPicture, type: FileType, quality: number) {
 function Download({ picture, name }: { picture: RenderPicture; name: string }) {
   const { t, locale } = useI18n();
   const prefs = renderPrefsOf(useEngineSession());
-  const { type, jpegQuality, webpQuality } = useStore(
+  const { type, jpegQuality, webpQuality, transparent } = useStore(
     prefs,
-    useShallow((s) => ({ type: s.fileType, jpegQuality: s.jpegQuality, webpQuality: s.webpQuality })),
+    useShallow((s) => ({
+      type: s.fileType,
+      jpegQuality: s.jpegQuality,
+      webpQuality: s.webpQuality,
+      transparent: s.transparent,
+    })),
   );
   const quality = type === "jpeg" ? jpegQuality : type === "webp" ? webpQuality : 100;
   // The slider moves at once; the file is written when it is let go.
   const [dragged, setDragged] = useState<number | null>(null);
-  const { file, error } = useFile(picture, type, quality);
+  const { file, error } = useFile(picture, type, quality, transparent && type !== "jpeg");
   const setQuality = (value: number) => {
     setDragged(null);
     prefs.setState(type === "webp" ? { webpQuality: value } : { jpegQuality: value });
@@ -84,6 +99,8 @@ function Download({ picture, name }: { picture: RenderPicture; name: string }) {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
   const percent = dragged ?? quality;
+  const typeLabel = (value: FileType) =>
+    value === "png16" ? t("PNG, 16 bits for editing") : TYPE_NAMES[value];
   return (
     <div className="flex w-full flex-col gap-1">
       <Field label={t("File type")}>
@@ -94,11 +111,14 @@ function Download({ picture, name }: { picture: RenderPicture; name: string }) {
             setDragged(null);
             prefs.setState({ fileType: v as FileType });
           }}
-          options={FILE_TYPES.map((value) => ({ value, label: TYPE_NAMES[value] }))}
+          options={FILE_TYPES.filter((value) => value !== "png16" || picture.kept !== null).map((value) => ({
+            value,
+            label: typeLabel(value),
+          }))}
           className="w-full"
         />
       </Field>
-      {type === "png" ? null : (
+      {!hasQuality(type) ? null : (
         <Field label={t("File quality")}>
           <div className="flex items-center gap-2">
             <Slider
@@ -116,6 +136,11 @@ function Download({ picture, name }: { picture: RenderPicture; name: string }) {
             </span>
           </div>
         </Field>
+      )}
+      {type === "jpeg" || picture.kept === null ? null : (
+        <Checkbox checked={transparent} onCheckedChange={(v) => prefs.setState({ transparent: v === true })}>
+          {t("Transparent where the sky is")}
+        </Checkbox>
       )}
       {error === null ? (
         <p role="status" className="text-xs text-text-dim">
@@ -163,7 +188,7 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
   const withClock = (text: string) =>
     waited === 0 ? text : t("{what} ({time})", { what: text, time: clockText(waited * 1000) });
   const remaining = picture.progress?.remainingMs ?? null;
-  const name = picture.label.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "render";
+  const name = usePictureNames().get(picture.id) ?? "picture";
   const device = picture.device;
   const madeOn =
     device === null
@@ -280,6 +305,9 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           className="max-h-48 w-full object-contain"
         />
       ) : null}
+      {picture.result !== null && picture.dpi !== null ? (
+        <PrintedSize size={picture.result} dpi={picture.dpi} />
+      ) : null}
       {picture.status === "done" ? <Download picture={picture} name={name} /> : null}
       <div className="flex flex-wrap gap-1">
         {picture.status === "running" ? (
@@ -295,6 +323,9 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
         ) : (
           <>
             {picture.status === "done" ? <Button onClick={() => void copy()}>{t("Copy")}</Button> : null}
+            {picture.status === "done" ? (
+              <Button onClick={() => queue.again(picture.id)}>{t("Again")}</Button>
+            ) : null}
             {picture.kept !== null ? (
               <Button
                 onClick={() => {

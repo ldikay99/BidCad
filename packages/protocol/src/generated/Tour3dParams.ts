@@ -36,6 +36,11 @@ preview?: { changes: Array<unknown> } | null,
  */
 look?: TourLook | null, 
 /**
+ * Who steps out of the camera (`show` with another `look`) and does not see its way from there flies
+ * back until it is in sight: `true` is there at once.
+ */
+still?: boolean | null, 
+/**
  * The keys that are chosen, by number.
  */
 keys?: Array<number> | null, };

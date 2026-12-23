@@ -1,6 +1,7 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { Loading } from "@bidcad/protocol";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../../test/helpers.ts";
@@ -8,6 +9,11 @@ import { renderWithEngine } from "../../../../test/render.tsx";
 import type { Answer } from "../../../../test/three.ts";
 import { fakeKeys, tourEngine } from "../../../../test/tour.ts";
 import { TIMELINE_STORAGE_KEY } from "./prefs.ts";
+
+// The parts that come when they are needed: a busy machine takes longer to load them than a test waits.
+beforeAll(async () => {
+  await Promise.all([import("../View3dOverlay.tsx"), import("./Timeline.tsx")]);
+}, 120_000);
 
 beforeEach(async () => {
   resetStorage();
@@ -89,8 +95,17 @@ async function drag(
 }
 
 describe("the timeline", () => {
+  it("steps out of the camera and back, and leaves the flight to the engine", async () => {
+    const { button, asked } = await open();
+    await userEvent.click(await button(/^You look through the camera/));
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    await waitFor(() => expect(asked().at(-1)).toEqual({ action: "show", look: "free", still }));
+    await userEvent.click(await button(/^You see the camera from outside/));
+    await waitFor(() => expect(asked().at(-1)).toEqual({ action: "show", look: "camera", still }));
+  });
+
   it("opens from the tools of the 3D view, closes, gets small, and is remembered", async () => {
-    const { line, button } = await open();
+    const { line, button, asked } = await open();
     expect(line.getBoundingClientRect().top).toBeGreaterThanOrEqual(
       screen.getByTestId("canvas-host").getBoundingClientRect().bottom - 1,
     );
@@ -107,7 +122,17 @@ describe("the timeline", () => {
     expect(stored().height).toBe(222);
     await userEvent.click(await button("Close the timeline"));
     expect(screen.queryByRole("region", { name: "Timeline" })).toBeNull();
-    expect(stored()).toMatchObject({ open: false, slim: false });
+    expect(stored()).toMatchObject({ open: false, strip: true, slim: false });
+    // It leaves a strip where it was, and the keyboard goes there and back.
+    const strip = screen.getByRole("button", { name: "Open Timeline" });
+    await waitFor(() => expect(document.activeElement).toBe(strip));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Close the timeline"),
+    );
+    expect(screen.queryByRole("button", { name: "Open Timeline" })).toBeNull();
+    // At the moment it was closed at.
+    await waitFor(() => expect(asked().at(-1)).toMatchObject({ action: "show", time: 2 }));
   });
 
   it("says what to do when there is nothing, with the two buttons that do it", async () => {
@@ -117,6 +142,19 @@ describe("the timeline", () => {
     await waitFor(() => expect(ran("model3d.tour.film")).toHaveLength(1));
     await button(/^Key 4/);
     await button("Shot 2");
+  });
+
+  it("says that shots are looked for, whoever asked for them", async () => {
+    const empty = await open({ keys: [] });
+    const say = (loading: Loading | null) => act(() => empty.engine.emitLoading(loading));
+    say({ stage: "filming", done: 0, total: 0 });
+    expect(await within(empty.line).findByText("Looking for the best shots…")).toBeDefined();
+    say(null);
+    expect(within(empty.line).queryByText("Looking for the best shots…")).toBeNull();
+    cleanup();
+    const { line, engine } = await open();
+    act(() => engine.emitLoading({ stage: "filming", done: 0, total: 0 }));
+    expect(await within(line).findByText("Looking for the best shots…")).toBeDefined();
   });
 
   it("makes the first key from the view", async () => {

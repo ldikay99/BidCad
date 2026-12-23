@@ -7,6 +7,7 @@ import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { timelineOf } from "./control.ts";
 import { Quantity } from "./Quantity.tsx";
+import { Searching } from "./Searching.tsx";
 import { SHOT_KINDS, ShotDrawing, type ShotKind } from "./ShotDrawing.tsx";
 
 const VIEW = "view";
@@ -129,6 +130,7 @@ function Shots({ close }: { close: () => void }) {
           </li>
         ))}
       </ul>
+      <Searching any className="justify-center" />
       {error === null ? null : (
         <p role="alert" className="text-xs text-danger">
           {error}

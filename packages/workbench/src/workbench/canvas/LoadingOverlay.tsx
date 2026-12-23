@@ -42,6 +42,7 @@ function useStageText(): (stage: LoadingStage) => string {
     details: t("Adding textures"),
     fromPlan: t("Creating the 3D model"),
     importing: t("Bringing in the 3D file"),
+    filming: t("Looking for the best shots…"),
     exporting: t("Writing the 3D file"),
     saving: t("Saving the drawing"),
   };

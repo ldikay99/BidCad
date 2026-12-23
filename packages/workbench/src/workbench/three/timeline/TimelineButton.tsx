@@ -1,20 +1,17 @@
-import { useStore } from "zustand";
-import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { ToolButton } from "../ToolPopover.tsx";
-import { timelinePrefsOf } from "./prefs.ts";
+import { useTimelineRegion } from "./region.ts";
 
 /** Opens and closes the timeline, from the tools of the 3D view. */
 export function TimelineButton() {
   const { t } = useI18n();
-  const prefs = timelinePrefsOf(useEngineSession());
-  const open = useStore(prefs, (s) => s.open);
+  const region = useTimelineRegion();
   return (
     <ToolButton
       icon="timeline"
       label={t("Animation timeline")}
-      aria-pressed={open}
-      onClick={() => prefs.setState({ open: !open })}
+      aria-pressed={region.open}
+      onClick={region.toggle}
     />
   );
 }

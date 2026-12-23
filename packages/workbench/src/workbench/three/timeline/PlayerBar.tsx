@@ -2,6 +2,7 @@ import { cx, IconButton, Select } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
+import { useFocusTarget } from "../../shell/regions.ts";
 import type { Tour } from "../tourData.ts";
 import { tourPrefsOf } from "../tourPrefs.ts";
 import type { Animation } from "./animation.ts";
@@ -9,6 +10,7 @@ import { shotAt } from "./animation.ts";
 import { type Repeat, timelineOf } from "./control.ts";
 import { spanOf } from "./edit.ts";
 import { timelinePrefsOf } from "./prefs.ts";
+import { useTimelineRegion } from "./region.ts";
 import { Scrubber } from "./Scrubber.tsx";
 import { clock } from "./scale.ts";
 import { TimeField } from "./TimeField.tsx";
@@ -38,6 +40,8 @@ export function PlayerBar({
   );
   const speed = useStore(control.store, (s) => s.speed);
   const repeat = useStore(control.store, (s) => s.repeat);
+  const region = useTimelineRegion();
+  const closer = useFocusTarget("close:timeline");
   const look = useStore(control.store, (s) => s.look);
   const way = useWaySwitch();
   const ready = animation.seconds > 0;
@@ -109,7 +113,7 @@ export function PlayerBar({
       />
       <span className="ms-1.5 flex items-center gap-1.5">
         <TimeField control={control} fps={fps} />
-        <span className="hidden font-mono text-ui text-text-dim tabular-nums @min-[40rem]:inline">
+        <span className="hidden font-mono text-ui whitespace-nowrap text-text-dim tabular-nums @min-[40rem]:inline">
           {t("/ {total}", { total: clock(animation.seconds, fps) })}
         </span>
       </span>
@@ -165,11 +169,7 @@ export function PlayerBar({
         aria-expanded={!slim}
         onClick={() => prefs.setState({ slim: !slim })}
       />
-      <IconButton
-        icon="close"
-        label={t("Close the timeline")}
-        onClick={() => prefs.setState({ open: false })}
-      />
+      <IconButton ref={closer} icon="close" label={t("Close the timeline")} onClick={region.close} />
     </div>
   );
 }

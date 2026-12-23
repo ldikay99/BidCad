@@ -82,6 +82,39 @@ impl Marks {
         }
     }
 
+    /// The names that show, where, and their strokes: none over another, and each once in one place. Those
+    /// in hand come first and always show.
+    fn legible(&self, ppp: f32, point: impl Fn(Vec3) -> Option<[f32; 2]>) -> Vec<Shown> {
+        let mut out = Vec::new();
+        // Where they begin, and their boxes: left, top, right, bottom.
+        let mut taken: Vec<(&str, [f32; 2], [f32; 4])> = Vec::new();
+        let (first, then): (Vec<_>, Vec<_>) = self.names.iter().take(MAX_NAMES).partition(|n| in_hand(n.2));
+        for (at, name, tone) in first.into_iter().chain(then) {
+            let Some(p) = point(*at) else { continue };
+            let from = [p[0] / ppp + NAME_AT[0], p[1] / ppp - NAME_AT[1]];
+            let again = |q: &(&str, [f32; 2], [f32; 4])| q.0 == name && (q.1[0] - from[0]).hypot(q.1[1] - from[1]) < NAME_AGAIN;
+            if !in_hand(*tone) && taken.iter().any(again) {
+                continue;
+            }
+            let strokes = letters(name);
+            let mut b = [from[0], from[1], from[0], from[1]];
+            for q in strokes.iter().flatten() {
+                let (x, y) = (from[0] + q[0], from[1] - q[1]);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            let over = |q: &(&str, [f32; 2], [f32; 4])| {
+                let o = q.2;
+                b[0] < o[2] + NAME_FREE && o[0] < b[2] + NAME_FREE && b[1] < o[3] + NAME_FREE && o[1] < b[3] + NAME_FREE
+            };
+            if !in_hand(*tone) && taken.iter().any(over) {
+                continue;
+            }
+            taken.push((name, from, b));
+            out.push((p, *tone, strokes));
+        }
+        out
+    }
+
     /// Draw them. `segment` and `point` say where things are on screen, device pixels; `None` where
     /// they do not show. `ppp`: device pixels per CSS pixel.
     pub fn draw(
@@ -114,11 +147,11 @@ impl Marks {
                 disc(m, p, d.half * ppp, color.premul());
             }
         }
-        for (at, name, tone) in self.names.iter().take(MAX_NAMES) {
-            let Some(p) = point(*at) else { continue };
-            let strokes = letters(name);
-            let place = |q: &[f32; 2]| [p[0] + (q[0] + 10.0) * ppp, p[1] - (q[1] + 6.0) * ppp];
-            for (color, width) in [(halo, 4.0), (tone.color(theme).premul(), 1.3)] {
+        for (p, tone, strokes) in self.legible(ppp, point) {
+            let place = |q: &[f32; 2]| [p[0] + (q[0] + NAME_AT[0]) * ppp, p[1] - (q[1] + NAME_AT[1]) * ppp];
+            // Names help and are not the subject: only the one in hand is as strong as its camera.
+            let (color, width, around) = if in_hand(tone) { (tone.color(theme), 1.3, 4.0) } else { (tone.color(theme).alpha(0.7), 1.0, 3.0) };
+            for (color, width) in [(halo, around), (color.premul(), width)] {
                 for [a, b] in &strokes {
                     m.wide(place(a), place(b), color, width, 0.0);
                 }
@@ -126,6 +159,20 @@ impl Marks {
         }
     }
 }
+
+/// Chosen or under the pointer.
+fn in_hand(tone: Tone) -> bool {
+    matches!(tone, Tone::Hot | Tone::Hover)
+}
+
+/// Where a name begins beside its point, CSS pixels, y up.
+const NAME_AT: [f32; 2] = [10.0, 6.0];
+/// Free space around a name, and how near the same name is not said again, CSS pixels.
+const NAME_FREE: f32 = 3.0;
+const NAME_AGAIN: f32 = 160.0;
+
+/// A name on screen: its point, device pixels, its tone and its strokes, CSS pixels.
+type Shown = ([f32; 2], Tone, Vec<[[f32; 2]; 2]>);
 
 fn disc(m: &mut MeshData, at: [f32; 2], r: f32, color: [u8; 4]) {
     const N: usize = 10;
@@ -170,5 +217,24 @@ mod tests {
         assert_eq!(marks.scaled(2.0).dots[0].at, p * 2.0);
         assert!(Marks::default().is_empty() && !marks.is_empty());
         assert!(letters(&"x".repeat(1000)).len() <= 2000 && letters("").is_empty());
+    }
+
+    #[test]
+    fn names_are_said_once_in_a_place_and_never_over_another() {
+        let screen = |v: Vec3| Some([v.x as f32 * 2.0, v.y as f32 * 2.0]);
+        let shown = |names: &[(f64, f64, &str, Tone)]| {
+            let names = names.iter().map(|(x, y, n, t)| (Vec3::new(*x, *y, 0.0), (*n).to_string(), *t)).collect();
+            let list = Marks { names, ..Marks::default() }.legible(2.0, screen);
+            list.iter().map(|q| (f64::from(q.0[0]) / 2.0, f64::from(q.0[1]) / 2.0)).collect::<Vec<_>>()
+        };
+        // The same room four times, another name on it, and one with room of its own.
+        let living = "LIVING, DINING AND KITCHEN";
+        let four = [(0.0, 0.0, living, Tone::Way), (5.0, 3.0, living, Tone::Way), (0.0, 60.0, living, Tone::Way), (90.0, 4.0, "BATH", Tone::Way)];
+        assert_eq!(shown(&four), [(0.0, 0.0)]);
+        assert_eq!(shown(&[four[0], (0.0, 40.0, "BATH", Tone::Way), (900.0, 0.0, living, Tone::Way)]), [(0.0, 0.0), (0.0, 40.0), (900.0, 0.0)]);
+        // The one under the pointer and the chosen ones show whatever is there, and the others make room.
+        let mut hand = four;
+        (hand[1].3, hand[3].3) = (Tone::Hover, Tone::Hot);
+        assert_eq!(shown(&hand), [(5.0, 3.0), (90.0, 4.0)]);
     }
 }

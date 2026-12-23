@@ -1,12 +1,25 @@
 /*
- * The files a finished picture can be saved as. The render gives a PNG; the other types are written from
- * it, so changing the type never renders again.
+ * The files a finished picture can be saved as. They are written from its light in the darkroom; when that is
+ * no longer kept, JPEG and WebP are made from the PNG of the render. Changing the type never renders again.
  */
 
-export const FILE_TYPES = ["png", "jpeg", "webp"] as const;
+export const FILE_TYPES = ["png", "png16", "jpeg", "webp"] as const;
 export type FileType = (typeof FILE_TYPES)[number];
 
-export const EXTENSIONS: Readonly<Record<FileType, string>> = { png: "png", jpeg: "jpg", webp: "webp" };
+export const EXTENSIONS: Readonly<Record<FileType, string>> = {
+  png: "png",
+  png16: "png",
+  jpeg: "jpg",
+  webp: "webp",
+};
+export const TYPE_NAMES: Readonly<Record<FileType, string>> = {
+  png: "PNG",
+  png16: "PNG 16",
+  jpeg: "JPEG",
+  webp: "WebP",
+};
+/** Whether the size of the file depends on a quality. */
+export const hasQuality = (type: FileType): boolean => type === "jpeg" || type === "webp";
 
 export class UnsupportedFileType extends Error {
   override readonly name = "UnsupportedFileType";
@@ -35,6 +48,8 @@ async function convert(png: Blob, type: FileType, quality: number): Promise<Blob
 /** The picture as a file of this type; `quality` is a percent and does not matter for PNG. */
 export function encodePicture(png: Blob, type: FileType, quality: number): Promise<Blob> {
   if (type === "png") return Promise.resolve(png);
+  // Eight bits do not become sixteen.
+  if (type === "png16") return Promise.reject(new UnsupportedFileType(type));
   let known = written.get(png);
   if (known === undefined) {
     known = new Map();

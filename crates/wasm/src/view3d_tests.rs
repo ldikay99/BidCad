@@ -788,6 +788,17 @@ fn heard(f: &mut Facade) -> Rc<RefCell<Vec<Option<p::Loading>>>> {
     list
 }
 
+#[test]
+fn a_search_for_shots_is_told_before_it_begins() {
+    let (mut f, _) = facade();
+    let list = heard(&mut f);
+    // Whether there is anything to film here is not the point.
+    let ask = p::CmdExecuteParams { id: "model3d.tour.film".into(), params: json!({}) };
+    let _ = f.handle(1, Request::CmdExecute(ask), None);
+    let told: Vec<_> = list.borrow().iter().map(|l| l.map(|l| l.stage)).collect();
+    assert_eq!(told, [Some(p::LoadingStage::Filming), None]);
+}
+
 thread_local! {
     static TIME: Cell<f64> = const { Cell::new(1.0) };
 }

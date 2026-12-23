@@ -63,6 +63,11 @@ pub struct Tour3dParams {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub look: Option<TourLook>,
+    /// Who steps out of the camera (`show` with another `look`) and does not see its way from there flies
+    /// back until it is in sight: `true` is there at once.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub still: Option<bool>,
     /// The keys that are chosen, by number.
     #[serde(default)]
     #[ts(optional = nullable)]

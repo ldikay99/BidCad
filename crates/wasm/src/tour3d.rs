@@ -8,6 +8,7 @@ use std::sync::Arc;
 use bidcad_engine::Session;
 use bidcad_engine::doc::color::Color;
 use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop3d};
+use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::view3d::{Pose3d, View3d};
 use bidcad_scene::tour::{Light, Motion, Pose, Tracks, placed};
@@ -21,6 +22,14 @@ const MAX_MOMENTS: usize = 100_000;
 const HELD_MS: f64 = 60.0;
 /// Most changes looked at before they are made.
 const MAX_CHANGES: usize = 4000;
+/// Places of a way that are looked for in the picture when somebody steps out of its camera.
+const WAY_POINTS: usize = 64;
+/// Nearer than this to the eye nothing is seen as a way, metres.
+const NEAR: f64 = 0.5;
+/// Left free around the way seen from outside (the tools lie over the lower edge), and the least it is
+/// looked down at, radians.
+const OUTSIDE_MARGIN: f64 = 0.2;
+const OUTSIDE_ELEVATION: f64 = 0.45;
 
 /// A tour in metres, ready to be shown.
 #[derive(Clone)]
@@ -384,7 +393,37 @@ impl Host3d {
             self.view.mark_dirty();
             self.light_tour();
         }
+        // What plays or is put at a moment leaves the view of who looks freely alone.
+        if action == A::Show && looks == Some(p::TourLook::Free) && showing(s) && self.camera_options(s) != (p::Cameras3d::None, false) {
+            self.step_out(q.still == Some(true));
+        }
         Ok(())
+    }
+
+    /// Who steps out of the camera sees its way: from there when most of it is in sight, else from as far
+    /// back as it takes for all of it and the model.
+    fn step_out(&mut self, still: bool) {
+        let Some(q) = &self.tours.play else { return };
+        let (m, c) = (&q.tour.motion, self.view.camera());
+        let step = m.duration() / WAY_POINTS as f64;
+        let way: Vec<Vec3> = (0..=WAY_POINTS).map(|i| m.at(step * i as f64).eye).filter(|v| v.is_finite()).collect();
+        let canvas = c.canvas();
+        let seen = |v: &&Vec3| {
+            c.project(**v)
+                .is_some_and(|(at, depth)| depth > NEAR && (0.0..=canvas.css_width).contains(&at[0]) && (0.0..=canvas.css_height).contains(&at[1]))
+        };
+        if way.iter().filter(seen).count() * 2 > way.len() {
+            return;
+        }
+        let first = self.view.bounds().or_else(|| way.first().map(|v| (*v, *v)));
+        let Some((lo, hi)) = first else { return };
+        let (lo, hi) = way.iter().fold((lo, hi), |(lo, hi), v| {
+            (Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z)), Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z)))
+        });
+        // Somewhat from above: along the ground the way would be one line with what it goes by.
+        let pose = c.fitted(lo, hi, OUTSIDE_MARGIN, c.pose().azimuth, c.pose().elevation.max(OUTSIDE_ELEVATION));
+        self.stop_walking();
+        if still { self.view.camera_mut().set_pose(pose) } else { self.go(pose) }
     }
 
     /// A recording as `model3d.tour.record` takes it.

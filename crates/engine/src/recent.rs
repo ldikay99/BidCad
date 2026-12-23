@@ -1,6 +1,6 @@
 //! What the user did recently, read from the command log: the shortcut menus' Recent Commands.
 
-use crate::{Session, find_command};
+use crate::{Session, command_specs, find_command};
 
 /// How a started command appears in the log ([`Session::start`]).
 const STARTED: &str = "Command: ";
@@ -15,7 +15,9 @@ impl Session {
                 break;
             }
             let Some(name) = line.strip_prefix(STARTED) else { continue };
-            let Some(spec) = find_command(name.trim()) else { continue };
+            let name = name.trim();
+            // Some are told by their name in the menus.
+            let Some(spec) = find_command(name).or_else(|| command_specs().iter().find(|c| c.id.contains('.') && c.label == name)) else { continue };
             if !out.iter().any(|c| c == spec.id) {
                 out.push(spec.id.to_string());
             }

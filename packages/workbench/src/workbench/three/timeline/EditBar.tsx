@@ -8,6 +8,7 @@ import { isRunning, tourVideosOf } from "../tourVideos.ts";
 import { AddShot } from "./AddShot.tsx";
 import { timelineOf } from "./control.ts";
 import { timelinePrefsOf } from "./prefs.ts";
+import { Searching } from "./Searching.tsx";
 
 const SWITCH = "aria-pressed:bg-control aria-pressed:text-accent";
 
@@ -62,7 +63,9 @@ export function EditBar({
           </button>
         ))}
       </fieldset>
-      <span className="flex-1" />
+      <span className="flex min-w-0 flex-1 px-1.5">
+        <Searching />
+      </span>
       <IconButton
         icon="ripple"
         label={

@@ -1,6 +1,7 @@
 // The colour of a finished picture with the real engine: a small picture is rendered once, a look and a slider
 // change it at once, undo takes it back, and it is still the same picture.
 // BIDCAD_COLOUR_SHOTS=<folder> keeps the pictures to look at.
+import { readFile } from "node:fs/promises";
 import { expect as base, type Page, test } from "@playwright/test";
 import { isConsoleError } from "../support/console.ts";
 import { openWorkbench, typeCommand } from "../support/workbench.ts";
@@ -84,10 +85,25 @@ test("a finished picture changes its colours without being rendered again", asyn
   await typeCommand(page, "u");
   await expect.poll(async () => (await tone(page)).light).toBeGreaterThan(dark + 1);
 
-  // Nothing was rendered again.
+  // The file is what is seen, and nothing was rendered again.
   await colour.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Render a picture" }).click();
   const pictures = render.getByRole("list", { name: "Pictures" });
   await expect(pictures.getByRole("listitem")).toHaveCount(1);
+  await pictures.getByRole("combobox", { name: "File type" }).click();
+  await page.getByRole("option", { name: "PNG, 16 bits for editing" }).click();
+  await pictures.getByRole("checkbox", { name: "Transparent where the sky is" }).click();
+  const download = page.waitForEvent("download");
+  await pictures.getByRole("button", { name: "Download PNG 16" }).click();
+  const file = await readFile(await (await download).path());
+  // A PNG with 16 bits and with what is transparent.
+  expect(file.subarray(1, 4).toString()).toBe("PNG");
+  expect([file[24], file[25]]).toEqual([16, 6]);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/export-card.png` });
+  const last = render.getByRole("button", { name: "Last pictures (1)" });
+  await last.click();
+  await last.scrollIntoViewIfNeeded();
+  await expect(render.getByRole("list", { name: "Last pictures" }).getByRole("listitem")).toHaveCount(1);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/export-last.png` });
   expect(errors).toEqual([]);
 });

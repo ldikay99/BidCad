@@ -13,10 +13,12 @@ export function WayHint() {
   const prefs = timelinePrefsOf(session);
   const wanted = useStore(prefs, (s) => s.open && !s.knowsLine);
   const line = useStore(timelineOf(session).store, (s) => (s.animation?.keys.length ?? 0) > 1);
-  // Through the camera there is no line to take hold of; the plan beside it has one.
+  // Through the camera and while walking there is no line to take hold of; the plan beside it has one.
   const still = useEngineState(({ view3d }) => {
     const tour = view3d?.tour;
-    return tour?.playing === false && (tour.look === "free" || view3d?.split?.shown === true);
+    return (
+      tour?.playing === false && ((tour.look === "free" && !view3d?.walking) || view3d?.split?.shown === true)
+    );
   });
   const { shown } = useWaySwitch();
   if (!wanted || !line || !still || !shown) return null;

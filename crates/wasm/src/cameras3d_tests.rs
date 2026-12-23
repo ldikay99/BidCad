@@ -45,6 +45,60 @@ fn facade() -> (Facade, String) {
     (f, h)
 }
 
+/// Every place of the way, and the corners of the wall, are in the picture.
+fn all_in_sight(f: &Facade) -> bool {
+    let c = f.view3d.view.camera();
+    let way = (0..=6).map(|y| Vec3::new(0.0, f64::from(y), 1.6));
+    way.chain([Vec3::new(-5.0, 2.0, 0.0), Vec3::new(5.0, 2.2, 3.0)])
+        .all(|v| c.project(v).is_some_and(|(q, depth)| depth > 0.0 && (0.0..=800.0).contains(&q[0]) && (0.0..=600.0).contains(&q[1])))
+}
+
+#[test]
+fn who_steps_out_of_the_camera_sees_its_way() {
+    let (mut f, h) = facade();
+    let eye = |f: &Facade| f.view3d.view.camera().eye();
+    // It was in sight from there: nothing moved.
+    assert!((eye(&f) - Vec3::new(8.0, -8.0, 12.0)).len() < 1e-6);
+    let look = |f: &mut Facade, look: p::TourLook, still: Option<bool>| {
+        let q =
+            p::Tour3dParams { tour: Some(h.clone()), look: Some(look), time: Some(4.0), still, action: p::Tour3dAction::Show, ..Default::default() };
+        ext(f, ExtRequest::View3dTour(q));
+    };
+    // At its end the way is behind the camera.
+    look(&mut f, p::TourLook::Camera, None);
+    assert!((eye(&f) - Vec3::new(0.0, 6.0, 1.6)).len() < 1e-6);
+    look(&mut f, p::TourLook::Free, Some(true));
+    assert!(!f.view3d.view.camera().moving());
+    assert!(all_in_sight(&f));
+    // Back through the camera, and out again in one move.
+    look(&mut f, p::TourLook::Camera, None);
+    assert!((eye(&f) - Vec3::new(0.0, 6.0, 1.6)).len() < 1e-6);
+    look(&mut f, p::TourLook::Free, None);
+    assert!(f.view3d.view.camera().moving());
+    go(&mut f, 1100.0);
+    assert!(f.view3d.view.camera().moving());
+    go(&mut f, 3000.0);
+    assert!(!f.view3d.view.camera().moving());
+    assert!(all_in_sight(&f));
+    // Asked again, it stays where the person has it.
+    let was = eye(&f);
+    look(&mut f, p::TourLook::Free, Some(true));
+    assert!((eye(&f) - was).len() < 1e-9);
+}
+
+#[test]
+fn the_way_is_out_of_sight_while_somebody_walks() {
+    let (mut f, _) = facade();
+    assert!(!f.view3d.view.path().is_empty() && !f.view3d.view.marks().is_empty());
+    let walk = |f: &mut Facade, on: bool| ext(f, ExtRequest::View3dWalk(p::Walk3dParams { on, ..Default::default() }));
+    walk(&mut f, true);
+    go(&mut f, 1100.0);
+    assert!(f.view3d.view.path().is_empty() && f.view3d.view.marks().is_empty());
+    walk(&mut f, false);
+    go(&mut f, 1200.0);
+    assert!(!f.view3d.view.path().is_empty() && !f.view3d.view.marks().is_empty());
+}
+
 fn event(kind: p::PointerKind, at: [f64; 2], time: f64, alt: bool) -> Request {
     let v = json!({ "kind": kind, "x": at[0], "y": at[1], "button": 0, "time": time, "modifiers": { "shift": false, "ctrl": false, "alt": alt } });
     Request::InputPointer(serde_json::from_value(v).unwrap())

@@ -8,6 +8,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { safeStorage } from "../../state/ui.ts";
 import { FILE_TYPES, type FileType } from "./fileTypes.ts";
+import { DEFAULT_PATTERN, PATTERN_LIMIT } from "./pictureNames.ts";
 import {
   fits,
   MAX_SIDE,
@@ -17,6 +18,7 @@ import {
   RESOLUTIONS,
   type Resolution,
   resolutionOf,
+  resolutionValue,
   SHAPE_IDS,
   type ShapeId,
   type Size,
@@ -35,6 +37,12 @@ export interface SavedSize extends Size {
   name: string;
 }
 
+/** An own size in pixels, or as large as it is printed. */
+export const SIZE_UNITS = ["px", "cm", "in"] as const;
+export type SizeUnit = (typeof SIZE_UNITS)[number];
+export const MIN_DPI = 30;
+export const MAX_DPI = 1200;
+
 interface Remembered {
   shape: ShapeId;
   turned: boolean;
@@ -51,6 +59,13 @@ interface Remembered {
   /** Percent. */
   jpegQuality: number;
   webpQuality: number;
+  /** Where only sky is seen the file is transparent (PNG and WebP). */
+  transparent: boolean;
+  /** The names of the files (`pictureNames.ts`). */
+  names: string;
+  /** What an own size is given in, and the dots per inch it is printed with. */
+  unit: SizeUnit;
+  dpi: number;
 }
 
 /** The picture the choices make: its pixels, and whether this computer can render it. */
@@ -60,6 +75,17 @@ export function chosenPicture(
   const resolution = resolutionOf(s, s.resolution, s.quality);
   const size = pixels(s, resolution);
   return { resolution, size, fits: fits(size) };
+}
+
+/** The dots per inch the chosen picture is made for; `null`: it is for the screen. */
+export function chosenDpi(
+  s: Pick<Remembered, "shape" | "resolution" | "quality" | "unit" | "dpi" | "turned" | "custom"> & {
+    view: Size | null;
+  },
+): number | null {
+  if (s.shape === "custom") return s.unit === "px" ? null : s.dpi;
+  const { resolution } = chosenPicture(s);
+  return resolution.startsWith("d") ? resolutionValue(resolution) : null;
 }
 
 export interface RenderPrefs extends Remembered {
@@ -92,6 +118,10 @@ const DEFAULTS: Remembered = {
   fileType: "png",
   jpegQuality: 90,
   webpQuality: 90,
+  transparent: false,
+  names: DEFAULT_PATTERN,
+  unit: "px",
+  dpi: 300,
 };
 
 const side = (value: unknown): number | null =>
@@ -145,7 +175,7 @@ export function sanitizeRender(persisted: unknown): Partial<Remembered> {
   if (quality !== null) out.quality = quality;
   const device = oneOf(MAKE_WITH, data.device);
   if (device !== null) out.device = device;
-  for (const key of ["turned", "thirds", "denoise", "hidden"] as const) {
+  for (const key of ["turned", "thirds", "denoise", "hidden", "transparent"] as const) {
     const value = data[key];
     if (typeof value === "boolean") out[key] = value;
   }
@@ -155,6 +185,11 @@ export function sanitizeRender(persisted: unknown): Partial<Remembered> {
   if (jpeg !== null) out.jpegQuality = jpeg;
   const webp = percent(data.webpQuality);
   if (webp !== null) out.webpQuality = webp;
+  if (typeof data.names === "string") out.names = data.names.slice(0, PATTERN_LIMIT);
+  const unit = oneOf(SIZE_UNITS, data.unit);
+  if (unit !== null) out.unit = unit;
+  const { dpi } = data;
+  if (typeof dpi === "number" && Number.isInteger(dpi) && dpi >= MIN_DPI && dpi <= MAX_DPI) out.dpi = dpi;
   return out;
 }
 
@@ -221,6 +256,10 @@ export function createRenderPrefs(): StoreApi<RenderPrefs> {
           fileType: s.fileType,
           jpegQuality: s.jpegQuality,
           webpQuality: s.webpQuality,
+          transparent: s.transparent,
+          names: s.names,
+          unit: s.unit,
+          dpi: s.dpi,
         }),
         migrate: (persisted) => ({ ...DEFAULTS, ...sanitizeRender(persisted) }),
         merge: (persisted, current) => ({ ...current, ...sanitizeRender(persisted) }),

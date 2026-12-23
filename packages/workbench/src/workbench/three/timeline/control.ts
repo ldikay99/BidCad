@@ -330,7 +330,17 @@ export class TimelineControl {
 
   look(look: "camera" | "free"): void {
     this.store.setState({ look });
-    void this.ask({ action: "show", look });
+    this.show();
+  }
+
+  /**
+   * Shows the animation as the timeline looks at it. From outside, the engine flies to where the whole way
+   * is in sight when it is not.
+   */
+  show(time?: number): void {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const { look } = this.store.getState();
+    void this.ask({ action: "show", look, still, ...(time === undefined ? {} : { time }) });
   }
 
   /** Moves the playhead; the 3D view follows as fast as it can. */

@@ -10,11 +10,13 @@ import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
 import { coloursOf } from "./colour/colours.ts";
 import { OwnSizes } from "./OwnSizes.tsx";
 import { Panel3d } from "./PanelFrame3d.tsx";
+import { PastPictures } from "./PastPictures.tsx";
 import { PictureCard } from "./PictureCard.tsx";
 import { loadScene } from "./queries.ts";
 import { RenderTime } from "./RenderTime.tsx";
 import { canTurn, type Quality } from "./renderFormats.ts";
-import { chosenPicture, MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
+import { chosenDpi, chosenPicture, MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
+import { SavePictures } from "./SavePictures.tsx";
 import { ShapePicker } from "./ShapePicker.tsx";
 import { SizeFields } from "./SizeFields.tsx";
 import { shapeName } from "./shapeLabels.ts";
@@ -48,6 +50,8 @@ export default function RenderPanel() {
       denoise: s.denoise,
       hidden: s.hidden,
       cameras: s.cameras,
+      unit: s.unit,
+      dpi: s.dpi,
     })),
   );
   const { state: scene } = useEngineLoad(loadScene);
@@ -75,6 +79,7 @@ export default function RenderPanel() {
   ];
   const chosen = state.cameras.filter((id) => choices.some((c) => c.id === id));
   const { size, fits } = chosenPicture(state);
+  const dpi = chosenDpi(state);
   const { quality, device, denoise, hidden } = state;
   const empty = scene.data.count === 0;
   const qualityLabels: Record<Quality, string> = { draft: t("Draft"), good: t("Good"), best: t("Best") };
@@ -98,6 +103,7 @@ export default function RenderPanel() {
     queue.add(
       chosen.map((id) => ({
         label: choices.find((c) => c.id === id)?.label ?? id,
+        dpi,
         options: {
           ...size,
           samples: samples ?? SAMPLES[quality],
@@ -240,6 +246,7 @@ export default function RenderPanel() {
               </Checkbox>
             </div>
           ) : null}
+          <SavePictures />
           {pictures.length === 0 ? null : (
             <ul aria-label={t("Pictures")} className="flex flex-col gap-2">
               {[...pictures].reverse().map((p) => (
@@ -247,6 +254,7 @@ export default function RenderPanel() {
               ))}
             </ul>
           )}
+          <PastPictures />
         </div>
       )}
     </Panel3d>
