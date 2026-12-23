@@ -81,7 +81,7 @@ fn walk3d_a_click_goes_through_the_door_which_opens_and_closes() {
         let eye = f.view3d.view.camera().eye();
         assert!((eye - last).len() < 0.08 && (eye.z - 1.6).abs() < 0.02, "softly: {last:?} {eye:?}");
         last = eye;
-        let open = f.view3d.walk.doors.opened().iter().copied().fold(0.0, f64::max);
+        let open = f.view3d.hands.opened().iter().copied().fold(0.0, f64::max);
         if (eye.x - 8.0).abs() < 0.2 {
             assert!(open > 0.9, "it is open where one goes through: {open}");
         }
@@ -93,8 +93,8 @@ fn walk3d_a_click_goes_through_the_door_which_opens_and_closes() {
     // Behind them it is shut again, and nobody needs a frame any more.
     place(&mut f, [11.0, 4.0], EAST);
     frames(&mut f, 2.0);
-    assert!(f.view3d.walk.doors.opened().iter().all(|o| *o == 0.0));
-    assert!(!f.view3d.walks_on() && !f.view3d.doors_move());
+    assert!(f.view3d.hands.opened().iter().all(|o| *o == 0.0));
+    assert!(!f.view3d.walks_on() && !f.view3d.hands.moving());
     // The view has its own doors only while somebody walks.
     let nodes = f.view3d.view.scene().nodes.len();
     status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
@@ -108,7 +108,7 @@ fn walk3d_keys_stop_at_walls_and_end_a_way() {
     let e = *frames(&mut f, 3.0).last().unwrap();
     assert!((7.4..7.8).contains(&e.x), "the wall stops: {e:?}");
     ok(&mut f, key(p::KeyKind::Up, "KeyW"));
-    // Q and E turn, or fly by choice.
+    // Q and E turn, or fly by choice: nothing within reach opens here.
     let turned = |f: &Facade| f.view3d.view.camera().pose().azimuth;
     let a = turned(&f);
     ok(&mut f, key(p::KeyKind::Down, "KeyE"));

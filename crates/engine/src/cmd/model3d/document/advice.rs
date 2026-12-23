@@ -489,6 +489,7 @@ fn passage(w: &Model3d, o: &bidcad_doc::Opening3d, u: f64) -> Option<[Rect; 2]> 
     let (x, y) = (turn(dir) - turn(Vec2::ZERO), turn(dir.perp()) - turn(Vec2::ZERO));
     let leaf = match o.kind {
         OpeningKind::Door => o.width,
+        OpeningKind::PivotDoor => o.width * 0.85,
         OpeningKind::DoubleDoor => o.width / 2.0,
         _ => 0.0,
     };
@@ -502,9 +503,8 @@ fn passage(w: &Model3d, o: &bidcad_doc::Opening3d, u: f64) -> Option<[Rect; 2]> 
 
 fn walks(o: &bidcad_doc::Opening3d, u: f64) -> bool {
     match o.kind {
-        OpeningKind::Door | OpeningKind::DoubleDoor | OpeningKind::SlidingDoor | OpeningKind::GlassSlider | OpeningKind::GarageDoor => true,
         OpeningKind::Hole => o.sill < 0.1 * u && o.height > 1.5 * u && o.width > 0.5 * u,
-        _ => false,
+        k => k.is_door(),
     }
 }
 

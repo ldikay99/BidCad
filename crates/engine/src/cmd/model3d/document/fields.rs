@@ -35,6 +35,8 @@ pub enum F {
     Choice(&'static [&'static str]),
     Texts,
     Numbers,
+    /// A number, or a list of them.
+    Shares,
     List(&'static Kind),
     /// `false`: none; a text: its material; an object: everything.
     Part(&'static Kind),
@@ -79,8 +81,23 @@ pub const COMMON: &[Field] = &[
     f("info", F::Texts, "Free texts for schedules: {\"cost\": \"120\"}"),
 ];
 
-pub const DOOR_KINDS: &[&str] = &["door", "doubleDoor", "slidingDoor", "glassSlider", "garageDoor"];
-pub const WINDOW_KINDS: &[&str] = &["window", "slidingWindow", "awningWindow", "fixedWindow"];
+pub const DOOR_KINDS: &[&str] = &[
+    "door",
+    "doubleDoor",
+    "slidingDoor",
+    "glassSlider",
+    "garageDoor",
+    "swingDoor",
+    "wallSlidingDoor",
+    "bypassDoor",
+    "foldingDoor",
+    "accordionDoor",
+    "pivotDoor",
+    "rollerDoor",
+    "gate",
+];
+pub const WINDOW_KINDS: &[&str] =
+    &["window", "slidingWindow", "awningWindow", "fixedWindow", "tiltTurnWindow", "hopperWindow", "hungWindow", "louvreWindow"];
 
 macro_rules! opening {
     ($list:literal, $one:literal, $about:literal, $kinds:expr) => {
@@ -103,7 +120,11 @@ macro_rules! opening {
                 f("hinge", F::Choice(&["start", "end"]), "The edge with the hinges, along the wall"),
                 f("swing", F::Choice(&["left", "right"]), "The side it opens to, looking along the wall"),
                 f("toward", F::Point, "Or: a point on the side it opens to, near its hinges"),
-                f("open", F::Num, "How far it stands open, 0 to 1"),
+                f(
+                    "open",
+                    F::Shares,
+                    "How far it stands open, 0 to 1 (to -1 the other way: swingDoor, tiltTurnWindow); a list has a number for each leaf",
+                ),
                 f("panels", F::Count(100), "Panes or leaves"),
             ],
         }
@@ -634,6 +655,15 @@ impl Reader<'_> {
                     wrong(self, &format!("one of: {}", names.join(", ")), &hint)
                 })
             }
+            F::Shares => {
+                let one = |v: &Value| v.as_f64().is_some_and(|n| (-1.0..=1.0).contains(&n));
+                let all = v.as_array().is_some_and(|l| !l.is_empty() && l.len() <= 40 && l.iter().all(one));
+                if one(v) || all {
+                    Some(v.clone())
+                } else {
+                    wrong(self, "a number from 0 to 1", "For example 1, or [1, 0] for each leaf of a double door.")
+                }
+            }
             F::Texts | F::Numbers => {
                 let numbers = matches!(field.form, F::Numbers);
                 let Some(o) = v.as_object().filter(|o| o.len() <= 256) else {
@@ -813,6 +843,10 @@ pub fn written(k: &Kind, e: &Map<String, Value>, u: &Unit) -> Map<String, Value>
                 Some(a) => Value::Array(a.iter().map(|h| points(h, true)).collect()),
                 None => v.clone(),
             },
+            F::Shares => match v.as_array() {
+                Some(l) => l.iter().map(|n| n.as_f64().map_or_else(|| n.clone(), |n| json!(round(n, 6)))).collect(),
+                None => v.as_f64().map_or_else(|| v.clone(), |n| json!(round(n, 6))),
+            },
             F::Numbers => match v.as_object() {
                 Some(o) => Value::Object(
                     o.iter()
@@ -895,6 +929,7 @@ pub fn schema(k: &Kind) -> Value {
             F::Holes => json!({ "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "array", "items": point }] } }),
             F::Choice(names) => json!({ "enum": names }),
             F::Texts => json!({ "type": "object", "additionalProperties": { "type": "string" } }),
+            F::Shares => json!({ "anyOf": [{ "type": "number" }, { "type": "array", "items": { "type": "number" } }] }),
             F::Numbers => json!({ "type": "object", "additionalProperties": { "type": ["number", "string"] } }),
             F::List(kind) => json!({ "type": "array", "items": schema(kind) }),
             F::Part(kind) => json!({ "anyOf": [{ "type": "boolean" }, { "type": "string" }, schema(kind)] }),

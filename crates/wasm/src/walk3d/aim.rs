@@ -63,7 +63,7 @@ impl Host3d {
         {
             return Some(a);
         }
-        if let Some(d) = self.walk.doors.at(hit.handle, hit.point) {
+        if let Some(d) = self.hands.door_at(hit.handle, hit.point) {
             let across = d.along.perp();
             let away = if (feet.xy() - d.at.xy()).dot(across) > 0.0 { -across } else { across };
             let beyond = d.at + (away * (d.thickness / 2.0 + 0.8)).to3(0.0);

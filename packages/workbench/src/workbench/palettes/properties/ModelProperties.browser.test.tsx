@@ -70,6 +70,51 @@ describe("3D object properties", () => {
     );
   });
 
+  it("opens each part with a slider, and all of a storey at once", async () => {
+    const part = (n: number, name: string, share: number) => ({
+      part: n,
+      name,
+      kind: "leaf",
+      opening: 0,
+      of: "doubleDoor",
+      mark: "D1",
+      share,
+      least: 0,
+      next: "open",
+      moves: [{ way: "turns", degrees: 90 }],
+    });
+    const engine = await select(
+      { objects: [WALL] },
+      {
+        "model3d.parts": {
+          objects: [
+            { object: "1A", name: "", parts: [part(0, "active leaf", 0.25), part(1, "second leaf", 0)] },
+          ],
+          count: 1,
+        },
+        "model3d.open": {},
+      },
+    );
+    const parts = await screen.findByRole(
+      "region",
+      { name: "Opens and closes" },
+      { timeout: DIALOG_TIMEOUT },
+    );
+    const slider = within(parts).getByRole("slider", { name: "How far open: First leaf · D1" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("25%");
+    slider.focus();
+    await userEvent.keyboard("{End}");
+    const sent = (params: JsonValue) =>
+      waitFor(() => expect(paramsOf(engine, "cmd.execute")).toContainEqual({ id: "model3d.open", params }));
+    await sent({ object: "1A", part: 0, share: 1 });
+    await userEvent.click(within(parts).getByRole("button", { name: "Open all" }));
+    await sent({ handles: ["1A"], share: 1 });
+    await userEvent.click(within(parts).getByRole("combobox", { name: "All of it in" }));
+    await userEvent.click(await screen.findByRole("option", { name: "The storey Ground" }));
+    await userEvent.click(within(parts).getByRole("button", { name: "Close all" }));
+    await sent({ level: "Ground", share: 0 });
+  });
+
   it("shows the engine's refusal of an opening", async () => {
     await select({ objects: [WALL] }, { "opening.remove": new Error("The wall is locked.") });
     const panel = await group();

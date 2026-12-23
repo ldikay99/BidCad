@@ -54,6 +54,8 @@ export type * from "./GripMenuItem";
 export type * from "./GripRef";
 export type * from "./GripStartParams";
 export type * from "./Half3d";
+export type * from "./HandAct";
+export type * from "./HandHint";
 export type * from "./HandlesParams";
 export type * from "./Hello";
 export type * from "./Hidden3d";

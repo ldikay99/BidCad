@@ -122,6 +122,16 @@ fn shapes() -> Vec<Shape3d> {
                     panels: 2,
                     ..Opening3d::default()
                 },
+                Opening3d {
+                    kind: OpeningKind::DoubleDoor,
+                    offset: 4200.0,
+                    width: 1600.0,
+                    height: 2100.0,
+                    hinge_end: true,
+                    each: vec![1.0, 0.1 + 0.2],
+                    ..Opening3d::default()
+                },
+                Opening3d { kind: OpeningKind::SwingDoor, offset: 5900.0, width: 700.0, height: 2000.0, open: -0.35, ..Opening3d::default() },
             ],
         },
         Shape3d::Slab { profile: profile(), thickness: 120.0 },

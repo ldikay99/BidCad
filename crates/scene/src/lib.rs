@@ -11,6 +11,7 @@ pub mod hidden_line;
 pub mod layer;
 pub mod library;
 pub mod looks;
+pub mod moving;
 pub mod pattern;
 pub mod picture_looks;
 pub mod plan;

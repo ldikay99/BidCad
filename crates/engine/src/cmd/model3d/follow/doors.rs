@@ -35,8 +35,9 @@ fn class(k: OpeningKind) -> u8 {
     use OpeningKind as K;
     match k {
         K::Hole => 0,
-        K::Door | K::DoubleDoor | K::SlidingDoor | K::GarageDoor => 1,
-        K::GlassSlider | K::Window | K::SlidingWindow | K::AwningWindow | K::FixedWindow => 2,
+        K::GlassSlider => 2,
+        k if k.is_window() => 2,
+        _ => 1,
     }
 }
 
@@ -133,6 +134,7 @@ pub fn merge(m: &mut Merged, s: &Sides, d: &Doors) -> Vec<Opening3d> {
         o.height = num("height", b.height, h.height, p.height);
         o.sill = num("sill", b.sill, h.sill, p.sill);
         o.open = num("leaf", b.open, h.open, p.open);
+        o.each.clone_from(if o.open == h.open { &h.each } else { &p.each });
         // Which way it goes is one thing.
         let way = |o: &Opening3d| (o.hinge_end, o.swing_right);
         if m.take(Prop::opening("side", what), way(b) == way(p), way(b) == way(h), way(h) == way(p)) == Take::Plan {

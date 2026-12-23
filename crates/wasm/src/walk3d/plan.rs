@@ -1,6 +1,6 @@
 //! The storeys of a model, and one of them as a small plan.
 
-use bidcad_engine::doc::{Drawing, OpeningKind, Shape3d, StairKind};
+use bidcad_engine::doc::{Drawing, Shape3d, StairKind};
 use bidcad_engine::geom::{Vec2, Vec3};
 use bidcad_protocol as p;
 
@@ -83,7 +83,7 @@ impl Host3d {
                         }
                         let mut gaps: Vec<(f64, f64)> = openings
                             .iter()
-                            .filter(|o| !matches!(o.kind, OpeningKind::Window) && o.sill * k <= super::STEP_OVER)
+                            .filter(|o| !o.kind.is_window() && o.sill * k <= super::STEP_OVER)
                             .map(|o| ((o.offset * k).max(from), ((o.offset + o.width) * k).min(to)))
                             .filter(|g| g.1 > g.0)
                             .collect();

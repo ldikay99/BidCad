@@ -260,12 +260,7 @@ fn openings(h: &House, out: &mut Vec<Finding>) {
     for t in h.of(What::Wall) {
         let Shape3d::Wall { path, closed, height, openings, .. } = &t.m.shape else { continue };
         let above = |o: &Opening3d| o.sill + o.height > height + 0.005 * u;
-        let door = |o: &Opening3d| {
-            !matches!(
-                o.kind,
-                OpeningKind::Hole | OpeningKind::Window | OpeningKind::SlidingWindow | OpeningKind::AwningWindow | OpeningKind::FixedWindow
-            )
-        };
+        let door = |o: &Opening3d| o.kind.is_door() && o.kind != OpeningKind::Gate;
         let low = |o: &Opening3d| door(o) && o.height < DOOR * u && o.height > 0.5 * u;
         let on = h.level_of(t);
         let place = |o: &Opening3d| {

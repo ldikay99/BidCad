@@ -2,6 +2,7 @@
 //! numbers, and what each part is.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use bidcad_doc::MeshData3d;
@@ -10,6 +11,7 @@ use bidcad_mesh::{TriMesh, shade};
 
 use super::hash::Fast;
 use super::{Res, mat};
+use crate::moving::{Mover, Piece, Step, Tie, chain};
 use crate::{MeshPart, SceneMesh};
 
 /// Two faces that meet at less than this angle are one smooth surface (30 degrees).
@@ -70,9 +72,30 @@ pub(crate) struct Body {
     pub parts: Vec<Part>,
     /// What could not be made as asked, for the user.
     pub notes: Vec<String>,
-    /// Objects that are finished already, and where they go. Only walls that are drawn as they
-    /// are have them: see [`super::shape::Eval::pieces`].
-    pub pieces: Vec<(Arc<Baked>, Mat4)>,
+    /// Objects that are finished already, where they go, and the number of their opening. Only walls
+    /// that are drawn as they are have them: see [`super::shape::Eval::pieces`].
+    pub pieces: Vec<(Arc<Baked>, Mat4, u32)>,
+    /// What can be opened in it, and the parts that move then.
+    pub movers: Vec<Mover>,
+    pub loose: Vec<Loose>,
+}
+
+/// Parts of a [`Body`] that move together. Their numbers follow one another.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Loose {
+    pub steps: Vec<Step>,
+    pub place: Mat4,
+    pub parts: Range<usize>,
+}
+
+/// The steps of a piece whose object comes after `n` other movers.
+fn shifted(steps: &[Step], n: usize) -> Vec<Step> {
+    steps.iter().map(|s| Step { mover: s.mover + n as u32, ..*s }).collect()
+}
+
+/// The movers of an object that comes after `n` others.
+fn after(movers: &[Mover], n: usize) -> impl Iterator<Item = Mover> {
+    movers.iter().map(move |m| Mover { tie: if let Tie::After(i) = m.tie { Tie::After(i + n as u32) } else { m.tie }, ..m.clone() })
 }
 
 /// Most different parts of one object. Real ones have a few dozen.
@@ -111,10 +134,23 @@ impl Body {
         for p in other.solids.iter_mut().flat_map(|m| &mut m.part) {
             *p += n as u16;
         }
+        let m = self.movers.len();
+        self.loose.extend(other.loose.into_iter().map(|l| Loose { steps: shifted(&l.steps, m), parts: l.parts.start + n..l.parts.end + n, ..l }));
+        self.movers.extend(after(&other.movers, m));
         self.parts.extend(other.parts);
         self.solids.append(&mut other.solids);
         self.notes.append(&mut other.notes);
         self.pieces.append(&mut other.pieces);
+        Ok(())
+    }
+
+    /// Adds something that moves, made where it is when closed, where its movers are now.
+    pub fn hang(&mut self, mut leaf: Body, steps: Vec<Step>) -> Res<()> {
+        let shares: Vec<f64> = self.movers.iter().map(|m| m.share).collect();
+        leaf.transform(&chain(&steps, &shares))?;
+        let from = self.parts.len();
+        self.append(leaf)?;
+        self.loose.push(Loose { steps, place: Mat4::IDENTITY, parts: from..self.parts.len() });
         Ok(())
     }
 
@@ -135,6 +171,7 @@ impl Body {
             s.transform(m).map_err(text)?;
         }
         let Some(back) = mat::inverse(m) else { return Err("The placement flattens the object.".into()) };
+        self.loose.iter_mut().for_each(|l| l.place = m.mul(&l.place));
         for p in &mut self.parts {
             p.uv = match &p.uv {
                 Uv::World => Uv::World,
@@ -199,6 +236,24 @@ struct Group {
     finish: Finish,
     indices: Vec<u32>,
     area: f64,
+    /// Pieces, and their first index and number of indices here.
+    runs: Vec<(usize, u32, u32)>,
+}
+
+impl Group {
+    fn new(name: String, finish: Finish) -> Group {
+        Group { name, finish, indices: Vec::new(), area: 0.0, runs: Vec::new() }
+    }
+
+    /// The indices from `start` on are of a piece.
+    fn of(&mut self, piece: usize, start: usize) {
+        let (a, n) = (start as u32, (self.indices.len() - start) as u32);
+        match self.runs.last_mut() {
+            Some((p, b, m)) if *p == piece && *b + *m == a => *m += n,
+            _ if n > 0 => self.runs.push((piece, a, n)),
+            _ => {}
+        }
+    }
 }
 
 /// Normals, texture coordinates and edges of an object.
@@ -215,8 +270,9 @@ pub(crate) struct Baking {
     left: std::vec::IntoIter<(u16, TriMesh)>,
     out: Baked,
     groups: Vec<Group>,
-    /// Edges drawn so far, by the bits of their ends: neighbouring parts share them.
-    seen: HashSet<[u32; 6], Fast>,
+    /// Edges drawn so far, by the bits of their ends: neighbouring parts share them, but not with
+    /// what moves away from them.
+    seen: HashSet<([u32; 6], usize), Fast>,
 }
 
 impl Baking {
@@ -232,6 +288,10 @@ impl Baking {
             left = split(&body, out.origin);
             body.solids = Vec::new();
         }
+        out.mesh.movers = std::mem::take(&mut body.movers).into();
+        let near = mat::translate(-out.origin);
+        let piece = |l: &Loose| Piece { steps: l.steps.clone(), place: near.mul(&l.place), runs: Vec::new(), edges: [0; 2] };
+        out.mesh.pieces = body.loose.iter().map(piece).collect();
         Ok(Baking { body, left: left.into_iter(), out, groups: Vec::new(), seen: HashSet::default() })
     }
 
@@ -239,18 +299,20 @@ impl Baking {
     pub fn step(&mut self) -> Res<bool> {
         let Some((n, mesh)) = self.left.next() else { return Ok(false) };
         let Some(part) = self.body.parts.get(usize::from(n)) else { return Ok(true) };
+        let piece = self.body.loose.iter().position(|l| l.parts.contains(&usize::from(n)));
         let (out, area) = (&mut self.out, mesh.area());
         let s = shade(&mesh, part.crease).map_err(text)?;
         let base = out.mesh.positions.len() as u32;
         let g = match self.groups.iter().position(|g| g.name == part.name && g.finish == part.finish) {
             Some(g) => g,
             None => {
-                self.groups.push(Group { name: part.name.into(), finish: part.finish, indices: Vec::new(), area: 0.0 });
+                self.groups.push(Group::new(part.name.into(), part.finish));
                 self.groups.len() - 1
             }
         };
         let Some(g) = self.groups.get_mut(g) else { return Ok(true) };
         g.area += area;
+        let (first, line) = (g.indices.len(), out.mesh.edges.len() as u32);
         if matches!(part.uv, Uv::World) {
             out.mesh.positions.extend_from_slice(&s.positions);
             out.mesh.normals.extend_from_slice(&s.normals);
@@ -262,8 +324,16 @@ impl Baking {
         for e in s.edges {
             let [a, b] = e.map(|p| p.map(|v| (v + 0.0).to_bits()));
             let key = if a <= b { [a[0], a[1], a[2], b[0], b[1], b[2]] } else { [b[0], b[1], b[2], a[0], a[1], a[2]] };
-            if self.seen.insert(key) {
+            if self.seen.insert((key, piece.map_or(0, |p| p + 1))) {
                 out.mesh.edges.push(e);
+            }
+        }
+        if let Some(i) = piece {
+            g.of(i, first);
+            if let Some(p) = out.mesh.pieces.get_mut(i) {
+                // The parts of a piece follow one another, so its lines do.
+                let from = if p.edges[1] == 0 { line } else { p.edges[0] };
+                p.edges = [from, out.mesh.edges.len() as u32 - from];
             }
         }
         Ok(true)
@@ -272,21 +342,34 @@ impl Baking {
     /// The object, of the parts made.
     pub fn finish(self) -> Baked {
         let Baking { body, mut out, mut groups, .. } = self;
-        for (piece, at) in &body.pieces {
+        for (piece, at, of) in &body.pieces {
             let at = mat::translate(-out.origin).mul(at).mul(&mat::translate(piece.origin));
             let base = out.mesh.positions.len() as u32;
             let place = |p: &[f32; 3]| narrow(at.apply(wide(*p)));
             out.mesh.positions.extend(piece.mesh.positions.iter().map(place));
             out.mesh.normals.extend(piece.mesh.normals.iter().map(|n| narrow(mat::turn(&at, wide(*n)))));
             out.mesh.uvs.extend_from_slice(&piece.mesh.uvs);
+            let (movers, pieces, line) = (out.mesh.movers.len(), out.mesh.pieces.len(), out.mesh.edges.len() as u32);
+            out.mesh.movers.extend(after(&piece.mesh.movers, movers).map(|m| Mover { of: *of, ..m }));
+            out.mesh.pieces.extend(piece.mesh.pieces.iter().map(|p| Piece {
+                steps: shifted(&p.steps, movers),
+                place: at.mul(&p.place),
+                runs: Vec::new(),
+                edges: [p.edges[0] + line, p.edges[1]],
+            }));
             out.mesh.edges.extend(piece.mesh.edges.iter().map(|e| e.each_ref().map(place)));
             for (p, finish) in piece.mesh.parts.iter().zip(&piece.finish) {
                 let Some(own) = piece.mesh.indices.get(p.start as usize..(p.start + p.count) as usize) else { continue };
                 let i = groups.iter().position(|g| g.name == p.name && g.finish == *finish).unwrap_or_else(|| {
-                    groups.push(Group { name: p.name.clone(), finish: *finish, indices: Vec::new(), area: 0.0 });
+                    groups.push(Group::new(p.name.clone(), *finish));
                     groups.len() - 1
                 });
                 if let Some(g) = groups.get_mut(i) {
+                    let to = g.indices.len() as u32;
+                    for (n, q) in piece.mesh.pieces.iter().enumerate() {
+                        let here = q.runs.iter().filter(|[a, _]| (p.start..p.start + p.count).contains(a));
+                        g.runs.extend(here.map(|[a, count]| (pieces + n, a - p.start + to, *count)));
+                    }
                     g.indices.extend(own.iter().map(|i| i + base));
                 }
             }
@@ -295,6 +378,11 @@ impl Baking {
         for (i, g) in groups.into_iter().enumerate() {
             let start = out.mesh.indices.len() as u32;
             out.mesh.indices.extend_from_slice(&g.indices);
+            for (piece, a, n) in g.runs {
+                if let Some(p) = out.mesh.pieces.get_mut(piece) {
+                    p.runs.push([start + a, n]);
+                }
+            }
             if g.area > best && g.name != "glass" {
                 best = g.area;
                 out.main = i;

@@ -10,6 +10,8 @@
 //! - While walking, dragging and two fingers look around, keys move, a click goes to the place or
 //!   through the door it points at, on a wall or a thing as near to it as one gets, a double click
 //!   in front of a thing, and the wheel makes faster. Ctrl or Shift with a click selects.
+//! - What opens or is switched does so with a double click, on foot with one click or the key E when
+//!   it is within reach; with Shift all leaves of it.
 //! - A press decides nothing until the pointer moves or the button comes up: a click picks what it
 //!   hits, a second one soon after goes there. At a point prompt it gives a point: a corner, midpoint or edge
 //!   near the cursor, else the surface hit, else the plane of the current level. Commands work
@@ -23,8 +25,10 @@ use bidcad_engine::snap::mode;
 use bidcad_protocol::{self as p, ErrorInfo, map};
 use bidcad_render_gpu::overlay::{self, GripState};
 use bidcad_render_gpu::view3d::{Hit, MAX_OVER_LINES, Over3d, Snap3d, SnapKind, SnapModes};
+use serde_json::json;
 
 use crate::facade::{CLICK_SLOP, DOUBLE_CLICK_MS, Facade, finite};
+use crate::hands3d::{REACH, Under};
 use crate::render::Renderer;
 use crate::view3d::{keys, level, nav};
 
@@ -486,18 +490,46 @@ impl<R: Renderer> Facade<R> {
         true
     }
 
+    /// What opens at a pixel; on foot only within reach.
+    fn hand3d(&self, px: [f64; 2]) -> Option<Under> {
+        let selects = self.view3d.walking && self.session.ctrl_down;
+        if selects || self.session.prompting() || self.view3d.input.window.is_some() {
+            return None;
+        }
+        let view = &self.view3d.view;
+        let hit = view.pick(px).filter(|h| !self.view3d.walking || h.distance <= REACH)?;
+        self.view3d.hands.under(view, &hit, view.ray(px))
+    }
+
+    /// Open or close it. Somebody who walks looks around: the drawing stays as it is for them.
+    fn use3d(&mut self, u: Under, all: bool) {
+        self.activate(p::Half3d::Model);
+        if self.view3d.walking {
+            return self.view3d.take_in_hand(u, all);
+        }
+        let ask = json!({ "object": u.handle.hex(), "part": u.mover, "all": all });
+        let r = self.session.execute("model3d.open", &ask).map(|_| ());
+        self.report(r);
+    }
+
     /// A click; the second of a double click with nothing running goes to what it hits.
     fn click_or_go(&mut self, a: [f64; 2], shift: bool, time: f64) {
-        let idle = !self.session.prompting() && !shift && self.view3d.input.window.is_none();
+        let free = !self.session.prompting() && self.view3d.input.window.is_none();
+        let (idle, double) = (free && !shift, free && self.double3d(a, time));
+        // On foot the first click does it, and the second one goes there.
+        if double != self.view3d.walking
+            && let Some(u) = self.hand3d(a)
+        {
+            return self.use3d(u, shift);
+        }
         if self.view3d.walking {
             if idle && !self.session.ctrl_down {
-                let twice = self.double3d(a, time);
-                self.view3d.click_walk(a, twice);
+                self.view3d.click_walk(a, double);
                 self.activate(p::Half3d::Model);
                 return;
             }
         } else if idle
-            && self.double3d(a, time)
+            && double
             && let Some(h) = self.view3d.view.pick(a)
         {
             return self.view3d.go_to(h.handle, h.point);
@@ -634,11 +666,13 @@ impl<R: Renderer> Facade<R> {
             }
         }
         let found = if aim { self.aim(px, prompt.as_ref(), shift) } else { None };
+        let hand = if aim && self.view3d.input.drag.is_none() { self.hand3d(px) } else { None };
         if aim {
             let hovers = self.session.previews_selection() && over.window.is_none();
-            // On foot a click goes there, and does not pick what is there.
-            let goes = self.view3d.walking && !self.session.prompting() && !shift && !self.session.ctrl_down;
-            if goes {
+            // On foot a click opens what is within reach or goes there, and does not pick what is there.
+            let leads = !shift && !self.session.ctrl_down;
+            let goes = self.view3d.walking && !self.session.prompting() && (leads || hand.is_some());
+            if goes && hand.is_none() {
                 self.view3d.mark_walk(px, &mut over);
             }
             self.view3d.input.hovered = found.filter(|_| hovers && !goes).and_then(|a| a.hit).map(|h| h.handle);
@@ -663,10 +697,15 @@ impl<R: Renderer> Facade<R> {
                 };
                 over.lines = self.rubber_band(at, z);
             }
-            self.cursor = Some(self.cursor3d(a, at));
+            self.cursor = Some(p::Cursor { hand: hand.and_then(|u| self.hint3d(u)), ..self.cursor3d(a, at) });
         }
         self.view3d.view.set_over(over);
         self.view3d.view.highlight(&self.session.selection(), self.view3d.input.hovered);
+    }
+
+    fn hint3d(&self, u: Under) -> Option<p::HandHint> {
+        let (act, part) = self.view3d.hands.act(u)?;
+        Some(p::HandHint { act, part: part.into(), near: self.view3d.walking })
     }
 
     fn cursor3d(&self, a: Aim, at: Vec2) -> p::Cursor {
@@ -687,6 +726,7 @@ impl<R: Renderer> Facade<R> {
             cycling: false,
             point3d: Some(p::Point3 { x: at.x, y: at.y, z: tidy(a.at.z / k, k) }),
             hovered: self.view3d.input.hovered.and_then(|h| self.candidates(vec![h]).pop()),
+            hand: None,
         }
     }
 
@@ -820,6 +860,16 @@ impl<R: Renderer> Facade<R> {
         if e.key == "Shift" {
             self.view3d.running = down;
             return true;
+        }
+        if down && e.code == "KeyE" && !e.repeat && !(m.ctrl || m.alt || m.meta) {
+            // What the pointer is on, or whoever has no pointer looks at.
+            let c = self.view3d.view.camera().canvas();
+            let px = self.view3d.input.at.unwrap_or([c.css_width / 2.0, c.css_height / 2.0]);
+            if let Some(u) = self.hand3d(px) {
+                self.use3d(u, m.shift);
+                self.mark3d(px, m.shift, true);
+                return true;
+            }
         }
         // By position, so WASD is the same place on every keyboard.
         let bit = match e.code.as_str() {

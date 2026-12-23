@@ -173,6 +173,7 @@ fn form(f: F) -> String {
         F::Holes => "list of outlines or ids of stairs".into(),
         F::Choice(l) => l.join(" | "),
         F::Texts => "{name: text}".into(),
+        F::Shares => "number or [numbers]".into(),
         F::Numbers => "{name: number}".into(),
         F::List(k) => format!("list of {}", k.list),
         F::Part(_) => "name of a material, false, or an object".into(),

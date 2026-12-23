@@ -12,10 +12,10 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 577 |
-| With an interactive form (prompts) | 441 |
-| JSON form only | 136 |
-| In a menu | 395 |
+| Commands in the registry | 579 |
+| With an interactive form (prompts) | 442 |
+| JSON form only | 137 |
+| In a menu | 396 |
 | With a shortcut | 25 |
 | With aliases | 165 |
 | JSON form needs parameters | 319 |
@@ -388,6 +388,8 @@ None.
 | `model3d.list` | List 3D Objects |  | no | no | yes |  |
 | `model3d.materials` | List Materials |  | no | no | yes |  |
 | `model3d.measure` | Measure 3D Objects | 3D > Edit > Measure | yes | no | yes |  |
+| `model3d.open` | Open or Close | 3D > Building > Open or Close | yes | no | not needed |  |
+| `model3d.parts` | What Opens |  | no | no | not needed |  |
 | `model3d.read` | Building as a Document |  | no | no | yes |  |
 | `model3d.scene` | 3D Scene Report |  | no | no | yes |  |
 | `model3d.schedule` | Schedule | 3D > Building > Schedule | yes | no | yes |  |

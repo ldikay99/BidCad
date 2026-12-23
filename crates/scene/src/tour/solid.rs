@@ -55,7 +55,7 @@ pub struct Door {
 impl Door {
     /// It has leaves that are not open: the camera goes through them, which looks like a jump.
     pub fn shut(&self) -> bool {
-        self.leaf() && self.open < OPEN
+        self.leaf() && self.open.abs() < OPEN
     }
     /// How far to open it for a camera that goes through and stops at `eyes`: all of it, unless
     /// the open leaf would stand between one of them and the room.
@@ -69,7 +69,7 @@ impl Door {
         if eyes.iter().any(|e| near(e.xy())) { AJAR } else { 1.0 }
     }
     fn leaf(&self) -> bool {
-        matches!(self.kind, OpeningKind::Door | OpeningKind::DoubleDoor | OpeningKind::SlidingDoor | OpeningKind::GarageDoor)
+        self.kind.is_door() && self.kind != OpeningKind::GlassSlider
     }
     /// Whether the way from `a` to `b` goes through it.
     pub fn passed(&self, a: Vec3, b: Vec3) -> bool {
@@ -140,9 +140,7 @@ pub(crate) fn doors(d: &Drawing) -> Vec<Door> {
             WallSide::Right => thickness / 2.0,
         };
         for (index, o) in openings.iter().enumerate() {
-            if o.sill * k > STEP_OVER
-                || matches!(o.kind, OpeningKind::Window | OpeningKind::SlidingWindow | OpeningKind::AwningWindow | OpeningKind::FixedWindow)
-            {
+            if o.sill * k > STEP_OVER || o.kind.is_window() {
                 continue;
             }
             let mut s = o.offset + o.width / 2.0;
@@ -214,33 +212,12 @@ fn box_of(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
 /// Triangles of a node in the coordinates of its mesh, without the leaves of doors that are
 /// shut: a person opens them. Glass stays; which triangles are glass comes with them.
 pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> (Vec<[u32; 3]>, Vec<(u32, u32)>) {
-    let own: Vec<&Door> = doors.iter().filter(|d| d.wall == node.handle && d.shut()).collect();
-    let (mut out, mut glass) = (Vec::with_capacity(mesh.indices.len() / 3), Vec::new());
-    let point = |i: u32| mesh.positions.get(i as usize).map(|p| node.transform.apply(vec(*p)));
-    let parts = mesh.parts.iter().map(|p| (p.name.as_str(), p.start as usize, p.count as usize));
-    for (name, start, count) in parts {
-        let (leaf, from) = (matches!(name, "leaf" | "handle"), out.len() as u32);
-        let Some(list) = mesh.indices.get(start..start.saturating_add(count)) else { continue };
-        for t in list.as_chunks::<3>().0 {
-            let in_leaf = leaf
-                && !own.is_empty()
-                && t.iter().all(|i| {
-                    point(*i).is_some_and(|p| {
-                        own.iter().any(|d| {
-                            let v = p.xy() - d.at.xy();
-                            v.dot(d.along).abs() < d.width / 2.0 + 0.1 && v.dot(d.along.perp()).abs() < d.width + d.thickness
-                        })
-                    })
-                });
-            if !in_leaf {
-                out.push(*t);
-            }
-        }
-        if name == "glass" {
-            glass.push((from, out.len() as u32));
-        }
-    }
-    (out, glass)
+    let shut: Vec<u32> = doors.iter().filter(|d| d.wall == node.handle && d.shut()).map(|d| d.index as u32).collect();
+    let left = mesh.without(|m| shut.contains(&m.of));
+    let at = |i: u32| left.partition_point(|t| t.0 * 3 < i as usize) as u32;
+    let panes = mesh.parts.iter().filter(|p| p.name == "glass").map(|p| (at(p.start), at(p.start.saturating_add(p.count))));
+    let panes = panes.collect();
+    (left.into_iter().map(|t| t.1).collect(), panes)
 }
 
 /// Whether two boxes meet.

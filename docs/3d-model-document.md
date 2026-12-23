@@ -108,6 +108,50 @@ the examples are run by the tests of the program.
 The fields of each are in `model3d.help {"topic": ...}`, and the JSON schema of everything in
 `model3d.help {"topic": "document", "schema": true}`.
 
+### Doors and windows, and how far they are open
+
+`kind` says how one opens. Each kind knows its moving parts, and the model, the plan and whoever
+walks through the house move them the same way.
+
+| `kind` of a door | How it opens |
+|---|---|
+| `door`, `pivotDoor` | A leaf that turns at its edge, or on a pin a bit inside it |
+| `doubleDoor`, `gate` | Two leaves (a narrow gate has one): the first makes room for the second |
+| `swingDoor` | Turns to both sides; `open` below 0 is the other side. Two leaves when it is wide |
+| `slidingDoor`, `wallSlidingDoor` | Slides into the wall, or along its face |
+| `bypassDoor` | Two or three leaves on rails, one before the other: one stretch is open at a time |
+| `foldingDoor`, `accordionDoor` | Pairs of leaves that fold, or a curtain of narrow slats |
+| `glassSlider` | Panes of glass, some of which slide |
+| `garageDoor`, `rollerDoor` | Sections that go under the ceiling, or slats that roll up |
+
+| `kind` of a window | How it opens |
+|---|---|
+| `window` | One sash that turns; two or more in a wide one |
+| `slidingWindow`, `hungWindow` | Panes that slide, sideways or up and down (`panels` 1: only the lower one) |
+| `awningWindow`, `hopperWindow` | The sash leans out at its foot, or in at its head |
+| `tiltTurnWindow` | Turns into the room; `open` below 0 leans it in at its head |
+| `louvreWindow` | Blades of glass that turn together |
+| `fixedWindow` | Does not open |
+
+`hinge` and `swing` say at which end and to which side. `open` is a share from 0 (closed) to 1, and a
+list where the leaves differ, in their order along the wall:
+
+```json
+{
+  "units": "m",
+  "walls": [{ "id": "front", "points": [[0, 0], [9, 0]],
+    "doors": [
+      { "id": "D1", "kind": "doubleDoor", "middle": 1.5, "open": [1, 0.3] },
+      { "id": "D2", "kind": "bypassDoor", "middle": 4 },
+      { "id": "D3", "kind": "swingDoor", "middle": 6.2, "open": -0.5 }],
+    "windows": [{ "id": "W1", "kind": "tiltTurnWindow", "middle": 7.8, "open": -1 }]
+  }]
+}
+```
+
+`model3d.open` opens and closes what is there already, and `model3d.parts` lists what moves in it and
+how: see [3D from an AI](3d-with-ai.md#opening-doors-and-windows).
+
 ### Components, parts and infos
 
 `model3d.help {"topic": "furniture"}` lists the library (about 125 components) with sizes and with the

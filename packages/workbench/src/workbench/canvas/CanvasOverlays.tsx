@@ -27,6 +27,7 @@ export function CanvasOverlays() {
       <LassoOutline />
       <SnapTooltip />
       <TrackingTooltip />
+      <HandTooltip />
       <CyclingBadge />
       <GripMenu />
       <CyclingMenu />
@@ -72,6 +73,25 @@ function TrackingTooltip() {
         distance: track.distance,
         angle: track.angle,
       })}
+    </div>
+  );
+}
+
+/** What a click does with the door, drawer or lamp under the pointer, before it does. */
+function HandTooltip() {
+  const { t } = useI18n();
+  const hand = useCursorState((s) => s.cursor?.hand ?? null);
+  const pointer = useCursorState((s) => s.pointer);
+  if (hand === null || pointer === null) return null;
+  const acts = { open: t("Open"), close: t("Close"), switchOn: t("Switch on"), switchOff: t("Switch off") };
+  return (
+    <div
+      data-testid="hand-hint"
+      className={TIP_CLASS}
+      style={{ left: pointer.x + TIP_OFFSET, top: pointer.y + TIP_OFFSET }}
+    >
+      {acts[hand.act]}
+      <span className="ms-1.5 text-text-faint">{hand.near ? "E" : t("Double click")}</span>
     </div>
   );
 }

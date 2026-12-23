@@ -1,0 +1,218 @@
+//! Opening things behind the facade, natively: in the 3D view, on foot, and together with undo.
+
+use std::sync::Arc;
+
+use bidcad_engine::doc::{Drawing, EntityKind, Shape3d};
+use bidcad_engine::geom::Vec3;
+use bidcad_protocol::{self as p, ExtRequest, Request};
+use serde_json::json;
+
+use crate::Facade;
+use crate::view3d::tests::*;
+
+const EAST: f64 = std::f64::consts::FRAC_PI_2;
+
+/// One wall along x with a door in it, seen from the south.
+fn one(door: serde_json::Value) -> Facade {
+    let (mut f, _) = facade();
+    exec(&mut f, "selectall", json!({}));
+    exec(&mut f, "erase", json!({}));
+    let wall = exec(&mut f, "wall", json!({"points": [[0, 0], [6, 0]], "thickness": 0.2, "height": 2.7}));
+    let mut door = door;
+    door["wall"] = wall["handle"].clone();
+    let id = if door["kind"].as_str().is_some_and(|k| k.contains("indow")) { "window" } else { "door" };
+    exec(&mut f, id, door);
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
+    f.frame(1500.0);
+    f.view3d.turn(0.0, 0.2, false);
+    f.view3d.fit();
+    frames(&mut f, 0.6);
+    f
+}
+
+fn frames(f: &mut Facade, seconds: f64) {
+    let from = f.view3d.clock;
+    for i in 1..=(seconds * 60.0) as usize {
+        f.frame(from + i as f64 * 1000.0 / 60.0);
+    }
+}
+
+fn twice(f: &mut Facade, at: [f64; 2], time: f64, shift: bool) {
+    use p::PointerKind::{Down, Up};
+    for (kind, after) in [(Down, 0.0), (Up, 50.0), (Down, 150.0), (Up, 200.0)] {
+        let mut e = p::PointerEvent { time: time + after, ..event(kind, at, 0) };
+        e.modifiers.shift = shift;
+        send(f, e);
+    }
+}
+
+/// How open the doors and windows are in the drawing.
+fn drawn(d: &Drawing) -> Vec<Vec<f64>> {
+    let of = |s: &Shape3d| match s {
+        Shape3d::Wall { openings, .. } => openings.iter().map(|o| if o.each.is_empty() { vec![o.open] } else { o.each.clone() }).collect(),
+        _ => Vec::new(),
+    };
+    d.model.iter().flat_map(|e| if let EntityKind::Model3d(m) = &e.kind { of(&m.shape) } else { Vec::new() }).collect()
+}
+
+fn hint(f: &mut Facade, at: [f64; 2]) -> Option<p::HandHint> {
+    pointer(f, p::PointerKind::Move, at, -1).cursor.and_then(|c| c.hand)
+}
+
+#[test]
+fn hands3d_a_double_click_opens_the_door_in_the_drawing_and_undo_closes_it() {
+    let mut f = one(json!({"offset": 2.0, "width": 1.0, "height": 2.1}));
+    let door = px(&f, 2.5, 0.0, 1.0);
+    let h = hint(&mut f, door).unwrap();
+    assert_eq!((h.act, h.near), (p::HandAct::Open, false));
+    twice(&mut f, door, 5000.0, false);
+    assert_eq!(drawn(f.session.doc().unwrap()), [[1.0]], "the drawing has it at once");
+    // The view goes there softly.
+    f.frame(f.view3d.clock + 16.0);
+    assert!(f.view3d.hands.now()[0] < 0.05 && f.view3d.hands.moving() && f.wants_frame());
+    let mut last = f.view3d.hands.now()[0];
+    for i in 1..80 {
+        f.frame(f.view3d.clock + 16.0);
+        let now = f.view3d.hands.now()[0];
+        assert!((-1e-9..0.1).contains(&(now - last)), "{i}: {last} {now}");
+        last = now;
+        if !f.view3d.hands.moving() {
+            assert!((20..50).contains(&i), "half a second: {i} frames");
+            break;
+        }
+    }
+    assert_eq!(last, 1.0);
+    // The leaf stands where the drawing has it, and is still the wall's.
+    let leaf = px(&f, 2.5, 0.0, 1.0);
+    assert!(hint(&mut f, leaf).is_none(), "one looks through");
+    exec(&mut f, "undo", json!({}));
+    assert_eq!(drawn(f.session.doc().unwrap()), [[0.0]]);
+    f.frame(f.view3d.clock + 16.0);
+    assert!(f.view3d.hands.now()[0] > 0.9 && f.view3d.hands.moving());
+    frames(&mut f, 1.0);
+    f.after_frame();
+    assert_eq!(f.view3d.hands.now(), [0.0]);
+    assert!(!f.view3d.hands.moving() && !f.wants_frame(), "nothing goes on: {:?}", f.view3d.frame_stats());
+}
+
+#[test]
+fn hands3d_a_leaf_or_with_shift_the_whole_door() {
+    let double = || one(json!({"offset": 2.0, "width": 1.6, "height": 2.1, "kind": "doubleDoor"}));
+    let mut f = double();
+    let (active, passive) = (px(&f, 2.3, 0.0, 1.0), px(&f, 3.3, 0.0, 1.0));
+    twice(&mut f, active, 5000.0, false);
+    assert_eq!(drawn(f.session.doc().unwrap()), [[1.0, 0.0]]);
+    // The passive leaf takes the other with it.
+    let mut g = double();
+    twice(&mut g, passive, 5000.0, false);
+    let all = drawn(g.session.doc().unwrap());
+    assert!(all[0].iter().all(|s| *s > 0.1), "{all:?}");
+    let mut g = double();
+    twice(&mut g, active, 5000.0, true);
+    let all = drawn(g.session.doc().unwrap());
+    assert!(all == [[1.0]] || all == [[1.0, 1.0]], "{all:?}");
+}
+
+#[test]
+fn hands3d_a_fixed_window_does_not_open_and_says_nothing() {
+    let mut f = one(json!({"offset": 2.0, "width": 1.0, "height": 1.2, "sill": 0.9, "kind": "fixedWindow"}));
+    let doc = Arc::clone(&f.session.state().unwrap().doc);
+    let glass = px(&f, 2.3, 0.0, 1.3);
+    assert!(hint(&mut f, glass).is_none());
+    twice(&mut f, glass, 5000.0, false);
+    assert!(Arc::ptr_eq(&doc, &f.session.state().unwrap().doc), "it goes there, as before");
+    assert!(f.view3d.view.camera().moving());
+}
+
+/// In the house of [`house`], on foot before the door of the wall between the rooms.
+fn before_the_door(x: f64) -> Facade {
+    let (mut f, _) = house();
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
+    stand(&mut f, x, 2.5, EAST);
+    f
+}
+
+fn stand(f: &mut Facade, x: f64, y: f64, azimuth: f64) {
+    let c = f.view3d.view.camera_mut();
+    c.set_pose(bidcad_render_gpu::view3d::Pose3d { azimuth, elevation: 0.0, ..c.pose() });
+    c.stand(Vec3::new(x, y, 0.0));
+    frames(f, 0.1);
+}
+
+fn press(f: &mut Facade, kind: p::KeyKind, code: &str) {
+    let k = p::KeyEvent { kind, key: code.into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false, half: None };
+    ok(f, Request::InputKey(k));
+}
+
+#[test]
+fn hands3d_on_foot_a_click_opens_for_the_walk_and_leaves_the_drawing() {
+    let mut f = before_the_door(6.3);
+    let doc = Arc::clone(&f.session.state().unwrap().doc);
+    let door = px(&f, 7.9, 2.5, 1.2);
+    let h = hint(&mut f, door).unwrap();
+    assert_eq!((h.act, h.near), (p::HandAct::Open, true));
+    click(&mut f, door);
+    assert!(!f.view3d.on_a_trip(), "within reach it opens and nobody goes");
+    frames(&mut f, 1.0);
+    assert_eq!(f.view3d.hands.opened(), [1.0]);
+    // It stays open far away, and the drawing knows nothing of it.
+    stand(&mut f, 2.0, 1.0, EAST);
+    frames(&mut f, 1.0);
+    assert_eq!(f.view3d.hands.opened(), [1.0]);
+    assert!(Arc::ptr_eq(&doc, &f.session.state().unwrap().doc));
+    // The key does it as well, for what is in the middle of the view.
+    stand(&mut f, 6.3, 2.5, EAST);
+    pointer(&mut f, p::PointerKind::Leave, [0.0, 0.0], -1);
+    // Through the open door the middle is empty: at the leaf then.
+    let leaf = f.view3d.hands.middle(0).unwrap();
+    let eye = f.view3d.view.camera().eye();
+    let to = leaf - eye;
+    stand(&mut f, eye.x, eye.y, to.x.atan2(to.y));
+    press(&mut f, p::KeyKind::Down, "KeyE");
+    press(&mut f, p::KeyKind::Up, "KeyE");
+    frames(&mut f, 1.0);
+    assert_eq!(f.view3d.hands.opened(), [0.0], "closed again");
+    assert!((f.view3d.view.camera().pose().azimuth - to.x.atan2(to.y)).abs() < 1e-6, "and nobody turned");
+    // The walk ends: all as drawn.
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
+    assert!(f.view3d.hands.now().iter().all(|s| *s == 0.0) && !f.view3d.hands.moving());
+}
+
+#[test]
+fn hands3d_a_leaf_stops_at_a_person_and_a_person_at_a_leaf() {
+    let mut f = before_the_door(6.3);
+    let door = px(&f, 7.9, 2.5, 1.2);
+    click(&mut f, door);
+    frames(&mut f, 1.0);
+    // Whoever stands where the leaf comes back is not hit: it waits, and needs no frames for it.
+    let open = f.view3d.hands.middle(0).unwrap();
+    let side = if open.x > 8.0 { 1.0 } else { -1.0 };
+    let between = Vec3::new(8.0 + side * 0.45, 2.5, 0.0);
+    stand(&mut f, between.x, between.y, (open.x - between.x).atan2(open.y - between.y));
+    press(&mut f, p::KeyKind::Down, "KeyE");
+    press(&mut f, p::KeyKind::Up, "KeyE");
+    frames(&mut f, 1.5);
+    let now = f.view3d.hands.opened()[0];
+    assert!((0.1..0.99).contains(&now) && !f.view3d.hands.moving(), "{now}");
+    assert!(f.view3d.hands.push(between).is_none(), "it does not touch");
+    // They go away, and it goes on.
+    stand(&mut f, 4.0, 1.0, EAST);
+    frames(&mut f, 1.0);
+    assert_eq!(f.view3d.hands.opened(), [0.0]);
+    // Open again, nobody walks through the leaf.
+    stand(&mut f, 6.3, 2.5, EAST);
+    let door = px(&f, 7.9, 2.5, 1.2);
+    click(&mut f, door);
+    frames(&mut f, 1.0);
+    let leaf = f.view3d.hands.middle(0).unwrap();
+    let (along, from) = ((leaf.y - 2.5).signum(), Vec3::new(leaf.x, 2.5, 0.0));
+    stand(&mut f, from.x, from.y, if along > 0.0 { 0.0 } else { std::f64::consts::PI });
+    press(&mut f, p::KeyKind::Down, "KeyW");
+    let clock = f.view3d.clock;
+    for i in 1..180 {
+        f.frame(clock + f64::from(i) * 1000.0 / 60.0);
+        let feet = f.view3d.view.camera().eye().xy().to3(0.0);
+        assert!(f.view3d.hands.push(feet).is_none_or(|by| by.len() < 0.05), "{i}: {feet:?}");
+    }
+    press(&mut f, p::KeyKind::Up, "KeyW");
+}

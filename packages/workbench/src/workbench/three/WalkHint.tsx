@@ -13,15 +13,17 @@ export function WalkHint() {
   const off = useStore(store, (s) => s.walkHintOff);
   if (off) return null;
   const finger = touches();
-  const lines: readonly [Gesture, string][] = finger
+  const lines: readonly [Gesture | null, string][] = finger
     ? [
         ["step", t("Tap the floor to go there")],
         ["look", t("Drag to look around")],
+        [null, t("Tap doors to open and close them")],
       ]
     : [
         ["step", t("Click the floor to go there")],
         ["look", t("Drag to look around")],
         ["keys", t("Or walk with these keys")],
+        [null, t("Click doors, or press E, to open and close them")],
       ];
   return (
     <section
@@ -30,9 +32,9 @@ export function WalkHint() {
       className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 self-start rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg"
     >
       {lines.map(([gesture, text]) => (
-        <span key={gesture} className="flex items-center gap-1.5">
-          <MoveDrawing gesture={gesture} finger={finger} />
-          <span className="max-w-24">{text}</span>
+        <span key={text} className="flex items-center gap-1.5">
+          {gesture === null ? null : <MoveDrawing gesture={gesture} finger={finger} />}
+          <span className="max-w-28">{text}</span>
         </span>
       ))}
       <Button variant="primary" onClick={() => store.setState({ walkHintOff: true })}>

@@ -31,6 +31,19 @@ pub(crate) fn turn_x(angle: f64, o: Vec3) -> Mat4 {
     translate(o).mul(&basis(X, Vec3::new(0.0, c, s), Vec3::new(0.0, -s, c), Vec3::ZERO)).mul(&translate(-o))
 }
 
+/// Around the line through `o` along `axis`, counter-clockwise seen from its tip.
+pub(crate) fn turn_about(angle: f64, axis: Vec3, o: Vec3) -> Mat4 {
+    if axis == Z {
+        return turn_z(angle, o);
+    }
+    if axis == X {
+        return turn_x(angle, o);
+    }
+    let (a, (s, c)) = (unit(axis), angle.sin_cos());
+    let turned = |v: Vec3| v * c + a.cross(v) * s + a * (a.dot(v) * (1.0 - c));
+    translate(o).mul(&basis(turned(X), turned(Y), turned(Z), Vec3::ZERO)).mul(&translate(-o))
+}
+
 /// Images of the three axes.
 pub(crate) fn columns(m: &Mat4) -> [Vec3; 3] {
     let [a, b, c, _] = m.m;

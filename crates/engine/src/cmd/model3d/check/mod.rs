@@ -164,8 +164,9 @@ pub fn opening_name(o: &Opening3d) -> &'static str {
     use bidcad_doc::OpeningKind as K;
     match o.kind {
         K::Hole => "opening",
-        K::Door | K::DoubleDoor | K::SlidingDoor | K::GlassSlider | K::GarageDoor => "door",
-        K::Window | K::SlidingWindow | K::AwningWindow | K::FixedWindow => "window",
+        K::Gate => "gate",
+        k if k.is_window() => "window",
+        _ => "door",
     }
 }
 
@@ -194,8 +195,10 @@ fn openings(path: &str, w: &WallPath, height: f64, list: &[Opening3d]) -> Check 
         if o.sill + o.height > height + tol {
             return fail(at("height"), format!("The {what} is taller than the wall: its sill plus its height must be at most {height:.4}."));
         }
-        if !(o.open.is_finite() && (0.0..=1.0).contains(&o.open)) {
-            return fail(at("open"), "How open it is goes from 0 (closed) to 1 (fully open).");
+        let least = o.kind.least_open();
+        if o.each.len() > 40 || !o.each.iter().chain([&o.open]).all(|v| (least..=1.0).contains(v)) {
+            let other = if least < 0.0 { ", or down to -1 the other way" } else { "" };
+            return fail(at("open"), format!("How open it is goes from 0 (closed) to 1 (fully open){other}."));
         }
         if o.panels > 100 {
             return fail(at("panels"), "Use at most 100 panels.");

@@ -819,6 +819,7 @@ fn view3d_hostile_scenes_are_harmless() {
             MeshPart { start: u32::MAX, count: 3, ..MeshPart::default() },
         ],
         edges: vec![[[nan; 3], [0.0; 3]], [[0.0; 3], [1.0; 3]]].into(),
+        ..SceneMesh::default()
     };
     let nodes = vec![
         node(0, 1, "a", Category3d::Wall, Mat4::IDENTITY),

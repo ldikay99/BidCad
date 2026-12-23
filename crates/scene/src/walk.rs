@@ -1,5 +1,5 @@
 //! Walking through a model by hand: where one can stand, what stops a step, ways round furniture
-//! and through doors, and door leaves that move.
+//! and through doors.
 //!
 //! [`Survey`] looks at a scene bit by bit and gives [`Floors`]; nothing here changes a drawing.
 
@@ -14,7 +14,7 @@ use crate::Scene;
 use crate::tour::nav::{self, Nav};
 use crate::tour::{Door, Room, Solids};
 
-pub use leaf::{Leaf, Split, leaves, split};
+pub use leaf::OPEN;
 
 /// Rooms and streets are looked at up to this far around somebody in a large model, metres.
 const AROUND: f64 = 32.0;
@@ -51,10 +51,10 @@ pub fn ways_in(doors: &[Door], rooms: &[Room]) -> Vec<WayIn> {
             _ => continue,
         };
         let kind = match d.kind {
-            OpeningKind::Door | OpeningKind::DoubleDoor => 0.0,
+            OpeningKind::Door | OpeningKind::DoubleDoor | OpeningKind::PivotDoor | OpeningKind::SwingDoor => 0.0,
             OpeningKind::Hole => 40.0,
-            OpeningKind::SlidingDoor => 60.0,
-            OpeningKind::GlassSlider => 80.0,
+            OpeningKind::SlidingDoor | OpeningKind::WallSlidingDoor => 60.0,
+            OpeningKind::GlassSlider | OpeningKind::FoldingDoor => 80.0,
             _ => 200.0,
         };
         let name = room.name.to_lowercase();
@@ -77,13 +77,14 @@ pub struct Survey {
 
 impl Survey {
     /// Around `at` in a large model, everywhere in others. `None` when there is nothing to stand on.
-    pub fn new(d: &Drawing, scene: Arc<Scene>, leaves: Arc<Vec<Leaf>>, at: Vec2) -> Option<Survey> {
+    pub fn new(d: &Drawing, scene: Arc<Scene>, at: Vec2) -> Option<Survey> {
         let (lo, hi) = scene.bounds?;
         let size = (hi - lo).xy();
         let whole = size.x.max(size.y) <= WHOLE;
         let r = Vec2::new(AROUND, AROUND);
         let solids = Solids::outline(d, &scene);
-        let solid: nav::Solid<'static> = Box::new(move |n, m| leaf::without(n, m, &leaves));
+        let open = leaf::passable(&solids.doors);
+        let solid: nav::Solid<'static> = Box::new(move |n, m| leaf::without(n, m, &open));
         let inner = nav::Survey::new(&scene, &solids, if whole { None } else { Some((at - r, at + r)) }, solid)?.enough(FREE);
         Some(Survey { scene, inner, whole })
     }

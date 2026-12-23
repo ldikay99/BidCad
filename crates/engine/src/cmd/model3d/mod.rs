@@ -25,6 +25,7 @@ mod material_layers;
 mod materials;
 mod measure;
 mod openings;
+mod opens;
 mod place;
 pub(crate) mod plan;
 pub(crate) mod profiles;
@@ -64,6 +65,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(building::specs());
     v.extend(fronts::specs());
     v.extend(openings::specs());
+    v.extend(opens::specs());
     v.extend(services::specs());
     v.extend(lights::specs());
     v.extend(materials::specs());

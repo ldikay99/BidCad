@@ -12,7 +12,6 @@ use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
 use bidcad_render_gpu::view3d::{EYE_HEIGHT, Pose3d, Ray, WALK_SPEED, WalkInput};
 use bidcad_scene::walk::{self, Floors, Survey};
 
-use super::doors::Doors;
 use super::plan::{Storey, storey_at, storeys};
 use crate::view3d::{Host3d, finite3, keys};
 
@@ -30,6 +29,8 @@ const LONG: (f64, f64) = (7.0, 6.0);
 /// The head follows the way this far ahead, metres, and turns at most so fast, radians a second.
 const AHEAD: f64 = 1.2;
 const HEAD: f64 = 2.0;
+/// Nobody waits longer for a leaf that is in the way, seconds.
+const PATIENCE: f64 = 2.0;
 
 /// On the way one looks down a little, radians: the floor to click next stays in the picture.
 const REST: f64 = 0.12;
@@ -45,6 +46,8 @@ struct Trip {
     look: Option<(f64, f64)>,
     /// The person looks around: the head is theirs.
     own: bool,
+    /// Seconds spent before something in the way.
+    waited: f64,
 }
 
 impl Trip {
@@ -58,7 +61,7 @@ impl Trip {
                 Some(far)
             })
             .collect();
-        Trip { line, run, at: 0.0, speed: 0.0, look, own: false }
+        Trip { line, run, at: 0.0, speed: 0.0, look, own: false, waited: 0.0 }
     }
 
     fn length(&self) -> f64 {
@@ -89,7 +92,6 @@ pub(crate) struct Walk {
     /// A click from before it was known where one can walk, the view it was made in, and whether
     /// it was a double one.
     wish: Option<([f64; 2], Pose3d, bool)>,
-    pub(super) doors: Doors,
     pub(super) storeys: Vec<Storey>,
     feet: Option<Vec3>,
     /// Where the last step went and how fast, metres a second.
@@ -108,7 +110,6 @@ impl Default for Walk {
             survey: None,
             trip: None,
             wish: None,
-            doors: Doors::default(),
             storeys: Vec::new(),
             feet: None,
             going: (Vec3::ZERO, 0.0),
@@ -136,7 +137,7 @@ fn refused(m: &str) -> ErrorInfo {
 impl Host3d {
     /// Nobody walks any more: doors close, and what was found out about the floor is forgotten.
     pub(crate) fn end_walk(&mut self) {
-        self.walk.doors.take_down(&mut self.view);
+        self.hands.end_walk(&mut self.view);
         self.walk = Walk { fly: self.walk.fly, pace: self.walk.pace, eyes: self.walk.eyes, ..Walk::default() };
     }
 
@@ -147,17 +148,14 @@ impl Host3d {
         }
         let begun = crate::render::now();
         let eye = self.view.camera().eye();
-        if !self.walk.doors.of(self.view.scene()) {
-            let Some(d) = self.document() else { return };
-            let base = Arc::clone(self.view.scene());
-            let list = walk::doors(d);
-            let leaves = Arc::new(walk::leaves(d, &list));
-            let survey = Survey::new(d, Arc::clone(&base), Arc::clone(&leaves), eye.xy());
-            let floors = storeys(d, self.metres);
+        self.hands.follow(&mut self.view);
+        if !self.hands.walked() {
+            let Some((d, base)) = self.document().zip(self.hands.base()) else { return };
+            let survey = Survey::new(d, Arc::clone(base), eye.xy());
+            let (floors, doors) = (storeys(d, self.metres), walk::doors(d));
             let w = &mut self.walk;
             (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, None, None);
-            w.doors = Doors::new(list, leaves, base);
-            w.doors.start(eye.xy());
+            self.hands.walk(doors, eye.xy());
         }
         // Soon at the end of what is known of a large model.
         if self.walk.survey.is_none() && self.walk.floors.as_ref().is_some_and(|f| f.ends_near(eye)) {
@@ -175,7 +173,7 @@ impl Host3d {
                 } else {
                     w.survey = Some(s);
                 }
-            } else if !w.doors.hang(&mut self.view) {
+            } else if !self.hands.hang(&mut self.view) {
                 return;
             }
             if crate::render::now() - begun >= ms {
@@ -194,10 +192,10 @@ impl Host3d {
     }
 
     fn survey_around(&mut self, at: Vec3) {
-        let Some((d, base)) = self.document().zip(self.walk.doors.base()) else { return };
-        let survey = Survey::new(d, Arc::clone(base), Arc::clone(&self.walk.doors.leaves), at.xy());
+        let Some((d, base)) = self.document().zip(self.hands.base()) else { return };
+        let survey = Survey::new(d, Arc::clone(base), at.xy());
         self.walk.survey = survey;
-        self.walk.doors.start(at.xy());
+        self.hands.come_near(at.xy());
     }
 
     /// All that is needed to answer a request about places.
@@ -206,7 +204,7 @@ impl Host3d {
     }
 
     pub(crate) fn preparing_walk(&self) -> bool {
-        self.walking && !self.making.building() && (self.walk.survey.is_some() || self.walk.doors.working() || !self.walk.doors.of(self.view.scene()))
+        self.walking && !self.making.building() && (self.walk.survey.is_some() || self.hands.working() || !self.hands.walked())
     }
 
     /// The point of the floor somebody stands on, when it is one to walk on.
@@ -229,13 +227,10 @@ impl Host3d {
         self.walking && (self.held != 0 || self.walk.stick != [0.0; 2] || self.walk.gaze != [0.0; 2] || self.walk.trip.is_some() || self.settling())
     }
 
-    pub(crate) fn doors_move(&self) -> bool {
-        self.walking && self.walk.doors.moving()
-    }
-
-    /// A copy of the scene shown gets the doors as they stand open.
-    pub(crate) fn pose_doors(&self, scene: &mut bidcad_scene::Scene) {
-        self.walk.doors.pose(&self.view, scene);
+    /// Open or close something within reach, for as long as one walks.
+    pub(crate) fn take_in_hand(&mut self, u: crate::hands3d::Under, all: bool) {
+        let feet = self.view.camera().eye() - Vec3::Z * self.walk.eyes;
+        self.hands.take(&mut self.view, u, all, feet);
     }
 
     #[cfg(test)]
@@ -294,10 +289,11 @@ impl Host3d {
         self.stride(WalkInput { turn: 0.0, look: 0.0, ..input }, seconds);
     }
 
-    /// Open and close doors for `ms`.
-    pub(crate) fn step_doors(&mut self, ms: f64) {
+    /// What opens and closes goes on for `ms`.
+    pub(crate) fn step_hands(&mut self, ms: f64) {
         let mut ahead: Vec<Vec3> = Vec::new();
-        if !self.walk.fly
+        if self.walking
+            && !self.walk.fly
             && let Some(feet) = self.feet()
         {
             ahead.push(feet);
@@ -311,7 +307,7 @@ impl Host3d {
                 None => {}
             }
         }
-        self.walk.doors.step(&mut self.view, ms / 1000.0, &ahead);
+        self.hands.step(&mut self.view, ms / 1000.0, &ahead, self.walk.trip.is_some());
     }
 
     /// Walk for `seconds`.
@@ -336,7 +332,14 @@ impl Host3d {
             return self.put_eye(eye + step);
         }
         if let (Some(feet), Some(f)) = (self.feet(), &self.walk.floors) {
-            let next = f.slide(feet, step.xy());
+            let mut next = f.slide(feet, step.xy());
+            // Along a leaf that stands open; whoever is in one gets out of it.
+            if self.hands.push(feet).is_none()
+                && let Some(by) = self.hands.push(next)
+            {
+                next = f.slide(next, by);
+                next = if self.hands.push(next).is_some_and(|by| by.len() > 0.01) { feet } else { next };
+            }
             return self.stand_at(next, seconds);
         }
         // Not known yet, or somewhere nobody can stand: out of there one gets anyway.
@@ -356,7 +359,17 @@ impl Host3d {
         let left = all - t.at;
         // Softly off, and softly to a stop.
         t.speed = (t.speed + top / 0.35 * seconds).min(top).min((2.0 * top / 0.45 * left).sqrt() + 0.04);
-        t.at = (t.at + t.speed * seconds).min(all);
+        let on = (t.at + t.speed * seconds).min(all);
+        // A door that opens on the way, or a leaf that somebody left open across it.
+        let soon = (t.point(t.at), t.point(on + 0.35), t.point(on));
+        let closed = matches!(soon, (Some(a), Some(b), Some(c)) if self.hands.waits_for(a, b) || (self.hands.push(c).is_some() && self.hands.push(a).is_none()));
+        if closed && t.waited < PATIENCE {
+            t.waited += seconds;
+            t.speed = 0.0;
+        } else {
+            t.waited = if closed { t.waited } else { 0.0 };
+            t.at = on;
+        }
         let here = t.point(t.at).unwrap_or_default();
         self.stand_at(here, seconds);
         let left = all - t.at;

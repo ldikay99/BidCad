@@ -183,6 +183,7 @@ pub(super) fn wall(p: &Path, walls: &[Wall], up: Upright, floors: &dyn Fn(&OnPat
             hinge_end,
             swing_right,
             open: if swings { options.door_open } else { 0.0 },
+            each: Vec::new(),
             panels: 0,
             mark: x.mark.clone(),
         });

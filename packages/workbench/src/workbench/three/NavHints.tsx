@@ -56,13 +56,13 @@ function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
     ? [
         ["turn", t("One finger"), t("turns the model")],
         ["slide", t("Two fingers"), t("slide it, apart or together zoom")],
-        [null, t("Tap twice"), t("goes to what you tap")],
+        [null, t("Tap twice"), t("goes there, or opens it")],
       ]
     : [
         ["turn", t("Drag"), t("turns the model")],
         ["slide", t("Right drag"), t("slides it")],
         ["zoom", t("Wheel or pinch"), t("zooms to the pointer")],
-        [null, t("Double click"), t("goes to what you click")],
+        [null, t("Double click"), t("goes there, or opens it")],
         [null, t("Home"), t("shows everything")],
       ];
   return (

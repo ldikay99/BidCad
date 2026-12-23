@@ -171,6 +171,49 @@ pub enum OpeningKind {
     SlidingWindow,
     AwningWindow,
     FixedWindow,
+    /// Swings to both sides; two leaves when it is wide, or with `panels` 2.
+    SwingDoor,
+    /// Slides along the face of the wall, on a rail over it.
+    WallSlidingDoor,
+    /// Two or three leaves that slide past each other: one part of the opening is free at a time.
+    BypassDoor,
+    /// Pairs of leaves that fold against the jambs.
+    FoldingDoor,
+    /// Many narrow leaves, folded like a bellows.
+    AccordionDoor,
+    /// Turns about a line inside the opening.
+    PivotDoor,
+    /// Slats that roll up over the opening.
+    RollerDoor,
+    /// Bars in a frame, as in a fence.
+    Gate,
+    /// A sash that turns like a door or leans inward from its lower edge.
+    TiltTurnWindow,
+    /// Hinged at its lower edge.
+    HopperWindow,
+    /// Two sashes, one over the other, that slide up and down; with `panels` 1 only the lower one.
+    HungWindow,
+    /// Blades of glass that turn together.
+    LouvreWindow,
+}
+
+impl OpeningKind {
+    pub fn is_window(self) -> bool {
+        use OpeningKind as K;
+        matches!(
+            self,
+            K::Window | K::SlidingWindow | K::AwningWindow | K::FixedWindow | K::TiltTurnWindow | K::HopperWindow | K::HungWindow | K::LouvreWindow
+        )
+    }
+
+    pub fn is_door(self) -> bool {
+        self != OpeningKind::Hole && !self.is_window()
+    }
+
+    /// The least [`Opening3d::open`]: -1 where it also opens the other way.
+    pub fn least_open(self) -> f64 {
+        if matches!(self, OpeningKind::SwingDoor | OpeningKind::TiltTurnWindow) { -1.0 } else { 0.0 }
+    }
 }
 
 /// A door, window or hole of a wall.
@@ -187,8 +230,12 @@ pub struct Opening3d {
     pub hinge_end: bool,
     /// Opens to the right of the path instead of its left.
     pub swing_right: bool,
-    /// How open it is drawn, 0 closed to 1 fully open.
+    /// How open it is drawn, 0 closed to 1 fully open. Below 0 (to -1) a door that swings both ways
+    /// opens to the other side, and a tilt and turn window leans.
     pub open: f64,
+    /// How open each moving part is, in their order along the wall, where they differ from `open`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub each: Vec<f64>,
     /// Panes or leaves; 0 chooses by width.
     pub panels: u32,
     pub mark: String,
@@ -205,6 +252,7 @@ impl Default for Opening3d {
             hinge_end: false,
             swing_right: false,
             open: 0.0,
+            each: Vec::new(),
             panels: 0,
             mark: String::new(),
         }

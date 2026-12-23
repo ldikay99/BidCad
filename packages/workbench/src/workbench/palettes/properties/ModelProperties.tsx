@@ -9,7 +9,9 @@ import { componentOption } from "../../three/componentOptions.ts";
 import { CATEGORIES, categoryName, categoryNames } from "../../three/labels.ts";
 import { metres, units } from "../../three/lengths.ts";
 import { materialNames } from "../../three/materialNames.ts";
+import { openingNames } from "../../three/partNames.ts";
 import { type Commit, ReadOnlyField, SelectField, ValueField } from "./fields.tsx";
+import { MovingParts } from "./MovingParts.tsx";
 import { parseNumber } from "./model.ts";
 import type { ModelData, ModelObject } from "./useModelObjects.ts";
 
@@ -212,6 +214,7 @@ export function ModelProperties({ data }: { data: ModelData }) {
         />
       ) : null}
       {one?.shape === "wall" ? <Openings wall={one} mpu={mpu} run={run} /> : null}
+      <MovingParts objects={objects} level={level} run={run} />
     </Group>
   );
 }
@@ -466,18 +469,7 @@ function Openings({ wall, mpu, run }: { wall: ModelObject; mpu: number; run: Run
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2, useGrouping: false });
   const [open, setOpen] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const kinds: Record<string, string> = {
-    hole: t("Opening"),
-    door: t("Door"),
-    doubleDoor: t("Double door"),
-    slidingDoor: t("Sliding door"),
-    glassSlider: t("Glass sliding door"),
-    garageDoor: t("Garage door"),
-    window: t("Window"),
-    slidingWindow: t("Sliding window"),
-    awningWindow: t("Awning window"),
-    fixedWindow: t("Fixed window"),
-  };
+  const kinds = openingNames(t);
   const length = (v: number) => number.format(Math.round(metres(v, mpu) * 100) / 100);
   const edit = async (index: number, fields: { [key: string]: JsonValue }) =>
     run("opening.edit", { wall: wall.handle, index, ...fields });
@@ -490,7 +482,7 @@ function Openings({ wall, mpu, run }: { wall: ModelObject; mpu: number; run: Run
       <ul>
         {wall.openings.map((o, i) => {
           const label = `${kinds[o.kind] ?? o.kind} ${i + 1}`;
-          const isDoor = /door|slider/i.test(o.kind);
+          const isDoor = /door|slider|gate/i.test(o.kind);
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: the engine knows an opening by its index.
             <li key={i} className="border-b border-panel-border/50 py-0.5">

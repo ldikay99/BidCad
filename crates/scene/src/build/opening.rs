@@ -9,15 +9,22 @@ use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use bidcad_doc::OpeningKind;
+use bidcad_doc::{Opening3d, OpeningKind};
 use bidcad_geom::{Vec2, Vec3};
 use bidcad_mesh::TriMesh;
 
 use super::body::{Baked, Body, Finish, Part, Uv, bake, make};
 use super::{Res, mat};
+use crate::moving::{Mover, MoverKind, Step, Tie, Track, Way, chain, settle};
+
+mod doors;
+mod windows;
+
+/// Most shares of one opening that are looked at: no door has so many leaves.
+const MAX_EACH: usize = 40;
 
 /// An opening that fits in its wall.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fill {
     pub kind: OpeningKind,
     pub w: f64,
@@ -26,20 +33,23 @@ pub(crate) struct Fill {
     pub t: f64,
     pub hinge_end: bool,
     pub swing_right: bool,
-    /// 0 to 1.
+    /// 0 to 1, or from -1 on where it also opens the other way.
     pub open: f64,
+    /// The same of every mover that differs.
+    pub each: Vec<f64>,
     pub panels: u32,
 }
 
 /// Joinery ready to be drawn, by its definition: most doors of a house are alike.
 #[derive(Default)]
-pub(crate) struct Store(RefCell<HashMap<[u64; 7], (Arc<Baked>, bool)>>);
+pub(crate) struct Store(RefCell<HashMap<Vec<u64>, (Arc<Baked>, bool)>>);
 
 impl Store {
     pub fn get(&self, f: &Fill) -> Res<Arc<Baked>> {
         let flags = u64::from(f.hinge_end) | u64::from(f.swing_right) << 1;
         let n = [f.w, f.h, f.t, f.open].map(f64::to_bits);
-        let key = [f.kind as u64, n[0], n[1], n[2], n[3], flags, u64::from(f.panels)];
+        let mut key = vec![f.kind as u64, n[0], n[1], n[2], n[3], flags, u64::from(f.panels)];
+        key.extend(f.each.iter().map(|v| v.to_bits()));
         if let Some((b, used)) = self.0.borrow_mut().get_mut(&key) {
             *used = true;
             return Ok(b.clone());
@@ -75,22 +85,144 @@ const MAX_PANELS: u32 = 40;
 const PLAY: f64 = 0.003;
 
 impl Fill {
+    /// `size`: width, height and thickness of the wall, metres.
+    pub fn new(o: &Opening3d, (w, h, t): (f64, f64, f64)) -> Fill {
+        Fill {
+            kind: o.kind,
+            w,
+            h,
+            t,
+            hinge_end: o.hinge_end,
+            swing_right: o.swing_right,
+            open: if o.open.is_finite() { o.open.clamp(o.kind.least_open(), 1.0) } else { 0.0 },
+            each: o.each.iter().take(MAX_EACH).copied().collect(),
+            panels: o.panels,
+        }
+    }
+
     /// How many leaves or panes there are side by side.
     pub fn count(&self) -> u32 {
         let by = |size: f64, least: u32| ((self.w / size).round() as u32).max(least);
         let n = match self.kind {
             OpeningKind::Hole | OpeningKind::SlidingDoor => return 1,
             OpeningKind::Door => return 1,
-            OpeningKind::DoubleDoor => return 2,
+            OpeningKind::DoubleDoor | OpeningKind::HungWindow => return 2,
+            OpeningKind::PivotDoor => return 1,
+            OpeningKind::SwingDoor if self.panels == 0 => return if self.w > 1.3 { 2 } else { 1 },
+            OpeningKind::SwingDoor | OpeningKind::WallSlidingDoor => return if self.panels == 2 { 2 } else { 1 },
+            OpeningKind::Gate if self.panels == 0 => return if self.w > 1.6 { 2 } else { 1 },
+            OpeningKind::Gate => return self.panels.min(2),
+            OpeningKind::BypassDoor if self.panels == 0 => return if self.w > 2.3 { 3 } else { 2 },
+            OpeningKind::BypassDoor => return self.panels.clamp(2, 3),
+            // Leaves fold in pairs.
+            OpeningKind::FoldingDoor | OpeningKind::AccordionDoor => {
+                let size = if self.kind == OpeningKind::FoldingDoor { 0.45 } else { 0.13 };
+                let n = if self.panels > 0 { self.panels } else { (self.w / size).round() as u32 };
+                return (n.div_ceil(2) * 2).clamp(2, MAX_PANELS);
+            }
+            OpeningKind::RollerDoor => return ((self.h / 0.095).round() as u32).clamp(2, 60),
+            OpeningKind::LouvreWindow if self.panels == 0 => return ((self.h / 0.11).round() as u32).clamp(2, MAX_PANELS),
             _ if self.panels > 0 => self.panels,
             OpeningKind::GlassSlider => by(1.3, 2),
             OpeningKind::GarageDoor => by(0.65, 1),
             OpeningKind::Window => by(0.75, 1),
             OpeningKind::SlidingWindow => by(1.0, 2),
-            OpeningKind::AwningWindow => by(1.2, 1),
+            OpeningKind::AwningWindow | OpeningKind::HopperWindow => by(1.2, 1),
+            OpeningKind::TiltTurnWindow => by(0.95, 1),
             OpeningKind::FixedWindow => by(1.6, 1),
+            OpeningKind::LouvreWindow => self.panels,
         };
         n.clamp(1, MAX_PANELS)
+    }
+
+    /// What can be opened in it, along the wall from its start.
+    pub fn movers(&self) -> Vec<Mover> {
+        use OpeningKind as K;
+        let n = self.count();
+        let one = |name: &'static str, kind: MoverKind| Mover { name, kind, of: 0, low: self.kind.least_open(), share: 0.0, tie: Tie::Free };
+        let leaf = one("leaf", MoverKind::Leaf);
+        let sash = one("sash", MoverKind::Sash);
+        let turns = |low: f64| Mover { low, tie: Tie::Turns, ..leaf.clone() };
+        let mut out = match self.kind {
+            K::Hole | K::FixedWindow => Vec::new(),
+            K::Door | K::SlidingDoor | K::GarageDoor | K::PivotDoor | K::AccordionDoor => vec![leaf],
+            K::RollerDoor => vec![Mover { kind: MoverKind::Curtain, ..leaf }],
+            K::SwingDoor | K::WallSlidingDoor => vec![leaf; n as usize],
+            K::DoubleDoor | K::Gate if n == 2 => {
+                let mut pair = vec![Mover { name: "active leaf", ..leaf.clone() }, Mover { name: "second leaf", tie: Tie::After(0), ..leaf }];
+                if self.hinge_end {
+                    pair.reverse();
+                    pair.iter_mut().filter(|m| m.tie != Tie::Free).for_each(|m| m.tie = Tie::After(1));
+                }
+                pair
+            }
+            K::DoubleDoor | K::Gate => vec![leaf],
+            K::BypassDoor if n == 3 => vec![turns(0.0), turns(-1.0), turns(0.0)],
+            K::BypassDoor => vec![turns(0.0), turns(0.0)],
+            K::FoldingDoor => vec![leaf; self.packs().len()],
+            K::GlassSlider | K::SlidingWindow => (0..n).filter(|i| self.slides(*i).1).map(|_| one("pane", MoverKind::Sash)).collect(),
+            K::Window | K::TiltTurnWindow | K::AwningWindow | K::HopperWindow => (0..n).filter(|i| !self.fixed(*i)).map(|_| sash.clone()).collect(),
+            K::HungWindow if self.panels == 1 => vec![Mover { name: "lower sash", ..sash }],
+            K::HungWindow => ["lower sash", "upper sash"].map(|name| Mover { name, tie: Tie::Turns, ..sash.clone() }).to_vec(),
+            K::LouvreWindow => vec![one("blades", MoverKind::Sash)],
+        };
+        for (i, m) in out.iter_mut().enumerate() {
+            m.share = self.each.get(i).copied().unwrap_or(self.open);
+        }
+        settle(&mut out);
+        out
+    }
+
+    /// How far a sash that leans in or out does so when it is all open, radians.
+    pub fn lean(&self) -> f64 {
+        match self.kind {
+            // It leans a hand's breadth into the room, however high it is.
+            OpeningKind::TiltTurnWindow => (0.16 / self.h.max(0.05)).min(0.35),
+            OpeningKind::HopperWindow => 0.6,
+            _ => 0.8,
+        }
+    }
+
+    /// Whether the sash `i` of a row has its hinges at its end.
+    pub fn hinge_at_end(&self, i: u32) -> bool {
+        let n = self.count();
+        if n == 1 { self.hinge_end } else { i + 1 == n }
+    }
+
+    /// Whether a pane of a row does not open: the middle ones of a wide window.
+    pub fn fixed(&self, i: u32) -> bool {
+        let n = self.count();
+        let middle = matches!(self.kind, OpeningKind::Window | OpeningKind::TiltTurnWindow) && n > 2 && i > 0 && i + 1 < n;
+        self.kind == OpeningKind::FixedWindow || middle
+    }
+
+    /// Which way a pane of a sliding row goes, and whether it does.
+    pub fn slides(&self, i: u32) -> (f64, bool) {
+        let n = self.count();
+        // An even row opens in its middle, any other at the side without the hinge.
+        let half = n / 2;
+        if n > 2 && n.is_multiple_of(2) {
+            if i < half { (-1.0, (half - 1 - i).is_multiple_of(2)) } else { (1.0, (i - half).is_multiple_of(2)) }
+        } else if self.hinge_end {
+            (1.0, (n - 1 - i) % 2 == 1)
+        } else {
+            (-1.0, i % 2 == 1)
+        }
+    }
+
+    /// Where a pane of a sliding row starts when it is closed, and how wide each is. Neighbours lap
+    /// by `lap`, but for the two in the middle of an even row: they meet, on the same track.
+    pub fn pane(&self, i: u32, wide: f64, lap: f64) -> (f64, f64) {
+        let n = self.count();
+        let meets = n > 2 && n.is_multiple_of(2);
+        let each = (wide + lap * f64::from(n - if meets { 2 } else { 1 })) / f64::from(n);
+        ((each - lap) * f64::from(i) + if meets && i >= n / 2 { lap } else { 0.0 }, each)
+    }
+
+    /// The leaves of a folding door that fold together, and whether they do so against the end.
+    fn packs(&self) -> Vec<(u32, bool)> {
+        let n = self.count();
+        if n > 2 && n.is_multiple_of(4) { vec![(n / 2, false), (n / 2, true)] } else { vec![(n, self.hinge_end)] }
     }
 
     /// 1 when it opens to the left of the wall, -1 to the right.
@@ -183,7 +315,7 @@ fn frame(b: &mut Body, p: Pane, w: Widths, y: (f64, f64), parts: Boards) {
 }
 
 pub(crate) fn fill(f: &Fill) -> Res<Body> {
-    let mut b = Body::default();
+    let mut b = Body { movers: f.movers(), ..Body::default() };
     if f.w < 0.01 || f.h < 0.01 {
         return Ok(b);
     }
@@ -193,7 +325,19 @@ pub(crate) fn fill(f: &Fill) -> Res<Body> {
         OpeningKind::SlidingDoor => pocket_door(&mut b, f)?,
         OpeningKind::GlassSlider | OpeningKind::SlidingWindow => slider(&mut b, f)?,
         OpeningKind::GarageDoor => garage(&mut b, f)?,
-        OpeningKind::Window | OpeningKind::AwningWindow | OpeningKind::FixedWindow => window(&mut b, f)?,
+        OpeningKind::SwingDoor => doors::both_ways(&mut b, f)?,
+        OpeningKind::WallSlidingDoor => doors::on_the_wall(&mut b, f)?,
+        OpeningKind::BypassDoor => doors::bypass(&mut b, f)?,
+        OpeningKind::FoldingDoor => doors::folding(&mut b, f)?,
+        OpeningKind::AccordionDoor => doors::accordion(&mut b, f)?,
+        OpeningKind::PivotDoor => doors::pivot(&mut b, f)?,
+        OpeningKind::RollerDoor => doors::roller(&mut b, f)?,
+        OpeningKind::Gate => doors::gate(&mut b, f)?,
+        OpeningKind::HungWindow => windows::hung(&mut b, f)?,
+        OpeningKind::LouvreWindow => windows::louvre(&mut b, f)?,
+        OpeningKind::Window | OpeningKind::AwningWindow | OpeningKind::FixedWindow | OpeningKind::TiltTurnWindow | OpeningKind::HopperWindow => {
+            window(&mut b, f)?
+        }
     }
     Ok(b)
 }
@@ -201,13 +345,31 @@ pub(crate) fn fill(f: &Fill) -> Res<Body> {
 /// Lining over the full depth of the wall, a stop for the leaf and a casing on both faces.
 /// Returns the clear opening.
 fn door_frame(b: &mut Body, f: &Fill, stop: Option<(f64, f64)>) -> Pane {
+    slotted_frame(b, f, stop, None)
+}
+
+/// A [`door_frame`] whose jamb at the start or the end of the opening has a slot this deep to both
+/// sides of the middle of the wall, for a leaf that goes through it.
+fn slotted_frame(b: &mut Body, f: &Fill, stop: Option<(f64, f64)>, slot: Option<(bool, f64)>) -> Pane {
     let parts = boards(b, "frame", DOOR_FRAME);
     let j = 0.032f64.min(f.w * 0.1).min(f.h * 0.05);
     let half = f.t / 2.0;
     let hole = Pane { x: (0.0, f.w), z: (0.0, f.h) };
     // A hair proud of the plaster, so the two never lie in one plane.
     let lip = 0.001;
-    frame(b, hole, Widths::door(j), (-half - lip, half + lip), parts);
+    match slot {
+        None => frame(b, hole, Widths::door(j), (-half - lip, half + lip), parts),
+        Some((end, gap)) => {
+            let all = Widths::door(j);
+            let w = if end { Widths { end: 0.0, ..all } } else { Widths { start: 0.0, ..all } };
+            frame(b, hole, w, (-half - lip, half + lip), parts);
+            let jamb = Pane { x: if end { (f.w - j, f.w) } else { (0.0, j) }, z: (0.0, f.h - j) };
+            if gap < half {
+                b.add(jamb.block((-half - lip, -gap)), parts.up);
+                b.add(jamb.block((gap, half + lip)), parts.up);
+            }
+        }
+    }
     let c = 0.06f64.min(f.w * 0.15);
     let casing = Pane { x: (-c + j * 0.7, f.w + c - j * 0.7), z: (0.0, f.h + c - j * 0.7) };
     for s in [-1.0, 1.0] {
@@ -272,7 +434,7 @@ fn swing_door(b: &mut Body, f: &Fill) -> Res<()> {
     } else {
         vec![(clear, f.hinge_end)]
     };
-    for (p, hinge_end) in leaves {
+    for (i, (p, hinge_end)) in leaves.into_iter().enumerate() {
         let leaf = Pane { x: (p.x.0 + PLAY, p.x.1 - PLAY), z: (p.z.0 + 0.006, p.z.1 - PLAY) };
         if leaf.width() < 0.02 || leaf.height() < 0.05 {
             continue;
@@ -294,19 +456,21 @@ fn swing_door(b: &mut Body, f: &Fill) -> Res<()> {
                 one.add(make::rod(at(z - 0.045), at(z + 0.045), 0.007, 10), part);
             }
         }
-        let turn = f.open * FRAC_PI_2 * out * if hinge_end { -1.0 } else { 1.0 };
-        one.transform(&mat::turn_z(turn, pin))?;
-        b.append(one)?;
+        let to = FRAC_PI_2 * out * if hinge_end { -1.0 } else { 1.0 };
+        b.hang(one, vec![Step::new(i as u32, Way::Turn { pin, axis: mat::Z, from: 0.0, to })])?;
     }
     Ok(())
 }
 
 /// A leaf that slides into the wall.
 fn pocket_door(b: &mut Body, f: &Fill) -> Res<()> {
-    let clear = door_frame(b, f, None);
     let thick = 0.036f64.min(f.t * 0.4);
+    let clear = slotted_frame(b, f, None, Some((f.hinge_end, thick / 2.0 + 0.004)));
     let mut leaf = Body::default();
-    let p = Pane { x: (clear.x.0 - 0.002, clear.x.1 + 0.002), z: (0.006, clear.z.1 + 0.002) };
+    // It touches the jamb it closes against, and reaches into the slot of the other one.
+    let tail = 0.002;
+    let x = if f.hinge_end { (clear.x.0, clear.x.1 + tail) } else { (clear.x.0 - tail, clear.x.1) };
+    let p = Pane { x, z: (0.006, clear.z.1) };
     panel_leaf(&mut leaf, p, (-thick / 2.0, thick / 2.0));
     // Flush pulls.
     let away = if f.hinge_end { 1.0 } else { -1.0 };
@@ -317,8 +481,8 @@ fn pocket_door(b: &mut Body, f: &Fill) -> Res<()> {
         let pull = Pane { x: (x - 0.018, x + 0.018), z: (0.92, 1.08) };
         leaf.add(pull.block((-thick / 2.0 - 0.002, thick / 2.0 + 0.002)), part);
     }
-    leaf.transform(&mat::translate(Vec3::new(away * f.open * (clear.width() - 0.03).max(0.0), 0.0, 0.0)))?;
-    b.append(leaf)
+    let by = Vec3::new(away * (clear.width() - 0.03).max(0.0), 0.0, 0.0);
+    b.hang(leaf, vec![Step::new(0, Way::Slide { by })])
 }
 
 /// A framed pane of glass. Returns the inner edge of the frame.
@@ -366,15 +530,14 @@ fn window(b: &mut Body, f: &Fill) -> Res<()> {
         return Ok(());
     }
     let each = (clear.width() - j * f64::from(n - 1)) / f64::from(n);
+    let mut mover = 0;
     for i in 0..n {
         let x = clear.x.0 + (each + j) * f64::from(i);
         let p = Pane { x: (x, x + each), ..clear };
         if i > 0 {
             b.add(Pane { x: (x - j, x), ..clear }.block(y), parts.up);
         }
-        // Middle panes of a wide window are fixed.
-        let fixed = f.kind == OpeningKind::FixedWindow || (f.kind == OpeningKind::Window && n > 2 && i > 0 && i + 1 < n);
-        if fixed {
+        if f.fixed(i) {
             glass(b, p, 0.0);
             continue;
         }
@@ -385,24 +548,39 @@ fn window(b: &mut Body, f: &Fill) -> Res<()> {
         let ys = (face - out * s, face);
         let mut one = Body::default();
         let i_ = sash(&mut one, p, 0.055, (ys.0.min(ys.1), ys.0.max(ys.1)), WINDOW_FRAME);
-        let hinge_end = if n == 1 { f.hinge_end } else { i > 0 };
+        let hinge_end = f.hinge_at_end(i);
         let handle = one.part(Part::new("handle", HANDLE));
-        let turn = if f.kind == OpeningKind::AwningWindow {
+        let low = Vec3::new(0.0, face, p.z.0);
+        let lean = |to: f64| Way::Turn { pin: low, axis: mat::X, from: 0.0, to: -out * to };
+        let steps = if f.kind == OpeningKind::HopperWindow {
+            if p.height() > 0.3 {
+                let x = p.x.0.midpoint(p.x.1);
+                lever(&mut one, handle, Vec3::new(x, face, p.z.1.midpoint(i_.z.1)), out, mat::X);
+            }
+            vec![Step::new(mover, lean(f.lean()))]
+        } else if f.kind == OpeningKind::AwningWindow {
             if p.height() > 0.3 {
                 let x = p.x.0.midpoint(p.x.1);
                 lever(&mut one, handle, Vec3::new(x, face, p.z.0.midpoint(i_.z.0)), out, mat::X);
             }
-            mat::turn_x(out * f.open * 0.8, Vec3::new(0.0, face, p.z.1))
+            let pin = Vec3::new(0.0, face, p.z.1);
+            vec![Step::new(mover, Way::Turn { pin, axis: mat::X, from: 0.0, to: out * f.lean() })]
         } else {
             if p.height() > 0.3 {
                 let x = if hinge_end { p.x.0.midpoint(i_.x.0) } else { p.x.1.midpoint(i_.x.1) };
                 lever(&mut one, handle, Vec3::new(x, face, p.z.0 + p.height() * 0.45), out, -mat::Z);
             }
             let pin = Vec3::new(if hinge_end { p.x.1 } else { p.x.0 }, face, 0.0);
-            mat::turn_z(f.open * FRAC_PI_2 * out * if hinge_end { -1.0 } else { 1.0 }, pin)
+            let to = FRAC_PI_2 * out * if hinge_end { -1.0 } else { 1.0 };
+            let turn = Step::new(mover, Way::Turn { pin, axis: mat::Z, from: 0.0, to });
+            if f.kind == OpeningKind::TiltTurnWindow {
+                vec![Step { span: [0.0, -1.0], ..Step::new(mover, lean(f.lean())) }, turn]
+            } else {
+                vec![turn]
+            }
         };
-        one.transform(&turn)?;
-        b.append(one)?;
+        b.hang(one, steps)?;
+        mover += 1;
     }
     Ok(())
 }
@@ -429,40 +607,42 @@ fn slider(b: &mut Body, f: &Fill) -> Res<()> {
     let clear = hole.inside(w);
     let n = f.count();
     let stile = if door { 0.06f64 } else { 0.045 }.min(clear.width() / f64::from(n) * 0.2);
-    // Neighbours overlap by one stile.
-    let each = (clear.width() + stile * f64::from(n - 1)) / f64::from(n);
     let track = depth * 0.24;
     let thick = depth * 0.4;
+    let mut mover = 0;
     for i in 0..n {
-        let x = clear.x.0 + (each - stile) * f64::from(i);
-        // An even row opens in its middle, any other at the side without the hinge.
-        let half = n / 2;
-        let (to, moving) = if n > 2 && n.is_multiple_of(2) {
-            if i < half { (-1.0, (half - 1 - i).is_multiple_of(2)) } else { (1.0, (i - half).is_multiple_of(2)) }
-        } else if f.hinge_end {
-            (1.0, (n - 1 - i) % 2 == 1)
-        } else {
-            (-1.0, i % 2 == 1)
-        };
+        // Neighbours overlap by one stile.
+        let (x, each) = f.pane(i, clear.width(), stile);
+        let x = clear.x.0 + x;
+        let (to, moving) = f.slides(i);
         let side = f.out() * if moving { 1.0 } else { -1.0 };
-        let shift = if moving { to * f.open * (each - stile) } else { 0.0 };
-        let p = Pane { x: (x + shift, x + each + shift), z: (clear.z.0 + 0.002, clear.z.1 - 0.002) };
+        // A hair between the two that meet in the middle.
+        let hair = if n > 2 && n.is_multiple_of(2) { 0.001f64.min(each * 0.01) } else { 0.0 };
+        let (a, c) = (if i == n / 2 { hair } else { 0.0 }, if i + 1 == n / 2 { hair } else { 0.0 });
+        let p = Pane { x: (x + a, x + each - c), z: (clear.z.0 + 0.002, clear.z.1 - 0.002) };
         let y = side * track;
-        let i_ = sash(b, p, stile, (y - thick / 2.0, y + thick / 2.0), finish);
+        let mut one = Body::default();
+        let i_ = sash(&mut one, p, stile, (y - thick / 2.0, y + thick / 2.0), finish);
         if moving && door && p.height() > 1.4 {
-            let handle = b.part(Part::new("handle", HANDLE));
+            let handle = one.part(Part::new("handle", HANDLE));
             // On the stile that closes against the frame or the other pane.
             let x = if to < 0.0 { i_.x.1.midpoint(p.x.1) } else { i_.x.0.midpoint(p.x.0) };
             for s in [-1.0, 1.0] {
                 let face = y + s * thick / 2.0;
                 let at = |z: f64, d: f64| Vec3::new(x, face + s * d, p.z.0 + z);
                 if s == side.signum() {
-                    b.add(make::rod(at(0.85, 0.035), at(1.2, 0.035), 0.009, 12), handle);
+                    one.add(make::rod(at(0.85, 0.035), at(1.2, 0.035), 0.009, 12), handle);
                     for z in [0.89, 1.16] {
-                        b.add(make::rod(at(z, 0.0), at(z, 0.035), 0.006, 10), handle);
+                        one.add(make::rod(at(z, 0.0), at(z, 0.035), 0.006, 10), handle);
                     }
                 }
             }
+        }
+        if moving {
+            b.hang(one, vec![Step::new(mover, Way::Slide { by: Vec3::new(to * (each - stile), 0.0, 0.0) })])?;
+            mover += 1;
+        } else {
+            b.append(one)?;
         }
     }
     Ok(())
@@ -475,39 +655,22 @@ fn garage(b: &mut Body, f: &Fill) -> Res<()> {
     let j = 0.03f64.min(f.w * 0.05).min(f.h * 0.05);
     let half = f.t / 2.0;
     frame(b, Pane { x: (0.0, f.w), z: (0.0, f.h) }, Widths::door(j), (-half - 0.001, half + 0.001), parts);
-    let leaf = b.part(Part::new("leaf", GARAGE_LEAF));
-    // The door runs right behind the inner face of the wall and covers the frame.
+    // The door runs right behind the inner face of the wall and covers the frame. Its hinges are on
+    // the side of the room, so that the sections open a gap in the bend and never meet in it.
     let thick = 0.042;
-    let inner = half + 0.004;
+    let inner = half + 0.004 + thick;
     let (x0, x1) = (-0.02, f.w + 0.02);
     let top = f.h + 0.02;
-    let radius = 0.3f64.min(top * 0.4);
-    let track = |s: f64| -> (Vec2, f64) {
-        // Along the track: up, round a quarter circle, and level away from the wall.
-        let quarter = radius * FRAC_PI_2;
-        let rise = top;
-        if s <= rise {
-            (Vec2::new(0.0, s), 0.0)
-        } else if s <= rise + quarter {
-            let a = (s - rise) / radius;
-            (Vec2::new(radius * (1.0 - a.cos()), rise + radius * a.sin()), a)
-        } else {
-            (Vec2::new(radius + s - rise - quarter, rise + radius), FRAC_PI_2)
-        }
-    };
+    let radius = (0.3f64.min(top * 0.4) - thick).max(top * 0.1);
     let rows = ((top / 0.53).round() as u32).clamp(1, 60);
     let each = top / f64::from(rows);
     let columns = f.count();
-    let lift = f.open * (top - 0.1).max(0.0);
-    let bow = |p: Vec2| Vec3::new(0.0, out * (inner + p.x), p.y);
+    let way = Track { y: out * inner, out, top, radius, coil: false, low: 0.0, high: 0.0, lift: (top - 0.1).max(0.0) };
     for r in 0..rows {
-        let (s0, s1) = (lift + each * f64::from(r) + 0.002, lift + each * f64::from(r + 1) - 0.002);
-        let (a, c) = (track(s0).0, track(s1).0);
-        let up = mat::unit(bow(c) - bow(a));
-        let h = (bow(c) - bow(a)).len();
+        let way = Track { low: each * f64::from(r) + 0.002, high: each * f64::from(r + 1) - 0.002, ..way };
+        let (o, up, h) = way.chord(0.0);
         // Away from the outside.
         let back = mat::unit(mat::X.cross(up)) * -out;
-        let o = bow(a);
         let at = |x: f64, y: f64, z: f64| o + mat::X * x + back * y + up * z;
         let slab = |x0: f64, x1: f64, z0: f64, z1: f64, y0: f64, y1: f64, bevel: f64| {
             let ring = |y: f64, d: f64| [at(x0 + d, y, z0 + d), at(x1 - d, y, z0 + d), at(x1 - d, y, z1 - d), at(x0 + d, y, z1 - d)];
@@ -517,23 +680,27 @@ fn garage(b: &mut Body, f: &Fill) -> Res<()> {
             }
             m
         };
-        b.add(slab(x0, x1, 0.0, h, 0.0, thick, 0.004), leaf);
+        let mut one = Body::default();
+        let leaf = one.part(Part::new("leaf", GARAGE_LEAF));
+        one.add(slab(x0, x1, 0.0, h, -thick, 0.0, 0.004), leaf);
         let cell = (x1 - x0) / f64::from(columns);
         for i in 0..columns {
             let (l, m) = (cell * 0.1, h * 0.17);
             let x = x0 + cell * f64::from(i);
             // The raised field faces the outside, in front of the section.
-            b.add(slab(x + l, x + cell - l, m, h - m, -0.008, 0.0, 0.012f64.min(l)), leaf);
+            one.add(slab(x + l, x + cell - l, m, h - m, -thick - 0.008, -thick, 0.012f64.min(l)), leaf);
         }
         if r == 0 && f.w > 0.8 {
-            let handle = b.part(Part::new("handle", HANDLE));
+            let handle = one.part(Part::new("handle", HANDLE));
             let x = f.w / 2.0;
             let z = h * 0.08;
-            b.add(make::rod(at(x - 0.09, -0.03, z), at(x + 0.09, -0.03, z), 0.009, 12), handle);
+            let grip = -thick - 0.03;
+            one.add(make::rod(at(x - 0.09, grip, z), at(x + 0.09, grip, z), 0.009, 12), handle);
             for x in [x - 0.075, x + 0.075] {
-                b.add(make::rod(at(x, 0.0, z), at(x, -0.03, z), 0.007, 10), handle);
+                one.add(make::rod(at(x, -thick, z), at(x, grip, z), 0.007, 10), handle);
             }
         }
+        b.hang(one, vec![Step::new(0, Way::Track(way))])?;
     }
     let rail = b.part(Part::new("track", TRACK));
     let steps: Vec<f64> = (0..=8).map(|i| top + radius * FRAC_PI_2 * f64::from(i) / 8.0).collect();
@@ -544,7 +711,11 @@ fn garage(b: &mut Body, f: &Fill) -> Res<()> {
     for x in [x0 - 0.025, x1 + 0.025] {
         for w in line.windows(2) {
             let (Some(a), Some(c)) = (w.first(), w.get(1)) else { continue };
-            let place = |s: f64| bow(track(s).0 + Vec2::new(thick / 2.0 * track(s).1.cos(), -thick / 2.0 * track(s).1.sin())) + mat::X * x;
+            let place = |s: f64| {
+                let ((p, a), t) = (way.point(s), thick / 2.0);
+                let p = p + Vec2::new(-t * a.cos(), t * a.sin());
+                Vec3::new(x, out * (inner + p.x), p.y)
+            };
             let (a, c) = (place(*a), place(*c));
             let d = mat::unit(c - a);
             let v = mat::unit(d.cross(mat::X));
@@ -556,46 +727,41 @@ fn garage(b: &mut Body, f: &Fill) -> Res<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const KINDS: [OpeningKind; 10] = [
-        OpeningKind::Hole,
-        OpeningKind::Door,
-        OpeningKind::DoubleDoor,
-        OpeningKind::SlidingDoor,
-        OpeningKind::GlassSlider,
-        OpeningKind::GarageDoor,
-        OpeningKind::Window,
-        OpeningKind::SlidingWindow,
-        OpeningKind::AwningWindow,
-        OpeningKind::FixedWindow,
-    ];
-
-    #[test]
-    fn every_solid_is_closed_and_outward_at_any_size() {
-        for kind in KINDS {
-            for (w, h, t) in [(0.9, 2.1, 0.15), (1.8, 1.2, 0.3), (0.02, 0.02, 0.02), (0.3, 0.2, 0.05), (12.0, 6.0, 1.0), (0.05, 4.0, 0.1)] {
-                for (hinge_end, swing_right, open) in [(false, false, 0.0), (true, false, 0.4), (false, true, 1.0), (true, true, 0.7)] {
-                    let f = Fill { kind, w, h, t, hinge_end, swing_right, open, panels: 0 };
-                    let b = fill(&f).unwrap();
-                    for s in &b.solids {
-                        assert!(s.check().is_manifold() && s.volume() > 0.0, "{f:?}: {:?} {}", s.check(), s.volume());
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_closed_door_fits_in_its_opening_and_an_open_one_does_not() {
-        let f = Fill { kind: OpeningKind::Door, w: 0.9, h: 2.1, t: 0.15, hinge_end: false, swing_right: false, open: 0.0, panels: 0 };
-        let (lo, hi) = fill(&f).unwrap().bounds().unwrap();
-        assert!(lo.y > -0.2 && hi.y < 0.2 && lo.z >= 0.0 && hi.z < 2.2, "{lo:?} {hi:?}");
-        let (_, hi) = fill(&Fill { open: 1.0, ..f }).unwrap().bounds().unwrap();
-        assert!(hi.y > 0.8, "{hi:?}");
-        let (lo, _) = fill(&Fill { open: 1.0, swing_right: true, ..f }).unwrap().bounds().unwrap();
-        assert!(lo.y < -0.8);
-    }
+/// A moving part from above, in the coordinates of its opening.
+pub(crate) struct Above {
+    pub mover: u32,
+    pub corners: [Vec2; 4],
+    /// The line it turns about.
+    pub pin: Option<Vec2>,
+    /// Along the wall when closed, from and to.
+    pub closed: [f64; 2],
+    /// In the middle of its depth when closed.
+    pub y: f64,
 }
+
+/// The moving parts from above when the movers have these shares.
+pub(crate) fn from_above(f: &Fill, shares: &[f64]) -> Vec<Above> {
+    let Ok(b) = fill(&Fill { open: 0.0, each: Vec::new(), ..f.clone() }) else { return Vec::new() };
+    let one = |l: &super::body::Loose| {
+        let own = |m: &&TriMesh| {
+            let n = usize::from(m.part.first().copied().unwrap_or(0));
+            l.parts.contains(&n) && b.parts.get(n).is_some_and(|p| p.name != "handle")
+        };
+        let (lo, hi) = b.solids.iter().filter(own).filter_map(TriMesh::bounds).reduce(super::body::join)?;
+        let zero = mat::inverse(&chain(&l.steps, &[]))?;
+        let m = chain(&l.steps, shares).mul(&zero);
+        let at = |x: f64, y: f64| m.apply(Vec3::new(x, y, 0.0)).xy();
+        let pin = l.steps.iter().find_map(|s| if let Way::Turn { pin, .. } = s.way { Some(pin.xy()) } else { None });
+        Some(Above {
+            mover: l.steps.last()?.mover,
+            corners: [at(lo.x, lo.y), at(hi.x, lo.y), at(hi.x, hi.y), at(lo.x, hi.y)],
+            pin,
+            closed: [lo.x, hi.x],
+            y: lo.y.midpoint(hi.y),
+        })
+    };
+    b.loose.iter().filter_map(one).collect()
+}
+
+#[cfg(test)]
+mod tests;

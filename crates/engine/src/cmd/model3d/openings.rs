@@ -11,20 +11,46 @@ use super::{check, count_opt, flag, length, model_param, num_opt, one_of, pick, 
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
-const KINDS: &[&str] =
-    &["hole", "door", "doubleDoor", "slidingDoor", "glassSlider", "garageDoor", "window", "slidingWindow", "awningWindow", "fixedWindow"];
+const KINDS: &[&str] = &[
+    "hole",
+    "door",
+    "doubleDoor",
+    "slidingDoor",
+    "glassSlider",
+    "garageDoor",
+    "swingDoor",
+    "wallSlidingDoor",
+    "bypassDoor",
+    "foldingDoor",
+    "accordionDoor",
+    "pivotDoor",
+    "rollerDoor",
+    "gate",
+    "window",
+    "slidingWindow",
+    "awningWindow",
+    "fixedWindow",
+    "tiltTurnWindow",
+    "hopperWindow",
+    "hungWindow",
+    "louvreWindow",
+];
 
 /// Width, height and sill of a new opening in millimetres and in inches.
 fn usual(kind: OpeningKind) -> [(f64, f64); 3] {
     use OpeningKind as K;
     match kind {
         K::Hole => [(1000.0, 40.0), (2100.0, 84.0), (0.0, 0.0)],
-        K::Door | K::SlidingDoor => [(900.0, 36.0), (2100.0, 80.0), (0.0, 0.0)],
+        K::Door | K::SlidingDoor | K::SwingDoor | K::WallSlidingDoor | K::AccordionDoor => [(900.0, 36.0), (2100.0, 80.0), (0.0, 0.0)],
         K::DoubleDoor => [(1600.0, 60.0), (2100.0, 80.0), (0.0, 0.0)],
+        K::BypassDoor | K::FoldingDoor => [(1800.0, 72.0), (2100.0, 80.0), (0.0, 0.0)],
+        K::PivotDoor => [(1200.0, 48.0), (2300.0, 90.0), (0.0, 0.0)],
+        K::Gate => [(1000.0, 40.0), (1200.0, 48.0), (0.0, 0.0)],
         K::GlassSlider => [(2400.0, 96.0), (2100.0, 80.0), (0.0, 0.0)],
-        K::GarageDoor => [(2700.0, 108.0), (2200.0, 84.0), (0.0, 0.0)],
-        K::Window | K::SlidingWindow | K::FixedWindow => [(1200.0, 48.0), (1200.0, 48.0), (900.0, 36.0)],
-        K::AwningWindow => [(900.0, 36.0), (600.0, 24.0), (1500.0, 60.0)],
+        K::GarageDoor | K::RollerDoor => [(2700.0, 108.0), (2200.0, 84.0), (0.0, 0.0)],
+        K::Window | K::SlidingWindow | K::FixedWindow | K::LouvreWindow => [(1200.0, 48.0), (1200.0, 48.0), (900.0, 36.0)],
+        K::TiltTurnWindow | K::HungWindow => [(900.0, 36.0), (1300.0, 54.0), (900.0, 36.0)],
+        K::AwningWindow | K::HopperWindow => [(900.0, 36.0), (600.0, 24.0), (1500.0, 60.0)],
     }
 }
 
@@ -93,8 +119,18 @@ fn read(cmd: &str, p: &Value, mut o: Opening3d) -> Result<Opening3d> {
     if let Some(v) = num_opt(cmd, p, "sill")? {
         o.sill = v;
     }
-    if let Some(v) = num_opt(cmd, p, "open")? {
-        o.open = v;
+    match p.get("open") {
+        // How open each leaf is, along the wall from its start.
+        Some(Value::Array(l)) => {
+            let each: Option<Vec<f64>> = l.iter().map(|v| v.as_f64().filter(|v| v.is_finite())).collect();
+            o.each = each.filter(|l| l.len() <= 40).ok_or_else(|| bad(cmd, "`open` must be a number, or a list with a number for each leaf"))?;
+            o.open = o.each.iter().copied().fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+        }
+        _ => {
+            if let Some(v) = num_opt(cmd, p, "open")? {
+                (o.open, o.each) = (v, Vec::new());
+            }
+        }
     }
     if let Some(n) = p.get("panels").filter(|v| !v.is_null()) {
         let n = n.as_u64().filter(|n| *n <= 100).ok_or_else(|| bad(cmd, "`panels` must be a whole number from 0 to 100"))?;
@@ -242,6 +278,12 @@ fn which(cmd: &str, s: &Session, p: &Value) -> Result<(Host, usize)> {
     Ok((h, index))
 }
 
+/// The door or window at a point: its wall and its number there.
+pub fn at(cmd: &str, s: &Session, p: &Value) -> Result<(Handle, Model3d, u32)> {
+    let (h, index) = which(cmd, s, p)?;
+    Ok((h.handle, h.model, index as u32))
+}
+
 fn edited(cmd: &str, s: &Session, p: &Value) -> Result<(Host, usize)> {
     let (mut h, index) = which(cmd, s, p)?;
     let Some((w, list, ..)) = h.parts() else { return Err(refused(cmd, "That object is not a wall.")) };
@@ -357,6 +399,14 @@ const DOOR: Guide = guide("door", &[point("at", "Pick the middle of the door on 
                     ("sLiding", "slidingDoor"),
                     ("Glass", "glassSlider"),
                     ("gArage", "garageDoor"),
+                    ("Both ways", "swingDoor"),
+                    ("On the wall", "wallSlidingDoor"),
+                    ("bYpass", "bypassDoor"),
+                    ("Folding", "foldingDoor"),
+                    ("aCcordion", "accordionDoor"),
+                    ("Pivot", "pivotDoor"),
+                    ("Roller", "rollerDoor"),
+                    ("gaTe", "gate"),
                 ],
             },
         ),
@@ -375,7 +425,16 @@ const WINDOW: Guide = guide("window", &[point("at", "Pick the middle of the wind
             Q::Choice {
                 key: "kind",
                 msg: "Which kind of window?",
-                options: &[("Casement", "window"), ("sLiding", "slidingWindow"), ("Awning", "awningWindow"), ("Fixed", "fixedWindow")],
+                options: &[
+                    ("Casement", "window"),
+                    ("sLiding", "slidingWindow"),
+                    ("Awning", "awningWindow"),
+                    ("Fixed", "fixedWindow"),
+                    ("Tilt and turn", "tiltTurnWindow"),
+                    ("hOpper", "hopperWindow"),
+                    ("Hung", "hungWindow"),
+                    ("louVre", "louvreWindow"),
+                ],
             },
         ),
         MARK,
@@ -429,7 +488,7 @@ macro_rules! opening_params {
         concat!(
             "{at: [x, y] (its middle, on or near a wall) | wall: handle, offset (from the start of the wall to its first jamb), kind? (",
             $kinds,
-            "), width?, height?, sill?, hinge? (start|end), swing? (left|right), toward?: [x, y] (the side it opens to), open? (0 to 1), panels?, mark?} → {wall, index, opening}"
+            "), width?, height?, sill?, hinge? (start|end), swing? (left|right), toward?: [x, y] (the side it opens to), open? (0 to 1; below 0 the other way for swingDoor and tiltTurnWindow; a list: one number for each leaf), panels?, mark?} → {wall, index, opening}"
         )
     };
 }
@@ -438,11 +497,11 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("door", "Door", |s, p| put(s, p, "door", OpeningKind::Door))
             .menu(&["3D", "Building", "Door"])
-            .params(opening_params!("door|doubleDoor|slidingDoor|glassSlider|garageDoor"))
+            .params(opening_params!("door|doubleDoor|slidingDoor|glassSlider|garageDoor|swingDoor|wallSlidingDoor|bypassDoor|foldingDoor|accordionDoor|pivotDoor|rollerDoor|gate"))
             .interactive(|_| guide::run(&DOOR)),
         CommandSpec::new("window", "Window", |s, p| put(s, p, "window", OpeningKind::Window))
             .menu(&["3D", "Building", "Window"])
-            .params(opening_params!("window|slidingWindow|awningWindow|fixedWindow"))
+            .params(opening_params!("window|slidingWindow|awningWindow|fixedWindow|tiltTurnWindow|hopperWindow|hungWindow|louvreWindow"))
             .interactive(|_| guide::run(&WINDOW)),
         CommandSpec::new("opening", "Opening", |s, p| put(s, p, "opening", OpeningKind::Hole))
             .menu(&["3D", "Building", "Opening"])

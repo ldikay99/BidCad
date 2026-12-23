@@ -161,8 +161,8 @@ pub fn opening_list(k: OpeningKind) -> &'static str {
     use OpeningKind as K;
     match k {
         K::Hole => "openings",
-        K::Door | K::DoubleDoor | K::SlidingDoor | K::GlassSlider | K::GarageDoor => "doors",
-        K::Window | K::SlidingWindow | K::AwningWindow | K::FixedWindow => "windows",
+        k if k.is_window() => "windows",
+        _ => "doors",
     }
 }
 
@@ -604,6 +604,9 @@ fn opening_entry(o: &bidcad_doc::Opening3d) -> Entry {
     {
         v.insert("id".into(), m);
     }
+    if let Some(each) = v.remove("each") {
+        v.insert("open".into(), each);
+    }
     for (key, idle) in [("open", json!(0.0)), ("panels", json!(0)), ("sill", json!(0.0)), ("hinge", json!("start")), ("swing", json!("left"))] {
         if v.get(key) == Some(&idle) {
             v.remove(key);
@@ -681,6 +684,7 @@ fn signature(m: &Model3d) -> (String, Vec<f64>) {
             for o in list {
                 words += &format!("|{:?}{}{}{}{}", o.kind, o.hinge_end, o.swing_right, o.panels, o.mark);
                 n.extend([o.offset, o.width, o.height, o.sill, o.open]);
+                n.extend(&o.each);
             }
         }
         Shape3d::Slab { thickness, .. } => {

@@ -1017,6 +1017,7 @@ impl<R: Renderer> Facade<R> {
                 cycling: false,
                 point3d: None,
                 hovered: None,
+                hand: None,
             },
         };
         cursor.track = snap.as_ref().and_then(|c| self.track_info(c));

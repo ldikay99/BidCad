@@ -5,6 +5,7 @@ use std::sync::Arc;
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Scene3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 
+use crate::moving::{Mover, Piece};
 pub use crate::tour::SceneTour;
 
 /// A list that meshes have in common: a copy of it takes no room, and one that is changed becomes a list of its own.
@@ -79,24 +80,29 @@ pub struct SceneMesh {
     pub parts: Vec<MeshPart>,
     /// Feature edges (sharp and open) as pairs of points, for edge display and line drawings.
     pub edges: Shared<[[f32; 3]; 2]>,
+    /// What can be opened, closed or switched in it.
+    pub movers: Shared<Mover>,
+    /// What moves with them.
+    pub pieces: Shared<Piece>,
 }
 
 /// Which triangles a mesh has, whatever its materials: see [`SceneMesh::form`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Form {
-    lists: [usize; 5],
+    lists: [usize; 7],
     parts: Vec<(u32, u32)>,
 }
 
 impl SceneMesh {
     /// The same for meshes that differ in nothing but materials and names of parts, because they have their lists
-    /// in common. It holds as long as one of them is there.
+    /// in common, what moves in them included. It holds as long as one of them is there.
     pub fn form(&self) -> Form {
+        // Lists with nothing in them are all the same.
         fn at<T>(list: &Shared<T>) -> usize {
-            Arc::as_ptr(&list.0).cast::<()>() as usize
+            if list.is_empty() { 0 } else { Arc::as_ptr(&list.0).cast::<()>() as usize }
         }
         Form {
-            lists: [at(&self.positions), at(&self.normals), at(&self.uvs), at(&self.indices), at(&self.edges)],
+            lists: [at(&self.positions), at(&self.normals), at(&self.uvs), at(&self.indices), at(&self.edges), at(&self.movers), at(&self.pieces)],
             parts: self.parts.iter().map(|p| (p.start, p.count)).collect(),
         }
     }

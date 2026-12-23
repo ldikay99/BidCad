@@ -235,6 +235,43 @@ that changes: other programs keep the first lens of a tour, the Blender script u
 Cuts, leaning and time curves are in both files; focus and blur are set in Blender, where the picture
 is blurred for real. Pictures and videos made here are sharp from front to back.
 
+## Opening doors and windows
+
+What opens in a model has parts, and each knows how it moves. `model3d.parts` lists them for an
+object, a room, a level or everything; `model3d.open` opens and closes them. Both are for `execute`.
+
+```json
+{ "id": "model3d.parts", "params": { "object": "D1" } }
+```
+
+answers with each part, its `name`, how far it is open (`share`) and how it moves:
+
+```json
+{ "objects": [{ "object": "2F", "name": "Front", "parts": [
+  { "part": 0, "name": "active leaf", "kind": "leaf", "opening": 0, "of": "doubleDoor", "mark": "D1",
+    "share": 0, "least": 0, "next": "open", "moves": [{ "way": "turns", "degrees": 90 }] },
+  { "part": 1, "name": "second leaf", "kind": "leaf", "opening": 0, "of": "doubleDoor", "mark": "D1",
+    "share": 0, "least": 0, "next": "open", "moves": [{ "way": "turns", "degrees": 90 }], "after": 0 }
+] }], "count": 1 }
+```
+
+`after` names the part that has to open first, and `oneAtATime` marks leaves that run on rails before
+each other. Nobody has to think of it: asking for the second leaf moves the first one out of its way.
+
+| `model3d.open` with | Does |
+|---|---|
+| `{"object": "D1"}` | Opens the door with that mark, or closes it when some of it is open |
+| `{"object": "D1", "part": 1, "share": 0.5}` | Half opens one leaf; `"all": true` takes the whole door |
+| `{"object": "D3", "share": -1}` | The other way, for a door that swings to both sides and a window that tilts |
+| `{"room": "Kitchen", "what": "windows", "share": 1}` | All the windows of a room; `what`: `doors`, `windows`, `furniture`, `lamps` |
+| `{"level": "Upper floor", "share": 0}` | Closes everything on a storey; `"everywhere": true` in the whole model |
+
+Each call is one step of undo, and pictures, plans and files show the model as it stands open.
+
+A person does the same with a double click in the 3D view, with Shift for all leaves, and with the
+sliders of the properties panel. On foot one click is enough, or the key E. What somebody opens on foot
+is open for that walk only: looking around does not change the drawing, and there is nothing to undo.
+
 ## Walking and moving the view
 
 A program that drives the browser engine moves the 3D view with requests of its own; the drawing

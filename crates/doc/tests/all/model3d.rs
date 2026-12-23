@@ -1,7 +1,7 @@
 //! The 3D object definitions (ADR-0007).
 #![allow(clippy::unwrap_used)]
 
-use bidcad_doc::{Category3d, EntityKind, Model3d, Shape3d};
+use bidcad_doc::{Category3d, EntityKind, Model3d, Opening3d, Shape3d};
 use bidcad_geom::{Bounds2, Mat3, Mat4, Vec2, Vec3};
 
 fn box3() -> Model3d {
@@ -102,4 +102,17 @@ fn an_object_measures_by_all_it_covers() {
     // Lying on its side a box covers its height.
     let b = covers(box3, |m| m.placement = Mat4 { m: [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]] });
     assert!((b.width() - 3.0).abs() < 1e-9 && (b.height() - 1.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn a_door_of_an_older_file_is_the_same_and_is_written_the_same() {
+    let old = r#"{"kind":"doubleDoor","offset":300.0,"width":1600.0,"height":2100.0,"sill":0.0,"hingeEnd":false,"swingRight":true,"open":0.25,"panels":0,"mark":"D1"}"#;
+    let door: Opening3d = serde_json::from_str(old).unwrap();
+    assert!(door.each.is_empty() && door.open == 0.25);
+    assert_eq!(serde_json::to_string(&door).unwrap(), old);
+    // How far each leaf is open is written only where they differ.
+    let two = Opening3d { each: vec![1.0, 0.5], ..door };
+    let text = serde_json::to_string(&two).unwrap();
+    assert!(text.contains(r#""each":[1.0,0.5]"#), "{text}");
+    assert_eq!(serde_json::from_str::<Opening3d>(&text).unwrap(), two);
 }

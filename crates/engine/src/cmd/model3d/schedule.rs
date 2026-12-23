@@ -67,6 +67,18 @@ fn opening_type(k: OpeningKind) -> &'static str {
         OpeningKind::SlidingWindow => "Sliding window",
         OpeningKind::AwningWindow => "Awning window",
         OpeningKind::FixedWindow => "Fixed window",
+        OpeningKind::SwingDoor => "Swing door, both ways",
+        OpeningKind::WallSlidingDoor => "Sliding door on the wall",
+        OpeningKind::BypassDoor => "Bypass door",
+        OpeningKind::FoldingDoor => "Folding door",
+        OpeningKind::AccordionDoor => "Accordion door",
+        OpeningKind::PivotDoor => "Pivot door",
+        OpeningKind::RollerDoor => "Roller door",
+        OpeningKind::Gate => "Gate",
+        OpeningKind::TiltTurnWindow => "Tilt and turn window",
+        OpeningKind::HopperWindow => "Hopper window",
+        OpeningKind::HungWindow => "Hung window",
+        OpeningKind::LouvreWindow => "Louvre window",
     }
 }
 
@@ -78,7 +90,7 @@ fn openings(list: &Objects, windows: bool) -> Schedule {
     let mut groups: BTreeMap<(String, &str, i64, i64, i64), usize> = BTreeMap::new();
     let mine = |o: &&Opening3d| match super::check::opening_name(o) {
         "window" => windows,
-        "door" => !windows,
+        "door" | "gate" => !windows,
         _ => false,
     };
     for (_, m) in list {

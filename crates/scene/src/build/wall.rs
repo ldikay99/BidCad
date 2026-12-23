@@ -15,7 +15,7 @@ use super::shape::Eval;
 use super::{Res, mat};
 
 /// Most openings of one wall; the rest is left out and reported.
-const MAX_OPENINGS: usize = 1000;
+pub(crate) const MAX_OPENINGS: usize = 1000;
 /// A strip of wall thinner than this beside or above an opening is not left standing.
 const SLIVER: f64 = 0.001;
 
@@ -181,15 +181,7 @@ impl Layout {
             match self.fit(i, (at - from, w), (sill, h), o.kind == OpeningKind::Hole) {
                 Some((mut p, moved)) => {
                     p.index = index;
-                    p.fill = Fill {
-                        kind: o.kind,
-                        t: self.line.left - self.line.right,
-                        hinge_end: o.hinge_end,
-                        swing_right: o.swing_right,
-                        open: if o.open.is_finite() { o.open.clamp(0.0, 1.0) } else { 0.0 },
-                        panels: o.panels,
-                        ..p.fill
-                    };
+                    p.fill = Fill::new(o, (p.fill.w, p.fill.h, self.line.left - self.line.right));
                     if moved {
                         self.notes.push(format!("{name} does not fit where it is; it was moved or made smaller to stay inside the wall."));
                     }
@@ -249,7 +241,7 @@ impl Layout {
             _ => size / 2.0,
         };
         let (r, l) = (half(&p.right), half(&p.left));
-        let fill = Fill { kind: OpeningKind::Hole, w: size, h: z1 - z0, t: 0.0, hinge_end: false, swing_right: false, open: 0.0, panels: 0 };
+        let fill = Fill::new(&Opening3d { kind: OpeningKind::Hole, ..Opening3d::default() }, (size, z1 - z0, 0.0));
         let at = p.curve.beside(mid, centre) - dir * (size / 2.0);
         Some((Placed { index: 0, fill, at, dir, sill: z0, piece: i, start: (mid - r, mid - l), end: (mid + r, mid + l) }, moved))
     }
@@ -445,10 +437,11 @@ pub(crate) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
     for o in &plan.openings {
         let at = mat::basis(o.dir.to3(0.0), o.dir.perp().to3(0.0), Vec3::Z, o.at.to3(o.sill));
         if let Some(store) = e.pieces {
-            b.pieces.push((store.get(&o.fill)?, at));
+            b.pieces.push((store.get(&o.fill)?, at, o.index as u32));
             continue;
         }
         let mut f = opening::fill(&o.fill)?;
+        f.movers.iter_mut().for_each(|m| m.of = o.index as u32);
         if !f.is_empty() {
             f.transform(&at)?;
             b.append(f)?;

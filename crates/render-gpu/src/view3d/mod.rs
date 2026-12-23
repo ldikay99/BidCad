@@ -708,7 +708,13 @@ impl View3d {
             }
         }
         for m in &mut self.meshes {
-            m.lone = large && m.count == 1 && !detail::worth(&m.data) && !m.look.is_empty() && m.look.iter().all(|l| l.material == TABLED);
+            // What moves by itself keeps its own draw.
+            m.lone = large
+                && m.count == 1
+                && !m.data.loose()
+                && !detail::worth(&m.data)
+                && !m.look.is_empty()
+                && m.look.iter().all(|l| l.material == TABLED);
         }
         if !large {
             self.meshes.iter_mut().for_each(|m| (m.details, m.wanted, m.ready, m.thrown) = (None, 1, Cell::new(0), 1));

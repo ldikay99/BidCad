@@ -107,6 +107,8 @@ pub(crate) struct Host3d {
     /// How somebody walks, and the views somebody was at before.
     pub walk: crate::walk3d::Walk,
     pub trail: crate::trail3d::Trail,
+    /// What opens and closes.
+    pub(crate) hands: crate::hands3d::Hands,
     /// How the hand moves the view.
     pub movement: p::Movement3d,
     /// What the primary button does when it is dragged.
@@ -162,6 +164,7 @@ impl Default for Host3d {
             before: None,
             walk: crate::walk3d::Walk::default(),
             trail: crate::trail3d::Trail::default(),
+            hands: crate::hands3d::Hands::default(),
             movement: p::Movement3d::default(),
             tool: p::Tool3d::Turn,
             keys: 0,
@@ -252,6 +255,7 @@ impl Host3d {
             self.stop_walking();
             self.tours = crate::tour3d::Tours3d::default();
             self.trail = crate::trail3d::Trail::default();
+            self.hands = crate::hands3d::Hands::default();
             self.cams = crate::cameras3d::Cams::default();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
@@ -266,6 +270,7 @@ impl Host3d {
             // Whoever asks right after an edit sees it, unless it takes long.
             if now.is_none() {
                 self.making.work(&mut self.view, QUICK_MS);
+                self.follow_hands();
             }
         }
         self.view.set_style(style_of(s.view_mode.style()).0);
@@ -661,9 +666,9 @@ impl Host3d {
             if self.walking { self.step(ms) } else { self.move_by_keys(self.keys, ms / 1000.0) }
         }
         self.stepping = pressed;
+        // Doors go on closing when nobody moves.
+        self.step_hands((now - self.clock).clamp(0.0, 50.0));
         if self.walking || self.making.building() {
-            // Doors go on closing when nobody moves.
-            self.step_doors((now - self.clock).clamp(0.0, 50.0));
             self.trail.pause();
         } else {
             let c = self.view.camera().canvas();
@@ -686,6 +691,7 @@ impl Host3d {
         // Where a picture takes long, short slices would leave most of the time unused.
         let slice = if moving || !drew { slice } else { slice.max((self.making.picture_ms() / 2.0).min(SLOW_MS)) };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
+        self.follow_hands();
         self.prepare_walk(WALK_MS);
         // A new scene has the light of the drawing.
         self.light_tour();
@@ -757,6 +763,11 @@ impl Host3d {
         self.loading.say(p::LoadingStage::Details, (self.details - left) as usize, self.details as usize);
     }
 
+    /// What opens in a new scene goes on from where it was.
+    fn follow_hands(&mut self) {
+        if self.making.building() { self.hands.half(&self.view) } else { self.hands.follow(&mut self.view) }
+    }
+
     /// Finish the scene now: something needs all of it.
     pub(crate) fn complete(&mut self) {
         if self.making.building() {
@@ -791,7 +802,7 @@ impl Host3d {
             || self.view.camera().moving()
             || self.walks_on()
             || self.preparing_walk()
-            || self.doors_move()
+            || self.hands.moving()
             || self.keys != 0
             || self.tours.running()
     }
@@ -902,7 +913,7 @@ impl Host3d {
                 .map(|(h, m)| p::Problem3d { handle: map::hex(*h), message: m.clone() })
                 .collect(),
             problem_count: map::to_u32(scene.problems.len()),
-            objects: map::to_u32(scene.nodes.len()),
+            objects: map::to_u32(self.hands.objects(&self.view)),
             bounds: self.view.bounds().map(of),
             section_box: x.section_box.map(of),
             section_plane: x.section_plane.map(|(at, n)| p::Plane3 { point: (at * k).into(), normal: n.into() }),
@@ -921,7 +932,7 @@ impl Host3d {
         let refused = |m: String| ErrorInfo::new(ErrorCode::BadParams, m);
         self.complete();
         let mut scene = Scene::clone(self.view.scene());
-        self.pose_doors(&mut scene);
+        self.hands.pose(&self.view, &mut scene);
         if scene.nodes.is_empty() {
             return Err(refused("There are no 3D objects to render yet: draw a wall or a solid first.".into()));
         }

@@ -71,6 +71,21 @@ describe("canvas overlays", () => {
     expect(screen.getByText("Polar: 3.5000 < 45°")).toBeTruthy();
   });
 
+  it("says what a click does with a door before it does it", async () => {
+    const { engine } = await renderWithEngine();
+    const over = (near: boolean, act_: "open" | "switchOff") =>
+      act(() => {
+        hover(300, 200);
+        engine.pushDelta({ cursor: cursor({ hand: { act: act_, part: "leaf", near } }) });
+      });
+    over(false, "open");
+    expect((await screen.findByTestId("hand-hint")).textContent).toBe("OpenDouble click");
+    over(true, "switchOff");
+    await waitFor(() => expect(screen.getByTestId("hand-hint").textContent).toBe("Switch offE"));
+    act(() => engine.pushDelta({ cursor: cursor() }));
+    await waitFor(() => expect(screen.queryByTestId("hand-hint")).toBeNull());
+  });
+
   it("offers a grip's options and answers its prompt with the one chosen", async () => {
     const { engine } = await renderWithEngine();
     // The option makes the grip hot: a command runs and the menu goes.

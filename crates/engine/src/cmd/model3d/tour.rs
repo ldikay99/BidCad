@@ -797,7 +797,7 @@ fn open_doors(cmd: &str, s: &mut Session, m: &Motion, solids: &Solids, eyes: &[V
         if let Shape3d::Wall { openings, .. } = &mut model.shape
             && let Some(o) = openings.get_mut(*i)
         {
-            o.open = *open;
+            (o.open, o.each) = (*open, Vec::new());
         }
         super::replace(s, cmd, *wall, model)?;
     }

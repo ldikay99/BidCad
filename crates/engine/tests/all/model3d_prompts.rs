@@ -90,6 +90,8 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("opening.edit", &["1450,0", "move", "2500,0"], true),
     ("opening.edit", &["1450,0", "hinge", "y"], true),
     ("opening.remove", &["1450,0"], true),
+    ("model3d.open", &["1450,0"], true),
+    ("model3d.open", &["share", "0.4", "1450,0"], true),
     ("pipe", &["0,9000", "4000,9000"], true),
     ("duct", &["0,9000", "4000,9000"], true),
     ("cable", &["0,9000", "4000,9000"], true),

@@ -144,6 +144,26 @@ pub struct GripHover {
     pub menu: Vec<GripMenuItem>,
 }
 
+/// What a hand does with something that opens or is switched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HandAct {
+    Open,
+    Close,
+    SwitchOn,
+    SwitchOff,
+}
+
+/// Something under the cursor that opens or is switched (the 3D view).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HandHint {
+    pub act: HandAct,
+    /// The part in English ("leaf", "drawer"; the UI translates it).
+    pub part: String,
+    /// On foot one click does it, or the key E; else a double click.
+    pub near: bool,
+}
+
 /// The cursor after the last pointer event (for the status bar).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -176,6 +196,10 @@ pub struct Cursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hovered: Option<CycleCandidate>,
+    /// What a click there opens, closes or switches (the 3D view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hand: Option<HandHint>,
 }
 
 /// One object a selection-cycling list offers.

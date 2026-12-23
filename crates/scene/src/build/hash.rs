@@ -144,6 +144,7 @@ impl Hash {
                 for o in openings {
                     let flags = u8::from(o.hinge_end) | u8::from(o.swing_right) << 1;
                     self.fs([f64::from(o.kind as u8), o.offset, o.width, o.height, o.sill, o.open, f64::from(o.panels), f64::from(flags)]);
+                    self.fs(o.each.iter().copied());
                 }
             }
             Shape3d::Slab { profile, thickness } => {

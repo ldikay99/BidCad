@@ -1,12 +1,12 @@
 //! Walking inside the model: the rooms, where a person comes in and what stops them.
 //!
 //! Walls, windows and railings stop a walker, who slides along them: going through a wall loses
-//! people, and an empty grey picture says nothing. Doors let everybody through, open or closed.
+//! people, and an empty grey picture says nothing. Doors let everybody through, open or closed:
+//! closed ones open ahead of whoever comes ([`crate::hands3d`]).
 //! Once it is known where one can stand ([`go`]), furniture is walked round as well, stairs are
 //! climbed and nobody falls. Until then rays tell what is in the way.
 
 mod aim;
-mod doors;
 mod go;
 mod plan;
 
@@ -151,15 +151,7 @@ fn in_door(m: &Model3d, metres: f64, at: Vec3) -> bool {
         run += l;
     }
     openings.iter().any(|o| {
-        let passable = matches!(
-            o.kind,
-            OpeningKind::Hole
-                | OpeningKind::Door
-                | OpeningKind::DoubleDoor
-                | OpeningKind::SlidingDoor
-                | OpeningKind::GlassSlider
-                | OpeningKind::GarageDoor
-        );
+        let passable = o.kind == OpeningKind::Hole || o.kind.is_door();
         let (from, to) = (o.offset * metres, (o.offset + o.width) * metres);
         passable && o.sill * metres <= STEP_OVER && (from - 0.03..=to + 0.03).contains(&best.1)
     })

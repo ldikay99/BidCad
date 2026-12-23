@@ -487,8 +487,8 @@ impl<'a> Director<'a> {
             };
             use bidcad_doc::OpeningKind as O;
             let weight = match d.kind {
-                O::Door | O::DoubleDoor => 2.0,
-                O::GarageDoor => 1.5,
+                O::Door | O::DoubleDoor | O::PivotDoor => 2.0,
+                O::GarageDoor | O::RollerDoor => 1.5,
                 _ => 0.5,
             } + (d.at.xy() - middle).len() * 0.02;
             if best.is_none_or(|b| weight > b.0) {

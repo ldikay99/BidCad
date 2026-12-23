@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bidcad_doc::*;
 use bidcad_geom::{Vec2, Vec3};
-use bidcad_scene::walk::{Floors, Leaf, Survey, doors, leaves, split};
+use bidcad_scene::walk::{Floors, Survey};
 use bidcad_scene::{BuildOptions, Scene, build};
 
 use crate::help::*;
@@ -43,12 +43,11 @@ fn table(d: &mut Drawing, x: f64, y: f64) {
     put(d, m);
 }
 
-fn survey(d: &Drawing) -> (Floors, Arc<Scene>, Arc<Vec<Leaf>>) {
+fn survey(d: &Drawing) -> (Floors, Arc<Scene>) {
     let scene = Arc::new(build(d, &BuildOptions::default()));
-    let list = Arc::new(leaves(d, &doors(d)));
-    let mut s = Survey::new(d, Arc::clone(&scene), Arc::clone(&list), Vec2::new(1.0, 1.0)).unwrap();
+    let mut s = Survey::new(d, Arc::clone(&scene), Vec2::new(1.0, 1.0)).unwrap();
     while !s.step() {}
-    (s.finish().unwrap(), scene, list)
+    (s.finish().unwrap(), scene)
 }
 
 /// Walks `metres` towards a direction in steps of a frame.
@@ -91,12 +90,12 @@ fn shut_doors_let_through_and_furniture_does_not() {
     for (kind, wide) in [(Door, 0.8), (Door, 0.7), (DoubleDoor, 1.4), (SlidingDoor, 0.9), (GlassSlider, 2.4), (GarageDoor, 2.4), (Hole, 0.9)] {
         let mut d = rooms(vec![opening(kind, 1.0, wide)]);
         table(&mut d, 1.5, 2.5);
-        let (f, _, list) = survey(&d);
+        let (f, scene) = survey(&d);
         // The pane that moves is the second one: the way is in that half.
         let y = if kind == GlassSlider { 1.0 + wide * 0.75 } else { 1.0 + wide / 2.0 };
         let p = go(&f, v(2.9, y), (1.0, 0.0), 5.0);
         assert!(p.x > 6.0, "{kind:?} {wide}: {p:?}");
-        assert_eq!(list.is_empty(), kind == Hole);
+        assert_eq!(scene.meshes.iter().all(|m| m.movers.is_empty()), kind == Hole);
         // Beside the door it is a wall.
         assert!(go(&f, v(3.0, 3.7), (1.0, 0.0), 3.0).x < 3.9);
         // The table stops, and the way goes round it.
@@ -123,7 +122,7 @@ fn stairs_go_up_and_down_and_nobody_falls() {
     slab(&mut d, &[(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)], vec![vec![(2.9, 0.9), (4.1, 0.9), (4.1, 4.9), (2.9, 4.9)]], 2.8);
     let stair = Shape3d::Stair { kind: StairKind::Straight, width: 1.0, run: 4.0, height: 2.8, steps: 16, railing: false };
     put(&mut d, Model3d { placement: at(3.0, 1.0, 0.0), ..Model3d::new("Stair", Category3d::Stair, stair) });
-    let (f, scene, _) = survey(&d);
+    let (f, scene) = survey(&d);
     let b = scene.nodes.iter().find(|n| n.category == Category3d::Stair).unwrap();
     assert!(b.handle != Handle(0));
     let up = go(&f, v(3.5, 0.4), (0.0, 1.0), 8.0);
@@ -158,45 +157,60 @@ fn values_nobody_expects_do_nothing() {
         assert!(q == o || !o.is_finite());
         assert!(f.room(o) <= 0.0);
     }
-    assert!(Survey::new(&metres(), Arc::new(Scene::default()), Arc::default(), Vec2::ZERO).is_none());
+    assert!(Survey::new(&metres(), Arc::new(Scene::default()), Vec2::ZERO).is_none());
 }
 
 #[test]
-fn leaves_come_out_of_their_wall_and_move_out_of_the_way() {
+fn leaves_come_out_of_their_wall_and_move_as_the_drawing_has_them() {
     use OpeningKind::*;
-    for (kind, wide, n) in [(Door, 0.8, 1), (DoubleDoor, 1.6, 2), (SlidingDoor, 0.9, 1), (GlassSlider, 2.4, 1), (GarageDoor, 2.4, 1)] {
+    for (kind, wide, n) in [(Door, 0.8, 1), (DoubleDoor, 1.6, 2), (SlidingDoor, 0.9, 1), (GlassSlider, 2.4, 1), (GarageDoor, 2.4, 4)] {
         for (hinge_end, swing_right, open) in [(false, false, 0.0), (true, false, 0.3), (false, true, 0.0), (true, true, 0.5)] {
-            let mut d = metres();
-            wall(&mut d, (1.0, 2.0), (5.0, 5.0), vec![Opening3d { hinge_end, swing_right, open, ..opening(kind, 1.0, wide) }]);
-            let s = build(&d, &BuildOptions::default());
-            let node = s.nodes.iter().find(|n| n.category == Category3d::Wall).unwrap();
-            let mesh = &s.meshes[node.mesh as usize];
-            let list = leaves(&d, &doors(&d));
-            let made = split(node, mesh, &list).unwrap();
-            assert_eq!(made.leaves.len(), n, "{kind:?}");
+            let drawn = |open: f64| {
+                let mut d = metres();
+                wall(&mut d, (1.0, 2.0), (5.0, 5.0), vec![Opening3d { hinge_end, swing_right, open, ..opening(kind, 1.0, wide) }]);
+                let s = build(&d, &BuildOptions::default());
+                let n = s.nodes.iter().find(|n| n.category == Category3d::Wall).unwrap();
+                (Arc::clone(&s.meshes[n.mesh as usize]), n.transform)
+            };
+            let ((mesh, node), (wide_open, there)) = (drawn(open), drawn(1.0));
+            let made = mesh.apart().unwrap();
+            assert!(made.pieces.len() >= n, "{kind:?}: {}", made.pieces.len());
             let count = |m: &bidcad_scene::SceneMesh| m.indices.len();
-            assert_eq!(count(&made.wall) + made.leaves.iter().map(|l| count(&l.1)).sum::<usize>(), count(mesh));
-            assert!(made.wall.parts.iter().all(|p| p.name != "leaf"), "{kind:?}: all of it moves");
-            assert_eq!(made.wall.edges.len() + made.leaves.iter().map(|l| l.1.edges.len()).sum::<usize>(), mesh.edges.len());
+            assert_eq!(count(&made.rest) + made.pieces.iter().map(|l| count(&l.1)).sum::<usize>(), count(&mesh));
+            assert!(made.rest.parts.iter().all(|p| p.name != "leaf"), "{kind:?}: all of it moves");
+            assert_eq!(made.rest.edges.len() + made.pieces.iter().map(|l| l.1.edges.len()).sum::<usize>(), mesh.edges.len());
             // Open, it is where the same wall drawn open has it.
-            let mut wide_open = metres();
-            wall(&mut wide_open, (1.0, 2.0), (5.0, 5.0), vec![Opening3d { hinge_end, swing_right, open: 1.0, ..opening(kind, 1.0, wide) }]);
-            let t = build(&wide_open, &BuildOptions::default());
-            let all: Vec<Vec3> = points(&t.meshes[t.nodes.iter().find(|n| n.category == Category3d::Wall).unwrap().mesh as usize]);
-            if kind == GarageDoor {
-                continue;
-            }
-            for (i, m) in &made.leaves {
-                let go = list[*i].motion(1.0);
-                assert!(m.positions.len() > 20);
-                for p in points(m).into_iter().map(|p| go.apply(node.transform.apply(p))) {
-                    assert!(all.iter().any(|q| (t.nodes[0].transform.apply(*q) - p).len() < 2e-3), "{kind:?} {hinge_end} {swing_right}: {p:?}");
+            let (all, now, then) = (points(&wide_open), mesh.drawn(), wide_open.drawn());
+            for (i, m) in &made.pieces {
+                let go = node.mul(&mesh.pieces[*i].motion(&now, &then));
+                for p in points(m).into_iter().map(|p| go.apply(p)) {
+                    assert!(all.iter().any(|q| (there.apply(*q) - p).len() < 2e-3), "{kind:?} {hinge_end} {swing_right} {open}: {p:?}");
                 }
-                let rest = list[*i].motion(list[*i].rest);
-                assert!((rest.apply(Vec3::new(3.0, 4.0, 1.0)) - Vec3::new(3.0, 4.0, 1.0)).len() < 1e-9);
+                let rest = mesh.pieces[*i].motion(&now, &now).apply(Vec3::new(3.0, 4.0, 1.0));
+                assert!((rest - Vec3::new(3.0, 4.0, 1.0)).len() < 1e-9);
             }
         }
     }
+}
+
+#[test]
+fn a_door_drawn_open_stands_where_it_is_and_a_closed_one_opens() {
+    // Through a door that is closed, one goes: it opens. Its leaf is not there to walk into.
+    let through = |open: f64| {
+        let (f, _) = survey(&rooms(vec![Opening3d { open, ..opening(OpeningKind::Door, 1.5, 1.0) }]));
+        go(&f, v(3.0, 2.0), (1.0, 0.0), 2.5)
+    };
+    assert!(through(0.0).x > 4.8 && through(1.0).x > 4.8);
+    // What stands wide open is walked round.
+    let (f, scene) = survey(&rooms(vec![Opening3d { open: 1.0, ..opening(OpeningKind::Door, 1.5, 1.0) }]));
+    let node = scene.nodes.iter().find(|n| scene.meshes[n.mesh as usize].movers.len() == 1).unwrap();
+    let mesh = &scene.meshes[node.mesh as usize];
+    let slab = bidcad_scene::moving::Slab::of(mesh, &mesh.pieces[0]).unwrap().at(&node.transform, &mesh.drawn());
+    let middle = slab.outline.iter().fold(Vec2::ZERO, |a, b| a + *b) * (1.0 / slab.outline.len() as f64);
+    let side = if middle.x > 4.0 { 1.0 } else { -1.0 };
+    let from = v(4.0 + side * 0.6, middle.y + 1.0);
+    let end = go(&f, from, (0.0, -1.0), 2.0);
+    assert!(slab.push(end.xy(), 0.1).is_none(), "{end:?} is not in {slab:?}");
 }
 
 fn points(m: &bidcad_scene::SceneMesh) -> Vec<Vec3> {
