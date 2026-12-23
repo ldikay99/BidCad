@@ -171,7 +171,7 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
 - [~] P11.13 Browser engine size after the 3D work: cursor code in `bidcad-pick`, commands built for size — `performance-engineer` (opus) · merged e355905, gate pending; still over budget
 - [~] P11.14 Small, fast 3D files: DXF, GLB and Blender package — `file-formats-engineer` (opus) · merged c3c6d46, gate pending
 - [~] P11.15 Easy 3D camera, walking that starts inside, visible loading states (owner feedback 2026-12-22) — `cad-interaction-engineer` (opus) · started 2026-12-22 · merged 7e3fb28 and 022c57a, gate pending; walking goes on in P11.33
-- [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22
+- [~] P11.16 Fast first 3D picture: sliced scene build, pattern images and plan symbols — `performance-engineer` (opus) · started 2026-12-22 · merged 6a31aea, gate pending
 - [~] P11.17 Layers by group: search, multi-selection, isolate, saved views (owner feedback 2026-12-22) — `frontend-engineer` (sonnet) · started 2026-12-22 · merged 9d5ac74, gate pending
 - [~] P11.18 3D that follows the plan: update from the plan after changes, keeping what was edited or added by hand — `cad-geometry-engineer` (opus) · merged, gate pending
 - [~] P11.19 Fast renders without a graphics card (R-49): vector instructions, shared scene, clean tiles stop early, fewer samples, less memory — `performance-engineer` (opus) · merged, gate pending; left: memory above 1 MP, estimate in the panel, light through study window leaves
