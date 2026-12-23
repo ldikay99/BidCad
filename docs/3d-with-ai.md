@@ -128,6 +128,11 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.check` | What the camera would go through, with the command that corrects it |
 | `model3d.tour.route` | Corrects one stretch: through the doors, or around the building |
 | `model3d.tour.path` | The exact camera of every image at a number of images a second |
+| `model3d.tour.film` | A short film of the building: 6 to 10 shots with cuts, outside and in the best rooms |
+| `model3d.tour.shot` | One ready-made shot of an object, a room, the building or what the view shows |
+| `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
+| `model3d.tour.change` | Changes keys and tracks by their time, all of them in one undo step |
+| `model3d.tour.curves` | The values of the animation at equal times: place, look, lens, speed, light |
 
 ```json
 { "name": "Visit", "stops": [
@@ -139,9 +144,62 @@ Your stops are never changed on their own: an answer with `ok: false` has `findi
 a `fix` to run. Lengths are drawing units. The "Camera Tours" palette of the 3D view plays the
 tours, records a walk and exports videos (MP4 or WebM, whichever the browser makes).
 
+### A film
+
+The quickest way to something worth showing is `model3d.tour.film {}`. It looks at the building from
+every place where a camera can stand, measures each picture (how much of it is bare wall, what is in
+the way, how deep it is, what there is to see) and makes slow moves of 3 to 5 seconds from the best
+places. `model3d.tour.shot { "kind": "slide", "room": "Kitchen" }` adds one shot to it:
+
+| Kind | The camera |
+|---|---|
+| `slide` | goes sideways, near and far move apart |
+| `pushIn`, `pullOut` | goes slowly towards the subject, or away from it |
+| `reveal` | comes from beside it until it is in the picture |
+| `halfOrbit` | goes round it in a part of a circle |
+| `rise` | goes up and keeps looking at it |
+| `crane` | goes up or down and towards it |
+| `follow` | goes along at walking pace |
+| `still` | does not move |
+
+### A tour as an animation
+
+A tour is an animation and its stops are its keys. A key has a time, a place, a target, a lens, how
+far it leans (`roll`), what is sharp (`focus`, `blur`) and an `ease` for the way to the next key. A key
+with `cut` begins a new shot: the camera jumps there. Tracks change the light while the camera moves.
+
+```json
+{ "name": "Evening", "stops": [
+    { "time": 0, "from": [1000, 1000, 1400], "to": [5000, 3000, 1000], "lens": 28, "name": "Hall" },
+    { "time": 4, "from": [1800, 1000, 1400], "to": [5000, 3000, 1000], "lens": 28 },
+    { "time": 4, "from": [-6000, -9000, 1700], "to": [4000, 2000, 1500], "lens": 35, "cut": true, "name": "House" },
+    { "time": 9, "from": [-4000, -8000, 2600], "to": [4000, 2000, 1500], "lens": 35 } ],
+  "tracks": [ { "channel": "sunAltitude", "keys": [
+    { "time": 4, "value": 12, "ease": "inOut" }, { "time": 9, "value": 2 } ] } ] }
+```
+
+This is the JSON of `model3d.tour.new`. Later changes name keys by their number, all or none of them
+happen, and one undo takes them back:
+
+```json
+{ "tour": "Evening", "changes": [
+  { "do": "move", "keys": [2], "by": 1, "ripple": true },
+  { "do": "set", "keys": [1], "ease": "out" },
+  { "do": "add", "time": 2.5, "lens": 35 },
+  { "do": "track", "channel": "exposure", "keys": [ { "time": 0, "value": 0.5 } ] } ] }
+```
+
+`ease` is `auto` (smooth through all keys, the usual), `linear`, `in`, `out`, `inOut`, `hold` or the two
+handles of a curve `[x1, y1, x2, y2]`. Channels of tracks are `exposure` (stops), `sunAltitude` and
+`sunAzimuth` (degrees); they count in the view, in videos and in realistic pictures. A picture of one
+moment is `render3d { "camera": { "tour": "Evening", "time": 6 } }`: look at a few of them before you
+make the video.
+
 GLB files and Blender packages hold every tour as a camera with an animation of its name. In
 Blender, `--tour NAME` follows one of them and `--frame N` chooses a frame of it. glTF has no lens
 that changes: other programs keep the first lens of a tour, the Blender script uses all of them.
+Cuts, leaning and time curves are in both files; focus and blur are set in Blender, where the picture
+is blurred for real. Pictures and videos made here are sharp from front to back.
 
 ## For a person or a script: the command line
 

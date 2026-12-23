@@ -631,7 +631,7 @@ pub fn preview(s: &Session, tour: bidcad_doc::Handle, changes: &Value) -> Result
 
 // ---------- answers ----------
 
-fn keys_json(t: &Tour, per: f64) -> Map<String, Value> {
+pub(super) fn keys_json(t: &Tour, per: f64) -> Map<String, Value> {
     let world = t.world();
     let m = t.motion(1.0 / per);
     let (times, shots) = m.as_ref().map(|m| (m.arrivals(), m.shots())).unwrap_or_default();

@@ -301,3 +301,71 @@ fn old_commands_know_cuts() {
     assert!(r.refused("model3d.tour.new", json!({ "stops": [{ "time": 0, "from": [0, 0] }, { "from": [1, 0] }] })).contains("time"));
     assert!(r.refused("model3d.tour.new", json!({ "stops": [{ "time": 3, "from": [0, 0] }, { "time": 1, "from": [1, 0] }] })).contains("after"));
 }
+
+// ---------- ready-made shots ----------
+
+/// Two furnished rooms; millimetres.
+fn rooms() -> (Rig, String) {
+    let mut r = Rig::new();
+    r.run("wall", json!({ "points": [[0, 0], [10000, 0], [10000, 5000], [0, 5000]], "close": true, "height": 2700, "thickness": 150 }));
+    let w = r.make("wall", json!({ "points": [[6000, 0], [6000, 5000]], "height": 2700, "thickness": 150 }));
+    r.run("door", json!({ "wall": w, "offset": 3600, "width": 900, "open": 1 }));
+    for (name, x0, x1) in [("Living room", 0, 6000), ("Bedroom", 6000, 10000)] {
+        let outline = json!([[x0, 0], [x1, 0], [x1, 5000], [x0, 5000]]);
+        r.run("floor", json!({ "outline": outline, "thickness": 200, "name": name }));
+    }
+    let mut sofa = String::new();
+    for (name, a, b, h) in
+        [("Sofa", [2000, 3600], [4200, 4500], 800), ("Table", [2600, 2300], [3700, 2900], 400), ("Bed", [8100, 2500], [9700, 4600], 500)]
+    {
+        let m = r.make("box", json!({ "at": a, "to": b, "height": h, "name": name, "category": "furniture" }));
+        if name == "Sofa" {
+            sofa = m;
+        }
+    }
+    (r, sofa)
+}
+
+#[test]
+fn shots_are_added_one_after_another_and_undone_one_by_one() {
+    let (mut r, sofa) = rooms();
+    let v = r.run("model3d.tour.shot", json!({ "kind": "slide", "object": sofa }));
+    assert_eq!((v["shots"].as_array().unwrap().len(), &v["made"]["kind"]), (1, &json!("slide")), "{v}");
+    let name = v["name"].as_str().unwrap().to_string();
+    let v = r.run("model3d.tour.shot", json!({ "kind": "pushIn", "room": "Bedroom", "seconds": 3, "name": "Sleep" }));
+    assert_eq!(v["name"].as_str(), Some(name.as_str()), "it goes to the tour there is");
+    let list = v["shots"].as_array().unwrap();
+    assert_eq!(
+        (list.len(), &list[1]["name"], v["keys"][list[1]["first"].as_u64().unwrap() as usize - 1]["cut"].as_bool()),
+        (2, &json!("Sleep"), Some(true))
+    );
+    close(list[1]["to"].as_f64().unwrap() - list[1]["from"].as_f64().unwrap(), 3.0);
+    // Between the two.
+    let v = r.run("model3d.tour.shot", json!({ "kind": "still", "room": "Living room", "at": 1 }));
+    let names: Vec<&str> = v["shots"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!((names.len(), names[1], names[2]), (3, "Living room", "Sleep"));
+    r.run("undo", json!({}));
+    let v = r.run("model3d.tour.keys", json!({}));
+    assert_eq!(v["shots"].as_array().unwrap().len(), 2);
+    r.refused("model3d.tour.shot", json!({ "kind": "spin", "object": sofa }));
+    r.refused("model3d.tour.shot", json!({ "kind": "slide", "room": "Cellar" }));
+    r.refused("model3d.tour.shot", json!({ "kind": "slide", "object": sofa, "seconds": 0 }));
+    r.refused("model3d.tour.shot", json!({ "kind": "slide", "of": "garden" }));
+}
+
+#[test]
+fn a_film_is_one_step_and_a_drawing_like_any_other() {
+    let (mut r, _) = rooms();
+    let v = r.run("model3d.tour.film", json!({ "dusk": true }));
+    let shots = v["shots"].as_array().unwrap().len();
+    assert!(shots >= 2 && v["made"].as_array().unwrap().len() == shots, "{v}");
+    assert_eq!(v["tracks"][0]["channel"], json!("sunAltitude"));
+    let h = v["handle"].as_str().unwrap().to_string();
+    assert!(matches!(r.model(&h).shape, Shape3d::Tour { .. }));
+    let check = r.run("model3d.tour.check", json!({ "tour": h }));
+    assert_eq!(check["ok"], json!(true), "{check}");
+    r.run("undo", json!({}));
+    assert!(!r.0.doc().unwrap().model.iter().any(|e| matches!(&e.kind, EntityKind::Model3d(m) if matches!(m.shape, Shape3d::Tour { .. }))));
+    let mut empty = Rig::new();
+    empty.refused("model3d.tour.film", json!({}));
+}

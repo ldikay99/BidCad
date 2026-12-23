@@ -8,6 +8,7 @@ use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3, point_in_polygon, shoelace};
 use bidcad_mesh::{Bvh, TriMesh};
 
 use super::Motion;
+use super::boxes::Boxes;
 use crate::build::{mat, path};
 use crate::{Node, Scene, SceneMesh};
 
@@ -178,12 +179,19 @@ struct Body {
     to_local: Mat4,
     place: Mat4,
     bvh: Arc<Bvh>,
+    /// The triangles of its window panes: from, to.
+    glass: Arc<Vec<(u32, u32)>>,
+}
+
+pub(super) fn closet(size: Vec3) -> bool {
+    size.z > 1.7 && size.x.min(size.y) < 0.8
 }
 
 /// The model as something a camera cannot go through.
 #[derive(Clone, Debug, Default)]
 pub struct Solids {
     bodies: Vec<Body>,
+    boxes: Boxes,
     pub doors: Vec<Door>,
     /// Name, object and kind of the nodes of the scene.
     names: Vec<(String, Handle, Category3d)>,
@@ -204,13 +212,14 @@ fn box_of(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
 }
 
 /// Triangles of a node in the coordinates of its mesh, without the leaves of doors that are
-/// shut: a person opens them. Glass stays.
-pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> Vec<[u32; 3]> {
+/// shut: a person opens them. Glass stays; which triangles are glass comes with them.
+pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> (Vec<[u32; 3]>, Vec<(u32, u32)>) {
     let own: Vec<&Door> = doors.iter().filter(|d| d.wall == node.handle && d.shut()).collect();
-    let mut out = Vec::with_capacity(mesh.indices.len() / 3);
+    let (mut out, mut glass) = (Vec::with_capacity(mesh.indices.len() / 3), Vec::new());
     let point = |i: u32| mesh.positions.get(i as usize).map(|p| node.transform.apply(vec(*p)));
-    let parts = mesh.parts.iter().map(|p| (matches!(p.name.as_str(), "leaf" | "handle"), p.start as usize, p.count as usize));
-    for (leaf, start, count) in parts {
+    let parts = mesh.parts.iter().map(|p| (p.name.as_str(), p.start as usize, p.count as usize));
+    for (name, start, count) in parts {
+        let (leaf, from) = (matches!(name, "leaf" | "handle"), out.len() as u32);
         let Some(list) = mesh.indices.get(start..start.saturating_add(count)) else { continue };
         for t in list.as_chunks::<3>().0 {
             let in_leaf = leaf
@@ -227,8 +236,11 @@ pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> Vec<[u
                 out.push(*t);
             }
         }
+        if name == "glass" {
+            glass.push((from, out.len() as u32));
+        }
     }
-    out
+    (out, glass)
 }
 
 /// Whether two boxes meet.
@@ -239,8 +251,18 @@ fn meet(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
 impl Solids {
     /// Everything of the scene that comes into `region`, or all of it.
     pub fn new(d: &Drawing, scene: &Scene, region: Option<(Vec3, Vec3)>) -> Solids {
+        Solids::made(d, scene, region, false)
+    }
+
+    /// All of the scene as it is seen: doors that are shut are in the way.
+    pub fn as_drawn(d: &Drawing, scene: &Scene) -> Solids {
+        Solids::made(d, scene, None, true)
+    }
+
+    fn made(d: &Drawing, scene: &Scene, region: Option<(Vec3, Vec3)>, leaves: bool) -> Solids {
         let doors = doors(d);
-        let mut shared: HashMap<u32, Option<Arc<Bvh>>> = HashMap::new();
+        type Made = Option<(Arc<Bvh>, Arc<Vec<(u32, u32)>>)>;
+        let mut shared: HashMap<u32, Made> = HashMap::new();
         let mut boxes: HashMap<u32, (Vec3, Vec3)> = HashMap::new();
         let mut out = Solids {
             names: scene.nodes.iter().map(|n| (n.name.clone(), n.handle, n.category)).collect(),
@@ -264,17 +286,18 @@ impl Solids {
             if region.is_some_and(|r| !meet(r, (lo, hi))) {
                 continue;
             }
-            let has_door = doors.iter().any(|d| d.wall == n.handle && d.shut());
+            let has_door = !leaves && doors.iter().any(|d| d.wall == n.handle && d.shut());
             let make = || {
-                let tris = triangles(n, mesh, &doors);
+                let (tris, glass) = triangles(n, mesh, if leaves { &[] } else { &doors });
                 let t = TriMesh::from_triangles(mesh.positions.iter().map(|p| vec(*p)).collect(), tris, 0).ok()?;
-                Bvh::new(&t).ok().map(Arc::new)
+                Some((Arc::new(Bvh::new(&t).ok()?), Arc::new(glass)))
             };
             let bvh = if has_door { make() } else { shared.entry(n.mesh).or_insert_with(make).clone() };
-            if let Some(bvh) = bvh {
-                out.bodies.push(Body { node: i, lo, hi, to_local, place: n.transform, bvh });
+            if let Some((bvh, glass)) = bvh {
+                out.bodies.push(Body { node: i, lo, hi, to_local, place: n.transform, bvh, glass });
             }
         }
+        out.boxes = Boxes::new(&out.bodies.iter().map(|b| (b.lo, b.hi)).collect::<Vec<_>>());
         out.doors = doors;
         out
     }
@@ -297,6 +320,52 @@ impl Solids {
             }
         }
         best.map(|(t, n)| (t, a + d * t, n))
+    }
+
+    /// What one sees from `at` in a direction of unit length: how far away, where, of which object and of
+    /// what kind; panes of windows are windows.
+    pub(super) fn sight(&self, at: Vec3, dir: Vec3, reach: f64) -> Option<(f64, Vec3, Handle, Category3d)> {
+        if !(at.is_finite() && dir.is_finite() && reach > 0.0) {
+            return None;
+        }
+        let mut best: Option<(f64, usize, u32)> = None;
+        self.boxes.ray(at, dir, reach, |i, limit| {
+            let Some(b) = self.bodies.get(i) else { return limit };
+            let o = b.to_local.apply(at);
+            match b.bvh.ray(o, b.to_local.apply(at + dir) - o, limit) {
+                // Of two at the same place the first counts, in whatever order they are asked.
+                Some(h) if best.is_none_or(|q| h.t < q.0 || (h.t == q.0 && i < q.1)) => {
+                    best = Some((h.t, i, h.tri));
+                    h.t
+                }
+                _ => limit,
+            }
+        });
+        let (t, i, tri) = best?;
+        let b = self.bodies.get(i)?;
+        let (_, handle, category) = self.names.get(b.node)?;
+        let pane = b.glass.iter().any(|(from, to)| (*from..*to).contains(&tri))
+            && matches!(category, Category3d::Wall | Category3d::Door | Category3d::Window);
+        Some((t, at + dir * t, *handle, if pane { Category3d::Window } else { *category }))
+    }
+
+    /// The nodes of the scene with their boxes.
+    pub(super) fn things(&self) -> impl Iterator<Item = (&str, Handle, Category3d, Vec3, Vec3)> {
+        self.bodies.iter().filter_map(|b| self.names.get(b.node).map(|(n, h, c)| (n.as_str(), *h, *c, b.lo, b.hi)))
+    }
+
+    /// Tall and flat furniture: nobody looks at a closet.
+    pub(super) fn closet(&self, h: Handle) -> bool {
+        self.things().any(|(_, o, c, lo, hi)| o == h && c == Category3d::Furniture && closet(hi - lo))
+    }
+
+    pub(super) fn touching(&self, p: Vec3, far: f64) -> bool {
+        self.touches(p, far).is_some()
+    }
+
+    /// It is inside of something.
+    pub(super) fn holds(&self, p: Vec3) -> bool {
+        self.inside(p).is_some()
     }
 
     /// How far one sees from `at` in a direction of unit length, `reach` at most.

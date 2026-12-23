@@ -323,7 +323,17 @@ fn skipped_message(d: &bidcad_engine::doc::Drawing, path: &str) -> Option<String
     Some(format!("{path}: {n} {records} could not be read and are left out ({})", list.join(", ")))
 }
 
+/// The number of threads that `BIDCAD_RENDER_THREADS` asks for.
+fn render_threads(mut limits: bidcad_mcp::render::RenderLimits) -> bidcad_mcp::render::RenderLimits {
+    if let Some(n) = std::env::var("BIDCAD_RENDER_THREADS").ok().and_then(|t| t.parse().ok()).filter(|n| (1..=256).contains(n)) {
+        limits.threads = n;
+    }
+    limits
+}
+
 fn run(args: &[String]) -> Result<(), String> {
+    // For `render3d`.
+    bidcad_mcp::render::install(render_threads(bidcad_mcp::render::RenderLimits::local()));
     let mut s = Session::empty();
     let mut it = args.iter();
     let mut save = None;
@@ -621,11 +631,7 @@ fn mcp(args: &[String]) -> Result<(), String> {
             Err(e) => return Err(format!("bidcad-cli: cannot connect to {addr}: {e}")),
         },
         McpTarget::Headless => {
-            let mut limits = bidcad_mcp::render::RenderLimits::agent();
-            if let Some(n) = std::env::var("BIDCAD_RENDER_THREADS").ok().and_then(|t| t.parse().ok()).filter(|n| (1..=256).contains(n)) {
-                limits.threads = n;
-            }
-            bidcad_mcp::render::install(limits);
+            bidcad_mcp::render::install(render_threads(bidcad_mcp::render::RenderLimits::agent()));
             Box::new(bidcad_mcp::Headless::default())
         }
     };

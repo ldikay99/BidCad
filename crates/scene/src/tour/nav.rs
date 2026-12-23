@@ -119,7 +119,7 @@ impl Nav {
                     Vec3::new((p.x - lo2.x) / cell, (p.y - lo2.y) / cell, p.z)
                 })
                 .collect();
-            for t in triangles(n, mesh, &solids.doors) {
+            for t in triangles(n, mesh, &solids.doors).0 {
                 let [Some(a), Some(b), Some(c)] = t.map(|i| points.get(i as usize).copied()) else { continue };
                 if a.is_finite() && b.is_finite() && c.is_finite() {
                     sort_in(&[a, b, c], wide, deep, &mut pieces);

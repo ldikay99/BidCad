@@ -3,6 +3,7 @@
 //! ones are in [`bidcad_scene::tour`].
 
 mod keys;
+mod shots;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -1149,5 +1150,6 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo(),
     ];
     v.extend(keys::specs());
+    v.extend(shots::specs());
     v
 }

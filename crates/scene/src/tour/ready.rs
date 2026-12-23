@@ -169,7 +169,7 @@ fn box2(l: &[Vec2]) -> (Vec2, Vec2) {
 
 impl Ground<'_> {
     /// Places of a room where somebody can stand.
-    fn places(&self, r: &Room) -> Vec<(u32, Vec3, f64)> {
+    pub(super) fn places(&self, r: &Room) -> Vec<(u32, Vec3, f64)> {
         let Some(nav) = &self.nav else { return Vec::new() };
         let (lo, hi) = box2(&r.outline);
         let every = ((hi - lo).x.max((hi - lo).y) / 14.0).clamp(0.2, 2.0);

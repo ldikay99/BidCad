@@ -5,11 +5,13 @@
 //! journey. It depends on the stops alone: what stands in the way is found by [`crossings`], and
 //! [`route`] and [`ready`] make stops that go round it.
 
+mod boxes;
 mod fit;
 mod motion;
 mod nav;
 mod ready;
 mod route;
+mod shots;
 mod solid;
 mod tracks;
 
@@ -20,6 +22,7 @@ pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at};
 pub use motion::{Motion, Pose, ShotSpan};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
 pub use route::{Leg, route};
+pub use shots::{About, CLEAR, Director, Shot, ShotKind, cut_together};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
 pub use tracks::{CHANNELS, Light, Tracks};
 

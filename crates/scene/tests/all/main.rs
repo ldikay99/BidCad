@@ -16,4 +16,5 @@ mod letters;
 mod plan;
 mod storeys;
 mod tour;
+mod tour_film;
 mod tour_shots;

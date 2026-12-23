@@ -557,3 +557,10 @@ a picture is exactly what the renderer makes.
 A document may have 20,000 entries; send more in parts. Coordinates and sizes must be finite and
 within the range of the drawing. Anything else is refused with the path of the entry, and the
 drawing stays as it was.
+
+## Cameras that move
+
+Cameras that move are not part of the building document: they are tours, kept in the same drawing and
+made with their own commands. `model3d.apply` and `model3d.read` leave them as they are. See "Camera
+tours" in [3d-with-ai.md](3d-with-ai.md): `model3d.tour.film` makes a short film of a building in one call,
+`model3d.tour.new` takes the keys of an animation, and `model3d.tour.change` changes them.
