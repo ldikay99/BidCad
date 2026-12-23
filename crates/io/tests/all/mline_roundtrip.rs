@@ -86,7 +86,7 @@ fn mlines_and_styles_survive_save_and_reopen() {
     // The file links up as the DXF Reference describes.
     let tags = bidcad_dxf::parse(saved.as_bytes()).unwrap();
     let secs = sections(&tags);
-    let recs = |name: &str| records(&secs.iter().find(|s| s.name == name).unwrap().tags);
+    let recs = |name: &str| records(secs.iter().find(|s| s.name == name).unwrap().tags);
     let val = |t: &[Tag], c: i32| t.iter().find(|g| g.code == c).map(Tag::str).unwrap_or_default();
     let ents = recs("ENTITIES");
     let (_, ml) = ents.iter().find(|(k, _)| k == "MLINE").unwrap();

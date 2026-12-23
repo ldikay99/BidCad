@@ -60,7 +60,7 @@ use std::collections::BTreeMap;
 
 use bidcad_doc::Category3d;
 
-pub use build::{Built, BuiltLight, BuiltPart, build};
+pub use build::{Built, BuiltLight, BuiltPart, alike, build};
 
 /// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
 /// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are

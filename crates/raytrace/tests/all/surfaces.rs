@@ -93,6 +93,31 @@ fn shared_and_copied_meshes_look_the_same() {
     assert!(off < a.rgba.len() / 100, "{off} of {}", a.rgba.len());
 }
 
+/// A mesh that its place mirrors and stretches looks as the same object made so, whether it is stored
+/// once for many places or with the rest of the scene.
+#[test]
+fn a_mirrored_and_stretched_mesh_looks_as_if_made_so() {
+    for rings in [6, 40] {
+        let picture = |made: bool| {
+            let mut b = Build::dark();
+            b.scene.settings.sky_strength = 1.0;
+            let (clay, floor) = (b.paint([0.7, 0.4, 0.2], 0.4), b.paint([0.8; 3], 0.8));
+            b.cuboid(v(-3.0, -3.0, -0.1), v(3.0, 3.0, 0.0), floor);
+            let ball = sphere(0.4, rings);
+            let (mesh, place) = if made { (formed(&ball, &uneven()), Mat4::IDENTITY) } else { (ball, uneven()) };
+            let id = b.mesh(mesh, clay);
+            b.place(id, place);
+            // Several places, so that it is worth storing once.
+            [1.6, 3.2].into_iter().for_each(|x| b.place(id, shift(x, 0.8, 0.0).mul(&place)));
+            b.light(LightKind::Point, shift(0.0, -1.5, 2.0), 40.0, [0.1, 0.0]);
+            bidcad_raytrace::render(Arc::new(b.scene), Options { samples: 64, ..small() }, &|_| true).unwrap()
+        };
+        let (placed, made) = (picture(false), picture(true));
+        let off = placed.rgba.iter().zip(&made.rgba).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+        assert!(off < made.rgba.len() / 100, "{rings} rings: {off} of {}", made.rgba.len());
+    }
+}
+
 fn gather(r: &Renderer, parts: &[(Tile, std::ops::Range<u32>)]) -> Film {
     let mut f = Film::new(48, 40).unwrap();
     for (t, s) in parts {

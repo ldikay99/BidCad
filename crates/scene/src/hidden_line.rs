@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use bidcad_doc::{Category3d, Handle};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 
-use crate::build::corners;
+use crate::build::{corners, mat};
 use crate::{Scene, SceneMesh};
 
 mod faces;
@@ -136,13 +136,21 @@ pub fn hidden_line(scene: &Scene, view: &ViewSpec) -> LineDrawing {
     let mut boxes: Vec<lines::Seen> = Vec::new();
     for (i, n) in scene.nodes.iter().enumerate() {
         let (Some(mesh), Some(slot)) = (scene.meshes.get(n.mesh as usize), known.get_mut(n.mesh as usize)) else { continue };
-        let at = to_view.mul(&n.transform);
+        let mut at = to_view.mul(&n.transform);
         // Most of a site is outside a section or beyond its depth: a look at the corners first.
         let corners = extent.entry(n.mesh).or_insert_with(|| corners(&mesh.positions)).map(|p| at.apply(p).z);
         if corners.iter().all(|z| *z >= near - 1e-6 || !z.is_finite()) || corners.iter().all(|z| *z <= far + 1e-6) {
             continue;
         }
-        let topology = &*slot.get_or_insert_with(|| Topology::new(mesh));
+        // Its normals and angles are those of the mesh only when it was just turned and moved.
+        let formed = formed(mesh, &n.transform).map(|(m, to)| (Topology::new(&m), m, to));
+        let (topology, mesh) = match &formed {
+            Some((t, m, to)) => {
+                at = to_view.mul(to);
+                (t, m)
+            }
+            None => (&*slot.get_or_insert_with(|| Topology::new(mesh)), &**mesh),
+        };
         let points: Vec<Vec3> = topology.points.iter().map(|p| at.apply(*p)).collect();
         if !points.iter().all(|p| p.is_finite()) {
             continue;
@@ -202,6 +210,27 @@ pub fn hidden_line(scene: &Scene, view: &ViewSpec) -> LineDrawing {
     }));
     lines::merge(&mut out.lines);
     out
+}
+
+/// A mesh that its place scales or mirrors, in its real form, facing out; and the rest of its place.
+fn formed(m: &SceneMesh, place: &Mat4) -> Option<(SceneMesh, Mat4)> {
+    let [x, y, z] = mat::columns(place);
+    let is = |v: f64, to: f64| (v - to).abs() < 1e-7;
+    let mirrored = mat::det(place) < 0.0;
+    if !mirrored && [x, y, z].iter().all(|v| is(v.len(), 1.0)) && is(x.dot(y), 0.0) && is(y.dot(z), 0.0) && is(z.dot(x), 0.0) {
+        return None;
+    }
+    let form = mat::basis(x, y, z, Vec3::ZERO);
+    let point = |p: &[f32; 3]| {
+        let p = form.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+        [p.x as f32, p.y as f32, p.z as f32]
+    };
+    let edges = m.edges.iter().map(|e| [point(&e[0]), point(&e[1])]).collect();
+    let mut out = SceneMesh { positions: m.positions.iter().map(point).collect(), edges, ..m.clone() };
+    if mirrored {
+        out.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+    }
+    Some((out, mat::translate(mat::origin(place))))
 }
 
 /// One node of the scene, seen in the view.

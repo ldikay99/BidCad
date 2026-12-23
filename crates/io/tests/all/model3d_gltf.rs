@@ -11,7 +11,7 @@ use bidcad_io::model3d::{BakedTextures, GlbOptions, Image, ImportOptions, UpAxis
 use bidcad_scene::Scene;
 use serde_json::{Value, json};
 
-use crate::model3d_scene::{at, boxed, scene, textures};
+use crate::model3d_scene::{at, boxed, check_people, people, scene, textures};
 
 const METRES: f64 = 1.0;
 
@@ -385,6 +385,14 @@ fn standard_fields_alone_give_materials_lights_and_cameras() {
     assert!((power - 40.0).abs() < 1e-9 && (angle - 1.0).abs() < 1e-9 && (blend - 0.4).abs() < 1e-9);
     assert!((lamp(LightKind::Point).0 - 15.0).abs() < 1e-9);
     assert!(got.objects.iter().any(|o| matches!(o.shape, Shape3d::Camera { fov, .. } if (fov - 1.1).abs() < 1e-9)));
+}
+
+/// People of several sizes and sides, the figure once.
+#[test]
+fn mirrored_people_stand_right_in_a_glb() {
+    let s = people();
+    let o = GlbOptions { name: "People", textures: None, info: None, sun: false, ground: false };
+    check_people(&write_glb_with(&s, &o, MeshDetail::Full).unwrap(), &s);
 }
 
 /// Sheared, mirrored, flattened and damaged placements stay valid files with the same surface.

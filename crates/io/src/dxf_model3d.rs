@@ -19,6 +19,11 @@
 //! by another program is found there, so it needs no `PLACED` points. A reference that lost its
 //! definition is read as a plain mesh, sharing its triangles with the others.
 //!
+//! **Objects that are only larger, smaller or mirrored** ([`bidcad_scene::alike`]: people) share
+//! triangles too. Every such form is a block of its own with one scaled reference to the block of the
+//! triangles, and the object refers to that. So the reference of an object is where the object stands
+//! in every case, which is what tells one that was moved elsewhere.
+//!
 //! **Large definitions** that several objects share are also written once: `MODEL3DREF` then names
 //! the shape and goes on with the rest of the object as JSON.
 //!
@@ -29,6 +34,7 @@
 //! **Triangles are only for other programs**: they are lighter than the object BidCad draws
 //! ([`MeshDetail`]) and their numbers are as long as their size deserves.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
@@ -93,7 +99,31 @@ const MAX_MATERIALS: usize = 100_000;
 
 /// The definition as JSON; `None` for one that could not be read back.
 fn to_json(m: &Model3d) -> Option<String> {
-    usable(m).then(|| serde_json::to_string(m).ok()).flatten()
+    usable(m).then(|| serde_json::to_string(m).ok()).flatten().map(|t| without_zeros(&t))
+}
+
+/// The points of outlines without the widths and bulges that are 0: reading them gives 0 for what is
+/// missing. A quarter of a drawing of extruded outlines is this. Text in the definition has its quotes
+/// escaped, so it never looks like one of these.
+fn without_zeros(json: &str) -> String {
+    let mut out = json.to_string();
+    for zero in [",\"bulge\":0.0", ",\"start_width\":0.0", ",\"end_width\":0.0"] {
+        if !out.contains(zero) {
+            continue;
+        }
+        let mut rest = out.as_str();
+        let mut less = String::with_capacity(out.len());
+        while let Some((before, after)) = rest.split_once(zero) {
+            less.push_str(before);
+            if !after.starts_with([',', '}']) {
+                less.push_str(zero);
+            }
+            rest = after;
+        }
+        less.push_str(rest);
+        out = less;
+    }
+    out
 }
 
 /// Bytes `c` takes in an old file, where text that is not ASCII is written as escapes.
@@ -527,6 +557,8 @@ const FEWEST_SHARED: usize = 100;
 
 /// How far an object's triangles are reduced, for a unit of `k` metres.
 fn budget(m: &Model3d, detail: MeshDetail, k: f64, own: usize) -> Option<Budget> {
+    // A person is of no category of its own, and is no building.
+    let person = matches!(&m.shape, Shape3d::Component { id, .. } if bidcad_scene::components::find(id).is_some_and(|c| c.group == "people"));
     let all = Budget { error: 0.0, most: usize::MAX, loose: 0.0, thin_out: false };
     let metres = |error: f64, most: usize, loose: f64| Budget { error: error / k, most, loose: loose / k, thin_out: false };
     match detail {
@@ -534,6 +566,7 @@ fn budget(m: &Model3d, detail: MeshDetail, k: f64, own: usize) -> Option<Budget>
         MeshDetail::Boxes | MeshDetail::Full => None,
         MeshDetail::Light if own > 0 && own <= KEEP_OWN => None,
         MeshDetail::Light => Some(match m.category {
+            _ if person => metres(0.004, 900, 0.015),
             // Leaves are impressions.
             Category3d::Vegetation => Budget { thin_out: true, ..metres(0.006, 500, 0.12) },
             Category3d::Furniture | Category3d::Decoration | Category3d::Vehicle | Category3d::Lighting => metres(0.004, 900, 0.015),
@@ -582,20 +615,36 @@ impl Display {
         taken: &dyn Fn(&str) -> bool,
     ) -> Display {
         struct Group<'a> {
-            first: &'a Model3d,
-            who: Vec<(Handle, &'a Model3d)>,
+            /// The object whose triangles all of them show.
+            first: Cow<'a, Model3d>,
+            /// With what turns those into its own.
+            who: Vec<(Handle, &'a Model3d, Mat4)>,
         }
         let mut out = Display::default();
+        // What is one object in several sizes, where the triangles of that one can be asked for.
+        let models: Vec<(Handle, &Model3d, Option<(Shape3d, Mat4)>)> = every
+            .iter()
+            .filter_map(|e| if let EntityKind::Model3d(m) = &e.kind { Some((e.handle, m.as_ref())) } else { None })
+            .map(|(h, m)| {
+                let like = if detail == MeshDetail::Boxes || mesh_of.is_none() {
+                    None
+                } else {
+                    bidcad_scene::alike(&m.shape, unit * even_scale(&m.placement))
+                };
+                (h, m, like)
+            })
+            .collect();
         let mut groups: Vec<Group> = Vec::new();
         let mut kinds: Kinds<usize> = Kinds::default();
-        for e in every {
-            let EntityKind::Model3d(m) = &e.kind else { continue };
+        for (h, m, like) in &models {
+            let (shape, by) = like.as_ref().map_or((&m.shape, Mat4::IDENTITY), |(s, by)| (s, *by));
             let also = even_scale(&m.placement).to_bits() ^ u64::from(m.category == Category3d::Vegetation);
-            if let Some(g) = kinds.get(&m.shape, also).copied().and_then(|g| groups.get_mut(g)) {
-                g.who.push((e.handle, m));
+            if let Some(g) = kinds.get(shape, also).copied().and_then(|g| groups.get_mut(g)) {
+                g.who.push((*h, m, by));
             } else {
-                kinds.put(&m.shape, also, groups.len());
-                groups.push(Group { first: m, who: vec![(e.handle, m)] });
+                kinds.put(shape, also, groups.len());
+                let first = if like.is_some() { Cow::Owned(Model3d { shape: shape.clone(), ..(*m).clone() }) } else { Cow::Borrowed(*m) };
+                groups.push(Group { first, who: vec![(*h, m, by)] });
             }
         }
         // The caller's evaluator is asked one object at a time; reducing goes on every core.
@@ -606,11 +655,13 @@ impl Display {
                     Shape3d::Mesh { mesh } if detail != MeshDetail::Boxes && mesh_is_sound(mesh) && !mesh.triangles.is_empty() => Some(mesh.as_ref()),
                     _ => None,
                 };
-                let given = || if detail == MeshDetail::Boxes { None } else { mesh_of.and_then(|f| f(g.first)) };
+                let given = || if detail == MeshDetail::Boxes { None } else { mesh_of.and_then(|f| f(&g.first)) };
                 let given = if own.is_some() { None } else { given().filter(|g| !g.triangles.is_empty() && mesh_is_sound(g)) };
                 let mesh = own.map(surface).or_else(|| given.as_ref().map(surface));
-                let k = unit * even_scale(&g.first.placement);
-                let b = mesh.as_ref().and_then(|_| budget(g.first, detail, k, own.map_or(0, |m| m.triangles.len())));
+                // As fine as the largest of them needs.
+                let largest = g.who.iter().flat_map(|w| (0..3).map(|i| w.2.m[i][i].abs())).fold(1.0, f64::max);
+                let k = unit * even_scale(&g.first.placement) * largest;
+                let b = mesh.as_ref().and_then(|_| budget(&g.first, detail, k, own.map_or(0, |m| m.triangles.len())));
                 (mesh.unwrap_or_else(|| surface(&rough_box(&g.first.shape, unit))), b)
             })
             .collect();
@@ -626,40 +677,47 @@ impl Display {
         for (g, s) in groups.iter().zip(light) {
             let fits = simplify::digits(simplify::extent(&s.points), digits);
             let s = Rc::new(s);
-            let stands: Vec<Option<Stand>> = g.who.iter().map(|(_, m)| Stand::of(&m.placement)).collect();
+            let stands: Vec<Option<Stand>> = g.who.iter().map(|(_, m, _)| Stand::of(&m.placement)).collect();
             let many = stands.iter().flatten().count();
+            // The forms that are not that of the triangles themselves: each one is a block more.
+            let mut forms: Vec<(Mat4, String)> = Vec::new();
+            for (_, _, by) in g.who.iter().filter(|w| w.2 != Mat4::IDENTITY) {
+                if !forms.iter().any(|f| f.0 == *by) {
+                    forms.push((*by, String::new()));
+                }
+            }
             // A reference and its share of the block's own records.
             let share = many > 1
                 && s.points.len() + s.triangles.len() >= FEWEST_SHARED
-                && weight(&s, mesh_entity).saturating_mul(many - 1) > 180 * many + 900;
+                && weight(&s, mesh_entity).saturating_mul(many - 1) > 180 * many + 900 * (1 + forms.len());
+            let mut next_name = || loop {
+                number += 1;
+                let name = format!("{BLOCK_PREFIX}{number}");
+                if !taken(&name) {
+                    break name;
+                }
+            };
             let block = share.then(|| {
-                let name = loop {
-                    number += 1;
-                    let name = format!("{BLOCK_PREFIX}{number}");
-                    if !taken(&name) {
-                        break name;
-                    }
-                };
+                let name = next_name();
                 let record = new_handle();
                 let inside = Handle::parse_hex(&new_handle()).unwrap_or(Handle(0));
                 out.shown.insert(inside, Shown::Inside(Rc::new(s.rounded(fits))));
-                let common = bidcad_doc::Common {
-                    layer: "0".into(),
-                    color: bidcad_color::Color::ByBlock,
-                    linetype: "ByBlock".into(),
-                    lineweight: bidcad_doc::Lineweight::ByBlock,
-                    ..bidcad_doc::Common::default()
-                };
+                let common = of_block();
                 let mark = Model3d { shape: Shape3d::default(), ..Model3d::default() };
                 out.blocks.push((name.clone(), record, vec![Entity { handle: inside, common, kind: EntityKind::Model3d(Box::new(mark)) }]));
+                for (by, form) in &mut forms {
+                    *form = next_name();
+                    let record = new_handle();
+                    let handle = Handle::parse_hex(&new_handle()).unwrap_or(Handle(0));
+                    out.blocks.push((form.clone(), record, vec![Entity { handle, common: of_block(), kind: EntityKind::Insert(scaled(&name, by)) }]));
+                }
                 name
             });
-            for ((h, m), stand) in g.who.iter().zip(stands) {
+            for ((h, m, by), stand) in g.who.iter().zip(stands) {
                 let how = match (&block, stand) {
-                    (Some(b), Some(s)) => Shown::Reference(b.clone(), s),
-                    _ => Shown::Mesh(s.clone()),
+                    (Some(b), Some(s)) => Shown::Reference(forms.iter().find(|f| f.0 == *by).map_or(b, |f| &f.1).clone(), s),
+                    _ => Shown::Mesh(Rc::new(in_world(&s, &m.placement.mul(by), digits))),
                 };
-                let how = if let Shown::Mesh(s) = how { Shown::Mesh(Rc::new(in_world(&s, &m.placement, digits))) } else { how };
                 out.shown.insert(*h, how);
             }
         }
@@ -668,6 +726,32 @@ impl Display {
 
     pub(crate) fn of(&self, h: Handle) -> Option<&Shown> {
         self.shown.get(&h)
+    }
+}
+
+/// Properties of what is in a block of repeated objects: those of the reference.
+fn of_block() -> bidcad_doc::Common {
+    bidcad_doc::Common {
+        layer: "0".into(),
+        color: bidcad_color::Color::ByBlock,
+        linetype: "ByBlock".into(),
+        lineweight: bidcad_doc::Lineweight::ByBlock,
+        ..bidcad_doc::Common::default()
+    }
+}
+
+/// A reference to `block` in the sizes along the axes that `by` gives.
+fn scaled(block: &str, by: &Mat4) -> Insert {
+    Insert {
+        block: block.to_string(),
+        insert: Vec3::ZERO,
+        scale: Vec3::new(by.m[0][0], by.m[1][1], by.m[2][2]),
+        rotation: 0.0,
+        attribs: Vec::new(),
+        cols: 1,
+        rows: 1,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
     }
 }
 
@@ -724,6 +808,22 @@ pub(crate) struct Repeated {
 }
 
 impl Repeated {
+    /// The mesh of a block, and where it is from the point the block is inserted by. `within`: the block
+    /// is itself in one, and no further one is looked into.
+    fn inside(&self, name: &str, within: bool) -> Option<(&Model3d, Mat4)> {
+        let b = self.blocks.get(name).filter(|b| b.entities.len() == 1)?;
+        let back = Mat4 { m: [[1.0, 0.0, 0.0, -b.base.x], [0.0, 1.0, 0.0, -b.base.y], [0.0, 0.0, 1.0, -b.base.z], [0.0, 0.0, 0.0, 1.0]] };
+        let e = b.entities.iter().next()?;
+        match &e.kind {
+            EntityKind::Model3d(m) => matches!(m.shape, Shape3d::Mesh { .. }).then_some((m.as_ref(), back)),
+            EntityKind::Insert(i) if !within => {
+                let (m, at) = self.inside(&i.block.to_ascii_uppercase(), true)?;
+                Some((m, back.mul(self.stands.get(&e.handle)?).mul(&at)))
+            }
+            _ => None,
+        }
+    }
+
     /// Turns the references without a definition into meshes and gives back the blocks something
     /// still refers to. The number of objects turned.
     pub(crate) fn resolve(self, d: &mut Drawing) -> usize {
@@ -740,18 +840,11 @@ impl Repeated {
                 .map(|(h, i)| (h, i.block.to_ascii_uppercase()))
                 .collect();
             for (h, name) in found {
-                let mesh = self.blocks.get(&name).filter(|b| b.entities.len() == 1).and_then(|b| b.entities.iter().next()).and_then(|e| {
-                    let EntityKind::Model3d(m) = &e.kind else { return None };
-                    matches!(m.shape, Shape3d::Mesh { .. }).then_some(m)
-                });
-                let base = self.blocks.get(&name).map_or(Vec3::ZERO, |b| b.base);
-                let place = self.stands.get(&h).map(|at| {
-                    let back = Mat4 { m: [[1.0, 0.0, 0.0, -base.x], [0.0, 1.0, 0.0, -base.y], [0.0, 0.0, 1.0, -base.z], [0.0, 0.0, 0.0, 1.0]] };
-                    at.mul(&back)
-                });
+                let found = self.inside(&name, false);
+                let mesh = found.map(|f| f.0);
+                let place = self.stands.get(&h).zip(found).map(|(at, f)| at.mul(&f.1));
                 let whole = |i: &Insert| i.attribs.is_empty() && i.cols <= 1 && i.rows <= 1;
-                let new =
-                    mesh.zip(place).map(|(m, p)| Model3d { placement: p.mul(&m.placement), ..m.as_ref().clone() }).filter(|m| placed(&m.placement));
+                let new = mesh.zip(place).map(|(m, p)| Model3d { placement: p.mul(&m.placement), ..m.clone() }).filter(|m| placed(&m.placement));
                 let mut done = false;
                 store.modify(h, |e| {
                     if let (Some(new), EntityKind::Insert(i)) = (new, &e.kind)
@@ -775,6 +868,11 @@ impl Repeated {
             if b.entities.iter().any(|e| matches!(&e.kind, EntityKind::Insert(i) if is_shown_block(&i.block))) {
                 each(&mut std::sync::Arc::make_mut(b).entities);
             }
+        }
+        // A block that is kept refers to another one, perhaps.
+        for name in wanted.clone() {
+            let inner = self.blocks.get(&name).into_iter().flat_map(|b| b.entities.iter());
+            wanted.extend(inner.filter_map(|e| if let EntityKind::Insert(i) = &e.kind { Some(i.block.to_ascii_uppercase()) } else { None }));
         }
         for (name, b) in self.blocks {
             if wanted.contains(&name) {

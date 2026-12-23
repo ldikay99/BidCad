@@ -45,14 +45,14 @@ fn writes_spacing_to_header_and_active_vport_and_roundtrips() {
     let text = bidcad_io::write_dxf(&d);
     let tags = bidcad_dxf::parse_ascii(&text).unwrap();
     let sections = sections(&tags);
-    let header = &sections.iter().find(|s| s.name == "HEADER").unwrap().tags;
+    let header = sections.iter().find(|s| s.name == "HEADER").unwrap().tags;
     for (name, unit) in [("$SNAPUNIT", snap), ("$GRIDUNIT", grid)] {
         let index = header.iter().position(|t| t.code == 9 && t.str() == name).expect("spacing header variable");
         let components = &header[index + 1..index + 3];
         assert_eq!(components.iter().map(|t| t.code).collect::<Vec<_>>(), [10, 20]);
         assert_eq!((number(components, 10), number(components, 20)), (unit.x, unit.y));
     }
-    let table = &sections.iter().find(|s| s.name == "TABLES").unwrap().tags;
+    let table = sections.iter().find(|s| s.name == "TABLES").unwrap().tags;
     let records = records(table);
     let (_, active) =
         records.iter().find(|(kind, t)| kind == "VPORT" && t.iter().any(|t| t.code == 2 && t.str().eq_ignore_ascii_case("*ACTIVE"))).unwrap();

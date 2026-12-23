@@ -555,6 +555,46 @@ fn view3d_pick_reports_the_nearest_object() {
     }
 }
 
+/// An object that its place mirrors and stretches is the one that has this form itself: what a ray hits, and
+/// the picture, light and shadow included.
+#[test]
+fn view3d_a_mirrored_and_stretched_mesh_looks_as_if_made_so() {
+    let place = at(v(0.5, 0.3, 0.8), 0.6, v(-1.3, 0.8, 1.6));
+    let p = Placement::new(&place).unwrap();
+    assert!(p.mirrored);
+    let ball = sphere(0.5, 0);
+    let mut made = ball.clone();
+    let narrow = |q: Vec3| [q.x as f32, q.y as f32, q.z as f32];
+    let wide = |q: &[f32; 3]| v(f64::from(q[0]), f64::from(q[1]), f64::from(q[2]));
+    made.positions.iter_mut().for_each(|q| *q = narrow(place.apply(wide(q))));
+    let axes = [0, 1, 2].map(|c| v(place.m[0][c], place.m[1][c], place.m[2][c]));
+    made.normals.iter_mut().for_each(|q| {
+        let n = axes.iter().zip(*q).fold(Vec3::ZERO, |s, (a, q)| s + *a * (f64::from(q) / a.dot(*a)));
+        *q = narrow(n * (1.0 / n.len()));
+    });
+    made.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+    let floor = boxes(&[(v(-3.0, -3.0, -0.1), v(3.0, 3.0, 0.0), 1)]);
+    let of = |mesh: SceneMesh, place: Mat4| {
+        let nodes = vec![node(0, 1, "a", Category3d::Generic, place), node(1, 2, "a", Category3d::Floor, Mat4::IDENTITY)];
+        view_of(Scene { materials: house().materials, ..scene_of(vec![mesh, floor.clone()], nodes) }, 480.0, 360.0)
+    };
+    let (mut placed, mut made) = (of(ball, place), of(made, Mat4::IDENTITY));
+    for i in 0..60 {
+        let (a, r) = (f64::from(i) * 0.7, f64::from(i) * 0.012);
+        let ray = Ray { origin: v(0.5 + a.cos() * r, 0.3 + a.sin() * r, 5.0), dir: v(0.05, -0.03, -1.0) };
+        let (a, b) = (placed.pick_ray(ray).unwrap(), made.pick_ray(ray).unwrap());
+        assert!(a.handle == b.handle && near(a.point, b.point, 1e-4) && near(a.normal, b.normal, 1e-3), "{a:?} is not {b:?}");
+    }
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: pictures skipped");
+        return;
+    };
+    let (a, b) = (gpu.shoot(&mut placed, 1, 480, 360).0, gpu.shoot(&mut made, 1, 480, 360).0);
+    keep("mirrored-placed", &a, 480, 360);
+    let off = a.iter().zip(&b).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+    assert!(off < a.len() / 500, "{off} of {} values differ", a.len());
+}
+
 #[test]
 fn view3d_section_is_picked_on_its_cut_face() {
     let mut view = view_of(scene_of(vec![unit_cube()], vec![node(0, 7, "a", Category3d::Wall, Mat4::IDENTITY)]), 800.0, 600.0);

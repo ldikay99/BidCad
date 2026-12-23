@@ -41,6 +41,7 @@ use hash::Hash;
 
 pub use front::building_plan;
 pub use letters::letter_plan;
+pub use shape::alike;
 pub use steps::{OnScreen, Steps};
 
 /// Evaluators report problems as sentences for the user.

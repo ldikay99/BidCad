@@ -209,8 +209,22 @@ pub(crate) fn assembled(built: components::Built) -> Body {
 
 /// A component of the library with its lengths in metres.
 pub(crate) fn built(id: &str, params: &std::collections::BTreeMap<String, f64>, k: f64) -> Res<components::Built> {
-    let metres = params.iter().map(|(n, v)| (n.clone(), if components::Component::is_length(n) { v * k } else { *v })).collect();
-    components::build(id, &metres)
+    components::build(id, &metres(params, k))
+}
+
+/// The shape that `shape` is a scaled or mirrored copy of, and what turns it into this one
+/// ([`components::alike`]): objects that differ only in that are evaluated, kept and written once. `k`:
+/// metres per unit of the shape.
+pub fn alike(shape: &Shape3d, k: f64) -> Option<(Shape3d, Mat4)> {
+    let Shape3d::Component { id, params } = shape else { return None };
+    let (same, by) = components::alike(id, &metres(params, k))?;
+    // The numbers as they are in the drawing, not in metres.
+    let params = params.iter().filter(|(n, _)| same.contains_key(*n)).map(|(n, v)| (n.clone(), *v)).collect();
+    Some((Shape3d::Component { id: id.clone(), params }, by))
+}
+
+fn metres(params: &std::collections::BTreeMap<String, f64>, k: f64) -> std::collections::BTreeMap<String, f64> {
+    params.iter().map(|(n, v)| (n.clone(), if components::Component::is_length(n) { v * k } else { *v })).collect()
 }
 
 fn boolean(op: BoolOp, base: &Placed3d, tools: &[Placed3d], e: &Eval, depth: usize, budget: &mut usize) -> Res<Body> {

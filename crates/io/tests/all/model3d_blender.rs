@@ -4,7 +4,7 @@
 use bidcad_io::model3d::{BlenderOptions, read_gltf, write_blender};
 use bidcad_scene::Scene;
 
-use crate::model3d_scene::{scene, textures};
+use crate::model3d_scene::{check_people, people, scene, textures};
 
 /// The value of a string literal assigned in the script.
 fn literal(script: &str, start: &str) -> String {
@@ -37,6 +37,14 @@ fn a_package_is_a_glb_and_a_script_that_names_it() {
             std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
         }
     }
+}
+
+/// People of several sizes and sides, the figure once.
+#[test]
+fn mirrored_people_stand_right_in_the_package() {
+    let s = people();
+    let files = write_blender(&s, &BlenderOptions { name: "people", textures: None, info: None }).unwrap();
+    check_people(&files[0].1, &s);
 }
 
 /// Names and numbers of a drawing are data in the script, never code.

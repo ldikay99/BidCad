@@ -203,6 +203,27 @@ pub(super) fn draft(c: &Component, a: &Args) -> Kit {
     k
 }
 
+/// The object that another one is a scaled or mirrored copy of: its parameters, and what turns it into
+/// the other one. `params` are in metres. A figure is drawn once and brought to its size as a whole, so
+/// people of any height share it; what adds modules or keeps the thickness of a board has none, and
+/// neither has an object that cannot be built.
+pub fn alike(id: &str, params: &BTreeMap<String, f64>) -> Option<(BTreeMap<String, f64>, Mat4)> {
+    let c = super::find(id).filter(|c| c.group == "people")?;
+    let a = Args::read(c, params).ok()?;
+    let usual = |name: &str| c.default(name).filter(|v| *v > 0.0);
+    let side = if a.get("mirror") > 0.0 { -1.0 } else { 1.0 };
+    // Without the noise of a change of units.
+    let tidy = |v: f64| (v * 1e9).round() / 1e9;
+    let by = [side * tidy(a.w / usual("w")?), tidy(a.d / usual("d")?), tidy(a.h / usual("h")?)];
+    let decides = |n: &str| !matches!(n, "w" | "d" | "h" | "mirror");
+    if params.keys().all(|n| decides(n)) {
+        return None;
+    }
+    let mut m = Mat4::IDENTITY;
+    (m.m[0][0], m.m[1][1], m.m[2][2]) = (by[0], by[1], by[2]);
+    Some((params.iter().filter(|(n, _)| decides(n)).map(|(n, v)| (n.clone(), *v)).collect(), m))
+}
+
 /// Build a component. `params` are in metres; a missing one takes the catalogue's default. The
 /// result fits in `w` x `d` x `h` with the exceptions listed at `space`, and the same input
 /// always gives the same result. The message of an error can be shown to the user.

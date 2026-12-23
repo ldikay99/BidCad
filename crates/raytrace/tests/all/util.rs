@@ -204,3 +204,27 @@ pub fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     chunk(b"IEND", &[]);
     out
 }
+
+/// How a person of another size stands who is mirrored: turned, moved, and scaled unevenly.
+pub fn uneven() -> Mat4 {
+    let (s, c) = 0.6f64.sin_cos();
+    Mat4 { m: [[-c * 1.3, -s * 0.8, 0.0, 0.4], [-s * 1.3, c * 0.8, 0.0, -0.3], [0.0, 0.0, 1.6, 0.7], [0.0, 0.0, 0.0, 1.0]] }
+}
+
+/// A mesh in the form a mirroring place gives it, facing out.
+pub fn formed(m: &SceneMesh, place: &Mat4) -> SceneMesh {
+    let mut out = m.clone();
+    for p in &mut out.positions {
+        let q = place.apply(v(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+        *p = [q.x as f32, q.y as f32, q.z as f32];
+    }
+    // Normals go with the inverse: for a turn after a scaling, that is each axis divided by its square.
+    let axes = [0, 1, 2].map(|c| v(place.m[0][c], place.m[1][c], place.m[2][c]));
+    for n in &mut out.normals {
+        let q = (0..3).fold(Vec3::ZERO, |s, i| s + axes[i] * (f64::from(n[i]) / axes[i].dot(axes[i])));
+        let q = q * (1.0 / q.len());
+        *n = [q.x as f32, q.y as f32, q.z as f32];
+    }
+    out.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+    out
+}

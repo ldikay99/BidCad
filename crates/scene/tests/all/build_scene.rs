@@ -82,6 +82,42 @@ fn equal_definitions_share_a_mesh_and_mirrored_ones_stay_outward() {
     assert_eq!((s.nodes.len(), s.meshes.len()), (6, 2));
 }
 
+/// People of any height, mirrored or not, are one figure: evaluated once, one mesh, each standing where and as
+/// large as it is.
+#[test]
+fn people_of_every_height_share_a_mesh() {
+    let mut d = metres();
+    d.header.set_i64("INSUNITS", 4);
+    let person = |h: f64, mirror: f64| Shape3d::Component {
+        id: "person.walking".into(),
+        params: [("h", h), ("w", 500.0), ("mirror", mirror), ("hair", 1.0)].map(|(n, v)| (n.to_string(), v)).into(),
+    };
+    for (i, (h, mirror)) in [(1580.0, 0.0), (1700.0, 0.0), (1860.0, 1.0), (1700.0, 1.0)].into_iter().enumerate() {
+        let mut m = model(person(h, mirror));
+        let (s, c) = (i as f64).sin_cos();
+        m.placement = Mat4 { m: [[c, -s, 0.0, 3000.0 * i as f64], [s, c, 0.0, 700.0], [0.0, 0.0, 1.0, 150.0], [0.0, 0.0, 0.0, 1.0]] };
+        put(&mut d, m);
+    }
+    let s = build(&d, &BuildOptions::default());
+    assert_eq!((s.nodes.len(), s.meshes.len(), s.problems.len()), (4, 1, 0));
+    for n in &s.nodes {
+        let Some(EntityKind::Model3d(m)) = d.model.get(n.handle).map(|e| &e.kind) else { panic!("no object") };
+        let own = bidcad_scene::evaluate(&d, m).unwrap();
+        let bounds = |points: &mut dyn Iterator<Item = Vec3>| {
+            points.fold([[f64::MAX, f64::MIN]; 3], |b, p| {
+                let p = [p.x, p.y, p.z];
+                std::array::from_fn(|a| [b[a][0].min(p[a]), b[a][1].max(p[a])])
+            })
+        };
+        let at = |m: &Mat4, p: &[f32; 3], k: f64| m.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))) * k;
+        let whole = bounds(&mut own.points.iter().map(|p| at(&m.placement, p, 0.001)));
+        let shown = bounds(&mut s.meshes[n.mesh as usize].positions.iter().map(|p| at(&n.transform, p, 1.0)));
+        for (a, b) in whole.iter().flatten().zip(shown.iter().flatten()) {
+            assert!((a - b).abs() < 1e-4, "{whole:?} is shown as {shown:?}");
+        }
+    }
+}
+
 #[test]
 fn blocks_nested_arrayed_mirrored_and_stretched() {
     let mut d = metres();

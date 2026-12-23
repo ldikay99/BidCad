@@ -1,6 +1,7 @@
 //! Scenes on their way to the card.
 
 use bidcad_doc::{LightKind, Material3d, Pattern3d};
+use bidcad_geom::Mat4;
 use bidcad_raytrace::{exterior_camera, scene_to_bytes};
 use bidcad_raytrace_gpu::{Error, MAX_SIDE, Part, SETTINGS, Session, View};
 use bidcad_scene::Scene;
@@ -37,6 +38,47 @@ fn a_scene_becomes_buffers() {
     assert_eq!(s.take_buffer(2).len(), 0);
     assert_eq!(s.take_buffer(9).len(), 0);
     assert_eq!(s.cameras().len(), 1);
+}
+
+/// The card is given a mesh that its place mirrors and stretches as the same object made so: the sides of
+/// its triangles and its normals too.
+#[test]
+fn a_mirrored_and_stretched_mesh_is_packed_as_if_made_so() {
+    // Corner and sides, and the three normals, of every triangle. Those at the poles of a ball have no width
+    // but for rounding.
+    let packed = |made: bool| -> Vec<([f32; 9], [[f32; 3]; 3])> {
+        let mut b = Build::default();
+        let clay = b.paint([0.7, 0.4, 0.2], 0.4);
+        let ball = sphere(0.4, 8);
+        let (mesh, place) = if made { (formed(&ball, &uneven()), Mat4::IDENTITY) } else { (ball, uneven()) };
+        let id = b.mesh(mesh, clay);
+        b.place(id, place);
+        let mut s = Session::new(&scene_to_bytes(&b.scene)).unwrap();
+        let words = |b: Vec<u8>| -> Vec<u32> { b.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect() };
+        let (tris, skins) = (words(s.take_buffer(2)), words(s.take_buffer(3)));
+        let normal = |w: u32| {
+            let [x, y] = [w, w >> 16].map(|v| f32::from(v as u16 as i16) / 32767.0);
+            let z = 1.0 - x.abs() - y.abs();
+            let t = (-z).max(0.0);
+            [x - t.copysign(x), y - t.copysign(y), z]
+        };
+        let rows = tris.as_chunks::<12>().0.iter().zip(skins.as_chunks::<12>().0);
+        rows.map(|(t, s)| ([0, 1, 2, 4, 5, 6, 8, 9, 10].map(|i| f32::from_bits(t[i])), [0, 1, 2].map(|i| normal(s[i]))))
+            .filter(|(t, _)| {
+                let side = |i: usize| v(t[i].into(), t[i + 1].into(), t[i + 2].into());
+                side(3).cross(side(6)).len() > 1e-5
+            })
+            .collect()
+    };
+    let (placed, made) = (packed(false), packed(true));
+    assert!(placed.len() > 100 && placed.len() == made.len());
+    for (t, n) in &placed {
+        let apart = |(u, m): &([f32; 9], [[f32; 3]; 3])| {
+            let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            far(t, u).max(far(n.as_flattened(), m.as_flattened()))
+        };
+        assert!(made.iter().any(|o| apart(o) < 1e-3), "{t:?} {n:?}");
+    }
 }
 
 #[test]

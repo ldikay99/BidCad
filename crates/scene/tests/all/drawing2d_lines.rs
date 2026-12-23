@@ -1,9 +1,11 @@
 //! Elevations, sections and axonometric views as lines.
 
+use std::sync::Arc;
+
 use bidcad_doc::*;
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_mesh::{Bvh, TriMesh};
-use bidcad_scene::hidden_line::{LineDrawing, LineKind, ViewSpec, hidden_line};
+use bidcad_scene::hidden_line::{LineDrawing, LineKind, ViewLine, ViewSpec, hidden_line};
 use bidcad_scene::{BuildOptions, Scene, build};
 
 use crate::help::*;
@@ -268,4 +270,36 @@ fn hostile_views_and_scenes_give_something() {
     assert!(hidden_line(&s, &ViewSpec::along(Vec3::ZERO)).problems.len() == 1);
     s.nodes[0].mesh = 77;
     assert!(hidden_line(&s, &ViewSpec::along(NORTH)).lines.is_empty());
+}
+
+/// A mesh that its place mirrors and stretches gives the lines and the cuts of the object as it stands there.
+#[test]
+fn a_mirrored_and_stretched_mesh_is_drawn_as_it_stands() {
+    let mut d = metres();
+    let person = Shape3d::Component { id: "person".into(), params: [("bag".to_string(), 2.0)].into() };
+    put(&mut d, model(person));
+    put(&mut d, model(Shape3d::Wedge { size: Vec3::new(0.4, 1.0, 1.8) }));
+    let mut placed = scene(&d);
+    let (s, c) = 0.4f64.sin_cos();
+    let place = Mat4 { m: [[-c * 1.2, -s, 0.0, 3.0], [-s * 1.2, c, 0.0, 1.0], [0.0, 0.0, 0.9, 0.2], [0.0, 0.0, 0.0, 1.0]] };
+    placed.nodes.iter_mut().for_each(|n| n.transform = place.mul(&n.transform));
+    let mut formed = placed.clone();
+    for n in &mut formed.nodes {
+        let mut m = placed.meshes[n.mesh as usize].as_ref().clone();
+        for p in m.positions.iter_mut().chain(m.edges.iter_mut().flatten()) {
+            let q = n.transform.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+            *p = [q.x as f32, q.y as f32, q.z as f32];
+        }
+        m.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+        n.transform = Mat4::IDENTITY;
+        formed.meshes[n.mesh as usize] = Arc::new(m);
+    }
+    for view in [ViewSpec::along(NORTH), ViewSpec::section(Vec3::new(3.0, 1.2, 0.0), NORTH), ViewSpec::along(DOWN)] {
+        let (a, b) = (hidden_line(&placed, &view), hidden_line(&formed, &view));
+        let long = |l: &[ViewLine]| l.iter().map(|l| l.a.dist(l.b)).sum::<f64>();
+        assert!(!a.lines.is_empty() && a.problems.is_empty(), "{:?}", a.problems);
+        assert!((long(&a.lines) - long(&b.lines)).abs() < 0.02 * long(&b.lines), "{} m of lines, {} m expected", long(&a.lines), long(&b.lines));
+        assert_eq!(a.areas.len(), b.areas.len());
+        assert_eq!(a.areas.is_empty(), !view.section);
+    }
 }

@@ -220,7 +220,7 @@ pub fn parse_with_limit(bytes: &[u8], max_tags: usize) -> Result<Vec<Tag>> {
     if tags > max_tags {
         return Err(DxfError::TooLarge { tags, limit: max_tags });
     }
-    parse_ascii_with_limit(&codepage::decode_ascii_file(bytes), max_tags)
+    parse_lines(&codepage::decode_ascii_file(bytes), max_tags, tags)
 }
 
 /// The four hex digits of a `\U+XXXX` escape starting at `chars[i]`, if there is one.
@@ -292,12 +292,15 @@ fn unescape_unicode(s: &str) -> String {
 }
 
 pub fn parse_ascii(text: &str) -> Result<Vec<Tag>> {
-    parse_ascii_with_limit(text, MAX_TAGS)
+    parse_lines(text, MAX_TAGS, 0)
 }
 
+/// `about`: how many tags there are likely to be. Growing step by step would hold the list twice.
 #[allow(clippy::while_let_loop)]
-fn parse_ascii_with_limit(text: &str, max_tags: usize) -> Result<Vec<Tag>> {
+fn parse_lines(text: &str, max_tags: usize, about: usize) -> Result<Vec<Tag>> {
     let mut tags = Vec::new();
+    // Without the room, the list grows as it always could.
+    let _ = tags.try_reserve_exact(about.min(max_tags));
     let mut lines = text.lines().enumerate();
     loop {
         let Some((ln, code_line)) = lines.next() else { break };
@@ -559,13 +562,13 @@ fn escape_unicode(s: &str, out: &mut String) {
 
 /// A section: `0 SECTION / 2 NAME ... 0 ENDSEC`.
 #[derive(Clone, Debug, Default)]
-pub struct Section {
+pub struct Section<'a> {
     pub name: String,
-    pub tags: Vec<Tag>,
+    pub tags: &'a [Tag],
 }
 
 /// Split a tag stream into sections.
-pub fn sections(tags: &[Tag]) -> Vec<Section> {
+pub fn sections(tags: &[Tag]) -> Vec<Section<'_>> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < tags.len() {
@@ -577,7 +580,7 @@ pub fn sections(tags: &[Tag]) -> Vec<Section> {
             while j < tags.len() && !(tags.get(j).is_some_and(|t| t.code == 0 && t.str() == "ENDSEC")) {
                 j += 1;
             }
-            out.push(Section { name, tags: tags.get(start..j).unwrap_or(&[]).to_vec() });
+            out.push(Section { name, tags: tags.get(start..j).unwrap_or(&[]) });
             i = j + 1;
         } else {
             i += 1;
@@ -587,14 +590,13 @@ pub fn sections(tags: &[Tag]) -> Vec<Section> {
 }
 
 /// Split a run of tags into records starting at each code-0 tag: (type, tags after the 0).
-pub fn records(tags: &[Tag]) -> Vec<(String, Vec<Tag>)> {
-    let mut out: Vec<(String, Vec<Tag>)> = Vec::new();
-    for t in tags {
-        if t.code == 0 {
-            out.push((t.str(), Vec::new()));
-        } else if let Some(last) = out.last_mut() {
-            last.1.push(t.clone());
-        }
+/// The tags stay where they are: a drawing with a large model has tens of millions.
+pub fn records(tags: &[Tag]) -> Vec<(String, &[Tag])> {
+    let mut starts = tags.iter().enumerate().filter(|(_, t)| t.code == 0).map(|(i, _)| i).peekable();
+    let mut out = Vec::new();
+    while let Some(i) = starts.next() {
+        let end = starts.peek().copied().unwrap_or(tags.len());
+        out.push((tags.get(i).map(Tag::str).unwrap_or_default(), tags.get(i + 1..end).unwrap_or(&[])));
     }
     out
 }
@@ -622,7 +624,7 @@ mod tests {
         let secs = sections(&back);
         assert_eq!(secs.len(), 1);
         assert_eq!(secs[0].name, "ENTITIES");
-        let recs = records(&secs[0].tags);
+        let recs = records(secs[0].tags);
         assert_eq!(recs[0].0, "LINE");
         assert_eq!(recs[0].1.len(), 4);
     }

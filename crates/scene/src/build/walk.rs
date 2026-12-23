@@ -10,7 +10,7 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
 use super::steps::{self, Later};
-use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, tidy};
+use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, shape, tidy};
 use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library};
 
 /// Most objects of a scene, copies in block references included.
@@ -257,8 +257,11 @@ impl Walk<'_> {
         let nothing = Around::default();
         let around = around.unwrap_or(&nothing);
         let pattern = m.info.get("patternAngle").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map(f64::to_radians);
+        // One that is only larger, smaller or mirrored is the same object standing differently.
+        let like = if p.warp.is_none() { shape::alike(&m.shape, p.k) } else { None };
+        let (shape, world) = like.map_or_else(|| (m.shape.clone(), p.world), |(s, by)| (s, p.world.mul(&by)));
         let key = Key {
-            shape: m.shape.clone(),
+            shape,
             k: p.k,
             tol: self.tol,
             pattern,
@@ -277,7 +280,7 @@ impl Walk<'_> {
             &alone
         };
         if self.later.is_some() && !self.cache.has(&key) {
-            return self.wait(key, context, m, Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: p.world });
+            return self.wait(key, context, m, Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: world });
         }
         let made = match self.cache.made(key.clone(), context).map(|e| e.made.clone()) {
             Some(Ok(m)) => m,
@@ -289,7 +292,7 @@ impl Walk<'_> {
         }
         let materials = self.finishes(handle, &name, m, &made.baked, rgb, &around.gable_material);
         for l in &made.lamps {
-            let at = p.world.mul(&p.warp.unwrap_or(Mat4::IDENTITY)).mul(&l.transform);
+            let at = world.mul(&p.warp.unwrap_or(Mat4::IDENTITY)).mul(&l.transform);
             self.out.lights.push(SceneLight {
                 name: name.clone(),
                 handle,
@@ -307,12 +310,12 @@ impl Walk<'_> {
         }
         let now = self.cache.now;
         let Some(mesh) = self.cache.made(key, context).map(|e| e.dress.get(&made.baked, &materials, now)) else { return };
-        self.node(Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: p.world }, mesh, &made);
+        self.node(Node { name, handle, layer: layer.to_owned(), category: m.category, mesh: 0, transform: world }, mesh, &made);
     }
 
     /// An object that is not evaluated yet, `n` with its place: a box may stand for it.
     fn wait(&mut self, key: Key, around: &Around, m: &Model3d, n: Node) {
-        let size = steps::size(&m.shape, key.k).filter(|_| key.warp.is_none());
+        let size = steps::size(&key.shape, key.k).filter(|_| key.warp.is_none());
         let about = size.and_then(|s| steps::about(s, &n.transform));
         if let (Some(size), Some((bounds, _))) = (size, about) {
             // The camera, the ground and the sun do not move when the object comes.

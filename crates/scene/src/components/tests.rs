@@ -704,3 +704,28 @@ fn wheels_stay_round() {
         }
     }
 }
+
+/// People that differ in size or are mirrored are one figure standing differently.
+#[test]
+fn people_of_every_size_are_one_figure() {
+    each_person(|id, p, _| {
+        let c = find(id).unwrap();
+        let mut own = p.clone();
+        for (n, by) in [("w", 1.1), ("d", 0.95), ("h", 1.07)] {
+            own.insert(n.into(), c.default(n).unwrap() * by);
+        }
+        let (same, by) = alike(id, &own).unwrap();
+        assert!(same.keys().all(|n| !matches!(n.as_str(), "w" | "d" | "h" | "mirror")), "{same:?}");
+        assert!(alike(id, &same).is_none());
+        let (own, usual) = (build(id, &own).unwrap(), build(id, &same).unwrap());
+        assert_eq!(own.parts.len(), usual.parts.len(), "{id} {p:?}");
+        for (a, b) in own.parts.iter().zip(&usual.parts) {
+            assert_eq!((a.name, a.material, a.mesh.points.len(), a.mesh.tris.len()), (b.name, b.material, b.mesh.points.len(), b.mesh.tris.len()));
+            let apart = a.mesh.points.iter().zip(&b.mesh.points).map(|(a, b)| (*a - by.apply(*b)).len()).fold(0.0, f64::max);
+            assert!(apart < 1e-6, "{id} {p:?}: {} is {apart} m off", a.name);
+        }
+    });
+    // Whatever cannot be built, or is made differently for another size, stays as it is.
+    assert!(alike("person", &params(&[("h", 90.0)])).is_none() && alike("person", &params(&[("legs", 3.0)])).is_none());
+    assert!(alike("bookcase", &params(&[("h", 1.5)])).is_none() && alike("sofa.corner", &params(&[("mirror", 1.0)])).is_none());
+}

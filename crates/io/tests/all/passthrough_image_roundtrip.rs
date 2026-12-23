@@ -116,7 +116,7 @@ fn images(d: &Drawing) -> Vec<Image> {
 fn section(dxf: &str, name: &str) -> Vec<(String, Vec<Tag>)> {
     let tags = bidcad_dxf::parse(dxf.as_bytes()).unwrap();
     let s = sections(&tags).into_iter().find(|s| s.name == name).unwrap();
-    records(&s.tags)
+    records(s.tags).into_iter().map(|(k, t)| (k, t.to_vec())).collect()
 }
 
 fn val(tags: &[Tag], code: i32) -> String {

@@ -250,6 +250,8 @@ fn materials_and_scene_settings_come_back() {
             ..Material3d::default()
         },
         Material3d { name: "Glass".into(), transmission: 1.0, ior: 1.52, ..Material3d::default() },
+        // A steady sign: an amount of nothing is not the usual amount.
+        Material3d { layers: vec![Layer3d { amount: Some(0.0), ..Layer3d::new(LayerKind3d::Glow) }], ..Material3d::default() },
     ];
     d.scene3d = Scene3d { sun_azimuth: 1.0 / 7.0, exposure: -0.5, camera: "2A".into(), width: 800, ..Scene3d::default() };
     for (version, binary) in [(Version::R2000, false), (Version::R2018, true)] {
@@ -897,4 +899,117 @@ fn dwg_keeps_repeated_objects() {
         let back = read(&bytes, "x.dwg").unwrap();
         assert!(models(&back) == models(&d), "{version}: {} of {}, {:?}", models(&back).len(), models(&d).len(), back.read_notes);
     }
+}
+
+/// Twenty people of one figure, in five sizes and on both sides, and four who stand scaled.
+fn crowd() -> Drawing {
+    let mut d = Drawing::new_metric();
+    for i in 0..24usize {
+        let params = [("h", 1550.0 + 80.0 * (i % 5) as f64), ("w", 470.0), ("mirror", (i % 2) as f64)].map(|(n, v)| (n.to_string(), v)).into();
+        let mut m = model(i, Shape3d::Component { id: "person.walking".into(), params });
+        m.category = Category3d::Generic;
+        if i >= 20 {
+            m.placement = m.placement.mul(&Mat4 { m: [[1.2, 0.0, 0.0, 0.0], [0.0, 1.2, 0.0, 0.0], [0.0, 0.0, 1.2, 0.0], [0.0, 0.0, 0.0, 1.0]] });
+        }
+        d.add(&Space::Model, common_of(), EntityKind::Model3d(Box::new(m))).unwrap();
+    }
+    d
+}
+
+fn save_crowd(d: &Drawing, version: Version, detail: MeshDetail) -> Vec<u8> {
+    let mesh = |m: &Model3d| bidcad_scene::evaluate(d, m).ok();
+    write_with_detail(d, "x.dxf", &SaveOptions { version: Some(version), binary: false }, detail, Some(&mesh)).unwrap()
+}
+
+/// The box around the triangles, and what they enclose: less than nothing when they look inside.
+fn measure(points: &[Vec3], tris: &[[u32; 3]]) -> ([f64; 6], f64) {
+    let b = points.iter().fold([f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN], |b, p| {
+        [b[0].min(p.x), b[1].min(p.y), b[2].min(p.z), b[3].max(p.x), b[4].max(p.y), b[5].max(p.z)]
+    });
+    let at = v((b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0);
+    let volume = tris.iter().map(|t| t.map(|i| points[i as usize] - at)).map(|[a, b, c]| a.dot(b.cross(c)) / 6.0).sum();
+    (b, volume)
+}
+
+#[test]
+fn people_of_every_size_share_their_triangles_in_the_file() {
+    let d = crowd();
+    for version in [Version::R2000, Version::R2018] {
+        for detail in [MeshDetail::Light, MeshDetail::Full] {
+            let bytes = save_crowd(&d, version, detail);
+            // Two figures, as the scaled ones need finer triangles; ten forms of the first, four of the other.
+            let meshes = records(&bytes, "MESH") + records(&bytes, "POLYLINE");
+            assert_eq!((meshes, records(&bytes, "INSERT")), (2, 24 + 10 + 4), "{version} {detail:?}");
+            let back = read_dxf(&bytes).unwrap();
+            assert!(models(&back) == models(&d), "{version} {detail:?}");
+            assert!(back.blocks.len() == d.blocks.len() && back.read_notes.is_empty() && back.skipped_records.is_empty(), "{:?}", back.read_notes);
+        }
+    }
+    // One who is changed is only another one.
+    let mut d = read_dxf(&save_crowd(&d, Version::R2018, MeshDetail::Light)).unwrap();
+    let first = d.model.iter().next().unwrap().handle;
+    d.model.modify(first, |e| {
+        let EntityKind::Model3d(m) = &mut e.kind else { panic!() };
+        let Shape3d::Component { params, .. } = &mut m.shape else { panic!() };
+        params.insert("hair".into(), 3.0);
+    });
+    let bytes = save_crowd(&d, Version::R2018, MeshDetail::Light);
+    assert_eq!(records(&bytes, "MESH"), 3);
+    assert!(models(&read_dxf(&bytes).unwrap()) == models(&d));
+}
+
+/// What another program shows is everyone in the right size and place, facing out: read back without the
+/// definitions, moved ones where they were moved to.
+#[test]
+fn people_without_their_definition_keep_size_side_and_place() {
+    let d = crowd();
+    for version in [Version::R2000, Version::R2018] {
+        for by in [0.0, 5000.0] {
+            let bytes = changed(&save_crowd(&d, version, MeshDetail::Light), |kind, t| {
+                if let Some(i) = t.iter().position(|t| t.code == 1001) {
+                    t.truncate(i);
+                    // Only those of the drawing: the forms in the blocks stay.
+                    if kind == "INSERT" {
+                        t.iter_mut().filter(|t| t.code == 10).for_each(|t| *t = bidcad_dxf::Tag::f(10, t.f64() + by));
+                    }
+                }
+            });
+            let back = read_dxf(&bytes).unwrap();
+            assert_eq!(back.blocks.len(), d.blocks.len(), "{version}");
+            let mut shared = std::collections::HashSet::new();
+            for (e, old) in back.model.iter().zip(d.model.iter()) {
+                let (EntityKind::Model3d(m), EntityKind::Model3d(old)) = (&e.kind, &old.kind) else { panic!("{:?}", e.kind) };
+                let Shape3d::Mesh { mesh } = &m.shape else { panic!("{m:?}") };
+                shared.insert(Arc::as_ptr(mesh));
+                let own = bidcad_scene::evaluate(&d, old).unwrap();
+                let points =
+                    |m: &Mat4, p: &[[f32; 3]]| -> Vec<Vec3> { p.iter().map(|p| m.apply(v(p[0].into(), p[1].into(), p[2].into()))).collect() };
+                let side = |m: &Mat4| if m.m[0][0] * m.m[1][1] - m.m[0][1] * m.m[1][0] < 0.0 { -1.0 } else { 1.0 };
+                let (a, inside) = measure(&points(&m.placement, &mesh.points), &mesh.triangles);
+                let (b, real) = measure(&points(&old.placement, &own.points), &own.triangles);
+                let (inside, real) = (inside * side(&m.placement), real * side(&old.placement));
+                assert!(inside > 0.0 && (inside - real).abs() < 0.1 * real, "{version}: {inside} of {real}");
+                for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                    let b = if i % 3 == 0 { b + by } else { b };
+                    assert!((a - b).abs() < 12.0, "{version}: side {i} at {a} and not {b}");
+                }
+            }
+            assert_eq!(shared.len(), 2);
+        }
+    }
+}
+
+/// Widths and bulges of 0 are left out of the definition, and nothing else: not even a name that looks the same.
+#[test]
+fn definitions_without_zeros_come_back_exactly() {
+    let mut p = profile();
+    p.outer[1] = PolyVertex { p: Vec2::new(400.0, 0.0), bulge: 0.0, start_width: 0.05, end_width: -0.0 };
+    let mut m = model(0, Shape3d::Extrude { profile: p, height: 100.0, taper: 0.0 });
+    m.name = r#"a,"bulge":0.0,"end_width":0.0}"#.into();
+    let mut d = Drawing::new_metric();
+    d.add(&Space::Model, Common::default(), EntityKind::Model3d(Box::new(m))).unwrap();
+    let bytes = save(&d, Version::R2018, false);
+    assert!(models(&read_dxf(&bytes).unwrap()) == models(&d));
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches(r#""start_width":"#).count(), 1, "only the one that has a width");
 }

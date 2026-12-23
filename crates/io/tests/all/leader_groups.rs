@@ -19,7 +19,7 @@ fn drawing(arrow: bool, vertices: usize) -> Drawing {
 /// The groups of the first LEADER record of a written file.
 fn leader_tags(bytes: &[u8]) -> Vec<Tag> {
     let tags = bidcad_dxf::parse(bytes).unwrap();
-    bidcad_dxf::records(&tags).into_iter().find(|(name, _)| name == "LEADER").map(|(_, t)| t).expect("a LEADER is written")
+    bidcad_dxf::records(&tags).into_iter().find(|(name, _)| name == "LEADER").map(|(_, t)| t.to_vec()).expect("a LEADER is written")
 }
 
 fn int(t: &[Tag], code: i32) -> Option<i64> {
