@@ -12,9 +12,14 @@ mine() { # is this the oldest ticket whose process still lives?
     kill -0 "$p" 2>/dev/null && return 1; rm -f "$f"
   done; return 0
 }
+room() { # one slot more while the machine has room for it
+  local load rest free; read -r load rest < /proc/loadavg; free=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
+  [ "${load%.*}" -lt 14 ] && [ "$free" -ge 5 ]
+}
 while :; do
   if mine; then
-    for i in $(seq 1 "$N"); do
+    M=$N; room && M=$((N + 1))
+    for i in $(seq 1 "$M"); do
       exec 9>"$S/$i.lock"
       if flock -n 9; then
         rm -f "$Q/$T"
