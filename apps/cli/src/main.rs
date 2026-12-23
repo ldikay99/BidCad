@@ -11,6 +11,7 @@
 //! bidcad-cli sample (bracket|floorplan) OUT       write a built-in sample drawing
 //! bidcad-cli 3d PLAN.dxf | 3d apply MODEL.json    a 3D model, pictures and 3D files (`3d --help`)
 //! bidcad-cli render DRAWING PICTURE.png           picture of the 3D model (`render --help`)
+//! bidcad-cli 3d video MODEL.dxf --out FILM.mp4    the film of a camera tour (`3d video --help`)
 //! bidcad-cli export3d DRAWING OUT                 GLB, OBJ, STL or Blender (`export3d --help`)
 //! ```
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -30,6 +31,7 @@ macro_rules! outln {
 }
 
 mod threed;
+mod video;
 
 use std::process::ExitCode;
 
@@ -71,6 +73,7 @@ const USAGE: &str = "usage:
   bidcad-cli 3d PLAN.dxf [--out MODEL.dxf] [--render P.png] [--glb F] [--blender DIR] ... (3d --help)
   bidcad-cli 3d apply MODEL.json [BASE.dxf] [the same outputs]
   bidcad-cli render DRAWING PICTURE.png [--view V] [--size WxH] [--samples N] (render --help)
+  bidcad-cli 3d video MODEL.dxf --out FILM.mp4 [--tour NAME] [--quality draft|fast|high] (3d video --help)
   bidcad-cli export3d DRAWING OUT [--format glb|blender|obj|stl] (export3d --help)
   bidcad-cli --version
 
@@ -632,13 +635,18 @@ fn mcp(args: &[String]) -> Result<(), String> {
         },
         McpTarget::Headless => {
             bidcad_mcp::render::install(render_threads(bidcad_mcp::render::RenderLimits::agent()));
+            bidcad_film::install();
+            video::stop_with_the_program();
             Box::new(bidcad_mcp::Headless::default())
         }
     };
     let input = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout();
     // Reads while a tool runs, so that a cancelled or abandoned render stops.
-    bidcad_mcp::Server::new(backend).serve_watched(input, stdout.lock()).map_err(|e| e.to_string())
+    let served = bidcad_mcp::Server::new(backend).serve_watched(input, stdout.lock()).map_err(|e| e.to_string());
+    // Nobody is left who could ask for it.
+    bidcad_film::stop_all();
+    served
 }
 
 #[cfg(test)]

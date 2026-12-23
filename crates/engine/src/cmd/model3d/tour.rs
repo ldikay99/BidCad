@@ -4,6 +4,7 @@
 
 mod keys;
 mod shots;
+pub mod video;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -97,7 +98,10 @@ fn which(cmd: &str, s: &Session, p: &Value) -> Result<Tour> {
     match list.as_slice() {
         [only] => Ok(only.clone()),
         [] => Err(refused(cmd, "The drawing has no tours yet: make one with model3d.tour.rooms, model3d.tour.orbit or model3d.tour.new.")),
-        _ => Err(bad(cmd, "`tour` (its name or handle) is required: there are several")),
+        _ => {
+            let names: Vec<&str> = list.iter().take(12).map(|t| t.model.name.as_str()).collect();
+            Err(bad(cmd, format!("`tour` (its name or handle) is required: there are several ({})", names.join(", "))))
+        }
     }
 }
 
@@ -1151,5 +1155,6 @@ pub fn specs() -> Vec<CommandSpec> {
     ];
     v.extend(keys::specs());
     v.extend(shots::specs());
+    v.extend(video::specs());
     v
 }

@@ -27,10 +27,8 @@ struct Card {
 impl Card {
     /// `None` when this machine has no adapter that computes.
     fn new() -> Option<Card> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
         if !adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return None;

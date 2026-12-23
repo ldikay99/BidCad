@@ -27,7 +27,7 @@ use crate::theme::Rgba;
 /// The WGSL module (the same text the shader-validation test checks).
 pub const SHADER: &str = include_str!("view3d.wgsl");
 
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DATA: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Side of the sun shadow map.
 const SUN_SIDE: u32 = 2048;

@@ -4,12 +4,13 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use bidcad_engine::cmd::{Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
 use bidcad_mcp::render::{self, RenderWatch};
 use bidcad_mcp::{Backend, Headless, Server};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const NAMES: [&str; 11] = [
+const NAMES: [&str; 12] = [
     "model_help",
     "model_from_plan",
     "model_storeys",
@@ -21,6 +22,7 @@ const NAMES: [&str; 11] = [
     "model_render",
     "model_export",
     "model_views",
+    "model_video",
 ];
 
 fn server() -> Server {
@@ -348,6 +350,74 @@ fn a_cancelled_request_is_not_answered() {
     server().serve_watched(Cursor::new(input.into_bytes()), &mut out).unwrap();
     let ids: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].clone()).collect();
     assert_eq!(ids, [json!(1), json!(3)]);
+}
+
+/// Makes every video at once, but the second it is asked about is not ready.
+struct Quick;
+
+impl VideoMaker for Quick {
+    fn start(&self, v: Video) -> Result<VideoState, String> {
+        let stage = if v.quality == VideoQuality::Draft { VideoStage::Done } else { VideoStage::Making };
+        let (images, bytes) = (v.images(), 2_000_000);
+        Ok(VideoState { job: 1, name: v.name, path: v.path, fps: v.fps, images, stage, bytes, drawn: "the card".into(), ..VideoState::default() })
+    }
+    fn look(&self, job: Option<u64>, wait: std::time::Duration) -> Result<VideoState, String> {
+        // The tool waits by itself, but no client waits a minute.
+        assert!((1..=50).contains(&wait.as_secs()), "{wait:?}");
+        let error = "the disk is full".to_string();
+        Ok(match job {
+            Some(9) => VideoState { job: 9, stage: VideoStage::Failed, error, ..VideoState::default() },
+            _ => VideoState {
+                job: 1,
+                name: "Visit".into(),
+                stage: VideoStage::Making,
+                images: 90,
+                done: 30,
+                left: Some(12.0),
+                ..VideoState::default()
+            },
+        })
+    }
+    fn stop(&self, _: Option<u64>) -> Result<VideoState, String> {
+        Ok(VideoState { job: 1, stage: VideoStage::Stopped, ..VideoState::default() })
+    }
+}
+
+#[test]
+fn a_video_is_asked_for_looked_after_and_stopped() {
+    let mut s = built();
+    let e = error_of(&mut s, "model_video", json!({"path": "a.mp4"}));
+    assert!(e.contains("tour"), "{e}");
+    let stops = json!([{"from": [0.4, 3.7, 1.6], "to": [4, 1, 1.2], "seconds": 3}, {"from": [2, 3, 1.6], "to": [4, 1, 1.2]}]);
+    ok(&mut s, "execute", json!({"command": "model3d.tour.new", "params": {"name": "Visit", "check": false, "stops": stops}}));
+    // Without somebody who makes them it says where they are made.
+    let e = error_of(&mut s, "model_video", json!({"path": "a.mp4"}));
+    assert!(e.contains("3d video"), "{e}");
+
+    set_video3d(&Quick);
+    let r = ok(&mut s, "model_video", json!({"path": "a.mp4"}));
+    assert_eq!((&r["structuredContent"]["state"], &r["structuredContent"]["left"]), (&json!("making"), &json!(12.0)));
+    assert!(text(&r).contains("30 of 90 images, about 12 s left"), "{}", text(&r));
+    let r = ok(&mut s, "model_video", json!({"job": 1, "stop": true}));
+    assert!(text(&r).contains("No file was left"), "{}", text(&r));
+    let e = error_of(&mut s, "model_video", json!({"job": 9}));
+    assert!(e.contains("The disk is full."), "{e}");
+    let e = error_of(&mut s, "model_video", json!({"tour": "Garden", "path": "a.mp4"}));
+    assert!(e.contains("Visit"), "{e}");
+    let e = error_of(&mut s, "model_video", json!({"path": "a.mp4", "quality": "best"}));
+    assert!(e.contains("quality") && e.contains("draft"), "{e}");
+}
+
+#[test]
+fn the_qualities_have_the_names_of_the_command() {
+    let mut s = server();
+    let list = s.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let t = list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "model_video").unwrap().clone();
+    let q = &t["inputSchema"]["properties"]["quality"];
+    assert_eq!(q["enum"], json!(["draft", "fast", "high", "realistic"]));
+    let all = bidcad_engine::command_specs();
+    let params = all.iter().find(|c| c.id == "model3d.tour.video").unwrap().params;
+    assert!(params.contains("draft|fast|high|realistic"), "{params}");
 }
 
 fn hostile_value() -> impl Strategy<Value = Value> {

@@ -1,7 +1,7 @@
 //! Dependency layering rules (plan.md §4.1).
 //!
 //! `L0 geom, dxf -> L1 color, doc -> L2 fonts, render, constraints, scene -> L3 io, dwg, pick -> L4 engine ->
-//! L5 protocol, render-gpu -> L6 wasm, mcp, server-core -> apps`.
+//! L5 protocol, render-gpu -> L6 wasm, mcp, film, server-core -> apps`.
 //!
 //! The rule engine works on a small, metadata-independent model so it can be unit-tested;
 //! `from_metadata` builds that model from `cargo metadata`.
@@ -56,6 +56,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("wasm-render", Class::Layer(6)),
     ("wasm-trace", Class::Layer(6)),
     ("mcp", Class::Layer(6)),
+    ("film", Class::Layer(6)),
     ("server-core", Class::Layer(6)),
     ("testkit", Class::Testkit),
     // apps and tooling

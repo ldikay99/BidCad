@@ -36,7 +36,7 @@ mod services;
 mod solar;
 mod solids;
 pub(crate) mod storeys;
-mod tour;
+pub(crate) mod tour;
 mod view;
 mod views;
 

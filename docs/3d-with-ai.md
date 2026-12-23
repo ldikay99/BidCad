@@ -21,6 +21,7 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 | `model_render` | A picture, returned as an image with its camera and size |
 | `model_export` | GLB, Blender package, OBJ or STL, saved to a path or returned |
 | `model_views` | Plans, elevations, sections and axonometric drawings of the model |
+| `model_video` | An MP4 video of a camera tour, saved to a file; a job that can be asked about and stopped |
 
 The working loop: `model_help`, `model_apply` with `dryRun`, `model_apply`, `model_render`, correct
 what `problems` and `advice` name, `model_export`. A floor plan starts with `open` and
@@ -133,6 +134,7 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
 | `model3d.tour.change` | Changes keys and tracks by their time, all of them in one undo step |
 | `model3d.tour.curves` | The values of the animation at equal times: place, look, lens, speed, light |
+| `model3d.tour.video` | The video of a tour as a file (`model_video`, and `bidcad-cli 3d video`) |
 
 ```json
 { "name": "Visit", "stops": [
@@ -143,6 +145,38 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 Your stops are never changed on their own: an answer with `ok: false` has `findings`, and each has
 a `fix` to run. Lengths are drawing units. The "Camera Tours" palette of the 3D view plays the
 tours, records a walk and exports videos (MP4 or WebM, whichever the browser makes).
+
+### A video as a file
+
+No browser and no window are needed. The images are drawn on the graphics card by the same code as the 3D
+view, or by the processor where there is no card (`drawnWith` says so, and it is much slower):
+
+```json
+{ "path": "/home/me/house.mp4" }
+{ "tour": "Evening", "path": "/home/me/phone.mp4", "quality": "high", "shape": "9:16", "fps": 60 }
+{ "job": 1 }
+{ "job": 1, "stop": true }
+```
+
+| `quality` | What it is for | Left out |
+|---|---|---|
+| `draft` | The way of the camera, in seconds: 720p, plain colours | patterns of materials, shadows, reflections, soft light |
+| `fast` (default) | 1080p with colours, materials and shadows, at about the speed it plays | dark corners, real reflections, light from walls |
+| `high` | All that the 3D view can show | real reflections, light from walls |
+| `realistic` | Every image as a finished picture | nothing; only in the 3D view for now |
+
+`size` (720p to 4k), or `width` and `height`, `shape`, `fps` (24, 30, 60) and a part of the tour (`from`, `to`)
+can be chosen with each. `model_video` comes back after 20 seconds at most (`wait` changes it) with the
+video or with its job, the images done and the seconds left. One video is made at a time, from the drawing
+as it was when it was asked for; the other tools work meanwhile. The file gets its name when it is complete:
+a video that is stopped or fails leaves nothing and does not touch an older file.
+
+On the command line: `bidcad-cli 3d video house.dxf --out house.mp4` (`3d video --help`).
+
+The file is MP4 with H.264, which plays everywhere. The program `ffmpeg` writes it and must be installed on
+the computer; `BIDCAD_FFMPEG` says where it is when it is not on the path. Without it a video is refused at
+once. `writtenWith` says what did the work: the video circuits of the graphics card where they work (nothing
+for the processor to do), else the processor.
 
 ### A film
 

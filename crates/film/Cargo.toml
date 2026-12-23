@@ -1,0 +1,31 @@
+[package]
+name = "bidcad-film"
+description = "BidCad videos without a window: draws the images of a tour and writes them to an MP4 file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bidcad-doc = { workspace = true }
+bidcad-engine = { workspace = true }
+bidcad-render-gpu = { workspace = true, features = ["native"] }
+bidcad-scene = { workspace = true }
+# An encoder inside the program, for computers without an installed one. Off: H.264 has patent terms of
+# its own that the licence of the source does not cover.
+openh264 = { version = "0.9.10", optional = true }
+
+[features]
+default = []
+openh264 = ["dep:openh264"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"

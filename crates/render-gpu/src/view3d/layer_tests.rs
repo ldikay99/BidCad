@@ -119,7 +119,7 @@ fn spots() -> Vec<Spot> {
 #[test]
 fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
     let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::all(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
+        wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let Ok(adapter) = wait(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
         println!("no adapter: skipped");
         return;

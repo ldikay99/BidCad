@@ -12,9 +12,17 @@ workspace = true
 
 [dependencies]
 bidcad-engine = { workspace = true }
+bidcad-film = { workspace = true }
 bidcad-io = { workspace = true }
 bidcad-mcp = { workspace = true }
+# Ends a video cleanly when the program is told to stop.
+ctrlc = { version = "3.5.4", features = ["termination"] }
 serde_json = { workspace = true }
+
+[features]
+default = []
+# An encoder for videos inside the program: see bidcad-film.
+openh264 = ["bidcad-film/openh264"]
 
 [[test]]
 name = "all"

@@ -31,6 +31,8 @@ mod living;
 mod moment;
 mod moving;
 mod near;
+#[cfg(not(target_arch = "wasm32"))]
+mod offscreen;
 mod over;
 mod pages;
 mod pick;
@@ -49,6 +51,8 @@ pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SP
 pub use gpu::SHADER as SHADER_3D;
 pub(crate) use gpu::Target;
 pub use lists::FlatFace;
+#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{Device3d, Offscreen};
 pub(crate) use over::DASH;
 pub use over::{MAX_OVER_LINES, Over3d};
 pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};

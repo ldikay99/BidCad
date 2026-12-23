@@ -2,6 +2,7 @@
 //! strict argument schemas, short readable answers, results as structured content, and large
 //! results paged or trimmed with a note.
 
+use bidcad_engine::cmd::VideoQuality;
 use serde_json::{Map, Value, json};
 
 use crate::backend::Backend;
@@ -21,6 +22,9 @@ const MAX_INLINE_BYTES: u64 = 4 << 20;
 /// Largest side and most pixels of a picture returned to the caller.
 const IMAGE_SIDE: u64 = 2048;
 const IMAGE_PIXELS: u64 = 2048 * 1152;
+
+/// Seconds a call waits for a video before it tells how far it is.
+const VIDEO_WAIT: u32 = 20;
 
 const STOREY_ACTIONS: [&str; 9] = ["list", "propose", "accept", "set", "add", "remove", "reorder", "repeat", "align"];
 
@@ -73,6 +77,7 @@ pub fn definitions() -> Vec<Value> {
         "type": "object",
         "description": "Answers to the questions about the storeys, by their id: the `answer` of one of the options, a value of your own, or {\"option\": n}. Such as {\"height:1\": 3.2, \"used:3\": false}."
     });
+    let quality = VideoQuality::ALL.map(|q| format!("{}: {}; without {}.", q.name(), q.about(), q.without())).join(" ");
     vec![
         tool(
             "model_help",
@@ -403,6 +408,40 @@ pub fn definitions() -> Vec<Value> {
             true,
         ),
         tool(
+            "model_video",
+            "Make a video",
+            "Make an MP4 video of a camera tour of the model and save it to `path`. First make the tour with execute: \
+             model3d.tour.film (a film of the building with cuts from shot to shot), model3d.tour.rooms (one walk through the \
+             rooms), model3d.tour.orbit (once around it) or model3d.tour.new (your own stops). quality: draft (720p, plain \
+             colours, seconds: to see the way of the camera), fast (default: 1080p with colours, materials and shadows, about as \
+             long as the film plays) or high (all that the 3D view shows). The call comes back after `wait` seconds at most, with \
+             the video ready or with its job number, the images done and the seconds left: ask again with {\"job\": 1} until \
+             state is done. {\"job\": 1, \"stop\": true} ends it and leaves no file. One video is made at a time; meanwhile \
+             the other tools work and what they change is not in it. Tell the person what `without` says the quality leaves out. \
+             Examples: {\"path\": \"/home/me/house.mp4\"}; {\"tour\": \"Evening\", \"path\": \"/home/me/evening.mp4\", \
+             \"quality\": \"high\", \"size\": \"4k\", \"fps\": 60}; {\"path\": \"/home/me/phone.mp4\", \"shape\": \"9:16\", \
+             \"quality\": \"draft\"}; {\"job\": 1}.",
+            object(
+                json!({
+                    "tour": {"type": "string", "description": "Name of the tour; needed when the drawing has several."},
+                    "path": {"type": "string", "description": "The .mp4 file to write; its folder must exist, an old file is replaced."},
+                    "quality": {"type": "string", "enum": VideoQuality::ALL.map(VideoQuality::name), "description": quality},
+                    "size": {"type": "string", "enum": ["720p", "1080p", "1440p", "2160p", "4k"], "description": "Shorter side of the images. Default 1080p, a draft 720p."},
+                    "shape": {"type": "string", "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "21:9"], "description": "Default 16:9; 9:16 for phones."},
+                    "fps": {"type": "integer", "enum": [24, 30, 60], "description": "Images a second; default 30."},
+                    "from": {"type": "number", "minimum": 0, "description": "Only from this second of the tour."},
+                    "to": {"type": "number", "minimum": 0, "description": "Only to this second of the tour."},
+                    "job": {"type": "integer", "minimum": 1, "description": "Ask for a video that was started; the last one with {}."},
+                    "stop": flag("End the video of `job`, or the last one."),
+                    "wait": {"type": "number", "minimum": 0, "maximum": 50, "description": "Seconds to wait for it; default 20."}
+                }),
+                &[],
+            ),
+            false,
+            true,
+            false,
+        ),
+        tool(
             "model_views",
             "Draw plans and elevations from the model",
             "Draw 2D plans, elevations, sections or an axonometric view of the model as ordinary lines beside it (layers 3D-View*), \
@@ -463,6 +502,7 @@ pub fn call(b: &mut dyn Backend, name: &str, args: &Value) -> Value {
         "model_render" => picture(b, args),
         "model_export" => export(b, args),
         "model_views" => views(b, args),
+        "model_video" => video(b, args),
         other => Err(format!("unknown tool `{other}`")),
     };
     r.unwrap_or_else(|e| error(&e))
@@ -997,6 +1037,24 @@ fn export(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
         c.extend(resources);
     }
     Ok(out)
+}
+
+fn video(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
+    if let Some(o) = args.as_object_mut() {
+        o.entry("wait").or_insert(json!(VIDEO_WAIT));
+    }
+    let data = execute(b, "model3d.tour.video", args)?;
+    let mut text = field(&data, "message").to_string();
+    if data["state"] == "failed" {
+        return Err(text);
+    }
+    for (key, says) in [("drawnWith", "Drawn with"), ("writtenWith", "Written with"), ("without", "Left out in this quality")] {
+        let v = field(&data, key);
+        if !v.is_empty() {
+            text.push_str(&format!("\n{says}: {v}."));
+        }
+    }
+    Ok(answer(text, data))
 }
 
 fn views(b: &mut dyn Backend, args: Value) -> Result<Value, String> {

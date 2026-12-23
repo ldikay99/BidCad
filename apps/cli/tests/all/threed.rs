@@ -274,3 +274,28 @@ fn wrong_command_lines_exit_with_two_and_failures_with_one() {
         assert!(stdout.starts_with("usage:") && stdout.contains("examples:"), "{stdout}");
     }
 }
+
+#[test]
+fn a_tour_becomes_a_video_file_and_a_wrong_name_says_which_there_are() {
+    let f = Folder::new("video");
+    let dir = f.0.as_path();
+    let wall = r#"wall {"points":[[0,4000],[5000,4000]],"height":2700}"#;
+    let tour = r#"model3d.tour.new {"name":"Walk","check":false,"stops":[{"from":[0,0,1600],"to":[0,4000,1600],"seconds":1},{"from":[5000,0,1600],"to":[5000,4000,1600]}]}"#;
+    expect(&cli(dir, &["run", "--metric", "--cmd", wall, "--cmd", tour, "--save", "wall.dxf"]), 0);
+    let (_, e) = expect(&cli(dir, &["3d", "video", "wall.dxf", "--tour", "Garden", "--out", "a.mp4"]), 1);
+    assert!(e.contains("Garden") && e.contains("Walk"), "{e}");
+    let (help, _) = expect(&cli(dir, &["3d", "video", "--help"]), 0);
+    assert!(help.contains("--quality draft"), "{help}");
+
+    let out = cli(dir, &["3d", "video", "wall.dxf", "--out", "films/a.mp4", "--quality", "draft", "--size", "160x90", "--report", "json"]);
+    let e = String::from_utf8_lossy(&out.stderr);
+    if e.contains("nothing that can draw") || e.contains("ffmpeg, which is not installed") {
+        return eprintln!("skipped: {e}");
+    }
+    let (text, _) = expect(&out, 0);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((v["state"].as_str(), v["images"].as_u64(), v["quality"].as_str()), (Some("done"), Some(30), Some("draft")), "{v}");
+    let b = std::fs::read(dir.join("films/a.mp4")).unwrap();
+    assert_eq!((&b[4..8], b.len() as u64), (&b"ftyp"[..], v["bytes"].as_u64().unwrap()));
+    assert_eq!(std::fs::read_dir(dir.join("films")).unwrap().count(), 1);
+}

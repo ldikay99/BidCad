@@ -1019,7 +1019,8 @@ impl Offscreen {
     /// `None` when this machine has no usable adapter.
     fn new() -> Option<Offscreen> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
+            // Also where another crate brings more of them.
+            backends: wgpu::Backends::GL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;

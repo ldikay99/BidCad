@@ -256,6 +256,12 @@ impl Fixture {
             "BOX3" => self.record(token, "box", json!({"at": [300, 0, 0], "size": [20, 20, 20]})),
             "BOX4" => self.record(token, "box", json!({"at": [310, 10, 0], "size": [20, 20, 20]})),
             "WALL3" => self.record(token, "wall", json!({"points": [[0, 200], [200, 200]], "thickness": 8, "height": 100})),
+            // A tour past a wall.
+            "TOUR3" => {
+                self.token("WALL3");
+                let stops = json!([{"from": [0, 0, 60], "to": [100, 200, 60], "seconds": 2}, {"from": [200, 0, 60], "to": [100, 200, 60]}]);
+                self.record(token, "model3d.tour.new", json!({"name": "Past the wall", "stops": stops}))
+            }
             // The two faces of the walls round a room.
             "PLAN3" => {
                 self.make("rectang", json!({"p1": [2000, 0], "p2": [2260, 210]}));
@@ -731,6 +737,7 @@ fn install_host_hooks() {
     });
     file::set_entity_codec(EntityCodec { groups: bidcad_io::entity_groups, entity: bidcad_io::entity_from_groups });
     file::set_deliver(|_name, _mime, _bytes| Ok(()));
+    bidcad_engine::cmd::set_video3d(&crate::model3d_video::PROMISES);
     bidcad_engine::cmd::set_render3d(|_, what| Ok(bidcad_engine::cmd::Rendered3d { bytes: b"picture".to_vec(), grade: what.grade.clone() }));
 }
 

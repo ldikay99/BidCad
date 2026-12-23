@@ -27,6 +27,7 @@ bidcad-protocol = { path = "crates/protocol" }
 bidcad-render-gpu = { path = "crates/render-gpu" }
 bidcad-mesh = { path = "crates/mesh" }
 bidcad-scene = { path = "crates/scene" }
+bidcad-film = { path = "crates/film" }
 bidcad-raytrace = { path = "crates/raytrace" }
 bidcad-raytrace-gpu = { path = "crates/raytrace-gpu" }
 

@@ -26,6 +26,7 @@ pub const HELP_3D: &str = "usage:
   bidcad-cli 3d storeys PLAN.dxf [STOREY OPTIONS] [--out PLAN.dxf] [--report json|text]
   bidcad-cli 3d check MODEL.dxf [CHECK OPTIONS] [--out MODEL.dxf] [--report json|text]
   bidcad-cli 3d apply MODEL.json [BASE.dxf] [--dry-run] [--all-or-none] [OUTPUTS]
+  bidcad-cli 3d video MODEL.dxf --out FILM.mp4 [--tour NAME] [--quality Q] ... (3d video --help)
 
 The first form turns a 2D floor plan into a 3D model. When the drawing already has a model made from
 its plan, only what changed in the plan is changed in it: what was edited, added or erased by hand
@@ -113,12 +114,12 @@ pub struct Failure {
     pub message: String,
 }
 
-fn usage(message: impl Into<String>, help: &str) -> Failure {
+pub(crate) fn usage(message: impl Into<String>, help: &str) -> Failure {
     let first = help.lines().take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
     Failure { code: 2, message: format!("{}\n{first}\n(--help shows options and examples)", message.into()) }
 }
 
-fn failed(message: impl Into<String>) -> Failure {
+pub(crate) fn failed(message: impl Into<String>) -> Failure {
     Failure { code: 1, message: message.into() }
 }
 
@@ -332,21 +333,21 @@ fn size(v: &str) -> Option<(u32, u32)> {
 }
 
 /// Progress on standard error.
-fn say(message: &str) {
+pub(crate) fn say(message: &str) {
     let _ = writeln!(std::io::stderr(), "{message}");
 }
 
-fn execute(s: &mut Session, id: &str, params: &Value) -> Result<Value, Failure> {
+pub(crate) fn execute(s: &mut Session, id: &str, params: &Value) -> Result<Value, Failure> {
     s.execute(id, params).map_err(|e| failed(e.to_string()))
 }
 
-fn open(s: &mut Session, path: &str) -> Result<(), Failure> {
+pub(crate) fn open(s: &mut Session, path: &str) -> Result<(), Failure> {
     say(&format!("Reading {path} ..."));
     execute(s, "open", &json!({ "path": path })).map(|_| ())
 }
 
 /// The folder of a file, made when it does not exist.
-fn make_folder(path: &str) -> Result<(), Failure> {
+pub(crate) fn make_folder(path: &str) -> Result<(), Failure> {
     match Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()) {
         Some(p) => std::fs::create_dir_all(p).map_err(|e| failed(format!("{}: {e}", p.display()))),
         None => Ok(()),
@@ -918,7 +919,8 @@ pub fn run(command: &str, args: &[String]) -> Result<u8, Failure> {
         "export3d" => HELP_EXPORT3D,
         _ => HELP_3D,
     };
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    let video = command == "3d" && args.first().is_some_and(|a| a == "video");
+    if !video && args.iter().any(|a| a == "--help" || a == "-h") {
         outln!("{help}");
         return Ok(0);
     }
@@ -928,6 +930,7 @@ pub fn run(command: &str, args: &[String]) -> Result<u8, Failure> {
         _ => match args.first().map(String::as_str) {
             Some("apply") => apply(args.get(1..).unwrap_or_default()),
             Some("storeys") => storeys(args.get(1..).unwrap_or_default()),
+            Some("video") => crate::video::run(args.get(1..).unwrap_or_default()),
             Some("check") => check(args.get(1..).unwrap_or_default()),
             _ => from_plan(args),
         },
