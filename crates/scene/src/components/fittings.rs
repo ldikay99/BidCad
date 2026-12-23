@@ -1,6 +1,10 @@
 //! Pieces that many objects share: cabinet fronts, handles, legs, taps, basins, books, lamps.
 
-use super::kit::{Glow, Kit, Ring, Rng, Span, bend, count, lerp, mid, oval, rect, rx, rz, split, tr, v};
+use bidcad_geom::Vec3;
+
+use super::inside::{Keeps, Room, hollow, shelves, tray};
+use super::kit::{Glow, Hold, Kit, Ring, Rng, Span, bend, count, lerp, mid, oval, rect, rx, rz, split, tr, v};
+use crate::moving::{MoverKind, Step, Tie, Way};
 
 /// Half of the shadow gap between two fronts.
 const GAP: f64 = 0.0015;
@@ -8,9 +12,10 @@ const GAP: f64 = 0.0015;
 /// Where the handle of a cabinet front is.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pull {
-    None,
     /// Bar across a drawer, near its top.
     Across,
+    /// A thin strip on a drawer, right under its upper edge.
+    Slot,
     /// Upright bar beside the opening edge, doors opening in pairs: near the top of the door
     /// (base cabinets), near its bottom (wall cabinets) or at hand height (tall doors).
     High,
@@ -29,50 +34,160 @@ pub fn handle(k: &mut Kit, x: f64, y: f64, z: f64, l: f64, upright: bool) {
     }
 }
 
-/// Doors or drawers on the face at `y` of a cabinet, `t` thick: `columns` times the rows, given
-/// as shares of the height from the bottom. Parts "doors" and "handles".
-pub fn fronts(k: &mut Kit, x: Span, y: f64, z: Span, columns: usize, rows: &[f64], pull: Pull, look: (&'static str, &'static str)) {
-    let t = 0.019;
+/// A door or a drawer of a cabinet.
+#[derive(Clone, Copy, Debug)]
+pub struct Front {
+    /// With half of the gap around it.
+    pub x: Span,
+    pub z: Span,
+    pub column: usize,
+    /// From the bottom.
+    pub row: usize,
+    pub hold: Hold,
+    drawer: bool,
+    /// Its hinges are at `x[0]`.
+    left: bool,
+}
+
+impl Front {
+    /// Whether its hinges are at the lower end of its x.
+    pub fn opens_left(&self) -> bool {
+        self.left
+    }
+}
+
+/// The doors (or drawers, which their handle tells) of a cabinet: `columns` times the rows, given as
+/// shares of the height from the bottom.
+pub fn fronts(k: &mut Kit, x: Span, z: Span, columns: usize, rows: &[f64], pull: Pull) -> Vec<Front> {
     let total: f64 = rows.iter().sum();
+    let drawer = matches!(pull, Pull::Across | Pull::Slot);
     let (centers, step) = split(x, columns);
-    for (i, c) in centers.enumerate() {
+    let mut out = Vec::with_capacity(columns * rows.len());
+    for (column, c) in centers.enumerate() {
         let mut low = z[0];
-        for share in rows {
+        for (row, share) in rows.iter().enumerate() {
             let high = low + (z[1] - z[0]) * share / total.max(1e-9);
-            let (cx, cz) = (mid(c, step - 2.0 * GAP), [low + GAP, high - GAP]);
+            let hold = if drawer { k.mover("drawer", MoverKind::Drawer, Tie::Free) } else { k.mover("door", MoverKind::Leaf, Tie::Free) };
+            // Of a pair both open away from the middle; the last one alone opens at its left.
+            let left = column % 2 == 0 && columns > 1;
+            out.push(Front { x: mid(c, step), z: [low, high], column, row, hold, drawer, left });
+            low = high;
+        }
+    }
+    out
+}
+
+const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
+/// How far a door opens, radians: a little less than square, so that two that open back to back do not
+/// catch each other's handles.
+const WIDE: f64 = QUARTER * 0.93;
+
+/// What `f` draws turns to the front about its upright edge at `x[0]` (`left`) or `x[1]`. `y`: its
+/// back and its face. The hinge is at the face, so that the leaf stays clear of its neighbours.
+pub fn door(k: &mut Kit, n: u32, x: Span, y: Span, left: bool, f: impl FnOnce(&mut Kit)) {
+    let (at, to) = if left { (x[0], WIDE) } else { (x[1], -WIDE) };
+    k.hang(vec![Step::new(n, Way::Turn { pin: v(at, y[1], 0.0), axis: Vec3::Z, from: 0.0, to })], f);
+}
+
+/// What `f` draws falls to the front about the lower edge of its face, which is at `y` and `z`: open,
+/// it lies on what is below it and not in it.
+pub fn flap(k: &mut Kit, n: u32, y: f64, z: f64, f: impl FnOnce(&mut Kit)) {
+    k.hang(vec![Step::new(n, Way::Turn { pin: v(0.0, y, z), axis: v(1.0, 0.0, 0.0), from: 0.0, to: -QUARTER })], f);
+}
+
+/// What `f` draws comes `by` to the front.
+pub fn drawer(k: &mut Kit, n: u32, by: f64, f: impl FnOnce(&mut Kit)) {
+    k.hang(vec![Step::new(n, Way::Slide { by: v(0.0, by, 0.0) })], f);
+}
+
+/// How far a drawer `long` from front to back comes out.
+pub fn reach(long: f64) -> f64 {
+    long * 0.86
+}
+
+/// The body behind the doors: a block as long as all of them are closed, a box with shelves about
+/// `shelf` high behind those that are open. In the part `look`.
+pub fn boxes(k: &mut Kit, list: &[Front], room: Room, look: (&'static str, &'static str), shelf: f64, keeps: &[Keeps]) {
+    k.mat(look.0, look.1);
+    if !list.iter().any(|f| f.hold.inside) {
+        return k.block(room.x, room.y, room.z, 0.001);
+    }
+    let columns = list.iter().map(|f| f.column + 1).max().unwrap_or(1);
+    for c in 0..columns {
+        let own = || list.iter().filter(|f| f.column == c);
+        let Some(x) = own().map(|f| f.x).next() else { continue };
+        // The outermost reach to the sides of the cabinet.
+        let x = [if c == 0 { room.x[0] } else { x[0] }, if c + 1 == columns { room.x[1] } else { x[1] }];
+        let cell = Room { x, ..room };
+        k.mat(look.0, look.1);
+        if !own().any(|f| f.hold.inside) {
+            k.block(x, room.y, room.z, 0.0);
+            continue;
+        }
+        let inner = hollow(k, cell, 0.018);
+        if own().all(|f| !f.drawer) {
+            let from = keeps.iter().copied().cycle().skip(c).take(keeps.len()).collect::<Vec<_>>();
+            shelves(k, inner, shelf, look, &from);
+        }
+    }
+}
+
+/// The doors and drawers themselves, on the face at `y`. Parts "doors" and "handles". `deep`: how much
+/// room is behind them for a drawer, `keeps`: what is in the drawers, by their rows.
+pub fn doors(k: &mut Kit, list: &[Front], y: f64, deep: f64, pull: Pull, look: (&'static str, &'static str), keeps: &[Keeps]) {
+    let t = 0.019;
+    for f in list {
+        let [low, high] = f.z;
+        let (c, step) = ((f.x[0] + f.x[1]) * 0.5, f.x[1] - f.x[0]);
+        let (cx, cz) = (mid(c, step - 2.0 * GAP), [low + GAP, high - GAP]);
+        let draw = |k: &mut Kit| {
             k.mat("doors", look.0);
             k.block(cx, [y, y + t], cz, 0.0015);
             let l = 0.16f64.min((cz[1] - cz[0]) * 0.6);
-            // The right door of a pair, and a single door, open on their left side.
-            let side = if i % 2 == 0 && columns > 1 { cx[1] - 0.035 } else { cx[0] + 0.035 };
+            let side = if f.left { cx[1] - 0.035 } else { cx[0] + 0.035 };
             k.mat("handles", look.1);
             match pull {
-                Pull::None => {}
+                Pull::Slot => k.block(mid(c, step * 0.34), [y + t - 0.001, y + t + 0.008], mid(high - 0.018, 0.006), 0.001),
                 Pull::Across => handle(k, c, y + t, cz[1] - 0.04f64.min((cz[1] - cz[0]) * 0.5), 0.16f64.min(step * 0.6), false),
                 Pull::High => handle(k, side, y + t, cz[1] - 0.05 - l * 0.5, l, true),
                 Pull::Low => handle(k, side, y + t, cz[0] + 0.05 + l * 0.5, l, true),
                 Pull::Hand => {
                     let l = 0.4f64.min((cz[1] - cz[0]) * 0.4);
-                    handle(k, side, y + t, (z[0] + 1.05).clamp(cz[0] + l * 0.6, (cz[1] - l * 0.6).max(cz[0] + l * 0.6)), l, true);
+                    let bottom = list.first().map_or(low, |f| f.z[0]);
+                    handle(k, side, y + t, (bottom + 1.05).clamp(cz[0] + l * 0.6, (cz[1] - l * 0.6).max(cz[0] + l * 0.6)), l, true);
                 }
             }
-            low = high;
+        };
+        if f.drawer {
+            let long = deep * 0.92;
+            drawer(k, f.hold.n, reach(long), |k| {
+                draw(k);
+                if f.hold.inside {
+                    let i = 0.016f64.min(step * 0.08);
+                    let what = keeps.get(f.row % keeps.len().max(1)).copied().unwrap_or(Keeps::Papers);
+                    tray(k, Room { x: [cx[0] + i, cx[1] - i], y: [y - long, y], z: [cz[0] + 0.012f64.min(step * 0.05), cz[1]] }, what);
+                }
+            });
+        } else {
+            door(k, f.hold.n, cx, [y, y + t], f.left, draw);
         }
     }
 }
 
 /// Doors with thin upright battens on a dark ground. Parts "doors" and "gaps".
-pub fn reeded(k: &mut Kit, x: Span, y: f64, z: Span, doors: usize, wood: &'static str) {
-    let (centers, step) = split(x, doors);
-    for c in centers {
-        let door = mid(c, step - 0.004);
-        k.mat("gaps", "wood.dark");
-        k.block(door, [y, y + 0.012], z, 0.0);
-        k.mat("doors", wood);
-        let (battens, pitch) = split(door, count(step, 0.022, 3, 60));
-        for b in battens {
-            k.block(mid(b, pitch * 0.68), [y + 0.012, y + 0.022], z, 0.002);
-        }
+pub fn reeded(k: &mut Kit, list: &[Front], y: f64, wood: &'static str) {
+    for f in list {
+        let (c, step) = ((f.x[0] + f.x[1]) * 0.5, f.x[1] - f.x[0]);
+        let leaf = mid(c, step - 0.004);
+        door(k, f.hold.n, leaf, [y, y + 0.022], f.left, |k| {
+            k.mat("gaps", "wood.dark");
+            k.block(leaf, [y, y + 0.012], f.z, 0.0);
+            k.mat("doors", wood);
+            let (battens, pitch) = split(leaf, count(step, 0.022, 3, 60));
+            for b in battens {
+                k.block(mid(b, pitch * 0.68), [y + 0.012, y + 0.022], f.z, 0.002);
+            }
+        });
     }
 }
 
@@ -198,7 +313,7 @@ pub fn shade(k: &mut Kit, x: f64, y: f64, z: Span, r: (f64, f64), foot: (f64, f6
         k.tube(&[v(x, y, top), v(x + reach * c, y + reach * s, top)], wire, 6);
     }
     k.cylinder(x, y, [top - wire, z[1] + (z[1] - z[0]) * 0.07], b * 0.3, wire, 12);
-    k.mat("shade", "lamp.shade");
+    k.mat("shade", glow.shade());
     let t = 0.002f64.min(r.1 * 0.05);
     k.hoop(x, y, &[(r.0, z[0]), (r.1, z[1]), (r.1 - t, z[1]), (r.0 - t, z[0])], 32);
     bulb(k, x, y, cz, b, glow);

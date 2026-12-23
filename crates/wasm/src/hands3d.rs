@@ -6,18 +6,18 @@
 //!
 //! On foot the drawing stays as it is. Walking through a house opens a dozen doors, and nobody wants
 //! to undo them, or to have them in the next picture; so what a hand opens there is open for whoever
-//! walks and closes when the walk ends. Doors open ahead of somebody who walks through them, as they
+//! walks and closes when the walk ends ([`Wishes`]). Doors open ahead of somebody who walks through them, as they
 //! always did, and close behind. A leaf that somebody moves by hand stops at a person, and a person
 //! at a leaf that stands open.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use bidcad_engine::doc::{Handle, OpeningKind};
+use bidcad_engine::doc::{Drawing, Handle, OpeningKind};
 use bidcad_engine::geom::{Mat4, Vec2, Vec3};
 use bidcad_protocol as p;
 use bidcad_render_gpu::view3d::{Hit, Ray, View3d};
-use bidcad_scene::moving::{Going, Mover, MoverKind, Slab, Standing, allowed, ask, ask_all};
+use bidcad_scene::moving::{ByHand, Going, Mover, Slab, Standing, allowed, ask, ask_all};
 use bidcad_scene::tour::Door;
 use bidcad_scene::{Node, Scene, SceneMesh};
 
@@ -37,6 +37,65 @@ const TALL: (f64, f64) = (0.12, 1.75);
 const SHUT: f64 = 0.02;
 /// In a scene with more nodes than this a leaf is not given a node of its own only to light it up.
 const LIGHTS: usize = 20_000;
+
+/// What was opened or switched in the view only. Furniture has shelves behind its doors, and rooms
+/// have light from their lamps, only when they are open and on: then the scene is made once more
+/// with this ([`bidcad_scene::BuildOptions::by_hand`]), all but one object of it known already.
+#[derive(Default)]
+pub(crate) struct Wishes {
+    list: BTreeMap<Handle, ByHand>,
+    /// The scene has to be made again.
+    pub remake: bool,
+    /// The last scene differs from the one before only in this.
+    pub only: bool,
+    /// What was open when that scene was made: it has its inside for as long as it is closing.
+    open: Vec<Handle>,
+}
+
+impl Wishes {
+    fn want(&mut self, h: Handle, w: ByHand) {
+        self.list.insert(h, w);
+        self.remake = true;
+    }
+
+    /// Nobody walks any more.
+    pub fn forget(&mut self) {
+        self.remake |= !self.list.is_empty();
+        self.list.clear();
+    }
+
+    /// An object that was changed in the drawing is as the drawing says.
+    pub fn follow(&mut self, before: &Drawing, now: &Drawing) {
+        self.list.retain(|h, _| before.entity(*h).zip(now.entity(*h)).is_some_and(|(a, b)| Arc::ptr_eq(a, b)));
+    }
+
+    /// For the next scene: with what is behind the doors that are open now and may close in it.
+    pub fn next(&mut self, hands: &Hands) -> BTreeMap<Handle, ByHand> {
+        let mut all = self.list.clone();
+        self.open = hands.things.iter().filter(|t| t.opened()).map(|t| t.handle).collect();
+        for h in &self.open {
+            all.entry(*h).or_default().inside = true;
+        }
+        all
+    }
+
+    /// Whether something can be shut by now that was made with its inside.
+    pub fn waits(&self) -> bool {
+        !self.open.is_empty() && !self.remake
+    }
+
+    /// What was closing is shut: the scene is made once more, without what nobody sees any more.
+    /// `hollow`: whether an object is made otherwise when it is open.
+    pub fn shut(&mut self, hands: &Hands, hollow: impl Fn(Handle) -> bool) {
+        let Wishes { list, remake, open, .. } = self;
+        open.retain(|h| {
+            let there = hands.things.iter().find(|t| t.handle == *h);
+            let stays = there.is_some_and(Thing::opened) || list.contains_key(h);
+            *remake |= !stays && there.is_some() && hollow(*h);
+            stays
+        });
+    }
+}
 
 /// What the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,9 +167,10 @@ impl Thing {
         self.mesh.movers.get(i)
     }
 
-    /// Whether it is open or on, where it is seen.
+    /// Whether it is open or on: a lamp at once, all else where it is seen.
     fn on(&self, i: usize) -> bool {
-        self.going.now.get(i).is_some_and(|s| s.abs() >= SHUT)
+        let list = if self.mover(i).is_some_and(|m| m.kind.is_switch()) { &self.kept } else { &self.going.now };
+        list.get(i).is_some_and(|s| s.abs() >= SHUT)
     }
 
     /// How open each part is after a hand put this one there, with `all` the other leaves of its
@@ -118,8 +178,14 @@ impl Thing {
     fn after(&self, i: usize, share: f64, all: bool) -> Vec<f64> {
         let movers = &self.mesh.movers;
         let Some(m) = self.mover(i).filter(|_| all) else { return ask(movers, &self.kept, i, share) };
-        let group: Vec<f64> = movers.iter().zip(&self.kept).map(|(o, s)| if o.of == m.of { share } else { *s }).collect();
+        let with = |o: &Mover| o.of == m.of && o.kind.is_switch() == m.kind.is_switch();
+        let group: Vec<f64> = movers.iter().zip(&self.kept).map(|(o, s)| if with(o) { share } else { *s }).collect();
         allowed(movers, &group)
+    }
+
+    /// One can see into it.
+    fn opened(&self) -> bool {
+        self.mesh.movers.iter().enumerate().any(|(i, m)| !m.kind.is_switch() && m.ready && self.on(i))
     }
 }
 
@@ -152,6 +218,8 @@ pub(crate) struct Hands {
     work: Option<Work>,
     /// Somebody walks, and [`Self::ways`] are the doors of this scene.
     walked: bool,
+    /// The doors of the scene before: wall, number, [`Way::open`] and [`Way::quiet`].
+    were: Vec<(Handle, usize, bool, bool)>,
     /// Half a scene was shown since: too late to go there softly.
     missed: bool,
 }
@@ -190,7 +258,8 @@ impl Hands {
         }
         let (scene, missed) = (Arc::clone(view.scene()), self.missed);
         let mut before: HashMap<Handle, Thing> = std::mem::take(&mut self.things).into_iter().map(|t| (t.handle, t)).collect();
-        *self = Hands::default();
+        let were = self.ways.iter().map(|w| (w.door.wall, w.door.index, w.open, w.quiet)).collect();
+        *self = Hands { were, ..Hands::default() };
         for (node, n) in scene.nodes.iter().enumerate() {
             let Some(mesh) = scene.meshes.get(n.mesh as usize).filter(|m| !m.movers.is_empty()) else { continue };
             let drawn = mesh.drawn();
@@ -284,8 +353,12 @@ impl Hands {
         self.ways = doors
             .into_iter()
             .filter(|d| d.kind != OpeningKind::Hole)
-            .filter_map(|d| of(&d).map(|(thing, movers)| Way { door: d, thing, movers, open: false, quiet: false }))
+            .filter_map(|d| {
+                let (open, quiet) = self.were.iter().find(|w| (w.0, w.1) == (d.wall, d.index)).map_or((false, false), |w| (w.2, w.3));
+                of(&d).map(|(thing, movers)| Way { door: d, thing, movers, open, quiet })
+            })
             .collect();
+        self.were = Vec::new();
         self.walked = true;
         self.come_near(around);
     }
@@ -307,11 +380,13 @@ impl Hands {
         })
     }
 
-    /// Nobody walks any more: all is as it is drawn.
-    pub fn end_walk(&mut self, view: &mut View3d) {
+    /// Nobody walks any more: all is as it is drawn. The scene will be made again without the
+    /// `wishes`, which end as well: what they opened closes from where it is.
+    pub fn end_walk(&mut self, view: &mut View3d, wishes: &Wishes) {
         (self.ways, self.walked, self.work) = (Vec::new(), false, None);
         for t in &mut self.things {
-            (t.kept, t.going, t.waits) = (t.drawn.clone(), Going::new(t.drawn.clone()), false);
+            let now = if wishes.list.contains_key(&t.handle) { std::mem::take(&mut t.going).now } else { t.drawn.clone() };
+            (t.kept, t.going, t.waits) = (t.drawn.clone(), Going::new(now), false);
             (t.nodes, t.slabs) = (Vec::new(), Vec::new());
         }
         self.pieces = HashMap::new();
@@ -412,19 +487,17 @@ impl Hands {
         }
         let thing = *self.by_node.get(&hit.node)?;
         let t = self.things.get(thing)?;
-        // Lamps are switched wherever one takes hold of them.
-        if let Some(mover) = t.mesh.movers.iter().position(|m| matches!(m.kind, MoverKind::Lamp | MoverKind::Screen)) {
-            return Some(Under { thing, handle: t.handle, mover });
-        }
-        let (piece, far) = t.mesh.touched(&t.rest, ray.origin, ray.dir)?;
-        ((far - hit.distance).abs() < 0.005).then(|| of(thing, piece)).flatten()
+        let touched = t.mesh.touched(&t.rest, ray.origin, ray.dir).filter(|(_, far)| (far - hit.distance).abs() < 0.005);
+        // Lamps are switched wherever else one takes hold of them.
+        let lamp = || t.mesh.movers.iter().position(|m| m.kind.is_switch()).map(|mover| Under { thing, handle: t.handle, mover });
+        touched.and_then(|(piece, _)| of(thing, piece)).or_else(lamp)
     }
 
     /// What a hand does with it, and its name.
     pub fn act(&self, u: Under) -> Option<(p::HandAct, &'static str)> {
         let t = self.things.get(u.thing)?;
         let m = t.mover(u.mover)?;
-        let act = match (matches!(m.kind, MoverKind::Lamp | MoverKind::Screen), t.on(u.mover)) {
+        let act = match (m.kind.is_switch(), t.on(u.mover)) {
             (true, false) => p::HandAct::SwitchOn,
             (true, true) => p::HandAct::SwitchOff,
             (false, false) => p::HandAct::Open,
@@ -437,7 +510,7 @@ impl Hands {
     /// moves, and until it has nodes of its own, which are made then.
     pub fn moves(&mut self, view: &View3d, u: Under, all: bool) -> Vec<usize> {
         let Some(t) = self.things.get(u.thing) else { return Vec::new() };
-        if t.mover(u.mover).is_some_and(|m| matches!(m.kind, MoverKind::Lamp | MoverKind::Screen)) {
+        if t.mover(u.mover).is_some_and(|m| m.kind.is_switch()) {
             return std::iter::once(t.node).chain(t.nodes.iter().map(|n| n.1)).collect();
         }
         if t.nodes.is_empty() && view.scene().nodes.len() < LIGHTS {
@@ -457,8 +530,9 @@ impl Hands {
     }
 
     /// Open it, or close it when it is open, for somebody on foot at `person`; with `all` the other
-    /// leaves of the door as well.
-    pub fn take(&mut self, view: &mut View3d, u: Under, all: bool, person: Vec3) {
+    /// leaves of the door as well. What has to be made for it is asked of `wishes`, where `alone`
+    /// tells whether an object can have a wish of its own: what is in a block has none.
+    pub fn take(&mut self, view: &mut View3d, u: Under, all: bool, person: Vec3, wishes: &mut Wishes, alone: bool) {
         self.prepare(vec![u.thing]);
         while self.hang(view) {}
         let Some(t) = self.things.get(u.thing) else { return };
@@ -474,6 +548,11 @@ impl Hands {
             }
         }
         let kept = t.after(u.mover, share, all);
+        let anew = |((m, a), b): ((&Mover, &f64), &f64)| !m.ready && a != b && (m.kind.is_switch() || b.abs() >= SHUT);
+        if alone && t.mesh.movers.iter().zip(&t.kept).zip(&kept).any(anew) {
+            // It starts when it is made.
+            return wishes.want(t.handle, ByHand { shares: Some(kept), inside: false });
+        }
         if let Some(t) = self.things.get_mut(u.thing) {
             (t.kept, t.waits) = (kept, false);
             t.going.to.clone_from(&t.kept);

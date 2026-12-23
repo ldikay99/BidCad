@@ -87,7 +87,10 @@ fn files(
 ) -> Result<(Vec<(String, Vec<u8>)>, Vec<Value>)> {
     let d = s.doc()?;
     let tolerance = size_opt(cmd, p, "tolerance")?.unwrap_or(0.002).clamp(1e-5, 10.0);
-    let scene = bidcad_scene::build(d, &bidcad_scene::BuildOptions { tolerance, only, plan_objects: flag(cmd, p, "planObjects", true)? });
+    let scene = bidcad_scene::build(
+        d,
+        &bidcad_scene::BuildOptions { tolerance, only, plan_objects: flag(cmd, p, "planObjects", true)?, ..Default::default() },
+    );
     let problems = scene.problems.iter().map(|(h, m)| json!({ "handle": h.hex(), "message": m })).collect();
     let textured = flag(cmd, p, "textures", true)?;
     let pixels = super::count_opt(cmd, p, "textureSize", u64::from(bidcad_scene::pattern::MAX_BAKE_PIXELS))?;

@@ -1,8 +1,10 @@
 //! Sanitary fixtures and what hangs on bathroom walls. Taps are at the wall side.
 
 use super::build::Args;
-use super::fittings::{basin, drain, tap};
-use super::kit::{Kit, Ring, Span, bend, count, egg, lerp, mid, oval, rect, rx, split, tr, v};
+use super::fittings::{basin, door, drain, drawer, reach, tap};
+use super::inside::{Keeps, Room, hollow, tray};
+use super::kit::{Hold, Kit, Ring, Span, bend, count, egg, lerp, mid, oval, rect, rx, split, tr, v};
+use crate::moving::{MoverKind, Step, Tie, Way};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     let (w, d, h) = (a.w, a.d, a.h);
@@ -30,34 +32,56 @@ fn bowl_ring(z: f64, half: f64, y: Span) -> Ring {
 fn toilet(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let (tank, rim) = (d * 0.26, h * 0.5);
+    let lid = k.mover("lid", MoverKind::Lid, Tie::Free);
+    let seat = k.mover("seat", MoverKind::Lid, Tie::Inside(lid.n));
     k.mat("body", "ceramic");
     // The foot is narrower than the rim and goes back to the wall.
-    k.skin(
-        &[
-            bowl_ring(0.0, hw * 0.62, [d * 0.06, d * 0.8]),
-            bowl_ring(0.006, hw * 0.64, [d * 0.055, d * 0.81]),
-            bowl_ring(rim * 0.45, hw * 0.68, [d * 0.05, d * 0.84]),
-            bowl_ring(rim * 0.8, hw * 0.88, [d * 0.045, d * 0.94]),
-            bowl_ring(rim * 0.95, hw * 0.94, [d * 0.04, d * 0.965]),
-            bowl_ring(rim, hw * 0.93, [d * 0.045, d * 0.96]),
-        ],
-        false,
-    );
+    let mut rings = vec![
+        bowl_ring(0.0, hw * 0.62, [d * 0.06, d * 0.8]),
+        bowl_ring(0.006, hw * 0.64, [d * 0.055, d * 0.81]),
+        bowl_ring(rim * 0.45, hw * 0.68, [d * 0.05, d * 0.84]),
+        bowl_ring(rim * 0.8, hw * 0.88, [d * 0.045, d * 0.94]),
+        bowl_ring(rim * 0.95, hw * 0.94, [d * 0.04, d * 0.965]),
+        bowl_ring(rim, hw * 0.93, [d * 0.045, d * 0.96]),
+    ];
+    // Under the lid, from the rim down to the water.
+    let well = |z: f64, s: f64| {
+        let (c, half) = (d * 0.64, d * 0.27 * s);
+        bowl_ring(z, hw * 0.66 * s, [c - half, c + half])
+    };
+    if lid.inside {
+        rings.extend([well(rim, 1.0), well(rim * 0.94, 0.97), well(rim * 0.72, 0.8), well(rim * 0.52, 0.46), well(rim * 0.5, 0.1)]);
+    }
+    k.skin(&rings, false);
+    if lid.inside {
+        k.mat("water", "water");
+        k.skin(&[well(rim * 0.505, 0.3), well(rim * 0.6, 0.55)], false);
+    }
     k.block([-hw * 0.8, hw * 0.8], [0.01, tank], [rim * 0.55, rim * 1.02], 0.012);
     let top = h - 0.004;
     k.slab([-hw, hw], [0.0, tank], [rim * 1.02, top - 0.032f64.min(h * 0.05)], 0.03f64.min(w * 0.1), 0.012, 4, 2);
     k.slab([-hw - 0.0, hw], [0.0, tank + 0.006], [top - 0.031f64.min(h * 0.048), top], 0.03f64.min(w * 0.1), 0.008, 4, 2);
     // Seat and lid, 3 mm apart.
     let y = [tank + 0.015, d];
-    let lid = |k: &mut Kit, z: Span, i: f64| {
-        let ring = |z: f64, i: f64| bowl_ring(z, hw * 0.97 - i, [y[0] + i, y[1] - i]);
-        let e = (z[1] - z[0]) * 0.4;
-        k.skin(&[ring(z[0], i + e), ring(z[0] + e, i), ring(z[1] - e, i), ring(z[1], i + e * 1.4)], false);
-    };
-    k.mat("seat", "plastic.white");
     let t = 0.018f64.min(h * 0.03);
-    lid(k, [rim + 0.002, rim + t], 0.004);
-    lid(k, [rim + t + 0.003, rim + 2.0 * t + 0.003], 0.0);
+    let sheet = |k: &mut Kit, z: Span, i: f64, back: f64, hole: bool| {
+        let ring = |z: f64, i: f64| bowl_ring(z, hw * 0.97 - i, [back + i, y[1] - i]);
+        let e = (z[1] - z[0]) * 0.4;
+        let mut rings = vec![ring(z[0], i + e), ring(z[0] + e, i), ring(z[1] - e, i), ring(z[1], i + e * 1.4)];
+        if hole {
+            rings.extend([well(z[1], 0.94), well(z[1] - e, 0.88), well(z[0], 0.9)]);
+        }
+        k.mat("seat", "plastic.white");
+        k.skin(&rings, hole);
+    };
+    // Both turn up to the cistern about their upper edge at the back.
+    let mut up = |hold: Hold, z: Span, i: f64, back: f64, hole: bool| {
+        let way = Way::Turn { pin: v(0.0, back + i, z[1]), axis: v(1.0, 0.0, 0.0), from: 0.0, to: std::f64::consts::FRAC_PI_2 };
+        k.hang(vec![Step::new(hold.n, way)], |k| sheet(k, z, i, back, hole));
+    };
+    // The seat begins farther in front, for the lid that stands behind it when both are up.
+    up(seat, [rim + 0.002, rim + t], 0.004, y[0] + t, lid.inside);
+    up(lid, [rim + t + 0.003, rim + 2.0 * t + 0.003], 0.0, y[0], false);
     k.mat("metal", "chrome");
     for s in [-1.0, 1.0] {
         k.cylinder(s * hw * 0.42, y[0] - 0.002, [rim + 0.002, rim + 2.0 * t], 0.011f64.min(w * 0.03), 0.002, 12);
@@ -106,24 +130,47 @@ fn vanity(k: &mut Kit, w: f64, d: f64, h: f64, basins: usize, glass: f64) {
     let hw = w * 0.5;
     let (t, low) = (0.03f64.min(h * 0.06), h * 0.42);
     let face = d - 0.026f64.min(d * 0.1);
+    let columns = count(w, 0.7, 1, 12).max(basins);
+    let (cells, step) = split([-hw + 0.004, hw - 0.004], columns);
+    let middle = lerp(low, h - t, 0.48);
+    let mut list: Vec<(f64, usize, Hold)> = Vec::with_capacity(columns * 2);
+    for x in cells {
+        list.extend([0, 1].map(|row| (x, row, k.mover("drawer", MoverKind::Drawer, Tie::Free))));
+    }
+    let seen = list.iter().any(|l| l.2.inside);
     k.mat("frame", "wood.oak");
     let floor = h - t - 0.13f64.min(h * 0.2);
-    k.block([-hw + 0.004, hw - 0.004], [0.0, face - 0.002], [low, floor], 0.002);
+    if seen {
+        hollow(k, Room { x: [-hw + 0.004, hw - 0.004], y: [0.0, face - 0.002], z: [low, floor] }, 0.014);
+    } else {
+        k.block([-hw + 0.004, hw - 0.004], [0.0, face - 0.002], [low, floor], 0.002);
+    }
     for x in [[-hw + 0.004, -hw + 0.022], [hw - 0.022, hw - 0.004]] {
         k.block(x, [0.0, face - 0.002], [floor, h - t], 0.0);
     }
     k.block([-hw + 0.022, hw - 0.022], [face - 0.02, face - 0.002], [floor, h - t], 0.0);
     // Handleless fronts: a dark groove under the top and between the drawers.
-    let columns = count(w, 0.7, 1, 12).max(basins);
     k.mat("gaps", "wood.dark");
-    k.block([-hw + 0.006, hw - 0.006], [face - 0.003, face], [low + 0.004, h - t - 0.002], 0.0);
-    k.mat("doors", "wood.oak");
-    let (cells, step) = split([-hw + 0.004, hw - 0.004], columns);
-    let middle = lerp(low, h - t, 0.48);
-    for x in cells {
-        for z in [[low, middle - 0.006], [middle + 0.006, h - t - 0.016]] {
-            k.block(mid(x, step - 0.003), [face, d - 0.006], z, 0.002);
-        }
+    if seen {
+        k.block([-hw + 0.006, hw - 0.006], [face - 0.003, face], mid(middle, 0.012), 0.0);
+    } else {
+        k.block([-hw + 0.006, hw - 0.006], [face - 0.003, face], [low + 0.004, h - t - 0.002], 0.0);
+    }
+    let long = (face - 0.03) * 0.85;
+    for (x, row, hold) in list {
+        let z = if row == 0 { [low, middle - 0.006] } else { [middle + 0.006, h - t - 0.016] };
+        let own = mid(x, step - 0.003);
+        drawer(k, hold.n, reach(long), |k| {
+            k.mat("doors", "wood.oak");
+            k.block(own, [face, d - 0.006], z, 0.002);
+            if hold.inside {
+                // The upper one goes under the bowl.
+                let i = 0.02f64.min(step * 0.06);
+                let top = if row == 0 { z[1] } else { floor.min(z[1]) - 0.004 };
+                let room = Room { x: [own[0] + i, own[1] - i], y: [face - long, face], z: [z[0] + 0.016f64.min((z[1] - z[0]) * 0.1), top] };
+                tray(k, room, if row == 0 { Keeps::Towels } else { Keeps::Papers });
+            }
+        });
     }
     let (across, step) = split([-hw, hw], basins);
     for x in across {
@@ -232,7 +279,18 @@ fn shower(k: &mut Kit, w: f64, d: f64, h: f64) {
     k.mat("glass", "glass");
     k.block(mid(gx, g), [0.012, gy - g * 0.7], z, 0.0);
     k.block([-hw + 0.012, post - 0.003], mid(gy, g), z, 0.0);
-    k.block([post + 0.003, gx - g * 0.7], mid(gy, g), [z[0] + 0.012, z[1]], 0.0);
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
+    let leaf = [post + 0.003, gx - g * 0.7];
+    door(k, hold.n, leaf, mid(gy, g), true, |k| {
+        k.mat("glass", "glass");
+        k.block(leaf, mid(gy, g), [z[0] + 0.012, z[1]], 0.0);
+        k.mat("handles", "metal.black");
+        let hx = gx - 0.09f64.min(w * 0.12);
+        let grip = [v(hx, d - 0.006, h * 0.44), v(hx, d - 0.006, h * 0.56)];
+        k.tube(&grip, 0.006, 8);
+        k.tube(&[v(hx, gy, h * 0.45), v(hx, d - 0.006, h * 0.45)], 0.005, 8);
+        k.tube(&[v(hx, gy, h * 0.55), v(hx, d - 0.006, h * 0.55)], 0.005, 8);
+    });
     k.mat("metal", "metal.black");
     let p = 0.012f64.min(w * 0.02);
     for (x, y) in [(gx, p), (-hw + p, gy), (gx, gy)] {
@@ -243,12 +301,6 @@ fn shower(k: &mut Kit, w: f64, d: f64, h: f64) {
     for z in [0.22, 0.8] {
         k.block(mid(post, 0.05f64.min(w * 0.08)), mid(gy, g * 2.6), mid(h * z, 0.05f64.min(h * 0.03)), 0.003);
     }
-    k.mat("handles", "metal.black");
-    let hx = gx - 0.09f64.min(w * 0.12);
-    let grip = [v(hx, d - 0.006, h * 0.44), v(hx, d - 0.006, h * 0.56)];
-    k.tube(&grip, 0.006, 8);
-    k.tube(&[v(hx, gy, h * 0.45), v(hx, d - 0.006, h * 0.45)], 0.005, 8);
-    k.tube(&[v(hx, gy, h * 0.55), v(hx, d - 0.006, h * 0.55)], 0.005, 8);
     // Riser from the mixer to the rain head, hand shower beside it.
     k.mat("tap", "metal.black");
     let (y, r) = (0.045f64.min(d * 0.05), 0.011f64.min(w * 0.02));

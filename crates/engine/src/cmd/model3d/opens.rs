@@ -83,7 +83,7 @@ impl What {
     }
 
     fn takes(self, t: &Thing, m: &Mover) -> bool {
-        let switched = matches!(m.kind, MoverKind::Lamp | MoverKind::Screen);
+        let switched = m.kind.is_switch();
         let wall = matches!(t.model.shape, Shape3d::Wall { .. });
         match self {
             What::Opens => !switched,
@@ -175,7 +175,7 @@ fn chosen(cmd: &str, s: &Session, p: &Value) -> Result<Vec<(Thing, Vec<usize>)>>
     let Some((t, of)) = named else {
         let one = |(h, m): (Handle, Model3d)| {
             let t = Thing::new(s, h, m);
-            let l = (0..t.movers.len()).collect();
+            let l = opened(&t.movers, (0..t.movers.len()).collect());
             (t, l)
         };
         return Ok(super::models(cmd, s, p)?.into_iter().map(one).collect());
@@ -191,8 +191,17 @@ fn chosen(cmd: &str, s: &Session, p: &Value) -> Result<Vec<(Thing, Vec<usize>)>>
         // All of the door that leaf belongs to.
         let whole = flag(cmd, p, "all", false)?;
         list.retain(|i| *i == one || (whole && t.movers.get(*i).map(|m| m.of) == of));
+    } else {
+        list = opened(&t.movers, list);
     }
     Ok(vec![(t, list)])
+}
+
+/// Opening a nightstand is about its drawers and not about the lamp on it, unless a lamp is all
+/// there is.
+fn opened(movers: &[Mover], list: Vec<usize>) -> Vec<usize> {
+    let opens: Vec<usize> = list.iter().copied().filter(|i| movers.get(*i).is_some_and(|m| !m.kind.is_switch())).collect();
+    if opens.is_empty() { list } else { opens }
 }
 
 /// A door by its mark, or an object by its name.
@@ -246,7 +255,7 @@ fn label(all: &[Mover], i: usize) -> String {
 
 /// What a click on it does next.
 fn act(m: &Mover) -> &'static str {
-    match (matches!(m.kind, MoverKind::Lamp | MoverKind::Screen), m.share.abs() < SHUT) {
+    match (m.kind.is_switch(), m.share.abs() < SHUT) {
         (true, true) => "switchOn",
         (true, false) => "switchOff",
         (false, true) => "open",
@@ -279,10 +288,12 @@ fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
     let any = list.iter().any(|(t, l)| l.iter().any(|i| t.movers.get(*i).is_some_and(|m| m.share.abs() >= SHUT)));
     let share = share.unwrap_or(if any { 0.0 } else { 1.0 });
     let (mut changed, mut parts, mut names, mut locked) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    let switched = list.iter().all(|(t, l)| l.iter().all(|i| t.movers.get(*i).is_some_and(|m| m.kind.is_switch())));
     for (t, own) in list {
         let now: Vec<f64> = t.movers.iter().map(|m| m.share).collect();
         let to = match own.as_slice() {
             [one] => ask(&t.movers, &now, *one, share),
+            // A door with all behind it: racks come in before it shuts.
             _ => {
                 let set = |(i, v): (usize, &f64)| if own.contains(&i) { share } else { *v };
                 allowed(&t.movers, &now.iter().enumerate().map(set).collect::<Vec<_>>())
@@ -308,8 +319,14 @@ fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
             parts.push(json!({ "object": t.handle.hex(), "part": i, "name": label(&t.movers, i), "share": a, "before": b }));
         }
     }
-    let verb = if share == 0.0 { "Closed" } else { "Opened" };
+    let verb = match (switched, share == 0.0) {
+        (false, true) => "Closed",
+        (false, false) => "Opened",
+        (true, true) => "Switched off",
+        (true, false) => "Switched on",
+    };
     let mut message = match names.as_slice() {
+        [] if switched => format!("It is {} already.", if share == 0.0 { "off" } else { "on" }),
         [] if share == 0.0 => "It is closed already.".to_string(),
         [] => "It is that far open already.".to_string(),
         [one] => format!("{verb}: {one}."),
@@ -362,6 +379,7 @@ fn run_parts(s: &mut Session, p: &Value) -> Result<Value> {
             v.insert("moves".into(), Value::Array(ways));
             match m.tie {
                 Tie::After(n) => drop(v.insert("after".into(), json!(n))),
+                Tie::Inside(n) => drop(v.insert("inside".into(), json!(n))),
                 Tie::Turns => drop(v.insert("oneAtATime".into(), json!(true))),
                 Tie::Free => {}
             }
@@ -404,12 +422,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(OPEN, "Open or Close", run_open)
             .menu(&["3D", "Building", "Open or Close"])
             .params(
-                "{object (handle, mark of a door or window, or name) | at: [x, y] (a door or window) | handles? | room: name | level: name | everywhere: true; opening? (index or mark, in a wall), part? (number or name from model3d.parts), all? (with part: the whole door), what?: opens|doors|windows|furniture|lamps (in a room or level), share? (0 closed to 1 open, -1 the other way where it can; left out: the opposite of now)} → {handles, parts: [{object, part, name, share, before}], share, message}",
+                "{object (handle, mark of a door or window, or name) | at: [x, y] (a door or window) | handles? | room: name | level: name | everywhere: true; opening? (index or mark, in a wall), part? (number or name from model3d.parts), all? (with part: the whole door or group), what?: opens|doors|windows|furniture|lamps (in a room or level), share? (0 closed to 1 open, -1 the other way where it can; left out: the opposite of now)} → {handles, parts: [{object, part, name, share, before}], share, message}",
             )
             .interactive(|_| guide::run(&GUIDE)),
         CommandSpec::new(PARTS, "What Opens", run_parts)
             .params(
-                "{object? | at? | handles? | room? | level? (else the selection, else everything), what?, limit?} → {objects: [{object, name, parts: [{part, name, kind: leaf|sash|drawer|lid|curtain|lamp|screen, opening?, of?, mark?, share, least, next: open|close|switchOn|switchOff, moves: [{way: turns|tilts|slides|folds|rolls|gathers|switches, degrees?, distance?}], after? (that part opens first), oneAtATime?}], fixed?: [openings that do not open]}], count}",
+                "{object? | at? | handles? | room? | level? (else the selection, else everything), what?, limit?} → {objects: [{object, name, parts: [{part, name, kind: leaf|sash|drawer|lid|curtain|lamp|screen, opening?, of?, mark?, share, least, next: open|close|switchOn|switchOff, moves: [{way: turns|tilts|slides|folds|rolls|gathers|switches, degrees?, distance?}], after? (that part opens first), inside? (it comes out when that part is all open), oneAtATime?}], fixed?: [openings that do not open]}], count}",
             )
             .noundo(),
     ]

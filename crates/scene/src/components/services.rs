@@ -1,9 +1,11 @@
 //! Laundry, heating, electrical and ventilation equipment.
 
 use super::build::Args;
-use super::fittings::ball;
+use super::fittings::{ball, door};
+use super::inside::{Room, hollow};
 use super::kit::{Kit, Span, circle, count, mid, rect, rx, rz, split, spread, tr, v};
 use super::kitchen::{Run, base_run};
+use crate::moving::{MoverKind, Step, Tie, Way};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     let (w, d, h) = (a.w, a.d, a.h);
@@ -42,6 +44,8 @@ fn laundry_machine(k: &mut Kit, w: f64, d: f64, h: f64, dryer: bool) {
     let hw = w * 0.5;
     let foot = 0.015f64.min(h * 0.03);
     let face = d - 0.06f64.min(d * 0.16);
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
+    let r = (w * if dryer { 0.36 } else { 0.34 }).min(h * 0.29);
     k.mat("legs", "rubber");
     for x in [-hw * 0.82, hw * 0.82] {
         for y in [d * 0.1, face - d * 0.08] {
@@ -49,7 +53,12 @@ fn laundry_machine(k: &mut Kit, w: f64, d: f64, h: f64, dryer: bool) {
         }
     }
     k.mat("body", "metal.white");
-    k.slab([-hw, hw], [0.0, face], [foot, h - 0.022f64.min(h * 0.04)], 0.008, 0.004, 2, 1);
+    let body = Room { x: [-hw, hw], y: [0.0, face], z: [foot, h - 0.022f64.min(h * 0.04)] };
+    if hold.inside {
+        drum(k, body, [0.0, h * 0.46], r * 0.76);
+    } else {
+        k.slab(body.x, body.y, body.z, 0.008, 0.004, 2, 1);
+    }
     k.slab([-hw, hw], [0.0, face + 0.004], [h - 0.02f64.min(h * 0.036), h], 0.01, 0.006, 2, 2);
     // Control panel across the top of the front.
     let strip = h * 0.14;
@@ -76,21 +85,73 @@ fn laundry_machine(k: &mut Kit, w: f64, d: f64, h: f64, dryer: bool) {
         k.mat("gaps", "plastic.black");
         k.block(mid(w * 0.34, w * 0.27), [face + 0.007, face + 0.0088], mid(z, strip * 0.72), 0.0);
     }
-    // Door.
-    let r = (w * if dryer { 0.36 } else { 0.34 }).min(h * 0.29);
+    // The door turns about its right edge, a little before the body.
     let room = d - face;
-    on_face(k, 0.0, face, h * 0.46, |k| {
-        k.mat("doors", if dryer { "metal.white" } else { "chrome" });
-        k.hoop(
-            0.0,
-            0.0,
-            &[(r, 0.0), (r, room * 0.35), (r * 0.95, room * 0.62), (r * 0.82, room * 0.68), (r * 0.76, room * 0.5), (r * 0.76, 0.0)],
-            48,
+    let way = Way::Turn { pin: v(r, face + room * 0.35, 0.0), axis: bidcad_geom::Vec3::Z, from: 0.0, to: -1.9 };
+    k.hang(vec![Step::new(hold.n, way)], |k| {
+        on_face(k, 0.0, face, h * 0.46, |k| {
+            k.mat("doors", if dryer { "metal.white" } else { "chrome" });
+            k.hoop(
+                0.0,
+                0.0,
+                &[(r, 0.0), (r, room * 0.35), (r * 0.95, room * 0.62), (r * 0.82, room * 0.68), (r * 0.76, room * 0.5), (r * 0.76, 0.0)],
+                48,
+            );
+            k.mat("glass", "screen");
+            k.lathe(0.0, 0.0, &[(r * 0.78, 0.001), (r * 0.78, room * 0.48), (r * 0.66, room * 0.62), (r * 0.4, room * 0.74), (0.0, room * 0.78)], 40);
+            k.mat("handles", "plastic.black");
+            k.slab(mid(-r * 0.88, r * 0.14), mid(0.0, r * 0.36), [room * 0.4, room * 0.76], r * 0.05, 0.003, 3, 1);
+        })
+    });
+}
+
+/// A body with a round hole in its front and the drum behind it. `at`: the middle of the hole.
+fn drum(k: &mut Kit, b: Room, at: [f64; 2], r: f64) {
+    let t = 0.02f64.min(b.deep() * 0.1).min(b.wide() * 0.05);
+    let front = b.y[1] - t;
+    let inner = hollow(k, Room { y: [b.y[0], front], ..b }, t);
+    // The front: a plate between its outline and the hole, with a point at each of its corners.
+    let (wide, high) = ([b.x[0] - at[0], b.x[1] - at[0]], [b.z[0] - at[1], b.z[1] - at[1]]);
+    let mut turns: Vec<f64> = (0..36).map(|i| std::f64::consts::TAU * f64::from(i) / 36.0).collect();
+    turns.extend(wide.into_iter().flat_map(|x| high.map(|z| z.atan2(x).rem_euclid(std::f64::consts::TAU))));
+    turns.sort_by(f64::total_cmp);
+    let far = |d: f64, s: Span| if d.abs() < 1e-9 { f64::MAX } else { (if d > 0.0 { s[1] } else { s[0] }) / d };
+    let ring = |y: f64, hole: bool| -> Vec<bidcad_geom::Vec3> {
+        turns
+            .iter()
+            .map(|a| {
+                let (s, c) = a.sin_cos();
+                let l = if hole { r } else { far(c, wide).min(far(s, high)) };
+                v(at[0] + c * l, y, at[1] + s * l)
+            })
+            .collect()
+    };
+    k.skin(&[ring(front, false), ring(b.y[1], false), ring(b.y[1], true), ring(front, true)], true);
+    // The drum opens to the front, with ribs that carry the clothes round.
+    k.mat("drum", "steel");
+    let wide = (r * 1.2).min(inner.wide() * 0.48).min(at[1] - inner.z[0]).min(inner.z[1] - at[1]).max(r);
+    let deep = (front - inner.y[0]) * 0.92;
+    k.at(&[tr(at[0], front, at[1]), rx(-90.0)], |k| {
+        let wall = 0.004f64.min(deep * 0.1);
+        k.skin(
+            &[
+                circle(0.0, 0.0, 0.0, r, 28),
+                circle(0.0, 0.0, -deep * 0.08, wide, 28),
+                circle(0.0, 0.0, -deep, wide, 28),
+                circle(0.0, 0.0, -deep, wide * 0.05, 28),
+                circle(0.0, 0.0, -deep + wall, wide * 0.05, 28),
+                circle(0.0, 0.0, -deep + wall, wide - wall, 28),
+                circle(0.0, 0.0, -deep * 0.08, wide - wall, 28),
+                circle(0.0, 0.0, 0.0, r - wall, 28),
+            ],
+            true,
         );
-        k.mat("glass", "screen");
-        k.lathe(0.0, 0.0, &[(r * 0.78, 0.001), (r * 0.78, room * 0.48), (r * 0.66, room * 0.62), (r * 0.4, room * 0.74), (0.0, room * 0.78)], 40);
-        k.mat("handles", "plastic.black");
-        k.slab(mid(-r * 0.88, r * 0.14), mid(0.0, r * 0.36), [room * 0.4, room * 0.76], r * 0.05, 0.003, 3, 1);
+        for i in 0..3 {
+            k.at(&[super::kit::rz(120.0 * f64::from(i) + 30.0)], |k| {
+                let out = wide - wall;
+                k.block([out * 0.84, out + wall * 0.5], mid(0.0, out * 0.12), [-deep * 0.92, -deep * 0.14], 0.0);
+            });
+        }
     });
 }
 
@@ -287,15 +348,33 @@ fn corner_square(s: f64, z: f64) -> Vec<bidcad_geom::Vec3> {
 fn electrical_panel(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let e = 0.018f64.min(w * 0.08);
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
     k.mat("body", "lacquer.grey");
     k.block([-hw + e * 0.4, hw - e * 0.4], [0.0, d * 0.84], [e * 0.4, h - e * 0.4], 0.003);
     k.block([-hw, hw], [d * 0.8, d * 0.88], [0.0, h], 0.003);
-    k.mat("doors", "lacquer.grey");
-    k.block([-hw + e, hw - e], [d * 0.87, d * 0.95], [e, h - e], 0.003);
-    k.mat("handles", "metal.black");
-    k.slab(mid(hw - e * 2.6, e * 1.2), [d * 0.94, d], mid(h * 0.5, h * 0.07), 0.0, 0.002, 1, 1);
-    k.mat("labels", "pipe.gas");
-    k.block(mid(-hw * 0.45, w * 0.16), [d * 0.945, d * 0.955], mid(h * 0.88, h * 0.05), 0.0);
+    if hold.inside {
+        // Two rows of breakers on a white plate, the main one over them.
+        k.mat("plate", "metal.white");
+        k.block([-hw + e * 1.6, hw - e * 1.6], [d * 0.875, d * 0.885], [e * 1.6, h - e * 1.6], 0.0);
+        k.mat("breakers", "plastic.black");
+        k.block(mid(0.0, w * 0.2), [d * 0.88, d * 0.92], mid(h * 0.84, h * 0.07), 0.0);
+        let rows = count(h * 0.62, 0.05, 2, 24);
+        for (z, high) in [split([h * 0.12, h * 0.74], rows)].into_iter().flat_map(|(z, s)| z.map(move |z| (z, s))) {
+            for x in [-w * 0.17, w * 0.17] {
+                k.block(mid(x, w * 0.28), [d * 0.88, d * 0.9], mid(z, high * 0.84), 0.0);
+                k.block(mid(x * 0.72, w * 0.06), [d * 0.89, d * 0.925], mid(z, high * 0.34), 0.0);
+            }
+        }
+    }
+    let y = [d * if hold.inside { 0.93 } else { 0.87 }, d * 0.95];
+    door(k, hold.n, [-hw + e, hw - e], y, true, |k| {
+        k.mat("doors", "lacquer.grey");
+        k.block([-hw + e, hw - e], y, [e, h - e], 0.003);
+        k.mat("handles", "metal.black");
+        k.slab(mid(hw - e * 2.6, e * 1.2), [d * 0.94, d], mid(h * 0.5, h * 0.07), 0.0, 0.002, 1, 1);
+        k.mat("labels", "pipe.gas");
+        k.block(mid(-hw * 0.45, w * 0.16), [d * 0.945, d * 0.955], mid(h * 0.88, h * 0.05), 0.0);
+    });
     k.mat("hinges", "galvanized");
     for z in [0.2, 0.8] {
         k.cylinder(-hw + e * 0.9, d * 0.93, mid(h * z, h * 0.07), e * 0.3, 0.0, 10);

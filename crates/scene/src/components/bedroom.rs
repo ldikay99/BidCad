@@ -1,8 +1,12 @@
 //! Beds and bedroom storage.
 
+use bidcad_geom::Vec2;
+
 use super::build::Args;
-use super::fittings::{Pull, book_pile, fronts, legs, pillow, table_lamp};
-use super::kit::{Glow, Kit, Rng, count, mid, smooth, split, tr, v};
+use super::fittings::{Pull, book_pile, doors, drawer, fronts, legs, pillow, reach, table_lamp};
+use super::inside::{Keeps, Room, hanging, hollow, shelves, tray};
+use super::kit::{Glow, Hold, Kit, Rng, Span, count, mid, smooth, split, tr, v};
+use crate::moving::{FOLDED, KNUCKLE, MoverKind, Step, Tie, Way};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
@@ -81,36 +85,170 @@ fn nightstand(a: &Args, k: &mut Kit) {
     k.mat("legs", "metal.black");
     let r = 0.011f64.min(w * 0.05);
     legs(k, mid(0.0, w - 5.0 * r), [2.5 * r, d - 3.5 * r], low + 0.002, r, r);
-    k.mat("frame", "wood.walnut");
-    k.block([-hw, hw], [0.0, d - 0.021], [low, h], 0.003);
     let x = [-hw + 0.012, hw - 0.012];
     let (levels, high) = split([low + 0.012, h - 0.014], 2);
-    for z in levels {
-        k.mat("drawers", "wood.walnut");
-        k.block(x, [d - 0.021, d - 0.003], mid(z, high - 0.004), 0.0015);
-        k.mat("handles", "brass");
-        k.block(mid(0.0, 0.1f64.min(w * 0.4)), [d - 0.004, d], mid(z + high * 0.28, 0.006), 0.001);
+    let holds: Vec<Hold> = levels.clone().map(|_| k.mover("drawer", MoverKind::Drawer, Tie::Free)).collect();
+    k.mat("frame", "wood.walnut");
+    if holds.iter().any(|h| h.inside) {
+        let r = hollow(k, Room { x: [-hw, hw], y: [0.0, d - 0.021], z: [low, h] }, 0.012);
+        k.block(r.x, r.y, mid((low + h) * 0.5 - 0.001, 0.01), 0.0);
+    } else {
+        k.block([-hw, hw], [0.0, d - 0.021], [low, h], 0.003);
+    }
+    for (z, (hold, keeps)) in levels.zip(holds.iter().zip([Keeps::Papers, Keeps::Books])) {
+        let (long, z) = (d - 0.045f64.min(d * 0.2), mid(z, high - 0.004));
+        drawer(k, hold.n, reach(long), |k| {
+            k.mat("drawers", "wood.walnut");
+            k.block(x, [d - 0.021, d - 0.003], z, 0.0015);
+            k.mat("handles", "brass");
+            k.block(mid(0.0, 0.1f64.min(w * 0.4)), [d - 0.004, d], mid((z[0] + z[1]) * 0.5 + high * 0.28, 0.006), 0.001);
+            if hold.inside {
+                let i = 0.008f64.min(w * 0.05);
+                tray(k, Room { x: [x[0] + i, x[1] - i], y: [d - 0.021 - long, d - 0.021], z }, keeps);
+            }
+        });
     }
     let r = 0.12f64.min(w * 0.3).min(d * 0.33);
-    table_lamp(k, -hw * 0.38, d * 0.4, h, 0.4, r, Glow::warm(1.2));
+    let light = k.mover("light", MoverKind::Lamp, Tie::Free);
+    table_lamp(k, -hw * 0.38, d * 0.4, h, 0.4, r, Glow::warm(1.2).switched(light));
     book_pile(k, hw * 0.48, d * 0.5, h, 2, (w * 0.3, d * 0.5), 0.028, &mut Rng::new(3.0));
 }
 
-/// Hinged doors from wall to wall on a dark plinth.
+/// Doors from wall to wall on a dark plinth: hinged, sliding past each other or folding.
 fn wardrobe(a: &Args, k: &mut Kit) {
     let (w, d, h) = (a.w, a.d, a.h);
     let hw = w * 0.5;
     let (face, plinth, side) = (d - 0.047f64.min(d * 0.4), 0.07f64.min(h * 0.1), 0.02f64.min(w * 0.1));
+    let (x, z) = ([-hw + side, hw - side], [plinth, h - side]);
+    let look = ("lacquer.white", "brass");
+    let wide = x[1] - x[0];
+    let kind = a.count("doors");
+    let mut list = Vec::new();
+    let holds: Vec<Hold> = match kind {
+        // Two leaves pass each other in every stretch of about 2.4 m.
+        1 => (0..2 * count(wide, 2.4, 1, 8)).map(|i| k.mover_of("door", MoverKind::Leaf, Tie::Turns, i as u32 / 2)).collect(),
+        2 => (0..count(wide, 1.0, 1, 14)).map(|_| k.mover("door", MoverKind::Leaf, Tie::Free)).collect(),
+        _ => {
+            list = fronts(k, x, z, count(wide, 0.55, 1, 24), &[1.0], Pull::Hand);
+            list.iter().map(|f| f.hold).collect()
+        }
+    };
+    // Sliding doors run between the sides.
+    let edge = if kind == 1 { d - 0.002 } else { face + 0.019 };
     k.mat("plinth", "metal.black");
     k.block([-hw, hw], [0.0, face - 0.03], [0.0, plinth], 0.0);
     k.mat("frame", "lacquer.white");
-    k.block([-hw, -hw + side], [0.0, face + 0.019], [plinth, h], 0.0015);
-    k.block([hw - side, hw], [0.0, face + 0.019], [plinth, h], 0.0015);
-    k.block([-hw + side, hw - side], [0.0, face + 0.019], [h - side, h], 0.0015);
+    k.block([-hw, -hw + side], [0.0, edge], [plinth, h], 0.0015);
+    k.block([hw - side, hw], [0.0, edge], [plinth, h], 0.0015);
+    k.block(x, [0.0, edge], [h - side, h], 0.0015);
     k.mat("carcass", "wood.light");
-    k.block([-hw + side, hw - side], [0.0, face - 0.002], [plinth, h - side], 0.0);
-    let doors = count(w - 2.0 * side, 0.55, 1, 24);
-    fronts(k, [-hw + side, hw - side], face, [plinth, h - side], doors, &[1.0], Pull::Hand, ("lacquer.white", "brass"));
+    if holds.iter().any(|h| h.inside) {
+        closet(k, Room { x, y: [0.0, face - 0.002], z });
+    } else {
+        k.block(x, [0.0, face - 0.002], z, 0.0);
+    }
+    match kind {
+        1 => sliding(k, &holds, x, [face, d], z),
+        2 => folding(k, &holds, x, face, z),
+        _ => doors(k, &list, face, d, Pull::Hand, look, &[]),
+    }
+}
+
+/// Compartments of about a metre: a rail with clothes in one, shelves in the next, and a shelf over all.
+fn closet(k: &mut Kit, r: Room) {
+    let inner = hollow(k, r, 0.018);
+    // What folds needs a hair of room behind the face.
+    let y = [inner.y[0], inner.y[1] - 0.02f64.min(r.deep() * 0.1)];
+    let (cells, step) = split(inner.x, count(inner.wide(), 1.0, 1, 14));
+    let top = inner.z[1] - 0.34f64.min(inner.high() * 0.2);
+    let look = ("carcass", "wood.light");
+    for (i, c) in cells.enumerate() {
+        k.mat(look.0, look.1);
+        if i > 0 {
+            k.block(mid(c - step * 0.5, 0.018f64.min(step * 0.1)), y, inner.z, 0.0);
+        }
+        let x = mid(c, step - 0.018f64.min(step * 0.1));
+        k.block(x, y, [top, top + 0.018f64.min(r.high() * 0.02)], 0.0);
+        let own = Room { x, y, z: [inner.z[0], top] };
+        if i % 2 == 0 {
+            hanging(k, own);
+        } else {
+            shelves(k, own, 0.36, look, &[Keeps::Books, Keeps::Clothes, Keeps::Towels, Keeps::Clothes, Keeps::Clothes]);
+        }
+        let above = Room { x, y, z: [top + 0.018f64.min(r.high() * 0.02), inner.z[1]] };
+        super::inside::fill(k, above.less(0.03), if i % 2 == 0 { Keeps::Towels } else { Keeps::Clothes });
+    }
+}
+
+/// Pairs of leaves on two rails: the first of each pair runs before the second.
+fn sliding(k: &mut Kit, holds: &[Hold], x: Span, y: Span, z: Span) {
+    let deep = y[1] - y[0];
+    let t = deep * 0.38;
+    let (pairs, wide) = split(x, holds.len() / 2);
+    let lap = 0.04f64.min(wide * 0.06);
+    let each = (wide + lap) * 0.5;
+    k.mat("rail", "aluminium");
+    for s in [[z[0], z[0] + 0.004], [z[1] - 0.004, z[1]]] {
+        k.block(x, [y[0] + deep * 0.04, y[1] - deep * 0.08], s, 0.0);
+    }
+    for (c, pair) in pairs.zip(holds.chunks(2)) {
+        for (i, hold) in pair.iter().enumerate() {
+            let own = if i == 0 { [c - wide * 0.5, c - wide * 0.5 + each] } else { [c + wide * 0.5 - each, c + wide * 0.5] };
+            let own = [own[0] + 0.001, own[1] - 0.001];
+            let back = y[0] + if i == 0 { deep * 0.54 } else { deep * 0.08 };
+            let by = (each - lap) * if i == 0 { 1.0 } else { -1.0 };
+            k.hang(vec![Step::new(hold.n, Way::Slide { by: v(by, 0.0, 0.0) })], |k| {
+                let (e, high) = (0.022f64.min(wide * 0.04), [z[0] + 0.006, z[1] - 0.006]);
+                k.mat("doors", "lacquer.white");
+                k.block([own[0] + e, own[1] - e], [back + t * 0.2, back + t * 0.8], high, 0.0);
+                // An upright profile at both edges is what one takes hold of.
+                k.mat("handles", "brass");
+                for s in [[own[0], own[0] + e], [own[1] - e, own[1]]] {
+                    k.block(s, [back, back + t], high, t * 0.1);
+                }
+            });
+        }
+    }
+}
+
+/// Pairs of leaves that fold in front of the closet, by turns to the left and to the right.
+fn folding(k: &mut Kit, holds: &[Hold], x: Span, face: f64, z: Span) {
+    let (t, play) = (0.019, 0.003);
+    let (packs, wide) = split(x, holds.len());
+    let each = (wide - 2.0 * play) * 0.5;
+    // As far in that the corner behind the pin stays clear of what is beside it.
+    let set = (((t * t / 4.0 - play * play) / (2.0 * play)).max(t * 0.5) + 0.002).min(each * 0.3);
+    let y = face + t * 0.5 + 0.001;
+    for (i, (c, hold)) in packs.zip(holds).enumerate() {
+        let away = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let jamb = c - away * (wide * 0.5 - play);
+        for nth in 0..2u32 {
+            let (a, b) = (jamb + away * each * f64::from(nth), jamb + away * each * f64::from(nth + 1));
+            let leaf = [a.min(b) + 0.001, a.max(b) - 0.001];
+            let fold = Way::Fold {
+                first: Vec2::new(jamb + away * set, y),
+                inner: y - t * 0.5 - KNUCKLE,
+                outer: y + t * 0.5 + KNUCKLE,
+                inset: set,
+                each: away * each,
+                nth,
+                side: 1.0,
+                from: 0.0,
+                to: FOLDED,
+            };
+            k.hang(vec![Step::new(hold.n, fold)], |k| {
+                k.mat("doors", "lacquer.white");
+                k.block(leaf, [y - t * 0.5, y + t * 0.5], [z[0] + 0.002, z[1] - 0.002], 0.0015);
+                if nth == 1 {
+                    k.mat("handles", "brass");
+                    let l = 0.3f64.min((z[1] - z[0]) * 0.3);
+                    let at = a + away * 0.04f64.min(each * 0.3);
+                    let high = (z[0] + 1.05).clamp(z[0] + l * 0.6, (z[1] - l * 0.6).max(z[0] + l * 0.6));
+                    k.block(mid(at, 0.01f64.min(each * 0.1)), [y + t * 0.5 - 0.001, y + t * 0.5 + 0.016], mid(high, l), 0.002);
+                }
+            });
+        }
+    }
 }
 
 /// Three drawers wide, more when wider.
@@ -129,20 +267,37 @@ fn dresser(a: &Args, k: &mut Kit) {
     for s in [[-hw, -hw + t], [hw - t, hw]] {
         k.block(s, [0.0, d], [low + t, h - t], 0.002);
     }
-    k.mat("carcass", "wood.dark");
-    k.block([-hw + t, hw - t], [0.001, face - 0.002], [low + t, h - t], 0.0);
     let columns = count(w - 2.0 * t, 0.5, 1, 16);
     let rows = count(h - low, 0.28, 1, 6);
-    k.mat("drawers", "wood.oak");
     let (centers, step) = split([-hw + t, hw - t], columns);
     let (levels, high) = split([low + t, h - t], rows);
+    let mut list: Vec<(f64, f64, usize, Hold)> = Vec::with_capacity(columns * rows);
     for x in centers {
-        for z in levels.clone() {
+        for (row, z) in levels.clone().enumerate() {
+            list.push((x, z, row, k.mover("drawer", MoverKind::Drawer, Tie::Free)));
+        }
+    }
+    k.mat("carcass", "wood.dark");
+    let body = Room { x: [-hw + t, hw - t], y: [0.001, face - 0.002], z: [low + t, h - t] };
+    if list.iter().any(|l| l.3.inside) {
+        hollow(k, body, 0.008);
+    } else {
+        k.block(body.x, body.y, body.z, 0.0);
+    }
+    let long = body.deep() * 0.92;
+    for (x, z, row, hold) in list {
+        let (own, up) = (mid(x, step - 0.004), mid(z, high - 0.004));
+        drawer(k, hold.n, reach(long), |k| {
             k.mat("drawers", "wood.oak");
-            k.block(mid(x, step - 0.004), [face, d - 0.002], mid(z, high - 0.004), 0.0015);
+            k.block(own, [face, d - 0.002], up, 0.0015);
             k.mat("handles", "brass");
             k.block(mid(x, step.min(1.0) * 0.36), [d - 0.002, d], mid(z + high * 0.33, 0.008), 0.0);
-        }
+            if hold.inside {
+                let i = 0.012f64.min(step * 0.06);
+                let keeps = if row % 2 == 0 { Keeps::Clothes } else { Keeps::Towels };
+                tray(k, Room { x: [own[0] + i, own[1] - i], y: [face - long, face], z: up }, keeps);
+            }
+        });
     }
 }
 

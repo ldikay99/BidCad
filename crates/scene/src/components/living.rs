@@ -1,8 +1,10 @@
 //! Seats, low tables, shelves and what else stands in a living room.
 
 use super::build::Args;
-use super::fittings::{book_pile, legs, pillow, reeded, round_cushion, shell, standing_books};
-use super::kit::{Kit, Rng, Span, count, lerp, mid, rect, rx, rz, scale, smooth, split, tr, v};
+use super::fittings::{Front, Pull, book_pile, boxes, door, fronts, legs, pillow, reeded, round_cushion, shell, standing_books};
+use super::inside::{Keeps, Room, hollow, shelves};
+use super::kit::{Glow, Kit, Rng, Span, count, lerp, mid, rect, rx, rz, scale, smooth, split, tr, v};
+use crate::moving::{MoverKind, Tie};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
@@ -18,6 +20,7 @@ pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
         "table.side" => side_table(a, k),
         "console" => console(a, k),
         "tv.unit" => media_unit(a, k),
+        "cabinet.display" => display_cabinet(a, k),
         "bookcase" => bookcase(a, k),
         "bench" => bench(a, k),
         "divider" => divider(a, k),
@@ -236,8 +239,9 @@ fn console(a: &Args, k: &mut Kit) {
     }
 }
 
-/// Case of a low cabinet: top, bottom, sides and dark inside, open at the front.
-fn case(k: &mut Kit, x: Span, d: f64, z: Span, wood: &'static str) {
+/// Case of a low cabinet: top, bottom, sides and dark inside, open at the front, with
+/// shelves behind those of its doors that are open.
+fn case(k: &mut Kit, x: Span, d: f64, z: Span, wood: &'static str, list: &[Front]) {
     let t = 0.022f64.min((z[1] - z[0]) * 0.08);
     k.mat("frame", wood);
     k.block(x, [0.0, d], [z[1] - t, z[1]], 0.002);
@@ -245,15 +249,17 @@ fn case(k: &mut Kit, x: Span, d: f64, z: Span, wood: &'static str) {
     for s in [[x[0], x[0] + t], [x[1] - t, x[1]]] {
         k.block(s, [0.0, d], [z[0] + t, z[1] - t], 0.0015);
     }
-    k.mat("gaps", "wood.dark");
-    k.block([x[0] + t, x[1] - t], [0.002, d - 0.03f64.min(d * 0.2)], [z[0] + t, z[1] - t], 0.0);
+    let room = Room { x: [x[0] + t, x[1] - t], y: [0.002, d - 0.03f64.min(d * 0.2)], z: [z[0] + t, z[1] - t] };
+    boxes(k, list, room, ("gaps", "wood.dark"), 0.24, &[Keeps::Crockery, Keeps::Books, Keeps::Glasses, Keeps::Papers]);
 }
 
-/// Low cabinet with battened doors on slim legs: media unit and sideboard.
+/// Low cabinet with battened doors on slim legs: media unit and sideboard. The doors are its first
+/// movers.
 pub(super) fn credenza(k: &mut Kit, w: f64, d: f64, h: f64) {
     let (hw, low, t) = (w * 0.5, 0.13f64.min(h * 0.24), 0.022f64.min(h * 0.06));
-    case(k, [-hw, hw], d, [low, h], "wood.walnut");
-    reeded(k, [-hw + t, hw - t], d - 0.028f64.min(d * 0.15), [low + t + 0.002, h - t - 0.002], count(w, 0.5, 1, 20), "wood.walnut");
+    let list = fronts(k, [-hw + t, hw - t], [low + t + 0.002, h - t - 0.002], count(w, 0.5, 1, 20), &[1.0], Pull::High);
+    case(k, [-hw, hw], d, [low, h], "wood.walnut", &list);
+    reeded(k, &list, d - 0.028f64.min(d * 0.15), "wood.walnut");
     k.mat("legs", "metal.black");
     let r = 0.013f64.min(d * 0.05);
     legs(k, mid(0.0, w - 0.2f64.min(w * 0.3)), [d * 0.14, d * 0.84], low + 0.002, r, r);
@@ -274,9 +280,94 @@ fn media_unit(a: &Args, k: &mut Kit) {
         k.limb(&[(v(x, y + 0.006, z[0] + 0.01), 0.007), (v(x + s * 0.01, y - d * 0.22, h + 0.005), 0.005)], 8, 1.0);
         k.limb(&[(v(x, y + 0.006, z[0] + 0.01), 0.007), (v(x + s * 0.01, y + d * 0.24, h + 0.005), 0.005)], 8, 1.0);
     }
-    k.mat("screen", "screen");
     let edge = 0.007;
-    k.block(mid(0.0, tw - 2.0 * edge), [y + 0.013, y + 0.0155], [z[0] + edge * 1.8, z[1] - edge], 0.0);
+    picture(k, "television", mid(0.0, tw - 2.0 * edge), [y + 0.013, y + 0.0155], [z[0] + edge * 1.8, z[1] - edge], 2.0);
+}
+
+/// The screen of a television or a computer, dark or with a picture that lights the room. It faces +Y.
+pub(super) fn picture(k: &mut Kit, name: &'static str, x: Span, y: Span, z: Span, power: f64) {
+    let hold = k.mover(name, MoverKind::Screen, Tie::Free);
+    k.mat("screen", "screen");
+    k.block(x, y, z, 0.0);
+    let (w, h, t) = (x[1] - x[0], z[1] - z[0], 0.0004);
+    if hold.share <= 0.0 || w < 0.02 || h < 0.02 {
+        return;
+    }
+    // Sky, a sun over hills, and a strip of words.
+    let at = |a: f64| x[0] + w * a;
+    let up = |a: f64| z[0] + h * a;
+    k.mat("screen.sky", "window.lit.cool");
+    k.block([at(0.01), at(0.99)], [y[1], y[1] + t], [up(0.42), up(0.985)], 0.0);
+    k.mat("screen.land", "sign.green");
+    for (a, b, high) in [(0.01, 0.4, 0.5), (0.4, 0.72, 0.43), (0.72, 0.99, 0.55)] {
+        k.block([at(a), at(b)], [y[1], y[1] + 2.0 * t], [up(0.13), up(high)], 0.0);
+    }
+    k.mat("screen.sun", "sign.amber");
+    let r = h * 0.09;
+    k.at(&[tr(at(0.68), y[1] + t, up(0.74)), rx(-90.0)], |k| k.cylinder(0.0, 0.0, [0.0, t], r, 0.0, 24));
+    k.mat("screen.words", "window.lit.cool");
+    for (row, long) in [(0.075, 0.6), (0.03, 0.42)] {
+        k.block([at(0.04), at(0.04 + long)], [y[1], y[1] + t], mid(up(row), h * 0.022), 0.0);
+    }
+    k.at(&[tr((x[0] + x[1]) * 0.5, y[1] + 0.004, (z[0] + z[1]) * 0.5), rx(90.0)], |k| {
+        k.panel(v(0.0, 0.0, 0.0), [w, h], power * hold.share, [0.72, 0.86, 1.0]);
+    });
+}
+
+/// Cabinet with glass doors, glass shelves and a light over the good china.
+fn display_cabinet(a: &Args, k: &mut Kit) {
+    let (w, d, h) = (a.w, a.d, a.h);
+    let (hw, t, foot) = (w * 0.5, 0.024f64.min(w * 0.08).min(h * 0.04), 0.08f64.min(h * 0.08));
+    let (out, face) = (0.024f64.min(d * 0.1), d - 0.024f64.min(d * 0.1));
+    let list = fronts(k, [-hw, hw], [foot, h], count(w, 0.5, 1, 16), &[1.0], Pull::Hand);
+    let light = k.mover("light", MoverKind::Lamp, Tie::Free);
+    k.mat("plinth", "metal.black");
+    k.block([-hw + t, hw - t], [0.01f64.min(d * 0.1), face - 0.03f64.min(d * 0.2)], [0.0, foot + 0.001], 0.0);
+    k.mat("frame", "wood.walnut");
+    let r = hollow(k, Room { x: [-hw, hw], y: [0.0, face - 0.002], z: [foot, h] }, t);
+    let rows = count(r.high(), 0.36, 1, 10);
+    let glass = Room { z: [r.z[0], r.z[1] - 0.03f64.min(r.high() * 0.1)], ..r };
+    shelves(
+        k,
+        glass,
+        r.high() / rows as f64,
+        ("shelves", "glass"),
+        &[Keeps::Crockery, Keeps::Glasses, Keeps::Crockery, Keeps::Glasses, Keeps::Books],
+    );
+    let glow = Glow { power: 2.0, white: 0.0, on: true }.switched(light);
+    k.mat("bulb", glow.material());
+    let lamp = 0.012f64.min(r.high() * 0.04);
+    k.block([r.x[0] + t, r.x[1] - t], mid(r.y[1] - r.deep() * 0.2, 0.014f64.min(d * 0.06)), [r.z[1] - lamp, r.z[1] + 0.001], 0.0);
+    if glow.power > 0.0 {
+        k.panel(v(0.0, r.y[1] - r.deep() * 0.2, r.z[1] - lamp - 0.002), [r.wide() * 0.9, 0.014f64.min(d * 0.06)], glow.power, glow.color());
+    }
+    for f in &list {
+        let (x, z) = ([f.x[0] + 0.0015, f.x[1] - 0.0015], [f.z[0] + 0.0015, f.z[1] - 0.0015]);
+        let y = [face, face + out * 0.75];
+        let left = f.opens_left();
+        door(k, f.hold.n, x, y, left, |k| {
+            let s = 0.045f64.min((x[1] - x[0]) * 0.18).min((z[1] - z[0]) * 0.1);
+            k.mat("doors", "wood.walnut");
+            for side in [[x[0], x[0] + s], [x[1] - s, x[1]]] {
+                k.block(side, y, z, 0.0015);
+            }
+            for rail in [[z[0], z[0] + s], [z[1] - s, z[1]]] {
+                k.block([x[0] + s, x[1] - s], y, rail, 0.0);
+            }
+            k.mat("glass", "glass");
+            let m = (y[0] + y[1]) * 0.5;
+            k.block(
+                [x[0] + s - 0.004f64.min(s * 0.3), x[1] - s + 0.004f64.min(s * 0.3)],
+                mid(m, 0.004f64.min(out * 0.2)),
+                [z[0] + s - 0.004f64.min(s * 0.3), z[1] - s + 0.004f64.min(s * 0.3)],
+                0.0,
+            );
+            k.mat("handles", "brass");
+            let at = if left { x[1] - s * 0.5 } else { x[0] + s * 0.5 };
+            let l = 0.12f64.min((z[1] - z[0]) * 0.2);
+            k.block(mid(at, 0.01f64.min(s * 0.4)), [y[1] - 0.001, d], mid((z[0] + 0.95).min((z[0] + z[1]) * 0.5), l), 0.0);
+        });
+    }
 }
 
 /// Open shelves, about 60 x 35 cm each, with books, boxes and vases.

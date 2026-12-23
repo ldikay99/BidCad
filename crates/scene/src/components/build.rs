@@ -10,6 +10,7 @@ use super::kit::{Kit, Span};
 use super::{
     Component, bathroom, bedroom, decoration, dining, kitchen, lamps, living, outdoor, people, services, street, study, vegetation, vehicles,
 };
+use crate::moving::{Mover, MoverKind, Step};
 
 /// One part of a component: everything in it has the same name and material.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +24,16 @@ pub struct BuiltPart {
     pub mesh: TriMesh,
     /// Edges sharper than this angle (radians) are shown as edges; rounder ones are smooth.
     pub crease: f64,
+    /// The one of [`Built::pieces`] it moves with. Pieces have parts of the same name.
+    pub piece: Option<usize>,
+}
+
+/// Parts that move together, as they are when closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltPiece {
+    pub steps: Vec<Step>,
+    /// From the coordinates of the steps to those of the component.
+    pub place: Mat4,
 }
 
 /// A lamp of a component, in metres; it shines along local -Z.
@@ -44,6 +55,78 @@ pub struct BuiltLight {
 pub struct Built {
     pub parts: Vec<BuiltPart>,
     pub lights: Vec<BuiltLight>,
+    /// What can be opened in it, and how far each of them is.
+    pub movers: Vec<Mover>,
+    pub pieces: Vec<BuiltPiece>,
+}
+
+/// How open somebody wants an object: the parameters `open` (all that opens), `on` (all that is
+/// switched), `open1`, `open2`... (one of them, by its place in [`Built::movers`]) and `inside`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wanted {
+    open: Option<f64>,
+    on: Option<f64>,
+    each: Vec<(usize, f64)>,
+    /// What is in it is made also when it is closed.
+    pub inside: bool,
+}
+
+/// Most numbered shares of one object.
+const MOST: usize = 400;
+
+impl Wanted {
+    pub fn of(&self, n: usize, kind: MoverKind) -> Option<f64> {
+        let all = if kind.is_switch() { self.on } else { self.open };
+        self.each.iter().find(|(i, _)| *i == n).map(|(_, s)| *s).or(all)
+    }
+
+    /// Whether a parameter is one of these, and of which mover.
+    pub fn is(name: &str) -> bool {
+        matches!(name, "open" | "on" | "inside") || Self::number(name).is_some()
+    }
+
+    fn number(name: &str) -> Option<usize> {
+        let n: usize = name.strip_prefix("open").filter(|n| !n.starts_with(['0', '+'])).and_then(|n| n.parse().ok())?;
+        (1..=MOST).contains(&n).then(|| n - 1)
+    }
+
+    fn read(c: &Component, params: &BTreeMap<String, f64>) -> Result<Wanted, String> {
+        let mut w = Wanted::default();
+        for (name, v) in params.iter().filter(|(n, _)| Self::is(n)) {
+            if !(0.0..=1.0).contains(v) {
+                return Err(format!("{}: \"{name}\" goes from 0 to 1, not {v}.", c.name));
+            }
+            match name.as_str() {
+                "open" => w.open = Some(*v),
+                "on" => w.on = Some(*v),
+                "inside" => w.inside = *v > 0.0,
+                n => w.each.extend(Self::number(n).map(|n| (n, *v))),
+            }
+        }
+        Ok(w)
+    }
+}
+
+/// The parameters of a component for these shares of its movers; what is as usual is left out.
+pub fn keep(params: &mut BTreeMap<String, f64>, movers: &[Mover], shares: &[f64]) {
+    params.retain(|n, _| !Wanted::is(n));
+    for (switch, name) in [(false, "open"), (true, "on")] {
+        let own: Vec<(usize, f64, f64)> = movers
+            .iter()
+            .zip(shares)
+            .enumerate()
+            .filter(|(_, (m, _))| m.kind.is_switch() == switch)
+            .map(|(i, (m, s))| (i, *s, m.kind.usual()))
+            .collect();
+        match own.as_slice() {
+            [first, rest @ ..] if rest.iter().all(|o| o.1 == first.1) => {
+                if own.iter().any(|o| o.1 != o.2) {
+                    params.insert(name.to_owned(), first.1);
+                }
+            }
+            list => params.extend(list.iter().filter(|o| o.1 != o.2).map(|o| (format!("open{}", o.0 + 1), o.1))),
+        }
+    }
 }
 
 /// The sizes and options of one object, checked: every number is finite and within reason.
@@ -51,6 +134,7 @@ pub(super) struct Args {
     pub w: f64,
     pub d: f64,
     pub h: f64,
+    pub open: Wanted,
     others: Vec<(&'static str, f64)>,
 }
 
@@ -65,15 +149,15 @@ impl Args {
 
     /// The same options with other sizes.
     pub fn sized(&self, w: f64, d: f64, h: f64) -> Args {
-        Args { w, d, h, others: self.others.clone() }
+        Args { w, d, h, open: self.open.clone(), others: self.others.clone() }
     }
 
     pub fn read(c: &Component, params: &BTreeMap<String, f64>) -> Result<Args, String> {
-        if let Some(name) = params.keys().find(|k| c.default(k).is_none()) {
+        if let Some(name) = params.keys().find(|k| c.default(k).is_none() && !(c.opens() && Wanted::is(k))) {
             let known: Vec<&str> = c.params.iter().map(|(n, _)| *n).collect();
             return Err(format!("{} has no parameter \"{name}\". It has {}.", c.name, known.join(", ")));
         }
-        let mut a = Args { w: 0.0, d: 0.0, h: 0.0, others: Vec::new() };
+        let mut a = Args { w: 0.0, d: 0.0, h: 0.0, open: Wanted::read(c, params)?, others: Vec::new() };
         for (name, default) in c.params {
             let mut value = params.get(*name).copied().unwrap_or(*default);
             check(c, name, *default, value, a.w)?;
@@ -182,7 +266,7 @@ pub(super) fn space(id: &str, a: &Args) -> [Span; 3] {
 
 /// Everything of an object, before it is made to fit its space.
 pub(super) fn draft(c: &Component, a: &Args) -> Kit {
-    let mut k = Kit::new();
+    let mut k = Kit::new(a.open.clone());
     let group = match c.group {
         "bedroom" => bedroom::make,
         "living" => living::make,
@@ -201,6 +285,12 @@ pub(super) fn draft(c: &Component, a: &Args) -> Kit {
     };
     group(c.id, a, &mut k);
     k
+}
+
+/// What can be opened in a component, without making it. `params` are in metres.
+pub fn movers(id: &str, params: &BTreeMap<String, f64>) -> Vec<Mover> {
+    let c = super::find(id).filter(|c| c.opens());
+    c.and_then(|c| Args::read(c, params).ok().map(|a| draft(c, &a).movers())).unwrap_or_default()
 }
 
 /// The object that another one is a scaled or mirrored copy of: its parameters, and what turns it into

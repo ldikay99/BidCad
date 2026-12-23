@@ -9,6 +9,7 @@ mod buildings;
 mod coplanar;
 mod drawing2d_lines;
 mod drawing2d_plan;
+mod furniture_opens;
 mod ground;
 mod help;
 #[path = "../houses.rs"]

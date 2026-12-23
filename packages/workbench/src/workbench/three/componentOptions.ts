@@ -25,6 +25,8 @@ export function componentOption(t: I18n["t"], id: string, param: string): Compon
           : [t("Off"), t("Red"), t("Amber"), t("Green")],
     },
     lights: { label: t("Lights on"), words: no },
+    doors: { label: t("Doors"), words: [t("Hinged doors"), t("Sliding doors"), t("Folding doors")] },
+    slats: { label: t("Slats"), words: no },
     mirror: { label: t("Mirrored"), words: no },
     sink: { label: t("Sink"), words: no },
     seats: { label: t("Seats") },

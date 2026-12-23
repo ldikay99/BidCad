@@ -5,12 +5,14 @@ use super::fittings::book_pile;
 use super::kit::{Kit, Ring, Rng, Span, circle, count, lerp, mid, ribbon, rx, split, spread, tr, v};
 use super::living::vase;
 use super::vegetation::potted_plant;
+use crate::moving::{MoverKind, Step, Tie, Way};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     let (w, d, h) = (a.w, a.d, a.h);
     match id {
         "rug" => rug(k, w, d, h),
         "curtain" => curtains(k, w, d, h),
+        "blind" => blind(k, w, d, h, a.get("slats") > 0.0),
         "painting" => painting(k, w, d, h),
         "vase" => vase(k, 0.0, d * 0.5, 0.0, h, w.min(d) * 0.5, 0),
         "plant.indoor" => potted_plant(k, w, d, h),
@@ -58,7 +60,8 @@ fn rug(k: &mut Kit, w: f64, d: f64, h: f64) {
     }
 }
 
-/// Two gathered panels on a rod with rings.
+/// Two gathered panels on a rod with rings. They are drawn aside, as they usually are, and drawn
+/// together they stretch to the middle.
 fn curtains(k: &mut Kit, w: f64, d: f64, h: f64) {
     let (hw, y) = (w * 0.5, d * 0.5);
     let r = 0.013f64.min(d * 0.14).min(h * 0.02);
@@ -78,31 +81,82 @@ fn curtains(k: &mut Kit, w: f64, d: f64, h: f64) {
     let top = rod - r * 2.3;
     let deep = (d * 0.5 - 0.006).max(d * 0.2);
     let steps = folds * 8;
+    let hold = k.mover("curtain", MoverKind::Curtain, Tie::Free);
     for s in [-1.0, 1.0] {
         let outer = s * (hw - r * 7.0);
-        k.mat_soft("curtain", "fabric.cream");
-        // Folds are even at the top and wander towards the hem.
-        let ring = |z: f64, open: f64, sway: f64| -> Ring {
-            let line: Vec<(f64, f64)> = (0..=steps)
-                .map(|i| {
-                    let t = i as f64 / steps as f64;
-                    let phase = t * folds as f64 * std::f64::consts::TAU;
-                    let drift = sway * ((t * 9.0 + s).sin() * 0.6 + (t * 23.0).sin() * 0.3);
-                    let a = deep * open * (0.82 + 0.18 * (t * 13.0 + s * 2.0).sin());
-                    (outer - s * (t * panel * (1.0 + 0.05 * sway) + 0.012 * drift), y + a * (phase + drift * 0.8).sin())
-                })
-                .collect();
-            ribbon(&line, 0.003, z)
-        };
-        k.skin(
-            &[ring(hem, 1.0, 1.0), ring(h * 0.3, 0.96, 0.7), ring(h * 0.65, 0.88, 0.3), ring(top - h * 0.02, 0.7, 0.0), ring(top, 0.62, 0.0)],
-            false,
-        );
-        k.mat("rings", "metal.black");
-        for x in split([outer - s * panel, outer], folds).0 {
-            k.at(&[tr(x, y, rod - r * 0.5), super::kit::ry(90.0)], |k| k.band(&circle(0.0, 0.0, 0.0, r * 1.75, 14), r * 0.16, 5));
-        }
+        // From where it hangs aside to the middle.
+        let far = (outer.abs() - 0.004f64.min(w * 0.01)) / (panel * 1.06 + 0.02);
+        let gather = Way::Gather { pin: v(outer, y, 0.0), axis: v(-s * panel, 0.0, 0.0), left: far.max(1.0) };
+        k.hang(vec![Step { span: [1.0, 0.0], ..Step::new(hold.n, gather) }], |k| {
+            k.mat_soft("curtain", "fabric.cream");
+            // Folds are even at the top and wander towards the hem.
+            let ring = |z: f64, open: f64, sway: f64| -> Ring {
+                let line: Vec<(f64, f64)> = (0..=steps)
+                    .map(|i| {
+                        let t = i as f64 / steps as f64;
+                        let phase = t * folds as f64 * std::f64::consts::TAU;
+                        let drift = sway * ((t * 9.0 + s).sin() * 0.6 + (t * 23.0).sin() * 0.3);
+                        let a = deep * open * (0.82 + 0.18 * (t * 13.0 + s * 2.0).sin());
+                        (outer - s * (t * panel * (1.0 + 0.05 * sway) + 0.012 * drift), y + a * (phase + drift * 0.8).sin())
+                    })
+                    .collect();
+                ribbon(&line, 0.003, z)
+            };
+            k.skin(
+                &[ring(hem, 1.0, 1.0), ring(h * 0.3, 0.96, 0.7), ring(h * 0.65, 0.88, 0.3), ring(top - h * 0.02, 0.7, 0.0), ring(top, 0.62, 0.0)],
+                false,
+            );
+            k.mat("rings", "metal.black");
+            for x in split([outer - s * panel, outer], folds).0 {
+                k.at(&[tr(x, y, rod - r * 0.5), super::kit::ry(90.0)], |k| k.band(&circle(0.0, 0.0, 0.0, r * 1.75, 14), r * 0.16, 5));
+            }
+        });
     }
+}
+
+/// A blind of cloth that rolls up, or one of slats on cords, with a bar at its foot.
+fn blind(k: &mut Kit, w: f64, d: f64, h: f64, slats: bool) {
+    let hw = w * 0.5;
+    let (y, head) = (d * 0.5, 0.05f64.min(h * 0.1));
+    let hold = k.mover("blind", MoverKind::Curtain, Tie::Free);
+    k.mat("frame", "metal.white");
+    if slats {
+        k.block([-hw, hw], [0.0, d], [h - head, h], 0.002);
+    } else {
+        for s in [-1.0, 1.0] {
+            k.block(mid(s * (hw - 0.004f64.min(w * 0.01)), 0.008f64.min(w * 0.02)), [0.0, d], [h - head, h], 0.001);
+        }
+        k.mat("curtain", "fabric.white");
+        let r = (d * 0.36).min(head * 0.46);
+        let at = |x: f64| v(x, y, h - head * 0.5);
+        k.tube(&[at(-hw + 0.01f64.min(w * 0.03)), at(hw - 0.01f64.min(w * 0.03))], r, 18);
+    }
+    let (bar, inner) = (0.024f64.min(h * 0.05), hw - 0.014f64.min(w * 0.04));
+    let (low, high) = (bar * 0.9, h - head * if slats { 1.0 } else { 0.6 });
+    let long = high - low;
+    let left = if slats { 0.1 } else { 0.03 };
+    let gather = Way::Gather { pin: v(0.0, y, high), axis: v(0.0, 0.0, -long), left };
+    k.hang(vec![Step::new(hold.n, gather)], |k| {
+        if slats {
+            k.mat("slats", "metal.white");
+            let (rows, step) = split([low, high], count(long, 0.042, 3, 90));
+            let deep = (d * 0.72).min(step * 1.3);
+            for z in rows {
+                k.at(&[tr(0.0, y, z), rx(-38.0)], |k| k.block([-inner, inner], mid(0.0, deep), mid(0.0, 0.0018f64.min(step * 0.1)), 0.0));
+            }
+            k.mat("cords", "plastic.white");
+            for x in split([-inner, inner], count(w, 0.7, 2, 9)).0 {
+                k.block(mid(x, 0.002), mid(y, 0.002), [low, high], 0.0);
+            }
+        } else {
+            k.mat("curtain", "fabric.white");
+            k.block([-inner, inner], mid(y, 0.0016f64.min(d * 0.05)), [low, high], 0.0);
+        }
+    });
+    k.hang(vec![Step::new(hold.n, Way::Slide { by: v(0.0, 0.0, long * (1.0 - left)) })], |k| {
+        k.mat("bar", "metal.white");
+        k.block([-inner, inner], mid(y, 0.02f64.min(d * 0.4)), [0.0, bar], 0.002f64.min(bar * 0.2));
+    });
 }
 
 /// The area between two lines with the same x, as a thin plate.

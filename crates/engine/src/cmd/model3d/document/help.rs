@@ -343,7 +343,11 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
                         }
                     })
                     .collect();
-                let more = if more.is_empty() { String::new() } else { format!("; params: {}", more.join(", ")) };
+                let mut more = if more.is_empty() { String::new() } else { format!("; params: {}", more.join(", ")) };
+                let opens = catalogue::opens(c, &std::collections::BTreeMap::new());
+                if !opens.is_empty() {
+                    more += &format!("; opens: {}", opens.join(", "));
+                }
                 (c.id.to_string(), json!(format!("{}: {} x {} x {} m{more}", c.name, m(z.x), m(z.y), m(z.z))))
             })
             .collect();

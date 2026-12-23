@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bidcad_engine::doc::{Category3d, Drawing, Handle, Space};
+use bidcad_engine::doc::{Category3d, Drawing, EntityKind, Handle, Space};
 use bidcad_engine::geom::Vec3;
 use bidcad_engine::{Session, cmd::View3dState};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
@@ -118,6 +118,8 @@ pub(crate) struct Host3d {
     stepping: bool,
     /// The frame before played a tour.
     touring: bool,
+    /// What is open or on in the view only.
+    pub(crate) wishes: crate::hands3d::Wishes,
     pub input: crate::input3d::Input3d,
     /// The cameras one sees, and the one that is dragged.
     pub(crate) cams: crate::cameras3d::Cams,
@@ -169,6 +171,7 @@ impl Default for Host3d {
             keys_at: None,
             stepping: false,
             touring: false,
+            wishes: crate::hands3d::Wishes::default(),
             input: crate::input3d::Input3d::default(),
             cams: crate::cameras3d::Cams::default(),
             tours: crate::tour3d::Tours3d::default(),
@@ -254,6 +257,7 @@ impl Host3d {
             self.tours = crate::tour3d::Tours3d::default();
             self.trail = crate::trail3d::Trail::default();
             self.hands = crate::hands3d::Hands::default();
+            self.wishes = crate::hands3d::Wishes::default();
             self.cams = crate::cameras3d::Cams::default();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
@@ -261,8 +265,14 @@ impl Host3d {
         // A LISP routine that draws a lot would have the scene made again for every step.
         let later = !other && s.lisp_busy() && self.making.scene_ms > 30.0;
         let changed = self.shown.as_ref().is_none_or(|k| other || !Arc::ptr_eq(&k.doc, &doc));
-        let build = changed && (other || (!later && self.input.drag.is_none()));
+        let again = self.wishes.remake && !later && !self.making.building();
+        let build = again || (changed && (other || (!later && self.input.drag.is_none())));
         if build {
+            if let Some(k) = self.shown.as_ref().filter(|_| changed && !other) {
+                self.wishes.follow(&k.doc, &doc);
+            }
+            (self.wishes.remake, self.wishes.only) = (false, !changed && self.hands.walked() && self.hands.of(self.view.scene()));
+            self.making.by_hand = self.wishes.next(&self.hands);
             self.metres = bidcad_scene::metres_per_unit(&doc);
             self.making.start(&mut self.view, &doc, !other);
             // Whoever asks right after an edit sees it, unless it takes long.
@@ -629,6 +639,16 @@ impl Host3d {
         if smooth && self.frames > 0 { self.view.camera_mut().go(pose, now, TRANSITION_MS) } else { self.view.camera_mut().set_pose(pose) }
     }
 
+    /// Furniture that has closed needs no inside any more.
+    fn empty_what_is_shut(&mut self) {
+        let (metres, Some(doc)) = (self.metres, self.shown.as_ref().map(|k| Arc::clone(&k.doc))) else { return };
+        let made_open = |h: Handle| match doc.entity(h).map(|e| &e.kind) {
+            Some(EntityKind::Model3d(m)) => bidcad_scene::moving::movers(m, metres).iter().any(|m| !m.ready && !m.kind.is_switch()),
+            _ => false,
+        };
+        self.wishes.shut(&self.hands, made_open);
+    }
+
     pub fn stop_walking(&mut self) {
         if self.walking {
             self.view.camera_mut().walking = false;
@@ -668,6 +688,9 @@ impl Host3d {
         let went = self.hands.moving();
         self.step_hands((now - self.clock).clamp(0.0, 50.0));
         self.input.again |= went && !self.hands.moving();
+        if self.wishes.waits() && !self.hands.moving() {
+            self.empty_what_is_shut();
+        }
         if self.walking || self.making.building() {
             self.trail.pause();
         } else {
@@ -813,6 +836,7 @@ impl Host3d {
         let stale = self.shown.as_ref().is_none_or(|k| k.uid != st.uid || k.revision != st.view3d.revision || !Arc::ptr_eq(&k.doc, &st.doc));
         (r.ready() && (self.view.needs_redraw() || ((self.making.wants_images() || self.view.moves()) && r.textures())))
             || self.making.building()
+            || self.wishes.remake
             || stale
             || self.view.camera().moving()
             || self.walks_on()

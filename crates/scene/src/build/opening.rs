@@ -139,7 +139,8 @@ impl Fill {
     pub fn movers(&self) -> Vec<Mover> {
         use OpeningKind as K;
         let n = self.count();
-        let one = |name: &'static str, kind: MoverKind| Mover { name, kind, of: 0, low: self.kind.least_open(), share: 0.0, tie: Tie::Free };
+        let one =
+            |name: &'static str, kind: MoverKind| Mover { name, kind, of: 0, low: self.kind.least_open(), share: 0.0, tie: Tie::Free, ready: true };
         let leaf = one("leaf", MoverKind::Leaf);
         let sash = one("sash", MoverKind::Sash);
         let turns = |low: f64| Mover { low, tie: Tie::Turns, ..leaf.clone() };

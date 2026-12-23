@@ -308,3 +308,82 @@ fn hands3d_a_leaf_stops_at_a_person_and_a_person_at_a_leaf() {
     }
     press(&mut f, p::KeyKind::Up, "KeyW");
 }
+
+/// A closet and a lamp in the first room of [`house`], on foot before them.
+fn before_the_closet() -> (Facade, Vec3) {
+    let (mut f, _) = house();
+    exec(&mut f, "component", json!({"id": "wardrobe", "at": [2.0, 4.6], "rotation": 180}));
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
+    stand(&mut f, 2.0, 2.6, 0.0);
+    frames(&mut f, 0.5);
+    (f, Vec3::new(2.0, 4.0, 1.2))
+}
+
+/// The closet as it is in the view.
+fn closet(f: &Facade) -> std::sync::Arc<bidcad_scene::SceneMesh> {
+    let s = f.view3d.view.scene();
+    let m = s.meshes.iter().find(|m| m.movers.iter().any(|m| m.name == "door"));
+    Arc::clone(m.unwrap_or_else(|| panic!("{:?}", s.meshes.iter().flat_map(|m| m.movers.iter().map(|m| m.name)).collect::<Vec<_>>())))
+}
+
+#[test]
+fn hands3d_a_closet_on_foot_has_an_inside_only_while_it_is_open() {
+    let (mut f, front) = before_the_closet();
+    let doc = Arc::clone(&f.session.state().unwrap().doc);
+    let shut = closet(&f).indices.len();
+    let at = px(&f, front.x - 0.2, front.y, front.z);
+    assert_eq!(hint(&mut f, at).unwrap().act, p::HandAct::Open);
+    click(&mut f, at);
+    frames(&mut f, 1.5);
+    assert!(f.view3d.hands.now().contains(&1.0), "{:?}", f.view3d.hands.now());
+    let open = closet(&f).indices.len();
+    assert!(open > shut, "{open} and {shut}: there are clothes in it");
+    assert!(Arc::ptr_eq(&doc, &f.session.state().unwrap().doc), "nothing is changed in the drawing");
+    // The house around it is the one it was, and nobody lost the floor.
+    assert!((f.view3d.view.camera().eye().xy() - bidcad_engine::geom::Vec2::new(2.0, 2.6)).len() < 0.05);
+    // The walk ends: closed, and its inside is gone.
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
+    frames(&mut f, 1.5);
+    assert!(f.view3d.hands.now().iter().all(|s| *s == 0.0));
+    assert_eq!(closet(&f).indices.len(), shut);
+    assert!(!f.view3d.wishes.remake && !f.wants_frame(), "and it rests");
+}
+
+#[test]
+fn hands3d_a_drawn_change_wins_over_what_was_opened_on_foot() {
+    let (mut f, front) = before_the_closet();
+    let at = px(&f, front.x - 0.2, front.y, front.z);
+    click(&mut f, at);
+    frames(&mut f, 1.5);
+    let h = f.session.doc().unwrap().model.iter().find_map(|e| match &e.kind {
+        EntityKind::Model3d(m) if matches!(&m.shape, Shape3d::Component { .. }) => Some(e.handle),
+        _ => None,
+    });
+    exec(&mut f, "model3d.open", json!({"object": format!("{:X}", h.unwrap().0), "share": 0.5, "all": true}));
+    frames(&mut f, 1.5);
+    let now = f.view3d.hands.now();
+    assert!(now.iter().any(|s| (*s - 0.5).abs() < 1e-9) && now.iter().all(|s| *s <= 0.5), "{now:?}");
+    exec(&mut f, "undo", json!({}));
+    frames(&mut f, 1.5);
+    assert!(f.view3d.hands.now().iter().all(|s| *s == 0.0), "{:?}", f.view3d.hands.now());
+}
+
+#[test]
+fn hands3d_a_lamp_gives_light_when_it_is_switched_on() {
+    let (mut f, _) = house();
+    exec(&mut f, "component", json!({"id": "lamp.floor", "at": [2.0, 4.0], "params": {"on": 0}}));
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
+    stand(&mut f, 2.0, 2.8, 0.0);
+    frames(&mut f, 0.5);
+    let lights = |f: &Facade| f.view3d.view.scene().lights.iter().map(|l| l.power).sum::<f64>();
+    let dark = lights(&f);
+    let at = px(&f, 2.0, 4.0, 0.9);
+    assert_eq!(hint(&mut f, at).unwrap().act, p::HandAct::SwitchOn);
+    click(&mut f, at);
+    frames(&mut f, 1.0);
+    assert!(lights(&f) > dark, "{} and {dark}", lights(&f));
+    assert_eq!(hint(&mut f, at).unwrap().act, p::HandAct::SwitchOff);
+    click(&mut f, at);
+    frames(&mut f, 1.0);
+    assert_eq!(lights(&f), dark);
+}

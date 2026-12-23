@@ -167,6 +167,28 @@ how: see [3D from an AI](3d-with-ai.md#opening-doors-and-windows).
 An option that is a choice takes its word or its number: `"params": {"hair": "long"}` is the same as
 `{"hair": 1}`. `model3d.components` shows the words of each in `choices`.
 
+**What opens.** Closets, cabinets, drawers, the fridge, the oven, washing machines, the lid of a
+toilet, curtains and blinds open, and lamps and screens are switched on and off:
+
+- `open` is how far, from 0 to 1: one number for all of it, or a list with one for each part, in the
+  order of `model3d.parts`. Curtains and blinds are drawn aside with 1.
+- `lit` is whether its lamp or its screen is on: 1 or 0, or how bright. Lamps are on and screens are
+  off when nobody says otherwise.
+- `"params": {"doors": "sliding"}` gives a `wardrobe` `hinged`, `sliding` or `folding` doors.
+
+```json
+{ "furniture": [
+  { "id": "closet", "component": "wardrobe", "wall": "north", "along": 2, "params": { "doors": "sliding" }, "open": 1 },
+  { "id": "kitchen", "component": "cabinet.base", "wall": "east", "along": 1.5, "open": [0, 0.6, 0, 0] },
+  { "id": "fridge", "component": "refrigerator", "wall": "east", "along": 3.4, "open": 0.8 },
+  { "id": "reading", "component": "lamp.floor", "at": [1, 2], "lit": 0 }
+] }
+```
+
+What is open has an inside: shelves, clothes on their rail, plates, a light in the fridge. It is made
+only while one can see it, so closed furniture costs nothing. `cabinet.display` shows what is in it
+through its glass.
+
 **People.** `person` stands at ease, `person.walking` walks (`step`: `heel down`, `passing`,
 `pushing off`), `person.sitting` sits, `person.phone` looks at a telephone, `person.talking` raises a
 hand, and `person.child` is one of 1.2 m. All of them have:

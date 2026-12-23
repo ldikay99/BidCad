@@ -2,8 +2,11 @@
 
 use super::build::Args;
 use super::dining::{around, frame_chair};
-use super::fittings::{Pull, fronts, shell};
-use super::kit::{Kit, count, lerp, mid, oval, rx, rz, split, spread, tr, v};
+use super::fittings::{Pull, doors, drawer, fronts, reach, shell};
+use super::inside::{Keeps, Room, hollow, tray};
+use super::kit::{Hold, Kit, count, lerp, mid, oval, rx, rz, split, spread, tr, v};
+use super::living::picture;
+use crate::moving::{MoverKind, Tie};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     match id {
@@ -37,13 +40,14 @@ fn desk(a: &Args, k: &mut Kit) {
     let unit = 0.4f64.min(w * 0.32);
     let x = [-hw + i + s * 0.6, -hw + i + s * 0.6 + unit];
     let (y, z) = ([i + s, d * 0.9], [h * 0.22, under - s - 0.003]);
-    k.block(x, [y[0], y[1] - 0.021], z, 0.002);
-    fronts(k, x, y[1] - 0.019, z, 1, &[1.6, 1.0, 1.0], Pull::None, ("lacquer.white", "metal.black"));
-    k.mat("handles", "metal.black");
-    let high = (z[1] - z[0]) / 3.6;
-    for share in [1.6, 2.6, 3.6] {
-        k.block(mid((x[0] + x[1]) * 0.5, unit * 0.34), [y[1] - 0.001, y[1] + 0.008], mid(z[0] + high * share - 0.018, 0.006), 0.001);
+    let list = fronts(k, x, z, 1, &[1.6, 1.0, 1.0], Pull::Slot);
+    if list.iter().any(|f| f.hold.inside) {
+        hollow(k, Room { x, y: [y[0], y[1] - 0.021], z }, 0.012);
+    } else {
+        k.block(x, [y[0], y[1] - 0.021], z, 0.002);
     }
+    let keeps = [Keeps::Folders, Keeps::Papers, Keeps::Papers];
+    doors(k, &list, y[1] - 0.019, y[1] - 0.021 - y[0], Pull::Slot, ("lacquer.white", "metal.black"), &keeps);
 }
 
 /// Five-star base on castors, gas column, upholstered seat, back shell and arms.
@@ -105,8 +109,7 @@ fn screen(a: &Args, k: &mut Kit) {
     let s = w.min(0.8);
     k.block(mid(0.0, s * 0.09), [y - t * 2.6, y - t * 1.5], [0.004, z[0] + high * 0.6], 0.003);
     k.slab(mid(0.0, s * 0.36), [d * 0.02, d * 0.98], [0.0, 0.008f64.min(h * 0.03)], 0.012, 0.002, 4, 1);
-    k.mat("screen", "screen");
-    k.block(mid(0.0, w - 0.012), [y + t - 0.001, y + t + 0.001], [z[0] + 0.014f64.min(high * 0.1), z[1] - 0.006], 0.0);
+    picture(k, "screen", mid(0.0, w - 0.012), [y + t - 0.001, y + t + 0.001], [z[0] + 0.014f64.min(high * 0.1), z[1] - 0.006], 0.5);
 }
 
 /// Steel cabinet with label holders.
@@ -115,17 +118,34 @@ fn filing_cabinet(a: &Args, k: &mut Kit) {
     let hw = w * 0.5;
     k.mat("plinth", "metal.black");
     k.block([-hw + 0.004, hw - 0.004], [0.004, d - 0.04f64.min(d * 0.2)], [0.0, 0.05f64.min(h * 0.1)], 0.0);
-    k.mat("frame", "lacquer.grey");
-    k.block([-hw, hw], [0.0, d - 0.03f64.min(d * 0.2)], [0.03f64.min(h * 0.06), h], 0.004);
     let (levels, high) = split([0.05f64.min(h * 0.08), h - 0.008], count(h, 0.25, 1, 12));
     let face = d - 0.03f64.min(d * 0.2);
-    for z in levels {
-        k.mat("doors", "lacquer.grey");
-        k.block(mid(0.0, w - 0.008), [face, d - 0.01], mid(z, high - 0.005), 0.003);
-        k.mat("handles", "aluminium");
-        let l = 0.14f64.min(w * 0.4);
-        k.block(mid(0.0, l), [d - 0.011, d], mid(z + high * 0.3, 0.012), 0.003);
-        k.block(mid(0.0, l * 0.5), [d - 0.011, d - 0.008], mid(z + high * 0.08, 0.03f64.min(high * 0.2)), 0.0);
+    // A lock lets out one drawer at a time, or the cabinet would tip over.
+    let holds: Vec<Hold> = levels.clone().map(|_| k.mover("drawer", MoverKind::Drawer, Tie::Turns)).collect();
+    let whole = Room { x: [-hw, hw], y: [0.0, face], z: [0.03f64.min(h * 0.06), h] };
+    k.mat("frame", "lacquer.grey");
+    if holds.iter().any(|h| h.inside) {
+        hollow(k, whole, 0.006);
+    } else {
+        k.block(whole.x, whole.y, whole.z, 0.004);
+    }
+    let long = face * 0.92;
+    for (z, hold) in levels.zip(holds) {
+        drawer(k, hold.n, reach(long), |k| {
+            k.mat("doors", "lacquer.grey");
+            k.block(mid(0.0, w - 0.008), [face, d - 0.01], mid(z, high - 0.005), 0.003);
+            k.mat("handles", "aluminium");
+            let l = 0.14f64.min(w * 0.4);
+            k.block(mid(0.0, l), [d - 0.011, d], mid(z + high * 0.3, 0.012), 0.003);
+            k.block(mid(0.0, l * 0.5), [d - 0.011, d - 0.008], mid(z + high * 0.08, 0.03f64.min(high * 0.2)), 0.0);
+            if hold.inside {
+                tray(
+                    k,
+                    Room { x: mid(0.0, w - 0.03f64.min(w * 0.1)), y: [face - long, face], z: mid(z, high - 0.01f64.min(high * 0.1)) },
+                    Keeps::Folders,
+                );
+            }
+        });
     }
 }
 

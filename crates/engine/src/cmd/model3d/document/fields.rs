@@ -310,6 +310,12 @@ pub static FURNITURE: Kind = Kind {
         f("width", F::Size, "Size along its back"),
         f("depth", F::Size, "Size from back to front"),
         f("height", F::Size, "Height"),
+        f(
+            "open",
+            F::Shares,
+            "How far its doors and drawers stand open, 0 to 1: one number for all, or a list with one for each part of model3d.parts, lamps with them. Curtains: 1 is drawn aside",
+        ),
+        f("lit", F::Num, "Whether its lamp or screen is on: 1 or 0, or how bright. Lamps are on when left out, screens off"),
         f("params", F::Numbers, "Other options of the component, numbers or the words of a choice: {\"seats\": 6}, {\"hair\": \"long\"}"),
     ],
 };
@@ -657,7 +663,7 @@ impl Reader<'_> {
             }
             F::Shares => {
                 let one = |v: &Value| v.as_f64().is_some_and(|n| (-1.0..=1.0).contains(&n));
-                let all = v.as_array().is_some_and(|l| !l.is_empty() && l.len() <= 40 && l.iter().all(one));
+                let all = v.as_array().is_some_and(|l| !l.is_empty() && l.len() <= 400 && l.iter().all(one));
                 if one(v) || all {
                     Some(v.clone())
                 } else {

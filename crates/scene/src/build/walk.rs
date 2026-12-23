@@ -11,7 +11,7 @@ use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
 use super::steps::{self, Later};
 use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, shape, tidy};
-use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library};
+use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library, moving};
 
 /// Most objects of a scene, copies in block references included.
 const MAX_NODES: usize = 500_000;
@@ -195,6 +195,14 @@ impl Walk<'_> {
 
     fn model(&mut self, own: Handle, m: &Model3d, place: &Place, layer: &str, rgb: Rgb, around: Option<&Around>) {
         let handle = place.handle.unwrap_or(own);
+        let left;
+        let m = match self.options.by_hand.get(&own).filter(|_| place.depth == 0) {
+            Some(h) => {
+                left = moving::by_hand(m, metres_per_unit(self.d), h);
+                &left
+            }
+            None => m,
+        };
         let name = if m.name.is_empty() { m.shape.type_name().to_owned() } else { m.name.clone() };
         let full = place.at.mul(&m.placement);
         let unit = metres_per_unit(self.d);

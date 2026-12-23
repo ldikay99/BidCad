@@ -39,6 +39,21 @@ export function partName(t: I18n["t"], name: string): string {
     "lower sash": t("Lower sash"),
     "upper sash": t("Upper sash"),
     blades: t("Blades"),
+    door: t("Door"),
+    "left door": t("Left door"),
+    "right door": t("Right door"),
+    drawer: t("Drawer"),
+    "lower drawer": t("Lower drawer"),
+    "upper drawer": t("Upper drawer"),
+    "lower rack": t("Lower rack"),
+    "upper rack": t("Upper rack"),
+    lid: t("Lid"),
+    seat: t("Seat"),
+    curtain: t("Curtains"),
+    blind: t("Blind"),
+    light: t("Lamp"),
+    television: t("Television"),
+    screen: t("Screen"),
   };
   const [, word = name, number = ""] = /^(.*?)( \d+)?$/.exec(name) ?? [];
   return `${names[word] ?? word}${number}`;

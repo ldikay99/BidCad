@@ -2,12 +2,14 @@
 //! answered in between: the scene of the drawing ([`bidcad_scene::Steps`]), walls, floors and roofs
 //! first, and then the images of its materials, small ones first.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bidcad_engine::doc::Drawing;
+use bidcad_engine::doc::{Drawing, Handle};
 use bidcad_protocol::LoadingStage;
 use bidcad_render_gpu::Rgba;
 use bidcad_render_gpu::view3d::{PatternUse, Textures3d, View3d, pattern_key};
+use bidcad_scene::moving::ByHand;
 use bidcad_scene::pattern::Baking;
 use bidcad_scene::{BuildOptions, Cache, Steps};
 
@@ -46,13 +48,25 @@ pub(crate) struct Making {
     pub scene_ms: f64,
     /// How long the last two pictures took until the next frame, ms.
     pictures: [f64; 2],
+    /// What is open in the view only.
+    pub by_hand: BTreeMap<Handle, ByHand>,
     /// The time, ms: another one in tests.
     pub clock: fn() -> f64,
 }
 
 impl Default for Making {
     fn default() -> Self {
-        Making { cache: Cache::default(), run: None, image: None, images: false, builds: 0, scene_ms: 0.0, pictures: [0.0; 2], clock: now }
+        Making {
+            cache: Cache::default(),
+            run: None,
+            image: None,
+            images: false,
+            builds: 0,
+            scene_ms: 0.0,
+            pictures: [0.0; 2],
+            by_hand: BTreeMap::new(),
+            clock: now,
+        }
     }
 }
 
@@ -90,7 +104,8 @@ impl Making {
     /// known from earlier scenes needs no more time: then the view has it at once.
     pub fn start(&mut self, view: &mut View3d, doc: &Arc<Drawing>, held: bool) {
         let started = (self.clock)();
-        let (steps, scene) = Steps::new(Arc::clone(doc), BuildOptions::default(), &mut self.cache, &|c, r| view.size_on_screen(c, r));
+        let options = BuildOptions { by_hand: self.by_hand.clone(), ..BuildOptions::default() };
+        let (steps, scene) = Steps::new(Arc::clone(doc), options, &mut self.cache, &|c, r| view.size_on_screen(c, r));
         let colors: Vec<(String, Rgba)> = doc
             .layers
             .iter()

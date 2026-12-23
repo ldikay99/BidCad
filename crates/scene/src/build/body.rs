@@ -11,7 +11,7 @@ use bidcad_mesh::{TriMesh, shade};
 
 use super::hash::Fast;
 use super::{Res, mat};
-use crate::moving::{Mover, Piece, Step, Tie, chain};
+use crate::moving::{Mover, Piece, Step, chain};
 use crate::{MeshPart, SceneMesh};
 
 /// Two faces that meet at less than this angle are one smooth surface (30 degrees).
@@ -95,7 +95,7 @@ fn shifted(steps: &[Step], n: usize) -> Vec<Step> {
 
 /// The movers of an object that comes after `n` others.
 fn after(movers: &[Mover], n: usize) -> impl Iterator<Item = Mover> {
-    movers.iter().map(move |m| Mover { tie: if let Tie::After(i) = m.tie { Tie::After(i + n as u32) } else { m.tie }, ..m.clone() })
+    movers.iter().map(move |m| Mover { tie: m.tie.shifted(n as u32), ..m.clone() })
 }
 
 /// Most different parts of one object. Real ones have a few dozen.
@@ -145,12 +145,21 @@ impl Body {
     }
 
     /// Adds something that moves, made where it is when closed, where its movers are now.
-    pub fn hang(&mut self, mut leaf: Body, steps: Vec<Step>) -> Res<()> {
+    pub fn hang(&mut self, leaf: Body, steps: Vec<Step>) -> Res<()> {
+        self.hang_at(leaf, steps, Mat4::IDENTITY)
+    }
+
+    /// [`Self::hang`] with steps in coordinates of their own; `place` takes them to those of the leaf.
+    pub fn hang_at(&mut self, mut leaf: Body, steps: Vec<Step>, place: Mat4) -> Res<()> {
         let shares: Vec<f64> = self.movers.iter().map(|m| m.share).collect();
-        leaf.transform(&chain(&steps, &shares))?;
+        let moved = chain(&steps, &shares);
+        if moved != Mat4::IDENTITY {
+            let Some(back) = mat::inverse(&place) else { return Err("The placement flattens the object.".into()) };
+            leaf.transform(&place.mul(&moved).mul(&back))?;
+        }
         let from = self.parts.len();
         self.append(leaf)?;
-        self.loose.push(Loose { steps, place: Mat4::IDENTITY, parts: from..self.parts.len() });
+        self.loose.push(Loose { steps, place, parts: from..self.parts.len() });
         Ok(())
     }
 

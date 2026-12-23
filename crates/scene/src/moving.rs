@@ -20,10 +20,12 @@ pub use slab::{Slab, Standing};
 use crate::build::mat;
 use crate::build::opening::Fill;
 use crate::build::wall::MAX_OPENINGS;
-use crate::{MeshPart, SceneMesh};
+use crate::{MeshPart, SceneMesh, components};
 
 /// A leaf that others wait for is out of their way from here on.
 pub const CLEAR: f64 = 0.15;
+/// What comes out through a door, as a rack through that of a dishwasher, needs it open this far.
+pub const WIDE: f64 = 0.9;
 /// How long it takes from closed to open, seconds.
 pub const SECONDS: f64 = 0.55;
 /// Shares nearer than this are the same.
@@ -43,6 +45,18 @@ pub enum MoverKind {
     Screen,
 }
 
+impl MoverKind {
+    /// Whether it is switched on and off, not opened.
+    pub fn is_switch(self) -> bool {
+        matches!(self, MoverKind::Lamp | MoverKind::Screen)
+    }
+
+    /// The share of one that nobody touched, in furniture: lamps are on and curtains are drawn aside.
+    pub(crate) fn usual(self) -> f64 {
+        if matches!(self, MoverKind::Lamp | MoverKind::Curtain) { 1.0 } else { 0.0 }
+    }
+}
+
 /// What a mover has to mind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tie {
@@ -50,9 +64,32 @@ pub enum Tie {
     Free,
     /// It opens after that one and closes before it: the second leaf of a double door.
     After(u32),
+    /// It comes out through that one, which has to be [`WIDE`] open: the rack of a dishwasher, and the
+    /// seat under a lid.
+    Inside(u32),
     /// The shares of all such movers of an object are at most 1 together: closet doors that slide
     /// past each other.
     Turns,
+}
+
+impl Tie {
+    /// The mover it waits for, and how far that one has to be open.
+    fn first(self) -> Option<(u32, f64)> {
+        match self {
+            Tie::After(i) => Some((i, CLEAR)),
+            Tie::Inside(i) => Some((i, WIDE)),
+            Tie::Free | Tie::Turns => None,
+        }
+    }
+
+    /// The same among movers that come after `n` others.
+    pub(crate) fn shifted(self, n: u32) -> Tie {
+        match self {
+            Tie::After(i) => Tie::After(i + n),
+            Tie::Inside(i) => Tie::Inside(i + n),
+            t => t,
+        }
+    }
 }
 
 /// Something a person opens, closes or switches.
@@ -61,13 +98,16 @@ pub struct Mover {
     /// What people call it, in English.
     pub name: &'static str,
     pub kind: MoverKind,
-    /// The number of its opening in the wall; 0 in other objects.
+    /// The number of its opening in the wall. In other objects the group of those that take turns.
     pub of: u32,
     /// The least share: 0, or -1 for what also opens the other way.
     pub low: f64,
     /// Where it is drawn.
     pub share: f64,
     pub tie: Tie,
+    /// What it shows when it opens is made already. Otherwise the object has to be made anew when it
+    /// is opened: with shelves behind its door, or with its lamp on.
+    pub ready: bool,
 }
 
 /// One way of moving, in the coordinates of its piece. `p` below goes from 0 to 1.
@@ -271,6 +311,9 @@ fn shares(movers: &[Mover]) -> Vec<f64> {
 /// What can be opened in an object, as it is in the drawing, without making the object. `metres`:
 /// of a drawing unit.
 pub fn movers(m: &Model3d, metres: f64) -> Vec<Mover> {
+    if let Shape3d::Component { id, params } = &m.shape {
+        return components::movers(id, &crate::build::shape::metres(params, metres));
+    }
     let Shape3d::Wall { openings, thickness, .. } = &m.shape else { return Vec::new() };
     let of = |(i, o): (usize, &bidcad_doc::Opening3d)| {
         let f = Fill::new(o, (o.width * metres, o.height * metres, thickness * metres));
@@ -279,7 +322,7 @@ pub fn movers(m: &Model3d, metres: f64) -> Vec<Mover> {
     let mut out: Vec<Mover> = Vec::new();
     for own in openings.iter().enumerate().take(MAX_OPENINGS).map(of) {
         let from = out.len() as u32;
-        out.extend(own.map(|v| Mover { tie: if let Tie::After(i) = v.tie { Tie::After(i + from) } else { v.tie }, ..v }));
+        out.extend(own.map(|v| Mover { tie: v.tie.shifted(from), ..v }));
     }
     out
 }
@@ -301,7 +344,7 @@ impl How {
             Way::Slide { by } => ("slides", None, Some(by.len())),
             Way::Fold { from, to, .. } => ("folds", Some((to - from).abs().to_degrees()), None),
             Way::Track(t) => ("rolls", None, Some(t.lift)),
-            Way::Gather { axis, left, .. } => ("gathers", None, Some(axis.len() * (1.0 - left))),
+            Way::Gather { axis, left, .. } => ("gathers", None, Some((axis.len() * (1.0 - left)).abs())),
         };
         How { mover, way, degrees, metres }
     }
@@ -318,6 +361,12 @@ pub fn how(m: &Model3d, metres: f64) -> Vec<How> {
             }
         }
     };
+    if let Shape3d::Component { id, params } = &m.shape {
+        if let Ok(b) = components::build(id, &crate::build::shape::metres(params, metres)) {
+            add(0, b.movers.len(), b.pieces.into_iter().map(|p| p.steps).collect());
+        }
+        return out;
+    }
     let Shape3d::Wall { openings, thickness, .. } = &m.shape else { return out };
     let mut from = 0;
     for o in openings.iter().take(MAX_OPENINGS) {
@@ -332,6 +381,9 @@ pub fn how(m: &Model3d, metres: f64) -> Vec<How> {
 /// Keep how open everything is in the object: one share for each of [`movers`].
 pub fn keep(m: &mut Model3d, movers: &[Mover], shares: &[f64]) {
     let tidy = |v: f64| if v.is_finite() { (v * 1e4).round() / 1e4 } else { 0.0 };
+    if let Shape3d::Component { params, .. } = &mut m.shape {
+        return components::keep(params, movers, &shares.iter().map(|s| tidy(*s)).collect::<Vec<_>>());
+    }
     let Shape3d::Wall { openings, .. } = &mut m.shape else { return };
     for (i, o) in openings.iter_mut().enumerate() {
         let own: Vec<f64> = movers.iter().zip(shares).filter(|(v, _)| v.of as usize == i).map(|(_, s)| tidy(*s)).collect();
@@ -349,6 +401,32 @@ pub fn settle(movers: &mut [Mover]) {
     movers.iter_mut().zip(settled).for_each(|(m, s)| m.share = s);
 }
 
+/// How somebody who looks at the scene left an object, without a change of the drawing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ByHand {
+    /// The share of each of its movers; `None`: as drawn.
+    pub shares: Option<Vec<f64>>,
+    /// Make what is behind its doors though they are closed: they are still closing.
+    pub inside: bool,
+}
+
+/// The object as it is left. `metres`: metres in one drawing unit.
+pub(crate) fn by_hand(m: &Model3d, metres: f64, h: &ByHand) -> Model3d {
+    let mut m = m.clone();
+    let mut all = movers(&m, metres);
+    if let Some(shares) = h.shares.as_ref().filter(|s| s.len() == all.len()) {
+        keep(&mut m, &all, shares);
+        all = movers(&m, metres);
+    }
+    if h.inside
+        && let Shape3d::Component { params, .. } = &mut m.shape
+        && all.iter().any(|m| !m.ready && !m.kind.is_switch())
+    {
+        params.insert("inside".into(), 1.0);
+    }
+    m
+}
+
 /// The nearest shares to `wanted` that can be at the same time.
 pub fn allowed(movers: &[Mover], wanted: &[f64]) -> Vec<f64> {
     let mut out: Vec<f64> = movers
@@ -359,13 +437,12 @@ pub fn allowed(movers: &[Mover], wanted: &[f64]) -> Vec<f64> {
         .collect();
     let mut room: Vec<(u32, f64)> = Vec::new();
     for (i, m) in movers.iter().enumerate() {
-        let most = match m.tie {
-            Tie::Free => continue,
-            Tie::After(n) => out.get(n as usize).map_or(1.0, |s| if s.abs() < CLEAR { s.abs() } else { 1.0 }),
-            Tie::Turns => match room.iter().find(|r| r.0 == m.of) {
-                Some(r) => r.1,
-                None => 1.0,
-            },
+        let most = match (m.tie, m.tie.first()) {
+            // A second leaf may stand a little open with the first; nothing comes through a gap.
+            (Tie::After(n), _) => out.get(n as usize).map_or(1.0, |s| if s.abs() < CLEAR { s.abs() } else { 1.0 }),
+            (_, Some((n, wide))) => out.get(n as usize).map_or(1.0, |s| if s.abs() < wide { 0.0 } else { 1.0 }),
+            (Tie::Turns, _) => room.iter().find(|r| r.0 == m.of).map_or(1.0, |r| r.1),
+            _ => continue,
         };
         let Some(s) = out.get_mut(i) else { continue };
         *s = s.clamp(-most, most);
@@ -394,10 +471,10 @@ pub fn ask(movers: &[Mover], now: &[f64], which: usize, share: f64) -> Vec<f64> 
     set(which, share);
     for (i, o) in movers.iter().enumerate().filter(|(i, _)| *i != which) {
         let has = now.get(i).copied().unwrap_or(0.0);
-        if m.tie == Tie::After(i as u32) && share != 0.0 && has.abs() < CLEAR {
+        if m.tie.first().is_some_and(|(n, wide)| n as usize == i && share != 0.0 && has.abs() < wide) {
             set(i, 1.0);
         }
-        if o.tie == Tie::After(which as u32) && share.abs() < CLEAR && has.abs() > share.abs() {
+        if o.tie.first().is_some_and(|(n, wide)| n as usize == which && share.abs() < wide && has.abs() > share.abs()) {
             set(i, 0.0);
         }
         if m.tie == Tie::Turns && o.tie == Tie::Turns && o.of == m.of && has.abs() > 1.0 - share.abs() {
@@ -422,15 +499,16 @@ fn nearer(movers: &[Mover], now: &[f64], to: &[f64], most: &[f64]) -> Vec<f64> {
     };
     let mut next: Vec<f64> = (0..movers.len()).map(one).collect();
     for (i, m) in movers.iter().enumerate() {
-        if let Tie::After(first) = m.tie {
+        if let Some((first, wide)) = m.tie.first() {
             // The first waits where it is just clear of the other.
             let (own, first) = (get(now, i).abs(), first as usize);
             let before = get(now, first);
+            let least = if matches!(m.tie, Tie::After(_)) { own.min(wide) } else { wide };
             if own > SAME
                 && let Some(s) = next.get_mut(first)
-                && s.abs() < own.min(CLEAR)
+                && s.abs() < least
             {
-                *s = if before.abs() < CLEAR { before } else { CLEAR * before.signum() };
+                *s = if before.abs() < wide { before } else { wide * before.signum() };
             }
         }
         if m.tie == Tie::Turns {
@@ -648,7 +726,7 @@ mod tests {
     use super::*;
 
     fn mover(tie: Tie) -> Mover {
-        Mover { name: "leaf", kind: MoverKind::Leaf, of: 0, low: 0.0, share: 0.0, tie }
+        Mover { name: "leaf", kind: MoverKind::Leaf, of: 0, low: 0.0, share: 0.0, tie, ready: true }
     }
 
     fn run(movers: &[Mover], from: &[f64], to: &[f64], mut look: impl FnMut(&[f64])) -> Vec<f64> {
@@ -696,6 +774,18 @@ mod tests {
         // Drawn a little open together, as in older drawings.
         assert_eq!(allowed(&pair, &[0.1, 0.1]), [0.1, 0.1]);
         assert_eq!(allowed(&pair, &[0.0, 0.7]), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_rack_comes_out_when_its_door_is_all_open() {
+        let washer = [mover(Tie::Free), mover(Tie::Inside(0)), mover(Tie::Inside(0))];
+        assert_eq!(ask(&washer, &[0.0; 3], 1, 1.0), [1.0, 1.0, 0.0]);
+        assert_eq!(ask(&washer, &[1.0, 1.0, 0.5], 0, 0.0), [0.0; 3]);
+        assert_eq!(ask(&washer, &[1.0, 1.0, 0.5], 0, 0.3), [0.3, 0.0, 0.0]);
+        assert_eq!(allowed(&washer, &[0.5, 0.5, 1.0]), [0.5, 0.0, 0.0]);
+        let order = |s: &[f64]| assert!(s[1].max(s[2]) <= SAME || s[0] >= WIDE - 1e-9, "{s:?}");
+        assert_eq!(run(&washer, &[0.0; 3], &[1.0; 3], order), [1.0; 3]);
+        assert_eq!(run(&washer, &[1.0; 3], &[0.0; 3], order), [0.0; 3]);
     }
 
     #[test]

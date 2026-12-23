@@ -22,6 +22,9 @@ interface MovingPart {
   least: number;
 }
 
+/** It is switched on and off, not opened. */
+const switched = (p: MovingPart) => p.kind === "lamp" || p.kind === "screen";
+
 /** With more of them the sliders would hide everything else. */
 const MOST = 40;
 
@@ -100,7 +103,13 @@ export function MovingParts({
           : { handles: objects.map((o) => o.handle) };
     void run("model3d.open", { ...area, share }).then(setError);
   };
+  const lights = (share: number) => {
+    const area = chosen?.value === "room" ? { room: room?.handle ?? "" } : { level: level ?? "" };
+    void run("model3d.open", { ...area, what: "lamps", share }).then(setError);
+  };
   const many = new Set(parts.map((p) => p.opening)).size > 1;
+  // Of a lamp there is nothing to open.
+  const opens = chosen?.value !== "selection" || parts.some((p) => !switched(p));
   return (
     <section className="mt-3" aria-label={t("Opens and closes")}>
       <h3 className="mb-1 border-b border-panel-border pb-px text-xs font-semibold text-text-dim">
@@ -133,10 +142,20 @@ export function MovingParts({
           }}
         />
       ) : null}
-      <div className="flex gap-1 py-0.5">
-        <Button onClick={() => all(1)}>{t("Open all")}</Button>
-        <Button onClick={() => all(0)}>{t("Close all")}</Button>
-      </div>
+      {opens ? (
+        <div className="flex gap-1 py-0.5">
+          <Button onClick={() => all(1)}>{t("Open all")}</Button>
+          <Button onClick={() => all(0)}>{t("Close all")}</Button>
+        </div>
+      ) : null}
+      {chosen === undefined || chosen.value === "selection" ? null : (
+        <FieldRow label={t("Lamps")}>
+          <div className="flex gap-1">
+            <Button onClick={() => lights(1)}>{t("Switch on")}</Button>
+            <Button onClick={() => lights(0)}>{t("Switch off")}</Button>
+          </div>
+        </FieldRow>
+      )}
       {error === null ? null : (
         <p role="alert" className="text-xs text-danger">
           {error}
@@ -170,7 +189,7 @@ function Part({
       if (refused !== null) setDraft(null);
     });
   };
-  if (part.kind === "lamp" || part.kind === "screen") {
+  if (switched(part)) {
     const on = part.share !== 0;
     return (
       <FieldRow label={label}>

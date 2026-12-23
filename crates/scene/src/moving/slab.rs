@@ -7,13 +7,14 @@ use super::{Piece, Step, chain};
 use crate::SceneMesh;
 use crate::build::mat;
 
-/// The box around a piece, along its own sides when it is closed.
+/// The boxes around the parts of a piece, along its own sides when it is closed: that of a leaf, and
+/// that of its handle, which stands out only where it is. A box around both would reach into the
+/// neighbour that opens beside it.
 #[derive(Clone, Debug)]
 pub struct Slab {
     steps: Vec<Step>,
     place: Mat4,
-    lo: Vec3,
-    hi: Vec3,
+    boxes: Vec<(Vec3, Vec3)>,
 }
 
 /// Where a slab stands: its outline from above, and its heights.
@@ -52,29 +53,26 @@ impl Slab {
     /// `None` when the piece has nothing to see.
     pub fn of(mesh: &SceneMesh, piece: &Piece) -> Option<Slab> {
         let back = mat::inverse(&chain(&piece.steps, &mesh.drawn()))?.mul(&mat::inverse(&piece.place)?);
-        let mut ends: Option<(Vec3, Vec3)> = None;
-        for [a, n] in &piece.runs {
+        let own = |[a, n]: &[u32; 2]| {
             let run = mesh.indices.get(*a as usize..(*a as usize).saturating_add(*n as usize)).unwrap_or(&[]);
-            for i in run {
-                let Some([x, y, z]) = mesh.positions.get(*i as usize).map(|p| p.map(f64::from)) else { continue };
-                let q = back.apply(Vec3::new(x, y, z));
-                ends = Some(ends.map_or((q, q), |e| crate::build::body::join(e, (q, q))));
-            }
-        }
-        let (lo, hi) = ends.filter(|e| e.0.is_finite() && e.1.is_finite())?;
-        Some(Slab { steps: piece.steps.clone(), place: piece.place, lo, hi })
+            let points = run.iter().filter_map(|i| mesh.positions.get(*i as usize)).map(|p| {
+                let [x, y, z] = p.map(f64::from);
+                back.apply(Vec3::new(x, y, z))
+            });
+            points.map(|q| (q, q)).reduce(crate::build::body::join).filter(|e| e.0.is_finite() && e.1.is_finite())
+        };
+        let boxes: Vec<(Vec3, Vec3)> = piece.runs.iter().filter_map(own).collect();
+        (!boxes.is_empty()).then(|| Slab { steps: piece.steps.clone(), place: piece.place, boxes })
     }
 
     /// Where it is with these shares; `node` is the transform of the object.
     pub fn at(&self, node: &Mat4, shares: &[f64]) -> Standing {
         let m = node.mul(&self.place).mul(&chain(&self.steps, shares));
-        let (lo, hi) = (self.lo, self.hi);
-        let corners: Vec<Vec3> = (0..8)
-            .map(|c| {
-                let pick = |bit: usize, a: f64, b: f64| if c & bit == 0 { a } else { b };
-                m.apply(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z)))
-            })
-            .collect();
+        let corner = |(lo, hi): &(Vec3, Vec3), c: usize| {
+            let pick = |bit: usize, a: f64, b: f64| if c & bit == 0 { a } else { b };
+            m.apply(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z)))
+        };
+        let corners: Vec<Vec3> = self.boxes.iter().flat_map(|b| (0..8).map(move |c| corner(b, c))).collect();
         let (low, high) = corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.z), b.max(p.z)));
         Standing { outline: around(corners.iter().map(|p| p.xy()).collect()), low, high }
     }
@@ -136,6 +134,7 @@ impl Standing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moving::Way;
 
     fn square() -> Standing {
         let v = Vec2::new;
@@ -160,5 +159,30 @@ mod tests {
         let moved = |x: f64| Standing { outline: s.outline.iter().map(|p| *p + Vec2::new(x, 0.0)).collect(), ..s.clone() };
         assert!(s.meets(&moved(0.9)) && !s.meets(&moved(1.0)) && !s.meets(&moved(1.5)));
         assert!(!s.meets(&Standing { low: 2.0, high: 3.0, ..moved(0.5) }));
+    }
+
+    #[test]
+    fn a_handle_is_no_wider_than_it_is() {
+        // Two doors beside each other, 50 cm wide, with a handle 3 cm deep at their free ends.
+        let leaf = |pin: f64, to: f64| Slab {
+            steps: vec![Step::new(0, Way::Turn { pin: Vec3::new(pin, 0.0, 0.0), axis: Vec3::Z, from: 0.0, to })],
+            place: Mat4::IDENTITY,
+            boxes: {
+                let out = to.signum();
+                let along = |a: f64, b: f64, y: (f64, f64)| {
+                    let (a, b) = (pin + a * out, pin + b * out);
+                    (Vec3::new(a.min(b), y.0, 0.0), Vec3::new(a.max(b), y.1, 1.0))
+                };
+                vec![along(0.002, 0.498, (-0.02, 0.0)), along(0.45, 0.46, (0.0, 0.03))]
+            },
+        };
+        let (one, two) = (leaf(0.5, -1.45), leaf(0.5, 1.45));
+        let at = |s: &Slab, share: f64| s.at(&Mat4::IDENTITY, &[share]);
+        for (a, b) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0), (0.5, 0.5), (0.0, 0.0)] {
+            assert!(!at(&one, a).meets(&at(&two, b)), "{a} {b}");
+        }
+        // But one does run into what stands before the other.
+        assert!(at(&one, 1.0).meets(&Standing { outline: at(&one, 1.0).outline, low: 0.5, high: 0.6 }));
+        assert_eq!((at(&one, 0.0).low, at(&one, 0.0).high), (0.0, 1.0));
     }
 }

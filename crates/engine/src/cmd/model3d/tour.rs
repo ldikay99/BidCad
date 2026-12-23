@@ -319,7 +319,7 @@ static KNOWN: Mutex<Option<bidcad_scene::Cache>> = Mutex::new(None);
 /// The 3D objects of the drawing as meshes.
 pub(super) fn built(d: &Drawing) -> Scene {
     let mut cache = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let o = BuildOptions { tolerance: TOLERANCE, only: None, plan_objects: false };
+    let o = BuildOptions { tolerance: TOLERANCE, plan_objects: false, ..BuildOptions::default() };
     bidcad_scene::build_with(d, &o, Some(cache.get_or_insert_default()))
 }
 

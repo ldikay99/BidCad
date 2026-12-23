@@ -7,10 +7,51 @@ use serde_json::Value;
 
 use super::super::wallpath::{WallPath, faces};
 use super::super::{building, catalogue, plan, xf};
+use bidcad_scene::moving;
+
 use super::build::*;
 use super::entry::{self, Entry};
 
 impl Site<'_> {
+    /// How far its doors and drawers are open, and whether its lamp is on.
+    fn opened(&self, e: &Entry, c: &bidcad_scene::components::Component, m: &mut Model3d) -> Made<()> {
+        let (open, lit) = (e.get("open").filter(|v| !v.is_null()), num(e, "lit"));
+        if open.is_none() && lit.is_none() {
+            return Ok(());
+        }
+        let movers = moving::movers(m, 1.0 / self.st.per_metre);
+        let field = if open.is_some() { "open" } else { "lit" };
+        let has = |switch: bool| movers.iter().any(|m| m.kind.is_switch() == switch);
+        if (open.is_some_and(|v| v.is_number()) && !has(false)) || (open.is_none() && !has(true)) || movers.is_empty() {
+            let what = if field == "open" { "opens" } else { "can be switched on" };
+            return Err(fault(field, format!("Nothing in a \"{}\" {what}.", c.id), "Leave it out; model3d.components tells what `opens` in each."));
+        }
+        let each = open.and_then(Value::as_array);
+        if let Some(l) = each.filter(|l| l.len() != movers.len()) {
+            let names: Vec<&str> = movers.iter().take(24).map(|m| m.name).collect();
+            let how = format!("Its parts are {}; one number opens all of them.", names.join(", "));
+            return Err(fault(
+                "open",
+                format!("A list for this \"{}\" has {} numbers, one for each part, not {}.", c.id, movers.len(), l.len()),
+                how,
+            ));
+        }
+        let shares: Vec<f64> = movers
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let own = if m.kind.is_switch() { lit } else { open.and_then(Value::as_f64) };
+                each.and_then(|l| l.get(i)).and_then(Value::as_f64).or(own).unwrap_or(m.share)
+            })
+            .collect();
+        if shares.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err(fault(field, "Doors and drawers of furniture go from 0 (closed) to 1 (open).", "Give a number between 0 and 1."));
+        }
+        // What cannot be open at the same time is brought together, as by hand.
+        moving::keep(m, &movers, &moving::allowed(&movers, &shares));
+        Ok(())
+    }
+
     pub(super) fn furniture(&self, e: &Entry, level: Option<&bidcad_doc::Level3d>, floor: f64) -> Made<Vec<Piece>> {
         let id = text(e, "component").ok_or_else(|| {
             fault("component", "Say which component of the library it is.", "For example \"component\": \"sofa\"; model3d.components lists them.")
@@ -30,8 +71,13 @@ impl Site<'_> {
             for (k, v) in o {
                 if !c.params.iter().any(|(n, _)| n == k) {
                     let names: Vec<&str> = c.params.iter().map(|(n, _)| *n).filter(|n| !catalogue::SIDES.contains(n)).collect();
-                    let how =
-                        if names.is_empty() { "It only has `width`, `depth` and `height`.".into() } else { format!("It has {}.", names.join(", ")) };
+                    let how = if c.opens() && (k.starts_with("open") || matches!(k.as_str(), "on" | "inside")) {
+                        "How far it is open goes in the fields `open` and `lit`.".into()
+                    } else if names.is_empty() {
+                        "It only has `width`, `depth` and `height`.".into()
+                    } else {
+                        format!("It has {}.", names.join(", "))
+                    };
                     return Err(fault(&format!("params.{k}"), format!("\"{}\" has no number `{k}`.", c.id), how));
                 }
                 if v.is_null() {
@@ -52,6 +98,7 @@ impl Site<'_> {
         }
         let mut m = Model3d::new(c.name, c.category, Shape3d::Component { id: c.id.into(), params });
         super::super::complete(self.s, &mut m);
+        self.opened(e, c, &mut m)?;
         let Shape3d::Component { params, .. } = &m.shape else { return Ok(Vec::new()) };
         let size = catalogue::component_size(c.id, params);
         let stand = |at: Vec2, z: f64, facing: f64| {

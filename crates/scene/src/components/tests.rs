@@ -7,6 +7,7 @@ use super::build::{Args, draft, space};
 use super::kit::Span;
 use super::*;
 use crate::library;
+use crate::moving::{MoverKind, Tie};
 
 /// Parts of open surfaces.
 const LEAVES: [&str; 3] = ["leaves", "leaves.dark", "leaves.dry"];
@@ -66,7 +67,8 @@ fn sound(what: &str, b: &Built, space: [Span; 3]) {
     assert!(!b.parts.is_empty(), "{what} is empty");
     let mut names = BTreeSet::new();
     for p in &b.parts {
-        assert!(names.insert(p.name), "{what} has two parts {}", p.name);
+        assert!(names.insert((p.name, p.piece)), "{what} has two parts {}", p.name);
+        assert!(p.piece.is_none_or(|i| i < b.pieces.len()), "{what}: {} belongs to no piece", p.name);
         assert!(p.name.chars().all(|c| c.is_ascii_lowercase() || c == '.'), "{what}: {}", p.name);
         assert!(library::builtin(p.material).is_some(), "{what}: no material {}", p.material);
         assert!(p.mesh.points.iter().all(|p| p.is_finite()), "{what}: {} is not finite", p.name);
@@ -80,6 +82,11 @@ fn sound(what: &str, b: &Built, space: [Span; 3]) {
     for (a, (s, b)) in space.iter().zip(bounds(b)).enumerate() {
         assert!(b[0] >= s[0] - 1e-6 && b[1] <= s[1] + 1e-6, "{what}: {} reaches {b:?}, not within {s:?}", ["x", "y", "z"][a]);
     }
+    for p in &b.pieces {
+        assert!(!p.steps.is_empty() && p.steps.iter().all(|s| (s.mover as usize) < b.movers.len()), "{what}: {p:?}");
+        assert!(p.place.m.iter().flatten().all(|x| x.is_finite()), "{what}: {p:?}");
+    }
+    assert!(b.movers.iter().all(|m| (0.0..=1.0).contains(&m.share)), "{what}: {:?}", b.movers);
     for l in &b.lights {
         assert!(l.transform.m.iter().flatten().all(|x| x.is_finite()) && l.power > 0.0 && l.size.iter().all(|s| *s > 0.0), "{what}: {l:?}");
     }
@@ -136,6 +143,7 @@ fn every_component_is_sound_at_its_usual_size() {
         let most = match c.id {
             "car" | "car.taxi" => 20_000,
             "car.van" | "bus.city" => 12_000,
+            "cabinet.display" => 14_000,
             "sofa" | "sofa.corner" | "sofa.outdoor" | "bed.double" | "bed.single" | "hedge" | "bookcase" => 15_000,
             "tree" | "tree.conifer" | "tree.palm" => 40_000,
             "set.dining" | "set.outdoor" | "table.meeting" => 6_000 * 9,
@@ -479,7 +487,9 @@ fn component_lamps_give_their_power_and_are_not_in_their_own_way() {
     for c in catalogue() {
         let b = make(c.id, &[]);
         let Some(power) = c.default("power") else {
-            assert!(b.lights.is_empty() || c.id == "nightstand" || c.id == "hood" || c.id == "fireplace", "{} shines", c.id);
+            // Those with a lamp of their own beside what they are for.
+            let own = ["nightstand", "hood", "fireplace", "cabinet.display"];
+            assert!(b.lights.is_empty() || own.contains(&c.id), "{} shines", c.id);
             continue;
         };
         assert!(b.parts.iter().any(|p| matches!(p.material, "lamp.warm" | "lamp.neutral")), "{} does not glow", c.id);
@@ -728,4 +738,116 @@ fn people_of_every_size_are_one_figure() {
     // Whatever cannot be built, or is made differently for another size, stays as it is.
     assert!(alike("person", &params(&[("h", 90.0)])).is_none() && alike("person", &params(&[("legs", 3.0)])).is_none());
     assert!(alike("bookcase", &params(&[("h", 1.5)])).is_none() && alike("sofa.corner", &params(&[("mirror", 1.0)])).is_none());
+}
+
+/// With everything open that can be, or `share` of it.
+fn opened(c: &Component, share: f64, mut p: BTreeMap<String, f64>) -> Built {
+    p.extend(params(&[("open", share), ("on", share)]));
+    build(c.id, &p).unwrap_or_else(|e| panic!("{} open {share}: {e}", c.id))
+}
+
+#[test]
+fn what_opens_says_so_and_is_sound_inside() {
+    let mut most = (0, "");
+    for c in catalogue() {
+        let closed = make(c.id, &[]);
+        assert_eq!(c.opens(), !closed.movers.is_empty(), "{}: {:?}", c.id, closed.movers);
+        if !c.opens() {
+            assert!(closed.pieces.is_empty(), "{}", c.id);
+            assert!(build(c.id, &params(&[("open", 1.0)])).is_err(), "{} does not open", c.id);
+            continue;
+        }
+        let a = Args::read(c, &BTreeMap::new()).unwrap();
+        for share in [0.0, 0.5, 1.0] {
+            // Parts are given where they are when it is closed.
+            let b = opened(c, share, BTreeMap::new());
+            sound(&format!("{} open {share}", c.id), &b, space(c.id, &a));
+            let names = |b: &Built| b.movers.iter().map(|m| (m.name, m.kind, m.of, m.tie)).collect::<Vec<_>>();
+            assert_eq!(names(&b), names(&closed), "{}: what opens is always the same", c.id);
+            // Each of them moves something. Only what is behind a closed door, like the racks of a
+            // dishwasher, is made with the inside.
+            for (i, m) in b.movers.iter().enumerate().filter(|(_, m)| !m.kind.is_switch()) {
+                let moves = b.pieces.iter().any(|p| p.steps.iter().any(|s| s.mover as usize == i));
+                assert!(moves || (share == 0.0 && matches!(m.tie, Tie::Inside(_))), "{} open {share}: nothing moves with the {}", c.id, m.name);
+            }
+            most = most.max((triangles(&b), c.id));
+        }
+        for by in [[0.25; 3], [0.5; 3], [2.0; 3], [6.0, 0.25, 1.0], [0.25, 6.0, 0.25], [1.0, 0.25, 6.0], [6.0, 6.0, 0.25]] {
+            let p = sized(c, by);
+            let s = space(c.id, &Args::read(c, &p).unwrap());
+            sound(&format!("{} x {by:?} open", c.id), &opened(c, 1.0, p), s);
+        }
+    }
+    assert!(most.0 < 40_000, "{most:?}");
+}
+
+#[test]
+fn what_nobody_touched_is_as_it_always_was() {
+    let mut at_rest = 0;
+    for c in catalogue().iter().filter(|c| c.opens()) {
+        let b = make(c.id, &[]);
+        for m in &b.movers {
+            assert_eq!(m.share, m.kind.usual(), "{}: {}", c.id, m.name);
+        }
+        // Nothing is made that nobody sees.
+        assert!(b.movers.iter().all(|m| m.ready == (m.kind == MoverKind::Curtain) || c.id == "cabinet.display"), "{}: {:?}", c.id, b.movers);
+        at_rest += b.movers.len();
+        // Named shares give the same as one for all, and the usual ones are not written down.
+        for share in [0.0, 0.3, 1.0] {
+            let wanted = vec![share; b.movers.len()];
+            let to = crate::moving::allowed(&b.movers, &wanted);
+            let mut p = BTreeMap::new();
+            keep(&mut p, &b.movers, &to);
+            let now: Vec<f64> = movers(c.id, &p).iter().map(|m| m.share).collect();
+            assert_eq!(now, to, "{}: {p:?}", c.id);
+        }
+        let mut p = params(&[("open", 0.4), ("open2", 0.1), ("on", 0.0), ("inside", 1.0), ("w", 1.0)]);
+        keep(&mut p, &b.movers, &b.movers.iter().map(|m| m.kind.usual()).collect::<Vec<_>>());
+        assert_eq!(p, params(&[("w", 1.0)]), "{}", c.id);
+    }
+    assert!(at_rest > 60, "{at_rest}");
+}
+
+#[test]
+fn furniture_refuses_shares_that_are_none() {
+    for (name, v) in [
+        ("open", 1.5),
+        ("open", -0.5),
+        ("open", f64::NAN),
+        ("on", 2.0),
+        ("open1", f64::INFINITY),
+        ("open0", 0.5),
+        ("open01", 0.5),
+        ("open401", 1.0),
+        ("open+1", 1.0),
+        ("opened", 1.0),
+    ] {
+        assert!(build("cabinet.base", &params(&[(name, v)])).is_err(), "{name} {v}");
+    }
+    // A number of a part that is not there is as good as none: a cabinet can lose a door.
+    assert!(build("cabinet.wall", &params(&[("open399", 1.0)])).is_ok());
+}
+
+#[test]
+fn lamps_and_screens_are_switched() {
+    for c in catalogue().iter().filter(|c| c.id.starts_with("lamp.")) {
+        let power = |on: f64| build(c.id, &params(&[("on", on)])).unwrap().lights.iter().map(|l| l.power).sum::<f64>();
+        let usual: f64 = make(c.id, &[]).lights.iter().map(|l| l.power).sum();
+        assert_eq!(power(1.0), usual, "{}", c.id);
+        assert!((power(0.5) / usual - 0.5).abs() < 1e-9 && power(0.0) == 0.0, "{}", c.id);
+        let glows = |b: &Built| {
+            b.parts.iter().any(|p| library::builtin(p.material).is_some_and(|m| m.emission_strength > 0.0 && m.emission.iter().any(|v| *v > 0.0)))
+        };
+        assert!(glows(&make(c.id, &[])) && !glows(&build(c.id, &params(&[("on", 0.0)])).unwrap()), "{}", c.id);
+    }
+    for id in ["tv.unit", "screen"] {
+        assert!(make(id, &[]).lights.is_empty(), "{id}");
+        assert!(!make(id, &[("on", 1.0)]).lights.is_empty(), "{id}");
+    }
+    for id in ["cabinet.display", "nightstand"] {
+        assert!(!make(id, &[]).lights.is_empty() && make(id, &[("on", 0.0)]).lights.is_empty(), "{id}");
+    }
+    // The light of a fridge goes on with its door.
+    assert!(make("refrigerator", &[]).lights.is_empty());
+    assert!(!make("refrigerator", &[("open1", 0.5)]).lights.is_empty());
 }

@@ -4,10 +4,12 @@
 use super::build::Args;
 use super::fittings::{ball, bulb, shade, table_lamp};
 use super::kit::{Glow, Kit, bend, mid, rx, tr, v};
+use crate::moving::{MoverKind, Tie};
 
 pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
     let (w, d, h) = (a.w, a.d, a.h);
-    let glow = Glow { power: a.get("power"), white: a.get("white") };
+    let light = k.mover("light", MoverKind::Lamp, Tie::Free);
+    let glow = Glow { power: a.get("power"), white: a.get("white"), on: true }.switched(light);
     let (r, cy) = (w.min(d) * 0.5, d * 0.5);
     match id {
         "lamp.downlight" => {
@@ -126,7 +128,7 @@ fn chandelier(k: &mut Kit, cy: f64, r: f64, h: f64, glow: Glow) {
             let path = bend(&[v(s, 0.0, hub), v(out * 0.45, 0.0, hub - h * 0.09), v(out, 0.0, hub - h * 0.05), v(out, 0.0, seat)], r * 0.3);
             k.tube(&path, s * 0.26, 8);
             k.lathe(out, 0.0, &[(s * 0.3, seat - s * 0.3), (globe * 0.5, seat), (globe * 0.52, seat + s * 0.3)], 20);
-            k.mat_soft("shade", "lamp.shade");
+            k.mat_soft("shade", glow.shade());
             let z = seat + globe * 0.96;
             ball(k, out, 0.0, z, globe, 16);
             bulb(k, out, 0.0, z, globe * 0.42, glow.share(f64::from(arms)));
@@ -156,7 +158,7 @@ fn wall_lamp(k: &mut Kit, w: f64, d: f64, h: f64, glow: Glow) {
     let seat = h - 2.0 * g - r * 1.5;
     k.pipe(&[v(0.0, 0.004, plate), v(0.0, y, plate), v(0.0, y, seat)], r, 0.03);
     k.lathe(0.0, y, &[(r, seat - r), (g * 0.5, seat), (g * 0.52, seat + r * 1.6)], 24);
-    k.mat_soft("shade", "lamp.shade");
+    k.mat_soft("shade", glow.shade());
     ball(k, 0.0, y, h - g, g, 24);
     bulb(k, 0.0, y, h - g, g * 0.36, glow);
 }

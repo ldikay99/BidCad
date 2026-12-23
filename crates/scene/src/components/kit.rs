@@ -6,6 +6,10 @@
 //! objects can be made much smaller than usual without special cases. Everything but leaves is a
 //! closed solid; solids of one object may run into each other.
 //!
+//! What opens is drawn closed, inside [`Kit::hang`]: such parts go with the movers they are given
+//! ([`Kit::mover`]), and what can only be seen when one of them is open is left out as long as they
+//! are all closed ([`Hold::inside`]).
+//!
 //! A bevel is one flat strip. The crease angle of the parts is a little above 45 degrees, so the
 //! strip is shaded as a rounding between its two faces.
 
@@ -15,7 +19,8 @@ use bidcad_doc::LightKind;
 use bidcad_geom::{Mat4, Vec3};
 use bidcad_mesh::TriMesh;
 
-use super::build::{Built, BuiltLight, BuiltPart};
+use super::build::{Built, BuiltLight, BuiltPart, BuiltPiece, Wanted};
+use crate::moving::{Mover, MoverKind, Step, Tie, settle};
 
 /// From and to along one axis, metres.
 pub type Span = [f64; 2];
@@ -39,11 +44,16 @@ pub const NEUTRAL: [f32; 3] = [1.0, 0.91, 0.79];
 pub struct Glow {
     pub power: f64,
     pub white: f64,
+    pub on: bool,
 }
 
 impl Glow {
     pub fn warm(power: f64) -> Glow {
-        Glow { power, white: 0.0 }
+        Glow { power, white: 0.0, on: true }
+    }
+    /// As far as its switch is on.
+    pub fn switched(self, h: Hold) -> Glow {
+        Glow { power: self.power * h.share, on: h.share > 0.0, ..self }
     }
     /// One of `n` equal bulbs.
     pub fn share(self, n: f64) -> Glow {
@@ -55,7 +65,15 @@ impl Glow {
     }
     /// Of its bulb.
     pub fn material(self) -> &'static str {
-        if self.white > 0.5 { "lamp.neutral" } else { "lamp.warm" }
+        match (self.on, self.white > 0.5) {
+            (false, _) => "ceramic",
+            (true, true) => "lamp.neutral",
+            (true, false) => "lamp.warm",
+        }
+    }
+    /// Of its shade, which glows with it.
+    pub fn shade(self) -> &'static str {
+        if self.on { "lamp.shade" } else { "fabric.cream" }
     }
 }
 
@@ -214,13 +232,59 @@ pub fn bend(path: &[Vec3], radius: f64) -> Vec<Vec3> {
 pub struct Kit {
     parts: Vec<BuiltPart>,
     lights: Vec<BuiltLight>,
+    movers: Vec<Mover>,
+    pieces: Vec<BuiltPiece>,
+    /// The piece that shapes belong to now.
+    piece: Option<usize>,
+    wanted: Wanted,
     current: usize,
     frame: Mat4,
 }
 
+/// Something that opens, for who makes the object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hold {
+    pub n: u32,
+    pub share: f64,
+    /// What is behind it is to be seen: it is open, or somebody is about to open it.
+    pub inside: bool,
+}
+
 impl Kit {
-    pub fn new() -> Kit {
-        Kit { parts: Vec::new(), lights: Vec::new(), current: 0, frame: Mat4::IDENTITY }
+    pub fn new(wanted: Wanted) -> Kit {
+        Kit { parts: Vec::new(), lights: Vec::new(), movers: Vec::new(), pieces: Vec::new(), piece: None, wanted, current: 0, frame: Mat4::IDENTITY }
+    }
+
+    /// Something that opens, slides or is switched.
+    pub fn mover(&mut self, name: &'static str, kind: MoverKind, tie: Tie) -> Hold {
+        self.mover_of(name, kind, tie, 0)
+    }
+    /// [`Kit::mover`] in a group of its own: movers that take turns do so within their group.
+    pub fn mover_of(&mut self, name: &'static str, kind: MoverKind, tie: Tie, of: u32) -> Hold {
+        let n = self.movers.len();
+        let share = self.wanted.of(n, kind).unwrap_or(kind.usual());
+        self.movers.push(Mover { name, kind, of, low: 0.0, share, tie, ready: true });
+        settle(&mut self.movers);
+        let share = self.movers.last().map_or(0.0, |m| m.share);
+        let inside = share != 0.0 || self.wanted.inside;
+        if let Some(m) = self.movers.last_mut() {
+            m.ready = kind == MoverKind::Curtain || (inside && !kind.is_switch());
+        }
+        Hold { n: n as u32, share, inside }
+    }
+
+    /// Shapes added by `f` move with these steps, given in the current frame; they are drawn where
+    /// they are when closed. The part has to be chosen again after it.
+    pub fn hang(&mut self, steps: Vec<Step>, f: impl FnOnce(&mut Kit)) {
+        self.pieces.push(BuiltPiece { steps, place: self.frame });
+        self.piece = Some(self.pieces.len() - 1);
+        f(self);
+        self.piece = None;
+    }
+
+    /// What can be opened so far.
+    pub fn movers(self) -> Vec<Mover> {
+        self.movers
     }
 
     /// The part that the following shapes belong to.
@@ -232,8 +296,9 @@ impl Kit {
         self.select(name, material, SOFT);
     }
     fn select(&mut self, name: &'static str, material: &'static str, crease: f64) {
-        self.current = self.parts.iter().position(|p| p.name == name).unwrap_or_else(|| {
-            self.parts.push(BuiltPart { name, material, mesh: TriMesh::new(), crease });
+        let piece = self.piece;
+        self.current = self.parts.iter().position(|p| p.name == name && p.piece == piece).unwrap_or_else(|| {
+            self.parts.push(BuiltPart { name, material, mesh: TriMesh::new(), crease, piece });
             self.parts.len() - 1
         });
     }
@@ -638,12 +703,18 @@ impl Kit {
                 row[3] = row[3] * k + d;
             }
         }
+        for p in &mut self.pieces {
+            for (row, (k, d)) in p.place.m.iter_mut().zip(map) {
+                row.iter_mut().for_each(|v| *v *= k);
+                row[3] += d;
+            }
+        }
     }
 
     /// The parts that have something in them.
     pub fn finish(mut self) -> Built {
         self.parts.retain(|p| !p.mesh.is_empty());
-        Built { parts: self.parts, lights: self.lights }
+        Built { parts: self.parts, lights: self.lights, movers: self.movers, pieces: self.pieces }
     }
 }
 

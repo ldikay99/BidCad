@@ -346,7 +346,16 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
             put("facing", json!(facing(heading)));
             let c = catalogue::component(id)?;
             let mut other = Map::new();
-            for (key, v) in params {
+            let kept = |k: &str| c.opens() && (k == "on" || k == "inside" || k.starts_with("open"));
+            if params.keys().any(|k| k.len() > 4 && k.starts_with("open") && kept(k)) {
+                let shares: Vec<f64> = bidcad_scene::moving::movers(m, 1.0 / st.per_metre).iter().map(|m| m.share).collect();
+                put("open", json!(shares));
+            } else if c.opens() {
+                for (key, long) in [("open", "open"), ("on", "lit")] {
+                    params.get(key).into_iter().for_each(|v| put(long, json!(v)));
+                }
+            }
+            for (key, v) in params.iter().filter(|(k, _)| !kept(k)) {
                 let long = match key.as_str() {
                     "w" => "width",
                     "d" => "depth",

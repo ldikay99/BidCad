@@ -6,7 +6,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, Weak};
 
-use bidcad_engine::doc::Drawing;
+use bidcad_engine::doc::{Drawing, EntityKind};
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
 use bidcad_render_gpu::view3d::{EYE_HEIGHT, Pose3d, Ray, WALK_SPEED, WalkInput};
@@ -146,7 +146,8 @@ impl Host3d {
     /// walk in the same model.
     pub(crate) fn end_walk(&mut self) {
         let scene = self.hands.base().map(Arc::downgrade);
-        self.hands.end_walk(&mut self.view);
+        self.hands.end_walk(&mut self.view, &self.wishes);
+        self.wishes.forget();
         let w = std::mem::take(&mut self.walk);
         let known = scene.zip(w.floors).or(w.known);
         self.walk = Walk { fly: w.fly, pace: w.pace, eyes: w.eyes, known, ..Walk::default() };
@@ -164,11 +165,15 @@ impl Host3d {
         if !self.hands.walked() {
             let known = self.walk.known.take();
             let Some((d, base)) = self.document().zip(self.hands.base()) else { return };
-            let known = known.filter(|(s, f)| Weak::as_ptr(s) == Arc::as_ptr(base) && !f.ends_near(feet)).map(|k| k.1);
-            let survey = if known.is_some() { None } else { Survey::new(d, Arc::clone(base), feet, true) };
-            let (floors, doors) = (storeys(d, self.metres), walk::doors(d));
-            let w = &mut self.walk;
-            (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, known, None);
+            let doors = walk::doors(d);
+            // Opening a cupboard changes no floor.
+            if !self.wishes.only || (self.walk.floors.is_none() && self.walk.survey.is_none()) {
+                let known = known.filter(|(s, f)| Weak::as_ptr(s) == Arc::as_ptr(base) && !f.ends_near(feet)).map(|k| k.1);
+                let survey = if known.is_some() { None } else { Survey::new(d, Arc::clone(base), feet, true) };
+                let floors = storeys(d, self.metres);
+                let w = &mut self.walk;
+                (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, known, None);
+            }
             self.hands.walk(doors, eye.xy());
             if self.walk.floors.is_some() {
                 self.grant_wish();
@@ -264,7 +269,8 @@ impl Host3d {
     /// Open or close something within reach, for as long as one walks.
     pub(crate) fn take_in_hand(&mut self, u: crate::hands3d::Under, all: bool) {
         let feet = self.view.camera().eye() - Vec3::Z * self.walk.eyes;
-        self.hands.take(&mut self.view, u, all, feet);
+        let alone = self.document().is_some_and(|d| matches!(d.entity(u.handle).map(|e| &e.kind), Some(EntityKind::Model3d(_))));
+        self.hands.take(&mut self.view, u, all, feet, &mut self.wishes, alone);
     }
 
     #[cfg(test)]

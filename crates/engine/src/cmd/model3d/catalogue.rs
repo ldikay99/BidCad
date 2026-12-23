@@ -23,12 +23,27 @@ pub fn component_json(c: &Component, per_metre: f64) -> Value {
     let size: Vec<f64> = SIDES.iter().filter_map(|k| params.get(*k).copied()).collect();
     let choices: BTreeMap<&str, &[&str]> = c.params.iter().map(|(k, _)| (*k, c.choices(k))).filter(|(_, w)| !w.is_empty()).collect();
     let mut o = json!({ "id": c.id, "name": c.name, "category": c.category, "group": c.group, "size": size, "params": params });
-    if !choices.is_empty()
-        && let Some(o) = o.as_object_mut()
-    {
-        o.insert("choices".into(), json!(choices));
+    let Some(all) = o.as_object_mut() else { return o };
+    if !choices.is_empty() {
+        all.insert("choices".into(), json!(choices));
+    }
+    let opens = opens(c, &BTreeMap::new());
+    if !opens.is_empty() {
+        all.insert("opens".into(), json!(opens));
     }
     o
+}
+
+/// What opens or is switched in a component with these parameters (metres), by name and in the
+/// order of `model3d.parts`; each name once.
+pub fn opens(c: &Component, params: &BTreeMap<String, f64>) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for m in if c.opens() { bidcad_scene::components::movers(c.id, params) } else { Vec::new() } {
+        if !names.contains(&m.name) {
+            names.push(m.name);
+        }
+    }
+    names
 }
 
 /// The number of a component's parameter: a number, or a word when it is a choice. The error lists

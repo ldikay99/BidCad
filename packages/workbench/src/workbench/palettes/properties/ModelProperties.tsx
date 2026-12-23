@@ -177,7 +177,8 @@ export function ModelProperties({ data }: { data: ModelData }) {
       {one === undefined
         ? null
         : Object.entries(one.params)
-            .filter(([k]) => !["w", "d", "h"].includes(k))
+            // How open it is has its own sliders.
+            .filter(([k]) => !/^(w|d|h|on|inside|open\d*)$/.test(k))
             .map(([key, value]) => {
               const option = componentOption(t, one.component, key);
               const set = (n: number) => patch({ shape: { params: { [key]: n } } });

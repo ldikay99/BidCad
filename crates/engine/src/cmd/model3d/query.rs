@@ -351,7 +351,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{category?, layer?, name? (part of it), type?, hidden? (also what does not show), limit? (500)} → {objects: [{handle, name, category, type, layer, at, min, max, size, material, length?}], count, limited}")
             .noundo(),
         CommandSpec::new("model3d.components", "Component Library", run_components)
-            .params("{search?, group?} → {components: [{id, name, category, group, size: [w, d, h], params}], groups} in drawing units")
+            .params("{search?, group?} → {components: [{id, name, category, group, size: [w, d, h], params, opens?: [names of what opens or is switched]}], groups} in drawing units")
             .noundo(),
         CommandSpec::new("model3d.materials", "List Materials", run_materials).params("{search?} → {materials: [{name, color, ..., inDrawing}]}").noundo(),
         CommandSpec::new("model3d.scene", "3D Scene Report", run_scene)

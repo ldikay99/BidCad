@@ -34,6 +34,7 @@ use bidcad_geom::{Mat4, Vec3};
 use bidcad_mesh::TriMesh;
 
 use crate::components::BuiltLight;
+use crate::moving::ByHand;
 use crate::{Scene, SceneMesh};
 use body::{Baked, Baking, Body, bake};
 use context::Around;
@@ -56,11 +57,13 @@ pub struct BuildOptions {
     pub only: Option<BTreeSet<Handle>>,
     /// Also turn 2D objects with thickness, 3D faces and filled areas into surfaces.
     pub plan_objects: bool,
+    /// What somebody opened or switched in the view only.
+    pub by_hand: BTreeMap<Handle, ByHand>,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        BuildOptions { tolerance: 0.002, only: None, plan_objects: true }
+        BuildOptions { tolerance: 0.002, only: None, plan_objects: true, by_hand: BTreeMap::new() }
     }
 }
 
@@ -478,7 +481,7 @@ impl Making {
             Shape3d::Component { id, params } => {
                 let mut built = shape::built(id, params, key.k)?;
                 lamps = std::mem::take(&mut built.lights);
-                shape::assembled(built)
+                shape::assembled(built)?
             }
             s => shape::evaluate(s, &e)?,
         };

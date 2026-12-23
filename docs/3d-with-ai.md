@@ -296,11 +296,15 @@ each other. Nobody has to think of it: asking for the second leaf moves the firs
 | `{"room": "Kitchen", "what": "windows", "share": 1}` | All the windows of a room; `what`: `doors`, `windows`, `furniture`, `lamps` |
 | `{"level": "Upper floor", "share": 0}` | Closes everything on a storey; `"everywhere": true` in the whole model |
 
+Furniture works the same way: `{"object": "closet"}`, `{"object": "kitchen", "part": 2}`,
+`{"room": "Kitchen", "what": "furniture", "share": 1}`. Lamps and screens are switched by the same
+command and are left alone unless they are all there is to open or `what` is `lamps`.
+
 Each call is one step of undo, and pictures, plans and files show the model as it stands open.
 
 A person does the same with a double click in the 3D view, with Shift for all leaves, and with the
-sliders of the properties panel. On foot one click is enough, or the key E. What somebody opens on foot
-is open for that walk only: looking around does not change the drawing, and there is nothing to undo.
+sliders of the properties panel. On foot one click is enough, or the key E. What somebody opens or switches on foot
+is so for that walk only: looking around does not change the drawing, and there is nothing to undo.
 
 ## Walking and moving the view
 

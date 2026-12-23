@@ -1,8 +1,10 @@
 //! Kitchen cabinets and appliances.
 
 use super::build::Args;
-use super::fittings::{Pull, basin, drain, fronts, tap};
-use super::kit::{Kit, Span, count, mid, rect, rx, split, spread, tr, v};
+use super::fittings::{Front, Pull, basin, boxes, door, doors, drain, drawer, flap, fronts, reach, tap};
+use super::inside::{Keeps, Room, door_bin, food, hollow, rack, shelves, tray, wires};
+use super::kit::{Hold, Kit, NEUTRAL, Rng, Span, WARM, count, mid, rect, rx, split, spread, tr, v};
+use crate::moving::{MoverKind, Tie};
 
 /// Doors and handles of the kitchen, and its worktop.
 const LOOK: (&str, &str) = ("lacquer.white", "metal.black");
@@ -70,30 +72,49 @@ pub(super) fn base_run(k: &mut Kit, r: &Run) {
     let c = (x[0] + x[1]) * 0.5 + r.sink.unwrap_or(0.0).clamp(-most, most);
     let (hole, deep) = (mid(c, sw), mid(y[0] + d * 0.53, sd));
     let depth = 0.19f64.min(h * 0.4);
+    let n = count(w, 0.6, 1, 24);
+    let (centers, step) = split(x, n);
+    let cells: Vec<(Span, Pull, Vec<Front>)> = centers
+        .enumerate()
+        .map(|(i, cx)| {
+            let under_sink = r.sink.is_some() && (cx - c).abs() < step;
+            let (cell, z) = (mid(cx, step), [plinth + 0.002, under - 0.004]);
+            if i % 4 == 0 && n > 1 && !under_sink {
+                (cell, Pull::Across, fronts(k, cell, z, 1, &[1.4, 1.4, 1.0], Pull::Across))
+            } else {
+                (cell, Pull::High, fronts(k, cell, z, if step > 0.62 { 2 } else { 1 }, &[1.0], Pull::High))
+            }
+        })
+        .collect();
+    let back = [y[0], face - 0.002];
+    let floor = under - depth - 0.012;
     k.mat("carcass", LOOK.0);
     if r.sink.is_some() {
         // Open where the bowls hang.
-        let floor = under - depth - 0.012;
-        k.block(x, [y[0], face - 0.002], [plinth, floor], 0.001);
         for s in [[x[0], hole[0] - 0.012], [hole[1] + 0.012, x[1]]] {
-            k.block(s, [y[0], face - 0.002], [floor, under], 0.0);
+            k.block(s, back, [floor, under], 0.0);
         }
         for s in [[y[0], deep[0] - 0.012], [deep[1] + 0.012, face - 0.002]] {
             k.block([hole[0] - 0.012, hole[1] + 0.012], s, [floor, under], 0.0);
         }
-    } else {
-        k.block(x, [y[0], face - 0.002], [plinth, under], 0.001);
     }
-    let n = count(w, 0.6, 1, 24);
-    let (centers, step) = split(x, n);
-    for (i, cx) in centers.enumerate() {
-        let under_sink = r.sink.is_some() && (cx - c).abs() < step;
-        let (cell, z) = (mid(cx, step), [plinth + 0.002, under - 0.004]);
-        if i % 4 == 0 && n > 1 && !under_sink {
-            fronts(k, cell, face, z, 1, &[1.4, 1.4, 1.0], Pull::Across, LOOK);
-        } else {
-            fronts(k, cell, face, z, if step > 0.62 { 2 } else { 1 }, &[1.0], Pull::High, LOOK);
+    let high = if r.sink.is_some() { floor } else { under };
+    if cells.iter().any(|(_, _, l)| l.iter().any(|f| f.hold.inside)) {
+        for (i, (cell, _, list)) in cells.iter().enumerate() {
+            let wet = r.sink.is_some() && cell[0] < hole[1] && cell[1] > hole[0];
+            let keeps: &[Keeps] = match (wet, i % 3) {
+                (true, _) => &[Keeps::Cleaning],
+                (_, 1) => &[Keeps::Pots, Keeps::Crockery],
+                (_, 2) => &[Keeps::Crockery, Keeps::Glasses],
+                _ => &[Keeps::Food, Keeps::Pots],
+            };
+            boxes(k, list, Room { x: *cell, y: back, z: [plinth, high] }, ("carcass", LOOK.0), if wet { 9.0 } else { 0.4 }, keeps);
         }
+    } else {
+        k.block(x, back, [plinth, high], 0.001);
+    }
+    for (_, pull, list) in &cells {
+        doors(k, list, face, face - y[0], *pull, LOOK, &[Keeps::Pots, Keeps::Crockery, Keeps::Cutlery]);
     }
     k.mat("top", r.material);
     let [tx, ty] = r.top;
@@ -142,11 +163,12 @@ fn sink(k: &mut Kit, x: Span, y: Span, top: f64, depth: f64, rim: bool) {
 fn wall_cabinets(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let face = d - 0.047f64.min(d * 0.3);
-    k.mat("carcass", LOOK.0);
-    k.block([-hw, hw], [0.0, face - 0.002], [0.012, h], 0.001);
+    let list = fronts(k, [-hw, hw], [0.012, h], count(w, 0.5, 1, 28), &[1.0], Pull::Low);
+    let room = Room { x: [-hw, hw], y: [0.0, face - 0.002], z: [0.012, h] };
+    boxes(k, &list, room, ("carcass", LOOK.0), 0.32, &[Keeps::Crockery, Keeps::Glasses, Keeps::Food]);
     k.mat("frame", "wood.oak");
     k.block([-hw, hw], [0.0, face + 0.016], [0.0, 0.012], 0.001);
-    fronts(k, [-hw, hw], face, [0.012, h], count(w, 0.5, 1, 28), &[1.0], Pull::Low, LOOK);
+    doors(k, &list, face, d, Pull::Low, LOOK, &[]);
 }
 
 /// Tall cabinet with a pair of doors above each other.
@@ -155,12 +177,20 @@ fn tall_cabinet(k: &mut Kit, w: f64, d: f64, h: f64) {
     let (face, plinth) = (d - 0.047f64.min(d * 0.3), 0.1f64.min(h * 0.1));
     k.mat("plinth", "metal.black");
     k.block([-hw + 0.002, hw - 0.002], [0.0, face - 0.05f64.min(d * 0.2)], [0.0, plinth + 0.002], 0.0);
-    k.mat("carcass", LOOK.0);
-    k.block([-hw, hw], [0.0, face - 0.002], [plinth, h], 0.001);
     let columns = count(w, 0.6, 1, 12);
     let split_at = plinth + (h - plinth) * 0.66;
-    fronts(k, [-hw, hw], face, [plinth, split_at], columns, &[1.0], Pull::Hand, LOOK);
-    fronts(k, [-hw, hw], face, [split_at, h], columns, &[1.0], Pull::Low, LOOK);
+    let low = fronts(k, [-hw, hw], [plinth, split_at], columns, &[1.0], Pull::Hand);
+    let high = fronts(k, [-hw, hw], [split_at, h], columns, &[1.0], Pull::Low);
+    let (look, body) = (("carcass", LOOK.0), Room { x: [-hw, hw], y: [0.0, face - 0.002], z: [plinth, h] });
+    if low.iter().chain(&high).any(|f| f.hold.inside) {
+        boxes(k, &low, Room { z: [plinth, split_at], ..body }, look, 0.36, &[Keeps::Cleaning, Keeps::Food, Keeps::Pots, Keeps::Food]);
+        boxes(k, &high, Room { z: [split_at, h], ..body }, look, 0.36, &[Keeps::Crockery, Keeps::Food]);
+    } else {
+        k.mat(look.0, look.1);
+        k.block(body.x, body.y, body.z, 0.001);
+    }
+    doors(k, &low, face, d, Pull::Hand, LOOK, &[]);
+    doors(k, &high, face, d, Pull::Low, LOOK, &[]);
 }
 
 /// Cabinets on the front, a panelled back, and a worktop that reaches over it for stools.
@@ -299,19 +329,81 @@ fn hood(k: &mut Kit, w: f64, d: f64, h: f64) {
     k.block(mid(0.0, 0.14f64.min(w * 0.3)), [d - 0.001, d], mid(lip * 0.55, lip * 0.3), 0.0);
 }
 
-/// Oven door with its window and bar, below a strip of controls. Fills x and z at the face y.
-fn oven_front(k: &mut Kit, x: Span, y: f64, z: Span, out: f64) {
-    let (w, h) = (x[1] - x[0], z[1] - z[0]);
-    k.mat("doors", "steel");
-    k.block(x, [y, y + out * 0.45], z, 0.002);
-    k.mat("glass", "screen");
-    k.block([x[0] + w * 0.1, x[1] - w * 0.1], [y + out * 0.4, y + out * 0.5], [z[0] + h * 0.16, z[1] - h * 0.26], 0.0);
-    k.mat("handles", "steel");
-    let (r, hz) = ((out * 0.17).min(0.011), z[1] - (h * 0.12).min(0.055));
-    k.tube(&[v(x[0] + w * 0.07, y + out - r, hz), v(x[1] - w * 0.07, y + out - r, hz)], r, 12);
-    for s in [x[0] + w * 0.12, x[1] - w * 0.12] {
-        k.tube(&[v(s, y + out * 0.4, hz), v(s, y + out - r, hz)], r * 0.7, 8);
+/// The body of an appliance: a block, or a box with an enamelled inside where it is `open`.
+fn body(
+    k: &mut Kit,
+    look: (&'static str, &'static str),
+    r: Room,
+    open: Option<Room>,
+    lining: (&'static str, &'static str),
+    bevel: f64,
+) -> Option<Room> {
+    k.mat(look.0, look.1);
+    let Some(o) = open.filter(|o| o.wide() > 0.02 && o.deep() > 0.02 && o.high() > 0.02) else {
+        k.block(r.x, r.y, r.z, bevel);
+        return None;
+    };
+    // What is round the opening.
+    k.block(r.x, r.y, [r.z[0], o.z[0]], 0.0);
+    k.block(r.x, r.y, [o.z[1], r.z[1]], 0.0);
+    for s in [[r.x[0], o.x[0]], [o.x[1], r.x[1]]] {
+        k.block(s, r.y, o.z, 0.0);
     }
+    k.block(o.x, [r.y[0], o.y[0]], o.z, 0.0);
+    k.mat(lining.0, lining.1);
+    Some(hollow(k, o, 0.004))
+}
+
+/// Two wires to put things on, a tray and the light of an oven.
+fn oven_inside(k: &mut Kit, r: Room, share: f64) {
+    k.mat("racks", "chrome");
+    let t = 0.005f64.min(r.high() * 0.03);
+    for s in [0.3, 0.62] {
+        wires(
+            k,
+            [r.x[0] + t, r.x[1] - t],
+            [r.y[0] + 0.01f64.min(r.deep() * 0.1), r.y[1] - 0.02f64.min(r.deep() * 0.1)],
+            r.z[0] + r.high() * s,
+            0.05,
+            t,
+        );
+    }
+    k.mat("trays", "metal.black");
+    let tray = [r.z[0] + r.high() * 0.3 + t, r.z[0] + r.high() * 0.36 + t];
+    k.block([r.x[0] + r.wide() * 0.06, r.x[1] - r.wide() * 0.06], [r.y[0] + r.deep() * 0.1, r.y[1] - r.deep() * 0.1], tray, 0.0);
+    light_inside(k, r, 0.8 * share, WARM);
+}
+
+/// A lamp under the top of an appliance that stands open.
+fn light_inside(k: &mut Kit, r: Room, power: f64, color: [f32; 3]) {
+    let (x, y) = ((r.x[0] + r.x[1]) * 0.5, r.y[0] + r.deep() * 0.3);
+    let s = 0.02f64.min(r.high() * 0.1).min(r.wide() * 0.2);
+    k.mat("bulb", "lamp.neutral");
+    k.block(mid(x, s * 2.0), mid(y, s * 2.0), [r.z[1] - s * 0.5, r.z[1] + 0.001], 0.0);
+    if power > 0.0 {
+        k.bulb(v(x, y, r.z[1] - s * 1.2), s * 0.4, power, color);
+    }
+}
+
+/// Oven door with its window and bar, below a strip of controls. Fills x and z at the face y.
+fn oven_front(k: &mut Kit, hold: Hold, x: Span, y: f64, z: Span, out: f64) {
+    let (w, h) = (x[1] - x[0], z[1] - z[0]);
+    flap(k, hold.n, y + out * 0.45, z[0], |k| {
+        k.mat("doors", "steel");
+        k.block(x, [y, y + out * 0.45], z, 0.002);
+        k.mat("glass", "screen");
+        k.block([x[0] + w * 0.1, x[1] - w * 0.1], [y + out * 0.4, y + out * 0.5], [z[0] + h * 0.16, z[1] - h * 0.26], 0.0);
+        if hold.inside {
+            // The window seen from inside.
+            k.block([x[0] + w * 0.1, x[1] - w * 0.1], [y - 0.001, y + out * 0.05], [z[0] + h * 0.16, z[1] - h * 0.26], 0.0);
+        }
+        k.mat("handles", "steel");
+        let (r, hz) = ((out * 0.17).min(0.011), z[1] - (h * 0.12).min(0.055));
+        k.tube(&[v(x[0] + w * 0.07, y + out - r, hz), v(x[1] - w * 0.07, y + out - r, hz)], r, 12);
+        for s in [x[0] + w * 0.12, x[1] - w * 0.12] {
+            k.tube(&[v(s, y + out * 0.4, hz), v(s, y + out - r, hz)], r * 0.7, 8);
+        }
+    });
 }
 
 fn knobs(k: &mut Kit, x: Span, y: f64, z: f64, n: usize, r: f64, out: f64) {
@@ -329,9 +421,13 @@ fn oven(k: &mut Kit, w: f64, d: f64, h: f64) {
     let out = 0.055f64.min(d * 0.2);
     let face = d - out;
     let strip = h * 0.17;
-    k.mat("body", "metal.black");
-    k.block([-hw + 0.004, hw - 0.004], [0.0, face - 0.001], [0.002, h - 0.002], 0.002);
-    oven_front(k, [-hw, hw], face, [0.0, h - strip - 0.003], out);
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
+    let (whole, high) = (Room { x: [-hw + 0.004, hw - 0.004], y: [0.0, face - 0.001], z: [0.002, h - 0.002] }, h - strip);
+    let open = Room { x: [-hw + w * 0.09, hw - w * 0.09], y: [d * 0.12, face - 0.001], z: [high * 0.1, high * 0.92] };
+    if let Some(r) = body(k, ("body", "metal.black"), whole, hold.inside.then_some(open), ("lining", "lacquer.dark"), 0.002) {
+        oven_inside(k, r, hold.share);
+    }
+    oven_front(k, hold, [-hw, hw], face, [0.0, h - strip - 0.003], out);
     k.mat("doors", "steel");
     k.block([-hw, hw], [face, face + out * 0.45], [h - strip, h], 0.002);
     k.mat("glass", "screen");
@@ -351,12 +447,36 @@ fn range(k: &mut Kit, w: f64, d: f64, h: f64) {
     let strip = 0.1f64.min(h * 0.14);
     k.mat("plinth", "metal.black");
     k.block([-hw + 0.02, hw - 0.02], [0.02, face - 0.04f64.min(d * 0.1)], [0.0, foot], 0.0);
-    k.mat("body", "steel");
-    k.block([-hw, hw], [0.0, face - 0.001], [foot - 0.002, deck], 0.002);
-    let drawer = (h * 0.16).min(0.16);
-    k.mat("doors", "steel");
-    k.block([-hw + 0.002, hw - 0.002], [face, face + out * 0.45], [foot, foot + drawer], 0.002);
-    oven_front(k, [-hw + 0.002, hw - 0.002], face, [foot + drawer + 0.004, deck - strip - 0.004], out);
+    let tall = (h * 0.16).min(0.16);
+    // The door hangs down over the drawer: one after the other.
+    let (hold, low) = (k.mover("door", MoverKind::Leaf, Tie::Turns), k.mover("drawer", MoverKind::Drawer, Tie::Turns));
+    let whole = Room { x: [-hw, hw], y: [0.0, face - 0.001], z: [foot - 0.002, deck] };
+    let front = [foot + tall + 0.004, deck - strip - 0.004];
+    let inner = Room { x: [-hw + w * 0.08, hw - w * 0.08], y: [d * 0.1, face - 0.001], z: [front[0] + h * 0.03, front[1] - h * 0.05] };
+    let shaft =
+        Room { x: [-hw + 0.02f64.min(w * 0.05), hw - 0.02f64.min(w * 0.05)], y: [d * 0.1, face - 0.001], z: [foot + 0.004, foot + tall - 0.004] };
+    // Oven and drawer are one above the other, each in its part of the body.
+    let line = foot + tall + 0.002;
+    let up = Room { z: [line, deck], ..whole };
+    if hold.inside || low.inside {
+        body(k, ("body", "steel"), Room { z: [whole.z[0], line], ..whole }, low.inside.then_some(shaft), ("lining", "lacquer.dark"), 0.0);
+        if let Some(r) = body(k, ("body", "steel"), up, hold.inside.then_some(inner), ("lining", "lacquer.dark"), 0.0) {
+            oven_inside(k, r, hold.share);
+        }
+    } else {
+        k.mat("body", "steel");
+        k.block(whole.x, whole.y, whole.z, 0.002);
+    }
+    let long = (face - d * 0.1) * 0.9;
+    drawer(k, low.n, reach(long), |k| {
+        k.mat("doors", "steel");
+        k.block([-hw + 0.002, hw - 0.002], [face, face + out * 0.45], [foot, foot + tall], 0.002);
+        if low.inside {
+            let i = 0.012f64.min(w * 0.03);
+            tray(k, Room { x: [shaft.x[0] + i, shaft.x[1] - i], y: [face - long, face], z: [foot + tall * 0.1, foot + tall] }, Keeps::Pots);
+        }
+    });
+    oven_front(k, hold, [-hw + 0.002, hw - 0.002], face, front, out);
     k.mat("doors", "steel");
     k.block([-hw + 0.002, hw - 0.002], [face, face + out * 0.5], [deck - strip, deck], 0.003);
     knobs(k, mid(0.0, w * 0.84), face + out * 0.49, deck - strip * 0.5, 5, strip * 0.2, out * 0.4);
@@ -369,31 +489,84 @@ fn refrigerator(k: &mut Kit, w: f64, d: f64, h: f64) {
     let (out, foot) = (0.05f64.min(d * 0.15), 0.03f64.min(h * 0.05));
     let t = 0.06f64.min(d * 0.2);
     let face = d - out - t;
-    k.mat("plinth", "metal.black");
-    k.block([-hw + 0.02, hw - 0.02], [0.03, face - 0.01], [0.0, foot + 0.002], 0.0);
-    k.mat("body", "lacquer.grey");
-    k.block([-hw + 0.002, hw - 0.002], [0.0, face], [foot, h - 0.004], 0.004);
     let line = foot + (h - foot) * 0.36;
     let wide = w > 0.74;
-    k.mat("doors", "steel");
-    let doors: &[Span] = if wide { &[[-hw, -0.002], [0.002, hw]] } else { &[[-hw, hw]] };
-    for x in doors {
-        k.slab(*x, [face + 0.004, face + t], [line + 0.004, h], 0.006, 0.004, 2, 1);
+    let names: &[&'static str] = if wide { &["left door", "right door"] } else { &["door"] };
+    let leaves: Vec<Hold> = names.iter().map(|n| k.mover(n, MoverKind::Leaf, Tie::Free)).collect();
+    let names: &[&'static str] = if wide { &["lower drawer", "upper drawer"] } else { &["drawer"] };
+    let boxes: Vec<Hold> = names.iter().map(|n| k.mover(n, MoverKind::Drawer, Tie::Free)).collect();
+    k.mat("plinth", "metal.black");
+    k.block([-hw + 0.02, hw - 0.02], [0.03, face - 0.01], [0.0, foot + 0.002], 0.0);
+    let whole = Room { x: [-hw + 0.002, hw - 0.002], y: [0.0, face], z: [foot, h - 0.004] };
+    let (skin, white) = (0.045f64.min(w * 0.08), ("liner", "plastic.white"));
+    let inner = Room { x: [-hw + skin, hw - skin], y: [skin, face], ..whole };
+    let (cold, ice) = (leaves.iter().any(|l| l.inside), boxes.iter().any(|b| b.inside));
+    if cold || ice {
+        let up = Room { z: [line + 0.02f64.min(h * 0.02), h - skin], ..inner };
+        if let Some(r) = body(k, ("body", "lacquer.grey"), Room { z: [line, h - 0.004], ..whole }, cold.then_some(up), white, 0.0) {
+            let share = leaves.iter().map(|l| l.share).fold(0.0, f64::max);
+            light_inside(k, r, 2.0 * share, NEUTRAL);
+            let shelf = Room { y: [r.y[0], r.y[1] - 0.07f64.min(r.deep() * 0.2)], z: [r.z[0], r.z[1] - 0.03f64.min(r.high() * 0.1)], ..r };
+            shelves(k, shelf, 0.26, ("shelves", "glass"), &[Keeps::Food, Keeps::Crockery, Keeps::Food, Keeps::Food]);
+        }
+        let low = Room { z: [foot + 0.02f64.min(h * 0.02), line - 0.02f64.min(h * 0.02)], ..inner };
+        body(k, ("body", "lacquer.grey"), Room { z: [foot, line], ..whole }, ice.then_some(low), white, 0.0);
+    } else {
+        k.mat("body", "lacquer.grey");
+        k.block(whole.x, whole.y, whole.z, 0.004);
+    }
+    let tall = [line + (h - line) * 0.12, line + (h - line) * 0.78];
+    let doors: &[(Span, bool, f64)] =
+        if wide { &[([-hw, -0.003], true, -0.035), ([0.003, hw], false, 0.035)] } else { &[([-hw, hw], true, 0.42 * w)] };
+    for ((x, left, at), hold) in doors.iter().zip(&leaves) {
+        door(k, hold.n, *x, [face + 0.004, face + t], *left, |k| {
+            k.mat("doors", "steel");
+            k.slab(*x, [face + 0.004, face + t], [line + 0.004, h], 0.006, 0.004, 2, 1);
+            if hold.inside {
+                // The inside of the door comes a little into the body, with three bins.
+                let i = (skin + 0.008).min(w * 0.12);
+                let own = [x[0] + i, x[1] - i];
+                let deep = 0.065f64.min(face * 0.2);
+                k.mat("liner", "plastic.white");
+                k.block(own, [face - 0.006f64.min(face * 0.02), face + 0.005], [line + 0.03f64.min(h * 0.03), h - skin - 0.01], 0.0);
+                let mut rng = Rng::new(x[0] + 3.0);
+                for low in [0.06, 0.38, 0.68] {
+                    let z = line + (h - line) * low;
+                    door_bin(k, Room { x: own, y: [face - deep, face - 0.005f64.min(face * 0.02)], z: [z, z + (h - line) * 0.26] }, &mut rng);
+                }
+            }
+            k.mat("handles", "steel");
+            bar(k, [v(*at, d, tall[0]), v(*at, d, tall[1])], out);
+        });
     }
     let drawers: &[Span] = if wide { &[[0.0, 0.48], [0.49, 1.0]] } else { &[[0.0, 1.0]] };
-    for z in drawers {
+    let long = (face - skin) * 0.9;
+    for (z, hold) in drawers.iter().zip(&boxes) {
         let z = [foot + 0.01 + (line - foot - 0.012) * z[0], foot + 0.01 + (line - foot - 0.012) * z[1]];
-        k.mat("doors", "steel");
-        k.slab([-hw, hw], [face + 0.004, face + t], z, 0.006, 0.004, 2, 1);
-        k.mat("handles", "steel");
-        bar(k, [v(-w * 0.36, d, z[1] - 0.05f64.min(h * 0.03)), v(w * 0.36, d, z[1] - 0.05f64.min(h * 0.03))], out);
-    }
-    k.mat("handles", "steel");
-    let tall = [line + (h - line) * 0.12, line + (h - line) * 0.78];
-    let sides: &[f64] = if wide { &[-0.035, 0.035] } else { &[0.42] };
-    for x in sides {
-        let x = if wide { *x } else { x * w };
-        bar(k, [v(x, d, tall[0]), v(x, d, tall[1])], out);
+        drawer(k, hold.n, reach(long), |k| {
+            k.mat("doors", "steel");
+            k.slab([-hw, hw], [face + 0.004, face + t], z, 0.006, 0.004, 2, 1);
+            k.mat("handles", "steel");
+            let at = z[1] - 0.05f64.min(h * 0.03);
+            bar(k, [v(-w * 0.36, d, at), v(w * 0.36, d, at)], out);
+            if hold.inside {
+                let i = skin + 0.012f64.min(w * 0.02);
+                let low = z[0] + 0.03f64.min((z[1] - z[0]) * 0.2);
+                let r = Room { x: [-hw + i, hw - i], y: [face - long, face + 0.005], z: [low, z[1] - 0.02f64.min(h * 0.02)] };
+                k.mat("liner", "plastic.white");
+                let (b, rim) = (0.006f64.min(r.high() * 0.1), r.z[0] + r.high() * 0.6);
+                k.block(r.x, r.y, [r.z[0], r.z[0] + b], 0.0);
+                for s in [[r.x[0], r.x[0] + b], [r.x[1] - b, r.x[1]]] {
+                    k.block(s, r.y, [r.z[0] + b, rim], 0.0);
+                }
+                k.block([r.x[0] + b, r.x[1] - b], [r.y[0], r.y[0] + b], [r.z[0] + b, rim], 0.0);
+                let own = Room { z: [r.z[0] + b, r.z[0] + r.high() * 0.9], ..r };
+                for y in split(r.y, 2).0 {
+                    let y = mid(y, r.deep() * 0.44);
+                    food(k, Room { y, ..own }.less(0.02), &mut Rng::new(y[0] + z[0]));
+                }
+            }
+        });
     }
 }
 
@@ -412,49 +585,95 @@ fn dishwasher(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let (out, t, foot) = (0.04f64.min(d * 0.12), 0.022f64.min(d * 0.1), 0.1f64.min(h * 0.14));
     let face = d - out - t;
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
+    let racks = ["lower rack", "upper rack"].map(|n| k.mover(n, MoverKind::Drawer, Tie::Inside(hold.n)));
     k.mat("plinth", "metal.black");
     k.block([-hw + 0.003, hw - 0.003], [0.02, face - 0.03], [0.0, foot + 0.002], 0.0);
-    k.mat("body", "lacquer.grey");
-    k.block([-hw + 0.002, hw - 0.002], [0.0, face - 0.001], [foot, h], 0.002);
+    let whole = Room { x: [-hw + 0.002, hw - 0.002], y: [0.0, face - 0.001], z: [foot, h] };
+    let i = 0.03f64.min(w * 0.08);
+    let open = Room { x: [-hw + i, hw - i], y: [i, face - 0.001], z: [foot + i, h - i] };
+    let inner = body(k, ("body", "lacquer.grey"), whole, hold.inside.then_some(open), ("lining", "steel"), 0.002);
     let strip = h * 0.12;
-    k.mat("doors", "steel");
-    k.block([-hw, hw], [face, face + t], [foot + 0.004, h - strip - 0.003], 0.002);
-    k.mat("glass", "screen");
-    k.block([-hw, hw], [face, face + t], [h - strip, h], 0.002);
-    k.mat("marks", "lamp.neutral");
-    for x in spread([w * 0.2, w * 0.38], 4) {
-        k.block(mid(x, 0.006), [face + t - 0.0005, face + t + 0.0005], mid(h - strip * 0.5, 0.003), 0.0);
+    flap(k, hold.n, face + t, foot + 0.004, |k| {
+        k.mat("doors", "steel");
+        k.block([-hw, hw], [face, face + t], [foot + 0.004, h - strip - 0.003], 0.002);
+        k.mat("glass", "screen");
+        k.block([-hw, hw], [face, face + t], [h - strip, h], 0.002);
+        k.mat("marks", "lamp.neutral");
+        for x in spread([w * 0.2, w * 0.38], 4) {
+            k.block(mid(x, 0.006), [face + t - 0.0005, face + t + 0.0005], mid(h - strip * 0.5, 0.003), 0.0);
+        }
+        k.mat("handles", "steel");
+        let z = h - strip - 0.06f64.min(h * 0.07);
+        bar(k, [v(-w * 0.4, d, z), v(w * 0.4, d, z)], out);
+        if hold.inside {
+            k.mat("lining", "steel");
+            k.block(open.x, [face - 0.008f64.min(d * 0.02), face + 0.001], open.z, 0.0);
+            // Where the tablet goes.
+            k.mat("soap", "plastic.grey");
+            k.block(mid(0.0, w * 0.22), [face - 0.012f64.min(d * 0.03), face - 0.007f64.min(d * 0.018)], mid((foot + h) * 0.5, h * 0.12), 0.0);
+        }
+    });
+    if let Some(r) = inner {
+        let gap = 0.012f64.min(w * 0.03);
+        let long = r.deep() * 0.9;
+        for (i, hold) in racks.iter().enumerate() {
+            let z = r.z[0] + r.high() * if i == 0 { 0.06 } else { 0.55 };
+            // What is outside stands on nothing: it runs on the rails at its sides.
+            drawer(k, hold.n, long * 0.8, |k| {
+                rack(
+                    k,
+                    Room {
+                        x: [r.x[0] + gap, r.x[1] - gap],
+                        y: [r.y[1] - 0.02f64.min(d * 0.05) - long, r.y[1] - 0.02f64.min(d * 0.05)],
+                        z: [z, z + r.high() * 0.43],
+                    },
+                    i == 0,
+                );
+            });
+        }
     }
-    k.mat("handles", "steel");
-    let z = h - strip - 0.06f64.min(h * 0.07);
-    bar(k, [v(-w * 0.4, d, z), v(w * 0.4, d, z)], out);
 }
 
 fn microwave(k: &mut Kit, w: f64, d: f64, h: f64) {
     let hw = w * 0.5;
     let (out, t, foot) = (0.03f64.min(d * 0.12), 0.02f64.min(d * 0.1), 0.012f64.min(h * 0.06));
     let face = d - out - t;
+    let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
     k.mat("legs", "rubber");
     for x in [-hw + 0.04f64.min(w * 0.1), hw - 0.04f64.min(w * 0.1)] {
         for y in [d * 0.12, d * 0.78] {
             k.cylinder(x, y, [0.0, foot + 0.001], 0.012f64.min(w * 0.04), 0.0, 12);
         }
     }
-    k.mat("body", "metal.black");
-    k.block([-hw, hw], [0.0, face], [foot, h], 0.004);
-    let door = [-hw + w * 0.24, hw];
-    k.mat("doors", "steel");
-    k.block(door, [face, face + t], [foot, h], 0.003);
-    k.mat("glass", "screen");
-    k.block([door[0] + w * 0.05, door[1] - w * 0.12], [face + t - 0.001, face + t + 0.001], [foot + h * 0.16, h * 0.86], 0.0);
+    let leaf = [-hw + w * 0.24, hw];
+    let whole = Room { x: [-hw, hw], y: [0.0, face], z: [foot, h] };
+    let open = Room { x: [leaf[0] + w * 0.03, leaf[1] - w * 0.05], y: [d * 0.08, face], z: [foot + h * 0.08, h * 0.92] };
+    if let Some(r) = body(k, ("body", "metal.black"), whole, hold.inside.then_some(open), ("lining", "metal.white"), 0.004) {
+        let (x, y) = ((r.x[0] + r.x[1]) * 0.5, (r.y[0] + r.y[1]) * 0.5);
+        k.mat("plate", "glass");
+        let big = r.wide().min(r.deep()) * 0.44;
+        k.lathe(x, y, &[(big * 0.5, r.z[0] + 0.002), (big, r.z[0] + 0.012), (big * 0.94, r.z[0] + 0.014), (big * 0.5, r.z[0] + 0.007)], 28);
+        light_inside(k, r, 0.5 * hold.share, WARM);
+    }
+    door(k, hold.n, leaf, [face, face + t], true, |k| {
+        k.mat("doors", "steel");
+        k.block(leaf, [face, face + t], [foot, h], 0.003);
+        k.mat("glass", "screen");
+        k.block([leaf[0] + w * 0.05, leaf[1] - w * 0.12], [face + t - 0.001, face + t + 0.001], [foot + h * 0.16, h * 0.86], 0.0);
+        if hold.inside {
+            k.block([leaf[0] + w * 0.05, leaf[1] - w * 0.12], [face - 0.001, face + 0.001], [foot + h * 0.16, h * 0.86], 0.0);
+        }
+        k.mat("handles", "steel");
+        bar(k, [v(hw - w * 0.06, d, h * 0.2), v(hw - w * 0.06, d, h * 0.86)], out);
+    });
     // The controls are on the sitter's right, seen from the front.
-    k.block([-hw, door[0] - 0.003], [face, face + t], [foot, h], 0.003);
+    k.mat("glass", "screen");
+    k.block([-hw, leaf[0] - 0.003], [face, face + t], [foot, h], 0.003);
     k.mat("marks", "lamp.neutral");
     k.block(mid(-hw + w * 0.12, w * 0.12), [face + t - 0.0005, face + t + 0.0005], mid(h * 0.84, h * 0.045), 0.0);
     k.mat("knobs", "plastic.grey");
     for (i, z) in (0..4).flat_map(|j| (0..3).map(move |i| (f64::from(i), h * (0.2 + 0.13 * f64::from(j))))) {
         k.block(mid(-hw + w * (0.07 + 0.05 * i), w * 0.034), [face + t - 0.001, face + t + 0.0015], mid(z, h * 0.06), 0.0005);
     }
-    k.mat("handles", "steel");
-    bar(k, [v(hw - w * 0.06, d, h * 0.2), v(hw - w * 0.06, d, h * 0.86)], out);
 }

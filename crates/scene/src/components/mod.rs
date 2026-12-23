@@ -12,7 +12,8 @@
 //!   receptacle);
 //! - what hangs from a ceiling reaches from z = 0 down to -h (downlight, pendant, chandelier,
 //!   linear and ceiling lamp, supply diffuser, return grille, exhaust fan, smoke alarm);
-//! - curtains reach from the hem at z = 0 to the rod at h;
+//! - curtains reach from the hem at z = 0 to the rod at h, blinds from their bar at z = 0 when they
+//!   are down to h;
 //! - the kitchen sink and the cooktops are let into a worktop whose surface is z = 0: bowls and
 //!   bodies go down from there, rim, tap, glass and grates stand up. A sink needs an opening in
 //!   the worktop: `cabinet.base` and `kitchen.island` make their own with `sink` = 1, `sink_x`
@@ -41,6 +42,7 @@ mod build;
 mod decoration;
 mod dining;
 mod fittings;
+mod inside;
 mod kit;
 mod kitchen;
 mod lamps;
@@ -60,13 +62,14 @@ use std::collections::BTreeMap;
 
 use bidcad_doc::Category3d;
 
-pub use build::{Built, BuiltLight, BuiltPart, alike, build};
+pub(crate) use build::keep;
+pub use build::{Built, BuiltLight, BuiltPart, BuiltPiece, alike, build, movers};
 
 /// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
 /// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are
 /// lengths in metres; the others are counts, watts of light, how white it is (0
 /// warm, 1 neutral), seeds, choices ([`Component::choices`]), or 1 for yes (`sink`, `mirror`,
-/// `coat`, `lights`).
+/// `coat`, `lights`, `slats`). How open something is, is no part of the list: [`Component::opens`].
 pub type Param = (&'static str, f64);
 
 /// One entry of the catalogue.
@@ -93,9 +96,45 @@ impl Component {
             "step" => &["heel down", "passing", "pushing off"],
             "light" if self.id == "signal.pedestrian" => &["off", "stop", "walk"],
             "light" => &["off", "red", "amber", "green"],
-            "coat" | "lights" | "mirror" | "sink" => &["no", "yes"],
+            "doors" => &["hinged", "sliding", "folding"],
+            "coat" | "lights" | "mirror" | "sink" | "slats" => &["no", "yes"],
             _ => &[],
         }
+    }
+    /// Whether something in it can be opened or switched. It takes the parameters `open` (0 to 1, all
+    /// that opens), `on` (0 to 1, what is switched) and `open1`, `open2`... for one of them.
+    pub fn opens(&self) -> bool {
+        self.id.starts_with("lamp.")
+            || matches!(
+                self.id,
+                "nightstand"
+                    | "wardrobe"
+                    | "dresser"
+                    | "tv.unit"
+                    | "cabinet.display"
+                    | "sideboard"
+                    | "desk"
+                    | "screen"
+                    | "filing.cabinet"
+                    | "cabinet.base"
+                    | "cabinet.wall"
+                    | "cabinet.tall"
+                    | "kitchen.island"
+                    | "oven"
+                    | "range"
+                    | "refrigerator"
+                    | "dishwasher"
+                    | "microwave"
+                    | "toilet"
+                    | "vanity"
+                    | "shower"
+                    | "washer"
+                    | "dryer"
+                    | "sink.laundry"
+                    | "panel.electrical"
+                    | "curtain"
+                    | "blind"
+            )
     }
     /// The value of a word for a parameter that is a choice.
     pub fn choice(&self, param: &str, word: &str) -> Option<f64> {
@@ -139,7 +178,7 @@ static CATALOGUE: &[Component] = &[
     c("bed.double", "Double bed", Category3d::Furniture, "bedroom", &[("w", 1.6), ("d", 2.05), ("h", 0.45)]),
     c("bed.single", "Single bed", Category3d::Furniture, "bedroom", &[("w", 0.95), ("d", 2.0), ("h", 0.45)]),
     c("nightstand", "Nightstand with lamp", Category3d::Furniture, "bedroom", &[("w", 0.45), ("d", 0.42), ("h", 0.5)]),
-    c("wardrobe", "Built-in wardrobe", Category3d::Furniture, "bedroom", &[("w", 2.4), ("d", 0.6), ("h", 2.4)]),
+    c("wardrobe", "Built-in wardrobe", Category3d::Furniture, "bedroom", &[("w", 2.4), ("d", 0.6), ("h", 2.4), ("doors", 0.0)]),
     c("dresser", "Dresser", Category3d::Furniture, "bedroom", &[("w", 1.5), ("d", 0.45), ("h", 0.75)]),
     c("crib", "Crib", Category3d::Furniture, "bedroom", &[("w", 0.7), ("d", 1.3), ("h", 0.9)]),
     // Living
@@ -163,6 +202,7 @@ static CATALOGUE: &[Component] = &[
     c("table.round", "Round dining table", Category3d::Furniture, "dining", &[("w", 1.2), ("d", 1.2), ("h", 0.75)]),
     c("set.dining", "Dining table with chairs", Category3d::Furniture, "dining", &[("w", 1.0), ("d", 2.2), ("h", 0.75), ("seats", 8.0)]),
     c("sideboard", "Sideboard", Category3d::Furniture, "dining", &[("w", 1.8), ("d", 0.45), ("h", 0.75)]),
+    c("cabinet.display", "Glass display cabinet", Category3d::Furniture, "living", &[("w", 1.0), ("d", 0.4), ("h", 1.9)]),
     // Study
     c("desk", "Desk", Category3d::Furniture, "study", &[("w", 1.4), ("d", 0.65), ("h", 0.75)]),
     c("chair.office", "Office chair", Category3d::Furniture, "study", &[("w", 0.62), ("d", 0.62), ("h", 0.95)]),
@@ -227,6 +267,7 @@ static CATALOGUE: &[Component] = &[
     // Decoration
     c("rug", "Rug", Category3d::Decoration, "decoration", &[("w", 2.0), ("d", 3.0), ("h", 0.015)]),
     c("curtain", "Curtains", Category3d::Decoration, "decoration", &[("w", 2.4), ("d", 0.12), ("h", 2.5)]),
+    c("blind", "Blind", Category3d::Decoration, "decoration", &[("w", 1.2), ("d", 0.07), ("h", 1.4), ("slats", 0.0)]),
     c("painting", "Framed picture", Category3d::Decoration, "decoration", &[("w", 0.7), ("d", 0.03), ("h", 0.9)]),
     c("vase", "Vase", Category3d::Decoration, "decoration", &[("w", 0.16), ("d", 0.16), ("h", 0.32)]),
     c("plant.indoor", "Potted plant", Category3d::Vegetation, "decoration", &[("w", 0.7), ("d", 0.7), ("h", 1.5)]),

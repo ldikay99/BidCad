@@ -96,7 +96,7 @@ fn shape_at(shape: &Shape3d, e: &Eval, depth: usize, budget: &mut usize) -> Res<
         Shape3d::Stair { .. } => stair::evaluate(shape, e),
         Shape3d::Railing { path, height, glass } => railing::evaluate(&points(path, k)?, size(*height, "height")?, *glass, e.tol),
         Shape3d::Run { path, size, corner } => run::evaluate(&points(path, k)?, *size * k, corner * k, e.fittings, e.tol),
-        Shape3d::Component { id, params } => built(id, params, k).map(assembled),
+        Shape3d::Component { id, params } => built(id, params, k).and_then(assembled),
         Shape3d::Text { .. } => letters::evaluate(shape, e),
         Shape3d::Building { rule } => front::evaluate(rule, e),
         Shape3d::Light { .. } | Shape3d::Camera { .. } | Shape3d::Tour { .. } => {
@@ -196,15 +196,20 @@ pub(crate) fn triangles(m: &MeshData3d, k: f64) -> Res<TriMesh> {
 }
 
 /// The parts of a component as one object.
-pub(crate) fn assembled(built: components::Built) -> Body {
-    let mut out = Body::default();
+pub(crate) fn assembled(built: components::Built) -> Res<Body> {
+    let mut out = Body { movers: built.movers, ..Body::default() };
+    let mut leaves: Vec<Body> = vec![Body::default(); built.pieces.len()];
     for p in built.parts {
         let mut part = Part::new(p.name, Finish::Named(p.material));
         part.crease = if (0.0..=std::f64::consts::PI).contains(&p.crease) { p.crease } else { CREASE };
-        let n = out.part(part);
-        out.add(p.mesh, n);
+        let to = p.piece.and_then(|i| leaves.get_mut(i)).unwrap_or(&mut out);
+        let n = to.part(part);
+        to.add(p.mesh, n);
     }
-    out
+    for (leaf, piece) in leaves.into_iter().zip(built.pieces) {
+        out.hang_at(leaf, piece.steps, piece.place)?;
+    }
+    Ok(out)
 }
 
 /// A component of the library with its lengths in metres.
@@ -223,7 +228,7 @@ pub fn alike(shape: &Shape3d, k: f64) -> Option<(Shape3d, Mat4)> {
     Some((Shape3d::Component { id: id.clone(), params }, by))
 }
 
-fn metres(params: &std::collections::BTreeMap<String, f64>, k: f64) -> std::collections::BTreeMap<String, f64> {
+pub(crate) fn metres(params: &std::collections::BTreeMap<String, f64>, k: f64) -> std::collections::BTreeMap<String, f64> {
     params.iter().map(|(n, v)| (n.clone(), if components::Component::is_length(n) { v * k } else { *v })).collect()
 }
 
