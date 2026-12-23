@@ -104,6 +104,10 @@
 - **R-49** · 2026-12-22 · **Rendering is fast for the resolution and quality the person chooses, with or without a graphics card.** (Clarifies R-46: beating Blender is not the requirement; being fast in both cases is.)
 - **R-50** · 2026-12-22 · **The plan and the 3D view can be shown side by side** (split screen), and one can enter and leave it. It must not fail.
 - **R-51** · 2026-12-22 · **Levels are done properly for buildings of several floors, so that an AI or the person can decide and correct them**, because the recognition may fail and failures are not wanted: in construction nothing can fail.
+- **R-52** · 2026-12-23 · **One makes the plans, the renders and one's own animations inside BidCad, and they are kept in the same project**: a cinematic camera with keyframes that are added and moved, animation curves for the camera and a player for them right there, and everything exports.
+- **R-53** · 2026-12-23 · **Every side panel and side bar can be closed or hidden and brought back.** A laptop has little room, and this must always be taken into account.
+- **R-54** · 2026-12-23 · **Moving in the 3D view and in walk mode is easy**, and one sees where the cameras are, those an AI placed and those a person placed or adjusts.
+- **R-55** · 2026-12-23 · **Agents work faster and consume less**, without getting in the way of anything.
 
 ## Derived operating rules (from the above, binding)
 
