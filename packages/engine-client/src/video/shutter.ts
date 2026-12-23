@@ -3,6 +3,8 @@ import { FILM_NUMBERS } from "./messages.ts";
 
 /** The place of the azimuth in the numbers of an image. */
 const AZIMUTH = 3;
+/** The place of the number that says whether a shot begins. */
+export const CUT = 13;
 
 /** Exposure (stops), sun (altitude and azimuth), whether a shot begins and whether a door moved, of image `i`. */
 export function lightAt(poses: Float64Array, i: number) {

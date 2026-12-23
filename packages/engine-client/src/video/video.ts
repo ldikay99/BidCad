@@ -23,7 +23,7 @@ import {
   type VideoRequest,
   type VideoSpent,
 } from "./messages.ts";
-import { lightAt } from "./shutter.ts";
+import { CUT, lightAt } from "./shutter.ts";
 
 export type VideoPicture = "view" | "realistic";
 export type VideoErrorCode =
@@ -367,8 +367,44 @@ class Tracer {
   }
 }
 
-/** Make one image of a realistic video to know how long all of them take. */
+/** A quick video is measured at so many places of its tour, with so many images one after the other. */
+const PLACES = 3;
+const RUN = 4;
+
+/** The cameras of a few images of a video: short runs of them, spread over all of it. */
+export function fewOf(poses: Float64Array, frames: number): Float64Array<ArrayBuffer> {
+  const run = Math.min(RUN, frames);
+  const places = Math.min(PLACES, Math.max(1, Math.floor(frames / run)));
+  const out = new Float64Array(places * run * FILM_NUMBERS);
+  for (let k = 0; k < places; k++) {
+    const first = Math.min(frames - run, Math.floor(((k + 0.5) * frames) / places));
+    const at = k * run * FILM_NUMBERS;
+    out.set(poses.subarray(first * FILM_NUMBERS, (first + run) * FILM_NUMBERS), at);
+    // Each run is a shot of its own.
+    out[at + CUT] = 1;
+  }
+  return out;
+}
+
+/**
+ * Make a few images of a video to know how long all of them take: of a realistic one a single one, of a quick
+ * one enough to tell what the first, which waits for the card to get ready, hides.
+ */
 export async function measureVideo(engine: RenderSource, o: VideoOptions): Promise<VideoCost> {
+  if (o.picture !== "realistic") {
+    const job = new Job(engine, { ...o, file: null, previewSize: 0 }, true);
+    const r = await job.result;
+    const { frames, seconds } = job.whole;
+    const rest = Math.max(0, r.spent.all - r.spent.ready);
+    const frameMs = rest / Math.max(1, r.frames - 1);
+    return {
+      frames,
+      seconds,
+      frameMs,
+      totalMs: Math.max(0, r.elapsedMs - rest) + frameMs * frames,
+      device: r.device,
+    };
+  }
   const p = await prepare(engine, o);
   const tracer = new Tracer(engine, o, p);
   const stop = () => tracer.close();
@@ -419,6 +455,10 @@ class Job implements VideoJob {
   #tracer: Tracer | null = null;
   #prepared: Prepared | null = null;
   #encoding: Encoding | null = null;
+  /** Only a few images of it are made. */
+  readonly #few: boolean;
+  /** All of the video, also when only a few images of it are made. */
+  whole = { frames: 0, seconds: 0 };
   #device = "";
   #done = 0;
   #bytes = 0;
@@ -433,9 +473,10 @@ class Job implements VideoJob {
   #startedAt: number | null = performance.now();
   readonly #abort = () => this.cancel();
 
-  constructor(engine: RenderSource, options: VideoOptions) {
+  constructor(engine: RenderSource, options: VideoOptions, few = false) {
     this.#engine = engine;
     this.#o = options;
+    this.#few = few;
     this.result = new Promise((resolve, reject) => {
       this.#resolve = resolve;
       this.#reject = reject;
@@ -515,6 +556,11 @@ class Job implements VideoJob {
     const o = this.#o;
     const p = await prepare(this.#engine, o);
     if (this.#over) return;
+    this.whole = { frames: p.file.frames, seconds: p.file.seconds };
+    if (this.#few) {
+      p.poses = fewOf(new Float64Array(p.poses), p.file.frames).buffer;
+      p.file = { ...p.file, frames: p.poses.byteLength / (8 * FILM_NUMBERS) };
+    }
     this.#prepared = p;
     this.#emit();
     const encoding = await chooseEncoding(

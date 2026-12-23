@@ -11,6 +11,8 @@ export const FILM_NUMBERS = 15;
  */
 export interface VideoParts {
   shadows?: boolean;
+  /** The patterns of materials, else their plain colours. */
+  patterns?: boolean;
   /** Darker corners and contacts. */
   contact?: boolean;
   /** Layers and movement of living materials. */

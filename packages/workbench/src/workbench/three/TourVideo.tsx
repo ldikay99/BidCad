@@ -1,4 +1,10 @@
-import type { VideoPicture, VideoQuality } from "@bidcad/engine-client";
+import {
+  stepOptions,
+  VIDEO_STEPS,
+  type VideoOptions,
+  type VideoQuality,
+  type VideoStep,
+} from "@bidcad/engine-client";
 import { Button, Field, IconButton, Select } from "@bidcad/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -20,11 +26,57 @@ import { shapeDetail, shapeName, TILES, tileValue } from "./shapeLabels.ts";
 import { TourVideoCard } from "./TourVideoCard.tsx";
 import type { Tour } from "./tourData.ts";
 import { type VideoFormat, videoFormat } from "./tourFormat.ts";
-import { FPS, type Fps, SHUTTERS, type Shutter, tourPrefsOf, videoSize } from "./tourPrefs.ts";
+import {
+  FPS,
+  type Fps,
+  SHUTTERS,
+  type Shutter,
+  timeOf,
+  tourPrefsOf,
+  usualResolution,
+  videoSize,
+  workOf,
+} from "./tourPrefs.ts";
 import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos.ts";
 
 /** Samples of each pixel of a realistic image. */
 const SAMPLES: Readonly<Record<Quality, number>> = { draft: 16, good: 64, best: 256 };
+
+/** The motion blur the quality has. */
+const USUAL = "usual";
+/** The person may go through the qualities: only the one they stay with is tried, ms. */
+const SETTLED = 600;
+
+/** Make a few images of the chosen step, once, to know how long a video takes here; true while it does. */
+function useMeasured(tour: Tour, step: VideoStep, ready: boolean, options: () => VideoOptions): boolean {
+  const session = useEngineSession();
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(options);
+  latest.current = options;
+  // A realistic image may take minutes: it is made when the person asks for the video.
+  const wanted = ready && tour.seconds > 0 && step !== "realistic";
+  useEffect(() => {
+    const videos = tourVideosOf(session);
+    if (!wanted || videos.isMeasured(tour.handle, step)) return;
+    const abort = new AbortController();
+    const wait = setTimeout(() => {
+      setBusy(true);
+      videos
+        .estimate(latest.current(), step, abort.signal)
+        // Without a time the choices are as good.
+        .catch(() => undefined)
+        .finally(() => {
+          if (!abort.signal.aborted) setBusy(false);
+        });
+    }, SETTLED);
+    return () => {
+      clearTimeout(wait);
+      abort.abort();
+      setBusy(false);
+    };
+  }, [session, wanted, tour.handle, step]);
+  return busy;
+}
 
 /** The videos made so far, the newest first, and under them the choices of one of `tour`. */
 export function TourVideo({ tour }: { tour: Tour | null }) {
@@ -58,7 +110,8 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
   );
   const s = useStore(prefs);
   const root = useRef<HTMLElement>(null);
-  const { size, resolution, fits } = videoSize(s, custom, view);
+  const wanted = s.resolution ?? usualResolution(s.step);
+  const { size, resolution, fits } = videoSize({ ...s, resolution: wanted }, custom, view);
   const frames = Math.max(1, Math.round(tour.seconds * s.fps));
   const [format, setFormat] = useState<VideoFormat | null>(null);
   const { width, height } = size;
@@ -86,6 +139,24 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     good: t("Good"),
     best: t("Best"),
   };
+  const steps: Record<VideoStep, string> = {
+    draft: t("Draft"),
+    fast: t("Fast"),
+    high: t("High"),
+    realistic: t("Realistic"),
+  };
+  const about: Record<VideoStep, string> = {
+    draft: t(
+      "To see the way of the camera, in the style of the 3D view. Without patterns of materials, shadows, reflections, soft light and blur.",
+    ),
+    fast: t(
+      "Colours, materials and shadows, in the style of the 3D view. Without dark corners, glow, motion blur, real reflections and light from walls.",
+    ),
+    high: t("All that the 3D view can show, in its style. Without real reflections and light from walls."),
+    realistic: t(
+      "Every image is rendered with real light. Slow: one is made first to know how long all take.",
+    ),
+  };
   const details: Record<Quality, string> = { draft: t("Draft"), good: t("Good"), best: t("Best") };
   const devices: Record<MakeWith, string> = {
     auto: t("Automatic"),
@@ -104,69 +175,52 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     return r.startsWith("d") ? t("{n} dpi ({w} × {h})", values) : t("{n}p ({w} × {h})", values);
   };
   const number = new Intl.NumberFormat(locale);
+  const usual = stepOptions(s.step);
+  const options = () => ({
+    tour: tour.handle,
+    ...size,
+    fps: s.fps,
+    quality: s.quality,
+    ...usual,
+    motionBlur: s.shutter ?? usual.motionBlur,
+    samples: SAMPLES[s.detail],
+    device: s.device,
+    ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
+  });
+  const measuring = useMeasured(tour, s.step, format?.container != null && !working, options);
+  const time = timeOf(s.pace, s.step, frames, workOf(s.step, size, SAMPLES[s.detail]));
   const start = async () => {
     if (format?.container == null) return;
-    const options = {
-      tour: tour.handle,
-      ...size,
-      fps: s.fps,
-      quality: s.quality,
-      picture: s.picture,
-      samples: SAMPLES[s.detail],
-      motionBlur: s.shutter,
-      device: s.device,
-      ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
-    };
     // A realistic one asks for the file once the person knows how long it takes.
-    if (s.picture === "realistic") {
-      videos.add(tour.name, options);
+    if (s.step === "realistic") {
+      videos.add(tour.name, options(), s.step);
       return;
     }
     const to = await chooseVideoFile(session, tour.name, format.container, t("Video"));
-    if (to !== "cancelled") videos.add(tour.name, { ...options, file: to.file });
+    if (to !== "cancelled") videos.add(tour.name, { ...options(), file: to.file }, s.step);
   };
 
   return (
     <section ref={root} aria-label={t("Video of the tour")} className="flex flex-col gap-2">
-      <Field label={t("Picture")}>
+      <Field label={t("Quality")}>
         <Select
-          aria-label={t("Picture")}
-          value={s.picture}
-          onValueChange={(v) => prefs.setState({ picture: v as VideoPicture })}
-          options={[
-            { value: "view", label: t("3D view") },
-            { value: "realistic", label: t("Realistic") },
-          ]}
+          aria-label={t("Quality")}
+          value={s.step}
+          onValueChange={(v) => prefs.setState({ step: v as VideoStep })}
+          options={VIDEO_STEPS.map((step) => {
+            const at = videoSize({ ...s, resolution: s.resolution ?? usualResolution(step) }, custom, view);
+            const ms = timeOf(s.pace, step, frames, workOf(step, at.size, SAMPLES[s.detail]));
+            const label = steps[step];
+            return {
+              value: step,
+              label:
+                ms === null ? label : t("{name}, about {time}", { name: label, time: longTime(ms, locale) }),
+            };
+          })}
           className="w-full"
         />
       </Field>
-      <p className="text-xs text-text-dim">
-        {s.picture === "view"
-          ? t("What the 3D view shows, in its present style. Fast.")
-          : t("Every image is rendered with real light. Slow: one is made first to know how long all take.")}
-      </p>
-      {s.picture === "realistic" ? (
-        <>
-          <Field label={t("Realistic quality")}>
-            <Select
-              aria-label={t("Realistic quality")}
-              value={s.detail}
-              onValueChange={(v) => prefs.setState({ detail: v as Quality })}
-              options={(Object.keys(SAMPLES) as Quality[]).map((q) => ({ value: q, label: details[q] }))}
-              className="w-full"
-            />
-          </Field>
-          <Field label={t("Make with")}>
-            <Select
-              aria-label={t("Make with")}
-              value={s.device}
-              onValueChange={(v) => prefs.setState({ device: v as MakeWith })}
-              options={MAKE_WITH.map((value) => ({ value, label: devices[value] }))}
-              className="w-full"
-            />
-          </Field>
-        </>
-      ) : null}
+      <p className="text-xs text-text-dim">{about[s.step]}</p>
       <Field label={t("Shape")}>
         <div className="flex items-center gap-1">
           <Select
@@ -215,26 +269,60 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
           className="w-full"
         />
       </Field>
-      {s.picture === "view" ? (
-        <Field label={t("Motion blur")}>
-          <Select
-            aria-label={t("Motion blur")}
-            value={String(s.shutter)}
-            onValueChange={(v) => prefs.setState({ shutter: Number(v) as Shutter })}
-            options={SHUTTERS.map((v) => ({ value: String(v), label: shutters[v] }))}
-            className="w-full"
-          />
-        </Field>
-      ) : null}
-      <Field label={t("File quality")}>
-        <Select
-          aria-label={t("File quality")}
-          value={s.quality}
-          onValueChange={(v) => prefs.setState({ quality: v as VideoQuality })}
-          options={(Object.keys(qualities) as VideoQuality[]).map((q) => ({ value: q, label: qualities[q] }))}
-          className="w-full"
-        />
-      </Field>
+      <details className="rounded-bc border border-panel-border px-2 py-1">
+        <summary className="cursor-default font-semibold">{t("More")}</summary>
+        <div className="flex flex-col gap-2 py-2">
+          {s.step === "realistic" ? (
+            <>
+              <Field label={t("Realistic quality")}>
+                <Select
+                  aria-label={t("Realistic quality")}
+                  value={s.detail}
+                  onValueChange={(v) => prefs.setState({ detail: v as Quality })}
+                  options={(Object.keys(SAMPLES) as Quality[]).map((q) => ({ value: q, label: details[q] }))}
+                  className="w-full"
+                />
+              </Field>
+              <Field label={t("Make with")}>
+                <Select
+                  aria-label={t("Make with")}
+                  value={s.device}
+                  onValueChange={(v) => prefs.setState({ device: v as MakeWith })}
+                  options={MAKE_WITH.map((value) => ({ value, label: devices[value] }))}
+                  className="w-full"
+                />
+              </Field>
+            </>
+          ) : (
+            <Field label={t("Motion blur")}>
+              <Select
+                aria-label={t("Motion blur")}
+                value={s.shutter === null ? USUAL : String(s.shutter)}
+                onValueChange={(v) =>
+                  prefs.setState({ shutter: v === USUAL ? null : (Number(v) as Shutter) })
+                }
+                options={[
+                  { value: USUAL, label: t("As the quality has it") },
+                  ...SHUTTERS.map((v) => ({ value: String(v), label: shutters[v] })),
+                ]}
+                className="w-full"
+              />
+            </Field>
+          )}
+          <Field label={t("File quality")}>
+            <Select
+              aria-label={t("File quality")}
+              value={s.quality}
+              onValueChange={(v) => prefs.setState({ quality: v as VideoQuality })}
+              options={(Object.keys(qualities) as VideoQuality[]).map((q) => ({
+                value: q,
+                label: qualities[q],
+              }))}
+              className="w-full"
+            />
+          </Field>
+        </div>
+      </details>
       <p role="status" className="text-xs text-text-dim" data-testid="video-summary">
         {t("{w} × {h} pixels, {n} images", { w: width, h: height, n: number.format(frames) })}
         {format?.container
@@ -243,11 +331,8 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
               size: fileSizeText((format.bitrate / 8) * tour.seconds, locale),
             })}`
           : null}
-        {s.picture === "view" && s.pace !== null
-          ? `. ${t("About {time} to make", {
-              time: longTime((s.pace * frames * width * height) / 1e6, locale),
-            })}`
-          : null}
+        {time === null ? null : `. ${t("About {time} to make", { time: longTime(time, locale) })}`}
+        {measuring ? `. ${t("Making a few images to know how long it takes…")}` : null}
       </p>
       {!fits || format?.container === null ? (
         <p role="alert" className="text-xs text-danger">

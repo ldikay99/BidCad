@@ -8,11 +8,12 @@ import {
   type VideoOptions,
   type VideoProgress,
   type VideoResult,
+  type VideoStep,
 } from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
-import { tourPrefsOf } from "./tourPrefs.ts";
+import { tourPrefsOf, workOf } from "./tourPrefs.ts";
 
 /*
  * Videos being made. They live beside the session, not in the palette: closing it lets them go on. One is made at
@@ -24,6 +25,7 @@ export interface TourVideo {
   /** The tour's name. */
   name: string;
   options: VideoOptions;
+  step: VideoStep;
   status: "measuring" | "asking" | "running" | "done" | "failed" | "cancelled";
   cost: VideoCost | null;
   progress: VideoProgress | null;
@@ -37,7 +39,11 @@ export interface TourVideo {
 
 export interface TourVideos {
   store: StoreApi<{ videos: readonly TourVideo[] }>;
-  add(name: string, options: VideoOptions): void;
+  add(name: string, options: VideoOptions, step: VideoStep): void;
+  /** Whether what a step takes for this tour was measured in this session. */
+  isMeasured(tour: string, step: VideoStep): boolean;
+  /** Make a few images of a video that may come, to know what its step takes here. */
+  estimate(options: VideoOptions, step: VideoStep, signal: AbortSignal): Promise<void>;
   /** The person agreed to the time a realistic video takes. */
   start(id: number, file: FileSystemFileHandle | null): void;
   pause(id: number): void;
@@ -65,6 +71,13 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
   const jobs = new Map<number, VideoJob>();
   const measures = new Map<number, AbortController>();
   let serial = 0;
+  const measured = new Set<string>();
+  const learn = (step: VideoStep, frameMs: number, o: VideoOptions) => {
+    measured.add(`${o.tour} ${step}`);
+    if (!(frameMs > 0)) return;
+    const each = frameMs / workOf(step, o, o.samples ?? 1);
+    tourPrefsOf(session).setState((s) => ({ pace: { ...s.pace, [step]: each } }));
+  };
   const find = (id: number) => store.getState().videos.find((v) => v.id === id);
   const patch = (id: number, change: Partial<TourVideo>) =>
     store.setState((s) => ({ videos: s.videos.map((v) => (v.id === id ? { ...v, ...change } : v)) }));
@@ -108,10 +121,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       (r) => {
         end();
         find(id)?.preview?.close();
-        if (v.options.picture !== "realistic" && r.frames > 0) {
-          const pace = r.elapsedMs / (r.frames * ((r.width * r.height) / 1e6));
-          tourPrefsOf(session).setState({ pace });
-        }
+        if (r.frames > 0) learn(v.step, r.elapsedMs / r.frames, v.options);
         patch(id, {
           status: "done",
           preview: null,
@@ -128,7 +138,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
 
   return {
     store,
-    add(name, options) {
+    add(name, options, step) {
       const id = ++serial;
       const engine = session.engine;
       if (engine === null) return;
@@ -139,6 +149,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
         id,
         name,
         options,
+        step,
         status: realistic ? "measuring" : "running",
         cost: null,
         progress: null,
@@ -159,10 +170,20 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       makers
         .measure(engine, { ...video.options, signal: abort.signal })
         .then(
-          (cost) => patch(id, { status: "asking", cost }),
+          (cost) => {
+            learn(step, cost.frameMs, options);
+            patch(id, { status: "asking", cost });
+          },
           (e: unknown) => failed(id, e),
         )
         .finally(() => measures.delete(id));
+    },
+    isMeasured: (tour, step) => measured.has(`${tour} ${step}`),
+    async estimate(options, step, signal) {
+      const engine = session.engine;
+      if (engine === null) return;
+      const cost = await makers.measure(engine, { ...options, signal });
+      if (!signal.aborted) learn(step, cost.totalMs / cost.frames, options);
     },
     start,
     pause: (id) => jobs.get(id)?.pause(),

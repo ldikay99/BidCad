@@ -1,6 +1,6 @@
 /* What the person chose for the videos of tours, remembered on this computer. */
 
-import type { VideoPicture, VideoQuality } from "@bidcad/engine-client";
+import { VIDEO_STEPS, type VideoQuality, type VideoStep } from "@bidcad/engine-client";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
@@ -28,20 +28,24 @@ export type Shutter = (typeof SHUTTERS)[number];
 /** The largest side browsers encode. */
 export const MAX_VIDEO_SIDE = 8192;
 
+export type Pace = Partial<Record<VideoStep, number>>;
+
 interface Remembered {
-  picture: VideoPicture;
+  /** How much the images have: the steps of `model3d.tour.video`. */
+  step: VideoStep;
   shape: ShapeId;
   turned: boolean;
-  resolution: Resolution;
+  /** `null`: the usual one of the step. */
+  resolution: Resolution | null;
   fps: Fps;
   quality: VideoQuality;
   /** Of realistic images. */
   detail: Quality;
   device: MakeWith;
-  /** How much of the time of an image the shutter is open. */
-  shutter: Shutter;
-  /** What the last video of the 3D view took here: milliseconds for a million pixels of one image. */
-  pace: number | null;
+  /** How much of the time of an image the shutter is open; `null`: as the step has it. */
+  shutter: Shutter | null;
+  /** What images of each step took here: milliseconds for each of their `workOf`. */
+  pace: Pace;
 }
 
 export interface TourPrefs extends Remembered {
@@ -51,16 +55,16 @@ export interface TourPrefs extends Remembered {
 
 /** The defaults of a video: 1920 by 1080, 30 images a second. */
 export const TOUR_DEFAULTS: Remembered = {
-  picture: "view",
+  step: "fast",
   shape: "wide",
   turned: false,
-  resolution: "s1080",
+  resolution: null,
   fps: 30,
   quality: "good",
   detail: "draft",
   device: "auto",
-  shutter: 0.5,
-  pace: null,
+  shutter: null,
+  pace: {},
 };
 
 export function sanitizeTour(persisted: unknown): Partial<Remembered> {
@@ -71,7 +75,9 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
     const found = all.find((v) => v === data[key]);
     if (found !== undefined) out[key] = found;
   };
-  pick("picture", ["view", "realistic"]);
+  pick("step", VIDEO_STEPS);
+  // What earlier versions kept.
+  if (out.step === undefined && data.picture === "realistic") out.step = "realistic";
   pick("shape", SHAPE_IDS);
   pick("turned", [true, false]);
   pick("resolution", RESOLUTIONS);
@@ -80,8 +86,31 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("detail", ["draft", "good", "best"]);
   pick("device", MAKE_WITH);
   pick("shutter", SHUTTERS);
-  if (typeof data.pace === "number" && data.pace > 0 && Number.isFinite(data.pace)) out.pace = data.pace;
+  if (typeof data.pace === "object" && data.pace !== null) {
+    const known = data.pace as Record<string, unknown>;
+    out.pace = {};
+    for (const step of VIDEO_STEPS) {
+      const v = known[step];
+      if (typeof v === "number" && v > 0 && Number.isFinite(v)) out.pace[step] = v;
+    }
+  }
   return out;
+}
+
+/** What a video has when nobody chooses: to see the way of the camera less is enough. */
+export function usualResolution(step: VideoStep): Resolution {
+  return step === "draft" ? "s720" : "s1080";
+}
+
+/** The work in an image of `size`: millions of pixels, of a realistic one with its samples. */
+export function workOf(step: VideoStep, size: Size, samples: number): number {
+  return ((size.width * size.height) / 1e6) * (step === "realistic" ? Math.max(1, samples) : 1);
+}
+
+/** How long `frames` images take on this computer, ms; `null` when none of their step was made here. */
+export function timeOf(pace: Pace, step: VideoStep, frames: number, work: number): number | null {
+  const each = pace[step];
+  return each === undefined ? null : each * frames * work;
 }
 
 /**
@@ -89,7 +118,7 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
  * `custom` and `view` come from the picture choices.
  */
 export function videoSize(
-  s: Pick<Remembered, "shape" | "turned" | "resolution">,
+  s: Pick<Remembered, "shape" | "turned"> & { resolution: Resolution },
   custom: Size,
   view: Size | null,
 ): { size: Size; resolution: Resolution; fits: boolean } {

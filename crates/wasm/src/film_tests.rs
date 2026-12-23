@@ -121,3 +121,13 @@ fn film_leaves_out_what_is_not_wanted_and_follows_the_shutter() {
     f.place(&q, 0.0).unwrap();
     assert!(f.view.film().is_none());
 }
+
+#[test]
+fn film_without_patterns_waits_for_none() {
+    let mut l = look();
+    l.parts = serde_json::from_value(serde_json::json!({ "patterns": false, "shadows": false })).unwrap();
+    assert!(l.parts.living && !l.parts.patterns);
+    let mut f = Filming::new(&scene(), &l, 100, 100).unwrap();
+    f.place(&camera([1.0, -5.0, 1.6, 0.0, 0.1, 4.0, 1.0]), 0.0).unwrap();
+    assert!(f.prepare());
+}

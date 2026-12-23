@@ -54,7 +54,9 @@ test("a tour is made, played, scrubbed and exported as a video", async ({ page }
   await tours.getByRole("button", { name: "Pause" }).click();
   await moment.focus();
   await page.keyboard.press("Home");
-  await expect.poll(async () => Number(await moment.getAttribute("aria-valuenow"))).toBe(0);
+  await expect
+    .poll(async () => Number(await moment.getAttribute("aria-valuenow")), { timeout: 20_000 })
+    .toBe(0);
 
   // It goes on while the plan opens beside it.
   const now = async () => Number(await moment.getAttribute("aria-valuenow"));
@@ -81,6 +83,8 @@ test("a tour is made, played, scrubbed and exported as a video", async ({ page }
   await tours.getByRole("combobox", { name: "Images a second" }).click();
   await page.getByRole("option", { name: "24" }).click();
   await expect(tours.getByTestId("video-summary")).toContainText("1280 × 720 pixels, 48 images");
+  // A few images are really made to say how long it takes on this computer.
+  await expect(tours.getByTestId("video-summary")).toContainText(/About .+ to make/, { timeout: 120_000 });
   const start = tours.getByRole("button", { name: "Export the video" });
   await expect(start).toBeEnabled({ timeout: 20_000 });
   await start.click();

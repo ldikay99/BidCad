@@ -1,11 +1,13 @@
 // The parts of a video that need no browser: containers, sinks, codecs and cameras.
 import { describe, expect, it } from "vitest";
 import { bitrate, candidates, chooseEncoding, evenSize } from "../src/video/codecs.ts";
+import { FILM_NUMBERS } from "../src/video/messages.ts";
 import { Mp4Muxer } from "../src/video/mp4.ts";
 import { colorOf, type Muxer } from "../src/video/muxer.ts";
 import { lightAt, shutterAt } from "../src/video/shutter.ts";
 import { FileSink, MemorySink, type Sink } from "../src/video/sink.ts";
-import { poseAt } from "../src/video/video.ts";
+import { stepOptions, VIDEO_STEPS } from "../src/video/steps.ts";
+import { fewOf, poseAt } from "../src/video/video.ts";
 import { vint, WebmMuxer } from "../src/video/webm.ts";
 
 const about = { bytes: Uint8Array.of(1, 100, 0, 40, 255, 225, 0, 0), color: colorOf(null) };
@@ -351,5 +353,38 @@ describe("cameras of images", () => {
       null,
       null,
     ]);
+  });
+});
+
+describe("what a video takes", () => {
+  const film = (images: number) => {
+    const poses = new Float64Array(images * FILM_NUMBERS);
+    for (let i = 0; i < images; i++) poses[i * FILM_NUMBERS] = i;
+    return poses;
+  };
+  const taken = (few: Float64Array) =>
+    Array.from({ length: few.length / FILM_NUMBERS }, (_, i) => [
+      few[i * FILM_NUMBERS],
+      Number(lightAt(few, i).cut),
+    ]);
+
+  it("is told by short runs of images from all of it, each a shot of its own", () => {
+    const few = taken(fewOf(film(300), 300));
+    expect(few.map(([x]) => x)).toEqual([50, 51, 52, 53, 150, 151, 152, 153, 250, 251, 252, 253]);
+    expect(few.map(([, cut]) => cut)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  });
+
+  it("is told by all the images there are when they are few", () => {
+    for (const n of [1, 2, 3, 4, 5, 9]) {
+      const seen = taken(fewOf(film(n), n)).map(([x]) => x ?? -1);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((x) => x >= 0 && x < n)).toBe(true);
+    }
+  });
+
+  it("grows with each step: every one leaves out less than the one before", () => {
+    const left = VIDEO_STEPS.map((s) => Object.values(stepOptions(s).parts ?? {}).filter((v) => v === false));
+    expect(left.map((l) => l.length)).toEqual([6, 2, 0, 0]);
+    expect(VIDEO_STEPS.map((s) => stepOptions(s).motionBlur > 0)).toEqual([false, false, true, true]);
   });
 });

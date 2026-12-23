@@ -29,7 +29,8 @@ const videos = vi.hoisted(
       fail: (message: string) => void;
     }[],
 );
-const cost = vi.hoisted(() => ({ asked: 0, answer: null as VideoCost | null }));
+/** What was measured, and what the test answers. */
+const cost = vi.hoisted(() => ({ asked: [] as VideoOptions[], answer: null as VideoCost | null }));
 
 vi.mock("@bidcad/engine-client", async (original) => ({
   ...(await original<typeof import("@bidcad/engine-client")>()),
@@ -38,8 +39,9 @@ vi.mock("@bidcad/engine-client", async (original) => ({
     hardware: true,
     config: { codec: "avc1.640028", bitrate: 8_000_000, width: 1920, height: 1080 },
   }),
-  measureVideo: async () => {
-    cost.asked++;
+  measureVideo: async (_engine: unknown, options: VideoOptions) => {
+    cost.asked.push(options);
+    if (cost.answer === null) throw new Error("not now");
     return cost.answer;
   },
   renderVideo: (_engine: unknown, options: VideoOptions): VideoJob => {
@@ -150,7 +152,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   videos.length = 0;
-  cost.asked = 0;
+  cost.asked.length = 0;
+  cost.answer = null;
   resetStorage();
   localStorage.removeItem("bidcad:tour-video");
   await page.viewport(1440, 900);
@@ -341,7 +344,8 @@ describe("videos of a tour", () => {
       height: 1080,
       fps: 30,
       picture: "view",
-      motionBlur: 0.5,
+      parts: { contact: false, glow: false },
+      motionBlur: 0,
     });
     act(() => videos[0]?.progress({ state: "rendering", done: 120, remainingMs: 65_000 }));
     await within(dialog).findByText(/Image 120 of 300/);
@@ -374,18 +378,49 @@ describe("videos of a tour", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says what each quality leaves out and how long it takes here, from images really made", async () => {
+    // Four images a second: 300 take 75 seconds.
+    cost.answer = { frames: 300, seconds: 10, frameMs: 250, totalMs: 75_000, device: "Card" };
+    const { dialog } = await open();
+    await userEvent.click(await button("Make a video"));
+    const summary = await screen.findByTestId("video-summary");
+    await waitFor(() => expect(summary.textContent).toContain("About 75 sec to make"), { timeout: 5000 });
+    expect(cost.asked).toHaveLength(1);
+    expect(cost.asked[0]).toMatchObject({ tour: "A1", width: 1920, picture: "view", motionBlur: 0 });
+    expect(within(dialog).getByText(/Without dark corners, glow, motion blur/)).toBeDefined();
+    // A draft is smaller; what the other takes stays in the list.
+    const quality = await screen.findByRole("combobox", { name: "Quality" });
+    await userEvent.click(quality);
+    await screen.findByRole("option", { name: "Fast, about 75 sec" });
+    await userEvent.click(await screen.findByRole("option", { name: "Draft" }));
+    await within(dialog).findByText(/Without patterns of materials, shadows/);
+    await waitFor(() => expect(summary.textContent).toContain("1280 × 720 pixels, 300 images"));
+    await waitFor(() => expect(cost.asked).toHaveLength(2), { timeout: 5000 });
+    expect(cost.asked[1]).toMatchObject({ width: 1280, parts: { shadows: false, patterns: false } });
+    // The fine choices are out of the way until they are asked for.
+    const fine = await screen.findByRole("combobox", { name: "File quality", hidden: true });
+    expect(fine.checkVisibility()).toBe(false);
+    await userEvent.click(within(dialog).getByText("More"));
+    await waitFor(() => expect(fine.checkVisibility()).toBe(true));
+    // Known once, a step is not measured again.
+    await userEvent.click(quality);
+    await userEvent.click(await screen.findByRole("option", { name: /^Fast/ }));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(cost.asked).toHaveLength(2);
+  });
+
   it("says how long a realistic one takes before it begins", async () => {
     cost.answer = { frames: 300, seconds: 10, frameMs: 2000, totalMs: 600_000, device: "Card" };
     await open();
     vi.stubGlobal("showSaveFilePicker", undefined);
     await userEvent.click(await button("Make a video"));
-    await userEvent.click(await screen.findByRole("combobox", { name: "Picture" }));
-    await userEvent.click(await screen.findByRole("option", { name: "Realistic" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Quality" }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Realistic/ }));
     const start = await button("Export the video");
     await waitFor(() => expect(start).toHaveProperty("disabled", false));
     await userEvent.click(start);
     await screen.findByText(/It will take about .*300 images, 2 s each/);
-    expect(cost.asked).toBe(1);
+    expect(cost.asked.filter((o) => o.picture === "realistic")).toHaveLength(1);
     expect(videos).toHaveLength(0);
     await userEvent.click(await button("Start"));
     await waitFor(() => expect(videos).toHaveLength(1));

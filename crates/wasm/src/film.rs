@@ -38,6 +38,8 @@ pub struct Look {
 #[serde(default, rename_all = "camelCase")]
 pub struct Parts {
     pub shadows: bool,
+    /// The patterns of materials, else their plain colours.
+    pub patterns: bool,
     /// Darker corners and contacts.
     pub contact: bool,
     /// Layers and movement of living materials.
@@ -52,7 +54,7 @@ pub struct Parts {
 
 impl Default for Parts {
     fn default() -> Self {
-        Parts { shadows: true, contact: true, living: true, glow: true, lens: true, pictures: 1 }
+        Parts { shadows: true, patterns: true, contact: true, living: true, glow: true, lens: true, pictures: 1 }
     }
 }
 
@@ -182,6 +184,9 @@ impl Filming {
 
     /// Make the images of the materials in view for a while. True when none is missing.
     pub fn prepare(&mut self) -> bool {
+        if !self.parts.patterns {
+            return true;
+        }
         self.making.make_images(&mut self.view, SLICE_MS);
         !self.making.wants_images()
     }
