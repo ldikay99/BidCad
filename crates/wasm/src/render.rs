@@ -17,6 +17,7 @@ use bidcad_engine::geom::Vec2;
 use bidcad_engine::snap::SnapHit;
 use bidcad_engine::{Drag, Session};
 use bidcad_protocol::CanvasTheme;
+use bidcad_render_gpu::marks::Marks;
 use bidcad_render_gpu::view3d::{Stats3d, View3d};
 use bidcad_render_gpu::{CursorOverlay, Theme};
 
@@ -64,6 +65,8 @@ pub trait Renderer {
     fn scene_changed(&mut self, session: &Session);
     /// The cursor overlay changed (a pointer move).
     fn overlay(&mut self, session: &Session, overlay: &Overlay);
+    /// Cameras and their ways over the plan, drawing units.
+    fn marks(&mut self, _marks: &Marks) {}
     /// Overlay colours from the UI's design tokens.
     fn set_theme(&mut self, theme: &CanvasTheme);
     /// Whether the next animation frame should call [`Renderer::frame`].
@@ -224,6 +227,7 @@ pub struct NoopRenderer {
     pub composed: u32,
     due: bool,
     pub last_hover: Option<Handle>,
+    pub marks: Marks,
 }
 
 impl Renderer for NoopRenderer {
@@ -276,6 +280,12 @@ impl Renderer for NoopRenderer {
         self.last_hover = overlay.hover;
         self.stale = true;
     }
+    fn marks(&mut self, marks: &Marks) {
+        if self.marks != *marks {
+            self.marks = marks.clone();
+            self.stale = true;
+        }
+    }
     fn set_theme(&mut self, theme: &CanvasTheme) {
         self.theme = Some(theme.clone());
     }
@@ -292,6 +302,7 @@ mod gpu {
     use bidcad_engine::Session;
     use bidcad_protocol::{CanvasTheme, GpuState, GpuStatus};
     use bidcad_render_gpu::canvas2d::Canvas2d;
+    use bidcad_render_gpu::marks::Marks;
     use bidcad_render_gpu::recovery::{Plan, Recovery};
     use bidcad_render_gpu::view3d::{Stats3d, View3d};
     use bidcad_render_gpu::{BackendChoice, Canvas, Gpu, GpuInfo, Part, Presented, RenderError, Scene};
@@ -683,6 +694,10 @@ mod gpu {
 
         fn overlay(&mut self, session: &Session, overlay: &Overlay) {
             self.scene.set_overlay(overlay.to_cursor(session));
+        }
+
+        fn marks(&mut self, marks: &Marks) {
+            self.scene.set_marks(marks);
         }
 
         fn set_theme(&mut self, theme: &CanvasTheme) {

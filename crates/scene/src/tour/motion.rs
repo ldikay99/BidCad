@@ -393,7 +393,10 @@ impl Motion {
     /// at a cut, and at the end of a stretch that is held.
     pub fn stretch(&self, i: usize) -> Option<(f64, f64)> {
         self.between.get(i).filter(|b| !matches!(b.way, Way::Cut | Way::Hold))?;
-        Some((self.knots.get(i)?.leave, self.knots.get(i + 1)?.arrive))
+        let (from, to) = (self.knots.get(i)?.leave, self.knots.get(i + 1)?);
+        // At the very moment of a cut the camera is already in the next shot.
+        let gone = to.leave <= to.arrive && self.between.get(i + 1).is_some_and(|b| matches!(b.way, Way::Cut));
+        Some((from, if gone { (to.arrive - 1e-7).max(from) } else { to.arrive }))
     }
 
     /// When the camera comes to each stop.

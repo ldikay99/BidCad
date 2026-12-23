@@ -2,7 +2,7 @@
 // of its own, so the view of the page stays free), or takes the images the page sends, and encodes them.
 import init, { Film } from "#wasm";
 import { EncoderFailed, FileFailed, MAX_WAITING, VideoFile } from "./encode.ts";
-import type { FilmScene, VideoReply, VideoRequest } from "./messages.ts";
+import { FILM_NUMBERS, type FilmScene, type VideoReply, type VideoRequest } from "./messages.ts";
 import { FileSink, type FileStream, MemorySink } from "./sink.ts";
 
 interface Scope {
@@ -15,8 +15,6 @@ const post = (m: VideoReply, transfer: Transferable[] = []) => scope.postMessage
 class Cancelled extends Error {}
 class GpuFailed extends Error {}
 
-/** Numbers of an image in `FilmScene.poses`. */
-const NUMBERS = 7;
 /** A frame that is still not complete after so many tries is taken as it is. */
 const MAX_TRIES = 4000;
 
@@ -73,7 +71,7 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
   post({ type: "open", drawn: stage.drawnWith });
   for (let i = 0; i < m.frames; i++) {
     await check();
-    const pose = poses.subarray(i * NUMBERS, (i + 1) * NUMBERS);
+    const pose = poses.subarray(i * FILM_NUMBERS, (i + 1) * FILM_NUMBERS);
     stage.place(pose, i === 0 ? 0 : 1 / m.fps);
     for (let tries = 0; ; tries++) {
       let complete: boolean;

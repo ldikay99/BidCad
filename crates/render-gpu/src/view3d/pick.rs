@@ -211,7 +211,7 @@ impl Placement {
         Vec3::new(self.inv[0].dot(v), self.inv[1].dot(v), self.inv[2].dot(v))
     }
     /// A ray in local coordinates; its parameter stays the distance in the scene.
-    fn ray(&self, r: &Ray) -> (Vec3, Vec3) {
+    pub(super) fn ray(&self, r: &Ray) -> (Vec3, Vec3) {
         let t = Vec3::new(self.m.m[0][3], self.m.m[1][3], self.m.m[2][3]);
         (self.local(r.origin - t), self.local(r.dir))
     }

@@ -332,7 +332,10 @@ impl<R: Renderer> Facade<R> {
             None if self.session.prompting() || (self.view3d.tool == p::Tool3d::Select && !self.view3d.walking) => {
                 (self.view3d.input.window, self.view3d.input.pulled) = (Some(px), false);
             }
-            None if !shift => self.session.set_selection(Vec::new()),
+            None if !shift => {
+                self.session.set_selection(Vec::new());
+                self.no_keys();
+            }
             None => {}
         }
     }
@@ -365,6 +368,17 @@ impl<R: Renderer> Facade<R> {
         self.view3d.sync(&mut self.session, None);
         let touch = e.pointer == Some(p::PointerType::Touch);
         (self.session.ctrl_down, self.session.touch_pointer) = (e.modifiers.ctrl, touch);
+        if self.view3d.input.drag.is_none() && self.view3d.input.touches.is_empty() {
+            let held = self.view3d.cams.held();
+            if self.pointer_on_cameras(e, true) {
+                return Ok(());
+            }
+            if held && e.kind == p::PointerKind::Up {
+                // A click on the way that is for what is behind it.
+                self.click_or_go(px, e.modifiers.shift, e.time);
+                return Ok(());
+            }
+        }
         if touch {
             return self.finger(e, px);
         }

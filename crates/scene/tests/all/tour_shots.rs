@@ -28,6 +28,9 @@ fn a_cut_takes_no_time_and_no_speed_goes_over_it() {
     let m = Motion::new(&list, false).unwrap();
     assert_eq!(m.arrivals(), [0.0, 2.0, 2.0, 4.0, 6.0]);
     assert_eq!((m.duration(), m.frames(30.0), m.jumps()), (6.0, 180, vec![2.0]));
+    // The end of a shot is looked at in that shot.
+    let (_, end) = m.stretch(0).unwrap();
+    assert!((m.at(end).eye - list[1].position).len() < 1e-6 && (m.at(2.0).eye - list[2].position).len() < 1e-9);
     // The moment of the cut belongs to the new shot, all before it to the old one.
     assert!((m.at(2.0).eye - list[2].position).len() < 1e-9);
     assert!((m.at(2.0 - 1e-6).eye - list[1].position).len() < 1e-4);

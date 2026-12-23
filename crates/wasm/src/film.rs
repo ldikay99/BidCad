@@ -69,19 +69,22 @@ impl Filming {
         Ok(Filming { view, making: Making::default() })
     }
 
-    /// The camera of the next image, `seconds` after the last one: eye, azimuth, elevation, distance and
-    /// angle across (`view3d.film`).
+    /// The camera of the next image, `seconds` after the last one, and its light (`view3d.film`).
     pub fn place(&mut self, q: &[f64], seconds: f64) -> Result<(), ErrorInfo> {
-        let &[x, y, z, azimuth, elevation, distance, fov] = q else {
-            return Err(ErrorInfo::new(ErrorCode::BadParams, "A camera has seven numbers."));
+        let &[x, y, z, azimuth, elevation, distance, fov, roll, focus, blur, stops, altitude, side, cut] = q else {
+            return Err(ErrorInfo::new(ErrorCode::BadParams, format!("A camera has {} numbers.", p::FILM_NUMBERS)));
         };
         if q.iter().any(|v| !v.is_finite()) {
             return Err(ErrorInfo::new(ErrorCode::BadParams, "A camera has numbers only."));
         }
-        let pose = Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov, roll: 0.0, focus: 0.0, blur: 0.0 };
+        let pose = Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov, roll, focus, blur };
         let pose = view_pose(&self.view, &pose);
-        self.view.camera_mut().set_pose(pose);
-        self.view.adapt_by((1.0 - (-seconds.max(0.0) / ADAPTS).exp()) as f32);
+        let c = self.view.camera_mut();
+        c.set_pose(pose);
+        c.lean(roll);
+        self.view.set_daylight(altitude, side, stops);
+        // A new shot is another picture: nothing is left of the light of the last one.
+        self.view.adapt_by(if cut > 0.5 { 1.0 } else { (1.0 - (-seconds.max(0.0) / ADAPTS).exp()) as f32 });
         self.view.mark_dirty();
         self.making.look_for_images();
         Ok(())
@@ -143,7 +146,7 @@ mod bindings {
             format!("{} on {}", self.gpu.info.backend, self.gpu.info.adapter)
         }
 
-        /// The camera of the next image (seven numbers of `view3d.film`), `seconds` after the last.
+        /// The camera of the next image (the numbers of `view3d.film`), `seconds` after the last.
         pub fn place(&mut self, pose: &[f64], seconds: f64) -> Result<(), JsValue> {
             self.inner.place(pose, seconds).map_err(|e| fail(e.message))
         }

@@ -2,6 +2,9 @@
 import type { View3dInfo } from "@bidcad/protocol";
 import type { Encoding } from "./codecs.ts";
 
+/** Numbers of an image in the bytes of `view3d.film` (`Film3dFile`). */
+export const FILM_NUMBERS = 14;
+
 /** How the 3D view is drawn, for the images of a video. */
 export interface FilmLook {
   view: View3dInfo;
@@ -13,7 +16,7 @@ export interface FilmLook {
 export interface FilmScene {
   /** The bytes of `view3d.scene`. */
   scene: ArrayBuffer;
-  /** The bytes of `view3d.film`: seven doubles for each image. */
+  /** The bytes of `view3d.film`: `FILM_NUMBERS` doubles for each image. */
   poses: ArrayBuffer;
   look: FilmLook;
   wasmUrl?: string;

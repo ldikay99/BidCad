@@ -1011,12 +1011,12 @@ fn run_path(s: &mut Session, p: &Value) -> Result<Value> {
     )
 }
 
-/// The camera of a tour at a moment (metres), for a picture of it.
-pub fn camera_at(cmd: &str, s: &Session, p: &Value) -> Result<bidcad_scene::SceneCamera> {
+/// The camera of a tour at a moment (metres) and its light, for a picture of it.
+pub fn camera_at(cmd: &str, s: &Session, p: &Value) -> Result<(bidcad_scene::SceneCamera, motion::Light)> {
     let t = which(cmd, s, p)?;
     let m = t.motion(1.0 / per_metre(s)).ok_or_else(|| refused(cmd, "The tour has no usable stops."))?;
     let at = range(cmd, p, "time", 0.0, f64::MAX)?.unwrap_or(0.0);
-    Ok(m.at(at).camera(&t.model.name))
+    Ok((m.at(at).camera(&t.model.name), motion::Tracks::new(t.tracks()).at(at)))
 }
 
 // ---------- step by step ----------

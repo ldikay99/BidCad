@@ -205,7 +205,7 @@ describe("the tours palette", () => {
     await userEvent.click(play);
     expect(asked()).toContainEqual({ action: "play", tour: "A1", speed: 1, repeat: false });
     act(() => {
-      show3dView(engine, { tour: { handle: "A1", playing: true, duration: 10 } });
+      show3dView(engine, { tour: { handle: "A1", playing: true, duration: 10, look: "camera", keys: [] } });
       engine.emitCamera3d(fakeCamera3d({ tourTime: 5.2 }));
     });
     await userEvent.click(await button("Pause"));

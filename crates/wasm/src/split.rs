@@ -260,6 +260,7 @@ impl<R: Renderer> Facade<R> {
             }
         }
         self.fit_views(both && new.is_some());
+        self.show_cameras();
     }
 
     /// The pointers are over something else now: drags and half-drawn windows end where they are.

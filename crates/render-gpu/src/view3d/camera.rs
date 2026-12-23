@@ -138,11 +138,13 @@ pub struct Camera3d {
     /// The camera walks: its eye stays at eye height and the target is just ahead.
     pub walking: bool,
     going: Option<Move>,
+    /// How far the picture leans, radians: only a camera of an animation does, until somebody moves the view.
+    roll: f64,
 }
 
 impl Default for Camera3d {
     fn default() -> Self {
-        Camera3d { pose: Pose3d::default(), canvas: Canvas::new(1.0, 1.0, 1.0), walking: false, going: None }
+        Camera3d { pose: Pose3d::default(), canvas: Canvas::new(1.0, 1.0, 1.0), walking: false, going: None, roll: 0.0 }
     }
 }
 
@@ -177,7 +179,16 @@ impl Camera3d {
         self.put(pose);
     }
 
+    /// Lean the picture to the right by an angle; it ends with the next pose.
+    pub fn lean(&mut self, roll: f64) {
+        self.roll = if roll.is_finite() { wrap(roll) } else { 0.0 };
+    }
+    pub fn roll(&self) -> f64 {
+        self.roll
+    }
+
     fn put(&mut self, p: Pose3d) {
+        self.roll = 0.0;
         if !(p.target.is_finite() && p.distance.is_finite() && p.azimuth.is_finite() && p.elevation.is_finite() && p.fov.is_finite()) {
             return;
         }
@@ -203,6 +214,15 @@ impl Camera3d {
     }
 
     pub fn basis(&self) -> Basis {
+        let b = self.level();
+        if self.roll == 0.0 {
+            return b;
+        }
+        let (s, c) = self.roll.sin_cos();
+        Basis { right: b.right * c - b.up * s, up: b.up * c + b.right * s, forward: b.forward }
+    }
+
+    fn level(&self) -> Basis {
         Basis::of(self.pose.azimuth, self.pose.elevation)
     }
 
@@ -263,7 +283,7 @@ impl Camera3d {
     /// Turn the camera around `pivot` (the target without one), which keeps its place on screen.
     /// `right` and `up` are how far the camera travels, radians.
     pub fn orbit(&mut self, right: f64, up: f64, pivot: Option<Vec3>) {
-        let old = self.basis();
+        let old = self.level();
         let pivot = pivot.unwrap_or(self.pose.target);
         let held = old.to_camera(self.pose.target - pivot);
         let mut p = self.pose;

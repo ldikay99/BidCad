@@ -96,11 +96,36 @@ pub struct View3dOptions {
     pub grid: bool,
     /// Stops added to the drawing's exposure.
     pub exposure: f32,
+    /// The bodies of cameras, over the model and over the plan; never in pictures, prints or exports.
+    pub cameras: Cameras3d,
+    /// The way of the camera of the animation in the view, and its keys: there and in the plan.
+    pub path: bool,
+}
+
+/// Which cameras are drawn as objects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Cameras3d {
+    None,
+    /// Those of the animation in the view, and those that are selected.
+    #[default]
+    Active,
+    /// The saved ones too.
+    All,
 }
 
 impl Default for View3dOptions {
     fn default() -> Self {
-        View3dOptions { edge_width: 1.2, shadows: true, contact_shading: true, ground: true, grid: true, exposure: 0.0 }
+        View3dOptions {
+            edge_width: 1.2,
+            shadows: true,
+            contact_shading: true,
+            ground: true,
+            grid: true,
+            exposure: 0.0,
+            cameras: Cameras3d::Active,
+            path: true,
+        }
     }
 }
 

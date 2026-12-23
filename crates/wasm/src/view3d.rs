@@ -108,6 +108,8 @@ pub(crate) struct Host3d {
     /// The frame before played a tour.
     touring: bool,
     pub input: crate::input3d::Input3d,
+    /// The cameras one sees, and the one that is dragged.
+    pub(crate) cams: crate::cameras3d::Cams,
     /// The tour in the view, and what is being recorded.
     pub(crate) tours: crate::tour3d::Tours3d,
     pub(crate) clock: f64,
@@ -153,6 +155,7 @@ impl Default for Host3d {
             stepping: false,
             touring: false,
             input: crate::input3d::Input3d::default(),
+            cams: crate::cameras3d::Cams::default(),
             tours: crate::tour3d::Tours3d::default(),
             clock: 0.0,
             device: 0,
@@ -234,7 +237,7 @@ impl Host3d {
             self.input = crate::input3d::Input3d::default();
             self.stop_walking();
             self.tours = crate::tour3d::Tours3d::default();
-            self.view.set_path(bidcad_render_gpu::view3d::Path3d::default());
+            self.cams = crate::cameras3d::Cams::default();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
         }
@@ -414,6 +417,11 @@ impl Host3d {
         c.resize(Canvas::new(whole.0, whole.1, now.dpr));
         let old = c.half_tangents();
         (old.0 / new.0).max(old.1 / new.1).max(1.0)
+    }
+
+    /// What the person set for a drawing.
+    pub(crate) fn options_of(&self, uid: u64) -> p::View3dOptions {
+        self.docs.get(&uid).map(|x| x.options).unwrap_or_default()
     }
 
     /// The drawing shown.
@@ -662,6 +670,9 @@ impl Host3d {
         // Where a picture takes long, short slices would leave most of the time unused.
         let slice = if moving || !drew { slice } else { slice.max((self.making.picture_ms() / 2.0).min(SLOW_MS)) };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
+        // A new scene has the light of the drawing.
+        self.light_tour();
+        self.mark_cameras(s);
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
             self.say(r.textures());
@@ -897,7 +908,8 @@ impl Host3d {
         let mut name = String::new();
         if let Some(at) = &q.moment {
             let d = self.document().ok_or_else(|| refused("There is no drawing.".into()))?;
-            let mut c = crate::tour3d::moment(d, at)?;
+            let (mut c, light) = crate::tour3d::moment(d, at)?;
+            light.put(&mut scene.settings);
             name.clone_from(&c.name);
             narrow(&mut c, q.shape, SAVED_SHAPE);
             scene.settings.camera = c.handle.hex();

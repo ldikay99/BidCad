@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use bidcad_doc::{Drawing, EntityKind, Handle, Shape3d};
 use bidcad_geom::Vec3;
 use bidcad_scene::SceneCamera;
+use bidcad_scene::tour::Light;
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Guide, Q, guide};
@@ -80,7 +81,15 @@ fn camera_of(s: &Session, h: Handle) -> Result<SceneCamera> {
 }
 
 /// A camera by handle or by name, or given by the points it looks from and to.
-fn shot(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
+fn shot(s: &Session, p: &Value, aspect: f64) -> Result<(Shot, Light)> {
+    if let Some(v) = p.get("camera").filter(|v| v.get("tour").is_some() && p.get("view").is_none_or(Value::is_null)) {
+        let (camera, light) = super::tour::camera_at(CMD, s, v)?;
+        return Ok((Shot::Camera(camera), light));
+    }
+    still(s, p, aspect).map(|q| (q, Light::default()))
+}
+
+fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
     let view = match p.get("view") {
         None | Some(Value::Null) => None,
         Some(v) => {
@@ -95,9 +104,6 @@ fn shot(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
     if let Some(v) = p.get("camera").filter(|v| !v.is_null()) {
         if view.is_some() {
             return Err(bad(CMD, "Give `camera` or `view`, not both"));
-        }
-        if v.get("tour").is_some() {
-            return Ok(Shot::Camera(super::tour::camera_at(CMD, s, v)?));
         }
         if v.is_object() {
             let k = 1.0 / per_metre(s);
@@ -161,7 +167,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if path.is_some_and(|f| !f.to_ascii_lowercase().ends_with(".png")) {
         return Err(bad(CMD, "`path` must end in .png"));
     }
-    let shot = shot(s, p, width as f64 / height as f64)?;
+    let (shot, light) = shot(s, p, width as f64 / height as f64)?;
     let small = |v: u64| u32::try_from(v).unwrap_or(1);
     let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples) };
     let Some(render) = RENDER.get() else {
@@ -175,7 +181,12 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     ) {
         return Err(refused(CMD, "There is nothing to see: make 3D objects first."));
     }
-    let bytes = render(s.doc()?, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
+    let mut d = std::borrow::Cow::Borrowed(s.doc()?);
+    if light != Light::default() {
+        // The sun of that moment of the tour.
+        light.put(&mut d.to_mut().scene3d);
+    }
+    let bytes = render(&d, &what).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
     let mut o = Map::new();
     o.insert("format".into(), json!("png"));
     o.insert("width".into(), json!(width));

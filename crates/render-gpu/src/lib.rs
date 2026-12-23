@@ -6,6 +6,7 @@
 //! - [`view`]: the 80-byte view uniform and the world <-> device-pixel mapping.
 //! - [`overlay`]: grid, axes, sheet, crosshair, pick box, snap markers, tracking, grips,
 //!   selection window, infinite lines: geometry in device pixels.
+//! - [`marks`]: the ways and bodies of cameras, over the plan and the 3D view alike.
 //! - [`scene`]: what each frame draws and which layers need new vertex data (the rebuild
 //!   policy: zoom bands, build window, rest timers; pan and zoom only change uniforms).
 //! - [`gpu`]: the wgpu device on an `OffscreenCanvas` surface (WebGPU, else WebGL2), pipelines,
@@ -23,6 +24,7 @@
 pub mod canvas2d;
 pub mod drawing;
 pub mod gpu;
+pub mod marks;
 pub mod mesh;
 pub mod overlay;
 pub mod recovery;

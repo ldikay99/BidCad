@@ -409,6 +409,7 @@ impl<R: Renderer> Facade<R> {
             }
             Request::CmdCancel => {
                 self.view3d.input.cancel_window();
+                self.view3d.drop_camera(s);
                 s.cancel();
                 none
             }
@@ -885,8 +886,24 @@ impl<R: Renderer> Facade<R> {
 
     /// A pointer event in the plan (CSS pixels of its part of the canvas).
     pub(crate) fn pointer2d(&mut self, e: &p::PointerEvent) -> Fallible<()> {
-        let (x, y) = (finite(e.x, "x")?, finite(e.y, "y")?);
+        finite(e.x, "x")?;
+        finite(e.y, "y")?;
         finite(e.time, "time")?;
+        if self.pan.is_none() {
+            let held = self.view3d.cams.held();
+            if self.pointer_on_cameras(e, false) {
+                return Ok(());
+            }
+            if held && e.kind == p::PointerKind::Up {
+                // A click on the way of a camera that is for what is behind it.
+                self.plan_pointer(&p::PointerEvent { kind: p::PointerKind::Down, ..e.clone() })?;
+            }
+        }
+        self.plan_pointer(e)
+    }
+
+    fn plan_pointer(&mut self, e: &p::PointerEvent) -> Fallible<()> {
+        let (x, y) = (e.x, e.y);
         let world = match e.world {
             Some(w) => map::vec2(w).map_err(|m| err(ErrorCode::Protocol, m))?,
             None => self.to_world(x, y)?,
@@ -930,6 +947,9 @@ impl<R: Renderer> Facade<R> {
                 }
                 0 => {
                     self.grip_press = None;
+                    if !self.session.prompting() && !e.modifiers.shift {
+                        self.no_keys();
+                    }
                     let grip = self.session.grip_at(world);
                     let overlapping = if grip.is_none() { self.session.cycling_candidates(world) } else { Vec::new() };
                     if let Some(hit) = grip {

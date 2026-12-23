@@ -15,7 +15,7 @@ import {
   render3d,
 } from "../render3d.ts";
 import { type Container, chooseEncoding, type Encoding, evenSize, type VideoQuality } from "./codecs.ts";
-import type { FilmScene, VideoReply, VideoRequest } from "./messages.ts";
+import { FILM_NUMBERS, type FilmScene, type VideoReply, type VideoRequest } from "./messages.ts";
 
 export type VideoPicture = "view" | "realistic";
 export type VideoErrorCode =
@@ -125,21 +125,37 @@ const RECENT = 40;
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The camera of image `i` in metres, from the numbers of `view3d.film`. */
-export function poseAt(poses: Float64Array, i: number): CameraPose {
-  const [x = 0, y = 0, z = 0, azimuth = 0, elevation = 0, distance = 1, fov = 1] = poses.subarray(
-    i * 7,
-    i * 7 + 7,
+/** The sun is taken to be where it was until it has moved this far, radians (a third of a degree). */
+const SUN_STEP = 0.006;
+
+/** Exposure (stops), sun (altitude and azimuth) and whether a shot begins, of image `i`. */
+export function lightAt(poses: Float64Array, i: number) {
+  const [stops = 0, altitude = 0, azimuth = 0, cut = 0] = poses.subarray(
+    i * FILM_NUMBERS + 10,
+    (i + 1) * FILM_NUMBERS,
+  );
+  return { stops, altitude, azimuth, cut: cut > 0.5 };
+}
+
+/**
+ * The camera of image `i` in metres, from the numbers of `view3d.film`, for a scene whose exposure is `stops`.
+ */
+export function poseAt(poses: Float64Array, i: number, stops = lightAt(poses, i).stops): CameraPose {
+  const [x = 0, y = 0, z = 0, azimuth = 0, elevation = 0, distance = 1, fov = 1, roll = 0] = poses.subarray(
+    i * FILM_NUMBERS,
+    (i + 1) * FILM_NUMBERS,
   );
   const [sa, ca] = [Math.sin(azimuth), Math.cos(azimuth)];
   const [se, ce] = [Math.sin(elevation), Math.cos(elevation)];
+  const [sr, cr] = [Math.sin(roll), Math.cos(roll)];
   const d = Math.max(0.01, distance);
   return {
     eye: [x, y, z],
     target: [x + sa * ce * d, y + ca * ce * d, z - se * d],
-    // Also when it looks straight down.
-    up: [sa * se, ca * se, ce],
+    // Also when it looks straight down; leaning, up goes to the right.
+    up: [sa * se * cr + ca * sr, ca * se * cr - sa * sr, ce * cr],
     fov,
+    exposure: 2 ** (lightAt(poses, i).stops - stops),
   };
 }
 
@@ -172,6 +188,10 @@ class Tracer {
   #tasks = new Map<number, CardTask<VideoFrame>>();
   #job: RenderJob | null = null;
   #closed = false;
+  /** Images go to the card in their order. */
+  #turn: Promise<void> = Promise.resolve();
+  /** The light of the scene on the card. */
+  #light = { stops: 0, altitude: 0, azimuth: 0 };
   device = "";
 
   constructor(engine: RenderSource, o: VideoOptions, p: Prepared) {
@@ -183,7 +203,7 @@ class Tracer {
 
   /** How many images may be asked for at once. */
   get ahead(): number {
-    return this.#stage ? AHEAD : 1;
+    return this.#stage && !this.#p.file.sunMoves ? AHEAD : 1;
   }
 
   async open(): Promise<void> {
@@ -198,11 +218,12 @@ class Tracer {
     await this.#onProcessor();
   }
 
-  async #scene() {
+  async #scene(i = 0) {
     const { width, height } = this.#p.size;
+    this.#light = lightAt(this.#poses, i);
     const reply = await this.#engine.ext("view3d.scene", {
       hidden: true,
-      moment: { tour: this.#o.tour, time: 0 },
+      moment: { tour: this.#o.tour, time: i / this.#p.fps },
       shape: width / height,
     });
     if (!reply.bytes) throw new VideoError("crashed", "The engine sent no scene.");
@@ -228,16 +249,46 @@ class Tracer {
     this.device = "";
   }
 
+  /** Take the next shot, or the scene with its new sun, to the card once the images before are done. */
+  async #before(stage: CardStage, i: number): Promise<void> {
+    const { altitude, azimuth, cut } = lightAt(this.#poses, i);
+    const was = this.#light;
+    const moved = Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
+    if (i > 0 && !cut && !moved) return;
+    await Promise.allSettled([...this.#tasks.values()].map((t) => t.result));
+    if (moved) await stage.load(await this.#scene(i));
+    if (cut) stage.cut();
+  }
+
+  /** Give image `i` to the card, after the one before it. */
+  async #give(stage: CardStage, i: number): Promise<CardTask<VideoFrame>> {
+    const before = this.#turn;
+    let done: () => void = () => {};
+    this.#turn = new Promise((resolve) => {
+      done = resolve;
+    });
+    try {
+      await before;
+      if (this.#closed) throw new CardCancelled("The video was cancelled.");
+      await this.#before(stage, i);
+      const { fps, size } = this.#p;
+      const at = Math.round((i * 1e6) / fps);
+      const camera = poseAt(this.#poses, i, this.#light.stops);
+      const spec = { camera, ...size, samples: this.#samples, seed: i + 1 };
+      const task = stage.frame(spec, at, Math.round(((i + 1) * 1e6) / fps) - at);
+      this.#tasks.set(i, task);
+      return task;
+    } finally {
+      done();
+    }
+  }
+
   /** Image `i`; when the card gives up the processor goes on. */
   async image(i: number): Promise<VideoFrame | ImageBitmap> {
     const stage = this.#stage;
     if (stage) {
-      const { fps, size } = this.#p;
-      const at = Math.round((i * 1e6) / fps);
-      const spec = { camera: poseAt(this.#poses, i), ...size, samples: this.#samples, seed: i + 1 };
-      const task = stage.frame(spec, at, Math.round(((i + 1) * 1e6) / fps) - at);
-      this.#tasks.set(i, task);
       try {
+        const task = await this.#give(stage, i);
         return await task.result;
       } catch (e) {
         if (e instanceof CardCancelled || this.#o.device === "card" || this.#closed) throw e;

@@ -4,7 +4,7 @@ import { bitrate, candidates, chooseEncoding, evenSize } from "../src/video/code
 import { Mp4Muxer } from "../src/video/mp4.ts";
 import { colorOf, type Muxer } from "../src/video/muxer.ts";
 import { FileSink, MemorySink, type Sink } from "../src/video/sink.ts";
-import { poseAt } from "../src/video/video.ts";
+import { lightAt, poseAt } from "../src/video/video.ts";
 import { vint, WebmMuxer } from "../src/video/webm.ts";
 
 const about = { bytes: Uint8Array.of(1, 100, 0, 40, 255, 225, 0, 0), color: colorOf(null) };
@@ -291,7 +291,11 @@ describe("codecs", () => {
 
 describe("cameras of images", () => {
   it("look where the engine says, also straight down", () => {
-    const poses = Float64Array.of(1, 2, 3, Math.PI / 2, 0, 4, 1, 0, 0, 10, 0, Math.PI / 2, 5, 0.8);
+    const poses = Float64Array.of(
+      ...[1, 2, 3, Math.PI / 2, 0, 4, 1, 0, 4, 0, 0, 0.9, 2, 1],
+      ...[0, 0, 10, 0, Math.PI / 2, 5, 0.8, 0, 5, 0, 2, 0.9, 2, 0],
+      ...[0, 0, 2, 0, 0, 5, 0.8, Math.PI / 2, 5, 0, 0, 0.9, 2, 1],
+    );
     const a = poseAt(poses, 0);
     expect(a.target[0]).toBeCloseTo(5);
     expect(a.target[1]).toBeCloseTo(2);
@@ -300,5 +304,12 @@ describe("cameras of images", () => {
     expect(b.target[2]).toBeCloseTo(5);
     expect(b.up?.[1]).toBeCloseTo(1);
     expect(b.fov).toBe(0.8);
+    // Two stops brighter than the scene is.
+    expect([b.exposure, poseAt(poses, 1, 0).exposure]).toEqual([1, 4]);
+    // Leaning to the right by a quarter turn, up is to the right.
+    const c = poseAt(poses, 2);
+    expect(c.up?.[0]).toBeCloseTo(1);
+    expect(c.up?.[2]).toBeCloseTo(0);
+    expect([0, 1, 2].map((i) => lightAt(poses, i).cut)).toEqual([true, false, true]);
   });
 });

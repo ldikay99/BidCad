@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+mod cameras3d;
 pub mod export;
 mod export3d;
 mod ext;

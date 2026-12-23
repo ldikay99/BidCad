@@ -67,6 +67,8 @@ export function fakeView3d(over: Partial<View3dInfo> = {}): View3dInfo {
       ground: true,
       grid: true,
       exposure: 0,
+      cameras: "active",
+      path: true,
     },
     metresPerUnit: 1,
     tour: null,
@@ -469,7 +471,17 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
           view3d = { ...view3d, tour: null };
           camera3d = { ...camera3d, tourTime: null };
         } else {
-          view3d = { ...view3d, tour: { handle, playing: p.action === "play", duration: 10 } };
+          const was = view3d.tour?.handle === handle ? view3d.tour : null;
+          view3d = {
+            ...view3d,
+            tour: {
+              handle,
+              playing: p.action === "play" || (p.action === "show" && (was?.playing ?? false)),
+              duration: 10,
+              look: p.look ?? was?.look ?? "camera",
+              keys: p.keys ?? was?.keys ?? [],
+            },
+          };
           camera3d = { ...camera3d, tourTime: p.time ?? camera3d.tourTime ?? 0 };
         }
         return {
@@ -480,7 +492,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         };
       }
       case "view3d.film":
-        return { name: "", seconds: 0, frames: 0, byteLength: 0, layers: [] };
+        return { name: "", seconds: 0, frames: 0, numbers: 14, sunMoves: false, byteLength: 0, layers: [] };
       case "view3d.export":
         return { format: "glb", files: [], problems: [], message: "" };
       case "view3d.turn":

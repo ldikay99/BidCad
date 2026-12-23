@@ -1,37 +1,90 @@
-//! Tours in the 3D view: playing and scrubbing one, its way drawn over the model, recording how
-//! the view moves, and the cameras of a video. How a camera moves between the stops is in
-//! [`bidcad_scene::tour`]; making and changing tours are commands of the engine.
+//! Tours in the 3D view: playing and scrubbing one, looking at it before it is changed, recording
+//! how the view moves, and the cameras of a video. How a camera moves between the stops is in
+//! [`bidcad_scene::tour`]; making and changing tours are commands of the engine; the cameras one
+//! sees are in [`crate::cameras3d`].
 
 use std::sync::Arc;
 
 use bidcad_engine::Session;
 use bidcad_engine::doc::color::Color;
-use bidcad_engine::doc::{Drawing, EntityKind, Handle, Shape3d};
+use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop3d};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
-use bidcad_render_gpu::view3d::{Path3d, Pose3d, View3d};
-use bidcad_scene::tour::{Motion, Pose, placed};
+use bidcad_render_gpu::view3d::{Pose3d, View3d};
+use bidcad_scene::tour::{Light, Motion, Pose, Tracks, placed};
+use serde_json::Value;
 
 use crate::view3d::{Host3d, SAVED_SHAPE, narrow, showing};
 
-/// Points of the way drawn between two stops.
-const LINE: usize = 16;
 /// Most moments remembered of a recording: about half an hour.
 const MAX_MOMENTS: usize = 100_000;
 /// Pauses longer than this in a recording are pauses, not slow moves, ms.
 const HELD_MS: f64 = 60.0;
+/// Most changes looked at before they are made.
+const MAX_CHANGES: usize = 4000;
+
+/// A tour in metres, ready to be shown.
+#[derive(Clone)]
+pub(crate) struct Moving {
+    pub name: String,
+    pub stops: Vec<TourStop3d>,
+    pub motion: Motion,
+    pub tracks: Tracks,
+}
+
+impl Moving {
+    fn of(m: &Model3d, metres: f64) -> Option<Moving> {
+        let Shape3d::Tour { stops, closed, tracks, .. } = &m.shape else { return None };
+        let stops = placed(stops, &m.placement, metres);
+        Some(Moving { name: m.name.clone(), motion: Motion::new(&stops, *closed)?, stops, tracks: Tracks::new(tracks) })
+    }
+
+    pub fn found(d: &Drawing, h: Handle) -> Option<Moving> {
+        let EntityKind::Model3d(m) = &d.entity(h)?.kind else { return None };
+        Moving::of(m, bidcad_scene::metres_per_unit(d))
+    }
+
+    fn named(d: &Drawing, handle: &str) -> Result<(Handle, Moving), ErrorInfo> {
+        let h = map::handle(handle).map_err(refused)?;
+        Ok((h, Moving::found(d, h).ok_or_else(|| refused("There is no such tour."))?))
+    }
+}
 
 /// A tour of the drawing in the view.
-struct Play {
-    handle: Handle,
-    /// What the motion was made from (kept, so its address is not used again).
+pub(crate) struct Play {
+    pub handle: Handle,
+    /// What it was made from (kept, so its address is not used again).
     doc: Arc<Drawing>,
-    motion: Motion,
-    time: f64,
-    playing: bool,
+    pub tour: Moving,
+    /// Another one for each `tour`: what is drawn of it follows.
+    pub version: u64,
+    /// The drawing it is in.
+    uid: u64,
+    /// It is not the one of the drawing but how it would be.
+    preview: bool,
+    pub time: f64,
+    pub playing: bool,
     speed: f64,
     repeat: bool,
+    part: Option<(f64, f64)>,
+    pub look: p::TourLook,
+    /// Numbers of the keys that are chosen, from 0.
+    pub keys: Vec<usize>,
     /// Where it put the camera last: when it is elsewhere, the person moved it.
     posed: Option<Pose3d>,
+}
+
+impl Play {
+    /// The part that plays.
+    fn range(&self) -> (f64, f64) {
+        let end = self.tour.motion.duration();
+        let (a, b) = self.part.unwrap_or((0.0, end));
+        let a = a.clamp(0.0, end);
+        (a, b.clamp(a, end))
+    }
+
+    pub fn free(&self) -> bool {
+        self.look == p::TourLook::Free
+    }
 }
 
 struct Moment {
@@ -41,25 +94,13 @@ struct Moment {
 
 #[derive(Default)]
 pub(crate) struct Tours3d {
-    play: Option<Play>,
+    pub play: Option<Play>,
     record: Option<Vec<Moment>>,
+    versions: u64,
 }
 
 fn refused(m: impl Into<String>) -> ErrorInfo {
     ErrorInfo::new(ErrorCode::BadParams, m)
-}
-
-/// The motion of a tour (metres) and its name.
-fn motion_of(d: &Drawing, h: Handle) -> Option<(Motion, String)> {
-    let EntityKind::Model3d(m) = &d.entity(h)?.kind else { return None };
-    let Shape3d::Tour { stops, closed, .. } = &m.shape else { return None };
-    Some((Motion::new(&placed(stops, &m.placement, bidcad_scene::metres_per_unit(d)), *closed)?, m.name.clone()))
-}
-
-fn tour_named(d: &Drawing, handle: &str) -> Result<(Handle, Motion, String), ErrorInfo> {
-    let h = map::handle(handle).map_err(refused)?;
-    let (m, name) = motion_of(d, h).ok_or_else(|| refused("There is no such tour."))?;
-    Ok((h, m, name))
 }
 
 impl Tours3d {
@@ -73,11 +114,27 @@ impl Tours3d {
         self.play.as_ref().map(|q| q.time)
     }
     pub fn shown(&self) -> Option<p::Shown3dTour> {
-        self.play.as_ref().map(|q| p::Shown3dTour { handle: map::hex(q.handle), playing: q.playing, duration: q.motion.duration() })
+        self.play.as_ref().map(|q| p::Shown3dTour {
+            handle: map::hex(q.handle),
+            playing: q.playing,
+            duration: q.tour.motion.duration(),
+            look: q.look,
+            keys: q.keys.iter().map(|k| map::to_u32(k + 1)).collect(),
+        })
     }
     pub fn pause(&mut self) {
         if let Some(q) = &mut self.play {
             q.playing = false;
+        }
+    }
+
+    /// Show `tour` from now on, at the same moment.
+    fn take(&mut self, tour: Moving, preview: bool) {
+        self.versions = self.versions.wrapping_add(1);
+        if let Some(q) = &mut self.play {
+            q.time = q.time.min(tour.motion.duration());
+            q.keys.retain(|k| *k < tour.stops.len());
+            (q.tour, q.preview, q.version) = (tour, preview, self.versions);
         }
     }
 }
@@ -90,42 +147,91 @@ pub(crate) fn view_pose(view: &View3d, q: &Pose) -> Pose3d {
     Pose3d { target: q.target(), distance: q.distance, azimuth: q.azimuth, elevation: q.elevation, fov, parallel: false }
 }
 
+/// The changes of `model3d.tour.change`.
+fn changes_of(v: &Value) -> Result<(), ErrorInfo> {
+    match v.as_array() {
+        Some(l) if l.len() <= MAX_CHANGES => Ok(()),
+        Some(_) => Err(refused(format!("At most {MAX_CHANGES} changes at once."))),
+        None => Err(refused("`preview` must be {changes: [...]} or null")),
+    }
+}
+
 impl Host3d {
+    /// Put the camera where the tour has it, unless the person looks from elsewhere.
     pub(crate) fn pose_tour(&mut self) {
-        let Some(at) = self.tours.play.as_ref().map(|q| q.motion.at(q.time)) else { return };
-        let pose = view_pose(&self.view, &at);
-        self.view.camera_mut().set_pose(pose);
+        let Some((at, free)) = self.tours.play.as_ref().map(|q| (q.tour.motion.at(q.time), q.free())) else { return };
+        if !free {
+            let pose = view_pose(&self.view, &at);
+            let c = self.view.camera_mut();
+            c.set_pose(pose);
+            c.lean(at.roll);
+        }
         let posed = self.view.camera().pose();
         if let Some(q) = &mut self.tours.play {
-            q.posed = Some(posed);
+            q.posed = (!free).then_some(posed);
         }
+        self.light_tour();
     }
 
-    /// The way of the tour over the model; not while it plays.
-    fn draw_tour(&mut self) {
-        let path = self.tours.play.as_ref().filter(|q| !q.playing).map(|q| {
-            let line = q.motion.line(LINE);
-            let stops = q.motion.arrivals().into_iter().map(|t| q.motion.at(t).eye).collect();
-            Path3d { line, stops }
-        });
-        self.view.set_path(path.unwrap_or_default());
+    /// The sun and the exposure of the moment shown, or those of the drawing.
+    pub(crate) fn light_tour(&mut self) {
+        let Some(mut s) = self.document().map(|d| d.scene3d.clone()) else { return };
+        if let Some(q) = &self.tours.play {
+            q.tour.tracks.at(q.time).put(&mut s);
+        }
+        self.view.set_daylight(s.sun_altitude, s.sun_azimuth, s.exposure);
     }
 
     /// Follow the drawing: the tour in the view may have changed or gone.
     pub(crate) fn follow_tour(&mut self, s: &Session) {
         let Some(q) = &mut self.tours.play else { return };
         let Ok(st) = s.state() else { return };
+        if q.uid != st.uid {
+            // Another drawing came to the front.
+            self.tours.play = None;
+            self.light_tour();
+            return;
+        }
         if Arc::ptr_eq(&q.doc, &st.doc) {
             return;
         }
-        match motion_of(&st.doc, q.handle) {
-            Some((m, _)) => {
-                q.time = q.time.min(m.duration());
-                (q.motion, q.doc) = (m, Arc::clone(&st.doc));
+        q.doc = Arc::clone(&st.doc);
+        let through = self.on_tour();
+        match self.tours.play.as_ref().and_then(|q| Moving::found(&st.doc, q.handle)) {
+            Some(m) => {
+                self.tours.take(m, false);
+                // Whoever looks through the camera sees what was changed.
+                if through {
+                    self.pose_tour();
+                }
             }
             None => self.tours.play = None,
         }
-        self.draw_tour();
+        self.light_tour();
+    }
+
+    /// Show the tour as it would be after some changes, `None`: as it is.
+    pub(crate) fn preview_tour(&mut self, s: &Session, changes: Option<&Value>) -> Result<(), ErrorInfo> {
+        let Some((h, had)) = self.tours.play.as_ref().map(|q| (q.handle, q.preview)) else { return Err(refused("Say which tour (`tour`).")) };
+        let st = s.state().map_err(|e| map::error(&e))?;
+        let metres = bidcad_scene::metres_per_unit(&st.doc);
+        let tour = match changes {
+            Some(v) => {
+                changes_of(v)?;
+                let m = bidcad_engine::tour_preview(s, h, v).map_err(|e| map::error(&e))?;
+                Moving::of(&m, metres)
+            }
+            None if had => Moving::found(&st.doc, h),
+            None => return Ok(()),
+        };
+        let through = self.on_tour();
+        self.tours.take(tour.ok_or_else(|| refused("There would be no tour left."))?, changes.is_some());
+        if through {
+            self.pose_tour();
+        } else {
+            self.light_tour();
+        }
+        Ok(())
     }
 
     /// The camera is where the tour in the view has it.
@@ -139,21 +245,23 @@ impl Host3d {
         let pose = self.view.camera().pose();
         let moved = self.view.camera().moving();
         if let Some(q) = self.tours.play.as_mut().filter(|q| q.playing) {
-            if moved || q.posed.is_some_and(|w| w != pose) {
+            if !q.free() && (moved || q.posed.is_some_and(|w| w != pose)) {
                 // The person took the camera.
                 q.playing = false;
-                self.draw_tour();
             } else {
-                let end = q.motion.duration();
+                let (from, to) = q.range();
+                let was = q.time;
                 q.time += ms / 1000.0 * q.speed;
-                let over = q.time >= end;
+                let over = q.time >= to;
                 if over {
-                    q.time = if q.repeat && end > 0.0 { q.time % end } else { end };
-                    q.playing = q.repeat;
+                    q.time = if q.repeat && to > from { from + (q.time - from) % (to - from) } else { to };
+                    q.playing = q.repeat && to > from;
                 }
+                // The eye does not get used to the light of the next shot: it is another picture.
+                let cut = (over && q.playing) || q.tour.motion.jumps().iter().any(|j| was < *j && *j <= q.time);
                 self.pose_tour();
-                if over {
-                    self.draw_tour();
+                if cut && !self.tours.play.as_ref().is_some_and(Play::free) {
+                    self.view.adapt_by(1.0);
                 }
             }
         }
@@ -177,17 +285,23 @@ impl Host3d {
     /// `view3d.tour`.
     pub(crate) fn tour(&mut self, s: &Session, q: &p::Tour3dParams, now: f64) -> Result<p::Tour3dStatus, ErrorInfo> {
         use p::Tour3dAction as A;
-        for (v, what) in [(q.time, "time"), (q.speed, "speed")] {
+        for (v, what) in [(q.time, "time"), (q.speed, "speed"), (q.from, "from"), (q.to, "to")] {
             if v.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
                 return Err(refused(format!("`{what}` must be a number from 0")));
             }
         }
-        if matches!(q.action, A::Play | A::Seek | A::Record) && !showing(s) {
+        if q.keys.as_ref().is_some_and(|k| k.len() > bidcad_engine::doc::MAX_TOUR_STOPS) {
+            return Err(refused("Too many keys"));
+        }
+        if matches!(q.action, A::Play | A::Record) && !showing(s) {
             return Err(refused("Turn on the 3D view first."));
         }
         let mut samples = Vec::new();
         match q.action {
-            A::Close => self.tours.play = None,
+            A::Close => {
+                self.tours.play = None;
+                self.light_tour();
+            }
             A::Record => {
                 self.tours.pause();
                 // The next frame says when it begins: the last one may be long ago.
@@ -197,39 +311,80 @@ impl Host3d {
                 let list = self.tours.record.take().ok_or_else(|| refused("Nothing is being recorded."))?;
                 samples = self.recorded(&list, now);
             }
-            action => {
-                if let Some(h) = &q.tour {
-                    let doc = Arc::clone(&s.state().map_err(|e| map::error(&e))?.doc);
-                    let (handle, motion, _) = tour_named(&doc, h)?;
-                    if self.tours.play.as_ref().is_none_or(|w| w.handle != handle) {
-                        self.tours.play = Some(Play { handle, doc, motion, time: 0.0, playing: false, speed: 1.0, repeat: false, posed: None });
-                    }
-                }
-                let w = self.tours.play.as_mut().ok_or_else(|| refused("Say which tour (`tour`)."))?;
-                w.speed = q.speed.unwrap_or(w.speed).clamp(0.05, 20.0);
-                w.repeat = q.repeat.unwrap_or(w.repeat);
-                let end = w.motion.duration();
-                if let Some(t) = q.time {
-                    w.time = t.min(end);
-                }
-                match action {
-                    A::Play => {
-                        if q.time.is_none() && w.time >= end - 1e-6 {
-                            w.time = 0.0;
-                        }
-                        w.playing = end > 0.0;
-                    }
-                    A::Pause | A::Seek => w.playing = false,
-                    _ => {}
-                }
-                if matches!(action, A::Play | A::Seek) {
-                    self.stop_walking();
-                    self.pose_tour();
-                }
+            action => self.play(s, q, action)?,
+        }
+        Ok(p::Tour3dStatus { tour: self.tours.shown(), time: self.tours.time().unwrap_or(0.0), recording: self.tours.recording(), samples })
+    }
+
+    fn play(&mut self, s: &Session, q: &p::Tour3dParams, action: p::Tour3dAction) -> Result<(), ErrorInfo> {
+        use p::Tour3dAction as A;
+        if let Some(h) = &q.tour {
+            let st = s.state().map_err(|e| map::error(&e))?;
+            let (doc, uid) = (Arc::clone(&st.doc), st.uid);
+            let (handle, tour) = Moving::named(&doc, h)?;
+            if self.tours.play.as_ref().is_none_or(|w| w.handle != handle) {
+                self.tours.versions = self.tours.versions.wrapping_add(1);
+                self.tours.play = Some(Play {
+                    handle,
+                    doc,
+                    uid,
+                    tour,
+                    version: self.tours.versions,
+                    preview: false,
+                    time: 0.0,
+                    playing: false,
+                    speed: 1.0,
+                    repeat: false,
+                    part: None,
+                    look: p::TourLook::Camera,
+                    keys: Vec::new(),
+                    posed: None,
+                });
             }
         }
-        self.draw_tour();
-        Ok(p::Tour3dStatus { tour: self.tours.shown(), time: self.tours.time().unwrap_or(0.0), recording: self.tours.recording(), samples })
+        if let Some(v) = &q.preview {
+            self.preview_tour(s, v.as_ref().map(|v| &v.changes))?;
+        }
+        let w = self.tours.play.as_mut().ok_or_else(|| refused("Say which tour (`tour`)."))?;
+        w.speed = q.speed.unwrap_or(w.speed).clamp(0.05, 20.0);
+        w.repeat = q.repeat.unwrap_or(w.repeat);
+        let end = w.tour.motion.duration();
+        if action == A::Play || q.from.is_some() || q.to.is_some() {
+            w.part = (q.from.is_some() || q.to.is_some()).then(|| (q.from.unwrap_or(0.0), q.to.unwrap_or(end)));
+        }
+        if let Some(keys) = &q.keys {
+            let count = w.tour.stops.len();
+            w.keys = keys.iter().filter_map(|k| usize::try_from(*k).ok()?.checked_sub(1)).filter(|k| *k < count).collect();
+        }
+        let looks = q.look.filter(|l| *l != w.look);
+        w.look = q.look.unwrap_or(w.look);
+        if let Some(t) = q.time {
+            w.time = t.min(end);
+        }
+        let (from, to) = w.range();
+        match action {
+            A::Play => {
+                if q.time.is_none() && (w.time >= to - 1e-6 || w.time < from) {
+                    w.time = from;
+                }
+                w.playing = to > from;
+            }
+            A::Pause | A::Seek => w.playing = false,
+            _ => {}
+        }
+        // In the plan alone there is no view to move: its camera is seen there.
+        let through = looks == Some(p::TourLook::Camera);
+        if (matches!(action, A::Play | A::Seek) || through) && showing(s) {
+            self.stop_walking();
+            self.pose_tour();
+        } else if looks.is_some() || q.time.is_some() {
+            w.posed = None;
+            // Seen from outside, the picture stands straight.
+            self.view.camera_mut().lean(0.0);
+            self.view.mark_dirty();
+            self.light_tour();
+        }
+        Ok(())
     }
 
     /// A recording as `model3d.tour.record` takes it.
@@ -266,7 +421,7 @@ impl Host3d {
         if !(q.fps.is_finite() && (1.0..=240.0).contains(&q.fps) && q.shape.is_finite() && (0.05..=20.0).contains(&q.shape)) {
             return Err(refused("`fps` must be from 1 to 240 and `shape` a picture's width over its height"));
         }
-        let (_, motion, name) = tour_named(d, &q.tour)?;
+        let (_, Moving { name, motion, tracks, .. }) = Moving::named(d, &q.tour)?;
         let frames = motion.frames(q.fps);
         if frames > u64::from(p::MAX_FILM_FRAMES) {
             return Err(ErrorInfo::new(
@@ -274,12 +429,35 @@ impl Host3d {
                 "This video would have too many images: make the tour shorter or use fewer images a second.",
             ));
         }
-        let mut bytes = Vec::with_capacity(frames as usize * 56);
+        let mut bytes = Vec::with_capacity(frames as usize * p::FILM_NUMBERS * 8);
+        let (jumps, set) = (motion.jumps(), &d.scene3d);
+        let (mut sun_moves, mut last) = (false, -1.0);
         for i in 0..frames {
-            let at = motion.at(i as f64 / q.fps);
+            let time = i as f64 / q.fps;
+            let at = motion.at(time);
             let mut c = at.camera(&name);
             narrow(&mut c, Some(q.shape), SAVED_SHAPE);
-            for v in [at.eye.x, at.eye.y, at.eye.z, at.azimuth, at.elevation, at.distance, c.fov] {
+            let light = tracks.at(time);
+            sun_moves |= light.sun();
+            let cut = i == 0 || jumps.iter().any(|j| last < *j && *j <= time);
+            last = time;
+            let numbers: [f64; p::FILM_NUMBERS] = [
+                at.eye.x,
+                at.eye.y,
+                at.eye.z,
+                at.azimuth,
+                at.elevation,
+                at.distance,
+                c.fov,
+                at.roll,
+                at.sharp(),
+                at.blur,
+                light.exposure.unwrap_or(set.exposure),
+                light.sun_altitude.unwrap_or(set.sun_altitude),
+                light.sun_azimuth.unwrap_or(set.sun_azimuth),
+                f64::from(u8::from(cut)),
+            ];
+            for v in numbers {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -291,19 +469,26 @@ impl Host3d {
                 (l.name.clone(), [c.0, c.1, c.2])
             })
             .collect();
-        let file =
-            p::Film3dFile { name, seconds: motion.duration(), frames: map::to_u32(frames as usize), byte_length: map::to_u32(bytes.len()), layers };
+        let file = p::Film3dFile {
+            name,
+            seconds: motion.duration(),
+            frames: map::to_u32(frames as usize),
+            numbers: map::to_u32(p::FILM_NUMBERS),
+            sun_moves,
+            byte_length: map::to_u32(bytes.len()),
+            layers,
+        };
         Ok((file, bytes))
     }
 }
 
-/// The camera of a tour at a moment, for a picture `shape` wide over its height.
-pub(crate) fn moment(d: &Drawing, q: &p::Tour3dMoment) -> Result<bidcad_scene::SceneCamera, ErrorInfo> {
+/// The camera of a tour at a moment, for a picture `shape` wide over its height, and its light.
+pub(crate) fn moment(d: &Drawing, q: &p::Tour3dMoment) -> Result<(bidcad_scene::SceneCamera, Light), ErrorInfo> {
     if !q.time.is_finite() {
         return Err(refused("`time` must be a number"));
     }
-    let (_, motion, name) = tour_named(d, &q.tour)?;
-    Ok(motion.at(q.time).camera(&name))
+    let (_, m) = Moving::named(d, &q.tour)?;
+    Ok((m.motion.at(q.time).camera(&m.name), m.tracks.at(q.time)))
 }
 
 #[cfg(test)]

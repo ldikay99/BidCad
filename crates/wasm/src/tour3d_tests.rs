@@ -58,7 +58,7 @@ fn facade() -> (Facade, String) {
 fn a_tour_plays_by_the_clock_and_stops_at_its_end() {
     let (mut f, h) = facade();
     let t = tour(&mut f, p::Tour3dParams { tour: Some(h.clone()), ..act(A::Play) });
-    assert_eq!(t.tour, Some(p::Shown3dTour { handle: h, playing: true, duration: 4.0 }));
+    assert_eq!(t.tour, Some(p::Shown3dTour { handle: h, playing: true, duration: 4.0, look: p::TourLook::Camera, keys: vec![] }));
     assert!((camera(&mut f).camera.eye.x).abs() < 1e-9);
     assert!(f.wants_frame());
     // The first frame starts the clock, however long ago the last one was.
@@ -92,9 +92,10 @@ fn a_tour_is_scrubbed_and_the_person_can_take_the_camera() {
     let c = camera(&mut f).camera;
     assert!((c.eye.x - 2.0).abs() < 1e-6 && (c.target.x).abs() < 1e-6 && (c.target.y - 5.0).abs() < 1e-6);
     // Its way is drawn while it stands still, and only then.
-    assert!(!f.view3d.view.path().stops.is_empty());
+    assert!(!f.view3d.view.path().is_empty());
     tour(&mut f, act(A::Play));
-    assert!(f.view3d.view.path().line.is_empty());
+    go(&mut f, 4990.0);
+    assert!(f.view3d.view.path().is_empty());
     go(&mut f, 5000.0);
     ext(&mut f, ExtRequest::View3dTurn(p::Turn3dParams { azimuth: 1.0, elevation: 0.2, smooth: false })).unwrap();
     go(&mut f, 5100.0);
@@ -107,7 +108,7 @@ fn a_tour_is_scrubbed_and_the_person_can_take_the_camera() {
     exec(&mut f, "model3d.tour.delete", json!({}));
     go(&mut f, 5300.0);
     assert_eq!(camera(&mut f).view.tour, None);
-    assert!(f.view3d.view.path().stops.is_empty());
+    assert!(f.view3d.view.path().is_empty());
 }
 
 #[test]
@@ -134,11 +135,13 @@ fn the_cameras_of_a_video_are_exact() {
         let (v, bytes) = ext(&mut f, ExtRequest::View3dFilm(p::Film3dParams { tour: h.clone(), fps, shape: 16.0 / 9.0 })).unwrap();
         let file: p::Film3dFile = serde_json::from_value(v).unwrap();
         let bytes = bytes.unwrap();
-        assert_eq!((file.frames, file.seconds, bytes.len()), (frames, 4.0, frames as usize * 56));
-        let at = |i: usize, k: usize| f64::from_le_bytes(bytes[(i * 7 + k) * 8..][..8].try_into().unwrap());
+        assert_eq!((file.frames, file.seconds, bytes.len()), (frames, 4.0, frames as usize * p::FILM_NUMBERS * 8));
+        let at = |i: usize, k: usize| f64::from_le_bytes(bytes[(i * p::FILM_NUMBERS + k) * 8..][..8].try_into().unwrap());
         assert_eq!((at(0, 0), at(0, 1), at(0, 2)), (0.0, 0.0, 1.6));
         assert!((at(frames as usize / 2, 0) - 2.0).abs() < 1e-9);
-        assert!(file.layers.iter().any(|l| l.0 == "0"));
+        assert!(file.layers.iter().any(|l| l.0 == "0") && !file.sun_moves);
+        // Only the first image begins a shot.
+        assert_eq!((at(0, 13), at(1, 13), at(1, 10)), (1.0, 0.0, 0.0));
     }
     // A vertical picture sees less across.
     let fov = |f: &mut Facade, shape: f64| {
@@ -195,7 +198,9 @@ fn a_tour_plays_beside_the_plan() {
     assert!((c.camera.tour_time.unwrap() - 1.0).abs() < 1e-9, "{:?}", c.camera.tour_time);
     let along = c.camera.eye.x;
     assert!(along > 0.2 && (c.camera.eye.z - 1.6).abs() < 1e-9, "{:?}", c.camera.eye);
-    // The plan is not drawn again for a camera that moves in the other half.
+    // The plan is not drawn again for a camera that moves in the other half, unless it shows there.
+    ext(&mut f, ExtRequest::View3dOptions(p::View3dOptions { cameras: p::Cameras3d::None, path: false, ..Default::default() })).unwrap();
+    go(&mut f, 11_000.0);
     let plan = f.renderer.frames2d;
     let model = f.renderer.frames3d;
     for i in 11..=20 {
@@ -217,4 +222,116 @@ fn a_tour_plays_beside_the_plan() {
     assert!((t.time - 2.0).abs() < 1e-9);
     go(&mut f, 20_000.0);
     assert!((camera(&mut f).camera.eye.x - 2.0).abs() < 1e-6);
+}
+
+/// Two shots: along the tower from the left, and one from above that leans.
+fn cut(f: &mut Facade, h: &str) {
+    let changes = json!([
+        { "do": "add", "time": 6, "position": [0, -8, 6], "target": [0, 5, 1], "cut": true, "roll": 10 },
+        { "do": "add", "time": 9, "position": [4, -8, 6], "target": [0, 5, 1], "roll": 10 },
+        { "do": "track", "channel": "sunAltitude", "keys": [{ "time": 0, "value": 10, "ease": "linear" }, { "time": 9, "value": 70 }] },
+        { "do": "track", "channel": "exposure", "keys": [{ "time": 0, "value": 1 }] },
+    ]);
+    exec(f, "model3d.tour.change", json!({ "tour": h, "changes": changes }));
+}
+
+#[test]
+fn shots_lean_and_have_their_own_light() {
+    let (mut f, h) = facade();
+    let before = f.view3d.view.scene().settings.clone();
+    cut(&mut f, &h);
+    let seek = |f: &mut Facade, t: f64| {
+        tour(f, p::Tour3dParams { tour: Some(h.clone()), time: Some(t), ..act(A::Seek) });
+        go(f, 1000.0 + t);
+        (f.view3d.view.camera().eye(), f.view3d.view.camera().roll().to_degrees(), f.view3d.view.scene().settings.clone())
+    };
+    let (eye, roll, light) = seek(&mut f, 5.99);
+    assert!((eye.x - 4.0).abs() < 1e-6 && roll.abs() < 1e-9, "{eye:?} {roll}");
+    assert_eq!(light.exposure, 1.0);
+    let (eye, roll, light) = seek(&mut f, 6.0);
+    assert!((eye.y + 8.0).abs() < 1e-6 && (roll - 10.0).abs() < 1e-6, "{eye:?} {roll}");
+    assert!((light.sun_altitude.to_degrees() - 50.0).abs() < 1e-6, "{}", light.sun_altitude.to_degrees());
+    // A picture of a moment and a video have the same light.
+    let film = |f: &mut Facade| {
+        let (v, b) = ext(f, ExtRequest::View3dFilm(p::Film3dParams { tour: h.clone(), fps: 10.0, shape: 1.5 })).unwrap();
+        let v: p::Film3dFile = serde_json::from_value(v).unwrap();
+        let all: Vec<f64> = b.unwrap().chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+        (v, all.chunks(p::FILM_NUMBERS).map(<[f64]>::to_vec).collect::<Vec<_>>())
+    };
+    let (file, list) = film(&mut f);
+    assert!(file.sun_moves && list.len() == 90);
+    let shots: Vec<usize> = (0..90).filter(|i| list[*i][13] == 1.0).collect();
+    assert_eq!(shots, [0, 60]);
+    assert!((list[60][7].to_degrees() - 10.0).abs() < 1e-6 && (list[60][11].to_degrees() - 50.0).abs() < 1e-6 && list[60][10] == 1.0);
+    // Closed, the day of the drawing is back.
+    tour(&mut f, act(A::Close));
+    go(&mut f, 3000.0);
+    let s = &f.view3d.view.scene().settings;
+    assert_eq!((s.exposure, s.sun_altitude, s.sun_azimuth), (before.exposure, before.sun_altitude, before.sun_azimuth));
+}
+
+#[test]
+fn a_part_plays_over_and_over() {
+    let (mut f, h) = facade();
+    let q = p::Tour3dParams { tour: Some(h), from: Some(1.0), to: Some(2.0), repeat: Some(true), ..act(A::Play) };
+    assert_eq!(tour(&mut f, q).time, 1.0);
+    let mut seen = Vec::new();
+    for i in 0..=25 {
+        go(&mut f, 5000.0 + f64::from(i) * 100.0);
+        seen.push(f.view3d.tours.time().unwrap());
+    }
+    assert!(seen.iter().all(|t| (1.0..=2.0).contains(t)), "{seen:?}");
+    assert!((seen[25] - 1.5).abs() < 1e-6, "{seen:?}");
+    // Without a part it is all of it again.
+    let t = tour(&mut f, p::Tour3dParams { repeat: Some(false), ..act(A::Play) });
+    assert!(t.tour.unwrap().playing);
+    for i in 0..=30 {
+        go(&mut f, 90_000.0 + f64::from(i) * 100.0);
+    }
+    assert_eq!(f.view3d.tours.time(), Some(4.0));
+}
+
+#[test]
+fn changes_are_seen_before_they_are_made() {
+    let (mut f, h) = facade();
+    tour(&mut f, p::Tour3dParams { tour: Some(h.clone()), time: Some(4.0), ..act(A::Seek) });
+    let changes = json!([{ "do": "set", "keys": [2], "position": [9, 0, 3] }]);
+    let see = |f: &mut Facade, v: Option<p::TourPreview>| tour(f, p::Tour3dParams { preview: Some(v), ..act(A::Show) });
+    see(&mut f, Some(p::TourPreview { changes: changes.clone() }));
+    assert!((camera(&mut f).camera.eye.x - 9.0).abs() < 1e-6);
+    let keys = exec(&mut f, "model3d.tour.keys", json!({ "tour": h }));
+    assert_eq!(keys["keys"][1]["position"], json!([4.0, 0.0, 1.6]));
+    // Nonsense changes nothing of what is seen.
+    let bad = p::Tour3dParams { preview: Some(Some(p::TourPreview { changes: json!([{ "do": "fly" }]) })), ..act(A::Show) };
+    assert_eq!(ext(&mut f, ExtRequest::View3dTour(bad)).unwrap_err().code, ErrorCode::BadParams);
+    assert!((camera(&mut f).camera.eye.x - 9.0).abs() < 1e-6);
+    see(&mut f, None);
+    assert!((camera(&mut f).camera.eye.x - 4.0).abs() < 1e-6);
+    // Made, the preview is over by itself.
+    see(&mut f, Some(p::TourPreview { changes: changes.clone() }));
+    exec(&mut f, "model3d.tour.change", json!({ "tour": h, "changes": changes }));
+    go(&mut f, 2000.0);
+    see(&mut f, None);
+    assert!((camera(&mut f).camera.eye.x - 9.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_free_look_leaves_the_view_alone() {
+    let (mut f, h) = facade();
+    let was = camera(&mut f).camera.eye;
+    let t = tour(&mut f, p::Tour3dParams { tour: Some(h), look: Some(p::TourLook::Free), ..act(A::Play) });
+    assert_eq!(t.tour.unwrap().look, p::TourLook::Free);
+    for i in 0..=10 {
+        go(&mut f, 5000.0 + f64::from(i) * 100.0);
+    }
+    assert_eq!(camera(&mut f).camera.eye, was);
+    assert!((f.view3d.tours.time().unwrap() - 1.0).abs() < 1e-6);
+    let one = f.view3d.view.marks().clone();
+    // The person moves the view: it goes on.
+    ext(&mut f, ExtRequest::View3dTurn(p::Turn3dParams { azimuth: 1.0, elevation: 0.2, smooth: false })).unwrap();
+    go(&mut f, 6100.0);
+    assert!(f.view3d.tours.running() && !f.view3d.view.path().is_empty());
+    assert!(f.view3d.view.marks() != &one, "the camera is seen to move");
+    tour(&mut f, p::Tour3dParams { look: Some(p::TourLook::Camera), ..act(A::Seek) });
+    assert!(f.view3d.on_tour());
 }

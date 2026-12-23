@@ -94,7 +94,9 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `view3d.turn` | `{ azimuth, elevation, smooth }` | `View3dStatus` |
 | `view3d.section` | `{ box?, plane? }` (one left out is removed) | `View3dStatus` |
 | `view3d.hide` | `{ categories, layers, handles }` (replaces what is hidden) | `View3dStatus` |
-| `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure }` | `View3dStatus` |
+| `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure, cameras, path }` (`cameras`: `none`, `active`, `all`: bodies of cameras that can be picked and moved, in the 3D view and in the plan; `path`: the line of the way of the camera) | `View3dStatus` |
+| `view3d.tour` | `{ action, tour?, time?, speed?, repeat?, from?, to?, preview?, look?, keys? }` (`action`: `show`, `play`, `pause`, `seek`, `close`, `record`, `keep`; `from`, `to`: the part that plays; `preview`: `{ changes }` as in `model3d.tour.change`, shown without changing the drawing, `null` ends it; `look`: `camera` or `free`; `keys`: numbers of the keys drawn selected) | `Tour3dStatus` |
+| `view3d.film` | `{ tour, fps, shape }` | `Film3dFile` + `bytes` (`numbers` doubles for each image) |
 | `view3d.walk` | `{ on, room? }` (off returns to the view before) | `View3dStatus` |
 | `view3d.tool` | `{ tool }` (`turn`, `slide`, `zoom`, `select`: what dragging the primary button does) | `View3dStatus` |
 | `view3d.rooms` | none | `Rooms3d` `{ rooms: [{ handle, name, area }] }`, the largest first |

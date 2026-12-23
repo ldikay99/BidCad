@@ -302,6 +302,8 @@ pub struct Scene {
     /// The hover pick: its inputs and result.
     hover: Option<((u64, u64, (u64, u64)), Option<Handle>)>,
     overlay: CursorOverlay,
+    /// Cameras and their ways, drawing units (model space only).
+    marks: crate::marks::Marks,
     overlay_gen: u64,
     /// The origin each separately tessellated layer's positions are relative to.
     origins: [Vec2; LAYERS],
@@ -365,6 +367,7 @@ impl Scene {
             view_moved_at: 0.0,
             hover: None,
             overlay: CursorOverlay::default(),
+            marks: Default::default(),
             overlay_gen: 0,
             origins: [Vec2::ZERO; LAYERS],
             meshes: Default::default(),
@@ -427,6 +430,15 @@ impl Scene {
         self.overlay = o;
         self.overlay_gen = self.overlay_gen.wrapping_add(1);
         self.dirty = true;
+    }
+
+    /// Draw these over the drawing in model space.
+    pub fn set_marks(&mut self, marks: &crate::marks::Marks) {
+        if self.marks != *marks {
+            self.marks = marks.clone();
+            self.overlay_gen = self.overlay_gen.wrapping_add(1);
+            self.dirty = true;
+        }
     }
 
     /// The GPU's buffers are gone (a new device): every layer is rebuilt and uploaded again.
@@ -1425,6 +1437,13 @@ impl Scene {
             };
             overlay::viewport_border(&mut solid, cam_paper, &outline, theme.viewport_border);
         }
+        self.marks.draw(
+            &mut solid,
+            &theme,
+            ppp,
+            |a, b| Some([cam.px(a.xy()), cam.px(b.xy())]).filter(|s| s.iter().flatten().all(|v| v.is_finite())),
+            |p| Some(cam.px(p.xy())).filter(|q| q.iter().all(|v| v.is_finite())),
+        );
         // Selected infinite lines (their highlight follows the view).
         if let (Some(look), false, Some(shown)) = (Look::selection(s), split.is_some(), &self.shown)
             && !sel.is_empty()

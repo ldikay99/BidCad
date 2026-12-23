@@ -25,6 +25,7 @@ mod detail;
 mod gpu;
 mod light;
 mod lists;
+mod moment;
 mod over;
 mod pages;
 mod pick;
@@ -42,11 +43,12 @@ pub use gpu::SHADER as SHADER_3D;
 pub(crate) use gpu::Target;
 pub use lists::FlatFace;
 pub(crate) use over::DASH;
-pub use over::{MAX_OVER_LINES, Over3d, Path3d};
+pub use over::{MAX_OVER_LINES, Over3d};
 pub use pick::{Bvh, Hit, Placement, Snap3d, SnapKind, SnapModes};
 
 use crate::RenderError;
 use crate::gpu::{Gpu, Part, Presented};
+use crate::marks::Marks;
 use crate::theme::{Rgba, Theme};
 use crate::view::Canvas;
 
@@ -320,7 +322,8 @@ pub struct View3d {
     look: Look3d,
     theme: Theme,
     over: Over3d,
-    path: Path3d,
+    path: Marks,
+    marks: Marks,
     section_box: Option<(Vec3, Vec3)>,
     section_plane: Option<(Vec3, Vec3)>,
     /// Kept where `n.p + d >= 0`.
@@ -459,7 +462,8 @@ impl View3d {
             look: Look3d::of(&Theme::dark()),
             theme: Theme::dark(),
             over: Over3d::default(),
-            path: Path3d::default(),
+            path: Marks::default(),
+            marks: Marks::default(),
             section_box: None,
             section_plane: None,
             planes: Vec::new(),

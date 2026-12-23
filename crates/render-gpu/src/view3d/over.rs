@@ -8,6 +8,7 @@ use bidcad_engine::snap::mode;
 
 use super::pick::vec3;
 use super::{Hit, SnapKind, View3d};
+use crate::marks::Marks;
 use crate::mesh::MeshData;
 use crate::overlay::{self, GripState};
 use crate::theme::Rgba;
@@ -36,13 +37,6 @@ pub struct Over3d {
     pub grip: f32,
 }
 
-/// The way of a camera tour, metres.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Path3d {
-    pub line: Vec<Vec3>,
-    pub stops: Vec<Vec3>,
-}
-
 impl SnapKind {
     /// The object snap whose marker shows it.
     fn marker(self) -> u32 {
@@ -64,14 +58,27 @@ impl View3d {
         self.over = over;
     }
 
-    /// Draw the way of a tour over the model; an empty one draws nothing.
-    pub fn set_path(&mut self, path: Path3d) {
+    /// Draw cameras and their ways over the model: `path` changes seldom, `marks` as the camera moves.
+    pub fn set_path(&mut self, path: Marks) {
         self.dirty |= self.path != path;
         self.path = path;
     }
+    pub fn set_marks(&mut self, marks: Marks) {
+        self.dirty |= self.marks != marks;
+        self.marks = marks;
+    }
 
-    pub fn path(&self) -> &Path3d {
+    pub fn path(&self) -> &Marks {
         &self.path
+    }
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+
+    /// Where a mark shows, CSS pixels: nothing behind the eye or right at it.
+    pub fn mark_at(&self, p: Vec3) -> Option<[f64; 2]> {
+        let c = &self.camera;
+        (c.pose().parallel || c.depth(p) > 0.05).then(|| c.project(p)).flatten().map(|q| q.0)
     }
 
     /// A stretch between two points of the scene on screen, CSS pixels: the part in front of the
@@ -118,19 +125,8 @@ impl View3d {
         let px = |p: [f64; 2]| p.map(|c| (c * dpr).clamp(-1e6, 1e6) as f32);
         let (o, t) = (&self.over, &self.theme);
         let (halo, line) = (t.background.premul(), t.crosshair.premul());
-        let ends = || self.path.line.iter().zip(self.path.line.iter().skip(1)).take(MAX_OVER_LINES);
-        for (color, width) in [(halo, 4.0), (t.grip.premul(), 2.0)] {
-            for s in ends().filter_map(|(a, b)| self.segment(*a, *b)) {
-                solid.wide(px(s[0]), px(s[1]), color, width, 0.0);
-            }
-        }
-        for p in self.path.stops.iter().take(overlay::MAX_GRIPS) {
-            // Behind the eye there is nothing to mark.
-            if (self.camera.pose().parallel || self.camera.depth(*p) > 0.05)
-                && let Some((q, _)) = self.camera.project(*p)
-            {
-                overlay::grip(&mut solid, px(q), 4.0, ppp, GripState::Cold, t);
-            }
+        for marks in [&self.path, &self.marks] {
+            marks.draw(&mut solid, t, ppp, |a, b| self.segment(a, b).map(|s| s.map(px)), |p| self.mark_at(p).map(px));
         }
         for [a, b] in o.lines.iter().take(MAX_OVER_LINES) {
             if let Some(s) = self.segment(*a, *b) {
