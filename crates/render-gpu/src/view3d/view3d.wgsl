@@ -226,18 +226,22 @@ fn sunlight(w: vec3f, n: vec3f) -> f32 {
   return mix(sum / 9.0, 1.0, e);
 }
 // How much of what lies in front of a surface has a roof over it: 0 in the open, 1 in a room. Walls ask a step
-// away from themselves, so that eaves do not count. `reach`: how far around the point it asks, metres.
+// away from themselves, so that eaves do not count. `reach`: how far around the point it asks, metres; walls ask
+// that far only ahead and little to the sides, or they would look over the wall across at the end of a room.
 fn indoors(w: vec3f, n: vec3f, reach: f32) -> f32 {
   if f.roof.w < 0.5 { return 0.0; }
   let p = w + vec3f(n.xy * 1.1, 0.1 + 0.3 * n.z);
   let s = vec3f((p.xy - f.roof.xy) * f.roof.z, max((f.high.x - p.z) * f.high.y, 0.0));
   if max(abs(s.x), abs(s.y)) >= 1.0 { return 0.0; }
   let uv = vec2f(s.x, -s.y) * 0.5 + 0.5;
-  let r = reach * f.roof.z;
+  let level = length(n.xy);
+  let to = select(vec2f(1.0, 0.0), n.xy / max(level, 1e-4), level > 0.01) * reach * f.roof.z * 0.5;
+  let ahead = vec2f(to.x, -to.y);
+  let beside = vec2f(ahead.y, -ahead.x) * (1.0 - 0.75 * min(level, 1.0));
   var open = 0.0;
   for (var i = 0; i < 4; i++) {
     let o = vec2f(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * 2.0;
-    open += textureSampleCompareLevel(roof_map, sun_cmp, uv + o * r, s.z);
+    open += textureSampleCompareLevel(roof_map, sun_cmp, uv + ahead * o.x + beside * o.y, s.z);
   }
   return 1.0 - open * 0.25;
 }
@@ -351,7 +355,7 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
   let ao = occlusion(v.at);
   // Half a wall to each side; walls have the room in front of them.
   // The top of a wall across, no wider than half of what it asks about, is no roof.
-  let inside = smoothstep(0.55, 1.0, indoors(v.w, geo, 0.2 - 0.15 * abs(geo.z)));
+  let inside = smoothstep(0.55, 1.0, indoors(v.w, geo, 0.4 - 0.3 * abs(geo.z)));
   if style == 2 {
     let c = lit(vec3f(0.78), 0.9, 0.0, 0.03, 0.0, n, geo, v.w, ao, inside);
     return put(tint(film(c.diffuse + c.shine, exposure(inside)), v.flags), m.color.w);
@@ -408,7 +412,7 @@ fn grid(p: vec2f, cell: f32) -> f32 {
   if a > 0.0 {
     let albedo = select(m.color.rgb, tex.rgb, m.prop.w > 0.5);
     // The ground is in a room only where nothing around it is open: beside a house it lies under eaves.
-    let inside = smoothstep(0.75, 1.0, indoors(at, n, 1.2));
+    let inside = smoothstep(0.75, 1.0, indoors(at, n, 2.4));
     let l = lit(select(albedo, vec3f(0.6), f.opt.x > 1.5), 0.95, 0.0, 0.02, 0.0, n, n, at, occlusion(v.at), inside);
     var light = l.diffuse + l.shine;
     if real {

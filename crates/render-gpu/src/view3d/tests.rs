@@ -1295,6 +1295,45 @@ fn view3d_walls_without_a_roof_are_lit_evenly() {
     }
 }
 
+/// A room whose roof ends in the middle of its outer walls: the light of the sky does not come in along its corners.
+#[test]
+fn view3d_a_room_is_a_room_into_its_corners() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let (w, h) = (800u32, 500u32);
+    let t = 0.2;
+    let walls = boxes(&[
+        (v(0.0, 0.0, 0.0), v(6.0, t, 3.3), 0),
+        (v(0.0, 4.0 - t, 0.0), v(6.0, 4.0, 3.3), 0),
+        (v(0.0, t, 0.0), v(t, 4.0 - t, 3.3), 0),
+        (v(6.0 - t, t, 0.0), v(6.0, 4.0 - t, 3.3), 0),
+    ]);
+    let roof = boxes(&[(v(t / 2.0, t / 2.0, 2.7), v(6.0 - t / 2.0, 4.0 - t / 2.0, 2.9), 0)]);
+    let mut scene = scene_of(
+        vec![walls, roof],
+        vec![node(0, 1, "walls", Category3d::Wall, Mat4::IDENTITY), node(1, 2, "roof", Category3d::Roof, Mat4::IDENTITY)],
+    );
+    scene.materials = vec![Material3d { color: [0.6; 3], ..Material3d::default() }];
+    let mut view = view_of(scene, f64::from(w), f64::from(h));
+    view.camera_mut().set_pose(Pose3d { azimuth: 0.0, elevation: 0.0, fov: 1.5, ..Pose3d::default() });
+    view.camera_mut().stand(v(3.0, 0.5, 0.0));
+    let (px, stats) = gpu.shoot(&mut view, 1, w, h);
+    keep("room-corners", &px, w, h);
+    assert!(stats.waiting == 0);
+    // Blue over red: what the sky gives and a room does not.
+    let blue = |x: f64| {
+        let p = pixel(&px, w, view.camera().project(v(x, 4.0 - t, 1.5)).unwrap().0);
+        (p[2] - p[0], p[1])
+    };
+    let middle = blue(3.0);
+    assert!(middle.1 > 60, "the wall is seen: {middle:?}");
+    for x in (5..116).map(|i| f64::from(i) * 0.05) {
+        assert!((blue(x).0 - middle.0).abs() < 6, "{:?} at {x}, {middle:?} in the middle", blue(x));
+    }
+}
+
 /// A street of houses 300 m long under a low sun: lit faces stay even (no shadow acne, no depth
 /// fighting), from far away and close by.
 #[test]

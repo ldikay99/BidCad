@@ -148,7 +148,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   var geo = normalize(v.n);
   if dot(geo, eye) < 0.0 { geo = -geo; }
   let ao = occlusion(v.at);
-  let inside = smoothstep(0.55, 1.0, indoors(v.w, geo, 0.2 - 0.15 * abs(geo.z)));
+  let inside = smoothstep(0.55, 1.0, indoors(v.w, geo, 0.4 - 0.3 * abs(geo.z)));
   // The style without materials.
   if i32(f.opt.x) == 2 {
     let c = lit(vec3f(0.78), 0.9, 0.0, 0.03, 0.0, geo, geo, v.w, ao, inside);
