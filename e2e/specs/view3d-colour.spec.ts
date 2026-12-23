@@ -1,5 +1,6 @@
 // The colour of a finished picture with the real engine: a small picture is rendered once, a look and a slider
-// change it at once, undo takes it back, and it is still the same picture.
+// change it at once, undo takes it back, and it is still the same picture. Then it is saved in 16 bits without
+// the sky, rendered once more, and both are saved together.
 // BIDCAD_COLOUR_SHOTS=<folder> keeps the pictures to look at.
 import { readFile } from "node:fs/promises";
 import { expect as base, type Page, test } from "@playwright/test";
@@ -31,8 +32,24 @@ const tone = (page: Page) =>
       return { light: (r + g + b) / 192, warm: (r - b) / 64 };
     });
 
+/** The shares of a PNG's pixels that are clear, and that are not clear at all. */
+const clear = (page: Page, png: Buffer) =>
+  page.evaluate(async (text) => {
+    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    context?.drawImage(image, 0, 0);
+    const data = context?.getImageData(0, 0, image.width, image.height).data ?? [];
+    let [empty, full] = [0, 0];
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] === 0) empty++;
+      if (data[i] === 255) full++;
+    }
+    return { empty: (4 * empty) / data.length, full: (4 * full) / data.length };
+  }, png.toString("base64"));
+
 test("a finished picture changes its colours without being rendered again", async ({ page }) => {
-  test.setTimeout(480_000);
+  test.setTimeout(720_000);
   const errors: string[] = [];
   page.on("console", (m) => {
     if (isConsoleError(m)) errors.push(m.text());
@@ -47,7 +64,13 @@ test("a finished picture changes its colours without being rendered again", asyn
     .first()
     .getByRole("button", { name: "3D view" })
     .click();
-  await expect(page.getByTestId("view-cube")).toBeVisible();
+  const cube = page.getByTestId("view-cube");
+  await expect(cube).toBeVisible();
+  // Seen from the front, so that there is sky over it.
+  await cube.locator('[data-direction="0,-1,0"]').click();
+  await expect
+    .poll(async () => Math.abs(Number((await cube.getAttribute("data-camera"))?.split(",")[1] ?? 90)))
+    .toBeLessThan(3);
 
   await page.getByRole("button", { name: "Render a picture" }).click();
   const render = page.getByRole("dialog", { name: "Render" });
@@ -88,7 +111,7 @@ test("a finished picture changes its colours without being rendered again", asyn
   // The file is what is seen, and nothing was rendered again.
   await colour.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Render a picture" }).click();
-  const pictures = render.getByRole("list", { name: "Pictures" });
+  const pictures = render.getByRole("list", { name: "Pictures", exact: true });
   await expect(pictures.getByRole("listitem")).toHaveCount(1);
   await pictures.getByRole("combobox", { name: "File type" }).click();
   await page.getByRole("option", { name: "PNG, 16 bits for editing" }).click();
@@ -99,11 +122,25 @@ test("a finished picture changes its colours without being rendered again", asyn
   // A PNG with 16 bits and with what is transparent.
   expect(file.subarray(1, 4).toString()).toBe("PNG");
   expect([file[24], file[25]]).toEqual([16, 6]);
+  const seen = await clear(page, file);
+  expect(seen.empty).toBeGreaterThan(0.02);
+  expect(seen.full).toBeGreaterThan(0.1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/export-card.png` });
   const last = render.getByRole("button", { name: "Last pictures (1)" });
   await last.click();
   await last.scrollIntoViewIfNeeded();
   await expect(render.getByRole("list", { name: "Last pictures" }).getByRole("listitem")).toHaveCount(1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/export-last.png` });
+
+  // Rendered once more from the same place, and both saved in one go.
+  await pictures.getByRole("button", { name: "Again" }).click();
+  await expect(pictures.getByRole("listitem")).toHaveCount(2);
+  await expect(render.getByRole("button", { name: "Last pictures (2)" })).toBeVisible({ timeout: 240_000 });
+  const packed = page.waitForEvent("download");
+  await render.getByRole("button", { name: "Download all 2" }).click();
+  const zip = await readFile(await (await packed).path());
+  expect(zip.subarray(0, 2).toString()).toBe("PK");
+  for (const name of ["Current view.png", "Current view (2).png"]) expect(zip.includes(name)).toBe(true);
+  await expect(render.getByText("Saved 2 pictures.")).toBeVisible();
   expect(errors).toEqual([]);
 });
