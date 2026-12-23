@@ -665,7 +665,9 @@ impl Host3d {
         }
         self.stepping = pressed;
         // Doors go on closing when nobody moves.
+        let went = self.hands.moving();
         self.step_hands((now - self.clock).clamp(0.0, 50.0));
+        self.input.again |= went && !self.hands.moving();
         if self.walking || self.making.building() {
             self.trail.pause();
         } else {
@@ -769,7 +771,16 @@ impl Host3d {
 
     /// What opens in a new scene goes on from where it was.
     fn follow_hands(&mut self) {
-        if self.making.building() { self.hands.half(&self.view) } else { self.hands.follow(&mut self.view) }
+        if self.making.building() {
+            return self.hands.half(&self.view);
+        }
+        if !self.hands.of(self.view.scene()) {
+            self.hands.follow(&mut self.view);
+            self.input.again = true;
+        } else if !self.walking && self.hands.working() && !self.hands.hang(&mut self.view) {
+            // What the pointer is on has a node of its own now, and lights up.
+            self.input.again = true;
+        }
     }
 
     /// Finish the scene now: something needs all of it.
@@ -807,6 +818,8 @@ impl Host3d {
             || self.walks_on()
             || self.preparing_walk()
             || self.hands.moving()
+            || (self.hands.working() && !self.walking)
+            || self.input.again
             || self.keys != 0
             || self.tours.running()
     }

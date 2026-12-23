@@ -23,7 +23,7 @@ test("open a double door with its slider, a button, a double click, and undo", a
   await page.keyboard.press("Escape");
   await typeCommand(page, "selectall");
   const part = page.getByRole("region", { name: "Opens and closes" });
-  const first = part.getByRole("slider", { name: /How far open: Active leaf/ });
+  const first = part.getByRole("slider", { name: /How far open: First leaf/ });
   const second = part.getByRole("slider", { name: /How far open: Second leaf/ });
   await expect(first).toHaveAttribute("aria-valuetext", "0%");
 
@@ -48,6 +48,8 @@ test("open a double door with its slider, a button, a double click, and undo", a
   await expect(page.getByTestId("view-cube")).toBeVisible();
   const box = await canvas(page).boundingBox();
   if (box === null) throw new Error("the canvas is not visible");
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("0 objects selected").first()).toBeVisible();
   // The door is in the middle of the wall: somewhere around the middle of the view there is a leaf.
   const hint = page.getByTestId("hand-hint");
   const spots = [0, 0.03, -0.03, 0.06, -0.06, 0.09, -0.09].flatMap((y) =>
@@ -68,7 +70,13 @@ test("open a double door with its slider, a button, a double click, and undo", a
     })
     .toBe(true);
   const [x = 0, y = 0] = over ?? [];
+  const label = await hint.boundingBox();
+  if (label === null) throw new Error("the hint is not visible");
+  expect(label.x).toBeGreaterThanOrEqual(box.x);
+  expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
   await page.mouse.dblclick(box.x + box.width * x, box.y + box.height * y);
+  // Its first click selects the wall for a moment; what was selected before is again.
+  await expect(page.getByText("0 objects selected").first()).toBeVisible();
   await typeCommand(page, "selectall");
   await expect
     .poll(async () =>

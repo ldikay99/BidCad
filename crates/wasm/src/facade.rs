@@ -307,6 +307,7 @@ impl<R: Renderer> Facade<R> {
             }
         }
         self.view3d.frame(&mut self.session, &mut self.renderer, now, both);
+        self.point_again();
         if both {
             self.renderer.compose();
         }
@@ -339,14 +340,15 @@ impl<R: Renderer> Facade<R> {
     }
 
     /// What a frame changed that the main thread should hear of: the camera, when it moved, and
-    /// a delta when the state of the 3D view changed (the scene was made).
+    /// a delta when the state of the 3D view changed (the scene was made) or something else came
+    /// under a pointer at rest.
     pub fn after_frame(&mut self) -> (Option<p::Camera3dInfo>, Option<StateDelta>) {
         if !self.shows3d() {
             return (None, None);
         }
         let camera = self.view3d.take_camera();
         let info = self.take_info();
-        let delta = info.map(|i| StateDelta { view3d: Some(i), ..self.delta() });
+        let delta = (info.is_some() || self.cursor.is_some()).then(|| StateDelta { view3d: info, ..self.delta() });
         (camera, delta)
     }
 

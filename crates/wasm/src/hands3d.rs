@@ -35,6 +35,8 @@ const BODY: f64 = 0.26;
 const TALL: (f64, f64) = (0.12, 1.75);
 /// Less than this shows no gap.
 const SHUT: f64 = 0.02;
+/// In a scene with more nodes than this a leaf is not given a node of its own only to light it up.
+const LIGHTS: usize = 20_000;
 
 /// What the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +106,20 @@ impl Thing {
 
     fn mover(&self, i: usize) -> Option<&Mover> {
         self.mesh.movers.get(i)
+    }
+
+    /// Whether it is open or on, where it is seen.
+    fn on(&self, i: usize) -> bool {
+        self.going.now.get(i).is_some_and(|s| s.abs() >= SHUT)
+    }
+
+    /// How open each part is after a hand put this one there, with `all` the other leaves of its
+    /// door as well.
+    fn after(&self, i: usize, share: f64, all: bool) -> Vec<f64> {
+        let movers = &self.mesh.movers;
+        let Some(m) = self.mover(i).filter(|_| all) else { return ask(movers, &self.kept, i, share) };
+        let group: Vec<f64> = movers.iter().zip(&self.kept).map(|(o, s)| if o.of == m.of { share } else { *s }).collect();
+        allowed(movers, &group)
     }
 }
 
@@ -408,8 +424,7 @@ impl Hands {
     pub fn act(&self, u: Under) -> Option<(p::HandAct, &'static str)> {
         let t = self.things.get(u.thing)?;
         let m = t.mover(u.mover)?;
-        let on = t.going.now.get(u.mover).is_some_and(|s| s.abs() >= SHUT);
-        let act = match (matches!(m.kind, MoverKind::Lamp | MoverKind::Screen), on) {
+        let act = match (matches!(m.kind, MoverKind::Lamp | MoverKind::Screen), t.on(u.mover)) {
             (true, false) => p::HandAct::SwitchOn,
             (true, true) => p::HandAct::SwitchOff,
             (false, false) => p::HandAct::Open,
@@ -418,27 +433,47 @@ impl Hands {
         Some((act, m.name))
     }
 
+    /// The nodes of what would move, to light them up: the leaf and not its wall. Empty while it
+    /// moves, and until it has nodes of its own, which are made then.
+    pub fn moves(&mut self, view: &View3d, u: Under, all: bool) -> Vec<usize> {
+        let Some(t) = self.things.get(u.thing) else { return Vec::new() };
+        if t.mover(u.mover).is_some_and(|m| matches!(m.kind, MoverKind::Lamp | MoverKind::Screen)) {
+            return std::iter::once(t.node).chain(t.nodes.iter().map(|n| n.1)).collect();
+        }
+        if t.nodes.is_empty() && view.scene().nodes.len() < LIGHTS {
+            self.prepare(vec![u.thing]);
+            return Vec::new();
+        }
+        if !t.going.there() && !t.waits {
+            return Vec::new();
+        }
+        let after = t.after(u.mover, f64::from(u8::from(!t.on(u.mover))), all);
+        let goes = |m: usize| t.kept.get(m) != after.get(m);
+        let of = |(piece, node): &(usize, usize)| {
+            let steps = &t.mesh.pieces.get(*piece)?.steps;
+            steps.iter().any(|s| goes(s.mover as usize)).then_some(*node)
+        };
+        t.nodes.iter().filter_map(of).collect()
+    }
+
     /// Open it, or close it when it is open, for somebody on foot at `person`; with `all` the other
     /// leaves of the door as well.
     pub fn take(&mut self, view: &mut View3d, u: Under, all: bool, person: Vec3) {
         self.prepare(vec![u.thing]);
         while self.hang(view) {}
         let Some(t) = self.things.get(u.thing) else { return };
-        let Some(m) = t.mover(u.mover) else { return };
+        if t.mover(u.mover).is_none() {
+            return;
+        }
         let way = self.ways.iter_mut().find(|w| w.thing == u.thing && w.movers.contains(&u.mover));
-        let mut share = f64::from(u8::from(t.going.now.get(u.mover).is_none_or(|s| s.abs() < SHUT)));
+        let mut share = f64::from(u8::from(!t.on(u.mover)));
         if let Some(w) = way {
             w.quiet = true;
             if share > 0.0 {
                 share = t.away(&w.door, u.mover, &t.kept, person);
             }
         }
-        let kept = if all {
-            let group = t.mesh.movers.iter().zip(&t.kept).map(|(o, s)| if o.of == m.of { share } else { *s });
-            allowed(&t.mesh.movers, &group.collect::<Vec<_>>())
-        } else {
-            ask(&t.mesh.movers, &t.kept, u.mover, share)
-        };
+        let kept = t.after(u.mover, share, all);
         if let Some(t) = self.things.get_mut(u.thing) {
             (t.kept, t.waits) = (kept, false);
             t.going.to.clone_from(&t.kept);

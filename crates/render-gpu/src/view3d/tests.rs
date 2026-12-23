@@ -804,6 +804,17 @@ fn view3d_highlight_and_visibility_change_node_data_only() {
     let before = view.nodes_gen;
     view.highlight(&[Handle(8)], Some(Handle(9)));
     assert_eq!(view.nodes_gen, before, "nothing changed");
+    // One node of its own, whatever else has its handle.
+    view.highlight(&[], None);
+    let chair = view.scene().nodes.iter().position(|n| n.handle == Handle(10)).unwrap();
+    view.light_up(vec![chair]);
+    let lit: Vec<u64> = view.nodes.iter().filter(|n| n.flags & 2 != 0).map(|n| n.handle.0).collect();
+    assert_eq!((lit, view.nodes_gen), (vec![10], before + 2));
+    view.light_up(vec![chair]);
+    assert_eq!(view.nodes_gen, before + 2, "nothing changed");
+    view.set_scene(Arc::new(house()));
+    assert!(view.lit().is_empty() && view.nodes.iter().all(|n| n.flags & 2 == 0), "a new scene numbers its nodes anew");
+    let casters = view.casters_gen;
     view.set_hidden(&[Category3d::Roof], &["furniture".into()], &[Handle(1)]);
     let shown: Vec<u64> = view.nodes.iter().filter(|n| n.visible).map(|n| n.handle.0).collect();
     assert_eq!(shown, [2, 3, 4, 5, 13, 14]);

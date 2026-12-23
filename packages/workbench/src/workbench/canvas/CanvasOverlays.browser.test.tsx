@@ -86,6 +86,39 @@ describe("canvas overlays", () => {
     await waitFor(() => expect(screen.queryByTestId("hand-hint")).toBeNull());
   });
 
+  it("keeps that hint in the free part of the view", async () => {
+    const { engine } = await renderWithEngine();
+    const box = canvas().getBoundingClientRect();
+    const at = (x: number, y: number) =>
+      act(() => {
+        hover(x, y);
+        engine.pushDelta({ cursor: cursor({ hand: { act: "open", part: "leaf", near: false } }) });
+      });
+    const hint = async () => (await screen.findByTestId("hand-hint")).getBoundingClientRect();
+    // On the right of the pointer, below it.
+    at(100, 100);
+    expect((await hint()).left).toBeGreaterThan(box.left + 100);
+    expect((await hint()).top).toBeGreaterThan(box.top + 100);
+    // At the right edge on its left, and in the corner above it as well.
+    at(box.width - 20, 100);
+    expect((await hint()).right).toBeLessThan(box.left + box.width - 20);
+    at(box.width - 20, box.height - 10);
+    expect((await hint()).right).toBeLessThan(box.left + box.width - 20);
+    expect((await hint()).bottom).toBeLessThan(box.top + box.height - 10);
+    // Beside a tool that lies over the view: not on it.
+    const tool = document.createElement("button");
+    tool.style.cssText = "position:absolute;left:300px;top:100px;width:60px;height:200px";
+    screen.getByTestId("canvas-host").append(tool);
+    try {
+      at(290, 150);
+      const [h, t] = [await hint(), tool.getBoundingClientRect()];
+      expect(h.right).toBeLessThan(t.left);
+      expect(h.width).toBeGreaterThan(60);
+    } finally {
+      tool.remove();
+    }
+  });
+
   it("offers a grip's options and answers its prompt with the one chosen", async () => {
     const { engine } = await renderWithEngine();
     // The option makes the grip hot: a command runs and the menu goes.

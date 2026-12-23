@@ -113,6 +113,98 @@ fn hands3d_a_leaf_or_with_shift_the_whole_door() {
     assert!(all == [[1.0]] || all == [[1.0, 1.0]], "{all:?}");
 }
 
+fn selected(f: &Facade) -> Vec<String> {
+    f.session.selection().iter().map(|h| h.hex()).collect()
+}
+
+#[test]
+fn hands3d_a_double_click_that_opens_leaves_the_selection_as_it_was() {
+    let mut f = one(json!({"offset": 2.0, "width": 1.0, "height": 2.1}));
+    let post = exec(&mut f, "box", json!({"at": [1.0, 3.0], "to": [1.4, 3.4], "height": 1}));
+    let post = post["handle"].as_str().unwrap().to_owned();
+    let door = px(&f, 2.5, 0.0, 1.0);
+    for (had, shift) in [(vec![], false), (vec![post.clone()], false), (vec![post.clone()], true)] {
+        ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: had.clone() }));
+        frames(&mut f, 0.1);
+        let at = f.view3d.clock + 5000.0;
+        let before = drawn(f.session.doc().unwrap());
+        twice(&mut f, door, at, shift);
+        assert_ne!(drawn(f.session.doc().unwrap()), before, "{had:?}: it opens");
+        assert_eq!(selected(&f), had, "shift {shift}");
+        exec(&mut f, "undo", json!({}));
+        frames(&mut f, 1.0);
+    }
+    // One click selects the wall, as ever, and shows its grips; two clicks on a grip at the foot of
+    // the door are for the door.
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
+    // There is a gap under the leaf: its lowest place that the pointer finds.
+    let all = (1..12).map(|i| px(&f, 2.5, 0.0, f64::from(i) * 0.01)).collect::<Vec<_>>();
+    let foot = all.into_iter().find(|at| hint(&mut f, *at).is_some()).unwrap();
+    assert_eq!(hint(&mut f, foot).map(|h| h.act), Some(p::HandAct::Open));
+    click(&mut f, foot);
+    assert_eq!(selected(&f).len(), 1);
+    assert!(f.grip3d(foot).is_some(), "a grip is there");
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
+    let at = f.view3d.clock + 9000.0;
+    twice(&mut f, foot, at, false);
+    assert_eq!((drawn(f.session.doc().unwrap()), selected(&f)), (vec![vec![1.0]], vec![]));
+    assert!(!f.session.prompting());
+}
+
+/// How wide what is lit up is, along the wall, metres.
+fn lit(f: &Facade) -> f64 {
+    let s = f.view3d.view.scene();
+    let xs = f.view3d.view.lit().iter().flat_map(|n| {
+        let n = &s.nodes[*n];
+        s.meshes[n.mesh as usize].positions.iter().map(|p| n.transform.apply(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).x)
+    });
+    let (lo, hi) = xs.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    (hi - lo).max(0.0)
+}
+
+#[test]
+fn hands3d_the_pointer_lights_the_leaf_that_moves_and_not_its_wall() {
+    let mut f = one(json!({"offset": 2.0, "width": 1.6, "height": 2.1, "kind": "doubleDoor"}));
+    let (first, wall) = (px(&f, 2.3, 0.0, 1.0), px(&f, 5.0, 0.0, 1.5));
+    let objects = f.view3d.hands.objects(&f.view3d.view);
+    let whole = |f: &Facade| f.view3d.input.hovered.is_some();
+    hint(&mut f, wall);
+    assert!(whole(&f) && lit(&f) == 0.0, "a wall without a door under the pointer is one object");
+    hint(&mut f, first);
+    frames(&mut f, 0.1);
+    f.after_frame();
+    assert!(!whole(&f) && (0.6..0.85).contains(&lit(&f)), "one leaf: {}", lit(&f));
+    assert_eq!(f.view3d.hands.objects(&f.view3d.view), objects, "a leaf is not an object more");
+    assert!(!f.wants_frame(), "and it rests");
+    // With Shift both of them.
+    let mut e = event(p::PointerKind::Move, first, -1);
+    e.modifiers.shift = true;
+    send(&mut f, e);
+    assert!((1.4..1.65).contains(&lit(&f)), "the whole door: {}", lit(&f));
+    // While it moves nothing is lit, and then what the pointer is on is looked at anew, though the
+    // pointer rests: it is told what a click would do now.
+    hint(&mut f, first);
+    let at = f.view3d.clock + 5000.0;
+    twice(&mut f, first, at, false);
+    f.after_frame();
+    frames(&mut f, 0.1);
+    assert!(f.view3d.hands.moving() && lit(&f) == 0.0);
+    frames(&mut f, 1.0);
+    let now = f.after_frame().1.and_then(|d| d.cursor);
+    let there = hint(&mut f, first);
+    assert_eq!(now.map(|c| c.hand), Some(there), "as if the pointer had moved");
+    // Over the sky there is nothing, and nothing is said of the door any more.
+    let leaf = px(&f, 3.3, 0.0, 1.0);
+    assert!(hint(&mut f, leaf).is_some());
+    let sky = pointer(&mut f, p::PointerKind::Move, [400.0, 2.0], -1).cursor;
+    assert!(sky.is_some_and(|c| c.hand.is_none() && c.hovered.is_none()));
+    // It leaves, and nothing is lit.
+    hint(&mut f, leaf);
+    assert!(lit(&f) > 0.5);
+    pointer(&mut f, p::PointerKind::Leave, [0.0, 0.0], -1);
+    assert_eq!(lit(&f), 0.0);
+}
+
 #[test]
 fn hands3d_a_fixed_window_does_not_open_and_says_nothing() {
     let mut f = one(json!({"offset": 2.0, "width": 1.0, "height": 1.2, "sill": 0.9, "kind": "fixedWindow"}));

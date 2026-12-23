@@ -75,6 +75,12 @@ pub(crate) struct Input3d {
     pub at: Option<[f64; 2]>,
     /// The last click with nothing running: when, and where.
     clicked: Option<(f64, [f64; 2])>,
+    /// What was selected before it.
+    had: Vec<Handle>,
+    /// Something else may be under a pointer at rest: a leaf went by, or a new scene came.
+    pub again: bool,
+    /// The host shows something about what the pointer is on.
+    told: bool,
     /// The first corner of a selection window.
     window: Option<[f64; 2]>,
     /// The window ends where the button comes up, not at a second click.
@@ -115,6 +121,12 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 impl Input3d {
+    /// Whether a click here would be the second of a double click.
+    fn pairs(&self, px: [f64; 2], time: f64) -> bool {
+        // Events without a time (0) never pair up.
+        self.clicked.is_some_and(|(t, at)| t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&(time - t)) && dist(at, px) <= CLICK_SLOP)
+    }
+
     /// Another command runs (none: the last one ended).
     pub fn command_changed(&mut self, running: Option<&str>) {
         // Pulling a grip set up its plane when it started.
@@ -215,7 +227,7 @@ impl<R: Renderer> Facade<R> {
     }
 
     /// The grip under a pixel (no command running).
-    fn grip3d(&self, px: [f64; 2]) -> Option<GripHit> {
+    pub(crate) fn grip3d(&self, px: [f64; 2]) -> Option<GripHit> {
         if self.session.prompting() {
             return None;
         }
@@ -313,8 +325,7 @@ impl<R: Renderer> Facade<R> {
     /// Whether a click at `px` is the second of a double click; the first is kept.
     fn double3d(&mut self, px: [f64; 2], time: f64) -> bool {
         let i = &mut self.view3d.input;
-        // Events without a time (0) never pair up.
-        let double = i.clicked.is_some_and(|(t, at)| t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&(time - t)) && dist(at, px) <= CLICK_SLOP);
+        let double = i.pairs(px, time);
         i.clicked = (!double).then_some((time, px));
         double
     }
@@ -405,6 +416,7 @@ impl<R: Renderer> Facade<R> {
                 (i.drag, i.hovered, i.press, i.waits, i.second) = (None, None, None, false, None);
                 self.view3d.view.set_over(Over3d::default());
                 self.view3d.view.highlight(&self.session.selection(), None);
+                self.view3d.view.light_up(Vec::new());
                 return Ok(());
             }
             (p::PointerKind::Move, _) => {
@@ -465,7 +477,9 @@ impl<R: Renderer> Facade<R> {
             (p::PointerKind::Down, 0) => {
                 let i = &mut self.view3d.input;
                 (i.press, i.waits, i.grip) = (Some(px), true, false);
-                if self.grip_pressed(px) {
+                // The first click on a door shows the grips of its wall: the second is not for them.
+                let opens = self.view3d.input.pairs(px, e.time) && self.hand3d(px).is_some();
+                if !opens && self.grip_pressed(px) {
                     self.view3d.input.waits = false;
                 }
             }
@@ -520,7 +534,15 @@ impl<R: Renderer> Facade<R> {
         if double != self.view3d.walking
             && let Some(u) = self.hand3d(a)
         {
+            if double {
+                // The first click selected the wall: opening its door selects nothing.
+                let had = std::mem::take(&mut self.view3d.input.had);
+                self.session.set_selection(had);
+            }
             return self.use3d(u, shift);
+        }
+        if free && !double {
+            self.view3d.input.had = self.session.selection();
         }
         if self.view3d.walking {
             if idle && !self.session.ctrl_down {
@@ -667,6 +689,7 @@ impl<R: Renderer> Facade<R> {
         }
         let found = if aim { self.aim(px, prompt.as_ref(), shift) } else { None };
         let hand = if aim && self.view3d.input.drag.is_none() { self.hand3d(px) } else { None };
+        let mut lit = Vec::new();
         if aim {
             let hovers = self.session.previews_selection() && over.window.is_none();
             // On foot a click opens what is within reach or goes there, and does not pick what is there.
@@ -675,7 +698,10 @@ impl<R: Renderer> Facade<R> {
             if goes && hand.is_none() {
                 self.view3d.mark_walk(px, &mut over);
             }
-            self.view3d.input.hovered = found.filter(|_| hovers && !goes).and_then(|a| a.hit).map(|h| h.handle);
+            // The leaf that will move lights up, and not all of the wall it is in.
+            let whole = hovers && !goes && hand.is_none();
+            self.view3d.input.hovered = found.filter(|_| whole).and_then(|a| a.hit).map(|h| h.handle);
+            lit = hand.filter(|_| hovers).map(|u| self.view3d.hands.moves(&self.view3d.view, u, shift)).unwrap_or_default();
         }
         if let Some(a) = found {
             let at = self.plan_point(a.at);
@@ -697,10 +723,24 @@ impl<R: Renderer> Facade<R> {
                 };
                 over.lines = self.rubber_band(at, z);
             }
-            self.cursor = Some(p::Cursor { hand: hand.and_then(|u| self.hint3d(u)), ..self.cursor3d(a, at) });
+            self.cursor = Some(p::Cursor { hand: hand.and_then(|u| self.hint3d(u)), ..self.cursor3d(Some(a), at) });
+            self.view3d.input.told = hand.is_some() || self.view3d.input.hovered.is_some();
+        } else if std::mem::take(&mut self.view3d.input.told) {
+            // Nothing is there, or the view turns: what was said of a thing is over.
+            self.cursor = Some(self.cursor3d(None, self.session.cursor));
         }
         self.view3d.view.set_over(over);
         self.view3d.view.highlight(&self.session.selection(), self.view3d.input.hovered);
+        self.view3d.view.light_up(lit);
+    }
+
+    /// Look once more at what a pointer at rest is on, when something moved under it.
+    pub(crate) fn point_again(&mut self) {
+        let i = &mut self.view3d.input;
+        let rests = std::mem::take(&mut i.again) && i.drag.is_none() && i.press.is_none() && i.second.is_none() && i.window.is_none();
+        if let Some(px) = i.at.filter(|_| rests && !self.session.prompting()) {
+            self.mark3d(px, false, true);
+        }
     }
 
     fn hint3d(&self, u: Under) -> Option<p::HandHint> {
@@ -708,7 +748,7 @@ impl<R: Renderer> Facade<R> {
         Some(p::HandHint { act, part: part.into(), near: self.view3d.walking })
     }
 
-    fn cursor3d(&self, a: Aim, at: Vec2) -> p::Cursor {
+    fn cursor3d(&self, a: Option<Aim>, at: Vec2) -> p::Cursor {
         let k = self.view3d.metres;
         let name = |s: &Snap3d| match s.kind {
             SnapKind::Vertex => (mode::END, "Endpoint"),
@@ -718,13 +758,13 @@ impl<R: Renderer> Facade<R> {
         p::Cursor {
             world: map::point(at),
             snapped: map::point(at),
-            snap: a.snap.as_ref().map(|s| p::SnapInfo { point: map::point(at), mode: name(s).0, name: name(s).1.into() }),
+            snap: a.and_then(|a| a.snap).as_ref().map(|s| p::SnapInfo { point: map::point(at), mode: name(s).0, name: name(s).1.into() }),
             tracking: false,
             wait: false,
             track: None,
             grip: None,
             cycling: false,
-            point3d: Some(p::Point3 { x: at.x, y: at.y, z: tidy(a.at.z / k, k) }),
+            point3d: a.map(|a| p::Point3 { x: at.x, y: at.y, z: tidy(a.at.z / k, k) }),
             hovered: self.view3d.input.hovered.and_then(|h| self.candidates(vec![h]).pop()),
             hand: None,
         }

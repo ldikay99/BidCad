@@ -96,7 +96,8 @@ fn shared(a: &[TriMesh], b: &[TriMesh]) -> f64 {
 #[test]
 fn leaves_never_cross_each_other_or_their_frame() {
     // Every number of leaves a kind has.
-    let all = KINDS.into_iter().filter(|k| *k != OpeningKind::Hole).flat_map(|k| [0, 1, 2, 3, 4].map(|n| (k, n)));
+    let most = |k: OpeningKind| if k == OpeningKind::FoldingDoor { &[0, 1, 2, 3, 4, 6, 8][..] } else { &[0, 1, 2, 3, 4] };
+    let all = KINDS.into_iter().filter(|k| *k != OpeningKind::Hole).flat_map(|k| most(k).iter().map(move |n| (k, *n)));
     let (mut seen, mut bad) = (std::collections::BTreeSet::new(), Vec::new());
     for (kind, panels) in all {
         let f = usual(kind, panels);
@@ -127,6 +128,41 @@ fn leaves_never_cross_each_other_or_their_frame() {
         }
     }
     assert!(bad.is_empty(), "{} times: {:#?}", bad.len(), bad.iter().take(60).collect::<Vec<_>>());
+}
+
+/// Between two groups, along the upright face of one that separates them best, metres.
+fn between(a: &[TriMesh], b: &[TriMesh]) -> f64 {
+    let faces = |m: &TriMesh| -> Vec<Vec3> {
+        let of = |t: &[u32; 3]| {
+            let [p, q, r] = t.map(|i| m.points[i as usize]);
+            let n = (q - p).cross(r - p);
+            (n.len() > 1e-9).then(|| n * (1.0 / n.len())).filter(|n| n.z.abs() < 0.1)
+        };
+        m.tris.iter().filter_map(of).collect()
+    };
+    let far = |g: &[TriMesh], n: Vec3| g.iter().flat_map(|m| &m.points).map(|p| p.dot(n)).fold(f64::MIN, f64::max);
+    a.iter().chain(b).flat_map(faces).map(|n| (-far(b, n * -1.0) - far(a, n)).max(-far(a, n * -1.0) - far(b, n))).fold(f64::MIN, f64::max)
+}
+
+#[test]
+fn folded_leaves_stand_beside_each_other_and_do_not_touch() {
+    for (panels, w) in [(2, 0.8), (4, 1.6), (6, 2.4), (8, 3.2)] {
+        let f = Fill { w, open: 1.0, ..usual(OpeningKind::FoldingDoor, panels) };
+        let b = fill(&f).unwrap();
+        let leaves: Vec<_> = (0..b.loose.len()).map(|i| solids(&b, Some(i))).collect();
+        assert_eq!(leaves.len(), panels as usize);
+        let mut at = 0;
+        for (n, _) in f.packs() {
+            for i in at..at + n as usize - 1 {
+                let gap = between(&leaves[i], &leaves[i + 1]);
+                assert!((0.004..0.012).contains(&gap), "{panels} leaves, {i} and the next: {:.2} mm", gap * 1e3);
+            }
+            at += n as usize;
+        }
+        // A pack takes little of the way through.
+        let wide = bounds(&b, 0).1.x.max(bounds(&b, f.packs()[0].0 as usize - 1).1.x);
+        assert!(wide < 0.05 + 0.05 * f64::from(f.packs()[0].0), "{panels} leaves: {wide}");
+    }
 }
 
 fn near(a: Vec3, b: Vec3, by: f64) -> bool {

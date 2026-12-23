@@ -1,14 +1,13 @@
+import { useLayoutEffect, useRef } from "react";
 import { useCursorState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { DynamicInput } from "../dyninput/DynamicInput.tsx";
 import { CyclingMenu } from "./CyclingMenu.tsx";
 import { GripMenu } from "./GripMenu.tsx";
 import { MTextEditor } from "./MTextEditor.tsx";
+import { placeTip, TIP_OFFSET } from "./tip.ts";
 import { useCanvasLabels } from "./useCanvasLabels.ts";
 import { viewAttribute, worldToScreen } from "./view.ts";
-
-/** Pixels between a point and the tooltip that names it. */
-const TIP_OFFSET = 14;
 
 /**
  * What the interface draws over the canvas (the engine draws the rest: crosshair, snap markers, grips,
@@ -82,14 +81,15 @@ function HandTooltip() {
   const { t } = useI18n();
   const hand = useCursorState((s) => s.cursor?.hand ?? null);
   const pointer = useCursorState((s) => s.pointer);
+  const tip = useRef<HTMLDivElement>(null);
+  // Its size is known when it is there, and changes with what it says.
+  useLayoutEffect(() => {
+    if (tip.current !== null && pointer !== null) placeTip(tip.current, pointer);
+  });
   if (hand === null || pointer === null) return null;
   const acts = { open: t("Open"), close: t("Close"), switchOn: t("Switch on"), switchOff: t("Switch off") };
   return (
-    <div
-      data-testid="hand-hint"
-      className={TIP_CLASS}
-      style={{ left: pointer.x + TIP_OFFSET, top: pointer.y + TIP_OFFSET }}
-    >
+    <div ref={tip} data-testid="hand-hint" className={TIP_CLASS}>
       {acts[hand.act]}
       <span className="ms-1.5 text-text-faint">{hand.near ? "E" : t("Double click")}</span>
     </div>

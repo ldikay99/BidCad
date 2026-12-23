@@ -8,11 +8,12 @@ use bidcad_geom::{Vec2, Vec3};
 use super::{Boards, DOOR_FRAME, DOOR_LEAF, Fill, GARAGE_LEAF, GLASS, HANDLE, PLAY, Pane, TRACK, Widths, boards, door_frame, frame, panel_leaf};
 use crate::build::body::{Body, Finish, Part, Uv, make};
 use crate::build::{Res, mat};
-use crate::moving::{Step, Track, Way};
+use crate::moving::{FOLDED, KNUCKLE, Step, Track, Way};
 
 /// Iron of gates.
 const IRON: Finish = Finish::Named("metal.black");
 const FLAT_LEAF: Finish = Finish::Named("lacquer.white");
+
 /// How far a pivot has to be from the end of its leaf so that the corner behind it stays clear of
 /// the jamb: `play` is the gap there.
 fn inset(thick: f64, play: f64) -> f64 {
@@ -218,6 +219,8 @@ pub(super) fn folding(b: &mut Body, f: &Fill) -> Res<()> {
     let each = (clear.width() - 2.0 * play) / f64::from(n);
     let thick = 0.03f64.min(f.t * 0.5).min(each * 0.3);
     let set = inset(thick, play).min(each * 0.3);
+    // Hinges stand a little off the faces: folded leaves do not touch.
+    let knuckle = KNUCKLE.min(thick * 0.1);
     for (pack, (count, end)) in f.packs().into_iter().enumerate() {
         let (jamb, away) = if end { (clear.x.1 - play, -1.0) } else { (clear.x.0 + play, 1.0) };
         for i in 0..count {
@@ -239,13 +242,14 @@ pub(super) fn folding(b: &mut Body, f: &Fill) -> Res<()> {
             }
             let fold = Way::Fold {
                 first: Vec2::new(jamb + away * set, 0.0),
-                inner: -out * thick / 2.0,
+                inner: -out * (thick / 2.0 + knuckle),
+                outer: out * (thick / 2.0 + knuckle),
                 inset: set,
                 each: away * each,
                 nth: i,
                 side: out,
                 from: 0.0,
-                to: 1.5,
+                to: FOLDED,
             };
             b.hang(one, vec![Step::new(pack as u32, fold)])?;
         }
@@ -271,6 +275,7 @@ pub(super) fn accordion(b: &mut Body, f: &Fill) -> Res<()> {
     let fold = |nth: u32| Way::Fold {
         first: Vec2::new(jamb, out * thick / 2.0),
         inner: -out * thick / 2.0,
+        outer: out * thick / 2.0,
         inset: 0.0,
         each: away * each,
         nth,

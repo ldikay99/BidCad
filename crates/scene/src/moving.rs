@@ -84,11 +84,13 @@ pub enum Way {
         by: Vec3,
     },
     /// A leaf of a folding door, the `nth` from its jamb: hinges at `first`, then every `each`
-    /// along x, by turns at the depth of `first` and at `inner`. The leaves turn by `from` to `to`,
-    /// one this way and the next the other, and the second hinge goes to `side`.
+    /// along x, by turns on one face and the other: at the depths `inner` and `outer`. The leaves
+    /// turn by `from` to `to`, one this way and the next the other, and the second hinge goes to
+    /// `side`.
     Fold {
         first: Vec2,
         inner: f64,
+        outer: f64,
         inset: f64,
         each: f64,
         nth: u32,
@@ -121,6 +123,12 @@ pub struct Track {
     /// How far it goes along the track.
     pub lift: f64,
 }
+
+/// How far the pin of a hinge between two folding leaves is from their faces, metres.
+pub(crate) const KNUCKLE: f64 = 0.003;
+/// How far folding leaves turn: all but square to the opening, 6 mm apart at their hinge and two
+/// centimetres at the far end, so that light falls between them.
+pub(crate) const FOLDED: f64 = 1.55;
 
 /// A way of moving for a mover: from where its share is `span[0]` to where it is `span[1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,12 +207,12 @@ impl Way {
                 let col = |e: Vec3| e + a * (a.dot(e) * (k - 1.0));
                 mat::translate(pin).mul(&mat::basis(col(mat::X), col(mat::Y), col(mat::Z), Vec3::ZERO)).mul(&mat::translate(-pin))
             }
-            Way::Fold { first, inner, inset, each, nth, side, from, to } => {
+            Way::Fold { first, inner, outer, inset, each, nth, side, from, to } => {
                 let turn = (from + (to - from) * p) * side * each.signum();
                 // Hinges as they are in the closed door: the first one stands a little in from the end.
-                let hinge = |i: u32| {
-                    let x = first.x + if i == 0 { 0.0 } else { each * f64::from(i) - inset * each.signum() };
-                    Vec2::new(x, if i.is_multiple_of(2) { first.y } else { inner })
+                let hinge = |i: u32| match i {
+                    0 => first,
+                    i => Vec2::new(first.x + each * f64::from(i) - inset * each.signum(), if i.is_multiple_of(2) { outer } else { inner }),
                 };
                 let of = |i: u32| Vec2::from_angle(if i.is_multiple_of(2) { turn } else { -turn });
                 let mut at = first;

@@ -396,6 +396,8 @@ pub struct View3d {
     layer_colors: HashMap<String, [u8; 3]>,
     selected: HashSet<Handle>,
     hovered: Option<Handle>,
+    /// Parts of objects a hand is on, by their numbers in the scene ([`Self::light`]).
+    lit: Vec<usize>,
     /// Scene point the GPU's f32 positions are relative to.
     origin: Vec3,
     /// Changes when node data, what casts shadows, or materials must be written again.
@@ -574,6 +576,7 @@ impl View3d {
             layer_colors: HashMap::new(),
             selected: HashSet::new(),
             hovered: None,
+            lit: Vec::new(),
             origin: Vec3::ZERO,
             nodes_gen: 1,
             casters_gen: 1,
@@ -626,6 +629,7 @@ impl View3d {
         if Arc::ptr_eq(&self.scene, &scene) {
             return;
         }
+        self.lit.clear();
         // How a material is drawn: a plain one by its row in the table, in a large scene.
         let kinds: Vec<(bool, bool)> =
             scene.materials.iter().map(|m| (coverage(m) > 0.995, m.pattern == Pattern3d::None && living::bytes(m).is_none())).collect();
@@ -779,8 +783,8 @@ impl View3d {
             let Some(s) = self.scene.nodes.get(n.source as usize) else { continue };
             n.visible =
                 !(self.hidden_categories.contains(&s.category) || self.hidden_layers.contains(&s.layer) || self.hidden_handles.contains(&n.handle));
-            n.flags =
-                u32::from(self.selected.contains(&n.handle)) | u32::from(self.hovered == Some(n.handle)) << 1 | u32::from(n.place.mirrored) << 2;
+            let hovered = self.hovered == Some(n.handle) || self.lit.contains(&(n.source as usize));
+            n.flags = u32::from(self.selected.contains(&n.handle)) | u32::from(hovered) << 1 | u32::from(n.place.mirrored) << 2;
             n.color =
                 self.layer_colors.get(&s.layer).copied().unwrap_or_else(|| {
                     main_material(&self.scene, s).map_or([200; 3], |m| m.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8))
@@ -940,6 +944,20 @@ impl View3d {
             (self.selected, self.hovered) = (set, hovered);
             self.refresh();
         }
+    }
+
+    /// Light up single nodes of the scene, by their numbers in it, like what the pointer is over: the
+    /// leaf of a door and not its wall. A new scene has none lit.
+    pub fn light_up(&mut self, nodes: Vec<usize>) {
+        if nodes != self.lit {
+            self.lit = nodes;
+            self.refresh();
+        }
+    }
+
+    /// The nodes that [`Self::light`] lit up.
+    pub fn lit(&self) -> &[usize] {
+        &self.lit
     }
 
     /// Materials (by index in the scene) whose pattern has no images yet: bake them and pass them to
