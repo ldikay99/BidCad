@@ -189,6 +189,9 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.32 Every panel closes and comes back, and one button leaves only the drawing (R-53); proven at 1366 × 768 and 1280 × 720 — `frontend-engineer` (sonnet) · started 2026-12-23
 - [ ] P11.33 Walking made easy (R-54): keys and mouse, click on the floor to go there, no walls crossed, doors open, speed and height at hand — `cad-interaction-engineer` (opus) · after P11.23
 - [ ] P11.34 Colour and pictures: exposure, contrast, temperature, saturation, ready-made looks, changed after the render without rendering again; saved with the drawing; better picture export — `gpu-renderer-engineer` (opus) · after P11.23
+- [ ] P11.35 Shaders (R-56): living materials made of layers and patterns in the world's space (noise, wear, wet ground, ripples, cloth, brushed metal, glass, neon, screens), adjustable by the person and by an AI, the same in the 3D view and in the render — `gpu-renderer-engineer` (opus) · after P11.23
+- [ ] P11.36 Surfaces that flicker (z-fighting): depth precision in large scenes, coplanar faces drawn in a fixed order, a check that names coplanar objects and corrects them — `gpu-renderer-engineer` (opus) · after P11.27
+- [ ] P11.37 Plans with very many lines (R-57): pan and zoom at the speed of the screen in the plan of the city square, plan alone and beside the 3D view — `performance-engineer` (opus) · after P11.27
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)

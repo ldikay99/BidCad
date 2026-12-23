@@ -108,6 +108,9 @@
 - **R-53** · 2026-12-23 · **Every side panel and side bar can be closed or hidden and brought back.** A laptop has little room, and this must always be taken into account.
 - **R-54** · 2026-12-23 · **Moving in the 3D view and in walk mode is easy**, and one sees where the cameras are, those an AI placed and those a person placed or adjusts.
 - **R-55** · 2026-12-23 · **Agents work faster and consume less**, without getting in the way of anything.
+- **R-56** · 2026-12-23 · **Shaders like Blender's, but faster here**: they give life to things. The person can adjust them and so can an AI, with enough detail to make videos and pictures of the level of those made with generative AI.
+- **R-57** · 2026-12-23 · **Very detailed plans and models run smoothly**, in the plan (many lines), in the 3D view and in the render. Times Square is the example that quality, detail, performance and objects are measured with.
+- **R-58** · 2026-12-23 · **The way of the camera is seen as a line in the 3D space**, it can be shown and hidden, and the line itself can be moved.
 
 ## Derived operating rules (from the above, binding)
 
