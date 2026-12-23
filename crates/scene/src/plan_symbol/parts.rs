@@ -333,16 +333,19 @@ pub(super) fn tour(stops: &[bidcad_doc::TourStop3d], closed: bool, m: &Model3d, 
     let mut s = PlanSymbol::default();
     let list = crate::tour::placed(stops, &m.placement, unit);
     let Some(way) = crate::tour::Motion::new(&list, closed) else { return s };
-    let mut line: Vec<Vec2> = Vec::new();
     // Long tours get fewer points for each stretch.
     let each = (MAX_POINTS / 2 / way.stretches().max(1)).clamp(1, 12);
-    for p in way.line(each) {
-        if !line.last().is_some_and(|l| l.dist(p.xy()) < TOL) {
-            line.push(p.xy());
+    // One line for each part without a cut.
+    for part in way.lines(each) {
+        let mut line: Vec<Vec2> = Vec::new();
+        for (_, p) in part {
+            if !line.last().is_some_and(|l| l.dist(p.xy()) < TOL) {
+                line.push(p.xy());
+            }
         }
-    }
-    if line.len() > 1 {
-        arrow(&mut s, line, 0.2);
+        if line.len() > 1 {
+            arrow(&mut s, line, 0.2);
+        }
     }
     for k in list.iter().filter(|k| crate::tour::usable(k)) {
         let c = k.position.xy();

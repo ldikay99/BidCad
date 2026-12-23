@@ -47,6 +47,8 @@ use bidcad_pick::{wallpath, xf};
 use super::{CommandSpec, bad, point_value, refused, str_param};
 use crate::{EngineError, Result, Session};
 pub use guide::Memory;
+/// A tour as it would be after some changes, for looking at it while something is dragged.
+pub use tour::preview as tour_preview;
 pub use view::{SplitView, View3dState, ViewMode};
 
 pub fn specs() -> Vec<CommandSpec> {

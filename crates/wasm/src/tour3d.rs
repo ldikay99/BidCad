@@ -52,7 +52,7 @@ fn refused(m: impl Into<String>) -> ErrorInfo {
 /// The motion of a tour (metres) and its name.
 fn motion_of(d: &Drawing, h: Handle) -> Option<(Motion, String)> {
     let EntityKind::Model3d(m) = &d.entity(h)?.kind else { return None };
-    let Shape3d::Tour { stops, closed } = &m.shape else { return None };
+    let Shape3d::Tour { stops, closed, .. } = &m.shape else { return None };
     Some((Motion::new(&placed(stops, &m.placement, bidcad_scene::metres_per_unit(d)), *closed)?, m.name.clone()))
 }
 
@@ -238,7 +238,16 @@ impl Host3d {
         let c = self.view.camera().canvas();
         let tall = if c.css_height > c.css_width && c.css_height > 0.0 { c.css_width / c.css_height } else { 1.0 };
         let row = |at: f64, q: &Pose3d| {
-            let back = Pose { eye: q.target, azimuth: q.azimuth, elevation: q.elevation, distance: q.distance, fov: q.fov };
+            let back = Pose {
+                eye: q.target,
+                azimuth: q.azimuth,
+                elevation: q.elevation,
+                distance: q.distance,
+                fov: q.fov,
+                roll: 0.0,
+                focus: 0.0,
+                blur: 0.0,
+            };
             let eye = q.target - back.forward() * q.distance;
             let fov = 2.0 * ((q.fov / 2.0).tan() * tall).atan();
             [(at - begin) / 1000.0, eye.x, eye.y, eye.z, q.azimuth.to_degrees(), q.elevation.to_degrees(), fov.to_degrees()]

@@ -243,13 +243,13 @@ impl Walk<'_> {
                 });
                 return;
             }
-            Shape3d::Tour { stops, closed } => {
+            Shape3d::Tour { stops, closed, tracks, .. } => {
                 let stops = crate::tour::placed(stops, &full, unit);
                 if stops.len() > bidcad_doc::MAX_TOUR_STOPS || !stops.iter().all(crate::tour::usable) {
                     self.problem(handle, format!("{name}: a tour needs stops made of finite numbers."));
                     return;
                 }
-                self.out.tours.push(SceneTour { name, handle, stops, closed: *closed });
+                self.out.tours.push(SceneTour { name, handle, stops, closed: *closed, tracks: tracks.clone() });
                 return;
             }
             _ => {}

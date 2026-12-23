@@ -2,10 +2,12 @@
 //! ([`Shape3d::Tour`]); how the camera moves between them, what is in its way and the ready-made
 //! ones are in [`bidcad_scene::tour`].
 
-use std::collections::BTreeSet;
+mod keys;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use bidcad_doc::{Category3d, Handle, MAX_TOUR_STOPS, Model3d, Shape3d, TourStop3d};
+use bidcad_doc::{Category3d, Ease3d, Handle, MAX_TOUR_STOPS, Model3d, Shape3d, TourStop3d, Track3d};
 use bidcad_geom::Vec3;
 use bidcad_scene::tour::{self as motion, Motion, Orbit, Pose, Room, RoomTour, Sample, Solids};
 use bidcad_scene::{BuildOptions, Scene};
@@ -15,6 +17,8 @@ use super::guide::{self, Def, Guide, Q, guide, num};
 use super::{Extras, add_models, angle_opt, count_opt, flag, in_model_space, lights, num_opt, per_metre, point_json, pt3_opt, size_opt};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
+
+pub use keys::preview;
 
 /// Most frames one answer of `model3d.tour.path` has.
 const MAX_FRAMES: u64 = 20_000;
@@ -37,6 +41,15 @@ impl Tour {
     }
     fn stops_mut(&mut self) -> Option<&mut Vec<TourStop3d>> {
         if let Shape3d::Tour { stops, .. } = &mut self.model.shape { Some(stops) } else { None }
+    }
+    fn tracks(&self) -> &[Track3d] {
+        if let Shape3d::Tour { tracks, .. } = &self.model.shape { tracks } else { &[] }
+    }
+    /// New stops; the tracks and what a newer version wrote stay.
+    fn set(&mut self, list: Vec<TourStop3d>, goes_back: bool) {
+        if let Shape3d::Tour { stops, closed, .. } = &mut self.model.shape {
+            (*stops, *closed) = (list, goes_back);
+        }
     }
     fn closed(&self) -> bool {
         matches!(self.model.shape, Shape3d::Tour { closed: true, .. })
@@ -154,10 +167,15 @@ fn camera_named(cmd: &str, s: &Session, v: &Value) -> Result<(Handle, Model3d)> 
 
 /// What parameters say about a stop, over `old`. Also whether `seconds` was given.
 fn read_stop(cmd: &str, s: &Session, p: &Value, old: TourStop3d) -> Result<(TourStop3d, bool)> {
-    const KNOWN: [&str; 14] =
-        ["from", "to", "position", "target", "lens", "fov", "seconds", "pause", "flow", "tour", "handle", "stop", "after", "check"];
+    const KNOWN: [&str; 20] = [
+        "from", "to", "position", "target", "lens", "fov", "seconds", "pause", "flow", "cut", "name", "roll", "focus", "blur", "ease", "tour",
+        "handle", "stop", "after", "check",
+    ];
     if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !KNOWN.contains(&k.as_str()) && !["camera", "view"].contains(&k.as_str()))) {
-        return Err(bad(cmd, format!("A stop has no `{k}`: use from, to, lens, seconds, pause, flow, camera or view")));
+        return Err(bad(
+            cmd,
+            format!("A stop has no `{k}`: use from, to, lens, seconds, pause, flow, ease, cut, name, roll, focus, blur, camera or view"),
+        ));
     }
     let mut stop = old;
     if let Some(v) = p.get("camera").filter(|v| !v.is_null()) {
@@ -193,9 +211,40 @@ fn read_stop(cmd: &str, s: &Session, p: &Value, old: TourStop3d) -> Result<(Tour
     stop.seconds = seconds.unwrap_or(stop.seconds);
     stop.pause = range(cmd, p, "pause", 0.0, motion::LONGEST)?.unwrap_or(stop.pause);
     stop.flow = range(cmd, p, "flow", 0.0, 1.0)?.unwrap_or(stop.flow);
+    stop.cut = flag(cmd, p, "cut", stop.cut)?;
+    if let Some(v) = p.get("name").filter(|v| !v.is_null()) {
+        stop.name = v.as_str().ok_or_else(|| bad(cmd, "`name` (of the shot that begins here) must be text"))?.trim().to_string();
+    }
+    stop.roll = range(cmd, p, "roll", -3600.0, 3600.0)?.unwrap_or(stop.roll);
+    if let Some(v) = num_opt(cmd, p, "focus")? {
+        if v < 0.0 {
+            return Err(bad(cmd, "`focus` must be the distance to what is sharp, or 0 for what the camera looks at"));
+        }
+        stop.focus = v;
+    }
+    if let Some(v) = num_opt(cmd, p, "blur")? {
+        if v != 0.0 && !(0.5..=1000.0).contains(&v) {
+            return Err(bad(cmd, "`blur` must be an f-number from 0.5 (much blur) to 1000, or 0 for all sharp"));
+        }
+        stop.blur = v;
+    }
+    if let Some(v) = p.get("ease") {
+        stop.ease = read_ease(cmd, v)?;
+    }
     Ok((stop, seconds.is_some()))
 }
 
+/// A curve in time; null and "auto" are the smooth motion.
+fn read_ease(cmd: &str, v: &Value) -> Result<Option<Ease3d>> {
+    if v.is_null() || v.as_str().is_some_and(|t| ["", "auto", "smooth"].contains(&t.trim().to_ascii_lowercase().as_str())) {
+        return Ok(None);
+    }
+    Ease3d::of(v)
+        .map(Some)
+        .ok_or_else(|| bad(cmd, "`ease` must be auto, linear, in, out, inOut, hold or [x1, y1, x2, y2] (x from 0 to 1, y from -1 to 2)"))
+}
+
+/// The stops of a list, one after another by their `seconds`, or each at its own `time`.
 fn read_stops(cmd: &str, s: &Session, v: &Value) -> Result<Vec<TourStop3d>> {
     let list = v.as_array().ok_or_else(|| bad(cmd, "`stops` must be a list: [{from: [x, y, z], to: [x, y, z], seconds, lens?, pause?, flow?}]"))?;
     if list.len() > MAX_TOUR_STOPS {
@@ -204,6 +253,7 @@ fn read_stops(cmd: &str, s: &Session, v: &Value) -> Result<Vec<TourStop3d>> {
     let k = 1.0 / per_metre(s);
     let mut out: Vec<TourStop3d> = Vec::with_capacity(list.len());
     let mut timed = Vec::with_capacity(list.len());
+    let mut times = Vec::new();
     let eye = super::base_level(s) + super::length(s, 1600.0, 63.0);
     for (i, v) in list.iter().enumerate() {
         let placed = ["from", "position", "camera", "view"].iter().any(|key| v.get(*key).is_some_and(|x| !x.is_null()));
@@ -213,12 +263,22 @@ fn read_stops(cmd: &str, s: &Session, v: &Value) -> Result<Vec<TourStop3d>> {
         // A point without a height is at eye height; without `to` it looks on the way it looked.
         let ahead = out.last().map_or(Vec3::new(0.0, per_metre(s) * 3.0, 0.0), |l| l.target - l.position);
         let base = TourStop3d { position: Vec3::new(0.0, 0.0, eye), target: Vec3::new(0.0, 0.0, eye) + ahead, ..Default::default() };
+        if let Some(t) = range(cmd, v, "time", 0.0, 1e7).map_err(|e| bad(cmd, format!("stops[{i}]: {}", plain(&e.to_string(), cmd))))? {
+            times.push(t);
+        }
+        let v = &keys::without(v, &["time"]);
         let (stop, seconds) = read_stop(cmd, s, v, base).map_err(|e| bad(cmd, format!("stops[{i}]: {}", plain(&e.to_string(), cmd))))?;
         out.push(stop);
         timed.push(seconds);
     }
+    if !times.is_empty() {
+        if times.len() != out.len() {
+            return Err(bad(cmd, "Give every stop a `time`, or none of them (then each has the `seconds` to the next one)"));
+        }
+        return keys::at_times(cmd, out, &times);
+    }
     for i in 0..out.len() {
-        let next = out.get(i + 1).or(out.first()).copied();
+        let next = out.get(i + 1).or(out.first()).cloned();
         if let (Some(false), Some(n), Some(a)) = (timed.get(i), next, out.get_mut(i)) {
             a.seconds = easy(a, &n, k);
         }
@@ -233,8 +293,9 @@ fn plain(text: &str, cmd: &str) -> String {
 
 /// Bring the whole tour to `seconds`.
 fn stretch_to(stops: &mut [TourStop3d], closed: bool, seconds: f64) {
-    let last = stops.len().saturating_sub(1);
-    let all: f64 = stops.iter().enumerate().map(|(i, s)| s.pause + if closed || i < last { s.seconds } else { 0.0 }).sum();
+    // The stretch before a cut takes no time.
+    let moves = |i: usize| stops.get(i + 1).or(stops.first().filter(|_| closed)).is_some_and(|n| !n.cut);
+    let all: f64 = stops.iter().enumerate().map(|(i, s)| s.pause + if moves(i) { s.seconds } else { 0.0 }).sum();
     if all > 0.0 {
         let k = seconds / all;
         for s in stops {
@@ -300,6 +361,14 @@ fn findings(t: &Tour, m: &Motion, solids: &Solids, per: f64) -> Vec<Value> {
         .map(|c| {
             let (a, b) = (c.stretch + 1, next(c.stretch));
             let thing = if c.handle.is_some() { format!("{} \"{}\"", what(c.category), c.name).trim().to_string() } else { c.name.clone() };
+            if c.still {
+                return json!({
+                    "kind": "inside", "stretch": [a, a], "seconds": round(c.time), "at": point_json(c.at * per),
+                    "object": c.handle.map(|h| h.hex()), "name": c.name,
+                    "message": format!("At stop {a} the camera stands inside {thing}."),
+                    "suggestion": format!("Move stop {a} (model3d.tour.editstop)."),
+                });
+            }
             json!({
                 "kind": "crosses", "stretch": [a, b], "seconds": round(c.time), "at": point_json(c.at * per),
                 "object": c.handle.map(|h| h.hex()), "name": c.name,
@@ -330,7 +399,8 @@ fn round(v: f64) -> f64 {
 fn stop_json(i: usize, s: &TourStop3d) -> Value {
     json!({
         "stop": i + 1, "from": point_json(s.position), "to": point_json(s.target), "lens": round(s.lens), "seconds": round(s.seconds),
-        "pause": round(s.pause), "flow": round(s.flow),
+        "pause": round(s.pause), "flow": round(s.flow), "cut": s.cut, "name": s.name, "roll": round(s.roll), "focus": s.focus, "blur": round(s.blur),
+        "ease": s.ease,
     })
 }
 
@@ -341,7 +411,7 @@ fn tour_json(t: &Tour, metres: f64) -> Value {
         "handle": t.handle.hex(), "id": t.model.info.get("id"), "name": t.model.name, "closed": t.closed(),
         "seconds": round(m.as_ref().map_or(0.0, Motion::duration)),
         "arrivals": m.as_ref().map(|m| m.arrivals().into_iter().map(round).collect::<Vec<_>>()).unwrap_or_default(),
-        "count": stops.len(), "stops": stops,
+        "count": stops.len(), "stops": stops, "tracks": t.tracks(),
     })
 }
 
@@ -369,8 +439,9 @@ fn report(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String) -> Resul
     Ok(out)
 }
 
-fn add(cmd: &str, s: &mut Session, name: String, stops: Vec<TourStop3d>, closed: bool) -> Result<Tour> {
-    let m = Model3d::new(&name, Category3d::Generic, Shape3d::Tour { stops, closed });
+fn add(cmd: &str, s: &mut Session, name: String, stops: Vec<TourStop3d>, closed: bool, tracks: Vec<Track3d>) -> Result<Tour> {
+    let shape = Shape3d::Tour { stops, closed, tracks, other: BTreeMap::default() };
+    let m = Model3d::new(&name, Category3d::Generic, shape);
     let r = add_models(s, cmd, vec![m], &Extras::default())?;
     let h = r.get("handle").and_then(crate::cmd::curves::handle_value).ok_or_else(|| refused(cmd, "The tour could not be kept."))?;
     super::layers3d::put(s, h, bidcad_scene::plan::CAMERA_LAYER)?;
@@ -398,7 +469,7 @@ fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourS
     }
     if p.get("tour").is_some_and(|v| !v.is_null()) {
         let mut t = which(cmd, s, p)?;
-        t.model.shape = Shape3d::Tour { stops, closed };
+        t.set(stops, closed);
         t.model.placement = bidcad_geom::Mat4::IDENTITY;
         if let Some(n) = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()) {
             t.model.name = n.to_string();
@@ -407,7 +478,8 @@ fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourS
         return Ok(t);
     }
     let name = free_name(s, str_param(p, "name"), usual);
-    add(cmd, s, name, stops, closed)
+    let tracks = keys::read_tracks(cmd, p, &[])?;
+    add(cmd, s, name, stops, closed, tracks)
 }
 
 // ---------- commands ----------
@@ -432,16 +504,16 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = p.get("stops").filter(|v| !v.is_null()) {
         let stops = read_stops(cmd, s, v)?;
         t.settle();
-        t.model.shape = Shape3d::Tour { stops, closed };
+        t.set(stops, closed);
     }
     if p.get("closed").is_some_and(|v| !v.is_null()) {
         closed = flag(cmd, p, "closed", closed)?;
         let k = 1.0 / per_metre(s);
-        let (first, was) = (t.world().first().copied(), t.closed());
+        let (first, was) = (t.world().first().cloned(), t.closed());
         // The way back gets a time of its own.
         if closed
             && !was
-            && let (Some(f), Some(l)) = (first, t.world().last().copied())
+            && let (Some(f), Some(l)) = (first, t.world().last().cloned())
             && let Some(x) = t.stops_mut().and_then(|x| x.last_mut())
         {
             x.seconds = easy(&l, &f, k);
@@ -449,6 +521,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if let Shape3d::Tour { closed: c, .. } = &mut t.model.shape {
             *c = closed;
         }
+    }
+    let list = keys::read_tracks(cmd, p, t.tracks())?;
+    if let Shape3d::Tour { tracks, .. } = &mut t.model.shape {
+        *tracks = list;
     }
     if let Some(v) = size_opt(cmd, p, "seconds")?
         && let Some(x) = t.stops_mut()
@@ -500,7 +576,7 @@ fn run_add_stop(s: &mut Session, p: &Value) -> Result<Value> {
     // The first stop of the first tour makes the tour.
     if tours(s).is_empty() && p.get("tour").is_none_or(Value::is_null) {
         let (stop, _) = read_stop(cmd, s, p, view_stop(s)?)?;
-        let t = add(cmd, s, "Tour 1".into(), vec![stop], false)?;
+        let t = add(cmd, s, "Tour 1".into(), vec![stop], false, Vec::new())?;
         return report(cmd, s, p, &t, "Tour \"Tour 1\" begins here.".into()).map(Value::Object);
     }
     let mut t = which(cmd, s, p)?;
@@ -520,7 +596,7 @@ fn run_add_stop(s: &mut Session, p: &Value) -> Result<Value> {
     let closed = t.closed();
     let mut stop = stop;
     if let Some(list) = t.stops_mut() {
-        let next = list.get(at).copied().or(list.first().copied().filter(|_| closed));
+        let next = list.get(at).cloned().or(list.first().cloned().filter(|_| closed));
         if let Some(before) = at.checked_sub(1).and_then(|i| list.get_mut(i)) {
             let (one, two) = (easy(before, &stop, k), next.map(|n| easy(&stop, &n, k)));
             if let (Some(two), false) = (two, timed) {
@@ -547,7 +623,7 @@ fn run_edit_stop(s: &mut Session, p: &Value) -> Result<Value> {
     let mut t = which(cmd, s, p)?;
     let i = index(cmd, p, "stop", t.stops().len())?;
     t.settle();
-    let old = t.stops().get(i).copied().unwrap_or_default();
+    let old = t.stops().get(i).cloned().unwrap_or_default();
     let (stop, _) = read_stop(cmd, s, p, old)?;
     if let Some(x) = t.stops_mut().and_then(|l| l.get_mut(i)) {
         *x = stop;
@@ -583,8 +659,12 @@ fn run_delete_stop(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(l) = t.stops_mut() {
         let gone = l.remove(i);
-        // The way that is left keeps the time of both stretches, but no longer than needed.
-        if let Some(b) = i.checked_sub(1).and_then(|j| l.get_mut(j)) {
+        // A shot without its first stop begins at the next one; the way that is left keeps the time of both stretches.
+        if gone.cut {
+            if let Some(n) = l.get_mut(i).filter(|n| !n.cut) {
+                (n.cut, n.name) = (true, gone.name);
+            }
+        } else if let Some(b) = i.checked_sub(1).and_then(|j| l.get_mut(j)) {
             b.seconds = (b.seconds + gone.seconds).min(motion::LONGEST);
         }
     }
@@ -628,6 +708,9 @@ fn run_route(s: &mut Session, p: &Value) -> Result<Value> {
     if j == 0 && !t.closed() {
         return Err(refused(cmd, "That is the last stop: there is no stretch after it."));
     }
+    if t.stops().get(j).is_some_and(|s| s.cut) {
+        return Err(refused(cmd, format!("There is a cut between stop {} and stop {}: nothing is in the way of the camera.", i + 1, j + 1)));
+    }
     let world = motion::placed(t.stops(), &t.model.placement, 1.0 / per);
     let ends = world.get(i).zip(world.get(j)).and_then(|(a, b)| pose_of(a).zip(pose_of(b)));
     let (a, b) = ends.ok_or_else(|| refused(cmd, "These stops cannot be used."))?;
@@ -651,7 +734,7 @@ fn run_route(s: &mut Session, p: &Value) -> Result<Value> {
         if let (Some(x), Some(f)) = (l.get_mut(i), way.first()) {
             (x.seconds, x.flow) = (f.seconds, x.flow.min(f.flow));
         }
-        let between = way.iter().skip(1).take(added).copied().collect::<Vec<_>>();
+        let between = way.iter().skip(1).take(added).cloned().collect::<Vec<_>>();
         l.splice(i + 1..i + 1, between);
     }
     if t.stops().len() > MAX_TOUR_STOPS {
@@ -889,7 +972,8 @@ fn run_record(s: &mut Session, p: &Value) -> Result<Value> {
         {
             return Err(bad(cmd, format!("`samples[{i}]` is not usable: angles are degrees, elevation from -90 to 90, fov from 1 to 170")));
         }
-        let pose = Pose { eye, azimuth: azimuth.to_radians(), elevation: elevation.to_radians(), distance: 3.0, fov: fov.to_radians() };
+        let pose =
+            Pose { eye, azimuth: azimuth.to_radians(), elevation: elevation.to_radians(), distance: 3.0, fov: fov.to_radians(), ..Pose::default() };
         samples.push(Sample { time, pose });
     }
     if samples.len() < 2 {
@@ -988,18 +1072,18 @@ const CHECK: Guide = guide("model3d.tour.check", &[TOUR]);
 
 macro_rules! answer {
     () => {
-        " \u{2192} {handle, name, closed, seconds, stops: [{stop, from, to, lens, seconds, pause, flow}], arrivals, ok, findings: [{stretch, message, fix: {command, params}}]}"
+        " \u{2192} {handle, name, closed, seconds, stops: [{stop, from, to, lens, seconds, pause, flow, cut, name, roll, focus, blur, ease}], tracks, arrivals, ok, findings: [{stretch, message, fix: {command, params}}]}"
     };
 }
 macro_rules! stop_fields {
     () => {
-        "from: [x, y, z] (the eye), to: [x, y, z] (what it looks at) | camera: name | view: current; lens? (mm), seconds? (to the next stop), pause? (seconds it waits first), flow? (0 stops here, 1 goes through without slowing down)"
+        "from: [x, y, z] (the eye), to: [x, y, z] (what it looks at) | camera: name | view: current; lens? (mm), seconds? (to the next stop), pause? (seconds it waits first), flow? (0 stops here, 1 goes through without slowing down), ease? (how the stretch to the next stop passes: auto|linear|in|out|inOut|hold|[x1, y1, x2, y2]), cut? (true: a new shot begins here, the camera jumps to it), name? (of that shot), roll? (degrees), focus? (distance of what is sharp, 0 what it looks at), blur? (f-number, 0 all sharp)"
     };
 }
 
 pub fn specs() -> Vec<CommandSpec> {
     const MENU: &str = "Camera Tours";
-    vec![
+    let mut v = vec![
         CommandSpec::new("model3d.tour.rooms", "Tour of the Rooms", run_rooms)
             .menu(&["3D", MENU, "Tour of the Rooms"])
             .params(concat!("{name?, tour? (change this one), rooms?: [names or handles] (in this order; else all, the nearest first), level?, lens? (mm, 20), speed? (drawing units a second), seconds? (whole tour), eyeHeight?, doors?: open|keep (doors on the way are opened)}", answer!(), " and visits, leftOut, doorsOpened"))
@@ -1014,11 +1098,11 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| guide::run(&CAMERAS)),
         CommandSpec::new("model3d.tour.new", "New Tour", run_new)
             .menu(&["3D", MENU, "New Tour"])
-            .params(concat!("{name?, stops?: [{", stop_fields!(), "}] (else the current 3D view), closed?, seconds? (whole tour), check?}", answer!()))
+            .params(concat!("{name?, stops?: [{", stop_fields!(), "}] (else the current 3D view; each may have `time`, seconds from the beginning, instead of `seconds`), tracks?: [{channel: exposure|sunAltitude|sunAzimuth, keys: [{time, value, ease?}]}], closed?, seconds? (whole tour), check?}", answer!()))
             .interactive(|_| guide::run(&NEW)),
         CommandSpec::new("model3d.tour.edit", "Change Tour", run_edit)
             .menu(&["3D", MENU, "Change Tour"])
-            .params(concat!("{tour?: name or handle, name?, stops? (all of them), closed?, seconds? (whole tour), lens? (all stops), check?}", answer!()))
+            .params(concat!("{tour?: name or handle, name?, stops? (all of them), tracks? (all of them), closed?, seconds? (whole tour), lens? (all stops), check?}", answer!()))
             .interactive(|_| guide::run(&EDIT)),
         CommandSpec::new("model3d.tour.delete", "Delete Tour", run_delete)
             .menu(&["3D", MENU, "Delete Tour"])
@@ -1058,5 +1142,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("model3d.tour.path", "Tour Frames", run_path)
             .params("{tour?, fps? (30), first? (frame), count?} \u{2192} {seconds, frames, poses: [[x, y, z, targetX, targetY, targetZ, fov]]}")
             .noundo(),
-    ]
+    ];
+    v.extend(keys::specs());
+    v
 }

@@ -3,8 +3,8 @@
 
 use crate::order::Arrange as _;
 use bidcad_doc::{
-    LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, MAX_TOUR_STOPS, Material3d, Model3d, Opening3d, Placed3d, Profile3d, RoofKind, Shape3d,
-    TourStop3d,
+    LightKind, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, MAX_TOUR_STOPS, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Material3d, Model3d, Opening3d, Placed3d,
+    Profile3d, RoofKind, Shape3d, TourStop3d, Track3d,
 };
 use bidcad_geom::{Line, MAX_COORD, Mat4, PolyVertex, Polyline, Vec2, Vec3, line_line};
 use serde_json::{Value, json};
@@ -424,7 +424,7 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
                 fail("fov", "The angle of view must be from 1 to 175 degrees.")
             }
         }
-        Shape3d::Tour { stops, .. } => tour(stops),
+        Shape3d::Tour { stops, tracks, .. } => tour(stops).and_then(|()| tour_tracks(tracks)),
     }
 }
 
@@ -456,6 +456,47 @@ fn tour(stops: &[TourStop3d]) -> Check {
         }
         if !(s.flow.is_finite() && (0.0..=1.0).contains(&s.flow)) {
             return fail(at("flow"), "Use a number from 0 (it stops here) to 1 (it goes through without slowing down).");
+        }
+        if !(s.roll.is_finite() && s.roll.abs() <= 3600.0) {
+            return fail(at("roll"), "The camera may lean from -3600 to 3600 degrees.");
+        }
+        if !(s.focus >= 0.0 && bidcad_geom::in_range(s.focus)) {
+            return fail(at("focus"), "The distance of what is sharp must be greater than zero, or 0 for what the camera looks at.");
+        }
+        if !(s.blur == 0.0 || (0.5..=1000.0).contains(&s.blur)) {
+            return fail(at("blur"), "Use an f-number from 0.5 (much blur) to 1000, or 0 for all sharp.");
+        }
+        if s.ease.is_some_and(|e| !e.usable()) {
+            return fail(at("ease"), "A curve is [x1, y1, x2, y2] with x from 0 to 1 and y from -1 to 2.");
+        }
+        if s.name.chars().count() > 200 {
+            return fail(at("name"), "The name of a shot can have at most 200 letters.");
+        }
+    }
+    Ok(())
+}
+
+fn tour_tracks(tracks: &[Track3d]) -> Check {
+    if tracks.len() > MAX_TOUR_TRACKS {
+        return fail("tracks", format!("A tour can have at most {MAX_TOUR_TRACKS} tracks."));
+    }
+    for t in tracks {
+        let at = |what: &str| format!("tracks[{}].{what}", t.channel);
+        if t.keys.len() > MAX_TRACK_KEYS {
+            return fail(at("keys"), format!("A track can have at most {MAX_TRACK_KEYS} keys."));
+        }
+        // Channels of a newer version are not ours to judge.
+        let Some((_, lo, hi)) = bidcad_scene::tour::CHANNELS.iter().find(|c| c.0 == t.channel) else { continue };
+        for k in &t.keys {
+            if !(k.time >= 0.0 && k.time <= 1e7) {
+                return fail(at("time"), "The time of a key is in seconds from 0.");
+            }
+            if !(*lo..=*hi).contains(&k.value) {
+                return fail(at("value"), format!("Its values go from {lo} to {hi}."));
+            }
+            if k.ease.is_some_and(|e| !e.usable()) {
+                return fail(at("ease"), "A curve is [x1, y1, x2, y2] with x from 0 to 1 and y from -1 to 2.");
+            }
         }
     }
     Ok(())

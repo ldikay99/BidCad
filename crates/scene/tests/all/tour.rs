@@ -7,12 +7,12 @@ use bidcad_scene::{BuildOptions, Scene, build};
 
 use crate::help::*;
 
-fn stop(p: (f64, f64, f64), t: (f64, f64, f64), seconds: f64) -> TourStop3d {
+pub fn stop(p: (f64, f64, f64), t: (f64, f64, f64), seconds: f64) -> TourStop3d {
     TourStop3d { position: Vec3::new(p.0, p.1, p.2), target: Vec3::new(t.0, t.1, t.2), seconds, ..Default::default() }
 }
 
 /// Largest change of speed from one step to the next, of the eye (m/s) and of the look (rad/s).
-fn jerk(m: &Motion) -> (f64, f64) {
+pub fn jerk(m: &Motion) -> (f64, f64) {
     let h = 1e-3;
     let n = (m.duration() / h) as usize;
     let p: Vec<Pose> = (0..=n).map(|i| m.at(i as f64 * h)).collect();
@@ -27,7 +27,7 @@ fn jerk(m: &Motion) -> (f64, f64) {
 }
 
 /// A house of three rooms in a row, a door in each wall between them and one to the outside.
-fn house(open: f64) -> Drawing {
+pub fn house(open: f64) -> Drawing {
     let mut d = metres();
     let door = |offset: f64| Opening3d { kind: OpeningKind::Door, offset, width: 0.9, height: 2.1, open, ..Default::default() };
     let mut wall = |a: (f64, f64), b: (f64, f64), openings: Vec<Opening3d>| {
@@ -59,7 +59,7 @@ fn house(open: f64) -> Drawing {
     d
 }
 
-fn made(d: &Drawing) -> Scene {
+pub fn made(d: &Drawing) -> Scene {
     build(d, &BuildOptions::default())
 }
 
@@ -127,8 +127,16 @@ fn the_whole_circle_of_a_top_view_is_harmless() {
     list[0].lens = f64::INFINITY;
     assert!(Motion::new(&list, true).is_none() && Motion::new(&[], false).is_none());
     // Damaged numbers of any kind give a camera all the same.
-    let odd = TourStop3d { position: Vec3::new(1e300, -1e300, 0.0), target: Vec3::ZERO, lens: -1.0, seconds: f64::NAN, pause: -5.0, flow: 9.0 };
-    let m = Motion::new(&[odd, TourStop3d::default(), odd], true).unwrap();
+    let odd = TourStop3d {
+        position: Vec3::new(1e300, -1e300, 0.0),
+        target: Vec3::ZERO,
+        lens: -1.0,
+        seconds: f64::NAN,
+        pause: -5.0,
+        flow: 9.0,
+        ..Default::default()
+    };
+    let m = Motion::new(&[odd.clone(), TourStop3d::default(), odd], true).unwrap();
     for t in [f64::NAN, -1.0, 0.0, 0.5, 1e300] {
         let p = m.at(t);
         assert!(p.fov.is_finite() && p.azimuth.is_finite() && p.elevation.is_finite());
@@ -241,7 +249,7 @@ fn a_way_between_two_places_goes_through_the_door_or_round_the_house() {
     let d = house(1.0);
     let scene = made(&d);
     let solids = Solids::new(&d, &scene, None);
-    let pose = |x: f64, y: f64, z: f64| Pose { eye: Vec3::new(x, y, z), azimuth: 0.0, elevation: 0.0, distance: 3.0, fov: 1.2 };
+    let pose = |x: f64, y: f64, z: f64| Pose { eye: Vec3::new(x, y, z), azimuth: 0.0, elevation: 0.0, distance: 3.0, fov: 1.2, ..Pose::default() };
     let clear = |a: Pose, b: Pose| {
         let (leg, stops) = tour::route(&scene, &solids, a, b, None).unwrap();
         let m = Motion::new(&stops, false).unwrap();
@@ -289,6 +297,7 @@ fn a_recording_becomes_a_few_stops_close_to_it() {
             elevation: 0.0,
             distance: 2.0,
             fov: 1.2,
+            ..Pose::default()
         }
     };
     let list: Vec<Sample> = (0..=720).map(|i| f64::from(i) / 60.0).map(|time| Sample { time: 100.0 + time, pose: walk(time) }).collect();
@@ -320,7 +329,8 @@ fn cameras_in_corners_high_up_and_beside_doors_are_joined_without_touching_anyth
     let d = house(1.0);
     let scene = made(&d);
     let solids = Solids::new(&d, &scene, None);
-    let pose = |x: f64, y: f64, z: f64, azimuth: f64| Pose { eye: Vec3::new(x, y, z), azimuth, elevation: 0.1, distance: 3.0, fov: 1.2 };
+    let pose =
+        |x: f64, y: f64, z: f64, azimuth: f64| Pose { eye: Vec3::new(x, y, z), azimuth, elevation: 0.1, distance: 3.0, fov: 1.2, ..Pose::default() };
     // From the garden, over the roof, to a corner 5 cm from two walls, to beside a door.
     let cameras =
         [pose(-6.0, -6.0, 1.5, 0.8), pose(20.0, 14.0, 6.0, -2.4), pose(0.13, 0.13, 1.2, 0.8), pose(4.4, 2.6, 1.5, -1.6), pose(11.0, 3.6, 1.6, 3.0)];

@@ -53,7 +53,7 @@ fn a_tour_is_made_stop_by_stop_and_every_step_can_be_undone() {
     near(stops(&r, &h)[0].position, (-1000.0, 0.0, 1600.0));
 
     r.run("model3d.tour.editstop", json!({ "stop": 1, "seconds": 7, "lens": 50 }));
-    let s = stops(&r, &h)[0];
+    let s = &stops(&r, &h)[0];
     assert_eq!((s.seconds, s.lens), (7.0, 50.0));
     near(s.position, (-1000.0, 0.0, 1600.0));
     r.run("model3d.tour.movestop", json!({ "stop": 1, "to": 5 }));

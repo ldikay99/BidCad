@@ -14,3 +14,4 @@ mod houses;
 mod plan;
 mod storeys;
 mod tour;
+mod tour_shots;

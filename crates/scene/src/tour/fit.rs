@@ -21,6 +21,19 @@ impl Close {
     pub const MADE: Close = Close { off: 0.4, turned: 0.45 };
 }
 
+/// A stop where the camera is, exactly (metres).
+pub fn stop_at(p: &Pose) -> TourStop3d {
+    TourStop3d {
+        position: p.eye,
+        target: p.target(),
+        lens: round(lens_of(p.fov), 1e-3),
+        roll: round(p.roll.to_degrees(), 1e-4),
+        focus: p.focus,
+        blur: round(p.blur, 1e-3),
+        ..TourStop3d::default()
+    }
+}
+
 /// Closer than this two poses are the same one.
 const STILL: (f64, f64) = (0.015, 0.006);
 
@@ -52,8 +65,10 @@ fn stop(s: &Sample, seconds: f64) -> TourStop3d {
         target: tidy(p.target()),
         lens: round(lens_of(p.fov), 0.1),
         seconds: seconds.max(super::SHORTEST),
-        pause: 0.0,
-        flow: 1.0,
+        roll: round(p.roll.to_degrees(), 0.01),
+        focus: round(p.focus, 1e-3),
+        blur: round(p.blur, 0.01),
+        ..TourStop3d::default()
     }
 }
 

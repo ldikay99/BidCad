@@ -12,9 +12,9 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 561 |
+| Commands in the registry | 564 |
 | With an interactive form (prompts) | 430 |
-| JSON form only | 131 |
+| JSON form only | 134 |
 | In a menu | 384 |
 | With a shortcut | 25 |
 | With aliases | 165 |
@@ -397,11 +397,14 @@ None.
 | `model3d.storeys.set` | Set Storey |  | yes | yes | yes |  |
 | `model3d.tour.addstop` | Add Tour Stop | 3D > Camera Tours > Add Stop | yes | no | not needed |  |
 | `model3d.tour.cameras` | Tour from Cameras | 3D > Camera Tours > Tour from Cameras | yes | no | not needed |  |
+| `model3d.tour.change` | Change Animation |  | no | no | not needed |  |
 | `model3d.tour.check` | Check Tour | 3D > Camera Tours > Check Tour | yes | no | not needed |  |
+| `model3d.tour.curves` | Curves of an Animation |  | no | no | not needed |  |
 | `model3d.tour.delete` | Delete Tour | 3D > Camera Tours > Delete Tour | yes | no | not needed |  |
 | `model3d.tour.deletestop` | Delete Tour Stop | 3D > Camera Tours > Delete Stop | yes | no | not needed |  |
 | `model3d.tour.edit` | Change Tour | 3D > Camera Tours > Change Tour | yes | no | not needed |  |
 | `model3d.tour.editstop` | Change Tour Stop | 3D > Camera Tours > Change Stop | yes | no | not needed |  |
+| `model3d.tour.keys` | Keys of an Animation |  | no | no | not needed |  |
 | `model3d.tour.list` | List Tours | 3D > Camera Tours > List Tours | no | no | not needed |  |
 | `model3d.tour.movestop` | Reorder Tour Stops | 3D > Camera Tours > Reorder Stops | yes | no | not needed |  |
 | `model3d.tour.new` | New Tour | 3D > Camera Tours > New Tour | yes | no | yes |  |

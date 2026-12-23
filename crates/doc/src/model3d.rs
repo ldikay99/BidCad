@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 
 mod from_plan;
 mod storeys;
+mod tour;
 pub use from_plan::*;
 pub use storeys::*;
+pub use tour::*;
 
 /// Deepest nesting of boolean operands that is read, evaluated or written.
 pub const MAX_SHAPE_DEPTH: usize = 24;
-/// Most stops one camera tour may have.
-pub const MAX_TOUR_STOPS: usize = 2000;
 /// Most triangles one stored mesh may have.
 pub const MAX_MESH_TRIANGLES: usize = 5_000_000;
 
@@ -236,40 +236,6 @@ pub enum LightKind {
     Sun,
 }
 
-/// A place where the camera of a tour is at a certain moment.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct TourStop3d {
-    /// The eye.
-    pub position: Vec3,
-    /// The point it looks at.
-    pub target: Vec3,
-    /// Millimetres, for a picture 36 mm wide.
-    pub lens: f64,
-    /// From this stop to the next one. On the last stop of an open tour it means nothing.
-    pub seconds: f64,
-    /// How long the camera stands still here first, seconds.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub pause: f64,
-    /// 1: the camera goes through in a curve without slowing down. 0: it comes to rest here, so
-    /// the stretches on both sides are straight.
-    #[serde(skip_serializing_if = "is_one")]
-    pub flow: f64,
-}
-
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
-}
-fn is_one(v: &f64) -> bool {
-    *v == 1.0
-}
-
-impl Default for TourStop3d {
-    fn default() -> Self {
-        TourStop3d { position: Vec3::ZERO, target: Vec3::ZERO, lens: 24.0, seconds: 3.0, pause: 0.0, flow: 1.0 }
-    }
-}
-
 /// The definition of a 3D object. Every variant is plain JSON (`{"type": "box", ...}`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -421,6 +387,12 @@ pub enum Shape3d {
         /// After the last stop it goes back to the first one.
         #[serde(default)]
         closed: bool,
+        /// What else changes with time: light, exposure.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tracks: Vec<Track3d>,
+        /// Fields of a newer version.
+        #[serde(flatten)]
+        other: BTreeMap<String, serde_json::Value>,
     },
 }
 

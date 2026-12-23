@@ -78,7 +78,7 @@ impl Filming {
         if q.iter().any(|v| !v.is_finite()) {
             return Err(ErrorInfo::new(ErrorCode::BadParams, "A camera has numbers only."));
         }
-        let pose = Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov };
+        let pose = Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov, roll: 0.0, focus: 0.0, blur: 0.0 };
         let pose = view_pose(&self.view, &pose);
         self.view.camera_mut().set_pose(pose);
         self.view.adapt_by((1.0 - (-seconds.max(0.0) / ADAPTS).exp()) as f32);

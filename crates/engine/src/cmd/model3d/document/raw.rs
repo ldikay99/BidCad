@@ -98,7 +98,7 @@ fn shape(s: &mut Shape3d, k: f64, depth: usize) {
         Shape3d::Component { params, .. } => params.iter_mut().filter(|(n, _)| Component::is_length(n)).for_each(|(_, v)| *v *= k),
         Shape3d::Light { size, .. } => *size = Vec2::new(size.x * k, size.y * k),
         Shape3d::Camera { ortho, .. } => *ortho *= k,
-        Shape3d::Tour { stops, .. } => stops.iter_mut().for_each(|s| (s.position, s.target) = (s.position * k, s.target * k)),
+        Shape3d::Tour { stops, .. } => stops.iter_mut().for_each(|s| (s.position, s.target, s.focus) = (s.position * k, s.target * k, s.focus * k)),
     }
 }
 

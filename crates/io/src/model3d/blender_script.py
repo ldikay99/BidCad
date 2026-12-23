@@ -487,6 +487,7 @@ def read_tours(path):
                 numbers(place["output"], 3),
                 numbers(turn["output"], 4),
                 extras.get("bidcad_angles", []),
+                {key: extras.get("bidcad_" + key, []) for key in ("focus", "exposure", "sun")},
             )
     return tours
 
@@ -501,7 +502,7 @@ def set_tours(scene, objects, path, args):
         scene.frame_start = 1
     ends = {}
     for o in moving:
-        times, places, turns, angles = tours[o["bidcad_handle"]]
+        times, places, turns, angles, more = tours[o["bidcad_handle"]]
         o.animation_data_clear()
         # The importer numbers names that nodes of the file share.
         o.name = o.data.name
@@ -518,11 +519,27 @@ def set_tours(scene, objects, path, args):
                 o.data.angle_x = angles[i]
                 if len(angles) > 1:
                     o.data.keyframe_insert("lens", frame=frame)
+            if i < len(more["focus"]):
+                sharp, stop = more["focus"][i]
+                o.data.dof.use_dof = True
+                # Nothing turns the blur off for a moment: an opening this small does.
+                o.data.dof.focus_distance, o.data.dof.aperture_fstop = max(sharp, 0.01), stop if stop > 0 else 128.0
+                o.data.dof.keyframe_insert("focus_distance", frame=frame)
+                o.data.dof.keyframe_insert("aperture_fstop", frame=frame)
         # The last position is where the tour ends: the frame before it is the last one shown.
         ends[o] = max(1, round(times[-1] * rate))
     if moving:
         wanted = next((o for o in moving if args.tour and o.name.lower() == args.tour.lower()), None)
         scene.frame_end = ends[wanted] if wanted else max(ends.values())
+        # One sun and one exposure: those of the tour that was asked for.
+        times, _, _, _, more = tours[(wanted or moving[0])["bidcad_handle"]]
+        sun = next((o for o in scene.objects if o.type == "LIGHT" and o.name == "Sun"), None)
+        for time, direction in zip(times, more["sun"] if sun else []):
+            sun.rotation_quaternion = Vector(direction).to_track_quat("Z", "Y")
+            sun.keyframe_insert("rotation_quaternion", frame=1 + time * rate)
+        for time, stops in zip(times, more["exposure"]):
+            scene.view_settings.exposure = stops - SETTINGS["exposure"]
+            scene.view_settings.keyframe_insert("exposure", frame=1 + time * rate)
     if args.frame is not None:
         scene.frame_set(min(max(args.frame, scene.frame_start), scene.frame_end))
     elif moving:

@@ -1,7 +1,7 @@
 //! Tours in GLB files and in the Blender package. Set `BIDCAD_BLENDER_OUT` to a folder to have
 //! the package written there, to open it with a real Blender.
 
-use bidcad_doc::{Handle, Shape3d, TourStop3d};
+use bidcad_doc::{Ease3d, Handle, Shape3d, TourStop3d};
 use bidcad_geom::Vec3;
 use bidcad_io::model3d::{BlenderOptions, GlbOptions, ImportOptions, read_3d, write_blender, write_glb};
 use bidcad_scene::{Scene, SceneTour};
@@ -26,15 +26,23 @@ fn with_tours() -> Scene {
                 stop([9.0, 9.0, 5.0], look, 24.0, 2.0),
             ],
             closed: true,
+            tracks: Vec::new(),
         },
         SceneTour {
             name: "In".into(),
             handle: Handle(0x71),
             stops: vec![stop([0.0, 0.0, 1.6], [0.0, 5.0, 1.6], 20.0, 1.0), stop([0.0, 4.0, 1.6], [0.0, 9.0, 1.6], 20.0, 1.0)],
             closed: false,
+            tracks: Vec::new(),
         },
         // One stop does not move: it is no animation.
-        SceneTour { name: "Still".into(), handle: Handle(0x72), stops: vec![stop([0.0; 3], [1.0, 0.0, 0.0], 20.0, 1.0)], closed: false },
+        SceneTour {
+            name: "Still".into(),
+            handle: Handle(0x72),
+            stops: vec![stop([0.0; 3], [1.0, 0.0, 0.0], 20.0, 1.0)],
+            closed: false,
+            tracks: Vec::new(),
+        },
     ];
     s
 }
@@ -112,7 +120,7 @@ fn a_tour_comes_back_with_its_stops() {
             .objects
             .iter()
             .zip(&got.layers)
-            .filter_map(|(o, layer)| if let Shape3d::Tour { stops, closed } = &o.shape { Some((o, stops, *closed, layer)) } else { None })
+            .filter_map(|(o, layer)| if let Shape3d::Tour { stops, closed, .. } = &o.shape { Some((o, stops, *closed, layer)) } else { None })
             .collect();
         assert_eq!(tours.len(), 2);
         for ((o, stops, closed, layer), t) in tours.into_iter().zip(&s.tours) {
@@ -170,6 +178,71 @@ fn the_blender_package_says_how_to_play_them() {
     if let Some(dir) = std::env::var_os("BIDCAD_BLENDER_OUT") {
         for (name, bytes) in files {
             std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
+        }
+    }
+}
+
+/// Two shots with a cut between them: the first with roll, blur and a rising exposure.
+fn with_shots() -> Scene {
+    let mut s = scene();
+    let tracks = serde_json::json!([
+        { "channel": "exposure", "keys": [{ "time": 0, "value": 0 }, { "time": 4, "value": 1, "ease": "linear" }] },
+        { "channel": "sunAltitude", "keys": [{ "time": 0, "value": 10 }, { "time": 4, "value": 40 }] },
+        { "channel": "fog", "keys": [{ "time": 1, "value": 2 }] },
+    ]);
+    s.tours = vec![SceneTour {
+        name: "Shots".into(),
+        handle: Handle(0x73),
+        stops: vec![
+            TourStop3d { roll: 12.0, focus: 1.5, blur: 2.0, ease: Some(Ease3d::IN_OUT), ..stop([0.0, 0.0, 1.6], [0.0, 5.0, 1.6], 20.0, 2.0) },
+            stop([1.0, 0.0, 1.6], [0.0, 5.0, 1.6], 20.0, 1.0),
+            TourStop3d { cut: true, name: "Garden".into(), ..stop([9.0, -6.0, 3.0], [2.0, 2.0, 1.0], 35.0, 2.0) },
+            stop([9.0, -3.0, 3.0], [2.0, 2.0, 1.0], 35.0, 2.0),
+        ],
+        closed: false,
+        tracks: serde_json::from_value(tracks).unwrap(),
+    }];
+    s
+}
+
+#[test]
+fn nothing_moves_through_a_cut_and_focus_and_light_go_along() {
+    let s = with_shots();
+    let bytes = write_glb(&s, &GlbOptions::default()).unwrap();
+    let f = File::new(&bytes);
+    let a = &f.doc["animations"][0];
+    let node = &f.doc["nodes"][a["channels"][0]["target"]["node"].as_u64().unwrap() as usize];
+    let (times, places) = (f.numbers(&a["samplers"][0]["input"]), f.numbers(&a["samplers"][0]["output"]));
+    let turns = f.numbers(&a["samplers"][1]["output"]);
+    let at = |i: usize| Vec3::new(places[i * 3].into(), places[i * 3 + 1].into(), places[i * 3 + 2].into());
+    assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
+    let long: Vec<usize> = (1..times.len()).filter(|i| (at(*i) - at(i - 1)).len() > 1.0).collect();
+    assert_eq!(long.len(), 1, "one jump");
+    let (i, m) = (long[0], s.tours[0].motion().unwrap());
+    assert!((times[i] - 2.0).abs() < 1e-6 && times[i] - times[i - 1] < 0.002, "{} {}", times[i - 1], times[i]);
+    assert!((m.duration() - 4.0).abs() < 1e-9);
+    let right = turned(&turns[..4], Vec3::new(1.0, 0.0, 0.0));
+    assert!((right.z.abs() - 12f64.to_radians().sin()).abs() < 1e-5, "it leans: {right:?}");
+    let extras = &node["extras"];
+    for key in ["bidcad_focus", "bidcad_exposure", "bidcad_sun"] {
+        assert_eq!(extras[key].as_array().unwrap().len(), times.len(), "{key}");
+    }
+    assert_eq!(extras["bidcad_focus"][0], serde_json::json!([1.5, 2.0]));
+    let (first, last) = (&extras["bidcad_sun"][0][2], &extras["bidcad_sun"][times.len() - 1][2]);
+    assert!((first.as_f64().unwrap() - 10f64.to_radians().sin()).abs() < 1e-4 && (last.as_f64().unwrap() - 40f64.to_radians().sin()).abs() < 1e-4);
+
+    for unit in [1.0, 0.001] {
+        let got = read_3d(&bytes, "house.glb", None, &ImportOptions { drawing_unit: unit, ..ImportOptions::default() }).unwrap();
+        let Some((o, Shape3d::Tour { stops, tracks, .. })) =
+            got.objects.iter().map(|o| (o, &o.shape)).find(|(_, s)| matches!(s, Shape3d::Tour { .. }))
+        else {
+            panic!("no tour")
+        };
+        assert_eq!(*tracks, s.tours[0].tracks, "also what this version does not know");
+        let back = bidcad_scene::tour::placed(stops, &o.placement, unit);
+        for (a, b) in back.iter().zip(&s.tours[0].stops) {
+            assert!((a.focus - b.focus).abs() < 1e-9);
+            assert_eq!((a.cut, &a.name, a.roll, a.blur, a.ease), (b.cut, &b.name, b.roll, b.blur, b.ease));
         }
     }
 }

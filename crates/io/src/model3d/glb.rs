@@ -336,17 +336,29 @@ impl Glb {
     }
 
     /// A tour: a group with its stops, and in it a camera with an animation of the tour's name.
-    fn tour(&mut self, t: &SceneTour, aspect: f64, far: f64) -> Option<usize> {
-        let p = tours::Path::new(t)?;
+    fn tour(&mut self, t: &SceneTour, settings: &bidcad_doc::Scene3d, aspect: f64, far: f64) -> Option<usize> {
+        let p = tours::Path::new(t, settings)?;
         let name = named(&t.name, "Tour");
         let (place, turn, angle) = (*p.places.first()?, *p.turns.first()?, *p.angles.first()?);
         let yfov = 2.0 * ((f64::from(angle) / 2.0).tan() / aspect).atan();
         self.cameras
             .push(json!({"name": name, "type": "perspective", "perspective": {"yfov": yfov, "aspectRatio": aspect, "znear": 0.05, "zfar": far}}));
         // glTF has no lens that changes: who can use it finds it here.
+        let mut extras = json!({"bidcad_role": "tour", "bidcad_handle": t.handle.hex(), "bidcad_angles": p.angles});
+        if let Some(o) = extras.as_object_mut() {
+            // Nor focus, nor light that changes.
+            for (key, v, used) in [
+                ("bidcad_focus", json!(p.focus), !p.focus.is_empty()),
+                ("bidcad_exposure", json!(p.exposure), !p.exposure.is_empty()),
+                ("bidcad_sun", json!(p.sun), !p.sun.is_empty()),
+            ] {
+                if used {
+                    o.insert(key.into(), v);
+                }
+            }
+        }
         let camera = self.node(json!({
-            "name": name, "camera": self.cameras.len() - 1, "translation": place, "rotation": turn,
-            "extras": {"bidcad_role": "tour", "bidcad_handle": t.handle.hex(), "bidcad_angles": p.angles},
+            "name": name, "camera": self.cameras.len() - 1, "translation": place, "rotation": turn, "extras": extras,
         }));
         let times: Vec<[f32; 1]> = p.times.iter().map(|t| [*t]).collect();
         let input = self.track(&times, "SCALAR");
@@ -668,7 +680,7 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
     if !cameras.is_empty() {
         top.push(g.group("Cameras", "cameras", cameras));
     }
-    let tours: Vec<usize> = scene.tours.iter().filter_map(|t| g.tour(t, aspect(&scene.settings), far)).collect();
+    let tours: Vec<usize> = scene.tours.iter().filter_map(|t| g.tour(t, &scene.settings, aspect(&scene.settings), far)).collect();
     if !tours.is_empty() {
         top.push(g.group("Tours", "tours", tours));
     }

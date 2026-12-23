@@ -90,6 +90,7 @@ mod mleader_remember;
 mod mline;
 mod mocoro;
 mod model3d;
+mod model3d_animation;
 mod model3d_building;
 mod model3d_checks;
 mod model3d_document;

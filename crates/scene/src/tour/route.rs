@@ -275,7 +275,16 @@ pub(super) fn travel(line: &[Vec3], a: &Pose, b: &Pose, pace: Pace, leg: Leg, ou
         let mut azimuth = own + wrap(a.azimuth - own) * (1.0 - go);
         azimuth += wrap(b.azimuth - azimuth) * (1.0 - come);
         let elevation = tilt + (a.elevation - tilt) * (1.0 - go) + (b.elevation - tilt) * (1.0 - come);
-        poses.push(Pose { eye: *p, azimuth, elevation, distance: mix(a.distance, b.distance), fov: mix(a.fov, b.fov) });
+        poses.push(Pose {
+            eye: *p,
+            azimuth,
+            elevation,
+            distance: mix(a.distance, b.distance),
+            fov: mix(a.fov, b.fov),
+            roll: mix(a.roll, b.roll),
+            focus: 0.0,
+            blur: mix(a.blur, b.blur),
+        });
     }
     // Time: as fast as the walk or the turn allows, slower at the ends.
     let speed = if leg == Leg::OnFoot { pace.speed } else { pace.speed.max(long / 7.0) };

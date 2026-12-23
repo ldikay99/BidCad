@@ -11,15 +11,17 @@ mod nav;
 mod ready;
 mod route;
 mod solid;
+mod tracks;
 
-use bidcad_doc::{Handle, TourStop3d};
+use bidcad_doc::{Handle, TourStop3d, Track3d};
 use bidcad_geom::{Mat4, Vec3};
 
-pub use fit::{Close, MAX_SAMPLES, Sample, simplify};
-pub use motion::{Motion, Pose};
+pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at};
+pub use motion::{Motion, Pose, ShotSpan};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
 pub use route::{Leg, route};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
+pub use tracks::{CHANNELS, Light, Tracks};
 
 /// Height of the eyes of somebody walking, metres.
 pub const EYE_HEIGHT: f64 = 1.6;
@@ -49,6 +51,8 @@ pub struct SceneTour {
     pub handle: Handle,
     pub stops: Vec<TourStop3d>,
     pub closed: bool,
+    /// What else changes with time.
+    pub tracks: Vec<Track3d>,
 }
 
 impl SceneTour {
@@ -61,7 +65,11 @@ impl SceneTour {
 /// Stops moved by a placement and brought to metres.
 pub fn placed(stops: &[TourStop3d], m: &Mat4, metres: f64) -> Vec<TourStop3d> {
     let at = |p: Vec3| m.apply(p) * metres;
-    stops.iter().map(|s| TourStop3d { position: at(s.position), target: at(s.target), ..*s }).collect()
+    let far = |s: &TourStop3d| {
+        let v = (s.target - s.position).normalized() * s.focus;
+        (at(s.position + v) - at(s.position)).len()
+    };
+    stops.iter().map(|s| TourStop3d { position: at(s.position), target: at(s.target), focus: far(s), ..s.clone() }).collect()
 }
 
 /// A level direction by its azimuth: clockwise from +Y.
@@ -78,5 +86,5 @@ fn wrap(a: f64) -> f64 {
 /// Whether a stop (metres) can be used.
 pub fn usable(s: &TourStop3d) -> bool {
     let good = |v: Vec3| v.is_finite() && bidcad_geom::in_range(v.len());
-    good(s.position) && good(s.target) && [s.lens, s.seconds, s.pause, s.flow].iter().all(|v| v.is_finite())
+    good(s.position) && good(s.target) && [s.lens, s.seconds, s.pause, s.flow, s.roll, s.focus, s.blur].iter().all(|v| v.is_finite())
 }

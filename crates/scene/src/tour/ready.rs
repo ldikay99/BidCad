@@ -110,8 +110,7 @@ pub fn orbit(o: &Orbit, solids: &Solids) -> (Vec<TourStop3d>, bool) {
                     target: middle,
                     lens: o.lens.clamp(LENS.0, LENS.1),
                     seconds: if i == 0 || i == STOPS - 1 { each * 1.5 } else { each },
-                    pause: 0.0,
-                    flow: 1.0,
+                    ..TourStop3d::default()
                 }
             })
             .collect::<Vec<_>>()
@@ -271,7 +270,14 @@ pub fn rooms_in_order(scene: &Scene, solids: &Solids, rooms: &[Room], o: &RoomTo
     };
     let mut list: Vec<Sample> = Vec::new();
     let eye_of = |k: u32| nav.point(k).map(|p| p + Vec3::Z * EYE_HEIGHT);
-    let pose = |eye: Vec3, (azimuth, long): (f64, f64)| Pose { eye, azimuth, elevation: if long > 4.0 { 0.05 } else { 0.12 }, distance: 3.0, fov };
+    let pose = |eye: Vec3, (azimuth, long): (f64, f64)| Pose {
+        eye,
+        azimuth,
+        elevation: if long > 4.0 { 0.05 } else { 0.12 },
+        distance: 3.0,
+        fov,
+        ..Pose::default()
+    };
     let mut now = pose(eye_of(here).ok_or("There is no floor to walk on.")?, (arrive, 5.0));
     if start.is_some() {
         look(&now, pace, 0.0, &mut list);

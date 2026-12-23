@@ -382,11 +382,24 @@ pub struct Crossing {
     pub name: String,
     pub handle: Option<Handle>,
     pub category: Option<Category3d>,
+    /// The camera stands in it at stop `stretch`, before and after a cut.
+    pub still: bool,
 }
 
 /// The first thing each stretch goes through or touches, if any.
 pub fn crossings(m: &Motion, solids: &Solids) -> Vec<Crossing> {
-    (0..m.stretches()).filter_map(|i| crossing(m, i, solids)).collect()
+    let mut out: Vec<Crossing> = (0..m.stretches()).filter_map(|i| crossing(m, i, solids)).collect();
+    // Where the camera never moves nothing was looked at yet.
+    let jumps = |i: Option<usize>| i.is_none_or(|i| m.stretch(i).is_none());
+    for (i, time) in m.arrivals().into_iter().enumerate().filter(|(i, _)| jumps(i.checked_sub(1)) && jumps(Some(*i))) {
+        let at = m.at(time).eye;
+        if let Some(n) = solids.inside(at) {
+            let (name, handle, category) = solids.named(Some(n));
+            out.push(Crossing { stretch: i, time, at, name, handle, category, still: true });
+        }
+    }
+    out.sort_by_key(|c| c.stretch);
+    out
 }
 
 /// What stretch `i` goes through or touches first.
@@ -397,7 +410,7 @@ pub(super) fn crossing(m: &Motion, i: usize, solids: &Solids) -> Option<Crossing
     let mut last = m.at(from).eye;
     let found = |time: f64, at: Vec3, node: Option<usize>| {
         let (name, handle, category) = solids.named(node);
-        Some(Crossing { stretch: i, time, at, name, handle, category })
+        Some(Crossing { stretch: i, time, at, name, handle, category, still: false })
     };
     if let Some(n) = solids.inside(last) {
         return found(from, last, Some(n));
