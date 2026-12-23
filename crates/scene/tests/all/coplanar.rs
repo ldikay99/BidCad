@@ -125,6 +125,31 @@ fn a_pair_under_a_slab_or_behind_a_board_is_not_seen() {
 }
 
 #[test]
+fn the_head_of_a_wall_under_the_next_one_is_not_seen_at_its_edge() {
+    // Walls with mitred ends over each other, and the floor between them, which reaches to their middle: of
+    // the triangles of both, two share only a sliver at the edge of the upper wall.
+    let wall = |lo: f64, hi: f64| {
+        let ring = [(5.0, 0.0), (4.8, 0.2), (0.2, 0.2), (0.0, 0.0)];
+        let mut m = SceneMesh::default();
+        quad(&mut m, ring.map(|p| v(p.0, p.1, lo)), v(0.0, 0.0, -1.0));
+        quad(&mut m, ring.map(|p| v(p.0, p.1, hi)), v(0.0, 0.0, 1.0));
+        m
+    };
+    let mut floor = SceneMesh::default();
+    for (z, up) in [(3.18, -1.0), (3.2, 1.0)] {
+        quad(&mut floor, [v(0.1, 0.1, z), v(4.9, 0.1, z), v(4.9, 3.9, z), v(0.1, 3.9, z)], v(0.0, 0.0, up));
+    }
+    let heads = |walls: Vec<SceneMesh>| {
+        let s = scene(walls.into_iter().map(|w| (w, Wall)).chain([(floor.clone(), Floor)]).collect(), Mat4::IDENTITY);
+        let l = pairs(&s, 1e-3, true);
+        assert_eq!(l.len(), 1, "{l:?}");
+        seen(&s, &l)
+    };
+    assert_eq!(heads(vec![wall(0.0, 3.2), wall(3.2, 6.55)]), [false]);
+    assert_eq!(heads(vec![wall(0.0, 3.2)]), [true]);
+}
+
+#[test]
 fn a_little_apart_the_one_in_front_wins_however_large() {
     let (small, large) = ((block(v(1.0, 1.0, -0.1), v(2.0, 2.0, 0.0)), Decoration), (block(v(0.0, 0.0, -0.2), v(9.0, 9.0, 0.004)), Floor));
     let l = two(small.clone(), large.clone(), 0.01);

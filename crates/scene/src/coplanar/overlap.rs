@@ -58,6 +58,9 @@ pub fn of((a, pa): (&Flat, &Placing), (b, pb): (&Flat, &Placing), normal: Vec3, 
             }
         }
     }
+    // Slivers at an edge tell nothing.
+    let large = best.iter().take_while(|b| b.0 >= LEAST).count().max(1);
+    best.truncate(large);
     (area >= LEAST).then(|| Shared { spots: best.iter().map(|(_, p)| from + u * p.x + v * p.y).collect(), area })
 }
 

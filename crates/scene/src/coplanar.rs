@@ -545,10 +545,13 @@ pub fn seen(scene: &Scene, pairs: &[Pair]) -> Vec<bool> {
         let side = if p.normal.x.abs() < 0.7 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
         let aside = p.normal.cross(side) * 7.1e-4 + p.normal.cross(p.normal.cross(side)) * 1.13e-3;
         for at in p.at.iter().take(12) {
-            let from = *at + aside + p.normal * (p.gap + 2e-3);
-            let to = from + p.normal * DEEP;
-            ways.push((i, from, p.normal));
-            boxes.push((lower(from, to), upper(from, to)));
+            // On both sides of it: at the edge of what covers a place, one of them is beside the cover.
+            for aside in [aside, -aside] {
+                let from = *at + aside + p.normal * (p.gap + 2e-3);
+                let to = from + p.normal * DEEP;
+                ways.push((i, from, p.normal));
+                boxes.push((lower(from, to), upper(from, to)));
+            }
         }
     }
     // For each the nearest surface in the way, and whether it begins inside of a body: more ways out of it
@@ -580,9 +583,9 @@ pub fn seen(scene: &Scene, pairs: &[Pair]) -> Vec<bool> {
     };
     while touching.step(&mut look) {}
     let mut out = vec![false; pairs.len()];
-    for ((i, ..), (far, inside)) in ways.iter().zip(met) {
-        if let Some(o) = out.get_mut(*i) {
-            *o |= !inside && far >= GAP;
+    for (way, met) in ways.as_chunks::<2>().0.iter().zip(met.as_chunks::<2>().0) {
+        if let Some(o) = out.get_mut(way[0].0) {
+            *o |= met.iter().all(|(far, inside)| !inside && *far >= GAP);
         }
     }
     out
