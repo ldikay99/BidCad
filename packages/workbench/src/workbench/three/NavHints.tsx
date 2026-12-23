@@ -1,16 +1,15 @@
-import { Button, cx, Icon, type IconName } from "@bidcad/ui-kit";
+import { Button, cx } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
-
-/** The first pointer of this device is a finger. */
-const touches = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+import { type Gesture, MoveDrawing } from "./MoveDrawing.tsx";
+import { touches } from "./WalkSticks.tsx";
 
 /**
- * How to move in 3D, in a few lines: shown the first time there is a model in the 3D view and not again
- * once closed (remembered with the other onboarding), and whenever its "?" button is pressed. `under`: below
- * the switch of the views, which reaches over it in a narrow view.
+ * How to move in 3D, in a few lines with small moving pictures: shown the first time there is a model in
+ * the 3D view and not again once closed (remembered with the other onboarding), and whenever its "?" button
+ * is pressed. `under`: below the switch of the views, which reaches over it in a narrow view.
  */
 export function NavHints({ under = false }: { under?: boolean }) {
   const onboarding = useOnboardingOptional();
@@ -53,18 +52,18 @@ function AskedFor({ under }: { under: boolean }) {
 function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const finger = touches();
-  const lines: readonly [IconName, string, string][] = finger
+  const lines: readonly [Gesture | null, string, string][] = finger
     ? [
-        ["orbit", t("One finger"), t("turns the model")],
-        ["pan", t("Two fingers"), t("slide it, apart or together zoom")],
-        ["zoom-window", t("Tap twice"), t("goes to what you tap")],
+        ["turn", t("One finger"), t("turns the model")],
+        ["slide", t("Two fingers"), t("slide it, apart or together zoom")],
+        [null, t("Tap twice"), t("goes to what you tap")],
       ]
     : [
-        ["orbit", t("Drag"), t("turns the model")],
-        ["pan", t("Right drag"), t("slides it")],
-        ["zoom-in", t("Wheel"), t("zooms to the pointer")],
-        ["zoom-window", t("Double click"), t("goes to what you click")],
-        ["view-fit", t("Home"), t("shows everything")],
+        ["turn", t("Drag"), t("turns the model")],
+        ["slide", t("Right drag"), t("slides it")],
+        ["zoom", t("Wheel or pinch"), t("zooms to the pointer")],
+        [null, t("Double click"), t("goes to what you click")],
+        [null, t("Home"), t("shows everything")],
       ];
   return (
     <section
@@ -76,10 +75,14 @@ function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
       )}
     >
       <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-0.5">
-        {lines.map(([icon, what, does]) => (
+        {lines.map(([gesture, what, does]) => (
           <div key={what} className="contents">
             <dt className="flex items-center gap-1.5 font-semibold">
-              <Icon name={icon} size={16} />
+              {gesture === null ? (
+                <span className="w-10 sm:w-16" />
+              ) : (
+                <MoveDrawing gesture={gesture} finger={finger} />
+              )}
               {what}
             </dt>
             <dd className="m-0 text-text-dim">{does}</dd>

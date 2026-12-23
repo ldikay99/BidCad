@@ -1,5 +1,5 @@
 import type { Tool3d } from "@bidcad/protocol";
-import { cx, Icon, type IconName } from "@bidcad/ui-kit";
+import { cx, Icon, type IconName, Popover } from "@bidcad/ui-kit";
 import { type ReactNode, useState } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
@@ -7,6 +7,7 @@ import { useI18n } from "../../i18n/index.ts";
 import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
 import { view3dRequest } from "./actions.ts";
 import { HoldButton } from "./HoldButton.tsx";
+import { OwnMovementSettings } from "./MovementSettings.tsx";
 
 const CELL =
   "inline-flex items-center justify-center rounded-bc border border-field-border bg-chrome-alt text-text cursor-default select-none hover:bg-control-hover disabled:opacity-40 disabled:pointer-events-none";
@@ -42,6 +43,8 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
   const tool = useEngineState((s) => s.view3d?.tool ?? "turn");
   const selected = useEngineState((s) => s.selection.length > 0);
   const empty = useEngineState((s) => (s.view3d?.objects ?? 0) === 0);
+  const back = useEngineState((s) => s.view3d?.trail?.back ?? false);
+  const forward = useEngineState((s) => s.view3d?.trail?.forward ?? false);
   const tools: readonly { tool: Tool3d; icon: IconName; name: string; does: string }[] = [
     { tool: "turn", icon: "orbit", name: t("Turn"), does: t("Drag to turn the model") },
     { tool: "slide", icon: "pan", name: t("Slide"), does: t("Drag to slide the model") },
@@ -52,7 +55,7 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
   const arrow = (code: string) => ({ key: code, code });
   if (empty) return null;
 
-  const cell = small ? "h-9 sm:h-7" : "h-9 sm:h-8";
+  const cell = small ? "h-9 sm:h-7" : "h-8";
   const action = (icon: IconName, label: string, run: () => void, disabled = false): ReactNode => (
     <button
       type="button"
@@ -77,6 +80,35 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
   const help = action("help", t("How to move in 3D"), () =>
     session.three.setState({ help: !session.three.getState().help }),
   );
+  const go = (to: "home" | "back" | "forward") => () => void view3dRequest(session, "view3d.go", { to });
+  const views = (
+    <>
+      {action("undo", t("The view before"), go("back"), !back)}
+      {action("redo", t("The view after"), go("forward"), !forward)}
+    </>
+  );
+  const home = action("view-home", t("The view at the beginning"), go("home"));
+  const feel = (
+    <Popover
+      title={t("How moving feels")}
+      closeLabel={t("Close")}
+      side="left"
+      align="start"
+      className="max-h-[min(70dvh,30rem)] w-64 overflow-auto"
+      trigger={
+        <button
+          type="button"
+          aria-label={t("How moving feels")}
+          title={t("How moving feels")}
+          className={cx(CELL, cell)}
+        >
+          <Icon name="settings" size={18} />
+        </button>
+      }
+    >
+      <OwnMovementSettings />
+    </Popover>
+  );
   const goInside = () => void view3dRequest(session, "view3d.walk", { on: true });
   const size = onSmall && (
     <button
@@ -84,7 +116,7 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
       aria-expanded={!small}
       aria-label={small ? t("More ways to move") : t("Smaller controls")}
       title={small ? t("More ways to move") : t("Smaller controls")}
-      className={cx(CELL, small ? cell : "h-6 sm:h-5")}
+      className={cx(CELL, cell)}
       onClick={() => onSmall(!small)}
     >
       <Icon name={small ? "chevron-down" : "chevron-up"} size={16} />
@@ -116,7 +148,17 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
         {zoomOut}
         {zoomIn}
         {everything}
-        {action("walk", t("Go inside"), goInside)}
+        {home}
+        {views}
+        <button
+          type="button"
+          title={t("Stand in a room and walk")}
+          className={cx(CELL, "col-span-2 h-10 flex-col text-[0.6875rem] leading-tight font-semibold")}
+          onClick={goInside}
+        >
+          <Icon name="walk" size={18} />
+          {t("Go inside")}
+        </button>
         {help}
         {size}
       </fieldset>
@@ -183,6 +225,8 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
           () => void session.executeCommand("view3d.fit", { selection: true }),
           !selected,
         )}
+        {home}
+        {views}
       </div>
       <button
         type="button"
@@ -193,7 +237,10 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
         <Icon name="walk" size={18} />
         {t("Go inside")}
       </button>
-      {size}
+      <div className="grid grid-cols-2 gap-1">
+        {feel}
+        {size}
+      </div>
     </fieldset>
   );
 }

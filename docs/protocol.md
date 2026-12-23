@@ -97,7 +97,11 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `view3d.options` | `{ edgeWidth, shadows, contactShading, ground, grid, exposure, cameras, path }` (`cameras`: `none`, `active`, `all`: bodies of cameras that can be picked and moved, in the 3D view and in the plan; `path`: the line of the way of the camera) | `View3dStatus` |
 | `view3d.tour` | `{ action, tour?, time?, speed?, repeat?, from?, to?, preview?, look?, keys? }` (`action`: `show`, `play`, `pause`, `seek`, `close`, `record`, `keep`; `from`, `to`: the part that plays; `preview`: `{ changes }` as in `model3d.tour.change`, shown without changing the drawing, `null` ends it; `look`: `camera` or `free`; `keys`: numbers of the keys drawn selected) | `Tour3dStatus` |
 | `view3d.film` | `{ tour, fps, shape }` | `Film3dFile` + `bytes` (`numbers` doubles for each image) |
-| `view3d.walk` | `{ on, room? }` (off returns to the view before) | `View3dStatus` |
+| `view3d.walk` | `{ on, room?, to?, jump?, storey?, fly?, pace?, eyes? }` (off returns to the view before; `to` a point to walk to, `jump` at once; `storey` 1 up, -1 down; `pace` metres a second, `eyes` metres over the floor) | `View3dStatus` |
+| `view3d.steer` | `{ walk?: [forward, right], look?: [right, up], mouse?: [x, y] }` (sticks from -1 to 1, held until sent again; `mouse` how far it moved, in pixels) | `View3dStatus` |
+| `view3d.plan` | none | `Plan3d` `{ z, min, max, rooms, stairs, walls }`: the storey one is in, from above |
+| `view3d.go` | `{ to }` (`home`, `back`, `forward` among the views one stopped at) | `View3dStatus` |
+| `view3d.movement` | `{ turn, slide, zoom, look, wheelBack, lookBack, sideKeys }` (speeds, 1 is usual; directions; `turn` or `rise` for Q and E) | `View3dStatus` |
 | `view3d.tool` | `{ tool }` (`turn`, `slide`, `zoom`, `select`: what dragging the primary button does) | `View3dStatus` |
 | `view3d.rooms` | none | `Rooms3d` `{ rooms: [{ handle, name, area }] }`, the largest first |
 | `view3d.scene` | `{ camera?, hidden }` | `Scene3dFile` + `bytes` (for the render workers) |
@@ -150,7 +154,7 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `errors` | `ErrorInfo[]` | Non-fatal errors outside the request's own result. |
 | `committed` | `Committed[]` | State-changing commands completed during the request (journal, collaboration, audit). |
 | `view?` | `View` | When the view or canvas size changed: `center`, `height`, `viewportWidth`, `viewportHeight`, `dpr`, `pixelSize`; `origin?` where the plan begins on the canvas beside the 3D view (the sizes are then those of its half), `narrow` when the canvas is too small for both. |
-| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `mode` (`wireframe`, `solid`, `materials`, `rendered`), `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`; `split?` while the plan and the 3D view were asked for side by side (`shown`, `plan` and `model` rectangles, `stacked`, `ratio`, `swap`, `direction`, `active`). |
+| `view3d?` | `View3dInfo` | The 3D view of the active drawing, when it changed: `on`, `mode` (`wireframe`, `solid`, `materials`, `rendered`), `style`, `walking`, `approximate`, `level`, `problems`, `objects`, `bounds`, `sectionBox`, `sectionPlane`, `hidden`, `options`, `metresPerUnit`; `walk?` while walking (`fly`, `pace`, `eyes`, `going`, `storey`, `above`, `below`); `trail?` whether there is a view `back` and `forward`; `split?` while the plan and the 3D view were asked for side by side (`shown`, `plan` and `model` rectangles, `stacked`, `ratio`, `swap`, `direction`, `active`). |
 | `cycling?` | `CyclingList` | A click on overlapping objects asks which one: `x`, `y`, `shift`, `candidates`. |
 
 ### Cursor

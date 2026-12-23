@@ -4,7 +4,7 @@
 //!
 //! Lengths and points are in drawing units, angles in radians, unless a field says otherwise.
 
-use crate::{Shown3dTour, Tour3dMoment};
+use crate::{Shown3dTour, Tour3dMoment, Trail3d, Walk3dInfo};
 use bidcad_engine::geom::Vec3;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -233,7 +233,8 @@ pub struct View3dInfo {
     pub split: Option<Split3dInfo>,
     pub mode: View3dMode,
     pub style: View3dStyle,
-    /// The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
+    /// The keyboard walks (WASD, arrows, Q and E; Shift is faster), clicks go to places and dragging
+    /// looks around.
     pub walking: bool,
     /// The scene is not complete yet: objects are still being made (see `Loading`).
     pub building: bool,
@@ -258,6 +259,14 @@ pub struct View3dInfo {
     pub tour: Option<Shown3dTour>,
     /// How the view moves is being remembered (`view3d.tour`).
     pub recording: bool,
+    /// How somebody walks, while `walking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub walk: Option<Walk3dInfo>,
+    /// The views to return to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trail: Option<Trail3d>,
 }
 
 /// The camera (`camera3d` event, at most once per frame while it moves). `right`, `up` and
@@ -347,17 +356,6 @@ pub struct Section3dParams {
     pub r#box: Option<Box3>,
     #[ts(optional = nullable)]
     pub plane: Option<Plane3>,
-}
-
-/// `view3d.walk`: go inside at eye height, or stop and return to the view before. Inside means the
-/// room asked for, else the one the view looks at, else the largest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct Walk3dParams {
-    pub on: bool,
-    /// The `handle` of one of the rooms `view3d.rooms` lists. Also moves someone who walks already.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub room: Option<String>,
 }
 
 /// `view3d.tool`

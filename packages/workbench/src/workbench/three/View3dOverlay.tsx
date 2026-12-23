@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUi } from "../../state/ui.ts";
+import { keepMovement } from "./movePrefs.ts";
 import { NavControls } from "./NavControls.tsx";
 import { NavHints } from "./NavHints.tsx";
 import { Overlay3dPart } from "./Overlay3dPart.tsx";
@@ -17,7 +18,7 @@ import { captureViewKeys } from "./viewKeys.ts";
 
 const walkParts = () => import("./WalkOverlay.tsx");
 const WalkOverlay = lazy(walkParts);
-const WalkPad = lazy(() => walkParts().then((m) => ({ default: m.WalkPad })));
+const WalkFoot = lazy(() => walkParts().then((m) => ({ default: m.WalkFoot })));
 
 const ModeStatus = lazy(() => import("./ModeStatus.tsx"));
 
@@ -61,6 +62,7 @@ export default function View3dOverlay() {
     if (e.target instanceof Element && e.target.closest("[data-hints]") !== null) return;
     if (!used && session.store.getState().running === null) void showSplit(session, { active: "model" });
   };
+  useEffect(() => keepMovement(session), [session]);
   const root = useRef<HTMLDivElement>(null);
   useFocusBack(root);
   const room = useRoom(root);
@@ -156,7 +158,7 @@ export default function View3dOverlay() {
         ) : null}
         {walking ? (
           <Suspense fallback={null}>
-            <WalkPad />
+            <WalkFoot />
           </Suspense>
         ) : null}
         {only ? null : <WayHint />}

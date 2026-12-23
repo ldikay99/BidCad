@@ -18,3 +18,4 @@ mod storeys;
 mod tour;
 mod tour_film;
 mod tour_shots;
+mod walk;

@@ -49,7 +49,124 @@
   animation: bc-loading-live 1.4s ease-in-out infinite;
 }
 
+/* The small pictures that show how to move in 3D: the hand moves and the model follows it. */
+@keyframes bc-hint-slide {
+  0%,
+  15% {
+    transform: translateX(-7px);
+  }
+
+  55%,
+  75% {
+    transform: translateX(7px);
+  }
+
+  100% {
+    transform: translateX(-7px);
+  }
+}
+
+@keyframes bc-hint-turn {
+  0%,
+  15%,
+  100% {
+    transform: skewY(5deg) scaleX(0.82);
+  }
+
+  55%,
+  75% {
+    transform: skewY(-5deg) scaleX(1);
+  }
+}
+
+@keyframes bc-hint-zoom {
+  0%,
+  15%,
+  100% {
+    transform: scale(0.7);
+  }
+
+  55%,
+  75% {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes bc-hint-ring {
+  0%,
+  35% {
+    opacity: 100%;
+    transform: scale(1);
+  }
+
+  45% {
+    transform: scale(0.75);
+  }
+
+  70%,
+  100% {
+    opacity: 0%;
+    transform: scale(1.5);
+  }
+}
+
+@keyframes bc-hint-tap {
+  0% {
+    transform: translate(12px, 8px);
+  }
+
+  35%,
+  100% {
+    transform: translate(0, 0);
+  }
+
+  45% {
+    transform: translate(0, 2px);
+  }
+}
+
+.bc-hint-slide,
+.bc-hint-turn,
+.bc-hint-zoom,
+.bc-hint-ring,
+.bc-hint-tap,
+.bc-hint-hand,
+.bc-hint-wheel,
+.bc-hint-key {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bc-hint-slide 2.6s ease-in-out infinite;
+}
+
+.bc-hint-turn {
+  animation-name: bc-hint-turn;
+}
+
+.bc-hint-zoom {
+  animation-name: bc-hint-zoom;
+}
+
+.bc-hint-ring {
+  animation-name: bc-hint-ring;
+}
+
+.bc-hint-tap {
+  animation-name: bc-hint-tap;
+}
+
+.bc-hint-wheel {
+  animation: none;
+}
+
+.bc-hint-key {
+  animation-name: bc-loading-live;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  [class*="bc-hint-"] {
+    animation: none;
+  }
+
   .bc-loading-live {
     animation: none;
   }

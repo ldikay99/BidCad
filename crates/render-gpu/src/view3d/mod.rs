@@ -27,6 +27,7 @@ mod light;
 mod lists;
 mod living;
 mod moment;
+mod moving;
 mod over;
 mod pages;
 mod pick;

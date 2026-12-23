@@ -24,6 +24,7 @@ mod export;
 mod ext;
 mod input;
 pub mod map;
+mod move3d;
 mod tour3d;
 mod view3d;
 
@@ -33,6 +34,7 @@ pub use envelope::*;
 pub use export::{export_typescript, ext_methods_ts, methods_ts};
 pub use ext::*;
 pub use input::*;
+pub use move3d::*;
 pub use tour3d::*;
 pub use view3d::*;
 

@@ -32,6 +32,8 @@ pub struct Over3d {
     pub window_fill: Option<Rgba>,
     /// The rubber band.
     pub lines: Vec<[Vec3; 2]>,
+    /// Pieces of a surface marked under them, where all three corners are in front of the eye.
+    pub fill: Vec<[Vec3; 3]>,
     pub grips: Vec<(Vec3, GripState)>,
     /// Half the side of a grip, CSS pixels.
     pub grip: f32,
@@ -127,6 +129,13 @@ impl View3d {
         let (halo, line) = (t.background.premul(), t.crosshair.premul());
         for marks in [&self.path, &self.marks] {
             marks.draw(&mut solid, t, ppp, |a, b| self.segment(a, b).map(|s| s.map(px)), |p| self.mark_at(p).map(px));
+        }
+        let marked = t.grip.alpha(0.28).premul();
+        for f in o.fill.iter().take(MAX_OVER_LINES) {
+            let ahead = f.iter().all(|p| self.camera.pose().parallel || self.camera.depth(*p) > 0.05);
+            if ahead && let [Some(a), Some(b), Some(c)] = f.map(|p| self.camera.project(p)) {
+                solid.tri(px(a.0), px(b.0), px(c.0), marked);
+            }
         }
         for [a, b] in o.lines.iter().take(MAX_OVER_LINES) {
             if let Some(s) = self.segment(*a, *b) {

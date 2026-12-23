@@ -131,7 +131,19 @@ impl<R: Renderer> Facade<R> {
                     // The keys walk from now on.
                     self.activate(p::Half3d::Model);
                 }
-                if q.on { self.view3d.start_walking(&d, q.room.as_deref())? } else { self.view3d.walk_back() }
+                self.view3d.set_walk(&d, &q)?;
+            }
+            ExtRequest::View3dSteer(q) => self.view3d.steer(&q)?,
+            ExtRequest::View3dMovement(q) => self.view3d.set_movement(q)?,
+            ExtRequest::View3dGo(q) => {
+                if !self.shows3d() {
+                    return Err(ErrorInfo::new(ErrorCode::BadParams, "Turn on the 3D view first."));
+                }
+                self.view3d.go_along(q.to);
+            }
+            ExtRequest::View3dPlan => {
+                let d = std::sync::Arc::clone(&self.session.state().map_err(|e| p::map::error(&e))?.doc);
+                return json(&self.view3d.plan(&d));
             }
             ExtRequest::View3dTool(q) => {
                 self.view3d.input.cancel_window();

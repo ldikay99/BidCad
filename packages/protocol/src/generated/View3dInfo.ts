@@ -7,9 +7,11 @@ import type { Problem3d } from "./Problem3d";
 import type { Shown3dTour } from "./Shown3dTour";
 import type { Split3dInfo } from "./Split3dInfo";
 import type { Tool3d } from "./Tool3d";
+import type { Trail3d } from "./Trail3d";
 import type { View3dMode } from "./View3dMode";
 import type { View3dOptions } from "./View3dOptions";
 import type { View3dStyle } from "./View3dStyle";
+import type { Walk3dInfo } from "./Walk3dInfo";
 
 /**
  * The 3D view of the active drawing (`StateDelta.view3d` when any of it changed).
@@ -24,7 +26,8 @@ on: boolean,
  */
 split?: Split3dInfo, mode: View3dMode, style: View3dStyle, 
 /**
- * The keyboard walks (WASD, arrows, Q and E; Shift runs) and dragging looks around.
+ * The keyboard walks (WASD, arrows, Q and E; Shift is faster), clicks go to places and dragging
+ * looks around.
  */
 walking: boolean, 
 /**
@@ -58,4 +61,12 @@ tour: Shown3dTour | null,
 /**
  * How the view moves is being remembered (`view3d.tour`).
  */
-recording: boolean, };
+recording: boolean, 
+/**
+ * How somebody walks, while `walking`.
+ */
+walk?: Walk3dInfo, 
+/**
+ * The views to return to, if any.
+ */
+trail?: Trail3d, };

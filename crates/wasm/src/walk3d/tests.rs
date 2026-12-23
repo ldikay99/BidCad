@@ -1,0 +1,298 @@
+//! Walking behind the facade, natively: clicks, keys, sticks, doors, storeys, and wrong values.
+
+use bidcad_engine::geom::Vec3;
+use bidcad_protocol::{self as p, ErrorCode, ExtRequest, Request};
+use serde_json::json;
+
+use crate::Facade;
+use crate::view3d::tests::*;
+
+fn walk(q: p::Walk3dParams) -> ExtRequest {
+    ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..q })
+}
+
+/// The house with somebody at a place who looks in a direction (clockwise from +Y).
+fn standing(at: [f64; 2], azimuth: f64) -> Facade {
+    let (mut f, _) = house();
+    status(&mut f, walk(p::Walk3dParams::default()));
+    place(&mut f, at, azimuth);
+    f.frame(2000.0);
+    f
+}
+
+fn place(f: &mut Facade, at: [f64; 2], azimuth: f64) {
+    let c = f.view3d.view.camera_mut();
+    c.set_pose(bidcad_render_gpu::view3d::Pose3d { azimuth, ..c.pose() });
+    c.stand(Vec3::new(at[0], at[1], 0.0));
+}
+
+/// Frames for some seconds; what the eye did in each of them.
+fn frames(f: &mut Facade, seconds: f64) -> Vec<Vec3> {
+    let from = f.view3d.clock;
+    (1..=(seconds * 60.0) as usize)
+        .map(|i| {
+            f.frame(from + i as f64 * 1000.0 / 60.0);
+            f.view3d.view.camera().eye()
+        })
+        .collect()
+}
+
+fn key(kind: p::KeyKind, code: &str) -> Request {
+    Request::InputKey(p::KeyEvent { kind, key: code.into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false, half: None })
+}
+
+const EAST: f64 = std::f64::consts::FRAC_PI_2;
+
+#[test]
+fn walk3d_starts_inside_and_looks_into_the_room() {
+    let (mut f, _) = house();
+    // A main door, into the hall.
+    exec(&mut f, "selectall", json!({}));
+    let front = f.session.selection().iter().map(|h| h.hex()).find(|h| {
+        let e = entity(&mut f, h);
+        e.to_string().contains("wall") && f.view3d.view.bounds_of(&[bidcad_engine::doc::Handle::parse_hex(h).unwrap()]).is_some_and(|b| b.1.y < 0.2)
+    });
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
+    exec(&mut f, "door", json!({"wall": front.unwrap(), "offset": 3.0, "width": 0.9, "height": 2.1}));
+    f.frame(1600.0);
+    let s = status(&mut f, walk(p::Walk3dParams::default()));
+    let e = s.camera.eye;
+    assert!((e.x - 3.45).abs() < 0.3 && (0.5..1.6).contains(&e.y) && (e.z - 1.6).abs() < 1e-6, "just inside the door: {e:?}");
+    assert!(s.camera.forward.y > 0.2, "into the room: {:?}", s.camera.forward);
+    let w = s.view.walk.unwrap();
+    assert_eq!((w.fly, w.pace, w.eyes, w.going), (false, 1.8, 1.6, false));
+}
+
+#[test]
+fn walk3d_a_click_goes_through_the_door_which_opens_and_closes() {
+    let mut f = standing([5.0, 1.0], EAST);
+    // The door is shut: a click on it leads behind it.
+    let door = px(&f, 7.9, 2.5, 1.0);
+    pointer(&mut f, p::PointerKind::Move, door, -1);
+    assert!(f.view3d.view.over().lines.len() > 28 && !f.view3d.view.over().fill.is_empty(), "a ring with an arrow");
+    assert!(f.view3d.input.hovered.is_none());
+    click(&mut f, door);
+    assert!(f.view3d.on_a_trip() && f.wants_frame() && selection(&f).is_empty());
+    let mut widest = 0.0f64;
+    let mut last = f.view3d.view.camera().eye();
+    let from = f.view3d.clock;
+    for i in 1..400 {
+        f.frame(from + f64::from(i) * 1000.0 / 60.0);
+        let eye = f.view3d.view.camera().eye();
+        assert!((eye - last).len() < 0.08 && (eye.z - 1.6).abs() < 0.02, "softly: {last:?} {eye:?}");
+        last = eye;
+        let open = f.view3d.walk.doors.opened().iter().copied().fold(0.0, f64::max);
+        if (eye.x - 8.0).abs() < 0.2 {
+            assert!(open > 0.9, "it is open where one goes through: {open}");
+        }
+        widest = widest.max(open);
+    }
+    assert!(last.x > 8.5 && widest == 1.0 && !f.view3d.on_a_trip(), "{last:?}");
+    let looks = f.view3d.view.camera().basis().forward;
+    assert!(looks.x > 0.9, "the way one went: {looks:?}");
+    // Behind them it is shut again, and nobody needs a frame any more.
+    place(&mut f, [11.0, 4.0], EAST);
+    frames(&mut f, 2.0);
+    assert!(f.view3d.walk.doors.opened().iter().all(|o| *o == 0.0));
+    assert!(!f.view3d.walks_on() && !f.view3d.doors_move());
+    // The view has its own doors only while somebody walks.
+    let nodes = f.view3d.view.scene().nodes.len();
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
+    assert_eq!(f.view3d.view.scene().nodes.len(), nodes - 1);
+}
+
+#[test]
+fn walk3d_keys_stop_at_walls_and_end_a_way() {
+    let mut f = standing([6.0, 1.0], EAST);
+    ok(&mut f, key(p::KeyKind::Down, "KeyW"));
+    let e = *frames(&mut f, 3.0).last().unwrap();
+    assert!((7.4..7.8).contains(&e.x), "the wall stops: {e:?}");
+    ok(&mut f, key(p::KeyKind::Up, "KeyW"));
+    // Q and E turn, or fly by choice.
+    let turned = |f: &Facade| f.view3d.view.camera().pose().azimuth;
+    let a = turned(&f);
+    ok(&mut f, key(p::KeyKind::Down, "KeyE"));
+    frames(&mut f, 0.5);
+    ok(&mut f, key(p::KeyKind::Up, "KeyE"));
+    assert!((turned(&f) - a - 0.85).abs() < 0.1, "{}", turned(&f) - a);
+    status(&mut f, ExtRequest::View3dMovement(p::Movement3d { side_keys: p::SideKeys3d::Rise, ..Default::default() }));
+    ok(&mut f, key(p::KeyKind::Down, "KeyE"));
+    let up = *frames(&mut f, 3.0).last().unwrap();
+    ok(&mut f, key(p::KeyKind::Up, "KeyE"));
+    assert!(up.z > 4.0 && f.view3d.walk.fly, "through the ceiling: {up:?}");
+    // On foot again: down to a floor.
+    status(&mut f, walk(p::Walk3dParams { fly: Some(false), ..Default::default() }));
+    let e = *frames(&mut f, 3.0).last().unwrap();
+    assert!((e.z - 1.6).abs() < 0.05 || (e.z - 4.3).abs() < 0.3, "{e:?}");
+    // A key ends a way that is being walked.
+    let mut f = standing([2.0, 1.0], EAST);
+    let floor = px(&f, 6.0, 1.0, 0.0);
+    click(&mut f, floor);
+    assert!(f.view3d.on_a_trip());
+    frames(&mut f, 0.3);
+    ok(&mut f, key(p::KeyKind::Down, "KeyS"));
+    let e = frames(&mut f, 0.5);
+    ok(&mut f, key(p::KeyKind::Up, "KeyS"));
+    assert!(!f.view3d.on_a_trip() && e.last().unwrap().x < e[0].x);
+}
+
+#[test]
+fn walk3d_furniture_is_walked_round_and_stood_in_front_of() {
+    let (mut f, _) = house();
+    let table = exec(&mut f, "box", json!({"at": [3.5, 1.5], "to": [4.5, 3.5], "height": 0.8}));
+    let table = table["handle"].as_str().unwrap().to_string();
+    let chair = exec(&mut f, "component", json!({"id": "chair.dining", "at": [6.5, 2.5]}));
+    f.frame(1700.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    place(&mut f, [1.0, 2.5], EAST);
+    f.frame(2000.0);
+    // Straight ahead the table stops.
+    ok(&mut f, key(p::KeyKind::Down, "ArrowUp"));
+    let e = *frames(&mut f, 3.0).last().unwrap();
+    ok(&mut f, key(p::KeyKind::Up, "ArrowUp"));
+    assert!(e.x < 3.45, "{e:?}");
+    // A click on the table selects it, as always; a click on the floor behind goes round it.
+    let on = px(&f, 4.0, 2.5, 0.8);
+    click(&mut f, on);
+    assert_eq!(selection(&f), [table]);
+    status(&mut f, walk(p::Walk3dParams { to: Some(p::Point3 { x: 5.5, y: 2.5, z: 0.0 }), ..Default::default() }));
+    let way = frames(&mut f, 6.0);
+    assert!(way.iter().all(|e| !((3.5..4.5).contains(&e.x) && (1.5..3.5).contains(&e.y))), "not through it");
+    assert!((way.last().unwrap().x - 5.5).abs() < 0.2, "{:?}", way.last());
+    // Twice on the chair: in front of it, looking at it.
+    let chair = chair["handle"].as_str().map(|h| bidcad_engine::doc::Handle::parse_hex(h).unwrap()).unwrap();
+    let (lo, hi) = f.view3d.view.bounds_of(&[chair]).unwrap();
+    let middle = (lo + hi) * 0.5;
+    place(&mut f, [5.2, 4.2], 2.4);
+    frames(&mut f, 0.1);
+    let at = px(&f, middle.x, middle.y, lo.z + 0.46);
+    for (kind, time) in [(p::PointerKind::Down, 5000.0), (p::PointerKind::Up, 5050.0), (p::PointerKind::Down, 5200.0), (p::PointerKind::Up, 5250.0)] {
+        send(&mut f, p::PointerEvent { time, ..event(kind, at, 0) });
+    }
+    assert!(f.view3d.on_a_trip());
+    frames(&mut f, 5.0);
+    let c = f.view3d.view.camera();
+    let (away, looks) = (middle - c.eye(), c.basis().forward);
+    assert!((0.7..3.0).contains(&away.xy().len()) && away.normalized().dot(looks) > 0.97, "{away:?} {looks:?}");
+}
+
+#[test]
+fn walk3d_goes_from_storey_to_storey() {
+    let (mut f, [hall, _]) = house();
+    let slab = |f: &mut Facade, z: f64| {
+        exec(f, "floor", json!({"outline": [[0, 0], [5, 0], [5, 5], [0, 5]], "elevation": z}));
+    };
+    slab(&mut f, 3.0);
+    f.frame(1700.0);
+    let s = status(&mut f, walk(p::Walk3dParams { room: Some(hall), storey: Some(1), ..Default::default() }));
+    assert!(s.view.walk.is_some());
+    let e = *frames(&mut f, 1.0).last().unwrap();
+    let w = status(&mut f, ExtRequest::View3dInfo).view.walk.unwrap();
+    assert!((e.z - 4.6).abs() < 0.05 && !w.above && w.below, "{e:?} {w:?}");
+    let up = ext(&mut f, walk(p::Walk3dParams { storey: Some(1), ..Default::default() }));
+    assert_eq!(up.unwrap_err().code, ErrorCode::BadParams);
+    // The upper storey as a plan: one room, and its size.
+    let plan: p::Plan3d = serde_json::from_value(ext(&mut f, ExtRequest::View3dPlan).unwrap()).unwrap();
+    assert!((plan.z - 3.0).abs() < 1e-9 && plan.rooms.len() == 1 && plan.max == [5.0, 5.0], "{plan:?}");
+    status(&mut f, walk(p::Walk3dParams { storey: Some(-1), ..Default::default() }));
+    frames(&mut f, 1.0);
+    let plan: p::Plan3d = serde_json::from_value(ext(&mut f, ExtRequest::View3dPlan).unwrap()).unwrap();
+    assert_eq!((plan.rooms.len(), plan.walls.len()), (2, 6), "the wall with a door is two pieces: {plan:?}");
+    // The plan jumps, whatever is in between.
+    status(&mut f, walk(p::Walk3dParams { to: Some(p::Point3 { x: 10.0, y: 1.0, z: 0.0 }), jump: Some(true), ..Default::default() }));
+    let e = *frames(&mut f, 1.0).last().unwrap();
+    assert!((e.x - 10.0).abs() < 0.3 && (e.z - 1.6).abs() < 0.02, "{e:?}");
+}
+
+#[test]
+fn walk3d_sticks_mouse_wheel_and_heights() {
+    let mut f = standing([2.0, 2.5], EAST);
+    status(&mut f, ExtRequest::View3dSteer(p::Steer3dParams { walk: Some([0.5, 0.0]), ..Default::default() }));
+    let e = *frames(&mut f, 1.0).last().unwrap();
+    assert!((e.x - 2.9).abs() < 0.06, "half a stick is half the speed: {e:?}");
+    status(&mut f, ExtRequest::View3dSteer(p::Steer3dParams { walk: Some([0.0, 0.0]), look: Some([1.0, 0.0]), ..Default::default() }));
+    let a = f.view3d.view.camera().pose().azimuth;
+    frames(&mut f, 0.5);
+    assert!(f.view3d.view.camera().pose().azimuth - a > 0.5);
+    status(&mut f, ExtRequest::View3dSteer(p::Steer3dParams { look: Some([0.0, 0.0]), mouse: Some([100.0, 0.0]), ..Default::default() }));
+    assert!(!f.view3d.walks_on());
+    // The wheel changes the speed; two fingers look around and stay where they are.
+    let wheel = |f: &mut Facade, dx: f64, dy: f64, trackpad: bool| {
+        let e =
+            p::WheelEvent { x: 400.0, y: 300.0, delta_x: dx, delta_y: dy, delta_mode: Default::default(), modifiers: Default::default(), trackpad };
+        ok(f, Request::InputWheel(e));
+    };
+    wheel(&mut f, 0.0, -120.0, false);
+    assert!(f.view3d.walk.pace > 1.8);
+    let (eye, a) = (f.view3d.view.camera().eye(), f.view3d.view.camera().pose().azimuth);
+    wheel(&mut f, 40.0, 0.0, true);
+    assert!(f.view3d.view.camera().pose().azimuth > a && (f.view3d.view.camera().eye() - eye).len() < 1e-9);
+    // Sitting down takes a moment.
+    status(&mut f, walk(p::Walk3dParams { eyes: Some(1.15), pace: Some(0.9), ..Default::default() }));
+    assert!(f.wants_frame());
+    let e = *frames(&mut f, 1.0).last().unwrap();
+    assert!((e.z - 1.15).abs() < 0.01, "{e:?}");
+    assert!(!f.view3d.walks_on());
+    // The horizon stays level, whatever the hand does.
+    drag(&mut f, 0, [100.0, 100.0], [700.0, 500.0]);
+    assert!(f.view3d.view.camera().basis().right.z.abs() < 1e-12);
+}
+
+#[test]
+fn walk3d_wrong_values_are_refused_and_change_nothing() {
+    let (mut f, _) = facade();
+    let nan = f64::NAN;
+    // Nobody walks: a stick moves nothing.
+    status(&mut f, ExtRequest::View3dSteer(p::Steer3dParams { walk: Some([1.0, 1.0]), ..Default::default() }));
+    assert!(!f.view3d.walking && !f.view3d.walks_on());
+    let bad = [
+        walk(p::Walk3dParams { pace: Some(nan), ..Default::default() }),
+        walk(p::Walk3dParams { eyes: Some(f64::INFINITY), ..Default::default() }),
+        walk(p::Walk3dParams { to: Some(p::Point3 { x: nan, y: 0.0, z: 0.0 }), ..Default::default() }),
+        walk(p::Walk3dParams { to: Some(p::Point3 { x: 1e12, y: 0.0, z: 0.0 }), jump: Some(true), ..Default::default() }),
+        walk(p::Walk3dParams { storey: Some(i32::MIN), ..Default::default() }),
+        ExtRequest::View3dSteer(p::Steer3dParams { mouse: Some([nan, 0.0]), ..Default::default() }),
+        ExtRequest::View3dMovement(p::Movement3d { turn: 0.0, ..Default::default() }),
+        ExtRequest::View3dMovement(p::Movement3d { look: nan, ..Default::default() }),
+    ];
+    for r in bad {
+        let m = format!("{r:?}");
+        let code = ext(&mut f, r).unwrap_err().code;
+        assert!(matches!(code, ErrorCode::BadParams | ErrorCode::Protocol), "{m}");
+        assert!(f.view3d.view.camera().eye().is_finite());
+    }
+    status(&mut f, walk(p::Walk3dParams { pace: Some(1e9), eyes: Some(-5.0), ..Default::default() }));
+    assert_eq!((f.view3d.walk.pace, f.view3d.walk.eyes), (p::PACE_3D.1, p::EYES_3D.0));
+}
+
+#[test]
+fn view3d_goes_home_back_and_forward() {
+    let (mut f, _) = facade();
+    let first = f.view3d.view.camera().pose();
+    let go = |to| ExtRequest::View3dGo(p::Go3dParams { to });
+    f.frame(1016.0);
+    drag(&mut f, 0, [400.0, 300.0], [520.0, 340.0]);
+    f.frame(2000.0);
+    f.frame(2016.0);
+    let turned = f.view3d.view.camera().pose();
+    let s = status(&mut f, go(p::Go3dTo::Back));
+    assert_eq!((s.camera.moving, s.view.trail), (true, Some(p::Trail3d { back: false, forward: true })));
+    for i in 0..40 {
+        f.frame(2032.0 + f64::from(i) * 16.0);
+    }
+    let same = |f: &Facade, q: bidcad_render_gpu::view3d::Pose3d| {
+        let c = f.view3d.view.camera().pose();
+        (c.target - q.target).len() < 1e-6 && (c.azimuth - q.azimuth).abs() < 1e-6
+    };
+    assert!(same(&f, first));
+    let s = status(&mut f, go(p::Go3dTo::Forward));
+    assert_eq!(s.view.trail, Some(p::Trail3d { back: true, forward: false }));
+    for i in 0..40 {
+        f.frame(3000.0 + f64::from(i) * 16.0);
+    }
+    assert!(same(&f, turned));
+    status(&mut f, go(p::Go3dTo::Home));
+    f.frame(4000.0);
+    f.frame(5000.0);
+    assert!((f.view3d.view.camera().pose().azimuth - std::f64::consts::FRAC_PI_4).abs() < 1e-6);
+}

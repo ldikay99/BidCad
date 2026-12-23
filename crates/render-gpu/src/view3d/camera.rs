@@ -469,6 +469,11 @@ impl Camera3d {
         self.going.is_some()
     }
 
+    /// The pose it is on its way to, or has.
+    pub fn goal(&self) -> Pose3d {
+        self.going.as_ref().map_or(self.pose, |m| m.to)
+    }
+
     /// The pose of a camera of the drawing; `distance` is how far ahead its target is put. `None`
     /// when its transform is degenerate. A rolled camera is shown level.
     pub fn from_scene(&self, c: &SceneCamera, distance: f64) -> Option<Pose3d> {

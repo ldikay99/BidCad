@@ -3,7 +3,7 @@
 
 use std::f64::consts::TAU;
 
-use bidcad_doc::{Category3d, Handle, OpeningKind, TourStop3d};
+use bidcad_doc::{Category3d, Handle, TourStop3d};
 use bidcad_geom::{Vec2, Vec3};
 
 use super::route::{Ground, Leg, Pace, TURN, WALK, look, travel};
@@ -213,37 +213,10 @@ impl Ground<'_> {
     /// Where people come in: just inside a door that leads outside.
     fn entrance(&self, rooms: &[Room]) -> Option<(u32, f64)> {
         let nav = self.nav.as_ref()?;
-        let mut best: Option<(f64, u32, f64)> = None;
-        for d in &self.solids.doors {
-            let across = d.along.perp();
-            let side = |s: f64| {
-                let p = d.at.xy() + across * (s * (d.thickness / 2.0 + 0.5));
-                rooms.iter().find(|r| (r.z - d.at.z).abs() < 0.6 && r.holds(p))
-            };
-            let (inside, room) = match (side(1.0), side(-1.0)) {
-                (Some(r), None) => (1.0, r),
-                (None, Some(r)) => (-1.0, r),
-                _ => continue,
-            };
-            let kind = match d.kind {
-                OpeningKind::Door | OpeningKind::DoubleDoor => 0.0,
-                OpeningKind::Hole => 40.0,
-                OpeningKind::SlidingDoor => 60.0,
-                OpeningKind::GlassSlider => 80.0,
-                _ => 200.0,
-            };
-            let name = room.name.to_lowercase();
-            let hall = ["hall", "entr", "foyer", "lobby", "vestib", "recib", "porch"].iter().any(|w| name.contains(w));
-            let living = ["living", "sala", "salon"].iter().any(|w| name.contains(w));
-            let score = kind - if hall { 30.0 } else { 0.0 } - if living { 20.0 } else { 0.0 } - room.area.min(40.0) * 0.4;
-            let p = d.at.xy() + across * (inside * (d.thickness / 2.0 + 0.7));
-            let Some(k) = nav.nearest(p.to3(room.z + EYE_HEIGHT), 0.6, 2.0) else { continue };
-            if best.is_none_or(|b| score < b.0) {
-                let v = across * inside;
-                best = Some((score, k, v.x.atan2(v.y)));
-            }
-        }
-        best.map(|b| (b.1, b.2))
+        crate::walk::ways_in(&self.solids.doors, rooms).into_iter().find_map(|w| {
+            let k = nav.nearest(w.at + Vec3::Z * EYE_HEIGHT, 0.6, 2.0)?;
+            Some((k, w.azimuth))
+        })
     }
 }
 

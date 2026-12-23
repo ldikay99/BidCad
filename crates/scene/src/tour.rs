@@ -8,11 +8,11 @@
 mod boxes;
 mod fit;
 mod motion;
-mod nav;
+pub(crate) mod nav;
 mod ready;
 mod route;
 mod shots;
-mod solid;
+pub(crate) mod solid;
 mod tracks;
 
 use bidcad_doc::{Handle, TourStop3d, Track3d};

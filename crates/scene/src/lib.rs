@@ -17,6 +17,7 @@ pub mod plan;
 mod plan_symbol;
 pub mod tour;
 mod types;
+pub mod walk;
 
 pub use build::{BuildOptions, Cache, OnScreen, Steps, build, build_with, building_plan, evaluate, letter_plan, metres_per_unit, solid};
 pub use plan_symbol::{DASH, PlanLine, PlanPen, PlanSymbol, PlanSymbols, SymbolLater, joins, joins_changed, outlines_first, plan_symbol};

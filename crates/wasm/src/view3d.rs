@@ -14,7 +14,7 @@ use bidcad_engine::geom::Vec3;
 use bidcad_engine::{Session, cmd::View3dState};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::Canvas;
-use bidcad_render_gpu::view3d::{Options3d, Picture3d, Pose3d, Style3d, View3d, WalkInput};
+use bidcad_render_gpu::view3d::{Options3d, Picture3d, Pose3d, Style3d, View3d};
 use bidcad_scene::Scene;
 
 use crate::loading::Progress;
@@ -26,7 +26,9 @@ const MOVES_MS: f64 = 1000.0 / 30.0;
 /// How long the camera takes to a view a command asks for, ms.
 const TRANSITION_MS: f64 = 320.0;
 /// Free canvas around what is fitted.
-const MARGIN: f64 = 0.08;
+pub(crate) const MARGIN: f64 = 0.08;
+/// Time in one frame to find out where somebody who walks can stand.
+const WALK_MS: f64 = 5.0;
 /// Most drawings whose section and hidden objects are remembered.
 const MAX_REMEMBERED: usize = 64;
 
@@ -65,6 +67,8 @@ pub(crate) mod keys {
     pub const RIGHT: u8 = 8;
     pub const UP: u8 = 16;
     pub const DOWN: u8 = 32;
+    pub const TURN_LEFT: u8 = 64;
+    pub const TURN_RIGHT: u8 = 128;
 }
 
 /// What the person set in the 3D view of one drawing.
@@ -100,6 +104,11 @@ pub(crate) struct Host3d {
     pub running: bool,
     /// Where the view was before walking.
     pub before: Option<Pose3d>,
+    /// How somebody walks, and the views somebody was at before.
+    pub walk: crate::walk3d::Walk,
+    pub trail: crate::trail3d::Trail,
+    /// How the hand moves the view.
+    pub movement: p::Movement3d,
     /// What the primary button does when it is dragged.
     pub tool: p::Tool3d,
     /// Keys held while not walking, and the point they turn about and zoom to.
@@ -151,6 +160,9 @@ impl Default for Host3d {
             held: 0,
             running: false,
             before: None,
+            walk: crate::walk3d::Walk::default(),
+            trail: crate::trail3d::Trail::default(),
+            movement: p::Movement3d::default(),
             tool: p::Tool3d::Turn,
             keys: 0,
             keys_at: None,
@@ -239,6 +251,7 @@ impl Host3d {
             self.input = crate::input3d::Input3d::default();
             self.stop_walking();
             self.tours = crate::tour3d::Tours3d::default();
+            self.trail = crate::trail3d::Trail::default();
             self.cams = crate::cameras3d::Cams::default();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
@@ -584,21 +597,24 @@ impl Host3d {
     /// arrow, as with the hand.
     fn move_by_keys(&mut self, bits: u16, seconds: f64) {
         let Some(at) = self.keys_at else { return };
+        let speed = self.movement;
         let on = |k: u16| f64::from(u8::from(bits & k != 0));
         let axis = |a: u16, b: u16| on(a) - on(b);
         let (right, up) = (axis(nav::LEFT, nav::RIGHT), axis(nav::DOWN, nav::UP));
         if right != 0.0 || up != 0.0 {
-            self.turn_about(right * KEY_TURN * seconds, up * KEY_TURN * seconds, at);
+            let by = KEY_TURN * speed.turn * seconds;
+            self.turn_about(right * by, up * by, at);
         }
         let canvas = self.view.camera().canvas();
         let dx = axis(nav::RIGHT << nav::SLIDE, nav::LEFT << nav::SLIDE) * canvas.css_width;
         let dy = axis(nav::DOWN << nav::SLIDE, nav::UP << nav::SLIDE) * canvas.css_height;
         if dx != 0.0 || dy != 0.0 {
-            self.slide(dx * KEY_SLIDE * seconds, dy * KEY_SLIDE * seconds, at);
+            let by = KEY_SLIDE * speed.slide * seconds;
+            self.slide(dx * by, dy * by, at);
         }
         let closer = axis(nav::IN, nav::OUT);
         if closer != 0.0 {
-            self.zoom(KEY_ZOOM.powf(closer * seconds), [canvas.css_width / 2.0, canvas.css_height / 2.0], at);
+            self.zoom(KEY_ZOOM.powf(closer * speed.zoom * seconds), [canvas.css_width / 2.0, canvas.css_height / 2.0], at);
         }
     }
 
@@ -613,6 +629,7 @@ impl Host3d {
     pub fn stop_walking(&mut self) {
         if self.walking {
             self.view.camera_mut().walking = false;
+            self.end_walk();
         }
         (self.walking, self.held, self.before) = (false, 0, None);
     }
@@ -626,19 +643,6 @@ impl Host3d {
         }
     }
 
-    /// Move for `ms` with the keys held.
-    fn step(&mut self, ms: f64) {
-        let on = |k: u8| f64::from(u8::from(self.held & k != 0));
-        let input = WalkInput {
-            forward: on(keys::FORWARD) - on(keys::BACK),
-            right: on(keys::RIGHT) - on(keys::LEFT),
-            up: on(keys::UP) - on(keys::DOWN),
-            speed: if self.running { 3.0 } else { 1.0 },
-            ..WalkInput::default()
-        };
-        self.stride(input, ms / 1000.0);
-    }
-
     /// One animation frame.
     /// `beside`: the plan is on the canvas too, and nobody working in it waits for this.
     pub fn frame<R: Renderer>(&mut self, s: &mut Session, r: &mut R, now: f64, beside: bool) {
@@ -649,7 +653,7 @@ impl Host3d {
         }
         let begun = crate::render::now();
         self.sync(s, Some(now));
-        let pressed = if self.walking { self.held != 0 } else { self.keys != 0 };
+        let pressed = if self.walking { self.walks_on() } else { self.keys != 0 };
         if pressed {
             let ms = (now - self.clock).clamp(0.0, 200.0);
             // The first frame after a pause: the time before it did not count.
@@ -657,6 +661,14 @@ impl Host3d {
             if self.walking { self.step(ms) } else { self.move_by_keys(self.keys, ms / 1000.0) }
         }
         self.stepping = pressed;
+        if self.walking || self.making.building() {
+            // Doors go on closing when nobody moves.
+            self.step_doors((now - self.clock).clamp(0.0, 50.0));
+            self.trail.pause();
+        } else {
+            let c = self.view.camera().canvas();
+            self.trail.follow(self.view.camera().pose(), (c.css_width, c.css_height), now);
+        }
         let ms = if self.touring { (now - self.clock).clamp(0.0, 250.0) } else { 0.0 };
         self.step_tour(now, ms);
         self.touring = self.tours.running();
@@ -674,6 +686,7 @@ impl Host3d {
         // Where a picture takes long, short slices would leave most of the time unused.
         let slice = if moving || !drew { slice } else { slice.max((self.making.picture_ms() / 2.0).min(SLOW_MS)) };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
+        self.prepare_walk(WALK_MS);
         // A new scene has the light of the drawing.
         self.light_tour();
         self.mark_cameras(s);
@@ -776,7 +789,9 @@ impl Host3d {
             || self.making.building()
             || stale
             || self.view.camera().moving()
-            || self.held != 0
+            || self.walks_on()
+            || self.preparing_walk()
+            || self.doors_move()
             || self.keys != 0
             || self.tours.running()
     }
@@ -896,6 +911,8 @@ impl Host3d {
             metres_per_unit: self.metres,
             tour: self.tours.shown(),
             recording: self.tours.recording(),
+            walk: self.walk_info(),
+            trail: (!self.walking).then(|| self.trail.ways(&self.view.camera().goal())),
         }
     }
 
@@ -904,6 +921,7 @@ impl Host3d {
         let refused = |m: String| ErrorInfo::new(ErrorCode::BadParams, m);
         self.complete();
         let mut scene = Scene::clone(self.view.scene());
+        self.pose_doors(&mut scene);
         if scene.nodes.is_empty() {
             return Err(refused("There are no 3D objects to render yet: draw a wall or a solid first.".into()));
         }

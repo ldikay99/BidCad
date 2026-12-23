@@ -31,6 +31,7 @@ pub mod render;
 mod scene3d;
 mod split;
 mod tour3d;
+mod trail3d;
 mod view3d;
 mod walk3d;
 

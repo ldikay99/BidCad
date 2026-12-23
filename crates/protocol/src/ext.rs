@@ -15,10 +15,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::move3d::{Go3dParams, Movement3d, Steer3dParams, Walk3dParams};
 use crate::tour3d::{Film3dParams, Tour3dParams};
-use crate::view3d::{
-    Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Tool3dParams, Turn3dParams, View3dOptions, Walk3dParams,
-};
+use crate::view3d::{Export3dParams, Hidden3d, Orbit3dParams, Scene3dParams, Section3dParams, Tool3dParams, Turn3dParams, View3dOptions};
 
 /// Longest VFS path accepted.
 pub const MAX_VFS_PATH: usize = 4096;
@@ -102,6 +101,17 @@ pub enum ExtRequest {
     View3dOptions(View3dOptions),
     #[serde(rename = "view3d.walk")]
     View3dWalk(Walk3dParams),
+    #[serde(rename = "view3d.steer")]
+    View3dSteer(Steer3dParams),
+    /// How fast and which way the hand moves the view, in every drawing.
+    #[serde(rename = "view3d.movement")]
+    View3dMovement(Movement3d),
+    /// Return to an earlier view.
+    #[serde(rename = "view3d.go")]
+    View3dGo(Go3dParams),
+    /// The storey the camera is in as a small plan.
+    #[serde(rename = "view3d.plan")]
+    View3dPlan,
     /// Choose what the primary button does.
     #[serde(rename = "view3d.tool")]
     View3dTool(Tool3dParams),
@@ -141,6 +151,10 @@ pub const EXT_METHODS: &[(&str, &str)] = &[
     ("view3d.hide", "View3dStatus"),
     ("view3d.options", "View3dStatus"),
     ("view3d.walk", "View3dStatus"),
+    ("view3d.steer", "View3dStatus"),
+    ("view3d.movement", "View3dStatus"),
+    ("view3d.go", "View3dStatus"),
+    ("view3d.plan", "Plan3d"),
     ("view3d.tool", "View3dStatus"),
     ("view3d.rooms", "Rooms3d"),
     ("view3d.tour", "Tour3dStatus"),
@@ -169,6 +183,10 @@ impl ExtRequest {
             ExtRequest::View3dHide(_) => "view3d.hide",
             ExtRequest::View3dOptions(_) => "view3d.options",
             ExtRequest::View3dWalk(_) => "view3d.walk",
+            ExtRequest::View3dSteer(_) => "view3d.steer",
+            ExtRequest::View3dMovement(_) => "view3d.movement",
+            ExtRequest::View3dGo(_) => "view3d.go",
+            ExtRequest::View3dPlan => "view3d.plan",
             ExtRequest::View3dTool(_) => "view3d.tool",
             ExtRequest::View3dRooms => "view3d.rooms",
             ExtRequest::View3dTour(_) => "view3d.tour",

@@ -13,6 +13,8 @@ use bidcad_geom::{Vec2, Vec3};
 use super::solid::{Solids, triangles};
 use crate::Scene;
 
+mod tread;
+
 /// Side of a column, metres.
 const CELL: f64 = 0.1;
 /// Headroom a person needs, metres.
@@ -21,8 +23,8 @@ const HEADROOM: f32 = 1.78;
 const CLIMB: f32 = 0.27;
 /// Most columns of a grid; larger models get wider ones.
 const MAX_COLUMNS: usize = 1_500_000;
-/// Most pieces of all columns together.
-const MAX_PIECES: usize = 6_000_000;
+/// The narrowest way anybody takes, metres from its middle to its side.
+const NARROWEST: f32 = 0.12;
 /// Free ground around the model, metres.
 const AROUND: f64 = 4.0;
 /// Farther from walls than this nothing is gained, metres.
@@ -31,7 +33,7 @@ const NONE: u32 = u32::MAX;
 
 /// A place to stand.
 #[derive(Clone, Copy, Debug)]
-struct Place {
+pub(crate) struct Place {
     column: u32,
     z: f32,
     /// Free height above it.
@@ -40,9 +42,16 @@ struct Place {
     clear: f32,
 }
 
+impl Place {
+    /// Somebody can stay here without being in a doorway or on an edge.
+    pub fn roomy(&self) -> bool {
+        self.clear >= 0.3
+    }
+}
+
 /// The places of a model where a person can stand and how they are joined.
 #[derive(Clone, Debug)]
-pub(super) struct Nav {
+pub(crate) struct Nav {
     lo: Vec2,
     cell: f64,
     wide: usize,
@@ -50,6 +59,8 @@ pub(super) struct Nav {
     /// First place of each column, and one more at the end.
     first: Vec<u32>,
     places: Vec<Place>,
+    /// Places with the same number are joined by ways.
+    parts: Vec<u32>,
 }
 
 #[derive(PartialEq)]
@@ -101,67 +112,300 @@ fn weight(clear: f32) -> f32 {
     1.0 + 6.0 * tight * tight
 }
 
+/// The triangles of a node that stand in the way.
+pub(crate) type Solid<'a> = Box<dyn Fn(&crate::Node, &crate::SceneMesh) -> Vec<[u32; 3]> + 'a>;
+
+/// Rows of columns whose pieces are put in order together.
+const BAND: usize = 8;
+/// Triangles, columns or places looked at in one step.
+const BITE: usize = 6000;
+
+/// What a survey does next.
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    /// Triangles of a node, from that one on.
+    Node(usize, usize),
+    Band(usize),
+    Edges(usize),
+    Spread,
+    Parts(usize),
+    Done,
+}
+
+/// Finds the places of a scene bit by bit, so that a thread can answer in between.
+pub(crate) struct Survey<'a> {
+    solid: Solid<'a>,
+    nav: Nav,
+    ground: Option<f64>,
+    open: Vec<Vec<Vec2>>,
+    stage: Stage,
+    /// Triangles and points (x and y in columns) of the node that is looked at.
+    node: (Vec<[u32; 3]>, Vec<Vec3>),
+    /// Pieces by band, and how many each had when it was last put in order.
+    bands: Vec<(Vec<Piece>, usize)>,
+    /// Boxes of the meshes.
+    boxes: std::collections::HashMap<u32, Option<(Vec3, Vec3)>>,
+    clear: Vec<f32>,
+    heap: BinaryHeap<Next>,
+    /// Farther from an edge than this is all the same, columns.
+    enough: f32,
+    todo: Vec<u32>,
+}
+
+/// A column and from where to where something fills it.
+type Piece = (u32, f32, f32);
+
+/// Puts pieces in order and joins those nobody fits between: that changes no place to stand, and
+/// a tree of a hundred thousand leaves is a few pieces in the end.
+fn join(list: &mut Vec<Piece>) {
+    list.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut out: usize = 0;
+    for i in 0..list.len() {
+        let Some(p) = list.get(i).copied() else { break };
+        if let Some(l) = out.checked_sub(1).and_then(|j| list.get_mut(j))
+            && l.0 == p.0
+            && p.1 - l.2 < HEADROOM
+        {
+            l.2 = l.2.max(p.2);
+        } else if let Some(l) = list.get_mut(out) {
+            *l = p;
+            out += 1;
+        }
+    }
+    list.truncate(out);
+}
+
+impl<'a> Survey<'a> {
+    /// Of all of the scene, or of a part of it (lowest and highest corner in the plan). `None`
+    /// when there is nothing to stand on.
+    pub fn new(scene: &Scene, solids: &Solids, region: Option<(Vec2, Vec2)>, solid: Solid<'a>) -> Option<Survey<'a>> {
+        let (lo, hi) = solids.bounds.filter(|(a, b)| a.is_finite() && b.is_finite())?;
+        let around = Vec2::new(AROUND, AROUND);
+        let (mut a, mut b) = (lo.xy() - around, hi.xy() + around);
+        if let Some((from, to)) = region.filter(|(p, q)| p.is_finite() && q.is_finite()) {
+            (a, b) = (Vec2::new(a.x.max(from.x), a.y.max(from.y)), Vec2::new(b.x.min(to.x), b.y.min(to.y)));
+        }
+        let size = b - a;
+        if !(size.x > 0.0 && size.y > 0.0) || scene.nodes.is_empty() {
+            return None;
+        }
+        let cell = CELL.max((size.x * size.y / MAX_COLUMNS as f64).sqrt()).max(size.x.max(size.y) / 30_000.0);
+        let (wide, deep) = ((size.x / cell).ceil() as usize + 1, (size.y / cell).ceil() as usize + 1);
+        Some(Survey {
+            solid,
+            nav: Nav { lo: a, cell, wide, deep, first: vec![0; wide * deep + 1], places: Vec::new(), parts: Vec::new() },
+            ground: solids.ground(),
+            open: solids.open_grounds().to_vec(),
+            stage: Stage::Node(0, 0),
+            node: (Vec::new(), Vec::new()),
+            bands: vec![(Vec::new(), 0); deep.div_ceil(BAND)],
+            boxes: std::collections::HashMap::new(),
+            clear: Vec::new(),
+            heap: BinaryHeap::new(),
+            enough: f32::INFINITY,
+            todo: Vec::new(),
+        })
+    }
+
+    /// How far a place is from an edge is only told up to so many metres.
+    pub fn enough(mut self, metres: f64) -> Survey<'a> {
+        self.enough = (metres / self.nav.cell) as f32;
+        self
+    }
+
+    /// Whether the node comes into the region.
+    fn meets(&mut self, n: &crate::Node, mesh: &crate::SceneMesh) -> bool {
+        let of = |mesh: &crate::SceneMesh| {
+            mesh.positions.iter().map(|p| p.map(f64::from)).filter(|p| p.iter().all(|v| v.is_finite())).fold(
+                None,
+                |b: Option<(Vec3, Vec3)>, [x, y, z]| {
+                    let (a, c) = b.unwrap_or((Vec3::new(x, y, z), Vec3::new(x, y, z)));
+                    Some((Vec3::new(a.x.min(x), a.y.min(y), a.z.min(z)), Vec3::new(c.x.max(x), c.y.max(y), c.z.max(z))))
+                },
+            )
+        };
+        let Some((lo, hi)) = *self.boxes.entry(n.mesh).or_insert_with(|| of(mesh)) else { return false };
+        let nav = &self.nav;
+        let (mut a, mut b) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for i in 0..8 {
+            let pick = |bit: usize, a: f64, b: f64| if i & bit == 0 { a } else { b };
+            let p = n.transform.apply(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z))).xy();
+            (a, b) = (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y)));
+        }
+        let end = nav.lo + Vec2::new(nav.wide as f64, nav.deep as f64) * nav.cell;
+        a.x <= end.x && a.y <= end.y && b.x >= nav.lo.x && b.y >= nav.lo.y
+    }
+
+    /// A bit more. True once all is done.
+    pub fn step(&mut self, scene: &Scene) -> bool {
+        match self.stage {
+            Stage::Node(i, from) => self.node(scene, i, from),
+            Stage::Band(i) => self.band(i),
+            Stage::Edges(from) => {
+                let nav = &self.nav;
+                let end = (from + BITE).min(nav.places.len());
+                for i in from..end {
+                    let Some(p) = nav.places.get(i) else { break };
+                    if SIDES.iter().any(|(x, y, _)| nav.next(p, *x, *y) == NONE)
+                        && let Some(c) = self.clear.get_mut(i)
+                    {
+                        *c = 0.5;
+                        self.heap.push(Next { cost: 0.5, at: i as u32 });
+                    }
+                }
+                self.stage = if end < nav.places.len() { Stage::Edges(end) } else { Stage::Spread };
+            }
+            Stage::Spread => self.spread(),
+            Stage::Parts(from) => self.part(from),
+            Stage::Done => {}
+        }
+        matches!(self.stage, Stage::Done)
+    }
+
+    fn node(&mut self, scene: &Scene, i: usize, from: usize) {
+        let Some(n) = scene.nodes.get(i) else {
+            self.stage = Stage::Band(0);
+            return;
+        };
+        self.stage = Stage::Node(i + 1, 0);
+        let Some(mesh) = scene.meshes.get(n.mesh as usize) else { return };
+        if from == 0 {
+            if !self.meets(n, mesh) {
+                return;
+            }
+            let (lo, cell) = (self.nav.lo, self.nav.cell);
+            let points = mesh.positions.iter().map(|[x, y, z]| {
+                let p = n.transform.apply(Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z)));
+                Vec3::new((p.x - lo.x) / cell, (p.y - lo.y) / cell, p.z)
+            });
+            self.node = ((self.solid)(n, mesh), points.collect());
+        }
+        let (tris, points) = &self.node;
+        for t in tris.iter().skip(from).take(BITE) {
+            let [Some(a), Some(b), Some(c)] = t.map(|i| points.get(i as usize).copied()) else { continue };
+            if a.is_finite() && b.is_finite() && c.is_finite() {
+                sort_in(&[a, b, c], self.nav.wide, self.nav.deep, &mut self.bands);
+            }
+        }
+        for (list, had) in self.bands.iter_mut().filter(|(l, had)| l.len() > had * 2 + 4096) {
+            join(list);
+            *had = list.len();
+        }
+        if from + BITE < tris.len() {
+            self.stage = Stage::Node(i, from + BITE);
+        }
+    }
+
+    fn band(&mut self, i: usize) {
+        let Some((mut list, _)) = self.bands.get_mut(i).map(std::mem::take) else {
+            self.bands = Vec::new();
+            let nav = &mut self.nav;
+            for p in &nav.places {
+                if let Some(n) = nav.first.get_mut(p.column as usize + 1) {
+                    *n += 1;
+                }
+            }
+            let mut sum = 0;
+            for n in &mut nav.first {
+                sum += *n;
+                *n = sum;
+            }
+            self.clear = vec![f32::INFINITY; nav.places.len()];
+            nav.parts = vec![0; nav.places.len()];
+            self.stage = Stage::Edges(0);
+            return;
+        };
+        self.stage = Stage::Band(i + 1);
+        let nav = &mut self.nav;
+        if let Some(z) = self.ground {
+            for y in i * BAND..((i + 1) * BAND).min(nav.deep) {
+                for x in 0..nav.wide {
+                    let p = nav.lo + Vec2::new(x as f64 + 0.5, y as f64 + 0.5) * nav.cell;
+                    if !self.open.iter().any(|o| bidcad_geom::point_in_polygon(o, p)) {
+                        list.push(((y * nav.wide + x) as u32, z as f32 - 0.05, z as f32));
+                    }
+                }
+            }
+        }
+        join(&mut list);
+        for (j, (column, _, high)) in list.iter().enumerate() {
+            let top = list.get(j + 1).filter(|n| n.0 == *column).map_or(f32::INFINITY, |n| n.1);
+            nav.places.push(Place { column: *column, z: *high, top, clear: 0.0 });
+        }
+    }
+
+    /// How far each place is from the nearest edge, going out from the edges.
+    fn spread(&mut self) {
+        for _ in 0..BITE {
+            let Some(Next { cost, at }) = self.heap.pop() else {
+                let cell = self.nav.cell as f32;
+                for (p, c) in self.nav.places.iter_mut().zip(&self.clear) {
+                    p.clear = c.min(self.enough) * cell;
+                }
+                self.clear = Vec::new();
+                self.stage = Stage::Parts(0);
+                return;
+            };
+            let Some(p) = self.nav.place(at) else { continue };
+            if self.clear.get(at as usize).is_none_or(|c| cost > *c) || cost > self.enough {
+                continue;
+            }
+            for (x, y, long) in SIDES {
+                let n = self.nav.next(p, x, y);
+                if let Some(c) = self.clear.get_mut(n as usize)
+                    && cost + long < *c
+                {
+                    *c = cost + long;
+                    self.heap.push(Next { cost: cost + long, at: n });
+                }
+            }
+        }
+    }
+
+    /// Numbers for the parts one can walk around in: from one to another there is no way.
+    fn part(&mut self, from: usize) {
+        let mut from = from;
+        for _ in 0..BITE {
+            let Some(at) = self.todo.pop() else {
+                while self.nav.parts.get(from).is_some_and(|p| *p != 0) {
+                    from += 1;
+                }
+                let Some(p) = self.nav.parts.get_mut(from) else {
+                    self.stage = Stage::Done;
+                    return;
+                };
+                *p = from as u32 + 1;
+                self.todo.push(from as u32);
+                continue;
+            };
+            let Some(p) = self.nav.place(at).copied() else { continue };
+            let own = self.nav.parts.get(at as usize).copied().unwrap_or(0);
+            for (x, y, _) in SIDES {
+                let n = self.nav.next(&p, x, y);
+                if self.nav.place(n).is_some_and(|q| q.clear >= NARROWEST)
+                    && let Some(q) = self.nav.parts.get_mut(n as usize)
+                    && *q == 0
+                {
+                    *q = own;
+                    self.todo.push(n);
+                }
+            }
+        }
+        self.stage = Stage::Parts(from);
+    }
+
+    /// `None` when there is nothing to stand on, or it is not done.
+    pub fn finish(self) -> Option<Nav> {
+        (matches!(self.stage, Stage::Done) && !self.nav.places.is_empty()).then_some(self.nav)
+    }
+}
+
 impl Nav {
     /// `None` when there is nothing to stand on.
     pub fn new(scene: &Scene, solids: &Solids) -> Option<Nav> {
-        let (lo, hi) = solids.bounds.filter(|(a, b)| a.is_finite() && b.is_finite())?;
-        let (lo2, size) = (lo.xy() - Vec2::new(AROUND, AROUND), (hi - lo).xy() + Vec2::new(AROUND, AROUND) * 2.0);
-        let cell = CELL.max((size.x * size.y / MAX_COLUMNS as f64).sqrt()).max(size.x.max(size.y) / 30_000.0);
-        let (wide, deep) = ((size.x / cell).ceil() as usize + 1, (size.y / cell).ceil() as usize + 1);
-        let mut pieces: Vec<(u32, f32, f32)> = Vec::new();
-        for n in &scene.nodes {
-            let Some(mesh) = scene.meshes.get(n.mesh as usize) else { continue };
-            let points: Vec<Vec3> = mesh
-                .positions
-                .iter()
-                .map(|[x, y, z]| {
-                    let p = n.transform.apply(Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z)));
-                    Vec3::new((p.x - lo2.x) / cell, (p.y - lo2.y) / cell, p.z)
-                })
-                .collect();
-            for t in triangles(n, mesh, &solids.doors).0 {
-                let [Some(a), Some(b), Some(c)] = t.map(|i| points.get(i as usize).copied()) else { continue };
-                if a.is_finite() && b.is_finite() && c.is_finite() {
-                    sort_in(&[a, b, c], wide, deep, &mut pieces);
-                }
-                if pieces.len() > MAX_PIECES {
-                    return None;
-                }
-            }
-        }
-        if let Some(z) = solids.ground() {
-            for i in 0..wide * deep {
-                let p = lo2 + Vec2::new((i % wide) as f64 + 0.5, (i / wide) as f64 + 0.5) * cell;
-                if !solids.ground_is_open(p) {
-                    pieces.push((i as u32, z as f32 - 0.05, z as f32));
-                }
-            }
-        }
-        pieces.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        let mut nav = Nav { lo: lo2, cell, wide, deep, first: vec![0; wide * deep + 1], places: Vec::new() };
-        for run in pieces.chunk_by(|a, b| a.0 == b.0) {
-            let Some(column) = run.first().map(|p| p.0) else { continue };
-            let mut high = f32::NEG_INFINITY;
-            for (_, a, b) in run {
-                if high.is_finite() && a - high >= HEADROOM {
-                    nav.places.push(Place { column, z: high, top: *a, clear: 0.0 });
-                }
-                high = high.max(*b);
-            }
-            nav.places.push(Place { column, z: high, top: f32::INFINITY, clear: 0.0 });
-        }
-        for p in &nav.places {
-            if let Some(n) = nav.first.get_mut(p.column as usize + 1) {
-                *n += 1;
-            }
-        }
-        let mut sum = 0;
-        for n in &mut nav.first {
-            sum += *n;
-            *n = sum;
-        }
-        nav.measure();
-        (!nav.places.is_empty()).then_some(nav)
+        let mut s = Survey::new(scene, solids, None, Box::new(|n, m| triangles(n, m, &solids.doors).0))?;
+        while !s.step(scene) {}
+        s.finish()
     }
 
     fn place(&self, i: u32) -> Option<&Place> {
@@ -185,39 +429,6 @@ impl Nav {
             }
         }
         NONE
-    }
-
-    /// How far each place is from the nearest edge.
-    fn measure(&mut self) {
-        let mut heap = BinaryHeap::new();
-        let mut clear = vec![f32::INFINITY; self.places.len()];
-        for (i, p) in self.places.iter().enumerate() {
-            if SIDES.iter().any(|(x, y, _)| self.next(p, *x, *y) == NONE)
-                && let Some(c) = clear.get_mut(i)
-            {
-                *c = 0.5;
-                heap.push(Next { cost: 0.5, at: i as u32 });
-            }
-        }
-        while let Some(Next { cost, at }) = heap.pop() {
-            let Some(p) = self.place(at) else { continue };
-            if clear.get(at as usize).is_none_or(|c| cost > *c) {
-                continue;
-            }
-            for (x, y, long) in SIDES {
-                let n = self.next(p, x, y);
-                if let Some(c) = clear.get_mut(n as usize)
-                    && cost + long < *c
-                {
-                    *c = cost + long;
-                    heap.push(Next { cost: cost + long, at: n });
-                }
-            }
-        }
-        let cell = self.cell as f32;
-        for (p, c) in self.places.iter_mut().zip(clear) {
-            p.clear = c * cell;
-        }
     }
 
     fn column(&self, p: Vec2) -> Option<usize> {
@@ -366,7 +577,12 @@ impl Nav {
 }
 
 /// Put a triangle into the columns it lies over. x and y are in columns, z in metres.
-fn sort_in(t: &[Vec3; 3], wide: usize, deep: usize, out: &mut Vec<(u32, f32, f32)>) {
+fn sort_in(t: &[Vec3; 3], wide: usize, deep: usize, bands: &mut [(Vec<Piece>, usize)]) {
+    let mut put = |y: usize, x: usize, (l, h): (f64, f64)| {
+        if let Some(b) = bands.get_mut(y / BAND) {
+            b.0.push(((y * wide + x) as u32, l as f32, h as f32));
+        }
+    };
     let [a, b, c] = t;
     let span = |f: &dyn Fn(&Vec3) -> f64, n: usize| {
         let (lo, hi) = (f(a).min(f(b)).min(f(c)), f(a).max(f(b)).max(f(c)));
@@ -378,8 +594,7 @@ fn sort_in(t: &[Vec3; 3], wide: usize, deep: usize, out: &mut Vec<(u32, f32, f32
         return;
     }
     if x1 - x0 == 1 && y1 - y0 == 1 {
-        let (l, h) = heights(t);
-        out.push(((y0 * wide + x0) as u32, l as f32, h as f32));
+        put(y0, x0, heights(t));
         return;
     }
     let (mut row, mut half, mut cut) = (Vec::new(), Vec::new(), Vec::new());
@@ -395,8 +610,7 @@ fn sort_in(t: &[Vec3; 3], wide: usize, deep: usize, out: &mut Vec<(u32, f32, f32
             clip(&row, |p| p.x - x as f64, &mut half);
             clip(&half, |p| (x + 1) as f64 - p.x, &mut cut);
             if !cut.is_empty() {
-                let (l, h) = heights(&cut);
-                out.push(((y * wide + x) as u32, l as f32, h as f32));
+                put(y, x, heights(&cut));
             }
         }
     }

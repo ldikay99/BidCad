@@ -1,4 +1,5 @@
 import { isLanguageCode, LANGUAGES } from "@bidcad/i18n";
+import type { Movement3d } from "@bidcad/protocol";
 import {
   Checkbox,
   Field,
@@ -23,6 +24,8 @@ import {
   useUi,
   useUiStore,
 } from "../../../state/ui.ts";
+import { MovementSettings } from "../../three/MovementSettings.tsx";
+import { movePrefsOf } from "../../three/movePrefs.ts";
 import { DialogFrame } from "../common/DialogFrame.tsx";
 import { asObject, num } from "../common/json.ts";
 import { Loaded } from "../common/Loaded.tsx";
@@ -53,6 +56,8 @@ interface Preferences {
   rightClick: RightClickMode;
   rightClickDelay: number;
   uiScale: UiScale;
+  /** How the hand moves the 3D view. */
+  movement: Movement3d;
 }
 
 /**
@@ -88,7 +93,14 @@ function OptionsForm({ data, onClose, tab }: { data: Data; onClose: () => void; 
   const rightClickDelay = useUi((s) => s.rightClickDelay);
   const uiScale = useUi((s) => s.uiScale);
   const [values, setValues] = useState(data.values);
-  const [initialPrefs] = useState<Preferences>({ theme, language, rightClick, rightClickDelay, uiScale });
+  const [initialPrefs] = useState<Preferences>({
+    theme,
+    language,
+    rightClick,
+    rightClickDelay,
+    uiScale,
+    movement: movePrefsOf(session).getState().movement,
+  });
   const [prefs, setPrefs] = useState<Preferences>(initialPrefs);
   const set = (patch: Partial<OptionsValues>) => setValues((v) => ({ ...v, ...patch }));
   const prefsChanged = (Object.keys(prefs) as (keyof Preferences)[]).some(
@@ -106,6 +118,7 @@ function OptionsForm({ data, onClose, tab }: { data: Data; onClose: () => void; 
     if (prefs.theme !== initialPrefs.theme) ui.setTheme(prefs.theme);
     if (prefs.language !== initialPrefs.language) ui.setLanguage(prefs.language);
     if (prefs.uiScale !== initialPrefs.uiScale) ui.setUiScale(prefs.uiScale);
+    if (prefs.movement !== initialPrefs.movement) movePrefsOf(session).setState({ movement: prefs.movement });
     if (
       prefs.rightClick !== initialPrefs.rightClick ||
       prefs.rightClickDelay !== initialPrefs.rightClickDelay
@@ -400,6 +413,9 @@ function PreferencesTab({ prefs, set }: { prefs: Preferences; set: (patch: Parti
             onValueChange={(rightClickDelay) => set({ rightClickDelay })}
           />
         </Field>
+      </FieldGroup>
+      <FieldGroup legend={t("Moving in 3D")}>
+        <MovementSettings value={prefs.movement} onChange={(movement) => set({ movement })} />
       </FieldGroup>
     </div>
   );

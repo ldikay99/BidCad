@@ -2,14 +2,23 @@
 //!
 //! Walls, windows and railings stop a walker, who slides along them: going through a wall loses
 //! people, and an empty grey picture says nothing. Doors let everybody through, open or closed.
-//! Furniture does not stop anyone, or small rooms would be traps.
+//! Once it is known where one can stand ([`go`]), furniture is walked round as well, stairs are
+//! climbed and nobody falls. Until then rays tell what is in the way.
+
+mod aim;
+mod doors;
+mod go;
+mod plan;
 
 use bidcad_engine::doc::{Category3d, Drawing, EntityKind, Handle, Model3d, OpeningKind, Shape3d};
 use bidcad_engine::geom::{PolyVertex, Vec2, Vec3, point_in_polygon};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
-use bidcad_render_gpu::view3d::{EYE_HEIGHT, Hit, Pose3d, Ray, WalkInput};
+use bidcad_render_gpu::view3d::{EYE_HEIGHT, Hit, Pose3d, Ray};
+use bidcad_scene::walk::ways_in;
 
 use crate::view3d::{Host3d, level};
+
+pub(crate) use go::Walk;
 
 /// Closest a walker comes to a wall, metres.
 const BODY: f64 = 0.3;
@@ -186,16 +195,49 @@ impl Host3d {
         best.map(|b| b.1)
     }
 
+    /// Just inside the main door, looking into the room.
+    fn inside_door(&self, d: &Drawing) -> Option<Spot> {
+        let turn = std::f64::consts::TAU / HEADINGS as f64;
+        for w in ways_in(&bidcad_scene::walk::doors(d), &bidcad_scene::tour::rooms(d)).into_iter().take(6) {
+            for step in [0.0, 0.5] {
+                let at = w.at + heading(w.azimuth) * step;
+                let eye = at + Vec3::Z * EYE_HEIGHT;
+                let floor = self.view.pick_ray(Ray { origin: eye, dir: -Vec3::Z });
+                if floor.is_none_or(|f| (f.point.z - at.z).abs() > RUG) {
+                    continue;
+                }
+                let away = |i: usize| w.azimuth + (i as f64 - HEADINGS as f64 / 2.0) * turn;
+                let views: Vec<f64> = (0..=HEADINGS).map(|i| self.free_way(eye, heading(away(i))).min(LONG_VIEW)).collect();
+                if views.iter().copied().fold(f64::INFINITY, f64::min) < ELBOW * 0.7 {
+                    continue;
+                }
+                let around = |i: usize| (i.saturating_sub(1)..=i + 1).filter_map(|j| views.get(j)).copied().fold(f64::INFINITY, f64::min);
+                // Into the room, as long as there is something to see there.
+                let best = (HEADINGS / 6..=HEADINGS - HEADINGS / 6)
+                    .map(|i| (i, around(i)))
+                    .filter(|v| v.1 >= 2.0)
+                    .map(|(i, long)| (i, long.min(7.0) + (away(i) - w.azimuth).cos() * 3.0))
+                    .max_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((i, _)) = best {
+                    return Some(Spot { at, azimuth: away(i), indoors: true });
+                }
+            }
+        }
+        None
+    }
+
     /// The room in the middle of the picture, when it fills a good part of it.
     fn looked_at<'a>(&self, rooms: &'a [Room]) -> Option<&'a Room> {
         let c = self.view.camera().canvas();
         let ray = self.view.ray([c.css_width / 2.0, c.css_height / 2.0]);
+        // A roof hides the rooms under it: nobody looks at them.
+        let seen = self.view.pick_ray(ray)?.point.z;
         rooms
             .iter()
             .filter_map(|r| {
                 let t = (r.z - ray.origin.z) / ray.dir.z;
                 let at = ray.origin + ray.dir * t;
-                (t.is_finite() && t > 0.0 && r.holds(Vec2::new(at.x, at.y))).then_some((t, at, r))
+                (t.is_finite() && t > 0.0 && (-0.3..2.0).contains(&(seen - r.z)) && r.holds(at.xy())).then_some((t, at, r))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .filter(|(_, at, r)| {
@@ -205,8 +247,8 @@ impl Host3d {
             .map(|found| found.2)
     }
 
-    /// Go inside: to `room` (a handle), else to the room looked at, else to the largest one with a
-    /// roof over it. Without rooms, stand in front of what is shown.
+    /// Go inside: to `room` (a handle), else to the room looked at, else just behind the main door,
+    /// else to the largest room with a roof over it. Without rooms, stand in front of what is shown.
     pub fn start_walking(&mut self, d: &Drawing, room: Option<&str>) -> Result<(), ErrorInfo> {
         // Walls and furniture decide where one can stand.
         self.complete();
@@ -220,7 +262,7 @@ impl Host3d {
                 let r = list.iter().find(|r| map::hex(r.handle).eq_ignore_ascii_case(h.trim())).ok_or_else(|| refused("There is no such room."))?;
                 Some(self.spot(r).ok_or_else(|| refused("There is no free place to stand in this room."))?)
             }
-            None => self.looked_at(&list).and_then(|r| self.spot(r)).or_else(|| {
+            None => self.looked_at(&list).and_then(|r| self.spot(r)).or_else(|| self.inside_door(d)).or_else(|| {
                 let mut outside = None;
                 for r in &list {
                     match self.spot(r) {
@@ -234,6 +276,7 @@ impl Host3d {
         if !self.walking {
             self.before = Some(self.view.camera().pose());
         }
+        self.walk.stop();
         match spot {
             Some(s) => {
                 let pose = Pose3d { azimuth: s.azimuth, ..self.view.camera().pose() };
@@ -242,6 +285,9 @@ impl Host3d {
             }
             None => self.stand_in_front(d),
         }
+        // Eyes of another height than the camera's own.
+        let pose = self.view.camera().pose();
+        self.view.camera_mut().set_pose(Pose3d { target: pose.target + Vec3::Z * (self.walk.eyes - EYE_HEIGHT), ..pose });
         (self.walking, self.held, self.running) = (true, 0, false);
         Ok(())
     }
@@ -272,9 +318,10 @@ impl Host3d {
                 && h.normal.z.abs() < 0.7
                 && !doc.entity(h.handle).is_some_and(|e| matches!(&e.kind, EntityKind::Model3d(m) if in_door(m, self.metres, h.point)))
         };
-        [KNEE, EYE_HEIGHT - 0.2]
+        let eyes = self.walk.eyes;
+        [KNEE.min(eyes), (eyes - 0.2).max(0.1)]
             .into_iter()
-            .flat_map(|z| self.view.pick_through(Ray { origin: Vec3::new(eye.x, eye.y, eye.z - EYE_HEIGHT + z), dir }, 8))
+            .flat_map(|z| self.view.pick_through(Ray { origin: Vec3::new(eye.x, eye.y, eye.z - eyes + z), dir }, 8))
             .filter(|h| h.distance < reach && stops(h))
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
     }
@@ -301,21 +348,8 @@ impl Host3d {
         }
         Vec3::ZERO
     }
-
-    /// Walk for `seconds`.
-    pub fn stride(&mut self, input: WalkInput, seconds: f64) {
-        let from = self.view.camera().eye();
-        self.view.walk(input, seconds);
-        // Flying up and down goes anywhere: the way out of any trap.
-        if input.up != 0.0 || !self.walking {
-            return;
-        }
-        let gone = self.view.camera().eye() - from;
-        let level = Vec3::new(gone.x, gone.y, 0.0);
-        let allowed = self.allowed(from, level);
-        if (allowed - level).len() > 1e-9 {
-            let pose = self.view.camera().pose();
-            self.view.camera_mut().set_pose(Pose3d { target: pose.target - level + allowed, ..pose });
-        }
-    }
 }
+
+#[cfg(test)]
+#[path = "walk3d/tests.rs"]
+mod tests;

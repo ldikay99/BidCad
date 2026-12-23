@@ -86,6 +86,8 @@ describe("moving in 3D with buttons", () => {
       "Zoom out",
       "Show everything",
       "Go inside",
+      "The view at the beginning",
+      "The view before",
     ])
       expect(button(small(), name)).toBeTruthy();
     await userEvent.click(button(small(), "More ways to move"));
@@ -97,6 +99,43 @@ describe("moving in 3D with buttons", () => {
     expect(button(small(), "Turn left")).toBeTruthy();
     await userEvent.click(button(small(), "Smaller controls"));
     expect(button(small(), "More ways to move")).toBeTruthy();
+  });
+
+  it("goes home, to the view before and forward again", async () => {
+    const { engine, group } = await open();
+    const back = () => button(group, "The view before") as HTMLButtonElement;
+    const forward = () => button(group, "The view after") as HTMLButtonElement;
+    expect([back().disabled, forward().disabled]).toEqual([true, true]);
+    show3dView(engine, { objects: 3, trail: { back: true, forward: true } });
+    await waitFor(() => expect(back().disabled).toBe(false));
+    await userEvent.click(back());
+    await userEvent.click(forward());
+    await userEvent.click(button(group, "The view at the beginning"));
+    await waitFor(() =>
+      expect(engine.callsOf("view3d.go").map((c) => c.params)).toEqual([
+        { to: "back" },
+        { to: "forward" },
+        { to: "home" },
+      ]),
+    );
+  });
+
+  it("changes how moving feels, and remembers it", async () => {
+    const { engine, group } = await open();
+    expect(engine.callsOf("view3d.movement")).toHaveLength(0);
+    await userEvent.click(button(group, "How moving feels"));
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: "Turn the wheel towards you to come closer" }),
+    );
+    const last = () => engine.callsOf("view3d.movement").at(-1)?.params;
+    await waitFor(() => expect(last()).toMatchObject({ wheelBack: true, turn: 1, sideKeys: "turn" }));
+    screen.getByRole("slider", { name: "Turning" }).focus();
+    await userEvent.keyboard("{End}");
+    await waitFor(() => expect(last()).toMatchObject({ wheelBack: true, turn: 3 }));
+    const stored = JSON.parse(localStorage.getItem("bidcad:move3d") ?? "{}");
+    expect(stored.state.movement).toMatchObject({ wheelBack: true, turn: 3 });
+    await userEvent.click(screen.getByRole("button", { name: "As usual" }));
+    await waitFor(() => expect(last()).toMatchObject({ wheelBack: false, turn: 1 }));
   });
 
   it("lists the rooms while walking and jumps to one", async () => {

@@ -128,7 +128,7 @@ pub fn rooms(d: &Drawing) -> Vec<Room> {
     out
 }
 
-fn doors(d: &Drawing) -> Vec<Door> {
+pub(crate) fn doors(d: &Drawing) -> Vec<Door> {
     let k = crate::metres_per_unit(d);
     let mut out = Vec::new();
     for (wall, m) in models(d) {
@@ -429,6 +429,20 @@ impl Solids {
         match node.and_then(|n| self.names.get(n)) {
             Some((name, h, c)) => (name.clone(), Some(*h), Some(*c)),
             None => ("the ground".into(), None, None),
+        }
+    }
+
+    pub(super) fn open_grounds(&self) -> &[Vec<Vec2>] {
+        &self.openings
+    }
+    /// Only the doors, the ground and the bounds: for whoever looks at the triangles anyway.
+    pub(crate) fn outline(d: &Drawing, scene: &Scene) -> Solids {
+        Solids {
+            ground: Some(scene.settings.ground_level).filter(|z| scene.settings.ground && z.is_finite()),
+            openings: scene.ground_openings.clone(),
+            bounds: scene.bounds,
+            doors: doors(d),
+            ..Solids::default()
         }
     }
 

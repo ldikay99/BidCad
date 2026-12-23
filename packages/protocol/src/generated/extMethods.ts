@@ -4,6 +4,7 @@ import type { Film3dFile } from "./Film3dFile";
 import type { FontList } from "./FontList";
 import type { FontNeeds } from "./FontNeeds";
 import type { FontRegistered } from "./FontRegistered";
+import type { Plan3d } from "./Plan3d";
 import type { Rooms3d } from "./Rooms3d";
 import type { Scene3dFile } from "./Scene3dFile";
 import type { Tour3dStatus } from "./Tour3dStatus";
@@ -28,6 +29,10 @@ export const EXT_METHODS = [
   "view3d.hide",
   "view3d.options",
   "view3d.walk",
+  "view3d.steer",
+  "view3d.movement",
+  "view3d.go",
+  "view3d.plan",
   "view3d.tool",
   "view3d.rooms",
   "view3d.tour",
@@ -55,6 +60,10 @@ export interface ExtResults {
   "view3d.hide": View3dStatus;
   "view3d.options": View3dStatus;
   "view3d.walk": View3dStatus;
+  "view3d.steer": View3dStatus;
+  "view3d.movement": View3dStatus;
+  "view3d.go": View3dStatus;
+  "view3d.plan": Plan3d;
   "view3d.tool": View3dStatus;
   "view3d.rooms": Rooms3d;
   "view3d.tour": Tour3dStatus;

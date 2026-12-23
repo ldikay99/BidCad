@@ -65,11 +65,11 @@ it("counts the objects of the 3D view, and steps aside once there is something t
   expect(message()?.textContent).toContain("Adding the plants");
   say({ stage: "details", done: 1, total: 9 });
   expect(message()?.textContent).toContain("Adding textures");
-  // Walking has its arrows in that corner.
+  // Walking has its hint in that corner.
   act(() => show3dView(engine, { objects: 3, walking: true }));
-  const pad = await screen.findByRole("button", { name: "Walk forward" }, { timeout: DIALOG_TIMEOUT });
-  const [note, arrow] = [(message() as HTMLElement).getBoundingClientRect(), pad.getBoundingClientRect()];
-  expect(note.bottom < arrow.top || note.left > arrow.right).toBe(true);
+  const hint = await screen.findByRole("region", { name: "How to walk" }, { timeout: DIALOG_TIMEOUT });
+  const [note, lower] = [(message() as HTMLElement).getBoundingClientRect(), hint.getBoundingClientRect()];
+  expect(note.bottom < lower.top || note.left > lower.right).toBe(true);
 });
 
 it("stops with an engine that crashed", async () => {

@@ -695,6 +695,32 @@ fn view3d_moving_a_node_uploads_no_mesh() {
 }
 
 #[test]
+fn view3d_moves_one_node_without_a_new_scene() {
+    let nodes =
+        vec![node(0, 7, "a", Category3d::Door, Mat4::IDENTITY), node(0, 8, "a", Category3d::Wall, at(v(9.0, 0.0, 0.0), 0.0, v(1.0, 1.0, 1.0)))];
+    let mut view = view_of(scene_of(vec![unit_cube()], nodes), 800.0, 600.0);
+    let shadows = view.casters_gen;
+    view.drawn_elsewhere();
+    assert!(view.move_node(0, &at(v(3.0, 0.0, 0.0), 1.2, v(1.0, 1.0, 1.0)), false));
+    assert!(view.needs_redraw() && view.casters_gen == shadows, "the shadow waits until it is there");
+    assert!(view.move_node(0, &at(v(4.0, 0.0, 0.0), 0.0, v(1.0, 1.0, 1.0)), true) && view.casters_gen > shadows);
+    let down = |x: f64| Ray { origin: v(x, 0.5, 10.0), dir: -Vec3::Z };
+    assert_eq!((view.pick_ray(down(0.5)), view.pick_ray(down(4.5)).map(|h| h.handle)), (None, Some(Handle(7))));
+    // No such node, and no such place.
+    let gone = Mat4 { m: [[f64::NAN; 4]; 4] };
+    assert!(!view.move_node(9, &Mat4::IDENTITY, true) && !view.move_node(0, &gone, true));
+    assert_eq!(view.node_at(0).map(|m| m.m[0][3]), Some(4.0));
+    // A ring on the floor is drawn, filled.
+    let (lines, fill) = View3d::ring(v(4.5, 0.5, 1.0), 0.3);
+    let ring = |view: &mut View3d, over: Over3d| {
+        view.set_over(over);
+        view.over_meshes()[0].tris.len()
+    };
+    let open = ring(&mut view, Over3d { lines: lines.clone(), ..Over3d::default() });
+    assert!(ring(&mut view, Over3d { lines, fill, ..Over3d::default() }) > open);
+}
+
+#[test]
 fn view3d_highlight_and_visibility_change_node_data_only() {
     let mut view = View3d::new();
     view.set_scene(Arc::new(house()));

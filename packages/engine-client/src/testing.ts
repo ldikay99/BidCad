@@ -516,6 +516,8 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       case "view3d.walk":
         view3d = { ...view3d, walking: (params as { on: boolean }).on };
         break;
+      case "view3d.plan":
+        return { z: 0, min: [0, 0], max: [0, 0], rooms: [], stairs: [], walls: [] };
       default:
         break;
     }

@@ -1,0 +1,179 @@
+//! Walking through a model by hand: where one can stand, what stops a step, ways round furniture
+//! and through doors, and door leaves that move.
+//!
+//! [`Survey`] looks at a scene bit by bit and gives [`Floors`]; nothing here changes a drawing.
+
+mod leaf;
+
+use std::sync::Arc;
+
+use bidcad_doc::{Drawing, OpeningKind};
+use bidcad_geom::{Vec2, Vec3};
+
+use crate::Scene;
+use crate::tour::nav::{self, Nav};
+use crate::tour::{Door, Room, Solids};
+
+pub use leaf::{Leaf, Split, leaves, split};
+
+/// Rooms and streets are looked at up to this far around somebody in a large model, metres.
+const AROUND: f64 = 32.0;
+/// Models up to this size are looked at as a whole, metres.
+const WHOLE: f64 = 90.0;
+/// Closer than this to the end of what was looked at, it is time to look again, metres.
+const EDGE: f64 = 12.0;
+/// How far from walls and edges is only told up to here, metres.
+const FREE: f64 = 1.2;
+
+/// A place just inside a door that leads outside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WayIn {
+    /// On the floor.
+    pub at: Vec3,
+    /// Away from the door, clockwise from +Y.
+    pub azimuth: f64,
+}
+
+/// Where people come into a building, the main door first.
+pub fn ways_in(doors: &[Door], rooms: &[Room]) -> Vec<WayIn> {
+    let mut out: Vec<(f64, WayIn)> = Vec::new();
+    for d in doors {
+        let across = d.along.perp();
+        let side = |s: f64| {
+            let p = d.at.xy() + across * (s * (d.thickness / 2.0 + 0.5));
+            rooms.iter().find(|r| (r.z - d.at.z).abs() < 0.6 && r.holds(p))
+        };
+        let (inside, room) = match (side(1.0), side(-1.0)) {
+            (Some(r), None) => (across, r),
+            (None, Some(r)) => (-across, r),
+            _ => continue,
+        };
+        let kind = match d.kind {
+            OpeningKind::Door | OpeningKind::DoubleDoor => 0.0,
+            OpeningKind::Hole => 40.0,
+            OpeningKind::SlidingDoor => 60.0,
+            OpeningKind::GlassSlider => 80.0,
+            _ => 200.0,
+        };
+        let name = room.name.to_lowercase();
+        let hall = ["hall", "entr", "foyer", "lobby", "vestib", "recib", "porch"].iter().any(|w| name.contains(w));
+        let living = ["living", "sala", "salon"].iter().any(|w| name.contains(w));
+        let score = kind - if hall { 30.0 } else { 0.0 } - if living { 20.0 } else { 0.0 } - room.area.min(40.0) * 0.4;
+        let at = (d.at.xy() + inside * (d.thickness / 2.0 + 0.7)).to3(room.z);
+        out.push((score, WayIn { at, azimuth: inside.x.atan2(inside.y) }));
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter().map(|w| w.1).collect()
+}
+
+/// Finds out where one can walk, in steps of a millisecond or so.
+pub struct Survey {
+    scene: Arc<Scene>,
+    inner: nav::Survey<'static>,
+    whole: bool,
+}
+
+impl Survey {
+    /// Around `at` in a large model, everywhere in others. `None` when there is nothing to stand on.
+    pub fn new(d: &Drawing, scene: Arc<Scene>, leaves: Arc<Vec<Leaf>>, at: Vec2) -> Option<Survey> {
+        let (lo, hi) = scene.bounds?;
+        let size = (hi - lo).xy();
+        let whole = size.x.max(size.y) <= WHOLE;
+        let r = Vec2::new(AROUND, AROUND);
+        let solids = Solids::outline(d, &scene);
+        let solid: nav::Solid<'static> = Box::new(move |n, m| leaf::without(n, m, &leaves));
+        let inner = nav::Survey::new(&scene, &solids, if whole { None } else { Some((at - r, at + r)) }, solid)?.enough(FREE);
+        Some(Survey { scene, inner, whole })
+    }
+
+    /// A bit more; true once all is done.
+    pub fn step(&mut self) -> bool {
+        self.inner.step(&self.scene)
+    }
+
+    /// `None` when there is nothing to stand on, or it is not done.
+    pub fn finish(self) -> Option<Floors> {
+        Some(Floors { nav: self.inner.finish()?, whole: self.whole })
+    }
+}
+
+/// Where one can stand and walk. Points are on the floor, in metres.
+#[derive(Clone, Debug)]
+pub struct Floors {
+    nav: Nav,
+    whole: bool,
+}
+
+impl Floors {
+    /// The floor under `at`, at most `down` metres below it or a step above.
+    pub fn under(&self, at: Vec3, down: f64) -> Option<Vec3> {
+        let i = self.nav.under(at, 0.3, down)?;
+        self.nav.point(i).map(|p| at.xy().to3(p.z))
+    }
+
+    /// Metres from there to what is in the way.
+    pub fn room(&self, at: Vec3) -> f64 {
+        self.nav.room(at.xy(), at.z).0
+    }
+
+    /// Where somebody at `from` is after a step: beside walls and furniture, up and down stairs,
+    /// never over an edge.
+    pub fn slide(&self, from: Vec3, step: Vec2) -> Vec3 {
+        self.nav.slide(from, step)
+    }
+
+    /// The nearest good place to stand, where somebody at `from` can walk to if it is given.
+    pub fn near(&self, at: Vec3, reach: f64, from: Option<Vec3>) -> Option<Vec3> {
+        let part = match from {
+            Some(f) => Some(self.nav.part(self.foot(f)?)),
+            None => None,
+        };
+        self.nav.point(self.nav.close_to(at, reach, part)?)
+    }
+
+    fn foot(&self, at: Vec3) -> Option<u32> {
+        self.nav.under(at, 0.3, 0.3).filter(|i| self.nav.part(*i) != 0).or_else(|| self.nav.close_to(at, 0.6, None))
+    }
+
+    /// The way from one place to another, a point every tenth of a metre.
+    pub fn way(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        let (a, b) = (self.foot(from)?, self.nav.close_to(to, 0.3, None)?);
+        if self.nav.part(a) != self.nav.part(b) {
+            return None;
+        }
+        let end = self.nav.point(b)?;
+        let way = self.nav.find(a, |_, p| p == end, |p| (p - end).xy().len())?;
+        Some(self.from(from, &way))
+    }
+
+    /// The way to the first place at a height `done` says yes to inside a box of the plan: the other
+    /// end of a stair.
+    pub fn climb(&self, from: Vec3, (lo, hi): (Vec2, Vec2), done: impl Fn(f64) -> bool) -> Option<Vec<Vec3>> {
+        let gap = |v: f64, a: f64, b: f64| (a - v).max(v - b).max(0.0);
+        let away = |p: Vec3| gap(p.x, lo.x, hi.x).hypot(gap(p.y, lo.y, hi.y));
+        let way = self.nav.find(self.foot(from)?, |k, p| away(p) <= 0.0 && done(p.z) && k.roomy(), away)?;
+        Some(self.from(from, &way))
+    }
+
+    /// The way begins where somebody stands, not in the middle of a column.
+    fn from(&self, from: Vec3, way: &[Vec3]) -> Vec<Vec3> {
+        let mut way = way.to_vec();
+        if let Some(p) = way.first_mut()
+            && (*p - from).len() < 0.3
+        {
+            *p = from;
+        }
+        self.nav.eased(&way)
+    }
+
+    /// Whether somebody there will soon come to the end of what was looked at.
+    pub fn ends_near(&self, at: Vec3) -> bool {
+        let (lo, hi) = self.nav.region();
+        !self.whole && [at.x - lo.x, at.y - lo.y, hi.x - at.x, hi.y - at.y].iter().any(|d| *d < EDGE)
+    }
+}
+
+/// The doors of a drawing, in metres.
+pub fn doors(d: &Drawing) -> Vec<Door> {
+    crate::tour::solid::doors(d)
+}

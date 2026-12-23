@@ -156,7 +156,7 @@ describe("3D view controls", () => {
       const kinds = engine.callsOf("input.key").map((c) => (c.params as { kind: string }).kind);
       expect(kinds.slice(-2)).toEqual(["down", "up"]);
     });
-    await userEvent.click(within(walking).getByRole("button", { name: "Go back outside" }));
+    await userEvent.click(within(walking).getByRole("button", { name: "Leave" }));
     await waitFor(() => expect(engine.callsOf("view3d.walk")).toHaveLength(2));
     show3dView(engine, { bounds: BOUNDS });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Walking" })).toBeNull());
@@ -177,7 +177,8 @@ describe("3D view controls", () => {
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
       expect(button.contains(hit), button.getAttribute("aria-label") ?? "").toBe(true);
     }
-    const pad = await screen.findByRole("group", { name: "Walk controls" });
-    expect(pad.getBoundingClientRect().bottom).toBeLessThanOrEqual(toolbar.getBoundingClientRect().top);
+    const hint = await screen.findByRole("region", { name: "How to walk" });
+    expect(hint.getBoundingClientRect().bottom).toBeLessThanOrEqual(toolbar.getBoundingClientRect().top);
+    expect(hint.getBoundingClientRect().right).toBeLessThanOrEqual(360);
   });
 });

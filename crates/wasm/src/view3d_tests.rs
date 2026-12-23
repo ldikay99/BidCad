@@ -342,7 +342,7 @@ fn view3d_moves_an_object_with_a_ghost_and_pulls_a_grip() {
 fn view3d_walks_with_keys_and_stops() {
     let (mut f, _) = facade();
     let before = f.view3d.view.camera().pose();
-    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
     assert!(s.view.walking && (s.camera.eye.z - 1.6).abs() < 1e-6 && s.camera.elevation == 0.0, "{:?}", s.camera);
     let key = |kind, code: &str| {
         Request::InputKey(p::KeyEvent { kind, key: "w".into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false, half: None })
@@ -371,7 +371,7 @@ fn view3d_walks_with_keys_and_stops() {
     f.frame(2600.0);
     f.frame(3000.0);
     assert_eq!(f.view3d.view.camera().pose(), before, "back where it was");
-    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
     exec(&mut f, "view3d.standard", json!({"view": "top"}));
     f.frame(3000.0);
     f.frame(4000.0);
@@ -716,7 +716,7 @@ fn view3d_keys_turn_slide_zoom_and_go_to_the_selection() {
 }
 
 /// A house of two rooms in metres: a hall 8 x 5 and a bedroom 4 x 5 behind a wall with a door.
-fn house() -> (Facade, [String; 2]) {
+pub(crate) fn house() -> (Facade, [String; 2]) {
     let (mut f, _) = facade();
     exec(&mut f, "selectall", json!({}));
     exec(&mut f, "erase", json!({}));
@@ -745,14 +745,14 @@ fn view3d_goes_inside_the_largest_room_and_jumps_to_another() {
     let (mut f, [hall, bedroom]) = house();
     let list: p::Rooms3d = serde_json::from_value(ext(&mut f, ExtRequest::View3dRooms).unwrap()).unwrap();
     assert_eq!(list.rooms.iter().map(|r| (r.handle.clone(), r.area.round())).collect::<Vec<_>>(), [(hall, 40.0), (bedroom.clone(), 20.0)]);
-    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
     let e = s.camera.eye;
     assert!(s.view.walking && (0.4..7.6).contains(&e.x) && (0.4..4.6).contains(&e.y) && (e.z - 1.6).abs() < 0.05, "{e:?}");
     // The longest view of a long room is along it.
     assert!(s.camera.forward.x.abs() > 0.8, "{:?}", s.camera.forward);
-    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some(bedroom) }));
+    let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some(bedroom), ..Default::default() }));
     assert!((8.4..11.6).contains(&s.camera.eye.x), "{:?}", s.camera.eye);
-    let wrong = ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some("FFFF".into()) });
+    let wrong = ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: Some("FFFF".into()), ..Default::default() });
     assert_eq!(ext(&mut f, wrong).unwrap_err().code, ErrorCode::BadParams);
     assert!(f.view3d.walking);
 }
@@ -760,7 +760,7 @@ fn view3d_goes_inside_the_largest_room_and_jumps_to_another() {
 #[test]
 fn view3d_walls_stop_a_walker_and_doors_let_them_through() {
     let (mut f, _) = house();
-    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None }));
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
     let mut walk = |from: [f64; 2], azimuth: f64| {
         let c = f.view3d.view.camera_mut();
         c.set_pose(bidcad_render_gpu::view3d::Pose3d { azimuth, ..c.pose() });

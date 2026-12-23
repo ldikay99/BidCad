@@ -7,7 +7,8 @@
 //!   shows everything. The wheel zooms to what is under the cursor, two fingers on a trackpad slide.
 //! - Arrows turn, with Shift they slide; `+` and `-` zoom, Home shows everything, F the selection.
 //! - A finger turns, two slide and pinch, a tap clicks.
-//! - While walking, dragging looks around and the keys move.
+//! - While walking, dragging and two fingers look around, keys move, a click goes to the place or
+//!   through the door it points at, a double click in front of a thing, and the wheel makes faster.
 //! - A press decides nothing until the pointer moves or the button comes up: a click picks what it
 //!   hits, a second one soon after goes there. At a point prompt it gives a point: a corner, midpoint or edge
 //!   near the cursor, else the surface hit, else the plane of the current level. Commands work
@@ -20,7 +21,7 @@ use bidcad_engine::interact::GripHit;
 use bidcad_engine::snap::mode;
 use bidcad_protocol::{self as p, ErrorInfo, map};
 use bidcad_render_gpu::overlay::{self, GripState};
-use bidcad_render_gpu::view3d::{Hit, MAX_OVER_LINES, Over3d, Snap3d, SnapKind, SnapModes, WalkInput};
+use bidcad_render_gpu::view3d::{Hit, MAX_OVER_LINES, Over3d, Snap3d, SnapKind, SnapModes};
 
 use crate::facade::{CLICK_SLOP, DOUBLE_CLICK_MS, Facade, finite};
 use crate::render::Renderer;
@@ -38,8 +39,10 @@ const MAX_GHOST_LINES: usize = 6000;
 const MAX_TOUCHES: usize = 10;
 /// Fewest pixels a grip or snap reaches with a finger.
 const TOUCH_REACH: f64 = 22.0;
-/// A walking step per notch of the wheel, seconds.
-const WHEEL_STEP: f64 = 0.25;
+/// How much of the picture's width a drag of that width turns the head, on foot: a bit more than all.
+const HAND: f64 = 1.5;
+/// Turning by two fingers, radians a pixel.
+const TWO_FINGERS: f64 = 0.0035;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drag3d {
@@ -268,12 +271,18 @@ impl<R: Renderer> Facade<R> {
         let canvas = self.view3d.view.camera().canvas();
         // Across the shorter side of the canvas: half a turn.
         let turn = std::f64::consts::PI / canvas.css_width.min(canvas.css_height).max(100.0);
+        let speed = self.view3d.movement;
         match d {
             // The model turns with the hand.
-            Drag3d::Orbit(at) => self.view3d.turn_about(-dx * turn, dy * turn, at),
-            Drag3d::Pan(at) => self.view3d.slide(dx, dy, at),
-            Drag3d::Zoom(at, from) => self.view3d.zoom((-dy * 0.01).exp(), from, at),
-            Drag3d::Look => self.view3d.view.camera_mut().look(dx * turn * 0.5, -dy * turn * 0.5),
+            Drag3d::Orbit(at) => self.view3d.turn_about(-dx * turn * speed.turn, dy * turn * speed.turn, at),
+            Drag3d::Pan(at) => self.view3d.slide(dx * speed.slide, dy * speed.slide, at),
+            Drag3d::Zoom(at, from) => self.view3d.zoom((-dy * 0.01 * speed.zoom).exp(), from, at),
+            Drag3d::Look => {
+                // The hand pulls the picture, or turns the head.
+                let k = 2.0 * self.view3d.view.camera().half_tangents().0 / canvas.css_width.max(1.0);
+                let k = k * HAND * speed.look * if speed.look_back { -1.0 } else { 1.0 };
+                self.view3d.look_around(-dx * k, dy * k);
+            }
         }
         self.view3d.store(&mut self.session);
     }
@@ -478,8 +487,14 @@ impl<R: Renderer> Facade<R> {
 
     /// A click; the second of a double click with nothing running goes to what it hits.
     fn click_or_go(&mut self, a: [f64; 2], shift: bool, time: f64) {
-        let idle = !self.session.prompting() && !self.view3d.walking && !shift && self.view3d.input.window.is_none();
-        if idle
+        let idle = !self.session.prompting() && !shift && self.view3d.input.window.is_none();
+        if self.view3d.walking {
+            let went = idle && if self.double3d(a, time) { self.view3d.walk_before(a) || self.view3d.walk_to(a) } else { self.view3d.walk_to(a) };
+            if went {
+                self.activate(p::Half3d::Model);
+                return;
+            }
+        } else if idle
             && self.double3d(a, time)
             && let Some(h) = self.view3d.view.pick(a)
         {
@@ -619,7 +634,9 @@ impl<R: Renderer> Facade<R> {
         let found = if aim { self.aim(px, prompt.as_ref(), shift) } else { None };
         if aim {
             let hovers = self.session.previews_selection() && over.window.is_none();
-            self.view3d.input.hovered = found.filter(|_| hovers).and_then(|a| a.hit).map(|h| h.handle);
+            // On foot a click on the floor goes there, and does not pick it.
+            let goes = self.view3d.walking && !self.session.prompting() && !shift && self.view3d.mark_walk(px, &mut over);
+            self.view3d.input.hovered = found.filter(|_| hovers && !goes).and_then(|a| a.hit).map(|h| h.handle);
         }
         if let Some(a) = found {
             let at = self.plan_point(a.at);
@@ -726,18 +743,28 @@ impl<R: Renderer> Facade<R> {
         let factor = self.session.wheel_zoom_factor(-pixels);
         // A pinch comes with Ctrl.
         let slides = e.trackpad && !e.modifiers.ctrl;
+        let speed = self.view3d.movement;
+        let (dx, dy) = (e.delta_x.clamp(-400.0, 400.0), pixels.clamp(-400.0, 400.0));
         if self.view3d.walking {
             if slides {
-                self.view3d.stride(WalkInput { forward: (-pixels * 0.02).clamp(-1.0, 1.0), ..Default::default() }, WHEEL_STEP * 0.2);
-                self.view3d.view.camera_mut().look(e.delta_x.clamp(-200.0, 200.0) * 0.002, 0.0);
+                let k = TWO_FINGERS * speed.look * if speed.look_back { -1.0 } else { 1.0 };
+                self.view3d.look_around(dx * k, -dy * k);
+            } else if e.trackpad {
+                self.view3d.stride_by(factor.ln() * 1.6);
             } else {
-                let forward = if factor > 1.0 { 1.0 } else { -1.0 };
-                self.view3d.stride(WalkInput { forward, speed: 1.5, ..Default::default() }, WHEEL_STEP);
+                self.view3d.change_pace(factor.clamp(0.8, 1.25));
             }
         } else {
             let at = self.view3d.grabbed(px, self.level_height());
-            // The model follows the fingers.
-            if slides { self.view3d.slide(-e.delta_x, -pixels, at) } else { self.view3d.zoom(factor, px, at) }
+            if slides && e.modifiers.shift {
+                self.view3d.turn_about(dx * TWO_FINGERS * speed.turn, -dy * TWO_FINGERS * speed.turn, at);
+            } else if slides {
+                // The model follows the fingers.
+                self.view3d.slide(-e.delta_x * speed.slide, -pixels * speed.slide, at);
+            } else {
+                let closer = speed.zoom * if speed.wheel_back && !e.trackpad { -1.0 } else { 1.0 };
+                self.view3d.zoom(factor.powf(closer), px, at);
+            }
         }
         self.view3d.store(&mut self.session);
     }
@@ -795,8 +822,16 @@ impl<R: Renderer> Facade<R> {
             "KeyS" | "ArrowDown" => keys::BACK,
             "KeyA" | "ArrowLeft" => keys::LEFT,
             "KeyD" | "ArrowRight" => keys::RIGHT,
-            "KeyE" | "PageUp" => keys::UP,
-            "KeyQ" | "PageDown" => keys::DOWN,
+            "KeyE" if self.view3d.movement.side_keys == p::SideKeys3d::Turn => keys::TURN_RIGHT,
+            "KeyQ" if self.view3d.movement.side_keys == p::SideKeys3d::Turn => keys::TURN_LEFT,
+            "KeyE" => keys::UP,
+            "KeyQ" => keys::DOWN,
+            "PageUp" | "PageDown" => {
+                if down && !e.repeat {
+                    self.view3d.take_stairs(if e.code == "PageUp" { 1 } else { -1 });
+                }
+                return true;
+            }
             "Escape" if down && !self.session.prompting() => {
                 self.view3d.walk_back();
                 return true;
@@ -807,6 +842,9 @@ impl<R: Renderer> Facade<R> {
             return false;
         }
         self.view3d.running = m.shift;
+        if down && bit & (keys::UP | keys::DOWN) != 0 {
+            self.view3d.set_flying(true);
+        }
         if down {
             self.view3d.held |= bit
         } else {

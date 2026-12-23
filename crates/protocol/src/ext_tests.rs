@@ -21,7 +21,11 @@ fn samples() -> Vec<ExtRequest> {
         ),
         ExtRequest::View3dHide(Hidden3d { categories: vec!["wall".into()], layers: vec!["0".into()], handles: vec!["1A".into()] }),
         ExtRequest::View3dOptions(View3dOptions { edge_width: 2.0, grid: false, ..Default::default() }),
-        ExtRequest::View3dWalk(Walk3dParams { on: true, room: Some("2F".into()) }),
+        ExtRequest::View3dWalk(Walk3dParams { on: true, room: Some("2F".into()), storey: Some(-1), eyes: Some(1.1), ..Default::default() }),
+        ExtRequest::View3dSteer(Steer3dParams { walk: Some([1.0, -0.5]), look: None, mouse: Some([3.0, 4.0]) }),
+        ExtRequest::View3dMovement(Movement3d { turn: 2.0, side_keys: crate::SideKeys3d::Rise, ..Default::default() }),
+        ExtRequest::View3dGo(Go3dParams { to: crate::Go3dTo::Back }),
+        ExtRequest::View3dPlan,
         ExtRequest::View3dTool(Tool3dParams { tool: crate::Tool3d::Slide }),
         ExtRequest::View3dRooms,
         ExtRequest::View3dScene(Scene3dParams { camera: Some("Garden".into()), hidden: true, shape: None, moment: None, view: None }),
@@ -106,6 +110,7 @@ fn typescript_export_includes_the_added_types() {
         "Scene3dFile.ts",
         "Exported3d.ts",
         "Rooms3d.ts",
+        "Plan3d.ts",
         "extMethods.ts",
     ] {
         assert!(files.iter().any(|n| n == f), "{f} in {files:?}");

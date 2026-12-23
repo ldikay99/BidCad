@@ -442,7 +442,7 @@ fn split_comes_and_goes_in_the_middle_of_things() {
     assert!(!f.view3d.input.cancel_window());
     ext(&mut f, ExtRequest::View3dTool(p::Tool3dParams { tool: p::Tool3d::Turn })).unwrap();
     // Of a walk.
-    ext(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, room: None })).unwrap();
+    ext(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() })).unwrap();
     key(&mut f, p::KeyKind::Down, "w", "KeyW");
     assert!(f.in3d() && f.view3d.walking && f.view3d.held != 0);
     toggle(&mut f, false);

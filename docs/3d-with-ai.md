@@ -201,6 +201,18 @@ that changes: other programs keep the first lens of a tour, the Blender script u
 Cuts, leaning and time curves are in both files; focus and blur are set in Blender, where the picture
 is blurred for real. Pictures and videos made here are sharp from front to back.
 
+## Walking and moving the view
+
+A program that drives the browser engine moves the 3D view with requests of its own; the drawing
+never changes by them. `view3d.walk` goes inside, to a room, to a point on foot or at once, up or
+down a storey, and sets the speed and the height of the eyes; `view3d.steer` holds a stick,
+`view3d.plan` gives the storey from above to choose a point in, `view3d.go` returns to earlier
+views and `view3d.movement` sets how the hand moves it. Fields: `protocol.md`.
+
+```json
+{ "method": "view3d.walk", "params": { "on": true, "to": { "x": 5200, "y": 1800, "z": 0 }, "eyes": 1.6 } }
+```
+
 ## For a person or a script: the command line
 
 ```sh
