@@ -350,7 +350,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     let cameras = r.list(164, |r| {
         let (name, handle, transform) = (r.text()?, r.handle()?, r.matrix()?);
         let [fov, ortho, exposure] = r.f64s()?;
-        Ok(SceneCamera { name, handle, transform, fov, ortho, exposure })
+        Ok(SceneCamera { name, handle, transform, fov, ortho, exposure, focus: 0.0, opening: 0.0 })
     })?;
     let flags = r.u8()?;
     let [sun_azimuth, sun_altitude, sun_strength, sky_strength, north, ground_level, exposure] = r.f64s()?;

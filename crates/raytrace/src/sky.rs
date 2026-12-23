@@ -175,6 +175,18 @@ fn blue_hour(table: &mut [V3], below: f32) {
     }
 }
 
+/// Cameras balance white between sun and sky, so neither is as coloured as measured.
+fn calm(c: V3, keep: f32) -> V3 {
+    V3::splat(c.lum()).lerp(c, keep)
+}
+
+/// The sun in this direction, of this strength; `None` below the horizon.
+fn sun_at(dir: V3, strength: f32) -> Option<Sun> {
+    let light = calm(sunlight(dir.z), 0.85) * (SUN_IRRADIANCE * strength);
+    // Fades in as the disc clears the horizon.
+    (dir.z > 0.0 && strength > 0.0).then(|| Sun::new(dir, light * (dir.z / 0.01).min(1.0), SUN_RADIUS))
+}
+
 impl Sky {
     pub fn uniform(light: V3) -> Sky {
         Sky { table: None, uniform: light, ground: light, side: v3(1.0, 0.0, 0.0) }
@@ -229,16 +241,10 @@ impl Sky {
         let dusk = if dir.z < 0.0 { det::exp(dir.z * 45.0).max(3e-4) } else { 1.0 };
         let want = SKY_IRRADIANCE * sky * (0.22 + 0.78 * low.sqrt()) * dusk;
         let k = want / e.lum().max(1e-12);
-        // Cameras balance white between sun and sky, so neither is as coloured as measured.
-        let calm = |c: V3, keep: f32| V3::splat(c.lum()).lerp(c, keep);
         if let Some(t) = &mut out.table {
             t.iter_mut().for_each(|c| *c = calm(*c * k, 0.72));
         }
-        let light = calm(sunlight(dir.z), 0.85) * (SUN_IRRADIANCE * sun);
-        let sun = (dir.z > 0.0 && sun > 0.0).then(|| {
-            // Fades in as the disc clears the horizon.
-            Sun::new(dir, light * (dir.z / 0.01).min(1.0), SUN_RADIUS)
-        });
+        let sun = sun_at(dir, sun);
         let level = calm(e * k, 0.4) + sun.map_or(V3::ZERO, |s| s.irradiance * dir.z);
         out.ground = level * (0.25 * std::f32::consts::FRAC_1_PI);
         (out, sun)
@@ -276,6 +282,20 @@ impl Daylight {
         Daylight { sky, sun }
     }
 
+    /// The light of `s`, whose sun stands `t` of the way (0 to 1) from the height it has here to that in `to`: the
+    /// colours of a sky take long to work out, and change little within a degree. The sun itself is exact.
+    pub fn towards(&self, to: &Daylight, t: f32, s: &Scene3d) -> Daylight {
+        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+        let (Some(a), Some(b), Some(dir)) = (&self.sky.table, &to.sky.table, sun_direction(s).filter(|_| s.sun)) else { return Daylight::of(s) };
+        let sky = Sky {
+            table: Some(a.iter().zip(b).map(|(a, b)| a.lerp(*b, t)).collect()),
+            uniform: V3::ZERO,
+            ground: self.sky.ground.lerp(to.sky.ground, t),
+            side: v3(dir.x, dir.y, 0.0).unit_or(v3(1.0, 0.0, 0.0)),
+        };
+        Daylight { sky, sun: sun_at(dir, strength(s.sun_strength)) }
+    }
+
     /// Light of the sky along rays that rise from the horizon: columns, rows and the colours, row
     /// by row. The row is the root of the ray's height (0 on the horizon, 1 straight up), the
     /// column how far it turns away from [`Daylight::side`] (0 towards it, 1 opposite).
@@ -302,6 +322,23 @@ impl Daylight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sky_between_two_is_as_good_as_its_own() {
+        let of = |altitude: f64| Scene3d { sun_altitude: altitude, sun_azimuth: 4.0, ..Scene3d::default() };
+        for low in [-0.06, 0.0, 0.05, 0.3, 0.9] {
+            let s = of(low + 0.004);
+            // The sun of the two that are known stands elsewhere.
+            let at = |a: f64| Daylight::of(&Scene3d { sun_azimuth: 1.0, ..of(a) });
+            let (near, own) = (at(low).towards(&at(low + 0.008), 0.5, &s), Daylight::of(&s));
+            assert_eq!((near.side(), near.sun()), (own.side(), own.sun()));
+            let off = near.table().iter().flatten().zip(own.table().iter().flatten()).map(|(a, b)| (a - b).abs() / (b + 0.01)).fold(0f32, f32::max);
+            assert!(off < 0.04, "{low}: {off}");
+        }
+        // Without a sun nothing is between.
+        let night = Scene3d { sun: false, ..Scene3d::default() };
+        assert_eq!(Daylight::of(&of(0.3)).towards(&Daylight::of(&of(0.4)), f32::NAN, &night).table(), Daylight::of(&night).table());
+    }
 
     #[test]
     fn the_table_for_views_is_the_sky_of_the_picture() {

@@ -5,9 +5,28 @@ import type { Encoding } from "./codecs.ts";
 /** Numbers of an image in the bytes of `view3d.film` (`Film3dFile`). */
 export const FILM_NUMBERS = 14;
 
+/**
+ * What the images of a quick video have besides the model; all of it when left out. Each part takes time, so a
+ * draft leaves some away.
+ */
+export interface VideoParts {
+  shadows?: boolean;
+  /** Darker corners and contacts. */
+  contact?: boolean;
+  /** Layers and movement of living materials. */
+  living?: boolean;
+  /** Light around what is brighter than white. */
+  glow?: boolean;
+  /** Depth of field, where the camera has an f-number. */
+  lens?: boolean;
+  /** Pictures added up to one image: 1 (usual) to 24, for smoother edges and shadows. */
+  pictures?: number;
+}
+
 /** How the 3D view is drawn, for the images of a video. */
 export interface FilmLook {
   view: View3dInfo;
+  parts?: VideoParts;
   layers: [string, number[]][];
   /** The colours of the page around the model (`CanvasTheme`). */
   theme: unknown;
@@ -18,10 +37,21 @@ export interface FilmScene {
   scene: ArrayBuffer;
   /** The bytes of `view3d.film`: `FILM_NUMBERS` doubles for each image. */
   poses: ArrayBuffer;
+  /** How much of the time of an image the shutter is open. */
+  shutter: number;
   look: FilmLook;
   wasmUrl?: string;
   /** Draw with WebGL2, or with the 2D canvas (tests). */
   gpu?: string;
+}
+
+/** Where the time of a video went, ms: getting ready (all of the first image), handing drawing to the card, taking the images, waiting for the card and the encoder, and all of it from the first image on. */
+export interface VideoSpent {
+  ready: number;
+  draw: number;
+  take: number;
+  wait: number;
+  all: number;
 }
 
 export type VideoRequest =
@@ -41,7 +71,7 @@ export type VideoRequest =
       previewEveryMs: number;
     }
   | { type: "frame"; index: number; frame: VideoFrame | ImageBitmap }
-  | { type: "control"; what: "pause" | "resume" | "cancel" };
+  | { type: "control"; what: "pause" | "resume" | "finish" | "cancel" };
 
 export type VideoReply =
   /** `drawn`: what draws the images. */
@@ -49,5 +79,5 @@ export type VideoReply =
   /** Images that are in the video; room for so many more from the page. */
   | { type: "progress"; done: number; bytes: number; room: number }
   | { type: "preview"; index: number; image: ImageBitmap }
-  | { type: "done"; blob: Blob | null; bytes: number }
+  | { type: "done"; blob: Blob | null; bytes: number; frames: number; spent: VideoSpent }
   | { type: "failed"; reason: "encoder" | "file" | "gpu" | "crash" | "cancelled"; message: string };

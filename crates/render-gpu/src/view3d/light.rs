@@ -4,7 +4,7 @@
 //!
 //! Everything is on the scale of the tracer divided by pi: a white surface shows the number itself.
 
-use bidcad_engine::doc::LightKind;
+use bidcad_engine::doc::{LightKind, Scene3d};
 use bidcad_engine::geom::Vec2;
 use bidcad_raytrace::{Daylight, LAMPS_BY_DAY};
 use bidcad_scene::Scene;
@@ -56,6 +56,38 @@ fn half(v: f32) -> u16 {
     sign | ((((e as u32) << 10) | ((b >> 13) & 0x3ff)) + ((b >> 12) & 1)).min(0x7bff) as u16
 }
 
+/// Skies worked out for heights of the sun, a step from each other, for a sun that moves.
+#[derive(Default)]
+pub(super) struct Skies(Vec<(i64, Daylight)>);
+
+impl Skies {
+    /// Between two skies the colours change evenly.
+    const STEP: f64 = 0.5 * std::f64::consts::PI / 180.0;
+
+    /// The light of a scene; what it needs again and again is kept.
+    pub fn light(&mut self, scene: &Scene) -> Light {
+        let s = &scene.settings;
+        let at = s.sun_altitude / Self::STEP;
+        if !s.sun || !at.is_finite() || at.abs() > 1e4 {
+            return Light::of(scene);
+        }
+        let low = at.floor() as i64;
+        for k in [low, low + 1] {
+            if self.0.iter().all(|d| d.0 != k) {
+                if self.0.len() > 3 {
+                    self.0.remove(0);
+                }
+                self.0.push((k, Daylight::of(&Scene3d { sun_altitude: k as f64 * Self::STEP, ..s.clone() })));
+            }
+        }
+        let of = |k: i64| self.0.iter().find(|d| d.0 == k).map(|d| &d.1);
+        match (of(low), of(low + 1)) {
+            (Some(a), Some(b)) => Light::with(scene, &a.towards(b, (at - low as f64) as f32, s)),
+            _ => Light::of(scene),
+        }
+    }
+}
+
 /// Mean light of the lamps in the rooms they stand in.
 fn lamps(scene: &Scene) -> [f32; 3] {
     let (mut sum, mut lo, mut hi) = ([0f64; 3], Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN));
@@ -80,8 +112,12 @@ fn lamps(scene: &Scene) -> [f32; 3] {
 
 impl Light {
     pub fn of(scene: &Scene) -> Light {
+        Light::with(scene, &Daylight::of(&scene.settings))
+    }
+
+    /// The light of a scene whose sun and sky are known.
+    pub fn with(scene: &Scene, day: &Daylight) -> Light {
         const PI: f32 = std::f32::consts::PI;
-        let day = Daylight::of(&scene.settings);
         let ((w, h), colors) = (Daylight::SIZE, day.table());
         let sky = colors.iter().flat_map(|c| [c[0], c[1], c[2], 1.0]).flat_map(|v| half(v).to_le_bytes()).collect();
         // Light on the six sides of a cube. (A plane through them would take the glow of an evening away on the far side.)
@@ -135,7 +171,6 @@ impl Light {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bidcad_engine::doc::Scene3d;
 
     fn of(altitude: f64) -> Light {
         Light::of(&Scene { settings: Scene3d { sun_altitude: altitude, ..Scene3d::default() }, ..Scene::default() })

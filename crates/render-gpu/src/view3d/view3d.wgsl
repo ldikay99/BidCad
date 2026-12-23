@@ -23,8 +23,8 @@ struct Frame {
   hovered: vec4f,
   ground: vec4f, // level, fade radius, cell, fill opacity
   mid: vec4f, // fade centre, drawing origin
-  opt: vec4f, // style, edge half width px, edge depth bias, linear output
-  cut: vec4f, // plane count, outline px
+  opt: vec4f, // style, edge half width px, edge depth bias, 1 linear output, 2 light
+  cut: vec4f, // plane count, outline px, how far the picture is moved within a pixel (clip space)
   planes: array<vec4f, 8>,
   place: vec4f, // what makes a position the place in the drawing, the moment in seconds
 }
@@ -67,7 +67,8 @@ struct Inst {
   dress: u32, // where the materials of its parts begin
 }
 struct V {
-  @builtin(position) at: vec4f,
+  // The same corners give the same depth in every program: some draw depths only.
+  @builtin(position) @invariant at: vec4f,
   @location(0) w: vec3f,
   @location(1) n: vec3f,
   @location(2) uv: vec2f,
@@ -139,12 +140,19 @@ fn to_srgb(c: vec3f) -> vec3f {
 }
 // A display colour with coverage, premultiplied for the target.
 fn put(c: vec3f, a: f32) -> vec4f {
+  if f.opt.w > 1.5 {
+    // Light for a film, less than 1: a lamp beside a wall gives a smooth edge. `light` in cinema.wgsl undoes it.
+    let x = to_linear(c);
+    return vec4f(x / (1.0 + max(x.r, max(x.g, x.b))) * a, a);
+  }
   return vec4f(select(c, to_linear(c), f.opt.w > 0.5) * a, a);
 }
 // From light to a display colour as the path tracer does it: only the brightest third bends, colours keep their
 // hue, and far beyond white they fade to white.
 fn film(c: vec3f, exposure: f32) -> vec3f {
   let x = max(c, vec3f(0.0)) * exposure;
+  // A film bends the light itself, once all of it is there.
+  if f.opt.w > 1.5 { return to_srgb(x); }
   let peak = max(x.r, max(x.g, x.b));
   let t = max(peak - 0.7, 0.0) / 0.3;
   let top = min(select(peak, 0.7 + 0.3 * t * (1.0 + t * 0.00131) / (1.0 + t), peak > 0.7), 1.0);
@@ -183,7 +191,7 @@ fn room(n: vec3f) -> vec3f {
 }
 // From the eye through a pixel. A parallel view looks along one direction: its sky is that of a wide lens.
 fn through(p: vec2f) -> vec3f {
-  let s = (p * f.size.zw * 2.0 - 1.0) * vec2f(1.0, -1.0);
+  let s = (p * f.size.zw * 2.0 - 1.0) * vec2f(1.0, -1.0) - f.cut.zw;
   let k = select(vec2f(0.4 * f.size.x * f.size.w, 0.4), vec2f(f.right.w, f.up.w), f.eye.w > 0.5);
   return normalize(f.fwd.xyz + f.right.xyz * s.x * k.x + f.up.xyz * s.y * k.y);
 }
@@ -249,10 +257,12 @@ fn sunlight(w: vec3f, n: vec3f) -> f32 {
   let s = to_sun(w + n * f.below.w * 2.0);
   let uv = vec2f(s.x, -s.y) * 0.5 + 0.5;
   let texel = 1.0 / f32(textureDimensions(sun_map).x);
+  // The pictures of one image of a video ask beside each other.
+  let off = vec2f(f.around[0].w, f.around[1].w);
   var sum = 0.0;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      sum += textureSampleCompareLevel(sun_map, sun_cmp, uv + vec2f(f32(x), f32(y)) * texel * 1.25, min(s.z, 1.0));
+      sum += textureSampleCompareLevel(sun_map, sun_cmp, uv + (vec2f(f32(x), f32(y)) + off) * texel * 1.25, min(s.z, 1.0));
     }
   }
   let e = smoothstep(0.92, 1.0, max(abs(s.x), abs(s.y)));
@@ -549,6 +559,10 @@ fn depth_of(c: vec4f) -> f32 {
 fn at_px(p: vec2f, z: f32, half_px: vec2f) -> vec3f {
   let s = (p * half_px * 2.0 - 1.0) * vec2f(1.0, -1.0) * vec2f(f.right.w, f.up.w);
   return vec3f(s * select(1.0, z, f.eye.w > 0.5), z);
+}
+// Half as large, for `fs_ao`.
+@fragment fn fs_small(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return textureLoad(img, min(vec2i(p.xy) * 2, vec2i(textureDimensions(img)) - 1), 0);
 }
 @fragment fn fs_ao(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(img));

@@ -160,8 +160,8 @@ view, or by the processor where there is no card (`drawnWith` says so, and it is
 
 | `quality` | What it is for | Left out |
 |---|---|---|
-| `draft` | The way of the camera, in seconds: 720p, plain colours | patterns of materials, shadows, reflections, soft light |
-| `fast` (default) | 1080p with colours, materials and shadows, at about the speed it plays | dark corners, real reflections, light from walls |
+| `draft` | The way of the camera, in seconds: 720p, plain colours | patterns of materials, shadows, reflections, soft light, blur of lens and movement |
+| `fast` (default) | 1080p with colours, materials and shadows, at about the speed it plays | dark corners, glow, motion blur, real reflections, light from walls |
 | `high` | All that the 3D view can show | real reflections, light from walls |
 | `realistic` | Every image as a finished picture | nothing; only in the 3D view for now |
 
@@ -232,8 +232,14 @@ make the video.
 GLB files and Blender packages hold every tour as a camera with an animation of its name. In
 Blender, `--tour NAME` follows one of them and `--frame N` chooses a frame of it. glTF has no lens
 that changes: other programs keep the first lens of a tour, the Blender script uses all of them.
-Cuts, leaning and time curves are in both files; focus and blur are set in Blender, where the picture
-is blurred for real. Pictures and videos made here are sharp from front to back.
+Cuts, leaning and time curves are in both files; focus and blur are set in Blender.
+
+`blur` is the f-number of the lens, as on a camera: a small one (1.4) keeps only what is `focus` away
+sharp, a large one (11) nearly everything; 0, the usual, all of it. A wide lens blurs little: for a
+soft background take a lens of 50 or more and stand near what is to be sharp. Quick videos and the 3D
+view while the animation plays show it; realistic pictures and videos are sharp from front to back.
+Quick videos also blur what the camera passes, by the way it makes in half of the time of an image; the
+choice "Motion blur" of the video changes that or turns it off.
 
 ## Opening doors and windows
 

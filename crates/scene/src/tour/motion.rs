@@ -54,6 +54,9 @@ pub struct Pose {
     pub blur: f64,
 }
 
+/// Width of the film that lenses and f-numbers are told for, metres.
+const FILM: f64 = 0.036;
+
 impl Pose {
     pub fn forward(&self) -> Vec3 {
         let ((sa, ca), (se, ce)) = (self.azimuth.sin_cos(), self.elevation.sin_cos());
@@ -71,6 +74,11 @@ impl Pose {
     pub fn sharp(&self) -> f64 {
         if self.focus > 0.0 { self.focus } else { self.distance }
     }
+    /// Radius of the opening of the lens in metres: that of a camera with film 36 mm wide. 0: all is sharp.
+    pub fn opening(&self) -> f64 {
+        let r = if self.blur > 0.0 { FILM / (4.0 * (self.fov / 2.0).tan() * self.blur) } else { 0.0 };
+        if r.is_finite() { r.clamp(0.0, 1.0) } else { 0.0 }
+    }
     /// Camera to world: it looks along its -Z, +Y up.
     pub fn transform(&self) -> Mat4 {
         let (f, level, e) = (self.forward(), self.right(), self.eye);
@@ -80,7 +88,16 @@ impl Pose {
         Mat4 { m: [[r.x, u.x, -f.x, e.x], [r.y, u.y, -f.y, e.y], [r.z, u.z, -f.z, e.z], [0.0, 0.0, 0.0, 1.0]] }
     }
     pub fn camera(&self, name: &str) -> SceneCamera {
-        SceneCamera { name: name.to_owned(), handle: Handle(0), transform: self.transform(), fov: self.fov, ortho: 0.0, exposure: 1.0 }
+        SceneCamera {
+            name: name.to_owned(),
+            handle: Handle(0),
+            transform: self.transform(),
+            fov: self.fov,
+            ortho: 0.0,
+            exposure: 1.0,
+            focus: self.sharp(),
+            opening: self.opening(),
+        }
     }
 }
 

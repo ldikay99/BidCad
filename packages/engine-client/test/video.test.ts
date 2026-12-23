@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { bitrate, candidates, chooseEncoding, evenSize } from "../src/video/codecs.ts";
 import { Mp4Muxer } from "../src/video/mp4.ts";
 import { colorOf, type Muxer } from "../src/video/muxer.ts";
+import { lightAt, shutterAt } from "../src/video/shutter.ts";
 import { FileSink, MemorySink, type Sink } from "../src/video/sink.ts";
-import { lightAt, poseAt } from "../src/video/video.ts";
+import { poseAt } from "../src/video/video.ts";
 import { vint, WebmMuxer } from "../src/video/webm.ts";
 
 const about = { bytes: Uint8Array.of(1, 100, 0, 40, 255, 225, 0, 0), color: colorOf(null) };
@@ -311,5 +312,42 @@ describe("cameras of images", () => {
     expect(c.up?.[0]).toBeCloseTo(1);
     expect(c.up?.[2]).toBeCloseTo(0);
     expect([0, 1, 2].map((i) => lightAt(poses, i).cut)).toEqual([true, false, true]);
+  });
+
+  it("go on for half of the time the shutter is open, and never towards the next shot", () => {
+    const image = (x: number, azimuth: number, cut = 0) => [
+      x,
+      0,
+      0,
+      azimuth,
+      0,
+      4,
+      1,
+      0,
+      4,
+      0,
+      0,
+      0.9,
+      2,
+      cut,
+    ];
+    const poses = Float64Array.of(
+      ...[...image(0, 3.1, 1), ...image(1, -3.1), ...image(3, -3.1)],
+      ...[...image(50, 0, 1), ...image(50, 0)],
+      ...image(90, 0, 1),
+    );
+    const eye = (i: number, share: number) => shutterAt(poses, i, share)?.[0];
+    expect(eye(0, 0.5)).toBeCloseTo(0.25);
+    expect(eye(1, 1)).toBeCloseTo(2);
+    // Where a shot ends, as it came.
+    expect(eye(2, 0.5)).toBeCloseTo(3.5);
+    // It turns the shorter way.
+    expect(shutterAt(poses, 0, 1)?.[3]).toBeCloseTo(Math.PI, 1);
+    // Still, alone in its shot, or not wanted: nothing.
+    expect([shutterAt(poses, 3, 0.5), shutterAt(poses, 5, 0.5), shutterAt(poses, 0, 0)]).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 });

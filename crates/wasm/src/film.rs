@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
-use bidcad_render_gpu::view3d::{Look3d, Options3d, View3d};
+use bidcad_render_gpu::view3d::{Film3d, Lens3d, Look3d, MOST_SHOTS, Options3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
 use bidcad_scene::tour::Pose;
 use serde::Deserialize;
@@ -24,6 +24,31 @@ pub struct Look {
     pub layers: Vec<(String, [u8; 3])>,
     #[serde(default)]
     pub theme: Option<p::CanvasTheme>,
+    #[serde(default)]
+    pub parts: Parts,
+}
+
+/// What the images of a video of a lit style have. Each part takes time: a quick draft leaves some out.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Parts {
+    pub shadows: bool,
+    /// Darker corners and contacts.
+    pub contact: bool,
+    /// Layers and movement of living materials.
+    pub living: bool,
+    /// Light around what is brighter than white.
+    pub glow: bool,
+    /// What is out of focus is blurred, where the camera has an f-number.
+    pub lens: bool,
+    /// Pictures that are added up to one image, for smoother edges and shadows.
+    pub pictures: usize,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Parts { shadows: true, contact: true, living: true, glow: true, lens: true, pictures: 1 }
+    }
 }
 
 /// Seconds in which the brightness follows most of the way from a room to the outside.
@@ -34,9 +59,21 @@ const SCREEN: f64 = 1080.0;
 /// The sky of a clear day, above and at the horizon.
 const SKY: (Rgba, Rgba) = (Rgba::rgb(0x86, 0xb4, 0xe0), Rgba::rgb(0xdd, 0xe8, 0xf0));
 
+/// The camera of an image and the last numbers of it: stops, height and side of the sun, 1 for a new shot.
+fn pose_of(q: &[f64]) -> Result<(Pose, [f64; 4]), ErrorInfo> {
+    let &[x, y, z, azimuth, elevation, distance, fov, roll, focus, blur, stops, altitude, side, cut] = q else {
+        return Err(ErrorInfo::new(ErrorCode::BadParams, format!("A camera has {} numbers.", p::FILM_NUMBERS)));
+    };
+    if q.iter().any(|v| !v.is_finite()) {
+        return Err(ErrorInfo::new(ErrorCode::BadParams, "A camera has numbers only."));
+    }
+    Ok((Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov, roll, focus, blur }, [stops, altitude, side, cut]))
+}
+
 pub struct Filming {
     pub view: View3d,
     making: Making,
+    parts: Parts,
     /// Seconds from the first image.
     time: f64,
 }
@@ -66,24 +103,29 @@ impl Filming {
         // there to draw with.
         if view.style().lit() {
             view.set_look(Look3d { top: SKY.0, bottom: SKY.1, ..view.look() });
-            view.set_options(Options3d { grid: false, ..view.options() });
+            let (o, w) = (view.options(), look.parts);
+            view.set_options(Options3d {
+                grid: false,
+                shadows: o.shadows && w.shadows,
+                contact_shading: o.contact_shading && w.contact,
+                living: w.living,
+                ..o
+            });
         }
-        Ok(Filming { view, making: Making::default(), time: 0.0 })
+        Ok(Filming { view, making: Making::default(), parts: look.parts, time: 0.0 })
     }
 
     /// The camera of the next image, `seconds` after the last one, and its light (`view3d.film`).
     pub fn place(&mut self, q: &[f64], seconds: f64) -> Result<(), ErrorInfo> {
-        let &[x, y, z, azimuth, elevation, distance, fov, roll, focus, blur, stops, altitude, side, cut] = q else {
-            return Err(ErrorInfo::new(ErrorCode::BadParams, format!("A camera has {} numbers.", p::FILM_NUMBERS)));
-        };
-        if q.iter().any(|v| !v.is_finite()) {
-            return Err(ErrorInfo::new(ErrorCode::BadParams, "A camera has numbers only."));
-        }
-        let pose = Pose { eye: Vec3::new(x, y, z), azimuth, elevation, distance, fov, roll, focus, blur };
-        let pose = view_pose(&self.view, &pose);
+        let (at, [stops, altitude, side, cut]) = pose_of(q)?;
+        let pose = view_pose(&self.view, &at);
         let c = self.view.camera_mut();
         c.set_pose(pose);
-        c.lean(roll);
+        c.lean(at.roll);
+        let lens = Lens3d { focus: at.sharp(), opening: at.opening() };
+        self.view.set_lens(self.parts.lens.then_some(lens));
+        let shots = vec![((pose, at.roll), None); self.parts.pictures.clamp(1, MOST_SHOTS)];
+        self.view.set_film(self.view.style().lit().then_some(Film3d { shots, glow: self.parts.glow }));
         self.view.set_daylight(altitude, side, stops);
         // A new shot is another picture: nothing is left of the light of the last one.
         self.view.adapt_by(if cut > 0.5 { 1.0 } else { (1.0 - (-seconds.max(0.0) / ADAPTS).exp()) as f32 });
@@ -94,6 +136,33 @@ impl Filming {
         self.view.set_time(self.time);
         self.view.mark_dirty();
         self.making.look_for_images();
+        Ok(())
+    }
+
+    /// The shutter of the image just placed at `q` closes when the camera is at `until`, and opened when it was as
+    /// far on the other side: what it passes is blurred along its way.
+    pub fn sweep(&mut self, q: &[f64], until: &[f64]) -> Result<(), ErrorInfo> {
+        let ((a, _), (b, _)) = (pose_of(q)?, pose_of(until)?);
+        if !self.view.style().lit() {
+            return Ok(());
+        }
+        let between = |t: f64| {
+            let m = |a: f64, b: f64| a + (b - a) * t;
+            let at = Pose {
+                eye: a.eye + (b.eye - a.eye) * t,
+                azimuth: m(a.azimuth, b.azimuth),
+                elevation: m(a.elevation, b.elevation),
+                distance: m(a.distance, b.distance),
+                fov: m(a.fov, b.fov),
+                roll: m(a.roll, b.roll),
+                ..a
+            };
+            (view_pose(&self.view, &at), at.roll)
+        };
+        let n = self.parts.pictures.clamp(1, MOST_SHOTS);
+        let at = |i: usize| between(i as f64 / n as f64 - 1.0);
+        let shots = (0..n).map(|i| (at(2 * i + 1), Some(at(2 * i + 2)))).collect();
+        self.view.set_film(Some(Film3d { shots, glow: self.parts.glow }));
         Ok(())
     }
 
@@ -153,9 +222,11 @@ mod bindings {
             format!("{} on {}", self.gpu.info.backend, self.gpu.info.adapter)
         }
 
-        /// The camera of the next image (the numbers of `view3d.film`), `seconds` after the last.
-        pub fn place(&mut self, pose: &[f64], seconds: f64) -> Result<(), JsValue> {
-            self.inner.place(pose, seconds).map_err(|e| fail(e.message))
+        /// The camera of the next image (the numbers of `view3d.film`), `seconds` after the last, and where it is
+        /// when the shutter closes; nothing: it stands still.
+        pub fn place(&mut self, pose: &[f64], until: &[f64], seconds: f64) -> Result<(), JsValue> {
+            self.inner.place(pose, seconds).map_err(|e| fail(e.message))?;
+            if until.is_empty() { Ok(()) } else { self.inner.sweep(pose, until).map_err(|e| fail(e.message)) }
         }
 
         /// Draw what there is of it. True when it is complete and in the canvas, to be taken at once.

@@ -87,6 +87,23 @@ fn who_steps_out_of_the_camera_sees_its_way() {
 }
 
 #[test]
+fn the_sight_of_a_camera_beside_the_eye_is_no_bar_across_the_picture() {
+    let (mut f, _) = facade();
+    let quiet = |f: &Facade| f.view3d.view.marks().lines.iter().any(|l| l.tone == Tone::Quiet);
+    ext(&mut f, ExtRequest::View3dTour(p::Tour3dParams { keys: Some(vec![1]), action: p::Tour3dAction::Show, ..Default::default() }));
+    go(&mut f, 1100.0);
+    assert!(quiet(&f));
+    exec(&mut f, "view3d.camera", json!({ "eye": [2, 0, 1.6], "target": [2, 9, 1.6] }));
+    // The view goes there in one move.
+    go(&mut f, 1200.0);
+    go(&mut f, 3000.0);
+    assert!((f.view3d.view.camera().eye() - Vec3::new(2.0, 0.0, 1.6)).len() < 1e-6);
+    assert!(!quiet(&f));
+    // The plan has it all the same.
+    assert!(f.view3d.cams.plan.lines.iter().any(|l| l.tone == Tone::Quiet));
+}
+
+#[test]
 fn the_way_is_out_of_sight_while_somebody_walks() {
     let (mut f, _) = facade();
     assert!(!f.view3d.view.path().is_empty() && !f.view3d.view.marks().is_empty());

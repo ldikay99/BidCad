@@ -19,7 +19,7 @@ fn sincos_turn(x: f32) -> vec2f {
 }
 
 struct L {
-  @builtin(position) at: vec4f,
+  @builtin(position) @invariant at: vec4f,
   @location(0) w: vec3f,
   @location(1) n: vec3f,
   @location(2) uv: vec2f,
@@ -29,6 +29,7 @@ struct L {
   @location(6) @interpolate(flat) x: vec3f,
   @location(7) @interpolate(flat) y: vec3f,
   @location(8) @interpolate(flat) z: vec3f,
+  @location(9) @interpolate(flat) cell: vec2f,
 }
 
 fn living_corner(v: Vert, i: Inst, edge: vec4f) -> L {
@@ -37,7 +38,10 @@ fn living_corner(v: Vert, i: Inst, edge: vec4f) -> L {
   l.at = o.at;
   l.w = o.w;
   l.n = o.n;
-  l.uv = o.uv;
+  // The square of a window (`ROOM`) apart from the place in it: near by, a pixel is less than the digits
+  // of both together can tell.
+  l.cell = select(vec2f(0.0), floor(o.uv / 3.0) * 3.0, o.uv.y >= 768.0);
+  l.uv = o.uv - l.cell;
   l.flags = o.flags;
   // The object's own directions, as long as those of the world, and metres from its foot along them.
   let cols = transpose(mat3x3f(i.a.xyz, i.b.xyz, i.c.xyz));
@@ -186,7 +190,10 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   p.axis_y = v.y;
   p.axis_z = v.z;
   p.n = geo;
-  p.uv = v.uv;
+  p.uv = v.uv + v.cell;
+  let d2 = ux.x * uy.y - uy.x * ux.y;
+  p.grow = vec2f(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / max(abs(d2), 1e-20);
+  p.eye = -eye;
   p.tu = tu;
   p.tv = tv;
   let edges = abs(v.edge);
@@ -209,7 +216,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   for (var i = 0u; i < count; i++) {
     let head = living.rows[i * LY_ROWS];
     let kind = u32(head.w) & 31u;
-    is_sign = is_sign || kind == 17u || kind == 18u;
+    is_sign = is_sign || kind == 17u || kind == 18u || kind == 20u;
     if kind == 17u {
       glow *= 1.0 - head.x * (0.5 - 0.5 * sincos_turn(f.place.w * living.rows[i * LY_ROWS + 2u].w).y);
     }

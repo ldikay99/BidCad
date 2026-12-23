@@ -81,7 +81,7 @@ fn top(d: &Drawing, aspect: f64) -> Option<SceneCamera> {
     // North up when the plan is turned.
     m = m.mul(&xf::rotate_about(Vec3::ZERO, Vec3::Z, d.scene3d.north - std::f64::consts::FRAC_PI_2));
     let ortho = (size.x.max(size.y * aspect) * 1.05).max(0.1);
-    Some(SceneCamera { name: "Top".into(), handle: Handle(0), transform: m, fov: 0.9, ortho, exposure: 1.0 })
+    Some(SceneCamera { name: "Top".into(), handle: Handle(0), transform: m, fov: 0.9, ortho, exposure: 1.0, focus: 0.0, opening: 0.0 })
 }
 
 fn camera_of(s: &Session, h: Handle) -> Result<SceneCamera> {
@@ -94,7 +94,7 @@ fn camera_of(s: &Session, h: Handle) -> Result<SceneCamera> {
     // The axes without the scale of the object, and its place in metres.
     let [x, y, z, o] = xf::axes(&m.placement);
     let transform = xf::frame(x.normalized(), y.normalized(), z.normalized(), o * k);
-    Ok(SceneCamera { name: m.name.clone(), handle: h, transform, fov: *fov, ortho: ortho * k, exposure: *exposure })
+    Ok(SceneCamera { name: m.name.clone(), handle: h, transform, fov: *fov, ortho: ortho * k, exposure: *exposure, focus: 0.0, opening: 0.0 })
 }
 
 /// A camera by handle or by name, or given by the points it looks from and to.
@@ -131,7 +131,16 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
                 return Err(bad(CMD, "`camera.fov` must be from 2 to 170 degrees"));
             }
             let transform = xf::look_at(from * k, to * k, Vec3::Z).ok_or_else(|| bad(CMD, "The camera must look at a point away from it."))?;
-            return Ok(Shot::Camera(SceneCamera { name: "Camera".into(), handle: Handle(0), transform, fov, ortho: 0.0, exposure: 1.0 }));
+            return Ok(Shot::Camera(SceneCamera {
+                name: "Camera".into(),
+                handle: Handle(0),
+                transform,
+                fov,
+                ortho: 0.0,
+                exposure: 1.0,
+                focus: 0.0,
+                opening: 0.0,
+            }));
         }
         let name = v.as_str().map_or_else(|| v.to_string(), |t| t.trim().to_string());
         let list = cameras();
@@ -155,7 +164,16 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
             let transform =
                 xf::look_at(v.eye(), v.target, Vec3::Z).ok_or_else(|| refused(CMD, "The 3D view looks straight down: use `view`: \"top\"."))?;
             let ortho = if v.parallel { 2.0 * v.distance * (v.fov / 2.0).tan() } else { 0.0 };
-            Shot::Camera(SceneCamera { name: "View".into(), handle: Handle(0), transform, fov: v.fov, ortho, exposure: 1.0 })
+            Shot::Camera(SceneCamera {
+                name: "View".into(),
+                handle: Handle(0),
+                transform,
+                fov: v.fov,
+                ortho,
+                exposure: 1.0,
+                focus: 0.0,
+                opening: 0.0,
+            })
         }
         _ => Shot::Active,
     })

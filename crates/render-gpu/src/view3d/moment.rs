@@ -31,7 +31,7 @@ impl View3d {
         s.exposure = exposure;
         if sun {
             (s.sun_altitude, s.sun_azimuth) = (altitude, azimuth);
-            self.light = OnceCell::new();
+            self.light = OnceCell::from(self.skies.light(&self.scene));
             self.light_gen += 1;
         }
         // A realistic picture of the view was made in another light.

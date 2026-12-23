@@ -149,8 +149,8 @@ impl Marks {
         }
         for (p, tone, strokes) in self.legible(ppp, point) {
             let place = |q: &[f32; 2]| [p[0] + (q[0] + NAME_AT[0]) * ppp, p[1] - (q[1] + NAME_AT[1]) * ppp];
-            // Names help and are not the subject: only the one in hand is as strong as its camera.
-            let (color, width, around) = if in_hand(tone) { (tone.color(theme), 1.3, 4.0) } else { (tone.color(theme).alpha(0.7), 1.0, 3.0) };
+            // Names help and are not the subject: only the one in hand has the colour of its camera.
+            let (color, width, around) = if in_hand(tone) { (tone.color(theme), 1.3, 4.0) } else { (theme.crosshair.alpha(0.85), 1.0, 3.0) };
             for (color, width) in [(halo, around), (color.premul(), width)] {
                 for [a, b] in &strokes {
                     m.wide(place(a), place(b), color, width, 0.0);

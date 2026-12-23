@@ -10,7 +10,7 @@ use bidcad_engine::doc::color::Color;
 use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop3d};
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
-use bidcad_render_gpu::view3d::{Pose3d, View3d};
+use bidcad_render_gpu::view3d::{Lens3d, Pose3d, View3d, corners};
 use bidcad_scene::tour::{Light, Motion, Pose, Tracks, placed};
 use serde_json::Value;
 
@@ -28,7 +28,7 @@ const WAY_POINTS: usize = 64;
 const NEAR: f64 = 0.5;
 /// Left free around the way seen from outside (the tools lie over the lower edge), and the least it is
 /// looked down at, radians.
-const OUTSIDE_MARGIN: f64 = 0.2;
+const OUTSIDE_MARGIN: f64 = 0.3;
 const OUTSIDE_ELEVATION: f64 = 0.45;
 
 /// A tour in metres, ready to be shown.
@@ -174,6 +174,7 @@ impl Host3d {
             let c = self.view.camera_mut();
             c.set_pose(pose);
             c.lean(at.roll);
+            self.view.set_lens(Some(Lens3d { focus: at.sharp(), opening: at.opening() }));
         }
         let posed = self.view.camera().pose();
         if let Some(q) = &mut self.tours.play {
@@ -415,13 +416,12 @@ impl Host3d {
         if way.iter().filter(seen).count() * 2 > way.len() {
             return;
         }
-        let first = self.view.bounds().or_else(|| way.first().map(|v| (*v, *v)));
-        let Some((lo, hi)) = first else { return };
-        let (lo, hi) = way.iter().fold((lo, hi), |(lo, hi), v| {
-            (Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z)), Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z)))
-        });
+        let mut all = way;
+        if let Some((lo, hi)) = self.view.bounds() {
+            all.extend(corners(lo, hi));
+        }
         // Somewhat from above: along the ground the way would be one line with what it goes by.
-        let pose = c.fitted(lo, hi, OUTSIDE_MARGIN, c.pose().azimuth, c.pose().elevation.max(OUTSIDE_ELEVATION));
+        let pose = c.fitted_to(&all, OUTSIDE_MARGIN, c.pose().azimuth, c.pose().elevation.max(OUTSIDE_ELEVATION));
         self.stop_walking();
         if still { self.view.camera_mut().set_pose(pose) } else { self.go(pose) }
     }

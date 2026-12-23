@@ -59,6 +59,8 @@ pub struct Offscreen {
     pub name: String,
     pub card: bool,
     samples: u32,
+    /// The same of pictures of light; 0 where the device draws none.
+    deep: u32,
     size: (u32, u32),
     out: wgpu::Texture,
     view: wgpu::TextureView,
@@ -161,6 +163,7 @@ impl Offscreen {
         });
         let x4 = |f| adapter.get_texture_format_features(f).flags.sample_count_supported(4);
         let samples = if x4(FORMAT) && x4(DEPTH) { 4 } else { 1 };
+        let deep = super::deep(&adapter, samples);
         let out = texture(&device, size, FORMAT, 1);
         let view = out.create_view(&Default::default());
         let msaa = (samples > 1).then(|| texture(&device, size, FORMAT, samples).create_view(&Default::default()));
@@ -191,7 +194,8 @@ impl Offscreen {
         });
         let card = info.device_type != wgpu::DeviceType::Cpu;
         let (name, fetches, spare) = (info.name, VecDeque::new(), Vec::new());
-        let mut o = Offscreen { device, queue, faults, name, card, samples, size, out, view, msaa, planes, planes_view, pipe, group, fetches, spare };
+        let mut o =
+            Offscreen { device, queue, faults, name, card, samples, deep, size, out, view, msaa, planes, planes_view, pipe, group, fetches, spare };
         o.check()?;
         Ok(o)
     }
@@ -217,6 +221,7 @@ impl Offscreen {
             id: 0,
             format: FORMAT,
             samples: self.samples,
+            deep: self.deep,
             size: self.size,
             view: &self.view,
             msaa: self.msaa.as_ref(),

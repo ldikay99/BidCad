@@ -360,3 +360,14 @@ fn a_door_is_not_opened_in_front_of_a_camera() {
         assert_eq!(door.opening(&[door.at + along * ((half - 0.12) * side) + across * 0.3]), 1.0);
     }
 }
+
+#[test]
+fn the_lens_of_a_camera_opens_as_its_f_number_says() {
+    let pose = |blur: f64, focus: f64| Pose { fov: 2.0 * (18.0f64 / 50.0).atan(), blur, focus, distance: 3.0, ..Pose::default() }.camera("");
+    // A lens of 50 mm at f/2 is open 25 mm wide.
+    let c = pose(2.0, 0.0);
+    assert!((c.opening - 0.0125).abs() < 1e-9 && c.focus == 3.0, "{c:?}");
+    assert_eq!(pose(2.0, 1.5).focus, 1.5);
+    assert_eq!(pose(0.0, 0.0).opening, 0.0);
+    assert_eq!(pose(f64::NAN, 0.0).opening, 0.0);
+}

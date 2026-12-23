@@ -64,8 +64,8 @@ impl VideoQuality {
     /// What is not in it.
     pub fn without(self) -> &'static str {
         match self {
-            VideoQuality::Draft => "patterns of materials, shadows, reflections and soft light",
-            VideoQuality::Fast => "dark corners, real reflections and light that comes back from walls",
+            VideoQuality::Draft => "patterns of materials, shadows, reflections, soft light and the blur of lens and movement",
+            VideoQuality::Fast => "dark corners, glow, motion blur, real reflections and light that comes back from walls",
             VideoQuality::High => "real reflections and light that comes back from walls",
             VideoQuality::Realistic => "nothing",
         }

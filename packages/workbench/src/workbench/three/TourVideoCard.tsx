@@ -180,6 +180,9 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
             {paused ? t("Resume") : t("Pause")}
           </Button>
         ) : null}
+        {status === "running" && progress !== null && progress.done > 0 && progress.state !== "finishing" ? (
+          <Button onClick={() => videos.finish(video.id)}>{t("Stop here and keep it")}</Button>
+        ) : null}
         {status === "running" || status === "measuring" || status === "asking" ? (
           <Button onClick={() => videos.cancel(video.id)}>
             {status === "asking" ? t("Not now") : t("Cancel")}

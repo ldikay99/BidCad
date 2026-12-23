@@ -256,14 +256,22 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
   `groundHeight`, `windowWidth`, `windowHeight` and `sill` set the other sizes.
 - `parapet` is the height of the wall round the roofs (0 for none), and `plant` puts machines, and a
   water tank on a masonry building, on the last one.
-- `lit` is the share of windows with light. They are lit by rooms, some storeys more than others, with
-  warm, cool and dim lamps; another `seed` lights other ones.
+- `lit` is the share of windows with light. In offices whole storeys are lit and others are left; in
+  flats and hotels every room has a lamp of its own, most of them dim. Another `seed` lights other ones.
+- Behind every window, lit or dark, one looks into a room that moves as one walks past: walls, lamps,
+  desks, shelves, sofas, plants, now and then somebody, and blinds and curtains that are never all the
+  same. `curtain` and `ribbon` have offices, `windows` mostly flats, `grid` offices or a hotel, and the
+  ground floor shops full of goods. Rooms cost no triangles. No pane stands quite like the next, so
+  what they mirror breaks from pane to pane.
+- The glass is `window.dark`. `"parts": {"glass": "window.dark.bronze"}` tints it (`.grey`, `.bronze`,
+  `.blue`, `.green`, or `window.mirror`); a glass of your own keeps the rooms with
+  `{"name": "blue glass", "like": "window.dark", "ior": 2.4}`.
 - `blind` has a point near every front without windows, such as one against a neighbour.
 - `simple` draws it with a fraction of the triangles, for what is far away.
 
 Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
 `lit.cool`, `lit.dim`, `frames`, `shops`, `fascia`, `signs`, `signs.2`, `awnings`, `awnings.2`, `bands`,
-`parapet`, `roof`, `plant` and `tanks`; `material` is that of the walls, the bands and the parapet. A
+`parapet`, `roof`, `plant`, `tanks` and `lit.shops` (shops with light); `material` is that of the walls, the bands and the parapet. A
 building has at most 400 storeys and 60,000 windows. For a building one goes into, use `walls` and
 `rooms`. In the program it is made with `building` (3D > Building > Building) from any closed outline of
 the plan.
@@ -498,14 +506,20 @@ is compiled and a changed number shows at once. What is left out comes from its 
 - `space` `object` moves with the object; `world` runs on from one object to the next.
 - `speed` moves water, rain, neon and screens with the time of the view, of a video and of
   `render3d {"time": 2.5}`. The same moment always gives the same picture.
-- `glow` and `screen` need a base that gives light (`emission`, `emissionStrength`). However bright it is, who
-  looks at it sees its colour and not a white spot, and what it lights gets all of its light. `amount` of
-  `glow` is how deep it pulses: `{"kind": "glow", "amount": 0}` is a steady sign. Lamps do without the layer.
+- `room` is a look through a window into a room that is not modelled: one every `scale` metres of a pane,
+  and one for each window of `buildings`. `emission` and `emissionStrength` are the light in the rooms;
+  without it they are dark and seen by daylight. `color` tints the glass, and with `height` above 0 they
+  are shops full of goods.
+- `glow` and `screen` need a base that gives light (`emission`, `emissionStrength`). However bright a
+  sign, a screen or a room is, who looks at it sees its colour and not a white spot, and what it lights
+  gets all of its light. `amount` of `glow` is how deep it pulses: `{"kind": "glow", "amount": 0}` is a
+  steady sign. Lamps do without the layer.
 - `on: false` hides a layer and keeps its values.
 
 The pictures of `render3d` and of videos, on the processor and on the graphics card, and the interactive 3D
 view take the layers from the same rules, so moss grows in the same places in all of them. The 3D view keeps
-its speed by lighting them more simply: lamps do not shine in puddles, brushed metal bends its reflection
+its speed by lighting them more simply: windows are glass with their light and no room behind it, lamps do not
+shine in puddles, brushed metal bends its reflection
 instead of drawing it out, only the sun and the sky shine through leaves and curtains, drops do not bend what
 is behind a pane, glass has no worn edges, and the endless ground (`settings.groundMaterial`) shows without
 its layers: draw a floor or a site where they matter. All patterns fade to
@@ -522,7 +536,8 @@ The base has five more properties: `sheen` (cloth), `anisotropy` (brushed metal,
 from, as `like` or as they are: `asphalt.wet`, `asphalt.puddles`, `paving.wet`, `floor.oak.worn`,
 `marble.touched`, `steel.brushed`, `steel.rusty`, `paint.car.flakes`, `fabric.linen`, `fabric.velvet`,
 `curtain.sheer`, `glass.misted`, `glass.rain`, `neon.pink`, `neon.blue`, `screen.scrolling`,
-`brick.mossy`, `brick.old.wet`, `concrete.weathered`, `wood.painted.worn`, `snow`, `pool.water`,
+`window.lit`, `window.lit.cool`, `window.lit.dim`, `shop.lit`, `window.dark` (also `.grey`, `.bronze`,
+`.blue`, `.green`), `window.mirror`, `brick.mossy`, `brick.old.wet`, `concrete.weathered`, `wood.painted.worn`, `snow`, `pool.water`,
 `earth.dry`, `pearl`.
 
 ## Pictures and drawings

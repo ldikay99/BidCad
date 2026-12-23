@@ -240,6 +240,8 @@ impl Walk<'_> {
                     fov: fov.clamp(0.01, 3.1),
                     ortho: (ortho * p.k).max(0.0),
                     exposure: exposure.max(0.0),
+                    focus: 0.0,
+                    opening: 0.0,
                 });
                 return;
             }

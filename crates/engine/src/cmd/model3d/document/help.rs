@@ -98,8 +98,9 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "`tiers` for one that steps back: [{\"floors\": 6}, {\"height\": 80, \"inset\": 4, \"front\": \"curtain\"}]. A tier may have its own `outline` instead of an `inset`.",
             "A third number of a point bends the side that follows: [[0, 0], [20, 0, 0.414], [28, 8], ...] is a round corner. Outlines may be concave; windows are fitted to every front, and an inset never crosses itself.",
             "The ground floor has shops with boards in two colours and `awnings` (share of the shops); `ground` same or blind makes others. `bands` is tiers, floors or none. `blind` has a point near every front without windows, such as one against a neighbour: it also makes the building lighter.",
-            "`lit` 0.3 lights three windows in ten, by rooms and with warm, cool and dim lamps; `seed` says which, and changes the colours of the shops. Give every building another seed.",
-            "`parts` recolours wall, glass, lit, lit.cool, lit.dim, frames, shops, fascia, signs, signs.2, awnings, awnings.2, bands, parapet, roof, plant and tanks: {\"wall\": \"brick\", \"bands\": \"concrete\"}.",
+            "`lit` 0.3 lights three windows in ten: whole storeys of offices, single rooms of flats and hotels, most of them dim; `seed` says which, and changes the colours of the shops. Give every building another seed.",
+            "Behind every window, lit or dark, one looks into a room with furniture, lamps, blinds and curtains that moves as one walks past, at no cost in triangles: offices behind curtain and ribbon fronts, flats behind windows, offices or a hotel behind a grid, shops below. {\"parts\": {\"glass\": \"window.dark.bronze\"}} tints the glass (.grey, .bronze, .blue, .green, or window.mirror); a glass of your own keeps the rooms with \"like\": \"window.dark\".",
+            "`parts` recolours wall, glass, lit, lit.cool, lit.dim, frames, shops, fascia, signs, signs.2, awnings, awnings.2, bands, parapet, roof, plant, tanks and lit.shops: {\"wall\": \"brick\", \"bands\": \"concrete\"}.",
             "Far behind, \"simple\": true draws a building with a fraction of the triangles.",
         ],
         "texts" => &[

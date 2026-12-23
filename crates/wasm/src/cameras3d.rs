@@ -329,6 +329,8 @@ impl Host3d {
         let (hover, held) = (self.cams.hover, self.cams.drag.as_ref().map(|d| d.what));
         let lit = |w: What| hover == Some(w) || held == Some(w);
         let near = |v: Vec3| (v - eye).len() < 0.35;
+        let seen = self.view.camera().clone();
+        let ahead = |v: Vec3| seen.pose().parallel || seen.depth(v) > 0.35;
         let mut show = |who: Who, b: &Body, chosen: bool, whole: bool, label: Option<String>| {
             let tone = if chosen {
                 Tone::Hot
@@ -345,7 +347,12 @@ impl Host3d {
                 b.draw(&mut one, tone, matches!(who, Who::Saved(_)) || chosen);
             }
             if chosen {
-                one.lines.push(Line { a: b.eye, b: b.target, tone: Tone::Quiet, width: 1.0 });
+                // From the eye of who looks, or behind it, it would be a bar across the picture.
+                let sight = Line { a: b.eye, b: b.target, tone: Tone::Quiet, width: 1.0 };
+                flat.lines.push(sight);
+                if in3d && ahead(b.eye) {
+                    only.lines.push(sight);
+                }
                 for w in [What::Target(who), What::Lens(who)] {
                     let tone = if lit(w) { Tone::Hover } else { Tone::Hot };
                     one.dots.push(Dot { at: b.handle(w), tone, half: 3.5, handle: true });

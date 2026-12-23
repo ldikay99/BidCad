@@ -42,6 +42,8 @@ export interface TourVideos {
   start(id: number, file: FileSystemFileHandle | null): void;
   pause(id: number): void;
   resume(id: number): void;
+  /** End it with the images it has. */
+  finish(id: number): void;
   cancel(id: number): void;
   remove(id: number): void;
 }
@@ -165,6 +167,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
     start,
     pause: (id) => jobs.get(id)?.pause(),
     resume: (id) => jobs.get(id)?.resume(),
+    finish: (id) => jobs.get(id)?.finish(),
     cancel(id) {
       measures.get(id)?.abort();
       const job = jobs.get(id);

@@ -376,7 +376,7 @@ impl World {
         let up = v3(0.0, 0.0, 1.0);
         // The pattern is fixed to the drawing, not to the scene's centre.
         let uv = [p.x + (self.origin.x % 4096.0) as f32, p.y + (self.origin.y % 4096.0) as f32];
-        Point { p, ng: up, ns: up, uv, tangents: Some((v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))), mat, inst: u32::MAX, edge: NO_EDGE }
+        Point { p, ng: up, ns: up, uv, tangents: Some((v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))), grow: [1.0; 2], mat, inst: u32::MAX, edge: NO_EDGE }
     }
 
     /// The pattern at a point, and the normal tilted by its relief; `size` is the width the
@@ -406,13 +406,13 @@ impl World {
 
     /// The layers of the material laid on the surface. `n` tells apart from `ns` by the relief of the
     /// pattern; `size` is what the viewer cannot tell apart.
-    fn dress(&self, m: &Mat, pt: &Point, seen: &Surface, (ns, n): (V3, V3), size: f32) -> Dressed {
+    fn dress(&self, m: &Mat, pt: &Point, eye: V3, seen: &Surface, (ns, n): (V3, V3), size: f32) -> Dressed {
         let base = m.surf(seen);
         if m.layers.is_empty() {
             return Dressed { surf: base, n, coat_n: n };
         }
         let inst = self.accel.instances.get(pt.inst as usize);
-        let spot = layer::Spot { size, ..self.spot(pt, ns, inst.map(|i| &i.to_world)) };
+        let spot = layer::Spot { size, eye: eye.into(), ..self.spot(pt, ns, inst.map(|i| &i.to_world)) };
         let surf = m.layers.dress(base, &spot);
         let flat = |t: V3| t - ns * t.dot(ns);
         let (tilt, film) = (flat(V3::from(surf.tilt)), flat(V3::from(surf.film_tilt)));
@@ -438,6 +438,8 @@ impl World {
             n: n.into(),
             uv: pt.uv,
             tangents: [tu.into(), tv.into()],
+            grow: pt.grow,
+            eye: [0.0; 3],
             edge: pt.edge,
             ground: pt.p.z - self.floor,
             size: FAR,
@@ -581,7 +583,7 @@ impl World {
             if m.emission.lum() > 2.0 * limits.level {
                 return (V3::splat(GLOW), n, travelled);
             }
-            let dressed = self.dress(m, &pt, &look, (side(pt.ns), n), slant);
+            let dressed = self.dress(m, &pt, d, &look, (side(pt.ns), n), slant);
             let color = V3::from(dressed.surf.color);
             let color = if m.natural { varied(m, &pt, slant, color) } else { color };
             let clear = pt.mat & SEE_THROUGH != 0 && m.transmission > 0.5;
@@ -639,7 +641,7 @@ impl World {
         let size = h.t * pixel;
         let slant = size / ng.dot(d).abs().max(0.02);
         let (look, n) = self.look(m, &pt, ns, size, slant, true);
-        let mut dressed = self.dress(m, &pt, &look, (ns, n), (size * slant).sqrt());
+        let mut dressed = self.dress(m, &pt, d, &look, (ns, n), (size * slant).sqrt());
         let toward = |n: V3| if -n.dot(d) < 0.02 { (n - d * (0.02 + n.dot(d))).unit_or(ng) } else { n };
         (dressed.n, dressed.coat_n) = (toward(dressed.n), toward(dressed.coat_n));
         let color = V3::from(dressed.surf.color);
@@ -746,7 +748,7 @@ impl World {
             let slant = size / ng.dot(d).abs().max(0.02);
             // Seen through matte light, only its average colour matters.
             let (look, tilted) = if matte { (m.average, ns) } else { self.look(m, &pt, ns, size, slant, bounces == 0) };
-            let mut dressed = self.dress(m, &pt, &look, (ns, tilted), if matte { FAR } else { (size * slant).sqrt() });
+            let mut dressed = self.dress(m, &pt, d, &look, (ns, tilted), if matte { FAR } else { (size * slant).sqrt() });
             if !m.emission.is_black() {
                 // The picture on a lamp is for the eye: what it lights gets its mean.
                 let glow = if from.is_none() {

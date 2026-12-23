@@ -20,7 +20,7 @@ import { shapeDetail, shapeName, TILES, tileValue } from "./shapeLabels.ts";
 import { TourVideoCard } from "./TourVideoCard.tsx";
 import type { Tour } from "./tourData.ts";
 import { type VideoFormat, videoFormat } from "./tourFormat.ts";
-import { FPS, type Fps, tourPrefsOf, videoSize } from "./tourPrefs.ts";
+import { FPS, type Fps, SHUTTERS, type Shutter, tourPrefsOf, videoSize } from "./tourPrefs.ts";
 import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos.ts";
 
 /** Samples of each pixel of a realistic image. */
@@ -90,6 +90,12 @@ function Choices({ tour }: { tour: Tour }) {
     card: t("Graphics card"),
     processor: t("Processor"),
   };
+  const shutters: Record<Shutter, string> = {
+    0: t("Off"),
+    0.25: t("A little"),
+    0.5: t("As in films"),
+    1: t("Much"),
+  };
   const sizeLabel = (r: Resolution) => {
     const p = pixels({ shape: s.shape, turned: s.turned, custom, view }, r);
     const values = { w: p.width, h: p.height, n: resolutionValue(r) };
@@ -105,6 +111,7 @@ function Choices({ tour }: { tour: Tour }) {
       quality: s.quality,
       picture: s.picture,
       samples: SAMPLES[s.detail],
+      motionBlur: s.shutter,
       device: s.device,
       ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
     };
@@ -206,6 +213,17 @@ function Choices({ tour }: { tour: Tour }) {
           className="w-full"
         />
       </Field>
+      {s.picture === "view" ? (
+        <Field label={t("Motion blur")}>
+          <Select
+            aria-label={t("Motion blur")}
+            value={String(s.shutter)}
+            onValueChange={(v) => prefs.setState({ shutter: Number(v) as Shutter })}
+            options={SHUTTERS.map((v) => ({ value: String(v), label: shutters[v] }))}
+            className="w-full"
+          />
+        </Field>
+      ) : null}
       <Field label={t("File quality")}>
         <Select
           aria-label={t("File quality")}

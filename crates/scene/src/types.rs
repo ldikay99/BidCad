@@ -161,6 +161,10 @@ pub struct SceneCamera {
     /// Orthographic width in metres, 0 for perspective.
     pub ortho: f64,
     pub exposure: f64,
+    /// Metres from the eye to the plane that is sharp.
+    pub focus: f64,
+    /// Radius of the opening of the lens in metres; 0: all is sharp.
+    pub opening: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

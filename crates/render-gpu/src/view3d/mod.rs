@@ -23,6 +23,7 @@
 //! - Without a GPU, `View3d::draw_2d` (wasm32) paints flat faces back to front with the 2D canvas.
 
 mod camera;
+mod cinema;
 mod detail;
 mod gpu;
 mod light;
@@ -47,7 +48,9 @@ use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d};
 use bidcad_engine::geom::Vec3;
 use bidcad_scene::{Form, MeshPart, Node, Scene, SceneMesh};
 
-pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SPEED, WalkInput};
+pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SPEED, WalkInput, corners};
+pub(crate) use cinema::deep;
+pub use cinema::{Film3d, Lens3d, MOST_SHOTS, Place3d};
 pub use gpu::SHADER as SHADER_3D;
 pub(crate) use gpu::Target;
 pub use lists::FlatFace;
@@ -142,11 +145,13 @@ pub struct Options3d {
     pub grid: bool,
     /// Stops added to the scene's exposure.
     pub exposure: f32,
+    /// Layers and movement of materials that have them; else they are plain ones.
+    pub living: bool,
 }
 
 impl Default for Options3d {
     fn default() -> Self {
-        Options3d { edge_width: 1.2, shadows: true, contact_shading: true, ground: true, grid: true, exposure: 0.0 }
+        Options3d { edge_width: 1.2, shadows: true, contact_shading: true, ground: true, grid: true, exposure: 0.0, living: true }
     }
 }
 
@@ -411,6 +416,8 @@ pub struct View3d {
     pace: Option<f32>,
     /// Made when first needed, and again when the settings or the lamps of the scene change.
     light: OnceCell<light::Light>,
+    /// What the light of a moving sun is made from.
+    skies: light::Skies,
     light_gen: u64,
     /// Shows in place of the model, and which one it is.
     picture: Option<Picture3d>,
@@ -426,6 +433,11 @@ pub struct View3d {
     /// The moment shown, seconds, for materials that move, and whether any does.
     time: f64,
     moving: bool,
+    lens: Option<Lens3d>,
+    film: Option<Film3d>,
+    /// The picture of an image that is drawn now, and whether it is one of light.
+    shot: cinema::Shot,
+    light_out: bool,
     gpu: Option<gpu::Resources>,
     /// Another rounding of depth: the near plane times this, and whether it goes out to what shows.
     #[cfg(test)]
@@ -570,6 +582,7 @@ impl View3d {
             turned: None,
             adapted: 0.0,
             light: OnceCell::new(),
+            skies: light::Skies::default(),
             light_gen: 1,
             large: false,
             unmade: 0,
@@ -578,6 +591,10 @@ impl View3d {
             clock: || 0.0,
             time: 0.0,
             moving: false,
+            lens: None,
+            film: None,
+            shot: cinema::Shot::default(),
+            light_out: false,
             gpu: None,
             #[cfg(test)]
             shake: (1.0, true),
@@ -725,6 +742,7 @@ impl View3d {
         });
         if !same_settings(&self.scene, &scene) || self.scene.lights != scene.lights {
             self.light = OnceCell::new();
+            self.skies = light::Skies::default();
             self.light_gen += 1;
         }
         if !same_look(&self.scene, &scene) {
@@ -1188,11 +1206,14 @@ impl View3d {
         }
         let adapting = self.adapt();
         self.choose_details();
+        self.light_out = self.film.is_some() && target.deep > 0 && self.style.lit() && self.picture.is_none();
+        let light = Target { format: cinema::LIGHT, samples: target.deep, msaa: None, over: None, ..*target };
+        let scene = if self.light_out { light } else { *target };
         let mut res = match self.gpu.take() {
-            Some(r) if r.fits(target) => r,
-            _ => gpu::Resources::new(target),
+            Some(r) if r.fits(&scene) => r,
+            _ => gpu::Resources::new(&scene),
         };
-        let stats = res.draw(target, self);
+        let stats = if self.light_out { self.takes(target, |v| res.draw(&scene, target, v)) } else { res.draw(&scene, target, self) };
         self.gpu = Some(res);
         self.textures.clear();
         self.dirty = false;

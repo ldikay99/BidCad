@@ -30,11 +30,11 @@ fn add_light(c: vec3f, bounced: bool) {
   if (l < FAR && low3(c) >= 0.0) { light += select(c, c * (top / l), l > top); }
 }
 
-struct Place { p: vec3f, ng: vec3f, ns: vec3f, uv: vec2f, tu: vec3f, tv: vec3f, relief: bool, mat: u32, lamp: u32, frame: u32, edge: f32 }
+struct Place { p: vec3f, ng: vec3f, ns: vec3f, uv: vec2f, tu: vec3f, tv: vec3f, grow: vec2f, relief: bool, mat: u32, lamp: u32, frame: u32, edge: f32 }
 
 fn place_on_ground(p: vec3f) -> Place {
   let up = vec3f(0.0, 0.0, 1.0);
-  return Place(p, up, up, p.xy + S.shift.xy, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), true, u32(S.ground.y), NONE, NONE, 1e3);
+  return Place(p, up, up, p.xy + S.shift.xy, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec2f(1.0), true, u32(S.ground.y), NONE, NONE, 1e3);
 }
 fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
   let row = tris[i * 3u];
@@ -60,6 +60,7 @@ fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
     at.relief = len2(du) > 1e-12 && len2(dv) > 1e-12;
     at.tu = unit_or(du, vec3f(0.0));
     at.tv = unit_or(dv, vec3f(0.0));
+    at.grow = vec2f(length(du), length(dv));
   }
   at.mat = row.w;
   at.lamp = s0.w;
@@ -290,7 +291,7 @@ fn sincos_turn(x: f32) -> vec2f {
   return vec2f(sin(a), cos(a));
 }
 /// Where layers are asked for: see `World::spot`.
-fn spot_at(at: Place, n: vec3f, size: f32) -> Spot {
+fn spot_at(at: Place, n: vec3f, eye: vec3f, size: f32) -> Spot {
   var s: Spot;
   s.world = at.p + S.place.xyz;
   s.object = s.world;
@@ -310,6 +311,8 @@ fn spot_at(at: Place, n: vec3f, size: f32) -> Spot {
   s.uv = at.uv;
   s.tu = at.tu;
   s.tv = at.tv;
+  s.grow = at.grow;
+  s.eye = eye;
   s.edge = at.edge;
   s.ground = at.p.z - S.place.w;
   s.size = size;
@@ -329,7 +332,7 @@ fn beat(at: u32, count: u32) -> f32 {
 fn is_sign(at: u32, count: u32) -> bool {
   for (var i = 0u; i < count; i++) {
     let kind = u32(T[at + i * LY_ROWS].w) & 31u;
-    if (kind == 17u || kind == 18u) { return true; }
+    if (kind == 17u || kind == 18u || kind == 20u) { return true; }
   }
   return false;
 }
@@ -499,7 +502,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
         b.coat_roughness = coat_rough;
         b.anisotropy = turn;
         b.glow = glow;
-        b = dress(b, spot_at(at, ns, select(sqrt(size * slant), LY_FAR, matte)), u32(m9.y), count);
+        b = dress(b, spot_at(at, ns, d, select(sqrt(size * slant), LY_FAR, matte)), u32(m9.y), count);
         color = b.color;
         rough = b.roughness;
         metallic = b.metallic;

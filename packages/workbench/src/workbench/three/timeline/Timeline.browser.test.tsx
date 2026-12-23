@@ -99,9 +99,11 @@ describe("the timeline", () => {
     const { button, asked } = await open();
     await userEvent.click(await button(/^You look through the camera/));
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    await waitFor(() => expect(asked().at(-1)).toEqual({ action: "show", look: "free", still }));
+    await waitFor(() => expect(asked().at(-1)).toEqual({ tour: "A1", action: "show", look: "free", still }));
     await userEvent.click(await button(/^You see the camera from outside/));
-    await waitFor(() => expect(asked().at(-1)).toEqual({ action: "show", look: "camera", still }));
+    await waitFor(() =>
+      expect(asked().at(-1)).toEqual({ tour: "A1", action: "show", look: "camera", still }),
+    );
   });
 
   it("opens from the tools of the 3D view, closes, gets small, and is remembered", async () => {
@@ -152,6 +154,8 @@ describe("the timeline", () => {
     say(null);
     expect(within(empty.line).queryByText("Looking for the best shots…")).toBeNull();
     cleanup();
+    // It would come back open, and the button close it.
+    localStorage.removeItem(TIMELINE_STORAGE_KEY);
     const { line, engine } = await open();
     act(() => engine.emitLoading({ stage: "filming", done: 0, total: 0 }));
     expect(await within(line).findByText("Looking for the best shots…")).toBeDefined();

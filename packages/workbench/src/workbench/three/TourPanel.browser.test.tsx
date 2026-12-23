@@ -23,6 +23,7 @@ const videos = vi.hoisted(
     [] as {
       options: VideoOptions;
       cancelled: boolean;
+      stopped: boolean;
       progress: (p: Partial<VideoProgress>) => void;
       finish: (r?: Partial<VideoResult>) => void;
       fail: (message: string) => void;
@@ -64,6 +65,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
     const entry = {
       options,
       cancelled: false,
+      stopped: false,
       progress: report,
       finish: (r: Partial<VideoResult> = {}) => {
         report({ state: "done", done: 300 });
@@ -79,6 +81,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
           bytes: 5,
           elapsedMs: 10,
           device: "Card",
+          spent: { ready: 0, draw: 0, take: 0, wait: 0, all: 0 },
           ...r,
         });
       },
@@ -101,6 +104,10 @@ vi.mock("@bidcad/engine-client", async (original) => ({
       onPreview: () => () => undefined,
       pause: () => report({ state: "paused" }),
       resume: () => report({ state: "rendering" }),
+      finish: () => {
+        entry.stopped = true;
+        entry.finish({ frames: now.done });
+      },
       cancel: () => {
         entry.cancelled = true;
         report({ state: "cancelled" });
@@ -329,11 +336,34 @@ describe("videos of a tour", () => {
       height: 1080,
       fps: 30,
       picture: "view",
+      motionBlur: 0.5,
     });
     act(() => videos[0]?.progress({ state: "rendering", done: 120, remainingMs: 65_000 }));
     await within(dialog).findByText(/Image 120 of 300/);
+    // It waits, and goes on where it was.
+    await userEvent.click(await button("Pause"));
+    await within(dialog).findByText(/Paused at image 120 of 300/);
+    await userEvent.click(await button("Resume"));
+    await within(dialog).findByText(/Image 120 of 300/);
     await userEvent.click(await button("Cancel"));
     await waitFor(() => expect(videos[0]?.cancelled).toBe(true));
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps what is made when it is stopped before its end", async () => {
+    const { dialog } = await open();
+    vi.stubGlobal("showSaveFilePicker", undefined);
+    await userEvent.click(await button("Make a video"));
+    const start = await button("Export the video");
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    await userEvent.click(start);
+    await waitFor(() => expect(videos).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Stop here and keep it" })).toBeNull();
+    act(() => videos[0]?.progress({ state: "rendering", done: 90, remainingMs: 65_000 }));
+    await userEvent.click(await button("Stop here and keep it"));
+    await within(dialog).findByText(/1920 × 1080, 90 images/);
+    expect(videos[0]?.stopped).toBe(true);
+    await button("Download");
     vi.unstubAllGlobals();
   });
 
@@ -352,7 +382,7 @@ describe("videos of a tour", () => {
     expect(videos).toHaveLength(0);
     await userEvent.click(await button("Start"));
     await waitFor(() => expect(videos).toHaveLength(1));
-    expect(videos[0]?.options).toMatchObject({ picture: "realistic", samples: 16 });
+    expect(videos[0]?.options).toMatchObject({ picture: "realistic", samples: 16, motionBlur: 0.5 });
     act(() => videos[0]?.fail("The card was lost."));
     await screen.findByText(/The card was lost/);
     vi.unstubAllGlobals();

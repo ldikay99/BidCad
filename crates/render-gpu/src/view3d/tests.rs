@@ -10,6 +10,7 @@ use super::*;
 use crate::Canvas;
 use crate::overlay::GripState;
 
+mod cinema;
 mod fight;
 mod large;
 mod living;
@@ -251,6 +252,24 @@ fn poses() -> Vec<Pose3d> {
 }
 
 #[test]
+fn points_are_fitted_closer_than_their_box() {
+    // A lot, and a way that leaves its corner upwards.
+    let mut points = corners(v(0.0, 0.0, 0.0), v(30.0, 20.0, 4.0)).to_vec();
+    points.extend((0..=10).map(|i| v(30.0 + f64::from(i) * 3.0, 0.0, 4.0 + f64::from(i) * 2.0)));
+    let mut c = cam(780.0, 290.0, Pose3d::default());
+    let all = c.fitted_to(&points, 0.3, 0.8, 0.5);
+    let whole = c.fitted(v(0.0, 0.0, 0.0), v(60.0, 20.0, 24.0), 0.3, 0.8, 0.5);
+    assert!(all.distance < whole.distance * 0.9, "{} {}", all.distance, whole.distance);
+    c.set_pose(all);
+    for p in &points {
+        let (q, depth) = c.project(*p).unwrap();
+        assert!(depth > 0.0 && (116.0..=664.0).contains(&q[0]) && (43.0..=247.0).contains(&q[1]), "{q:?}");
+    }
+    assert_eq!(c.fitted_to(&[], 0.3, 0.8, 0.5), all);
+    assert_eq!(c.fitted_to(&[v(f64::NAN, 0.0, 0.0)], 0.3, 0.8, 0.5), all);
+}
+
+#[test]
 fn a_pool_shows_its_water_and_a_window_stays_clear() {
     let clear = Material3d { transmission: 0.9, opacity: 1.0, pattern: Pattern3d::None, ..Material3d::default() };
     let water = Material3d { pattern: Pattern3d::Water, ..clear.clone() };
@@ -394,13 +413,22 @@ fn view3d_camera_round_trips_through_a_scene_camera() {
             let c = cam(w, h, p);
             let (transform, fov, ortho) = c.to_scene();
             assert_eq!(ortho > 0.0, p.parallel);
-            let sc = SceneCamera { name: String::new(), handle: Handle(1), transform, fov, ortho, exposure: 1.0 };
+            let sc = SceneCamera { name: String::new(), handle: Handle(1), transform, fov, ortho, exposure: 1.0, focus: 0.0, opening: 0.0 };
             let q = c.from_scene(&sc, p.distance).unwrap();
             assert!(near(q.target, p.target, 1e-6) && (q.distance - p.distance).abs() < 1e-6 && (q.fov - p.fov).abs() < 1e-9, "{p:?} {q:?}");
             assert!((q.azimuth - p.azimuth).abs() < 1e-6 && (q.elevation - p.elevation).abs() < 1e-6, "{p:?} {q:?}");
         }
     }
-    let flat = SceneCamera { name: String::new(), handle: Handle(1), transform: Mat4 { m: [[0.0; 4]; 4] }, fov: 1.0, ortho: 0.0, exposure: 1.0 };
+    let flat = SceneCamera {
+        name: String::new(),
+        handle: Handle(1),
+        transform: Mat4 { m: [[0.0; 4]; 4] },
+        fov: 1.0,
+        ortho: 0.0,
+        exposure: 1.0,
+        focus: 0.0,
+        opening: 0.0,
+    };
     assert_eq!(cam(10.0, 10.0, Pose3d::default()).from_scene(&flat, 1.0), None);
 }
 
@@ -1108,6 +1136,7 @@ impl Picture {
             id,
             format: FORMAT,
             samples: gpu.samples,
+            deep: gpu.samples,
             size,
             view: &self.view,
             msaa: self.msaa.as_ref(),
@@ -1461,6 +1490,17 @@ fn view3d_pictures_of_a_scene() {
             *view.camera_mut() = camera;
             let (px, _) = gpu.shoot(&mut view, 1, w, h);
             keep(&format!("{name}-{time}"), &px, w, h);
+            let mut times: Vec<f64> = (0..40)
+                .map(|_| {
+                    let (t, start) = (gpu.target(w, h), std::time::Instant::now());
+                    view.camera_mut().orbit(1e-5, 0.0, None);
+                    view.draw_to(&t.of(&gpu, 1));
+                    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!("{name}-{time}: {:.2} ms, at best {:.2} ms", times[20], times[0]);
         }
     }
 }

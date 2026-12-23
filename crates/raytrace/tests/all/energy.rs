@@ -60,14 +60,71 @@ fn living_surfaces_return_no_more_light_than_they_get() {
         kinds.push((k.name.to_string(), Material3d { layers: vec![l], ..white.clone() }));
     }
     for (name, m) in kinds {
+        // A room keeps most of what comes in through its window. The least is a flat without curtains: 0.04
+        // from the pane head on, and four fifths of the 0.029 that `rooms_give_back_what_their_colours_say` has.
+        let low = if m.layers.iter().any(|l| l.kind == bidcad_doc::LayerKind3d::Room) { 0.06 } else { 0.3 };
         for flat in [true, false] {
             let l = furnace(m.clone(), flat);
-            assert!(l.iter().all(|x| (0.3..=1.02).contains(x)), "{name}, flat {flat}: {l:?}");
+            assert!(l.iter().all(|x| (low..=1.02).contains(x)), "{name}, flat {flat}: {l:?}");
         }
     }
     // Cloth gives back about what it gets: what the hairs take from the body they send themselves.
     let l = furnace(Material3d { sheen: 1.0, ..white }, false);
     assert!(l.iter().all(|x| *x > 0.95), "{l:?}");
+}
+
+/// What windows of a building give back on the mean, in light that is the same from everywhere: many rooms
+/// of a use, seen from every side.
+fn windows_give_back(used: u32, m: &Material3d) -> f64 {
+    // A bay of each use, and where its glass is.
+    let ([wide, high], [a, b, low, top]) = [
+        ([1.6, 3.9], [0.0, 1.0, 0.2, 1.0]),
+        ([2.7, 3.4], [0.24, 0.76, 0.26, 0.8]),
+        ([3.2, 3.6], [0.08, 0.92, 0.2, 1.0]),
+        ([5.6, 4.5], [0.05, 0.95, 0.1, 0.76]),
+    ][used as usize];
+    let n = 600;
+    (0..n)
+        .map(|k| {
+            let r = |m: f64| (f64::from(k) * m + 0.5).fract();
+            let mut b_ = Build::dark();
+            let m = b_.material(m.clone());
+            let cell = [3.0 * (8.0 * f64::from(k)), 3.0 * f64::from(256 + used + (k as u32 % 64) * 4)];
+            let corner = |x: f64, y: f64| ([(x * wide) as f32, (y * high) as f32, 0.0], [(cell[0] + 3.0 * x) as f32, (cell[1] + 3.0 * y) as f32]);
+            let all = [corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
+            let mesh = bidcad_scene::SceneMesh { positions: all.map(|c| c.0).to_vec().into(), uvs: all.map(|c| c.1).to_vec().into(), ..square(1.0) };
+            let mesh = b_.mesh(mesh, m);
+            b_.place(mesh, shift(0.0, 0.0, 0.0));
+            let (d, turn) = (r(0.618_033_988).sqrt() * 0.99, r(0.414_213_562) * std::f64::consts::TAU);
+            let at = v((a + (b - a) * r(0.754_877_666)) * wide, (low + (top - low) * r(0.569_840_29)) * high, 0.0);
+            let eye = at + v(d * turn.cos(), d * turn.sin(), (1.0 - d * d).sqrt()) * 4.0;
+            let o = Options { environment: Environment::Uniform([1.0; 3]), ..options(spot(eye, at, 0.01), 1, 64) };
+            radiance(b_.scene, o)[1] / f64::from(n)
+        })
+        .sum()
+}
+
+#[test]
+fn rooms_give_back_what_their_colours_say() {
+    let glass = Material3d { color: [1.0; 3], roughness: 0.05, ..Material3d::default() };
+    let with = |tint: f32| {
+        let l = bidcad_doc::Layer3d { amount: Some(1.0), color: Some([tint; 3]), ..bidcad_doc::Layer3d::new(bidcad_doc::LayerKind3d::Room) };
+        Material3d { layers: vec![l], ..glass.clone() }
+    };
+    let mut wrong = Vec::new();
+    for used in 0..4 {
+        let (all, pane) = (windows_give_back(used, &with(1.0)), windows_give_back(used, &with(0.0)));
+        // So much gives a box of the colours of the room back through a hole as large as the glass, after what
+        // the pane takes on the way in and out: `rooms_by_day_give_back_what_their_colours_say` follows it.
+        let due = [0.067, 0.029, 0.055, 0.054][used as usize];
+        let room = all - pane;
+        println!("use {used}: {all:.4}, of it the pane mirrors {pane:.4}, the room {room:.4} of {due:.4}");
+        // Curtains and blinds give more back than a room, up to the half.
+        if !(due * 0.8..due + 0.3).contains(&room) {
+            wrong.push(format!("use {used}: {room:.4} comes back of {due:.4}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

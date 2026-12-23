@@ -1,6 +1,6 @@
 import { Button, cx, Icon, IconButton, Popover } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
-import { useEngineSession } from "../../../engine/index.ts";
+import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { TourVideo } from "../TourVideo.tsx";
 import type { Tour } from "../tourData.ts";
@@ -26,6 +26,8 @@ export function EditBar({
   const prefs = timelinePrefsOf(session);
   const { snap, ripple, show } = useStore(prefs);
   const busy = useStore(control.store, (s) => s.busy);
+  // What it says needs their room, and they do nothing until it is over.
+  const filming = useEngineState((s) => s.loading?.stage === "filming");
   // The words change with the place of the playhead, not with every moment.
   const place = useStore(control.store, () => control.place().kind);
   const words = {
@@ -88,7 +90,7 @@ export function EditBar({
         onClick={() => prefs.setState({ snap: !snap })}
         className={SWITCH}
       />
-      <span className="hidden items-center @min-[34rem]:flex">
+      <span className={cx("hidden items-center", !filming && "@min-[34rem]:flex")}>
         <IconButton icon="zoom-out" label={t("Less detail (-)")} onClick={() => zoom.by(1 / 1.5)} />
         <IconButton icon="zoom-extents" label={t("See it all (F)")} onClick={zoom.fit} />
         <IconButton icon="zoom-in" label={t("More detail (+)")} onClick={() => zoom.by(1.5)} />

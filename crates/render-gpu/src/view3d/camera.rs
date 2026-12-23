@@ -154,7 +154,7 @@ fn wrap(a: f64) -> f64 {
 }
 
 /// The eight corners of a box.
-pub(crate) fn corners(lo: Vec3, hi: Vec3) -> [Vec3; 8] {
+pub fn corners(lo: Vec3, hi: Vec3) -> [Vec3; 8] {
     std::array::from_fn(|i| {
         let pick = |bit: usize, a: f64, b: f64| if i & bit == 0 { a } else { b };
         Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z))
@@ -398,15 +398,21 @@ impl Camera3d {
     /// The pose looking in direction (`azimuth`, `elevation`) that shows the whole box with
     /// `margin` (a share of the canvas, 0..0.9) left free around it.
     pub fn fitted(&self, lo: Vec3, hi: Vec3, margin: f64, azimuth: f64, elevation: f64) -> Pose3d {
-        if !(lo.is_finite() && hi.is_finite()) {
-            return self.pose;
-        }
+        self.fitted_to(&corners(lo, hi), margin, azimuth, elevation)
+    }
+
+    /// The same for some points: closer than their box where they do not fill it.
+    pub fn fitted_to(&self, points: &[Vec3], margin: f64, azimuth: f64, elevation: f64) -> Pose3d {
+        let Some(first) = points.first().filter(|_| points.iter().all(|p| p.is_finite())) else { return self.pose };
         let b = Basis::of(azimuth, elevation);
+        let (lo, hi) = points.iter().fold((*first, *first), |(lo, hi), v| {
+            (Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z)), Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z)))
+        });
         let mid = (lo + hi) * 0.5;
         let free = 1.0 - if margin.is_finite() { margin.clamp(0.0, 0.9) } else { 0.05 };
         let (tx, ty) = self.half_tangents();
         let (tx, ty) = (tx * free, ty * free);
-        let c = corners(lo, hi).map(|p| b.to_camera(p - mid));
+        let c: Vec<Vec3> = points.iter().map(|p| b.to_camera(*p - mid)).collect();
         let most = |f: &dyn Fn(&Vec3) -> f64| c.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
         let (at, distance) = if self.pose.parallel {
             let (x0, x1, y0, y1) = (-most(&|p| -p.x), most(&|p| p.x), -most(&|p| -p.y), most(&|p| p.y));

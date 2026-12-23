@@ -22,6 +22,9 @@ import { MAKE_WITH, type MakeWith } from "./renderPrefs.ts";
 export const TOUR_STORAGE_KEY = "bidcad:tour-video";
 export const FPS = [24, 30, 60] as const;
 export type Fps = (typeof FPS)[number];
+/** Motion blur: none, a little, that of a film camera, much. */
+export const SHUTTERS = [0, 0.25, 0.5, 1] as const;
+export type Shutter = (typeof SHUTTERS)[number];
 /** The largest side browsers encode. */
 export const MAX_VIDEO_SIDE = 8192;
 
@@ -35,6 +38,8 @@ interface Remembered {
   /** Of realistic images. */
   detail: Quality;
   device: MakeWith;
+  /** How much of the time of an image the shutter is open. */
+  shutter: Shutter;
   /** What the last video of the 3D view took here: milliseconds for a million pixels of one image. */
   pace: number | null;
 }
@@ -54,6 +59,7 @@ export const TOUR_DEFAULTS: Remembered = {
   quality: "good",
   detail: "draft",
   device: "auto",
+  shutter: 0.5,
   pace: null,
 };
 
@@ -73,6 +79,7 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("quality", ["small", "good", "best"]);
   pick("detail", ["draft", "good", "best"]);
   pick("device", MAKE_WITH);
+  pick("shutter", SHUTTERS);
   if (typeof data.pace === "number" && data.pace > 0 && Number.isFinite(data.pace)) out.pace = data.pace;
   return out;
 }

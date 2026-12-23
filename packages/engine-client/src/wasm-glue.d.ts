@@ -24,7 +24,7 @@ declare module "#wasm" {
       gpu: string,
     ): Promise<Film>;
     readonly drawnWith: string;
-    place(pose: Float64Array, seconds: number): void;
+    place(pose: Float64Array, until: Float64Array, seconds: number): void;
     draw(): boolean;
     free(): void;
   }

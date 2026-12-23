@@ -33,6 +33,9 @@ fn only_what_a_plain_surface_has_not_is_sent() {
     assert!(living::bytes(&Material3d { coat_roughness: 0.5, ..Material3d::default() }).is_none());
     let all = living::bytes(&with(&[LayerKind3d::Moss; 9])).unwrap();
     assert_eq!(all.len(), 26 * 16);
+    // A room behind a window is for pictures; what else lies on the pane shows.
+    assert!(living::bytes(&with(&[LayerKind3d::Room])).is_none());
+    assert_eq!(living::bytes(&with(&[LayerKind3d::Room, LayerKind3d::Dust])), living::bytes(&with(&[LayerKind3d::Dust])));
     let hostile = Material3d { sheen: f32::NAN, anisotropy: f32::INFINITY, thin: 9.0, iridescence: -3.0, coat_roughness: f32::NAN, ..with(&[]) };
     let sent = living::bytes(&hostile).unwrap();
     assert!(sent.as_chunks::<4>().0.iter().all(|b| (-1.0..=1.0).contains(&f32::from_le_bytes(*b))));

@@ -15,6 +15,8 @@ struct Spot {
     uv: vec2<f32>,
     tu: vec3<f32>,
     tv: vec3<f32>,
+    grow: vec2<f32>,
+    eye: vec3<f32>,
     edge: f32,
     ground: f32,
     size: f32,
@@ -610,6 +612,9 @@ fn ly_lay(l: Layer, b0: Surf, s: Spot) -> Surf {
         case 18u: { // screen
             b.glow *= mix(vec3<f32>(1.0), ly_screen(l, s, z, t, seed), a);
             return b;
+        }
+        case 20u: { // room
+            return ly_room(l, b, s, a, seed);
         }
         case 19u: { // drops
             o = ly_drops(l, s, z, a, seed, t);

@@ -164,6 +164,7 @@ export function layerNames(t: I18n["t"]): Readonly<Record<string, string>> {
     glow: t("Pulsing light"),
     screen: t("Scrolling screen"),
     drops: t("Drops of rain"),
+    room: t("Rooms behind windows"),
   };
 }
 

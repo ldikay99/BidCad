@@ -296,7 +296,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("material.layer.add", "Add Material Layer", run_add)
             .menu(&["3D", "Materials", "Add Layer"])
             .params(concat!(
-                "{name, kind: noise|clouds|cells|scratches|fingerprints|dust|wear|stains|rainStreaks|wet|ripples|moss|snow|weave|brushed|flakes|gradient|glow|screen|drops, ",
+                "{name, kind: noise|clouds|cells|scratches|fingerprints|dust|wear|stains|rainStreaks|wet|ripples|moss|snow|weave|brushed|flakes|gradient|glow|screen|drops|room, ",
                 layer_fields!(),
                 ", at? (place from 0, the lowest; on top when left out)} \u{2192} {material, layer}"
             ))

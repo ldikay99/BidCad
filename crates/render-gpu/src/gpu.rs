@@ -217,6 +217,8 @@ pub struct Gpu {
     pub info: GpuInfo,
     pub faults: Arc<GpuFaults>,
     samples: u32,
+    /// The same of pictures of light; 0 where the device draws none.
+    deep: u32,
     /// For pictures of the whole canvas; none while it is divided.
     whole: Option<Attachments>,
     /// The plan and the 3D view, while the canvas is divided.
@@ -355,6 +357,7 @@ impl Gpu {
 
         let x4 = |f: wgpu::TextureFormat| adapter.get_texture_format_features(f).flags.sample_count_supported(4);
         let samples = if msaa && x4(format) && x4(STENCIL_FORMAT) { 4 } else { 1 };
+        let deep = crate::view3d::deep(&adapter, samples);
         let module = device
             .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("bidcad_canvas"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -471,6 +474,7 @@ impl Gpu {
             info,
             faults,
             samples,
+            deep,
             whole,
             halves: None,
             compose,
@@ -806,6 +810,7 @@ impl Gpu {
             id: self.id,
             format: self.config.format,
             samples: self.samples,
+            deep: self.deep,
             size: with.size,
             view,
             msaa: with.msaa.as_ref(),

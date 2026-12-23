@@ -17,6 +17,7 @@ use bidcad_engine::geom::{Vec2, Vec3};
 use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
+use super::cinema::Cinema;
 use super::lists::{BRIDGE, Casters, Draw, Lists, Sun};
 use super::living;
 use super::pages::{Pages, Place};
@@ -55,6 +56,7 @@ const HAZE: f64 = 320.0;
 const GROUND_DROP: f64 = 0.02;
 
 /// Where a frame goes.
+#[derive(Clone, Copy)]
 pub(crate) struct Target<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
@@ -62,6 +64,8 @@ pub(crate) struct Target<'a> {
     pub id: u64,
     pub format: wgpu::TextureFormat,
     pub samples: u32,
+    /// Samples that a picture of light may have ([`super::cinema`]); 0: the device has none.
+    pub deep: u32,
     pub size: (u32, u32),
     pub view: &'a wgpu::TextureView,
     /// Drawn into and resolved to `view` when multisampling.
@@ -169,6 +173,7 @@ struct Pipes {
     pre: Pipe,
     pre_ground: Pipe,
     ao: Pipe,
+    small: Pipe,
     blur: Pipe,
     mask: Pipe,
     outline: Pipe,
@@ -178,6 +183,9 @@ struct Pipes {
 /// Textures of the target's size.
 struct Sized {
     size: (u32, u32),
+    /// Normals and depths of that size too, where they are wanted, and the group that makes them smaller.
+    whole: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    g_small: Option<wgpu::BindGroup>,
     depth: wgpu::TextureView,
     pre: wgpu::TextureView,
     pre_depth: wgpu::TextureView,
@@ -241,6 +249,7 @@ pub(super) struct Resources {
     /// The picture shown in place of the model, and which one it is.
     picture: Option<(u64, wgpu::BindGroup)>,
     sized: Option<Sized>,
+    cinema: Option<Cinema>,
     meshes: MeshStore<Place>,
     pub(super) pages: Pages,
     /// Small meshes that are there once, close together in pages of their own.
@@ -311,7 +320,7 @@ pub(super) fn ground_bytes(openings: &[Vec<Vec2>], origin: Vec2) -> Vec<u8> {
     out
 }
 
-fn put(out: &mut Vec<u8>, v: &[f32]) {
+pub(super) fn put(out: &mut Vec<u8>, v: &[f32]) {
     v.iter().for_each(|f| out.extend_from_slice(&f.to_le_bytes()));
 }
 
@@ -410,7 +419,7 @@ pub(super) fn edge_bytes(m: &SceneMesh) -> Vec<u8> {
     e
 }
 
-fn texture(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat, samples: u32) -> wgpu::TextureView {
+pub(super) fn texture(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat, samples: u32) -> wgpu::TextureView {
     let read = if samples == 1 { wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::empty() };
     device
         .create_texture(&wgpu::TextureDescriptor {
@@ -471,7 +480,7 @@ fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::
     })
 }
 
-fn color_pass<'e>(
+pub(super) fn color_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     view: Option<(&wgpu::TextureView, Option<&wgpu::TextureView>, wgpu::LoadOp<wgpu::Color>)>,
     depth: Option<(&wgpu::TextureView, f32, bool)>,
@@ -533,6 +542,9 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     let ground_radius = (radius * 4.0).max((pose.distance * 3.0).min(radius * 40.0));
     let (mut near, mut far) = c.clip_range(lo, hi);
     let (hx, hy) = (tx * pose.distance, ty * pose.distance);
+    // Within a pixel, for the pictures that make one image of a video.
+    let [ox, oy] = v.shot.off;
+    let (jx, jy) = (2.0 * ox / f64::from(size.0.max(1)), 2.0 * oy / f64::from(size.1.max(1)));
     let mut out = Vec::with_capacity(FRAME);
     if pose.parallel {
         // Room for the ground, which reaches farther than the scene.
@@ -552,8 +564,8 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
             near *= v.shake.0;
         }
         // Reversed depth without a far plane.
-        put(&mut out, &v4(b.right * (1.0 / tx), 0.0));
-        put(&mut out, &v4(b.up * (1.0 / ty), 0.0));
+        put(&mut out, &v4(b.right * (1.0 / tx) + b.forward * jx, 0.0));
+        put(&mut out, &v4(b.up * (1.0 / ty) + b.forward * jy, 0.0));
         put(&mut out, &[0.0, 0.0, 0.0, near as f32]);
         put(&mut out, &v4(b.forward, 0.0));
     }
@@ -576,7 +588,7 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     });
     put(&mut out, &v4(sun.map_or(Vec3::Z, |s| s.dir), f64::from(u8::from(shadows))));
     put(&mut out, &rgb(direct, if v.options.contact_shading { 1.0 } else { 0.0 }));
-    light.around.iter().for_each(|c| put(&mut out, &rgb(*c, 0.0)));
+    light.around.iter().zip([ox, oy, 0.0, 0.0, 0.0, 0.0]).for_each(|(c, w)| put(&mut out, &rgb(*c, w as f32)));
     put(&mut out, &rgb(light.ground, sun.map_or(0.0, |s| (2.0 * s.radius / f64::from(SUN_SIDE)) as f32)));
     let stops = (set.exposure + f64::from(v.options.exposure)).clamp(-10.0, 10.0);
     let [exposure, rooms, open] = light.exposure(v.adapted);
@@ -600,8 +612,8 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     put(&mut out, &[mid.x as f32, mid.y as f32, -v.origin.x as f32, -v.origin.y as f32]);
     let dpr = c.canvas().dpr as f32;
     let width = if v.options.edge_width.is_finite() { v.options.edge_width.clamp(0.25, 16.0) } else { 1.0 };
-    put(&mut out, &[v.style.code(), width * dpr / 2.0, 0.002, f32::from(u8::from(linear_out))]);
-    put(&mut out, &[v.planes.len().min(8) as f32, 2.0 * dpr, 0.0, 0.0]);
+    put(&mut out, &[v.style.code(), width * dpr / 2.0, 0.002, if v.light_out { 2.0 } else { f32::from(u8::from(linear_out)) }]);
+    put(&mut out, &[v.planes.len().min(8) as f32, 2.0 * dpr, jx as f32, jy as f32]);
     for i in 0..8 {
         let p = v.planes.get(i).map_or([0.0; 4], |(n, d)| v4(*n, d + n.dot(v.origin)));
         put(&mut out, &p);
@@ -777,6 +789,7 @@ impl Resources {
             pre: pipe("vs_mesh", "fs_pre", &mesh, Some(DATA), Some((GreaterEqual, true)), false),
             pre_ground: pipe("vs_ground", "fs_pre", &plate, Some(DATA), Some((GreaterEqual, true)), false),
             ao: pipe("vs_full", "fs_ao", &[], Some(DATA), None, false),
+            small: pipe("vs_full", "fs_small", &[], Some(DATA), None, false),
             blur: pipe("vs_full", "fs_blur", &[], Some(DATA), None, false),
             mask: pipe("vs_mesh", "fs_mask", &mesh, Some(DATA), None, false),
             outline: pipe("vs_full", "fs_outline", &[], out, None, true),
@@ -851,6 +864,7 @@ impl Resources {
             g_plain,
             picture: None,
             sized: None,
+            cinema: None,
             meshes: MeshStore::new(),
             pages: Pages::default(),
             lone: MeshStore::new(),
@@ -872,13 +886,14 @@ impl Resources {
         }
     }
 
-    fn resize(&mut self, t: &Target<'_>) {
-        if self.sized.as_ref().is_some_and(|s| s.size == t.size) {
+    fn resize(&mut self, t: &Target<'_>, whole: bool) {
+        if self.sized.as_ref().is_some_and(|s| s.size == t.size && s.whole.is_some() == whole) {
             return;
         }
         let half = (t.size.0.div_ceil(2), t.size.1.div_ceil(2));
         let data = |size| texture(t.device, size, DATA, 1);
         let (pre, ao_raw, ao, mask) = (data(half), data(half), data(half), data(t.size));
+        let whole = whole.then(|| (data(t.size), texture(t.device, t.size, DEPTH, 1)));
         let group = |a, b| {
             let maps = [&self.sun_map, &self.roof_map];
             images(t.device, &self.l_image, maps, &self.compare, [a, b], &self.linear, &self.sky_view)
@@ -891,6 +906,8 @@ impl Resources {
             g_blur: group(&ao_raw, &pre),
             g_main: group(&ao, &self.white),
             g_outline: group(&mask, &self.white),
+            g_small: whole.as_ref().map(|w| group(&w.0, &self.white)),
+            whole,
             pre,
             ao_raw,
             ao,
@@ -960,15 +977,17 @@ impl Resources {
                     wgpu::BindingResource::Sampler(&self.repeat),
                 ];
                 // The last two are drawn by programs that know no layers.
-                let Some(layers) = living::bytes(m).filter(|_| i < mats.len()) else { return group(t.device, &self.l_material, resources) };
+                let Some(layers) = living::bytes(m).filter(|_| v.options.living && i < mats.len()) else {
+                    return group(t.device, &self.l_material, resources);
+                };
                 let layers = wgpu::util::BufferInitDescriptor { label: Some("view3d_layers"), contents: &layers, usage: wgpu::BufferUsages::UNIFORM };
                 let layers = t.device.create_buffer_init(&layers);
                 let [a, b, c, d] = resources;
                 group(t.device, &self.l_living, [a, b, c, d, layers.as_entire_binding()])
             })
             .collect();
-        self.living = mats.iter().map(|m| living::bytes(m).is_some()).collect();
-        let worn: Vec<bool> = mats.iter().map(living::needs_edges).collect();
+        self.living = mats.iter().map(|m| v.options.living && living::bytes(m).is_some()).collect();
+        let worn: Vec<bool> = mats.iter().map(|m| v.options.living && living::needs_edges(m)).collect();
         if worn != self.worn_of {
             (self.worn, self.worn_of) = (MeshStore::new(), worn);
         }
@@ -1276,9 +1295,22 @@ impl Resources {
         true
     }
 
-    pub fn draw(&mut self, t: &Target<'_>, v: &View3d) -> Stats3d {
+    /// `to`: what the finished picture goes to, where `t` is what the view is drawn as ([`super::cinema`]).
+    pub fn draw(&mut self, t: &Target<'_>, to: &Target<'_>, v: &View3d) -> Stats3d {
         let mut stats = Stats3d::default();
-        self.resize(t);
+        let film = v.light_out;
+        let taken = film || t.deep > 0 && v.style.lit() && v.picture.is_none() && v.lens_pixels(t.size).is_some();
+        let whole = taken && v.wants_depth(t.size);
+        self.resize(t, whole);
+        if !taken {
+            self.cinema = None;
+        } else if self.cinema.as_ref().is_none_or(|c| !c.fits(film)) {
+            self.cinema = Some(Cinema::new(to, film, &self.white, &self.linear));
+        }
+        if let (Some(c), Some(z)) = (&mut self.cinema, &self.sized) {
+            c.resize(to, z.whole.as_ref().map(|w| &w.0));
+            c.write(to, v);
+        }
         self.upload_meshes(t, v, &mut stats);
         if self.nodes_gen != v.nodes_gen || self.spots_old {
             self.write_nodes(t, v);
@@ -1350,9 +1382,10 @@ impl Resources {
         }
         let Some(z) = &self.sized else { return stats };
         let blank = |c: f64| wgpu::LoadOp::Clear(wgpu::Color { r: c, g: c, b: c, a: c });
-        if contact {
+        if contact || whole {
             {
-                let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), Some((&z.pre_depth, 0.0, false)));
+                let (pre, depth) = z.whole.as_ref().map_or((&z.pre, &z.pre_depth), |w| (&w.0, &w.1));
+                let mut pass = color_pass(&mut encoder, Some((pre, None, blank(1.0))), Some((depth, 0.0, false)));
                 pass.set_pipeline(&self.pipes.pre);
                 pass.set_bind_group(0, &self.g_frame, &[]);
                 self.meshes(&mut pass, v, (&v.casters(Casters::InView), BRIDGE), None, &mut stats);
@@ -1362,7 +1395,12 @@ impl Resources {
                     pass.draw(0..self.ground.corners, 0..1);
                 }
             }
-            for (view, group, pipe) in [(&z.ao_raw, &z.g_ao, &self.pipes.ao), (&z.ao, &z.g_blur, &self.pipes.blur)] {
+            if let Some(g) = z.g_small.as_ref().filter(|_| contact) {
+                let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), None);
+                self.full(&mut pass, &self.pipes.small, g);
+            }
+            let shades = [(&z.ao_raw, &z.g_ao, &self.pipes.ao), (&z.ao, &z.g_blur, &self.pipes.blur)];
+            for (view, group, pipe) in shades.into_iter().filter(|_| contact) {
                 let mut pass = color_pass(&mut encoder, Some((view, None, blank(1.0))), None);
                 self.full(&mut pass, pipe, group);
             }
@@ -1370,7 +1408,8 @@ impl Resources {
         {
             // With marks to come the multisampled picture is kept, and resolved after them.
             let resolve = t.msaa.map(|_| t.view).filter(|_| t.over.is_none());
-            let mut pass = color_pass(&mut encoder, Some((t.msaa.unwrap_or(t.view), resolve, blank(0.0))), Some((&z.depth, 0.0, false)));
+            let (color, resolve) = self.cinema.as_ref().and_then(|c| c.picture(to)).unwrap_or((t.msaa.unwrap_or(t.view), resolve));
+            let mut pass = color_pass(&mut encoder, Some((color, resolve, blank(0.0))), Some((&z.depth, 0.0, false)));
             if let Some((_, g)) = &self.picture {
                 self.full(&mut pass, &self.pipes.picture, g);
             } else {
@@ -1379,6 +1418,9 @@ impl Resources {
                     self.model(&mut pass, v, &lists, (lit, filled, ground_on), &mut stats);
                 }
             }
+        }
+        if let Some(c) = &self.cinema {
+            c.develop(&mut encoder, to, v);
         }
         if let Some((g, part)) = t.over {
             g.encode_over(part, &mut encoder, t.view);
@@ -1400,6 +1442,12 @@ impl Resources {
     /// The model, its ground and its lines. `lit`: with the light of the scene; `filled` and `ground`: the ground
     /// hides what is under it, and shows at all.
     fn model(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, lists: &Lists, (lit, filled, ground): (bool, bool, bool), stats: &mut Stats3d) {
+        if lit && v.light_out {
+            // Only depths first: no light is worked out for what is hidden behind something else. Of nothing that
+            // gets no colour after, or a hole would be left.
+            pass.set_pipeline(&self.pipes.hide);
+            self.meshes(pass, v, (&lists.solid, 0), None, stats);
+        }
         pass.set_pipeline(match v.style {
             s if s.bare() => &self.pipes.hide,
             s if s.lit() => &self.pipes.mesh,

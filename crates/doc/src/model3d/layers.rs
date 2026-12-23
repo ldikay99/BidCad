@@ -6,6 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Metres of texture that a layer `room` takes for one window. Whoever makes windows with rooms behind
+/// them gives each bay of a storey a square of this size, whatever the size of the bay. Which square says
+/// what is behind it: upwards the squares count from [`ROOM_CODED`] on, their two lowest bits are the use
+/// (offices, flats, a hotel, shops), the next four the storey, so that all of it is alike, and two more tell
+/// one room from another. To the right the three lowest bits are the bay within its room: 0 alone, 1 and 2
+/// of two, 3 to 5 of three ([`ROOM_BAYS`]); the others also tell rooms apart.
+pub const ROOM: f32 = 3.0;
+pub const ROOM_CODED: i32 = 256;
+pub const ROOM_BAYS: i32 = 8;
 /// Most layers one material may have.
 pub const MAX_LAYERS: usize = 6;
 
@@ -34,6 +43,7 @@ pub enum LayerKind3d {
     Glow,
     Screen,
     Drops,
+    Room,
 }
 
 /// How the colour of a layer meets the one below.
@@ -256,7 +266,7 @@ const fn info(kind: LayerKind3d, name: &'static str, about: &'static str) -> Lay
 const DRIFT: &str = "metres per second along x";
 
 /// Every kind, in the order of [`LayerKind3d`].
-pub static LAYER_KINDS: [LayerInfo; 20] = [
+pub static LAYER_KINDS: [LayerInfo; 21] = [
     LayerInfo {
         color: Some([0.45, 0.42, 0.38]),
         blend: Blend3d::Multiply,
@@ -424,6 +434,18 @@ pub static LAYER_KINDS: [LayerInfo; 20] = [
         height: 0.0025,
         moves: "metres per second at which drops run down",
         ..info(LayerKind3d::Drops, "drops", "drops of water that stick and run: rain on glass")
+    },
+    LayerInfo {
+        scale: ROOM,
+        scales: (0.5, 20.0),
+        amount: 1.0,
+        ..info(
+            LayerKind3d::Room,
+            "room",
+            "a look through a window into a room with walls, lamps, furniture, sometimes people, blinds and curtains, which moves as one \
+             walks past: one every `scale` metres and one for each window of a building. `emission` is the light in the rooms (none: they \
+             are dark, and seen by daylight), `color` tints the glass; with `height` above 0 they are shops full of goods",
+        )
     },
 ];
 

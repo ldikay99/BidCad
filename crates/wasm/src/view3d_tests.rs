@@ -910,6 +910,8 @@ fn a_vertical_picture_is_the_middle_of_the_view() {
         fov,
         ortho,
         exposure: 1.0,
+        focus: 0.0,
+        opening: 0.0,
     };
     let view = 16.0 / 9.0;
     let seen = |shape: Option<f64>| {

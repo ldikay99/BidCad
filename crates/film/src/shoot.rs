@@ -8,13 +8,16 @@ use std::sync::mpsc;
 use bidcad_doc::Drawing;
 use bidcad_doc::color::Color;
 use bidcad_engine::cmd::{Video, VideoDevice, VideoQuality};
-use bidcad_render_gpu::view3d::{Device3d, Look3d, Offscreen, Options3d, Pose3d, Style3d, Textures3d, View3d};
+use bidcad_render_gpu::view3d::{Device3d, Film3d, Lens3d, Look3d, Offscreen, Options3d, Place3d, Pose3d, Style3d, Textures3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
 use bidcad_scene::pattern;
+use bidcad_scene::tour::Pose;
 use bidcad_scene::{BuildOptions, build};
 
 /// Seconds in which the brightness follows most of the way from a room to the outside.
 const ADAPTS: f64 = 0.45;
+/// How much of the time of an image the shutter of a film camera is open.
+const SHUTTER: f64 = 0.5;
 /// Lines are as wide as on a screen this tall.
 const SCREEN: f64 = 1080.0;
 /// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
@@ -33,30 +36,38 @@ pub struct Shooting {
     /// Where the last cut was looked for, seconds of the tour.
     last: f64,
     cuts: Vec<f64>,
+    parts: Parts,
 }
 
-/// What the images have. Each part takes time: a quality is a choice of them and nothing else. New parts
-/// of the videos of the 3D view (glow, the lens, pictures added up) come here.
+/// What the images have. Each part takes time: a quality is a choice of them and nothing else.
 struct Parts {
     shadows: bool,
     /// Darker corners and contacts.
     contact: bool,
     /// The patterns of materials, else their plain colours.
     patterns: bool,
+    /// Layers and movement of living materials.
+    living: bool,
+    /// What is out of focus is blurred, where the camera has an f-number.
+    lens: bool,
+    /// Light around what is brighter than white.
+    glow: bool,
+    /// What the camera passes is blurred along its way.
+    motion: bool,
 }
 
 impl Parts {
     fn of(q: VideoQuality) -> Parts {
-        let all = Parts { shadows: true, contact: true, patterns: true };
+        let all = Parts { shadows: true, contact: true, patterns: true, living: true, lens: true, glow: true, motion: true };
         match q {
-            VideoQuality::Draft => Parts { shadows: false, contact: false, patterns: false },
-            VideoQuality::Fast => Parts { contact: false, ..all },
+            VideoQuality::Draft => Parts { shadows: false, contact: false, patterns: false, living: false, lens: false, glow: false, motion: false },
+            VideoQuality::Fast => Parts { contact: false, glow: false, motion: false, ..all },
             VideoQuality::High | VideoQuality::Realistic => all,
         }
     }
 
     fn options(&self) -> Options3d {
-        Options3d { shadows: self.shadows, contact_shading: self.contact, grid: false, ..Options3d::default() }
+        Options3d { shadows: self.shadows, contact_shading: self.contact, living: self.living, grid: false, ..Options3d::default() }
     }
 }
 
@@ -105,6 +116,19 @@ fn dress(view: &mut View3d, stopped: &(dyn Fn() -> bool + Sync)) {
     });
 }
 
+/// A place of the tour as the view counts it.
+fn place(v: &Video, at: &Pose) -> Place3d {
+    // A picture narrower than the camera sees less across.
+    let shape = f64::from(v.width) / f64::from(v.height);
+    let mut across = (at.fov / 2.0).tan();
+    across *= (shape / SAVED_SHAPE).min(1.0);
+    // The view counts its angle across the larger side, a tour across the width.
+    across /= shape.min(1.0);
+    let fov = 2.0 * across.atan();
+    let pose = Pose3d { target: at.target(), distance: at.distance, azimuth: at.azimuth, elevation: at.elevation, fov, parallel: false };
+    (pose, at.roll)
+}
+
 impl Shooting {
     pub fn new(v: &Video, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Shooting, String> {
         let which = match v.device {
@@ -129,7 +153,7 @@ impl Shooting {
         if stopped() {
             return Err(STOPPED.into());
         }
-        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps() })
+        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps(), parts })
     }
 
     /// What draws, for the person.
@@ -144,22 +168,19 @@ impl Shooting {
     /// Draw the view at a moment of the tour, `seconds` after the last image.
     fn draw(&mut self, v: &Video, time: f64, seconds: f64) -> Result<(), String> {
         let at = v.motion.at(time);
-        // A picture narrower than the camera sees less across.
-        let shape = f64::from(v.width) / f64::from(v.height);
-        let mut across = (at.fov / 2.0).tan();
-        across *= (shape / SAVED_SHAPE).min(1.0);
-        // The view counts its angle across the larger side, a tour across the width.
-        across /= shape.min(1.0);
+        let (pose, roll) = place(v, &at);
         let c = self.view.camera_mut();
-        c.set_pose(Pose3d {
-            target: at.target(),
-            distance: at.distance,
-            azimuth: at.azimuth,
-            elevation: at.elevation,
-            fov: 2.0 * across.atan(),
-            parallel: false,
-        });
-        c.lean(at.roll);
+        c.set_pose(pose);
+        c.lean(roll);
+        let lens = Lens3d { focus: at.sharp(), opening: at.opening() };
+        self.view.set_lens(self.parts.lens.then_some(lens));
+        // Where the camera is when the shutter closes, or when it opened: the blur is the same on both sides. Not
+        // across a cut.
+        let half = SHUTTER / 2.0 / f64::from(v.fps);
+        let same = |a: f64, b: f64| b >= 0.0 && !self.cuts.iter().any(|j| a.min(b) < *j && *j <= a.max(b));
+        let end = [time + half, time - half].into_iter().find(|t| self.parts.motion && same(time, *t));
+        let film = Film3d { shots: vec![((pose, roll), end.map(|t| place(v, &v.motion.at(t))))], glow: self.parts.glow };
+        self.view.set_film((self.parts.motion || self.parts.glow || self.parts.lens).then_some(film));
         let (light, set) = (v.tracks.at(time), &v.doc.scene3d);
         self.view.set_daylight(
             light.sun_altitude.unwrap_or(set.sun_altitude),

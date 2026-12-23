@@ -2,7 +2,14 @@
 // of its own, so the view of the page stays free), or takes the images the page sends, and encodes them.
 import init, { Film } from "#wasm";
 import { EncoderFailed, FileFailed, MAX_WAITING, VideoFile } from "./encode.ts";
-import { FILM_NUMBERS, type FilmScene, type VideoReply, type VideoRequest } from "./messages.ts";
+import {
+  FILM_NUMBERS,
+  type FilmScene,
+  type VideoReply,
+  type VideoRequest,
+  type VideoSpent,
+} from "./messages.ts";
+import { shutterAt } from "./shutter.ts";
 import { FileSink, type FileStream, MemorySink } from "./sink.ts";
 
 interface Scope {
@@ -21,7 +28,10 @@ const MAX_TRIES = 4000;
 let paused: Promise<void> | null = null;
 let resume: () => void = () => undefined;
 let cancelled = false;
+/** The video ends with the images it has. */
+let enough = false;
 let file: VideoFile | null = null;
+const spent: VideoSpent = { ready: 0, draw: 0, take: 0, wait: 0, all: 0 };
 let shown = 0;
 let previews = { size: 0, every: 0 };
 /** Images from the page that wait, and who waits for one. */
@@ -69,10 +79,14 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
     throw new GpuFailed(text(e));
   }
   post({ type: "open", drawn: stage.drawnWith });
+  const start = performance.now();
   for (let i = 0; i < m.frames; i++) {
     await check();
+    if (enough && i > 0) break;
     const pose = poses.subarray(i * FILM_NUMBERS, (i + 1) * FILM_NUMBERS);
-    stage.place(pose, i === 0 ? 0 : 1 / m.fps);
+    const begun = performance.now();
+    const until = shutterAt(poses, i, film.shutter) ?? new Float64Array(0);
+    stage.place(pose, until, i === 0 ? 0 : 1 / m.fps);
     for (let tries = 0; ; tries++) {
       let complete: boolean;
       try {
@@ -85,13 +99,19 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
       await check();
     }
     // Taken from the canvas before anything else runs: a card clears it after.
+    const drawn = performance.now();
     const added = out.add(i, canvas);
+    const taken = performance.now();
     if (previews.size > 0 && (i === 0 || performance.now() - shown >= previews.every))
       await preview(i, canvas);
     await added;
+    spent[i === 0 ? "ready" : "draw"] += drawn - begun;
+    spent.take += taken - drawn;
+    spent.wait += performance.now() - taken;
     await breathe();
   }
   stage.free();
+  spent.all = performance.now() - start;
 }
 
 /** The images the page sends, in their order. */
@@ -100,6 +120,7 @@ async function receive(m: VideoRequest & { type: "open" }, out: VideoFile): Prom
   for (let i = 0; i < m.frames; i++) {
     while (inbox.length === 0) {
       await check();
+      if (enough && i > 0) return;
       await new Promise<void>((resolve) => {
         arrived = resolve;
       });
@@ -154,7 +175,7 @@ async function open(m: VideoRequest & { type: "open" }): Promise<void> {
     if (m.film) await draw(m, m.film, out);
     else await receive(m, out);
     const blob = await out.finish();
-    post({ type: "done", blob, bytes: out.bytes });
+    post({ type: "done", blob, bytes: out.bytes, frames: out.done, spent });
   } catch (e) {
     await out.abort();
     throw e;
@@ -181,6 +202,7 @@ scope.onmessage = (e) => {
     });
   } else {
     if (m.what === "cancel") cancelled = true;
+    if (m.what === "finish") enough = true;
     paused = null;
     resume();
     arrived();

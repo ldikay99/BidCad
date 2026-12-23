@@ -9,7 +9,7 @@ use super::tests::wait;
 
 const SPOTS: usize = 160;
 /// Rows of a place, and of the surface that comes back.
-const ASKED: usize = 9;
+const ASKED: usize = 10;
 const GIVEN: usize = 5;
 
 const HOST: &str = "
@@ -20,8 +20,8 @@ fn layer_row(at: u32, row: u32) -> vec4<f32> { return layers[at + row]; }
 fn sincos_turn(x: f32) -> vec2<f32> { let a = (x - floor(x)) * 6.2831853; return vec2<f32>(sin(a), cos(a)); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
-    if i * 9u >= arrayLength(&asked) { return; }
-    let r = i * 9u;
+    if i * 10u >= arrayLength(&asked) { return; }
+    let r = i * 10u;
     var s: Spot;
     s.world = asked[r].xyz; s.edge = asked[r].w;
     s.object = asked[r + 1u].xyz; s.ground = asked[r + 1u].w;
@@ -32,8 +32,10 @@ fn sincos_turn(x: f32) -> vec2<f32> { let a = (x - floor(x)) * 6.2831853; return
     s.n = asked[r + 5u].xyz;
     let count = u32(asked[r + 5u].w);
     s.uv = asked[r + 6u].xy;
+    s.grow = asked[r + 6u].zw;
     s.tu = asked[r + 7u].xyz;
     s.tv = asked[r + 8u].xyz;
+    s.eye = asked[r + 9u].xyz;
     var b: Surf;
     b.color = vec3<f32>(0.32, 0.21, 0.13);
     b.roughness = 0.7;
@@ -82,7 +84,28 @@ fn materials() -> Vec<(String, Vec<Layer3d>)> {
     }
     let stack = [LayerKind3d::Clouds, LayerKind3d::Wear, LayerKind3d::Moss, LayerKind3d::Wet, LayerKind3d::Dust, LayerKind3d::Drops];
     out.push(("six at once".into(), stack.map(Layer3d::new).to_vec()));
+    for (seed, height) in [(0, None), (1, None), (2, None), (3, None), (4, Some(1.0)), (5, Some(1.0))] {
+        out.push((format!("{WINDOWS}{seed}"), vec![Layer3d { seed, height, color: Some([0.9, 0.8, 0.7]), ..Layer3d::new(LayerKind3d::Room) }]));
+    }
     out
+}
+
+const WINDOWS: &str = "windows of a building ";
+
+/// A place in a window of a building, seen from the street, from beside it and from above.
+fn window(k: usize, s: &Spot) -> Spot {
+    let t = |m: f32| (k as f32 * m).fract();
+    let cell = [(t(0.327) * 256.0).floor(), 256.0 + (t(0.713) * 256.0).floor()];
+    let (across, up) = (t(0.419) * 2.4 - 1.2, t(0.871) * 1.8 - 0.8);
+    let long = (1.0 + across * across + up * up).sqrt();
+    let eye = |i: usize| (s.tangents[0][i] * across + s.tangents[1][i] * up - s.n[i]) / long;
+    Spot {
+        uv: [(cell[0] + 0.05 + 0.9 * t(0.618_034)) * 3.0, (cell[1] + 0.2 + 0.7 * t(0.754_878)) * 3.0],
+        grow: [0.9, 1.2],
+        eye: [eye(0), eye(1), eye(2)],
+        size: [0.0, 0.004, 0.02, 0.3, 1.0][k % 5],
+        ..*s
+    }
 }
 
 /// Floors, walls and slopes of an object that is turned, seen from near and far.
@@ -107,6 +130,8 @@ fn spots() -> Vec<Spot> {
                 n,
                 uv: [x, y],
                 tangents,
+                grow: [1.0; 2],
+                eye: n.map(|v| -v),
                 edge: if k % 5 == 0 { NO_EDGE } else { t(0.41) * 0.05 },
                 ground: world[2],
                 size: [0.0, 0.0005, 0.004, 0.05, FAR][k % 5],
@@ -132,12 +157,13 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
     let (materials, spots) = (materials(), spots());
     let (mut rows, mut asked, mut expected): (Vec<[f32; 4]>, Vec<[f32; 4]>, Vec<_>) = Default::default();
     let v = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
-    for (_, layers) in &materials {
+    for (name, layers) in &materials {
         let l = Layers::new(&Material3d { layers: layers.clone(), ..Material3d::default() });
         let at = rows.len();
         rows.extend(l.iter().flat_map(|l| l.rows()));
         assert_eq!(rows.len(), at + l.len() * ROWS);
-        for s in &spots {
+        for (k, s) in spots.iter().enumerate() {
+            let s = &if name.starts_with(WINDOWS) { window(k, s) } else { *s };
             asked.extend([
                 v(s.world, s.edge),
                 v(s.object, s.ground),
@@ -145,9 +171,10 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
                 v(s.axes[1], s.time),
                 v(s.axes[2], at as f32),
                 v(s.n, l.len() as f32),
-                [s.uv[0], s.uv[1], 0.0, 0.0],
+                [s.uv[0], s.uv[1], s.grow[0], s.grow[1]],
                 v(s.tangents[0], 0.0),
                 v(s.tangents[1], 0.0),
+                v(s.eye, 0.0),
             ]);
             expected.push(values(&l.dress(base(), s)));
         }

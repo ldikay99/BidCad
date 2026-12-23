@@ -36,6 +36,16 @@ pub fn looks() -> Vec<Material3d> {
         (m.name, m.layers) = (name.to_string(), layers);
         m
     };
+    // Glass that mirrors the street, and a room behind it with its light. Higher numbers would burn white
+    // in the dark, and it is the colour of the lamp that is meant.
+    let lit = |name: &str, emission: [f32; 3], strength: f32, goods: Option<f32>| {
+        let change = |m: &mut Material3d| (m.emission, m.emission_strength) = (emission, strength);
+        like(name, "glass.facade", &change, vec![Layer3d { height: goods, ..Layer3d::new(Kind::Room) }])
+    };
+    // The same without light. Glass with a coat against the sun has a tint and mirrors more.
+    let dark = |name: &str, tint: [f32; 3], ior: f32| {
+        like(name, "glass.facade", &|m| m.ior = ior, vec![Layer3d { color: Some(tint), ..Layer3d::new(Kind::Room) }])
+    };
     let as_it_is: &dyn Fn(&mut Material3d) = &|_| {};
     vec![
         like(
@@ -111,6 +121,16 @@ pub fn looks() -> Vec<Material3d> {
             vec![Layer3d { amount: Some(0.25), speed: Some(0.3), ..Layer3d::new(Kind::Glow) }],
         ),
         like("screen.scrolling", "screen", &|m| (m.emission, m.emission_strength) = ([0.75, 0.88, 1.0], 1.2), vec![layer(Kind::Screen, 1.0)]),
+        lit("window.lit", [1.0, 0.88, 0.72], 0.04, None),
+        lit("window.lit.cool", [0.98, 0.98, 1.0], 0.06, None),
+        lit("window.lit.dim", [1.0, 0.84, 0.63], 0.02, None),
+        lit("shop.lit", [1.0, 0.93, 0.83], 0.08, Some(1.0)),
+        dark("window.dark", [1.0, 1.0, 1.0], 1.6),
+        dark("window.dark.grey", [0.6, 0.62, 0.64], 2.1),
+        dark("window.dark.bronze", [0.72, 0.58, 0.45], 2.2),
+        dark("window.dark.blue", [0.5, 0.64, 0.8], 2.3),
+        dark("window.dark.green", [0.55, 0.75, 0.66], 2.1),
+        dark("window.mirror", [0.5, 0.54, 0.58], 3.2),
         like(
             "steel.rusty",
             "aluminium",

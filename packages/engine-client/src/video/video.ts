@@ -15,7 +15,15 @@ import {
   render3d,
 } from "../render3d.ts";
 import { type Container, chooseEncoding, type Encoding, evenSize, type VideoQuality } from "./codecs.ts";
-import { FILM_NUMBERS, type FilmScene, type VideoReply, type VideoRequest } from "./messages.ts";
+import {
+  FILM_NUMBERS,
+  type FilmScene,
+  type VideoParts,
+  type VideoReply,
+  type VideoRequest,
+  type VideoSpent,
+} from "./messages.ts";
+import { lightAt } from "./shutter.ts";
 
 export type VideoPicture = "view" | "realistic";
 export type VideoErrorCode =
@@ -47,6 +55,10 @@ export interface VideoOptions {
   /** Only this kind of file; without it, the best one the browser makes. */
   container?: Container;
   picture?: VideoPicture;
+  /** What a quick video leaves out to be made sooner. */
+  parts?: VideoParts;
+  /** Quick videos: how much of the time of an image the shutter is open; what the camera passes is blurred (default 0.5, as in films; 0: not). */
+  motionBlur?: number;
   /** Where to write it as it is made; memory without it. */
   file?: FileSystemFileHandle | null;
   /** Realistic: per pixel, what makes them, and the card's scene kept for later. */
@@ -96,6 +108,7 @@ export interface VideoResult {
   elapsedMs: number;
   /** What made the images. */
   device: string;
+  spent: VideoSpent;
 }
 
 export interface VideoJob {
@@ -107,6 +120,8 @@ export interface VideoJob {
   onPreview(l: (image: ImageBitmap, index: number) => void): () => void;
   pause(): void;
   resume(): void;
+  /** End it with the images it has: a shorter video. Before the first image there is nothing to keep. */
+  finish(): void;
   cancel(): void;
 }
 
@@ -120,6 +135,8 @@ export interface VideoCost {
   device: string;
 }
 
+/** The shutter of a film camera is open for half of the time of an image. */
+const SHUTTER = 0.5;
 /** Images asked of the card ahead of the one that is due. */
 const AHEAD = 2;
 /** Times of the last images that tell how long the rest takes. */
@@ -129,15 +146,6 @@ const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The sun is taken to be where it was until it has moved this far, radians (a third of a degree). */
 const SUN_STEP = 0.006;
-
-/** Exposure (stops), sun (altitude and azimuth) and whether a shot begins, of image `i`. */
-export function lightAt(poses: Float64Array, i: number) {
-  const [stops = 0, altitude = 0, azimuth = 0, cut = 0] = poses.subarray(
-    i * FILM_NUMBERS + 10,
-    (i + 1) * FILM_NUMBERS,
-  );
-  return { stops, altitude, azimuth, cut: cut > 0.5 };
-}
 
 /**
  * The camera of image `i` in metres, from the numbers of `view3d.film`, for a scene whose exposure is `stops`.
@@ -413,6 +421,8 @@ class Job implements VideoJob {
   #device = "";
   #done = 0;
   #bytes = 0;
+  /** It ends with the images it has. */
+  #enough = false;
   /** How many more images the worker takes, and who waits for that. */
   #room = 0;
   #roomy: () => void = () => undefined;
@@ -480,6 +490,18 @@ class Job implements VideoJob {
     this.#tracer?.pause(false);
     this.#send({ type: "control", what: "resume" });
   }
+  finish(): void {
+    if (this.#state === "paused") this.resume();
+    if (this.#state !== "rendering") return;
+    if (this.#done === 0) {
+      this.cancel();
+      return;
+    }
+    this.#enough = true;
+    this.#set("finishing");
+    this.#send({ type: "control", what: "finish" });
+    this.#roomy();
+  }
   cancel(): void {
     this.#fail(new VideoError("cancelled", "The video was cancelled."));
   }
@@ -520,7 +542,13 @@ class Job implements VideoJob {
       film = {
         scene: scene.bytes,
         poses: p.poses,
-        look: { view: (status.value as View3dStatus).view, layers: p.file.layers, theme: o.theme ?? null },
+        shutter: o.motionBlur ?? SHUTTER,
+        look: {
+          view: (status.value as View3dStatus).view,
+          layers: p.file.layers,
+          theme: o.theme ?? null,
+          ...(o.parts ? { parts: o.parts } : {}),
+        },
         ...(o.wasmUrl === undefined ? {} : { wasmUrl: String(o.wasmUrl) }),
         ...(o.gpu === undefined ? {} : { gpu: o.gpu }),
       };
@@ -572,12 +600,12 @@ class Job implements VideoJob {
           made.push(image);
         }
         const next = await made.shift();
-        while (this.#room <= 0 && !this.#over)
+        while (this.#room <= 0 && !this.#over && !this.#enough)
           await new Promise<void>((resolve) => {
             this.#roomy = resolve;
           });
         if (!next) return;
-        if (this.#over) {
+        if (this.#over || this.#enough) {
           next.close();
           return;
         }
@@ -602,8 +630,7 @@ class Job implements VideoJob {
         // Until it says otherwise it takes two.
         this.#room = AHEAD;
         this.#roomy();
-        // The time to get ready says nothing about the images.
-        this.#times = [{ at: this.#elapsed(), done: 0 }];
+        this.#times = [];
         this.#set("rendering");
         return;
       case "progress": {
@@ -611,7 +638,8 @@ class Job implements VideoJob {
         this.#bytes = m.bytes;
         this.#room = m.room;
         this.#roomy();
-        this.#times.push({ at: this.#elapsed(), done: m.done });
+        // The first image waits for pipelines and textures: its time says nothing about the others.
+        if (m.done > 0) this.#times.push({ at: this.#elapsed(), done: m.done });
         if (this.#times.length > RECENT) this.#times.shift();
         if (m.done >= (this.#prepared?.file.frames ?? 0) && this.#state === "rendering")
           this.#set("finishing");
@@ -633,18 +661,19 @@ class Job implements VideoJob {
         if (!p || !e) return;
         this.#clock(false);
         this.#bytes = m.bytes;
-        this.#done = p.file.frames;
+        this.#done = m.frames;
         this.#resolve({
           blob: m.blob,
           container: e.container,
           codec: e.config.codec,
           ...p.size,
           fps: p.fps,
-          frames: p.file.frames,
-          seconds: p.file.frames / p.fps,
+          frames: m.frames,
+          seconds: m.frames / p.fps,
           bytes: m.bytes,
           elapsedMs: this.#active,
           device: this.#device,
+          spent: m.spent,
         });
         this.#end("done");
       }

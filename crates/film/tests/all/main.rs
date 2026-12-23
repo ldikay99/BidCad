@@ -103,6 +103,11 @@ fn a_fast_video_has_the_images_and_the_length_of_the_tour() {
 }
 
 #[test]
+fn a_video_with_all_the_view_has_the_images_and_the_length_of_the_tour() {
+    made("high");
+}
+
+#[test]
 fn a_video_that_is_stopped_leaves_nothing_and_the_old_file() {
     if !draws() || !encodes() {
         return;

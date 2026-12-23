@@ -16,10 +16,12 @@ use bidcad_doc::{Blend3d, Layer3d, LayerKind3d as Kind, LayerSpace3d, MAX_LAYERS
 
 use crate::pattern::{det, srgb_to_linear};
 
+mod room;
+
 /// The same evaluator for graphics cards. The host gives it
 /// `fn layer_row(at: u32, row: u32) -> vec4<f32>`, with the rows of [`Layer::rows`] one layer after
 /// the other from `at` on, and `fn sincos_turn(x: f32) -> vec2<f32>`.
-pub const WGSL: &str = include_str!("layer.wgsl");
+pub const WGSL: &str = concat!(include_str!("layer.wgsl"), include_str!("layer/room.wgsl"));
 
 /// Rows of four numbers per layer.
 pub const ROWS: usize = 4;
@@ -185,6 +187,10 @@ pub struct Spot {
     /// Metres on the surface, and the unit directions in which they grow.
     pub uv: [f32; 2],
     pub tangents: [[f32; 3]; 2],
+    /// How many metres of the surface one of `uv` is: 1 unless whoever made it had a reason ([`bidcad_doc::ROOM`]).
+    pub grow: [f32; 2],
+    /// The way one looks, a unit direction to the surface.
+    pub eye: [f32; 3],
     /// Metres to the nearest outer edge, [`NO_EDGE`] when there is none.
     pub edge: f32,
     /// Metres above the ground.
@@ -281,6 +287,12 @@ fn rnd(h: &mut u32) -> f32 {
     *h = (*h ^ (*h >> 13)).wrapping_mul(0x5BD1_E995);
     *h ^= *h >> 15;
     (*h >> 8) as f32 * (1.0 / 16_777_216.0)
+}
+
+/// 1 where `x` is less than `a`, 0 where it is more, with an edge `w` wide.
+#[inline]
+fn below(x: f32, a: f32, w: f32) -> f32 {
+    ((a - x) / w + 0.5).clamp(0.0, 1.0)
 }
 
 /// How much of something that repeats `z` times within the footprint is still told apart.
@@ -483,7 +495,7 @@ impl Layers {
 
     /// The light of the material is not the same all over.
     pub fn glows(&self) -> bool {
-        self.0.iter().any(|l| matches!(l.kind, Kind::Glow | Kind::Screen))
+        self.0.iter().any(|l| matches!(l.kind, Kind::Glow | Kind::Screen | Kind::Room))
     }
 
     /// How much of the light of a sign or screen the eye takes in when it looks at it: a bright one
@@ -734,6 +746,10 @@ impl Layer {
                 for (g, e) in b.glow.iter_mut().zip(e) {
                     *g *= mix(1.0, e, a);
                 }
+                return;
+            }
+            Kind::Room => {
+                self.room(b, s, a, seed);
                 return;
             }
             Kind::Drops => {
@@ -1007,6 +1023,8 @@ mod tests {
             n: if wall { [0.0, -1.0, 0.0] } else { [0.0, 0.0, 1.0] },
             uv: [x, y],
             tangents: [[1.0, 0.0, 0.0], if wall { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] }],
+            grow: [1.0; 2],
+            eye: if wall { [0.0, 1.0, 0.0] } else { [0.0, 0.0, -1.0] },
             edge: NO_EDGE,
             ground: if wall { y } else { 0.0 },
             size,
@@ -1028,8 +1046,9 @@ mod tests {
     fn from_far_away_every_kind_is_the_mean_of_what_is_seen_close_by() {
         for i in &LAYER_KINDS {
             for (wall, amount) in [(false, 0.3), (false, 0.9), (true, 0.5)] {
-                // Wear is asked for near its edge only, a gradient at one height only.
-                if matches!(i.kind, Kind::Wear | Kind::Gradient) {
+                // Wear is asked for near its edge only, a gradient at one height only. A room depends on the way
+                // one looks: `rooms_are_as_bright_as_their_lamps` asks for all of them.
+                if matches!(i.kind, Kind::Wear | Kind::Gradient | Kind::Room) {
                     continue;
                 }
                 let l = with(Layer3d { amount: Some(amount), ..Layer3d::new(i.kind) });
@@ -1059,6 +1078,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A place in a window of a building, `k` of many, with the light that comes from it.
+    fn window(l: &Layers, used: i32, k: usize, size: f32, side: f32) -> Surf {
+        let t = |m: f32| (k as f32 * m).fract();
+        // Glass from the breast up, as buildings have it for each use.
+        let [wide, high, glass, low, top] =
+            [[1.6, 3.9, 1.0, 0.2, 1.0], [2.7, 3.4, 0.52, 0.26, 0.8], [3.2, 3.6, 0.84, 0.2, 1.0], [5.6, 4.5, 0.9, 0.1, 0.76]][used as usize];
+        let (across, up) = (side + t(0.419) * 1.6 - 0.8, t(0.871) * 1.4 - 0.5);
+        let long = (1.0 + across * across + up * up).sqrt();
+        let cell = [(t(0.327) * 256.0).floor(), 256.0 + (t(0.713) * 64.0).floor() * 4.0 + used as f32];
+        let at = [cell[0] + 0.5 + glass * (t(0.618_034) - 0.5), cell[1] + low + (top - low) * t(0.754_878)];
+        let s = Spot {
+            uv: at.map(|v| v * bidcad_doc::ROOM),
+            grow: [wide, high].map(|v| v / bidcad_doc::ROOM),
+            eye: [across / long, 1.0 / long, up / long],
+            ..spot(0.0, 1.0, true, size)
+        };
+        l.dress(Surf { glow: [1.0; 3], ..Surf::default() }, &s)
+    }
+
+    #[test]
+    fn rooms_are_as_bright_as_their_lamps() {
+        let l = with(Layer3d::new(Kind::Room));
+        let mut wrong = Vec::new();
+        for used in 0..4 {
+            let n = 40_000;
+            let (mut light, mut day) = ([0.0f64; 3], [0.0f64; 3]);
+            for k in 0..n {
+                let s = window(&l, used, k, 0.01, 0.0);
+                light.iter_mut().zip(s.glow).for_each(|(m, v)| *m += f64::from(v) / n as f64);
+                day.iter_mut().zip(s.color).for_each(|(m, v)| *m += f64::from(v) / n as f64);
+            }
+            let far = f64::from(window(&l, used, 1, FAR, 0.0).color[1]);
+            let shown = light.map(|m| m / f64::from(room::SHOWN));
+            println!("use {used}: light {shown:.3?}, by day {:.4}", day[1]);
+            if shown.iter().any(|m| !(0.88..1.12).contains(m)) || (day[1] - far).abs() > 0.02 {
+                wrong.push(format!("{used}: light {shown:.3?}, by day {day:.3?} and {far:.3} from far away"));
+            }
+            assert_eq!(window(&l, used, 1, FAR, 0.0).glow, [room::SHOWN; 3]);
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn rooms_move_behind_their_windows_and_no_pane_stands_like_the_next() {
+        let l = with(Layer3d::new(Kind::Room));
+        // The same places, seen from one side and from the other.
+        let apart = (0..400).filter(|k| window(&l, 1, *k, 0.01, 0.8).color != window(&l, 1, *k, 0.01, -0.8).color).count();
+        assert!(apart > 300, "{apart}");
+        let tilts: Vec<[f32; 3]> = (0..400).map(|k| window(&l, 0, k, 0.01, 0.0).tilt).collect();
+        assert!(tilts.iter().all(|t| F3::from(*t).len() < 0.04), "a pane hardly leans");
+        assert!(tilts.windows(2).filter(|w| w[0] != w[1]).count() > 390);
+        // A tinted glass tints the room by day and at night, and what is mirrored keeps the colour of its metal.
+        let tinted = with(Layer3d { color: Some([1.0, 0.0, 0.0]), ..Layer3d::new(Kind::Room) });
+        let s = window(&tinted, 0, 7, 0.01, 0.0);
+        assert!(s.color[1] == 0.0 && s.glow[1] == 0.0 && s.color[0] > 0.0 && s.glow[0] > 0.0, "{s:?}");
+        // On a wall of a drawing that nobody made for it, there is one every `scale` metres.
+        let own: Vec<f32> = (0..60).map(|k| l.dress(base(), &spot(k as f32 * 3.0 + 1.5, 1.5, true, 0.01)).color[0]).collect();
+        assert!(own.windows(2).filter(|w| w[0] != w[1]).count() > 50);
     }
 
     #[test]

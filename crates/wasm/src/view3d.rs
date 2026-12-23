@@ -676,6 +676,10 @@ impl Host3d {
         }
         let ms = if self.touring { (now - self.clock).clamp(0.0, 250.0) } else { 0.0 };
         self.step_tour(now, ms);
+        if !self.on_tour() {
+            // The lens is that of the tour's camera.
+            self.view.set_lens(None);
+        }
         self.touring = self.tours.running();
         self.clock = now;
         // Water and signs move on; while a tour plays or stands still, with its time.
@@ -970,7 +974,19 @@ impl Host3d {
                     let (transform, fov, ortho) = camera.to_scene();
                     let (across, up) = camera.half_tangents();
                     // A handle no object has: 0 is never given out.
-                    (bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 }, across / up)
+                    (
+                        bidcad_scene::SceneCamera {
+                            name: String::new(),
+                            handle: Handle(0),
+                            transform,
+                            fov,
+                            ortho,
+                            exposure: 1.0,
+                            focus: 0.0,
+                            opening: 0.0,
+                        },
+                        across / up,
+                    )
                 }
             };
             view = Some(view_numbers(&c, shape));
@@ -1029,6 +1045,7 @@ pub(crate) fn dress(
         ground: o.ground,
         grid: o.grid,
         exposure: o.exposure,
+        living: true,
     });
 }
 
@@ -1059,8 +1076,10 @@ fn view_camera(v: &[f64]) -> Option<(bidcad_scene::SceneCamera, f64)> {
     });
     let near = matrix.iter().all(|x| x.abs() < 1e9) && *last == [0.0, 0.0, 0.0, 1.0];
     let sees = fov > 0.0 && fov < std::f64::consts::PI && (0.0..1e9).contains(&ortho) && shape > 1e-3 && shape < 1e3;
-    (straight && near && sees)
-        .then_some((bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0 }, shape))
+    (straight && near && sees).then_some((
+        bidcad_scene::SceneCamera { name: String::new(), handle: Handle(0), transform, fov, ortho, exposure: 1.0, focus: 0.0, opening: 0.0 },
+        shape,
+    ))
 }
 
 /// Makes a camera see less across for a picture narrower than the view (`shape` and `view`: width over

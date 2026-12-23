@@ -80,3 +80,44 @@ fn film_takes_the_light_and_the_lean_of_each_image() {
     let s = &f.view.scene().settings;
     assert_eq!((s.exposure, s.sun_altitude, s.sun_azimuth, f.view.camera().roll()), (1.5, 0.3, -1.0, 0.2));
 }
+
+#[test]
+fn film_leaves_out_what_is_not_wanted_and_follows_the_shutter() {
+    let mut q = camera([0.0, -5.0, 0.0, 0.0, 0.0, 5.0, 1.0]);
+    // Sharp at 3 metres, with a lens at f/2.
+    (q[8], q[9]) = (3.0, 2.0);
+    let of = |parts: serde_json::Value| {
+        let l = Look { parts: serde_json::from_value(parts).unwrap(), ..look() };
+        let mut f = Filming::new(&scene(), &l, 960, 540).unwrap();
+        f.place(&q, 0.0).unwrap();
+        f
+    };
+    let mut f = of(serde_json::json!({}));
+    let o = f.view.options();
+    assert!(o.shadows && o.contact_shading && o.living && f.view.film().unwrap().glow);
+    assert_eq!((f.view.lens().unwrap().focus, f.view.film().unwrap().shots.len()), (3.0, 1));
+    let mut to = q.clone();
+    to[0] += 0.1;
+    f.sweep(&q, &to).unwrap();
+    let x = f.view.camera().pose().target.x;
+    let shots = f.view.film().unwrap().shots.clone();
+    let (at, until) = (shots[0].0.0.target.x - x, shots[0].1.unwrap().0.target.x - x);
+    assert!(at.abs() < 1e-9 && (until - 0.1).abs() < 1e-9, "{at} {until}");
+    assert!(f.sweep(&q, &q[..3]).is_err());
+
+    let mut f = of(serde_json::json!({ "shadows": false, "contact": false, "living": false, "glow": false, "lens": false, "pictures": 4 }));
+    let o = f.view.options();
+    assert!(!o.shadows && !o.contact_shading && !o.living && !f.view.film().unwrap().glow && f.view.lens().is_none());
+    // Four pictures one after the other, spread evenly round the place of the image.
+    f.sweep(&q, &to).unwrap();
+    let shots = f.view.film().unwrap().shots.clone();
+    let xs: Vec<f64> = shots.iter().flat_map(|s| [s.0.0.target.x - x, s.1.unwrap().0.target.x - x]).collect();
+    let want = [-0.075, -0.05, -0.025, 0.0, 0.025, 0.05, 0.075, 0.1];
+    assert!(xs.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{xs:?}");
+    // An image of nothing but lines has no light to add up.
+    let mut l = look();
+    l.view.style = serde_json::from_value("hiddenLine".into()).unwrap();
+    let mut f = Filming::new(&scene(), &l, 960, 540).unwrap();
+    f.place(&q, 0.0).unwrap();
+    assert!(f.view.film().is_none());
+}

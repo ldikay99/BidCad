@@ -72,7 +72,7 @@ pub fn look_at(name: &str, eye: Vec3, target: Vec3, fov: f64) -> SceneCamera {
     let right = if right == Vec3::ZERO { Vec3::new(1.0, 0.0, 0.0) } else { right };
     let up = back.cross(right);
     let m = [[right.x, up.x, back.x, eye.x], [right.y, up.y, back.y, eye.y], [right.z, up.z, back.z, eye.z], [0.0, 0.0, 0.0, 1.0]];
-    SceneCamera { name: name.into(), handle: Handle(0), transform: Mat4 { m }, fov, ortho: 0.0, exposure: 1.0 }
+    SceneCamera { name: name.into(), handle: Handle(0), transform: Mat4 { m }, fov, ortho: 0.0, exposure: 1.0, focus: 0.0, opening: 0.0 }
 }
 
 /// Finite, and not so far away that f64 metres lose the millimetre.

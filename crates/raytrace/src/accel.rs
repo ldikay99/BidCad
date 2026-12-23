@@ -119,6 +119,8 @@ pub struct Point {
     pub uv: [f32; 2],
     /// Unit directions of growing u and v, when the UVs are usable.
     pub tangents: Option<(V3, V3)>,
+    /// Metres that one of u and of v is.
+    pub grow: [f32; 2],
     /// Material and flags.
     pub mat: u32,
     pub inst: u32,
@@ -401,7 +403,7 @@ impl Accel {
         }
         let ns = if n.is_finite() { inst.to_local.normal(n).unit_or(ng) } else { ng };
         let ns = if ns.dot(ng) < 0.0 { -ns } else { ns };
-        let (mut uv, mut tangents) = ([0.0; 2], None);
+        let (mut uv, mut tangents, mut grow) = ([0.0; 2], None, [1.0; 2]);
         if let [Some(a), Some(b), Some(c)] = [0, 1, 2].map(|k| idx.get(k).and_then(|i| mesh.uvs.get(*i as usize)))
             && [a, b, c].iter().all(|p| p[0].is_finite() && p[1].is_finite())
         {
@@ -412,6 +414,7 @@ impl Accel {
                 let du = (e1 * v2 - e2 * v1) * (1.0 / det);
                 let dv = (e2 * u1 - e1 * u2) * (1.0 / det);
                 if du.len2() > 1e-12 && dv.len2() > 1e-12 {
+                    grow = [du.len2().sqrt(), dv.len2().sqrt()];
                     tangents = Some((du.unit_or(V3::ZERO), dv.unit_or(V3::ZERO)));
                 }
             }
@@ -422,7 +425,7 @@ impl Accel {
             let d = (0..KEPT).map(|e| (c[0][e] * w[0] + c[1][e] * w[1] + c[2][e] * w[2]).abs());
             d.fold(NO_EDGE, f32::min) * k.sqrt()
         });
-        Some(Point { p, ng, ns, uv, tangents, mat: t.mat, inst: id, edge })
+        Some(Point { p, ng, ns, uv, tangents, grow, mat: t.mat, inst: id, edge })
     }
 }
 

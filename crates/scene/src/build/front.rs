@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::hash::BuildHasher as _;
+use std::sync::Arc;
 
 use bidcad_doc::{Bands3d, Building3d, Front3d, Ground3d, Profile3d};
 use bidcad_geom::{Vec2, Vec3};
 use bidcad_mesh::{Cell, Outline, TriMesh, extrude, relief};
 
-use super::body::{Body, Finish, Part, text};
+use super::body::{Body, Finish, Part, Uv, text};
 use super::hash::Fast;
 use super::shape::{Eval, outline};
 use super::{Res, path};
@@ -36,14 +37,15 @@ const PARAPET: u16 = 13;
 const ROOF: u16 = 14;
 const PLANT: u16 = 15;
 const TANKS: u16 = 16;
-const PARTS: [(&str, Finish); 17] = [
+const LIT_SHOPS: u16 = 17;
+const PARTS: [(&str, Finish); 18] = [
     ("wall", Finish::Object),
-    ("glass", Finish::Named("glass.facade")),
+    ("glass", Finish::Named("window.dark")),
     ("lit", Finish::Named("window.lit")),
     ("lit.cool", Finish::Named("window.lit.cool")),
     ("lit.dim", Finish::Named("window.lit.dim")),
     ("frames", Finish::Named("metal.black")),
-    ("shops", Finish::Named("glass.facade")),
+    ("shops", Finish::Named("window.dark")),
     ("fascia", Finish::Named("paint.dark")),
     ("signs", Finish::Named(SIGN[0])),
     ("signs.2", Finish::Named(SIGN[1])),
@@ -54,6 +56,7 @@ const PARTS: [(&str, Finish); 17] = [
     ("roof", Finish::Named("roof.membrane")),
     ("plant", Finish::Named("galvanized")),
     ("tanks", Finish::Named("wood.cedar")),
+    ("lit.shops", Finish::Named("shop.lit")),
 ];
 /// The colours of the shops of a building: two of these, by its seed.
 const SIGN: [&str; 4] = ["sign.red", "sign.blue", "sign.amber", "sign.green"];
@@ -81,6 +84,7 @@ fn parts(b: &Building3d) -> Vec<Part> {
 }
 
 /// A stretch of an outline from corner to corner.
+#[derive(Clone)]
 struct Front {
     points: Vec<Vec2>,
     /// Length from the first point to each.
@@ -100,12 +104,16 @@ impl Front {
         (a.lerp(*b, ((s - from) / (to - from).max(1e-12)).clamp(0.0, 1.0)), (*b - *a).normalized())
     }
 
-    fn distance(&self, p: Vec2) -> f64 {
-        let near = |w: &[Vec2]| match w {
-            [a, b] => p.dist(a.lerp(*b, ((p - *a).dot(*b - *a) / (*b - *a).len2().max(1e-24)).clamp(0.0, 1.0))),
-            _ => f64::INFINITY,
+    /// How far `p` is from it, and the place along it that is nearest.
+    fn nearest(&self, p: Vec2) -> (f64, f64) {
+        let near = |(w, from): (&[Vec2], &f64)| match w {
+            [a, b] => {
+                let t = ((p - *a).dot(*b - *a) / (*b - *a).len2().max(1e-24)).clamp(0.0, 1.0);
+                (p.dist(a.lerp(*b, t)), from + a.dist(*b) * t)
+            }
+            _ => (f64::INFINITY, 0.0),
         };
-        self.points.windows(2).map(near).fold(f64::INFINITY, f64::min)
+        self.points.windows(2).zip(&self.at).map(near).fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a })
     }
 }
 
@@ -238,7 +246,6 @@ fn share(seed: f64, of: [u32; 5]) -> f64 {
 
 /// Storeys in one piece: from `z`, with their heights.
 struct Zone<'a> {
-    tier: u32,
     z: f64,
     /// Height of each, and where its glass starts and ends over its floor.
     storeys: Vec<(f64, f64, f64)>,
@@ -246,37 +253,134 @@ struct Zone<'a> {
     part: u16,
     blind: &'a [Vec2],
     lit: f64,
-    seed: f64,
-    /// Rooms with several windows; a shop has its own light.
-    rooms: bool,
+    rooms: Rooms,
 }
 
-impl Zone<'_> {
-    /// The part of a lit window, or nothing when it is dark. Neighbouring windows often belong to
-    /// one room, some storeys have more light than others, and no two lamps are alike.
-    fn light(&self, storey: u32, loop_: u32, front: u32, bay: u32) -> Option<u16> {
-        if self.lit <= 0.0 {
+/// What rooms are used for, as the layer `room` of the materials takes it ([`bidcad_doc::ROOM`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Offices,
+    Flats,
+    Hotel,
+    Shops,
+}
+
+/// The rooms behind the windows of a tier.
+#[derive(Clone, Copy)]
+struct Rooms {
+    seed: f64,
+    tier: u32,
+    used: Use,
+}
+
+impl Rooms {
+    fn new(b: &Building3d, tier: u32, front: Front3d) -> Rooms {
+        let used = match (front, share(b.seed, [6, 0, 0, 0, 0])) {
+            (Front3d::Curtain | Front3d::Ribbon, _) => Use::Offices,
+            (Front3d::Windows, t) if t < 0.65 => Use::Flats,
+            (Front3d::Grid, t) if t < 0.4 => Use::Offices,
+            _ => Use::Hotel,
+        };
+        Rooms { seed: b.seed, tier, used }
+    }
+
+    fn r(&self, n: u32, storey: u32, front: u32, of: u32) -> f64 {
+        share(self.seed, [self.tier * 16 + n, storey, front, of, 0])
+    }
+
+    /// The room behind a window: its number along the front, how many windows it has and which of them this
+    /// is. Three bays in a row are one room, two or three.
+    fn behind(&self, storey: u32, front: u32, bay: u32) -> (u32, u32, u32) {
+        if self.used == Use::Shops {
+            return (bay, 1, 0);
+        }
+        let bay = bay.saturating_add((self.r(7, storey, front, 0) * 3.0) as u32);
+        let (three, i) = (bay / 3 * 3, bay % 3);
+        let t = self.r(1, storey, front, three) + if self.used == Use::Offices { 0.35 } else { 0.0 };
+        match (t, i) {
+            (1.0.., _) => (three, 3, i),
+            (0.75..1.0, 0 | 1) => (three, 2, i),
+            (0.5..0.75, 1 | 2) => (three + 1, 2, i - 1),
+            _ => (three + i, 1, 0),
+        }
+    }
+
+    /// The part of a window with light behind it, or nothing when it is dark. In offices whole storeys are
+    /// lit and others are left; at home everybody has a lamp of their own.
+    fn light(&self, lit: f64, storey: u32, front: u32, bay: u32) -> Option<u16> {
+        if lit <= 0.0 {
             return None;
         }
-        let r = |n: u32, of: u32| share(self.seed, [self.tier * 8 + n, storey, loop_, front, of]);
-        let mut room = bay;
-        while self.rooms && room > 0 && bay - room < 2 && r(1, room) < 0.45 {
-            room -= 1;
-        }
-        let busy = 0.4 + 1.2 * share(self.seed, [self.tier * 8 + 2, storey, 0, 0, 0]);
-        let part = if self.lit <= 0.5 { self.lit * busy } else { 1.0 - (1.0 - self.lit) * busy };
-        (r(3, room) < part).then(|| {
-            LIT + match r(4, room) {
-                t if t < 0.55 => 0,
-                t if t < 0.78 => 1,
-                _ => 2,
-            }
+        let (room, ..) = self.behind(storey, front, bay);
+        let busy = self.r(2, storey, 0, 0);
+        let part = match self.used {
+            Use::Offices if lit < 1.0 => match busy {
+                t if t < lit * 0.75 => 0.94,
+                t if t < lit * 1.25 => 0.4,
+                _ => 0.05,
+            },
+            _ if lit <= 0.5 => lit * (0.6 + 0.8 * busy),
+            _ => 1.0 - (1.0 - lit) * (0.6 + 0.8 * busy),
+        };
+        (self.r(3, storey, front, room) < part).then(|| match self.used {
+            Use::Shops => LIT_SHOPS,
+            Use::Offices => LIT + 1,
+            _ if self.r(4, storey, front, room) < 0.6 => LIT,
+            _ => LIT + 2,
         })
     }
+
+    /// The square of the texture that tells the layer `room` what is behind a window.
+    fn square(&self, storey: u32, front: u32, bay: u32) -> Vec2 {
+        let (room, n, i) = self.behind(storey, front, bay);
+        let any = |n: u32, front: u32, of: u32, many: f64| (self.r(n, storey, front, of) * many) as i32;
+        let bays = [0, 1, 3].get(n as usize - 1).copied().unwrap_or(0) + i as i32;
+        let up = bidcad_doc::ROOM_CODED + any(5, front, room, 4.0) * 64 + any(6, 0, 0, 16.0) * 4 + self.used as i32;
+        Vec2::new(f64::from(any(8, front, room, 32.0) * bidcad_doc::ROOM_BAYS + bays), f64::from(up))
+    }
+}
+
+/// The windows of the storeys of one outline.
+struct Panes {
+    rooms: Rooms,
+    /// Where the floor of each is, and the next.
+    storeys: Vec<(f64, f64)>,
+    fronts: Vec<(Front, Bays)>,
+}
+
+/// Every window has a room behind it: a square of the texture for each bay of a storey, as the layer
+/// `room` of the materials takes them.
+fn rooms(all: Vec<Panes>) -> Uv {
+    Uv::Map(Arc::new(move |t: &[Vec3; 3], _| {
+        let mid = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+        let mut best: Option<(f64, usize, &Panes, usize, &(Front, Bays), f64)> = None;
+        for p in &all {
+            let i = p.storeys.partition_point(|s| s.1 < mid.z);
+            if p.storeys.get(i).is_none_or(|s| mid.z < s.0) {
+                continue;
+            }
+            for (n, f) in p.fronts.iter().enumerate().filter(|(_, f)| f.1.count > 0) {
+                let (d, s) = f.0.nearest(mid.xy());
+                if best.as_ref().is_none_or(|b| d < b.0) {
+                    best = Some((d, i, p, n, f, s));
+                }
+            }
+        }
+        let Some((_, storey, p, n, (front, bays), s)) = best else { return [Vec2::ZERO; 3] };
+        let bay = (((s - bays.from) / bays.width).max(0.0) as usize).min(bays.count - 1);
+        let from = bays.from + bays.width * bay as f64;
+        let (low, high) = p.storeys.get(storey).copied().unwrap_or((0.0, 1.0));
+        let square = p.rooms.square(storey as u32, n as u32, bay as u32);
+        // Never quite at the edge, where the next square begins.
+        let part = |x: f64, a: f64, long: f64| ((x - a) / long.max(1e-6)).clamp(1e-3, 1.0 - 1e-3);
+        let at = |q: &Vec3| square + Vec2::new(part(front.nearest(q.xy()).1, from, bays.width), part(q.z, low, high - low));
+        [at(&t[0]), at(&t[1]), at(&t[2])].map(|p| p * f64::from(bidcad_doc::ROOM))
+    }))
 }
 
 struct Maker {
     body: Body,
+    panes: Vec<Panes>,
     /// Bars, blocks under cornices, signs, awnings: many small ones in one piece for each part.
     small: BTreeMap<u16, TriMesh>,
     windows: usize,
@@ -312,7 +416,7 @@ impl Maker {
         let nearest: Vec<(usize, usize)> = shut
             .iter()
             .filter_map(|p| {
-                let each = sides.iter().enumerate().flat_map(|(l, s)| s.iter().enumerate().map(move |(i, f)| (l, i, f.distance(*p))));
+                let each = sides.iter().enumerate().flat_map(|(l, s)| s.iter().enumerate().map(move |(i, f)| (l, i, f.nearest(*p).0)));
                 each.min_by(|a, b| a.2.total_cmp(&b.2)).map(|(l, i, _)| (l, i))
             })
             .collect();
@@ -334,6 +438,8 @@ impl Maker {
             cols.push(c);
             all.extend(list);
         }
+        // The fronts of all loops are counted in one row.
+        let first: Vec<u32> = cols.iter().scan(0, |n, c| Some(std::mem::replace(n, *n + c.last().map_or(0, |c| c.front + 1)))).collect();
         let mesh = relief(&loops, &rows, [ROOF, ROOF], |l, side, row| {
             let none = Cell { depth: 0.0, part: WALL };
             let Some((c, kind)) = cols.get(l).and_then(|c| c.get(side)).zip(kinds.get(row)) else { return none };
@@ -342,10 +448,19 @@ impl Maker {
                 Row::Sill(i) if c.door => *i,
                 _ => return none,
             };
-            Cell { depth: zone.layout.depth, part: zone.light(storey, l as u32, c.front, c.bay).unwrap_or(zone.part) }
+            Cell {
+                depth: zone.layout.depth,
+                part: zone.rooms.light(zone.lit, storey, first.get(l).copied().unwrap_or(0) + c.front, c.bay).unwrap_or(zone.part),
+            }
         })
         .map_err(text)?;
         self.body.solids.push(mesh);
+        let mut z = zone.z;
+        let floor = |(height, ..): &(f64, f64, f64)| {
+            z += height;
+            (z - height, z)
+        };
+        self.panes.push(Panes { rooms: zone.rooms, storeys: zone.storeys.iter().map(floor).collect(), fronts: all.clone() });
         Ok(all)
     }
 
@@ -474,7 +589,7 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
         return Err("A storey is at least 1.5 m high and a bay 0.4 m wide.".into());
     }
     let blind: Vec<Vec2> = b.blind.iter().map(|p| *p * k).collect();
-    let mut make = Maker { body: Body { parts: parts(b), ..Body::default() }, small: BTreeMap::new(), windows: 0 };
+    let mut make = Maker { body: Body { parts: parts(b), ..Body::default() }, panes: Vec::new(), small: BTreeMap::new(), windows: 0 };
     let all = outlines(b, k, tol)?;
     let mut z = 0.0;
     for (n, (t, here)) in b.tiers.iter().zip(&all).enumerate() {
@@ -494,7 +609,15 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
     if let Some(o) = all.last().and_then(|o| o.first()).filter(|_| b.plant) {
         plant(&mut make, b, o, z)?;
     }
-    let Maker { mut body, small, .. } = make;
+    let Maker { mut body, small, panes, .. } = make;
+    if !panes.is_empty() {
+        let uv = rooms(panes);
+        for part in (GLASS..FRAMES).chain([SHOPS, LIT_SHOPS]) {
+            if let Some(p) = body.parts.get_mut(usize::from(part)) {
+                p.uv = uv.clone();
+            }
+        }
+    }
     for (part, m) in small {
         body.add(m, part);
     }
@@ -526,7 +649,8 @@ fn shops(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
     // Of its height, from the pavement: a low wall, glass, and a board for the names.
     let (low, top) = (0.45f64.min(ground * 0.2), ground - (ground * 0.24).max(0.5));
     let lit = if b.lit.is_finite() { (b.lit * 2.0).clamp(0.0, 1.0) } else { 0.0 };
-    let zone = Zone { tier: t.n, z, storeys: vec![(ground, low, top)], layout: shop, part: SHOPS, blind: t.blind, lit, seed, rooms: false };
+    let rooms = Rooms { seed, tier: t.n, used: Use::Shops };
+    let zone = Zone { z, storeys: vec![(ground, low, top)], layout: shop, part: SHOPS, blind: t.blind, lit, rooms };
     let high = ground * 0.16;
     let board = z + top + (ground - top - high) * 0.4;
     for (n, (f, bays)) in make.walls(o, &zone)?.into_iter().enumerate().filter(|_| !b.simple) {
@@ -589,7 +713,7 @@ fn tier(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
     let top = z + heights.iter().sum::<f64>();
     let storeys: Vec<(f64, f64, f64)> = heights.iter().map(|h| glass(*h)).collect();
     let lit = if b.lit.is_finite() { b.lit.clamp(0.0, 1.0) } else { 0.0 };
-    let zone = Zone { tier: t.n, z, storeys: storeys.clone(), layout, part: GLASS, blind: t.blind, lit, seed: b.seed, rooms: true };
+    let zone = Zone { z, storeys: storeys.clone(), layout, part: GLASS, blind: t.blind, lit, rooms: Rooms::new(b, t.n, t.front) };
     let sides = make.walls(o, &zone)?;
     for (f, bays) in sides.iter().filter(|(_, b)| b.count > 0) {
         if b.simple {

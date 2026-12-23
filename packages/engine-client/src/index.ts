@@ -169,6 +169,7 @@ export {
 } from "./userFonts.ts";
 // Videos of a tour: a function of their own too, for the same reason.
 export { type Container, chooseEncoding, type Encoding, type VideoQuality } from "./video/codecs.ts";
+export type { VideoParts, VideoSpent } from "./video/messages.ts";
 export {
   measureVideo,
   renderVideo,

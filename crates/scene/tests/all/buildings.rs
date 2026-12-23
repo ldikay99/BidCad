@@ -1,5 +1,7 @@
 //! Buildings by rule: closed walls with their windows, whatever the outline.
 
+use std::collections::BTreeSet;
+
 use bidcad_doc::{Bands3d, Building3d, Front3d, Ground3d, Model3d, Profile3d, Shape3d, Tier3d};
 use bidcad_geom::{PolyVertex, Vec2};
 use bidcad_mesh::TriMesh;
@@ -79,15 +81,15 @@ fn windows_follow_the_bays_and_the_seed_lights_them() {
     let half = Building3d { lit: 0.5, ..b.clone() };
     let lit = count(&half, "lit");
     assert_eq!(lit + count(&half, "glass"), all);
-    assert!((all / 3..all * 2 / 3).contains(&lit), "{lit} of {all}");
+    assert!((all / 4..all * 3 / 4).contains(&lit), "{lit} of {all}");
     assert_eq!(count(&Building3d { lit: 1.0, ..b.clone() }, "glass"), 0);
     // The same seed lights the same windows, another one others.
     assert_eq!(mesh(&half), mesh(&half));
     assert_ne!(mesh(&half), mesh(&Building3d { seed: 2.0, ..half.clone() }));
-    // Warm, cool and dim ones.
+    // Lamps at home, warm and dim.
     let s = scene(&half);
     let kinds: Vec<&str> = s.meshes[0].parts.iter().map(|p| p.name.as_str()).filter(|n| n.starts_with("lit")).collect();
-    assert_eq!(kinds, ["lit", "lit.cool", "lit.dim"]);
+    assert_eq!(kinds, ["lit", "lit.dim"]);
     // A front against a neighbour has none.
     let blind = Building3d { blind: vec![Vec2::new(12.0, 16.0)], ..b.clone() };
     assert!((count(&blind, "glass") as f64) < all as f64 * 0.8);
@@ -95,6 +97,50 @@ fn windows_follow_the_bays_and_the_seed_lights_them() {
     let area = |b: &Building3d| mesh(b).unwrap().only_part(1).area();
     let n = count(&own, "glass") / 2;
     assert!((area(&own) - n as f64 * 4.4).abs() < 1e-6, "{} for {n}", area(&own));
+}
+
+#[test]
+fn every_window_says_which_room_is_behind_it() {
+    let room = f64::from(bidcad_doc::ROOM);
+    for (front, simple) in [(Front3d::Windows, false), (Front3d::Curtain, false), (Front3d::Grid, true)] {
+        let bent = Profile3d { outer: outline(&BENT), holes: Vec::new() };
+        let b = Building3d { profile: bent, front, simple, lit: 0.4, ground: Ground3d::Shops, ..bare(&BLOCK, 5) };
+        let s = scene(&b);
+        let m = &s.meshes[s.nodes[0].mesh as usize];
+        let (mut squares, mut uses, mut bays) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let panes = |n: &str| n.starts_with("lit") || n == "glass" || n == "shops";
+        for p in m.parts.iter().filter(|p| panes(&p.name)) {
+            let shop = p.name.ends_with("shops");
+            for t in m.indices[p.start as usize..(p.start + p.count) as usize].chunks(3) {
+                let uv = |i: &u32| m.uvs[*i as usize].map(|v| f64::from(v) / room);
+                let of = uv(&t[0]).map(f64::floor);
+                let [x, y] = of.map(|v| v as i32);
+                let coded = (0..256).contains(&x) && (bidcad_doc::ROOM_CODED..bidcad_doc::ROOM_CODED + 256).contains(&y);
+                assert!(coded, "{x}, {y}");
+                assert_eq!(y & 3 == 3, shop, "shops are on the ground floor: {x}, {y} of {}", p.name);
+                for i in t {
+                    assert_eq!(uv(i).map(f64::floor), of, "a window lies in one square");
+                    // As high in the square as over the floor of the storey.
+                    let (z, up) = (f64::from(m.positions[*i as usize][2]), uv(i)[1] - of[1]);
+                    let high = if shop { b.ground_height } else { b.floor_height };
+                    let over = if shop { z } else { (z - b.ground_height) % high };
+                    let off = (over / high - up).abs();
+                    assert!(off < 2e-3 || off > 0.998, "{front:?}: {z} is {up} up in its square of {high}");
+                }
+                squares.insert((x, y));
+                if !shop {
+                    uses.insert(y & 3);
+                    bays.insert(x & 7);
+                }
+            }
+        }
+        assert_eq!(uses.len(), 1, "{front:?}: a tier has one use, not {uses:?}");
+        // Rooms with one window and with two; offices have some with three.
+        let most = if front == Front3d::Curtain { 6 } else { 3 };
+        assert!(squares.len() > 50 && bays == (0..most).collect(), "{front:?}: {} rooms and {bays:?}", squares.len());
+        // Windows of one room are lit together, so a room has one kind of glass.
+        assert!(s.materials.iter().filter(|m| !m.layers.is_empty()).count() >= 3);
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Living materials in the 3D view (living.wgsl): what the card needs of them besides what every
 //! material has. A material without layers has none of this and costs nothing.
 
-use bidcad_engine::doc::{COAT_ROUGHNESS, MAX_LAYERS, Material3d};
+use bidcad_engine::doc::{COAT_ROUGHNESS, LayerKind3d, MAX_LAYERS, Material3d};
 use bidcad_scene::SceneMesh;
 use bidcad_scene::edges;
 use bidcad_scene::layer::{Layers, ROWS};
@@ -9,6 +9,16 @@ use bidcad_scene::layer::{Layers, ROWS};
 /// The whole program of the view: one module for all of it.
 pub(super) fn shader() -> String {
     [include_str!("view3d.wgsl"), bidcad_scene::layer::WGSL, include_str!("living.wgsl")].concat()
+}
+
+/// The layers that this view draws. Rooms behind windows are for finished pictures: a window is on the
+/// screen by the thousand, and a room behind each would hold the view up. Here it is glass with its light.
+fn layers(m: &Material3d) -> Layers {
+    if m.layers.iter().any(|l| l.kind == LayerKind3d::Room) {
+        let layers = m.layers.iter().filter(|l| l.kind != LayerKind3d::Room).cloned().collect();
+        return Layers::new(&Material3d { layers, ..m.clone() });
+    }
+    Layers::new(m)
 }
 
 /// Bytes of a corner that knows its edges: those of every corner, and the distances.
@@ -21,7 +31,7 @@ pub(super) fn bytes(m: &Material3d) -> Option<Vec<u8>> {
     let k = |x: f32, lo: f32| if x.is_finite() { x.clamp(lo, 1.0) } else { 0.0 };
     let (sheen, anisotropy, thin, iridescence) = (k(m.sheen, 0.0), k(m.anisotropy, -1.0), k(m.thin, 0.0), k(m.iridescence, 0.0));
     let coat = if m.coat_roughness.is_finite() { m.coat_roughness.clamp(0.0, 1.0) } else { COAT_ROUGHNESS };
-    let layers = Layers::new(m);
+    let layers = layers(m);
     let varnished = m.clearcoat > 0.0 && coat != COAT_ROUGHNESS;
     if layers.is_empty() && !varnished && [sheen, anisotropy, thin, iridescence] == [0.0; 4] {
         return None;
@@ -34,12 +44,12 @@ pub(super) fn bytes(m: &Material3d) -> Option<Vec<u8>> {
 
 /// It is drawn along the outer edges of what has it.
 pub(super) fn needs_edges(m: &Material3d) -> bool {
-    Layers::new(m).need_edges()
+    layers(m).need_edges()
 }
 
 /// The picture changes from one moment to the next.
 pub(super) fn moves(m: &Material3d) -> bool {
-    Layers::new(m).moving()
+    layers(m).moving()
 }
 
 /// Under what the worn edges of a mesh are known: they depend on which of its parts wear.

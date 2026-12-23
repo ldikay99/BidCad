@@ -599,6 +599,35 @@ long as for the single view: seconds, spread over slices (see above).
 Side by side and with nothing happening, nothing is drawn: 0 frames in 3 s after entering, after an orbit, after
 the wheel in either half and with the pointer resting over either (a small drawing of four walls).
 
+### Videos of the 3D view (December 2026)
+
+Two films of the furnished house at 1920 x 1080 and 30 images a second, made in the browser of this machine
+(WebGPU on a card with 2 GB, headless Chrome, whose H.264 encoder runs on the processor), while other builds
+kept the 8 cores busy (load 15 to 20). Each row is one run: runs of the same film differ by about a third with
+what else the machine does, so only the large steps mean something.
+
+| | Images | Before (ms per image) | After (ms per image) |
+|---|---|---|---|
+| Film of the whole house, the sun stands still | 1065 | 78 | 50 |
+| Flight through the house in 15 s, the sun moves | 450 | 89 | 52 |
+
+All of it is counted, also the first image, which waits for pipelines, meshes and textures: 5 to 7 s of the time,
+the same for a short video and a long one. After it an image of the flight takes 23 ms and one of the house 39 ms.
+`VideoResult.spent` tells for every video where its time went.
+
+- **The sky of a moving sun** cost most: 35 ms of processor time in every image of the flight. The colours of the
+  sky are now worked out for every half degree of the sun's height and mixed between (`light::Skies`); the sun
+  itself stays exact. Handing the 450 images to the card fell from 15.6 s to 1.3 s.
+- **Depth first**: what is hidden behind something else is not shaded any more (`view3d/gpu.rs`).
+- Images are drawn while up to four before them are still encoded, so drawing and encoding overlap already.
+  Shadow maps and the map of roofs are drawn again only when their sun or their area changes.
+- Reading the pictures back and giving them to two encoders that take turns was tried apart: 12.6 instead of 19.4 ms
+  per image of encoding alone. It is not in use; it would double the memory for waiting images.
+
+Shadows, contact shading, glow, depth of field, motion blur and living materials can each be left out
+(`VideoOptions.parts`, `motionBlur`). In these runs that made no difference larger than that between two runs:
+the encoder and the first image take most of the time. It counts on slower cards.
+
 ### Plans with very many lines (December 2026)
 
 Four drawings, in Chrome with the release engine (`e2e/perf/plan.perf.ts`: open, pan, zoom from far to near and
