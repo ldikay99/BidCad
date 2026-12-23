@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use bidcad_geom::Vec3;
 use bidcad_scene::edges::{self, Corner, KEPT};
 use bidcad_scene::layer::NO_EDGE;
-use bidcad_scene::{Scene, SceneMesh};
+use bidcad_scene::{Scene, SceneMesh, Shared};
 
 use crate::Error;
 use crate::bvh::{Aabb, Bvh, GAP, Stack};
@@ -79,11 +79,11 @@ struct Blas {
 #[derive(Default)]
 struct Looks {
     /// The corners of its triangles.
-    indices: Vec<u32>,
+    indices: Shared<u32>,
     /// Their directions, see [`packed`].
     normals: Vec<u32>,
     /// Their places in the pattern; none when all its materials are plain.
-    uvs: Vec<[f32; 2]>,
+    uvs: Shared<[f32; 2]>,
     /// How far each triangle is from the outer edges; none when nothing is worn there.
     edges: Vec<[Corner; 3]>,
 }
@@ -294,7 +294,7 @@ impl Accel {
                 let w = words::<{ KEPT * 3 }, { KEPT * 12 }>(b).map(f32::from_bits);
                 std::array::from_fn(|c| std::array::from_fn(|e| w[c * KEPT + e]))
             })?;
-            a.looks.push(Looks { indices, normals, uvs, edges });
+            a.looks.push(Looks { indices: indices.into(), normals, uvs: uvs.into(), edges });
         }
         let point = |w: &[f32]| v3(w[0], w[1], w[2]);
         for _ in 0..r.count()? {
@@ -481,7 +481,7 @@ impl Looks {
         Looks {
             indices: mesh.indices.clone(),
             normals: mesh.normals.iter().map(|n| packed(V3::from(*n))).collect(),
-            uvs: if plain { Vec::new() } else { mesh.uvs.clone() },
+            uvs: if plain { Shared::default() } else { mesh.uvs.clone() },
             edges: edges::distances(mesh, |m| mats.get(m as usize).or(mats.first()).is_some_and(|m| m.layers.need_edges())),
         }
     }

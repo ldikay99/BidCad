@@ -95,9 +95,9 @@ fn broken_triangles_are_skipped() {
     }
     b.scene.nodes.push(bidcad_scene::Node { mesh: 12345, ..b.scene.nodes[0].clone() });
     // Attributes shorter than the points.
-    let short = b.mesh(SceneMesh { normals: vec![], uvs: vec![[0.0; 2]], ..square(0.5) }, m);
+    let short = b.mesh(SceneMesh { normals: vec![].into(), uvs: vec![[0.0; 2]].into(), ..square(0.5) }, m);
     b.place(short, shift(0.0, 0.0, 0.5));
-    let bare = b.mesh(SceneMesh { positions: vec![], ..square(0.5) }, m);
+    let bare = b.mesh(SceneMesh { positions: vec![].into(), ..square(0.5) }, m);
     b.place(bare, shift(0.0, 0.0, 0.5));
     let r = render(Arc::new(b.scene.clone()), tiny(), &|_| true).unwrap();
     assert!(r.rgba.chunks(4).any(|p| p[0] > p[2]), "the good triangles are there: {:?}", &r.rgba[..64]);

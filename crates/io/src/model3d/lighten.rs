@@ -3,10 +3,11 @@
 //! is the same with a fraction of the triangles.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bidcad_doc::Category3d;
 use bidcad_geom::Vec3;
-use bidcad_scene::{MeshPart, Scene, SceneMesh};
+use bidcad_scene::{Form, MeshPart, Scene, SceneMesh};
 
 use super::simplify::{Budget, Fast, Surface, simplify};
 use super::{columns, mesh_parts, unit, vec3};
@@ -44,14 +45,39 @@ pub(super) fn meshes(scene: &Scene) -> Vec<SceneMesh> {
             *u = Some(u.map_or((n.category, scale), |(c, s)| (c, s.max(scale))));
         }
     }
-    let jobs: Vec<_> = scene.meshes.iter().zip(uses).collect();
-    crate::parallel::map(&jobs, |(mesh, usage)| {
-        let Some((category, scale)) = usage.filter(|(_, s)| s.is_finite() && *s > 0.0) else { return SceneMesh::default() };
-        let mut b = budget(category, mesh.indices.len() / 3);
+    // A shape in several materials is looked at once, for the largest it is placed.
+    let mut known: HashMap<(Form, u8), usize> = HashMap::new();
+    let mut jobs: Vec<(&SceneMesh, Category3d, f64)> = Vec::new();
+    let of: Vec<Option<usize>> = scene
+        .meshes
+        .iter()
+        .zip(uses)
+        .map(|(mesh, usage)| {
+            let (category, scale) = usage.filter(|(_, s)| s.is_finite() && *s > 0.0)?;
+            let job = *known.entry((mesh.form(), category as u8)).or_insert(jobs.len());
+            match jobs.get_mut(job) {
+                Some(j) => j.2 = j.2.max(scale),
+                None => jobs.push((mesh, category, scale)),
+            }
+            Some(job)
+        })
+        .collect();
+    let made = crate::parallel::map(&jobs, |(mesh, category, scale)| {
+        let mut b = budget(*category, mesh.indices.len() / 3);
         b.error /= scale;
         b.loose /= scale;
-        lighter(mesh, &b).unwrap_or_else(|| mesh.as_ref().clone())
-    })
+        lighter(mesh, &b)
+    });
+    let dressed = |(mesh, job): (&Arc<SceneMesh>, Option<usize>)| {
+        let Some(job) = job else { return SceneMesh::default() };
+        let Some(mut m) = made.get(job).cloned().flatten() else { return mesh.as_ref().clone() };
+        // It has the parts of the mesh that have triangles.
+        for (p, (name, material, _)) in m.parts.iter_mut().zip(mesh_parts(mesh)) {
+            (p.name, p.material) = (name, material.unwrap_or(u32::MAX));
+        }
+        m
+    };
+    scene.meshes.iter().zip(of).map(dressed).collect()
 }
 
 /// `None` when the mesh is small already, damaged, or no lighter in the end.

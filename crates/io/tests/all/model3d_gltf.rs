@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::FRAC_1_SQRT_2;
+use std::sync::Arc;
 
 use bidcad_doc::{Category3d, LightKind, Model3d, Shape3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_io::MeshDetail;
 use bidcad_io::model3d::{BakedTextures, GlbOptions, Image, ImportOptions, UpAxis, read_3d, read_gltf, write_glb, write_glb_with};
-use bidcad_scene::Scene;
+use bidcad_scene::{Node, Scene, SceneMesh};
 use serde_json::{Value, json};
 
 use crate::model3d_scene::{at, boxed, check_people, people, scene, textures};
@@ -393,6 +394,30 @@ fn mirrored_people_stand_right_in_a_glb() {
     let s = people();
     let o = GlbOptions { name: "People", textures: None, info: None, sun: false, ground: false };
     check_people(&write_glb_with(&s, &o, MeshDetail::Full).unwrap(), &s);
+}
+
+/// A shape in other materials names the same triangles, unless only one of them needs texture coordinates.
+#[test]
+fn a_shape_in_several_materials_is_in_a_glb_once() {
+    let mut s = scene();
+    s.lights.clear();
+    s.cameras.clear();
+    let mut dressed = |mesh: &SceneMesh, materials: [u32; 2]| {
+        let mut m = mesh.clone();
+        m.parts.iter_mut().zip(materials).for_each(|(p, to)| p.material = to);
+        s.meshes.push(Arc::new(m));
+        s.meshes.len() as u32 - 1
+    };
+    let stool = boxed(0.5, 0.5, 0.5, &[2, 3]);
+    let meshes = [[2, 3], [1, 2], [0, 3]].map(|m| dressed(&stool, m));
+    let node = s.nodes[0].clone();
+    s.nodes = meshes.map(|mesh| Node { mesh, transform: at(f64::from(mesh), 0.0, 0.0), ..node.clone() }).to_vec();
+    let (doc, _) = strict(&write_glb(&s, &GlbOptions { name: "House", textures: Some(&textures), ..GlbOptions::default() }).unwrap());
+    let parts: Vec<&Value> = list(&doc, "meshes").iter().flat_map(|m| list(m, "primitives")).collect();
+    let points = |i: usize| u(&parts[i]["attributes"]["POSITION"]);
+    assert_eq!((parts.len(), parts.iter().map(|p| u(&p["material"])).collect::<Vec<_>>()), (6, vec![2, 3, 1, 2, 0, 3]));
+    assert_eq!([points(0), points(1), points(1)], [points(2), points(3), points(5)]);
+    assert!(points(4) != points(0) && parts[4]["attributes"].get("TEXCOORD_0").is_some());
 }
 
 /// Sheared, mirrored, flattened and damaged placements stay valid files with the same surface.

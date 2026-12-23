@@ -330,8 +330,8 @@ fn plain_plant(mesh: &SceneMesh) -> SceneMesh {
         let r = 0.025 * tall;
         turned(&[(lo.z, 0.0, 0.0), (lo.z, r, r), (foot + 0.1 * tall, r, r), (foot + 0.1 * tall, 0.0, 0.0)], 8);
     }
-    out.normals = vec![[0.0, 0.0, 1.0]; out.positions.len()];
-    out.uvs = vec![[0.0, 0.0]; out.positions.len()];
+    out.normals = vec![[0.0, 0.0, 1.0]; out.positions.len()].into();
+    out.uvs = vec![[0.0, 0.0]; out.positions.len()].into();
     out.parts =
         vec![MeshPart { name: String::new(), start: 0, count: out.indices.len() as u32, material: mesh.parts.first().map_or(0, |p| p.material) }];
     out
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn a_plant_is_drawn_as_a_closed_crown() {
-        let mesh = SceneMesh { positions: vec![[-1.0, -1.0, 0.0], [1.0, 1.0, 5.0]], ..SceneMesh::default() };
+        let mesh = SceneMesh { positions: vec![[-1.0, -1.0, 0.0], [1.0, 1.0, 5.0]].into(), ..SceneMesh::default() };
         let plain = plain_plant(&mesh);
         assert!(plain.positions.iter().all(|p| p[2] >= -1e-6 && p[2] <= 5.0 + 1e-6));
         let node = bidcad_scene::Node {

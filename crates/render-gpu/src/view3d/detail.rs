@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bidcad_engine::doc::Category3d;
+use bidcad_engine::geom::Vec3;
 use bidcad_scene::{MeshPart, SceneMesh};
 
 /// Triangles in all nodes of a scene from which on it counts as large. A furnished house has less.
@@ -49,23 +50,25 @@ pub(super) fn stands_free(c: Category3d) -> bool {
     matches!(c, Generic | Furniture | Fixture | Appliance | Lighting | Vegetation | Vehicle | Decoration)
 }
 
+/// The block of 32 m something is in, near ones close to each other in a list by this number.
+pub(super) fn quarter(center: Vec3) -> u64 {
+    let spread = |v: f64| {
+        let v = ((v / 32.0).floor() + 32768.0).clamp(0.0, 65535.0) as u64;
+        (0..16).fold(0, |out, i| out | (v >> i & 1) << (2 * i))
+    };
+    spread(center.x) | spread(center.y) << 1
+}
+
 /// The level for something `px` pixels across that has level `now`.
 pub(super) fn level(px: f64, now: u8) -> u8 {
     let fits = |(i, cells): &(usize, &f64)| px <= **cells * if *i < usize::from(now) { KEEP } else { TAKE };
     CELLS.iter().enumerate().take_while(fits).count() as u8
 }
 
-/// A simpler copy.
-pub(super) struct Step {
-    pub mesh: Arc<SceneMesh>,
-    pub solid: Ranges,
-    pub clear: Ranges,
-}
-
 /// The copies of a mesh.
 #[derive(Default)]
 pub(super) struct Details {
-    steps: Vec<Step>,
+    steps: Vec<Arc<SceneMesh>>,
     /// For each level the number of its copy, from 1; 0 for the mesh itself.
     of: [u8; LEVELS],
 }
@@ -77,10 +80,10 @@ impl Details {
         let least = whole.iter().sum::<f64>() * COVER_ALL;
         let same = |c: &SceneMesh| cover(c).iter().zip(whole).all(|(c, w)| (c - w).abs() <= (w * COVER).max(least));
         for (i, cells) in CELLS.iter().enumerate() {
-            let last = d.steps.last().map_or(m, |s| &*s.mesh);
+            let last = d.steps.last().map_or(m, |s| &**s);
             let copy = merged(last, size / cells).filter(|c| c.indices.len() * 3 <= last.indices.len() * 2 && same(c));
             if let Some(c) = copy {
-                d.steps.push(Step { mesh: Arc::new(c), solid: Vec::new(), clear: Vec::new() });
+                d.steps.push(Arc::new(c));
             }
             if let Some(n) = d.of.get_mut(i + 1) {
                 *n = d.steps.len() as u8;
@@ -94,16 +97,12 @@ impl Details {
         self.of.get(usize::from(level)).copied().unwrap_or(0)
     }
 
-    pub fn step(&self, number: u8) -> Option<&Step> {
+    pub fn step(&self, number: u8) -> Option<&Arc<SceneMesh>> {
         self.steps.get(usize::from(number).checked_sub(1)?)
     }
 
-    pub fn steps(&self) -> &[Step] {
+    pub fn steps(&self) -> &[Arc<SceneMesh>] {
         &self.steps
-    }
-
-    pub fn steps_mut(&mut self) -> &mut [Step] {
-        &mut self.steps
     }
 }
 
@@ -189,7 +188,8 @@ fn merged(m: &SceneMesh, cell: f64) -> Option<SceneMesh> {
             }
         }
         let count = out.indices.len() as u32 - start;
-        if count > 0 && !m.parts.is_empty() {
+        // One without triangles stays: the materials of an object are counted by parts.
+        if !m.parts.is_empty() {
             out.parts.push(MeshPart { name: String::new(), start, count, material: part.material });
         }
     }

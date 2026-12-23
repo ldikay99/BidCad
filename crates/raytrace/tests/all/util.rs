@@ -132,10 +132,10 @@ pub fn sphere(radius: f32, rings: u32) -> SceneMesh {
 /// A flat square facing up, centred on the origin.
 pub fn square(half: f32) -> SceneMesh {
     SceneMesh {
-        positions: vec![[-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0]],
-        normals: vec![[0.0, 0.0, 1.0]; 4],
-        uvs: vec![[-half, -half], [half, -half], [half, half], [-half, half]],
-        indices: vec![0, 1, 2, 0, 2, 3],
+        positions: vec![[-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0]].into(),
+        normals: vec![[0.0, 0.0, 1.0]; 4].into(),
+        uvs: vec![[-half, -half], [half, -half], [half, half], [-half, half]].into(),
+        indices: vec![0, 1, 2, 0, 2, 3].into(),
         ..SceneMesh::default()
     }
 }

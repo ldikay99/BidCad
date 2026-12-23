@@ -50,9 +50,9 @@ fn living_corner(v: Vert, i: Inst, edge: vec4f) -> L {
   l.edge = select(edge * sqrt(dot(sizes, sizes) / 3.0), vec4f(1e3), abs(edge) >= vec4f(1e3));
   return l;
 }
-@vertex fn vs_living(v: Vert, i: Inst) -> L { return living_corner(v, i, vec4f(1e3)); }
+@vertex fn vs_living(v: Vert, @location(4) node: u32) -> L { return living_corner(v, object(node, v.tag), vec4f(1e3)); }
 /// Corners that know how far the outer edges of the mesh are.
-@vertex fn vs_worn(v: Vert, i: Inst, @location(8) edge: vec4f) -> L { return living_corner(v, i, edge); }
+@vertex fn vs_worn(v: Vert, @location(4) node: u32, @location(8) edge: vec4f) -> L { return living_corner(v, object(node, v.tag), edge); }
 
 fn sheen_of(c: f32) -> f32 {
   let k = 1.0 - c;

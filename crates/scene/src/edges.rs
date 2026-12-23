@@ -159,7 +159,7 @@ mod tests {
 
     fn mesh(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> SceneMesh {
         let parts = vec![MeshPart { count: indices.len() as u32, ..MeshPart::default() }];
-        SceneMesh { positions, indices, parts, ..SceneMesh::default() }
+        SceneMesh { positions: positions.into(), indices: indices.into(), parts, ..SceneMesh::default() }
     }
 
     #[test]

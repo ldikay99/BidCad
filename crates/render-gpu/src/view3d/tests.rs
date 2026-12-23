@@ -5,7 +5,7 @@ use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d, Scene3d};
 use bidcad_engine::geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneMesh};
 
-use super::gpu::{FRAME, MeshStore, SHADER, Target, edge_bytes, frame_bytes, mesh_bytes};
+use super::gpu::{Corners, FRAME, MeshStore, SHADER, Target, VERTEX, edge_bytes, frame_bytes, mesh_bytes};
 use super::*;
 use crate::Canvas;
 use crate::overlay::GripState;
@@ -507,7 +507,7 @@ fn view3d_tree_finds_the_same_triangle_as_a_full_search() {
             .filter_map(|i| {
                 let one = SceneMesh {
                     positions: m.positions.clone(),
-                    indices: m.indices[i as usize * 3..i as usize * 3 + 3].to_vec(),
+                    indices: m.indices[i as usize * 3..i as usize * 3 + 3].to_vec().into(),
                     ..SceneMesh::default()
                 };
                 Bvh::build(&one).hit(&one, o, d, 0.0, f64::INFINITY).map(|h| (h.0, i * 3))
@@ -711,7 +711,8 @@ fn view3d_moving_a_node_uploads_no_mesh() {
     let mut view = View3d::new();
     view.set_scene(Arc::clone(&first));
     let mut store: MeshStore<usize> = MeshStore::new();
-    let mut sync = |v: &View3d, budget: u64| store.sync(v.meshes.iter().map(|m| &m.data), |b| b < budget, |m| (Some(m.indices.len()), 100));
+    let mut sync =
+        |v: &View3d, budget: u64| store.sync(v.meshes.iter().map(|m| (m.key(0), &m.data)), |b| b < budget, |m| (Some(m.indices.len()), 100));
     assert_eq!(sync(&view, u64::MAX), (9, 900, 0, 0));
     let gen0 = (view.nodes_gen, view.meshes.len());
     let mut moved = (*first).clone();
@@ -720,7 +721,9 @@ fn view3d_moving_a_node_uploads_no_mesh() {
     assert_eq!(sync(&view, u64::MAX), (0, 0, 0, 0), "only a transform changed");
     assert!(view.nodes_gen > gen0.0 && view.meshes.len() == gen0.1);
     // One mesh evaluated again, one no longer used.
-    moved.meshes[6] = Arc::new((*moved.meshes[6]).clone());
+    let mut again = (*moved.meshes[6]).clone();
+    again.positions.reserve(1);
+    moved.meshes[6] = Arc::new(again);
     moved.nodes.retain(|n| n.mesh != 5);
     moved.meshes[5] = Arc::clone(&moved.meshes[0]);
     view.set_scene(Arc::new(moved));
@@ -730,7 +733,7 @@ fn view3d_moving_a_node_uploads_no_mesh() {
     let mut store: MeshStore<usize> = MeshStore::new();
     let mut waits = Vec::new();
     for _ in 0..4 {
-        waits.push(store.sync(view.meshes.iter().map(|m| &m.data), |b| b < 250, |_| (Some(1), 100)).2);
+        waits.push(store.sync(view.meshes.iter().map(|m| (m.key(0), &m.data)), |b| b < 250, |_| (Some(1), 100)).2);
     }
     assert_eq!(waits, [5, 2, 0, 0]);
 }
@@ -807,15 +810,15 @@ fn view3d_draws_glass_back_to_front_and_joins_chairs() {
 fn view3d_hostile_scenes_are_harmless() {
     let nan = f32::NAN;
     let broken = SceneMesh {
-        positions: vec![[nan, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [1.0, 1.0, 1.0]],
-        normals: vec![[nan; 3]],
-        uvs: Vec::new(),
-        indices: vec![0, 1, 2, 7, 8, 9, 1],
+        positions: vec![[nan, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [1.0, 1.0, 1.0]].into(),
+        normals: vec![[nan; 3]].into(),
+        uvs: Vec::new().into(),
+        indices: vec![0, 1, 2, 7, 8, 9, 1].into(),
         parts: vec![
             MeshPart { name: String::new(), start: 3, count: u32::MAX, material: 99 },
             MeshPart { start: u32::MAX, count: 3, ..MeshPart::default() },
         ],
-        edges: vec![[[nan; 3], [0.0; 3]], [[0.0; 3], [1.0; 3]]],
+        edges: vec![[[nan; 3], [0.0; 3]], [[0.0; 3], [1.0; 3]]].into(),
     };
     let nodes = vec![
         node(0, 1, "a", Category3d::Wall, Mat4::IDENTITY),
@@ -837,8 +840,8 @@ fn view3d_hostile_scenes_are_harmless() {
     }
     let _ = (view.pick([10.0, 10.0]), view.pick([f64::NAN, 0.0]), view.snap([f64::NAN, 1.0], f64::NAN, SnapModes::ALL));
     let _ = view.pick_window([f64::NAN, 0.0], [1.0, 1.0], true);
-    let ([vertices, indices], edges) = (mesh_bytes(&broken, 0), edge_bytes(&broken));
-    assert_eq!((vertices.len(), indices.len(), edges.len()), (3 * 24, 7 * 4, 4 * 24));
+    let ([vertices, indices], edges) = (mesh_bytes(&broken, &Corners::of(&broken), 0, 0), edge_bytes(&broken));
+    assert_eq!((vertices.len(), indices.len(), edges.len()), (3 * VERTEX as usize, 7 * 4, 4 * 24));
     assert!(vertices.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).step_by(6).all(f32::is_finite));
     assert!(!view.set_textures(0, Textures3d::default()));
 }

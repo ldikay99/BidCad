@@ -381,3 +381,28 @@ fn floors_have_their_planks_along_the_room() {
     assert!((span(across) - 3.0).abs() < 1e-4);
     let _ = PolyVertex::default();
 }
+
+/// The same shape in other materials is another mesh whose triangles are there once.
+#[test]
+fn a_shape_in_several_materials_has_its_triangles_once() {
+    let mut d = metres();
+    for (i, material) in ["floor.oak", "metal.black", "floor.oak"].into_iter().enumerate() {
+        let mut m = model(cube(1000.0));
+        m.material = material.into();
+        m.placement = at(3000.0 * i as f64, 0.0, 0.0);
+        put(&mut d, m);
+    }
+    put(&mut d, model(cube(1100.0)));
+    let s = all(&d);
+    // The ground has a material too.
+    assert_eq!((s.nodes.len(), s.meshes.len(), s.materials.len()), (4, 3, 4), "{:?}", s.problems);
+    let mesh = |i: usize| &s.meshes[s.nodes[i].mesh as usize];
+    assert!(Arc::ptr_eq(mesh(0), mesh(2)) && mesh(0) != mesh(1));
+    assert_eq!(mesh(0).form(), mesh(1).form());
+    assert!(std::ptr::eq(mesh(0).positions.as_ptr(), mesh(1).positions.as_ptr()));
+    assert_ne!(mesh(0).form(), mesh(3).form());
+    // One that is changed leaves the other as it was.
+    let mut own = bidcad_scene::SceneMesh::clone(mesh(0));
+    own.positions[0] = [9.0; 3];
+    assert!(own.form() != mesh(0).form() && mesh(0).positions == mesh(1).positions && mesh(0).positions[0] != [9.0; 3]);
+}

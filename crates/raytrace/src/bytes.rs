@@ -291,12 +291,12 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     }
     let meshes = r.list(20, |r| {
         Ok(Arc::new(SceneMesh {
-            positions: r.rows(f32::from_le_bytes)?,
-            normals: r.rows(f32::from_le_bytes)?,
-            uvs: r.rows(f32::from_le_bytes)?,
+            positions: r.rows(f32::from_le_bytes)?.into(),
+            normals: r.rows(f32::from_le_bytes)?.into(),
+            uvs: r.rows(f32::from_le_bytes)?.into(),
             indices: r.rows::<1, _>(u32::from_le_bytes)?.into_iter().map(|[i]| i).collect(),
             parts: r.list(16, |r| Ok(MeshPart { name: r.text()?, start: r.u32()?, count: r.u32()?, material: r.u32()? }))?,
-            edges: Vec::new(),
+            ..SceneMesh::default()
         }))
     })?;
     let nodes = r.list(149, |r| {

@@ -35,6 +35,10 @@ struct Material {
   uv: vec4f, // repeats per metre, bump, 1 for a pattern that never repeats (a lawn)
 }
 @group(0) @binding(0) var<uniform> f: Frame;
+// Lists, 1024 texels in a row: four for an object, the material of each part of each object, four for a material.
+@group(0) @binding(1) var objects: texture_2d<f32>;
+@group(0) @binding(2) var dresses: texture_2d<u32>;
+@group(0) @binding(3) var looks: texture_2d<f32>;
 @group(1) @binding(0) var sun_map: texture_depth_2d;
 @group(1) @binding(1) var sun_cmp: sampler_comparison;
 @group(1) @binding(2) var img: texture_2d<f32>;
@@ -51,13 +55,16 @@ struct Vert {
   @location(0) pos: vec3f,
   @location(1) oct: vec2f,
   @location(2) uv: vec2f,
+  @location(3) tag: u32, // which part of its mesh, and from bit 12 on the number of a mesh that is drawn with others
 }
+// An object: the rows of its matrix, and what it is like.
 struct Inst {
-  @location(3) a: vec4f,
-  @location(4) b: vec4f,
-  @location(5) c: vec4f,
-  @location(6) color: vec4f,
-  @location(7) flags: u32, // 1 selected, 2 hovered, 4 mirrored
+  a: vec4f,
+  b: vec4f,
+  c: vec4f,
+  color: vec4f,
+  flags: u32, // 1 selected, 2 hovered, 4 mirrored
+  dress: u32, // where the materials of its parts begin
 }
 struct V {
   @builtin(position) at: vec4f,
@@ -66,8 +73,32 @@ struct V {
   @location(2) uv: vec2f,
   @location(3) @interpolate(flat) color: vec4f,
   @location(4) @interpolate(flat) flags: u32,
+  @location(5) @interpolate(flat) look: u32, // its material in the list
 }
 
+fn object(node: u32, tag: u32) -> Inst {
+  let k = node + (tag >> 12u);
+  let at = vec2u((k & 255u) * 4u, k >> 8u);
+  let last = textureLoad(objects, at + vec2u(3u, 0u), 0);
+  let rgb = u32(last.x);
+  var i: Inst;
+  i.a = textureLoad(objects, at, 0);
+  i.b = textureLoad(objects, at + vec2u(1u, 0u), 0);
+  i.c = textureLoad(objects, at + vec2u(2u, 0u), 0);
+  i.color = vec4f(vec3f(f32(rgb >> 16u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0, 1.0);
+  i.flags = u32(last.y);
+  i.dress = u32(last.z);
+  return i;
+}
+fn material(k: u32) -> Material {
+  let at = vec2u((k & 255u) * 4u, k >> 8u);
+  return Material(
+    textureLoad(looks, at, 0),
+    textureLoad(looks, at + vec2u(1u, 0u), 0),
+    textureLoad(looks, at + vec2u(2u, 0u), 0),
+    textureLoad(looks, at + vec2u(3u, 0u), 0),
+  );
+}
 fn unoct(e: vec2f) -> vec3f {
   let z = 1.0 - abs(e.x) - abs(e.y);
   let t = max(-z, 0.0);
@@ -170,7 +201,7 @@ fn through(p: vec2f) -> vec3f {
   return put(film(c, exposure(0.0)) + grain(p.xy), 1.0);
 }
 
-@vertex fn vs_mesh(v: Vert, i: Inst) -> V { return mesh_corner(v, i); }
+@vertex fn vs_mesh(v: Vert, @location(4) node: u32) -> V { return mesh_corner(v, object(node, v.tag)); }
 fn mesh_corner(v: Vert, i: Inst) -> V {
   var o: V;
   o.w = place(i, v.pos);
@@ -181,6 +212,8 @@ fn mesh_corner(v: Vert, i: Inst) -> V {
   o.uv = v.uv;
   o.color = i.color;
   o.flags = i.flags;
+  let k = i.dress + (v.tag & 4095u);
+  o.look = textureLoad(dresses, vec2u(k & 1023u, k >> 10u), 0).r;
   return o;
 }
 // z 0: a point of the ground near its openings. 1: a corner of the ground, as far away as it reaches.
@@ -193,16 +226,16 @@ fn mesh_corner(v: Vert, i: Inst) -> V {
   o.uv = o.w.xy - f.mid.zw;
   return o;
 }
-@vertex fn vs_sun(@location(0) pos: vec3f, i: Inst) -> V {
+@vertex fn vs_sun(@location(0) pos: vec3f, @location(3) tag: u32, @location(4) node: u32) -> V {
   var o: V;
-  o.w = place(i, pos);
+  o.w = place(object(node, tag), pos);
   o.at = vec4f(to_sun(o.w), 1.0);
   return o;
 }
 // The model from straight above, to know what stands under a roof.
-@vertex fn vs_roof(@location(0) pos: vec3f, i: Inst) -> V {
+@vertex fn vs_roof(@location(0) pos: vec3f, @location(3) tag: u32, @location(4) node: u32) -> V {
   var o: V;
-  o.w = place(i, pos);
+  o.w = place(object(node, tag), pos);
   o.at = vec4f((o.w.xy - f.roof.xy) * f.roof.z, (f.high.x - o.w.z) * f.high.y, 1.0);
   return o;
 }
@@ -347,6 +380,16 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
   let ux = dpdx(uv);
   let uy = dpdy(uv);
   if is_cut(v.w) { discard; }
+  return surface(v, m, tex, bump, Turn(px, py, ux, uy));
+}
+// The same for a material without images, from the list.
+@fragment fn fs_many(v: V) -> @location(0) vec4f {
+  if is_cut(v.w) { discard; }
+  return surface(v, material(v.look), vec4f(1.0), vec3f(0.0, 0.0, 1.0), Turn(vec3f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0)));
+}
+// How position and texture coordinates change from one pixel to the next.
+struct Turn { px: vec3f, py: vec3f, ux: vec2f, uy: vec2f }
+fn surface(v: V, m: Material, tex: vec4f, bump: vec3f, by: Turn) -> vec4f {
   let eye = to_eye(v.w);
   var n = normalize(v.n);
   if dot(n, eye) < 0.0 { n = -n; }
@@ -366,10 +409,10 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
     albedo = tex.rgb;
     rough = tex.a;
     // Tangent frame from the screen derivatives of position and texture coordinates.
-    let a = cross(py, n);
-    let b = cross(n, px);
-    let t = a * ux.x + b * uy.x;
-    let s = a * ux.y + b * uy.y;
+    let a = cross(by.py, n);
+    let b = cross(n, by.px);
+    let t = a * by.ux.x + b * by.uy.x;
+    let s = a * by.ux.y + b * by.uy.y;
     let k = m.uv.z / sqrt(max(max(dot(t, t), dot(s, s)), 1e-20));
     n = normalize(n * max(bump.z, 0.1) + (t * bump.x + s * bump.y) * k);
     if dot(n, eye) < 0.02 { n = geo; }
@@ -441,7 +484,8 @@ struct E {
   @location(1) color: vec4f,
 }
 // Each end of an edge comes twice, with the other end; the corner number gives the side.
-@vertex fn vs_edge(@location(0) p: vec3f, @location(1) q: vec3f, i: Inst, @builtin(vertex_index) k: u32) -> E {
+@vertex fn vs_edge(@location(0) p: vec3f, @location(1) q: vec3f, @location(4) node: u32, @builtin(vertex_index) k: u32) -> E {
+  let i = object(node, 0u);
   var a = place(i, p) - f.eye.xyz;
   var b = place(i, q) - f.eye.xyz;
   let persp = f.eye.w > 0.5;

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
-use bidcad_scene::{Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
+use bidcad_scene::{Form, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
 use serde_json::{Map, Value, json};
 
 use super::jpeg::{self, Keep};
@@ -50,6 +50,14 @@ pub struct GlbOptions<'a> {
     pub ground: bool,
 }
 
+/// Attributes and indices of a primitive, and whether it has texture coordinates.
+#[derive(Clone)]
+struct Triangles {
+    attributes: Map<String, Value>,
+    indices: usize,
+    with_uvs: bool,
+}
+
 /// The JSON lists and the binary buffer of the file being written.
 #[derive(Default)]
 struct Glb {
@@ -64,6 +72,8 @@ struct Glb {
     lights: Vec<Value>,
     cameras: Vec<Value>,
     animations: Vec<Value>,
+    /// The triangles of parts that are in the file, for the same shape in other materials.
+    forms: HashMap<Form, Vec<Option<Triangles>>>,
     extensions: std::collections::BTreeSet<&'static str>,
 }
 
@@ -116,55 +126,20 @@ impl Glb {
         if parts.is_empty() {
             return None;
         }
-        let n = mesh.positions.len();
-        let fix = |p: [f32; 3]| p.map(|v| if v.is_finite() { v } else { 0.0 });
-        let turn = place.map(NormalMap::new);
-        let flip = place.is_some_and(mirrors);
+        let mut known = place.is_none().then(|| self.forms.remove(&mesh.form()).unwrap_or_default());
         let mut primitives = Vec::new();
-        for (part, material, tris) in &parts {
+        for (k, (part, material, tris)) in parts.iter().enumerate() {
             let material = material.and_then(|m| usize::try_from(m).ok()).filter(|m| *m < patterned.len());
-            let with_uvs = mesh.uvs.len() == n && material.and_then(|m| patterned.get(m)).copied().unwrap_or(false);
-            // The vertices this part needs, each once.
-            let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
-            let mut seen: HashMap<[u32; 8], u32, Fast> = HashMap::with_capacity_and_hasher(tris.len(), Fast);
-            let mut index: Vec<u32> = Vec::with_capacity(tris.len() * 3);
-            for i in tris.iter().flat_map(|t| if flip { [t[0], t[2], t[1]] } else { *t }) {
-                let i = usize::try_from(i).unwrap_or(usize::MAX);
-                let [x, y, z] = fix(mesh.positions.get(i).copied().unwrap_or_default());
-                let normal = mesh.normals.get(i).filter(|_| mesh.normals.len() == n);
-                let [a, b, c] = normal.map_or([0.0; 3], |v| fix(*v));
-                let uv = mesh.uvs.get(i).filter(|_| with_uvs).map(|t| [t[0], -t[1]].map(|v| if v.is_finite() { v } else { 0.0 }));
-                let [u, v] = uv.unwrap_or_default();
-                let next = u32::try_from(positions.len()).unwrap_or(u32::MAX);
-                let k = *seen.entry([x, y, z, a, b, c, u, v].map(|v| (v + 0.0).to_bits())).or_insert(next);
-                if k == next {
-                    let p = [x, y, z];
-                    positions.push(place.map_or(p, |m| to_f32(m.apply(vec3(p)))));
-                    if normal.is_some() {
-                        let v = unit(vec3([a, b, c]));
-                        normals.push(turn.as_ref().map_or(v, |t| t.apply(v)));
-                    }
-                    uvs.extend(uv);
+            let with_uvs = mesh.uvs.len() == mesh.positions.len() && material.and_then(|m| patterned.get(m)).copied().unwrap_or(false);
+            let have = known.as_ref().and_then(|l| l.get(k)?.clone()).filter(|t| t.with_uvs == with_uvs);
+            let t = have.unwrap_or_else(|| self.triangles(mesh, tris, with_uvs, place));
+            let mut p = json!({"attributes": t.attributes, "indices": t.indices, "mode": 4});
+            if let Some(l) = &mut known {
+                l.resize(l.len().max(k + 1), None);
+                if let Some(slot) = l.get_mut(k) {
+                    *slot = Some(t);
                 }
-                index.push(k);
             }
-            let mut attributes = Map::new();
-            attributes.insert("POSITION".into(), json!(self.floats(&positions, true)));
-            if !normals.is_empty() {
-                attributes.insert("NORMAL".into(), json!(self.floats(&normals, false)));
-            }
-            if !uvs.is_empty() {
-                attributes.insert("TEXCOORD_0".into(), json!(self.floats(&uvs, false)));
-            }
-            // 65535 itself has another meaning in some programs.
-            let (kind, bytes): (u32, Vec<u8>) = if positions.len() <= 65_535 {
-                (UNSIGNED_SHORT, index.iter().filter_map(|i| u16::try_from(*i).ok()).flat_map(u16::to_le_bytes).collect())
-            } else {
-                (UNSIGNED_INT, index.iter().flat_map(|i| i.to_le_bytes()).collect())
-            };
-            let view = self.view(&bytes, Some(ELEMENT_ARRAY_BUFFER));
-            let a = self.accessor(json!({"bufferView": view, "componentType": kind, "count": index.len(), "type": "SCALAR"}));
-            let mut p = json!({"attributes": attributes, "indices": a, "mode": 4});
             if let Some(o) = p.as_object_mut() {
                 if let Some(m) = material {
                     o.insert("material".into(), json!(m));
@@ -175,8 +150,60 @@ impl Glb {
             }
             primitives.push(p);
         }
+        if let Some(l) = known {
+            self.forms.insert(mesh.form(), l);
+        }
         self.meshes.push(json!({"name": name, "primitives": primitives}));
         Some(self.meshes.len() - 1)
+    }
+
+    /// The vertices and indices of a part, in the file.
+    fn triangles(&mut self, mesh: &SceneMesh, tris: &[[u32; 3]], with_uvs: bool, place: Option<&Mat4>) -> Triangles {
+        let n = mesh.positions.len();
+        let fix = |p: [f32; 3]| p.map(|v| if v.is_finite() { v } else { 0.0 });
+        let turn = place.map(NormalMap::new);
+        let flip = place.is_some_and(mirrors);
+        // The vertices this part needs, each once.
+        let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seen: HashMap<[u32; 8], u32, Fast> = HashMap::with_capacity_and_hasher(tris.len(), Fast);
+        let mut index: Vec<u32> = Vec::with_capacity(tris.len() * 3);
+        for i in tris.iter().flat_map(|t| if flip { [t[0], t[2], t[1]] } else { *t }) {
+            let i = usize::try_from(i).unwrap_or(usize::MAX);
+            let [x, y, z] = fix(mesh.positions.get(i).copied().unwrap_or_default());
+            let normal = mesh.normals.get(i).filter(|_| mesh.normals.len() == n);
+            let [a, b, c] = normal.map_or([0.0; 3], |v| fix(*v));
+            let uv = mesh.uvs.get(i).filter(|_| with_uvs).map(|t| [t[0], -t[1]].map(|v| if v.is_finite() { v } else { 0.0 }));
+            let [u, v] = uv.unwrap_or_default();
+            let next = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+            let k = *seen.entry([x, y, z, a, b, c, u, v].map(|v| (v + 0.0).to_bits())).or_insert(next);
+            if k == next {
+                let p = [x, y, z];
+                positions.push(place.map_or(p, |m| to_f32(m.apply(vec3(p)))));
+                if normal.is_some() {
+                    let v = unit(vec3([a, b, c]));
+                    normals.push(turn.as_ref().map_or(v, |t| t.apply(v)));
+                }
+                uvs.extend(uv);
+            }
+            index.push(k);
+        }
+        let mut attributes = Map::new();
+        attributes.insert("POSITION".into(), json!(self.floats(&positions, true)));
+        if !normals.is_empty() {
+            attributes.insert("NORMAL".into(), json!(self.floats(&normals, false)));
+        }
+        if !uvs.is_empty() {
+            attributes.insert("TEXCOORD_0".into(), json!(self.floats(&uvs, false)));
+        }
+        // 65535 itself has another meaning in some programs.
+        let (kind, bytes): (u32, Vec<u8>) = if positions.len() <= 65_535 {
+            (UNSIGNED_SHORT, index.iter().filter_map(|i| u16::try_from(*i).ok()).flat_map(u16::to_le_bytes).collect())
+        } else {
+            (UNSIGNED_INT, index.iter().flat_map(|i| i.to_le_bytes()).collect())
+        };
+        let view = self.view(&bytes, Some(ELEMENT_ARRAY_BUFFER));
+        let indices = self.accessor(json!({"bufferView": view, "componentType": kind, "count": index.len(), "type": "SCALAR"}));
+        Triangles { attributes, indices, with_uvs }
     }
 
     /// A texture reference to a picture, repeating every `size` metres; `None` when it is plain.
@@ -564,16 +591,16 @@ fn ground(scene: &Scene, materials: &mut Vec<Material3d>) -> SceneMesh {
     let indices = tris.concat();
     SceneMesh {
         uvs: positions.iter().map(|p| [p[0], p[1]]).collect(),
-        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
-        positions,
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()].into(),
+        positions: positions.into(),
         parts: vec![bidcad_scene::MeshPart {
             name: String::new(),
             start: 0,
             count: u32::try_from(indices.len()).unwrap_or(0),
             material: u32::try_from(material).unwrap_or(u32::MAX),
         }],
-        indices,
-        edges: Vec::new(),
+        indices: indices.into(),
+        ..SceneMesh::default()
     }
 }
 

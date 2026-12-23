@@ -12,9 +12,11 @@
 //! ```
 //!
 //! - Pixels are CSS pixels from the canvas's top left; angles radians; lengths metres, +Z up.
-//! - Vertex data is uploaded once per shared [`SceneMesh`] and kept while a scene still uses the
-//!   same `Arc`, so moving an object writes only its transform. Large scenes arrive over several
-//!   frames ([`View3d::needs_redraw`] stays true meanwhile).
+//! - Vertex data is uploaded once per shape ([`SceneMesh::form`]) and kept while a scene still uses
+//!   it, so moving an object writes only its transform. Large scenes arrive over several frames
+//!   ([`View3d::needs_redraw`] stays true meanwhile).
+//! - What an object is like (place, colour, marks) and what its parts are made of is looked up in
+//!   tables ([`table`]). In a large scene a shape in many colours is so drawn at once.
 //! - After a device loss the host reconnects as it does for the 2D view; the next
 //!   [`View3d::draw`] notices the new device and uploads everything again. Pattern textures
 //!   are then listed by [`View3d::missing_textures`] once more.
@@ -32,14 +34,16 @@ mod near;
 mod over;
 mod pages;
 mod pick;
+mod table;
 
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bidcad_engine::doc::{Category3d, Handle, Material3d, Pattern3d};
 use bidcad_engine::geom::Vec3;
-use bidcad_scene::{Scene, SceneMesh};
+use bidcad_scene::{Form, MeshPart, Node, Scene, SceneMesh};
 
 pub use camera::{Basis, Camera3d, EYE_HEIGHT, Pose3d, Ray, StandardView, WALK_SPEED, WalkInput};
 pub use gpu::SHADER as SHADER_3D;
@@ -220,19 +224,29 @@ impl Default for Stats3d {
     }
 }
 
-/// A shared mesh of the scene.
+/// A shape of the scene as it is drawn. In a large scene one stands for all the colours of the shape that the table
+/// of materials gives it.
 struct MeshRec {
     data: Arc<SceneMesh>,
+    /// Tells shapes apart; no other one gets it later.
+    form: u64,
     bounds: Option<(Vec3, Vec3)>,
-    bvh: OnceCell<Bvh>,
+    bvh: Rc<OnceCell<Bvh>>,
+    /// How each part is drawn.
+    look: Vec<Look>,
     /// Its nodes: a run of [`View3d::nodes`].
     first: u32,
     count: u32,
+    /// Small, there once and plain in a large scene: drawn with others of its kind at once.
+    lone: bool,
     /// Index ranges with their material: opaque ones and the ones drawn with blending.
     solid: detail::Ranges,
     clear: detail::Ranges,
-    /// Simpler copies, once something small shows it in a large scene.
-    details: Option<detail::Details>,
+    /// Simpler copies, once something small shows it in a large scene, and the ranges of each.
+    details: Option<Rc<detail::Details>>,
+    copies: Vec<(detail::Ranges, detail::Ranges)>,
+    /// Its simpler copies, if any are made, for all that have its shape.
+    made: Rc<OnceCell<Rc<detail::Details>>>,
     /// Which of them (bits; the lowest: the mesh itself) nodes ask for, and which the card has.
     wanted: u8,
     ready: Cell<u8>,
@@ -243,10 +257,21 @@ struct MeshRec {
 impl MeshRec {
     /// The mesh itself (0) or one of its copies, with the index ranges of its parts.
     fn copy(&self, number: u8) -> (&Arc<SceneMesh>, &detail::Ranges, &detail::Ranges) {
-        match self.details.as_ref().and_then(|d| d.step(number)) {
-            Some(s) => (&s.mesh, &s.solid, &s.clear),
+        let at = usize::from(number).checked_sub(1);
+        match self.details.as_ref().and_then(|d| Some((d.step(number)?, self.copies.get(at?)?))) {
+            Some((mesh, (solid, clear))) => (mesh, solid, clear),
             None => (&self.data, &self.solid, &self.clear),
         }
+    }
+
+    fn triangles(&self, number: u8) -> u32 {
+        (self.copy(number).0.indices.len() / 3) as u32
+    }
+
+    /// Under what a copy is known on the card.
+    fn key(&self, number: u8) -> u64 {
+        const _: () = assert!(detail::LEVELS <= 8);
+        self.form << 3 | u64::from(number)
     }
 
     /// The copy to draw for a level of detail: until the card has it, the nearest that it has.
@@ -258,28 +283,43 @@ impl MeshRec {
     }
 
     /// What the card needs of it: what it has stays.
-    fn needed(&self) -> impl Iterator<Item = &Arc<SceneMesh>> {
+    fn needed(&self) -> impl Iterator<Item = (u64, &Arc<SceneMesh>)> {
         let bits = self.wanted | self.ready.get();
-        (0..detail::LEVELS as u8).filter(move |n| bits >> n & 1 == 1).map(|n| self.copy(n).0)
+        (0..detail::LEVELS as u8).filter(move |n| bits >> n & 1 == 1).map(|n| (self.key(n), self.copy(n).0))
     }
 
     /// Tells its opaque parts from the ones to blend, in the copies too.
-    fn sort_parts(&mut self, opaque: &impl Fn(u32) -> bool) {
-        (self.solid, self.clear) = split_parts(&self.data, opaque);
-        for s in self.details.iter_mut().flat_map(|d| d.steps_mut()) {
-            (s.solid, s.clear) = split_parts(&s.mesh, opaque);
-        }
+    fn sort_parts(&mut self) {
+        (self.solid, self.clear) = split_parts(&self.data, &self.look);
+        let steps = self.details.iter().flat_map(|d| d.steps());
+        self.copies = steps.map(|s| split_parts(s, &self.look)).collect();
     }
 }
 
-fn split_parts(m: &SceneMesh, opaque: &impl Fn(u32) -> bool) -> (detail::Ranges, detail::Ranges) {
-    let (mut solid, mut clear) = (Vec::new(), Vec::new());
+/// Stands for a material that is looked up for each object.
+const TABLED: u32 = u32::MAX - 1;
+
+/// How a part is drawn: with which material ([`TABLED`]: the object says it), and whether nothing shows through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Look {
+    material: u32,
+    opaque: bool,
+}
+
+/// The triangles of the opaque parts and of the others. A part without a `look` is opaque and has its own material.
+fn split_parts(m: &SceneMesh, look: &[Look]) -> (detail::Ranges, detail::Ranges) {
+    let (mut solid, mut clear): (detail::Ranges, _) = (Vec::new(), Vec::new());
     let total = u32::try_from(m.indices.len()).unwrap_or(u32::MAX);
-    for p in &m.parts {
+    for (i, p) in m.parts.iter().enumerate() {
         let start = p.start.min(total);
         let count = p.count.min(total - start) / 3 * 3;
-        if count > 0 {
-            if opaque(p.material) { &mut solid } else { &mut clear }.push((start, count, p.material));
+        if count == 0 {
+            continue;
+        }
+        let Look { material, opaque } = look.get(i).copied().unwrap_or(Look { material: p.material, opaque: true });
+        match solid.last_mut() {
+            Some(l) if material == TABLED && l.2 == TABLED && l.0 + l.1 == start => l.1 += count,
+            _ => if opaque { &mut solid } else { &mut clear }.push((start, count, material)),
         }
     }
     if m.parts.is_empty() && total >= 3 {
@@ -301,6 +341,8 @@ struct NodeRec {
     /// 1 selected, 2 hovered, 4 mirrored.
     flags: u32,
     color: [u8; 3],
+    /// Where its materials begin in [`View3d::dresses`].
+    dress: u32,
     /// Nothing is built onto it: a simpler copy may stand for it.
     free: bool,
     /// Level of detail in the picture and in the shadow map.
@@ -317,6 +359,10 @@ pub struct View3d {
     scene: Arc<Scene>,
     meshes: Vec<MeshRec>,
     nodes: Vec<NodeRec>,
+    /// The materials of the parts of objects, one after the other, in a large scene.
+    dresses: Vec<u32>,
+    /// How many shapes there have been.
+    forms: u64,
     bounds: Option<(Vec3, Vec3)>,
     camera: Camera3d,
     /// The camera has been placed (by the first scene or the host).
@@ -442,6 +488,15 @@ fn same_look(a: &Scene, b: &Scene) -> bool {
         && a.ground_openings == b.ground_openings
 }
 
+/// What most of an object is made of: the material of its first opaque part, or of its first one.
+fn main_material<'a>(scene: &'a Scene, n: &Node) -> Option<&'a Material3d> {
+    let (parts, _) = split_parts(scene.meshes.get(n.mesh as usize)?, &[]);
+    let mut own = parts.iter().map(|p| scene.materials.get(p.2 as usize));
+    let first = own.next()?;
+    let opaque = |m: &Option<&Material3d>| m.is_none_or(|m| coverage(m) > 0.995);
+    if opaque(&first) { first } else { own.find(opaque).unwrap_or(first) }
+}
+
 /// Where a pattern shows, in the view as it is ([`View3d::pattern_uses`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PatternUse {
@@ -474,6 +529,8 @@ impl View3d {
             scene: Arc::new(Scene::default()),
             meshes: Vec::new(),
             nodes: Vec::new(),
+            dresses: Vec::new(),
+            forms: 0,
             bounds: None,
             camera: Camera3d::default(),
             placed: false,
@@ -527,44 +584,93 @@ impl View3d {
         &self.scene
     }
 
-    /// Show `scene`. Meshes it shares (by `Arc`) with the last one keep their GPU buffers and
-    /// picking trees. The first scene with something in it is fitted in the view.
+    /// Show `scene`. Shapes it has in common with the last one keep their GPU buffers and picking
+    /// trees. The first scene with something in it is fitted in the view.
     pub fn set_scene(&mut self, scene: Arc<Scene>) {
+        let of = |n: &Node| scene.meshes.get(n.mesh as usize).map_or(0, |m| m.indices.len() as u64 / 3);
+        let large = detail::large(scene.nodes.iter().map(of).sum());
+        self.take_scene(scene, large);
+    }
+
+    fn take_scene(&mut self, scene: Arc<Scene>, large: bool) {
         if Arc::ptr_eq(&self.scene, &scene) {
             return;
         }
-        let ptr = |m: &Arc<SceneMesh>| Arc::as_ptr(m) as usize;
-        let mut old: HashMap<usize, MeshRec> = self.meshes.drain(..).map(|m| (ptr(&m.data), m)).collect();
-        // Scene mesh index -> index here (a mesh listed twice is kept once).
-        let mut index: HashMap<usize, u32> = HashMap::new();
-        let opaque = |i: u32| scene.materials.get(i as usize).is_none_or(|m| coverage(m) > 0.995);
-        let slot: Vec<u32> = scene
-            .meshes
-            .iter()
-            .map(|m| {
-                *index.entry(ptr(m)).or_insert_with(|| {
-                    let mut rec = old.remove(&ptr(m)).unwrap_or_else(|| MeshRec {
+        // How a material is drawn: a plain one by its row in the table, in a large scene.
+        let kinds: Vec<(bool, bool)> =
+            scene.materials.iter().map(|m| (coverage(m) > 0.995, m.pattern == Pattern3d::None && living::bytes(m).is_none())).collect();
+        let look = |(i, p): (usize, &MeshPart)| {
+            let (opaque, plain) = kinds.get(p.material as usize).copied().unwrap_or((true, true));
+            Look { material: if large && opaque && plain && i < table::MOST_PARTS { TABLED } else { p.material }, opaque }
+        };
+        let mut old: HashMap<Form, MeshRec> = self.meshes.drain(..).map(|m| (m.data.form(), m)).collect();
+        // Scene mesh index -> index here: a mesh listed twice is kept once, and so is one in other colours.
+        let mut index: HashMap<(Form, Vec<Look>), u32> = HashMap::new();
+        let mut forms: HashMap<Form, u32> = HashMap::new();
+        let mut slot: Vec<(u32, u32)> = Vec::with_capacity(scene.meshes.len());
+        self.dresses.clear();
+        for m in &scene.meshes {
+            let form = m.form();
+            let look: Vec<Look> = m.parts.iter().enumerate().map(look).collect();
+            let dress = self.dresses.len() as u32;
+            if look.iter().any(|l| l.material == TABLED) {
+                // One that is not in the scene is the plain one, after the others.
+                self.dresses.extend(m.parts.iter().map(|p| p.material.min(kinds.len() as u32)));
+            }
+            let key = (form, look);
+            if let Some(at) = index.get(&key) {
+                slot.push((*at, dress));
+                continue;
+            }
+            let at = self.meshes.len() as u32;
+            let same = forms.get(&key.0).and_then(|i| self.meshes.get(*i as usize));
+            let mut rec = match (same, old.remove(&key.0)) {
+                (Some(s), _) => MeshRec {
+                    data: Arc::clone(m),
+                    bvh: Rc::clone(&s.bvh),
+                    made: Rc::clone(&s.made),
+                    details: s.details.clone(),
+                    look: Vec::new(),
+                    solid: Vec::new(),
+                    clear: Vec::new(),
+                    copies: Vec::new(),
+                    ready: s.ready.clone(),
+                    ..*s
+                },
+                (None, Some(rec)) => MeshRec { data: Arc::clone(m), ..rec },
+                (None, None) => {
+                    self.forms += 1;
+                    MeshRec {
                         data: Arc::clone(m),
+                        form: self.forms,
                         bounds: pick::bounds_of(m.positions.iter().map(|p| pick::vec3(*p))),
-                        bvh: OnceCell::new(),
+                        bvh: Rc::default(),
+                        look: Vec::new(),
                         first: 0,
                         count: 0,
+                        lone: false,
                         solid: Vec::new(),
                         clear: Vec::new(),
                         details: None,
+                        copies: Vec::new(),
+                        made: Rc::default(),
                         wanted: 1,
                         ready: Cell::new(0),
                         thrown: 1,
-                    });
-                    rec.sort_parts(&opaque);
-                    self.meshes.push(rec);
-                    self.meshes.len() as u32 - 1
-                })
-            })
-            .collect();
+                    }
+                }
+            };
+            rec.look.clone_from(&key.1);
+            rec.sort_parts();
+            forms.entry(key.0.clone()).or_insert(at);
+            index.insert(key, at);
+            slot.push((at, dress));
+            self.meshes.push(rec);
+        }
+        self.large = large;
         self.nodes.clear();
         for (i, n) in scene.nodes.iter().enumerate() {
-            let Some(&mesh) = slot.get(n.mesh as usize) else { continue };
+            let Some(&(mesh, dress)) = slot.get(n.mesh as usize) else { continue };
             let (Some(place), Some((lo, hi))) = (Placement::new(&n.transform), self.meshes.get(mesh as usize).and_then(|m| m.bounds)) else {
                 continue;
             };
@@ -580,12 +686,14 @@ impl View3d {
                 visible: true,
                 flags: 0,
                 color: [200; 3],
+                dress,
                 free: detail::stands_free(n.category),
                 level: 0,
                 shade: 0,
             });
         }
-        self.nodes.sort_by_key(|n| n.mesh);
+        // In a large scene neighbours follow each other: those in view are drawn together.
+        self.nodes.sort_by_key(|n| (n.mesh, if large { detail::quarter(n.center) } else { 0 }));
         self.meshes.iter_mut().for_each(|m| (m.first, m.count) = (0, 0));
         for (i, n) in self.nodes.iter().enumerate() {
             if let Some(m) = self.meshes.get_mut(n.mesh as usize) {
@@ -595,8 +703,10 @@ impl View3d {
                 m.count += 1;
             }
         }
-        self.large = detail::large(self.meshes.iter().map(|m| (m.data.indices.len() / 3) as u64 * u64::from(m.count)).sum());
-        if !self.large {
+        for m in &mut self.meshes {
+            m.lone = large && m.count == 1 && !detail::worth(&m.data) && !m.look.is_empty() && m.look.iter().all(|l| l.material == TABLED);
+        }
+        if !large {
             self.meshes.iter_mut().for_each(|m| (m.details, m.wanted, m.ready, m.thrown) = (None, 1, Cell::new(0), 1));
         }
         self.bounds = scene.bounds.filter(|b| b.0.is_finite() && b.1.is_finite()).or_else(|| {
@@ -631,11 +741,10 @@ impl View3d {
                 !(self.hidden_categories.contains(&s.category) || self.hidden_layers.contains(&s.layer) || self.hidden_handles.contains(&n.handle));
             n.flags =
                 u32::from(self.selected.contains(&n.handle)) | u32::from(self.hovered == Some(n.handle)) << 1 | u32::from(n.place.mirrored) << 2;
-            n.color = self.layer_colors.get(&s.layer).copied().unwrap_or_else(|| {
-                let part = self.meshes.get(n.mesh as usize).and_then(|m| m.solid.first().or(m.clear.first()));
-                part.and_then(|p| self.scene.materials.get(p.2 as usize))
-                    .map_or([200; 3], |m| m.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8))
-            });
+            n.color =
+                self.layer_colors.get(&s.layer).copied().unwrap_or_else(|| {
+                    main_material(&self.scene, s).map_or([200; 3], |m| m.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8))
+                });
         }
         self.nodes_gen += 1;
         self.dirty = true;
@@ -1015,8 +1124,6 @@ impl View3d {
         let start = (self.clock)();
         let dpr = self.camera.canvas().dpr;
         let texel = self.sun().map(|s| gpu::sun_texel(&s)).filter(|_| self.options.shadows && self.style.lit());
-        let scene = Arc::clone(&self.scene);
-        let opaque = |i: u32| scene.materials.get(i as usize).is_none_or(|m| coverage(m) > 0.995);
         for i in 0..self.meshes.len() {
             let Some(m) = self.meshes.get(i).filter(|m| detail::worth(&m.data)) else { continue };
             let all = m.first as usize..(m.first + m.count) as usize;
@@ -1039,13 +1146,14 @@ impl View3d {
                 .collect();
             let Some(m) = self.meshes.get_mut(i) else { continue };
             if m.details.is_none() && levels.iter().any(|l| l.0.max(l.1) > Some(0)) {
-                if self.unmade > 0 || (self.clock)() - start > self.details_ms {
+                if m.made.get().is_none() && (self.unmade > 0 || (self.clock)() - start > self.details_ms) {
                     self.unmade += 1;
                     m.wanted = 0;
                     continue;
                 }
-                m.details = Some(detail::Details::new(&m.data, m.bounds.map_or(0.0, |(lo, hi)| (hi - lo).len())));
-                m.sort_parts(&opaque);
+                let size = m.bounds.map_or(0.0, |(lo, hi)| (hi - lo).len());
+                m.details = Some(Rc::clone(m.made.get_or_init(|| Rc::new(detail::Details::new(&m.data, size)))));
+                m.sort_parts();
             }
             (m.wanted, m.thrown) = (0, 0);
             for (n, (level, shade)) in self.nodes.get_mut(all).unwrap_or(&mut []).iter_mut().zip(levels) {

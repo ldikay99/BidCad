@@ -7,18 +7,99 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 
 pub use crate::tour::SceneTour;
 
-/// Triangles ready to draw.
+/// A list that meshes have in common: a copy of it takes no room, and one that is changed becomes a list of its own.
+#[derive(Clone, Debug)]
+pub struct Shared<T>(Arc<Vec<T>>);
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared(Arc::default())
+    }
+}
+
+impl<T> From<Vec<T>> for Shared<T> {
+    fn from(v: Vec<T>) -> Self {
+        Shared(Arc::new(v))
+    }
+}
+
+impl<T> FromIterator<T> for Shared<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        iter.into_iter().collect::<Vec<T>>().into()
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a mut Shared<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::make_mut(&mut self.0).iter_mut()
+    }
+}
+
+/// Triangles ready to draw. A copy with other materials has its triangles in common with the original.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneMesh {
-    pub positions: Vec<[f32; 3]>,
+    pub positions: Shared<[f32; 3]>,
     /// Unit length, one per position.
-    pub normals: Vec<[f32; 3]>,
+    pub normals: Shared<[f32; 3]>,
     /// In metres on the surface (materials divide by their pattern size), one per position.
-    pub uvs: Vec<[f32; 2]>,
-    pub indices: Vec<u32>,
+    pub uvs: Shared<[f32; 2]>,
+    pub indices: Shared<u32>,
     pub parts: Vec<MeshPart>,
     /// Feature edges (sharp and open) as pairs of points, for edge display and line drawings.
-    pub edges: Vec<[[f32; 3]; 2]>,
+    pub edges: Shared<[[f32; 3]; 2]>,
+}
+
+/// Which triangles a mesh has, whatever its materials: see [`SceneMesh::form`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Form {
+    lists: [usize; 5],
+    parts: Vec<(u32, u32)>,
+}
+
+impl SceneMesh {
+    /// The same for meshes that differ in nothing but materials and names of parts, because they have their lists
+    /// in common. It holds as long as one of them is there.
+    pub fn form(&self) -> Form {
+        fn at<T>(list: &Shared<T>) -> usize {
+            Arc::as_ptr(&list.0).cast::<()>() as usize
+        }
+        Form {
+            lists: [at(&self.positions), at(&self.normals), at(&self.uvs), at(&self.indices), at(&self.edges)],
+            parts: self.parts.iter().map(|p| (p.start, p.count)).collect(),
+        }
+    }
 }
 
 /// A run of `indices` with one material.

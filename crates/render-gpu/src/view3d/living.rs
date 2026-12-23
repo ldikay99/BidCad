@@ -42,6 +42,14 @@ pub(super) fn moves(m: &Material3d) -> bool {
     Layers::new(m).moving()
 }
 
+/// Under what the worn edges of a mesh are known: they depend on which of its parts wear.
+pub(super) fn key(m: &super::MeshRec) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (m.form, &m.look).hash(&mut h);
+    h.finish()
+}
+
 /// A run of indices of a mesh, and where its corners are among the ones that know their edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Run {
@@ -69,7 +77,7 @@ pub(super) fn worn(m: &SceneMesh, wanted: impl Fn(u32) -> bool) -> (Vec<u8>, Vec
         return (Vec::new(), runs);
     }
     let size = super::gpu::VERTEX as usize;
-    let [vertices, _] = super::gpu::mesh_bytes(m, 0);
+    let [vertices, _] = super::gpu::mesh_bytes(m, &super::gpu::Corners::of(m), 0, 0);
     let mut parts: Vec<(u32, u32)> = m.parts.iter().filter(|p| wanted(p.material)).map(|p| (p.start, p.count)).collect();
     parts.sort_unstable();
     let (mut out, mut corners) = (Vec::new(), 0u32);

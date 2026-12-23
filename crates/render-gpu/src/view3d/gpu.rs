@@ -6,8 +6,9 @@
 //! a float buffer; WebGL2 rounds it to steps of 2^-24, so the near plane is as far out as it can
 //! be ([`View3d::clearance`]).
 
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,10 +17,11 @@ use bidcad_engine::geom::{Vec2, Vec3};
 use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
-use super::lists::{Casters, Draw, Lists, Sun};
+use super::lists::{BRIDGE, Casters, Draw, Lists, Sun};
 use super::living;
 use super::pages::{Pages, Place};
-use super::{Picture3d, Stats3d, Style3d, View3d, coverage, pattern_key};
+use super::table::{ROWS, Spot, Spots, Table, tag};
+use super::{Picture3d, Stats3d, Style3d, TABLED, View3d, coverage, pattern_key};
 use crate::theme::Rgba;
 
 /// The WGSL module (the same text the shader-validation test checks).
@@ -40,10 +42,11 @@ const SHADOW_MS: f64 = 200.0;
 const PIPES_A_FRAME: usize = 2;
 /// Images kept for materials that are not in the scene now (undo, another tab).
 const SPARE_TEXTURES: usize = 12;
-pub(super) const VERTEX: u64 = 24;
+pub(super) const VERTEX: u64 = 28;
 const EDGE_VERTEX: u64 = 24;
 const GROUND_VERTEX: u64 = 12;
-const INSTANCE: u64 = 56;
+/// Bytes that name an object: its number in the list of objects.
+const INSTANCE: u64 = 4;
 /// Bytes of [`Frame`] in the shader: 40 vectors.
 pub(super) const FRAME: usize = 44 * 16;
 /// The ground is lost in the haze at least this far from the model, metres.
@@ -78,9 +81,9 @@ struct EdgesGpu {
     count: u32,
 }
 
-/// Things kept per shared mesh: made once, dropped when no scene mesh needs them.
+/// Things kept per mesh, by a number that says which: made once, dropped when nothing needs them.
 pub(super) struct MeshStore<T> {
-    items: HashMap<usize, (Arc<SceneMesh>, Option<T>)>,
+    items: HashMap<u64, Option<T>>,
 }
 
 impl<T> MeshStore<T> {
@@ -88,24 +91,26 @@ impl<T> MeshStore<T> {
         MeshStore { items: HashMap::new() }
     }
 
-    /// Whether all of `meshes` are here.
-    pub fn has_all<'a>(&self, mut meshes: impl Iterator<Item = &'a Arc<SceneMesh>>) -> bool {
-        meshes.all(|m| self.items.contains_key(&(Arc::as_ptr(m) as usize)))
+    /// Whether all of these are here.
+    pub fn has_all(&self, mut keys: impl Iterator<Item = u64>) -> bool {
+        keys.all(|k| self.items.contains_key(&k))
     }
 
-    /// Keep exactly `meshes`: `make` (which returns the item and its bytes) runs for new ones in
+    /// Keep exactly `meshes`, which may come more than once: `make` (which returns the item and its bytes) runs for new ones in
     /// their order, as long as `more` (which gets the bytes so far) agrees. Returns how many were made, their bytes, how many wait
     /// and how many could not be made.
     pub fn sync<'a>(
         &mut self,
-        meshes: impl Iterator<Item = &'a Arc<SceneMesh>>,
+        meshes: impl Iterator<Item = (u64, &'a Arc<SceneMesh>)>,
         more: impl Fn(u64) -> bool,
         mut make: impl FnMut(&SceneMesh) -> (Option<T>, u64),
     ) -> (u32, u64, u32, u32) {
         let mut old = std::mem::take(&mut self.items);
         let (mut made, mut bytes, mut waiting, mut failed) = (0, 0u64, 0, 0);
-        for m in meshes {
-            let key = Arc::as_ptr(m) as usize;
+        for (key, m) in meshes {
+            if self.items.contains_key(&key) {
+                continue;
+            }
             let item = match old.remove(&key) {
                 Some(i) => i,
                 None if !more(bytes) => {
@@ -116,10 +121,10 @@ impl<T> MeshStore<T> {
                     let (item, b) = make(m);
                     bytes += b;
                     made += 1;
-                    (Arc::clone(m), item)
+                    item
                 }
             };
-            failed += u32::from(item.1.is_none());
+            failed += u32::from(item.is_none());
             self.items.insert(key, item);
         }
         (made, bytes, waiting, failed)
@@ -130,8 +135,8 @@ impl<T> MeshStore<T> {
         self.items.len()
     }
 
-    pub fn get(&self, m: &Arc<SceneMesh>) -> Option<&T> {
-        self.items.get(&(Arc::as_ptr(m) as usize))?.1.as_ref()
+    pub fn get(&self, key: u64) -> Option<&T> {
+        self.items.get(&key)?.as_ref()
     }
 }
 
@@ -143,6 +148,8 @@ struct Pipes {
     back: Pipe,
     mesh: Pipe,
     clear: Pipe,
+    /// Plain materials, each looked up.
+    many: Pipe,
     /// Materials with layers and the like; the same see-through; and along worn edges.
     living: Pipe,
     living_clear: Pipe,
@@ -199,6 +206,11 @@ pub(super) struct Resources {
     format: wgpu::TextureFormat,
     samples: u32,
     frame: wgpu::Buffer,
+    /// What objects are like, the materials of their parts, and what those are like.
+    objects: Table,
+    dresses: Table,
+    looks: Table,
+    l_frame: wgpu::BindGroupLayout,
     g_frame: wgpu::BindGroup,
     l_image: wgpu::BindGroupLayout,
     l_material: wgpu::BindGroupLayout,
@@ -231,6 +243,12 @@ pub(super) struct Resources {
     sized: Option<Sized>,
     meshes: MeshStore<Place>,
     pub(super) pages: Pages,
+    /// Small meshes that are there once, close together in pages of their own.
+    lone: MeshStore<(Place, Spot)>,
+    lone_pages: Pages,
+    spots: Rc<RefCell<Spots>>,
+    /// The list of objects misses some of these.
+    spots_old: bool,
     /// Made when a style shows them.
     edges: MeshStore<EdgesGpu>,
     /// For the materials that need them, by [`Self::worn_of`].
@@ -240,7 +258,8 @@ pub(super) struct Resources {
     living: Vec<bool>,
     /// Two triangles per edge, for the mesh with the most edges.
     quads: (wgpu::Buffer, u32),
-    instances: (wgpu::Buffer, u64),
+    /// The numbers from 0 on, one for each object: how many.
+    instances: (wgpu::Buffer, u32),
     nodes_gen: u64,
     textures: HashMap<u64, Images>,
     /// Counts the changes of the materials.
@@ -323,18 +342,60 @@ fn oct(n: [f32; 3]) -> [u8; 4] {
     [a[0], a[1], b[0], b[1]]
 }
 
-/// Vertex and index bytes of a mesh whose first vertex gets the number `base`. Missing or broken
-/// values become harmless ones.
-pub(super) fn mesh_bytes(m: &SceneMesh, base: u32) -> [Vec<u8>; 2] {
+/// Which part of a mesh each corner belongs to. One that several have in common is there once for each.
+pub(super) struct Corners {
+    part: Vec<u32>,
+    /// For the further ones: which corner, and of which part.
+    pub again: Vec<(u32, u32)>,
+    /// The indices, where some corners are there more than once.
+    indices: Option<Vec<u32>>,
+}
+
+impl Corners {
+    pub fn of(m: &SceneMesh) -> Corners {
+        const FREE: u32 = u32::MAX;
+        let n = m.positions.len();
+        let mut c = Corners { part: vec![if m.parts.len() > 1 { FREE } else { 0 }; n], again: Vec::new(), indices: None };
+        let mut more: HashMap<(u32, u32), u32> = HashMap::new();
+        for (k, p) in (0u32..).zip(&m.parts).filter(|_| m.parts.len() > 1) {
+            let from = m.indices.len().min(p.start as usize);
+            let to = m.indices.len().min(from.saturating_add(p.count as usize));
+            for at in from..to {
+                let Some(i) = m.indices.get(at).copied() else { continue };
+                match c.part.get_mut(i as usize) {
+                    None => {}
+                    Some(own) if *own == FREE || *own == k => *own = k,
+                    Some(_) => {
+                        let new = *more.entry((i, k)).or_insert_with(|| {
+                            c.again.push((i, k));
+                            (n + c.again.len() - 1) as u32
+                        });
+                        if let Some(slot) = c.indices.get_or_insert_with(|| m.indices.to_vec()).get_mut(at) {
+                            *slot = new;
+                        }
+                    }
+                }
+            }
+        }
+        c.part.iter_mut().filter(|p| **p == FREE).for_each(|p| *p = 0);
+        c
+    }
+}
+
+/// Vertices and indices of a mesh, from vertex number `base` on. `spot`: its number when it is drawn with others.
+pub(super) fn mesh_bytes(m: &SceneMesh, corners: &Corners, base: u32, spot: u32) -> [Vec<u8>; 2] {
     let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let mut v = Vec::with_capacity(m.positions.len() * VERTEX as usize);
-    for (i, p) in m.positions.iter().enumerate() {
-        put(&mut v, &p.map(fin));
+    let n = m.positions.len() + corners.again.len();
+    let mut v = Vec::with_capacity(n * VERTEX as usize);
+    for (i, part) in (0u32..).zip(&corners.part).map(|(i, p)| (i, *p)).chain(corners.again.iter().copied()) {
+        let i = i as usize;
+        put(&mut v, &m.positions.get(i).copied().unwrap_or_default().map(fin));
         v.extend_from_slice(&oct(m.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0])));
         put(&mut v, &m.uvs.get(i).copied().unwrap_or_default().map(fin));
+        v.extend_from_slice(&tag(part, spot).to_le_bytes());
     }
-    let n = m.positions.len();
-    [v, m.indices.iter().flat_map(|&i| (base + if (i as usize) < n { i } else { 0 }).to_le_bytes()).collect()]
+    let indices = corners.indices.as_ref().unwrap_or(&m.indices);
+    [v, indices.iter().flat_map(|&i| (base + if (i as usize) < n { i } else { 0 }).to_le_bytes()).collect()]
 }
 
 /// Four corners for every edge of a mesh.
@@ -576,7 +637,8 @@ impl Resources {
                 .collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view3d"), entries: &entries })
         };
-        let l_frame = layout(&[uniform]);
+        let whole = sampled(wgpu::TextureSampleType::Float { filterable: false });
+        let l_frame = layout(&[uniform, whole, sampled(wgpu::TextureSampleType::Uint), whole]);
         let comparing = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison);
         let l_image =
             layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering, sampled(wgpu::TextureSampleType::Depth), float]);
@@ -592,19 +654,24 @@ impl Resources {
             bind_group_layouts: &[Some(&l_frame), Some(&l_image), Some(&l_living)],
             immediate_size: 0,
         });
+        let bare = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("view3d_many"),
+            bind_group_layouts: &[Some(&l_frame), Some(&l_image)],
+            immediate_size: 0,
+        });
         let small = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("view3d_small"),
             bind_group_layouts: &[Some(&l_frame)],
             immediate_size: 0,
         });
 
-        const V: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2];
+        const V: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2, 3 => Uint32];
         const E: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         const G: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
-        const I: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32];
+        const I: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![4 => Uint32];
         let inst = || Some(wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &I });
         let mesh = [Some(wgpu::VertexBufferLayout { array_stride: VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &V }), inst()];
-        const W: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2, 8 => Float32x4];
+        const W: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2, 3 => Uint32, 8 => Float32x4];
         let worn =
             [Some(wgpu::VertexBufferLayout { array_stride: living::WORN_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &W }), inst()];
         let plate = [Some(wgpu::VertexBufferLayout { array_stride: GROUND_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &G })];
@@ -630,6 +697,7 @@ impl Resources {
             let layout = match fs {
                 "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide" => &small,
                 "fs_living" => &whole,
+                "fs_many" => &bare,
                 _ => &full,
             }
             .clone();
@@ -640,7 +708,17 @@ impl Resources {
                 // Drawn into the target itself, with its samples.
                 let main = matches!(
                     fs,
-                    "fs_back" | "fs_mesh" | "fs_living" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture"
+                    "fs_back"
+                        | "fs_mesh"
+                        | "fs_many"
+                        | "fs_living"
+                        | "fs_cap"
+                        | "fs_ground"
+                        | "fs_edge"
+                        | "fs_plain"
+                        | "fs_hide"
+                        | "fs_faint"
+                        | "fs_picture"
                 );
                 let shadow = format.is_none();
                 let targets = [Some(wgpu::ColorTargetState {
@@ -681,6 +759,7 @@ impl Resources {
         let pipes = Pipes {
             back: pipe("vs_full", "fs_back", &[], out, Some((Always, false)), false),
             mesh: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, true)), false),
+            many: pipe("vs_mesh", "fs_many", &mesh, out, Some((GreaterEqual, true)), false),
             clear: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, false)), true),
             living: pipe("vs_living", "fs_living", &mesh, out, Some((GreaterEqual, true)), false),
             living_clear: pipe("vs_living", "fs_living", &mesh, out, Some((GreaterEqual, false)), true),
@@ -705,11 +784,9 @@ impl Resources {
         };
 
         let frame = buffer(device, FRAME as u64, BufferUsages::UNIFORM);
-        let g_frame = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("view3d"),
-            layout: &l_frame,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }],
-        });
+        let [objects, dresses, looks] =
+            [wgpu::TextureFormat::Rgba32Float, wgpu::TextureFormat::R32Uint, wgpu::TextureFormat::Rgba32Float].map(|f| Table::new(device, f));
+        let g_frame = shared(device, &l_frame, &frame, [&objects, &dresses, &looks]);
         let sampler = |compare: Option<wgpu::CompareFunction>, address: wgpu::AddressMode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: address,
@@ -746,6 +823,10 @@ impl Resources {
             format: t.format,
             samples: t.samples,
             frame,
+            objects,
+            dresses,
+            looks,
+            l_frame,
             g_frame,
             l_image,
             l_material,
@@ -772,6 +853,10 @@ impl Resources {
             sized: None,
             meshes: MeshStore::new(),
             pages: Pages::default(),
+            lone: MeshStore::new(),
+            lone_pages: Pages::default(),
+            spots: Rc::default(),
+            spots_old: false,
             edges: MeshStore::new(),
             worn: MeshStore::new(),
             worn_of: Vec::new(),
@@ -840,6 +925,7 @@ impl Resources {
         let ground = Material3d { color: [0.42, 0.44, 0.42], roughness: 0.95, ..Material3d::default() };
         let named = &v.scene.settings.ground_material;
         let ground = mats.iter().find(|m| !named.is_empty() && m.name.eq_ignore_ascii_case(named)).unwrap_or(&ground);
+        let mut rows: Vec<u8> = Vec::with_capacity((mats.len() + 1) * 64);
         self.materials = mats
             .iter()
             .chain([&plain, ground])
@@ -860,6 +946,7 @@ impl Resources {
                 );
                 let natural = tex.is_some() && matches!(m.pattern, Pattern3d::Grass | Pattern3d::Gravel);
                 put(&mut b, &[size[0], size[1], 1.0, f32::from(u8::from(natural))]);
+                rows.extend_from_slice(&b);
                 let uniform = t.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("view3d_material"),
                     contents: &b,
@@ -873,11 +960,11 @@ impl Resources {
                     wgpu::BindingResource::Sampler(&self.repeat),
                 ];
                 // The last two are drawn by programs that know no layers.
-                let Some(rows) = living::bytes(m).filter(|_| i < mats.len()) else { return group(t.device, &self.l_material, resources) };
-                let rows = wgpu::util::BufferInitDescriptor { label: Some("view3d_layers"), contents: &rows, usage: wgpu::BufferUsages::UNIFORM };
-                let rows = t.device.create_buffer_init(&rows);
+                let Some(layers) = living::bytes(m).filter(|_| i < mats.len()) else { return group(t.device, &self.l_material, resources) };
+                let layers = wgpu::util::BufferInitDescriptor { label: Some("view3d_layers"), contents: &layers, usage: wgpu::BufferUsages::UNIFORM };
+                let layers = t.device.create_buffer_init(&layers);
                 let [a, b, c, d] = resources;
-                group(t.device, &self.l_living, [a, b, c, d, rows.as_entire_binding()])
+                group(t.device, &self.l_living, [a, b, c, d, layers.as_entire_binding()])
             })
             .collect();
         self.living = mats.iter().map(|m| living::bytes(m).is_some()).collect();
@@ -885,25 +972,45 @@ impl Resources {
         if worn != self.worn_of {
             (self.worn, self.worn_of) = (MeshStore::new(), worn);
         }
+        let dresses = v.dresses.iter().flat_map(|m| m.to_le_bytes()).collect();
+        let grown = [self.looks.write(t.device, t.queue, rows), self.dresses.write(t.device, t.queue, dresses)];
+        if grown != [false; 2] {
+            self.bind_tables(t);
+        }
         self.materials_gen = v.materials_gen;
     }
 
+    fn bind_tables(&mut self, t: &Target<'_>) {
+        self.g_frame = shared(t.device, &self.l_frame, &self.frame, [&self.objects, &self.dresses, &self.looks]);
+    }
+
     fn write_nodes(&mut self, t: &Target<'_>, v: &View3d) {
-        let mut b = Vec::with_capacity(v.nodes.len() * INSTANCE as usize);
+        const ROW: usize = ROWS * 16;
+        // Every node, then an object that is nowhere, then those by the numbers of small meshes. Hidden ones are
+        // nowhere as well: they do no harm between others.
+        let base = v.nodes.len();
+        let most = self.spots.try_borrow().map_or(0, |s| s.most as usize);
+        let mut b = Vec::with_capacity((base + 1 + most) * ROW);
         for n in &v.nodes {
-            let m = &n.place.m.m;
-            let o = [v.origin.x, v.origin.y, v.origin.z];
-            for (row, o) in m.iter().zip(o) {
-                put(&mut b, &[row[0] as f32, row[1] as f32, row[2] as f32, (row[3] - o) as f32]);
+            put_object(&mut b, v, n);
+        }
+        b.resize((base + 1 + most) * ROW, 0);
+        for m in v.meshes.iter().filter(|m| m.lone) {
+            let Some((_, spot)) = self.lone.get(m.key(0)) else { continue };
+            let (from, to) = (m.first as usize * ROW, (base + spot.number as usize) * ROW);
+            if from + ROW <= to && to + ROW <= b.len() {
+                b.copy_within(from..from + ROW, to);
             }
-            b.extend_from_slice(&[n.color[0], n.color[1], n.color[2], 255]);
-            b.extend_from_slice(&n.flags.to_le_bytes());
         }
-        let len = b.len() as u64;
-        if len > self.instances.1 {
-            self.instances = (buffer(t.device, len.next_power_of_two(), wgpu::BufferUsages::VERTEX), len.next_power_of_two());
+        self.spots_old = false;
+        if self.objects.write(t.device, t.queue, b) {
+            self.bind_tables(t);
         }
-        if !b.is_empty() {
+        let most = base as u32 + 1;
+        if most > self.instances.1 {
+            let most = most.next_power_of_two();
+            let b: Vec<u8> = (0..most).flat_map(u32::to_le_bytes).collect();
+            self.instances = (buffer(t.device, b.len() as u64, wgpu::BufferUsages::VERTEX), most);
             t.queue.write_buffer(&self.instances.0, 0, &b);
         }
         self.nodes_gen = v.nodes_gen;
@@ -912,10 +1019,11 @@ impl Resources {
     fn upload_meshes(&mut self, t: &Target<'_>, v: &View3d, stats: &mut Stats3d) {
         let max = t.device.limits().max_buffer_size;
         let used = || v.meshes.iter().filter(|m| m.count > 0);
-        let mut list: Vec<(f64, &Arc<SceneMesh>)> = used().flat_map(|m| m.needed().map(|d| (0.0, d))).collect();
-        if !self.meshes.has_all(list.iter().map(|m| m.1)) {
+        let many = || used().filter(|m| !m.lone);
+        let mut list: Vec<(f64, (u64, &Arc<SceneMesh>))> = many().flat_map(|m| m.needed().map(|d| (0.0, d))).collect();
+        if !self.meshes.has_all(list.iter().map(|m| m.1.0)) {
             // What is largest on the screen first.
-            for (at, m) in list.iter_mut().zip(used().flat_map(|m| m.needed().map(move |_| m))) {
+            for (at, m) in list.iter_mut().zip(many().flat_map(|m| m.needed().map(move |_| m))) {
                 let nodes = v.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
                 at.0 = nodes.iter().filter(|n| n.visible).filter_map(|n| v.seen(n.center, n.radius)).fold(0.0, f64::max);
             }
@@ -925,7 +1033,8 @@ impl Resources {
         let more = |bytes: u64| bytes < UPLOAD_BUDGET && (v.clock)() - start < UPLOAD_MS;
         let (made, bytes, waiting, failed) = self.meshes.sync(list.into_iter().map(|m| m.1), more, |m| {
             // Sizes first: nothing is packed for a mesh that cannot be uploaded.
-            let size = [m.positions.len() as u64 * VERTEX, m.indices.len() as u64 * 4];
+            let corners = Corners::of(m);
+            let size = [(m.positions.len() + corners.again.len()) as u64 * VERTEX, m.indices.len() as u64 * 4];
             if size[0].max(size[1]) > max {
                 log::warn!("3D view: a mesh of {} triangles is too large for this device", m.indices.len() / 3);
                 return (None, 0);
@@ -933,12 +1042,40 @@ impl Resources {
             if size[0] == 0 || size[1] == 0 {
                 return (None, 0);
             }
-            (Some(self.pages.add(t.device, t.queue, size, |base| mesh_bytes(m, base))), size[0] + size[1])
+            (Some(self.pages.add(t.device, t.queue, size, |base| mesh_bytes(m, &corners, base, 0))), size[0] + size[1])
         });
         self.pages.flush(t.queue);
         (stats.uploaded, stats.upload_bytes, stats.waiting, stats.too_large) = (made, bytes, waiting + if v.more { 0 } else { v.unmade }, failed);
+        let mut lone: Vec<(u64, u64, &Arc<SceneMesh>)> = used().filter(|m| m.lone).map(|m| (0, m.key(0), &m.data)).collect();
+        if !self.lone.has_all(lone.iter().map(|m| m.1)) {
+            // Those that are near each other in the scene are so in the buffers.
+            for (at, m) in lone.iter_mut().zip(used().filter(|m| m.lone)) {
+                at.0 = v.nodes.get(m.first as usize).map_or(0, |n| super::detail::quarter(n.center));
+            }
+            lone.sort_by_key(|m| m.0);
+        }
+        let (made, bytes, waiting, failed) = self.lone.sync(
+            lone.into_iter().map(|m| (m.1, m.2)),
+            |b| more(bytes + b),
+            |m| {
+                let corners = Corners::of(m);
+                let size = [(m.positions.len() + corners.again.len()) as u64 * VERTEX, m.indices.len() as u64 * 4];
+                let Some(mut spot) = Spot::new(&self.spots).filter(|_| size[0].min(size[1]) > 0) else { return (None, 0) };
+                let place = self.lone_pages.add(t.device, t.queue, size, |base| mesh_bytes(m, &corners, base, spot.number));
+                let from = u64::from(place.first) * 4;
+                spot.lies(&place.indices, from..from + size[1]);
+                (Some((place, spot)), size[0] + size[1])
+            },
+        );
+        let swept = self.spots.try_borrow_mut().is_ok_and(|mut s| s.sweep(t.queue));
+        self.lone_pages.flush(t.queue);
+        self.spots_old |= made > 0 || swept;
+        stats.uploaded += made;
+        stats.upload_bytes += bytes;
+        stats.waiting += waiting;
+        stats.too_large += failed;
         for m in used().filter(|_| v.large) {
-            let has = |n: &u8| self.meshes.get(m.copy(*n).0).is_some();
+            let has = |n: &u8| if m.lone { *n == 0 && self.lone.get(m.key(0)).is_some() } else { self.meshes.get(m.key(*n)).is_some() };
             let copies = m.details.as_ref().map_or(0, |d| d.steps().len() as u8);
             let bits = (0..=copies).filter(has).fold(0, |bits, n| bits | 1 << n);
             let new = bits & !m.ready.replace(bits) & m.thrown != 0;
@@ -946,8 +1083,8 @@ impl Resources {
         }
         // The mesh itself only: on what is small enough for a copy no worn edge shows.
         let wanted = |i: u32| self.worn_of.get(i as usize) == Some(&true);
-        let has = |m: &&Arc<SceneMesh>| v.style.lit() && self.worn_of.contains(&true) && m.parts.iter().any(|p| wanted(p.material));
-        let (_, bytes, waiting, _) = self.worn.sync(used().map(|m| &m.data).filter(has), more, |m| {
+        let has = |m: &&super::MeshRec| v.style.lit() && self.worn_of.contains(&true) && m.look.iter().any(|p| wanted(p.material));
+        let (_, bytes, waiting, _) = self.worn.sync(used().filter(has).map(|m| (living::key(m), &m.data)), more, |m| {
             let (corners, runs) = living::worn(m, wanted);
             let contents = wgpu::util::BufferInitDescriptor { label: Some("view3d_worn"), contents: &corners, usage: wgpu::BufferUsages::VERTEX };
             let fits = !runs.is_empty() && corners.len() as u64 <= max;
@@ -958,7 +1095,7 @@ impl Resources {
         // Edges are made for a style that shows them; those there are stay as long as their meshes.
         let shows = v.style.edges();
         let more = |bytes: u64| shows && more(bytes);
-        let (made, bytes, waiting, _) = self.edges.sync(used().flat_map(|m| m.needed()).filter(|m| !m.edges.is_empty()), more, |m| {
+        let (made, bytes, waiting, _) = self.edges.sync(used().flat_map(|m| m.needed()).filter(|m| !m.1.edges.is_empty()), more, |m| {
             let edges = if m.edges.len() as u64 * 4 * EDGE_VERTEX > max { Vec::new() } else { edge_bytes(m) };
             let contents = wgpu::util::BufferInitDescriptor { label: Some("view3d_edges"), contents: &edges, usage: wgpu::BufferUsages::VERTEX };
             let count = (edges.len() as u64 / (4 * EDGE_VERTEX)) as u32;
@@ -969,7 +1106,7 @@ impl Resources {
             stats.waiting = stats.waiting.max(waiting);
         }
         if made > 0 {
-            let most = self.edges.items.values().filter_map(|m| m.1.as_ref()).map(|m| m.count).max().unwrap_or(0);
+            let most = self.edges.items.values().flatten().map(|m| m.count).max().unwrap_or(0);
             if most > self.quads.1 {
                 let ix: Vec<u8> = (0..most).flat_map(|e| [0, 1, 2, 0, 2, 3].map(|k| e * 4 + k)).flat_map(u32::to_le_bytes).collect();
                 let b = buffer(t.device, ix.len() as u64, wgpu::BufferUsages::INDEX);
@@ -980,24 +1117,42 @@ impl Resources {
     }
 
     /// Draw the nodes of each item; `material` binds its material first, and draws living ones with the
-    /// second of these programs, or the third where the edges are known.
-    fn meshes(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, draws: &[Draw], material: Option<[&Pipe; 3]>, stats: &mut Stats3d) {
+    /// second of these programs, or the third where the edges are known. The fourth looks materials up.
+    /// `bridge`: so many triangles that nobody would see may be drawn with the others.
+    fn meshes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        v: &View3d,
+        (draws, bridge): (&[Draw], u32),
+        material: Option<[&Pipe; 4]>,
+        stats: &mut Stats3d,
+    ) {
         pass.set_vertex_buffer(1, self.instances.0.slice(..));
         let (mut page, mut mat, mut on) = (None, None, 0);
+        let mut lone: Vec<(&Place, Range<u32>)> = Vec::new();
+        let mut plain = false;
         for d in draws {
-            let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(m.copy(d.copy).0)) else { continue };
+            let Some(m) = v.meshes.get(d.mesh as usize) else { continue };
+            if m.lone {
+                let Some((g, _)) = self.lone.get(m.key(0)) else { continue };
+                lone.push((g, g.first + d.start..g.first + d.start + d.count));
+                plain = d.material != TABLED;
+                continue;
+            }
+            let Some(g) = self.meshes.get(m.key(d.copy)) else { continue };
             let mut corners = None;
             if let Some(pipes) = material {
                 let living = self.living.get(d.material as usize) == Some(&true);
                 let worn = |m: &super::MeshRec| {
-                    let w = self.worn.get(&m.data)?;
+                    let w = self.worn.get(living::key(m))?;
                     living::find(&w.runs, d.start, d.count).map(|first| (w, first))
                 };
                 // What is seen through is not worn: its program does not know the edges.
                 let edged = living && d.copy == 0 && !std::ptr::eq(pipes[1], pipes[2]);
                 corners = v.meshes.get(d.mesh as usize).filter(|_| edged).and_then(worn);
-                let [plain, alive, edges] = pipes;
+                let [plain, alive, edges, many] = pipes;
                 let (next, pipe) = match (corners.is_some(), living) {
+                    _ if d.material == TABLED => (3, many),
                     (true, _) => (2, edges),
                     (false, true) => (1, alive),
                     (false, false) => (0, plain),
@@ -1012,7 +1167,7 @@ impl Resources {
                 pass.set_vertex_buffer(0, g.vertices.slice(..));
                 pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
-            if material.is_some() && mat != Some(d.material) {
+            if material.is_some() && d.material != TABLED && mat != Some(d.material) {
                 mat = Some(d.material);
                 let plain = v.scene.materials.len();
                 let Some(b) = self.materials.get((d.material as usize).min(plain)) else { continue };
@@ -1028,6 +1183,41 @@ impl Resources {
             stats.draws += 1;
             stats.triangles += u64::from(d.count / 3) * u64::from(d.last - d.first);
         }
+        if lone.is_empty() {
+            return;
+        }
+        if let Some([one, _, _, many]) = material {
+            pass.set_pipeline(if plain { one } else { many });
+            if let Some(b) = self.materials.iter().nth_back(1).filter(|_| plain) {
+                pass.set_bind_group(2, b, &[]);
+            }
+        }
+        // Corners say themselves which object they are of: neighbours in a buffer are one draw.
+        lone.sort_unstable_by_key(|(g, at)| (g.page, at.start));
+        let object = v.nodes.len() as u32;
+        let mut page = None;
+        let mut draw = |(g, at): (&Place, Range<u32>)| {
+            if page != Some(g.page) {
+                page = Some(g.page);
+                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
+            stats.draws += 1;
+            stats.triangles += u64::from(at.end - at.start) / 3;
+            pass.draw_indexed(at, 0, object..object + 1);
+        };
+        let mut run: Option<(&Place, Range<u32>)> = None;
+        for (g, at) in lone {
+            match &mut run {
+                Some((o, r)) if o.page == g.page && at.start <= r.end.saturating_add(bridge * 3) => r.end = r.end.max(at.end),
+                r => {
+                    if let Some(done) = r.replace((g, at)) {
+                        draw(done);
+                    }
+                }
+            }
+        }
+        run.into_iter().for_each(draw);
     }
 
     /// Bring the picture that shows in place of the model. False without one, or when the device cannot have it.
@@ -1090,7 +1280,7 @@ impl Resources {
         let mut stats = Stats3d::default();
         self.resize(t);
         self.upload_meshes(t, v, &mut stats);
-        if self.nodes_gen != v.nodes_gen {
+        if self.nodes_gen != v.nodes_gen || self.spots_old {
             self.write_nodes(t, v);
         }
         if self.materials_gen != v.materials_gen {
@@ -1141,7 +1331,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, None, Some((&self.sun_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.sun);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::Sun), None, &mut stats);
+                self.meshes(&mut pass, v, (&v.casters(Casters::Sun), BRIDGE), None, &mut stats);
             }
         }
         if let Some(area) = v.roofs().filter(|_| warm && lit) {
@@ -1155,7 +1345,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, None, Some((&self.roof_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.roof);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::Roofs), None, &mut stats);
+                self.meshes(&mut pass, v, (&v.casters(Casters::Roofs), 0), None, &mut stats);
             }
         }
         let Some(z) = &self.sized else { return stats };
@@ -1165,7 +1355,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), Some((&z.pre_depth, 0.0, false)));
                 pass.set_pipeline(&self.pipes.pre);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::InView), None, &mut stats);
+                self.meshes(&mut pass, v, (&v.casters(Casters::InView), BRIDGE), None, &mut stats);
                 if filled {
                     pass.set_pipeline(&self.pipes.pre_ground);
                     pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
@@ -1198,7 +1388,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, Some((&z.mask, None, blank(0.0))), None);
                 pass.set_pipeline(&self.pipes.mask);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &lists.marked, None, &mut stats);
+                self.meshes(&mut pass, v, (&lists.marked, 0), None, &mut stats);
             }
             let mut pass = color_pass(&mut encoder, Some((t.view, None, wgpu::LoadOp::Load)), None);
             self.full(&mut pass, &self.pipes.outline, &z.g_outline);
@@ -1215,11 +1405,11 @@ impl Resources {
             s if s.lit() => &self.pipes.mesh,
             _ => &self.pipes.plain,
         });
-        let pipes = [&self.pipes.mesh, &self.pipes.living, &self.pipes.worn];
-        self.meshes(pass, v, &lists.solid, lit.then_some(pipes), stats);
+        let pipes = [&self.pipes.mesh, &self.pipes.living, &self.pipes.worn, &self.pipes.many];
+        self.meshes(pass, v, (&lists.solid, BRIDGE), lit.then_some(pipes), stats);
         if !v.planes.is_empty() {
             pass.set_pipeline(&self.pipes.cap);
-            self.meshes(pass, v, &lists.solid, None, stats);
+            self.meshes(pass, v, (&lists.solid, BRIDGE), None, stats);
         }
         if ground && let Some(g) = self.materials.last() {
             pass.set_bind_group(2, g, &[]);
@@ -1230,7 +1420,7 @@ impl Resources {
         }
         if v.style == Style3d::XRay {
             pass.set_pipeline(&self.pipes.plain_clear);
-            self.meshes(pass, v, &lists.clear, None, stats);
+            self.meshes(pass, v, (&lists.clear, BRIDGE), None, stats);
         }
         let kinds = [(v.style == Style3d::Wireframe).then_some(&self.pipes.faint), Some(&self.pipes.edge)];
         for pipe in kinds.into_iter().flatten().filter(|_| !lists.edges.is_empty()) {
@@ -1238,7 +1428,7 @@ impl Resources {
             pass.set_vertex_buffer(1, self.instances.0.slice(..));
             pass.set_index_buffer(self.quads.0.slice(..), wgpu::IndexFormat::Uint32);
             for d in &lists.edges {
-                let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.edges.get(m.copy(d.copy).0)) else { continue };
+                let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.edges.get(m.key(d.copy))) else { continue };
                 pass.set_vertex_buffer(0, g.corners.slice(..));
                 pass.draw_indexed(0..g.count.min(self.quads.1) * 6, 0, d.first..d.last);
                 stats.draws += 1;
@@ -1246,8 +1436,8 @@ impl Resources {
         }
         if v.style != Style3d::XRay && !lists.clear.is_empty() {
             pass.set_pipeline(&self.pipes.clear);
-            let pipes = [&self.pipes.clear, &self.pipes.living_clear, &self.pipes.living_clear];
-            self.meshes(pass, v, &lists.clear, Some(pipes), stats);
+            let pipes = [&self.pipes.clear, &self.pipes.living_clear, &self.pipes.living_clear, &self.pipes.many];
+            self.meshes(pass, v, (&lists.clear, 0), Some(pipes), stats);
         }
     }
 
@@ -1256,14 +1446,15 @@ impl Resources {
     /// there, once and for all: what another style needs is made with its first picture.
     fn warm_up(&mut self, v: &View3d) -> bool {
         let p = &self.pipes;
-        let all: &[&Pipe] = match v.style {
-            s if s.lit() && self.living.contains(&true) => {
-                &[&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur, &p.living]
-            }
-            s if s.lit() => &[&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur],
-            s if s.bare() => &[&p.back, &p.hide, &p.edge],
-            _ => &[&p.back, &p.plain, &p.edge],
+        let mut all: Vec<&Pipe> = match v.style {
+            s if s.lit() => vec![&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur],
+            s if s.bare() => vec![&p.back, &p.hide, &p.edge],
+            _ => vec![&p.back, &p.plain, &p.edge],
         };
+        if v.style.lit() {
+            all.extend(self.living.contains(&true).then_some(&p.living));
+            all.extend(v.large.then_some(&p.many));
+        }
         // Without a clock nobody looks.
         let to = if (v.clock)() > 0.0 { self.warm.saturating_add(PIPES_A_FRAME) } else { usize::MAX };
         for pipe in all.iter().take(to).skip(self.warm) {
@@ -1284,6 +1475,27 @@ impl Resources {
         }
         pass.draw(0..3, 0..1);
     }
+}
+
+/// What an object is like, for the shader: its matrix, then colour, marks and where its materials are.
+fn put_object(out: &mut Vec<u8>, v: &View3d, n: &super::NodeRec) {
+    if !n.visible {
+        out.resize(out.len() + ROWS * 16, 0);
+        return;
+    }
+    let o = [v.origin.x, v.origin.y, v.origin.z];
+    for (row, o) in n.place.m.m.iter().zip(o) {
+        put(out, &[row[0] as f32, row[1] as f32, row[2] as f32, (row[3] - o) as f32]);
+    }
+    // Whole numbers below 2^24 are exact.
+    let [r, g, b] = n.color.map(u32::from);
+    put(out, &[(r << 16 | g << 8 | b) as f32, n.flags as f32, n.dress as f32, 0.0]);
+}
+
+/// What every program has.
+fn shared(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, frame: &wgpu::Buffer, tables: [&Table; 3]) -> wgpu::BindGroup {
+    let [a, b, c] = tables.map(|t| wgpu::BindingResource::TextureView(&t.view));
+    group(device, layout, [frame.as_entire_binding(), a, b, c])
 }
 
 fn group<const N: usize>(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, resources: [wgpu::BindingResource<'_>; N]) -> wgpu::BindGroup {

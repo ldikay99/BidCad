@@ -90,9 +90,9 @@ fn view3d_copies_stay_near_the_mesh_and_keep_thin_parts() {
     assert!(d.steps().len() >= 2 && d.of(0) == 0);
     let mut last = ball.indices.len();
     for s in d.steps() {
-        assert!(s.mesh.indices.len() < last && s.mesh.parts.len() == 1 && s.mesh.parts[0].material == 3);
-        last = s.mesh.indices.len();
-        for (p, n) in s.mesh.positions.iter().zip(&s.mesh.normals) {
+        assert!(s.indices.len() < last && s.parts.len() == 1 && s.parts[0].material == 3);
+        last = s.indices.len();
+        for (p, n) in s.positions.iter().zip(&s.normals) {
             let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
             assert!((0.7..1.01).contains(&r) && n.iter().all(|v| v.is_finite()));
         }
@@ -265,4 +265,191 @@ fn view3d_many_small_meshes_share_few_buffers() {
     view.set_scene(Arc::new(next));
     let (_, stats) = gpu.shoot(&mut view, 1, 900, 600);
     assert!(stats.nodes == 2000 && pages(&view) <= before + 1);
+}
+
+/// A crowd: two figures of three parts, each of them in twelve sets of colours, some with glass or a pattern.
+fn crowd() -> Scene {
+    let figure = |tall: f64| {
+        boxes(&[(v(0.0, 0.0, 0.0), v(0.4, 0.3, 0.8), 0), (v(0.0, 0.0, 0.8), v(0.4, 0.3, tall), 1), (v(0.1, 0.1, tall), v(0.3, 0.3, 2.0), 3)])
+    };
+    let plain = |i: u32| Material3d {
+        color: [0.1 + 0.07 * i as f32, 0.9 - 0.06 * i as f32, 0.4],
+        roughness: 0.3,
+        metallic: (i % 2) as f32,
+        ..Material3d::default()
+    };
+    let mut materials: Vec<Material3d> = (0..12).map(plain).collect();
+    materials.push(Material3d { pattern: Pattern3d::Tiles, ..plain(3) });
+    materials.push(Material3d { opacity: 0.4, ..plain(5) });
+    let (mut meshes, mut nodes) = (Vec::new(), Vec::new());
+    for (f, figure) in [figure(1.5), figure(1.7)].iter().enumerate() {
+        for i in 0..12u32 {
+            let mut m = figure.clone();
+            let of = [i, (i * 5 + 1) % 14, (i * 3 + 2) % 12];
+            m.parts.iter_mut().zip(of).for_each(|(p, to)| p.material = to);
+            for k in 0..3u32 {
+                let place =
+                    at(v(f64::from(i) * 0.9, f64::from(k) * 2.0 + f as f64, 0.0), f64::from(i + k), v(1.0, 1.0, if k == 1 { 0.8 } else { 1.0 }));
+                nodes.push(node(meshes.len() as u32, u64::from(i * 3 + k) + 100 * f as u64 + 1, "a", Category3d::Decoration, place));
+            }
+            meshes.push(Arc::new(m));
+        }
+    }
+    Scene { materials, meshes, ..scene_of(Vec::new(), nodes) }
+}
+
+fn crowd_view(large: bool) -> View3d {
+    let mut view = view_of(crowd(), 640.0, 400.0);
+    let scene = Arc::new(Scene::clone(view.scene()));
+    view.take_scene(scene, large);
+    view
+}
+
+/// In a large scene a shape is on the card once, and its colours take no draw of their own.
+#[test]
+fn view3d_a_shape_in_many_colours_is_drawn_once() {
+    let (small, large) = (crowd_view(false), crowd_view(true));
+    let forms = |v: &View3d| v.meshes.iter().map(|m| m.form).collect::<HashSet<_>>().len();
+    assert_eq!((small.meshes.len(), forms(&small), forms(&large)), (24, 2, 2));
+    // Those in plain colours together, and those whose middle part has a pattern or is seen through.
+    assert_eq!(large.meshes.len(), 6);
+    let draws = |v: &View3d| v.lists().solid.len();
+    assert!(draws(&large) == 12 && draws(&small) == 70, "{} and {}", draws(&large), draws(&small));
+    assert_eq!((large.lists().nodes, large.lists().clear.len()), (72, small.lists().clear.len()));
+    // Every object finds the materials of its own parts.
+    for n in &large.nodes {
+        let of = &large.scene.meshes[large.scene.nodes[n.source as usize].mesh as usize];
+        let own: Vec<u32> = of.parts.iter().map(|p| p.material).collect();
+        assert_eq!(large.dresses[n.dress as usize..][..3], own[..]);
+    }
+    // The same colours of objects, whatever they are drawn with.
+    let colors = |v: &View3d| v.nodes.iter().map(|n| (n.source, n.color)).collect::<HashMap<_, _>>();
+    assert_eq!(colors(&small), colors(&large));
+    // Another scene keeps what is there.
+    let (mut view, mut next) = (crowd_view(true), crowd());
+    next.nodes.pop();
+    next.meshes.iter_mut().zip(&view.scene.meshes).for_each(|(m, old)| *m = Arc::clone(old));
+    let before: HashSet<u64> = view.meshes.iter().map(|m| m.form).collect();
+    view.take_scene(Arc::new(next), true);
+    assert!(view.meshes.iter().all(|m| before.contains(&m.form)) && view.forms == 2);
+}
+
+/// And it looks the same.
+#[test]
+fn view3d_looked_up_materials_look_the_same() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let shot = |view: &mut View3d| gpu.shoot(view, 1, 640, 400);
+    // Seen through, objects are laid over each other in the order they are drawn, which is another one here:
+    // from straight above none is behind another.
+    let above = Pose3d { target: v(5.0, 2.5, 0.0), distance: 6.0, azimuth: 0.0, elevation: FRAC_PI_2, parallel: true, ..Pose3d::default() };
+    let styles = [(Style3d::Shaded, None), (Style3d::White, None), (Style3d::ShadedEdges, None), (Style3d::XRay, Some(above))];
+    for (style, pose) in styles {
+        let mut views = [crowd_view(false), crowd_view(true)];
+        let [(a, few), (b, many)] = views.each_mut().map(|v| {
+            v.set_style(style);
+            v.highlight(&[Handle(5), Handle(107)], None);
+            if let Some(p) = pose {
+                v.camera_mut().set_pose(p);
+            }
+            shot(v)
+        });
+        keep(&format!("crowd-{style:?}"), &b, 640, 400);
+        let off = a.iter().zip(&b).map(|(p, q)| p.abs_diff(*q)).max();
+        println!("{style:?}: {} and {} draws, {off:?} of 255 at most", few.draws, many.draws);
+        assert!(few.nodes > 40 && few.nodes == many.nodes, "{} and {} objects", few.nodes, many.nodes);
+        assert!(off <= Some(1), "{style:?}: {off:?}");
+        assert!(many.draws < few.draws);
+    }
+}
+
+/// A corner that two parts have in common has the material of each.
+#[test]
+fn view3d_parts_that_share_corners_keep_their_materials() {
+    let part = |start, material| MeshPart { name: String::new(), start, count: 3, material };
+    let m = SceneMesh {
+        positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+        indices: vec![0, 1, 2, 0, 2, 3].into(),
+        parts: vec![part(0, 4), part(3, 5)],
+        ..SceneMesh::default()
+    };
+    let corners = super::super::gpu::Corners::of(&m);
+    let [vertices, indices] = mesh_bytes(&m, &corners, 10, 3);
+    let numbers = |b: &[u8]| b.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect::<Vec<_>>();
+    let vertices: Vec<Vec<u32>> = vertices.chunks(VERTEX as usize).map(numbers).collect();
+    assert_eq!(vertices.len(), 6);
+    for (k, i) in numbers(&indices).into_iter().enumerate() {
+        let (v, p) = (&vertices[i as usize - 10], m.positions[m.indices[k] as usize]);
+        assert_eq!((&v[..3], v[6]), (&p.map(f32::to_bits)[..], (k as u32 / 3) | (3 << 12)));
+    }
+}
+
+/// Fifty by forty small windows, each of its own size, and a wall behind them.
+fn windows() -> Scene {
+    let mut meshes: Vec<SceneMesh> = (0..2000)
+        .map(|i| boxes(&[(v(0.0, 0.0, 0.0), v(1.0 + f64::from(i) * 1e-4, 0.1, 1.5), 5 + i % 2 * 3), (v(0.2, -0.1, 0.2), v(0.8, 0.0, 1.2), 4)]))
+        .collect();
+    let mut nodes: Vec<Node> = (0..2000)
+        .map(|i| {
+            let place = at(v(f64::from(i * 7 % 50) * 2.0, 0.0, f64::from(i / 50) * 2.0), 0.0, v(1.0, 1.0, 1.0));
+            node(i, u64::from(i) + 1, "a", Category3d::Window, place)
+        })
+        .collect();
+    nodes.push(node(2000, 5000, "b", Category3d::Wall, at(v(0.0, 1.0, 0.0), 0.0, v(1.0, 1.0, 1.0))));
+    meshes.push(boxes(&[(v(0.0, 0.0, 0.0), v(100.0, 0.3, 80.0), 0)]));
+    Scene { materials: house().materials, ..scene_of(meshes, nodes) }
+}
+
+/// Small things that are there once are drawn together, and look as they do one by one: also when some of them are
+/// hidden, marked, moved, changed, gone, or there twice.
+#[test]
+fn view3d_small_things_are_drawn_together() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    let mut views = [windows(), windows()].map(|s| view_of(s, 700.0, 500.0));
+    let first = [false, true].map(|large| {
+        // The same meshes for both, so that what one does is told by the other.
+        let scene = Arc::new(Scene::clone(views[0].scene()));
+        views[usize::from(large)].take_scene(scene, large);
+        gpu.shoot(&mut views[usize::from(large)], 1, 700, 500).1
+    });
+    assert!(first[0].draws > 2000 && first[1].draws < 60, "{} and {}", first[0].draws, first[1].draws);
+    assert_eq!((first[0].nodes, first[1].nodes), (2001, 2001));
+    let change = |scene: &Scene| {
+        let mut s = scene.clone();
+        s.meshes[20] = Arc::new(boxes(&[(v(0.0, -0.4, 0.0), v(1.8, 0.1, 1.8), 6)]));
+        s.nodes[40].mesh = 41;
+        s.nodes[60].transform.m[2][3] += 0.9;
+        s.nodes.drain(100..130);
+        Arc::new(s)
+    };
+    let steps: [(&str, &dyn Fn(&mut View3d, bool)); 5] = [
+        ("whole", &|_, _| {}),
+        ("marked", &|v, _| v.highlight(&[Handle(7), Handle(8), Handle(900)], Some(Handle(1200)))),
+        ("changed", &|v, large| {
+            let next = change(v.scene());
+            v.take_scene(next, large);
+        }),
+        ("near", &|v, _| {
+            let pose = v.camera().pose();
+            v.camera_mut().set_pose(Pose3d { distance: pose.distance * 0.2, ..pose });
+        }),
+        ("hidden", &|v, _| v.set_hidden(&[], &["b".to_string()], &[])),
+    ];
+    for (name, step) in steps {
+        let [(a, few), (b, many)] = [false, true].map(|large| {
+            let view = &mut views[usize::from(large)];
+            step(view, large);
+            gpu.shoot(view, 1, 700, 500)
+        });
+        keep(&format!("windows-{name}"), &b, 700, 500);
+        let off = worst(&a, &b, 700);
+        println!("{name}: {} and {} draws, {off:.2} of 255 in the worst place", few.draws, many.draws);
+        assert!(off < 0.5, "{name}: {off}");
+        assert!(many.draws * 10 < few.draws, "{name}: {} and {}", few.draws, many.draws);
+    }
 }

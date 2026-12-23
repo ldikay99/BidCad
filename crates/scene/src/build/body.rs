@@ -320,7 +320,7 @@ pub(crate) fn given(m: &MeshData3d, k: f64, warp: Option<&Mat4>) -> Option<Res<B
         let Some((lo, hi)) = whole.bounds() else { return Ok(out) };
         out.origin = near_origin(lo, hi);
         whole.points.iter_mut().for_each(|p| *p = *p - out.origin);
-        out.mesh.edges = shade(&whole, CREASE).map_err(text)?.edges;
+        out.mesh.edges = shade(&whole, CREASE).map_err(text)?.edges.into();
         if normals {
             out.mesh.positions = whole.points.iter().map(|p| narrow(*p)).collect();
             out.mesh.indices = whole.tris.iter().flatten().copied().collect();
@@ -331,7 +331,7 @@ pub(crate) fn given(m: &MeshData3d, k: f64, warp: Option<&Mat4>) -> Option<Res<B
                 .map(|n| mat::unit(back.map_or(n, |[x, y, z]| Vec3::new(x.dot(n), y.dot(n), z.dot(n)))))
                 .map(|n| narrow(if n == Vec3::ZERO || !n.is_finite() { Vec3::Z } else { n }))
                 .collect();
-            out.mesh.uvs = if uvs { m.uvs.clone() } else { vec![[0.0; 2]; n] };
+            out.mesh.uvs = if uvs { m.uvs.clone() } else { vec![[0.0; 2]; n] }.into();
             if !uvs {
                 // Horizontal and up, by the normal of each point.
                 for ((uv, p), n) in out.mesh.uvs.iter_mut().zip(&out.mesh.positions).zip(&out.mesh.normals) {

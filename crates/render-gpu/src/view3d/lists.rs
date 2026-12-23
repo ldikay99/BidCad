@@ -12,6 +12,8 @@ use crate::theme::Rgba;
 /// smaller than the second value.
 const MIN_PX: f64 = 1.0;
 const MIN_EDGE_PX: f64 = 14.0;
+/// Triangles out of view, or too small to see, that are drawn to save a draw of its own, in a large scene.
+pub(super) const BRIDGE: u32 = 1000;
 /// The shadow map covers at least this radius, metres.
 const MIN_SUN_RADIUS: f64 = 25.0;
 
@@ -111,6 +113,7 @@ impl View3d {
         let forward = self.camera.basis().forward;
         let mut clear: Vec<(f64, Draw)> = Vec::new();
         let mut runs: Vec<(u32, u32, u8)> = Vec::new();
+        let bridge = if self.large { BRIDGE } else { 0 };
         for (i, m) in self.meshes.iter().enumerate() {
             let mesh = i as u32;
             let whole = |first, last, copy| Draw { mesh, copy, start: 0, count: m.copy(copy).0.indices.len() as u32, material: 0, first, last };
@@ -123,7 +126,8 @@ impl View3d {
                 l.nodes += 1;
                 let copy = m.shown(n.level);
                 match runs.last_mut() {
-                    Some(r) if r.1 == k && r.2 == copy => r.1 = k + 1,
+                    // What lies between is out of view, too small, or hidden and then nowhere.
+                    Some(r) if r.2 == copy && (k - r.1).saturating_mul(m.triangles(copy)) <= bridge => r.1 = k + 1,
                     _ => runs.push((k, k + 1, copy)),
                 }
                 if n.flags & 3 != 0 {
@@ -184,6 +188,8 @@ impl View3d {
         let mut out = Vec::new();
         // In a large scene, what is smaller than a pixel of the shadow map throws no shadow.
         let least = if self.large { self.sun().map_or(0.0, |s| super::gpu::sun_texel(&s) / 2.0) } else { 0.0 };
+        // Not what the map of roofs must not show.
+        let bridge = if self.large && which != Casters::Roofs { BRIDGE } else { 0 };
         for (i, m) in self.meshes.iter().enumerate() {
             let nodes = self.nodes.get(m.first as usize..(m.first + m.count) as usize).unwrap_or(&[]);
             let mut run: Option<(u32, u32, u8)> = None;
@@ -204,7 +210,7 @@ impl View3d {
                 }
                 let copy = m.shown(if which == Casters::InView { n.level } else { n.shade });
                 match &mut run {
-                    Some(r) if r.1 == k && r.2 == copy => r.1 = k + 1,
+                    Some(r) if r.2 == copy && (k - r.1).saturating_mul(m.triangles(copy)) <= bridge => r.1 = k + 1,
                     r => close(r.replace((k, k + 1, copy))),
                 }
             }
@@ -270,7 +276,9 @@ impl View3d {
         let over = self.has_picture();
         for n in self.nodes.iter().filter(|n| n.visible && (!over || n.flags & 3 != 0) && self.seen(n.center, n.radius).is_some_and(|px| px > 2.0)) {
             let Some(m) = self.meshes.get(n.mesh as usize) else { continue };
-            for &(start, count, material) in m.solid.iter().chain(&m.clear) {
+            // Its own materials, not those of others of its shape.
+            let own = self.scene.nodes.get(n.source as usize).and_then(|s| self.scene.meshes.get(s.mesh as usize));
+            for (start, count, material) in own.map(|m| super::split_parts(m, &[]).0).unwrap_or_default() {
                 let mat = self.scene.materials.get(material as usize);
                 let base = match self.style {
                     Style3d::White | Style3d::HiddenLine => [235; 3],
