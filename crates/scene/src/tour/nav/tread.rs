@@ -241,9 +241,4 @@ impl Nav {
         }
         line
     }
-
-    /// Lowest and highest corner in the plan.
-    pub fn region(&self) -> (Vec2, Vec2) {
-        (self.lo, self.lo + Vec2::new(self.wide as f64, self.deep as f64) * self.cell)
-    }
 }

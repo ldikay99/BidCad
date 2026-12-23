@@ -4,12 +4,13 @@
 //! ([`bidcad_scene::walk`]); until then rays tell what is in the way.
 
 use std::f64::consts::{PI, TAU};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use bidcad_engine::doc::Drawing;
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
 use bidcad_render_gpu::view3d::{EYE_HEIGHT, Pose3d, Ray, WALK_SPEED, WalkInput};
+use bidcad_scene::Scene;
 use bidcad_scene::walk::{self, Floors, Survey};
 
 use super::plan::{Storey, storey_at, storeys};
@@ -88,10 +89,14 @@ pub(crate) struct Walk {
     pub gaze: [f64; 2],
     pub(super) floors: Option<Floors>,
     survey: Option<Survey>,
+    /// Where all around was looked at last: not again before one is somewhere else.
+    looked: Option<Vec3>,
     trip: Option<Trip>,
     /// A click from before it was known where one can walk, the view it was made in, and whether
     /// it was a double one.
     wish: Option<([f64; 2], Pose3d, bool)>,
+    /// What was found out in an earlier walk, and for which scene.
+    known: Option<(Weak<Scene>, Floors)>,
     pub(super) storeys: Vec<Storey>,
     feet: Option<Vec3>,
     /// Where the last step went and how fast, metres a second.
@@ -108,8 +113,10 @@ impl Default for Walk {
             gaze: [0.0; 2],
             floors: None,
             survey: None,
+            looked: None,
             trip: None,
             wish: None,
+            known: None,
             storeys: Vec::new(),
             feet: None,
             going: (Vec3::ZERO, 0.0),
@@ -135,10 +142,14 @@ fn refused(m: &str) -> ErrorInfo {
 }
 
 impl Host3d {
-    /// Nobody walks any more: doors close, and what was found out about the floor is forgotten.
+    /// Nobody walks any more: doors close. What was found out about the floor stays for the next
+    /// walk in the same model.
     pub(crate) fn end_walk(&mut self) {
+        let scene = self.hands.base().map(Arc::downgrade);
         self.hands.end_walk(&mut self.view);
-        self.walk = Walk { fly: self.walk.fly, pace: self.walk.pace, eyes: self.walk.eyes, ..Walk::default() };
+        let w = std::mem::take(&mut self.walk);
+        let known = scene.zip(w.floors).or(w.known);
+        self.walk = Walk { fly: w.fly, pace: w.pace, eyes: w.eyes, known, ..Walk::default() };
     }
 
     /// Find out more about where one can walk, for about `ms`.
@@ -148,18 +159,26 @@ impl Host3d {
         }
         let begun = crate::render::now();
         let eye = self.view.camera().eye();
+        let feet = eye - Vec3::Z * self.walk.eyes;
         self.hands.follow(&mut self.view);
         if !self.hands.walked() {
+            let known = self.walk.known.take();
             let Some((d, base)) = self.document().zip(self.hands.base()) else { return };
-            let survey = Survey::new(d, Arc::clone(base), eye.xy());
+            let known = known.filter(|(s, f)| Weak::as_ptr(s) == Arc::as_ptr(base) && !f.ends_near(feet)).map(|k| k.1);
+            let survey = if known.is_some() { None } else { Survey::new(d, Arc::clone(base), feet, true) };
             let (floors, doors) = (storeys(d, self.metres), walk::doors(d));
             let w = &mut self.walk;
-            (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, None, None);
+            (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, known, None);
             self.hands.walk(doors, eye.xy());
+            if self.walk.floors.is_some() {
+                self.grant_wish();
+            }
         }
         // Soon at the end of what is known of a large model.
-        if self.walk.survey.is_none() && self.walk.floors.as_ref().is_some_and(|f| f.ends_near(eye)) {
-            self.survey_around(eye);
+        let again = !self.walk.fly && self.walk.looked.is_none_or(|p| (p - feet).len() > 2.0);
+        if again && self.walk.survey.is_none() && self.walk.floors.as_ref().is_some_and(|f| f.ends_near(feet)) {
+            self.walk.looked = Some(feet);
+            self.survey_around(feet, false);
         }
         loop {
             let w = &mut self.walk;
@@ -167,9 +186,7 @@ impl Host3d {
                 if s.step() {
                     // Where nobody can stand rays go on telling what is in the way.
                     w.floors = s.finish().or(w.floors.take());
-                    if let Some((px, _, twice)) = w.wish.take().filter(|(_, pose, _)| *pose == self.view.camera().pose()) {
-                        self.click_walk(px, twice);
-                    }
+                    self.grant_wish();
                 } else {
                     w.survey = Some(s);
                 }
@@ -182,6 +199,13 @@ impl Host3d {
         }
     }
 
+    /// The click made before the floor was known, unless the view is another one by now.
+    fn grant_wish(&mut self) {
+        if let Some((px, _, twice)) = self.walk.wish.take().filter(|(_, pose, _)| *pose == self.view.camera().pose()) {
+            self.click_walk(px, twice);
+        }
+    }
+
     /// A click of somebody on foot: go where it leads, `twice` to look at the thing there.
     pub(crate) fn click_walk(&mut self, px: [f64; 2], twice: bool) {
         if self.walk.floors.is_none() && self.preparing_walk() {
@@ -191,9 +215,10 @@ impl Host3d {
         }
     }
 
-    fn survey_around(&mut self, at: Vec3) {
+    /// `first`: only the nearest part, which is there soon.
+    fn survey_around(&mut self, at: Vec3, first: bool) {
         let Some((d, base)) = self.document().zip(self.hands.base()) else { return };
-        let survey = Survey::new(d, Arc::clone(base), at.xy());
+        let survey = Survey::new(d, Arc::clone(base), at, first);
         self.walk.survey = survey;
         self.hands.come_near(at.xy());
     }
@@ -201,6 +226,15 @@ impl Host3d {
     /// All that is needed to answer a request about places.
     fn finish_walk_survey(&mut self) {
         self.prepare_walk(f64::INFINITY);
+    }
+
+    /// How long a frame may work for that, ms: somebody who clicked waits for it.
+    pub(crate) fn walk_slice(&self, moving: bool) -> f64 {
+        match (self.walk.wish.is_some(), moving || self.walk.floors.is_some()) {
+            (true, _) => 60.0,
+            (false, true) => 5.0,
+            (false, false) => 16.0,
+        }
     }
 
     pub(crate) fn preparing_walk(&self) -> bool {
@@ -478,7 +512,7 @@ impl Host3d {
             let mut place = near(self);
             if place.is_none() {
                 // Outside of what is known in a large model.
-                self.survey_around(at);
+                self.survey_around(at, true);
                 self.finish_walk_survey();
                 place = near(self);
             }

@@ -227,7 +227,7 @@ function Bar() {
           closeLabel={t("Close")}
           side="bottom"
           align="start"
-          className="max-h-[min(70dvh,30rem)] w-64 overflow-auto"
+          className="max-h-[min(70dvh,30rem)] w-80 overflow-auto"
           trigger={
             <button
               type="button"

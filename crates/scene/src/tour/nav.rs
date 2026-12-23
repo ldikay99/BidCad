@@ -149,6 +149,8 @@ pub(crate) struct Survey<'a> {
     heap: BinaryHeap<Next>,
     /// Farther from an edge than this is all the same, columns.
     enough: f32,
+    /// Only what is between these heights is looked at.
+    heights: (f64, f64),
     todo: Vec<u32>,
 }
 
@@ -203,6 +205,7 @@ impl<'a> Survey<'a> {
             clear: Vec::new(),
             heap: BinaryHeap::new(),
             enough: f32::INFINITY,
+            heights: (f64::NEG_INFINITY, f64::INFINITY),
             todo: Vec::new(),
         })
     }
@@ -210,6 +213,12 @@ impl<'a> Survey<'a> {
     /// How far a place is from an edge is only told up to so many metres.
     pub fn enough(mut self, metres: f64) -> Survey<'a> {
         self.enough = (metres / self.nav.cell) as f32;
+        self
+    }
+
+    /// Look only between two heights: a tower is tall, and nobody walks on its front.
+    pub fn between(mut self, low: f64, high: f64) -> Survey<'a> {
+        self.heights = (low, high);
         self
     }
 
@@ -227,13 +236,16 @@ impl<'a> Survey<'a> {
         let Some((lo, hi)) = *self.boxes.entry(n.mesh).or_insert_with(|| of(mesh)) else { return false };
         let nav = &self.nav;
         let (mut a, mut b) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for i in 0..8 {
             let pick = |bit: usize, a: f64, b: f64| if i & bit == 0 { a } else { b };
-            let p = n.transform.apply(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z))).xy();
+            let p = n.transform.apply(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z)));
+            (low, high) = (low.min(p.z), high.max(p.z));
+            let p = p.xy();
             (a, b) = (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y)));
         }
         let end = nav.lo + Vec2::new(nav.wide as f64, nav.deep as f64) * nav.cell;
-        a.x <= end.x && a.y <= end.y && b.x >= nav.lo.x && b.y >= nav.lo.y
+        a.x <= end.x && a.y <= end.y && b.x >= nav.lo.x && b.y >= nav.lo.y && low <= self.heights.1 && high >= self.heights.0
     }
 
     /// A bit more. True once all is done.
@@ -283,7 +295,8 @@ impl<'a> Survey<'a> {
         let (tris, points) = &self.node;
         for t in tris.iter().skip(from).take(BITE) {
             let [Some(a), Some(b), Some(c)] = t.map(|i| points.get(i as usize).copied()) else { continue };
-            if a.is_finite() && b.is_finite() && c.is_finite() {
+            let seen = a.z.min(b.z).min(c.z) <= self.heights.1 && a.z.max(b.z).max(c.z) >= self.heights.0;
+            if seen && a.is_finite() && b.is_finite() && c.is_finite() {
                 sort_in(&[a, b, c], self.nav.wide, self.nav.deep, &mut self.bands);
             }
         }

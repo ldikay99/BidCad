@@ -11,6 +11,8 @@ use crate::view3d::Host3d;
 const STOREY: f64 = 1.8;
 /// A plan of a large model shows this much around the camera, metres.
 const AROUND: f64 = 40.0;
+/// Around the rooms this much shows of what is outside, like the wall of a garden, metres.
+const OUTSIDE: f64 = 3.0;
 /// Walls are cut at this height over the floor, metres.
 const CUT: f64 = 1.1;
 
@@ -58,9 +60,11 @@ impl Host3d {
         let area = |name: String, o: &[Vec2]| p::Plan3dArea { name, outline: o.iter().flat_map(|q| [q.x / k, q.y / k]).collect() };
         let mut out = p::Plan3d { z: z / k, ..p::Plan3d::default() };
         let mut corners: Vec<Vec2> = Vec::new();
+        let mut inside = 0;
         for r in rooms(d, k) {
             if (r.z - z).abs() < 0.6 && r.outline.iter().any(|q| near(*q)) {
                 corners.extend(&r.outline);
+                inside = corners.len();
                 out.rooms.push(area(r.name, &r.outline));
             }
         }
@@ -123,9 +127,21 @@ impl Host3d {
         if large || corners.is_empty() {
             let r = Vec2::new(1.0, 1.0) * if large { AROUND } else { 10.0 };
             corners = vec![eye.xy() - r, eye.xy() + r];
+            inside = 0;
         }
-        let low = corners.iter().fold(Vec2::new(f64::INFINITY, f64::INFINITY), |a, b| Vec2::new(a.x.min(b.x), a.y.min(b.y)));
-        let high = corners.iter().fold(Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY), |a, b| Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+        let lower = |a: Vec2, b: &Vec2| Vec2::new(a.x.min(b.x), a.y.min(b.y));
+        let upper = |a: Vec2, b: &Vec2| Vec2::new(a.x.max(b.x), a.y.max(b.y));
+        let bounds = |q: &[Vec2]| {
+            let far = Vec2::new(f64::INFINITY, f64::INFINITY);
+            (q.iter().fold(far, lower), q.iter().fold(-far, upper))
+        };
+        let (mut low, mut high) = bounds(&corners);
+        if let Some(rooms) = corners.get(..inside).filter(|r| !r.is_empty()) {
+            // The rooms large enough to click in, and whoever walks outside of them.
+            let ((a, b), r) = (bounds(rooms), Vec2::new(OUTSIDE, OUTSIDE));
+            let (a, b) = (lower(a, &eye.xy()) - r, upper(b, &eye.xy()) + r);
+            (low, high) = (upper(low, &a), lower(high, &b));
+        }
         (out.min, out.max) = ([low.x / k, low.y / k], [high.x / k, high.y / k]);
         out
     }

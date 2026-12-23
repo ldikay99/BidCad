@@ -27,8 +27,6 @@ const MOVES_MS: f64 = 1000.0 / 30.0;
 const TRANSITION_MS: f64 = 320.0;
 /// Free canvas around what is fitted.
 pub(crate) const MARGIN: f64 = 0.08;
-/// Time in one frame to find out where somebody who walks can stand.
-const WALK_MS: f64 = 5.0;
 /// Most drawings whose section and hidden objects are remembered.
 const MAX_REMEMBERED: usize = 64;
 
@@ -696,7 +694,7 @@ impl Host3d {
         let slice = if moving || !drew { slice } else { slice.max((self.making.picture_ms() / 2.0).min(SLOW_MS)) };
         self.making.work(&mut self.view, slice - (crate::render::now() - begun));
         self.follow_hands();
-        self.prepare_walk(WALK_MS);
+        self.prepare_walk(self.walk_slice(moving));
         // A new scene has the light of the drawing.
         self.light_tour();
         // The step of a move comes before what is marked: that would be seen from the frame before, and

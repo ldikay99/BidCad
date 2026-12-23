@@ -18,6 +18,12 @@ pub use leaf::OPEN;
 
 /// Rooms and streets are looked at up to this far around somebody in a large model, metres.
 const AROUND: f64 = 32.0;
+/// The same for a first look, which is there soon.
+const FIRST: f64 = 11.0;
+/// In a large model nothing farther below or above the feet is looked at, metres.
+const HEIGHTS: (f64, f64) = (6.0, 9.0);
+/// Going up or down this near to the end of that, it is time to look again, metres.
+const STOREY: f64 = 3.0;
 /// Models up to this size are looked at as a whole, metres.
 const WHOLE: f64 = 90.0;
 /// Closer than this to the end of what was looked at, it is time to look again, metres.
@@ -74,21 +80,49 @@ pub fn ways_in(doors: &[Door], rooms: &[Room]) -> Vec<WayIn> {
 pub struct Survey {
     scene: Arc<Scene>,
     inner: nav::Survey<'static>,
-    whole: bool,
+    seen: Seen,
+}
+
+/// The box that was looked at; endless where the model ends before it.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Seen {
+    fn all() -> Seen {
+        let far = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        Seen { lo: far * -1.0, hi: far }
+    }
 }
 
 impl Survey {
-    /// Around `at` in a large model, everywhere in others. `None` when there is nothing to stand on.
-    pub fn new(d: &Drawing, scene: Arc<Scene>, at: Vec2) -> Option<Survey> {
+    /// Around `at` (feet) in a large model, everywhere in others; at `first` only the nearest part of
+    /// a large one. `None` when there is nothing to stand on.
+    pub fn new(d: &Drawing, scene: Arc<Scene>, at: Vec3, first: bool) -> Option<Survey> {
         let (lo, hi) = scene.bounds?;
         let size = (hi - lo).xy();
         let whole = size.x.max(size.y) <= WHOLE;
-        let r = Vec2::new(AROUND, AROUND);
+        let reach = if first { FIRST } else { AROUND };
+        let r = Vec2::new(reach, reach);
+        let (low, high) = (at.z - HEIGHTS.0, at.z + HEIGHTS.1);
+        let mut seen = Seen::all();
+        if !whole {
+            let cut = |inside: bool, v: f64, end: f64| if inside { v } else { end };
+            seen.lo.x = cut(at.x - reach > lo.x, at.x - reach, seen.lo.x);
+            seen.lo.y = cut(at.y - reach > lo.y, at.y - reach, seen.lo.y);
+            seen.lo.z = cut(low > lo.z, low, seen.lo.z);
+            seen.hi.x = cut(at.x + reach < hi.x, at.x + reach, seen.hi.x);
+            seen.hi.y = cut(at.y + reach < hi.y, at.y + reach, seen.hi.y);
+            seen.hi.z = cut(high < hi.z, high, seen.hi.z);
+        }
         let solids = Solids::outline(d, &scene);
         let open = leaf::passable(&solids.doors);
         let solid: nav::Solid<'static> = Box::new(move |n, m| leaf::without(n, m, &open));
-        let inner = nav::Survey::new(&scene, &solids, if whole { None } else { Some((at - r, at + r)) }, solid)?.enough(FREE);
-        Some(Survey { scene, inner, whole })
+        let inner = nav::Survey::new(&scene, &solids, if whole { None } else { Some((at.xy() - r, at.xy() + r)) }, solid)?.enough(FREE);
+        let inner = if whole { inner } else { inner.between(low, high) };
+        Some(Survey { scene, inner, seen })
     }
 
     /// A bit more; true once all is done.
@@ -98,7 +132,7 @@ impl Survey {
 
     /// `None` when there is nothing to stand on, or it is not done.
     pub fn finish(self) -> Option<Floors> {
-        Some(Floors { nav: self.inner.finish()?, whole: self.whole })
+        Some(Floors { nav: self.inner.finish()?, seen: self.seen })
     }
 }
 
@@ -106,7 +140,7 @@ impl Survey {
 #[derive(Clone, Debug)]
 pub struct Floors {
     nav: Nav,
-    whole: bool,
+    seen: Seen,
 }
 
 impl Floors {
@@ -179,8 +213,8 @@ impl Floors {
 
     /// Whether somebody there will soon come to the end of what was looked at.
     pub fn ends_near(&self, at: Vec3) -> bool {
-        let (lo, hi) = self.nav.region();
-        !self.whole && [at.x - lo.x, at.y - lo.y, hi.x - at.x, hi.y - at.y].iter().any(|d| *d < EDGE)
+        let (a, b) = (at - self.seen.lo, self.seen.hi - at);
+        [a.x, a.y, b.x, b.y].iter().any(|d| *d < EDGE) || a.z.min(b.z) < STOREY
     }
 }
 

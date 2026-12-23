@@ -45,7 +45,7 @@ fn table(d: &mut Drawing, x: f64, y: f64) {
 
 fn survey(d: &Drawing) -> (Floors, Arc<Scene>) {
     let scene = Arc::new(build(d, &BuildOptions::default()));
-    let mut s = Survey::new(d, Arc::clone(&scene), Vec2::new(1.0, 1.0)).unwrap();
+    let mut s = Survey::new(d, Arc::clone(&scene), Vec3::new(1.0, 1.0, 0.0), false).unwrap();
     while !s.step() {}
     (s.finish().unwrap(), scene)
 }
@@ -157,7 +157,7 @@ fn values_nobody_expects_do_nothing() {
         assert!(q == o || !o.is_finite());
         assert!(f.room(o) <= 0.0);
     }
-    assert!(Survey::new(&metres(), Arc::new(Scene::default()), Vec2::ZERO).is_none());
+    assert!(Survey::new(&metres(), Arc::new(Scene::default()), Vec3::ZERO, false).is_none());
 }
 
 #[test]
@@ -215,4 +215,30 @@ fn a_door_drawn_open_stands_where_it_is_and_a_closed_one_opens() {
 
 fn points(m: &bidcad_scene::SceneMesh) -> Vec<Vec3> {
     m.positions.iter().map(|[x, y, z]| Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z))).collect()
+}
+
+#[test]
+fn a_large_model_is_looked_at_near_the_feet_first_and_its_edge_is_no_end() {
+    let mut d = metres();
+    d.scene3d.ground = false;
+    slab(&mut d, &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)], vec![], 0.0);
+    // Far above somebody there is another floor.
+    slab(&mut d, &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)], vec![], 40.0);
+    let scene = Arc::new(build(&d, &BuildOptions::default()));
+    let look = |at: Vec3, first: bool| {
+        let mut s = Survey::new(&d, Arc::clone(&scene), at, first).unwrap();
+        while !s.step() {}
+        s.finish().unwrap()
+    };
+    let corner = Vec3::new(1.0, 1.0, 0.0);
+    let f = look(corner, true);
+    assert!(f.under(Vec3::new(8.0, 8.0, 0.1), 1.0).is_some() && f.under(Vec3::new(20.0, 8.0, 0.1), 1.0).is_none());
+    assert!(f.ends_near(corner), "there is more to look at");
+    let f = look(corner, false);
+    assert!(f.under(Vec3::new(25.0, 8.0, 0.1), 1.0).is_some() && f.under(Vec3::new(5.0, 5.0, 40.1), 1.0).is_none());
+    assert!(!f.ends_near(corner), "behind the edge of the model there is nothing");
+    assert!(f.ends_near(Vec3::new(25.0, 5.0, 0.0)) && f.ends_near(Vec3::new(1.0, 1.0, 7.0)));
+    // Up there somebody has a floor as well.
+    let f = look(corner + Vec3::Z * 40.0, false);
+    assert!(f.under(Vec3::new(5.0, 5.0, 40.1), 1.0).is_some() && !f.ends_near(corner + Vec3::Z * 40.0));
 }

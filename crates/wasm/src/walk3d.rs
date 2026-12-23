@@ -49,6 +49,11 @@ const OVER_LOW: f64 = 1.5;
 const FLOOR_AHEAD: f64 = 3.0;
 /// A floor open to the sky with a room this far under it is a roof, metres.
 const STOREY: f64 = 1.8;
+/// Looking for an open place around what is shown: rings this far apart, how many, and the view
+/// wanted there, metres.
+const RING_STEP: f64 = 3.0;
+const RINGS: u32 = 20;
+const OPEN_VIEW: f64 = 5.0;
 /// Openings with a sill this low let people through, metres.
 const STEP_OVER: f64 = 0.4;
 
@@ -346,6 +351,41 @@ impl Host3d {
         Ok(())
     }
 
+    /// An open place near `at`, under the sky and not in a wall: looking the way `azimuth` when there
+    /// is something to see, else where one sees far. Buildings without rooms are hollow, and dark inside.
+    fn outdoors(&self, at: Vec3, level: f64, azimuth: f64) -> Option<Spot> {
+        let turn = std::f64::consts::TAU / HEADINGS as f64;
+        let mut best: Option<(f64, Spot)> = None;
+        for ring in 0..=RINGS {
+            let n = if ring == 0 { 1 } else { 12 };
+            for i in 0..n {
+                let q = at + heading(std::f64::consts::TAU * f64::from(i) / f64::from(n)) * (f64::from(ring) * RING_STEP);
+                let above = Vec3::new(q.x, q.y, level + EYE_HEIGHT);
+                let z = self.view.pick_ray(Ray { origin: above, dir: -Vec3::Z }).filter(|h| h.distance < 4.0).map_or(level, |h| h.point.z);
+                let eye = Vec3::new(q.x, q.y, z + EYE_HEIGHT);
+                if self.free_way(eye, Vec3::Z).is_finite() {
+                    continue;
+                }
+                let (views, low): (Vec<f64>, Vec<f64>) =
+                    (0..HEADINGS).map(|i| self.long_view(eye, EYE_HEIGHT - KNEE, azimuth + i as f64 * turn)).unzip();
+                if views.iter().chain(&low).any(|v| *v < 1.0) {
+                    continue;
+                }
+                let around = |i: usize| views.get(i % HEADINGS).copied().unwrap_or(0.0);
+                let long = |i: usize| around(i).min(around(i + 1)).min(around(i + HEADINGS - 1));
+                let worth = |i: usize| long(i) + (i as f64 * turn).cos() * 3.0;
+                let i = if long(0) >= FLOOR_AHEAD { 0 } else { (0..HEADINGS).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap_or(0) };
+                if best.is_none_or(|b| worth(i) > b.0) {
+                    best = Some((worth(i), Spot { at: eye - Vec3::Z * EYE_HEIGHT, azimuth: azimuth + i as f64 * turn, indoors: false }));
+                }
+            }
+            if best.is_some_and(|b| b.0 >= OPEN_VIEW) {
+                break;
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     /// Stand on the floor in front of what is shown, looking the same way.
     fn stand_in_front(&mut self, d: &Drawing) {
         let c = self.view.camera();
@@ -355,6 +395,11 @@ impl Host3d {
         let away = back.x.hypot(back.y);
         let at = if away > 1e-6 { target + Vec3::new(back.x, back.y, 0.0) * (away.min(12.0) / away) } else { target };
         let level = level(d).elevation * self.metres;
+        if let Some(s) = self.outdoors(at, level, self.view.camera().pose().azimuth) {
+            let pose = Pose3d { azimuth: s.azimuth, ..self.view.camera().pose() };
+            self.view.camera_mut().set_pose(pose);
+            return self.view.camera_mut().stand(s.at);
+        }
         let above = Vec3::new(at.x, at.y, level + EYE_HEIGHT);
         let floor = self.view.pick_ray(Ray { origin: above, dir: -Vec3::Z }).filter(|h| h.distance < 4.0).map_or(level, |h| h.point.z);
         self.view.camera_mut().stand(Vec3::new(at.x, at.y, floor));

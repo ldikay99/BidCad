@@ -198,6 +198,58 @@ fn walk3d_on_an_open_terrace_one_looks_along_its_floor() {
 }
 
 #[test]
+fn walk3d_starts_under_the_sky_beside_hollow_buildings() {
+    let (mut f, _) = facade();
+    exec(&mut f, "selectall", json!({}));
+    exec(&mut f, "erase", json!({}));
+    // Blocks of a city without a room in them: walls and a roof, and a street around each.
+    for x in 0..3 {
+        for y in 0..3 {
+            let (a, b) = (f64::from(x) * 30.0, f64::from(y) * 30.0);
+            exec(
+                &mut f,
+                "wall",
+                json!({"points": [[a, b], [a + 20.0, b], [a + 20.0, b + 20.0], [a, b + 20.0]], "close": true, "thickness": 0.3, "height": 15}),
+            );
+            exec(&mut f, "box", json!({"at": [a, b, 15], "to": [a + 20.0, b + 20.0], "height": 0.3}));
+        }
+    }
+    f.frame(1600.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    let eye = f.view3d.view.camera().eye();
+    let inside = |v: f64| (0..3).any(|i| (f64::from(i) * 30.0 - 0.5..f64::from(i) * 30.0 + 20.5).contains(&v));
+    assert!(!(inside(eye.x) && inside(eye.y)) && (eye.z - 1.6).abs() < 0.02, "in the street: {eye:?}");
+    let ahead = f.view3d.view.camera().basis().forward;
+    let wall = f.view3d.view.pick_ray(bidcad_render_gpu::view3d::Ray { origin: eye, dir: ahead });
+    assert!(wall.is_none_or(|h| h.distance > 3.0), "not at a wall: {wall:?}");
+}
+
+#[test]
+fn walk3d_a_second_walk_knows_the_floor_at_once() {
+    let mut f = standing([2.0, 1.0], EAST);
+    let leave = ExtRequest::View3dWalk(p::Walk3dParams::default());
+    status(&mut f, leave);
+    frames(&mut f, 1.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    // Clicked before the first picture, and known in it.
+    let (w, h) = (W * 0.5, H * 0.75);
+    click(&mut f, [w, h]);
+    assert!(!f.view3d.on_a_trip());
+    frames(&mut f, 0.04);
+    assert!(f.view3d.on_a_trip());
+    // Another model has another floor.
+    status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
+    exec(&mut f, "box", json!({"at": [3, 0.2], "to": [3.4, 4.8], "height": 2.6}));
+    frames(&mut f, 1.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    place(&mut f, [2.0, 2.5], EAST);
+    f.frame(f.view3d.clock + 500.0);
+    ok(&mut f, key(p::KeyKind::Down, "KeyW"));
+    let e = *frames(&mut f, 2.0).last().unwrap();
+    assert!(e.x < 3.0, "the new wall stops: {e:?}");
+}
+
+#[test]
 fn walk3d_furniture_is_walked_round_and_stood_in_front_of() {
     let (mut f, _) = house();
     let table = exec(&mut f, "box", json!({"at": [3.5, 1.5], "to": [4.5, 3.5], "height": 0.8}));

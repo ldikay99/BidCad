@@ -14,7 +14,7 @@ const BESIDE: f64 = 0.55;
 /// How near to the line of sight one stands in front of a thing, metres, and the steps along it.
 const IN_FRONT: f64 = 0.45;
 const NEARER: f64 = 0.25;
-/// Nothing farther off is gone to, metres.
+/// To what is farther off one goes only a part of the way, metres.
 const FAR: f64 = 80.0;
 
 /// Where a click leads.
@@ -55,7 +55,7 @@ impl Host3d {
             return place(at, BESIDE).or_else(|| self.in_front(at)).map(ring);
         };
         if hit.distance > FAR {
-            return None;
+            return self.in_front(hit.point).map(ring);
         }
         let what = self.view.scene().nodes.get(hit.node).map(|n| n.category)?;
         if what == Category3d::Stair
@@ -83,7 +83,8 @@ impl Host3d {
         there.or_else(|| self.in_front(hit.point)).map(ring)
     }
 
-    /// The place nearest to `at` on the line from there to whoever walks, where they can walk to.
+    /// The place nearest to `at` on the line from there to whoever walks, where they can walk to
+    /// as far as that is known.
     fn in_front(&self, at: Vec3) -> Option<Vec3> {
         let (f, feet) = (self.walk.floors.as_ref()?, self.feet()?);
         let back = feet.xy() - at.xy();
