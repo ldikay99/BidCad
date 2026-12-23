@@ -157,7 +157,8 @@ export interface EngineOptions {
   /** …or this many milliseconds after the first unsnapshotted one (default 120 000). */
   snapshotAfterMs?: number;
   /**
-   * Watchdog: longest silence while a request runs, ms (default 60 000; 15 000 for cheap calls). While
+   * Watchdog: longest silence while a request runs, ms (default 60 000; 15 000 for cheap calls where a
+   * graphics card draws). Anything the engine tells counts, a picture or what it is loading too. While
    * the engine starts it is the longest time without startup progress (a phase or a heartbeat of the
    * worker, see `worker.ts`).
    */
@@ -183,7 +184,6 @@ interface Pending {
   method: AnyMethod;
   resolve: (r: { response: Response; bytes?: ArrayBuffer }) => void;
   reject: (e: Error) => void;
-  budget: number;
 }
 
 /** Methods whose answer may take long (files, scripts, commands that rebuild a lot). */
@@ -205,6 +205,11 @@ const LONG: ReadonlySet<string> = new Set([
   "view3d.scene",
   "view3d.export",
 ]);
+
+/** Longest silence for a request that is no work of its own, ms. */
+const CHEAP_MS = 15_000;
+/** Drawing without a graphics card: every request waits behind pictures that may take many seconds. */
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 
 const MAX_RESPAWNS = 3;
 const RESPAWN_WINDOW_MS = 60_000;
@@ -670,7 +675,6 @@ export class EngineClient {
     if (params !== undefined) message.params = params;
     if (opts?.bytes) message.bytes = opts.bytes;
     return new Promise((resolve, reject) => {
-      const budget = LONG.has(method) ? this.#options.timeoutMs : Math.min(this.#options.timeoutMs, 15_000);
       const onAbort = () => reject(new RequestAborted(`${method} was aborted`));
       if (opts?.signal) {
         if (opts.signal.aborted) {
@@ -681,7 +685,6 @@ export class EngineClient {
       }
       this.#pending.set(id, {
         method,
-        budget,
         reject: (e) => {
           opts?.signal?.removeEventListener("abort", onAbort);
           reject(e);
@@ -795,6 +798,8 @@ export class EngineClient {
 
   #onMessage(worker: Worker, data: unknown): void {
     if (worker !== this.#worker || !isMessage(data)) return;
+    // An engine that tells something has not stopped, however long the answer waits behind its work.
+    if (data.type !== "response") this.#armWatchdog();
     switch (data.type) {
       case "response": {
         const p = this.#pending.get(data.id);
@@ -849,9 +854,15 @@ export class EngineClient {
     const head = this.#pending.values().next();
     if (head.done) return;
     const worker = this.#worker;
-    this.#watchdog = setTimeout(() => {
-      if (worker) this.#crash(worker, "watchdog", `The engine did not answer ${head.value.method} in time.`);
-    }, head.value.budget);
+    const { timeoutMs } = this.#options;
+    const patient = LONG.has(head.value.method) || SOFTWARE.test(this.#gpu?.adapter ?? "");
+    this.#watchdog = setTimeout(
+      () => {
+        if (worker)
+          this.#crash(worker, "watchdog", `The engine did not answer ${head.value.method} in time.`);
+      },
+      patient ? timeoutMs : Math.min(timeoutMs, CHEAP_MS),
+    );
   }
 
   #applyDelta(delta: StateDelta): void {

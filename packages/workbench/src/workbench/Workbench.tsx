@@ -28,6 +28,7 @@ import { DocumentTitle } from "./tabs/DocumentTitle.tsx";
 import { FileTabs } from "./tabs/FileTabs.tsx";
 import { StartPage } from "./tabs/StartPage.tsx";
 import { ThreeLayer } from "./three/ThreeLayer.tsx";
+import { TimelineDock } from "./three/timeline/TimelineDock.tsx";
 import { QuickAccess } from "./toolbars/QuickAccess.tsx";
 import { ToolsRegion } from "./toolbars/ToolsRegion.tsx";
 import { DrawingUnitsProvider } from "./units/DrawingUnits.tsx";
@@ -129,6 +130,9 @@ function WorkbenchLayout() {
               </div>
             ) : null}
           </BlockDropTarget>
+          <div className={chrome}>
+            <TimelineDock />
+          </div>
           {/*
            * Docked below the drawing; the wrapper only marks it for the shortcut menu. With only the drawing
            * it lies over its lower edge, so that the drawing does not move when a command starts.

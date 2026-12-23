@@ -7,6 +7,7 @@ import { view3dRequest } from "./actions.ts";
 import { categoryName, categoryNames } from "./labels.ts";
 import { loadScene } from "./queries.ts";
 import { ToolPopover } from "./ToolPopover.tsx";
+import { CamerasSwitch } from "./timeline/CamerasSwitch.tsx";
 
 function Categories({ view }: { view: View3dInfo }) {
   const { t, locale } = useI18n();
@@ -67,7 +68,14 @@ export function VisibilityPopover() {
   const view = useEngineState((s) => s.view3d);
   return (
     <ToolPopover icon="visibility" label={t("Show or hide")}>
-      {() => (view === null ? null : <Categories view={view} />)}
+      {() =>
+        view === null ? null : (
+          <div className="flex flex-col gap-2">
+            <CamerasSwitch />
+            <Categories view={view} />
+          </div>
+        )
+      }
     </ToolPopover>
   );
 }

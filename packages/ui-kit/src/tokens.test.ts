@@ -266,6 +266,11 @@ describe("themed scrollbars and no system colours (R-40)", () => {
     expect(rule(SCOPE)["--bc-scrollbar-size"]).toBe("8px");
   });
 
+  it("starts no transition for who wants less motion, not even a short one that keeps the old place a frame", () => {
+    const less = base.slice(base.indexOf("prefers-reduced-motion"));
+    expect(less).toMatch(/transition-duration:\s*0s !important/);
+  });
+
   it("sets accent, caret and selection from tokens and never leaves them to the system", () => {
     expect(base).toMatch(/accent-color:\s*var\(--bc-accent\)/);
     expect(base).toMatch(/caret-color:\s*var\(--bc-accent\)/);

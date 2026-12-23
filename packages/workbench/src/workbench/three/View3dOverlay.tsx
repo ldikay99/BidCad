@@ -9,6 +9,8 @@ import { NavHints } from "./NavHints.tsx";
 import { Overlay3dPart } from "./Overlay3dPart.tsx";
 import { ASIDE_NARROW, ASIDE_WIDE } from "./panelWidths.ts";
 import { in3d, showSplit, useFocusBack, useHalfBox } from "./split.ts";
+import { useRoom } from "./timeline/useRoom.ts";
+import { WayHint } from "./timeline/WayHint.tsx";
 import { ViewCube } from "./ViewCube.tsx";
 import { ViewToolbar } from "./ViewToolbar.tsx";
 import { captureViewKeys } from "./viewKeys.ts";
@@ -61,7 +63,8 @@ export default function View3dOverlay() {
   };
   const root = useRef<HTMLDivElement>(null);
   useFocusBack(root);
-  const height = typeof box?.height === "number" ? box.height : Number.POSITIVE_INFINITY;
+  const room = useRoom(root);
+  const height = typeof box?.height === "number" ? box.height : room;
   // The switch of the views is above, unless this is the lower half.
   const under = box === undefined || box.top === 0;
   // Ready before "Go inside" is pressed: its keys must answer from the first step.
@@ -156,6 +159,7 @@ export default function View3dOverlay() {
             <WalkPad />
           </Suspense>
         ) : null}
+        {only ? null : <WayHint />}
         {only ? null : (
           <Overlay3dPart
             region="view3dToolbar"

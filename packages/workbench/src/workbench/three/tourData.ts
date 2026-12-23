@@ -1,4 +1,4 @@
-import type { JsonValue, Tour3dParams, Tour3dStatus } from "@bidcad/engine-client";
+import type { JsonValue, StateDelta, Tour3dParams, Tour3dStatus } from "@bidcad/engine-client";
 import { useCallback, useEffect, useState } from "react";
 import { type EngineSession, pushHistory, useEngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
@@ -72,7 +72,13 @@ export function findingsOf(value: JsonValue | undefined): readonly TourFinding[]
 }
 
 /** Commands that only answer: a list read after them would be the same. */
-const ASKS = /^(model3d\.(tour\.(list|check|path)|scene|views|info)|view3d(\..*)?|level|material\.list)$/i;
+const ASKS =
+  /^(model3d\.(tour\.(list|check|path|keys|curves)|scene|views|info)|view3d(\..*)?|level|material\.list)$/i;
+
+/** A command after which the tours may be others (undo too). */
+export function changesTours(c: StateDelta["committed"][number]): boolean {
+  return c.kind !== "execute" || !ASKS.test(c.id);
+}
 
 /**
  * The tours of the drawing, read again after every command that may have changed them (undo too).
@@ -99,7 +105,7 @@ export function useTours(): { tours: readonly Tour[] | null; error: string | nul
     read();
     const off = session.engine?.onDelta((d) => {
       const other = d.docs !== undefined || d.activeDoc !== undefined;
-      if (other || d.committed.some((c) => c.kind !== "execute" || !ASKS.test(c.id))) read();
+      if (other || d.committed.some(changesTours)) read();
     });
     return () => {
       live = false;
@@ -107,6 +113,11 @@ export function useTours(): { tours: readonly Tour[] | null; error: string | nul
     };
   }, [session]);
   return { tours, error };
+}
+
+/** The tour the interface is about: the one asked for, else the newest. */
+export function tourShown(tours: readonly Tour[], handle: string | null): Tour | null {
+  return tours.find((x) => x.handle === handle) ?? tours.at(-1) ?? null;
 }
 
 /** One `view3d.tour` request; `null` (and the reason in the command history) when it is refused. */
@@ -144,14 +155,22 @@ export function useAction() {
   return { run, busy, error };
 }
 
+/** Making one takes longer than using it, and a drag writes many moments. */
+const SECONDS = new Map<string, Intl.NumberFormat>();
+
 /** Seconds as "1:05.2". */
 export function momentText(seconds: number, locale: string): string {
   const tenths = Math.max(0, Math.round(seconds * 10));
-  const rest = new Intl.NumberFormat(locale, {
-    minimumIntegerDigits: 2,
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format((tenths % 600) / 10);
+  let format = SECONDS.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, {
+      minimumIntegerDigits: 2,
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    SECONDS.set(locale, format);
+  }
+  const rest = format.format((tenths % 600) / 10);
   return `${Math.floor(tenths / 600)}:${rest}`;
 }
 

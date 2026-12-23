@@ -21,7 +21,7 @@ import { TourVideoCard } from "./TourVideoCard.tsx";
 import type { Tour } from "./tourData.ts";
 import { type VideoFormat, videoFormat } from "./tourFormat.ts";
 import { FPS, type Fps, tourPrefsOf, videoSize } from "./tourPrefs.ts";
-import { chooseVideoFile, isRunning, tourVideosOf } from "./tourVideos.ts";
+import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos.ts";
 
 /** Samples of each pixel of a realistic image. */
 const SAMPLES: Readonly<Record<Quality, number>> = { draft: 16, good: 64, best: 256 };
@@ -221,6 +221,11 @@ function Choices({ tour }: { tour: Tour }) {
           ? `. ${t("{kind}, up to about {size}", {
               kind: format.name,
               size: fileSizeText((format.bitrate / 8) * tour.seconds, locale),
+            })}`
+          : null}
+        {s.picture === "view" && s.pace !== null
+          ? `. ${t("About {time} to make", {
+              time: longTime((s.pace * frames * width * height) / 1e6, locale),
             })}`
           : null}
       </p>

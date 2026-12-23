@@ -12,6 +12,7 @@ import {
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
+import { tourPrefsOf } from "./tourPrefs.ts";
 
 /*
  * Videos being made. They live beside the session, not in the palette: closing it lets them go on. One is made at
@@ -105,6 +106,10 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       (r) => {
         end();
         find(id)?.preview?.close();
+        if (v.options.picture !== "realistic" && r.frames > 0) {
+          const pace = r.elapsedMs / (r.frames * ((r.width * r.height) / 1e6));
+          tourPrefsOf(session).setState({ pace });
+        }
         patch(id, {
           status: "done",
           preview: null,

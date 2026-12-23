@@ -35,6 +35,8 @@ interface Remembered {
   /** Of realistic images. */
   detail: Quality;
   device: MakeWith;
+  /** What the last video of the 3D view took here: milliseconds for a million pixels of one image. */
+  pace: number | null;
 }
 
 export interface TourPrefs extends Remembered {
@@ -52,6 +54,7 @@ export const TOUR_DEFAULTS: Remembered = {
   quality: "good",
   detail: "draft",
   device: "auto",
+  pace: null,
 };
 
 export function sanitizeTour(persisted: unknown): Partial<Remembered> {
@@ -70,6 +73,7 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("quality", ["small", "good", "best"]);
   pick("detail", ["draft", "good", "best"]);
   pick("device", MAKE_WITH);
+  if (typeof data.pace === "number" && data.pace > 0 && Number.isFinite(data.pace)) out.pace = data.pace;
   return out;
 }
 

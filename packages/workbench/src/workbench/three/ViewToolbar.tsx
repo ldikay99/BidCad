@@ -10,10 +10,13 @@ import { StylePopover } from "./StylePopover.tsx";
 import { SunPopover } from "./SunPopover.tsx";
 import { StoreysButton } from "./storeys/StoreysButton.tsx";
 import { ToolButton } from "./ToolPopover.tsx";
+import { TimelineButton } from "./timeline/TimelineButton.tsx";
 import { ViewsPopover } from "./ViewsPopover.tsx";
 import { VisibilityPopover } from "./VisibilityPopover.tsx";
 
-const SEPARATOR = <span aria-hidden="true" className="mx-0.5 h-6 w-px self-center bg-panel-border" />;
+const SEPARATOR = (
+  <span aria-hidden="true" className="mx-0.5 h-6 w-px self-center bg-panel-border @max-4xl:hidden" />
+);
 
 /** The buttons of the 3D view: how to look at the model, what to show, pictures and files. Moving is beside the view cube. */
 export function ViewToolbar() {
@@ -84,6 +87,7 @@ export function ViewToolbar() {
         aria-pressed={panel === "tours"}
         onClick={() => toggle("tours")}
       />
+      <TimelineButton />
       <ToolButton
         icon="export-3d"
         label={t("Export the 3D model")}

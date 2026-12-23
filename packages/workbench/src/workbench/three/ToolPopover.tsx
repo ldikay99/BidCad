@@ -4,7 +4,8 @@ import { useI18n } from "../../i18n/index.ts";
 
 export const TOOL_BUTTON = cx(
   "inline-flex h-(--bc-control-height-lg) min-w-(--bc-control-height-lg) items-center justify-center gap-1.5",
-  "rounded-bc border border-transparent px-2 text-ui text-text cursor-default select-none",
+  // Closer together where all of them would take two rows of a small view.
+  "rounded-bc border border-transparent px-2 @max-4xl:px-1 text-ui text-text cursor-default select-none",
   "hover:bg-control-hover aria-pressed:bg-control aria-pressed:text-accent aria-expanded:bg-control",
   "disabled:opacity-50 disabled:pointer-events-none",
 );
@@ -48,7 +49,9 @@ export function ToolButton({
         }}
       >
         <Icon name={icon} size={20} />
-        {text === undefined ? null : <span className="hidden text-xs font-semibold md:inline">{text}</span>}
+        {text === undefined ? null : (
+          <span className="hidden text-xs font-semibold md:inline @max-4xl:hidden">{text}</span>
+        )}
         {badge === undefined ? null : (
           <span
             className={cx(

@@ -95,6 +95,29 @@ describe("engine startup", () => {
     expect(c.startup.phase).toBe("failed");
   });
 
+  it("does not take an engine that is busy and says so for one that stopped (regression)", async () => {
+    // An answer waits behind the pictures and textures of a large model on a device without a graphics card. Before,
+    // only answers counted as a sign of life, and the engine was restarted in the middle of the work.
+    const c = engine({ workerUrl: bootWorker("mode=busy&ms=8000"), timeoutMs: 4_000, respawn: false });
+    const crashes: string[] = [];
+    c.onCrash((e) => crashes.push(e.reason));
+    await c.ready;
+    await c.call("cmd.cancel").catch(() => undefined);
+    expect(crashes).toEqual([]);
+  });
+
+  it("waits for one long picture where the processor draws (regression)", async () => {
+    // Opening the timeline made the 3D view of a house smaller; without a graphics card the answer to that took
+    // longer than cheap requests had, and the engine was restarted.
+    const adapter = encodeURIComponent("ANGLE (Vulkan 1.3.0 (SwiftShader Device))");
+    const c = engine({ workerUrl: bootWorker(`mode=still&ms=16500&adapter=${adapter}`), respawn: false });
+    const crashes: string[] = [];
+    c.onCrash((e) => crashes.push(e.reason));
+    await c.ready;
+    await c.call("cmd.cancel").catch(() => undefined);
+    expect(crashes).toEqual([]);
+  });
+
   it("bounds the whole startup even while it reports progress", async () => {
     const c = engine({
       workerUrl: bootWorker("mode=endless"),

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Field, IconButton, Input, Select } from "@bidcad/ui-kit";
+import { Button, Checkbox, Field, Icon, IconButton, Input, Select } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
@@ -11,7 +11,8 @@ import { TourFindings } from "./TourFindings.tsx";
 import { TourPlayer } from "./TourPlayer.tsx";
 import { TourStops } from "./TourStops.tsx";
 import { TourVideo } from "./TourVideo.tsx";
-import { askTour, momentText, type Tour, useAction, useTours } from "./tourData.ts";
+import { timelinePrefsOf } from "./timeline/prefs.ts";
+import { askTour, momentText, type Tour, tourShown, useAction, useTours } from "./tourData.ts";
 import { tourPrefsOf } from "./tourPrefs.ts";
 
 /** The tour's name: Enter or leaving the field keeps it, Escape gives it up. */
@@ -59,7 +60,7 @@ export default function TourPanel() {
   const [film, setFilm] = useState(false);
   /** Counts the person's changes: the way is looked over again after each. */
   const [changes, setChanges] = useState(0);
-  const tour = tours?.find((x) => x.handle === (chosen ?? shown)) ?? tours?.at(-1) ?? null;
+  const tour = tours === null ? null : tourShown(tours, chosen ?? shown);
   const handle = tour?.handle ?? null;
 
   // The way of the chosen tour is drawn over the model as long as the palette is open.
@@ -70,7 +71,8 @@ export default function TourPanel() {
   useEffect(
     () => () => {
       const view = session.store.getState().view3d;
-      if (view?.tour && !view.tour.playing) void askTour(session, { action: "close" });
+      const used = timelinePrefsOf(session).getState().open;
+      if (view?.tour && !view.tour.playing && !used) void askTour(session, { action: "close" });
     },
     [session],
   );
@@ -209,6 +211,16 @@ export default function TourPanel() {
               />
             </div>
             {player}
+            <Button
+              disabled={!on}
+              onClick={() => {
+                timelinePrefsOf(session).setState({ open: true, slim: false });
+                session.three.setState({ panel: null });
+              }}
+            >
+              <Icon name="timeline" size={16} />
+              {t("Edit it on the timeline")}
+            </Button>
             <TourFindings
               key={`findings ${tour.handle}`}
               tour={tour}

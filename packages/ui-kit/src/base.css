@@ -209,7 +209,8 @@
     animation-duration: 0.01ms !important;
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every utility class */
     animation-iteration-count: 1 !important;
+    /* None at all: with the shortest one, whatever changes keeps its old value until the next frame. */
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every utility class */
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }

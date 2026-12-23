@@ -200,6 +200,22 @@ import {
   WireframeModeIcon,
 } from "./three.ts";
 import {
+  CameraWayIcon,
+  CurveIcon,
+  FilmIcon,
+  FrameBackIcon,
+  FrameForwardIcon,
+  KeyAddIcon,
+  KeyNextIcon,
+  KeyPreviousIcon,
+  LoopPartIcon,
+  MagnetIcon,
+  RippleIcon,
+  TimelineIcon,
+  ToEndIcon,
+  ToStartIcon,
+} from "./timeline.ts";
+import {
   AnnotationScaleIcon,
   AreaIcon,
   DistanceIcon,
@@ -479,6 +495,23 @@ const THREE = {
   record: RecordIcon,
 } as const satisfies Glyphs;
 
+const TIMELINE = {
+  timeline: TimelineIcon,
+  "key-add": KeyAddIcon,
+  "to-start": ToStartIcon,
+  "to-end": ToEndIcon,
+  "key-previous": KeyPreviousIcon,
+  "key-next": KeyNextIcon,
+  "frame-back": FrameBackIcon,
+  "frame-forward": FrameForwardIcon,
+  curve: CurveIcon,
+  magnet: MagnetIcon,
+  ripple: RippleIcon,
+  film: FilmIcon,
+  "camera-way": CameraWayIcon,
+  "loop-part": LoopPartIcon,
+} as const satisfies Glyphs;
+
 /** Every icon by name. The name is the stable identifier used by toolbars, menus and `iconFor`. */
 export const ICONS = {
   ...FILE,
@@ -493,6 +526,7 @@ export const ICONS = {
   ...INQUIRY,
   ...PANELS,
   ...THREE,
+  ...TIMELINE,
 } as const satisfies Glyphs;
 
 export type IconName = keyof typeof ICONS;
@@ -513,4 +547,5 @@ export const ICON_GROUPS = {
   Inquiry: Object.keys(INQUIRY) as (keyof typeof INQUIRY)[],
   Panels: Object.keys(PANELS) as (keyof typeof PANELS)[],
   "3D": Object.keys(THREE) as (keyof typeof THREE)[],
+  Timeline: Object.keys(TIMELINE) as (keyof typeof TIMELINE)[],
 } as const;

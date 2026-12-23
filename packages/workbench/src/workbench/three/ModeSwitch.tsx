@@ -47,7 +47,7 @@ export function ModeSwitch() {
           <Icon name={ICONS[m]} size={20} />
           <span
             aria-hidden="true"
-            className={cx("text-xs font-semibold", m === mode ? "hidden @2xl:inline" : "hidden @4xl:inline")}
+            className={cx("text-xs font-semibold", m === mode ? "hidden @3xl:inline" : "hidden @4xl:inline")}
           >
             {names[m][0]}
           </span>
