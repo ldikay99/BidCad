@@ -11,6 +11,9 @@ use crate::view3d::Host3d;
 const RING: f64 = 0.24;
 /// How near to a floor clicked one has to be able to stand, metres.
 const BESIDE: f64 = 0.55;
+/// How near to the line of sight one stands in front of a thing, metres, and the steps along it.
+const IN_FRONT: f64 = 0.45;
+const NEARER: f64 = 0.25;
 /// Nothing farther off is gone to, metres.
 const FAR: f64 = 80.0;
 
@@ -29,14 +32,16 @@ enum Goal {
     Stair((Vec2, Vec2), (f64, f64)),
 }
 
-/// Parts of the building one does not stand in front of: a click on them leads to the floor there.
+/// Parts of the building: a click on them leads to the floor there, and one does not look at them
+/// as a whole.
 fn shell(c: Category3d) -> bool {
     use Category3d as C;
     matches!(c, C::Wall | C::Window | C::Floor | C::Ceiling | C::Roof | C::Structure | C::Foundation | C::Site | C::Railing | C::Door)
 }
 
 impl Host3d {
-    /// Where a click at a pixel leads somebody on foot. `None`: nowhere, or to a thing.
+    /// Where a click at a pixel leads somebody on foot: every one leads somewhere, to a wall or a
+    /// thing as near as one gets to it. `None` for the sky, or when it is not known yet.
     pub(crate) fn aim_walk(&self, px: [f64; 2]) -> Option<Aim3d> {
         let (f, feet) = (self.walk.floors.as_ref()?, self.feet()?);
         let from = Some(feet);
@@ -46,14 +51,17 @@ impl Host3d {
             // The ground goes on where nothing is drawn.
             let r = self.view.ray(px);
             let t = (feet.z - r.origin.z) / r.dir.z;
-            return (r.dir.z < -1e-3 && t < FAR).then(|| place(r.origin + r.dir * t, BESIDE).map(ring)).flatten();
+            let at = (r.dir.z < -1e-3 && t < FAR).then(|| r.origin + r.dir * t)?;
+            return place(at, BESIDE).or_else(|| self.in_front(at)).map(ring);
         };
         if hit.distance > FAR {
             return None;
         }
         let what = self.view.scene().nodes.get(hit.node).map(|n| n.category)?;
-        if what == Category3d::Stair {
-            return self.stair(&hit, feet);
+        if what == Category3d::Stair
+            && let Some(a) = self.stair(&hit, feet)
+        {
+            return Some(a);
         }
         if let Some(d) = self.walk.doors.at(hit.handle, hit.point) {
             let across = d.along.perp();
@@ -71,7 +79,16 @@ impl Host3d {
         }
         // The floor before a wall, or under a ceiling.
         let before = hit.point + hit.normal * 0.45;
-        shell(what).then(|| f.under(before, 6.0)).flatten().and_then(|p| place(p, 0.9)).map(ring)
+        let there = shell(what).then(|| f.under(before, 6.0)).flatten().and_then(|p| place(p, 0.9));
+        there.or_else(|| self.in_front(hit.point)).map(ring)
+    }
+
+    /// The place nearest to `at` on the line from there to whoever walks, where they can walk to.
+    fn in_front(&self, at: Vec3) -> Option<Vec3> {
+        let (f, feet) = (self.walk.floors.as_ref()?, self.feet()?);
+        let back = feet.xy() - at.xy();
+        let n = (back.len() / NEARER).ceil().clamp(1.0, FAR / NEARER) as usize;
+        (0..=n).find_map(|i| f.near((at.xy() + back * (i as f64 / n as f64)).to3(feet.z), IN_FRONT, Some(feet)))
     }
 
     /// The other end of the stair hit.
@@ -96,12 +113,19 @@ impl Host3d {
 
     /// Go where a click leads. False when it leads nowhere.
     pub(crate) fn walk_to(&mut self, px: [f64; 2]) -> bool {
-        let Some(aim) = self.aim_walk(px) else { return false };
+        let Some(mut aim) = self.aim_walk(px) else { return false };
         let (Some(f), Some(feet)) = (&self.walk.floors, self.feet()) else { return false };
-        let way = match aim.goal {
+        let mut way = match aim.goal {
             Goal::Place(at) => f.way(feet, at),
             Goal::Stair(area, (lo, hi)) => f.climb(feet, area, |z| (lo..=hi).contains(&z)),
         };
+        // No way up or down: to the foot of it.
+        if way.is_none()
+            && let Some(at) = self.in_front(aim.ring)
+        {
+            aim = Aim3d { ring: at, arrow: None, goal: Goal::Place(at) };
+            way = f.way(feet, at);
+        }
         let goes = self.walk_way(way, None);
         if goes {
             let mut over = Over3d::default();
@@ -153,13 +177,11 @@ impl Host3d {
         self.walk_way(Some(way), Some(look))
     }
 
-    /// Show where a click leads. True when it leads somewhere.
-    pub(crate) fn mark_walk(&self, px: [f64; 2], over: &mut Over3d) -> bool {
-        let aim = self.aim_walk(px);
-        if let Some(a) = &aim {
-            mark(a, over);
+    /// Show where a click leads.
+    pub(crate) fn mark_walk(&self, px: [f64; 2], over: &mut Over3d) {
+        if let Some(a) = self.aim_walk(px) {
+            mark(&a, over);
         }
-        aim.is_some()
     }
 
     /// The ring goes when one is there.

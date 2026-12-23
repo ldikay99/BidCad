@@ -240,6 +240,11 @@ function Bar() {
           }
         >
           <OwnMovementSettings />
+          {touches() ? null : (
+            <p className="mt-2 text-xs text-text-dim">
+              {t("While walking, Ctrl and a click selects a thing.")}
+            </p>
+          )}
         </Popover>
         <Toggle
           icon="help"

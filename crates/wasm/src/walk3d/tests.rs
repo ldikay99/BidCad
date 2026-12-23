@@ -136,6 +136,54 @@ fn walk3d_keys_stop_at_walls_and_end_a_way() {
     assert!(!f.view3d.on_a_trip() && e.last().unwrap().x < e[0].x);
 }
 
+/// One room of 6 m by 4.5 m under a ceiling, shown in a drawing area of this size.
+fn small_room(width: f64, height: f64) -> Facade {
+    let (mut f, _) = facade();
+    exec(&mut f, "selectall", json!({}));
+    exec(&mut f, "erase", json!({}));
+    ok(&mut f, Request::InputResize(p::ResizeEvent { width, height, dpr: 1.0 }));
+    exec(&mut f, "wall", json!({"points": [[0, 0], [6, 0], [6, 4.5], [0, 4.5]], "close": true, "thickness": 0.2, "height": 2.7}));
+    exec(&mut f, "floor", json!({"outline": [[0, 0], [6, 0], [6, 4.5], [0, 4.5]]}));
+    exec(&mut f, "floor", json!({"outline": [[0, 0], [6, 0], [6, 4.5], [0, 4.5]], "elevation": 2.9}));
+    f.frame(1600.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    f
+}
+
+#[test]
+fn walk3d_every_click_ahead_walks_in_any_shape_of_the_picture() {
+    for (w, h) in [(540.0, 400.0), (900.0, 380.0), (760.0, 520.0), (1600.0, 900.0), (390.0, 640.0)] {
+        // Floor from well above the tools at the lower edge, though the wall is near.
+        let mut f = small_room(w, h);
+        let size = format!("{w} x {h}");
+        let floor = f.view3d.view.pick([w * 0.5, h * 0.72]).unwrap();
+        assert!(floor.point.z.abs() < 0.01 && floor.distance > 1.7, "{size}: {floor:?}");
+        // The first click counts, also when nobody knows yet where one can walk.
+        let from = f.view3d.view.camera().eye();
+        click(&mut f, [w * 0.5, h * 0.72]);
+        let e = *frames(&mut f, 4.0).last().unwrap();
+        assert!((e.xy() - floor.point.xy()).len() < 0.35 && (e - from).xy().len() > 0.8, "{size}: {from:?} {e:?} {floor:?}");
+        // The wall and the ceiling ahead lead there as well, and nothing is selected.
+        for (up, what) in [(0.4, "wall"), (0.03, "above")] {
+            place(&mut f, [1.0, 1.0], 0.95);
+            frames(&mut f, 0.1);
+            let hit = f.view3d.view.pick([w * 0.5, h * up]).unwrap();
+            click(&mut f, [w * 0.5, h * up]);
+            assert!(f.view3d.on_a_trip() && selection(&f).is_empty(), "{size}: {what}");
+            let e = *frames(&mut f, 5.0).last().unwrap();
+            assert!((e.xy() - hit.point.xy()).len() < 1.0, "{size}, {what}: {e:?} {hit:?}");
+            assert!((e.z - 1.6).abs() < 0.02 && (0.2..5.8).contains(&e.x) && (0.2..4.3).contains(&e.y), "inside: {e:?}");
+            // On arriving there is floor in the picture again.
+            assert!(f.view3d.view.camera().pose().elevation > 0.08);
+        }
+        // Leaving gives the view its lens back.
+        let before = f.view3d.before.unwrap();
+        status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams::default()));
+        frames(&mut f, 1.5);
+        assert_eq!(f.view3d.view.camera().pose().fov, before.fov);
+    }
+}
+
 #[test]
 fn walk3d_furniture_is_walked_round_and_stood_in_front_of() {
     let (mut f, _) = house();
@@ -151,10 +199,23 @@ fn walk3d_furniture_is_walked_round_and_stood_in_front_of() {
     let e = *frames(&mut f, 3.0).last().unwrap();
     ok(&mut f, key(p::KeyKind::Up, "ArrowUp"));
     assert!(e.x < 3.45, "{e:?}");
-    // A click on the table selects it, as always; a click on the floor behind goes round it.
+    // A click on the table goes to it, on the near side; with Ctrl it selects. A click on the
+    // floor behind goes round it.
+    place(&mut f, [1.0, 2.5], EAST);
+    frames(&mut f, 0.1);
     let on = px(&f, 4.0, 2.5, 0.8);
     click(&mut f, on);
-    assert_eq!(selection(&f), [table]);
+    assert!(f.view3d.on_a_trip() && selection(&f).is_empty());
+    let e = *frames(&mut f, 4.0).last().unwrap();
+    assert!((2.6..3.3).contains(&e.x) && (e.y - 2.5).abs() < 0.4, "before the table: {e:?}");
+    place(&mut f, [1.0, 2.5], EAST);
+    frames(&mut f, 0.1);
+    let ctrl = p::Modifiers { ctrl: true, ..Default::default() };
+    for kind in [p::PointerKind::Down, p::PointerKind::Up] {
+        send(&mut f, p::PointerEvent { modifiers: ctrl, ..event(kind, on, 0) });
+    }
+    assert_eq!((selection(&f), f.view3d.on_a_trip()), (vec![table], false));
+    ok(&mut f, Request::SelectionSet(p::HandlesParams { handles: vec![] }));
     status(&mut f, walk(p::Walk3dParams { to: Some(p::Point3 { x: 5.5, y: 2.5, z: 0.0 }), ..Default::default() }));
     let way = frames(&mut f, 6.0);
     assert!(way.iter().all(|e| !((3.5..4.5).contains(&e.x) && (1.5..3.5).contains(&e.y))), "not through it");

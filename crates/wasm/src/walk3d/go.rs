@@ -31,6 +31,9 @@ const LONG: (f64, f64) = (7.0, 6.0);
 const AHEAD: f64 = 1.2;
 const HEAD: f64 = 2.0;
 
+/// On the way one looks down a little, radians: the floor to click next stays in the picture.
+const REST: f64 = 0.12;
+
 /// A way that is being walked.
 struct Trip {
     line: Vec<Vec3>,
@@ -83,6 +86,9 @@ pub(crate) struct Walk {
     pub(super) floors: Option<Floors>,
     survey: Option<Survey>,
     trip: Option<Trip>,
+    /// A click from before it was known where one can walk, the view it was made in, and whether
+    /// it was a double one.
+    wish: Option<([f64; 2], Pose3d, bool)>,
     pub(super) doors: Doors,
     pub(super) storeys: Vec<Storey>,
     feet: Option<Vec3>,
@@ -101,6 +107,7 @@ impl Default for Walk {
             floors: None,
             survey: None,
             trip: None,
+            wish: None,
             doors: Doors::default(),
             storeys: Vec::new(),
             feet: None,
@@ -112,7 +119,7 @@ impl Default for Walk {
 impl Walk {
     /// Somebody is put elsewhere: nothing goes on.
     pub(super) fn stop(&mut self) {
-        (self.trip, self.feet, self.stick, self.gaze) = (None, None, [0.0; 2], [0.0; 2]);
+        (self.trip, self.wish, self.feet, self.stick, self.gaze) = (None, None, None, [0.0; 2], [0.0; 2]);
         self.going = (Vec3::ZERO, 0.0);
     }
 }
@@ -162,6 +169,9 @@ impl Host3d {
                 if s.step() {
                     // Where nobody can stand rays go on telling what is in the way.
                     w.floors = s.finish().or(w.floors.take());
+                    if let Some((px, _, twice)) = w.wish.take().filter(|(_, pose, _)| *pose == self.view.camera().pose()) {
+                        self.click_walk(px, twice);
+                    }
                 } else {
                     w.survey = Some(s);
                 }
@@ -171,6 +181,15 @@ impl Host3d {
             if crate::render::now() - begun >= ms {
                 return;
             }
+        }
+    }
+
+    /// A click of somebody on foot: go where it leads, `twice` to look at the thing there.
+    pub(crate) fn click_walk(&mut self, px: [f64; 2], twice: bool) {
+        if self.walk.floors.is_none() && self.preparing_walk() {
+            self.walk.wish = Some((px, self.view.camera().pose(), twice));
+        } else if !(twice && self.walk_before(px)) {
+            self.walk_to(px);
         }
     }
 
@@ -347,7 +366,7 @@ impl Host3d {
             (Some(l), None) => Some(l),
             // The last steps are taken with the eyes on it already.
             (Some(l), Some(_)) if left < 1.6 => Some(l),
-            (_, Some(d)) => Some((d.x.atan2(d.y), (-d.z / AHEAD * 0.35).clamp(-0.3, 0.3))),
+            (_, Some(d)) => Some((d.x.atan2(d.y), REST + (-d.z / AHEAD * 0.35).clamp(-0.3, 0.3))),
             (None, None) => None,
         };
         let mut facing = true;

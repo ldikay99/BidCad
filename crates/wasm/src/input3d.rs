@@ -8,7 +8,8 @@
 //! - Arrows turn, with Shift they slide; `+` and `-` zoom, Home shows everything, F the selection.
 //! - A finger turns, two slide and pinch, a tap clicks.
 //! - While walking, dragging and two fingers look around, keys move, a click goes to the place or
-//!   through the door it points at, a double click in front of a thing, and the wheel makes faster.
+//!   through the door it points at, on a wall or a thing as near to it as one gets, a double click
+//!   in front of a thing, and the wheel makes faster. Ctrl or Shift with a click selects.
 //! - A press decides nothing until the pointer moves or the button comes up: a click picks what it
 //!   hits, a second one soon after goes there. At a point prompt it gives a point: a corner, midpoint or edge
 //!   near the cursor, else the surface hit, else the plane of the current level. Commands work
@@ -489,8 +490,9 @@ impl<R: Renderer> Facade<R> {
     fn click_or_go(&mut self, a: [f64; 2], shift: bool, time: f64) {
         let idle = !self.session.prompting() && !shift && self.view3d.input.window.is_none();
         if self.view3d.walking {
-            let went = idle && if self.double3d(a, time) { self.view3d.walk_before(a) || self.view3d.walk_to(a) } else { self.view3d.walk_to(a) };
-            if went {
+            if idle && !self.session.ctrl_down {
+                let twice = self.double3d(a, time);
+                self.view3d.click_walk(a, twice);
                 self.activate(p::Half3d::Model);
                 return;
             }
@@ -634,8 +636,11 @@ impl<R: Renderer> Facade<R> {
         let found = if aim { self.aim(px, prompt.as_ref(), shift) } else { None };
         if aim {
             let hovers = self.session.previews_selection() && over.window.is_none();
-            // On foot a click on the floor goes there, and does not pick it.
-            let goes = self.view3d.walking && !self.session.prompting() && !shift && self.view3d.mark_walk(px, &mut over);
+            // On foot a click goes there, and does not pick what is there.
+            let goes = self.view3d.walking && !self.session.prompting() && !shift && !self.session.ctrl_down;
+            if goes {
+                self.view3d.mark_walk(px, &mut over);
+            }
             self.view3d.input.hovered = found.filter(|_| hovers && !goes).and_then(|a| a.hit).map(|h| h.handle);
         }
         if let Some(a) = found {

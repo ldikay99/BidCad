@@ -3057,6 +3057,7 @@ export const MESSAGE_KEYS = [
   "Where to save",
   "Which way is up",
   "While stretching a grip, show",
+  "While walking, Ctrl and a click selects a thing.",
   "White",
   "White brick",
   "White fabric",

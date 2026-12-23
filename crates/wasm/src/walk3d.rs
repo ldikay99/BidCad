@@ -34,6 +34,17 @@ const RUG: f64 = 0.08;
 const HEADINGS: usize = 24;
 /// Places tried along each side of a room.
 const PLACES: usize = 6;
+/// Half the short side of the picture as somebody sees it who walks, lying and upright, and the
+/// most and least of the long side (tangents): in a low picture of the usual lens there is no
+/// floor to click.
+const LENS: (f64, f64) = (0.5, 0.42);
+const LENS_RANGE: (f64, f64) = (0.483, 0.9);
+/// The floor before a wall shows this far under the middle of the picture (1 is its edge), as long
+/// as nobody has to look down more, or less, than this (radians).
+const FLOOR_AT: f64 = 0.25;
+const NOD_DOWN: (f64, f64) = (0.1, 0.28);
+/// Something low, like a sofa, shortens a view to what lies this far behind it, metres.
+const OVER_LOW: f64 = 1.5;
 /// Openings with a sill this low let people through, metres.
 const STEP_OVER: f64 = 0.4;
 
@@ -161,6 +172,29 @@ impl Host3d {
         self.view.pick_ray(Ray { origin, dir }).map_or(f64::INFINITY, |h| h.distance)
     }
 
+    /// How far one sees from `eye` that way, and the way a floor `KNEE` lower down is free.
+    fn long_view(&self, eye: Vec3, low: f64, azimuth: f64) -> (f64, f64) {
+        let (far, near) = (self.free_way(eye, heading(azimuth)), self.free_way(eye - Vec3::Z * low, heading(azimuth)));
+        (far.min(near + OVER_LOW).min(LONG_VIEW), near)
+    }
+
+    /// Look the way `azimuth` from where one stands so that there is floor in the picture, whatever
+    /// its shape.
+    fn look_in(&mut self, azimuth: f64) {
+        let c = self.view.camera();
+        let (w, h) = (c.canvas().css_width.max(1.0), c.canvas().css_height.max(1.0));
+        let long = (if w >= h { LENS.0 * w / h } else { LENS.1 * h / w }).clamp(LENS_RANGE.0, LENS_RANGE.1);
+        let tall = if w >= h { long * h / w } else { long };
+        let far = self.long_view(c.eye(), EYE_HEIGHT - KNEE, azimuth).0.max(0.5);
+        let down = (EYE_HEIGHT / far).atan() - (FLOOR_AT * tall).atan();
+        let pose = Pose3d { azimuth, fov: 2.0 * long.atan(), ..c.pose() };
+        let eye = c.eye();
+        let c = self.view.camera_mut();
+        c.set_pose(pose);
+        c.stand(eye - Vec3::Z * EYE_HEIGHT);
+        c.look(0.0, -down.clamp(NOD_DOWN.0, NOD_DOWN.1));
+    }
+
     /// The best place of a room to stand in: the longest view, with elbow room.
     fn spot(&self, r: &Room) -> Option<Spot> {
         let mut best: Option<(f64, Spot)> = None;
@@ -173,10 +207,8 @@ impl Host3d {
             }
             let above = self.free_way(eye, Vec3::Z);
             let turn = std::f64::consts::TAU / HEADINGS as f64;
-            let views: Vec<f64> = (0..HEADINGS).map(|i| self.free_way(eye, heading(i as f64 * turn)).min(LONG_VIEW)).collect();
-            let knee = Vec3::new(q.x, q.y, r.z + KNEE);
-            let low = (0..HEADINGS).step_by(2).map(|i| self.free_way(knee, heading(i as f64 * turn)));
-            let room = views.iter().copied().chain(low).fold(f64::INFINITY, f64::min);
+            let (views, low): (Vec<f64>, Vec<f64>) = (0..HEADINGS).map(|i| self.long_view(eye, EYE_HEIGHT - KNEE, i as f64 * turn)).unzip();
+            let room = views.iter().chain(&low).copied().fold(f64::INFINITY, f64::min);
             if room < ELBOW || above < 0.2 {
                 continue;
             }
@@ -207,7 +239,7 @@ impl Host3d {
                     continue;
                 }
                 let away = |i: usize| w.azimuth + (i as f64 - HEADINGS as f64 / 2.0) * turn;
-                let views: Vec<f64> = (0..=HEADINGS).map(|i| self.free_way(eye, heading(away(i))).min(LONG_VIEW)).collect();
+                let views: Vec<f64> = (0..=HEADINGS).map(|i| self.long_view(eye, EYE_HEIGHT - KNEE, away(i)).0).collect();
                 if views.iter().copied().fold(f64::INFINITY, f64::min) < ELBOW * 0.7 {
                     continue;
                 }
@@ -285,6 +317,7 @@ impl Host3d {
             }
             None => self.stand_in_front(d),
         }
+        self.look_in(self.view.camera().pose().azimuth);
         // Eyes of another height than the camera's own.
         let pose = self.view.camera().pose();
         self.view.camera_mut().set_pose(Pose3d { target: pose.target + Vec3::Z * (self.walk.eyes - EYE_HEIGHT), ..pose });

@@ -76,10 +76,29 @@ test("walk in by a click, by keys, not through a wall, and leave", async ({ page
   await expect.poll(async () => apart(await place(page), first)).toBeGreaterThan(300);
   const second = await still(page);
   expect(inside(second)).toBe(true);
+  const chosen = page.getByRole("region", { name: "Properties" });
+  await expect(chosen).toContainText("0 objects selected");
+
+  // The wall ahead leads there too; only with Ctrl a click selects it.
+  const ahead = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.35 };
+  await page.mouse.click(ahead.x, ahead.y);
+  await expect.poll(async () => apart(await place(page), second)).toBeGreaterThan(200);
+  const before = await still(page);
+  expect(inside(before)).toBe(true);
+  await expect(chosen).toContainText("0 objects selected");
+  await page.keyboard.down("Control");
+  await page.mouse.click(ahead.x, ahead.y);
+  await page.keyboard.up("Control");
+  await expect(chosen).toContainText("1 object selected");
+  expect(apart(await place(page), before)).toBeLessThan(1);
+  await page.keyboard.down("s");
+  await expect.poll(async () => apart(await place(page), before)).toBeGreaterThan(700);
+  await page.keyboard.up("s");
+  const free = await still(page);
 
   // The keys, held against the wall for a long time: it stops one, and does not let go.
   await page.keyboard.down("w");
-  await expect.poll(async () => apart(await place(page), second)).toBeGreaterThan(200);
+  await expect.poll(async () => apart(await place(page), free)).toBeGreaterThan(200);
   await still(page);
   await page.keyboard.up("w");
   const wall = await place(page);

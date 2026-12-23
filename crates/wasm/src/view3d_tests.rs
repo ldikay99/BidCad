@@ -343,7 +343,7 @@ fn view3d_walks_with_keys_and_stops() {
     let (mut f, _) = facade();
     let before = f.view3d.view.camera().pose();
     let s = status(&mut f, ExtRequest::View3dWalk(p::Walk3dParams { on: true, ..Default::default() }));
-    assert!(s.view.walking && (s.camera.eye.z - 1.6).abs() < 1e-6 && s.camera.elevation == 0.0, "{:?}", s.camera);
+    assert!(s.view.walking && (s.camera.eye.z - 1.6).abs() < 1e-6 && (0.09..0.3).contains(&s.camera.elevation), "a little down: {:?}", s.camera);
     let key = |kind, code: &str| {
         Request::InputKey(p::KeyEvent { kind, key: "w".into(), code: code.into(), modifiers: p::Modifiers::default(), repeat: false, half: None })
     };
