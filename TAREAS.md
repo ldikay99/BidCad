@@ -182,7 +182,7 @@ Goal: from a floor plan to a finished 3D render inside BidCad, a ready Blender f
 - [~] P11.25 Plan and 3D side by side, entered and left at any moment (R-50) — `cad-interaction-engineer` (opus) · started 2026-12-22 · merged, gate pending
 - [~] P11.26 Storeys that are decided, not guessed (R-51): corrected by the person or an AI, checked after every build, proven with houses of several floors — `cad-geometry-engineer` (opus), panel `frontend-engineer` (sonnet) · started 2026-12-22
 - [~] P11.27 Large scenes: a whole city square (9,600 objects) opens, turns and is asked about quickly; far things drawn with less detail, equal materials drawn together, sizes known without making every mesh (owner request 2026-12-22) — `performance-engineer` (opus) · started 2026-12-22
-- [ ] P11.28 Cities: letters in 3D, pictures on surfaces, fronts of buildings by rule (curved walls included), people in several poses, taxi, bus, signals and street furniture in the library (found with the Times Square scene, owner request 2026-12-22) — `cad-geometry-engineer` (opus)
+- [~] P11.28 Cities: letters in 3D, pictures on surfaces, fronts of buildings by rule (curved walls included), people in several poses, taxi, bus, signals and street furniture in the library (found with the Times Square scene, owner request 2026-12-22) — `cad-geometry-engineer` (opus) · started 2026-12-22
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
