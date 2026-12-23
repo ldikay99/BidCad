@@ -16,6 +16,17 @@
 
 ---
 
+## 2026-12-23
+
+### 2026-12-23 14:14 -05 — Everything up to the videos without a browser pushed at the owner's word; no gate yet
+- **What changed:** 58 commits of the 3D work went to GitHub: tours with a timeline, flights and quick videos, colour after the render, pictures for print, walking, living surfaces, buildings with varied fronts, one draw per shape, plans with many lines, videos by command and MCP (P11.21 to P11.37, P11.44 part a). The doors and windows that open (P11.43 part a) are merged after it.
+- **Files:** 634 files, about 82,000 lines added since the push of 2026-12-22
+- **Commits:** d4a1b61..0f19350
+- **Gate:** not run. Scoped checks only: clippy of the workspace, 1,180 scoped Rust tests on batch 7 and 286 on the videos without a browser. Known red: two component tests of the timeline (faults of the tests; correction waits in the next batch)
+- **Push:** pushed to origin/main as 0f19350 on the owner's explicit instruction, before a green gate (exception to R-17 and R-18 for this push). The push of 2026-12-22 19:12 (d4a1b61, for a friend who installs it on a Mac) was also at the owner's word and is noted here because it was missing. The repository is public by the owner's choice
+- **Agents/models:** specialists of P11.27 to P11.44 (opus), orchestrator (opus)
+- **Cleanup:** finished worktree of P11.27 removed; the rest when each task ends
+
 ## 2026-12-22
 
 ### 2026-12-22 14:02 -05 — The house in 3D in about two seconds, its final look, vertical pictures; no gate yet
