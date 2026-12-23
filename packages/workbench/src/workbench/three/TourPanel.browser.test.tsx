@@ -10,7 +10,7 @@ import type {
 import { fakeCamera3d } from "@bidcad/engine-client/testing";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
@@ -142,6 +142,11 @@ const FINDING: JsonValue = {
   message: "Between stops 1 and 2 the camera goes through wall W1.",
   fix: { command: "model3d.tour.route", params: { tour: "A1", stop: 1 } },
 };
+
+// The first opening loads the code of the view and of the palette: on a busy machine that is no part of a test.
+beforeAll(async () => {
+  await Promise.all([import("./View3dOverlay.tsx"), import("./PanelHost.tsx"), import("./TourPanel.tsx")]);
+}, 120_000);
 
 beforeEach(async () => {
   videos.length = 0;

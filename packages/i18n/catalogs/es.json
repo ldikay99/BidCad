@@ -5,10 +5,7 @@
       "Solo el {n} objeto seleccionado",
       "Solo los {n} objetos seleccionados"
     ],
-    "Only {n} storey|{n} equal storeys": [
-      "Solo {n} piso",
-      "{n} pisos iguales"
-    ],
+    "Only {n} storey|{n} equal storeys": ["Solo {n} piso", "{n} pisos iguales"],
     "The Model tab shows {n} viewport.|The Model tab shows {n} viewports.": [
       "La pestaña Modelo muestra {n} ventana gráfica.",
       "La pestaña Modelo muestra {n} ventanas gráficas."
@@ -37,10 +34,7 @@
       "El {n} objeto seleccionado",
       "Los {n} objetos seleccionados"
     ],
-    "{n} block|{n} blocks": [
-      "{n} bloque",
-      "{n} bloques"
-    ],
+    "{n} block|{n} blocks": ["{n} bloque", "{n} bloques"],
     "{n} column of “{level}” has nothing under it: no floor, no wall and no column.|{n} columns of “{level}” have nothing under them: no floor, no wall and no column.": [
       "{n} pilar de «{level}» no tiene nada debajo: ni losa, ni muro, ni pilar.",
       "{n} pilares de «{level}» no tienen nada debajo: ni losa, ni muro, ni pilar."
@@ -53,94 +47,37 @@
       "{n} pilar de «{level}» se apoya en una losa sin pilar ni muro debajo.",
       "{n} pilares de «{level}» se apoyan en una losa sin pilar ni muro debajo."
     ],
-    "{n} column|{n} columns": [
-      "{n} columna",
-      "{n} columnas"
-    ],
-    "{n} comes back|{n} come back": [
-      "{n} vuelve",
-      "{n} vuelven"
-    ],
-    "{n} command|{n} commands": [
-      "{n} comando",
-      "{n} comandos"
-    ],
-    "{n} constraint|{n} constraints": [
-      "{n} restricción",
-      "{n} restricciones"
-    ],
-    "{n} data row|{n} data rows": [
-      "{n} fila de datos",
-      "{n} filas de datos"
-    ],
+    "{n} column|{n} columns": ["{n} columna", "{n} columnas"],
+    "{n} comes back|{n} come back": ["{n} vuelve", "{n} vuelven"],
+    "{n} command|{n} commands": ["{n} comando", "{n} comandos"],
+    "{n} constraint|{n} constraints": ["{n} restricción", "{n} restricciones"],
+    "{n} data row|{n} data rows": ["{n} fila de datos", "{n} filas de datos"],
     "{n} door of “{level}” is only {height} high.|{n} doors of “{level}” are only {height} high.": [
       "{n} puerta de «{level}» mide solo {height} de alto.",
       "{n} puertas de «{level}» miden solo {height} de alto."
     ],
-    "{n} drawing|{n} drawings": [
-      "{n} dibujo",
-      "{n} dibujos"
-    ],
-    "{n} equal storey|{n} equal storeys": [
-      "{n} piso igual",
-      "{n} pisos iguales"
-    ],
-    "{n} error|{n} errors": [
-      "{n} error",
-      "{n} errores"
-    ],
+    "{n} drawing|{n} drawings": ["{n} dibujo", "{n} dibujos"],
+    "{n} equal storey|{n} equal storeys": ["{n} piso igual", "{n} pisos iguales"],
+    "{n} error|{n} errors": ["{n} error", "{n} errores"],
     "{n} font is missing: add it to draw the text as it was designed.|{n} fonts are missing: add them to draw the text as it was designed.": [
       "Falta {n} fuente: añádala para dibujar el texto como se diseñó.",
       "Faltan {n} fuentes: añádalas para dibujar el texto como se diseñó."
     ],
-    "{n} found|{n} found": [
-      "{n} encontrada",
-      "{n} encontradas"
-    ],
-    "{n} hatch selected|{n} hatches selected": [
-      "{n} sombreado seleccionado",
-      "{n} sombreados seleccionados"
-    ],
-    "{n} is gone|{n} are gone": [
-      "{n} ya no está",
-      "{n} ya no están"
-    ],
-    "{n} is new|{n} are new": [
-      "{n} es nuevo",
-      "{n} son nuevos"
-    ],
-    "{n} later edit|{n} later edits": [
-      "{n} edición posterior",
-      "{n} ediciones posteriores"
-    ],
-    "{n} layer|{n} layers": [
-      "{n} capa",
-      "{n} capas"
-    ],
-    "{n} match|{n} matches": [
-      "{n} coincidencia",
-      "{n} coincidencias"
-    ],
+    "{n} found|{n} found": ["{n} encontrada", "{n} encontradas"],
+    "{n} hatch selected|{n} hatches selected": ["{n} sombreado seleccionado", "{n} sombreados seleccionados"],
+    "{n} is gone|{n} are gone": ["{n} ya no está", "{n} ya no están"],
+    "{n} is new|{n} are new": ["{n} es nuevo", "{n} son nuevos"],
+    "{n} later edit|{n} later edits": ["{n} edición posterior", "{n} ediciones posteriores"],
+    "{n} layer|{n} layers": ["{n} capa", "{n} capas"],
+    "{n} match|{n} matches": ["{n} coincidencia", "{n} coincidencias"],
     "{n} more finding is not listed.|{n} more findings are not listed.": [
       "Hay {n} hallazgo más que no se muestra.",
       "Hay {n} hallazgos más que no se muestran."
     ],
-    "{n} more|{n} more": [
-      "{n} más",
-      "{n} más"
-    ],
-    "{n} object changes|{n} objects change": [
-      "{n} objeto cambia",
-      "{n} objetos cambian"
-    ],
-    "{n} object selected|{n} objects selected": [
-      "{n} objeto seleccionado",
-      "{n} objetos seleccionados"
-    ],
-    "{n} object|{n} objects": [
-      "{n} objeto",
-      "{n} objetos"
-    ],
+    "{n} more|{n} more": ["{n} más", "{n} más"],
+    "{n} object changes|{n} objects change": ["{n} objeto cambia", "{n} objetos cambian"],
+    "{n} object selected|{n} objects selected": ["{n} objeto seleccionado", "{n} objetos seleccionados"],
+    "{n} object|{n} objects": ["{n} objeto", "{n} objetos"],
     "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.|{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high.": [
       "{n} vano de «{level}» llega a {top} sobre el piso en un muro que solo mide {wall}.",
       "{n} vanos de «{level}» llegan a {top} sobre el piso en un muro que solo mide {wall}."
@@ -149,14 +86,8 @@
       "{n} plano tiene un título del mismo piso",
       "{n} planos tienen un título del mismo piso"
     ],
-    "{n} point picked|{n} points picked": [
-      "{n} punto elegido",
-      "{n} puntos elegidos"
-    ],
-    "{n} point|{n} points": [
-      "{n} punto",
-      "{n} puntos"
-    ],
+    "{n} point picked|{n} points picked": ["{n} punto elegido", "{n} puntos elegidos"],
+    "{n} point|{n} points": ["{n} punto", "{n} puntos"],
     "{n} problem in the 3D model|{n} problems in the 3D model": [
       "{n} problema en el modelo 3D",
       "{n} problemas en el modelo 3D"
@@ -169,30 +100,15 @@
       "{n} referencia de este bloque",
       "{n} referencias de este bloque"
     ],
-    "{n} reference|{n} references": [
-      "{n} referencia",
-      "{n} referencias"
-    ],
-    "{n} replacement|{n} replacements": [
-      "{n} reemplazo",
-      "{n} reemplazos"
-    ],
-    "{n} selected|{n} selected": [
-      "{n} seleccionada",
-      "{n} seleccionadas"
-    ],
-    "{n} storey|{n} storeys": [
-      "{n} piso",
-      "{n} pisos"
-    ],
+    "{n} reference|{n} references": ["{n} referencia", "{n} referencias"],
+    "{n} replacement|{n} replacements": ["{n} reemplazo", "{n} reemplazos"],
+    "{n} selected|{n} selected": ["{n} seleccionada", "{n} seleccionadas"],
+    "{n} storey|{n} storeys": ["{n} piso", "{n} pisos"],
     "{n} thing to look at in the building|{n} things to look at in the building": [
       "{n} cosa por revisar en el edificio",
       "{n} cosas por revisar en el edificio"
     ],
-    "{n} viewport|{n} viewports": [
-      "{n} ventana gráfica",
-      "{n} ventanas gráficas"
-    ],
+    "{n} viewport|{n} viewports": ["{n} ventana gráfica", "{n} ventanas gráficas"],
     "{n} wall of “{level}” has nothing under it: no floor, no wall and no column.|{n} walls of “{level}” have nothing under them: no floor, no wall and no column.": [
       "{n} muro de «{level}» no tiene nada debajo: ni losa, ni muro, ni pilar.",
       "{n} muros de «{level}» no tienen nada debajo: ni losa, ni muro, ni pilar."
@@ -205,10 +121,7 @@
       "{n} muro que forma conjunto",
       "{n} muros que forman conjunto"
     ],
-    "{n} warning|{n} warnings": [
-      "{n} advertencia",
-      "{n} advertencias"
-    ]
+    "{n} warning|{n} warnings": ["{n} advertencia", "{n} advertencias"]
   },
   "messages": {
     "(current)": "(actual)",
@@ -290,6 +203,8 @@
     "Add Layer": "Añadir capa",
     "Add Leader": "Añadir directriz",
     "Add Material Layer": "Añadir capa al material",
+    "Add Shot": "Añadir toma",
+    "Add Stop": "Añadir parada",
     "Add Vertex": "Añadir vértice",
     "Add a key": "Añadir clave",
     "Add a key of {name} here": "Añadir aquí una clave de {name}",
@@ -610,6 +525,8 @@
     "Change Material": "Cambiar material",
     "Change Material Layer": "Cambiar capa del material",
     "Change Space": "Cambiar espacio",
+    "Change Stop": "Cambiar parada",
+    "Change Tour": "Cambiar recorrido",
     "Change a colour": "Cambie un color",
     "Change language": "Cambiar idioma",
     "Change path": "Cambiar ruta",
@@ -617,6 +534,7 @@
     "Change to Current Layer": "Cambiar a la capa actual",
     "Check Building": "Revisar edificio",
     "Check Clashes": "Comprobar interferencias",
+    "Check Tour": "Revisar recorrido",
     "Check again": "Revisar otra vez",
     "Check that it was saved as DXF from a drawing program, then open it again.": "Compruebe que se guardó como DXF desde un programa de dibujo y vuelva a abrirlo.",
     "Checkerboard": "Tablero de ajedrez",
@@ -731,6 +649,7 @@
     "Colour": "Color",
     "Colour of bright parts": "Color de las partes claras",
     "Colour of dark parts": "Color de las partes oscuras",
+    "Colour of the Picture": "Color de la imagen",
     "Colour of the pictures": "Color de las imágenes",
     "Colour of {name}": "Color de {name}",
     "Colours of": "Colores de",
@@ -922,7 +841,9 @@
     "Delete Duplicate Objects": "Eliminar objetos duplicados",
     "Delete Level": "Eliminar nivel",
     "Delete Material": "Eliminar material",
+    "Delete Stop": "Borrar parada",
     "Delete Table": "Eliminar tabla",
+    "Delete Tour": "Borrar recorrido",
     "Delete a character": "Borrar un carácter",
     "Delete layer": "Eliminar capa",
     "Delete layout": "Eliminar presentación",
@@ -1174,6 +1095,7 @@
     "Fill the selection window": "Rellenar la ventana de selección",
     "Fillet": "Empalme",
     "Film grain": "Grano de película",
+    "Film of the Building": "Película del edificio",
     "Filter": "Filtro",
     "Filter the blocks": "Filtrar los bloques",
     "Find": "Buscar",
@@ -1289,6 +1211,7 @@
     "Glow": "Resplandor",
     "Glowing": "Luminoso",
     "Go": "Ir",
+    "Go Round Obstacles": "Rodear obstáculos",
     "Go back": "Alejarse",
     "Go down a storey": "Bajar un piso",
     "Go inside": "Entrar",
@@ -1646,6 +1569,7 @@
     "List Fonts": "Listar fuentes",
     "List Materials": "Listar materiales",
     "List System Variables": "Listar variables del sistema",
+    "List Tours": "Lista de recorridos",
     "Lists of what the model holds, with totals.": "Listas de lo que contiene el modelo, con totales.",
     "Lit shop window": "Escaparate encendido",
     "Lit window": "Ventana encendida",
@@ -1679,6 +1603,7 @@
     "Look around by moving the mouse: Esc ends it": "Mirar moviendo el ratón: Esc lo termina",
     "Look at it in the 3D view.": "Revíselo en la vista 3D.",
     "Look at the height of the storey and of the door.": "Revise la altura del piso y de la puerta.",
+    "Look of the Picture": "Estilo de la imagen",
     "Look whether the storey is where it belongs, or add what carries it.": "Revise que el piso esté donde debe, o agregue lo que lo sostiene.",
     "Look whether the storey is where it belongs, or give it a wall, a column or a floor below.": "Revise que el piso esté donde debe, o ponga debajo un muro, un pilar o una losa.",
     "Look whether the storeys line up, or turn or move the stair.": "Revise que los pisos estén alineados, o gire o mueva la escalera.",
@@ -1858,6 +1783,7 @@
     "New Level": "Nuevo nivel",
     "New Material": "Nuevo material",
     "New Table…": "Nueva tabla…",
+    "New Tour": "Recorrido nuevo",
     "New Viewports...": "Nuevas ventanas gráficas...",
     "New alias": "Alias nuevo",
     "New drawing": "Nuevo dibujo",
@@ -2006,6 +1932,7 @@
     "Open drawings": "Dibujos abiertos",
     "Open fonts that come with BidCad. They stand in for common fonts with the same widths or look.": "Fuentes abiertas que vienen con BidCad. Sustituyen a las fuentes comunes con el mismo ancho o aspecto.",
     "Open it in the program that made it and save it again as DXF.": "Ábralo en el programa que lo creó y vuelva a guardarlo como DXF.",
+    "Open or Close": "Abrir o cerrar",
     "Open or start a drawing to export it.": "Abra o inicie un dibujo para exportarlo.",
     "Open or start a drawing to plot it.": "Abra o inicie un dibujo para trazarlo.",
     "Open parenthesis": "Abrir paréntesis",
@@ -2413,6 +2340,7 @@
     "Rendered": "Renderizado",
     "Rendered picture: {name}": "Imagen renderizada: {name}",
     "Rendering {name}": "Renderizando {name}",
+    "Reorder Stops": "Ordenar paradas",
     "Repeat": "Repetir",
     "Repeat a part": "Repetir una parte",
     "Repeat all": "Repetir todo",
@@ -2948,6 +2876,7 @@
     "The floor of “{storey}” is at {floor}, and its plan says {mark} in “{room}”.": "El nivel de «{storey}» está a {floor}, y su plano indica {mark} en «{room}».",
     "The floors of the building.": "Los pisos del edificio.",
     "The floors of “{name}” and “{next}” are set": "Los niveles de «{name}» y «{next}» están indicados",
+    "The graphics card could not make this picture, so the processor goes on with it. That takes longer: cancel it if you do not want to wait.": "La tarjeta gráfica no pudo hacer esta imagen, así que sigue el procesador. Eso tarda más: cancélela si no quiere esperar.",
     "The graphics card when it can, the processor when it cannot.": "La tarjeta gráfica cuando se puede; el procesador cuando no.",
     "The height that was asked for": "La altura que se pidió",
     "The heights of the model count from the ground floor": "Las alturas del modelo se cuentan desde la planta baja",
@@ -3109,6 +3038,9 @@
     "Total": "Total",
     "Total angle": "Ángulo total",
     "Tour": "Recorrido",
+    "Tour Around the Building": "Recorrido alrededor del edificio",
+    "Tour from Cameras": "Recorrido desde las cámaras",
+    "Tour of the Rooms": "Recorrido por los cuartos",
     "Track from object snap points (F11)": "Rastrear desde puntos de objeto (F11)",
     "Track orthogonally only": "Rastrear solo ortogonalmente",
     "Track polar angles (F10)": "Rastrear ángulos polares (F10)",

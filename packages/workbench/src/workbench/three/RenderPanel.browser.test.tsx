@@ -422,12 +422,16 @@ describe("render panel", () => {
     act(() => jobs[0]?.madeOn({ on: "card", card: "maker model" }));
     expect(within(row).getByText("Graphics card: maker model")).toBeTruthy();
     // The card gives up half way.
-    act(() => jobs[0]?.madeOn({ on: "processor", why: "the graphics card stopped" }));
+    act(() => jobs[0]?.madeOn({ on: "processor", why: "the graphics card stopped\n - while copying" }));
+    const said = within(row).getByRole("status");
+    expect(said.textContent).toContain("the processor goes on with it. That takes longer");
+    expect(within(said).getByText("Reason: the graphics card stopped")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    act(() => jobs[0]?.finish());
+    expect(await within(panel).findByRole("button", { name: "Download PNG" })).toBeTruthy();
     expect(
       within(row).getByText("Processor. The graphics card could not be used: the graphics card stopped"),
     ).toBeTruthy();
-    act(() => jobs[0]?.finish());
-    expect(await within(panel).findByRole("button", { name: "Download PNG" })).toBeTruthy();
 
     await choose(panel, "Make with", "Processor");
     await userEvent.click(button(panel, "Render picture"));

@@ -1,10 +1,14 @@
 // Pictures on the graphics card, with a card's worker that only pretends: which device makes them, and what
 // happens when the card is missing, stops half way or is told to stop.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NoCard, openCard } from "../src/card/device.ts";
+import { Developer } from "../src/card/developer.ts";
+import { type Card, NoCard, openCard } from "../src/card/device.ts";
+import { BufferUse } from "../src/card/flags.ts";
 import type { CardReply, CardRequest } from "../src/card/messages.ts";
 import { CardShelf, type PictureOptions, type RenderDevice, renderPicture } from "../src/card/render.ts";
 import { CardCancelled, CardRefused, CardStage, CardUnavailable } from "../src/card/stage.ts";
+import { CardTracer, type PackedScene } from "../src/card/tracer.ts";
+import { Work } from "../src/card/work.ts";
 import type { RenderSource, RenderWorkerMessage, RenderWorkerRequest } from "../src/render3d.ts";
 
 class Pretend<Q, A> {
@@ -342,5 +346,69 @@ describe("openCard", () => {
     const c = await openCard(gpu(plain));
     expect(c).toMatchObject({ name: "maker", clock: false, maxBinding: 2 ** 27 });
     expect(requestDevice).toHaveBeenCalledWith({ requiredFeatures: [], requiredLimits: limits });
+  });
+});
+
+describe("what is read back from the card", () => {
+  interface Buffer {
+    label?: string;
+    size: number;
+    usage: number;
+  }
+  /** A card that only copies buffers, and says no where a real one does. */
+  function copyist(): Card {
+    const device = {
+      lost: new Promise(() => undefined),
+      addEventListener: () => undefined,
+      createTexture: ({ size: [width, height] }: { size: [number, number] }) => ({ width, height }),
+      createBuffer: (b: Buffer) => ({
+        ...b,
+        mapAsync: async () => undefined,
+        getMappedRange: () => new ArrayBuffer(b.size),
+        destroy: () => undefined,
+      }),
+      createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}),
+      createShaderModule: () => ({}),
+      createComputePipelineAsync: async () => ({}),
+      createBindGroup: () => ({}),
+      createCommandEncoder: () => ({
+        copyBufferToBuffer(from: Buffer, _: number, to: Buffer) {
+          if (!(from.usage & BufferUse.COPY_SRC)) throw new Error(`"${from.label}" cannot be read`);
+          if (!(to.usage & BufferUse.COPY_DST)) throw new Error("nothing can be written there");
+        },
+        finish: () => undefined,
+      }),
+      queue: { submit: () => undefined, writeBuffer: () => undefined },
+    };
+    return { device: device as unknown as GPUDevice, name: "copyist", clock: false, maxBinding: 2 ** 27 };
+  }
+  async function open() {
+    const work = new Work(copyist(), () => "");
+    await Promise.all([CardTracer.compile(work, false), Developer.compile(work)]);
+    const scene: PackedScene = {
+      counts: () => new Uint32Array(3),
+      living: () => false,
+      takeBuffer: () => new Uint8Array(16),
+    };
+    const tracer = new CardTracer(work, scene);
+    const developer = new Developer(work, scene, {} as ConstructorParameters<typeof Developer>[2]);
+    developer.room(8, 4);
+    return { work, developer, film: tracer.film(8, 4) };
+  }
+
+  it("is the light of a finished picture, for its colours", async () => {
+    const { work, developer } = await open();
+    const light = await work.read(await developer.keep(), 8 * 4 * 8);
+    expect(light.byteLength).toBe(8 * 4 * 8);
+    expect(developer.kept()?.buffer).toBe(await developer.keep());
+  });
+
+  // Every buffer that `Work.read` and `Work.piece` copy to the page.
+  it.each(["counters", "measured", "before", "film"])("may be read: %s", async (name) => {
+    const { work, film } = await open();
+    const from = name === "film" ? film.light : work.named(name);
+    expect(from.usage & BufferUse.COPY_SRC).toBeTruthy();
+    await expect(work.read(from)).resolves.toBeInstanceOf(ArrayBuffer);
   });
 });

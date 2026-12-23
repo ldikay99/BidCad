@@ -190,6 +190,9 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
   const remaining = picture.progress?.remainingMs ?? null;
   const name = usePictureNames().get(picture.id) ?? "picture";
   const device = picture.device;
+  // Drivers say more than one line, for those who write them.
+  const refused = device?.on === "processor" ? (device.why.split("\n")[0] ?? "").slice(0, 160) : "";
+  const slower = refused !== "" && picture.status === "running";
   const madeOn =
     device === null
       ? null
@@ -197,9 +200,9 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
         ? device.card === ""
           ? t("Graphics card")
           : t("Graphics card: {name}", { name: device.card })
-        : device.why === ""
+        : refused === ""
           ? t("Processor")
-          : t("Processor. The graphics card could not be used: {reason}", { reason: device.why });
+          : t("Processor. The graphics card could not be used: {reason}", { reason: refused });
   const copy = async () => {
     if (picture.result === null) return;
     try {
@@ -248,13 +251,17 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           {status}
         </p>
       </div>
-      {madeOn === null ? null : (
-        <p
-          role={device?.on === "processor" && device.why !== "" ? "status" : undefined}
-          className="text-xs break-words text-text-dim"
-        >
-          {madeOn}
-        </p>
+      {slower ? (
+        <div role="status" className="flex flex-col gap-1 rounded-bc border border-warn/60 p-2">
+          <p className="text-xs">
+            {t(
+              "The graphics card could not make this picture, so the processor goes on with it. That takes longer: cancel it if you do not want to wait.",
+            )}
+          </p>
+          <p className="text-xs break-words text-text-dim">{t("Reason: {reason}", { reason: refused })}</p>
+        </div>
+      ) : madeOn === null ? null : (
+        <p className="text-xs break-words text-text-dim">{madeOn}</p>
       )}
       {picture.status === "running" ? (
         <div

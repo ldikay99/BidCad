@@ -77,7 +77,9 @@ export class Developer<S extends PackedScene> {
     const size = `${width}x${height}`;
     if (this.#picture && this.#size === size) return this.#picture;
     const { STORAGE, COPY_SRC } = BufferUse;
-    for (const b of ["before", "after", "around"]) this.#work.buffer(b, width * height * 16, STORAGE);
+    // (The light of the finished picture is kept in the first one, and handed over from there.)
+    this.#work.buffer("before", width * height * 16, STORAGE | COPY_SRC);
+    for (const b of ["after", "around"]) this.#work.buffer(b, width * height * 16, STORAGE);
     this.#work.buffer("company", width * height * 4, STORAGE);
     this.#work.buffer("measured", (MEASURED + 2) ** 2 * 4 * 32, STORAGE | COPY_SRC);
     this.#picture?.destroy();
