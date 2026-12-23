@@ -22,8 +22,8 @@ export const BoxSolidIcon = defineIcon("BoxSolidIcon", [
 ]);
 
 export const WedgeSolidIcon = defineIcon("WedgeSolidIcon", [
-  ["p", "M3.75 18.75h16.5L3.75 6.75z"],
-  ["p", "M3.75 6.75l4.5-2.25 16.5 0M8.25 4.5l12 12-.75 0"],
+  ["p", "M3.75 19.5h12L3.75 8.25z"],
+  ["p", "M3.75 8.25l4.5-3 12 11.25-4.5 3"],
 ]);
 
 export const CylinderSolidIcon = defineIcon("CylinderSolidIcon", [

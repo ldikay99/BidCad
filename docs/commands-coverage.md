@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 560 |
-| With an interactive form (prompts) | 429 |
+| Commands in the registry | 561 |
+| With an interactive form (prompts) | 430 |
 | JSON form only | 131 |
-| In a menu | 383 |
+| In a menu | 384 |
 | With a shortcut | 25 |
-| With aliases | 164 |
-| JSON form needs parameters | 310 |
-| Of those, with a documented example | 309 |
+| With aliases | 165 |
+| JSON form needs parameters | 311 |
+| Of those, with a documented example | 310 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 373 |
+| Commands with an example (all) | 374 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -570,6 +570,7 @@ None.
 | `view3d.fit` | Show Everything in 3D | View > 3D View > Show Everything | no | no | yes |  |
 | `view3d.fromcamera` | Look Through Camera | View > 3D View > Look Through Camera | no | no | yes |  |
 | `view3d.get` | Get 3D View |  | no | no | yes |  |
+| `view3d.mode` | 3D View Mode | View > 3D View > Mode | yes | yes | yes |  |
 | `view3d.split` | Plan and 3D Side by Side | View > 3D View > Plan and 3D | yes | no | yes |  |
 | `view3d.standard` | 3D Standard Views | View > 3D View > Standard Views | yes | yes | yes |  |
 | `view3d.style` | 3D View Style | View > 3D View > Style | yes | yes | yes |  |
