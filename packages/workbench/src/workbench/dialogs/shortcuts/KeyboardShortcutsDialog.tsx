@@ -316,5 +316,7 @@ function fixedText(label: FixedActionLabel, t: ReturnType<typeof useI18n>["t"]):
       return t("Save");
     case "Save As":
       return t("Save As");
+    case "Only the drawing":
+      return t("Only the drawing");
   }
 }

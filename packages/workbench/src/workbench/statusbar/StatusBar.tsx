@@ -1,6 +1,7 @@
 import { Button, cx, Icon, Popover } from "@bidcad/ui-kit";
 import type { ComponentProps } from "react";
 import { useI18n } from "../../i18n/index.ts";
+import { OnlyDrawingButton } from "../shell/OnlyDrawingButton.tsx";
 import { useStatusSlot } from "../shell/StatusSlot.tsx";
 import { ViewSwitch } from "../three/ViewSwitch.tsx";
 import { CoordinatesReadout } from "./CoordinatesReadout.tsx";
@@ -41,7 +42,13 @@ export function StatusBar({ mode = "full" }: { mode?: StatusBarMode }) {
   const descriptions = useModeDescriptions();
   const inline = mode === "full" ? MODES.map((m) => m.mode) : mode === "compact" ? COMPACT_MODES : [];
   return (
-    <footer className="flex min-h-7 min-w-0 items-center gap-3 overflow-x-auto border-t border-panel-border bg-chrome-alt px-3 py-0.5 pb-[max(0.125rem,var(--bc-safe-bottom))]">
+    <footer
+      className={cx(
+        "flex min-h-7 min-w-0 items-center gap-x-3 gap-y-0.5 border-t border-panel-border bg-chrome-alt px-3 py-0.5 pb-[max(0.125rem,var(--bc-safe-bottom))]",
+        // A narrow window takes a second row: nothing of the bar is ever past the edge of the screen.
+        mode === "full" ? "overflow-x-auto" : "flex-wrap",
+      )}
+    >
       <ViewSwitch />
       <LayoutTabs />
       <CoordinatesReadout />
@@ -51,12 +58,19 @@ export function StatusBar({ mode = "full" }: { mode?: StatusBarMode }) {
           className="m-0 flex min-w-0 shrink-0 items-center gap-1 border-0 p-0"
         >
           {inline.map((name) => (
-            <ModeToggle key={name} mode={name} description={descriptions[name]} />
+            <ModeToggle
+              key={name}
+              mode={name}
+              description={descriptions[name]}
+              // Nine of them beside "Only the drawing": on a laptop they stand closer, so that the tabs stay.
+              {...(mode === "full" ? { className: "max-[1439px]:px-1.5" } : {})}
+            />
           ))}
         </fieldset>
       )}
       {mode === "full" ? null : <DraftingAids trigger={<AidsButton />} />}
       <div className="ms-auto flex shrink-0 items-center gap-2">
+        <OnlyDrawingButton />
         <OfflineIndicator />
         {slot}
       </div>

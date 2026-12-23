@@ -1,4 +1,5 @@
 import type { CommandInfo } from "@bidcad/engine-client";
+import { ONLY_DRAWING_ACTION } from "../../shell/onlyDrawing.ts";
 import type { ActionId, ShortcutRow } from "../../shortcuts/keymap.ts";
 import { MODES } from "../../statusbar/modes.ts";
 
@@ -20,7 +21,8 @@ export type FixedActionLabel =
   | "New drawing"
   | "Open a drawing"
   | "Save"
-  | "Save As";
+  | "Save As"
+  | "Only the drawing";
 
 const FIXED: Readonly<Record<string, FixedActionLabel>> = {
   history: "Command history",
@@ -29,6 +31,7 @@ const FIXED: Readonly<Record<string, FixedActionLabel>> = {
   "file:open": "Open a drawing",
   "file:save": "Save",
   "file:saveAs": "Save As",
+  [ONLY_DRAWING_ACTION]: "Only the drawing",
 };
 
 /** What an action id stands for: a fixed workbench action, a drafting mode, or an engine command. */

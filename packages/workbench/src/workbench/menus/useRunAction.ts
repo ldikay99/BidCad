@@ -1,8 +1,10 @@
 import { useEngineSession, useFileActions } from "../../engine/index.ts";
+import { type UiState, useUiStore } from "../../state/ui.ts";
 import { runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
 import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
+import { toggleOnlyDrawing } from "../shell/onlyDrawing.ts";
 import type { FileActionName } from "./layout.ts";
-import type { MenuRun } from "./model.ts";
+import type { MenuRun, PanelsItem } from "./model.ts";
 
 /**
  * What a menu item, a toolbar button or a tool does when selected: file actions run the workbench's own
@@ -17,6 +19,7 @@ export function useRunAction(): (run: MenuRun) => void {
   const files = useFileActions();
   const dialogs = useDialogs();
   const onboarding = useOnboardingOptional();
+  const ui = useUiStore();
   return (run) => {
     switch (run.type) {
       case "command":
@@ -31,6 +34,10 @@ export function useRunAction(): (run: MenuRun) => void {
       case "guide":
         onboarding?.store.getState().openGettingStarted();
         return;
+      case "panels":
+        if (run.item === "onlyDrawing") toggleOnlyDrawing(ui);
+        else switchPanel(ui.getState(), run.item);
+        return;
       case "drawing":
         void session.send("doc.activate", { index: run.index });
         return;
@@ -42,6 +49,24 @@ export function useRunAction(): (run: MenuRun) => void {
         return;
     }
   };
+}
+
+/** A Panels item that shows a mark takes it away, and the other way round. */
+function switchPanel(state: UiState, item: Exclude<PanelsItem, "onlyDrawing">): void {
+  if (item === "showAll") {
+    state.showAllPanels();
+    return;
+  }
+  // Asking for a panel while only the drawing shows brings the panels back first.
+  const hidden = state.onlyDrawing;
+  if (hidden) state.setOnlyDrawing(false);
+  if (item === "toolsNarrow") {
+    state.setToolsNarrow(hidden || !state.regions.tools ? true : !state.toolsNarrow);
+    return;
+  }
+  const inDock = item === "layers" || item === "properties";
+  const open = state.regions[item] && (!inDock || state.regions.dock);
+  state.setRegion(item, !open);
 }
 
 function runFile(action: FileActionName, files: ReturnType<typeof useFileActions>): void {

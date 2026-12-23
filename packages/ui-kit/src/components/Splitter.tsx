@@ -15,11 +15,18 @@ export interface SplitterProps {
   invert?: boolean;
   /** Double click: back to the size it starts with. */
   onReset?: () => void;
+  /**
+   * Closes the panel: dragged well past its smallest size, or Enter. The size is left as it was before the
+   * drag, so the panel opens again as it was.
+   */
+  onCollapse?: () => void;
   className?: string;
 }
 
 const STEP = 8;
 const BIG_STEP = 32;
+/** How far past the smallest size a drag goes before it closes the panel, CSS pixels. */
+const COLLAPSE_PAST = 48;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -35,6 +42,7 @@ export function Splitter({
   label,
   invert = false,
   onReset,
+  onCollapse,
   className,
 }: SplitterProps) {
   const drag = useRef<{ start: number; origin: number } | null>(null);
@@ -57,7 +65,14 @@ export function Splitter({
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (current === null) return;
-    onValueChange(clamp(current.origin + sign * (position(event) - current.start), min, max));
+    const wanted = current.origin + sign * (position(event) - current.start);
+    if (onCollapse !== undefined && wanted < min - COLLAPSE_PAST) {
+      drag.current = null;
+      onValueChange(current.origin);
+      onCollapse();
+      return;
+    }
+    onValueChange(clamp(wanted, min, max));
   }
 
   function handlePointerEnd() {
@@ -73,7 +88,13 @@ export function Splitter({
     else if (event.key === shrink) next = value - sign * step;
     else if (event.key === "Home") next = min;
     else if (event.key === "End") next = max;
-    else return;
+    else if (event.key === "Enter" && onCollapse !== undefined) {
+      event.preventDefault();
+      // The workbench's keys must not also read this Enter as "repeat the last command".
+      event.stopPropagation();
+      onCollapse();
+      return;
+    } else return;
     event.preventDefault();
     onValueChange(clamp(next, min, max));
   }

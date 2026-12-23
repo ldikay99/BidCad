@@ -5,7 +5,9 @@ import {
   useEngineSession,
   useFileActions,
 } from "../../engine/index.ts";
+import { type UiStore, useUiStore } from "../../state/ui.ts";
 import { type DialogsApi, runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
+import { leaveOnlyDrawing, toggleOnlyDrawing } from "../shell/onlyDrawing.ts";
 import { isPrintable, resolveShortcut, type ShortcutAction } from "./keymap.ts";
 import { toggleModeFromKey } from "./modeFeedback.ts";
 import { shortcutStoreOf } from "./store.ts";
@@ -27,6 +29,7 @@ export function runShortcut(
   session: EngineSession,
   files: FileActions,
   dialogs: DialogsApi,
+  ui: UiStore,
 ): void {
   switch (action.kind) {
     case "mode":
@@ -47,6 +50,9 @@ export function runShortcut(
     case "cycle":
       void session.cycleUnderCursor();
       return;
+    case "onlyDrawing":
+      toggleOnlyDrawing(ui);
+      return;
   }
 }
 
@@ -58,13 +64,15 @@ export function runShortcut(
  *   beside the cursor, else to the command line (and focus it);
  * - Space and Enter on the canvas (or any non-activating element) submit the command line: Enter at
  *   `Command:` repeats the last command;
- * - Esc cancels the running command; at `Command:` it clears the selection.
+ * - Esc cancels the running command; at `Command:` it clears the selection (and brings the panels back
+ *   when only the drawing shows).
  * Menus and dialogs (also when portalled) keep their own keys.
  */
 export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void {
   const session = useEngineSession();
   const files = useFileActions();
   const dialogs = useDialogs();
+  const ui = useUiStore();
   return (event) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -82,7 +90,7 @@ export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void 
     const action = resolveShortcut(event, session.store.getState().commands, textField, overrides);
     if (action !== null) {
       event.preventDefault();
-      runShortcut(action, session, files, dialogs);
+      runShortcut(action, session, files, dialogs, ui);
       return;
     }
     // The command line and dynamic input handle typing, Space, Enter and Esc themselves.
@@ -96,6 +104,7 @@ export function useWorkbenchKeys(): (event: KeyboardEvent<HTMLElement>) => void 
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      leaveOnlyDrawing(session, ui);
       void session.escape();
       return;
     }

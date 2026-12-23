@@ -90,4 +90,36 @@ describe("Splitter", () => {
     await userEvent.keyboard("{ArrowUp}");
     expect(current()).toBe(200);
   });
+
+  it("closes the panel when dragged well past its smallest size, leaving the size as it was", () => {
+    let closed = 0;
+    render(<Harness onCollapse={() => (closed += 1)} />);
+    const handle = screen.getByRole("separator", { name: "Resize panel" });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
+    // To the smallest size and a little past it: still open.
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 370 });
+    expect(current()).toBe(100);
+    expect(closed).toBe(0);
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300 });
+    expect(closed).toBe(1);
+    expect(current()).toBe(200);
+    // The drag is over: moving on does nothing.
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 600 });
+    expect(current()).toBe(200);
+    expect(closed).toBe(1);
+  });
+
+  it("closes the panel with Enter, and only when it can close", async () => {
+    let closed = 0;
+    const view = render(<Harness onCollapse={() => (closed += 1)} />);
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    expect(closed).toBe(1);
+    view.unmount();
+    render(<Harness />);
+    const handle = screen.getByRole("separator", { name: "Resize panel" });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 0 });
+    expect(current()).toBe(100);
+  });
 });

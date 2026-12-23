@@ -166,7 +166,9 @@ function MenuList({ onDone }: { onDone: () => void }) {
               <button
                 key={entry.key}
                 type="button"
-                role="menuitem"
+                {...(entry.checked === undefined
+                  ? { role: "menuitem" }
+                  : { role: "menuitemcheckbox", "aria-checked": entry.checked })}
                 aria-disabled={entry.enabled ? undefined : true}
                 aria-current={entry.current ? true : undefined}
                 data-command={entry.id}
@@ -180,7 +182,7 @@ function MenuList({ onDone }: { onDone: () => void }) {
                 <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center">
                   {entry.icon !== undefined ? (
                     <Icon name={entry.icon} size={16} />
-                  ) : entry.current ? (
+                  ) : entry.current || entry.checked ? (
                     <Icon name="check" size={16} />
                   ) : null}
                 </span>

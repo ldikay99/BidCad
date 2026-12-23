@@ -28,7 +28,7 @@ export const RIGHT_CLICK_DELAY = { min: 100, max: 1500, initial: 250 } as const;
  * `workbench/shortcuts/store.ts`).
  */
 export const STORAGE_KEY = "bidcad:ui";
-const STORAGE_VERSION = 2;
+const STORAGE_VERSION = 3;
 /** The height of the Layers part before version 2: a stored one that was never dragged. */
 const FIRST_LAYERS_HEIGHT = 220;
 
@@ -59,6 +59,56 @@ export type StyledMode = keyof typeof MODE_STYLES;
 /** How the 3D view shows the model: the mode, and the style each mode was used with. */
 export type ModePrefs = { mode: View3dMode } & Record<StyledMode, View3dStyle>;
 
+/**
+ * The parts of the workbench a person can close and bring back (REGLAS R-53): the tools on the left, the
+ * dock on the right and its two parts, the command line's history lines and what lies over the 3D view.
+ */
+export const REGION_KEYS = [
+  "tools",
+  "dock",
+  "layers",
+  "properties",
+  "commandHistory",
+  "view3dToolbar",
+  "viewCube",
+  "navigation",
+] as const;
+
+export type RegionKey = (typeof REGION_KEYS)[number];
+/** `true`: open. */
+export type Regions = Readonly<Record<RegionKey, boolean>>;
+
+/** The palettes over the 3D view: each shrinks to its title; rendering and tours also have a small form. */
+export const PALETTES_3D = ["fromPlan", "components", "materials", "render", "tours", "storeys"] as const;
+export type Palette3d = (typeof PALETTES_3D)[number];
+
+const ALL_OPEN: Regions = {
+  tools: true,
+  dock: true,
+  layers: true,
+  properties: true,
+  commandHistory: true,
+  view3dToolbar: true,
+  viewCube: true,
+  navigation: true,
+};
+
+/**
+ * The regions with one opened or closed. The dock never stands empty: closing its last section closes the
+ * dock, a section asked for opens the dock with it, and the dock opened with neither shows both.
+ */
+export function withRegion(regions: Regions, key: RegionKey, open: boolean): Regions {
+  const next: Record<RegionKey, boolean> = { ...regions, [key]: open };
+  if (open && (key === "layers" || key === "properties")) next.dock = true;
+  if (!next.layers && !next.properties) {
+    if (key === "dock" && open) {
+      next.layers = true;
+      next.properties = true;
+    } else next.dock = false;
+  }
+  return next;
+}
+
 /** The smallest and the largest share of the plan the engine takes. */
 const SPLIT_RATIO = { min: 0.1, max: 0.9 } as const;
 
@@ -73,9 +123,28 @@ interface UiData {
   uiScale: UiScale;
   split: SplitPrefs;
   mode3d: ModePrefs;
+  regions: Regions;
+  /** The tools on the left as one column of icons. */
+  toolsNarrow: boolean;
+  /** Everything but the drawing is out of sight; what was open stays as it was underneath. */
+  onlyDrawing: boolean;
+  /** 3D palettes shrunk to their title. */
+  shrunkPanels: readonly Palette3d[];
+  /** 3D palettes in their small form. */
+  smallPanels: readonly Palette3d[];
 }
 
 export interface UiState extends UiData {
+  /** The control that is to take the keyboard focus as soon as it shows (never stored). */
+  focusTarget: string | null;
+  requestFocus: (target: string | null) => void;
+  setRegion: (key: RegionKey, open: boolean) => void;
+  setToolsNarrow: (narrow: boolean) => void;
+  setOnlyDrawing: (on: boolean) => void;
+  setPanelShrunk: (panel: Palette3d, shrunk: boolean) => void;
+  setPanelSmall: (panel: Palette3d, small: boolean) => void;
+  /** Every region open, in its full form, and nothing hidden. */
+  showAllPanels: () => void;
   setTheme: (theme: ThemePreference) => void;
   setLanguage: (language: LanguagePreference) => void;
   /** Sets a region size, clamped to its limits. */
@@ -95,6 +164,11 @@ export const UI_DEFAULTS: UiData = {
   uiScale: "100",
   split: { ratio: 0.5, swap: false, open: false },
   mode3d: { mode: "materials", wireframe: "wireframe", solid: "flat", materials: "shaded" },
+  regions: ALL_OPEN,
+  toolsNarrow: false,
+  onlyDrawing: false,
+  shrunkPanels: [],
+  smallPanels: [],
 };
 
 export function clampRightClickDelay(value: number): number {
@@ -171,8 +245,26 @@ export function sanitize(persisted: unknown): Partial<UiData> {
     if (mode === "rendered") next.mode = mode;
     out.mode3d = next;
   }
+  if (typeof data.regions === "object" && data.regions !== null) {
+    const stored = data.regions as Record<string, unknown>;
+    const regions: Record<RegionKey, boolean> = { ...ALL_OPEN };
+    // Only a stored `false` closes a region: anything unreadable leaves it where it can be seen.
+    for (const key of REGION_KEYS) regions[key] = stored[key] !== false;
+    // A dock with neither of its sections would be an empty column.
+    if (!regions.layers && !regions.properties) regions.dock = false;
+    out.regions = regions;
+  }
+  if (typeof data.toolsNarrow === "boolean") out.toolsNarrow = data.toolsNarrow;
+  if (typeof data.onlyDrawing === "boolean") out.onlyDrawing = data.onlyDrawing;
+  for (const key of ["shrunkPanels", "smallPanels"] as const) {
+    const list = data[key];
+    if (Array.isArray(list)) out[key] = PALETTES_3D.filter((panel) => list.includes(panel));
+  }
   return out;
 }
+
+const withPanel = (list: readonly Palette3d[], panel: Palette3d, listed: boolean): readonly Palette3d[] =>
+  PALETTES_3D.filter((p) => (p === panel ? listed : list.includes(p)));
 
 /** The values a host may set when it creates the workbench. */
 export interface UiInitial {
@@ -189,6 +281,24 @@ export function createUiStore(initial: UiInitial = {}) {
     persist(
       (set) => ({
         ...UI_DEFAULTS,
+        focusTarget: null,
+        requestFocus: (focusTarget) => set({ focusTarget }),
+        setRegion: (key, open) => set((s) => ({ regions: withRegion(s.regions, key, open) })),
+        setToolsNarrow: (toolsNarrow) =>
+          set((s) => ({ toolsNarrow, regions: { ...s.regions, tools: true } })),
+        setOnlyDrawing: (onlyDrawing) => set({ onlyDrawing }),
+        setPanelShrunk: (panel, shrunk) =>
+          set((s) => ({ shrunkPanels: withPanel(s.shrunkPanels, panel, shrunk) })),
+        setPanelSmall: (panel, small) =>
+          set((s) => ({ smallPanels: withPanel(s.smallPanels, panel, small) })),
+        showAllPanels: () =>
+          set({
+            regions: ALL_OPEN,
+            toolsNarrow: false,
+            onlyDrawing: false,
+            shrunkPanels: [],
+            smallPanels: [],
+          }),
         setTheme: (theme) => set({ theme }),
         setLanguage: (language) => set({ language }),
         setLayout: (key, value) => set({ [key]: clampLayout(key, value) }),
@@ -215,6 +325,11 @@ export function createUiStore(initial: UiInitial = {}) {
           uiScale: state.uiScale,
           split: state.split,
           mode3d: state.mode3d,
+          regions: state.regions,
+          toolsNarrow: state.toolsNarrow,
+          onlyDrawing: state.onlyDrawing,
+          shrunkPanels: state.shrunkPanels,
+          smallPanels: state.smallPanels,
         }),
         // Older versions are migrated here; unknown shapes reset to the defaults.
         migrate: (persisted, version) => {

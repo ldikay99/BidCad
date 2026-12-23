@@ -1,4 +1,5 @@
 import type { CommandInfo } from "@bidcad/engine-client";
+import { ONLY_DRAWING_ACTION } from "../shell/onlyDrawing.ts";
 import { MODES, type ModeName } from "../statusbar/modes.ts";
 
 /** What a key press does. */
@@ -8,13 +9,16 @@ export type ShortcutAction =
   | { kind: "file"; action: FileAction }
   | { kind: "command"; id: string; interactive: boolean }
   /** Shift+Space: list the overlapping objects under the cursor (selection cycling). */
-  | { kind: "cycle" };
+  | { kind: "cycle" }
+  /** Hide everything but the drawing, and bring it back. */
+  | { kind: "onlyDrawing" };
 
 export type FileAction = "new" | "open" | "save" | "saveAs";
 
 /**
  * A shortcut's action as stored in the keymap and in the person's customizations:
- * `mode:ORTHO`, `history`, `file:save`, `command:<registry id>`, `selection:cycle`.
+ * `mode:ORTHO`, `history`, `file:save`, `command:<registry id>`, `selection:cycle`,
+ * `interface:onlyDrawing`.
  */
 export type ActionId = string;
 
@@ -35,7 +39,7 @@ const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "saveAs"];
 /**
  * The built-in keymap (the desktop drafting convention): function keys toggle the drafting modes, Ctrl
  * chords run the file actions and the edit commands, Delete erases the selection, Shift+Space cycles
- * through overlapping objects. The registry adds the shortcuts of its commands on free chords. New
+ * through overlapping objects, Ctrl+0 hides everything but the drawing. The registry adds the shortcuts of its commands on free chords. New
  * drawing is Alt+N: a browser tab never receives Ctrl+N (it opens a browser window).
  */
 export const DEFAULT_BINDINGS: Readonly<Record<string, ActionId>> = {
@@ -62,6 +66,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<string, ActionId>> = {
   "Ctrl+P": "command:plot",
   Delete: "command:erase.selection",
   "Shift+Space": "selection:cycle",
+  "Ctrl+0": ONLY_DRAWING_ACTION,
 };
 
 /** Keys with a fixed meaning in the focus model (listed, never rebound). */
@@ -167,7 +172,7 @@ export function isBindable(chord: string): boolean {
 /** Whether an action id names something the workbench can do. */
 export function isActionId(id: unknown): id is ActionId {
   if (typeof id !== "string" || id.length === 0 || id.length > 256) return false;
-  if (id === "history" || id === "selection:cycle") return true;
+  if (id === "history" || id === "selection:cycle" || id === ONLY_DRAWING_ACTION) return true;
   const [kind, rest] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   if (kind === "mode") return MODES.some((m) => m.mode === rest);
   if (kind === "file") return (FILE_ACTIONS as readonly string[]).includes(rest);
@@ -206,6 +211,7 @@ export function buildKeymap(
 export function actionOf(id: ActionId, commands: readonly CommandInfo[]): ShortcutAction | null {
   if (id === "history") return { kind: "history" };
   if (id === "selection:cycle") return { kind: "cycle" };
+  if (id === ONLY_DRAWING_ACTION) return { kind: "onlyDrawing" };
   const at = id.indexOf(":");
   const kind = id.slice(0, at);
   const rest = id.slice(at + 1);

@@ -56,6 +56,8 @@ export interface MenuBarItemProps extends ComponentProps<typeof Menubar.Item> {
    * pointer and keyboard so the reason can be read (tooltip); selecting it does nothing.
    */
   disabledReason?: string | null | undefined;
+  /** An item that switches something: `menuitemcheckbox`, with a mark in the icon's place while it is on. */
+  checked?: boolean | undefined;
 }
 
 export function MenuBarItem({
@@ -64,6 +66,7 @@ export function MenuBarItem({
   shortcut,
   disabledReason,
   disabled,
+  checked,
   children,
   onSelect,
   ...rest
@@ -101,6 +104,35 @@ export function MenuBarItem({
           {body}
         </Menubar.Item>
       </Tooltip>
+    );
+  }
+  if (checked !== undefined) {
+    return (
+      <Menubar.CheckboxItem
+        checked={checked}
+        disabled={disabled}
+        {...(onSelect === undefined ? {} : { onSelect })}
+        className={cx(
+          ITEM_CLASSES,
+          "data-[disabled]:text-text-faint data-[disabled]:pointer-events-none",
+          className,
+        )}
+        {...keys}
+        {...rest}
+      >
+        <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center">
+          {checked ? <Icon name="check" size={16} /> : null}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+        {shortcut === undefined ? null : (
+          <span
+            aria-hidden="true"
+            className="ps-6 text-text-faint group-data-[highlighted]:text-text-on-accent"
+          >
+            {shortcut}
+          </span>
+        )}
+      </Menubar.CheckboxItem>
     );
   }
   return (

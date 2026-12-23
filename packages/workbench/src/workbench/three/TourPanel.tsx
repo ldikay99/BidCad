@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUi } from "../../state/ui.ts";
 import { asObject, str } from "../dialogs/common/json.ts";
 import { is3d } from "./actions.ts";
 import { Panel3d } from "./PanelFrame3d.tsx";
@@ -53,7 +54,8 @@ export default function TourPanel() {
   const { tours, error: unread } = useTours();
   const { run, busy, error } = useAction();
   const chosen = useStore(prefs, (s) => s.tour);
-  const [small, setSmall] = useState(false);
+  const small = useUi((s) => s.smallPanels.includes("tours"));
+  const setPanelSmall = useUi((s) => s.setPanelSmall);
   const [film, setFilm] = useState(false);
   /** Counts the person's changes: the way is looked over again after each. */
   const [changes, setChanges] = useState(0);
@@ -114,7 +116,7 @@ export default function TourPanel() {
       icon={small ? "chevron-down" : "chevron-up"}
       label={small ? t("Show the whole palette") : t("Make small to see the view")}
       aria-expanded={!small}
-      onClick={() => setSmall((v) => !v)}
+      onClick={() => setPanelSmall("tours", !small)}
     />
   );
   const recorder = (

@@ -1,4 +1,5 @@
 import type { Camera3dInfo } from "@bidcad/protocol";
+import { cx } from "@bidcad/ui-kit";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { useEffect, useId, useRef } from "react";
 import { useEngineSession } from "../../engine/index.ts";
@@ -48,9 +49,9 @@ function cameraText({ azimuth, elevation, distance, target }: Camera3dInfo): str
 
 /**
  * The view cube: click a face, an edge or a corner to look from there, drag to orbit. It follows the
- * camera by writing the SVG itself, so orbiting renders nothing in React.
+ * camera by writing the SVG itself, so orbiting renders nothing in React. `small` where the view is short.
  */
-export function ViewCube() {
+export function ViewCube({ small = false }: { small?: boolean }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const patches = useRef<(SVGPolygonElement | null)[]>([]);
@@ -196,7 +197,10 @@ export function ViewCube() {
       aria-label={t("View cube")}
       aria-describedby={hintId}
       data-testid="view-cube"
-      className="pointer-events-auto size-24 shrink-0 cursor-pointer touch-none rounded-bc select-none sm:size-28"
+      className={cx(
+        "pointer-events-auto shrink-0 cursor-pointer touch-none rounded-bc select-none",
+        small ? "size-20" : "size-24 sm:size-28",
+      )}
       onKeyDown={handleKey}
     >
       <span id={hintId} hidden>

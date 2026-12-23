@@ -3,8 +3,11 @@ import { lazy, type PointerEvent, Suspense, useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUi } from "../../state/ui.ts";
 import { NavControls } from "./NavControls.tsx";
 import { NavHints } from "./NavHints.tsx";
+import { Overlay3dPart } from "./Overlay3dPart.tsx";
+import { ASIDE_NARROW, ASIDE_WIDE } from "./panelWidths.ts";
 import { in3d, showSplit, useFocusBack, useHalfBox } from "./split.ts";
 import { ViewCube } from "./ViewCube.tsx";
 import { ViewToolbar } from "./ViewToolbar.tsx";
@@ -33,7 +36,12 @@ export default function View3dOverlay() {
   const { t } = useI18n();
   const session = useEngineSession();
   const panel = useStore(session.three, (s) => s.panel);
-  const wide = panel === "fromPlan" || panel === "render" || panel === "storeys";
+  const wide = panel === "fromPlan" || panel === "render" || panel === "tours" || panel === "storeys";
+  // A palette shrunk to its title is above the tools, not beside them.
+  const aside = useUi((s) => panel !== null && !s.shrunkPanels.includes(panel));
+  // Only the drawing: what remains is what walking needs.
+  const only = useUi((s) => s.onlyDrawing);
+  const drawn = useEngineState((s) => (s.view3d?.objects ?? 0) > 0);
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const approximate = useEngineState((s) => s.view3d?.approximate ?? false);
   const rendered = useEngineState((s) => s.view3d?.mode === "rendered");
@@ -75,16 +83,40 @@ export default function View3dOverlay() {
             : "right-2 flex-col items-end",
         )}
       >
-        <ViewCube />
-        {walking || height < FLAT ? null : <NavControls compact={height < LOW} />}
+        {only ? null : (
+          <>
+            <Overlay3dPart
+              region="viewCube"
+              tab={t("View cube")}
+              icon="cube"
+              openName={t("Open the view cube")}
+              closeName={t("Hide the view cube")}
+            >
+              {/* In a half with hardly any room the toolbar below wraps to three rows. */}
+              <ViewCube small={height < FLAT} />
+            </Overlay3dPart>
+            {walking || height < FLAT || !drawn ? null : (
+              <Overlay3dPart
+                region="navigation"
+                tab={t("Navigation")}
+                icon="orbit"
+                openName={t("Open the navigation buttons")}
+                closeName={t("Hide the navigation buttons")}
+                closeAt="before"
+              >
+                <NavControls compact={height < LOW} />
+              </Overlay3dPart>
+            )}
+          </>
+        )}
       </div>
-      {walking ? null : <NavHints under={under && Number(box?.width) < NARROW} />}
+      {walking || only ? null : <NavHints under={under && Number(box?.width) < NARROW} />}
       {walking ? (
         <Suspense fallback={null}>
           <WalkOverlay />
         </Suspense>
       ) : null}
-      {empty ? (
+      {empty && !only ? (
         <section
           aria-label={t("No 3D objects yet")}
           className="pointer-events-auto absolute top-1/2 left-1/2 flex w-[min(20rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-bc border border-panel-border bg-chrome-alt p-4 text-center shadow-lg"
@@ -100,10 +132,10 @@ export default function View3dOverlay() {
       <div
         className={cx(
           "absolute inset-x-0 bottom-2 @container flex flex-col items-center gap-1 px-2",
-          panel !== null && box === undefined && (wide ? "lg:ps-[27rem]" : "lg:ps-[21rem]"),
+          aside && !only && box === undefined && (wide ? ASIDE_WIDE : ASIDE_NARROW),
         )}
       >
-        {approximate ? (
+        {approximate && !only ? (
           <p
             role="status"
             className="pointer-events-auto rounded-bc bg-chrome-alt/95 px-2 py-0.5 text-xs text-warn"
@@ -112,16 +144,30 @@ export default function View3dOverlay() {
           </p>
         ) : null}
         {rendered && !empty ? (
-          <Suspense fallback={null}>
-            <ModeStatus />
-          </Suspense>
+          // Mounted while out of sight: it is what keeps the realistic picture being made.
+          <div className={only ? "hidden" : "contents"}>
+            <Suspense fallback={null}>
+              <ModeStatus />
+            </Suspense>
+          </div>
         ) : null}
         {walking ? (
           <Suspense fallback={null}>
             <WalkPad />
           </Suspense>
         ) : null}
-        <ViewToolbar />
+        {only ? null : (
+          <Overlay3dPart
+            region="view3dToolbar"
+            tab={t("3D view tools")}
+            icon="cube"
+            openName={t("Open the 3D view tools")}
+            closeName={t("Hide the 3D view tools")}
+            closeAt="above"
+          >
+            <ViewToolbar />
+          </Overlay3dPart>
+        )}
       </div>
     </div>
   );

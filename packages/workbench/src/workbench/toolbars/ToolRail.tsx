@@ -1,16 +1,16 @@
 import { cx, Icon, type IconName, Popover, Tooltip } from "@bidcad/ui-kit";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { useI18n } from "../../i18n/index.ts";
 import { useMenuText } from "../menus/useMenuText.ts";
 import { ToolGrid } from "./ToolSets.tsx";
 import { TOOL_SET_ICON, TOOL_SETS, type ToolSetId } from "./toolsets.ts";
 
 /**
- * The tool sets on narrower screens: an icon rail, one button per set. A button opens a flyout with the
+ * The tool sets as one column of icons (narrower screens, or by choice), one button per set. A button opens a flyout with the
  * set's tool grid beside the rail; choosing a tool starts its command and closes the flyout, so the drawing
  * is never covered for longer than a pick.
  */
-export function ToolRail() {
+export function ToolRail({ header }: { header?: ReactNode }) {
   const { t } = useI18n();
   const text = useMenuText();
   const [open, setOpen] = useState<ToolSetId | null>(null);
@@ -19,6 +19,7 @@ export function ToolRail() {
       aria-label={t("Tool sets")}
       className="flex min-h-0 w-(--bc-rail-width) shrink-0 flex-col items-center gap-1 overflow-y-auto border-e border-panel-border bg-panel py-1"
     >
+      {header}
       {TOOL_SETS.map((set) => {
         const label = text(set.label);
         const name = t("{name} tools", { name: label });

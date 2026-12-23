@@ -1,6 +1,7 @@
 import type { CommandInfo, DocSummary } from "@bidcad/engine-client";
 import { type IconName, iconNameFor } from "@bidcad/ui-kit";
 import type { RecentEntry } from "../../recent/model.ts";
+import type { RegionKey, Regions } from "../../state/ui.ts";
 import { normalizeChord, RESERVED_CHORDS } from "../shortcuts/keymap.ts";
 import { type FileActionName, type LayoutNode, MENU_LAYOUT, MENU_NAMES, type MenuName } from "./layout.ts";
 
@@ -12,12 +13,31 @@ export type MenuRun =
   /** Opens a dialog of the workbench itself. */
   | { readonly type: "dialog"; readonly kind: "shortcuts" | "newDrawing" }
   | { readonly type: "drawing"; readonly index: number }
+  /** Opens or closes a part of the workbench, or changes how it shows. */
+  | { readonly type: "panels"; readonly item: PanelsItem }
   /** Opens Help > Getting Started (the tour and the samples). */
   | { readonly type: "guide" }
   /** Opens a file of the recent list. */
   | { readonly type: "recent"; readonly id: string }
   /** Empties the recent list. */
   | { readonly type: "clearRecent" };
+
+export type PanelsItem = RegionKey | "toolsNarrow" | "onlyDrawing" | "showAll";
+
+/** What the Panels submenu shows: what is open now, and which regions this screen size has. */
+export interface PanelsContext {
+  readonly regions: Regions;
+  readonly toolsNarrow: boolean;
+  readonly onlyDrawing: boolean;
+  /** `full`: the tool sets have their wide form; `rail`: icons only; `null`: they open from a button. */
+  readonly tools: "full" | "rail" | null;
+  /** The palettes are docked (not in a drawer). */
+  readonly dock: boolean;
+  /** The command line has room for its history lines. */
+  readonly history: boolean;
+  /** The keys of "Only the drawing". */
+  readonly chord: string | undefined;
+}
 
 export interface MenuItemModel {
   readonly kind: "item";
@@ -36,6 +56,8 @@ export interface MenuItemModel {
   readonly reason: string | null;
   /** The active drawing in the Window menu. */
   readonly current: boolean;
+  /** For an item that switches something: whether it is on. */
+  readonly checked?: boolean;
   readonly run: MenuRun;
 }
 
@@ -68,6 +90,8 @@ export interface MenuContext {
   readonly activeDoc: number | null;
   /** The recently used local files (newest first); absent where files are not local (no submenu). */
   readonly recent?: readonly RecentEntry[];
+  /** Absent: no Panels submenu. */
+  readonly panels?: PanelsContext;
 }
 
 /** The submenu that collects commands the layout does not place. */
@@ -289,6 +313,52 @@ function recentSubmenu(key: string, recent: readonly RecentEntry[], ready: boole
   };
 }
 
+/** Source text of the Panels submenu (catalog keys, see `labels.ts`). */
+export const PANELS_SUBMENU = "Panels";
+
+/** View > Panels: only the regions this screen size has, each with a mark while it is open. */
+function panelsSubmenu(key: string, panels: PanelsContext): SubmenuModel {
+  const { regions } = panels;
+  const item = (id: PanelsItem, label: string, checked?: boolean, shortcut?: string): MenuItemModel => ({
+    kind: "item",
+    key: `${key}#${id}`,
+    id: `panels:${id}`,
+    label,
+    verbatim: false,
+    icon: undefined,
+    shortcut,
+    enabled: true,
+    reason: null,
+    current: false,
+    ...(checked === undefined ? {} : { checked }),
+    run: { type: "panels", item: id },
+  });
+  const separator = (n: number): MenuSeparatorModel => ({ kind: "separator", key: `${key}-${n}` });
+  const entries: MenuEntryModel[] = [];
+  if (panels.tools !== null) entries.push(item("tools", "Tools", regions.tools));
+  if (panels.tools === "full") {
+    entries.push(item("toolsNarrow", "Tools as Icons Only", regions.tools && panels.toolsNarrow));
+  }
+  if (panels.dock) {
+    entries.push(
+      item("dock", "Palettes", regions.dock),
+      item("layers", "Layers and Blocks", regions.dock && regions.layers),
+      item("properties", "Properties", regions.dock && regions.properties),
+    );
+  }
+  if (panels.history) entries.push(item("commandHistory", "Command History Lines", regions.commandHistory));
+  entries.push(
+    separator(1),
+    item("view3dToolbar", "3D View Tools", regions.view3dToolbar),
+    item("viewCube", "View Cube", regions.viewCube),
+    item("navigation", "Navigation Buttons", regions.navigation),
+    separator(2),
+    item("onlyDrawing", "Only the Drawing", panels.onlyDrawing, panels.chord),
+    item("showAll", "Show All Panels"),
+  );
+  return { kind: "submenu", key, label: PANELS_SUBMENU, entries };
+}
+
 /** Builds the 11 menus from the registry and the curated layout. Pure: the same inputs, the same menus. */
 export function buildMenus(commands: readonly CommandInfo[], context: MenuContext): MenuModel[] {
   const byId = new Map(commands.map((c) => [c.id, c] as const));
@@ -356,6 +426,9 @@ export function buildMenus(commands: readonly CommandInfo[], context: MenuContex
           run: { type: "guide" },
         },
       ];
+    }
+    if ("panels" in n) {
+      return context.panels === undefined ? [] : [panelsSubmenu(`${path}>${PANELS_SUBMENU}`, context.panels)];
     }
     if ("recent" in n) {
       if (context.recent === undefined) return [];

@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUi } from "../../state/ui.ts";
 import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
 import { OwnSizes } from "./OwnSizes.tsx";
@@ -50,7 +51,9 @@ export default function RenderPanel() {
   );
   const { state: scene } = useEngineLoad(loadScene);
   const [advanced, setAdvanced] = useState(false);
-  const [small, setSmall] = useState(false);
+  const small = useUi((s) => s.smallPanels.includes("render"));
+  const setPanelSmall = useUi((s) => s.setPanelSmall);
+  const setSmall = (next: boolean) => setPanelSmall("render", next);
   const [samples, setSamples] = useState<number | null>(null);
   const samplesId = useId();
   const title = t("Render");
@@ -116,7 +119,7 @@ export default function RenderPanel() {
       icon={small ? "chevron-down" : "chevron-up"}
       label={small ? t("Show all the choices") : t("Make small to see the frame")}
       aria-expanded={!small}
-      onClick={() => setSmall((v) => !v)}
+      onClick={() => setSmall(!small)}
     />
   );
 

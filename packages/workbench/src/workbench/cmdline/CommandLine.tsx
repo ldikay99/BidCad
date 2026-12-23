@@ -1,8 +1,11 @@
-import { IconButton } from "@bidcad/ui-kit";
+import { cx, IconButton } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { takesFreeText, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { useUiStore } from "../../state/ui.ts";
 import { CommandHint } from "../onboarding/CommandHint.tsx";
+import { leaveOnlyDrawing } from "../shell/onlyDrawing.ts";
+import { useFocusTarget, useRegion } from "../shell/regions.ts";
 import { isPrintable } from "../shortcuts/keymap.ts";
 import { COMMAND_LINE_ATTRIBUTE } from "../shortcuts/useWorkbenchKeys.ts";
 import { type Suggestion, suggest, suggestible } from "./autocomplete.ts";
@@ -17,18 +20,28 @@ export interface CommandLineProps {
    * command line is always docked below the drawing, never over it, and never wider than 960 px.
    */
   compact?: boolean;
+  /**
+   * Over the drawing instead of under it, and only while there is something in it: a command that runs or
+   * text being typed ("Only the drawing").
+   */
+  floating?: boolean;
 }
 
 /**
- * The docked command line: history, the prompt with clickable keywords, and the input. What is
+ * The docked command line: history (which can be put away, leaving one line), the prompt with clickable
+ * keywords, and the input. What is
  * typed goes to the engine as text (`cmd.line`); coordinates, keywords and options are parsed there.
  * Enter or Space submits (empty: Enter, which repeats the last command at `Command:`); Space is typed
  * at free-text prompts. Esc cancels. Up/Down recall earlier inputs, or move through the command
  * suggestions while they are open (Tab completes). F2 expands the history.
  */
-export function CommandLine({ compact = false }: CommandLineProps) {
+export function CommandLine({ compact = false, floating = false }: CommandLineProps) {
   const { t } = useI18n();
   const session = useEngineSession();
+  const ui = useUiStore();
+  const history = useRegion("commandHistory");
+  // One line: the screen has no room for more, or the person put the history away.
+  const oneLine = compact || floating || !history.open;
   const prompt = useEngineState((s) => s.prompt);
   const running = useEngineState((s) => s.running);
   const commands = useEngineState((s) => s.commands);
@@ -107,6 +120,8 @@ export function CommandLine({ compact = false }: CommandLineProps) {
       }
       case "Escape":
         event.preventDefault();
+        // Only an Escape with nothing to give up in this line brings the panels back.
+        if (value === "") leaveOnlyDrawing(session, ui);
         update("");
         setRecallIndex(null);
         void session.escape();
@@ -158,15 +173,33 @@ export function CommandLine({ compact = false }: CommandLineProps) {
         iconSize={12}
         onClick={() => session.store.setState({ historyExpanded: !expanded })}
       />
+      {compact || floating ? null : (
+        <HistoryRegionButton
+          open={history.open}
+          onClick={() => {
+            if (history.open) {
+              session.store.setState({ historyExpanded: false });
+              history.close();
+            } else history.reopen();
+          }}
+        />
+      )}
     </>
   );
+  const idle = running === null && value === "" && !expanded;
 
   return (
-    <div className="relative min-w-0 border-t border-cmd-border bg-cmd-bg font-mono text-cmd-text">
+    <div
+      className={cx(
+        "relative min-w-0 border-t border-cmd-border bg-cmd-bg font-mono text-cmd-text",
+        // Out of sight but still there to type into.
+        floating && (idle ? "opacity-0" : "pointer-events-auto"),
+      )}
+    >
       <div className="mx-auto w-full min-w-0 max-w-[960px]">
         <div className="relative">
-          <History expanded={expanded} compact={compact} />
-          {compact ? null : <div className="absolute end-1 top-1 flex gap-1">{tools}</div>}
+          <History expanded={expanded} compact={oneLine} />
+          {oneLine ? null : <div className="absolute end-1 top-1 flex gap-1">{tools}</div>}
         </div>
         {/*
          * One row high, always: a long prompt wraps upwards over the history instead of making the row (and so
@@ -196,8 +229,9 @@ export function CommandLine({ compact = false }: CommandLineProps) {
               onKeyDown={handleKeyDown}
               className="min-h-[max(1rem,calc(var(--bc-control-height)-0.5rem))] min-w-24 flex-1 bg-transparent text-cmd-text outline-none placeholder:text-text-faint"
             />
-            {compact ? <div className="flex shrink-0 gap-1">{tools}</div> : null}
-            <CommandHint idle={value === "" && running === null} compact={compact} />
+            {/* Within the padding of the row, so that the row stays one row high. */}
+            {oneLine ? <div className="-my-1 flex shrink-0 gap-1">{tools}</div> : null}
+            <CommandHint idle={value === "" && running === null} compact={oneLine} />
             {open ? (
               <div
                 id={listId}
@@ -235,6 +269,22 @@ export function CommandLine({ compact = false }: CommandLineProps) {
       </div>
       <LiveRegion />
     </div>
+  );
+}
+
+/** Shrinks the command line to its one line, or brings the history lines back. */
+function HistoryRegionButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  const { t } = useI18n();
+  const ref = useFocusTarget(open ? "close:commandHistory" : "open:commandHistory");
+  return (
+    <IconButton
+      ref={ref}
+      icon={open ? "minus" : "plus"}
+      label={open ? t("Shrink to one line") : t("Show the history lines")}
+      aria-expanded={open}
+      iconSize={12}
+      onClick={onClick}
+    />
   );
 }
 

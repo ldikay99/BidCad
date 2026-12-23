@@ -49,6 +49,8 @@ export type LayoutNode =
   | { readonly sub: string; readonly items: readonly LayoutNode[] }
   /** A submenu built from every registry command whose menu path starts with `from` (nested as in the paths). */
   | { readonly sub: string; readonly from: readonly string[] }
+  /** The Panels submenu: what of the workbench is open, "Only the drawing" and "Show All Panels". */
+  | { readonly panels: true }
   /** One item per open drawing (switches the active drawing). */
   | { readonly drawings: true }
   /** The Recent Files submenu: the files opened or saved lately (standalone mode only). */
@@ -135,6 +137,8 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     { sub: "3D View", from: ["View", "3D View"] },
     "-",
     { sub: "Show Annotative Objects", items: ["annovisible.all", "annovisible.current"] },
+    "-",
+    { panels: true },
   ],
   Insert: ["insert", "-", "xattach", "datalink", "-", { sub: "Layout", items: ["layout.new", "layout"] }],
   Format: [

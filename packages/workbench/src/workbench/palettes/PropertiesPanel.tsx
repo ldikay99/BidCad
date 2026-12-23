@@ -46,12 +46,16 @@ const ModelSection = lazy(() => import("./properties/ModelSection.tsx"));
  * engine, which accepts or refuses it. With no selection it shows the drawing's current layer, colour,
  * linetype and units.
  */
-export function PropertiesPanel({ className }: { className?: string }) {
+export function PropertiesPanel({ className, headerStart }: { className?: string; headerStart?: ReactNode }) {
   const { t, tp } = useI18n();
   const data = useSelectionProperties();
   const selected = useEngineState((s) => s.selection.length);
   return (
-    <PanelFrame title={t("Properties")} {...(className === undefined ? {} : { className })}>
+    <PanelFrame
+      title={t("Properties")}
+      headerStart={headerStart}
+      {...(className === undefined ? {} : { className })}
+    >
       <p className="font-medium" aria-live="polite">
         {tp("{n} object selected|{n} objects selected", selected)}
       </p>

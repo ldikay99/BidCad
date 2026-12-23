@@ -12,6 +12,7 @@ import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 import { LoadingOverlay } from "./LoadingOverlay.tsx";
 import { NudgeSender, nudgeOf, RawTouches, TouchGestures, type TouchSample } from "./touch.ts";
+import { useCanvasSize } from "./useCanvasSize.ts";
 import { canvasCursor, DragCursor } from "./viewCursor.ts";
 import { WheelKind } from "./wheel.ts";
 
@@ -122,50 +123,7 @@ export function CanvasHost() {
     session.attachCanvas(canvas.transferControlToOffscreen());
   }, [session, epoch]);
 
-  // Size in CSS pixels and the device pixel ratio, at most once per frame; resent to a new engine.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` replaces the <canvas> element behind the ref.
-  useEffect(() => {
-    const host = hostRef.current;
-    if (host === null || status !== "ready") return;
-    let frame: number | null = null;
-    let size = { width: host.clientWidth, height: host.clientHeight };
-    let sent = "";
-    const flush = () => {
-      frame = null;
-      const dpr = window.devicePixelRatio || 1;
-      const key = `${size.width}x${size.height}@${dpr}`;
-      if (key === sent) return;
-      sent = key;
-      void session.send("input.resize", { width: size.width, height: size.height, dpr });
-    };
-    const schedule = () => {
-      if (frame === null) frame = requestAnimationFrame(flush);
-    };
-    const observer = new ResizeObserver((entries) => {
-      const box = entries[entries.length - 1]?.contentBoxSize[0];
-      if (box) size = { width: box.inlineSize, height: box.blockSize };
-      schedule();
-    });
-    observer.observe(host);
-    // Zooming the page or moving the window to another screen changes the ratio only.
-    let ratio: MediaQueryList | null = null;
-    const watchRatio = () => {
-      ratio?.removeEventListener("change", onRatio);
-      ratio = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-      ratio.addEventListener("change", onRatio);
-    };
-    const onRatio = () => {
-      watchRatio();
-      schedule();
-    };
-    watchRatio();
-    schedule();
-    return () => {
-      observer.disconnect();
-      ratio?.removeEventListener("change", onRatio);
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
-  }, [session, status, epoch]);
+  useCanvasSize(hostRef, canvasRef, epoch);
 
   // Pointer, touch, wheel and pinch input.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` replaces the <canvas> element behind the ref.

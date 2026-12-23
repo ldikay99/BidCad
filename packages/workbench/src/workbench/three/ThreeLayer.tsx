@@ -1,9 +1,9 @@
 import { Button, Icon } from "@bidcad/ui-kit";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { activeDocument, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
-import { useUiStore } from "../../state/ui.ts";
+import { useUi, useUiStore } from "../../state/ui.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { is3d } from "./actions.ts";
 import { acceptDrops } from "./drop.ts";
@@ -31,6 +31,13 @@ export function ThreeLayer() {
   const both = useEngineState(wantsSplit);
   const panel = useStore(session.three, (s) => s.panel);
   const ui = useUiStore();
+  // Only the drawing: the palette that was open goes out of sight with the panels; one that a command opens
+  // meanwhile is what that command needs, and shows.
+  const only = useUi((s) => s.onlyDrawing);
+  const [entry, setEntry] = useState({ only: false, panel });
+  if (entry.only !== only) setEntry({ only, panel: only ? panel : null });
+  else if (only && entry.panel !== null && entry.panel !== panel) setEntry({ only, panel: null });
+  const putAway = only && panel !== null && panel === entry.panel;
   useEffect(() => keepSplit(session, ui), [session, ui]);
   useEffect(() => keepMode(session, ui), [session, ui]);
   const behind = usePlanStatus().status?.behind === true;
@@ -47,7 +54,7 @@ export function ThreeLayer() {
     <>
       <span ref={anchor} hidden />
       {/* Under the 3D view's controls, which stay bright. */}
-      {panel === "render" ? (
+      {panel === "render" && !putAway ? (
         <ErrorBoundary>
           <Suspense fallback={null}>
             <RenderFrame shown={on} />
@@ -61,7 +68,7 @@ export function ThreeLayer() {
           </Suspense>
         </ErrorBoundary>
       ) : null}
-      {panel === "storeys" ? (
+      {panel === "storeys" && !putAway ? (
         <ErrorBoundary>
           <Suspense fallback={null}>
             <StoreyOutline />
@@ -76,7 +83,7 @@ export function ThreeLayer() {
         </ErrorBoundary>
       ) : null}
       <div className="absolute top-2 right-2 z-(--bc-z-dock) flex items-center gap-1">
-        {(!on && drawn) || behind ? (
+        {!only && ((!on && drawn) || behind) ? (
           <Button onClick={() => session.three.setState({ panel: "fromPlan" })}>
             <Icon name="from-plan" size={16} />
             <span className="sr-only sm:not-sr-only">{t("3D from Plan")}</span>
@@ -90,11 +97,13 @@ export function ThreeLayer() {
         <ViewSwitch />
       </div>
       {panel === null ? null : (
-        <ErrorBoundary>
-          <Suspense fallback={null}>
-            <PanelHost panel={panel} />
-          </Suspense>
-        </ErrorBoundary>
+        <div className={putAway ? "hidden" : "contents"}>
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <PanelHost panel={panel} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
     </>
   );

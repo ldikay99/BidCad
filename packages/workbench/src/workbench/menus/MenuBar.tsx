@@ -56,6 +56,7 @@ function MenuEntries({ entries }: { entries: readonly MenuEntryModel[] }) {
         key={entry.key}
         icon={name === undefined ? null : <Icon name={name} size={16} />}
         shortcut={entry.shortcut}
+        checked={entry.checked}
         disabled={!entry.enabled}
         disabledReason={entry.reason === null ? null : text(entry.reason)}
         aria-current={entry.current ? true : undefined}

@@ -58,7 +58,7 @@ describe("ui store", () => {
     store.getState().setLanguage("es");
     store.getState().setLayout("dockWidth", 333);
     const stored = storedUi();
-    expect(stored?.version).toBe(2);
+    expect(stored?.version).toBe(3);
     expect(stored?.state).toEqual({ ...UI_DEFAULTS, theme: "light", language: "es", dockWidth: 333 });
   });
 
@@ -162,5 +162,72 @@ describe("theme", () => {
     const store = createUiStore({ theme: "light" });
     store.getState().setTheme("dark");
     expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+});
+
+describe("the panels", () => {
+  it("starts with everything open", () => {
+    const state = createUiStore().getState();
+    expect(Object.values(state.regions).every(Boolean)).toBe(true);
+    expect(state).toMatchObject({ toolsNarrow: false, onlyDrawing: false, shrunkPanels: [] });
+  });
+
+  it("closes the dock with its last section and opens it with the one asked for", () => {
+    const store = createUiStore();
+    const { setRegion } = store.getState();
+    setRegion("layers", false);
+    expect(store.getState().regions).toMatchObject({ dock: true, layers: false, properties: true });
+    setRegion("properties", false);
+    expect(store.getState().regions).toMatchObject({ dock: false, layers: false, properties: false });
+    // Each tab of the closed dock opens what it names.
+    setRegion("properties", true);
+    expect(store.getState().regions).toMatchObject({ dock: true, layers: false, properties: true });
+    setRegion("properties", false);
+    // The dock opened as a whole with neither of them shows both.
+    setRegion("dock", true);
+    expect(store.getState().regions).toMatchObject({ dock: true, layers: true, properties: true });
+  });
+
+  it("remembers what is closed and shrunk, and opens all of it on request", () => {
+    const store = createUiStore();
+    store.getState().setRegion("tools", false);
+    store.getState().setPanelShrunk("render", true);
+    store.getState().setPanelSmall("tours", true);
+    store.getState().setOnlyDrawing(true);
+    expect(createUiStore().getState()).toMatchObject({
+      regions: { tools: false },
+      shrunkPanels: ["render"],
+      smallPanels: ["tours"],
+      onlyDrawing: true,
+    });
+    store.getState().showAllPanels();
+    expect(createUiStore().getState()).toMatchObject({
+      regions: { tools: true },
+      shrunkPanels: [],
+      smallPanels: [],
+      onlyDrawing: false,
+    });
+  });
+
+  it("does not keep what has the keyboard", () => {
+    const store = createUiStore();
+    store.getState().requestFocus("open:tools");
+    store.getState().setRegion("tools", false);
+    expect(storedUi()?.state).not.toHaveProperty("focusTarget");
+  });
+
+  it("drops stored values that make no sense", () => {
+    expect(sanitize({ onlyDrawing: "yes", toolsNarrow: 1, shrunkPanels: "render", smallPanels: {} })).toEqual(
+      {},
+    );
+    expect(sanitize({ shrunkPanels: ["render", "nothing", 4] })).toEqual({ shrunkPanels: ["render"] });
+    expect(sanitize({ regions: { tools: false, dock: "no", nothing: false } }).regions).toMatchObject({
+      tools: false,
+      dock: true,
+    });
+    // A dock with neither of its sections would be an empty column.
+    expect(sanitize({ regions: { layers: false, properties: false } }).regions).toMatchObject({
+      dock: false,
+    });
   });
 });
