@@ -25,6 +25,7 @@ mod detail;
 mod gpu;
 mod light;
 mod lists;
+mod living;
 mod moment;
 mod over;
 mod pages;
@@ -366,6 +367,9 @@ pub struct View3d {
     /// Milliseconds from any start: a frame stops uploading when it took long enough. Without a
     /// clock (it stands still) only bytes count.
     pub clock: fn() -> f64,
+    /// The moment shown, seconds, for materials that move, and whether any does.
+    time: f64,
+    moving: bool,
     gpu: Option<gpu::Resources>,
 }
 
@@ -493,6 +497,8 @@ impl View3d {
             large: false,
             unmade: 0,
             clock: || 0.0,
+            time: 0.0,
+            moving: false,
             gpu: None,
         }
     }
@@ -585,6 +591,7 @@ impl View3d {
             self.model_gen = self.model_gen.wrapping_add(1);
         }
         self.scene = scene;
+        self.moving = self.scene.materials.iter().any(living::moves);
         self.materials_gen += 1;
         self.casters_gen += 1;
         self.refresh();
@@ -612,6 +619,23 @@ impl View3d {
         }
         self.nodes_gen += 1;
         self.dirty = true;
+    }
+
+    /// The moment shown, seconds: moving water, glowing signs. The same moment is always the same picture.
+    pub fn set_time(&mut self, time: f64) {
+        if time.is_finite() && time != self.time {
+            self.time = time;
+            self.dirty |= self.moving && self.style.lit();
+        }
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// Something in the view as it is changes with [`View3d::set_time`].
+    pub fn moves(&self) -> bool {
+        self.moving && self.style.lit() && self.picture.is_none()
     }
 
     fn light(&self) -> &light::Light {
@@ -1031,5 +1055,7 @@ impl View3d {
     }
 }
 
+#[cfg(test)]
+mod layer_tests;
 #[cfg(test)]
 mod tests;

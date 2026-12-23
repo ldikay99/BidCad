@@ -63,15 +63,25 @@ impl Kernel {
 }
 
 /// The WGSL of a kernel: the same for every scene, so it can be compiled while the scene is packed.
-pub fn shader(k: Kernel) -> String {
+/// `living`: with layers and what else only [`Session::living`] scenes have. Leaving it out keeps the
+/// others as fast as if it did not exist; it matters to [`Kernel::Shade`] alone.
+pub fn shader(k: Kernel, living: bool) -> String {
+    let living = format!("const LIVING = {living};\n");
     let stack = format!("const STACK = {}u;\n", tree::MOST_WAITING);
     let parts: &[&str] = match k {
         Kernel::Cells => &[&stack, COMMON, BVH, LIGHTS, include_str!("shaders/cells.wgsl")],
         Kernel::Flow => &[COMMON, CACHE, GUIDE, include_str!("shaders/flow.wgsl")],
         Kernel::Trace => &[&stack, COMMON, BVH, include_str!("shaders/trace.wgsl")],
-        Kernel::Shade => {
-            &[COMMON, CACHE, include_str!("shaders/pattern.wgsl"), include_str!("shaders/bsdf.wgsl"), LIGHTS, include_str!("shaders/shade.wgsl")]
-        }
+        Kernel::Shade => &[
+            &living,
+            COMMON,
+            CACHE,
+            bidcad_scene::layer::WGSL,
+            include_str!("shaders/pattern.wgsl"),
+            include_str!("shaders/bsdf.wgsl"),
+            LIGHTS,
+            include_str!("shaders/shade.wgsl"),
+        ],
         Kernel::Args => &[include_str!("shaders/args.wgsl")],
         Kernel::Denoise => &[COMMON, GUIDE, include_str!("shaders/denoise.wgsl")],
         Kernel::Grade => &[COMMON, GUIDE, include_str!("shaders/grade.wgsl")],

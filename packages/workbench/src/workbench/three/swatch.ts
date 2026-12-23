@@ -3,6 +3,8 @@
  * patterned ones. Drawn on a canvas from the material's own fields and kept, so each is drawn once.
  */
 
+import type { JsonValue } from "@bidcad/engine-client";
+
 export type Rgb = readonly [number, number, number];
 
 export interface Material {
@@ -18,9 +20,15 @@ export interface Material {
   patternSize: readonly [number, number];
   /** Part of this drawing (not only of the library). */
   inDrawing: boolean;
+  /** All its fields, as the engine lists them. */
+  raw: Readonly<Record<string, JsonValue>>;
 }
 
+/** It has layers: its look is made by the tracer. */
+export const isLiving = (m: Material): boolean => Array.isArray(m.raw.layers) && m.raw.layers.length > 0;
+
 export type MaterialKind =
+  | "living"
   | "wood"
   | "tiles"
   | "brick"
@@ -36,6 +44,7 @@ export type MaterialKind =
 
 /** What a person would call the material, from how it looks. */
 export function kindOf(m: Material): MaterialKind {
+  if (isLiving(m)) return "living";
   switch (m.pattern) {
     case "woodPlanks":
     case "woodGrain":

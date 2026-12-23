@@ -7,6 +7,7 @@
 
 use std::cell::LazyCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bidcad_engine::doc::{Material3d, Pattern3d};
@@ -15,6 +16,7 @@ use bidcad_scene::SceneMesh;
 use wgpu::util::DeviceExt;
 
 use super::lists::{Casters, Draw, Lists, Sun};
+use super::living;
 use super::pages::{Pages, Place};
 use super::{Picture3d, Stats3d, Style3d, View3d, coverage, pattern_key};
 use crate::theme::Rgba;
@@ -42,7 +44,7 @@ const EDGE_VERTEX: u64 = 24;
 const GROUND_VERTEX: u64 = 12;
 const INSTANCE: u64 = 56;
 /// Bytes of [`Frame`] in the shader: 40 vectors.
-pub(super) const FRAME: usize = 43 * 16;
+pub(super) const FRAME: usize = 44 * 16;
 /// The ground is lost in the haze at least this far from the model, metres.
 const HAZE: f64 = 320.0;
 /// How far below the ground level the ground is drawn, so floors at that level win.
@@ -62,6 +64,12 @@ pub(crate) struct Target<'a> {
     pub msaa: Option<&'a wgpu::TextureView>,
     /// Draws the marks over the model ([`crate::Gpu::encode_over`]).
     pub over: Option<(&'a crate::Gpu, Option<crate::Part>)>,
+}
+
+/// Triangles that know how far the outer edges are ([`living::worn`]).
+struct WornGpu {
+    corners: wgpu::Buffer,
+    runs: Vec<living::Run>,
 }
 
 struct EdgesGpu {
@@ -134,6 +142,10 @@ struct Pipes {
     back: Pipe,
     mesh: Pipe,
     clear: Pipe,
+    /// Materials with layers and the like; the same see-through; and along worn edges.
+    living: Pipe,
+    living_clear: Pipe,
+    worn: Pipe,
     cap: Pipe,
     ground: Pipe,
     grid: Pipe,
@@ -189,6 +201,7 @@ pub(super) struct Resources {
     g_frame: wgpu::BindGroup,
     l_image: wgpu::BindGroupLayout,
     l_material: wgpu::BindGroupLayout,
+    l_living: wgpu::BindGroupLayout,
     pipes: Pipes,
     /// How many of those that every picture needs are made.
     warm: usize,
@@ -219,6 +232,11 @@ pub(super) struct Resources {
     pub(super) pages: Pages,
     /// Made when a style shows them.
     edges: MeshStore<EdgesGpu>,
+    /// For the materials that need them, by [`Self::worn_of`].
+    worn: MeshStore<WornGpu>,
+    worn_of: Vec<bool>,
+    /// Which materials are living.
+    living: Vec<bool>,
     /// Two triangles per edge, for the mesh with the most edges.
     quads: (wgpu::Buffer, u32),
     instances: (wgpu::Buffer, u64),
@@ -521,6 +539,8 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
         let p = v.planes.get(i).map_or([0.0; 4], |(n, d)| v4(*n, d + n.dot(v.origin)));
         put(&mut out, &p);
     }
+    let [x, y, z] = bidcad_scene::layer::world(&v.scene, [v.origin.x, v.origin.y, v.origin.z]);
+    put(&mut out, &[x, y, z, v.time as f32]);
     out
 }
 
@@ -555,9 +575,15 @@ impl Resources {
         let l_image =
             layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering, sampled(wgpu::TextureSampleType::Depth), float]);
         let l_material = layout(&[uniform, float, float, filtering]);
+        let l_living = layout(&[uniform, float, float, filtering, uniform]);
         let full = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("view3d"),
             bind_group_layouts: &[Some(&l_frame), Some(&l_image), Some(&l_material)],
+            immediate_size: 0,
+        });
+        let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("view3d_living"),
+            bind_group_layouts: &[Some(&l_frame), Some(&l_image), Some(&l_living)],
             immediate_size: 0,
         });
         let small = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -572,11 +598,22 @@ impl Resources {
         const I: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32];
         let inst = || Some(wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &I });
         let mesh = [Some(wgpu::VertexBufferLayout { array_stride: VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &V }), inst()];
+        const W: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2, 8 => Float32x4];
+        let worn =
+            [Some(wgpu::VertexBufferLayout { array_stride: living::WORN_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &W }), inst()];
         let plate = [Some(wgpu::VertexBufferLayout { array_stride: GROUND_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &G })];
         let edge = [Some(wgpu::VertexBufferLayout { array_stride: EDGE_VERTEX, step_mode: wgpu::VertexStepMode::Vertex, attributes: &E }), inst()];
         use wgpu::CompareFunction::{Always, GreaterEqual, Less};
         // Depth test and depth write; none for a pass without a depth buffer.
         type DepthUse = Option<(wgpu::CompareFunction, bool)>;
+        // A program of its own, made when the first living material is drawn.
+        let of = device.clone();
+        let layered = Rc::new(LazyCell::new(move || {
+            of.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("view3d_living"),
+                source: wgpu::ShaderSource::Wgsl(living::shader().into()),
+            })
+        }));
         let pipe = |vs: &'static str,
                     fs: &'static str,
                     buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
@@ -584,12 +621,21 @@ impl Resources {
                     depth: DepthUse,
                     blend: bool|
          -> Pipe {
-            let layout = if matches!(fs, "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide") { &small } else { &full }.clone();
+            let layout = match fs {
+                "fs_sun" | "fs_pre" | "fs_mask" | "fs_cap" | "fs_plain" | "fs_hide" => &small,
+                "fs_living" => &whole,
+                _ => &full,
+            }
+            .clone();
             let (device, module, buffers, samples) = (device.clone(), module.clone(), buffers.to_vec(), t.samples);
+            let layered = layered.clone();
             LazyCell::new(Box::new(move || {
+                let module: &wgpu::ShaderModule = if fs == "fs_living" { &layered } else { &module };
                 // Drawn into the target itself, with its samples.
-                let main =
-                    matches!(fs, "fs_back" | "fs_mesh" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture");
+                let main = matches!(
+                    fs,
+                    "fs_back" | "fs_mesh" | "fs_living" | "fs_cap" | "fs_ground" | "fs_edge" | "fs_plain" | "fs_hide" | "fs_faint" | "fs_picture"
+                );
                 let shadow = format.is_none();
                 let targets = [Some(wgpu::ColorTargetState {
                     format: format.unwrap_or(DATA),
@@ -599,7 +645,7 @@ impl Resources {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(fs),
                     layout: Some(&layout),
-                    vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers: &buffers, compilation_options: Default::default() },
+                    vertex: wgpu::VertexState { module, entry_point: Some(vs), buffers: &buffers, compilation_options: Default::default() },
                     primitive: wgpu::PrimitiveState::default(),
                     depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
                         format: DEPTH,
@@ -615,7 +661,7 @@ impl Resources {
                     }),
                     multisample: wgpu::MultisampleState { count: if main { samples } else { 1 }, ..Default::default() },
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
+                        module,
                         entry_point: Some(fs),
                         targets: if shadow { &[] } else { &targets },
                         compilation_options: Default::default(),
@@ -630,6 +676,9 @@ impl Resources {
             back: pipe("vs_full", "fs_back", &[], out, Some((Always, false)), false),
             mesh: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, true)), false),
             clear: pipe("vs_mesh", "fs_mesh", &mesh, out, Some((GreaterEqual, false)), true),
+            living: pipe("vs_living", "fs_living", &mesh, out, Some((GreaterEqual, true)), false),
+            living_clear: pipe("vs_living", "fs_living", &mesh, out, Some((GreaterEqual, false)), true),
+            worn: pipe("vs_worn", "fs_living", &worn, out, Some((GreaterEqual, true)), false),
             cap: pipe("vs_mesh", "fs_cap", &mesh, out, Some((GreaterEqual, true)), false),
             ground: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, true)), true),
             grid: pipe("vs_ground", "fs_ground", &plate, out, Some((GreaterEqual, false)), true),
@@ -694,6 +743,7 @@ impl Resources {
             g_frame,
             l_image,
             l_material,
+            l_living,
             pipes,
             warm: 0,
             sun_map,
@@ -717,6 +767,9 @@ impl Resources {
             meshes: MeshStore::new(),
             pages: Pages::default(),
             edges: MeshStore::new(),
+            worn: MeshStore::new(),
+            worn_of: Vec::new(),
+            living: Vec::new(),
             quads: (buffer(device, 0, BufferUsages::INDEX), 0),
             instances: (buffer(device, 0, BufferUsages::VERTEX), 0),
             nodes_gen: 0,
@@ -784,7 +837,8 @@ impl Resources {
         self.materials = mats
             .iter()
             .chain([&plain, ground])
-            .map(|m| {
+            .enumerate()
+            .map(|(i, m)| {
                 let tex = self.textures.get(&pattern_key(m));
                 let (c, e) = (linear(m.color), linear(m.emission));
                 let fin = |x: f32, d: f32| if x.is_finite() { x } else { d };
@@ -812,9 +866,19 @@ impl Resources {
                     view(tex.map_or(&self.white, |t| &t.bump)),
                     wgpu::BindingResource::Sampler(&self.repeat),
                 ];
-                group(t.device, &self.l_material, resources)
+                // The last two are drawn by programs that know no layers.
+                let Some(rows) = living::bytes(m).filter(|_| i < mats.len()) else { return group(t.device, &self.l_material, resources) };
+                let rows = wgpu::util::BufferInitDescriptor { label: Some("view3d_layers"), contents: &rows, usage: wgpu::BufferUsages::UNIFORM };
+                let rows = t.device.create_buffer_init(&rows);
+                let [a, b, c, d] = resources;
+                group(t.device, &self.l_living, [a, b, c, d, rows.as_entire_binding()])
             })
             .collect();
+        self.living = mats.iter().map(|m| living::bytes(m).is_some()).collect();
+        let worn: Vec<bool> = mats.iter().map(living::needs_edges).collect();
+        if worn != self.worn_of {
+            (self.worn, self.worn_of) = (MeshStore::new(), worn);
+        }
         self.materials_gen = v.materials_gen;
     }
 
@@ -874,6 +938,17 @@ impl Resources {
             let new = bits & !m.ready.replace(bits) & m.thrown != 0;
             (self.sun_old, self.roof_old) = (self.sun_old | new, self.roof_old | new);
         }
+        // The mesh itself only: on what is small enough for a copy no worn edge shows.
+        let wanted = |i: u32| self.worn_of.get(i as usize) == Some(&true);
+        let has = |m: &&Arc<SceneMesh>| v.style.lit() && self.worn_of.contains(&true) && m.parts.iter().any(|p| wanted(p.material));
+        let (_, bytes, waiting, _) = self.worn.sync(used().map(|m| &m.data).filter(has), more, |m| {
+            let (corners, runs) = living::worn(m, wanted);
+            let contents = wgpu::util::BufferInitDescriptor { label: Some("view3d_worn"), contents: &corners, usage: wgpu::BufferUsages::VERTEX };
+            let fits = !runs.is_empty() && corners.len() as u64 <= max;
+            (fits.then(|| WornGpu { corners: t.device.create_buffer_init(&contents), runs }), corners.len() as u64)
+        });
+        stats.upload_bytes += bytes;
+        stats.waiting = stats.waiting.max(waiting);
         // Edges are made for a style that shows them; those there are stay as long as their meshes.
         let shows = v.style.edges();
         let more = |bytes: u64| shows && more(bytes);
@@ -898,24 +973,52 @@ impl Resources {
         }
     }
 
-    /// Draw the nodes of each item; `material` binds its material first.
-    fn meshes(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, draws: &[Draw], material: bool, stats: &mut Stats3d) {
+    /// Draw the nodes of each item; `material` binds its material first, and draws living ones with the
+    /// second of these programs, or the third where the edges are known.
+    fn meshes(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, draws: &[Draw], material: Option<[&Pipe; 3]>, stats: &mut Stats3d) {
         pass.set_vertex_buffer(1, self.instances.0.slice(..));
-        let (mut page, mut mat) = (None, None);
+        let (mut page, mut mat, mut on) = (None, None, 0);
         for d in draws {
             let Some(g) = v.meshes.get(d.mesh as usize).and_then(|m| self.meshes.get(m.copy(d.copy).0)) else { continue };
-            if page != Some(g.page) {
+            let mut corners = None;
+            if let Some(pipes) = material {
+                let living = self.living.get(d.material as usize) == Some(&true);
+                let worn = |m: &super::MeshRec| {
+                    let w = self.worn.get(&m.data)?;
+                    living::find(&w.runs, d.start, d.count).map(|first| (w, first))
+                };
+                // What is seen through is not worn: its program does not know the edges.
+                let edged = living && d.copy == 0 && !std::ptr::eq(pipes[1], pipes[2]);
+                corners = v.meshes.get(d.mesh as usize).filter(|_| edged).and_then(worn);
+                let [plain, alive, edges] = pipes;
+                let (next, pipe) = match (corners.is_some(), living) {
+                    (true, _) => (2, edges),
+                    (false, true) => (1, alive),
+                    (false, false) => (0, plain),
+                };
+                if on != next {
+                    pass.set_pipeline(pipe);
+                    (on, mat) = (next, None);
+                }
+            }
+            if corners.is_none() && page != Some(g.page) {
                 page = Some(g.page);
                 pass.set_vertex_buffer(0, g.vertices.slice(..));
                 pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
-            if material && mat != Some(d.material) {
+            if material.is_some() && mat != Some(d.material) {
                 mat = Some(d.material);
                 let plain = v.scene.materials.len();
                 let Some(b) = self.materials.get((d.material as usize).min(plain)) else { continue };
                 pass.set_bind_group(2, b, &[]);
             }
-            pass.draw_indexed(g.first + d.start..g.first + d.start + d.count, 0, d.first..d.last);
+            if let Some((w, first)) = corners {
+                pass.set_vertex_buffer(0, w.corners.slice(..));
+                pass.draw(first..first + d.count, d.first..d.last);
+                page = None;
+            } else {
+                pass.draw_indexed(g.first + d.start..g.first + d.start + d.count, 0, d.first..d.last);
+            }
             stats.draws += 1;
             stats.triangles += u64::from(d.count / 3) * u64::from(d.last - d.first);
         }
@@ -1032,7 +1135,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, None, Some((&self.sun_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.sun);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::Sun), false, &mut stats);
+                self.meshes(&mut pass, v, &v.casters(Casters::Sun), None, &mut stats);
             }
         }
         if let Some(area) = v.roofs().filter(|_| warm && lit) {
@@ -1046,7 +1149,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, None, Some((&self.roof_map, 1.0, true)));
                 pass.set_pipeline(&self.pipes.roof);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::Roofs), false, &mut stats);
+                self.meshes(&mut pass, v, &v.casters(Casters::Roofs), None, &mut stats);
             }
         }
         let Some(z) = &self.sized else { return stats };
@@ -1056,7 +1159,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, Some((&z.pre, None, blank(1.0))), Some((&z.pre_depth, 0.0, false)));
                 pass.set_pipeline(&self.pipes.pre);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &v.casters(Casters::InView), false, &mut stats);
+                self.meshes(&mut pass, v, &v.casters(Casters::InView), None, &mut stats);
                 if filled {
                     pass.set_pipeline(&self.pipes.pre_ground);
                     pass.set_vertex_buffer(0, self.ground.buffer.slice(..));
@@ -1089,7 +1192,7 @@ impl Resources {
                 let mut pass = color_pass(&mut encoder, Some((&z.mask, None, blank(0.0))), None);
                 pass.set_pipeline(&self.pipes.mask);
                 pass.set_bind_group(0, &self.g_frame, &[]);
-                self.meshes(&mut pass, v, &lists.marked, false, &mut stats);
+                self.meshes(&mut pass, v, &lists.marked, None, &mut stats);
             }
             let mut pass = color_pass(&mut encoder, Some((t.view, None, wgpu::LoadOp::Load)), None);
             self.full(&mut pass, &self.pipes.outline, &z.g_outline);
@@ -1106,10 +1209,11 @@ impl Resources {
             s if s.lit() => &self.pipes.mesh,
             _ => &self.pipes.plain,
         });
-        self.meshes(pass, v, &lists.solid, lit, stats);
+        let pipes = [&self.pipes.mesh, &self.pipes.living, &self.pipes.worn];
+        self.meshes(pass, v, &lists.solid, lit.then_some(pipes), stats);
         if !v.planes.is_empty() {
             pass.set_pipeline(&self.pipes.cap);
-            self.meshes(pass, v, &lists.solid, false, stats);
+            self.meshes(pass, v, &lists.solid, None, stats);
         }
         if ground && let Some(g) = self.materials.last() {
             pass.set_bind_group(2, g, &[]);
@@ -1120,7 +1224,7 @@ impl Resources {
         }
         if v.style == Style3d::XRay {
             pass.set_pipeline(&self.pipes.plain_clear);
-            self.meshes(pass, v, &lists.clear, false, stats);
+            self.meshes(pass, v, &lists.clear, None, stats);
         }
         let kinds = [(v.style == Style3d::Wireframe).then_some(&self.pipes.faint), Some(&self.pipes.edge)];
         for pipe in kinds.into_iter().flatten().filter(|_| !lists.edges.is_empty()) {
@@ -1136,7 +1240,8 @@ impl Resources {
         }
         if v.style != Style3d::XRay && !lists.clear.is_empty() {
             pass.set_pipeline(&self.pipes.clear);
-            self.meshes(pass, v, &lists.clear, true, stats);
+            let pipes = [&self.pipes.clear, &self.pipes.living_clear, &self.pipes.living_clear];
+            self.meshes(pass, v, &lists.clear, Some(pipes), stats);
         }
     }
 
@@ -1146,6 +1251,9 @@ impl Resources {
     fn warm_up(&mut self, v: &View3d) -> bool {
         let p = &self.pipes;
         let all: &[&Pipe] = match v.style {
+            s if s.lit() && self.living.contains(&true) => {
+                &[&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur, &p.living]
+            }
             s if s.lit() => &[&p.back, &p.mesh, &p.sun, &p.ground, &p.roof, &p.pre, &p.pre_ground, &p.ao, &p.blur],
             s if s.bare() => &[&p.back, &p.hide, &p.edge],
             _ => &[&p.back, &p.plain, &p.edge],
@@ -1164,7 +1272,8 @@ impl Resources {
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, &self.g_frame, &[]);
         pass.set_bind_group(1, images, &[]);
-        if let Some(m) = self.materials.first() {
+        // The plain one: the first of the scene may be a living one.
+        if let Some(m) = self.materials.iter().nth_back(1) {
             pass.set_bind_group(2, m, &[]);
         }
         pass.draw(0..3, 0..1);

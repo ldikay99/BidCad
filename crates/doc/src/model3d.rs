@@ -12,9 +12,11 @@ use bidcad_geom::{Mat3, Mat4, PolyVertex, Polyline, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 mod from_plan;
+mod layers;
 mod storeys;
 mod tour;
 pub use from_plan::*;
+pub use layers::*;
 pub use storeys::*;
 pub use tour::*;
 
@@ -488,6 +490,35 @@ pub struct Material3d {
     /// Size of one pattern repeat in metres (plank or tile width, length).
     pub pattern_size: [f32; 2],
     pub bump: f32,
+    /// 0..1: soft light at grazing angles, as on velvet and wool.
+    #[serde(skip_serializing_if = "is_none")]
+    pub sheen: f32,
+    /// -1..1: the reflection is drawn out across the lines of a brush: above 0 they run along the
+    /// length of the piece, below 0 across it.
+    #[serde(skip_serializing_if = "is_none")]
+    pub anisotropy: f32,
+    /// 0..1: share of the light that shines through a leaf, a curtain or a lamp shade.
+    #[serde(skip_serializing_if = "is_none")]
+    pub thin: f32,
+    /// Roughness of the clear coat.
+    #[serde(skip_serializing_if = "is_usual_coat")]
+    pub coat_roughness: f32,
+    /// 0..1: colours that change with the angle, as on soap and mother-of-pearl.
+    #[serde(skip_serializing_if = "is_none")]
+    pub iridescence: f32,
+    /// What lies on it, from the bottom up; at most [`MAX_LAYERS`] are drawn.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<Layer3d>,
+}
+
+/// Roughness of a clear coat that does not say it.
+pub const COAT_ROUGHNESS: f32 = 0.08;
+
+fn is_none(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_usual_coat(v: &f32) -> bool {
+    *v == COAT_ROUGHNESS
 }
 
 impl Default for Material3d {
@@ -507,6 +538,12 @@ impl Default for Material3d {
             pattern: Pattern3d::None,
             pattern_size: [1.0, 1.0],
             bump: 0.0,
+            sheen: 0.0,
+            anisotropy: 0.0,
+            thin: 0.0,
+            coat_roughness: COAT_ROUGHNESS,
+            iridescence: 0.0,
+            layers: Vec::new(),
         }
     }
 }

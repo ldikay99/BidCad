@@ -32,6 +32,8 @@ export interface PictureSpec {
   denoise?: boolean;
   /** The same brightness for every picture. */
   fixedExposure?: boolean;
+  /** The moment shown, seconds: moving materials follow it. That of the scene when left out. */
+  time?: number;
 }
 
 export interface PictureWatch {
@@ -49,7 +51,7 @@ export interface PictureWatch {
 
 /** The wasm module, as far as it is needed here. */
 export interface TraceModule {
-  kernelSource(which: number): string;
+  kernelSource(which: number, living: boolean): string;
   CardScene: new (scene: Uint8Array) => Scene;
   CardView: {
     // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
@@ -61,6 +63,7 @@ export interface TraceModule {
 type Scene = PackedScene & { free(): void; retake(scene: Uint8Array): boolean };
 interface StudioView extends PackedView<Scene> {
   shareLevel(of: StudioView): void;
+  setTime(time: number): void;
   free(): void;
 }
 
@@ -95,6 +98,8 @@ export class Studio {
   /** The last frame's exposure and white balance. */
   #grade: Float32Array | null = null;
   #last: Promise<unknown> = Promise.resolve();
+  /** Whether the last scene had materials with layers: the next one is most likely the same drawing. */
+  static #living = false;
 
   private constructor(
     card: Card,
@@ -113,14 +118,17 @@ export class Studio {
   /** Throws `NoCard` when there is none or it is too small, and `Error` for a scene that cannot be read. */
   static async open(module: TraceModule, bytes: Uint8Array, card?: Card): Promise<Studio> {
     const on = card ?? (await openCard());
+    const living = Studio.#living;
     try {
       // The card's driver compiles while this worker packs the scene, once the orders have left.
-      const work = new Work(on, (which) => module.kernelSource(which));
-      const kernels = Promise.all([CardTracer.compile(work), Developer.compile(work)]);
+      const work = new Work(on, (which, living) => module.kernelSource(which, living));
+      const kernels = Promise.all([CardTracer.compile(work, living), Developer.compile(work)]);
       kernels.catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve));
       const scene = new module.CardScene(bytes);
       await kernels;
+      Studio.#living = scene.living();
+      if (Studio.#living !== living) await CardTracer.compileShade(work, Studio.#living);
       let t: CardTracer<Scene> | undefined;
       let d: Developer<Scene> | undefined;
       const fits = await work.fits(() => {
@@ -220,6 +228,7 @@ export class Studio {
       this.#before = null;
       const film = await this.#room(width, height);
       const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
+      if (p.time !== undefined) view.setTime(p.time);
       const show = (clean: boolean) => this.#developer.develop(view, film, clean);
       try {
         const all = { x: 0, y: 0, width, height };
@@ -248,6 +257,7 @@ export class Studio {
       [this.#film, this.#spare] = [this.#spare, this.#film];
       const film = await this.#room(width, height);
       const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
+      if (p.time !== undefined) view.setTime(p.time);
       try {
         const all = { x: 0, y: 0, width, height };
         await this.#tracer.sample(view, film, all, seed, 0, samples, {

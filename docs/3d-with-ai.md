@@ -26,6 +26,13 @@ The working loop: `model_help`, `model_apply` with `dryRun`, `model_apply`, `mod
 what `problems` and `advice` name, `model_export`. A floor plan starts with `open` and
 `model_from_plan` instead. Drawing files are opened and saved with `open` and `save`.
 
+For surfaces that look lived in, name a look of the library (`asphalt.puddles`, `brick.mossy`,
+`floor.oak.worn`), or put layers on any material: `{"name": "wall", "like": "brick", "layers": ["stains",
+{"kind": "moss", "amount": 0.5}]}` in the document. `execute` with `material.describe` and `{"text":
+"old wet brick with moss", "name": "wall"}` writes the layers from words, and tells which words it did
+not know. Every kind and field is under [Living materials](3d-model-document.md#living-materials).
+`model_render` takes `time` in seconds for water, rain and signs that move.
+
 ### A building of several floors
 
 `model_storeys` → answer its questions → `model_from_plan` → `model_check` → `correct` → `model_render`.

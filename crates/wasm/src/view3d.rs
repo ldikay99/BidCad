@@ -21,6 +21,8 @@ use crate::loading::Progress;
 use crate::render::Renderer;
 use crate::scene3d::{Making, QUICK_MS, SHARED_MS, SLICE_MS, SLOW_MS};
 
+/// Materials that move are drawn anew this often, ms: the card rests in between.
+const MOVES_MS: f64 = 1000.0 / 30.0;
 /// How long the camera takes to a view a command asks for, ms.
 const TRANSITION_MS: f64 = 320.0;
 /// Free canvas around what is fitted.
@@ -659,6 +661,8 @@ impl Host3d {
         self.step_tour(now, ms);
         self.touring = self.tours.running();
         self.clock = now;
+        // Water and signs move on; while a tour plays or stands still, with its time.
+        self.view.set_time(self.tours.time().unwrap_or_else(|| (now / MOVES_MS).floor() * MOVES_MS / 1000.0));
         // Whoever moves the camera wants to see it move, and uploading takes its share.
         let moving = self.input.drag.is_some() || pressed || self.touring || self.view.camera().moving();
         let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
@@ -767,7 +771,7 @@ impl Host3d {
         }
         let Ok(st) = s.state() else { return false };
         let stale = self.shown.as_ref().is_none_or(|k| k.uid != st.uid || k.revision != st.view3d.revision || !Arc::ptr_eq(&k.doc, &st.doc));
-        (r.ready() && (self.view.needs_redraw() || (self.making.wants_images() && r.textures())))
+        (r.ready() && (self.view.needs_redraw() || ((self.making.wants_images() || self.view.moves()) && r.textures())))
             || self.making.building()
             || stale
             || self.view.camera().moving()
@@ -941,6 +945,7 @@ impl Host3d {
             narrow(c, q.shape, SAVED_SHAPE);
         }
         let triangles: f64 = scene.nodes.iter().filter_map(|n| scene.meshes.get(n.mesh as usize)).map(|m| (m.indices.len() / 3) as f64).sum();
+        scene.time = q.moment.as_ref().map_or(self.view.time(), |m| m.time);
         let bytes = bidcad_raytrace::scene_to_bytes(&scene);
         let set = &scene.settings;
         let file = p::Scene3dFile {

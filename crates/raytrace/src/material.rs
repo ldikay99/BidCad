@@ -1,6 +1,7 @@
 //! Materials prepared for shading.
 
 use bidcad_doc::{Material3d, Pattern3d};
+use bidcad_scene::layer::{Layers, Surf};
 use bidcad_scene::pattern::{Sample, Sampler, srgb_to_linear};
 
 use crate::accel::{PANE, SHEET};
@@ -33,6 +34,16 @@ pub struct Mat {
     pub face_tint: V3,
     /// Per metre, for water.
     pub absorption: V3,
+    /// What lies on it. Empty for most: they cost nothing then.
+    pub layers: Layers,
+    /// They make its light a sign or a screen, which the eye sees mildly ([`Layers::eyed`]).
+    pub sign: bool,
+    pub coat_roughness: f32,
+    pub sheen: f32,
+    pub anisotropy: f32,
+    /// Share of the light that shines through.
+    pub thin: f32,
+    pub iridescence: f32,
 }
 
 fn unit(x: f32, or: f32) -> f32 {
@@ -57,7 +68,9 @@ fn average(p: &Sampler) -> Sample {
 }
 
 impl Mat {
-    pub fn new(m: &Material3d) -> Mat {
+    /// `time`: the moment shown, seconds.
+    pub fn new(m: &Material3d, time: f64) -> Mat {
+        let (layers, own) = (Layers::new(m), Surf::of(m));
         let color = V3::from(m.color.map(srgb_to_linear));
         let metallic = unit(m.metallic, 0.0);
         let strength = if m.emission_strength.is_finite() { m.emission_strength.clamp(0.0, 1e6) } else { 0.0 };
@@ -73,11 +86,32 @@ impl Mat {
             ior: if m.ior.is_finite() { m.ior.clamp(1.0001, 4.0) } else { 1.45 },
             clearcoat: unit(m.clearcoat, 0.0),
             roughness: unit(m.roughness, 0.6),
-            emission: V3::from(m.emission.map(srgb_to_linear)) * strength,
+            emission: V3::from(m.emission.map(srgb_to_linear)) * strength * V3::from(layers.pulse(time)),
             water,
             natural: matches!(m.pattern, Pattern3d::Grass | Pattern3d::Gravel),
             face_tint: if water { V3::ONE } else { color.map(f32::sqrt) },
             absorption: color.map(|c| -bidcad_scene::pattern::det::ln(c.max(1e-3)) / WATER_DEPTH),
+            sign: layers.glows(),
+            layers,
+            coat_roughness: own.coat_roughness,
+            sheen: unit(m.sheen, 0.0),
+            anisotropy: own.anisotropy,
+            thin: unit(m.thin, 0.0),
+            iridescence: unit(m.iridescence, 0.0),
+        }
+    }
+
+    /// The surface before its layers, with this colour and roughness of its pattern.
+    pub fn surf(&self, s: &Sample) -> Surf {
+        Surf {
+            color: s.color,
+            roughness: s.roughness,
+            metallic: self.metallic,
+            coat: self.clearcoat,
+            coat_roughness: self.coat_roughness,
+            anisotropy: self.anisotropy,
+            glow: [1.0; 3],
+            ..Surf::default()
         }
     }
 

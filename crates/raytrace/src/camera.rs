@@ -172,7 +172,7 @@ fn top_of(scene: &Scene, n: &Node, origin: Vec3) -> Option<V3> {
 pub fn interior_camera(scene: &Scene) -> Option<SceneCamera> {
     let (lo, hi) = built_bounds(scene)?;
     let origin = (lo + hi) * 0.5;
-    let mats: Vec<Mat> = scene.materials.iter().map(Mat::new).collect();
+    let mats: Vec<Mat> = scene.materials.iter().map(|m| Mat::new(m, scene.time)).collect();
     let mut stacks = Stacks::new();
     let mut part = scene.clone();
     part.nodes.retain(|n| encloses(n.category));

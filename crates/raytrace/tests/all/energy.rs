@@ -27,16 +27,47 @@ fn white_surfaces_vanish_in_even_light() {
         kinds.push((format!("glass {r}"), Material3d { roughness: r, transmission: 1.0, ior: 1.5, ..white.clone() }));
         kinds.push((format!("half glass {r}"), Material3d { roughness: r, transmission: 0.5, ..white.clone() }));
     }
+    for r in [0.1, 0.5, 0.9] {
+        kinds.push((format!("brushed metal {r}"), Material3d { roughness: r, metallic: 1.0, anisotropy: 0.9, ..white.clone() }));
+        kinds.push((format!("rough coat {r}"), Material3d { coat_roughness: r, clearcoat: 1.0, ..white.clone() }));
+        kinds.push((format!("thin {r}"), Material3d { thin: r, roughness: 0.6, ..white.clone() }));
+    }
     kinds.push(("see-through".into(), Material3d { opacity: 0.4, ..white.clone() }));
     for (name, m) in kinds {
         for flat in [true, false] {
             let l = furnace(m.clone(), flat);
-            // Light caught inside a ball that is half glass and half white scatters longer than
-            // paths are followed.
-            let low = if !flat && m.transmission == 0.5 { 0.94 } else { 0.98 };
-            assert!(l.iter().all(|x| (low..=1.02).contains(x)), "{name}, flat {flat}: {l:?}");
+            // Light caught inside a ball that is half glass and half white, or a white one that lets
+            // some through, scatters longer than paths are followed.
+            let low = if !flat && (m.transmission == 0.5 || m.thin > 0.0) { 0.94 } else { 0.98 };
+            // What a brushed one loses between its grooves is only given back about right.
+            let (low, high) = if m.anisotropy != 0.0 { (0.9, 1.06) } else { (low, 1.02) };
+            assert!(l.iter().all(|x| (low..=high).contains(x)), "{name}, flat {flat}: {l:?}");
         }
     }
+}
+
+/// Cloth, thin films and every kind of layer may take light, and never give more.
+#[test]
+fn living_surfaces_return_no_more_light_than_they_get() {
+    let white = Material3d { color: [1.0; 3], roughness: 0.6, ..Material3d::default() };
+    let mut kinds = vec![
+        ("cloth".to_string(), Material3d { sheen: 1.0, ..white.clone() }),
+        ("pearl".to_string(), Material3d { iridescence: 1.0, clearcoat: 1.0, ..white.clone() }),
+        ("thin cloth".to_string(), Material3d { sheen: 1.0, thin: 0.5, ..white.clone() }),
+    ];
+    for k in bidcad_doc::LAYER_KINDS {
+        let l = bidcad_doc::Layer3d { amount: Some(1.0), color: Some([1.0; 3]), ..bidcad_doc::Layer3d::new(k.kind) };
+        kinds.push((k.name.to_string(), Material3d { layers: vec![l], ..white.clone() }));
+    }
+    for (name, m) in kinds {
+        for flat in [true, false] {
+            let l = furnace(m.clone(), flat);
+            assert!(l.iter().all(|x| (0.3..=1.02).contains(x)), "{name}, flat {flat}: {l:?}");
+        }
+    }
+    // Cloth gives back about what it gets: what the hairs take from the body they send themselves.
+    let l = furnace(Material3d { sheen: 1.0, ..white }, false);
+    assert!(l.iter().all(|x| *x > 0.95), "{l:?}");
 }
 
 #[test]
@@ -126,21 +157,40 @@ fn lamps_light_a_floor_as_calculated() {
     near(floor(LightKind::Area, [2.0 * a, 2.0 * b], 0.0, h), 10.0 / (4.0 * a * b) * 4.0 * quarter, "area");
 }
 
-/// A glowing plate gives the light its emission says, found directly or by chance.
-#[test]
-fn glowing_surfaces_light_like_lamps() {
+/// A plate over a floor that gives `strength` of this colour: the light on the floor, and what a camera
+/// under the plate sees of it.
+fn plate(color: [f32; 3], strength: f32, layers: Vec<bidcad_doc::Layer3d>) -> [[f64; 3]; 2] {
     let mut b = Build::dark();
     let m = chalk(&mut b);
     let mesh = b.mesh(square(3.0), m);
     b.place(mesh, shift(0.0, 0.0, 0.0));
-    let glow = b.material(Material3d { color: [0.0; 3], emission: [1.0; 3], emission_strength: 2.0, ior: 1.0001, ..Material3d::default() });
+    let glow = b.material(Material3d { color: [0.0; 3], emission: color, emission_strength: strength, ior: 1.0001, layers, ..Material3d::default() });
     let plate = b.mesh(square(0.5), glow);
     b.place(plate, shift(0.0, 0.0, 1.0));
-    let got = radiance(b.scene, options(spot(v(0.0, 2.0, 0.5), v(0.0, 0.0, 0.0), 0.02), 4, 1024))[1];
+    let floor = options(spot(v(0.0, 2.0, 0.5), v(0.0, 0.0, 0.0), 0.02), 4, 1024);
+    let up = options(spot(v(0.0, 0.1, 0.2), v(0.0, 0.0, 1.0), 0.02), 4, 64);
+    [radiance(b.scene.clone(), floor), radiance(b.scene, up)]
+}
+
+/// A glowing plate gives the light its emission says, found directly or by chance.
+#[test]
+fn glowing_surfaces_light_like_lamps() {
+    let got = plate([1.0; 3], 2.0, Vec::new())[0][1];
     // Four quarters of 0.5 x 0.5 at height 1.
     let k = 0.5f64 / 1.25f64.sqrt();
     let want = 2.0 * 4.0 * 2.0 * k * k.atan() / (2.0 * std::f64::consts::PI);
     assert!((got / want - 1.0).abs() < 0.02, "{got} instead of {want}");
+}
+
+/// A bright sign lights the street with all it has and still shows its colour to who looks at it.
+#[test]
+fn bright_signs_keep_their_colour() {
+    let red = [1.0, 0.3, 0.3];
+    let sign = bidcad_doc::Layer3d { amount: Some(0.01), ..bidcad_doc::Layer3d::new(bidcad_doc::LayerKind3d::Glow) };
+    let ([lamp, burnt], [lit, seen]) = (plate(red, 20.0, Vec::new()), plate(red, 20.0, vec![sign]));
+    assert!((lit[0] / lamp[0] - 1.0).abs() < 0.03, "{lit:?} instead of {lamp:?}");
+    assert!(burnt[0] > 19.0 && (1.2..1.4).contains(&seen[0]), "{burnt:?} {seen:?}");
+    assert!((seen[1] / seen[0] - burnt[1] / burnt[0]).abs() < 0.01, "{burnt:?} {seen:?}");
 }
 
 #[test]

@@ -4,7 +4,7 @@ use bidcad_doc::{EntityKind, Material3d};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, objects};
-use super::{catalogue, check, models, text_param};
+use super::{catalogue, check, describe, material_layers, models, text_param};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
@@ -38,12 +38,18 @@ const FIELDS: &[&str] = &[
     "pattern",
     "patternSize",
     "bump",
+    "sheen",
+    "anisotropy",
+    "thin",
+    "coatRoughness",
+    "iridescence",
+    "layers",
 ];
 const PATTERNS: &[&str] =
     &["none", "woodPlanks", "woodGrain", "tiles", "bricks", "marble", "concrete", "plaster", "fabric", "grass", "gravel", "water", "brushed"];
 
 /// `m` with the fields of `p` over it, checked.
-fn over(cmd: &str, m: &Material3d, p: &Value) -> Result<Material3d> {
+pub fn over(cmd: &str, m: &Material3d, p: &Value) -> Result<Material3d> {
     let mut v = serde_json::to_value(m).unwrap_or_default();
     let (Some(o), Some(fields)) = (v.as_object_mut(), p.as_object()) else { return Err(bad(cmd, "Give the fields of the material as an object.")) };
     for (k, x) in fields.iter().filter(|(_, x)| !x.is_null()) {
@@ -54,6 +60,7 @@ fn over(cmd: &str, m: &Material3d, p: &Value) -> Result<Material3d> {
                 json!(t.ok_or_else(|| bad(cmd, format!("`pattern` must be one of: {}", PATTERNS.join(", "))))?)
             }
             "patternSize" if x.is_number() => json!([x, x]),
+            "layers" => json!(material_layers::list(cmd, x)?),
             "name" => json!(x.as_str().map(str::trim).ok_or_else(|| bad(cmd, "`name` must be text"))?),
             k if FIELDS.contains(&k) => x.clone(),
             _ => return Err(bad(cmd, format!("There is no field `{k}` in a material: use {}.", FIELDS.join(", ")))),
@@ -86,6 +93,31 @@ fn find(s: &Session, name: &str) -> Result<Option<usize>> {
     Ok(s.doc()?.materials3d.iter().position(|m| m.name.eq_ignore_ascii_case(name.trim())))
 }
 
+/// The material called `name`, of the drawing or of the library.
+pub fn known(s: &Session, cmd: &str, name: &str) -> Result<Material3d> {
+    catalogue::material(s.doc()?, name).ok_or_else(|| refused(cmd, format!("There is no material \"{name}\": model3d.materials lists them.")))
+}
+
+/// Put `m` in the place of the drawing's material of that name, or add it.
+pub fn keep(s: &mut Session, m: Material3d) -> Result<()> {
+    let at = find(s, &m.name)?;
+    if at.is_none() && s.doc()?.materials3d.len() >= MAX_MATERIALS {
+        return Err(refused("material", format!("A drawing can have at most {MAX_MATERIALS} materials.")));
+    }
+    let list = &mut s.doc_mut()?.materials3d;
+    match at.and_then(|i| list.get_mut(i)) {
+        Some(slot) => *slot = m,
+        None => list.push(m),
+    }
+    Ok(())
+}
+
+/// The start of a material given by words.
+fn from_words(p: &Value) -> Option<Material3d> {
+    let t = str_param(p, "describe").map(str::trim).filter(|t| !t.is_empty())?;
+    Some(describe::describe(t).material)
+}
+
 const MAX_MATERIALS: usize = 10_000;
 
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
@@ -101,9 +133,9 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     let start = match str_param(p, "like").map(str::trim).filter(|t| !t.is_empty()) {
         Some(l) => catalogue::material(s.doc()?, l)
             .ok_or_else(|| refused(cmd, format!("There is no material \"{l}\" to start from: model3d.materials lists them.")))?,
-        None => Material3d::default(),
+        None => from_words(p).unwrap_or_default(),
     };
-    let m = over(cmd, &start, &fields(p, &["like"]))?;
+    let m = over(cmd, &start, &fields(p, &["like", "describe"]))?;
     let r = json!({ "material": &m });
     s.doc_mut()?.materials3d.push(m);
     Ok(r)
@@ -141,7 +173,7 @@ fn rename_uses(s: &mut Session, from: &str, to: &str) -> Result<usize> {
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "material.edit";
     let name = text_param(cmd, p, "name")?.to_string();
-    let mut patch = fields(p, &["name", "rename"]);
+    let mut patch = fields(p, &["name", "rename", "describe"]);
     if let (Some(n), Some(o)) = (p.get("rename").filter(|v| !v.is_null()), patch.as_object_mut()) {
         o.insert("name".into(), n.clone());
     }
@@ -154,7 +186,8 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| refused(cmd, format!("There is no material \"{name}\": model3d.materials lists them.")))?,
         ),
     };
-    let m = over(cmd, &old, &patch)?;
+    let start = from_words(p).map(|m| Material3d { name: old.name.clone(), ..m });
+    let m = over(cmd, start.as_ref().unwrap_or(&old), &patch)?;
     if !m.name.eq_ignore_ascii_case(&old.name) {
         if find(s, &m.name)?.is_some() {
             return Err(refused(cmd, format!("There is already a material called \"{}\".", m.name)));
@@ -292,7 +325,7 @@ const ASSIGN: Guide = guide(
 
 macro_rules! material_fields {
     () => {
-        "color? (#rrggbb, a name or [r, g, b]), color2?, roughness?, metallic?, opacity?, transmission?, ior?, clearcoat?, emission?, emissionStrength?, pattern? (none|woodPlanks|woodGrain|tiles|bricks|marble|concrete|plaster|fabric|grass|gravel|water|brushed), patternSize? ([across, along] in metres), bump?"
+        "color? (#rrggbb, a name or [r, g, b]), color2?, roughness?, metallic?, opacity?, transmission?, ior?, clearcoat?, emission?, emissionStrength?, pattern? (none|woodPlanks|woodGrain|tiles|bricks|marble|concrete|plaster|fabric|grass|gravel|water|brushed), patternSize? ([across, along] in metres), bump?, sheen? (cloth), anisotropy? (-1 to 1, brushed metal), thin? (light through leaves and curtains), coatRoughness?, iridescence?, layers? ([{kind, amount, ...}], see material.layer.add), describe? (words: \"old wet brick with moss\")"
     };
 }
 

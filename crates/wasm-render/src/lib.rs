@@ -30,13 +30,15 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::indexing_slicing)]
 
+mod materials;
 mod measure;
 mod session;
 
 #[cfg(target_arch = "wasm32")]
 mod bindings;
 #[cfg(target_arch = "wasm32")]
-pub use bindings::{PathTracer, PictureMaker, PreparedScene, RenderOptions, SpeedTest};
+pub use bindings::{PathTracer, PictureMaker, PreparedScene, RenderOptions, SpeedTest, material_picture};
 
+pub use materials::material_image;
 pub use measure::Measure;
 pub use session::{Picture, Prepared, Settings, Tracer, View};

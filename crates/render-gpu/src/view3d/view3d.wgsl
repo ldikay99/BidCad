@@ -26,6 +26,7 @@ struct Frame {
   opt: vec4f, // style, edge half width px, edge depth bias, linear output
   cut: vec4f, // plane count, outline px
   planes: array<vec4f, 8>,
+  place: vec4f, // what makes a position the place in the drawing, the moment in seconds
 }
 struct Material {
   color: vec4f, // linear, w: opacity
@@ -169,7 +170,8 @@ fn through(p: vec2f) -> vec3f {
   return put(film(c, exposure(0.0)) + grain(p.xy), 1.0);
 }
 
-@vertex fn vs_mesh(v: Vert, i: Inst) -> V {
+@vertex fn vs_mesh(v: Vert, i: Inst) -> V { return mesh_corner(v, i); }
+fn mesh_corner(v: Vert, i: Inst) -> V {
   var o: V;
   o.w = place(i, v.pos);
   o.at = to_clip(o.w);

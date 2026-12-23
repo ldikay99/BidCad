@@ -37,6 +37,8 @@ const SKY: (Rgba, Rgba) = (Rgba::rgb(0x86, 0xb4, 0xe0), Rgba::rgb(0xdd, 0xe8, 0x
 pub struct Filming {
     pub view: View3d,
     making: Making,
+    /// Seconds from the first image.
+    time: f64,
 }
 
 impl Filming {
@@ -66,7 +68,7 @@ impl Filming {
             view.set_look(Look3d { top: SKY.0, bottom: SKY.1, ..view.look() });
             view.set_options(Options3d { grid: false, ..view.options() });
         }
-        Ok(Filming { view, making: Making::default() })
+        Ok(Filming { view, making: Making::default(), time: 0.0 })
     }
 
     /// The camera of the next image, `seconds` after the last one, and its light (`view3d.film`).
@@ -85,6 +87,11 @@ impl Filming {
         self.view.set_daylight(altitude, side, stops);
         // A new shot is another picture: nothing is left of the light of the last one.
         self.view.adapt_by(if cut > 0.5 { 1.0 } else { (1.0 - (-seconds.max(0.0) / ADAPTS).exp()) as f32 });
+        // What moves by itself goes on through a cut.
+        if seconds.is_finite() {
+            self.time += seconds.max(0.0);
+        }
+        self.view.set_time(self.time);
         self.view.mark_dirty();
         self.making.look_for_images();
         Ok(())

@@ -23,7 +23,9 @@ export type RenderWorkerRequest =
   /** `samples`: those every pixel has by now, of so many. */
   | { type: "preview"; side: number; samples: number; of: number }
   | { type: "finish"; denoise: boolean }
-  | { type: "measure"; ms: number };
+  | { type: "measure"; ms: number }
+  /** A small picture of one material, no scene needed. */
+  | { type: "material"; id: number; material: string; shape: string; side: number; time: number };
 
 export type RenderWorkerMessage =
   /** The path tracer is there; the first worker passes it on to the others. */
@@ -47,6 +49,7 @@ export type RenderWorkerMessage =
   | { type: "preview"; samples: number; image: ImageBitmap | null }
   | { type: "finish"; blob: Blob; image: ImageBitmap | null }
   | { type: "speed"; paths: number; ms: number }
+  | { type: "material"; id: number; image: ImageBitmap | null }
   | { type: "crash"; message: string };
 
 export interface RoundTask {

@@ -561,6 +561,29 @@ pub fn material(m: &Material3d) -> Check {
     range("ior", m.ior, 1.0, 4.0)?;
     range("emissionStrength", m.emission_strength, 0.0, 1e6)?;
     range("bump", m.bump, -10.0, 10.0)?;
+    for (path, v) in [("sheen", m.sheen), ("thin", m.thin), ("coatRoughness", m.coat_roughness), ("iridescence", m.iridescence)] {
+        unit(path, v)?;
+    }
+    range("anisotropy", m.anisotropy, -1.0, 1.0)?;
+    if m.layers.len() > bidcad_doc::MAX_LAYERS {
+        return fail("layers", format!("A material can have at most {} layers.", bidcad_doc::MAX_LAYERS));
+    }
+    for (i, l) in m.layers.iter().enumerate() {
+        let at = |key: &str| format!("layers[{i}].{key}");
+        let said = |v: Option<f32>, key: &str, lo: f32, hi: f32| v.map_or(Ok(()), |v| range(&at(key), v, lo, hi));
+        said(l.amount, "amount", 0.0, 1.0)?;
+        said(l.scale, "scale", 1e-4, 1000.0)?;
+        said(l.roughness, "roughness", 0.0, 1.0)?;
+        said(l.metallic, "metallic", 0.0, 1.0)?;
+        said(l.height, "height", -1.0, 1.0)?;
+        said(l.speed, "speed", -20.0, 20.0)?;
+        said(l.mask.from, "mask.from", -1e4, 1e4)?;
+        said(l.mask.to, "mask.to", -1e4, 1e4)?;
+        l.color.iter().flatten().try_for_each(|v| unit(&at("color"), *v))?;
+        if l.seed > 65_535 {
+            return fail(at("seed"), "Use a whole number from 0 to 65535.");
+        }
+    }
     m.pattern_size.iter().try_for_each(|v| range("patternSize", *v, 1e-4, 1e4))
 }
 

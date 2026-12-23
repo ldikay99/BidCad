@@ -110,7 +110,10 @@ fn notes(topic: &str) -> &'static [&'static str] {
         ],
         "materials" => &[
             "Use the names of the library anywhere a material goes. `materials` in a document makes new ones or changes them: start from another with `like` and change what differs.",
-            "Fields: name, like, color, color2, roughness, metallic, opacity, transmission, ior, clearcoat, emission, emissionStrength, pattern, patternSize (metres), bump.",
+            "Fields: name, like, color, color2, roughness, metallic, opacity, transmission, ior, clearcoat, emission, emissionStrength, pattern, patternSize (metres), bump; sheen (velvet), anisotropy (-1 to 1, brushed metal), thin (light through leaves, curtains, lamp shades), coatRoughness, iridescence; layers.",
+            "`layers` make a surface look alive: up to 6, from the bottom up, each {\"kind\", \"amount\"} and what differs from the usual of its kind; `layers` below lists them all with their ranges. A layer with `speed` moves in the view and in videos.",
+            "`mask` keeps a layer to a part: {\"by\": \"ground\", \"from\": 1, \"to\": 0} is all of it at the ground and none a metre above. `from` above `to` turns it round.",
+            "The quickest way is words: {\"name\": \"garden wall\", \"describe\": \"old wet brick with moss\"} in `materials`, or material.describe to see what it gives. Then change single layers with material.layer.set.",
         ],
         "examples" => &["Whole documents that work as they are. Send one to model3d.apply in an empty drawing, look at it, and change it."],
         _ => &[],
@@ -203,7 +206,7 @@ pub fn document_schema() -> Value {
     p.insert("levels".into(), list(&fields::LEVELS));
     p.insert(
         "materials".into(),
-        json!({ "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "like": { "type": "string", "description": "Start from this material" }, "color": { "type": ["string", "array"] } } } }),
+        json!({ "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "like": { "type": "string", "description": "Start from this material" }, "color": { "type": ["string", "array"] }, "layers": { "type": "array", "maxItems": 6, "items": { "type": "object", "required": ["kind"], "properties": { "kind": { "type": "string" }, "amount": { "type": "number" }, "scale": { "type": "number" } } } }, "describe": { "type": "string", "description": "Words instead of fields" } } } }),
     );
     for k in fields::KINDS {
         p.insert(k.list.into(), list(k));
@@ -267,7 +270,19 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
                 "inThisDrawing".into(),
                 json!(s.doc().map(|d| d.materials3d.iter().map(|m| m.name.clone()).collect::<Vec<_>>()).unwrap_or_default()),
             );
-            o.insert("example".into(), json!({ "materials": [{ "name": "wall sage", "like": "paint.white", "color": "#b9c4ae" }] }));
+            o.insert("layers".into(), super::super::material_layers::kinds());
+            o.insert(
+                "example".into(),
+                json!({ "materials": [
+                    { "name": "wall sage", "like": "paint.white", "color": "#b9c4ae" },
+                    { "name": "garden wall", "like": "brick", "layers": [
+                        { "kind": "rainStreaks", "amount": 0.5 },
+                        { "kind": "moss", "amount": 0.5, "mask": { "by": "ground", "from": 1.5, "to": 0 } },
+                        { "kind": "wet", "amount": 0.6 }
+                    ] },
+                    { "name": "courtyard", "describe": "paving with puddles and some moss" }
+                ] }),
+            );
         }
         "document" => {
             let mut top = Map::new();

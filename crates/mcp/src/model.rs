@@ -360,7 +360,8 @@ pub fn definitions() -> Vec<Value> {
                     },
                     "width": {"type": "integer", "minimum": 16, "maximum": IMAGE_SIDE},
                     "height": {"type": "integer", "minimum": 16, "maximum": IMAGE_SIDE},
-                    "samples": {"type": "integer", "minimum": 1, "maximum": 4096}
+                    "samples": {"type": "integer", "minimum": 1, "maximum": 4096},
+                    "time": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds: water, rain and signs that move are where they are then."}
                 }),
                 &[],
             ),

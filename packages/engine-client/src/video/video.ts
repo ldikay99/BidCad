@@ -274,7 +274,7 @@ class Tracer {
       const { fps, size } = this.#p;
       const at = Math.round((i * 1e6) / fps);
       const camera = poseAt(this.#poses, i, this.#light.stops);
-      const spec = { camera, ...size, samples: this.#samples, seed: i + 1 };
+      const spec = { camera, ...size, samples: this.#samples, seed: i + 1, time: i / fps };
       const task = stage.frame(spec, at, Math.round(((i + 1) * 1e6) / fps) - at);
       this.#tasks.set(i, task);
       return task;

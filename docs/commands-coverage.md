@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 565 |
-| With an interactive form (prompts) | 431 |
-| JSON form only | 134 |
-| In a menu | 385 |
+| Commands in the registry | 571 |
+| With an interactive form (prompts) | 436 |
+| JSON form only | 135 |
+| In a menu | 390 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 312 |
-| Of those, with a documented example | 311 |
+| JSON form needs parameters | 317 |
+| Of those, with a documented example | 316 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 375 |
+| Commands with an example (all) | 380 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -351,7 +351,13 @@ None.
 | `matchprop` | Match Properties | Modify > Match Properties | yes | yes | yes |  |
 | `material.assign` | Assign Material | 3D > Materials > Assign Material | yes | no | yes |  |
 | `material.delete` | Delete Material | 3D > Materials > Delete Material | yes | yes | yes |  |
+| `material.describe` | Material from Words | 3D > Materials > From Words | yes | yes | yes |  |
 | `material.edit` | Change Material | 3D > Materials > Change Material | yes | yes | yes |  |
+| `material.layer.add` | Add Material Layer | 3D > Materials > Add Layer | yes | yes | yes |  |
+| `material.layer.kinds` | Kinds of Material Layers |  | no | no | not needed |  |
+| `material.layer.move` | Move Material Layer | 3D > Materials > Move Layer | yes | yes | yes |  |
+| `material.layer.remove` | Remove Material Layer | 3D > Materials > Remove Layer | yes | yes | yes |  |
+| `material.layer.set` | Change Material Layer | 3D > Materials > Change Layer | yes | yes | yes |  |
 | `material.new` | New Material | 3D > Materials > New Material | yes | yes | yes |  |
 | `measure` | Measure | Draw > Point > Measure | yes | yes | yes |  |
 | `measuregeom` | Measure Geometry |  | yes | yes | yes |  |

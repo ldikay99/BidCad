@@ -30,11 +30,11 @@ fn add_light(c: vec3f, bounced: bool) {
   if (l < FAR && low3(c) >= 0.0) { light += select(c, c * (top / l), l > top); }
 }
 
-struct Place { p: vec3f, ng: vec3f, ns: vec3f, uv: vec2f, tu: vec3f, tv: vec3f, relief: bool, mat: u32, lamp: u32 }
+struct Place { p: vec3f, ng: vec3f, ns: vec3f, uv: vec2f, tu: vec3f, tv: vec3f, relief: bool, mat: u32, lamp: u32, frame: u32, edge: f32 }
 
 fn place_on_ground(p: vec3f) -> Place {
   let up = vec3f(0.0, 0.0, 1.0);
-  return Place(p, up, up, p.xy + S.shift.xy, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), true, u32(S.ground.y), NONE);
+  return Place(p, up, up, p.xy + S.shift.xy, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), true, u32(S.ground.y), NONE, NONE, 1e3);
 }
 fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
   let row = tris[i * 3u];
@@ -63,6 +63,15 @@ fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
   }
   at.mat = row.w;
   at.lamp = s0.w;
+  if (LIVING) {
+    let own = skins[i * SKIN_ROWS + 2u].zw;
+    at.frame = own.x;
+    at.edge = 1e3;
+    if (own.y != NONE) {
+      let d = min(abs(T[own.y] * w + T[own.y + 1u] * u + T[own.y + 2u] * v), vec4f(1e3));
+      at.edge = min(min(d.x, d.y), min(d.z, d.w));
+    }
+  }
   return at;
 }
 
@@ -211,7 +220,9 @@ fn direct(b: ptr<function, Bsdf>, a: Asker, rough: bool) -> Left {
         let density = way.pdf * near * chance.x;
         let e = eval_bsdf(b, way.dir);
         let share_ = select(weigh(density, e.w), 1.0, rough && l.kind != GLOW);
-        ask(1u, a, way.dir, way.dist * 0.9999 - 1e-4, SKIP_EMISSIVE, e.xyz * way.light * (share_ / density));
+        var bright = way.light;
+        if (LIVING && l.kind == GLOW && l.inner > 0.0) { bright *= beat(u32(l.outer), u32(l.inner)); }
+        ask(1u, a, way.dir, way.dist * 0.9999 - 1e-4, SKIP_EMISSIVE, e.xyz * bright * (share_ / density));
       }
     }
   } else {
@@ -272,6 +283,61 @@ fn pattern_of(m: u32) -> Pat {
 }
 /// Repeats of the pattern along u and v, packed as `u * 256 + v`.
 fn unpack_period(x: f32, size: vec2f) -> vec2f { return size * vec2f(floor(x / 256.0), x - 256.0 * floor(x / 256.0)); }
+
+fn layer_row(at: u32, row: u32) -> vec4f { return T[at + row]; }
+fn sincos_turn(x: f32) -> vec2f {
+  let a = (x - floor(x)) * TAU;
+  return vec2f(sin(a), cos(a));
+}
+/// Where layers are asked for: see `World::spot`.
+fn spot_at(at: Place, n: vec3f, size: f32) -> Spot {
+  var s: Spot;
+  s.world = at.p + S.place.xyz;
+  s.object = s.world;
+  s.axis_x = vec3f(1.0, 0.0, 0.0);
+  s.axis_y = vec3f(0.0, 1.0, 0.0);
+  s.axis_z = vec3f(0.0, 0.0, 1.0);
+  if (at.frame != NONE) {
+    let x = T[at.frame];
+    let y = T[at.frame + 1u];
+    let z = T[at.frame + 2u];
+    s.axis_x = x.xyz;
+    s.axis_y = y.xyz;
+    s.axis_z = z.xyz;
+    s.object = vec3f(dot(at.p, x.xyz) + x.w, dot(at.p, y.xyz) + y.w, dot(at.p, z.xyz) + z.w);
+  }
+  s.n = n;
+  s.uv = at.uv;
+  s.tu = at.tu;
+  s.tv = at.tv;
+  s.edge = at.edge;
+  s.ground = at.p.z - S.place.w;
+  s.size = size;
+  s.time = S.ground.w;
+  return s;
+}
+/// How bright a pulsing lamp is now, of its full light; `at` is the row of its layers.
+fn beat(at: u32, count: u32) -> f32 {
+  var k = 1.0;
+  for (var i = 0u; i < count; i++) {
+    let r0 = T[at + i * LY_ROWS];
+    if ((u32(r0.w) & 31u) == 17u) { k *= 1.0 - r0.x * (0.5 - 0.5 * sincos_turn(S.ground.w * T[at + i * LY_ROWS + 2u].w).y); }
+  }
+  return k;
+}
+/// One of the layers makes its light a sign or a screen.
+fn is_sign(at: u32, count: u32) -> bool {
+  for (var i = 0u; i < count; i++) {
+    let kind = u32(T[at + i * LY_ROWS].w) & 31u;
+    if (kind == 17u || kind == 18u) { return true; }
+  }
+  return false;
+}
+/// The colour of a thin film turns with the angle.
+fn pearly_hue(c: f32) -> vec3f {
+  let turn = 1.35 * clamp(c, 0.0, 1.0);
+  return 0.55 + 0.45 * vec3f(sincos_turn(turn).y, sincos_turn(turn + 0.33).y, sincos_turn(turn + 0.67).y);
+}
 
 @compute @workgroup_size(64)
 fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
@@ -358,27 +424,12 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
       alive = (flags & PASSES) / PASS_ONE <= MAX_PASSES;
       break;
     }
-    if ((at.mat & EMISSIVE) != 0u) {
-      var w = 1.0;
-      if (from_) {
-        w = 1.0;
-        if (at.lamp != NONE) {
-          let c = max(abs(dot(at.ng, d)), 1e-6);
-          let area = T[S.at_a.y + at.lamp * LAMP_ROWS + 1u].w;
-          w = weigh(pdf, len2(at.p - from_p) / (area * c) * lamp_chance(at.lamp, from_p, from_n, from_sum.x) * from_chance.x);
-        }
-      } else if ((flags & BENT) != 0u && matte) {
-        w = 0.0;
-      }
-      add_light(through * m3.xyz * w, bounced);
-    }
     let front = dot(at.ng, d) < 0.0;
     let ng = select(-at.ng, at.ng, front);
     let ns = select(-at.ns, at.ns, front);
     // How much of the surface one pixel covers; bounced light sees no fine relief.
     let size = travelled * S.right.w * select(4.0, 0.7, bounces == 0u);
     let slant = size / max(abs(dot(ng, d)), 0.02);
-    let glass = (at.mat & SEE_THROUGH) != 0u && m1.z > 0.0 && (m1.z >= 1.0 || one() < m1.z);
     let thin = (at.mat & (PANE | SHEET)) != 0u;
     // The pattern at the point, and the normal tilted by its relief. Seen through matte light, only
     // the average colour matters; too far to make out, too.
@@ -423,6 +474,74 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
         if (natural) { color *= clamp(1.0 + (0.25 * far.x + 0.20 * far.y - 0.45) / (1.0 + slant), 0.5, 1.6); }
       }
     }
+    var metallic = m1.x;
+    var coat = m2.x;
+    var live = Live(n, COAT_ALPHA, 0.0, 0.0, 1.0, at.tu);
+    var film = 0.0;
+    var cover = 0.0;
+    var glow = vec3f(1.0);
+    var iris = 0.0;
+    if (LIVING && m2.w > 0.5) {
+      let m8 = material_row(at.mat, 8u);
+      let m9 = material_row(at.mat, 9u);
+      live.sheen = m8.y;
+      live.thin = m8.w;
+      iris = m9.x;
+      var turn = m8.z;
+      var coat_rough = m8.x;
+      let count = u32(m9.z);
+      if (count > 0u) {
+        var b: Surf;
+        b.color = color;
+        b.roughness = rough;
+        b.metallic = metallic;
+        b.coat = coat;
+        b.coat_roughness = coat_rough;
+        b.anisotropy = turn;
+        b.glow = glow;
+        b = dress(b, spot_at(at, ns, select(sqrt(size * slant), LY_FAR, matte)), u32(m9.y), count);
+        color = b.color;
+        rough = b.roughness;
+        metallic = b.metallic;
+        coat = b.coat;
+        coat_rough = b.coat_roughness;
+        turn = b.anisotropy;
+        film = b.film;
+        cover = b.cover;
+        // The picture on a lamp is for the eye: what it lights gets its mean.
+        if (!from_) { glow = b.glow; }
+        if ((at.mat & EMISSIVE) != 0u) {
+          glow *= beat(u32(m9.y), count);
+          if (!from_ && is_sign(u32(m9.y), count)) { glow *= ly_eyed(m3.xyz * glow); }
+        }
+        n = unit_or(n - (b.tilt - ns * dot(b.tilt, ns)), ns);
+        live.coat_n = n;
+        let own = b.film_tilt - ns * dot(b.film_tilt, ns);
+        if (film > 0.0 || top3(abs(own)) > 0.0) { live.coat_n = unit_or(mix(n, unit_or(ns - own, ns), film), ns); }
+      }
+      live.coat_alpha = coat_alpha_of(coat_rough);
+      if (at.relief) { live.stretch = stretch_of(turn); }
+      live.thin *= 1.0 - cover;
+      let facing = -dot(live.coat_n, d);
+      if (facing < 0.02) { live.coat_n = unit_or(live.coat_n - d * (0.02 - facing), ng); }
+    }
+    if ((at.mat & EMISSIVE) != 0u) {
+      var w = 1.0;
+      if (from_) {
+        w = 1.0;
+        if (at.lamp != NONE) {
+          let c = max(abs(dot(at.ng, d)), 1e-6);
+          let area = T[S.at_a.y + at.lamp * LAMP_ROWS + 1u].w;
+          w = weigh(pdf, len2(at.p - from_p) / (area * c) * lamp_chance(at.lamp, from_p, from_n, from_sum.x) * from_chance.x);
+        }
+      } else if ((flags & BENT) != 0u && matte) {
+        w = 0.0;
+      }
+      add_light(through * m3.xyz * glow * w, bounced);
+    }
+    var glass = (at.mat & SEE_THROUGH) != 0u && m1.z > 0.0 && (m1.z >= 1.0 || one() < m1.z);
+    // Dust and snow on glass are not glass.
+    if (LIVING && glass && cover > 0.0 && one() < cover) { glass = false; }
     // Never seen from behind.
     let facing = -dot(n, d);
     if (facing < 0.02) { n = unit_or(n - d * (0.02 - facing), ng); }
@@ -439,6 +558,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
         flags += PASS_ONE;
         through *= tint;
         o = leave(at.p, at.ng, d);
+        // A drop on the glass is a lens.
+        if (LIVING && film > 0.0) { d = unit_or(d + (live.coat_n - ns) * 0.45, d); }
         alive = (flags & PASSES) / PASS_ONE <= MAX_PASSES;
         break;
       }
@@ -486,10 +607,18 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
       flags = new_flags;
     } else {
       let frosted = glass && thin;
-      var b = make_bsdf(n, -d, select(color, tint, frosted), frosted, color, m1.x, rough, m1.w, m2.x, select(0.0, CALM_ALPHA, matte));
+      var metal = color;
+      if (LIVING && iris > 0.0) {
+        // Part of the surface reflects as a metal of that colour.
+        metal = mix(color, pearly_hue(-dot(n, d)), select(1.0, iris * 0.75, metallic > 0.0));
+        metallic += (1.0 - metallic) * 0.45 * iris;
+      }
+      var b = make_bsdf(n, -d, select(color, tint, frosted), frosted, metal, metallic, rough, m1.w, coat, select(0.0, CALM_ALPHA, matte), live);
+      // Light comes from the other side as well.
+      let both = frosted || (LIVING && b.pass_ > 0.0);
       // (A lamp has the colour GLOW of `guide.wgsl`.)
       if ((flags & GUIDED) == 0u) { guide = vec2u(pack_color(select(min(b.albedo, vec3f(1.0)), vec3f(2.0), lum(m3.xyz) > 2.0 * S.limits.z)), pack_dir(n)); guide_depth = bitcast<u32>(travelled); new_flags |= GUIDED; }
-      if (S.run.w != 0u && matte && !frosted && m1.x < 0.5) {
+      if (S.run.w != 0u && matte && !both && metallic < 0.5) {
         let side = cell_side(at.p);
         // Close by, the light changes too fast for cells.
         if (dist0 > side) {
@@ -510,14 +639,14 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
         }
       }
       let wide = b.alpha > ROUGH_ALPHA && (b.coat <= 0.0 || b.coat_alpha > ROUGH_ALPHA);
-      let left = direct(&b, Asker(at.p, ng, n, frosted, bounces > 0u, through, slot), wide);
+      let left = direct(&b, Asker(at.p, ng, n, both, bounces > 0u, through, slot), wide);
       if (bounces >= S.image.w) { break; }
       let w = sample_bsdf(&b, one(), pair());
-      if (w.pdf <= 0.0 || (!frosted && dot(w.dir, ng) <= 0.0)) { break; }
+      if (w.pdf <= 0.0 || (!both && dot(w.dir, ng) <= 0.0)) { break; }
       through *= w.weight;
       d = unit_or(w.dir, n);
       next_pdf = w.pdf;
-      next_r4 = vec4u(bitcast<vec3u>(at.p), pack_dir(select(n, vec3f(0.0), frosted)));
+      next_r4 = vec4u(bitcast<vec3u>(at.p), pack_dir(select(n, vec3f(0.0), both)));
       next_r5 = vec4u(bitcast<vec2u>(vec2f(left.lamps, left.panes)), pack2x16unorm(left.chance), 0u);
       flags = (new_flags | FROM) & ~BENT;
       if (wide) { flags |= WIDE; }

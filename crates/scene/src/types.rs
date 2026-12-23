@@ -93,4 +93,7 @@ pub struct Scene {
     pub ground_openings: Vec<Vec<Vec2>>,
     /// Objects that could not be evaluated, with the reason in plain English.
     pub problems: Vec<(Handle, String)>,
+    /// The moment shown, seconds: layers of materials that move ([`crate::layer`]) are where they
+    /// are then. The same moment always gives the same picture.
+    pub time: f64,
 }

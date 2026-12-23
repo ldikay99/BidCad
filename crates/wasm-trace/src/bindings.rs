@@ -16,10 +16,10 @@ fn fail(e: impl std::fmt::Display) -> JsError {
 }
 
 /// The source of a kernel: 0 cells, 1 flow, 2 trace, 3 shade, 4 args, 5 denoise, 6 grade,
-/// 7 reuse.
+/// 7 reuse. `living`: for scenes that are ([`CardScene::living`]).
 #[wasm_bindgen(js_name = kernelSource)]
-pub fn kernel_source(which: u32) -> String {
-    Kernel::ALL.get(which as usize).map(|k| shader(*k)).unwrap_or_default()
+pub fn kernel_source(which: u32, living: bool) -> String {
+    Kernel::ALL.get(which as usize).map(|k| shader(*k, living)).unwrap_or_default()
 }
 
 /// A scene packed for the card. Any number of views share it.
@@ -41,6 +41,11 @@ impl CardScene {
     /// Cells to look around in, the row of the table where they go, the rows of each, triangles.
     pub fn counts(&self) -> Vec<u32> {
         self.inner.counts().to_vec()
+    }
+
+    /// It has materials with layers: `shade` must be compiled for them.
+    pub fn living(&self) -> bool {
+        self.inner.living()
     }
 
     /// The bytes of a buffer: 0 table, 1 nodes, 2 triangles, 3 skins. Each can be taken once.
@@ -84,6 +89,12 @@ impl CardView {
     #[wasm_bindgen(js_name = shareLevel)]
     pub fn share_level(&mut self, of: &CardView) {
         self.inner.share_level(&of.inner);
+    }
+
+    /// Show another moment than that of the scene, seconds.
+    #[wasm_bindgen(js_name = setTime)]
+    pub fn set_time(&mut self, time: f64) {
+        self.inner.set_time(time);
     }
 
     /// The settings of the kernels for samples `from` to `to` of a part of the picture.

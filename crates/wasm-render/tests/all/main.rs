@@ -4,7 +4,7 @@ use bidcad_doc::{Category3d, Handle, Material3d, Scene3d};
 use bidcad_geom::{Mat4, Vec3};
 use bidcad_raytrace::{Error, Options, exterior_camera, look_at, render, scene_to_bytes};
 use bidcad_scene::{MeshPart, Node, Scene, SceneMesh};
-use bidcad_wasm_render::{Measure, Picture, Prepared, Settings, Tracer, View};
+use bidcad_wasm_render::{Measure, Picture, Prepared, Settings, Tracer, View, material_image};
 
 fn scene() -> Scene {
     let mut s = Scene { settings: Scene3d { width: 70, height: 40, samples: 3, ..Scene3d::default() }, ..Scene::default() };
@@ -143,4 +143,13 @@ fn the_picture_the_browser_must_make() {
         std::fs::write(&file, &text).unwrap();
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap_or_default(), text, "run with BLESS=1 if the tracer changed on purpose");
+}
+
+#[test]
+fn a_material_is_pictured_from_its_json() {
+    let text = r##"{"name": "wall", "color": [0.6, 0.3, 0.2], "layers": [{"kind": "moss", "amount": 0.6}], "inDrawing": true}"##;
+    let i = material_image(text, "wall", 32, 0.0).unwrap();
+    assert_eq!((i.width, i.height, i.rgba.len()), (32, 32, 32 * 32 * 4));
+    assert!(material_image("{", "ball", 32, 0.0).is_err());
+    assert!(material_image("{}", "teapot", 32, 0.0).is_err());
 }

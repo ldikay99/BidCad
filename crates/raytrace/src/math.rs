@@ -167,6 +167,15 @@ impl Frame {
         let b = n.x * n.y * a;
         Frame { t: v3(1.0 + s * n.x * n.x * a, s * b, -s * n.x), b: v3(b, s + n.y * n.y * a, -n.y), n }
     }
+    /// With `t` as near to a direction as it can be.
+    pub fn along(n: V3, t: V3) -> Frame {
+        let t = t - n * t.dot(n);
+        if t.len2() < 1e-8 {
+            return Frame::new(n);
+        }
+        let t = t.unit_or(n);
+        Frame { t, b: n.cross(t), n }
+    }
     #[inline]
     pub fn local(&self, w: V3) -> V3 {
         v3(w.dot(self.t), w.dot(self.b), w.dot(self.n))

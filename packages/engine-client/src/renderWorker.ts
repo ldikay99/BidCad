@@ -1,7 +1,14 @@
 // The workers of realistic renders (`render3d.ts`), with the path tracer's own wasm module: loaded only when
 // the first picture is made. One makes the scene ready and leaves; one says what to do and keeps the picture
 // (merges the parts, makes previews and the file); the others trace.
-import init, { PathTracer, PictureMaker, PreparedScene, RenderOptions, SpeedTest } from "#wasm-render";
+import init, {
+  materialPicture,
+  PathTracer,
+  PictureMaker,
+  PreparedScene,
+  RenderOptions,
+  SpeedTest,
+} from "#wasm-render";
 import { encodePng } from "./png.ts";
 import type { RenderWorkerMessage, RenderWorkerRequest, TraceOptions } from "./render3d.ts";
 
@@ -178,6 +185,20 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       const blob = await encodePng(rgba, width, height);
       const image = await bitmap(rgba, width, height, picture, Number.POSITIVE_INFINITY);
       post({ type: "finish", blob, image }, image ? [image] : []);
+      break;
+    }
+    case "material": {
+      let image: ImageBitmap | null = null;
+      try {
+        const made = materialPicture(m.material, m.shape, m.side, m.time);
+        const size = { width: made.width, height: made.height };
+        image = await bitmap(made.take(), size.width, size.height, size, m.side);
+        made.free();
+      } catch (e) {
+        // A material it cannot read has no picture; anything else is a crash.
+        if (e instanceof WebAssembly.RuntimeError) throw e;
+      }
+      post({ type: "material", id: m.id, image }, image ? [image] : []);
       break;
     }
     case "measure": {

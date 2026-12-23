@@ -13,6 +13,7 @@ use crate::math::{Frame, V3, v3};
 
 /// Smoothest microfacet surface; smoother ones look the same.
 const MIN_ALPHA: f32 = 0.0016;
+/// The clear coat of a material that does not say how rough it is.
 const COAT_ALPHA: f32 = 0.0064;
 const COAT_F0: f32 = 0.04;
 
@@ -100,10 +101,48 @@ pub fn visible_normal(wo: V3, a: f32, u: f32, v: f32) -> V3 {
     v3(h.x * a, h.y * a, h.z.max(1e-6)).unit_or(v3(0.0, 0.0, 1.0))
 }
 
+/// Microfacet roughness of a clear coat.
+pub fn coat_alpha(roughness: f32) -> f32 {
+    if roughness == bidcad_doc::COAT_ROUGHNESS { COAT_ALPHA } else { (roughness * roughness).max(MIN_ALPHA) }
+}
+
+/// The roughness, the same all round, that loses about as much light as one that is `q` times it along
+/// the grain and that much less across.
+fn even_alpha(alpha: f32, q: f32, wo: V3) -> f32 {
+    let mean = ((q * q + 1.0 / (q * q)) * 0.5).sqrt();
+    alpha * mean * (1.0 + 0.7 * (wo.y * wo.y - wo.x * wo.x) * (q - 1.0).signum() * (1.0 - wo.z) / (1.0 + wo.z))
+}
+
+/// Strength of the light on cloth: its hairs stand up and shine at grazing angles.
+const SHEEN: f32 = 6.0 / (2.0 * std::f32::consts::PI);
+
+/// Share of the light that sheen sends back in all, fitted to its integral over the half sphere.
+fn sheen_energy(cos: f32) -> f32 {
+    let m = 1.0 - cos;
+    let (m2, m4) = (m * m, m * m * m * m);
+    0.036 + m * (0.164 + 0.455 * m) + 0.252 * m4 * m4 * m2
+}
+
 pub fn cosine_direction(u: f32, v: f32) -> V3 {
     let (s, c) = det::sincos_turn(u);
     let r = v.sqrt();
     v3(r * c, r * s, (1.0 - v).max(1e-7).sqrt())
+}
+
+/// A direction as a round reflection would have it, for the masking of a drawn out one.
+#[inline]
+fn wide(w: V3, q: f32) -> V3 {
+    v3(w.x * q, w.y / q, w.z)
+}
+/// The same for a microfacet normal.
+#[inline]
+fn narrow(h: V3, q: f32) -> V3 {
+    v3(h.x / q, h.y * q, h.z)
+}
+
+/// How much a reflection is drawn out across the lines of a brush, from -1..1.
+pub fn stretch(anisotropy: f32) -> f32 {
+    if anisotropy == 0.0 { 1.0 } else { ((1.0 + 0.9 * anisotropy) / (1.0 - 0.9 * anisotropy)).sqrt() }
 }
 
 /// What lies under the reflection.
@@ -127,6 +166,15 @@ pub struct Look {
     pub roughness: f32,
     pub ior: f32,
     pub clearcoat: f32,
+    /// The coat's own normal, and its microfacet roughness ([`coat_alpha`]).
+    pub coat_n: V3,
+    pub coat_alpha: f32,
+    pub sheen: f32,
+    /// Share of the light on the body that shines through to the other side.
+    pub thin: f32,
+    /// The reflection is this much wider along `grain`, and narrower across: 1 is round.
+    pub stretch: f32,
+    pub grain: V3,
     /// Smallest microfacet roughness, to calm paths that already met a matte surface.
     pub min_alpha: f32,
 }
@@ -136,12 +184,20 @@ pub struct Bsdf {
     wo: V3,
     matte: V3,
     through: V3,
+    /// The body's light from behind.
+    behind: V3,
+    sheen: V3,
+    /// Share of the body's directions that go through.
+    pass: f32,
+    stretch: f32,
     /// Reflection: its colour head on, and the correction for light lost between microfacets.
     f0: V3,
     gain: V3,
     alpha: f32,
     coat: f32,
     coat_alpha: f32,
+    /// Where the coat has a normal of its own: its frame, and `wo` in it.
+    film: Option<(Frame, V3)>,
     /// Chances of sampling the coat, the reflection and the body.
     p: [f32; 3],
     /// Total reflected colour, for the denoiser.
@@ -160,7 +216,8 @@ pub struct Scatter {
 
 impl Bsdf {
     pub fn new(l: &Look) -> Bsdf {
-        let frame = Frame::new(l.n);
+        let round = l.stretch == 1.0;
+        let frame = if round { Frame::new(l.n) } else { Frame::along(l.n, l.grain) };
         let mut wo = frame.local(l.wo);
         wo.z = wo.z.max(1e-3);
         let wo = wo.unit_or(v3(0.0, 0.0, 1.0));
@@ -168,7 +225,10 @@ impl Bsdf {
         let r = (l.ior - 1.0) / (l.ior + 1.0);
         let f0d = r * r;
         let f0 = V3::splat(f0d).lerp(l.metal, l.metallic);
-        let (a, b) = energy(wo.z, alpha);
+        // No rougher than rough, whichever way it is looked along.
+        let most = 1.0 / alpha.min(1.0);
+        let stretch = if round { 1.0 } else { l.stretch.clamp(1.0 / most, most) };
+        let (a, b) = energy(wo.z, if round { alpha } else { even_alpha(alpha, stretch, wo) });
         let lost = (1.0 / (a + b).max(0.05) - 1.0).max(0.0);
         let total = |f: f32| ((f * a + b) * (1.0 + f * lost)).min(1.0);
         // Metal and dielectric side by side, each with its own loss given back.
@@ -176,23 +236,39 @@ impl Bsdf {
         let ratio = |w: f32, f: f32| w / (f * a + b).max(1e-4);
         let gain = v3(ratio(whole.x, f0.x), ratio(whole.y, f0.y), ratio(whole.z, f0.z));
         let coat = l.clearcoat;
-        let coat_alpha = COAT_ALPHA.max(l.min_alpha);
-        let (ca, cb) = energy(wo.z, coat_alpha);
+        let coat_alpha = l.coat_alpha.max(l.min_alpha);
+        let film = (coat > 0.0 && l.coat_n != l.n).then(|| {
+            let frame = Frame::new(l.coat_n);
+            let mut wo = frame.local(l.wo);
+            wo.z = wo.z.max(1e-3);
+            (frame, wo.unit_or(v3(0.0, 0.0, 1.0)))
+        });
+        let (ca, cb) = energy(film.as_ref().map_or(wo.z, |f| f.1.z), coat_alpha);
         let coat_total = coat * (COAT_F0 * ca + cb);
         let under = 1.0 - coat_total;
-        let rest = under * (1.0 - l.metallic) * (1.0 - total(f0d));
+        let hair = l.sheen * sheen_energy(wo.z);
+        let inside = under * (1.0 - l.metallic) * (1.0 - total(f0d));
+        let rest = inside * (1.0 - hair);
         let (matte, through) = match l.body {
             Body::Matte(c) => (c * rest, V3::ZERO),
             Body::Frosted(c) => (V3::ZERO, c * (rest / (a + b).max(0.05))),
         };
+        let pass = if matte.is_black() { 0.0 } else { l.thin };
+        let (matte, behind) = if pass > 0.0 { (matte * (1.0 - pass), matte * pass) } else { (matte, V3::ZERO) };
+        // Hairs are paler than the cloth under them.
+        let sheen = match l.body {
+            Body::Matte(c) if l.sheen > 0.0 => c.map(f32::sqrt) * (l.sheen * inside),
+            _ => V3::ZERO,
+        };
         let spec = whole * under;
         let body = match l.body {
-            Body::Matte(c) | Body::Frosted(c) => c * rest,
+            Body::Matte(c) | Body::Frosted(c) => c * rest + sheen * sheen_energy(wo.z),
         };
         let w = [coat_total, spec.lum(), body.lum()];
         let sum = w[0] + w[1] + w[2];
         let p = if sum > 0.0 { w.map(|x| x / sum) } else { [0.0, 0.0, 1.0] };
-        Bsdf { frame, wo, matte, through, f0, gain: gain * under, alpha, coat, coat_alpha, p, albedo: spec + body + V3::splat(coat_total) }
+        let albedo = spec + body + V3::splat(coat_total);
+        Bsdf { frame, wo, matte, through, behind, sheen, pass, stretch, f0, gain: gain * under, alpha, coat, coat_alpha, film, p, albedo }
     }
 
     /// A perfectly white, matte surface, whatever side it is seen from.
@@ -203,11 +279,16 @@ impl Bsdf {
             wo: up,
             matte: V3::ONE,
             through: none,
+            behind: none,
+            sheen: none,
+            pass: 0.0,
+            stretch: 1.0,
             f0: none,
             gain: none,
             alpha: 1.0,
             coat: 0.0,
             coat_alpha: 1.0,
+            film: None,
             p: [0.0, 0.0, 1.0],
             albedo: V3::ONE,
         }
@@ -215,8 +296,10 @@ impl Bsdf {
 
     /// Share of light from `wi` (times cosine) sent to the viewer, and the density of sampling it.
     pub fn eval(&self, wi: V3) -> (V3, f32) {
+        let toward = wi;
         let wi = self.frame.local(wi);
         let wo = self.wo;
+        let q = self.stretch;
         let (mut f, mut pdf) = (V3::ZERO, 0.0);
         let through = wi.z < 0.0;
         let m = if through { v3(wi.x, wi.y, -wi.z) } else { wi };
@@ -224,18 +307,31 @@ impl Bsdf {
             return (f, pdf);
         }
         let h = (wo + m).unit_or(v3(0.0, 0.0, 1.0));
-        let d = distribution(h, self.alpha) / (4.0 * wo.z);
+        let (so, sm) = (wide(wo, q), wide(m, q));
+        let d = distribution(narrow(h, q), self.alpha) / (4.0 * wo.z);
         if through {
+            if self.pass > 0.0 {
+                let c = m.z * std::f32::consts::FRAC_1_PI;
+                return (self.behind * c, self.p[2] * self.pass * c);
+            }
             if !self.through.is_black() {
-                f = self.through * (d * masking2(wo, m, self.alpha));
-                pdf = self.p[2] * d * masking(wo, self.alpha);
+                f = self.through * (d * masking2(so, sm, self.alpha));
+                pdf = self.p[2] * d * masking(so, self.alpha);
             }
             return (f, pdf);
         }
         let fc = schlick(wo.dot(h));
-        f += (self.f0 + (V3::ONE - self.f0) * fc) * self.gain * (d * masking2(wo, m, self.alpha));
-        pdf += self.p[1] * d * masking(wo, self.alpha);
-        if self.coat > 0.0 {
+        f += (self.f0 + (V3::ONE - self.f0) * fc) * self.gain * (d * masking2(so, sm, self.alpha));
+        pdf += self.p[1] * d * masking(so, self.alpha);
+        if let Some((frame, wo)) = &self.film {
+            let m = frame.local(toward);
+            if m.z > 1e-6 {
+                let (a, h) = (self.coat_alpha, (*wo + m).unit_or(v3(0.0, 0.0, 1.0)));
+                let d = distribution(h, a) / (4.0 * wo.z);
+                f += V3::splat(self.coat * (COAT_F0 + (1.0 - COAT_F0) * schlick(wo.dot(h))) * d * masking2(*wo, m, a));
+                pdf += self.p[0] * d * masking(*wo, a);
+            }
+        } else if self.coat > 0.0 {
             let a = self.coat_alpha;
             let d = distribution(h, a) / (4.0 * wo.z);
             f += V3::splat(self.coat * (COAT_F0 + (1.0 - COAT_F0) * fc) * d * masking2(wo, m, a));
@@ -244,28 +340,50 @@ impl Bsdf {
         if !self.matte.is_black() {
             let c = m.z * std::f32::consts::FRAC_1_PI;
             f += self.matte * c;
-            pdf += self.p[2] * c;
+            pdf += self.p[2] * (1.0 - self.pass) * c;
+            if !self.sheen.is_black() {
+                let s2 = (1.0 - h.z * h.z).max(0.0);
+                f += self.sheen * (SHEEN * s2 * s2 * m.z / (4.0 * (wo.z + m.z - wo.z * m.z)).max(1e-3));
+            }
         }
         (f, pdf)
     }
 
     pub fn sample(&self, lobe: f32, (u, v): (f32, f32)) -> Option<Scatter> {
-        let mirror = |a: f32| {
-            let h = visible_normal(self.wo, a, u, v);
+        let mirror = |a: f32, q: f32| {
+            let h = if q == 1.0 {
+                visible_normal(self.wo, a, u, v)
+            } else {
+                // Squeezed to where it is round, and back.
+                let h = visible_normal(wide(self.wo, q), a, u, v);
+                v3(h.x * q, h.y / q, h.z).unit_or(v3(0.0, 0.0, 1.0))
+            };
             h * (2.0 * self.wo.dot(h)) - self.wo
         };
         let (local, wide) = if lobe < self.p[0] {
-            (mirror(self.coat_alpha), false)
+            if let Some((frame, wo)) = &self.film {
+                let h = visible_normal(*wo, self.coat_alpha, u, v);
+                (self.frame.local(frame.world(h * (2.0 * wo.dot(h)) - *wo)), false)
+            } else {
+                // (A varnish has no lines.)
+                (mirror(self.coat_alpha, 1.0), false)
+            }
         } else if lobe < self.p[0] + self.p[1] {
-            (mirror(self.alpha), self.alpha > 0.12)
+            (mirror(self.alpha, self.stretch), self.alpha > 0.12)
         } else if !self.through.is_black() {
-            let w = mirror(self.alpha);
+            let w = mirror(self.alpha, self.stretch);
             (v3(w.x, w.y, -w.z), true)
+        } else if self.pass > 0.0 {
+            // The first part of the numbers for the body says to which side.
+            let k = (lobe - self.p[0] - self.p[1]) / self.p[2].max(1e-9);
+            let w = cosine_direction(u, v);
+            (if k < self.pass { v3(w.x, w.y, -w.z) } else { w }, true)
         } else {
             (cosine_direction(u, v), true)
         };
         // A microfacet that sends light to the wrong side loses it; the energy table knows.
         let below = !self.through.is_black() && lobe >= self.p[0] + self.p[1];
+        let below = below || (self.pass > 0.0 && lobe >= self.p[0] + self.p[1] && local.z < 0.0);
         if (local.z < 0.0) != below {
             return None;
         }

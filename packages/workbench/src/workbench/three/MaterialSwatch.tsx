@@ -1,6 +1,7 @@
 import { cx } from "@bidcad/ui-kit";
 import { useEffect, useRef } from "react";
-import { type Material, SWATCH_PIXELS, swatchOf } from "./swatch.ts";
+import { livingSwatch } from "./materials/pictures.ts";
+import { isLiving, type Material, SWATCH_PIXELS, swatchOf } from "./swatch.ts";
 
 /** A material's picture (decorative: its name is beside it). */
 export function MaterialSwatch({ material, className }: { material: Material; className?: string }) {
@@ -8,8 +9,19 @@ export function MaterialSwatch({ material, className }: { material: Material; cl
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, SWATCH_PIXELS, SWATCH_PIXELS);
-    ctx.drawImage(swatchOf(material), 0, 0);
+    const draw = (picture: CanvasImageSource) => {
+      ctx.clearRect(0, 0, SWATCH_PIXELS, SWATCH_PIXELS);
+      ctx.drawImage(picture, 0, 0, SWATCH_PIXELS, SWATCH_PIXELS);
+    };
+    draw(swatchOf(material));
+    if (!isLiving(material)) return;
+    let gone = false;
+    void livingSwatch(material).then((picture) => {
+      if (picture !== null && !gone) draw(picture);
+    });
+    return () => {
+      gone = true;
+    };
   }, [material]);
   return (
     <span aria-hidden="true" className={cx("block size-14 shrink-0", className)}>

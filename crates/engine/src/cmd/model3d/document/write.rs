@@ -35,6 +35,28 @@ fn color(c: [f32; 3]) -> Value {
     json!(c.map(|v| round(f64::from(v), 6)))
 }
 
+/// The layers as a person would write them.
+fn layers(m: &Material3d) -> Value {
+    let one = |l: &bidcad_doc::Layer3d| {
+        let mut v = serde_json::to_value(l).unwrap_or_default();
+        for (k, x) in v.as_object_mut().into_iter().flatten() {
+            match (k.as_str(), l.color) {
+                ("color", Some(c)) => *x = color(c),
+                ("mask", _) => x.as_object_mut().into_iter().flatten().for_each(|(_, x)| round_number(x)),
+                _ => round_number(x),
+            }
+        }
+        v
+    };
+    Value::Array(m.layers.iter().map(one).collect())
+}
+
+fn round_number(x: &mut Value) {
+    if x.is_f64() {
+        *x = json!(round(x.as_f64().unwrap_or(0.0), 6));
+    }
+}
+
 fn material(m: &Material3d) -> Value {
     let (v, plain) = (serde_json::to_value(m).unwrap_or_default(), serde_json::to_value(Material3d::default()).unwrap_or_default());
     let mut o = Map::new();
@@ -44,6 +66,7 @@ fn material(m: &Material3d) -> Value {
             "color" => color(m.color),
             "color2" => color(m.color2),
             "emission" => color(m.emission),
+            "layers" => layers(m),
             _ => match x {
                 Value::Number(n) => json!(round(n.as_f64().unwrap_or(0.0), 6)),
                 Value::Array(a) => json!(a.iter().map(|n| round(n.as_f64().unwrap_or(0.0), 6)).collect::<Vec<_>>()),
@@ -59,6 +82,18 @@ fn material(m: &Material3d) -> Value {
                 Value::Number(n) => json!(round(n.as_f64().unwrap_or(0.0), 6)),
                 x => x.clone(),
             });
+        }
+        // These are only written where they differ from the usual.
+        let more = [
+            ("sheen", json!(m.sheen)),
+            ("anisotropy", json!(m.anisotropy)),
+            ("thin", json!(m.thin)),
+            ("coatRoughness", json!(round(m.coat_roughness.into(), 6))),
+            ("iridescence", json!(m.iridescence)),
+            ("layers", json!([])),
+        ];
+        for (k, x) in more {
+            o.entry(k).or_insert(x);
         }
     }
     Value::Object(o)

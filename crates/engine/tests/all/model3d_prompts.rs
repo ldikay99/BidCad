@@ -11,7 +11,7 @@ use super::model3d::Rig;
 fn drawing() -> Rig {
     let mut r = Rig::new();
     r.run("level.new", json!({ "name": "Ground", "elevation": 0, "height": 2700 }));
-    r.run("material.new", json!({ "name": "Clay", "color": "#aa5533" }));
+    r.run("material.new", json!({ "name": "Clay", "color": "#aa5533", "layers": ["dust", "wear"] }));
     let w = r.make(
         "wall",
         json!({ "points": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "close": true, "thickness": 100, "height": 2700, "side": "center" }),
@@ -100,6 +100,12 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("material.new", &["Slate", "90,90,95"], true),
     ("material.edit", &["Clay", "", "0.3"], true),
     ("material.delete", &["Clay"], true),
+    ("material.layer.add", &["Clay", "moss", "0.4", ""], true),
+    ("material.layer.set", &["Clay", "wear", "0.9"], true),
+    ("material.layer.move", &["Clay", "dust", "1"], true),
+    ("material.layer.remove", &["Clay", "dust"], true),
+    ("material.describe", &["old wet brick with moss", "Garden wall"], true),
+    ("material.describe", &["old wet brick with moss"], false),
     ("sun", &["direction", "180", "30"], true),
     ("sun", &["date", "2026-06-21"], true),
     ("scene.settings", &["800"], true),

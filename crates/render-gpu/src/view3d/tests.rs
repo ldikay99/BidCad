@@ -11,6 +11,7 @@ use crate::Canvas;
 use crate::overlay::GripState;
 
 mod large;
+mod living;
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -847,10 +848,15 @@ fn view3d_flat_faces_are_sorted_and_limited() {
 
 #[test]
 fn view3d_shader_is_valid_for_webgpu_and_webgl2() {
-    let module = naga::front::wgsl::parse_str(SHADER).unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    valid(SHADER);
+    valid(&super::living::shader());
+}
+
+fn valid(source: &str) {
+    let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
     assert!(module.entry_points.len() >= 15);
     for ep in &module.entry_points {
         let options = naga::back::glsl::Options { version: naga::back::glsl::Version::new_gles(300), ..Default::default() };
@@ -860,7 +866,7 @@ fn view3d_shader_is_valid_for_webgpu_and_webgl2() {
         w.write().unwrap_or_else(|e| panic!("{}: {e}", ep.name));
         assert!(out.contains("#version 300 es"), "{}", ep.name);
     }
-    assert!(!SHADER.contains("var<storage") && !SHADER.contains("@compute"));
+    assert!(!source.contains("var<storage") && !source.contains("@compute"));
     let mut view = View3d::new();
     view.set_scene(Arc::new(house()));
     let frame = module.types.iter().find(|t| t.1.name.as_deref() == Some("Frame")).unwrap();
@@ -919,7 +925,7 @@ fn view3d_ground_fills_the_picture_from_far_away() {
 
 // ---------------- offscreen ----------------
 
-fn wait<F: Future>(f: F) -> F::Output {
+pub(super) fn wait<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     loop {
@@ -952,7 +958,10 @@ impl Offscreen {
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })).ok()?;
         let faults = Arc::new(crate::GpuFaults::default());
         let f = Arc::clone(&faults);
-        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| f.error(e.to_string())));
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            println!("{e}");
+            f.error(e.to_string());
+        }));
         let x4 = |f| adapter.get_texture_format_features(f).flags.sample_count_supported(4);
         let samples = if x4(FORMAT) && x4(wgpu::TextureFormat::Depth32Float) { 4 } else { 1 };
         println!("adapter: {:?}, {samples} samples", adapter.get_info());

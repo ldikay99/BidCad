@@ -150,6 +150,7 @@ pub fn scene() -> Scene {
         ground_openings: Vec::new(),
         tours: Vec::new(),
         problems: Vec::new(),
+        time: 0.0,
     }
 }
 

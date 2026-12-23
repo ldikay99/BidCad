@@ -162,7 +162,8 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Vec<u8>, String> {
     check(what, &limits)?;
     let start = Instant::now();
     let watch = WATCH.with(|c| c.borrow().clone());
-    let scene = bidcad_scene::build(d, &bidcad_scene::BuildOptions::default());
+    let mut scene = bidcad_scene::build(d, &bidcad_scene::BuildOptions::default());
+    scene.time = what.time;
     if scene.nodes.is_empty() {
         return Err("There is nothing to see: no visible 3D object could be built.".into());
     }
@@ -228,7 +229,7 @@ mod tests {
     #[test]
     fn requests_above_the_limits_are_refused_with_what_is_allowed() {
         let l = RenderLimits::server();
-        let ask = |width, height, samples| check(&Render3d { shot: Shot::Active, width, height, samples }, &l);
+        let ask = |width, height, samples| check(&Render3d { shot: Shot::Active, width, height, samples, time: 0.0 }, &l);
         assert_eq!(ask(960, 540, 64), Ok(()));
         assert!(ask(4000, 100, 1).unwrap_err().contains("2048"));
         assert!(ask(2048, 2048, 1).unwrap_err().contains("2.1 million"));

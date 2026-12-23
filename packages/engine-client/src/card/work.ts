@@ -50,7 +50,7 @@ export class Work {
   readonly tally: Tally = { rays: 0, looks: 0, ms: 0, pieces: 0, longestMs: 0 };
   /** Why nothing more can be done here. */
   lost: string | null = null;
-  readonly #shader: (which: number) => string;
+  readonly #shader: (which: number, living: boolean) => string;
   readonly #buffers = new Map<string, GPUBuffer>();
   readonly #pipelines = new Map<string, GPUComputePipeline>();
   readonly #layouts = new Map<string, { layout: GPUBindGroupLayout; uses: string[] }>();
@@ -59,7 +59,7 @@ export class Work {
   /** When the last piece was seen to be done, for cards that do not tell their time. */
   #seen = 0;
 
-  constructor(card: Card, shader: (which: number) => string) {
+  constructor(card: Card, shader: (which: number, living: boolean) => string) {
     this.card = card;
     this.#shader = shader;
     card.device.lost.then((i) => {
@@ -99,8 +99,8 @@ export class Work {
     this.card.device.queue.writeBuffer(this.named(name), 0, data as Uint8Array<ArrayBuffer>);
   }
 
-  /** Compile kernels. `picture` adds a texture that they draw into. */
-  async compile(k: Kernels, picture?: GPUTextureFormat): Promise<void> {
+  /** Compile kernels. `picture` adds a texture that they draw into; `living`: for materials with layers. */
+  async compile(k: Kernels, picture?: GPUTextureFormat, living = false): Promise<void> {
     const { device } = this.card;
     const visibility = COMPUTE_STAGE;
     const entries: GPUBindGroupLayoutEntry[] = k.uses.map(([, type], binding) => ({
@@ -111,7 +111,7 @@ export class Work {
     if (picture) entries.push({ binding: entries.length, visibility, storageTexture: { format: picture } });
     const layout = device.createBindGroupLayout({ label: k.name, entries });
     this.#layouts.set(k.name, { layout, uses: k.uses.map(([b]) => b) });
-    const module = device.createShaderModule({ label: k.name, code: this.#shader(k.which) });
+    const module = device.createShaderModule({ label: k.name, code: this.#shader(k.which, living) });
     await Promise.all(
       k.entries.map(async (entryPoint) => {
         const p = await device.createComputePipelineAsync({

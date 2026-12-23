@@ -25,6 +25,7 @@ export function materialsOf(value: JsonValue | undefined): Material[] {
       pattern: str(m.pattern, "none"),
       patternSize: [num(size[0], 1), num(size[1], 1)],
       inDrawing: bool(m.inDrawing),
+      raw: m,
     };
   });
 }

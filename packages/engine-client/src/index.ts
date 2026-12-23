@@ -127,6 +127,7 @@ export {
 } from "./journal.ts";
 export { LiveRender, type LiveRenderOptions, type LiveRenderState } from "./live/render.ts";
 export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } from "./localFonts.ts";
+export { type MaterialPictureRequest, MaterialPictures } from "./materialPicture.ts";
 export {
   defaultRenderWorkers,
   Render3dError,

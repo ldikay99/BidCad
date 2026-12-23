@@ -5,11 +5,11 @@ use bidcad_raytrace::{Environment, LAMPS_BY_DAY, Lamps, Options};
 use bidcad_scene::pattern::srgb_to_linear;
 use bidcad_scene::{Scene, SceneCamera};
 
-use crate::accel::{Accel, EMISSIVE, MATERIAL};
+use crate::accel::{Accel, EMISSIVE, MATERIAL, NONE};
 use crate::energy;
 use crate::lights::{self, Kind, Lights, surface};
 use crate::material::Mat;
-use crate::math::{V3, v3};
+use crate::math::{V3, Xf, v3};
 use crate::sky::{Sky, sun_direction};
 use crate::tree::Node;
 use crate::view::Lens;
@@ -32,7 +32,7 @@ const PANE_SLOTS: usize = 8;
 const MAX_OPENINGS: usize = 1024;
 const MAX_CORNERS: usize = 65_536;
 /// Words of the settings block.
-pub const SETTINGS: usize = 17 * 4;
+pub const SETTINGS: usize = 18 * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -59,6 +59,8 @@ pub struct Pack {
     pub(crate) accel: Accel,
     settings: [f32; SETTINGS],
     words: Vec<(usize, u32)>,
+    /// Some material has layers or another property that [`crate::shader`] leaves out otherwise.
+    pub living: bool,
 }
 
 /// Part of a picture to work on, and with which samples.
@@ -114,7 +116,7 @@ fn pack_dir(n: V3) -> u32 {
     snorm(x) | snorm(y) << 16
 }
 
-fn material(m: &Mat, own: &bidcad_doc::Material3d) -> [Row; 8] {
+fn material(m: &Mat, own: &bidcad_doc::Material3d, layers_at: u32) -> [Row; 10] {
     use bidcad_doc::Pattern3d as P;
     let kind = match own.pattern {
         P::None => 0,
@@ -144,13 +146,31 @@ fn material(m: &Mat, own: &bidcad_doc::Material3d) -> [Row; 8] {
     [
         row(V3::from(m.average.color), m.average.roughness),
         [m.metallic, m.opacity, m.transmission, m.ior],
-        [m.clearcoat, m.roughness, kind as f32, 0.0],
+        [m.clearcoat, m.roughness, kind as f32, f32::from(u8::from(is_living(m)))],
         row(m.emission, m.pattern_scale),
         row(m.face_tint, bump),
         row(m.absorption, repeats[0] * 256.0 + repeats[1]),
         row(linear(own.color), size[0]),
         row(linear(own.color2), size[1]),
+        [m.coat_roughness, m.sheen, m.anisotropy, m.thin],
+        [m.iridescence, layers_at as f32, m.layers.len() as f32, 0.0],
     ]
+}
+
+/// It has something that a plain surface has not.
+fn is_living(m: &Mat) -> bool {
+    !m.layers.is_empty() || m.coat_roughness != bidcad_doc::COAT_ROUGHNESS || [m.sheen, m.anisotropy, m.thin, m.iridescence].iter().any(|x| *x != 0.0)
+}
+
+/// Three rows: a direction of the object, and how far its foot is along it. Returns the first.
+fn frame(t: &mut Table, x: Option<&Xf>) -> u32 {
+    let at = t.at();
+    let Some(x) = x else { return NONE };
+    for (k, usual) in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)].into_iter().enumerate() {
+        let axis = v3(x.r[0].axis(k), x.r[1].axis(k), x.r[2].axis(k)).unit_or(usual);
+        t.0.push(row(axis, -axis.dot(x.t)));
+    }
+    at
 }
 
 /// Rows of a table being written.
@@ -187,7 +207,8 @@ impl Pack {
             sources.push(bidcad_doc::Material3d::default());
         }
         sources.push(bidcad_scene::ground::material(scene));
-        let mut mats: Vec<Mat> = sources.iter().map(Mat::new).collect();
+        // At rest: the kernels work out what the moment changes.
+        let mut mats: Vec<Mat> = sources.iter().map(|m| Mat::new(m, 0.0)).collect();
         let built = mats.len() - 1;
         mats.iter_mut().take(built).for_each(|m| m.emission = m.emission * dim);
         let accel = Accel::build(scene, &mats[..built], origin, MAX_TRIANGLES).ok_or(Error::TooLarge)?;
@@ -200,9 +221,27 @@ impl Pack {
 
         let mut t = Table(Vec::new());
         let mut w = Words([0.0; SETTINGS], Vec::new());
+        let mut layers_at = Vec::with_capacity(mats.len());
+        for m in &mats {
+            layers_at.push(t.at());
+            t.0.extend(m.layers.iter().flat_map(|l| l.rows()));
+        }
         let at_materials = t.at();
-        mats.iter().zip(&sources).for_each(|(m, s)| t.0.extend(material(m, s)));
-        let at_lamps = lamps(&mut t, &lights);
+        mats.iter().zip(&sources).zip(&layers_at).for_each(|((m, s), l)| t.0.extend(material(m, s, *l)));
+        let living = mats.iter().any(is_living);
+        // Where layers lie on an object: its directions, and its foot along them.
+        let frames: Vec<u32> = accel.objects.iter().map(|o| if living { frame(&mut t, o.to_world.as_ref()) } else { NONE }).collect();
+        let at_edges = t.at();
+        t.0.extend(accel.edges.iter().flatten());
+        // Lamps that pulse know the layers that make them.
+        let mut beats = vec![None; lights.lamps.len()];
+        for ((_, m), l) in &lights.glow {
+            let layers = mats.get(*m as usize).zip(layers_at.get(*m as usize)).filter(|(m, _)| m.layers.pulses());
+            if let (Some((m, at)), Some(b)) = (layers, beats.get_mut(*l as usize)) {
+                *b = Some([*at as f32, m.layers.len() as f32]);
+            }
+        }
+        let at_lamps = lamps(&mut t, &lights, &beats);
         let at_panes = t.at();
         let area: f32 = panes.iter().map(Pane::area).sum();
         for p in &panes {
@@ -254,6 +293,9 @@ impl Pack {
         w.words(15, [at_energy, at_outlooks, at_openings, at_suns]);
         w.words(16, [lights.lamps.len() as u32, panes.len() as u32, lights.suns.len() as u32, lights.bare as u32]);
 
+        let level = if s.ground_level.is_finite() { s.ground_level } else { 0.0 };
+        w.set(17, row(V3::from(bidcad_scene::layer::world(scene, [origin.x, origin.y, origin.z])), (level - origin.z) as f32));
+
         let words = |v: V3, w: u32| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), w];
         let tris = accel.tris.iter().zip(&accel.skins).map(|(t, s)| join([words(t.v0, t.mat), words(t.e1, 0), words(t.e2, s.object)])).collect();
         let skins = accel
@@ -264,10 +306,12 @@ impl Pack {
                 let lamp = (t.mat & EMISSIVE != 0).then(|| lights.glow.get(&(s.object, t.mat & MATERIAL)).copied()).flatten().unwrap_or(u32::MAX);
                 let [a, b, c] = s.uvs.map(|p| p.map(f32::to_bits));
                 let n = s.normals.map(pack_dir);
-                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], 0, 0]])
+                let edge = if s.edge == NONE { NONE } else { at_edges + s.edge * 3 };
+                let frame = frames.get(s.object as usize).copied().unwrap_or(NONE);
+                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame, edge]])
             })
             .collect();
-        Ok(Pack { table: t.0, nodes: accel.tree.nodes.clone(), tris, skins, cells, cells_at, origin, accel, settings: w.0, words: w.1 })
+        Ok(Pack { table: t.0, nodes: accel.tree.nodes.clone(), tris, skins, cells, cells_at, origin, accel, settings: w.0, words: w.1, living })
     }
 
     pub fn lens(&self, c: &SceneCamera, width: u32, height: u32) -> Result<Lens, Error> {
@@ -331,8 +375,8 @@ fn local(p: Vec3) -> V3 {
     v3(p.x as f32, p.y as f32, p.z as f32)
 }
 
-/// The lamps' rows; the triangles of glowing ones come first. Returns the row of the first lamp.
-fn lamps(t: &mut Table, l: &Lights) -> u32 {
+/// The lamps' rows, with the layers (row, how many) of those that pulse; the triangles of glowing ones come first. Returns the row of the first lamp.
+fn lamps(t: &mut Table, l: &Lights, beats: &[Option<[f32; 2]>]) -> u32 {
     let mut first = Vec::with_capacity(l.lamps.len());
     for l in &l.lamps {
         first.push(t.at());
@@ -345,7 +389,7 @@ fn lamps(t: &mut Table, l: &Lights) -> u32 {
     let at = t.at();
     let total: f32 = l.lamps.iter().map(|l| l.power).sum::<f32>().max(1e-30);
     let mut sum = 0.0;
-    for (l, first) in l.lamps.iter().zip(first) {
+    for ((l, first), beat) in l.lamps.iter().zip(first).zip(beats) {
         let chance = l.power / total;
         sum += chance;
         let kind = match l.kind {
@@ -356,7 +400,7 @@ fn lamps(t: &mut Table, l: &Lights) -> u32 {
         t.0.extend([
             row(l.center, l.radius),
             row(l.light, l.area),
-            [(kind + 4 * l.tris.len()) as f32, l.power, l.outer, l.inner],
+            [(kind + 4 * l.tris.len()) as f32, l.power, beat.map_or(l.outer, |b| b[0]), beat.map_or(l.inner, |b| b[1])],
             row(l.axis, first as f32),
             row(l.u, sum),
             row(l.v, chance),

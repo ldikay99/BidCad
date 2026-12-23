@@ -67,7 +67,10 @@ export function show3dView(engine: FakeEngine, over: Parameters<typeof fakeView3
 /** Opens a palette from the 3D view's tools. */
 export async function openFromToolbar(name: string): Promise<HTMLElement> {
   const tools = await screen.findByRole("toolbar", { name: "3D view tools" }, { timeout: DIALOG_TIMEOUT });
-  const button = [...tools.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name);
+  // The viewing modes are radios, and one of them is called "Materials" too.
+  const button = [...tools.querySelectorAll("button:not([role=radio])")].find(
+    (b) => b.getAttribute("aria-label") === name,
+  );
   if (button === undefined) throw new Error(`no 3D tool named ${name}`);
   await userEvent.click(button);
   return screen.findByRole("dialog", {}, { timeout: DIALOG_TIMEOUT });

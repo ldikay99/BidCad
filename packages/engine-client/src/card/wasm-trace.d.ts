@@ -1,10 +1,11 @@
 // The module `crates/wasm-trace` (see `../wasm-glue.d.ts`), imported as `#wasm-trace` by the card's worker only.
 declare module "#wasm-trace" {
   export default function init(options?: { module_or_path: string | URL }): Promise<unknown>;
-  export function kernelSource(which: number): string;
+  export function kernelSource(which: number, living: boolean): string;
   export class CardScene {
     constructor(scene: Uint8Array);
     counts(): Uint32Array;
+    living(): boolean;
     takeBuffer(which: number): Uint8Array;
     cameras(): string[];
     retake(scene: Uint8Array): boolean;
@@ -20,6 +21,7 @@ declare module "#wasm-trace" {
       fixed: boolean,
     ): CardView;
     shareLevel(of: CardView): void;
+    setTime(time: number): void;
     settings(
       scene: CardScene,
       seed: number,

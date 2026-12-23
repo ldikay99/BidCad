@@ -86,6 +86,8 @@ declare module "#wasm-render" {
     take(): Uint8ClampedArray;
     free(): void;
   }
+  /** A square picture of a material, given as JSON, on a "ball" or a "wall". */
+  export function materialPicture(material: string, shape: string, side: number, time: number): Pixels;
   export class SpeedTest {
     constructor();
     step(): number;

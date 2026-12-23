@@ -17,6 +17,8 @@ import {
 /** What the wasm module gives (`CardScene`). */
 export interface PackedScene {
   counts(): Uint32Array;
+  /** It has materials with layers. */
+  living(): boolean;
   takeBuffer(which: number): Uint8Array;
 }
 /** One picture (`CardView`). */
@@ -33,7 +35,7 @@ export interface PackedView<S> {
 
 const PATH_BYTES = 10 * 16;
 const LOOK_BYTES = 3 * 16;
-export const SETTINGS_BYTES = 17 * 16;
+export const SETTINGS_BYTES = 18 * 16;
 /** Looks one path may ask for in a round: sun, lamp, window. */
 const LOOKS = 3;
 /** Paths followed at once: at most, and at first, while the card's speed is not known. */
@@ -110,9 +112,15 @@ export class CardTracer<S extends PackedScene> {
   #cost = 0;
   readonly #groups: { trace: GPUBindGroup; shade: GPUBindGroup; args: GPUBindGroup };
 
-  /** Compile the kernels: they are the same for every scene. */
-  static async compile(work: Work): Promise<void> {
-    await Promise.all(KERNELS.map((k) => work.compile(k)));
+  /** Compile the kernels: they are the same for every scene, but `shade` for living materials. */
+  static async compile(work: Work, living: boolean): Promise<void> {
+    await Promise.all(KERNELS.map((k) => work.compile(k, undefined, living && k.name === "shade")));
+  }
+
+  /** Compile the one kernel that differs between scenes. */
+  static async compileShade(work: Work, living: boolean): Promise<void> {
+    const shade = KERNELS.find((k) => k.name === "shade");
+    if (shade) await work.compile(shade, undefined, living);
   }
 
   /** `work` must have the kernels (`compile`). */

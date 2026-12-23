@@ -42,6 +42,11 @@ impl Session {
         [self.pack.cells, self.pack.cells_at, CELL_ROWS as u32, self.pack.tris.len() as u32]
     }
 
+    /// The scene needs the kernels for living materials: see [`crate::shader`].
+    pub fn living(&self) -> bool {
+        self.pack.living
+    }
+
     /// The bytes of a buffer, which is forgotten here: 0 table, 1 nodes, 2 triangles, 3 skins.
     pub fn take_buffer(&mut self, which: u32) -> Vec<u8> {
         let words = |w: &mut dyn Iterator<Item = u32>| w.flat_map(u32::to_le_bytes).collect();
@@ -67,12 +72,13 @@ impl Session {
         if same {
             self.scene.cameras = new.cameras;
             self.scene.settings = new.settings;
+            self.scene.time = new.time;
         }
         Ok(same)
     }
 }
 
-/// Whether two scenes differ in nothing but their cameras, which one is active and the size and
+/// Whether two scenes differ in nothing but their moment, their cameras, which one is active and the size and
 /// samples asked for: none of these is part of what is packed.
 fn same_world(a: &Scene, b: &Scene) -> bool {
     let mut settings = b.settings.clone();
@@ -97,6 +103,8 @@ pub struct View {
     fixed: bool,
     /// Correction in stops of the scene and factor of the camera, together.
     exposure: f32,
+    /// The moment, seconds.
+    time: f64,
 }
 
 impl View {
@@ -159,8 +167,14 @@ impl View {
             size: (width, height),
             limits: Limits::NONE,
             fixed,
+            time: s.scene.time,
             exposure: det::exp(stops * std::f32::consts::LN_2) * factor,
         })
+    }
+
+    /// Show another moment than that of the scene, seconds: water, rain and signs move.
+    pub fn set_time(&mut self, time: f64) {
+        self.time = time;
     }
 
     pub fn camera(&self) -> &SceneCamera {
@@ -172,6 +186,7 @@ impl View {
         let mut out = s.pack.settings(&self.lens, self.size, seed, Options::default().max_bounces, &self.limits, part);
         // What is outside matters to those inside.
         out[15] = f32::from(u8::from(self.indoors)).to_bits();
+        out[43] = (if self.time.is_finite() { self.time as f32 } else { 0.0 }).to_bits();
         out
     }
 

@@ -5,9 +5,12 @@
 
 mod build;
 pub mod components;
+pub mod edges;
 pub mod ground;
 pub mod hidden_line;
+pub mod layer;
 pub mod library;
+pub mod looks;
 pub mod pattern;
 pub mod plan;
 mod plan_symbol;

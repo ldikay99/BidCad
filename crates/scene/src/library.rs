@@ -1,5 +1,7 @@
 //! The built-in materials, by name. A material of the drawing with the same name wins.
 
+use std::sync::LazyLock;
+
 use bidcad_doc::{Drawing, Material3d, Pattern3d};
 
 struct Row {
@@ -55,18 +57,27 @@ impl Row {
             pattern: self.pattern,
             pattern_size: self.pattern_size,
             bump: self.bump,
+            ..Material3d::default()
         }
     }
 }
 
-/// Every built-in material, grouped by kind.
+/// The materials with layers, made once.
+static LOOKS: LazyLock<Vec<Material3d>> = LazyLock::new(crate::looks::looks);
+
+/// Every built-in material, grouped by kind; the ones with layers come last.
 pub fn materials() -> Vec<Material3d> {
-    LIBRARY.iter().map(Row::material).collect()
+    LIBRARY.iter().map(Row::material).chain(LOOKS.iter().cloned()).collect()
+}
+
+/// The built-in material without layers of this name.
+pub(crate) fn plain(name: &str) -> Option<Material3d> {
+    LIBRARY.iter().find(|r| r.name == name).map(Row::material)
 }
 
 /// The built-in material with this name.
 pub fn builtin(name: &str) -> Option<Material3d> {
-    LIBRARY.iter().find(|r| r.name == name).map(Row::material)
+    plain(name).or_else(|| LOOKS.iter().find(|m| m.name == name).cloned())
 }
 
 /// A material by name: the drawing's own first, then the built-in one.

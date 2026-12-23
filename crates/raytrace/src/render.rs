@@ -77,7 +77,7 @@ pub struct Developer {
 
 /// What [`Renderer::write`] begins with.
 const MAGIC: u32 = u32::from_le_bytes(*b"BCRP");
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Most windows a file may name.
 const MAX_WINDOWS: usize = 4096;
 

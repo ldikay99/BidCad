@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use bidcad_doc::{LightKind, Material3d, Pattern3d};
+use bidcad_doc::{Blend3d, LAYER_KINDS, Layer3d, LayerKind3d, LayerMask3d, LightKind, MaskBy3d, Material3d, Pattern3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_raytrace::{
     Developer, Error, Film, Options, Part, Renderer, Task, Tile, TileSamples, exterior_camera, interior_camera, render, scene_from_bytes,
@@ -146,8 +146,55 @@ fn hostile_materials_and_cameras_render() {
     }
 }
 
+#[test]
+fn hostile_layers_render() {
+    for x in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e38] {
+        for kinds in LAYER_KINDS.chunks(6) {
+            let layers = kinds.iter().map(|k| Layer3d {
+                amount: if x == 0.0 { None } else { Some(x) },
+                scale: Some(x),
+                height: Some(x),
+                speed: Some(x),
+                roughness: Some(x),
+                color: Some([x; 3]),
+                ..Layer3d::new(k.kind)
+            });
+            let m = Material3d {
+                layers: layers.collect(),
+                sheen: x,
+                anisotropy: x,
+                thin: x,
+                coat_roughness: x,
+                iridescence: x,
+                clearcoat: 1.0,
+                emission_strength: 1.0,
+                ..Material3d::default()
+            };
+            let mut b = Build::default();
+            let m = b.material(m);
+            b.cuboid(v(-1.0, -1.0, 0.0), v(1.0, 1.0, 1.0), m);
+            b.scene.time = f64::from(x);
+            let scene = scene_from_bytes(&scene_to_bytes(&b.scene)).unwrap();
+            assert!(render(Arc::new(scene), tiny(), &|_| true).is_ok());
+        }
+    }
+}
+
 fn sample_scene() -> Scene {
     let mut b = Build::default();
+    let wet = Layer3d { mask: LayerMask3d { by: MaskBy3d::Ground, from: Some(2.0), to: None }, speed: Some(0.5), ..Layer3d::new(LayerKind3d::Wet) };
+    let off = Layer3d { on: false, seed: 9, color: Some([0.1, 0.2, 0.3]), blend: Some(Blend3d::Add), ..Layer3d::new(LayerKind3d::Moss) };
+    let cloth = Material3d {
+        sheen: 0.5,
+        anisotropy: -0.2,
+        thin: 0.3,
+        coat_roughness: 0.4,
+        iridescence: 0.1,
+        layers: vec![wet, off],
+        ..Material3d::default()
+    };
+    b.material(cloth);
+    b.scene.time = 1.25;
     let m = b.material(Material3d { name: "wood é".into(), pattern: Pattern3d::WoodPlanks, ..Material3d::default() });
     b.cuboid(v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0), m);
     b.light(LightKind::Spot, shift(0.0, 0.0, 3.0), 12.0, [0.1, 0.2]).blend = 0.3;

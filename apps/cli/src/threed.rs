@@ -60,6 +60,7 @@ outputs (any number of them):
                                (several pictures are named PICTURE-view.png)
   --size WxH                   picture size in pixels (default 1600x900)
   --samples N                  light paths per pixel (default 128; 32 to 64 for a draft)
+  --time S                     the moment in seconds, for water, rain and signs that move
   --threads N                  processor threads of the render (default: all but one)
   --glb FILE.glb               3D model with materials, lights and cameras
   --obj FILE.obj               OBJ with its materials
@@ -84,7 +85,7 @@ exit codes: 0 done, 1 failed, 2 wrong command line, 3 done with problems, 4 Blen
 5 the storeys have open questions and nothing was made.";
 
 pub const HELP_RENDER: &str = "usage:
-  bidcad-cli render DRAWING PICTURE.png [--view V]... [--size WxH] [--samples N] [--threads N] [--report json|text]
+  bidcad-cli render DRAWING PICTURE.png [--view V]... [--size WxH] [--samples N] [--time S] [--threads N] [--report json|text]
 
 Renders the 3D objects of a drawing. --view: exterior, interior, top, all, or a camera name;
 without it the drawing's active camera.
@@ -133,6 +134,8 @@ struct Options {
     views: Vec<String>,
     size: Option<(u32, u32)>,
     samples: Option<u32>,
+    /// The moment of the picture, seconds.
+    time: Option<f64>,
     threads: Option<usize>,
     glb: Option<String>,
     obj: Option<String>,
@@ -162,6 +165,7 @@ const OUTPUT_FLAGS: &[&str] = &[
     "--view",
     "--size",
     "--samples",
+    "--time",
     "--threads",
     "--glb",
     "--obj",
@@ -237,6 +241,10 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
             "--samples" => {
                 let n = v.parse::<u32>().ok().filter(|n| (1..=4096).contains(n));
                 o.samples = Some(n.ok_or_else(|| usage(format!("--samples needs a number from 1 to 4096, not `{v}`"), help))?);
+            }
+            "--time" => {
+                let n = v.parse::<f64>().ok().filter(|n| (0.0..=86_400.0).contains(n));
+                o.time = Some(n.ok_or_else(|| usage(format!("--time needs a number of seconds from 0 to 86400, not `{v}`"), help))?);
             }
             "--threads" => {
                 let n = v.parse::<usize>().ok().filter(|n| (1..=256).contains(n));
@@ -445,6 +453,9 @@ fn pictures(s: &mut Session, o: &Options, path: &str, done: &mut Done) -> Result
         }
         if let Some(n) = o.samples {
             params.insert("samples".into(), json!(n));
+        }
+        if let Some(t) = o.time {
+            params.insert("time".into(), json!(t));
         }
         let label = if name.is_empty() { "Rendering".to_string() } else { format!("Rendering {name}") };
         let how = RenderWatch { progress: Some(progress_of(label)), ..Default::default() };
@@ -842,7 +853,7 @@ fn check(args: &[String]) -> Result<u8, Failure> {
 
 fn render_drawing(args: &[String]) -> Result<u8, Failure> {
     let start = Instant::now();
-    let known: &[&str] = &["--view", "--size", "--samples", "--threads", "--report"];
+    let known: &[&str] = &["--view", "--size", "--samples", "--time", "--threads", "--report"];
     let mut o = parse(args, &[known], HELP_RENDER)?;
     let [drawing, picture] = o.files.as_slice() else { return Err(usage("render needs a drawing and a picture", HELP_RENDER)) };
     let (drawing, picture) = (drawing.clone(), picture.clone());

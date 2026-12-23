@@ -235,6 +235,12 @@ pub(crate) fn clean_material(mut m: Material3d) -> Material3d {
     if !m.bump.is_finite() {
         m.bump = d.bump;
     }
+    for (v, d) in [(&mut m.sheen, d.sheen), (&mut m.thin, d.thin), (&mut m.coat_roughness, d.coat_roughness), (&mut m.iridescence, d.iridescence)] {
+        unit(v, d);
+    }
+    m.anisotropy = if m.anisotropy.is_finite() { m.anisotropy.clamp(-1.0, 1.0) } else { 0.0 };
+    m.layers.truncate(bidcad_doc::MAX_LAYERS);
+    m.layers.iter_mut().for_each(bidcad_doc::Layer3d::clean);
     m
 }
 

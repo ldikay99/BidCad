@@ -304,7 +304,7 @@ impl Fixture {
                 h
             }
             "MAT3" => {
-                self.make("material.new", json!({"name": "Walk paint", "color": "#336699"}));
+                self.make("material.new", json!({"name": "Walk paint", "color": "#336699", "layers": ["dust", "wear"]}));
                 self.tokens.insert(token.to_string(), "Walk paint".into());
                 "Walk paint".into()
             }

@@ -11,7 +11,7 @@ use bidcad_scene::tour::Light;
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Guide, Q, guide};
-use super::{count_opt, per_metre, pt3_opt, xf};
+use super::{count_opt, num_opt, per_metre, pt3_opt, xf};
 use crate::cmd::{CommandSpec, bad, exchange, file, refused, str_param};
 use crate::{Result, Session};
 
@@ -20,6 +20,8 @@ const CMD: &str = "render3d";
 const MAX_SIDE: u64 = 8192;
 const MAX_PIXELS: u64 = 40_000_000;
 const MAX_SAMPLES: u64 = 4096;
+/// A day.
+const MAX_TIME: f64 = 86_400.0;
 
 /// Where a picture is taken from.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +44,8 @@ pub struct Render3d {
     pub height: u32,
     /// Light paths per pixel.
     pub samples: u32,
+    /// The moment, seconds: water, rain and signs that move are where they are then.
+    pub time: f64,
 }
 
 /// Make a picture of a drawing: the bytes of a PNG file.
@@ -168,8 +172,18 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "`path` must end in .png"));
     }
     let (shot, light) = shot(s, p, width as f64 / height as f64)?;
+    // A picture of a tour is of that moment of the tour.
+    let of_tour = p.get("camera").filter(|c| c.get("tour").is_some()).unwrap_or(&Value::Null);
+    let time = match num_opt(CMD, p, "time")? {
+        Some(t) => Some(t),
+        None => num_opt(CMD, of_tour, "time")?,
+    };
+    let time = time.unwrap_or(0.0);
+    if !(0.0..=MAX_TIME).contains(&time) {
+        return Err(bad(CMD, "`time` must be from 0 to 86400 seconds"));
+    }
     let small = |v: u64| u32::try_from(v).unwrap_or(1);
-    let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples) };
+    let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples), time };
     let Some(render) = RENDER.get() else {
         return Err(refused(
             CMD,
@@ -224,7 +238,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Render Picture", run)
             .menu(&["3D", "Render Picture"])
             .params(
-                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | {tour: name, time: seconds} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, path? | data, message}",
+                "{camera?: name | id | handle | {from: [x, y, z], to: [x, y, z], fov? (degrees)} | {tour: name, time: seconds} | view?: exterior|interior|top|current (default: the active camera), width?, height?, samples? (default: the scene settings), time? (seconds, for water, rain and signs that move; default: that of the tour, or 0), format?: png, path? (else returns base64 `data`)} \u{2192} {format, width, height, bytes, path? | data, message}",
             )
             .noundo()
             .interactive(|_| guide::run(&RENDER3D)),

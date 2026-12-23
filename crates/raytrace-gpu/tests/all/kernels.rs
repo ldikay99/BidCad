@@ -11,8 +11,8 @@ const GROUP_BYTES: u32 = 16_384;
 #[test]
 fn every_kernel_is_sound_on_every_card() {
     for k in Kernel::ALL {
-        {
-            let text = shader(k);
+        for living in [false, true] {
+            let text = shader(k, living);
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{k:?} {}", e.emit_to_string(&text)));
             // No optional feature: none is asked for in the text either.
             assert!(!text.contains("enable "));

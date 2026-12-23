@@ -254,6 +254,14 @@ impl Pixels {
     }
 }
 
+/// A small picture of a material (JSON, as `model3d.materials` lists it) on a `"ball"` or a `"wall"`.
+#[wasm_bindgen(js_name = materialPicture)]
+pub fn material_picture(material: &str, shape: &str, side: u32, time: f64) -> Result<Pixels, JsError> {
+    tell_of_panics();
+    let i = crate::materials::material_image(material, shape, side, time).map_err(fail)?;
+    Ok(Pixels { width: i.width, height: i.height, rgba: i.rgba })
+}
+
 /// Measures how fast this computer traces.
 #[wasm_bindgen]
 pub struct SpeedTest(Measure);

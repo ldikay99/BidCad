@@ -7,18 +7,20 @@
 
 use bidcad_geom::Vec3;
 use bidcad_scene::Scene;
+use bidcad_scene::layer::{self, FAR, Layers, NO_EDGE, Surf};
 use bidcad_scene::pattern::Sample as Surface;
 
 use crate::accel::{Accel, Hit, MATERIAL, PANE, Point, SEE_THROUGH, SHEET, Shadow, Stacks};
-use crate::bsdf::{Body, Bsdf, Look, cosine_direction, visible_normal};
+use crate::bsdf::{self, Body, Bsdf, Look, cosine_direction, visible_normal};
 use crate::camera::reachable;
 use crate::cells::{Cell, Cells, RAYS, Worth};
 use crate::film::GLOW;
 use crate::ground::Ground;
 use crate::lights::{Lights, Portals};
-use crate::material::{Mat, fresnel};
-use crate::math::{Frame, V3, v3};
+use crate::material::{CLEAR_ROUGHNESS, Mat, fresnel};
+use crate::math::{Frame, V3, Xf, v3};
 use crate::memory::{Memory, Spot};
+use crate::preview::Studio;
 use crate::sampler::Sampler;
 use crate::sky::{Sky, Sun};
 use crate::{Environment, LAMPS_BY_DAY, Lamps, Options};
@@ -46,6 +48,12 @@ const DAY_SKY: f32 = 0.12;
 
 pub struct World {
     pub origin: Vec3,
+    /// From places in the scene to those that layers of materials are fixed to.
+    shift: V3,
+    /// Height of the ground, from `origin`.
+    floor: f32,
+    /// The moment shown, seconds.
+    time: f32,
     pub accel: Accel,
     mats: Vec<Mat>,
     lights: Lights,
@@ -165,6 +173,52 @@ struct Place<'a> {
     parts: f32,
 }
 
+/// A surface with its layers.
+struct Dressed {
+    surf: Surf,
+    /// Tilted by the relief.
+    n: V3,
+    coat_n: V3,
+}
+
+impl Dressed {
+    /// How it scatters light to `wo`, in this colour.
+    fn bsdf(&self, m: &Mat, pt: &Point, wo: V3, color: V3, frosted: bool, min_alpha: f32) -> Bsdf {
+        let s = &self.surf;
+        let (metal, metallic) = pearly(m.iridescence, color, s.metallic, self.n.dot(wo));
+        let stretch = if pt.tangents.is_some() { bsdf::stretch(s.anisotropy) } else { 1.0 };
+        Bsdf::new(&Look {
+            n: self.n,
+            wo,
+            body: if frosted { Body::Frosted(m.tint(pt.mat)) } else { Body::Matte(color) },
+            metal,
+            metallic,
+            roughness: s.roughness,
+            ior: m.ior,
+            clearcoat: s.coat,
+            coat_n: self.coat_n,
+            coat_alpha: bsdf::coat_alpha(s.coat_roughness),
+            sheen: m.sheen,
+            thin: m.thin * (1.0 - s.cover),
+            stretch,
+            grain: pt.tangents.unwrap_or_default().0,
+            min_alpha,
+        })
+    }
+}
+
+/// The colour of a thin film turns with the angle: part of the surface reflects as a metal of that
+/// colour.
+fn pearly(much: f32, color: V3, metallic: f32, cos: f32) -> (V3, f32) {
+    if much <= 0.0 {
+        return (color, metallic);
+    }
+    let turn = 1.35 * cos.clamp(0.0, 1.0);
+    let hue = [0.0, 0.33, 0.67].map(|k| 0.55 + 0.45 * bidcad_scene::pattern::det::sincos_turn(turn + k).1);
+    let share = metallic + (1.0 - metallic) * 0.45 * much;
+    (color.lerp(V3::from(hue), if metallic > 0.0 { much * 0.75 } else { 1.0 }), share)
+}
+
 enum Found {
     Mesh(Hit),
     Ground(f32),
@@ -215,15 +269,15 @@ impl World {
             (Lamps::Balanced, Environment::Daylight) => 1.0 - (1.0 - LAMPS_BY_DAY) * (sky_level / DAY_SKY).clamp(0.0, 1.0),
             _ => 1.0,
         };
-        let mut mats: Vec<Mat> = scene.materials.iter().map(Mat::new).collect();
+        let mut mats: Vec<Mat> = scene.materials.iter().map(|m| Mat::new(m, scene.time)).collect();
         if mats.is_empty() {
-            mats.push(Mat::new(&bidcad_doc::Material3d::default()));
+            mats.push(Mat::new(&bidcad_doc::Material3d::default(), 0.0));
         }
         for m in &mut mats {
             m.emission = m.emission * lamps;
         }
         let accel = made.unwrap_or_else(|| Accel::build(scene, &mats, origin, done));
-        mats.push(Mat::new(&bidcad_scene::ground::material(scene)));
+        mats.push(Mat::new(&bidcad_scene::ground::material(scene), scene.time));
         let ground = Ground::new(scene, origin, mats.len() as u32 - 1);
         let lights = Lights::new(scene, &accel, &mats, origin, sun, lamps);
         // At night there is nothing to look for in the windows.
@@ -239,8 +293,12 @@ impl World {
             }
             _ => Cells::default(),
         };
+        let level = if s.ground_level.is_finite() { s.ground_level } else { 0.0 };
         World {
             origin,
+            shift: V3::from(layer::world(scene, [origin.x, origin.y, origin.z])),
+            floor: (level - origin.z) as f32,
+            time: if scene.time.is_finite() { scene.time as f32 } else { 0.0 },
             accel,
             mats,
             lights,
@@ -318,7 +376,7 @@ impl World {
         let up = v3(0.0, 0.0, 1.0);
         // The pattern is fixed to the drawing, not to the scene's centre.
         let uv = [p.x + (self.origin.x % 4096.0) as f32, p.y + (self.origin.y % 4096.0) as f32];
-        Point { p, ng: up, ns: up, uv, tangents: Some((v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))), mat, inst: u32::MAX }
+        Point { p, ng: up, ns: up, uv, tangents: Some((v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))), mat, inst: u32::MAX, edge: NO_EDGE }
     }
 
     /// The pattern at a point, and the normal tilted by its relief; `size` is the width the
@@ -344,6 +402,47 @@ impl World {
         let tilt = tu * hu + tv * hv;
         let tilt = tilt - n * tilt.dot(n);
         (seen, (n - tilt).unit_or(n))
+    }
+
+    /// The layers of the material laid on the surface. `n` tells apart from `ns` by the relief of the
+    /// pattern; `size` is what the viewer cannot tell apart.
+    fn dress(&self, m: &Mat, pt: &Point, seen: &Surface, (ns, n): (V3, V3), size: f32) -> Dressed {
+        let base = m.surf(seen);
+        if m.layers.is_empty() {
+            return Dressed { surf: base, n, coat_n: n };
+        }
+        let inst = self.accel.instances.get(pt.inst as usize);
+        let spot = layer::Spot { size, ..self.spot(pt, ns, inst.map(|i| &i.to_world)) };
+        let surf = m.layers.dress(base, &spot);
+        let flat = |t: V3| t - ns * t.dot(ns);
+        let (tilt, film) = (flat(V3::from(surf.tilt)), flat(V3::from(surf.film_tilt)));
+        let under = (n - tilt).unit_or(ns);
+        let coat_n = if surf.film > 0.0 || !film.is_black() { under.lerp((ns - film).unit_or(ns), surf.film).unit_or(ns) } else { under };
+        Dressed { surf, n: under, coat_n }
+    }
+
+    fn spot(&self, pt: &Point, n: V3, to_world: Option<&Xf>) -> layer::Spot {
+        let world = pt.p + self.shift;
+        let (mut object, mut axes) = (world, [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)]);
+        if let Some(x) = to_world {
+            // The object's own directions, as long as those of the world.
+            axes = [0, 1, 2].map(|k| v3(x.r[0].axis(k), x.r[1].axis(k), x.r[2].axis(k)).unit_or(axes[k]));
+            object = pt.p - x.t;
+            object = v3(object.dot(axes[0]), object.dot(axes[1]), object.dot(axes[2]));
+        }
+        let (tu, tv) = pt.tangents.unwrap_or_default();
+        layer::Spot {
+            world: world.into(),
+            object: object.into(),
+            axes: axes.map(Into::into),
+            n: n.into(),
+            uv: pt.uv,
+            tangents: [tu.into(), tv.into()],
+            edge: pt.edge,
+            ground: pt.p.z - self.floor,
+            size: FAR,
+            time: self.time,
+        }
     }
 
     fn visible(&self, st: &mut Stacks, o: V3, d: V3, tmax: f32, rule: Shadow) -> V3 {
@@ -482,17 +581,12 @@ impl World {
             if m.emission.lum() > 2.0 * limits.level {
                 return (V3::splat(GLOW), n, travelled);
             }
-            let color = V3::from(look.color);
+            let dressed = self.dress(m, &pt, &look, (side(pt.ns), n), slant);
+            let color = V3::from(dressed.surf.color);
             let color = if m.natural { varied(m, &pt, slant, color) } else { color };
             let clear = pt.mat & SEE_THROUGH != 0 && m.transmission > 0.5;
-            let albedo = if clear {
-                V3::ONE
-            } else {
-                let body = Body::Matte(color);
-                let (wo, clearcoat) = (-d, m.clearcoat);
-                Bsdf::new(&Look { n, wo, body, metal: color, metallic: m.metallic, roughness: look.roughness, ior: m.ior, clearcoat, min_alpha: 0.0 })
-                    .albedo
-            };
+            let albedo = if clear { V3::ONE } else { dressed.bsdf(m, &pt, -d, color, false, 0.0).albedo };
+            let n = dressed.n;
             return (albedo.min(V3::ONE), n, travelled);
         }
         (V3::ONE, V3::ZERO, 1e4)
@@ -533,6 +627,38 @@ impl World {
             light += self.follow(work, walk, pixel, limits, s).color;
         }
         light
+    }
+
+    /// What is seen of the shape of a [`crate::preview`], `None` beside it.
+    pub fn in_studio(&self, stacks: &mut Stacks, o: V3, d: V3, pixel: f32, studio: &Studio, k: u32) -> Option<V3> {
+        let h = self.accel.closest(stacks, o, d, f32::INFINITY)?;
+        let pt = self.accel.point(&h)?;
+        let m = self.mats.get((pt.mat & MATERIAL) as usize)?;
+        let side = |n: V3| if pt.ng.dot(d) < 0.0 { n } else { -n };
+        let (ng, ns) = (side(pt.ng), side(pt.ns));
+        let size = h.t * pixel;
+        let slant = size / ng.dot(d).abs().max(0.02);
+        let (look, n) = self.look(m, &pt, ns, size, slant, true);
+        let mut dressed = self.dress(m, &pt, &look, (ns, n), (size * slant).sqrt());
+        let toward = |n: V3| if -n.dot(d) < 0.02 { (n - d * (0.02 + n.dot(d))).unit_or(ng) } else { n };
+        (dressed.n, dressed.coat_n) = (toward(dressed.n), toward(dressed.coat_n));
+        let color = V3::from(dressed.surf.color);
+        let mut light = studio.shine(&dressed.bsdf(m, &pt, -d, color, false, 0.0), k);
+        let clear = m.transmission * (1.0 - dressed.surf.cover);
+        if clear > 0.0 {
+            let n = dressed.n.lerp(dressed.coat_n, dressed.surf.film).unit_or(ns);
+            let r = fresnel(-n.dot(d), m.ior);
+            // Through both sides of the shape, which turns what stands behind it upside down.
+            let through = (d * 2.0 + n * (0.9 * n.dot(d).abs()) - v3(0.0, 0.0, d.z)).unit_or(d);
+            let blurred = (m.roughness / CLEAR_ROUGHNESS).min(1.0);
+            let seen = studio.behind(through).lerp(V3::splat(0.55), blurred * blurred);
+            let mirrored = d - n * (2.0 * d.dot(n));
+            let glass = seen * m.tint(0) * m.tint(0) * (1.0 - r) + studio.light(mirrored) * r;
+            light = light.lerp(glass, clear);
+        }
+        // The same share of what glows as a picture by day shows.
+        light += m.emission * V3::from(dressed.surf.glow) * 0.25;
+        Some(light.lerp(studio.behind(d), 1.0 - m.opacity))
     }
 
     pub fn path(&self, work: &mut Work, o: V3, d: V3, pixel: f32, limits: Limits, s: &mut Sampler) -> Path {
@@ -612,7 +738,23 @@ impl World {
                 o = leave(pt.p, pt.ng, d);
                 continue;
             }
+            let front = pt.ng.dot(d) < 0.0;
+            let side = |n: V3| if front { n } else { -n };
+            let (ng, ns) = (side(pt.ng), side(pt.ns));
+            // How much of the surface one pixel covers; bounced light sees no fine relief.
+            let size = travelled * pixel * if bounces == 0 { 0.7 } else { 4.0 };
+            let slant = size / ng.dot(d).abs().max(0.02);
+            // Seen through matte light, only its average colour matters.
+            let (look, tilted) = if matte { (m.average, ns) } else { self.look(m, &pt, ns, size, slant, bounces == 0) };
+            let mut dressed = self.dress(m, &pt, &look, (ns, tilted), if matte { FAR } else { (size * slant).sqrt() });
             if !m.emission.is_black() {
+                // The picture on a lamp is for the eye: what it lights gets its mean.
+                let glow = if from.is_none() {
+                    let glow = V3::from(dressed.surf.glow);
+                    if m.sign { glow * Layers::eyed((m.emission * glow).into()) } else { glow }
+                } else {
+                    V3::ONE
+                };
                 let w = match from {
                     Some(f) => {
                         let known = (f.p, f.cell.map(|c| &c.lamps), &work.lamps);
@@ -621,23 +763,19 @@ impl World {
                     None if bent && matte => 0.0,
                     None => 1.0,
                 };
-                add(&mut light, through * m.emission * w, bounces > 1);
+                add(&mut light, through * m.emission * glow * w, bounces > 1);
             }
-            let front = pt.ng.dot(d) < 0.0;
-            let side = |n: V3| if front { n } else { -n };
-            let (ng, ns) = (side(pt.ng), side(pt.ns));
-            // How much of the surface one pixel covers; bounced light sees no fine relief.
-            let size = travelled * pixel * if bounces == 0 { 0.7 } else { 4.0 };
-            let slant = size / ng.dot(d).abs().max(0.02);
             let glass = pt.mat & SEE_THROUGH != 0 && m.transmission > 0.0 && (m.transmission >= 1.0 || s.one() < m.transmission);
+            // Dust and snow on glass are not glass.
+            let glass = glass && (dressed.surf.cover <= 0.0 || s.one() >= dressed.surf.cover);
             let thin = pt.mat & (PANE | SHEET) != 0;
-            // Seen through matte light, only its average colour matters.
-            let (look, mut n) = if matte { (m.average, ns) } else { self.look(m, &pt, ns, size, slant, bounces == 0) };
             // Never seen from behind.
-            let facing = -n.dot(d);
-            if facing < 0.02 {
-                n = (n - d * (0.02 - facing)).unit_or(ng);
-            }
+            let toward = |n: V3| {
+                let facing = -n.dot(d);
+                if facing < 0.02 { (n - d * (0.02 - facing)).unit_or(ng) } else { n }
+            };
+            (dressed.n, dressed.coat_n) = (toward(dressed.n), toward(dressed.coat_n));
+            let n = dressed.n;
             let clear = m.is_clear();
             let guide = |out: &mut Path, guided: &mut bool, albedo: V3| {
                 if !*guided {
@@ -661,6 +799,10 @@ impl World {
                     }
                     through *= m.tint(pt.mat);
                     o = leave(pt.p, pt.ng, d);
+                    if dressed.surf.film > 0.0 {
+                        // A drop on the glass is a lens.
+                        d = (d + (dressed.coat_n - ns) * 0.45).unit_or(d);
+                    }
                     continue;
                 }
                 if !guided {
@@ -708,24 +850,16 @@ impl World {
                 (from, camera) = (None, false);
             } else {
                 let frosted = glass && thin;
-                let color = V3::from(look.color);
+                let color = V3::from(dressed.surf.color);
                 let color = if m.natural && !matte { varied(m, &pt, slant, color) } else { color };
-                let b = Bsdf::new(&Look {
-                    n,
-                    wo: -d,
-                    body: if frosted { Body::Frosted(m.tint(pt.mat)) } else { Body::Matte(color) },
-                    metal: color,
-                    metallic: m.metallic,
-                    roughness: look.roughness,
-                    ior: m.ior,
-                    clearcoat: m.clearcoat,
-                    min_alpha: if matte { CALM_ALPHA } else { 0.0 },
-                });
+                let b = dressed.bsdf(m, &pt, -d, color, frosted, if matte { CALM_ALPHA } else { 0.0 });
+                // Light comes from the other side as well.
+                let both = frosted || m.thin > 0.0;
                 guide(&mut out, &mut guided, b.albedo);
                 // How light it is here is known already, or will be.
                 if matte
-                    && !frosted
-                    && (m.metallic < 0.5 || look.roughness > 0.2)
+                    && !both
+                    && (dressed.surf.metallic < 0.5 || dressed.surf.roughness > 0.2)
                     && (work.spots.is_some() || work.remember)
                     && Memory::may_end(pt.p, self.eye, dist)
                 {
@@ -745,8 +879,8 @@ impl World {
                     }
                 }
                 let faint = limits.level * FAINT;
-                let branches = if bounces == 0 && !frosted { self.branches } else { 1 };
-                let here = Place { bsdf: &b, p: pt.p, ng, n, frosted, bounced: bounces > 0, through, faint, parts: branches as f32 };
+                let branches = if bounces == 0 && !both { self.branches } else { 1 };
+                let here = Place { bsdf: &b, p: pt.p, ng, n, frosted: both, bounced: bounces > 0, through, faint, parts: branches as f32 };
                 let left = self.direct(work, &here, s, |c| add(&mut light, c, bounces > 0));
                 if bounces >= self.max_bounces {
                     break;
@@ -782,7 +916,7 @@ impl World {
                     }
                 }
                 let Some(w) = b.sample(s.one(), s.pair()) else { break };
-                if !frosted && w.wi.dot(ng) <= 0.0 {
+                if !both && w.wi.dot(ng) <= 0.0 {
                     break;
                 }
                 through *= w.weight;

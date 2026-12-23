@@ -2,6 +2,8 @@
 //! each triangle.
 
 use bidcad_geom::Vec3;
+use bidcad_scene::edges::{self, Corner};
+use bidcad_scene::layer::NO_EDGE;
 use bidcad_scene::{Scene, SceneMesh};
 
 use crate::material::Mat;
@@ -67,6 +69,7 @@ pub struct Object {
     pub glowing: Vec<(u32, [V3; 3])>,
     /// Its plates of glass: material and corners.
     pub glass: Vec<(u32, [V3; 3])>,
+    pub to_world: Option<Xf>,
 }
 
 #[derive(Default)]
@@ -77,6 +80,8 @@ pub struct Accel {
     /// For each triangle: normals and pattern coordinates of its corners, and its object.
     pub skins: Vec<Skin>,
     pub objects: Vec<Object>,
+    /// Signed distances of the corners of triangles to outer edges, metres.
+    pub edges: Vec<[Corner; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -84,7 +89,14 @@ pub struct Skin {
     pub normals: [V3; 3],
     pub uvs: [[f32; 2]; 3],
     pub object: u32,
+    /// Its place in [`Accel::edges`], [`NONE`] when nothing of it is worn.
+    pub edge: u32,
 }
+
+/// Of a list: nothing there.
+pub const NONE: u32 = u32::MAX;
+/// Most triangles that know how far they are from the edges of their object.
+const MAX_EDGED: usize = 800_000;
 
 /// Close enough for f32 to square distances without overflow.
 fn near(p: V3) -> bool {
@@ -96,6 +108,9 @@ impl Accel {
     pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3, most: usize) -> Option<Accel> {
         let mut of_mesh: Vec<Option<Vec<Tri>>> = scene.meshes.iter().map(|_| None).collect();
         let mut a = Accel::default();
+        let mut worn: Vec<Option<Vec<[Corner; 3]>>> = scene.meshes.iter().map(|_| None).collect();
+        let wears = |m: u32| mats.get(m as usize).or(mats.first()).is_some_and(|m| m.layers.need_edges());
+        let any_wears = mats.iter().any(|m| m.layers.need_edges());
         for n in &scene.nodes {
             let Some((to_world, to_local)) = placement(&n.transform, origin) else { continue };
             let (Some(mesh), Some(slot)) = (scene.meshes.get(n.mesh as usize), of_mesh.get_mut(n.mesh as usize)) else { continue };
@@ -109,7 +124,13 @@ impl Accel {
                 return None;
             }
             let mirrored = to_world.r[0].dot(to_world.r[1].cross(to_world.r[2])) < 0.0;
-            let mut object = Object::default();
+            let mut object = Object { to_world: Some(to_world), ..Object::default() };
+            let edges = match worn.get_mut(n.mesh as usize) {
+                Some(slot) if any_wears => slot.get_or_insert_with(|| edges::distances(mesh, wears)).as_slice(),
+                _ => &[],
+            };
+            // Of an object that is placed larger, by its size.
+            let larger = ((to_world.r[0].len2() + to_world.r[1].len2() + to_world.r[2].len2()) * (1.0 / 3.0)).sqrt();
             for t in tris.iter() {
                 let (e1, e2) = (to_world.dir(t.e1), to_world.dir(t.e2));
                 let area = e1.cross(e2).len2();
@@ -117,7 +138,13 @@ impl Accel {
                     continue;
                 }
                 let v0 = to_world.point(t.v0);
-                let skin = skin(mesh, t.id as usize, &to_local, a.objects.len() as u32);
+                let mut skin = skin(mesh, t.id as usize, &to_local, a.objects.len() as u32);
+                let own = edges.get(t.id as usize).filter(|e| **e != edges::NONE && a.edges.len() < MAX_EDGED);
+                if let Some(e) = own {
+                    skin.edge = a.edges.len() as u32;
+                    let [p, q, r] = e.map(|c| c.map(|d| if d == NO_EDGE { d } else { d * larger }));
+                    a.edges.push(if mirrored { [p, r, q] } else { [p, q, r] });
+                }
                 if t.mat & EMISSIVE != 0 {
                     object.glowing.push((t.mat & MATERIAL, [v0, v0 + e1, v0 + e2]));
                 }
@@ -158,7 +185,7 @@ impl Accel {
 }
 
 fn skin(mesh: &SceneMesh, id: usize, to_local: &Xf, object: u32) -> Skin {
-    let mut s = Skin { object, ..Skin::default() };
+    let mut s = Skin { object, edge: NONE, ..Skin::default() };
     for k in 0..3 {
         let Some(i) = mesh.indices.get(id * 3 + k).map(|i| *i as usize) else { continue };
         let n = mesh.normals.get(i).map_or(V3::ZERO, |n| V3::from(*n));

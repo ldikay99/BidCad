@@ -91,7 +91,7 @@ the examples are run by the tests of the program.
 | Field | Entries |
 |---|---|
 | `levels` | Storeys: `name`, `elevation`, `height`. Changing one moves what stands on it |
-| `materials` | New materials, or changes: `name`, `like` another, and what differs |
+| `materials` | New materials, or changes: `name`, `like` another, what differs, and `layers`: see [Living materials](#living-materials) |
 | `walls` | `points` and, in the wall, `doors`, `windows`, `openings` by `middle`, `offset` or a point `at` |
 | `rooms` | A point `at` inside the walls, or an `outline`; makes the floor and the ceiling |
 | `slabs`, `roofs` (or one `roof`), `stairs`, `railings` | |
@@ -375,11 +375,67 @@ These checks look at the shape of the model. **They do not replace the structura
 engineer.** Findings and questions are never part of the drawing: no plot, picture, DXF, DWG or 3D
 file has them.
 
+## Living materials
+
+A material keeps its base (colour, roughness, pattern) and can have up to six `layers` on it: what lies
+on the surface, wears it down or moves over it. A layer is data that one fixed program reads, so nothing
+is compiled and a changed number shows at once. What is left out comes from its kind, so
+`{"kind": "moss"}` is whole, and so is the text `"moss"`.
+
+```json
+{
+  "materials": [{
+    "name": "garden wall", "like": "brick",
+    "layers": [
+      { "kind": "stains", "amount": 0.4 },
+      { "kind": "moss", "amount": 0.6, "mask": { "by": "ground", "from": 1.2, "to": 0 } },
+      { "kind": "wet", "amount": 0.7, "speed": 0.8 }
+    ]
+  }]
+}
+```
+
+- The list goes from the bottom up: water after moss lies over the moss.
+- `amount` 0 to 1 is how much there is, `scale` the size of its features in metres, `seed` another
+  arrangement of the same, `height` its relief in metres. `color`, `roughness`, `metallic` and `blend`
+  (`mix`, `multiply`, `screen`, `add`) say what it does to what is below.
+- `mask` says where: `by` `height`, `slope`, `edge`, `noise` or `ground`, nothing at `from` and all of
+  it at `to`. Dust, snow, wear, streaks and puddles already know their places.
+- `space` `object` moves with the object; `world` runs on from one object to the next.
+- `speed` moves water, rain, neon and screens with the time of the view, of a video and of
+  `render3d {"time": 2.5}`. The same moment always gives the same picture.
+- `glow` and `screen` need a base that gives light (`emission`, `emissionStrength`). However bright it is, who
+  looks at it sees its colour and not a white spot, and what it lights gets all of its light.
+- `on: false` hides a layer and keeps its values.
+
+The pictures of `render3d` and of videos, on the processor and on the graphics card, and the interactive 3D
+view take the layers from the same rules, so moss grows in the same places in all of them. The 3D view keeps
+its speed by lighting them more simply: lamps do not shine in puddles, brushed metal bends its reflection
+instead of drawing it out, only the sun and the sky shine through leaves and curtains, drops do not bend what
+is behind a pane, glass has no worn edges, and the endless ground (`settings.groundMaterial`) shows without
+its layers: draw a floor or a site where they matter. All patterns fade to
+their mean before they are finer than a pixel, so nothing sparkles far away.
+
+`material.layer.kinds {}` lists every kind with its usual values and ranges, and `model3d.help
+{"topic": "materials"}` tells the same in words. Beside the document there are `material.layer.add`,
+`.set`, `.move` and `.remove`, where `layer` is a place from 0 or a kind, and `null` puts a value back
+to the usual one. `material.describe {"text": "old wet brick with moss", "name": "wall"}` makes the
+layers from words by fixed rules, and says which words it did not know.
+
+The base has five more properties: `sheen` (cloth), `anisotropy` (brushed metal, -1 to 1), `thin`
+(light through leaves, curtains and lamp shades), `coatRoughness` and `iridescence`. Looks to start
+from, as `like` or as they are: `asphalt.wet`, `asphalt.puddles`, `paving.wet`, `floor.oak.worn`,
+`marble.touched`, `steel.brushed`, `steel.rusty`, `paint.car.flakes`, `fabric.linen`, `fabric.velvet`,
+`curtain.sheer`, `glass.misted`, `glass.rain`, `neon.pink`, `neon.blue`, `screen.scrolling`,
+`brick.mossy`, `brick.old.wet`, `concrete.weathered`, `wood.painted.worn`, `snow`, `pool.water`,
+`earth.dry`, `pearl`.
+
 ## Pictures and drawings
 
 - `render3d {"view": "exterior"}` (or `interior`, `top`, `current`, or `"camera": "view"`) returns a PNG
   as base64 `data`, or writes it to `path`. `width`, `height` and `samples` come from the scene when they
-  are left out. Where the program cannot make pictures it says how to get one.
+  are left out; `time` is the moment in seconds for what moves. Where the program cannot make pictures it
+  says how to get one.
 - `model3d.views {}` draws a plan and four elevations beside the model, as ordinary lines on layers
   that start with `3D-View`. `{"line": [[x, y], [x, y]]}` cuts a section, `"level": "all"` draws every
   storey, and `{"sheet": "House", "scale": 50}` puts the drawings on a layout at 1:50. Drawing a view

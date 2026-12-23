@@ -376,6 +376,7 @@ dependencies = [
  "bidcad-geom",
  "bidcad-raytrace",
  "bidcad-scene",
+ "serde_json",
  "wasm-bindgen",
 ]
 

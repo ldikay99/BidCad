@@ -5,14 +5,16 @@
 
 use std::sync::Arc;
 
-use bidcad_doc::{Category3d, Handle, LightKind, Material3d, Pattern3d, Scene3d};
+use bidcad_doc::{
+    Blend3d, Category3d, Handle, LAYER_KINDS, Layer3d, LayerMask3d, LayerSpace3d, LightKind, MAX_LAYERS, MaskBy3d, Material3d, Pattern3d, Scene3d,
+};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 
 use crate::Error;
 
 const MAGIC: [u8; 4] = *b"BCRS";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 const CATEGORIES: [Category3d; 29] = [
     Category3d::Generic,
@@ -98,6 +100,40 @@ impl Writer {
     }
 }
 
+const BLENDS: [Blend3d; 4] = [Blend3d::Mix, Blend3d::Multiply, Blend3d::Screen, Blend3d::Add];
+
+/// A layer of a material. A number that is not said is not a number here either.
+fn layer(w: &mut Writer, l: &Layer3d) {
+    w.u8(l.kind as u8);
+    w.u8(u8::from(l.on) | u8::from(l.color.is_some()) << 1 | u8::from(l.space.is_some()) << 2 | u8::from(l.space == Some(LayerSpace3d::World)) << 3);
+    w.u8(l.blend.map_or(u8::MAX, |b| code(&BLENDS, &b)));
+    w.u8(l.mask.by as u8);
+    w.u32(l.seed);
+    w.f32s(&l.color.unwrap_or_default());
+    w.f32s(&[l.amount, l.scale, l.roughness, l.metallic, l.height, l.speed, l.mask.from, l.mask.to].map(|v| v.unwrap_or(f32::NAN)));
+}
+
+fn read_layer(r: &mut Reader) -> Result<Layer3d, Error> {
+    let (kind, flags, blend, by, seed, color) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u32()?, r.f32s()?);
+    let [amount, scale, roughness, metallic, height, speed, from, to] = r.f32s::<8>()?.map(|v| Some(v).filter(|v| !v.is_nan()));
+    let space = if flags & 8 != 0 { LayerSpace3d::World } else { LayerSpace3d::Object };
+    Ok(Layer3d {
+        kind: LAYER_KINDS.get(usize::from(kind)).map(|i| i.kind).unwrap_or_default(),
+        on: flags & 1 != 0,
+        amount,
+        scale,
+        seed,
+        color: (flags & 2 != 0).then_some(color),
+        roughness,
+        metallic,
+        height,
+        mask: LayerMask3d { by: MaskBy3d::ALL.get(usize::from(by)).map(|b| b.0).unwrap_or_default(), from, to },
+        blend: BLENDS.get(usize::from(blend)).copied(),
+        space: (flags & 4 != 0).then_some(space),
+        speed,
+    })
+}
+
 /// The scene in the form [`scene_from_bytes`] reads.
 pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
     let size: usize = s.meshes.iter().map(|m| m.positions.len() * 32 + m.indices.len() * 4 + 64).sum();
@@ -139,6 +175,11 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
         w.f32s(&[m.emission_strength, m.bump]);
         w.f32s(&m.pattern_size);
         w.u8(code(&PATTERNS, &m.pattern));
+        w.f32s(&[m.sheen, m.anisotropy, m.thin, m.coat_roughness, m.iridescence]);
+        w.count(m.layers.len().min(MAX_LAYERS));
+        for l in m.layers.iter().take(MAX_LAYERS) {
+            layer(&mut w, l);
+        }
     }
     w.count(s.lights.len());
     for l in &s.lights {
@@ -162,6 +203,7 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
     w.text(&t.ground_material);
     w.text(&t.camera);
     [t.width, t.height, t.samples].into_iter().for_each(|v| w.u32(v));
+    w.f64s(&[s.time]);
     if let Some((a, b)) = s.bounds {
         w.f64s(&[a.x, a.y, a.z, b.x, b.y, b.z]);
     }
@@ -265,7 +307,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
             transform: r.matrix()?,
         })
     })?;
-    let materials = r.list(81, |r| {
+    let materials = r.list(105, |r| {
         let name = r.text()?;
         let (color, color2) = (r.f32s()?, r.f32s()?);
         let [roughness, metallic, opacity, transmission, ior, clearcoat] = r.f32s()?;
@@ -273,6 +315,8 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         let [emission_strength, bump] = r.f32s()?;
         let pattern_size = r.f32s()?;
         let pattern = PATTERNS.get(r.u8()? as usize).copied().unwrap_or_default();
+        let [sheen, anisotropy, thin, coat_roughness, iridescence] = r.f32s()?;
+        let layers = r.list(52, read_layer)?;
         Ok(Material3d {
             name,
             color,
@@ -288,6 +332,12 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
             pattern,
             pattern_size,
             bump,
+            sheen,
+            anisotropy,
+            thin,
+            coat_roughness,
+            iridescence,
+            layers,
         })
     })?;
     let lights = r.list(193, |r| {
@@ -323,6 +373,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         from_plan: None,
         storeys: None,
     };
+    let [time] = r.f64s()?;
     let bounds = if flags & 4 != 0 {
         let [a, b, c, d, e, f] = r.f64s()?;
         Some((Vec3::new(a, b, c), Vec3::new(d, e, f)))
@@ -331,7 +382,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
     };
     let ground_openings = r.list(4, |r| r.list(16, |r| r.f64s().map(|[x, y]| Vec2::new(x, y))))?;
     if r.0.is_empty() {
-        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, ground_openings, tours: Vec::new(), problems: Vec::new() })
+        Ok(Scene { meshes, nodes, materials, lights, cameras, settings, bounds, ground_openings, tours: Vec::new(), problems: Vec::new(), time })
     } else {
         Err(Error::Bytes("extra data after the scene"))
     }

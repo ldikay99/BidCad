@@ -3,15 +3,17 @@ import { useId, useState } from "react";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { errorText } from "../dialogs/common/errors.ts";
+import { asArray, asObject, str } from "../dialogs/common/json.ts";
 import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { useEngineLoad } from "../dialogs/common/useEngineLoad.ts";
 import { useColorPickerLabels } from "../dialogs/pickers/colorLabels.ts";
 import { MATERIAL_DRAG } from "./drop.ts";
 import { MaterialSwatch } from "./MaterialSwatch.tsx";
 import { materialNames } from "./materialNames.ts";
+import { MaterialStudio } from "./materials/MaterialStudio.tsx";
 import { loadMaterials } from "./materialsData.ts";
 import { Panel3d } from "./PanelFrame3d.tsx";
-import { hexColor, kindOf, type Material, type MaterialKind, type Rgb } from "./swatch.ts";
+import { hexColor, isLiving, kindOf, type Material, type MaterialKind, type Rgb } from "./swatch.ts";
 
 const PATTERNS = [
   "none",
@@ -30,6 +32,7 @@ const PATTERNS = [
 ] as const;
 
 const KINDS: readonly MaterialKind[] = [
+  "living",
   "plain",
   "wood",
   "tiles",
@@ -55,6 +58,8 @@ export default function MaterialsPanel() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "used" | MaterialKind>("all");
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The chosen material is open with its layers. */
+  const [studio, setStudio] = useState(false);
   const [part, setPart] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -73,6 +78,7 @@ export default function MaterialsPanel() {
   }
   const { materials, used } = state.data;
   const kindNames: Record<MaterialKind, string> = {
+    living: t("Living surfaces"),
     plain: t("Paint and plain"),
     wood: t("Wood"),
     tiles: t("Tiles"),
@@ -115,6 +121,8 @@ export default function MaterialsPanel() {
       { handles: [...selection], material: m.name, ...(part.trim() === "" ? {} : { part: part.trim() }) },
       t("{name} applied.", { name: named(m.name) }),
     );
+  const taken = (name: string) =>
+    materials.some((m) => m.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
   const edit = (m: Material, fields: Record<string, unknown>) =>
     run("material.edit", { name: m.name, ...fields }, t("{name} changed.", { name: named(m.name) }));
   const duplicate = (m: Material) => {
@@ -126,7 +134,35 @@ export default function MaterialsPanel() {
       setChosen(name),
     );
   };
+  const describe = async (text: string) => {
+    setError(null);
+    try {
+      const made = await session.runCommand("material.describe", { text, name: text });
+      const unknown = asArray(asObject(made).unknown).map((w) => str(w));
+      setStatus(unknown.length === 0 ? null : t("Not understood: {words}", { words: unknown.join(", ") }));
+      setSearch("");
+      setFilter("all");
+      setChosen(text);
+      reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
   const color = (rgb: Rgb) => rgbColor(parseHex(hexColor(rgb)) ?? { r: 204, g: 204, b: 204 });
+
+  if (studio && current !== undefined)
+    return (
+      <Panel3d title={title} tall wide>
+        <MaterialStudio
+          key={current.name}
+          material={current}
+          looks={materials.filter((m) => isLiving(m) && m.name !== current.name)}
+          named={named}
+          onBack={() => setStudio(false)}
+          onChanged={reload}
+        />
+      </Panel3d>
+    );
 
   return (
     <Panel3d
@@ -146,6 +182,7 @@ export default function MaterialsPanel() {
             <Button variant="primary" disabled={selection.length === 0} onClick={() => void apply(current)}>
               {t("Apply to selection")}
             </Button>
+            <Button onClick={() => setStudio(true)}>{t("Layers and finish…")}</Button>
             <Field label={t("Only the part")} htmlFor={partId}>
               <Input
                 id={partId}
@@ -250,6 +287,11 @@ export default function MaterialsPanel() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {search.trim() === "" || taken(search) ? null : (
+          <Button className="min-w-0" onClick={() => void describe(search.trim())}>
+            <span className="truncate">{t("Make “{words}”", { words: search.trim() })}</span>
+          </Button>
+        )}
         <Select
           aria-label={t("Kind of material")}
           value={filter}

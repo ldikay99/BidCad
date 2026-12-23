@@ -29,7 +29,7 @@ struct Settings {
   limits: vec4f,
   sky_ground: vec4f, // w: 1 when the light is the same everywhere
   sky_side: vec4f, // x, y: towards the sun; z: usual radiance; w: light comes from below too
-  /// Height, material, openings, their place.
+  /// Height, material, openings; w: the moment shown, seconds.
   ground: vec4f,
   /// x, y: what the patterns of the ground are shifted by; z: windows in outer walls.
   shift: vec4f,
@@ -41,6 +41,8 @@ struct Settings {
   at_b: vec4u,
   /// Lamps, windows, suns, lamps without a surface.
   count: vec4u,
+  /// What layers fixed to the world count from; w: height of the ground.
+  place: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> S: Settings;
@@ -205,7 +207,8 @@ const LOOK_ROWS = 3u;
 const SKIP_EMISSIVE = 1u;
 const SOLID_BLOCKS = 2u;
 
-fn material_row(m: u32, row: u32) -> vec4f { return T[S.at_a.x + (m & MATERIAL) * 8u + row]; }
+const MATERIAL_ROWS = 10u;
+fn material_row(m: u32, row: u32) -> vec4f { return T[S.at_a.x + (m & MATERIAL) * MATERIAL_ROWS + row]; }
 
 fn fresnel(cos_: f32, eta: f32) -> f32 {
   let c = min(abs(cos_), 1.0);

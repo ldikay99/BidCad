@@ -19,6 +19,8 @@ bidcad-doc = { workspace = true }
 bidcad-geom = { workspace = true }
 bidcad-raytrace = { workspace = true }
 bidcad-scene = { workspace = true }
+# Materials come as the engine's commands give them.
+serde_json = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The same version as the engine's module and the installed `wasm-bindgen` CLI.

@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use bidcad_geom::Vec3;
+use bidcad_scene::edges::{self, Corner, KEPT};
+use bidcad_scene::layer::NO_EDGE;
 use bidcad_scene::{Scene, SceneMesh};
 
 use crate::Error;
@@ -82,6 +84,8 @@ struct Looks {
     normals: Vec<u32>,
     /// Their places in the pattern; none when all its materials are plain.
     uvs: Vec<[f32; 2]>,
+    /// How far each triangle is from the outer edges; none when nothing is worn there.
+    edges: Vec<[Corner; 3]>,
 }
 
 pub struct Instance {
@@ -118,6 +122,8 @@ pub struct Point {
     /// Material and flags.
     pub mat: u32,
     pub inst: u32,
+    /// Metres to the nearest outer edge, where a layer asks for it.
+    pub edge: f32,
 }
 
 /// What a shadow ray ignores.
@@ -246,6 +252,8 @@ impl Accel {
             w.u32s(&l.normals);
             w.count(l.uvs.len());
             l.uvs.iter().for_each(|v| w.f32s(v));
+            w.count(l.edges.len());
+            l.edges.iter().flatten().for_each(|v| w.f32s(v));
         }
         w.count(self.special.len());
         for s in &self.special {
@@ -281,7 +289,12 @@ impl Accel {
             let normals = r.list::<4, _>(n, |b| u32::from_le_bytes(*b))?;
             let n = r.count()?;
             let uvs = r.list::<8, _>(n, |b| words::<2, 8>(b).map(f32::from_bits))?;
-            a.looks.push(Looks { indices, normals, uvs });
+            let n = r.count()?;
+            let edges = r.list::<{ KEPT * 12 }, _>(n, |b| {
+                let w = words::<{ KEPT * 3 }, { KEPT * 12 }>(b).map(f32::from_bits);
+                std::array::from_fn(|c| std::array::from_fn(|e| w[c * KEPT + e]))
+            })?;
+            a.looks.push(Looks { indices, normals, uvs, edges });
         }
         let point = |w: &[f32]| v3(w[0], w[1], w[2]);
         for _ in 0..r.count()? {
@@ -403,7 +416,13 @@ impl Accel {
                 }
             }
         }
-        Some(Point { p, ng, ns, uv, tangents, mat: t.mat, inst: id })
+        let edge = mesh.edges.get(t.id as usize).map_or(NO_EDGE, |c| {
+            // Of an object that is placed larger, by its size.
+            let k = (inst.to_world.r[0].len2() + inst.to_world.r[1].len2() + inst.to_world.r[2].len2()) * (1.0 / 3.0);
+            let d = (0..KEPT).map(|e| (c[0][e] * w[0] + c[1][e] * w[1] + c[2][e] * w[2]).abs());
+            d.fold(NO_EDGE, f32::min) * k.sqrt()
+        });
+        Some(Point { p, ng, ns, uv, tangents, mat: t.mat, inst: id, edge })
     }
 }
 
@@ -458,11 +477,12 @@ impl Looks {
         // What no part covers, and unknown materials, count as the first material.
         let covered = mesh.parts.iter().map(|p| p.count as usize).sum::<usize>() >= mesh.indices.len();
         let mut used = mesh.parts.iter().map(|p| p.material as usize).chain((!covered).then_some(0));
-        let plain = used.all(|m| mats.get(m).or(mats.first()).is_none_or(|m| m.pattern.is_plain()));
+        let plain = used.all(|m| mats.get(m).or(mats.first()).is_none_or(|m| m.pattern.is_plain() && m.layers.is_empty() && m.anisotropy == 0.0));
         Looks {
             indices: mesh.indices.clone(),
             normals: mesh.normals.iter().map(|n| packed(V3::from(*n))).collect(),
             uvs: if plain { Vec::new() } else { mesh.uvs.clone() },
+            edges: edges::distances(mesh, |m| mats.get(m as usize).or(mats.first()).is_some_and(|m| m.layers.need_edges())),
         }
     }
 }
