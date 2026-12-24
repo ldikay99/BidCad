@@ -2,7 +2,7 @@
 
 use std::sync::Once;
 
-use bidcad_raytrace_gpu::{Kernel, Part, Session, View, shader};
+use bidcad_raytrace_gpu::{COMMON_ROOM, Kernel, Part, Session, View, room_of, shader};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -30,12 +30,13 @@ pub struct CardScene {
 
 #[wasm_bindgen]
 impl CardScene {
-    /// `scene` as the engine sends it.
+    /// `scene` as the engine sends it; `room`: bytes of a buffer that a kernel of this card may
+    /// see; what every card allows when nothing is said.
     #[wasm_bindgen(constructor)]
-    pub fn new(scene: &[u8]) -> Result<CardScene, JsError> {
+    pub fn new(scene: &[u8], room: Option<f64>) -> Result<CardScene, JsError> {
         static HOOK: Once = Once::new();
         HOOK.call_once(|| std::panic::set_hook(Box::new(|i| console_error(&i.to_string()))));
-        Ok(CardScene { inner: Session::new(scene).map_err(fail)? })
+        Ok(CardScene { inner: Session::for_room(scene, room.map_or(COMMON_ROOM, room_of)).map_err(fail)? })
     }
 
     /// Cells to look around in, the row of the table where they go, the rows of each, triangles.

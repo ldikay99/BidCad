@@ -12,7 +12,7 @@ declare module "#wasm-trace" {
     free(): void;
   }
   export class CardScene {
-    constructor(scene: Uint8Array);
+    constructor(scene: Uint8Array, room: number);
     counts(): Uint32Array;
     living(): boolean;
     takeBuffer(which: number): Uint8Array;

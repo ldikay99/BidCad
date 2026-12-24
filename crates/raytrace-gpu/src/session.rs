@@ -7,7 +7,7 @@ use bidcad_scene::{Scene, SceneCamera};
 
 use crate::grade::{Grading, grade};
 use crate::math::v3;
-use crate::pack::{CELL_ROWS, Limits, Pack, Part, SETTINGS};
+use crate::pack::{CELL_ROWS, COMMON_ROOM, Limits, Pack, Part, SETTINGS, most_triangles};
 use crate::view::Lens;
 
 /// Most pixels along one side of a picture.
@@ -31,9 +31,15 @@ pub struct Session {
 }
 
 impl Session {
+    /// For any card.
     pub fn new(scene: &[u8]) -> Result<Session, Error> {
+        Session::for_room(scene, COMMON_ROOM)
+    }
+
+    /// For a card whose kernels may see `room` bytes of a buffer.
+    pub fn for_room(scene: &[u8], room: u64) -> Result<Session, Error> {
         let scene = scene_from_bytes(scene)?;
-        let pack = Pack::new(&scene, &Options::from_scene(&scene))?;
+        let pack = Pack::new(&scene, &Options::from_scene(&scene), most_triangles(room))?;
         Ok(Session { scene, pack })
     }
 
@@ -49,13 +55,18 @@ impl Session {
 
     /// The bytes of a buffer, which is forgotten here: 0 table, 1 nodes, 2 triangles, 3 skins.
     pub fn take_buffer(&mut self, which: u32) -> Vec<u8> {
-        let words = |w: &mut dyn Iterator<Item = u32>| w.flat_map(u32::to_le_bytes).collect();
+        // Of a large scene this is hundreds of megabytes: they are reserved once.
+        fn bytes<const N: usize>(rows: Vec<[u32; N]>) -> Vec<u8> {
+            let mut out = Vec::with_capacity(rows.len() * N * 4);
+            rows.iter().flatten().for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+            out
+        }
         let p = &mut self.pack;
         match which {
-            0 => words(&mut std::mem::take(&mut p.table).into_iter().flatten().map(f32::to_bits)),
-            1 => words(&mut std::mem::take(&mut p.nodes).into_iter().flatten()),
-            2 => words(&mut std::mem::take(&mut p.tris).into_iter().flatten()),
-            3 => words(&mut std::mem::take(&mut p.skins).into_iter().flatten()),
+            0 => bytes(std::mem::take(&mut p.table).into_iter().map(|r| r.map(f32::to_bits)).collect()),
+            1 => bytes(std::mem::take(&mut p.nodes)),
+            2 => bytes(std::mem::take(&mut p.tris)),
+            3 => bytes(std::mem::take(&mut p.skins)),
             _ => Vec::new(),
         }
     }

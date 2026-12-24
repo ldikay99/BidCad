@@ -9,9 +9,18 @@ import { Studio } from "../src/card/studio.ts";
 import { CardTracer } from "../src/card/tracer.ts";
 import { Work } from "../src/card/work.ts";
 
+/** The room that the scene was told of. */
+const scene = vi.hoisted(() => ({ room: 0 }));
+/** Bytes on the card: what there is, and the buffers that are there. */
+const memory = vi.hoisted(() => ({ all: 2 ** 40, had: new Map<object, number>() }));
+
 vi.mock("#wasm-trace", () => {
   class CardScene {
     counts = () => new Uint32Array(3);
+    constructor(_: Uint8Array, room: number) {
+      scene.room = room;
+    }
+    free() {}
     living = () => false;
     retake = () => true;
     takeBuffer = () => new Uint8Array(16);
@@ -34,7 +43,16 @@ vi.mock("../src/card/device.ts", async (original) => ({
       limits: { maxBufferSize: 2 ** 28, maxTextureDimension2D: 8192 },
       addEventListener: () => undefined,
       createTexture: () => ({ destroy: () => undefined }),
-      createBuffer: () => ({ destroy: () => undefined }),
+      createBuffer: (b: { size: number }) => {
+        const made = { destroy: () => memory.had.delete(made) };
+        memory.had.set(made, b.size);
+        return made;
+      },
+      pushErrorScope: () => undefined,
+      popErrorScope: async () => {
+        const used = [...memory.had.values()].reduce((sum, b) => sum + b, 0);
+        return used > memory.all ? { message: "out of memory" } : null;
+      },
       createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}),
       createShaderModule: () => ({}),
@@ -104,6 +122,20 @@ async function open(): Promise<CardStage> {
   });
   return CardStage.open(new ArrayBuffer(8), { createWorker: () => worker as unknown as Worker });
 }
+
+it("opens a scene for what this card lets a kernel see, and says so when it has no room", async () => {
+  vi.mocked(Work.prototype.fits).mockRestore();
+  try {
+    (await open()).close();
+    expect(scene.room).toBe(2 ** 27);
+    memory.all = 2 ** 20;
+    memory.had.clear();
+    await expect(open()).rejects.toThrow("the scene does not fit on the graphics card");
+    await expect(open()).rejects.toBeInstanceOf(CardUnavailable);
+  } finally {
+    memory.all = 2 ** 40;
+  }
+});
 
 it("gives a frame that cannot use the ones before it the samples it needs on its own", async () => {
   const stage = await open();

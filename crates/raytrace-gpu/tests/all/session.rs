@@ -3,7 +3,7 @@
 use bidcad_doc::{LightKind, Material3d, Pattern3d};
 use bidcad_geom::Mat4;
 use bidcad_raytrace::{exterior_camera, scene_to_bytes};
-use bidcad_raytrace_gpu::{Error, MAX_SIDE, Part, SETTINGS, Session, View};
+use bidcad_raytrace_gpu::{COMMON_ROOM, Error, MAX_SIDE, MAX_TRIANGLES, Part, SETTINGS, Session, View, most_triangles, room_of};
 use bidcad_scene::Scene;
 
 use crate::util::*;
@@ -38,6 +38,22 @@ fn a_scene_becomes_buffers() {
     assert_eq!(s.take_buffer(2).len(), 0);
     assert_eq!(s.take_buffer(9).len(), 0);
     assert_eq!(s.cameras().len(), 1);
+}
+
+#[test]
+fn a_scene_is_as_large_as_the_card_has_room_for() {
+    let bytes = scene_to_bytes(&furnished());
+    let mut s = Session::for_room(&bytes, 24 * 48).unwrap();
+    // No buffer is larger than was allowed.
+    assert!((1..4).all(|i| s.take_buffer(i).len() <= 24 * 48));
+    let e = Session::for_room(&bytes, 24 * 48 - 1).err().unwrap();
+    assert_eq!(e.to_string(), "the scene has more than 23 triangles, too many for the graphics card");
+    assert!(Session::for_room(&bytes, 0).is_err());
+    assert!((2_700_000..2_800_000).contains(&most_triangles(COMMON_ROOM)));
+    assert_eq!(most_triangles(u64::MAX), MAX_TRIANGLES);
+    // An older page says nothing, which arrives as no number.
+    assert!([f64::NAN, f64::INFINITY, 0.0, -5.0].iter().all(|x| room_of(*x) == COMMON_ROOM));
+    assert_eq!(room_of(2_147_483_644.0), 2_147_483_644);
 }
 
 /// The card is given a mesh that its place mirrors and stretches as the same object made so: the sides of

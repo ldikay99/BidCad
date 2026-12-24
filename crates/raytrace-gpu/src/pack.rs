@@ -15,9 +15,24 @@ use crate::tree::Node;
 use crate::view::Lens;
 use crate::windows::{self, Pane};
 
-/// Most triangles, every copy counted: with them each buffer stays within the 128 MB that every
-/// card lets a kernel see.
-pub const MAX_TRIANGLES: usize = 2_700_000;
+/// Bytes of a buffer that every card lets a kernel see.
+pub const COMMON_ROOM: u64 = 1 << 27;
+/// Bytes of a triangle in each of its two buffers; those of the nodes are never more.
+const TRIANGLE: u64 = size_of::<[u32; 12]>() as u64;
+/// Most triangles on any card, every copy counted: some 600 MB with their nodes. A card with 2 GB
+/// keeps room for its pictures and for what else is on the screen; it does not tell when it is full.
+pub const MAX_TRIANGLES: usize = 5_000_000;
+
+/// The room a page tells of; what is no size counts as what every card has.
+pub fn room_of(told: f64) -> u64 {
+    if told.is_finite() && told >= 1.0 { told as u64 } else { COMMON_ROOM }
+}
+
+/// Most triangles, every copy counted, when a kernel may see `room` bytes of a buffer.
+pub fn most_triangles(room: u64) -> usize {
+    usize::try_from(room / TRIANGLE).unwrap_or(usize::MAX).min(MAX_TRIANGLES)
+}
+
 /// Rows of the sky's table and directions in each.
 const SKY: (usize, usize) = (48, 32);
 /// Radiance of the sky from which on it is day.
@@ -36,8 +51,8 @@ pub const SETTINGS: usize = 23 * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("the scene has more than {MAX_TRIANGLES} triangles, too many for the graphics card")]
-    TooLarge,
+    #[error("the scene has more than {0} triangles, too many for the graphics card")]
+    TooLarge(usize),
     #[error("the camera has no usable position")]
     Camera,
 }
@@ -184,8 +199,8 @@ impl Table {
 
 impl Pack {
     /// Only [`Options::environment`], [`Options::lamps`] and the seed-independent parts of the
-    /// options matter here.
-    pub fn new(scene: &Scene, o: &Options) -> Result<Pack, Error> {
+    /// options matter here. `most`: triangles the card has room for.
+    pub fn new(scene: &Scene, o: &Options, most: usize) -> Result<Pack, Error> {
         let origin = match scene.bounds {
             Some((a, b)) if reachable(a) && reachable(b) => (a + b) * 0.5,
             _ => Vec3::ZERO,
@@ -211,7 +226,7 @@ impl Pack {
         let mut mats: Vec<Mat> = sources.iter().map(|m| Mat::new(m, 0.0)).collect();
         let built = mats.len() - 1;
         mats.iter_mut().take(built).for_each(|m| m.emission = m.emission * dim);
-        let accel = Accel::build(scene, &mats[..built], origin, MAX_TRIANGLES).ok_or(Error::TooLarge)?;
+        let accel = Accel::build(scene, &mats[..built], origin, most).ok_or(Error::TooLarge(most))?;
         let has_ground = s.ground && s.ground_level.is_finite();
         let lights = lights::lights(scene, &accel, &mats[..built], origin, sun, dim);
         // At night there is nothing to look for in the windows.

@@ -9,6 +9,8 @@ export const PIECE_MS = 18;
 /** Pieces given to the card before the first is done, so that it never idles. */
 export const WAITING = 4;
 export const COUNTERS_BYTES = 12 * 4;
+/** Most bytes on their way to the card at once. */
+const WRITE_BYTES = 1 << 25;
 
 export type Access = "uniform" | "read-only-storage" | "storage";
 /** A file of kernels: its name, its kernels, and what they see in the order of the bindings. */
@@ -96,7 +98,10 @@ export class Work {
   }
 
   write(name: string, data: Uint32Array | Uint8Array | Float32Array): void {
-    this.card.device.queue.writeBuffer(this.named(name), 0, data as Uint8Array<ArrayBuffer>);
+    const bytes = new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
+    // In parts: each is held a second time on its way.
+    for (let at = 0; at < bytes.length; at += WRITE_BYTES)
+      this.card.device.queue.writeBuffer(this.named(name), at, bytes.subarray(at, at + WRITE_BYTES));
   }
 
   /** Compile kernels. `picture` adds a texture that they draw into; `living`: for materials with layers. */

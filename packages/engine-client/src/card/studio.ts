@@ -69,7 +69,7 @@ export interface PictureWatch {
 /** The wasm module, as far as it is needed here. */
 export interface TraceModule extends FinishModule {
   kernelSource(which: number, living: boolean): string;
-  CardScene: new (scene: Uint8Array) => Scene;
+  CardScene: new (scene: Uint8Array, room: number) => Scene;
   CardView: {
     // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
     new (scene: any, camera: number, width: number, height: number, fixed: boolean): StudioView;
@@ -171,7 +171,7 @@ export class Studio {
       const kernels = Promise.all([CardTracer.compile(work, living), Developer.compile(work)]);
       kernels.catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve));
-      const scene = new module.CardScene(bytes);
+      const scene = new module.CardScene(bytes, Math.min(on.maxBinding, on.device.limits.maxBufferSize));
       await kernels;
       Studio.#living = scene.living();
       if (Studio.#living !== living) await CardTracer.compileShade(work, Studio.#living);
