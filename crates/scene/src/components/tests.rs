@@ -831,7 +831,8 @@ fn closed_curtains_meet_from_the_rod_to_the_floor() {
         let [_, _, z] = span(cloth.iter().copied());
         for t in [0.0, 1.0] {
             let height = z[0] + (z[1] - z[0]) * t;
-            let near = |side: f64| cloth.iter().filter(|p| (p.z - height).abs() < 0.03 && p.x * side > 0.0).map(|p| p.x.abs()).fold(f64::MAX, f64::min);
+            let near =
+                |side: f64| cloth.iter().filter(|p| (p.z - height).abs() < 0.03 && p.x * side > 0.0).map(|p| p.x.abs()).fold(f64::MAX, f64::min);
             let (left, right) = (near(-1.0), near(1.0));
             assert!(left + right < 0.012 && left.min(right) > 0.0, "{list:?} at {height}: {left} and {right} from the middle");
         }
