@@ -127,7 +127,11 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
             "absolute flex w-56 flex-col gap-1.5 rounded-bc border border-field-border bg-chrome-alt/95 px-2.5 py-1.5 text-xs text-text-dim",
             // Where the arrows for walking are not, nor the tools on their rows.
             walking ? "top-44 right-2" : "left-2",
-            walking ? "" : box === undefined ? "bottom-24 sm:bottom-14" : "bottom-24",
+            walking
+              ? ""
+              : box === undefined
+                ? "bottom-48 sm:bottom-14 sm:pointer-coarse:bottom-20"
+                : "bottom-24",
           )}
         >
           <span className="flex justify-between gap-2">

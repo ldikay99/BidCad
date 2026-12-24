@@ -1,3 +1,4 @@
+import { cx } from "@bidcad/ui-kit";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
@@ -10,7 +11,7 @@ const REST = 0.12;
 /** The first pointer of this device is a finger. */
 export const touches = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
-function Stick({ which, label }: { which: "walk" | "look"; label: string }) {
+function Stick({ which, label, small }: { which: "walk" | "look"; label: string; small: boolean }) {
   const session = useEngineSession();
   const knob = useRef<HTMLSpanElement>(null);
   const [steer] = useState(() => steerer(session, which));
@@ -42,7 +43,10 @@ function Stick({ which, label }: { which: "walk" | "look"; label: string }) {
       role="img"
       aria-label={label}
       data-stick={which}
-      className="pointer-events-auto flex size-24 touch-none items-center justify-center rounded-full border border-panel-border bg-chrome-alt/70 select-none"
+      className={cx(
+        "pointer-events-auto flex touch-none items-center justify-center rounded-full border border-panel-border bg-chrome-alt/70 select-none",
+        small ? "size-20" : "size-24",
+      )}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         const box = e.currentTarget.getBoundingClientRect();
@@ -60,14 +64,14 @@ function Stick({ which, label }: { which: "walk" | "look"; label: string }) {
   );
 }
 
-/** On a touch screen: one stick to walk and one to look around, in the lower corners. */
-export function WalkSticks() {
+/** On a touch screen: one stick to walk and one to look around, in the lower corners; `small` in a low view. */
+export function WalkSticks({ small }: { small: boolean }) {
   const { t } = useI18n();
   if (!touches()) return null;
   return (
     <div className="pointer-events-none flex w-full justify-between px-1">
-      <Stick which="walk" label={t("Stick to walk")} />
-      <Stick which="look" label={t("Stick to look around")} />
+      <Stick which="walk" label={t("Stick to walk")} small={small} />
+      <Stick which="look" label={t("Stick to look around")} small={small} />
     </div>
   );
 }

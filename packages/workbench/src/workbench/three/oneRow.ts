@@ -39,12 +39,18 @@ export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean): Read
       setOver("");
       return;
     }
+    // What stands in the row beside the bar, as the button that puts it away does in a low view.
+    const beside = [...(el.parentElement?.children ?? [])].filter((x) => x !== el) as HTMLElement[];
     const measure = () => {
       const tools = [...el.querySelectorAll<HTMLElement>(":scope > [data-tool]")];
       const [outer, inner] = [getComputedStyle(around), getComputedStyle(el)];
       const px = (v: string) => Number.parseFloat(v) || 0;
       const edges = el.offsetWidth - el.clientWidth + px(inner.paddingLeft) + px(inner.paddingRight);
-      const room = around.clientWidth - px(outer.paddingLeft) - px(outer.paddingRight) - edges;
+      const row = px(getComputedStyle(el.parentElement ?? el).columnGap);
+      const taken = beside
+        .filter((x) => getComputedStyle(x).position !== "absolute")
+        .reduce((sum, x) => sum + x.offsetWidth + row, 0);
+      const room = around.clientWidth - px(outer.paddingLeft) - px(outer.paddingRight) - edges - taken;
       const gap = px(inner.columnGap);
       const fit = inOneRow(
         tools.map((x) => ({
@@ -60,6 +66,7 @@ export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean): Read
     measure();
     const sizes = new ResizeObserver(measure);
     sizes.observe(around);
+    for (const x of beside) sizes.observe(x);
     for (const x of el.querySelectorAll(":scope > [data-tool]")) sizes.observe(x);
     const uses = new MutationObserver(measure);
     uses.observe(el, { subtree: true, attributeFilter: ["aria-pressed", "aria-expanded"] });

@@ -6,8 +6,8 @@ import { SEGMENT } from "./ViewSwitch.tsx";
 
 /**
  * The two ways to be in the 3D view, always in sight beside the switch of the views: looking from outside
- * with the camera, or walking inside like a person. Hidden where there is nothing to walk in, and on a
- * phone, where the navigation buttons have it.
+ * with the camera, or walking inside like a person. Hidden where there is nothing to walk in; in a narrow view
+ * they are pictures only.
  */
 export function MoveSwitch() {
   const { t } = useI18n();
@@ -19,6 +19,7 @@ export function MoveSwitch() {
     <button
       type="button"
       aria-pressed={on}
+      aria-label={text}
       title={title}
       className={cx(...SEGMENT)}
       onClick={() => {
@@ -26,13 +27,15 @@ export function MoveSwitch() {
       }}
     >
       <Icon name={icon} size={16} />
-      {text}
+      <span aria-hidden="true" className="hidden @min-[42rem]:inline">
+        {text}
+      </span>
     </button>
   );
   return (
     <fieldset
       aria-label={t("How to move in 3D")}
-      className="m-0 hidden overflow-hidden rounded-bc border border-field-border bg-chrome-alt p-0 md:flex"
+      className="m-0 flex shrink-0 overflow-hidden rounded-bc border border-field-border bg-chrome-alt p-0"
     >
       {segment("orbit", t("Camera"), t("Look at the model from outside"), !walking, false)}
       {segment("walk", t("Walk inside"), t("Stand in a room and walk"), walking, true)}

@@ -6,32 +6,39 @@ import { useI18n } from "../../i18n/index.ts";
 import { useUi } from "../../state/ui.ts";
 import { keepMovement } from "./movePrefs.ts";
 import { NavControls } from "./NavControls.tsx";
-import { NavHints } from "./NavHints.tsx";
+import { NavHints, useNavHints } from "./NavHints.tsx";
 import { Overlay3dPart } from "./Overlay3dPart.tsx";
+import { cornerOf, EDGE, UNDER_SWITCH } from "./overlayRoom.ts";
 import { ASIDE_NARROW, ASIDE_WIDE } from "./panelWidths.ts";
 import { in3d, showSplit, useFocusBack, useHalfBox } from "./split.ts";
-import { useRoom } from "./timeline/useRoom.ts";
 import { WayHint } from "./timeline/WayHint.tsx";
+import { useSize } from "./useSize.ts";
 import { ViewCube } from "./ViewCube.tsx";
 import { ViewToolbar } from "./ViewToolbar.tsx";
 import { captureViewKeys } from "./viewKeys.ts";
+import { touches } from "./WalkSticks.tsx";
 
 const walkParts = () => import("./WalkOverlay.tsx");
 const WalkOverlay = lazy(walkParts);
+const WalkCard = lazy(() => walkParts().then((m) => ({ default: m.WalkCard })));
 const WalkFoot = lazy(() => walkParts().then((m) => ({ default: m.WalkFoot })));
 
 const ModeStatus = lazy(() => import("./ModeStatus.tsx"));
 
-/** In a narrower half the first-time card does not fit beside the switch of the views. */
-const NARROW = 480;
-/** Lower halves than this have room for the small controls only. */
+/** In a narrower view the first-time card and the walking bar do not fit beside the switches above. */
+const NARROW = 600;
+/** From this width on the card on moving fits beside them; below them only where the view is `TALL`. */
+const WIDE = 740;
+const TALL = 330;
+/** The switches above have names from this width on, and how wide they are then and before (see `MoveSwitch`). */
+const NAMED = 672;
+const SWITCHES = { pictures: 256, named: 432 } as const;
+/** In a lower view the tools take one row. */
 const LOW = 560;
-/** Lower than this not under the view cube: at the other edge. */
-const LOWER = 420;
-/** And lower than this nowhere: the wheel, drags, fingers and the toolbar do the same. */
-const FLAT = 300;
-/** What the switch of the views above takes of it. */
-const SWITCH = 40;
+/** A lower view has no room for the tools while a card is read, or while two sticks are in its corners. */
+const FLAT = 290;
+/** From this width on the card on walking stands beside the walking bar. */
+const BESIDE = 640;
 
 /**
  * Everything the 3D view draws over the canvas: the view cube with the ways to move, the toolbar, walking,
@@ -67,10 +74,27 @@ export default function View3dOverlay() {
   useEffect(() => keepMovement(session), [session]);
   const root = useRef<HTMLDivElement>(null);
   useFocusBack(root);
-  const room = useRoom(root);
-  const height = typeof box?.height === "number" ? box.height : room;
+  const size = useSize(root);
+  const height = size?.height ?? Number.POSITIVE_INFINITY;
+  const width = size?.width ?? Number.POSITIVE_INFINITY;
+  const finger = touches();
+  const hints = useNavHints();
+  const card = hints.shown && !walking && !only;
+  // What stands at the lower edge, and of it what is there also when the card on walking is read.
+  const foot = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const footHeight = useSize(foot)?.height ?? 0;
+  const toolsHeight = useSize(tools)?.height ?? 0;
+  const tight = height < FLAT && (card || (walking && finger));
   // The switch of the views is above, unless this is the lower half.
   const under = box === undefined || box.top === 0;
+  const top = under ? UNDER_SWITCH : EDGE;
+  const cubeOpen = useUi((s) => s.regions.viewCube);
+  const corner = cornerOf(height - top - footHeight - 2 * EDGE, { finger, cubeOpen });
+  // Where the card on moving would reach over them it comes first, then they.
+  const moves = walking || !drawn || (card && (width < NARROW || corner.beside)) ? null : corner.moves;
+  const beneath = under && width < NARROW;
+  const below = beneath || (under && width < WIDE && height > TALL);
   // Ready before "Go inside" is pressed: its keys must answer from the first step.
   useEffect(() => void walkParts().catch(() => undefined), []);
   return (
@@ -85,24 +109,26 @@ export default function View3dOverlay() {
         className={cx(
           "absolute flex gap-1",
           under ? "top-14" : "top-2",
-          height < LOWER
+          // At the other edge they leave the middle to the model.
+          corner.beside
             ? "inset-x-2 flex-row-reverse items-start justify-between"
             : "right-2 flex-col items-end",
         )}
       >
         {only ? null : (
           <>
-            <Overlay3dPart
-              region="viewCube"
-              tab={t("View cube")}
-              icon="cube"
-              openName={t("Open the view cube")}
-              closeName={t("Hide the view cube")}
-            >
-              {/* In a half with hardly any room the toolbar below wraps to three rows. */}
-              <ViewCube small={height < FLAT} />
-            </Overlay3dPart>
-            {walking || height < (under ? FLAT + SWITCH : FLAT) || !drawn ? null : (
+            {corner.cube === null ? null : (
+              <Overlay3dPart
+                region="viewCube"
+                tab={t("View cube")}
+                icon="cube"
+                openName={t("Open the view cube")}
+                closeName={t("Hide the view cube")}
+              >
+                <ViewCube small={corner.cube === "small"} />
+              </Overlay3dPart>
+            )}
+            {moves === null ? null : (
               <Overlay3dPart
                 region="navigation"
                 tab={t("Navigation")}
@@ -111,16 +137,29 @@ export default function View3dOverlay() {
                 closeName={t("Hide the navigation buttons")}
                 closeAt="before"
               >
-                <NavControls compact={height < LOW} />
+                <NavControls size={moves} />
               </Overlay3dPart>
             )}
           </>
         )}
       </div>
-      {walking || only ? null : <NavHints under={under && Number(box?.width) < NARROW} />}
+      {card ? (
+        <NavHints
+          under={below}
+          most={below || !under ? undefined : width - (width < NAMED ? SWITCHES.pictures : SWITCHES.named)}
+          asked={hints.asked}
+          onClose={hints.close}
+        />
+      ) : null}
       {walking ? (
         <Suspense fallback={null}>
-          <WalkOverlay />
+          <WalkOverlay
+            under={beneath}
+            // Between the sticks, where they leave it no height.
+            inside={tight}
+            most={height - (beneath ? UNDER_SWITCH : EDGE) - (tight ? 0 : toolsHeight) - 2 * EDGE}
+            wide={width >= BESIDE && !tight}
+          />
         </Suspense>
       ) : null}
       {empty && !only ? (
@@ -137,11 +176,17 @@ export default function View3dOverlay() {
       ) : null}
       {/* On a wide window the tools move aside of an open palette. */}
       <div
+        ref={foot}
         className={cx(
           "absolute inset-x-0 bottom-2 @container flex flex-col items-center gap-1 px-2",
           aside && !only && box === undefined && (wide ? ASIDE_WIDE : ASIDE_NARROW),
         )}
       >
+        {walking ? (
+          <Suspense fallback={null}>
+            <WalkCard wide={width >= BESIDE && !tight} />
+          </Suspense>
+        ) : null}
         {approximate && !only ? (
           <p
             role="status"
@@ -158,24 +203,27 @@ export default function View3dOverlay() {
             </Suspense>
           </div>
         ) : null}
-        {walking ? (
-          <Suspense fallback={null}>
-            <WalkFoot />
-          </Suspense>
-        ) : null}
-        {only ? null : <WayHint />}
-        {only ? null : (
-          <Overlay3dPart
-            region="view3dToolbar"
-            tab={t("3D view tools")}
-            icon="cube"
-            openName={t("Open the 3D view tools")}
-            closeName={t("Hide the 3D view tools")}
-            closeAt="above"
-          >
-            <ViewToolbar low={height < LOWER} />
-          </Overlay3dPart>
-        )}
+        <div ref={tools} className="flex w-full flex-col items-center gap-1">
+          {walking ? (
+            <Suspense fallback={null}>
+              <WalkFoot tight={tight} />
+            </Suspense>
+          ) : null}
+          {only ? null : <WayHint />}
+          {only || tight ? null : (
+            <Overlay3dPart
+              region="view3dToolbar"
+              tab={t("3D view tools")}
+              icon="cube"
+              openName={t("Open the 3D view tools")}
+              closeName={t("Hide the 3D view tools")}
+              // Above them are the switches when there is hardly any height.
+              closeAt={height < FLAT ? "before" : "above"}
+            >
+              <ViewToolbar low={height < LOW} flat={height < FLAT} />
+            </Overlay3dPart>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
 import { view3dRequest } from "./actions.ts";
 import { HoldButton } from "./HoldButton.tsx";
 import { OwnMovementSettings } from "./MovementSettings.tsx";
+import type { MoveSize } from "./overlayRoom.ts";
 
 const CELL =
   "inline-flex items-center justify-center rounded-bc border border-field-border bg-chrome-alt text-text cursor-default select-none hover:bg-control-hover disabled:opacity-40 disabled:pointer-events-none";
@@ -15,11 +16,11 @@ const CELL =
 /**
  * How large the controls are. They start large, with names and arrows; once the person has closed the card
  * that explains them they are small, until asked for otherwise. Remembered with the other onboarding.
- * Where there is no room for the large ones (`compact`) they are small whatever was chosen.
+ * Where there is no room for the large ones they are small whatever was chosen, and in a low view (`flat`) wide.
  */
-export function NavControls({ compact = false }: { compact?: boolean }) {
+export function NavControls({ size = "large" }: { size?: MoveSize }) {
   const onboarding = useOnboardingOptional();
-  if (compact) return <Controls small onSmall={null} />;
+  if (size !== "large") return <Controls small flat={size === "flat"} onSmall={null} />;
   return onboarding === null ? <Forgetful /> : <Remembered store={onboarding.store} />;
 }
 
@@ -37,7 +38,15 @@ function Forgetful() {
  * Moving in the 3D view with nothing but clicks or a finger: what dragging does (turn, slide, zoom or
  * select), arrows held to go on, closer and farther, everything, the selection, and going inside.
  */
-function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolean) => void) | null }) {
+function Controls({
+  small,
+  flat = false,
+  onSmall,
+}: {
+  small: boolean;
+  flat?: boolean;
+  onSmall: ((small: boolean) => void) | null;
+}) {
   const { t } = useI18n();
   const session = useEngineSession();
   const tool = useEngineState((s) => s.view3d?.tool ?? "turn");
@@ -55,7 +64,7 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
   const arrow = (code: string) => ({ key: code, code });
   if (empty) return null;
 
-  const cell = small ? "h-9 sm:h-7" : "h-8";
+  const cell = small ? "h-9 sm:h-7 pointer-coarse:h-9" : "h-8";
   const action = (icon: IconName, label: string, run: () => void, disabled = false): ReactNode => (
     <button
       type="button"
@@ -126,7 +135,12 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
     return (
       <fieldset
         aria-label={t("Move the view")}
-        className="pointer-events-auto m-0 grid w-20 grid-cols-2 gap-0.5 rounded-bc border border-panel-border bg-chrome-alt/90 p-0.5 shadow-lg sm:w-16"
+        className={cx(
+          "pointer-events-auto m-0 grid gap-0.5 rounded-bc border border-panel-border bg-chrome-alt/90 p-0.5 shadow-lg",
+          flat
+            ? "w-40 grid-cols-4 sm:w-32 pointer-coarse:w-40"
+            : "w-20 grid-cols-2 sm:w-16 pointer-coarse:w-20",
+        )}
       >
         {tools.map((x) => (
           <button
@@ -153,11 +167,15 @@ function Controls({ small, onSmall }: { small: boolean; onSmall: ((small: boolea
         <button
           type="button"
           title={t("Stand in a room and walk")}
-          className={cx(CELL, "col-span-2 h-10 flex-col text-[0.6875rem] leading-tight font-semibold")}
+          aria-label={t("Go inside")}
+          className={cx(
+            CELL,
+            flat ? cell : "col-span-2 h-10 flex-col text-[0.6875rem] leading-tight font-semibold",
+          )}
           onClick={goInside}
         >
           <Icon name="walk" size={18} />
-          {t("Go inside")}
+          {flat ? null : t("Go inside")}
         </button>
         {help}
         {size}

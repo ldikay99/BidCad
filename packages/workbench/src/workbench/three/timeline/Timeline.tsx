@@ -96,7 +96,7 @@ export default function Timeline() {
   const empty = !loading && tours.length === 0;
   const body =
     empty || !animation ? (
-      <EmptyTimeline loading={!empty} />
+      <EmptyTimeline loading={!empty} low={bp.short} />
     ) : (
       <>
         <PlayerBar animation={animation} tours={tours ?? []} slim={slim} />
@@ -109,7 +109,8 @@ export default function Timeline() {
         )}
       </>
     );
-  const tall = !slim || empty;
+  // On a phone that lies the view keeps its room: one row, with keys or without.
+  const tall = !slim || (empty && !bp.short);
   return (
     <section
       ref={root}

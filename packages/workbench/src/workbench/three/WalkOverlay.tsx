@@ -32,22 +32,39 @@ const USUAL: Walk3dInfo = {
   below: false,
 };
 
-/** What stands over the tools while walking: the hint of the first time, and sticks for fingers. */
-export function WalkFoot() {
-  return (
-    <>
-      <WalkHint />
-      <WalkSticks />
-    </>
-  );
+/** The hint of the first time; in a view that is `wide` enough it stands beside the bar. */
+export function WalkCard({ wide }: { wide: boolean }) {
+  const small = useStore(movePrefsOf(useEngineSession()), (s) => s.barSmall);
+  return <WalkHint beside={wide && !small} />;
 }
 
-/** Walking through the model: a small bar with the way out, which shrinks to one button. */
-export default function WalkOverlay() {
+/** What stands over the tools while walking: sticks for fingers, in a `tight` view after the hint is read. */
+export function WalkFoot({ tight }: { tight: boolean }) {
+  const read = useStore(movePrefsOf(useEngineSession()), (s) => s.walkHintOff);
+  return tight && !read ? null : <WalkSticks small={tight} />;
+}
+
+/**
+ * Walking through the model: a small bar with the way out, which shrinks to one button. `under`: below the
+ * switches above; `inside`: between the sticks; `most`: how high it may be. Where the hint of the first time
+ * would lie over it (not `wide`) only the way out is there until that is read.
+ */
+export default function WalkOverlay({
+  under,
+  inside,
+  most,
+  wide,
+}: {
+  under: boolean;
+  inside: boolean;
+  most: number;
+  wide: boolean;
+}) {
   const { t } = useI18n();
   const session = useEngineSession();
   const prefs = movePrefsOf(session);
   const small = useStore(prefs, (s) => s.barSmall);
+  const read = useStore(prefs, (s) => s.walkHintOff);
   const used = useEngineState(in3d);
   useEffect(() => (used ? captureWalkKeys(session) : undefined), [session, used]);
   const leave = () => void view3dRequest(session, "view3d.walk", { on: false });
@@ -55,9 +72,12 @@ export default function WalkOverlay() {
     <section
       aria-label={t("Walking")}
       className={cx(
-        "pointer-events-auto absolute top-2 left-2 rounded-bc border border-panel-border bg-chrome-alt/95 text-ui shadow-lg",
-        small ? "p-0.5" : "max-h-[calc(100%-5rem)] w-[min(15rem,calc(100%-9rem))] overflow-y-auto p-2",
+        "pointer-events-auto absolute rounded-bc border border-panel-border bg-chrome-alt/95 text-ui shadow-lg",
+        under ? "top-14" : "top-2",
+        inside && read ? "left-28" : "left-2",
+        small ? "p-0.5" : "w-[min(15rem,calc(100%-9rem))] overflow-y-auto p-2",
       )}
+      style={small || !Number.isFinite(most) ? undefined : { maxHeight: Math.max(most, 0) }}
     >
       {small ? (
         <Button variant="ghost" aria-expanded={false} onClick={() => prefs.setState({ barSmall: false })}>
@@ -82,7 +102,7 @@ export default function WalkOverlay() {
               {t("Leave")}
             </Button>
           </div>
-          <Bar />
+          {wide || read ? <Bar /> : null}
         </>
       )}
     </section>

@@ -1,13 +1,17 @@
 import { fakeCamera3d } from "@bidcad/engine-client/testing";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
-import { show3dView, threeEngine } from "../../../test/three.ts";
+import { coveredControls, show3dView, threeEngine } from "../../../test/three.ts";
 import { BidCadWorkbench } from "../../BidCadWorkbench.tsx";
+import { TIMELINE_STORAGE_KEY } from "./timeline/prefs.ts";
+
+// A busy machine takes longer to load them than a test waits.
+beforeAll(() => import("./View3dOverlay.tsx"), 120_000);
 
 beforeEach(async () => {
   resetStorage();
@@ -175,22 +179,49 @@ describe("3D view controls", () => {
     await waitFor(() => expect(paramsOf(engine, "view3d.walk")).toEqual([{ on: true }, { on: false }]));
   });
 
-  it.each([620, 700, 768, 900])("leaves every way to move free on a laptop %i high", async (high) => {
+  it.each([
+    [1366, 900, false],
+    [1366, 768, false],
+    [1366, 768, true],
+    [1280, 720, false],
+    [1280, 720, true],
+    [1280, 620, true],
+    [844, 390, false],
+    [667, 375, true],
+    [390, 800, false],
+    [390, 800, true],
+  ])("lays no control over another in a window of %i x %i (timeline: %s)", async (wide, high, timeline) => {
     localStorage.removeItem("bidcad:onboarding");
-    await page.viewport(1366, high);
-    await open({ objects: 3 }, high);
-    // The first-time card may lie over them in the lowest view, until it is read.
-    await userEvent.click(await screen.findByRole("button", { name: "Got it" }));
-    // The view has its size after the first picture.
+    if (timeline)
+      localStorage.setItem(TIMELINE_STORAGE_KEY, JSON.stringify({ version: 1, state: { open: true } }));
+    const engine = threeEngine();
+    await renderWithEngine(engine, {}, high);
+    await page.viewport(wide, high);
+    show3dView(engine, { bounds: BOUNDS, objects: 3 });
+    await screen.findByTestId("view3d-overlay", {}, { timeout: DIALOG_TIMEOUT });
+    if (timeline) await screen.findByRole("region", { name: "Timeline" }, { timeout: DIALOG_TIMEOUT });
+    // While the first-time card is read, and after it.
+    const read = await screen.findByRole("button", { name: "Got it" });
+    await waitFor(() => expect(coveredControls()).toEqual([]));
+    await userEvent.click(read);
     await waitFor(() => {
-      const group = screen.getByRole("group", { name: "Move the view" });
-      for (const button of group.querySelectorAll("button")) {
-        const box = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        const free = button.contains(hit) || (button.disabled && group.contains(hit));
-        expect(free, button.getAttribute("aria-label") ?? button.textContent ?? "").toBe(true);
-      }
+      expect(coveredControls()).toEqual([]);
+      expect(screen.getByRole("button", { name: "Walk inside" })).toBeTruthy();
     });
+    const more = screen.queryByRole("button", { name: "More tools" });
+    if (high < 400 && more) {
+      const tools = screen.getByRole("toolbar", { name: "3D view tools" });
+      await waitFor(() => expect(tools.offsetHeight).toBeLessThan(70));
+      await userEvent.click(more);
+      await waitFor(() => expect(tools.offsetHeight).toBeLessThan(70));
+      expect(within(tools).getByRole("button", { name: "Animation timeline" })).toBeTruthy();
+      // The button that puts them away is whole: nothing lies over its corners.
+      const away = screen.getByRole("button", { name: "Hide the 3D view tools" });
+      const box = away.getBoundingClientRect();
+      for (const y of [box.top + 3, box.bottom - 3])
+        expect(away.contains(document.elementFromPoint(box.left + box.width / 2, y))).toBe(true);
+    }
+    if (high > 400) expect(screen.getByRole("group", { name: "Move the view" })).toBeTruthy();
   });
 
   it("keeps every tool inside a narrow window", async () => {

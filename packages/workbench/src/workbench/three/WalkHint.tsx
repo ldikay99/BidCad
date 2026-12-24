@@ -1,4 +1,4 @@
-import { Button } from "@bidcad/ui-kit";
+import { Button, cx } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
@@ -6,8 +6,8 @@ import { type Gesture, MoveDrawing } from "./MoveDrawing.tsx";
 import { movePrefsOf } from "./movePrefs.ts";
 import { touches } from "./WalkSticks.tsx";
 
-/** How to walk, in moving pictures: over the tools at the lower edge, the first time only. */
-export function WalkHint() {
+/** How to walk, in moving pictures: over the tools at the lower edge, the first time only. `beside`: right of the bar. */
+export function WalkHint({ beside }: { beside: boolean }) {
   const { t } = useI18n();
   const store = movePrefsOf(useEngineSession());
   const off = useStore(store, (s) => s.walkHintOff);
@@ -29,7 +29,10 @@ export function WalkHint() {
     <section
       aria-label={t("How to walk")}
       data-hints=""
-      className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 self-start rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg"
+      className={cx(
+        "pointer-events-auto flex flex-wrap items-center gap-x-4 gap-y-1 self-start rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg",
+        beside ? "ms-62 max-w-[calc(100%-15.5rem)]" : "max-w-full",
+      )}
     >
       {lines.map(([gesture, text]) => (
         <span key={text} className="flex items-center gap-1.5">

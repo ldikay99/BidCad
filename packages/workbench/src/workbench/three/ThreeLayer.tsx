@@ -91,7 +91,7 @@ export function ThreeLayer() {
           </Suspense>
         </ErrorBoundary>
       ) : null}
-      <div className="absolute top-2 right-2 z-(--bc-z-dock) flex items-center gap-1">
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-(--bc-z-dock) @container flex items-center justify-end gap-1 *:pointer-events-auto">
         {!only && ((!on && drawn) || behind) ? (
           <Button onClick={() => session.three.setState({ panel: "fromPlan" })}>
             <Icon name="from-plan" size={16} />

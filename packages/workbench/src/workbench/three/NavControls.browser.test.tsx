@@ -157,6 +157,9 @@ describe("moving in 3D with buttons", () => {
   it("fits a phone", async () => {
     await open({}, 700);
     await page.viewport(390, 800);
+    // There the card comes first, then the buttons.
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Move the view" })).toBeNull());
+    await userEvent.click(within(card() as HTMLElement).getByRole("button", { name: "Got it" }));
     const tools = screen.getByRole("toolbar", { name: "3D view tools" });
     const now = () => screen.getByRole("group", { name: "Move the view" });
     await waitFor(() => expect(now().getBoundingClientRect().right).toBeLessThanOrEqual(390));

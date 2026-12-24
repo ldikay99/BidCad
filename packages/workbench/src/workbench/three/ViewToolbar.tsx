@@ -22,8 +22,9 @@ const LINE = <span aria-hidden="true" className="mx-0.5 h-6 w-px self-center bg-
 const AWAY = "invisible absolute top-0 left-0";
 
 /** The buttons of the 3D view: how to look at the model, what to show, pictures and files. Moving is beside the view cube.
- * `low`: over a view with little height they take one row, and what has no room there is behind a button. */
-export function ViewToolbar({ low = false }: { low?: boolean }) {
+ * `low`: over a view with little height they take one row, and what has no room there is behind a button; in a
+ * `flat` one all of them are in that row, which then scrolls. */
+export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat?: boolean }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const dialogs = useDialogs();
@@ -135,7 +136,10 @@ export function ViewToolbar({ low = false }: { low?: boolean }) {
       ref={bar}
       role="toolbar"
       aria-label={t("3D view tools")}
-      className="pointer-events-auto relative flex max-w-full flex-wrap items-center justify-center gap-0.5 @max-4xl:gap-x-0 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg"
+      className={cx(
+        "pointer-events-auto relative flex max-w-full items-center gap-0.5 @max-4xl:gap-x-0 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg",
+        flat && all ? "overflow-x-auto *:shrink-0" : "flex-wrap justify-center",
+      )}
     >
       {tools.map(([name, tool]) => (
         <div

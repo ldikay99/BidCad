@@ -2,12 +2,12 @@ import { fakeCamera3d } from "@bidcad/engine-client/testing";
 import type { Plan3d, Walk3dInfo } from "@bidcad/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { renderWithEngine } from "../../../test/render.tsx";
-import { show3dView, threeEngine } from "../../../test/three.ts";
+import { coveredControls, show3dView, threeEngine } from "../../../test/three.ts";
 import { sanitizeMove } from "./movePrefs.ts";
 
 const WALK: Walk3dInfo = {
@@ -28,16 +28,21 @@ const PLAN: Plan3d = {
   walls: [[0, 0, 10, 0, 0.2]],
 };
 
+// It comes when it is needed: a busy machine takes longer to load it than a test waits.
+beforeAll(async () => {
+  await Promise.all([import("./View3dOverlay.tsx"), import("./WalkOverlay.tsx")]);
+}, 120_000);
+
 beforeEach(async () => {
   resetStorage();
   localStorage.removeItem("bidcad:move3d");
   await page.viewport(1440, 900);
 });
 
-async function open(walk: Partial<Walk3dInfo> = {}) {
+async function open(walk: Partial<Walk3dInfo> = {}, high?: number) {
   const engine = threeEngine();
   engine.handleExt("view3d.plan", () => ({ value: PLAN }));
-  await renderWithEngine(engine);
+  await renderWithEngine(engine, {}, high);
   const show = (over: Partial<Walk3dInfo> = {}) =>
     show3dView(engine, { objects: 3, walking: true, walk: { ...WALK, ...over } });
   show(walk);
@@ -116,12 +121,43 @@ describe("the walking bar", () => {
     const { bar } = await open();
     const hint = () => screen.queryByRole("region", { name: "How to walk" });
     const box = (hint() as HTMLElement).getBoundingClientRect();
-    expect(box.top).toBeGreaterThan(900 / 2);
+    const view = screen.getByTestId("view3d-overlay").getBoundingClientRect();
+    expect(box.top).toBeGreaterThan(view.top + view.height / 2);
     await userEvent.click(button(hint() as HTMLElement, "Got it"));
     expect(hint()).toBeNull();
     expect(JSON.parse(localStorage.getItem("bidcad:move3d") ?? "{}").state.walkHintOff).toBe(true);
     await userEvent.click(button(bar, "How to walk"));
     expect(hint()).toBeTruthy();
+  });
+
+  it.each([
+    [1366, 768],
+    [1280, 720],
+    [1280, 560],
+  ])("shows the plan beside the card of the first time in %i x %i", async (wide, high) => {
+    await page.viewport(wide, high);
+    const { bar } = await open({}, high);
+    const card = screen.getByRole("region", { name: "How to walk" });
+    const plan = await within(bar).findByRole("button", { name: "Plan: click to go there" });
+    await waitFor(() => {
+      const [a, b] = [card.getBoundingClientRect(), bar.getBoundingClientRect()];
+      expect(a.left).toBeGreaterThanOrEqual(b.right);
+      plan.scrollIntoView({ block: "end" });
+      const box = plan.getBoundingClientRect();
+      expect(plan.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 6))).toBe(true);
+      expect(coveredControls()).toEqual([]);
+    });
+  });
+
+  it("shows only the way out in a narrow view until the card is read", async () => {
+    localStorage.setItem("bidcad:move3d", JSON.stringify({ version: 1, state: { barSmall: false } }));
+    const { bar } = await open({}, 800);
+    await page.viewport(390, 800);
+    expect(button(bar, "Leave")).toBeTruthy();
+    await waitFor(() => expect(within(bar).queryByRole("button", { name: "Normal" })).toBeNull());
+    expect(coveredControls()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect(button(bar, "Normal")).toBeTruthy();
   });
 
   it("keeps the settings of a damaged store usable", () => {

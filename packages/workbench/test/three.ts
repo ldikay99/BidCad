@@ -75,3 +75,30 @@ export async function openFromToolbar(name: string): Promise<HTMLElement> {
   await userEvent.click(button);
   return screen.findByRole("dialog", {}, { timeout: DIALOG_TIMEOUT });
 }
+
+/** The buttons and the words of the cards over the 3D view that something else lies over, or that are out of the window, by their names. */
+export function coveredControls(): string[] {
+  const over = [...document.querySelectorAll('[data-testid="view3d-overlay"], [aria-label="View mode"]')];
+  const words = [...document.querySelectorAll("[data-hints] :is(dt, dd, span)")].flatMap((word) => {
+    const box = word.getBoundingClientRect();
+    if (box.width === 0 || word.textContent === "") return [];
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return hit?.closest("[data-hints]") ? [] : [word.textContent ?? ""];
+  });
+  for (const card of document.querySelectorAll("[data-hints]")) {
+    const box = card.getBoundingClientRect();
+    for (const x of [box.left + 4, box.right - 4])
+      if (!card.contains(document.elementFromPoint(x, box.top + 4))) words.push("a corner of the card");
+  }
+  const ways = document.querySelector('[aria-label="How to move in 3D"]');
+  const buttons = [...over, ways].flatMap((part) =>
+    [...(part?.querySelectorAll("button") ?? [])].flatMap((button) => {
+      if (!button.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return [];
+      const box = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const free = button.contains(hit) || (button.disabled && button.parentElement?.contains(hit));
+      return free ? [] : [button.getAttribute("aria-label") ?? button.textContent ?? "?"];
+    }),
+  );
+  return [...words, ...buttons];
+}

@@ -1,12 +1,15 @@
 import type { Split3dInfo } from "@bidcad/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { show3dView, threeEngine } from "../../../test/three.ts";
+
+// A busy machine takes longer to load them than a test waits.
+beforeAll(() => import("./View3dOverlay.tsx"), 120_000);
 
 beforeEach(async () => {
   resetStorage();
@@ -159,12 +162,24 @@ describe("the halves", () => {
         },
       });
     low(355);
+    // Under each other they are narrow: the card on moving comes first, then the buttons.
+    await waitFor(() => expect(controls()).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await waitFor(() => expect(controls()).not.toBeNull());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Turn left" })).toBeNull());
     const box = controls()?.getBoundingClientRect() as DOMRect;
     expect(box.bottom).toBeLessThanOrEqual(bar().top);
     expect(box.right).toBeLessThanOrEqual(cube().left);
-    // Hardly any room: the view cube and the toolbar stay.
+    // Less room: in more columns, still beside the view cube and above the tools.
     low(200);
+    await waitFor(() => {
+      const flat = controls()?.getBoundingClientRect() as DOMRect;
+      expect(flat.height).toBeLessThan(box.height);
+      expect(flat.right).toBeLessThanOrEqual(cube().left);
+      expect(Math.max(flat.bottom, cube().bottom)).toBeLessThanOrEqual(bar().top);
+    });
+    // Hardly any room: the view cube and the toolbar stay.
+    low(150);
     await waitFor(() => expect(controls()).toBeNull());
     expect(cube().bottom).toBeLessThanOrEqual(bar().top);
   });

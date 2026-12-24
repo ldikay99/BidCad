@@ -1,55 +1,56 @@
 import { Button, cx } from "@bidcad/ui-kit";
+import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
 import { type Gesture, MoveDrawing } from "./MoveDrawing.tsx";
 import { touches } from "./WalkSticks.tsx";
 
-/**
- * How to move in 3D, in a few lines with small moving pictures: shown the first time there is a model in
- * the 3D view and not again once closed (remembered with the other onboarding), and whenever its "?" button
- * is pressed. `under`: below the switch of the views, which reaches over it in a narrow view.
- */
-export function NavHints({ under = false }: { under?: boolean }) {
-  const onboarding = useOnboardingOptional();
-  return onboarding === null ? (
-    <AskedFor under={under} />
-  ) : (
-    <FirstTime store={onboarding.store} under={under} />
-  );
-}
+/** Never changes: for a workbench that remembers nothing. */
+const FORGETFUL = createStore(() => ({ view3dHintsOff: true }));
 
-function FirstTime({
-  store,
-  under,
-}: {
-  store: NonNullable<ReturnType<typeof useOnboardingOptional>>["store"];
-  under: boolean;
-}) {
+/**
+ * Whether the card on moving is shown: the first time there is a model in the 3D view and not again once closed
+ * (remembered with the other onboarding), and whenever its "?" button is pressed.
+ */
+export function useNavHints(): { shown: boolean; asked: boolean; close: () => void } {
   const session = useEngineSession();
-  const seen = useStore(store, (s) => s.view3dHintsOff);
+  const store = useOnboardingOptional()?.store;
+  const seen = useStore(store ?? FORGETFUL, (s) => s.view3dHintsOff);
   const help = useStore(session.three, (s) => s.help);
   const drawn = useEngineState((s) => (s.view3d?.objects ?? 0) > 0);
-  if (!help && (seen || !drawn)) return null;
-  return (
-    <Card
-      under={under}
-      onClose={() => {
-        session.three.setState({ help: false });
-        store.getState().dismissView3dHints();
-      }}
-    />
-  );
+  return {
+    shown: help || (!seen && drawn),
+    asked: help,
+    close: () => {
+      session.three.setState({ help: false });
+      store?.getState().dismissView3dHints();
+    },
+  };
 }
 
-function AskedFor({ under }: { under: boolean }) {
-  const session = useEngineSession();
-  const help = useStore(session.three, (s) => s.help);
-  return help ? <Card under={under} onClose={() => session.three.setState({ help: false })} /> : null;
-}
-
-function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
+/**
+ * How to move in 3D, in a few lines with small moving pictures. `under`: below the switches above, which reach
+ * over it in a narrow view; `most`: how wide it may be beside them; `asked`: it came with a press, and where the
+ * button of that press made room for it the keyboard goes to the card.
+ */
+export function NavHints({
+  under,
+  most,
+  asked,
+  onClose,
+}: {
+  under: boolean;
+  most: number | undefined;
+  asked: boolean;
+  onClose: () => void;
+}) {
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asked && document.activeElement === document.body) close.current?.focus({ preventScroll: true });
+  }, [asked]);
   const { t } = useI18n();
   const finger = touches();
   const lines: readonly [Gesture | null, string, string][] = finger
@@ -71,8 +72,9 @@ function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
       aria-label={t("How to move in 3D")}
       className={cx(
         "pointer-events-auto absolute left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-1.5 text-xs shadow-lg sm:p-2",
-        under ? "top-11" : "top-2",
+        under ? "top-14" : "top-2",
       )}
+      style={most !== undefined && Number.isFinite(most) ? { maxWidth: most } : undefined}
     >
       <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 sm:gap-y-0.5">
         {lines.map(([gesture, what, does]) => (
@@ -89,7 +91,7 @@ function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
           </div>
         ))}
       </dl>
-      <Button variant="primary" className="mt-1.5 w-full" onClick={onClose}>
+      <Button ref={close} variant="primary" className="mt-1.5 w-full" onClick={onClose}>
         {t("Got it")}
       </Button>
     </section>

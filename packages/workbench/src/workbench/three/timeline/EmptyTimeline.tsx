@@ -1,4 +1,4 @@
-import { Button, Icon, IconButton } from "@bidcad/ui-kit";
+import { Button, cx, Icon, IconButton } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
 import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
@@ -8,8 +8,8 @@ import { filmWords } from "./names.ts";
 import { useTimelineRegion } from "./region.ts";
 import { Searching } from "./Searching.tsx";
 
-/** There is no animation yet: what to do, and the two buttons that do it. */
-export function EmptyTimeline({ loading }: { loading: boolean }) {
+/** There is no animation yet: what to do, and the two buttons that do it. `low`: the buttons only, in one row. */
+export function EmptyTimeline({ loading, low }: { loading: boolean; low: boolean }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const control = timelineOf(session);
@@ -18,8 +18,13 @@ export function EmptyTimeline({ loading }: { loading: boolean }) {
   const busy = useStore(control.store, (s) => s.busy);
   const error = useStore(control.store, (s) => s.error);
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto px-10 py-2 text-center">
-      <div className="absolute end-1 top-1">
+    <div
+      className={cx(
+        "relative flex min-h-0 items-center justify-center overflow-auto px-10 text-center",
+        low ? "flex-wrap gap-x-3 gap-y-1 py-0.5" : "flex-1 flex-col gap-3 py-2",
+      )}
+    >
+      <div className={cx("absolute end-1", low ? "top-0.5" : "top-1")}>
         <IconButton ref={closer} icon="close" label={t("Close the timeline")} onClick={region.close} />
       </div>
       {loading ? (
@@ -28,7 +33,7 @@ export function EmptyTimeline({ loading }: { loading: boolean }) {
         </p>
       ) : (
         <>
-          <p className="max-w-md text-ui text-balance">
+          <p className={cx("max-w-md text-ui text-balance", low && "sr-only")}>
             {t(
               "Place the 3D view where your video begins and add the first key, or let BidCad film the model for you.",
             )}

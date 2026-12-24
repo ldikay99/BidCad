@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { cornerOf } from "./overlayRoom.ts";
+
+const mouse = { finger: false, cubeOpen: true };
+
+describe("the corner with the cube and the ways to move", () => {
+  it("gets smaller with the height, and the ways to move are the last to go", () => {
+    const at = [500, 380, 300, 180, 105, 85, 40].map((room) => cornerOf(room, mouse));
+    expect(at.map((x) => x.moves)).toEqual(["large", "small", "small", "flat", "flat", null, null]);
+    expect(at.map((x) => x.cube)).toEqual(["usual", "usual", "usual", "usual", "small", "small", null]);
+    expect(at.map((x) => x.beside)).toEqual([false, false, true, true, true, true, true]);
+  });
+
+  it("gives the room of a closed cube to the ways to move, and fingers larger buttons", () => {
+    expect(cornerOf(370, { finger: false, cubeOpen: false })).toMatchObject({
+      moves: "large",
+      beside: false,
+    });
+    expect(cornerOf(250, mouse).moves).toBe("small");
+    expect(cornerOf(250, { finger: true, cubeOpen: true }).moves).toBe("flat");
+  });
+});
