@@ -181,7 +181,7 @@ pub fn run(args: &[String]) -> Result<u8, Failure> {
         return Ok(0);
     }
     if asked.out.to_ascii_lowercase().ends_with(".png") {
-        params.retain(|k, _| matches!(k.as_str(), "path" | "tour" | "quality"));
+        params.retain(|k, _| matches!(k.as_str(), "path" | "tour" | "quality" | "shape"));
         return sheet(&mut s, &params, asked.json);
     }
     let terminal = std::io::stderr().is_terminal();

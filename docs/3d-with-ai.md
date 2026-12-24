@@ -210,7 +210,8 @@ for the processor to do), else the processor.
 number, name and times; a long shot has more. A shot with something wrong has a red caption, and its
 `findings` say what and when, with what to do: the camera goes through something, looks at a bare wall or only
 at the sky, shows only grass and the wall of the plot for a while, has something right before the lens, goes or
-turns too fast. `shots` shows only some of them.
+turns too fast. `shots` shows only some of them, and `shape` is that of the video:
+`"9:16"` for an upright one.
 On the command line the same sheet is `bidcad-cli 3d video house.dxf --out sheet.png`.
 
 ### From words to a file

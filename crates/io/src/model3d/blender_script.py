@@ -442,7 +442,28 @@ def set_glass():
             bpy.data.materials.remove(m)
 
 
-def set_cameras(scene, objects, wanted, moving):
+def picture_size(args):
+    """Width and height of the picture in pixels."""
+    if not args.size:
+        return SETTINGS["width"], SETTINGS["height"]
+    size = re.fullmatch(r"(\d{1,5})[xX](\d{1,5})", args.size)
+    if not size or not all(16 <= int(v) <= 32768 for v in size.groups()):
+        fail("--size must look like 1920x1080.")
+    return int(size[1]), int(size[2])
+
+
+def share_across(args):
+    """How much of what a camera sees across is in the picture: one narrower than 4:3 is the middle of
+    the view, and does not see more above and below."""
+    width, height = picture_size(args)
+    return min(1.0, width / height * 3 / 4)
+
+
+def narrowed(angle, share):
+    return 2 * math.atan(math.tan(angle / 2) * share)
+
+
+def set_cameras(scene, objects, wanted, moving, share):
     """Exact lenses, and the camera to render from. Returns its brightness in stops."""
     cameras = [o for o in objects if o.type == "CAMERA"]
     low, high = Vector(SETTINGS["low"]), Vector(SETTINGS["high"])
@@ -452,10 +473,10 @@ def set_cameras(scene, objects, wanted, moving):
         o.data.sensor_fit = "HORIZONTAL"
         if d.get("ortho", 0) > 0:
             o.data.type = "ORTHO"
-            o.data.ortho_scale = d["ortho"]
+            o.data.ortho_scale = d["ortho"] * share
         elif d:
             o.data.type = "PERSP"
-            o.data.angle_x = min(max(d["fov"], 0.01), 3.1)
+            o.data.angle_x = narrowed(min(max(d["fov"], 0.01), 3.1), share)
         o.data.clip_start = 0.02
         o.data.clip_end = max(1000.0, size * 30)
     if wanted:
@@ -537,7 +558,7 @@ def set_tours(scene, objects, path, args):
     """The cameras of the tours move in the timeline. Returns those cameras."""
     moving = [o for o in objects if o.type == "CAMERA" and o.get("bidcad_role") == "tour"]
     tours = read_tours(path) if moving else {}
-    rate = 30
+    rate, share = 30, share_across(args)
     if moving:
         scene.render.fps, scene.render.fps_base = rate, 1.0
         scene.frame_start = 1
@@ -557,7 +578,7 @@ def set_tours(scene, objects, path, args):
             o.keyframe_insert("location", frame=frame)
             o.keyframe_insert("rotation_quaternion", frame=frame)
             if i < len(angles):
-                o.data.angle_x = angles[i]
+                o.data.angle_x = narrowed(angles[i], share)
                 if len(angles) > 1:
                     o.data.keyframe_insert("lens", frame=frame)
             if i < len(more["focus"]):
@@ -594,12 +615,8 @@ def set_tours(scene, objects, path, args):
 def set_render(scene, args):
     r = scene.render
     r.engine = "CYCLES"
-    r.resolution_x, r.resolution_y, r.resolution_percentage = SETTINGS["width"], SETTINGS["height"], 100
-    if args.size:
-        size = re.fullmatch(r"(\d{1,5})[xX](\d{1,5})", args.size)
-        if not size or not all(16 <= int(v) <= 32768 for v in size.groups()):
-            fail("--size must look like 1920x1080.")
-        r.resolution_x, r.resolution_y = int(size[1]), int(size[2])
+    r.resolution_x, r.resolution_y = picture_size(args)
+    r.resolution_percentage = 100
     if args.threads:
         r.threads_mode = "FIXED"
         r.threads = max(1, min(args.threads, 1024))
@@ -980,7 +997,7 @@ def main():
     set_glass()
     set_glowing()
     moving = set_tours(scene, objects, path, args)
-    stops = set_cameras(scene, objects, args.tour or args.camera, moving) + SETTINGS["exposure"] + args.exposure
+    stops = set_cameras(scene, objects, args.tour or args.camera, moving, share_across(args)) + SETTINGS["exposure"] + args.exposure
     set_render(scene, args)
     factor, balance, middle, view = develop(scene, objects)
     if view:

@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use bidcad_doc::{Drawing, EntityKind, Grade3d, Handle, Shape3d};
 use bidcad_geom::Vec3;
-use bidcad_scene::SceneCamera;
 use bidcad_scene::tour::Tracks;
+use bidcad_scene::{SAVED_SHAPE, SceneCamera};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Guide, Q, guide};
@@ -100,13 +100,19 @@ fn camera_of(s: &Session, h: Handle) -> Result<SceneCamera> {
 /// A camera by handle or by name, or given by the points it looks from and to.
 fn shot(s: &Session, p: &Value, aspect: f64) -> Result<(Shot, Option<(Tracks, f64)>)> {
     if let Some(v) = p.get("camera").filter(|v| v.get("tour").is_some() && p.get("view").is_none_or(Value::is_null)) {
-        let (camera, tracks, at) = super::tour::camera_at(CMD, s, v)?;
+        let (mut camera, tracks, at) = super::tour::camera_at(CMD, s, v)?;
+        camera.narrow(aspect, SAVED_SHAPE);
         return Ok((Shot::Camera(camera), Some((tracks, at)).filter(|t| !t.0.is_empty())));
     }
     still(s, p, aspect).map(|q| (q, None))
 }
 
 fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
+    // A picture narrower than the view of the camera is the middle of it.
+    let framed = |mut c: SceneCamera| {
+        c.narrow(aspect, SAVED_SHAPE);
+        Shot::Camera(c)
+    };
     let view = match p.get("view") {
         None | Some(Value::Null) => None,
         Some(v) => {
@@ -131,7 +137,7 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
                 return Err(bad(CMD, "`camera.fov` must be from 2 to 170 degrees"));
             }
             let transform = xf::look_at(from * k, to * k, Vec3::Z).ok_or_else(|| bad(CMD, "The camera must look at a point away from it."))?;
-            return Ok(Shot::Camera(SceneCamera {
+            return Ok(framed(SceneCamera {
                 name: "Camera".into(),
                 handle: Handle(0),
                 transform,
@@ -153,7 +159,7 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
                 if names.is_empty() { "The drawing has no cameras: use `view`.".to_string() } else { format!("Cameras: {}.", names.join(", ")) };
             return Err(refused(CMD, format!("There is no camera \"{name}\". {known}")));
         };
-        return Ok(Shot::Camera(camera_of(s, *h)?));
+        return Ok(framed(camera_of(s, *h)?));
     }
     Ok(match view.as_deref() {
         Some("exterior") => Shot::Exterior,
@@ -164,16 +170,7 @@ fn still(s: &Session, p: &Value, aspect: f64) -> Result<Shot> {
             let transform =
                 xf::look_at(v.eye(), v.target, Vec3::Z).ok_or_else(|| refused(CMD, "The 3D view looks straight down: use `view`: \"top\"."))?;
             let ortho = if v.parallel { 2.0 * v.distance * (v.fov / 2.0).tan() } else { 0.0 };
-            Shot::Camera(SceneCamera {
-                name: "View".into(),
-                handle: Handle(0),
-                transform,
-                fov: v.fov,
-                ortho,
-                exposure: 1.0,
-                focus: 0.0,
-                opening: 0.0,
-            })
+            framed(SceneCamera { name: "View".into(), handle: Handle(0), transform, fov: v.fov, ortho, exposure: 1.0, focus: 0.0, opening: 0.0 })
         }
         _ => Shot::Active,
     })

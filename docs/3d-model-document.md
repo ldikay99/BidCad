@@ -668,6 +668,9 @@ from, as `like` or as they are: `asphalt.wet`, `asphalt.puddles`, `paving.wet`, 
   as base64 `data`, or writes it to `path`. `width`, `height` and `samples` come from the scene when they
   are left out; `time` is the moment in seconds for what moves. Where the program cannot make pictures it
   says how to get one.
+- A camera keeps how wide it sees. A picture or film narrower than 4:3, for example 1080 x 1920, takes
+  the middle of that view, as tall as a 4:3 picture: it does not add sky and ground. Of the 3D view it
+  takes the middle of what the view shows. Files for Blender and GLB do the same.
 - `model3d.views {}` draws a plan and four elevations beside the model, as ordinary lines on layers
   that start with `3D-View`. `{"line": [[x, y], [x, y]]}` cuts a section, `"level": "all"` draws every
   storey, and `{"sheet": "House", "scale": 50}` puts the drawings on a layout at 1:50. Drawing a view

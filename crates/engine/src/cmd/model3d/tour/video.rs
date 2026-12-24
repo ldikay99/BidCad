@@ -220,24 +220,28 @@ pub(super) fn maker(cmd: &str) -> Result<&'static dyn VideoMaker> {
 const SHAPES: [(&str, u64, u64); 7] = [("16:9", 16, 9), ("9:16", 9, 16), ("1:1", 1, 1), ("4:3", 4, 3), ("3:4", 3, 4), ("4:5", 4, 5), ("21:9", 21, 9)];
 const SIZES: [(&str, u64); 5] = [("720p", 720), ("1080p", 1080), ("1440p", 1440), ("2160p", 2160), ("4k", 2160)];
 
+fn one_of(cmd: &str, key: &str, names: Vec<&str>) -> crate::EngineError {
+    bad(cmd, format!("`{key}` must be one of: {}", names.join(", ")))
+}
+
+/// Width and height of `shape`, as they are said: 16 and 9.
+pub(super) fn shape(cmd: &str, p: &Value) -> Result<(u64, u64)> {
+    let Some(v) = p.get("shape").filter(|v| !v.is_null()) else { return Ok((16, 9)) };
+    let t = v.as_str().map(|t| t.trim().replace(['x', '/'], ":")).unwrap_or_default();
+    let found = SHAPES.iter().find(|s| s.0 == t).ok_or_else(|| one_of(cmd, "shape", SHAPES.iter().map(|s| s.0).collect()))?;
+    Ok((found.1, found.2))
+}
+
 /// Pixels of the images: `size` and `shape`, or `width` and `height`.
 fn size(p: &Value, quality: VideoQuality) -> Result<(u32, u32)> {
     let even = |v: u64| (v / 2 * 2).max(2);
-    let one_of = |key: &str, names: Vec<&str>| bad(CMD, format!("`{key}` must be one of: {}", names.join(", ")));
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let (sw, sh) = match given("shape") {
-        None => (16, 9),
-        Some(v) => {
-            let t = v.as_str().map(|t| t.trim().replace(['x', '/'], ":")).unwrap_or_default();
-            let found = SHAPES.iter().find(|s| s.0 == t).ok_or_else(|| one_of("shape", SHAPES.iter().map(|s| s.0).collect()))?;
-            (found.1, found.2)
-        }
-    };
+    let (sw, sh) = shape(CMD, p)?;
     let side = match given("size") {
         None => quality.side(),
         Some(v) => {
             let t = v.as_str().map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
-            SIZES.iter().find(|s| s.0 == t).ok_or_else(|| one_of("size", SIZES.iter().map(|s| s.0).collect()))?.1
+            SIZES.iter().find(|s| s.0 == t).ok_or_else(|| one_of(CMD, "size", SIZES.iter().map(|s| s.0).collect()))?.1
         }
     };
     let (w, h) = (count_opt(CMD, p, "width", MAX_SIDE)?, count_opt(CMD, p, "height", MAX_SIDE)?);

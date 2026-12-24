@@ -167,6 +167,30 @@ pub struct SceneCamera {
     pub opening: f64,
 }
 
+/// The shape (width over height) a camera of the drawing is taken to show: it stores how wide it sees,
+/// not how tall.
+pub const SAVED_SHAPE: f64 = 4.0 / 3.0;
+
+/// How much of what a view of the shape `view` sees across is in a picture of the shape `shape`: a
+/// narrower one is the middle of the view, as tall as it, and does not see more above and below. 1 for
+/// all others.
+pub fn share_across(shape: f64, view: f64) -> f64 {
+    let k = shape / view;
+    if shape > 0.0 && view > 0.0 && k.is_finite() && k < 1.0 { k } else { 1.0 }
+}
+
+impl SceneCamera {
+    /// Sees what belongs into a picture of the shape `shape` when its view has the shape `view`: see
+    /// [`share_across`].
+    pub fn narrow(&mut self, shape: f64, view: f64) {
+        let k = share_across(shape, view);
+        if k < 1.0 {
+            self.ortho *= k;
+            self.fov = 2.0 * ((self.fov / 2.0).tan() * k).atan();
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub meshes: Vec<Arc<SceneMesh>>,

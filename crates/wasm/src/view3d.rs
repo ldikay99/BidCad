@@ -1096,8 +1096,7 @@ pub(crate) fn dress(
     });
 }
 
-/// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
-pub(crate) const SAVED_SHAPE: f64 = 4.0 / 3.0;
+pub(crate) use bidcad_scene::SAVED_SHAPE;
 
 /// A view as numbers: its matrix by rows, the angle and the width it sees, and the shape of its canvas.
 fn view_numbers(c: &bidcad_scene::SceneCamera, shape: f64) -> Vec<f64> {
@@ -1129,14 +1128,10 @@ fn view_camera(v: &[f64]) -> Option<(bidcad_scene::SceneCamera, f64)> {
     ))
 }
 
-/// Makes a camera see less across for a picture narrower than the view (`shape` and `view`: width over
-/// height), so that the picture is the middle of the view and as tall as it.
+/// [`bidcad_scene::SceneCamera::narrow`] for a picture that may have no shape of its own.
 pub(crate) fn narrow(c: &mut bidcad_scene::SceneCamera, shape: Option<f64>, view: f64) {
-    let Some(shape) = shape.filter(|s| s.is_finite() && *s > 0.0) else { return };
-    let k = shape / view;
-    if k.is_finite() && k > 0.0 && k < 1.0 {
-        c.ortho *= k;
-        c.fov = 2.0 * ((c.fov / 2.0).tan() * k).atan();
+    if let Some(shape) = shape {
+        c.narrow(shape, view);
     }
 }
 

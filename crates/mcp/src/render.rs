@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use bidcad_engine::cmd::{Render3d, Rendered3d, Shot, set_render3d};
 use bidcad_engine::doc::Drawing;
+use bidcad_scene::{SAVED_SHAPE, Scene, SceneCamera};
 
 /// What one picture may cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +157,23 @@ fn check(what: &Render3d, l: &RenderLimits) -> Result<(), String> {
     Ok(())
 }
 
+/// Where the picture is taken from. One narrower than the view of a camera is the middle of it.
+fn camera(scene: &Scene, what: &Render3d) -> Result<SceneCamera, String> {
+    let shape = f64::from(what.width) / f64::from(what.height.max(1));
+    let mut c = match &what.shot {
+        // The engine has seen to the shape.
+        Shot::Camera(c) => return Ok(c.clone()),
+        // Stands where all is in the picture, whatever its shape.
+        Shot::Exterior => return Ok(bidcad_raytrace::exterior_camera(scene, shape)),
+        Shot::Active if scene.cameras.is_empty() => return Ok(bidcad_raytrace::exterior_camera(scene, shape)),
+        Shot::Active => bidcad_raytrace::active_camera(scene, shape),
+        Shot::Interior => bidcad_raytrace::interior_camera(scene)
+            .ok_or("There is no roofed room to stand in: give the building a ceiling or a roof, or use the view exterior or a camera.")?,
+    };
+    c.narrow(shape, SAVED_SHAPE);
+    Ok(c)
+}
+
 /// The hook of `render3d`.
 fn render(d: &Drawing, what: &Render3d) -> Result<Rendered3d, String> {
     let limits = limits();
@@ -168,14 +186,7 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Rendered3d, String> {
     if scene.nodes.is_empty() {
         return Err("There is nothing to see: no visible 3D object could be built.".into());
     }
-    let aspect = f64::from(what.width) / f64::from(what.height.max(1));
-    let camera = match &what.shot {
-        Shot::Active => bidcad_raytrace::active_camera(&scene, aspect),
-        Shot::Exterior => bidcad_raytrace::exterior_camera(&scene, aspect),
-        Shot::Interior => bidcad_raytrace::interior_camera(&scene)
-            .ok_or("There is no roofed room to stand in: give the building a ceiling or a roof, or use the view exterior or a camera.")?,
-        Shot::Camera(c) => c.clone(),
-    };
+    let camera = camera(&scene, what)?;
     let name = if camera.name.is_empty() { "camera".to_string() } else { camera.name.clone() };
     let options = bidcad_raytrace::Options {
         width: what.width,
@@ -247,6 +258,22 @@ mod tests {
         assert!(ask(4000, 100, 1).unwrap_err().contains("2048"));
         assert!(ask(2048, 2048, 1).unwrap_err().contains("2.1 million"));
         assert!(ask(64, 64, 257).unwrap_err().contains("at most 256"));
+    }
+
+    #[test]
+    fn an_upright_picture_is_the_middle_of_the_view() {
+        let own = SceneCamera { handle: bidcad_engine::doc::Handle(7), ..bidcad_raytrace::exterior_camera(&Scene::default(), 1.0) };
+        let whole = Scene { cameras: vec![own.clone()], ..Scene::default() };
+        let of = |scene: &Scene, width, height| {
+            let what = Render3d { shot: Shot::Active, width, height, samples: 1, time: 0.0, grade: Default::default(), automatic: false };
+            camera(scene, &what).unwrap()
+        };
+        assert_eq!(of(&whole, 1920, 1080), own, "lying pictures are as they were");
+        let up = of(&whole, 1080, 1920);
+        let tall = |c: &SceneCamera, shape: f64| (c.fov / 2.0).tan() / shape;
+        assert!((tall(&up, 9.0 / 16.0) - tall(&own, SAVED_SHAPE)).abs() < 1e-9, "as tall as the view at 4:3");
+        // Without a camera the picture is taken from where all of the building is in it.
+        assert_eq!(of(&Scene::default(), 1080, 1920), bidcad_raytrace::exterior_camera(&Scene::default(), 9.0 / 16.0));
     }
 
     #[test]

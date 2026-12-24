@@ -22,8 +22,6 @@ const ADAPTS: f64 = 0.45;
 const SHUTTER: f64 = 0.5;
 /// Lines are as wide as on a screen this tall.
 const SCREEN: f64 = 1080.0;
-/// The shape a camera of the drawing is taken to show: it stores how wide it sees, not how tall.
-const SAVED_SHAPE: f64 = 4.0 / 3.0;
 /// Side of the images made of the patterns of materials, pixels.
 const PATTERN: u32 = 512;
 /// The sky of a clear day, above and at the horizon.
@@ -124,7 +122,7 @@ fn place(v: &Video, at: &Pose) -> Place3d {
     // A picture narrower than the camera sees less across.
     let shape = f64::from(v.width) / f64::from(v.height);
     let mut across = (at.fov / 2.0).tan();
-    across *= (shape / SAVED_SHAPE).min(1.0);
+    across *= bidcad_scene::share_across(shape, bidcad_scene::SAVED_SHAPE);
     // The view counts its angle across the larger side, a tour across the width.
     across /= shape.min(1.0);
     let fov = 2.0 * across.atan();

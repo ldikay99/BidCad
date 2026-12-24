@@ -459,7 +459,8 @@ pub fn definitions() -> Vec<Value> {
                 json!({
                     "tour": {"type": "string", "description": "Name of the tour; needed when the drawing has several."},
                     "shots": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "Only these shots, by number; default all."},
-                    "quality": {"type": "string", "enum": ["draft", "fast", "high"], "description": "As in model_video; default fast."}
+                    "quality": {"type": "string", "enum": ["draft", "fast", "high"], "description": "As in model_video; default fast."},
+                    "shape": {"type": "string", "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "21:9"], "description": "As in model_video; default 16:9. An upright video shows the middle of what a lying one shows."}
                 }),
                 &[],
             ),

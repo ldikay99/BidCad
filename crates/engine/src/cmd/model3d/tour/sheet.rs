@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bidcad_scene::tour::{Fault, FaultKind, Motion, Tracks, review};
 use serde_json::{Map, Value, json};
 
-use super::video::{VideoDevice, VideoQuality, maker};
+use super::video::{VideoDevice, VideoQuality, maker, shape};
 use super::{Model, findings, per_metre, round, which};
 use crate::cmd::{CommandSpec, Sheet, SheetImage, Video, bad, exchange, file, refused, str_param};
 use crate::{Result, Session};
@@ -25,6 +25,16 @@ fn chosen(p: &Value, count: usize) -> Result<Vec<usize>> {
     let one = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=count).contains(n)).map(|n| n - 1);
     let all: Option<Vec<usize>> = list.iter().map(one).collect();
     all.filter(|l| !l.is_empty()).ok_or_else(|| bad(CMD, format!("`shots` must be numbers from 1 to {count}: this tour has so many shots")))
+}
+
+/// Columns, width and height of so many images of a shape. Few shots in large images, many in small
+/// ones; three images are a shot, and two shots stand side by side where there is room.
+fn arrange(count: usize, (across, down): (u64, u64)) -> (u32, u32, u32) {
+    let few = count <= 18;
+    let side = if few { 480 } else { 320 };
+    let part = |a: u64, b: u64| u32::try_from(side * a / b.max(1) / 2 * 2).unwrap_or(2).max(64);
+    let side = u32::try_from(side).unwrap_or(480);
+    if across < down { (6, part(across, down), side) } else { (if few { 3 } else { 6 }, side, part(down, across)) }
 }
 
 fn fault_json(f: &Fault, name: &str, stops: (usize, usize)) -> Value {
@@ -67,6 +77,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         None => VideoQuality::Fast,
         Some(v) => v.as_str().and_then(VideoQuality::named).ok_or_else(|| bad(CMD, "`quality` must be draft, fast or high"))?,
     };
+    let shape = shape(CMD, p)?;
     let t = which(CMD, s, p)?;
     let per = per_metre(s);
     let motion = t.motion(1.0 / per).ok_or_else(|| refused(CMD, "That tour has no stop that can be used."))?;
@@ -105,7 +116,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         let name = t.stops().get(span.first).map(|s| s.name.clone()).unwrap_or_default();
         let times: Vec<f64> = (0..each).map(|i| span.from + long * (0.08 + 0.84 * i as f64 / (each - 1) as f64)).collect();
         for (i, time) in times.iter().enumerate() {
-            let head = if i == 0 { format!("{}  {}  ", n + 1, name.chars().take(28).collect::<String>()) } else { String::new() };
+            let head = if i == 0 {
+                format!("{}  {}  ", n + 1, name.chars().take(if shape.0 < shape.1 { 10 } else { 28 }).collect::<String>())
+            } else {
+                String::new()
+            };
             images.push(SheetImage { time: *time, label: format!("{head}{time:.1} s"), wrong: !list.is_empty() });
         }
         shots.push(json!({
@@ -113,8 +128,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             "pictures": times.into_iter().map(round).collect::<Vec<_>>(), "findings": list,
         }));
     }
-    // Few shots in large images, many in small ones: two side by side.
-    let (columns, width, height) = if images.len() <= 18 { (3, 480, 270) } else { (6, 320, 180) };
+    let (columns, width, height) = arrange(images.len(), shape);
     let video = Video {
         doc: Arc::clone(&doc),
         name: t.model.name.clone(),
@@ -158,7 +172,19 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Pictures of a Tour", run)
-            .params("{tour?: name (needed when there are several), shots?: [numbers] (all), quality?: draft|fast|high (fast), path?: file.png} \u{2192} {ok, shots: [{shot, name, from, to, stops: [first, last], pictures: [seconds], findings: [{kind: crosses|inside|shutDoor|facesWall|tooClose|nothing|empty|tooFast|turnsFast, seconds, object?, message, suggestion, fix?}]}], message, path or data (base64 PNG)}. Three small images of every shot with their times, to look at a tour before its video is made")
+            .params("{tour?: name (needed when there are several), shots?: [numbers] (all), quality?: draft|fast|high (fast), shape?: 16:9|9:16|1:1|4:3|3:4|4:5|21:9 (that of the video), path?: file.png} \u{2192} {ok, shots: [{shot, name, from, to, stops: [first, last], pictures: [seconds], findings: [{kind: crosses|inside|shutDoor|facesWall|tooClose|nothing|empty|tooFast|turnsFast, seconds, object?, message, suggestion, fix?}]}], message, path or data (base64 PNG)}. Three small images of every shot with their times, to look at a tour before its video is made")
             .noundo(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_images_of_a_sheet_have_the_shape_of_the_video() {
+        assert_eq!(super::arrange(12, (16, 9)), (3, 480, 270));
+        assert_eq!(super::arrange(30, (16, 9)), (6, 320, 180));
+        assert_eq!(super::arrange(12, (9, 16)), (6, 270, 480));
+        assert_eq!(super::arrange(72, (4, 5)), (6, 256, 320));
+        assert_eq!(super::arrange(3, (1, 1)), (3, 480, 480));
+    }
 }

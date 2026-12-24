@@ -348,6 +348,10 @@ impl Glb {
     /// A camera node. glTF gives perspective cameras a vertical field of view: it follows from
     /// the horizontal one and the picture's shape.
     fn camera(&mut self, c: &SceneCamera, aspect: f64, far: f64) -> usize {
+        // A picture narrower than the view is the middle of it; `extras` keep what the camera sees.
+        let own = json!({"fov": c.fov, "ortho": c.ortho, "exposure": c.exposure});
+        let mut c = c.clone();
+        c.narrow(aspect, bidcad_scene::SAVED_SHAPE);
         let v = if c.ortho.is_finite() && c.ortho > 0.0 {
             json!({"name": c.name, "type": "orthographic", "orthographic": {"xmag": c.ortho / 2.0, "ymag": c.ortho / 2.0 / aspect, "znear": 0.01, "zfar": far}})
         } else {
@@ -361,7 +365,7 @@ impl Glb {
             "camera": self.cameras.len() - 1,
             "extras": {
                 "bidcad_handle": c.handle.hex(),
-                "bidcad_camera": {"fov": c.fov, "ortho": c.ortho, "exposure": c.exposure},
+                "bidcad_camera": own,
             },
         });
         put_matrix(&mut n, &c.transform);
@@ -435,7 +439,8 @@ impl Glb {
         let p = tours::Path::new(t, settings)?;
         let name = named(&t.name, "Tour");
         let (place, turn, angle) = (*p.places.first()?, *p.turns.first()?, *p.angles.first()?);
-        let yfov = 2.0 * ((f64::from(angle) / 2.0).tan() / aspect).atan();
+        let across = (f64::from(angle) / 2.0).tan() * bidcad_scene::share_across(aspect, bidcad_scene::SAVED_SHAPE);
+        let yfov = 2.0 * (across / aspect).atan();
         self.cameras
             .push(json!({"name": name, "type": "perspective", "perspective": {"yfov": yfov, "aspectRatio": aspect, "znear": 0.05, "zfar": far}}));
         // glTF has no lens that changes: who can use it finds it here.

@@ -162,7 +162,12 @@ fn pictures_are_made_by_the_host() {
             Shot::Interior => "interior".into(),
             Shot::Camera(c) => {
                 let (o, f) = (c.transform.apply(Vec3::ZERO), c.transform.apply(-Vec3::Z) - c.transform.apply(Vec3::ZERO));
-                format!("{} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c.name, o.x, o.y, o.z, f.x, f.y, f.z, c.ortho)
+                // Seldom asked for: 9 samples say how wide it sees.
+                if what.samples == 9 {
+                    format!("{:.4} {:.4}", (c.fov / 2.0).tan(), c.ortho)
+                } else {
+                    format!("{} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c.name, o.x, o.y, o.z, f.x, f.y, f.z, c.ortho)
+                }
             }
         };
         // As if the picture were a stop too dark.
@@ -190,6 +195,24 @@ fn pictures_are_made_by_the_host() {
     let top = said(json!({ "view": "top", "width": 10, "height": 10, "samples": 1 }));
     assert!(top.contains(" 0.00 0.00 -1.00 "), "{top}");
     assert!(said(json!({ "view": "current", "width": 10, "height": 10, "samples": 1 })).contains("View"));
+    // An upright picture is the middle of what the camera sees at 4:3; wider ones are as they were.
+    for from in [json!({ "camera": "view" }), json!({ "camera": { "from": [0, 0, 1000], "to": [0, 5000, 1000] } }), json!({ "view": "current" })] {
+        let mut across = |width: u32, height: u32| -> f64 {
+            let mut p = json!({ "width": width, "height": height, "samples": 9 });
+            p.as_object_mut().unwrap().extend(from.as_object().unwrap().clone());
+            said(p).split(' ').nth(1).unwrap().parse().unwrap()
+        };
+        let whole = across(1600, 900);
+        assert_eq!(across(1600, 1200), whole);
+        for (w, h) in [(900, 1600), (1000, 1000), (1080, 1350)] {
+            let want = whole * f64::from(w) / f64::from(h) * 0.75;
+            assert!((across(w, h) - want).abs() < 2e-4, "{from} {w}x{h}");
+        }
+    }
+    // The view from above stands where all is in the picture instead.
+    let wide = |t: String| -> f64 { t.rsplit(' ').next().unwrap().parse().unwrap() };
+    let top = |w: u32, h: u32| json!({ "view": "top", "width": w, "height": h, "samples": 9 });
+    assert_eq!(wide(said(top(900, 1600))), wide(said(top(1000, 1000))));
     for (p, says) in [
         (json!({ "view": "sideways" }), "`view`"),
         (json!({ "camera": "nobody" }), "From the door"),

@@ -68,7 +68,10 @@ impl Prepared {
         o.camera = match s.view {
             View::Active => None,
             View::Exterior => Some(exterior_camera(&parsed, f64::from(o.width) / f64::from(o.height.max(1)))),
-            View::Interior => interior_camera(&parsed),
+            View::Interior => interior_camera(&parsed).map(|mut c| {
+                c.narrow(f64::from(o.width) / f64::from(o.height.max(1)), bidcad_scene::SAVED_SHAPE);
+                c
+            }),
         };
         Ok(Prepared { renderer: Renderer::prepare(&parsed, o, done)?, settings })
     }

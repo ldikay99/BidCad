@@ -269,6 +269,24 @@ fn lights_are_photometric_and_cameras_vertical() {
     close(&c[1]["orthographic"]["xmag"], 4.0);
 }
 
+/// The cameras of a file for upright pictures see the middle of their view, and come back as they are.
+#[test]
+fn upright_pictures_do_not_see_more_above_and_below() {
+    let of = |width, height| {
+        let mut s = scene();
+        (s.settings.width, s.settings.height) = (width, height);
+        write_glb(&s, &GlbOptions::default()).unwrap()
+    };
+    let (flat, upright) = (of(1600, 1200), of(1080, 1920));
+    let yfov = |b: &[u8]| strict(b).0["cameras"][0]["perspective"]["yfov"].as_f64().unwrap();
+    assert!((yfov(&upright) - yfov(&flat)).abs() < 1e-6);
+    let seen = |b: &[u8]| -> Vec<Shape3d> {
+        let got = read_gltf(b, &Default::default()).unwrap();
+        got.objects.into_iter().map(|o| o.shape.clone()).filter(|s| matches!(s, Shape3d::Camera { .. })).collect()
+    };
+    assert_eq!(seen(&upright), seen(&flat));
+}
+
 /// The corners of an object's triangles in the world.
 fn corners(m: &Model3d) -> Vec<[Vec3; 3]> {
     let Shape3d::Mesh { mesh } = &m.shape else { panic!("{:?}", m.shape) };
