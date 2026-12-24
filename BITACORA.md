@@ -16,6 +16,19 @@
 
 ---
 
+## 2026-12-24
+
+### 2026-12-24 09:30 -05 — Engine 19 in main: PDF plans come in as objects, realistic videos in a seventh of the time
+- **What changed:** A PDF shows all its sheets, the chosen ones come in as objects at true size (P11.46a, P11.46b). Realistic videos with lens and motion blur (P11.29), films asked for in words with a sheet of pictures and a told time (P11.44), signs over shops and age of buildings (P11.28), larger scenes on the graphics card (P11.48 part 2), walking against a wall comes to rest (P11.33), a line goes on after a choice, cistern and curtains (P11.43), a resting finger opens the menu of what is under it (P11.49), keys in the timeline are never lost (P11.31).
+- **Faults found on the way:** The slider of a door stayed at 100 % after opening and closing at once: corrected with a test. serde_json had three advisories: 1.0.157.
+- **Files:** crates/pdf and crates/wasm-pdf (new), crates/scene, engine, film, raytrace, wasm*, packages/workbench, packages/engine-client, e2e/specs
+- **Commits:** 2e944ef2 to e3ca74ca (18 commits)
+- **Gate:** NOT RUN: scoped tests only. Rust 228 + 431 + 173 passed; browser client and panels 39 + 14 + 70 passed; 35 browser tests on chromium: 32 at once, the other 3 after two tests were brought up to date, one fault corrected and one repeated on a less busy machine. PDF, doors and walking also tried on the development server.
+- **Push:** pushed (origin/main at e3ca74ca), by the owner's permission to push current work
+- **Agents/models:** P11.28, P11.29, P11.31, P11.33, P11.43, P11.44, P11.46a-c, P11.48 (all opus), orchestrator (opus); escalations: none
+- **Cleanup:** build directories stay while the agents work; cleanup.sh --gate at the end
+- **Notes:** Open: a very busy machine makes the engine answer late and it is started again (seen once in view3d.spec at load 22); PDF to 3D gives wrong walls until P11.46c is in.
+
 ## 2026-12-23
 
 ### 2026-12-23 18:05 -05 — The studio of films works in the browser and is pushed; no gate yet
