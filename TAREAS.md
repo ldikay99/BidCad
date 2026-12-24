@@ -204,7 +204,7 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
 - [~] P11.46 A PDF plan becomes a plan that can be edited (R-60, owner decision 2026-12-23) — started 2026-12-23
   - [~] a. Reader and commands: list of sheets with small pictures, conversion of the chosen ones (true lines, arcs, texts as texts, linetypes, layers, scale), CLI and MCP; on the person's machine — file-formats-engineer (opus)
   - [~] b. The viewer: all the sheets in a horizontal strip, look closely, choose, options, progress, report of what is doubtful — frontend-engineer (sonnet), after the contract of a
-  - [ ] c. Walls, doors, windows, rooms and furniture recognised on the imported plan, doubtful ones shown for correction by hand or by an AI; then 3D — cad-geometry-engineer (opus)
+  - [~] c. Walls, doors, windows, rooms and furniture recognised on the imported plan, doubtful ones shown for correction by hand or by an AI; then 3D — cad-geometry-engineer (opus)
   - [ ] d. Scanned sheets (a picture without lines): straighten, lines and texts from the picture — later
 
 ## Phase 12 — Hardening and release
