@@ -6,6 +6,31 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
+Last update: 2026-12-23 19:28 -05 · PAUSED by the owner to switch the machine off; go on only when the owner says so. main = origin/main. The owner's BidCad runs engine 18. The full gate has not run on any commit of Phase 11.
+
+GO ON FROM HERE:
+1. `git status && git log --oneline -3`, then `TAREAS.md` Phase 11.
+2. Start the owner's BidCad: `pnpm --filter web dev --host 127.0.0.1 --port 47310 --strictPort`.
+3. Heavy turns: `~/.cache/bidcad/bin/heavy COMMAND`; when the owner is at home hold turns 3 and 4 with `flock ~/.cache/bidcad/slots/N.lock sleep 43200`. Compile cache: `SCCACHE_DIR=$HOME/.cache/bidcad/sccache sccache --start-server`.
+4. Every agent: SendMessage to the id; if it no longer answers, a new one of the same type with its brief `~/.cache/bidcad/work/<task>.md` and its notes `~/.cache/bidcad/work/<task>/RESUME.md`.
+5. Order: P11.29 (realistic videos) and P11.46b (window for PDF) first, then P11.33, P11.43, P11.34, P11.44, P11.31, P11.28 (f0 is ready), P11.46a, P11.46c, P11.35. Then engine 19 in the worktree `join`, then P11.38, P11.40, P11.45, P11.41 (final suite, orchestrator).
+
+| Agent id | Type (model) | Task | Branch and commit | State |
+|---|---|---|---|---|
+| aea12d43fa0317543 | gpu-renderer-engineer (opus) | P11.29 | worktree-agent-aea12d43fa0317543 24be90f | written, last checks not run |
+| a2f4c39a9fd13ef7e | frontend-engineer (sonnet) | P11.46b | worktree-agent-a2f4c39a9fd13ef7e e70e8db | joined with the reader, browser proof not run |
+| a69f9852128bddc2d | cad-interaction-engineer (opus) | P11.33 | worktree-agent-a69f9852128bddc2d c557168 | standing still at a wall, tests not run |
+| a3cfa951f42886cb1 | cad-geometry-engineer (opus) | P11.43 | agent/P11.43-wait b0d008a | toilet, curtain, prompt: not compiled; opens.spec never green |
+| a4cda43f898447320 | gpu-renderer-engineer (opus) | P11.34 | agent/P11.34-looks2 5ae255c | three looks, not tested |
+| a9eeee14f4ce748fa | mcp-engineer (sonnet) | P11.44 | worktree-agent-a9eeee14f4ce748fa 86b3ee2; agent/P11.44-sheet f17aa53 | not tested |
+| a5e096800b24c49ee | cad-interaction-engineer (opus) | P11.31 | agent/P11.31-wait 872dc01 | not tested; one Delete without effect, cause unknown |
+| a9e4541ceb98f7576 | cad-geometry-engineer (opus) | P11.28 | p1128-f0 636bc0f to p1128-f5 228d393 | f0 ready; cost of f1 not measured; f5 never compiled |
+| ade70a061ccc51590 | file-formats-engineer (opus) | P11.46a | agent/P11.46a 8b760e3 | conversion proven (088262e); hostile files not finished |
+| ad5eb09b44169cbeb | cad-geometry-engineer (opus) | P11.46c | agent/P11.46c aff36c2 | trial outside the repository finds the walls; no Rust yet |
+| a386b10b79dd13e35 | performance-engineer (opus) | P11.35 | worktree-agent-a386b10b79dd13e35 751d1f7 | one test commit to join; square at night and speeds open |
+
+Older notes (2026-11-05):
+
 Last update: 2026-11-05 15:26 -05 · PAUSED for the owner's machine reboot. main = origin/main, final three-browser gate green at 14:35 (715 passed, 0 failed). No agents running, no worktrees.
 
 RESUME AFTER REBOOT:
