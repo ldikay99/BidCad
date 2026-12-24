@@ -577,6 +577,9 @@ fn at_px(p: vec2f, z: f32, half_px: vec2f) -> vec3f {
 @fragment fn fs_small(@builtin(position) p: vec4f) -> @location(0) vec4f {
   return textureLoad(img, min(vec2i(p.xy) * 2, vec2i(textureDimensions(img)) - 1), 0);
 }
+// One number for a direction: far apart for the six sides of a box.
+fn facing(n: vec3f) -> f32 { return dot(n, vec3f(0.36, 0.48, 0.8)) * 0.5 + 0.5; }
+// How open a place is, which way it faces and the depth it is at.
 @fragment fn fs_ao(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(img));
   let c = textureLoad(img, vec2i(p.xy), 0);
@@ -587,10 +590,11 @@ fn at_px(p: vec2f, z: f32, half_px: vec2f) -> vec3f {
   let n = vec3f(dot(nw, f.right.xyz), dot(nw, f.up.xyz), dot(nw, f.fwd.xyz));
   let reach = 0.7;
   let px = min(reach * size.y * 0.5 / (f.up.w * select(1.0, max(z, 0.01), f.eye.w > 0.5)), size.y * 0.2);
-  if px < 1.5 { return vec4f(1.0); }
-  // Sixteen directions in a 4 x 4 pattern, which the 4 x 4 blur then averages exactly.
+  if px < 1.5 { return vec4f(1.0, facing(nw), c.zw); }
+  // Sixteen directions in a 4 x 4 pattern, which the 4 x 4 blur then averages exactly. Every row and every
+  // column goes all the way round: beside an edge the blur has only some of them.
   let cell = vec2u(p.xy) & vec2u(3u);
-  let turn = f32((cell.x * 4u + cell.y * 9u + cell.x * cell.y * 2u) & 15u) * 0.3927;
+  let turn = f32(((cell.x + cell.y) & 3u) * 4u + cell.y) * 0.3927;
   var sum = 0.0;
   for (var i = 0; i < 12; i++) {
     let r = (f32(i) + 0.5) / 12.0;
@@ -600,20 +604,48 @@ fn at_px(p: vec2f, z: f32, half_px: vec2f) -> vec3f {
     let d2 = dot(s, s);
     sum += max(dot(s, n) - 0.004 - z * 0.0015, 0.0) / sqrt(d2 + 1e-4) * max(1.0 - d2 / (reach * reach), 0.0);
   }
-  return vec4f(clamp(1.0 - sum / 12.0 * 2.3, 0.0, 1.0));
+  return vec4f(clamp(1.0 - sum / 12.0 * 2.3, 0.0, 1.0), facing(nw), c.zw);
 }
+// How far a point may be off a surface `z` metres away and still count as on it, metres: more than depths are
+// rounded, and less than what `fs_ao` takes for a step, or a dark strip just behind a surface would be part of it.
+fn slack(z: f32) -> f32 { return 0.003 + 0.0015 * z; }
+// A surface as `fs_blur` knows it: the way it faces, how far from the eye it is that way, `facing`, the slack.
+struct Side { n: vec3f, level: f32, face: f32, slack: f32 }
+// How much the place `c` at the pixel `q` belongs to it.
+fn on_side(s: Side, c: vec4f, q: vec2f, size: vec2f) -> f32 {
+  let off = abs(dot(s.n, at_px(q + 0.5, depth_of(c), 1.0 / size)) - s.level) / s.slack;
+  return saturate(1.0 - off) * saturate(2.0 - abs(c.g - s.face) * 40.0);
+}
+// The mean of what lies in the same surface. Of a gap or the side of a board, as narrow as a line, only pieces
+// are seen at this size: they are as light as the lighter places around them, or they would leave dashes.
 @fragment fn fs_blur(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  let z = depth_of(textureLoad(img2, vec2i(p.xy), 0));
-  let top = vec2i(textureDimensions(img)) - 1;
+  let own = textureLoad(img2, vec2i(p.xy), 0);
+  if own.w == 1.0 && own.z == 1.0 { return vec4f(1.0); }
+  let size = vec2f(textureDimensions(img));
+  let nw = unoct(own.xy * 2.0 - 1.0);
+  let n = vec3f(dot(nw, f.right.xyz), dot(nw, f.up.xyz), dot(nw, f.fwd.xyz));
+  let z = depth_of(own);
+  let side = Side(n, dot(n, at_px(p.xy, z, 1.0 / size)), facing(nw), slack(z));
   var sum = vec2f(0.0);
+  var light = vec2f(1e-6);
   for (var y = -2; y < 2; y++) {
     for (var x = -2; x < 2; x++) {
-      let q = clamp(vec2i(p.xy) + vec2i(x, y), vec2i(0), top);
-      let w = max(1.0 - abs(depth_of(textureLoad(img2, q, 0)) - z) / (0.03 * z + 0.05), 0.001);
-      sum += vec2f(textureLoad(img, q, 0).r, 1.0) * w;
+      let q = clamp(floor(p.xy) + vec2f(f32(x), f32(y)), vec2f(0.0), size - 1.0);
+      let c = textureLoad(img, vec2i(q), 0);
+      sum += vec2f(c.r, 1.0) * on_side(side, c, q, size);
+      light += vec2f(c.r, 1.0) * c.r * c.r * c.r * c.r;
     }
   }
-  return vec4f(sum.x / sum.y);
+  // Left, up, right and down: a line has nothing of its own on two opposite sides.
+  var far = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let o = select(vec2f(0.0, 2.0), vec2f(2.0, 0.0), (i & 1) == 0) * select(1.0, -1.0, i < 2);
+    let q = clamp(floor(p.xy) + o, vec2f(0.0), size - 1.0);
+    far[i] = on_side(side, textureLoad(img, vec2i(q), 0), q, size);
+  }
+  let two = max(far.xy, far.zw);
+  let mean = sum.x / max(sum.y, 1e-3);
+  return vec4f(mix(light.x / light.y, mean, min(two.x, two.y)));
 }
 
 // Selection (red) and hover (green) silhouettes, then a line around them.

@@ -11,6 +11,7 @@ use crate::Canvas;
 use crate::overlay::GripState;
 
 mod cinema;
+mod corners;
 mod fight;
 mod large;
 mod living;
