@@ -516,6 +516,22 @@ mod tests {
     }
 
     #[test]
+    fn looks_do_what_their_names_say() {
+        // A white wall in the shade of a room, and the bright sky in its window.
+        let mut d = Darkroom::new(Light::new(80, 60, |i| (if i % 80 < 40 { v3(0.30, 0.27, 0.22) } else { v3(1.6, 1.7, 1.9) }, 1.0)));
+        let mut of = |look: &str| -> [[i32; 3]; 2] {
+            let p = d.picture(&Grade3d { look: look.into(), ..Grade3d::default() }, 0);
+            [20, 60].map(|x| std::array::from_fn(|i| i32::from(p[(30 * 80 + x) * 4 + i])))
+        };
+        let ([plain, _], [bright, window]) = (of(""), of("real estate bright"));
+        assert!((0..3).all(|i| bright[i] > plain[i] + 30), "{plain:?} {bright:?}");
+        assert!(window.iter().all(|v| *v < 254), "{window:?}");
+        // The two looks of the night are told apart at a glance: one is blue, one is pink.
+        let ([blue, _], [neon, _]) = (of("blue hour"), of("neon night"));
+        assert!(blue[2] > blue[0] + 5 && neon[0] > neon[2] + 15 && neon[0] > blue[0] + 30, "{blue:?} {neon:?}");
+    }
+
+    #[test]
     fn automatic_leaves_white_walls_white_under_a_green_sky() {
         // More than half is a greenish evening sky, the rest a white wall with a trace of it.
         let light = Light::new(80, 60, |i| (if i < 2800 { v3(0.80, 0.86, 0.66) } else { v3(0.44, 0.48, 0.42) }, 1.0));

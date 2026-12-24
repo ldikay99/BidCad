@@ -1,12 +1,21 @@
 import type { JsonValue } from "@bidcad/engine-client";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../test/styles.ts";
-import { DIALOG_TIMEOUT, resetStorage } from "../../../../test/helpers.ts";
+import { resetStorage } from "../../../../test/helpers.ts";
 import { renderWithEngine } from "../../../../test/render.tsx";
 import { openFromToolbar, show3dView, threeEngine } from "../../../../test/three.ts";
+// Loaded lazily by the workbench. Here they come first, so no test waits for them on a busy machine.
+import "../PanelHost.tsx";
+import "../RenderPanel.tsx";
+import "../View3dOverlay.tsx";
+import "./ColourPanel.tsx";
+import "./PictureStage.tsx";
+
+configure({ asyncUtilTimeout: 40_000 });
+vi.setConfig({ testTimeout: 120_000 });
 
 /** Stands in for the darkroom's worker: pictures of one colour, and a list of what was asked. */
 const asked = vi.hoisted(() => ({ shown: [] as string[], small: [] as string[][] }));
@@ -87,7 +96,7 @@ async function open() {
   const render = await openFromToolbar("Render a picture");
   await userEvent.click(await within(render).findByRole("button", { name: "Render picture" }));
   await userEvent.click(await within(render).findByRole("button", { name: "Colour" }));
-  const panel = await screen.findByRole("dialog", { name: "Colour" }, { timeout: DIALOG_TIMEOUT });
+  const panel = await screen.findByRole("dialog", { name: "Colour" });
   await within(panel).findByRole("slider", { name: "Exposure" });
   return { ...d, panel };
 }
