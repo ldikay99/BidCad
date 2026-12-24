@@ -1475,9 +1475,9 @@ impl Resources {
     /// The model, its ground and its lines. `lit`: with the light of the scene; `filled` and `ground`: the ground
     /// hides what is under it, and shows at all.
     fn model(&self, pass: &mut wgpu::RenderPass<'_>, v: &View3d, lists: &Lists, (lit, filled, ground): (bool, bool, bool), stats: &mut Stats3d) {
-        if lit && v.light_out {
-            // Only depths first: no light is worked out for what is hidden behind something else. Of nothing that
-            // gets no colour after, or a hole would be left.
+        if lit && (v.light_out || self.living.contains(&true)) {
+            // Only depths first: no light, and no layers, are worked out for what is hidden behind something else.
+            // Of nothing that gets no colour after, or a hole would be left.
             pass.set_pipeline(&self.pipes.hide);
             self.meshes(pass, v, (&lists.solid, 0), None, stats);
         }

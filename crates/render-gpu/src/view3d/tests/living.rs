@@ -108,6 +108,45 @@ fn layers_show_and_leave_the_others_as_they_were() {
     }
 }
 
+/// Layers cost the card time for every pixel, so depths come first and what is hidden gets none.
+#[test]
+fn hidden_layers_are_left_out_and_nothing_is_missing() {
+    let Some(gpu) = Offscreen::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    // Four walls one behind the other, a hand apart; wear needs corners of its own.
+    let shot = |material: &Material3d, back_first: bool| {
+        let mesh = boxes(&[(v(0.0, 0.0, 0.0), v(3.0, 0.1, 2.0), 0)]);
+        let mut order: Vec<u64> = (0..4).collect();
+        if back_first {
+            order.reverse();
+        }
+        let walls = order.iter().map(|i| node(0, i + 1, "0", Category3d::Generic, at(v(0.0, *i as f64 * 0.2, 0.0), 0.0, v(1.0, 1.0, 1.0))));
+        let mut s = scene_of(vec![mesh], walls.collect());
+        s.materials = vec![material.clone()];
+        let mut view = view_of(s, 480.0, 360.0);
+        view.camera_mut().set_pose(Pose3d { azimuth: 0.4, elevation: 0.35, ..Pose3d::default() });
+        view.camera_mut().fit(v(0.0, 0.0, 0.0), v(3.0, 0.7, 2.0), 0.05);
+        let (px, stats) = gpu.shoot(&mut view, 1, 480, 360);
+        let front: Vec<_> = (0..200)
+            .map(|k| v(0.1 + f64::from(k % 20) * 0.145, 0.0, 0.1 + f64::from(k / 20) * 0.195))
+            .map(|p| pixel(&px, 480, view.camera().project(p).unwrap().0))
+            .collect();
+        (px, stats, front)
+    };
+    let plain = shot(&with(&[]), false);
+    for kinds in [&[LayerKind3d::Stains][..], &[LayerKind3d::Wear, LayerKind3d::Stains]] {
+        let m = with(kinds);
+        let (first, last) = (shot(&m, false), shot(&m, true));
+        assert!(first.0 == last.0, "{kinds:?}: the same picture in any order");
+        assert_eq!(first.1.triangles, plain.1.triangles + 4 * 12, "{kinds:?}: depths of the walls once more");
+        for (a, b) in first.2.iter().zip(&plain.2) {
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 90), "{kinds:?}: a hole? {a:?} {b:?}");
+        }
+    }
+}
+
 /// The images of a pattern as the browser makes them.
 fn images(m: &Material3d, side: u32) -> Textures3d {
     let b = bidcad_scene::pattern::bake(m, side);
