@@ -168,18 +168,17 @@ fn hills(k: &mut Kit, line: &[(f64, f64)], low: f64, z: Span) {
     k.skin(&[ring(z[0]), ring(z[1])], false);
 }
 
-/// A flat board whose front is there for a picture of the drawing, in a frame `e` wide or without one.
-/// It stays the larger part of it, which gets the material.
+/// A flat board whose front is there for a picture of the drawing, in a frame `e` wide. Without one
+/// only a line of a millimetre is round it, and what is on it does not run over its narrow sides.
 fn picture(k: &mut Kit, w: f64, d: f64, h: f64, e: f64) {
-    let e = if e < 0.002 { 0.0 } else { e.min(w * 0.12).min(h * 0.12) };
+    let bare = e < 0.002;
+    let (e, look) = if bare { (0.001, "paint.white") } else { (e.min(w * 0.12).min(h * 0.12), "metal.black") };
+    let deep = if bare { [1e-4 - d, -1e-4] } else { [-d * 0.85, -d * 0.3] };
     k.at(&[tr(0.0, 0.0, h * 0.5), rx(-90.0), rx(180.0)], |k| {
         // Drawn from behind, as `painting`.
         k.mat("picture", "paint.white");
-        if e == 0.0 {
-            return k.block(mid(0.0, w), mid(0.0, h), [-d, 0.0], 0.0);
-        }
-        k.block(mid(0.0, w - 1.8 * e), mid(0.0, h - 1.8 * e), [-d * 0.85, -d * 0.3], 0.0);
-        k.mat("frame", "metal.black");
+        k.block(mid(0.0, w - 1.8 * e), mid(0.0, h - 1.8 * e), deep, 0.0);
+        k.mat("frame", look);
         let hw = w * 0.5;
         k.frame([-hw, hw], mid(0.0, h), [-d, 0.0], [-hw + e, hw - e], mid(0.0, h - 2.0 * e), 0.0, d * 0.08);
     });

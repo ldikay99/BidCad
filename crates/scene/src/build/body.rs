@@ -225,7 +225,7 @@ pub(crate) fn text(e: bidcad_mesh::MeshError) -> String {
 pub(crate) struct Baked {
     pub mesh: SceneMesh,
     pub finish: Vec<Finish>,
-    /// Position of a part with the largest surface that is not glass.
+    /// Position of the picture of a board, or of the part with the largest surface that is not glass.
     pub main: usize,
     pub origin: Vec3,
 }
@@ -392,8 +392,10 @@ impl Baking {
                     p.runs.push([start + a, n]);
                 }
             }
-            if g.area > best && g.name != "glass" {
-                best = g.area;
+            // A deep box has more side than picture.
+            let weight = if g.name == "picture" { f64::MAX } else { g.area };
+            if weight > best && g.name != "glass" {
+                best = weight;
                 out.main = i;
             }
             out.mesh.parts.push(MeshPart { name: g.name, start, count: g.indices.len() as u32, material: 0 });

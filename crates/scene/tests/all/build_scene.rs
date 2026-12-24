@@ -248,7 +248,9 @@ fn a_picture_fills_the_board_it_is_on() {
         d.materials3d.push(Material3d { name: name.into(), layers: vec![l], ..Material3d::default() });
     }
     let mut board = |x: f64, w: f64, material: &str| {
-        let params = std::collections::BTreeMap::from([("w".to_string(), w), ("h".to_string(), 1.0), ("frame".to_string(), 0.0)]);
+        // The last one is a deep box.
+        let deep = if x > 15.0 { 1.0 } else { 0.03 };
+        let params = [("w", w), ("d", deep), ("h", 1.0), ("frame", 0.0)].map(|(k, v)| (k.to_string(), v)).into();
         let mut m = Model3d::new("board", Category3d::Decoration, Shape3d::Component { id: "picture".into(), params });
         (m.placement, m.material) = (at(x, 0.0, 0.0), material.into());
         put(&mut d, m)
@@ -257,6 +259,7 @@ fn a_picture_fills_the_board_it_is_on() {
         board(x, w, "Poster");
     }
     let (torn, gone) = (board(12.0, 1.0, "Torn"), board(14.0, 1.0, "Gone"));
+    board(16.0, 1.0, "Poster");
     let s = all(&d);
     let shown = |i: usize| {
         let mesh = &s.meshes[s.nodes[i].mesh as usize];
@@ -265,7 +268,7 @@ fn a_picture_fills_the_board_it_is_on() {
     let layer = |i: usize| s.materials[shown(i).1.material as usize].layers[0].clone();
     for (i, w) in [(0, 2.0), (2, 3.0)] {
         let size = layer(i).size.unwrap();
-        assert!((size[0] - w).abs() < 1e-3 && (size[1] - 1.0).abs() < 1e-3, "{i}: {size:?}");
+        assert!((size[0] - w).abs() < 3e-3 && (size[1] - 1.0).abs() < 3e-3, "{i}: {size:?}");
     }
     assert_eq!(shown(0).1.material, shown(1).1.material, "boards of one size share it");
     assert_ne!(shown(0).1.material, shown(2).1.material);
@@ -279,8 +282,24 @@ fn a_picture_fills_the_board_it_is_on() {
             let ([x, _, z], [u, v]) = (mesh.positions[i], mesh.uvs[i]);
             let (along, up) = ((u - at[0]) / size[0], (v - at[1]) / size[1]);
             // Its left is where x is largest.
-            assert!((along - (1.0 - x) / 2.0).abs() < 1e-3 && (up - z).abs() < 1e-3, "{x} {z}: {along} {up}");
+            assert!((along - (1.0 - x) / 2.0).abs() < 3e-3 && (up - z).abs() < 3e-3, "{x} {z}: {along} {up}");
         }
+    }
+    // Its narrow sides are plain: what one sees of them is another part, also of a deep box.
+    for i in [0, 5] {
+        let (mesh, part) = shown(i);
+        let far = |name: &str, axis: usize| {
+            let p = mesh.parts.iter().find(|p| p.name == name).unwrap();
+            let of = &mesh.indices[p.start as usize..(p.start + p.count) as usize];
+            let (lo, hi) = of.iter().map(|i| mesh.positions[*i as usize][axis]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            hi - lo
+        };
+        for axis in 0..3 {
+            let gap = far("frame", axis) - far("picture", axis);
+            assert!(gap > 1e-4 && gap < 4e-3, "{i}, axis {axis}: {gap}");
+        }
+        let frame = mesh.parts.iter().find(|p| p.name == "frame").unwrap();
+        assert!(s.materials[frame.material as usize].layers.is_empty() && !s.materials[part.material as usize].layers.is_empty());
     }
     let said = |h: Handle| s.problems.iter().find(|p| p.0 == h).map(|p| p.1.as_str()).unwrap_or_default();
     assert_eq!(s.problems.len(), 2, "{:?}", s.problems);

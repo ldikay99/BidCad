@@ -72,6 +72,19 @@ const NAMES: [&str; 20] = [
     "CAFE", "BAR", "PIZZA", "BOOKS", "SHOES", "MUSIC", "FLOWERS", "BAKERY", "SUSHI", "OPTICS", "GIFTS", "TOYS", "TEA", "NOODLES", "PHOTO", "BIKES",
     "FASHION", "PHARMACY", "GAMES", "HATS",
 ];
+/// The next of these words for a shop, from the `first` on: none that a shop of the building has,
+/// here in `told` or by its own `names`, while there are others.
+fn general_word(told: &mut Vec<usize>, names: &str, first: usize) -> &'static str {
+    let own = |i: usize| NAMES.get(i).is_some_and(|w| names.split('|').any(|n| n.trim().eq_ignore_ascii_case(w)));
+    let next = |told: &[usize]| (0..NAMES.len()).map(|i| (first % NAMES.len() + i) % NAMES.len()).find(|i| !told.contains(i) && !own(*i));
+    let i = next(told).or_else(|| {
+        told.clear();
+        next(told)
+    });
+    told.extend(i);
+    i.and_then(|i| NAMES.get(i)).copied().unwrap_or("BAR")
+}
+
 /// The colours of the shops of a building: two of these, by its seed.
 const SIGN: [&str; 4] = ["sign.red", "sign.blue", "sign.amber", "sign.green"];
 const CLOTH: [&str; 5] = ["fabric.rust", "fabric.green", "fabric.cream", "fabric.blue", "fabric.dark"];
@@ -401,6 +414,8 @@ struct Maker {
     words: BTreeMap<String, (TriMesh, f64)>,
     /// Shops so far: they are named in turn.
     shops: usize,
+    /// Which general words they have.
+    told: Vec<usize>,
     /// All of them where they hang, with the parts of the building.
     letters: TriMesh,
     windows: usize,
@@ -634,6 +649,7 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
         small: BTreeMap::new(),
         words: BTreeMap::new(),
         shops: 0,
+        told: Vec::new(),
         letters: TriMesh::default(),
         windows: 0,
     };
@@ -721,8 +737,8 @@ fn shops(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
             let own = b.names.split('|').nth(make.shops).filter(|_| !b.names.trim().is_empty()).map(clean);
             make.shops += 1;
             let sign = own.as_ref().map_or(r(0) < 0.85, |n| !n.is_empty());
-            let name = own.unwrap_or_else(|| NAMES.get(any(4, NAMES.len())).copied().unwrap_or("BAR").into());
-            let name = name.as_str();
+            let ours = if sign && own.is_none() { general_word(&mut make.told, &b.names, any(4, NAMES.len())) } else { "" };
+            let name = own.as_deref().unwrap_or(ours);
             let colour = SIGNS + u16::from(r(1) < 0.5);
             if sign {
                 // Straight, and before the wall of a round front too.
@@ -926,4 +942,28 @@ pub fn building_plan(b: &Building3d, k: f64) -> Result<Vec<Vec<Vec2>>, String> {
     let new = |(n, t): &(usize, &bidcad_doc::Tier3d)| *n == 0 || t.outline.is_some() || t.inset > 0.0;
     let shown = b.tiers.iter().enumerate().filter(new).filter_map(|(n, _)| all.get(n)).flatten();
     Ok(shown.flat_map(|o| o.loops().map(<[Vec2]>::to_vec).collect::<Vec<_>>()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn general_words_come_once_while_there_are_others() {
+        let row = |names: &str, first: usize, n: usize| {
+            let mut told = Vec::new();
+            (0..n).map(|i| general_word(&mut told, names, first + i / 3)).collect::<Vec<_>>()
+        };
+        let different = |words: &[&str]| words.iter().collect::<std::collections::BTreeSet<_>>().len();
+        for first in [0, 7, 19, usize::MAX - 20] {
+            assert_eq!(different(&row("", first, NAMES.len())), NAMES.len());
+        }
+        // Not that of a neighbour with a name of its own either, and from the beginning when all are told.
+        let words = row("Moss | bakery|HATS ", 3, NAMES.len() * 3);
+        assert!(!words.contains(&"BAKERY") && !words.contains(&"HATS"));
+        assert_eq!(different(&words[..NAMES.len() - 2]), NAMES.len() - 2);
+        assert_eq!(different(&words[NAMES.len() - 2..2 * (NAMES.len() - 2)]), NAMES.len() - 2);
+        assert_eq!(words, row("Moss | bakery|HATS ", 3, NAMES.len() * 3), "the same each time");
+        assert_eq!(row(&NAMES.join("|"), 2, 2), ["BAR"; 2], "none is left at all");
+    }
 }

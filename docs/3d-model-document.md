@@ -274,7 +274,8 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
   with an awning. Over the shops hang signs with words that say what they sell: letters of light before
   a dark board, or boxes of light with white letters, and here and there a small one across the pavement.
   `"names": "MOSS AND LAMP | PHARMACY | | BOOKS"` names the shops from the first side of the outline on; nothing
-  between two bars is a shop without a sign, and those after the last get words of the program.
+  between two bars is a shop without a sign, and those after the last get words of the program, none
+  twice on a building while there are others.
   The signs and the awnings of a building have two colours each, by its `seed`.
 - `bands` is `tiers` (a cornice at the top of every tier and a band over the shops), `floors` (one at
   every floor too) or `none`, as a curtain wall has it when nothing is said.
@@ -333,9 +334,11 @@ material of the same name that shows it.
   `picture.delete {"name": "poster"}` takes one out. The same name again replaces the picture everywhere.
   A name that a material of the library has is refused, for that material has other uses.
 - The material fills the surface it is given to, whatever its size: the board `picture` (its `params.frame`
-  is the width of the frame, 0 for none, at most an eighth of a side), the `screen` of `tv.unit` or `screen`, the front of a sign, a wall.
-  `shownAs` tells the proportions to give the surface.
+  is the width of the frame, at most an eighth of a side, or 0 for plain white edges, which are its part
+  `frame` too), the `screen` of `tv.unit` or `screen`, the front of a sign, a wall. `shownAs`
+  tells the proportions to give the surface.
 - `glow` makes it shine and light what is near it: 3 for a screen, more for an advertisement in daylight.
+  In the evening, when all is exposed for the dark, 0.2 to 0.5 keep its colours; from 1 on they turn pale.
 - As a layer of any material it has `size` in metres (`[width, height]`, or the width alone), `at` for its
   lower left corner, `turn` in degrees, `repeat` for wallpaper, `amount`, `color` as a tint, and `speed` in
   metres a second for a band that runs. On a wall x runs along it and y is the height. A material shows one
