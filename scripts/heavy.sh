@@ -4,6 +4,7 @@
 # goes first; HEAVY_FIRST=1 goes before the others (orchestrator only). HEAVY_LIGHT=1 is a lane of its
 # own for one short command (a check of one crate, one test file): one at a time, stopped after 150 s.
 S=$HOME/.cache/bidcad/slots; Q=$S/queue; mkdir -p "$Q"; N=${HEAVY_SLOTS:-3}; t0=$SECONDS
+ulimit -e 1 2>/dev/null # test browsers would raise their own priority above the owner's programs
 if [ -n "${HEAVY_LIGHT:-}" ]; then
   exec 8>"$S/light.lock"; flock 8
   export CARGO_BUILD_JOBS=2; unset HEAVY_LIGHT
@@ -24,8 +25,12 @@ room() { # one slot more while the machine has room for it
   local load rest free; read -r load rest < /proc/loadavg; free=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
   [ "${load%.*}" -lt 14 ] && [ "$free" -ge 5 ]
 }
+tight() { # under 4 GB free and others at work: no new turn, or the system closes programs of the owner
+  local i; [ "$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)" -ge 4 ] && return 1
+  for i in $(seq 1 $((N + 1))); do flock -n "$S/$i.lock" true || return 0; done; return 1
+}
 while :; do
-  if mine; then
+  if mine && ! tight; then
     M=$N; room && M=$((N + 1))
     for i in $(seq 1 "$M"); do
       exec 9>"$S/$i.lock"
