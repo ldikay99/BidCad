@@ -75,7 +75,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
   const learn = (step: VideoStep, frameMs: number, startMs: number, o: VideoOptions) => {
     measured.add(`${o.tour} ${step}`);
     if (!(frameMs > 0)) return;
-    const each = frameMs / workOf(step, o, o.samples ?? 1);
+    const each = frameMs / workOf(o);
     tourPrefsOf(session).setState((s) => ({
       pace: { ...s.pace, [step]: each },
       starts: { ...s.starts, [step]: startMs },

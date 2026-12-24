@@ -8,7 +8,6 @@ import { safeStorage } from "../../state/ui.ts";
 import {
   isPaper,
   pixels,
-  type Quality,
   RESOLUTIONS,
   type Resolution,
   resolutionOf,
@@ -39,8 +38,6 @@ interface Remembered {
   resolution: Resolution | null;
   fps: Fps;
   quality: VideoQuality;
-  /** Of realistic images. */
-  detail: Quality;
   device: MakeWith;
   /** How much of the time of an image the shutter is open; `null`: as the step has it. */
   shutter: Shutter | null;
@@ -63,7 +60,6 @@ export const TOUR_DEFAULTS: Remembered = {
   resolution: null,
   fps: 30,
   quality: "good",
-  detail: "draft",
   device: "auto",
   shutter: null,
   pace: {},
@@ -86,7 +82,6 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("resolution", RESOLUTIONS);
   pick("fps", FPS);
   pick("quality", ["small", "good", "best"]);
-  pick("detail", ["draft", "good", "best"]);
   pick("device", MAKE_WITH);
   pick("shutter", SHUTTERS);
   for (const key of ["pace", "starts"] as const) {
@@ -102,14 +97,21 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   return out;
 }
 
+/** What an earlier version kept. Its time of realistic images was for each of their samples: it says nothing now. */
+export function migrateTour(persisted: unknown): Remembered {
+  const kept = sanitizeTour(persisted);
+  const { realistic: _, ...pace } = kept.pace ?? {};
+  return { ...TOUR_DEFAULTS, ...kept, pace };
+}
+
 /** What a video has when nobody chooses: to see the way of the camera less is enough. */
 export function usualResolution(step: VideoStep): Resolution {
   return step === "draft" ? "s720" : "s1080";
 }
 
-/** The work in an image of `size`: millions of pixels, of a realistic one with its samples. */
-export function workOf(step: VideoStep, size: Size, samples: number): number {
-  return ((size.width * size.height) / 1e6) * (step === "realistic" ? Math.max(1, samples) : 1);
+/** The work in an image of `size`: millions of pixels. */
+export function workOf(size: Size): number {
+  return (size.width * size.height) / 1e6;
 }
 
 /** How long `frames` images take on this computer, ms; `null` when none of their step was made here. */
@@ -148,10 +150,10 @@ function createTourPrefs(): StoreApi<TourPrefs> {
   return createStore<TourPrefs>()(
     persist((): TourPrefs => ({ ...TOUR_DEFAULTS, tour: null }), {
       name: TOUR_STORAGE_KEY,
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => safeStorage),
       partialize: ({ tour: _, ...rest }): Remembered => rest,
-      migrate: (persisted) => ({ ...TOUR_DEFAULTS, ...sanitizeTour(persisted) }),
+      migrate: migrateTour,
       merge: (persisted, current) => ({ ...current, ...sanitizeTour(persisted) }),
     }),
   );

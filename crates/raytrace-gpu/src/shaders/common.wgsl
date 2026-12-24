@@ -43,6 +43,10 @@ struct Settings {
   count: vec4u,
   /// What layers fixed to the world count from; w: height of the ground.
   place: vec4f,
+  /// Radius of the opening of the lens, metres (0: all is sharp), and how far away the picture is sharp.
+  lens: vec4f, // z, w: where in its pixel every ray goes through, 0 when they are spread over it
+  /// How far the camera moves from the middle of the time the shutter is open to its end: as its first rows.
+  way: array<vec4f, 4>, // w of the first: 1 when it moves
 }
 
 @group(0) @binding(0) var<uniform> S: Settings;
@@ -239,6 +243,11 @@ fn ground_hit(o: vec3f, d: vec3f) -> f32 {
     if (inside) { return FAR; }
   }
   return t;
+}
+
+/// Radius in pixels of the disc that a point so far away becomes in the lens.
+fn disc(depth: f32) -> f32 {
+  return S.lens.x * abs(1.0 / S.lens.y - 1.0 / max(depth, 1e-3)) / S.right.w;
 }
 
 const SKY_ROWS = 48u;

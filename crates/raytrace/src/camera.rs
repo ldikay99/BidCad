@@ -8,6 +8,7 @@ use bidcad_scene::{Node, Scene, SceneCamera};
 use crate::accel::{Accel, Stacks};
 use crate::material::Mat;
 use crate::math::{V3, placement, v3};
+use crate::sampler::Sampler;
 
 /// Horizontal field of view of the automatic views, radians: a 28 mm lens.
 const FOV: f64 = 1.15;
@@ -22,6 +23,9 @@ pub struct Lens {
     ortho: bool,
     /// Angle (or, orthographic, metres) of one pixel.
     pub pixel: f32,
+    /// How far away the picture is sharp, and across the opening of the lens to the right and up; `None`:
+    /// all is sharp.
+    glass: Option<(f32, V3, V3)>,
 }
 
 impl Lens {
@@ -43,7 +47,9 @@ impl Lens {
             s / c
         };
         let tall = half * height as f32 / width as f32;
-        Some(Lens { o: m.t, x: x * half, y: y * tall, z, ortho, pixel: 2.0 * half / width as f32 })
+        let sharp = c.focus.is_finite() && c.focus > 1e-3 && c.opening.is_finite() && c.opening > 0.0 && !ortho;
+        let glass = sharp.then(|| (c.focus.min(1e6) as f32, x * c.opening.min(1.0) as f32, y * c.opening.min(1.0) as f32));
+        Some(Lens { o: m.t, x: x * half, y: y * tall, z, ortho, pixel: 2.0 * half / width as f32, glass })
     }
 
     /// Where it stands.
@@ -55,6 +61,20 @@ impl Lens {
     pub fn ray(&self, u: f32, v: f32) -> (V3, V3) {
         let off = self.x * (2.0 * u - 1.0) + self.y * (1.0 - 2.0 * v);
         if self.ortho { (self.o + off, self.z) } else { (self.o, (self.z + off).unit_or(self.z)) }
+    }
+}
+
+impl Lens {
+    /// The ray through a point of the image and one of the opening of the lens: what is out of focus is blurred.
+    /// Without an opening it takes no numbers of `s`.
+    pub fn blurred(&self, u: f32, v: f32, s: &mut Sampler) -> (V3, V3) {
+        let (o, d) = self.ray(u, v);
+        let Some((focus, right, up)) = self.glass else { return (o, d) };
+        let (a, b) = s.pair();
+        let (r, (sin, cos)) = (a.sqrt(), sincos_turn(b));
+        let off = right * (r * cos) + up * (r * sin);
+        let to = d * (focus / d.dot(self.z).max(1e-3));
+        (o + off, (to - off).unit_or(d))
     }
 }
 

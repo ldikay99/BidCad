@@ -13,14 +13,7 @@ import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { readCanvasTheme } from "../../state/canvasTheme.ts";
 import { fileSizeText } from "./fileTypes.ts";
-import {
-  canTurn,
-  pixels,
-  type Quality,
-  type Resolution,
-  resolutionsFor,
-  resolutionValue,
-} from "./renderFormats.ts";
+import { canTurn, pixels, type Resolution, resolutionsFor, resolutionValue } from "./renderFormats.ts";
 import { MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
 import { shapeDetail, shapeName, TILES, tileValue } from "./shapeLabels.ts";
 import { TourVideoCard } from "./TourVideoCard.tsx";
@@ -39,8 +32,8 @@ import {
 } from "./tourPrefs.ts";
 import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos.ts";
 
-/** Samples of each pixel of a realistic image. */
-const SAMPLES: Readonly<Record<Quality, number>> = { draft: 16, good: 64, best: 256 };
+/** Samples of each pixel of a realistic image: the images of a video help each other, so few are enough. */
+const SAMPLES = 2;
 
 /** The motion blur the quality has. */
 const USUAL = "usual";
@@ -157,7 +150,6 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
       "Every image is rendered with real light. Slow: one is made first to know how long all take.",
     ),
   };
-  const details: Record<Quality, string> = { draft: t("Draft"), good: t("Good"), best: t("Best") };
   const devices: Record<MakeWith, string> = {
     auto: t("Automatic"),
     card: t("Graphics card"),
@@ -183,12 +175,12 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     quality: s.quality,
     ...usual,
     motionBlur: s.shutter ?? usual.motionBlur,
-    samples: SAMPLES[s.detail],
+    samples: SAMPLES,
     device: s.device,
     ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
   });
   const measuring = useMeasured(tour, s.step, format?.container != null && !working, options);
-  const time = timeOf(s, s.step, frames, workOf(s.step, size, SAMPLES[s.detail]));
+  const time = timeOf(s, s.step, frames, workOf(size));
   const start = async () => {
     if (format?.container == null) return;
     // A realistic one asks for the file once the person knows how long it takes.
@@ -209,7 +201,7 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
           onValueChange={(v) => prefs.setState({ step: v as VideoStep })}
           options={VIDEO_STEPS.map((step) => {
             const at = videoSize({ ...s, resolution: s.resolution ?? usualResolution(step) }, custom, view);
-            const ms = timeOf(s, step, frames, workOf(step, at.size, SAMPLES[s.detail]));
+            const ms = timeOf(s, step, frames, workOf(at.size));
             const label = steps[step];
             return {
               value: step,
@@ -273,42 +265,28 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
         <summary className="cursor-default font-semibold">{t("More")}</summary>
         <div className="flex flex-col gap-2 py-2">
           {s.step === "realistic" ? (
-            <>
-              <Field label={t("Realistic quality")}>
-                <Select
-                  aria-label={t("Realistic quality")}
-                  value={s.detail}
-                  onValueChange={(v) => prefs.setState({ detail: v as Quality })}
-                  options={(Object.keys(SAMPLES) as Quality[]).map((q) => ({ value: q, label: details[q] }))}
-                  className="w-full"
-                />
-              </Field>
-              <Field label={t("Make with")}>
-                <Select
-                  aria-label={t("Make with")}
-                  value={s.device}
-                  onValueChange={(v) => prefs.setState({ device: v as MakeWith })}
-                  options={MAKE_WITH.map((value) => ({ value, label: devices[value] }))}
-                  className="w-full"
-                />
-              </Field>
-            </>
-          ) : (
-            <Field label={t("Motion blur")}>
+            <Field label={t("Make with")}>
               <Select
-                aria-label={t("Motion blur")}
-                value={s.shutter === null ? USUAL : String(s.shutter)}
-                onValueChange={(v) =>
-                  prefs.setState({ shutter: v === USUAL ? null : (Number(v) as Shutter) })
-                }
-                options={[
-                  { value: USUAL, label: t("As the quality has it") },
-                  ...SHUTTERS.map((v) => ({ value: String(v), label: shutters[v] })),
-                ]}
+                aria-label={t("Make with")}
+                value={s.device}
+                onValueChange={(v) => prefs.setState({ device: v as MakeWith })}
+                options={MAKE_WITH.map((value) => ({ value, label: devices[value] }))}
                 className="w-full"
               />
             </Field>
-          )}
+          ) : null}
+          <Field label={t("Motion blur")}>
+            <Select
+              aria-label={t("Motion blur")}
+              value={s.shutter === null ? USUAL : String(s.shutter)}
+              onValueChange={(v) => prefs.setState({ shutter: v === USUAL ? null : (Number(v) as Shutter) })}
+              options={[
+                { value: USUAL, label: t("As the quality has it") },
+                ...SHUTTERS.map((v) => ({ value: String(v), label: shutters[v] })),
+              ]}
+              className="w-full"
+            />
+          </Field>
           <Field label={t("File quality")}>
             <Select
               aria-label={t("File quality")}

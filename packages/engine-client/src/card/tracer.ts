@@ -35,7 +35,7 @@ export interface PackedView<S> {
 
 const PATH_BYTES = 10 * 16;
 const LOOK_BYTES = 3 * 16;
-export const SETTINGS_BYTES = 18 * 16;
+export const SETTINGS_BYTES = 23 * 16;
 /** Looks one path may ask for in a round: sun, lamp, window. */
 const LOOKS = 3;
 /** Paths followed at once: at most, and at first, while the card's speed is not known. */

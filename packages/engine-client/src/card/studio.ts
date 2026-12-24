@@ -18,6 +18,11 @@ export interface CameraPose {
   /** Width of a parallel projection, metres (0: perspective). */
   ortho?: number;
   exposure?: number;
+  /** Metres from the eye to what is sharp, and radius of the opening of the lens (0 or left out: all is sharp). */
+  focus?: number;
+  opening?: number;
+  /** Where it is when the shutter closes; it was as far on the other side when it opened. */
+  until?: Omit<CameraPose, "until">;
 }
 /** The scene's active camera, one of its cameras by index, or anywhere. */
 export type CardCamera = "active" | number | CameraPose;
@@ -35,6 +40,11 @@ export interface PictureSpec {
   fixedExposure?: boolean;
   /** What is done with the finished light (`render.grade`), as JSON; empty or left out: nothing. */
   grade?: string;
+  /**
+   * For frames of a video with few samples: the frames before make them smooth, and the lens and the shutter
+   * blur by distance.
+   */
+  swift?: boolean;
   /** The moment shown, seconds: moving materials follow it. That of the scene when left out. */
   time?: number;
 }
@@ -71,7 +81,30 @@ type Scene = PackedScene & { free(): void; retake(scene: Uint8Array): boolean };
 interface StudioView extends PackedView<Scene> {
   shareLevel(of: StudioView): void;
   setTime(time: number): void;
+  setUntil(scene: Scene, pose: Float64Array): void;
+  setAim(x: number, y: number): void;
   free(): void;
+}
+
+function numbersOf(camera: CameraPose): Float64Array {
+  const { eye, target, up = [0, 0, 1], fov, ortho = 0, exposure = 1, focus = 0, opening = 0 } = camera;
+  return Float64Array.of(...eye, ...target, ...up, fov, ortho, exposure, focus, opening);
+}
+
+/** What the next frame of a video may use of the last one. */
+interface Known {
+  film: Film;
+  camera: Uint32Array;
+}
+
+/** The digits of `i` in base `b` behind the point: spread evenly from 0 to 1. */
+function spread(i: number, b: number): number {
+  let [k, out] = [1, 0];
+  for (let n = i; n > 0; n = Math.floor(n / b)) {
+    k /= b;
+    out += k * (n % b);
+  }
+  return out;
 }
 
 /** Side of the trial picture that tells how bright a scene is. */
@@ -82,6 +115,12 @@ const TRIAL = { width: 40, height: 24, samples: 16 };
  */
 const CLEAN = 0.012;
 const CLEAN_ALONE = 0.004;
+/** The same of swift frames, in samples. */
+const SWIFT_REMEMBERED = 24;
+/** Samples at least of a frame that gets no help from those before. */
+const ALONE = 16;
+/** Places in a pixel that swift frames go through, one after the other. */
+const AIMS = 16;
 /** Frames whose light is remembered in the next one, about. */
 const REMEMBERED = 8;
 /** Share of a new frame's exposure and white balance: they follow a moving camera slowly. */
@@ -101,7 +140,7 @@ export class Studio {
   /** Where the frame before was made. */
   #spare: Film | null = null;
   /** The last frame, while it is there. */
-  #before: { film: Film; camera: Uint32Array } | null = null;
+  #before: Known | null = null;
   /** The last frame's exposure and white balance. */
   #grade: Float32Array | null = null;
   #last: Promise<unknown> = Promise.resolve();
@@ -170,9 +209,9 @@ export class Studio {
     const { CardView } = this.#module;
     if (camera === "active") return new CardView(this.#scene, 0, width, height, fixed);
     if (typeof camera === "number") return new CardView(this.#scene, 3 + camera, width, height, fixed);
-    const { eye, target, up = [0, 0, 1], fov, ortho = 0, exposure = 1 } = camera;
-    const pose = Float64Array.of(...eye, ...target, ...up, fov, ortho, exposure);
-    return CardView.look(this.#scene, pose, width, height, fixed);
+    const view = CardView.look(this.#scene, numbersOf(camera), width, height, fixed);
+    if (camera.until) view.setUntil(this.#scene, numbersOf(camera.until));
+    return view;
   }
 
   /** The view of a picture, counting light in the unit that the scene's cache has. */
@@ -255,6 +294,72 @@ export class Studio {
     });
   }
 
+  /** A frame of a video with few samples. */
+  async #swift(
+    p: PictureSpec,
+    last: Known | null,
+    onPart: () => void,
+    signal?: AbortSignal,
+  ): Promise<GPUTexture | null> {
+    const { width, height, samples, seed = 1, camera } = p;
+    if (typeof camera !== "object" || camera.ortho) return null;
+    const developer = this.#developer;
+    if (!(await developer.swiftRoom(width, height))) return null;
+    [this.#film, this.#spare] = [this.#spare, this.#film];
+    const film = await this.#room(width, height);
+    // The rays are those of a camera without a lens that stands still.
+    const { focus: _f, opening: _o, until: _u, ...bare } = camera;
+    const fixed = p.fixedExposure ?? false;
+    const view = await this.#ready(bare, width, height, fixed, signal);
+    const lens = this.#view(camera, width, height, fixed);
+    try {
+      lens.shareLevel(view);
+      for (const v of [view, lens]) if (p.time !== undefined) v.setTime(p.time);
+      const k = (seed % AIMS) + 1;
+      view.setAim(spread(k, 2), spread(k, 3));
+      const all = { x: 0, y: 0, width, height };
+      const go = (): true => {
+        onPart();
+        return true;
+      };
+      await this.#tracer.sample(view, film, all, seed, 0, samples, {
+        onPart: go,
+        ...(signal ? { signal } : {}),
+      });
+      const known = last && last.film.width === width && last.film.height === height && last.film !== film;
+      if (known) await developer.reuse(view, film, last.film, last.camera, SWIFT_REMEMBERED);
+      this.#before = { film, camera: developer.camera(view) };
+      const swift = {
+        view: lens,
+        last: known && last ? last.camera : null,
+        moves: camera.until !== undefined,
+        blurs: (camera.opening ?? 0) > 0,
+      };
+      return await developer.develop(
+        view,
+        film,
+        true,
+        (g) => this.#follow(g),
+        () => p.grade ?? "",
+        seed,
+        swift,
+      );
+    } finally {
+      view.free();
+      lens.free();
+    }
+  }
+
+  /** The brightness follows the camera without jumps. */
+  #follow(grade: Float32Array): void {
+    const before = this.#grade;
+    for (const i of before ? FOLLOWING : []) {
+      const [a, b] = [before?.[i] ?? 0, grade[i] ?? 0];
+      grade[i] = a > 0 && b > 0 ? a * (b / a) ** FOLLOW : a + (b - a) * FOLLOW;
+    }
+    this.#grade = grade.slice(0, 12);
+  }
+
   /**
    * A frame of a video: like `picture`, but what the last frame found of the light on the same surfaces counts
    * here too, and the brightness follows the camera without jumps. `onPart`: the card gave back a piece of the work.
@@ -265,13 +370,17 @@ export class Studio {
       // This frame goes where the one before the last was.
       const last = this.#before;
       this.#before = null;
+      const swift = p.swift && denoise ? await this.#swift(p, last, onPart, signal) : null;
+      if (swift) return swift;
+      // A parallel camera, or no room for the frames before: this one has to do on its own.
+      const enough = p.swift ? Math.max(ALONE, samples) : samples;
       [this.#film, this.#spare] = [this.#spare, this.#film];
       const film = await this.#room(width, height);
       const view = await this.#ready(p.camera, width, height, p.fixedExposure ?? false, signal);
       if (p.time !== undefined) view.setTime(p.time);
       try {
         const all = { x: 0, y: 0, width, height };
-        await this.#tracer.sample(view, film, all, seed, 0, samples, {
+        await this.#tracer.sample(view, film, all, seed, 0, enough, {
           clean: denoise ? CLEAN : CLEAN_ALONE,
           onPart: () => {
             onPart();
@@ -280,16 +389,9 @@ export class Studio {
           ...(signal ? { signal } : {}),
         });
         if (last && last.film.width === width && last.film.height === height && last.film !== film)
-          await this.#developer.reuse(view, film, last.film, last.camera, samples * REMEMBERED);
+          await this.#developer.reuse(view, film, last.film, last.camera, enough * REMEMBERED);
         this.#before = { film, camera: this.#developer.camera(view) };
-        const follow = (grade: Float32Array) => {
-          const before = this.#grade;
-          for (const i of before ? FOLLOWING : []) {
-            const [a, b] = [before?.[i] ?? 0, grade[i] ?? 0];
-            grade[i] = a > 0 && b > 0 ? a * (b / a) ** FOLLOW : a + (b - a) * FOLLOW;
-          }
-          this.#grade = grade.slice(0, 12);
-        };
+        const follow = (g: Float32Array) => this.#follow(g);
         return await this.#developer.develop(view, film, denoise, follow, () => p.grade ?? "", seed);
       } finally {
         view.free();

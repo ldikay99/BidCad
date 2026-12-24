@@ -131,12 +131,34 @@ fn settings_tell_the_picture() {
     let m = &c.transform.m;
     let eye = [m[0][3], m[1][3], m[2][3]];
     let to = [0, 1, 2].map(|k| eye[k] - m[k][2]);
-    let pose = [eye[0], eye[1], eye[2], to[0], to[1], to[2], 0.0, 0.0, 1.0, c.fov, c.ortho, c.exposure];
+    let pose = [eye[0], eye[1], eye[2], to[0], to[1], to[2], 0.0, 0.0, 1.0, c.fov, c.ortho, c.exposure, 0.0, 0.0];
     let b = View::look(&s, &pose, 64, 48, true).unwrap().settings(&s, 7, &part());
     for (i, (a, b)) in set.iter().zip(&b).take(15).enumerate() {
         let (a, b) = (f32::from_bits(*a), f32::from_bits(*b));
         assert!((a - b).abs() <= 1e-4 * (1.0 + a.abs()), "{i}: {a} {b}");
     }
+}
+
+#[test]
+fn settings_tell_the_lens_and_the_way_of_the_camera() {
+    let s = Session::new(&scene_to_bytes(&furnished())).unwrap();
+    let pose = [0.0, -5.0, 1.5, 0.0, 0.0, 1.5, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 4.0, 0.02];
+    let mut v = View::look(&s, &pose, 64, 48, true).unwrap();
+    let row = |v: &View, k: usize| [0, 1, 2, 3].map(|i| f32::from_bits(v.settings(&s, 7, &part())[k * 4 + i]));
+    assert_eq!(row(&v, 18), [0.02, 4.0, 0.0, 0.0]);
+    assert_eq!(row(&v, 19), [0.0; 4]);
+    let mut then = pose;
+    (then[0], then[3]) = (0.25, 0.25);
+    v.set_until(&s, &then).unwrap();
+    assert_eq!(row(&v, 19), [0.25, 0.0, 0.0, 1.0]);
+    assert_eq!([20, 21, 22].map(|k| row(&v, k)), [[0.0; 4]; 3]);
+    v.set_aim(0.25, f64::NAN);
+    assert_eq!(row(&v, 18), [0.02, 4.0, 0.25, 0.5]);
+    assert!(v.set_until(&s, &pose[..3]).is_err());
+    // A parallel view has no lens.
+    let mut flat = pose;
+    flat[10] = 5.0;
+    assert_eq!(row(&View::look(&s, &flat, 64, 48, true).unwrap(), 18)[0], 0.0);
 }
 
 #[test]
@@ -152,9 +174,11 @@ fn hostile_input_is_an_error_or_a_picture() {
     assert!(View::new(&s, u32::MAX, 8, 8, true).is_ok());
     assert!(matches!(View::look(&s, &[1.0; 5], 8, 8, true), Err(Error::Pose)));
     for x in [f64::NAN, f64::INFINITY, 0.0, 1e300, -1.0] {
-        let Ok(mut v) = View::look(&s, &[x; 12], 8, 8, false) else { continue };
+        let Ok(mut v) = View::look(&s, &[x; 14], 8, 8, false) else { continue };
+        let _ = v.set_until(&s, &[x; 14]);
         v.set_level(&[f32::NAN, 1.0, f32::INFINITY, 2.0, 1.0]);
-        assert!(v.settings(&s, 0, &part())[..12].iter().all(|w| f32::from_bits(*w).is_finite()), "{x}");
+        let set = v.settings(&s, 0, &part());
+        assert!(set[..12].iter().chain(&set[72..]).all(|w| f32::from_bits(*w).is_finite()), "{x}");
         assert!(v.grade(&[x as f32; 64], 1)[..12].iter().all(|w| w.is_finite()), "{x}");
     }
     let mut h = 3u32;

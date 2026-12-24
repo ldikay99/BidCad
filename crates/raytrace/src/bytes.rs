@@ -17,7 +17,7 @@ use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 use crate::Error;
 
 const MAGIC: [u8; 4] = *b"BCRS";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 const CATEGORIES: [Category3d; 29] = [
     Category3d::Generic,
@@ -199,7 +199,7 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
         w.text(&c.name);
         w.handle(c.handle);
         w.matrix(&c.transform);
-        w.f64s(&[c.fov, c.ortho, c.exposure]);
+        w.f64s(&[c.fov, c.ortho, c.exposure, c.focus, c.opening]);
     }
     let t = &s.settings;
     w.u8(u8::from(t.sun) | u8::from(t.ground) << 1 | u8::from(s.bounds.is_some()) << 2);
@@ -353,10 +353,10 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         let [power, sx, sy, angle, blend] = r.f64s()?;
         Ok(SceneLight { name, handle, kind, transform, power, color: r.f32s()?, size: [sx, sy], angle, blend })
     })?;
-    let cameras = r.list(164, |r| {
+    let cameras = r.list(180, |r| {
         let (name, handle, transform) = (r.text()?, r.handle()?, r.matrix()?);
-        let [fov, ortho, exposure] = r.f64s()?;
-        Ok(SceneCamera { name, handle, transform, fov, ortho, exposure, focus: 0.0, opening: 0.0 })
+        let [fov, ortho, exposure, focus, opening] = r.f64s()?;
+        Ok(SceneCamera { name, handle, transform, fov, ortho, exposure, focus, opening })
     })?;
     let flags = r.u8()?;
     let [sun_azimuth, sun_altitude, sun_strength, sky_strength, north, ground_level, exposure] = r.f64s()?;

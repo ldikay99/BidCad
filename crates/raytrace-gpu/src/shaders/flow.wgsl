@@ -47,12 +47,27 @@ fn next_pixel() -> vec3u {
 fn camera_path(slot: u32, pixel: vec2u, index: u32) {
   rng_start(pixel.x, pixel.y, index, S.image.z, 0u);
   let r = pair();
-  let u = (f32(pixel.x) + 0.5 + tent(r.x)) / f32(S.image.x);
-  let v = (f32(pixel.y) + 0.5 + tent(r.y)) / f32(S.image.y);
-  let off = S.right.xyz * (2.0 * u - 1.0) + S.up.xyz * (1.0 - 2.0 * v);
+  let at_ = select(0.5 + vec2f(tent(r.x), tent(r.y)), S.lens.zw, S.lens.z > 0.0);
+  let u = (f32(pixel.x) + at_.x) / f32(S.image.x);
+  let v = (f32(pixel.y) + at_.y) / f32(S.image.y);
+  var off = S.right.xyz * (2.0 * u - 1.0) + S.up.xyz * (1.0 - 2.0 * v);
   var o = S.eye.xyz;
   var d = S.ahead.xyz;
-  if (S.eye.w > 0.5) { o += off; } else { d = normalize(d + off); }
+  if (S.way[0].w > 0.5) {
+    // A moment of the time the shutter is open.
+    let t = 2.0 * one() - 1.0;
+    o += S.way[0].xyz * t;
+    d += S.way[3].xyz * t;
+    off += (S.way[1].xyz * (2.0 * u - 1.0) + S.way[2].xyz * (1.0 - 2.0 * v)) * t;
+  }
+  if (S.eye.w > 0.5) { o += off; } else if (S.lens.x > 0.0) {
+    // From a point of the opening to where the ray through its middle is sharp.
+    let q = pair();
+    let r = S.lens.x * sqrt(q.x);
+    let from_ = normalize(S.right.xyz) * (r * cos(TAU * q.y)) + normalize(S.up.xyz) * (r * sin(TAU * q.y));
+    d = normalize((d + off) * S.lens.y - from_);
+    o += from_;
+  } else { d = normalize(d + off); }
   let at = slot * ROWS;
   let one_ = bitcast<u32>(1.0);
   paths[at] = vec4u(bitcast<vec3u>(o), CAMERA);

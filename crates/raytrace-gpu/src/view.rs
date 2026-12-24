@@ -19,6 +19,9 @@ pub struct Lens {
     pub ortho: bool,
     /// Angle (or, orthographic, metres) of one pixel.
     pub pixel: f32,
+    /// Metres to the plane that is sharp, and radius of the opening; 0: all is sharp.
+    pub focus: f32,
+    pub opening: f32,
 }
 
 impl Lens {
@@ -40,6 +43,8 @@ impl Lens {
             s / c
         };
         let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-        Some(Lens { o: m.t, x: x * half, y: y * (half * height / width), z, ortho, pixel: 2.0 * half / width })
+        let blurs = c.focus.is_finite() && c.focus > 1e-3 && c.opening.is_finite() && c.opening > 0.0 && !ortho;
+        let (focus, opening) = if blurs { (c.focus.min(1e6) as f32, c.opening.min(1.0) as f32) } else { (1.0, 0.0) };
+        Some(Lens { o: m.t, x: x * half, y: y * (half * height / width), z, ortho, pixel: 2.0 * half / width, focus, opening })
     }
 }

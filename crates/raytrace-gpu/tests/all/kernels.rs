@@ -10,6 +10,7 @@ const GROUP_BYTES: u32 = 16_384;
 
 #[test]
 fn every_kernel_is_sound_on_every_card() {
+    let mut names = std::collections::HashSet::new();
     for k in Kernel::ALL {
         for living in [false, true] {
             let text = shader(k, living);
@@ -20,6 +21,8 @@ fn every_kernel_is_sound_on_every_card() {
             let info = info.unwrap_or_else(|e| panic!("{k:?} {}", e.emit_to_string(&text)));
             assert!(!module.entry_points.is_empty());
             for (i, entry) in module.entry_points.iter().enumerate() {
+                // The page finds the programs of all files by name.
+                assert!(living || names.insert(entry.name.clone()), "{k:?} {} is there twice", entry.name);
                 let used = info.get_entry_point(i);
                 let of = |space: fn(&AddressSpace) -> bool| {
                     module.global_variables.iter().filter(move |(h, v)| !used[*h].is_empty() && space(&v.space)).map(|(_, v)| v)

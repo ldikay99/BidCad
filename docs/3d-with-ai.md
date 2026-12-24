@@ -292,10 +292,10 @@ Cuts, leaning and time curves are in both files; focus and blur are set in Blend
 
 `blur` is the f-number of the lens, as on a camera: a small one (1.4) keeps only what is `focus` away
 sharp, a large one (11) nearly everything; 0, the usual, all of it. A wide lens blurs little: for a
-soft background take a lens of 50 or more and stand near what is to be sharp. Quick videos and the 3D
-view while the animation plays show it; realistic pictures and videos are sharp from front to back.
-Quick videos also blur what the camera passes, by the way it makes in half of the time of an image; the
-choice "Motion blur" of the video changes that or turns it off.
+soft background take a lens of 50 or more and stand near what is to be sharp. Videos of both kinds, the 3D
+view while the animation plays and realistic pictures of a moment show it. Videos also blur what the
+camera passes, by the way it makes in half of the time of an image; the choice "Motion blur" of the
+video changes that or turns it off.
 
 Every door leaf, sash, drawer and lid is an object of its own there, inside the object it belongs to.
 Its origin is on its hinge and it is closed when it is not turned or moved, so it opens by hand in any

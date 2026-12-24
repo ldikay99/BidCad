@@ -21,7 +21,7 @@ pub enum Error {
     Pack(#[from] crate::pack::Error),
     #[error("the image must be between 1 and {MAX_SIDE} pixels on each side")]
     Size,
-    #[error("a camera takes twelve numbers")]
+    #[error("a camera takes fourteen numbers")]
     Pose,
 }
 
@@ -106,6 +106,10 @@ pub struct View {
     exposure: f32,
     /// The moment, seconds.
     time: f64,
+    /// Where the camera is when the shutter closes.
+    until: Option<Lens>,
+    /// Where in a pixel all rays go through; none: spread over it.
+    aim: Option<[f32; 2]>,
 }
 
 impl View {
@@ -123,26 +127,46 @@ impl View {
 
     /// From anywhere: where the camera stands, what it looks at, what is up (three numbers each, in
     /// metres), the horizontal field of view in radians, the width of a parallel projection (0 for
-    /// none) and the factor of its exposure.
+    /// none), the factor of its exposure, metres to what is sharp and radius of the opening (0: all is).
     pub fn look(s: &Session, pose: &[f64], width: u32, height: u32, fixed: bool) -> Result<View, Error> {
-        let &[ex, ey, ez, tx, ty, tz, ux, uy, uz, fov, ortho, exposure] = pose else { return Err(Error::Pose) };
-        let eye = Vec3::new(ex, ey, ez);
-        let mut c = look_at("", eye, Vec3::new(tx, ty, tz), fov);
-        let m = &c.transform.m;
-        let back = Vec3::new(m[0][2], m[1][2], m[2][2]);
-        let right = Vec3::new(ux, uy, uz).cross(back);
-        let long = right.dot(right).sqrt();
-        // Up along the view says nothing: what `look_at` found stays.
-        if long > 1e-9 && long.is_finite() {
-            let r = right * (1.0 / long);
-            let up = back.cross(r);
-            c.transform = Mat4 { m: [[r.x, up.x, back.x, eye.x], [r.y, up.y, back.y, eye.y], [r.z, up.z, back.z, eye.z], [0.0, 0.0, 0.0, 1.0]] };
-        }
-        c.ortho = ortho;
-        c.exposure = exposure;
-        View::with(s, Some(c), width, height, fixed)
+        View::with(s, Some(camera_at(pose)?), width, height, fixed)
     }
 
+    /// The camera is at `pose` ([`View::look`]) when the shutter closes, and was as far on the other side when it
+    /// opened: what it passes is blurred along its way.
+    pub fn set_until(&mut self, s: &Session, pose: &[f64]) -> Result<(), Error> {
+        self.until = Some(s.pack.lens(&camera_at(pose)?, self.size.0, self.size.1)?);
+        Ok(())
+    }
+
+    /// All rays of a picture go through the same place in their pixels, `x` and `y` from 0 to 1: for videos whose
+    /// frames make each other smooth.
+    pub fn set_aim(&mut self, x: f64, y: f64) {
+        let in_it = |v: f64| if v.is_finite() { v.clamp(1e-3, 1.0) as f32 } else { 0.5 };
+        self.aim = Some([in_it(x), in_it(y)]);
+    }
+}
+
+/// The camera of [`View::look`].
+fn camera_at(pose: &[f64]) -> Result<SceneCamera, Error> {
+    let &[ex, ey, ez, tx, ty, tz, ux, uy, uz, fov, ortho, exposure, focus, opening] = pose else { return Err(Error::Pose) };
+    let eye = Vec3::new(ex, ey, ez);
+    let mut c = look_at("", eye, Vec3::new(tx, ty, tz), fov);
+    let m = &c.transform.m;
+    let back = Vec3::new(m[0][2], m[1][2], m[2][2]);
+    let right = Vec3::new(ux, uy, uz).cross(back);
+    let long = right.dot(right).sqrt();
+    // Up along the view says nothing: what `look_at` found stays.
+    if long > 1e-9 && long.is_finite() {
+        let r = right * (1.0 / long);
+        let up = back.cross(r);
+        c.transform = Mat4 { m: [[r.x, up.x, back.x, eye.x], [r.y, up.y, back.y, eye.y], [r.z, up.z, back.z, eye.z], [0.0, 0.0, 0.0, 1.0]] };
+    }
+    (c.ortho, c.exposure, c.focus, c.opening) = (ortho, exposure, focus, opening);
+    Ok(c)
+}
+
+impl View {
     fn with(s: &Session, wanted: Option<SceneCamera>, width: u32, height: u32, fixed: bool) -> Result<View, Error> {
         if width == 0 || height == 0 || width.max(height) > MAX_SIDE {
             return Err(Error::Size);
@@ -169,6 +193,8 @@ impl View {
             limits: Limits::NONE,
             fixed,
             time: s.scene.time,
+            until: None,
+            aim: None,
             exposure: det::exp(stops * std::f32::consts::LN_2) * factor,
         })
     }
@@ -188,6 +214,16 @@ impl View {
         // What is outside matters to those inside.
         out[15] = f32::from(u8::from(self.indoors)).to_bits();
         out[43] = (if self.time.is_finite() { self.time as f32 } else { 0.0 }).to_bits();
+        if let Some(a) = self.aim {
+            (out[74], out[75]) = (a[0].to_bits(), a[1].to_bits());
+        }
+        if let Some(u) = self.until.filter(|_| !self.lens.ortho) {
+            let l = &self.lens;
+            let way = [(u.o - l.o, 1.0), (u.x - l.x, 0.0), (u.y - l.y, 0.0), (u.z - l.z, 0.0)];
+            for (to, (v, w)) in out[76..92].as_chunks_mut::<4>().0.iter_mut().zip(way) {
+                *to = [v.x, v.y, v.z, w].map(f32::to_bits);
+            }
+        }
         out
     }
 

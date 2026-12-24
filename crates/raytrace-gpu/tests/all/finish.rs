@@ -7,7 +7,7 @@ use bidcad_raytrace::{Darkroom, Light};
 use bidcad_scene::picture_looks::LOOKS;
 use wgpu::util::{BufferInitDescriptor, DeviceExt as _};
 
-fn wait<F: std::future::Future>(f: F) -> F::Output {
+pub fn wait<F: std::future::Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
     let waker = std::task::Waker::noop();
     loop {

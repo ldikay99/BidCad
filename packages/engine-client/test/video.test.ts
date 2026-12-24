@@ -5,10 +5,10 @@ import { FILM_NUMBERS } from "../src/video/messages.ts";
 import { Mp4Muxer } from "../src/video/mp4.ts";
 import { colorOf, type Muxer } from "../src/video/muxer.ts";
 import { RUN } from "../src/video/pace.ts";
-import { lightAt, shutterAt } from "../src/video/shutter.ts";
+import { lightAt } from "../src/video/shutter.ts";
 import { FileSink, MemorySink, type Sink } from "../src/video/sink.ts";
 import { stepOptions, VIDEO_STEPS } from "../src/video/steps.ts";
-import { fewOf, poseAt } from "../src/video/video.ts";
+import { fewOf, poseAt, untilAt } from "../src/video/video.ts";
 import { vint, WebmMuxer } from "../src/video/webm.ts";
 
 const about = { bytes: Uint8Array.of(1, 100, 0, 40, 255, 225, 0, 0), color: colorOf(null) };
@@ -318,6 +318,16 @@ describe("cameras of images", () => {
     expect([0, 1, 2].map((i) => lightAt(poses, i).opens)).toEqual([false, true, false]);
   });
 
+  it("tell the lens, and all is sharp without an f-number", () => {
+    const fov = 2 * Math.atan(18 / 50);
+    const of = (focus: number, blur: number) =>
+      poseAt(Float64Array.of(0, 0, 0, 0, 0, 4, fov, 0, focus, blur, 0, 0.9, 2, 1), 0);
+    // A lens of 50 mm at f/2 is open 25 mm wide.
+    expect(of(3, 2).opening).toBeCloseTo(0.0125);
+    expect(of(3, 2).focus).toBe(3);
+    expect(of(3, 0).opening).toBe(0);
+  });
+
   it("go on for half of the time the shutter is open, and never towards the next shot", () => {
     const image = (x: number, azimuth: number, cut = 0) => [
       x,
@@ -341,15 +351,18 @@ describe("cameras of images", () => {
       ...[...image(50, 0, 1), ...image(50, 0)],
       ...image(90, 0, 1),
     );
-    const eye = (i: number, share: number) => shutterAt(poses, i, share)?.[0];
+    const eye = (i: number, share: number) => untilAt(poses, i, share)?.eye[0];
     expect(eye(0, 0.5)).toBeCloseTo(0.25);
     expect(eye(1, 1)).toBeCloseTo(2);
     // Where a shot ends, as it came.
     expect(eye(2, 0.5)).toBeCloseTo(3.5);
     // It turns the shorter way.
-    expect(shutterAt(poses, 0, 1)?.[3]).toBeCloseTo(Math.PI, 1);
+    const turned = untilAt(poses, 0, 1);
+    const along = (k: number) => (turned?.target[k] ?? 0) - (turned?.eye[k] ?? 0);
+    const side = Math.atan2(along(0), along(1));
+    expect(Math.abs(side)).toBeCloseTo(Math.PI, 1);
     // Still, alone in its shot, or not wanted: nothing.
-    expect([shutterAt(poses, 3, 0.5), shutterAt(poses, 5, 0.5), shutterAt(poses, 0, 0)]).toEqual([
+    expect([untilAt(poses, 3, 0.5), untilAt(poses, 5, 0.5), untilAt(poses, 0, 0)]).toEqual([
       null,
       null,
       null,

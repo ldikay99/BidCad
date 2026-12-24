@@ -11,7 +11,7 @@ use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 
 /// Every form there was: its number, and what [`full`] gives in it. A line that is here never changes: another
 /// form is a new line, and `VERSION` in `src/bytes.rs` one more.
-const FORMS: [(u32, u64); 1] = [(4, 0xf23091fbb1aa8518)];
+const FORMS: [(u32, u64); 2] = [(4, 0xf23091fbb1aa8518), (5, 0x655a5a883f391254)];
 
 /// A scene with something in every field that is written. The values are said here, none comes from a default.
 fn full() -> Scene {
@@ -126,8 +126,8 @@ fn full() -> Scene {
             fov: 1.0,
             ortho: 2.0,
             exposure: 3.0,
-            focus: 0.0,
-            opening: 0.0,
+            focus: 4.0,
+            opening: 5.0,
         }],
         settings,
         bounds: Some((v, v)),

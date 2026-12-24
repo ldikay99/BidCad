@@ -52,11 +52,22 @@ pub enum Kernel {
     Grade,
     Reuse,
     Finish,
+    Swift,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 9] =
-        [Kernel::Cells, Kernel::Flow, Kernel::Trace, Kernel::Shade, Kernel::Args, Kernel::Denoise, Kernel::Grade, Kernel::Reuse, Kernel::Finish];
+    pub const ALL: [Kernel; 10] = [
+        Kernel::Cells,
+        Kernel::Flow,
+        Kernel::Trace,
+        Kernel::Shade,
+        Kernel::Args,
+        Kernel::Denoise,
+        Kernel::Grade,
+        Kernel::Reuse,
+        Kernel::Finish,
+        Kernel::Swift,
+    ];
 }
 
 /// The WGSL of a kernel: the same for every scene, so it can be compiled while the scene is packed.
@@ -88,6 +99,7 @@ pub fn shader(k: Kernel, living: bool) -> String {
         Kernel::Denoise => &[common, guide, lean!(include_str!("shaders/denoise.wgsl"))],
         Kernel::Grade => &[common, guide, lean!(include_str!("shaders/grade.wgsl"))],
         Kernel::Reuse => &[common, guide, lean!(include_str!("shaders/reuse.wgsl"))],
+        Kernel::Swift => &[common, guide, lean!(include_str!("shaders/swift.wgsl"))],
         Kernel::Finish => &[&bidcad_raytrace::finish::card::shader()],
     };
     parts.concat()

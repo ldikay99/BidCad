@@ -21,9 +21,12 @@ fn direction(x: vec2f) -> vec3f {
 fn outside(p: vec2u, depth: f32) -> f32 {
   if (S.ahead.w < 0.5) { return 0.0; }
   if (depth > 5e3) { return 1.0; }
+  // Where the rays went that found the depth: all through one place, or anywhere in the pixel.
+  let aimed = S.lens.z > 0.0;
+  let rays = select(4u, 1u, aimed);
   var sum = 0.0;
-  for (var k = 0u; k < 4u; k++) {
-    let at = vec2f(p) + 0.25 + 0.5 * vec2f(f32(k & 1u), f32(k >> 1u));
+  for (var k = 0u; k < rays; k++) {
+    let at = vec2f(p) + select(0.25 + 0.5 * vec2f(f32(k & 1u), f32(k >> 1u)), S.lens.zw, aimed);
     var d = direction(at);
     var o = S.eye.xyz;
     if (S.eye.w > 0.5) { o += d - S.ahead.xyz; d = S.ahead.xyz; }
@@ -39,7 +42,7 @@ fn outside(p: vec2u, depth: f32) -> f32 {
       let u = T[r + 1u].xyz;
       let v = T[r + 2u].xyz;
       if (t > 0.0 && t < depth + 0.02 && abs(dot(q, u)) <= 1.01 * len2(u) && abs(dot(q, v)) <= 1.01 * len2(v)) {
-        sum += 0.25;
+        sum += 1.0 / f32(rays);
         break;
       }
     }
@@ -109,6 +112,19 @@ fn exposed(p: vec2u, i: u32) -> vec3f {
     c *= exp(-select(over, how[2].y * part + over * (1.0 - part), known));
   }
   return c * how[0].w;
+}
+
+/// The light of a frame as bright as it will show, four numbers a pixel in the place of `kept`: before the frames
+/// and the lens mix what is inside with what is outside, whose light is not turned down alike. The picture is then
+/// developed with numbers that change nothing.
+@compute @workgroup_size(8, 8)
+fn expose(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2u(id.x, id.y + S.region.y);
+  if (any(p >= S.image.xy)) { return; }
+  let i = p.y * S.image.x + p.x;
+  let c = exposed(p, i);
+  kept[2u * i] = bitcast<vec2u>(c.xy);
+  kept[2u * i + 1u] = bitcast<vec2u>(vec2f(c.z, 1.0));
 }
 
 /// The picture.

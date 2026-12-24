@@ -7,6 +7,7 @@ import { BufferUse } from "../src/card/flags.ts";
 import type { CardReply, CardRequest } from "../src/card/messages.ts";
 import { CardShelf, type PictureOptions, type RenderDevice, renderPicture } from "../src/card/render.ts";
 import { CardCancelled, CardRefused, CardStage, CardUnavailable } from "../src/card/stage.ts";
+import { type PictureSpec, Studio, type TraceModule } from "../src/card/studio.ts";
 import { CardTracer, type PackedScene } from "../src/card/tracer.ts";
 import { Work } from "../src/card/work.ts";
 import type { RenderSource, RenderWorkerMessage, RenderWorkerRequest } from "../src/render3d.ts";
@@ -93,6 +94,7 @@ const start = (script: (w: CardWorker, m: CardRequest) => void, options: Picture
 
 afterEach(() => {
   card = null;
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -360,7 +362,12 @@ describe("what is read back from the card", () => {
     const device = {
       lost: new Promise(() => undefined),
       addEventListener: () => undefined,
-      createTexture: ({ size: [width, height] }: { size: [number, number] }) => ({ width, height }),
+      createTexture: ({ size: [width, height] }: { size: [number, number] }) => ({
+        width,
+        height,
+        createView: () => ({}),
+        destroy: () => undefined,
+      }),
       createBuffer: (b: Buffer) => ({
         ...b,
         mapAsync: async () => undefined,
@@ -410,5 +417,74 @@ describe("what is read back from the card", () => {
     const from = name === "film" ? film.light : work.named(name);
     expect(from.usage & BufferUse.COPY_SRC).toBeTruthy();
     await expect(work.read(from)).resolves.toBeInstanceOf(ArrayBuffer);
+  });
+
+  it("is exposed before frames mix their edges, and not a second time after", async () => {
+    const { work, developer, film } = await open();
+    const ran: string[] = [];
+    const how: number[][] = [];
+    const run = vi.spyOn(work, "run").mockImplementation((_, __, kernel) => void ran.push(kernel));
+    const write = work.write.bind(work);
+    vi.spyOn(work, "write").mockImplementation((name, data) => {
+      if (name === "how") how.push([...(data as Float32Array)]);
+      else write(name, data);
+    });
+    vi.spyOn(work, "fits").mockImplementation(async (make) => {
+      make();
+      return true;
+    });
+    vi.spyOn(work, "piece").mockImplementation(async (record) => {
+      record({} as GPUComputePassEncoder);
+      return { counters: new Uint32Array(8), ms: 1 } as unknown as Awaited<ReturnType<typeof work.piece>>;
+    });
+    const view = { settings: () => new Uint32Array(92), grade: () => new Float32Array(64).fill(7) };
+    type View = Parameters<typeof developer.develop>[0];
+    const given = { view: view as unknown as View, last: new Uint32Array(16), moves: true, blurs: true };
+    expect(await developer.swiftRoom(8, 4)).toBe(true);
+    await developer.develop(view as unknown as View, film, true, undefined, () => "", 0, given);
+    expect(run).toHaveBeenCalled();
+    const order = ["join", "measure", "expose", "steady", "sweep", "blend", "develop"];
+    expect(ran.filter((k) => order.includes(k))).toEqual(order);
+    // Measured numbers for the light, then gains of one: the picture is not turned down again.
+    expect(how.map((h) => h.slice(0, 8))).toEqual([Array(8).fill(7), Array(8).fill(1)]);
+    expect(how[1]?.[10]).toBe(0);
+    expect(how[1]?.[11]).toBe(0);
+  });
+
+  it("is told to be on its way while a frame of a video takes long", async () => {
+    const card = copyist();
+    const pose = { eye: [0, 0, 0], target: [0, 1, 0], up: [0, 0, 1], fov: 1 };
+    class View {
+      static look = () => new View();
+      setLevel() {}
+      shareLevel() {}
+      settings = () => new Uint32Array(92);
+      free() {}
+    }
+    class Scene {
+      counts = () => new Uint32Array(3);
+      living = () => false;
+      takeBuffer = () => new Uint8Array(16);
+    }
+    vi.spyOn(Work.prototype, "fits").mockImplementation(async (make) => {
+      make();
+      return true;
+    });
+    vi.spyOn(Work.prototype, "read").mockResolvedValue(new ArrayBuffer(16));
+    vi.spyOn(CardTracer.prototype, "lookAround").mockResolvedValue(undefined);
+    vi.spyOn(CardTracer.prototype, "forget").mockReturnValue(undefined);
+    vi.spyOn(Developer.prototype, "develop").mockResolvedValue({} as GPUTexture);
+    vi.spyOn(CardTracer.prototype, "sample").mockImplementation(async (...given) => {
+      for (const share of [0.3, 0.6]) await given[6]?.onPart?.(share, 1);
+      return 1;
+    });
+    const module = { CardScene: Scene, CardView: View, kernelSource: () => "" } as unknown as TraceModule;
+    const limits = { maxBufferSize: 2 ** 28, maxTextureDimension2D: 8192 };
+    Object.assign(card.device, { limits, destroy: () => undefined });
+    const studio = await Studio.open(module, new Uint8Array(8), card);
+    const told = vi.fn();
+    const spec = { camera: pose, width: 8, height: 4, samples: 128 } as unknown as PictureSpec;
+    await studio.frame(spec, undefined, told);
+    expect(told).toHaveBeenCalledTimes(2);
   });
 });

@@ -13,6 +13,7 @@ vi.mock("#wasm-trace", () => {
   class CardScene {
     counts = () => new Uint32Array(3);
     living = () => false;
+    retake = () => true;
     takeBuffer = () => new Uint8Array(16);
   }
   class CardView {
@@ -73,6 +74,7 @@ beforeEach(async () => {
   });
   vi.spyOn(CardTracer.prototype, "lookAround").mockResolvedValue(undefined);
   vi.spyOn(CardTracer.prototype, "forget").mockReturnValue(undefined);
+  vi.spyOn(Developer.prototype, "reuse").mockResolvedValue(undefined);
   vi.spyOn(Developer.prototype, "develop").mockResolvedValue({} as GPUTexture);
   vi.spyOn(CardTracer.prototype, "sample").mockImplementation(async (...given) => {
     // (The small trial picture before the first one asks for few.)
@@ -102,6 +104,16 @@ async function open(): Promise<CardStage> {
   });
   return CardStage.open(new ArrayBuffer(8), { createWorker: () => worker as unknown as Worker });
 }
+
+it("gives a frame that cannot use the ones before it the samples it needs on its own", async () => {
+  const stage = await open();
+  pieces = { every: 1, count: 1 };
+  // A camera of the drawing by its number: where it looks is not known here.
+  await stage.frame({ ...spec, samples: 2, swift: true }, 0, 1000).result;
+  await stage.frame({ ...spec, samples: 40, swift: true }, 1, 1000).result;
+  const wanted = vi.mocked(CardTracer.prototype.sample).mock.calls.map((c) => c[5]);
+  expect(wanted.slice(-2)).toEqual([16, 40]);
+});
 
 it("finishes a frame that takes longer than a silent card is waited for, and gives up one that is silent", async () => {
   const stage = await open();

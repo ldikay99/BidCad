@@ -31,6 +31,8 @@ declare module "#wasm-trace" {
     ): CardView;
     shareLevel(of: CardView): void;
     setTime(time: number): void;
+    setAim(x: number, y: number): void;
+    setUntil(scene: CardScene, pose: Float64Array): void;
     settings(
       scene: CardScene,
       seed: number,

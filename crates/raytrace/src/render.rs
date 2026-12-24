@@ -426,7 +426,7 @@ impl Renderer {
             for k in samples.clone() {
                 let mut s = Sampler::new(px, py, k, options.seed);
                 let (a, b) = s.pair();
-                let (o, d) = lens.ray((px as f32 + 0.5 + tent(a)) / w, (py as f32 + 0.5 + tent(b)) / h);
+                let (o, d) = lens.blurred((px as f32 + 0.5 + tent(a)) / w, (py as f32 + 0.5 + tent(b)) / h, &mut s);
                 let p = self.world.path(&mut work, o, d, lens.pixel, self.limits, &mut s);
                 out.add(i, &sample(&p, 1.0 / level), k < GUIDE_SAMPLES);
             }

@@ -628,6 +628,38 @@ Shadows, contact shading, glow, depth of field, motion blur and living materials
 (`VideoOptions.parts`, `motionBlur`). In these runs that made no difference larger than that between two runs:
 the encoder and the first image take most of the time. It counts on slower cards.
 
+**Without a browser** (`crates/film`, `bidcad-cli 3d video`): the same film of the house, 1065 images, 35.5 s long, on
+the same card and with the encoder on the processor. Whole command, drawing read and model made included; load 17 to 25:
+
+| Quality | Size | Runs | Seconds |
+|---|---|---|---|
+| draft | 1280 x 720 | 1 | 17 |
+| fast | 1920 x 1080 | 4 | 49, 54, 58, 69 |
+| high | 1920 x 1080 | 4 | 27, 40, 50, 67 |
+
+On a busy machine `fast` thus takes one and a half to two times as long as the film plays. What else the machine does
+counts for more than the quality: every run used 71 to 74 s of processor time. `fast` was the slower one in all four
+pairs although it draws less. In three of them it ran second, while the load was rising; the rest is not explained.
+
+**Realistic videos** (path tracer on the same card, in the browser, `VideoOptions.samples` for each pixel). One run each at a
+load of 18 to 21; milliseconds for an image, the middle one of 10 to 24:
+
+| | Size | Before | Samples | After | Samples |
+|---|---|---|---|---|---|
+| Living room, camera moves | 1920 x 1080 | 6966 | 16 | 1024 | 2 |
+| Garden at evening, camera moves | 1920 x 1080 | - | | 792 | 2 |
+| Living room with lens and motion blur | 1280 x 720 | - | | 476 | 2 |
+| Living room, camera stands still | 1280 x 720 | 3021 | 16 | 588 | 2 |
+| City square at night, **reduced** | 1920 x 1080 | - | | 1312 | 2 |
+
+- Images below 64 samples help each other (`shaders/swift.wgsl`), so 2 samples look calmer than 16 did: with a still
+  camera a pixel changes by 0.31 to 0.39 of 255 from image to image on average, before by 1.6 falling to 0.61.
+- One sample takes 636 ms in the living room and is not offered: glass gets dark specks. Six samples take 2569 ms.
+- The whole city square does not run on the card: it has more than 2.7 million triangles, every copy of a person or car
+  counted. The row above is a copy of the drawing without the people and cars more than 30 m from the camera.
+- An image of 128 samples with a traced lens takes 22 s at 1280 x 720. The card tells the page that it is at work, so
+  such an image is finished.
+
 ### Plans with very many lines (December 2026)
 
 Four drawings, in Chrome with the release engine (`e2e/perf/plan.perf.ts`: open, pan, zoom from far to near and

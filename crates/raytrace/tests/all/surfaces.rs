@@ -5,9 +5,9 @@ use std::sync::Arc;
 use bidcad_doc::{Category3d, LightKind, Material3d, Scene3d};
 use bidcad_geom::Mat4;
 use bidcad_raytrace::{
-    Conductor, Developer, Environment, Exposure, Film, Options, Part, Renderer, Task, Tile, TileSamples, scene_from_bytes, scene_to_bytes,
+    Conductor, Developer, Environment, Exposure, Film, Options, Part, Renderer, Task, Tile, TileSamples, look_at, scene_from_bytes, scene_to_bytes,
 };
-use bidcad_scene::Scene;
+use bidcad_scene::{Scene, SceneCamera};
 
 use crate::util::*;
 
@@ -243,6 +243,41 @@ fn remembered_light_is_the_light_there_is() {
     let off = (0..120).map(|k| (block(&picture, k % 12, k / 12) - block(&exact, k % 12, k / 12)).abs());
     let (worst, sum) = off.fold((0f64, 0.0), |(m, s), x| (m.max(x), s + x));
     assert!(worst < 12.0 && sum / 120.0 < 2.5, "{worst} {}", sum / 120.0);
+}
+
+/// How wide the edge of a dark plate `far` metres away is, in pixels from a tenth to nine tenths of the light.
+fn edge(far: f64, focus: f64, opening: f64) -> f64 {
+    let mut b = Build::dark();
+    let glow = b.material(Material3d { name: "wall".into(), emission: [1.0; 3], emission_strength: 1.0, color: [0.0; 3], ..Material3d::default() });
+    let dark = b.material(Material3d { name: "plate".into(), color: [0.0; 3], roughness: 1.0, ..Material3d::default() });
+    b.cuboid(v(-40.0, 30.0, -40.0), v(40.0, 30.1, 40.0), glow);
+    b.cuboid(v(0.0, far, -40.0), v(40.0, far + 0.01, 40.0), dark);
+    let camera = SceneCamera { focus, opening, ..look_at("lens", v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.5) };
+    let (w, h, n) = (96, 8, 256);
+    let o = Options { width: w, height: h, samples: n, camera: Some(camera), clamp: false, ..Options::default() };
+    let r = Renderer::new(Arc::new(b.scene), o).unwrap();
+    let mut film = Film::new(w, h).unwrap();
+    let whole = Tile { x: 0, y: 0, width: w, height: h };
+    let light = r.render_tile(whole, 0..n).unwrap();
+    // The same moment gives the same picture.
+    assert_eq!(light, r.render_tile(whole, 0..n).unwrap());
+    film.merge(&light).unwrap();
+    let row: Vec<f64> = (0..w).map(|x| (0..h).map(|y| film.mean(x, y)[1]).sum()).collect();
+    let (low, high) = row.iter().fold((f64::MAX, f64::MIN), |(l, h), x| (l.min(*x), h.max(*x)));
+    assert!(low < 0.1 * high, "the wall shines and the plate does not: {low} {high}");
+    row.iter().filter(|x| (0.1..0.9).contains(&((**x - low) / (high - low)))).count() as f64
+}
+
+#[test]
+fn what_is_out_of_focus_is_blurred_the_more_the_farther_it_is_from_there() {
+    let sharp = edge(4.0, 0.0, 0.0);
+    assert!(sharp <= 2.0, "{sharp}");
+    assert!(edge(4.0, 4.0, 0.2) <= 2.0);
+    let far = [5.0, 7.0, 14.0].map(|d| edge(d, 4.0, 0.2));
+    assert!(far[0] > sharp && far[1] > far[0] + 1.0 && far[2] > far[1] + 1.0, "{far:?}");
+    // On both sides, and more with a larger opening.
+    assert!(edge(2.0, 4.0, 0.2) > far[1]);
+    assert!(edge(7.0, 4.0, 0.4) > 1.5 * far[1]);
 }
 
 /// A wall across a street far from the middle of a large scene, red, and a green sign in one plane with it: the

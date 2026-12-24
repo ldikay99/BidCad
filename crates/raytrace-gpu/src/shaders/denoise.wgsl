@@ -82,8 +82,16 @@ fn split(@builtin(global_invocation_id) id: vec3u) {
   around[index(p)] = vec4f(0.0, 0.0, min(max(sx, sy), g.depth), 0.0);
 }
 
+/// How far two pixels are both out of focus, 0 to 1: what they show then is a mix of many places, each of
+/// them another, and where one begins and the other ends is not to be seen.
+fn both_soft(p: f32, q: f32) -> f32 {
+  if (S.lens.x <= 0.0) { return 0.0; }
+  return saturate(min(disc(p), disc(q)) * 0.25);
+}
+
 /// How much two pixels look like one surface, `far` pixels apart; `slope` is that of the first.
 fn alike(p: Guide, q: Guide, slope: f32, far: f32) -> f32 {
+  let soft = both_soft(p.depth, q.depth);
   let a = len2(p.normal);
   let b = len2(q.normal);
   // Sky has no normal: it only mixes with sky.
@@ -93,11 +101,11 @@ fn alike(p: Guide, q: Guide, slope: f32, far: f32) -> f32 {
     let n2 = n * n;
     let n4 = n2 * n2;
     let n16 = n4 * n4 * n4 * n4;
-    same = n16 * n16 * n16;
+    same = mix(n16 * n16 * n16, n2, soft);
   }
   if (same < 1e-3) { return 0.0; }
-  let dz = abs(p.depth - q.depth) / (slope * max(far, 1.0) * 1.5 + 0.004 * p.depth + 1e-4);
-  return same * exp(-dz - top3(abs(p.albedo - q.albedo)) * 2.5);
+  let dz = abs(p.depth - q.depth) / (slope * max(far, 1.0) * 1.5 + (0.004 + 0.25 * soft) * p.depth + 1e-4);
+  return same * exp(-dz - top3(abs(p.albedo - q.albedo)) * (2.5 - 1.5 * soft));
 }
 
 /// Before every pass. Brightness and noise of single pixels are noisy themselves: differences are
@@ -161,6 +169,27 @@ fn widen(@builtin(global_invocation_id) id: vec3u) {
   if (step == 1) { company[i] = near / (1.0 - w0); }
 }
 
+/// A pixel's colour. Out of focus it is a mix of as many places as the pixel has samples: what is left to
+/// chance in it is evened out within the disc that it is blurred to anyway.
+fn own_color(p: vec2i, g: Guide) -> vec3f {
+  let b = body(g.albedo);
+  let wide = min(disc(g.depth) * 0.3, 5.0);
+  if (S.lens.x <= 0.0 || wide < 0.5) { return b; }
+  var sum = b;
+  var total = 1.0;
+  for (var k = 0; k < 16; k++) {
+    let r = wide * sqrt((f32(k) + 0.5) / 16.0);
+    let a = f32(k) * 2.4;
+    let q = p + vec2i(round(vec2f(cos(a), sin(a)) * r));
+    if (!inside(q)) { continue; }
+    let h = unpack_guide(guides[index(q)]);
+    let w = saturate(disc(h.depth) * 0.6 / max(disc(g.depth), 1.0) * 2.0 - 0.4);
+    sum += body(h.albedo) * w;
+    total += w;
+  }
+  return sum / total;
+}
+
 /// The surfaces get their colour back.
 @compute @workgroup_size(8, 8)
 fn join(@builtin(global_invocation_id) id: vec3u) {
@@ -168,7 +197,7 @@ fn join(@builtin(global_invocation_id) id: vec3u) {
   if (!inside(p)) { return; }
   let i = index(p);
   let g = unpack_guide(guides[i]);
-  after[i] = vec4f(before[i].xyz * body(g.albedo), 1.0);
+  after[i] = vec4f(before[i].xyz * own_color(p, g), 1.0);
   around[i] = calm_pixel(p, g);
 }
 

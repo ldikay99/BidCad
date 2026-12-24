@@ -80,9 +80,21 @@ impl CardView {
     }
 
     /// From anywhere: eye, target and up (metres), field of view (radians), width of a parallel
-    /// projection or 0, factor of the exposure.
+    /// projection or 0, factor of the exposure, metres to what is sharp, radius of the lens's opening or 0.
     pub fn look(scene: &CardScene, pose: &[f64], width: u32, height: u32, fixed: bool) -> Result<CardView, JsError> {
         Ok(CardView { inner: View::look(&scene.inner, pose, width, height, fixed).map_err(fail)? })
+    }
+
+    /// Where the camera is when the shutter closes, as `look` takes it.
+    #[wasm_bindgen(js_name = setUntil)]
+    pub fn set_until(&mut self, scene: &CardScene, pose: &[f64]) -> Result<(), JsError> {
+        self.inner.set_until(&scene.inner, pose).map_err(fail)
+    }
+
+    /// All rays go through the same place in their pixels, 0 to 1.
+    #[wasm_bindgen(js_name = setAim)]
+    pub fn set_aim(&mut self, x: f64, y: f64) {
+        self.inner.set_aim(x, y);
     }
 
     /// Count light as another view of the scene does, so that what was remembered stays right.

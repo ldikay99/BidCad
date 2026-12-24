@@ -24,7 +24,7 @@ import {
   type VideoSpent,
 } from "./messages.ts";
 import { isEnough, type Pace, paceOf, RUN } from "./pace.ts";
-import { CUT, lightAt } from "./shutter.ts";
+import { CUT, lightAt, shutterAt } from "./shutter.ts";
 
 export type VideoPicture = "view" | "realistic";
 export type VideoErrorCode =
@@ -58,11 +58,11 @@ export interface VideoOptions {
   picture?: VideoPicture;
   /** What a quick video leaves out to be made sooner. */
   parts?: VideoParts;
-  /** Quick videos: how much of the time of an image the shutter is open; what the camera passes is blurred (default 0.5, as in films; 0: not). */
+  /** How much of the time of an image the shutter is open: what the camera passes is blurred (default 0.5, as in films; 0: not). */
   motionBlur?: number;
   /** Where to write it as it is made; memory without it. */
   file?: FileSystemFileHandle | null;
-  /** Realistic: per pixel, what makes them, and the card's scene kept for later. */
+  /** Realistic: for each pixel. Two are enough on the card, where images help each other; the processor takes 16 or more. */
   samples?: number;
   /** What is done with the light of every image, as JSON (default: what the animation or the drawing has). */
   grade?: string;
@@ -139,6 +139,10 @@ export interface VideoCost {
 
 /** The shutter of a film camera is open for half of the time of an image. */
 const SHUTTER = 0.5;
+/** Below so many samples the images of a video help each other (`PictureSpec.swift`). */
+const SWIFT = 64;
+/** Samples at least where they cannot, on the processor: fewer are only grain. */
+const ALONE = 16;
 /** Images asked of the card ahead of the one that is due. */
 const AHEAD = 2;
 /** Times of the last images that tell how long the rest takes. */
@@ -153,10 +157,34 @@ const SUN_STEP = 0.006;
  * The camera of image `i` in metres, from the numbers of `view3d.film`, for a scene whose exposure is `stops`.
  */
 export function poseAt(poses: Float64Array, i: number, stops = lightAt(poses, i).stops): CameraPose {
-  const [x = 0, y = 0, z = 0, azimuth = 0, elevation = 0, distance = 1, fov = 1, roll = 0] = poses.subarray(
-    i * FILM_NUMBERS,
-    (i + 1) * FILM_NUMBERS,
+  return cameraOf(
+    poses.subarray(i * FILM_NUMBERS, (i + 1) * FILM_NUMBERS),
+    2 ** (lightAt(poses, i).stops - stops),
   );
+}
+
+/** Where the camera of image `i` is when its shutter closes ({@link shutterAt}). */
+export function untilAt(poses: Float64Array, i: number, share: number): CameraPose | null {
+  const then = shutterAt(poses, i, share);
+  return then && cameraOf(then, 1);
+}
+
+/** Width of the film that lenses and f-numbers are told for, metres. */
+const FILM_WIDTH = 0.036;
+
+function cameraOf(numbers: Float64Array, exposure: number): CameraPose {
+  const [
+    x = 0,
+    y = 0,
+    z = 0,
+    azimuth = 0,
+    elevation = 0,
+    distance = 1,
+    fov = 1,
+    roll = 0,
+    focus = 0,
+    blur = 0,
+  ] = numbers;
   const [sa, ca] = [Math.sin(azimuth), Math.cos(azimuth)];
   const [se, ce] = [Math.sin(elevation), Math.cos(elevation)];
   const [sr, cr] = [Math.sin(roll), Math.cos(roll)];
@@ -167,7 +195,9 @@ export function poseAt(poses: Float64Array, i: number, stops = lightAt(poses, i)
     // Also when it looks straight down; leaning, up goes to the right.
     up: [sa * se * cr + ca * sr, ca * se * cr - sa * sr, ce * cr],
     fov,
-    exposure: 2 ** (lightAt(poses, i).stops - stops),
+    exposure,
+    focus,
+    opening: blur > 0 ? Math.min(1, FILM_WIDTH / (4 * Math.tan(fov / 2) * blur)) : 0,
   };
 }
 
@@ -289,10 +319,13 @@ class Tracer {
       const { fps, size } = this.#p;
       const at = Math.round((i * 1e6) / fps);
       const camera = poseAt(this.#poses, i, this.#light.stops);
+      const until = untilAt(this.#poses, i, this.#o.motionBlur ?? SHUTTER);
+      if (until) camera.until = until;
       const spec = {
         camera,
         ...size,
         samples: this.#samples,
+        swift: this.#samples < SWIFT,
         seed: i + 1,
         time: i / fps,
         grade: this.#grade,
@@ -333,7 +366,7 @@ class Tracer {
     const job = render3d(source, {
       ...this.#o.render,
       ...this.#p.size,
-      samples: this.#samples,
+      samples: Math.max(ALONE, this.#samples),
       seed: i + 1,
       grade: this.#grade,
       previewSize: 1,

@@ -2169,7 +2169,6 @@ export const MESSAGE_KEYS = [
   "Realistic",
   "Realistic picture finished",
   "Realistic picture: {n} of {total} samples",
-  "Realistic quality",
   "Realtime",
   "Reason: {reason}",
   "Reassociate Dimensions",

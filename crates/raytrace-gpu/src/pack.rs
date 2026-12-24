@@ -32,7 +32,7 @@ const PANE_SLOTS: usize = 8;
 const MAX_OPENINGS: usize = 1024;
 const MAX_CORNERS: usize = 65_536;
 /// Words of the settings block.
-pub const SETTINGS: usize = 18 * 4;
+pub const SETTINGS: usize = 23 * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -343,6 +343,7 @@ impl Pack {
         set(5, [part.x, part.y, part.width, part.height]);
         set(6, [part.from, part.to, part.paths, u32::from(part.cache)]);
         set(7, f([limits.direct, limits.bounced, limits.level, part.clean]));
+        set(18, f([lens.opening, lens.focus, 0.0, 0.0]));
         for (at, w) in &self.words {
             if let Some(o) = out.get_mut(*at) {
                 *o = *w;

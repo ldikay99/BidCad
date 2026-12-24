@@ -458,6 +458,10 @@ describe("videos of a tour", () => {
     await userEvent.click(await button("Make a video"));
     await userEvent.click(await screen.findByRole("combobox", { name: "Quality" }));
     await userEvent.click(await screen.findByRole("option", { name: /^Realistic/ }));
+    // It has the same choices as the others, and what makes it.
+    await userEvent.click(screen.getByText("More"));
+    for (const name of ["Motion blur", "Make with"]) await screen.findByRole("combobox", { name });
+    expect(screen.queryByRole("combobox", { name: "Realistic quality" })).toBeNull();
     const start = await button("Export the video");
     await waitFor(() => expect(start).toHaveProperty("disabled", false));
     await userEvent.click(start);
@@ -466,7 +470,7 @@ describe("videos of a tour", () => {
     expect(videos).toHaveLength(0);
     await userEvent.click(await button("Start"));
     await waitFor(() => expect(videos).toHaveLength(1));
-    expect(videos[0]?.options).toMatchObject({ picture: "realistic", samples: 16, motionBlur: 0.5 });
+    expect(videos[0]?.options).toMatchObject({ picture: "realistic", samples: 2, motionBlur: 0.5 });
     act(() => videos[0]?.fail("The card was lost."));
     await screen.findByText(/The card was lost/);
     vi.unstubAllGlobals();
