@@ -107,6 +107,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
         .collect();
     let mut runs = walls::runs(found.bands, work);
     let mut hints = openings::hints(&sheet, &runs, work);
+    hints.list.retain(|h| !told.opens_nothing(h));
     if !told.hints.is_empty() {
         // What was said about these lines counts, whatever else they look like.
         let own: BTreeSet<u32> = told.hints.iter().flat_map(|h| &h.src).copied().collect();
@@ -636,13 +637,21 @@ fn extensions(walls: &[Wall], widest: f64, work: &mut Work) -> Vec<(GapId, f64)>
             }
             let (end, sign) = if e == 0 { (w.lo, -1.0) } else { (w.hi, 1.0) };
             let mut best: Option<f64> = None;
+            // The next piece of the same wall ends the look.
+            let mut next = widest;
+            for q in walls.iter().filter(|q| q.run == w.run) {
+                let to = if e == 0 { end - q.hi } else { q.lo - end };
+                if to > 0.0 && work.take(1) {
+                    next = next.min(to);
+                }
+            }
             for (j, q) in walls.iter().enumerate() {
                 if i == j || !work.take(1) {
                     continue;
                 }
                 for (s, v) in w.c.cross(&q.c) {
                     let away = sign * (s - end) - q.t / 2.0;
-                    if away > 0.4 && away < widest && v > q.lo - 0.1 && v < q.hi + 0.1 && best.is_none_or(|b| away < b) {
+                    if away > walls::NARROWEST && away < next && v > q.lo - 0.1 && v < q.hi + 0.1 && best.is_none_or(|b| away < b) {
                         best = Some(away);
                     }
                 }

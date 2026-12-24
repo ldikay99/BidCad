@@ -35,6 +35,8 @@ const STEP: f64 = 0.7;
 const ROW: usize = 4;
 const ROW_SPAN: f64 = 0.55;
 const MANY: usize = 8;
+/// Lines a row can go on by on each side.
+const FIELD: usize = 200;
 /// Widest gap between two walls in line that are one wall with an opening.
 const OPENING: f64 = 3.3;
 /// The same with glass drawn from one to the other.
@@ -298,7 +300,7 @@ fn rows(faces: &mut [Face], near: &[Vec<Near>], work: &mut Work) {
         let mut at: Vec<f64> = g.iter().filter_map(|i| faces.get(*i)).map(place).collect();
         at.sort_by(f64::total_cmp);
         at.dedup_by(|b, a| *b - *a <= 0.006);
-        let (Some(lo), Some(hi)) = (at.first().copied(), at.last().copied()) else { continue };
+        let (Some(mut lo), Some(mut hi)) = (at.first().copied(), at.last().copied()) else { continue };
         if at.len() < ROW || hi - lo <= ROW_SPAN && at.len() < MANY {
             continue;
         }
@@ -312,6 +314,32 @@ fn rows(faces: &mut [Face], near: &[Vec<Near>], work: &mut Work) {
             let (a, b) = along(f);
             (from, to) = (from.min(a.min(b)), to.max(a.max(b)));
             field = field.union(&Bounds2::new(f.o, f.end()));
+        }
+        // It goes on as long as the next line in step is there: furniture that stands on the boards
+        // hides which lines are neighbours.
+        for _ in 0..FIELD {
+            let near = tree.near(&field.expand(step + 0.01));
+            if !work.take(1 + near.len() as u64) {
+                return;
+            }
+            let (mut under, mut over) = (false, false);
+            let (x0, x1) = (from, to);
+            for f in near.into_iter().filter_map(|i| faces.get(i)).filter(|f| f.d.cross(d).abs() < 0.02) {
+                let (r, (a, b)) = (d.cross(f.at(f.len / 2.0) - o), along(f));
+                if a.max(b).min(x1) - a.min(b).max(x0) < 0.3 * f.len.max(x1 - x0) {
+                    continue;
+                }
+                let (below, above) = ((r - lo + step).abs() < 0.006, (r - hi - step).abs() < 0.006);
+                (under, over) = (under || below, over || above);
+                if below || above {
+                    (from, to) = (from.min(a.min(b)), to.max(a.max(b)));
+                    field = field.union(&Bounds2::new(f.o, f.end()));
+                }
+            }
+            if !under && !over {
+                break;
+            }
+            (lo, hi) = (if under { lo - step } else { lo }, if over { hi + step } else { hi });
         }
         let all = tree.near(&field.expand(step + 0.01));
         if !work.take(all.len() as u64) {

@@ -679,6 +679,23 @@ fn walls_on_a_layer_without_a_telling_name() {
 
 // ---- Shapes of walls -------------------------------------------------------------------------
 
+/// The inner face of a wall is broken where a partition met it that is not drawn, or is said to be
+/// none. No one goes through seven centimetres: the wall goes on, and its end is not taken for a
+/// passage over the rest of itself.
+#[test]
+fn a_broken_face_is_no_gap_in_the_wall() {
+    for (from, to) in [(1.0, 1.07), (2.4, 2.65), (3.9, 4.25)] {
+        let mut p = Pen::new(4);
+        p.poly("WALL", &[v(-0.3, -0.3), v(5.3, -0.3), v(5.3, 4.3), v(-0.3, 4.3)], true, 0.0);
+        p.poly("WALL", &[v(to, 4.0), v(5.0, 4.0), v(5.0, 0.0), v(0.0, 0.0), v(0.0, 4.0), v(from, 4.0)], false, 0.0);
+        let r = p.run();
+        let long: f64 = walls(&r).iter().flat_map(|w| w.pts.windows(2).map(|q| q[0].dist(q[1])).collect::<Vec<_>>()).sum();
+        assert!((long / p.k - 2.0 * (5.3 + 4.3)).abs() < 0.35, "{from}: {}", long / p.k);
+        assert!(walls(&r).iter().all(|w| w.opens.is_empty()), "{from}: {:?}", r.report.counts);
+        assert_eq!(r.report.rooms.len(), 1, "{from}");
+    }
+}
+
 #[test]
 fn diagonal_walls() {
     // A square room of 4 m turned by 30 degrees, faces and a window.

@@ -63,7 +63,7 @@ pub(crate) fn surface(e: &Entity, k: f64, tol: f64) -> Option<Body> {
 }
 
 /// Direction and height of the thickness.
-fn extrusion(c: &Common) -> Vec3 {
+pub(super) fn extrusion(c: &Common) -> Vec3 {
     if !c.thickness.is_finite() || c.thickness == 0.0 {
         return Vec3::ZERO;
     }

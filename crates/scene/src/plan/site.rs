@@ -29,6 +29,8 @@ pub(super) struct Region {
     pub name: String,
     pub src: u32,
     overhead: bool,
+    /// On a layer for the site: paving, when nothing says what it is.
+    site: bool,
 }
 
 impl Region {
@@ -62,6 +64,7 @@ pub(super) fn regions(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, w
             name: String::new(),
             src,
             overhead: role == LayerRole::Overhead,
+            site: role == LayerRole::Site,
         })
         .collect();
     // A label names the smallest outline around it.
@@ -371,8 +374,10 @@ pub(super) fn ground(regions: &[Region], paved: &[Vec<Vec2>], p: Vec2) -> f64 {
         .filter(|r| !r.overhead && point_in_polygon(&r.poly, p))
         .map(|r| match r.kind {
             RoomKind::Terrace => TERRACE,
-            RoomKind::Garden => GROUND,
-            _ => PAVING,
+            RoomKind::Pool | RoomKind::Driveway | RoomKind::Carport => PAVING,
+            _ if r.site && r.kind != RoomKind::Garden => PAVING,
+            // (Nothing is made of it: an outline of a bench is no paving under it.)
+            _ => GROUND,
         })
         .fold(under, f64::max)
 }

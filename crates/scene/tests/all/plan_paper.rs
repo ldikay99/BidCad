@@ -535,6 +535,27 @@ fn furniture_by_its_outlines() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// A sofa in the garden stands on the grass, not on a surface that nobody drew.
+#[test]
+fn furniture_outside_stands_on_the_ground() {
+    let mut p = house(Style { look: Look::Outline, one: true, ..PLAIN });
+    p.rect(2.0, -3.4, 4.2, -2.5);
+    p.rect(2.0, -2.7, 4.2, -2.5);
+    p.rect(2.0, -3.4, 2.2, -2.7);
+    p.rect(4.0, -3.4, 4.2, -2.7);
+    p.rect(2.2, -3.4, 3.1, -2.7);
+    p.rect(3.1, -3.4, 4.0, -2.7);
+    let r = p.run();
+    let sofas = components(&r, "sofa");
+    assert_eq!(sofas.len(), 1, "{:?}", r.report.unsure);
+    let ground = r.scene.ground_level;
+    assert!(ground < -0.1, "{ground}");
+    for o in sofas {
+        let z = o.model.placement.m[2][3] / p.p.k;
+        assert!((z - ground).abs() < 1e-6, "{z} on ground at {ground}");
+    }
+}
+
 /// Tiles, boards as closed strips, crosses and stacks of boxes: none of it is furniture.
 #[test]
 fn patterns_are_no_furniture() {
@@ -617,6 +638,8 @@ fn what_is_said_about_a_shape_holds() {
     let less = with(vec![Said { line: at(v(9.6, 4.0), v(9.6, 7.4)), is: SaidIs::Nothing, ..Said::default() }]);
     assert!((long(&plain) - long(&less) - 3.15).abs() < 0.4, "{} {}", long(&plain), long(&less));
     assert_eq!(less.report.rooms.len() + 1, plain.report.rooms.len());
+    // The door in it goes with it.
+    assert_eq!(less.report.counts.get("doors").map(|n| n + 1), plain.report.counts.get("doors").copied());
     let more = with(vec![Said { line: at(v(9.0, 0.0), v(9.0, 4.0)), thickness: Some(0.1 * p.p.k), is: SaidIs::Wall, ..Said::default() }]);
     assert!(long(&more) - long(&plain) > 3.0, "{} {}", long(&more), long(&plain));
     assert_eq!(more.report.rooms.len(), plain.report.rooms.len() + 1);

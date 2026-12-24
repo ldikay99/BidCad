@@ -142,8 +142,19 @@ impl Frame {
         q.x.abs() <= self.half.x + LOOSE && q.y.abs() <= self.half.y + LOOSE
     }
     fn bounds(&self) -> Bounds2 {
+        Bounds2::from_points(self.corners())
+    }
+    fn corners(&self) -> [Vec2; 4] {
         let (x, y) = (self.u * self.half.x, self.u.perp() * self.half.y);
-        Bounds2::from_points([self.c + x + y, self.c + x - y, self.c - x + y, self.c - x - y])
+        [self.c - x - y, self.c + x - y, self.c + x + y, self.c - x + y]
+    }
+    /// Whether a corner of one lies on the other, or no farther than `by` from it.
+    fn touches(&self, o: &Frame, by: f64) -> bool {
+        let on = |f: &Frame, q: Vec2| {
+            let p = f.at(q);
+            p.x.abs() < f.half.x + by && p.y.abs() < f.half.y + by
+        };
+        o.corners().iter().any(|q| on(self, *q)) || self.corners().iter().any(|q| on(o, *q))
     }
     /// The box around this one and the points.
     fn with<'a>(&self, pts: impl Iterator<Item = &'a Vec2>) -> Frame {
@@ -431,6 +442,13 @@ impl Table<'_> {
                     row.push(o.frame());
                     self.take(id, 0.9, o.frame(), vec![i], work);
                 }
+            }
+        }
+        // A crossed box alone may be a shaft; one that touches the cabinets is a refrigerator.
+        let cabinets = self.frames(&["@kitchen", "cabinet.base", "cooktop.gas", "kitchen.island"]);
+        for n in self.named.iter_mut().filter(|n| n.id == "refrigerator" && n.sure < SURE).take(200) {
+            if cabinets.iter().take(200).any(|f| f.touches(&n.frame, 0.04)) {
+                n.sure = SURE;
             }
         }
     }

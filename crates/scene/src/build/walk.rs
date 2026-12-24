@@ -10,7 +10,7 @@ use bidcad_geom::{Mat4, Vec2, Vec3};
 use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
 use super::steps::{self, Later};
-use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, shape, tidy};
+use super::{BuildOptions, Cache, Key, Made, even_scale, ink, mat, metres_per_unit, overrides, shape, tidy};
 use crate::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library, moving, picture};
 
 /// Most objects of a scene, copies in block references included.
@@ -37,6 +37,8 @@ struct Walk<'a> {
     contexts: BTreeMap<(String, u64), Arc<Context>>,
     said: BTreeSet<(Handle, String)>,
     copies: usize,
+    /// The plans that buildings were made from, when they were asked for.
+    plans: Option<Vec<ink::Plan>>,
     /// Objects the cache does not have are not evaluated now but listed here.
     later: Option<Later<'a>>,
 }
@@ -69,6 +71,7 @@ pub(super) fn scene<'a>(d: &'a Drawing, options: &'a BuildOptions, cache: &'a mu
         contexts: BTreeMap::new(),
         said: BTreeSet::new(),
         copies: 0,
+        plans: None,
         later,
     };
     let top = Place { at: Mat4::IDENTITY, handle: None, layer: None, color: Color::Index(7), depth: 0 };
@@ -156,12 +159,20 @@ impl Walk<'_> {
                 let rgb = e.common.color.resolve(layer_color, place.color);
                 self.model(e.handle, m, place, layer, rgb, context.get(&e.handle));
             }
-            _ if shown && self.options.plan_objects => {
+            _ if shown && self.options.plan_objects && !self.is_ink(e, place, layer) => {
                 let rgb = e.common.color.resolve(layer_color, place.color);
                 self.plan_object(e, place, layer, rgb);
             }
             _ => {}
         }
+    }
+
+    /// Whether a filled area is only the ink of a plan that a building was made from.
+    fn is_ink(&mut self, e: &Entity, place: &Place, layer: &str) -> bool {
+        let d = self.d;
+        d.scene3d.from_plan.is_some()
+            && ink::is_flat(e, &place.at)
+            && ink::on_a_plan(self.plans.get_or_insert_with(|| ink::plans(d)), d, e, layer, &place.at, place.depth)
     }
 
     fn insert(&mut self, e: &Entity, i: &Insert, place: &Place, layer: String, color: Color) {

@@ -11,6 +11,7 @@ pub(crate) mod context;
 pub(crate) mod fittings;
 mod front;
 pub(crate) mod hash;
+mod ink;
 pub(crate) mod joints;
 mod letters;
 pub(crate) mod mat;

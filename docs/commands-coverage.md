@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 588 |
-| With an interactive form (prompts) | 449 |
+| Commands in the registry | 589 |
+| With an interactive form (prompts) | 450 |
 | JSON form only | 139 |
-| In a menu | 399 |
+| In a menu | 400 |
 | With a shortcut | 25 |
-| With aliases | 165 |
+| With aliases | 166 |
 | JSON form needs parameters | 325 |
 | Of those, with a documented example | 324 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 391 |
+| Commands with an example (all) | 392 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -390,6 +390,7 @@ None.
 | `model3d.measure` | Measure 3D Objects | 3D > Edit > Measure | yes | no | yes |  |
 | `model3d.open` | Open or Close | 3D > Building > Open or Close | yes | no | not needed |  |
 | `model3d.parts` | What Opens |  | no | no | not needed |  |
+| `model3d.plan.say` | Say What It Is | 3D > Say What It Is | yes | no | yes |  |
 | `model3d.read` | Building as a Document |  | no | no | yes |  |
 | `model3d.scene` | 3D Scene Report |  | no | no | yes |  |
 | `model3d.schedule` | Schedule | 3D > Building > Schedule | yes | no | yes |  |

@@ -368,6 +368,48 @@ fn two_dimensional_objects_with_thickness_and_fills() {
     assert!(build(&d, &BuildOptions { plan_objects: false, ..BuildOptions::default() }).nodes.is_empty());
 }
 
+/// Filled areas are surfaces, but on the plan a building was made from they are ink: the bars of a
+/// scale lay as white strips above the grass. What is drawn elsewhere, or has a height, stays.
+#[test]
+fn the_ink_of_a_plan_is_no_surface_beside_its_building() {
+    let bar = |x0: f64, z: f64| EntityKind::Solid(Solid { corners: [(0., 0.), (2., 0.), (0., 1.), (2., 1.)].map(|(x, y)| Vec3::new(x0 + x, y, z)) });
+    let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let on = |layer: &str| Common { layer: layer.into(), ..Common::default() };
+    let thick = Common { thickness: 0.1, ..Common::default() };
+    for sheet in [false, true] {
+        let mut d = metres();
+        for l in ["PDF Black 0.18 mm", "PDF Legends", "Lawn"] {
+            d.layers.push(Layer::new(l));
+        }
+        let house = put(&mut d, model(cube(3.0)));
+        let mut add = |c: Common, k: EntityKind| d.add(&Space::Model, c, k).unwrap();
+        let source = if sheet { "PDF Black 0.18 mm" } else { "0" };
+        let from = |x: f64, y: f64| EntityKind::Line(Line { a: v(0., 0.), b: v(x, y) });
+        let lines = [add(on(source), from(8., 0.)), add(on(source), from(0., 6.))];
+        // On the plan, over its edge and beside it, with a height, a thickness, and in a block.
+        let inside = add(Common::default(), bar(1.0, 0.0));
+        let lawn = add(on("Lawn"), bar(7.0, 0.0));
+        let beside = add(Common::default(), bar(20.0, 0.0));
+        let legend = add(on("PDF Legends"), bar(30.0, 0.0));
+        let raised = add(Common::default(), bar(1.0, 0.4));
+        let thick = add(thick.clone(), bar(1.0, 0.0));
+        let slab = put(&mut d, model(Shape3d::Box { size: Vec3::new(1.0, 1.0, 0.05) }));
+        block(&mut d, "ARROW", vec![(Common::default(), bar(0.0, 0.0))]);
+        let near = d.add(&Space::Model, Common::default(), insert("ARROW", 4.0, 4.0, ONE, 0.3)).unwrap();
+        let far = d.add(&Space::Model, Common::default(), insert("ARROW", 40.0, 4.0, ONE, 0.3)).unwrap();
+        let shown = |d: &Drawing| all(d).nodes.iter().map(|n| n.handle).collect::<Vec<_>>();
+        assert_eq!(shown(&d), [house, inside, lawn, beside, legend, raised, thick, slab, near, far]);
+        let made = vec![PlanMade3d { handle: house, sources: lines.to_vec(), ..PlanMade3d::default() }];
+        d.scene3d.from_plan = Some(Arc::new(FromPlan3d { follow: false, runs: vec![PlanRun3d { made, ..PlanRun3d::default() }] }));
+        let mut left = vec![house, lawn, beside, legend, raised, thick, slab, far];
+        left.retain(|h| !sheet || *h != legend);
+        assert_eq!(shown(&d), left, "from a PDF: {sheet}");
+        // Without the building it is a drawing like any other.
+        d.remove_entity(house);
+        assert_eq!(shown(&d), [inside, lawn, beside, legend, raised, thick, slab, near, far]);
+    }
+}
+
 #[test]
 fn moving_one_object_keeps_the_other_meshes() {
     let mut d = metres();

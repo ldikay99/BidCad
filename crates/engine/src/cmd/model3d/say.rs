@@ -87,10 +87,10 @@ fn one(s: &Session, p: &Value) -> Result<Said> {
     if handles.len() > OBJECTS {
         return Err(refused(SAY, format!("Select the objects of one shape: these are {}, and at most {OBJECTS} can be one.", handles.len())));
     }
+    let unit = storeys::unit_of(SAY, s, p)?;
     let thickness = match p.get("thickness").filter(|v| !v.is_null()) {
         None => None,
         Some(v) => {
-            let unit = storeys::unit_of(SAY, s, p)?;
             let t = unit.read(v).filter(|t| t.is_finite() && *t > 0.0 && *t / unit.per_metre <= 2.0);
             // (In drawing units, as the line is.)
             Some(t.ok_or_else(|| bad(SAY, "`thickness` must be a length up to 2 m"))?)

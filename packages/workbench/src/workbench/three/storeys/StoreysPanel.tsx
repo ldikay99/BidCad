@@ -5,6 +5,7 @@ import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { errorText } from "../../dialogs/common/errors.ts";
+import { asObject } from "../../dialogs/common/json.ts";
 import { type PickedPoint, usePick } from "../../dialogs/common/pick.tsx";
 import { is3d, show3d } from "../actions.ts";
 import { conflictsOf, type PlanConflict } from "../fromPlanData.ts";

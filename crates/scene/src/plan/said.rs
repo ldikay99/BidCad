@@ -50,7 +50,8 @@ pub(super) fn read(s: &mut Sheet, said: &[Said], thickness: f64, work: &mut Work
     let of: BTreeMap<Handle, u32> = s.sources.iter().enumerate().filter_map(|(i, h)| Some((*h, u32::try_from(i).ok()?))).collect();
     let mut gone: BTreeSet<u32> = BTreeSet::new();
     let mut lost = 0usize;
-    for x in said.iter().take(MOST) {
+    let mut found: Vec<(&Said, Symbol, (bool, usize))> = Vec::new();
+    for (n, x) in said.iter().take(MOST).enumerate() {
         let line = x.line.map(|l| l.map(|p| (p - s.origin) * s.mpu)).filter(|[a, b]| {
             let d = a.dist(*b);
             d.is_finite() && d > 1e-4
@@ -70,42 +71,53 @@ pub(super) fn read(s: &mut Sheet, said: &[Said], thickness: f64, work: &mut Work
             lost += 1;
             continue;
         }
-        for y in places {
-            let size = y.size();
-            // Along the longer side, through the middle.
-            let (half, deep, along) = if size.x >= size.y { (size.x / 2.0, size.y, Vec2::X) } else { (size.y / 2.0, size.x, Vec2::Y) };
-            let (c, d) = (y.center(), y.place.apply_vec(along).normalized());
-            match &x.is {
-                SaidIs::Nothing => gone.extend(&y.sources),
-                SaidIs::Wall => {
-                    let t = x.thickness.map(|t| t * s.mpu).filter(|t| *t > 0.01 && *t < 2.0).unwrap_or(if deep > 0.03 { deep } else { thickness });
-                    out.walls.push(Band { c: Carrier::Line { o: c - d * half, d }, s0: 0.0, s1: 2.0 * half, t, src: y.sources });
-                }
-                SaidIs::Door | SaidIs::Window | SaidIs::Passage => {
-                    let kind = match x.is {
-                        SaidIs::Door => OpeningKind::Door,
-                        SaidIs::Window => OpeningKind::Window,
-                        _ => OpeningKind::Hole,
-                    };
-                    let n = d.perp();
-                    let spot = |a: Vec2, b: Vec2| Spot { a, b, hinge: None, swing: None };
-                    let mut spots = vec![spot(c - d * half, c + d * half)];
-                    // A leaf and its arc stand before the wall: one side of their box lies in it.
-                    if deep > 0.3 {
-                        let e = deep / 2.0;
-                        spots.extend([n * e, -n * e].map(|o| spot(c - d * half + o, c + d * half + o)));
-                        spots.extend([d * half, -d * half].map(|o| spot(c - n * e + o, c + n * e + o)));
-                    }
-                    out.hints.push(Hint { kind, spots, firm: true, sill: None, head: None, mark: String::new(), src: y.sources, doubt: None });
-                }
-                SaidIs::Thing(word) => match component(word) {
-                    Some(id) => {
-                        gone.extend(&y.sources);
-                        out.things.push((y, id));
-                    }
-                    None => lost += 1,
-                },
+        // (The first place is what it was said about, the others are drawn like it.)
+        found.extend(places.into_iter().enumerate().map(|(i, y)| (x, y, (i == 0, n))));
+    }
+    // What was said last about a shape holds, and what was said about itself before what was said
+    // about one like it.
+    let mut holds: BTreeMap<u32, (bool, usize)> = BTreeMap::new();
+    for (_, y, by) in &found {
+        for src in &y.sources {
+            holds.entry(*src).and_modify(|b| *b = (*b).max(*by)).or_insert(*by);
+        }
+    }
+    found.retain(|(_, y, by)| 2 * y.sources.iter().filter(|src| holds.get(src) == Some(by)).count() >= y.sources.len().max(1));
+    for (x, y, _) in found {
+        let size = y.size();
+        // Along the longer side, through the middle.
+        let (half, deep, along) = if size.x >= size.y { (size.x / 2.0, size.y, Vec2::X) } else { (size.y / 2.0, size.x, Vec2::Y) };
+        let (c, d) = (y.center(), y.place.apply_vec(along).normalized());
+        match &x.is {
+            SaidIs::Nothing => gone.extend(&y.sources),
+            SaidIs::Wall => {
+                let t = x.thickness.map(|t| t * s.mpu).filter(|t| *t > 0.01 && *t < 2.0).unwrap_or(if deep > 0.03 { deep } else { thickness });
+                out.walls.push(Band { c: Carrier::Line { o: c - d * half, d }, s0: 0.0, s1: 2.0 * half, t, src: y.sources });
             }
+            SaidIs::Door | SaidIs::Window | SaidIs::Passage => {
+                let kind = match x.is {
+                    SaidIs::Door => OpeningKind::Door,
+                    SaidIs::Window => OpeningKind::Window,
+                    _ => OpeningKind::Hole,
+                };
+                let n = d.perp();
+                let spot = |a: Vec2, b: Vec2| Spot { a, b, hinge: None, swing: None };
+                let mut spots = vec![spot(c - d * half, c + d * half)];
+                // A leaf and its arc stand before the wall: one side of their box lies in it.
+                if deep > 0.3 {
+                    let e = deep / 2.0;
+                    spots.extend([n * e, -n * e].map(|o| spot(c - d * half + o, c + d * half + o)));
+                    spots.extend([d * half, -d * half].map(|o| spot(c - n * e + o, c + n * e + o)));
+                }
+                out.hints.push(Hint { kind, spots, firm: true, sill: None, head: None, mark: String::new(), src: y.sources, doubt: None });
+            }
+            SaidIs::Thing(word) => match component(word) {
+                Some(id) => {
+                    gone.extend(&y.sources);
+                    out.things.push((y, id));
+                }
+                None => lost += 1,
+            },
         }
     }
     if !gone.is_empty() {
@@ -164,6 +176,11 @@ impl Told {
             }
             bands.push(w.clone());
         }
+    }
+    /// Whether an opening lies where there is no wall: a door goes with its wall.
+    pub fn opens_nothing(&self, h: &Hint) -> bool {
+        let on = |s: &Spot, p: Vec2, q: Vec2| [s.a, s.b].iter().all(|e| super::poly::seg_dist(*e, p, q) < 0.15);
+        self.none.iter().any(|(p, q)| h.spots.iter().any(|s| on(s, *p, *q)))
     }
     /// Whether something was said about a line that may be a wall.
     pub fn settles(&self, a: Vec2, b: Vec2) -> bool {

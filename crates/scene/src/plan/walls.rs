@@ -20,6 +20,9 @@ const SAME_LINE: f64 = 0.02;
 const SAME_THICKNESS: f64 = 0.015;
 /// A wall end this far beyond where it should meet another wall still meets it.
 const JOIN: f64 = 0.12;
+/// A gap in a wall narrower than this is no way through: its face is broken there, for example
+/// where a partition that is not drawn, or is said to be none, met it.
+pub(super) const NARROWEST: f64 = 0.4;
 /// Most walls made.
 const MAX_WALLS: usize = 4_000;
 
@@ -474,9 +477,9 @@ pub(super) fn build(
                 }
                 bare = bare.max(g1 - at);
                 let id = GapId { run: i, piece: k - 1, at: 2 };
-                if (any && bare < 0.6) || crossed(runs, i, g0, g1, work) || g1 - g0 < 0.05 {
+                if (any && bare < 0.6) || crossed(runs, i, g0, g1, work) || (!any && g1 - g0 < NARROWEST) || g1 - g0 < 0.05 {
                     joined = true;
-                } else if g1 - g0 <= max_gap && g1 - g0 >= 0.4 && !any {
+                } else if g1 - g0 <= max_gap && !any {
                     gaps.push((id, g1 - g0));
                     if close.contains(&id) {
                         joined = true;

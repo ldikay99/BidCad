@@ -431,6 +431,10 @@ an outline, its size, what stands beside it and the room. Of several views on a 
 are plans, whatever their title. What is not certain stays lines and is told in `unsure`:
 `{what: "wall" | "thing", likely, line, length, thickness, handles, reason}`, lengths in metres.
 
+Once there is a building, the flat filled areas of its plan are ink and are not shown in 3D: those within
+the plan, and of a PDF sheet its title and legend too. Areas drawn elsewhere, or with an elevation or a
+thickness, are surfaces as before.
+
 ### When the recognition is wrong
 
 `model3d.plan.say` takes the word of a person or an AI. It is kept with the plan, holds whenever the plan
