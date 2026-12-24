@@ -249,6 +249,13 @@ fn refusals_and_sentences_keep_their_codes_without_the_technical_prefix() {
     let e = map::error(&s.execute("compare.next", &serde_json::json!({})).unwrap_err());
     assert_eq!((e.code, e.command.as_deref()), (ErrorCode::Disabled, Some("compare.next")));
     assert_eq!(e.message, "There is no comparison: run COMPARE first.");
+    // A refusal of the PDF commands keeps its code and sentence and says its reason.
+    let points = serde_json::json!({"points": [[0, 0], [1, 0]], "length": 1});
+    let e = map::error(&s.execute("pdf.scale", &points).unwrap_err());
+    assert_eq!((e.code, e.command.as_deref(), e.reason.as_deref()), (ErrorCode::Disabled, Some("pdf.scale"), Some("pdf-scale-no-sheet")));
+    assert_eq!(e.message, "There is no sheet of a PDF file in this drawing.");
+    let e = map::error(&s.execute("pdf.import", &serde_json::json!({"sheets": vec![1; 201]})).unwrap_err());
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::BadParams, Some("pdf-too-many-sheets")));
     // A parameter error that reads as a sentence keeps its code and drops the prefix.
     let e = map::error(&s.execute("counttable", &serde_json::json!({"at": [0, 0]})).unwrap_err());
     assert_eq!((e.code, e.message.as_str()), (ErrorCode::BadParams, "No block references in model space."));

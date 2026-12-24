@@ -3,10 +3,12 @@
 //! Places and lengths are points on the paper (1/72 inch) from the sheet's lower left corner. Every object belongs
 //! to a view, and the view says where it goes and how much larger it is there.
 
+use std::collections::BTreeMap;
+
 use bidcad_geom::{Bounds2, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::{PdfPart, PdfSure};
+use crate::{PdfDoubtCode, PdfPart, PdfSure};
 
 /// Most sheets in one import.
 pub const SHEETS: usize = 200;
@@ -235,9 +237,32 @@ pub struct PlanPicture {
 #[serde(default)]
 pub struct PlanDoubt {
     pub about: String,
+    pub code: Option<PdfDoubtCode>,
+    pub values: BTreeMap<String, String>,
     pub message: String,
     /// Indices into [`Plan::objects`].
     pub objects: Vec<u32>,
+}
+
+impl PlanDoubt {
+    pub fn new(code: PdfDoubtCode, message: impl Into<String>) -> PlanDoubt {
+        let about = match code {
+            PdfDoubtCode::ScaleMissing | PdfDoubtCode::NotToScale | PdfDoubtCode::ScaleDiffers => "scale",
+            PdfDoubtCode::LettersDrawn => "letters",
+            PdfDoubtCode::LettersUnreadable => "unreadable",
+            PdfDoubtCode::PictureUnreadable => "picture",
+            PdfDoubtCode::Pattern => "pattern",
+            PdfDoubtCode::Cut => "cut",
+        };
+        PlanDoubt { about: about.into(), code: Some(code), message: message.into(), ..PlanDoubt::default() }
+    }
+
+    /// With a number or a name that belongs in its sentence.
+    #[must_use]
+    pub fn with(mut self, name: &str, value: impl ToString) -> PlanDoubt {
+        self.values.insert(name.into(), value.to_string());
+        self
+    }
 }
 
 impl Shape {

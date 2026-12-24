@@ -15,7 +15,7 @@ use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
 use crate::ink::{Collector, Ink};
 use crate::weigh::{Scales, Weight, lists_fit, weigh};
-use crate::{PdfError, PdfProgress, PdfSheet, PdfSheetKind, PdfSheets, PdfStage, Result, about, catalog, text};
+use crate::{PdfError, PdfProblemCode, PdfProgress, PdfSheet, PdfSheetKind, PdfSheets, PdfStage, Result, about, catalog, text};
 use crate::{PdfImportOptions, PdfPart, convert, plan::Plan};
 
 /// What is read at most.
@@ -155,6 +155,7 @@ impl Document {
                     paper,
                     kind: PdfSheetKind::Empty,
                     problem: Some(why),
+                    problem_code: Some(PdfProblemCode::Unreadable),
                     ..PdfSheet::default()
                 })
             }

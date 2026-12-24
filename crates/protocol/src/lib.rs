@@ -30,8 +30,8 @@ mod view3d;
 
 /// PDF plans: the results of the commands `pdf.*` and what the browser's reader says.
 pub use bidcad_pdf::{
-    PdfConverted, PdfDoubt, PdfImportOptions, PdfImported, PdfLayers, PdfPart, PdfPicture, PdfProgress, PdfSheet, PdfSheetKind, PdfSheets, PdfStage,
-    PdfSure, PdfView,
+    PdfConverted, PdfDoubt, PdfDoubtCode, PdfImportOptions, PdfImported, PdfLayers, PdfPart, PdfPicture, PdfProblemCode, PdfProgress, PdfRefusalCode,
+    PdfSheet, PdfSheetKind, PdfSheets, PdfStage, PdfSure, PdfView,
 };
 pub use delta::*;
 pub use dto::*;

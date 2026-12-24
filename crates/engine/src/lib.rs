@@ -77,6 +77,9 @@ pub enum EngineError {
     /// their own words.
     #[error("{message}")]
     FileRead { cmd: String, code: Option<String>, message: String },
+    /// Any of the others with a stable `reason` that hosts map to their own words.
+    #[error("{error}")]
+    Reasoned { reason: &'static str, error: Box<EngineError> },
     #[error("{0}")]
     Other(String),
     /// A command panicked; the guard kept the drawing as it was (a bug: please report it).
@@ -110,11 +113,16 @@ fn bad_params_message(cmd: &str, msg: &str) -> String {
 }
 
 impl EngineError {
+    /// The same error with a stable reason, for hosts that have their own words for it.
+    pub fn because(self, reason: &'static str) -> EngineError {
+        EngineError::Reasoned { reason, error: Box::new(self) }
+    }
     /// What a running command's prompt shows when an answer is refused and the question is asked
     /// again: the reason as a sentence, without the parameter-error prefix.
     pub fn reprompt_message(&self) -> String {
         match self {
             EngineError::BadParams { msg, .. } => as_sentence(msg),
+            EngineError::Reasoned { error, .. } => error.reprompt_message(),
             other => other.to_string(),
         }
     }

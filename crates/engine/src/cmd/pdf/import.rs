@@ -2,8 +2,8 @@
 
 use bidcad_doc::{Drawing, Group};
 use bidcad_geom::{Bounds2, Mat3, Vec2};
-use bidcad_pdf::PdfImportOptions;
 use bidcad_pdf::plan::{self, Plan};
+use bidcad_pdf::{PdfImportOptions, PdfRefusalCode};
 use serde_json::{Value, json};
 
 use super::super::file::base64_decode;
@@ -39,7 +39,7 @@ pub(super) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     if plans.is_empty() {
-        return Err(refused(cmd, "There is no sheet to import."));
+        return Err(refused(cmd, "There is no sheet to import.").because(PdfRefusalCode::NoSheetToImport.code()));
     }
     pictures(s, cmd, p, &mut plans)?;
     let done = place::place(s, &plans, at)?;
@@ -58,7 +58,7 @@ fn options(cmd: &str, p: &Value) -> Result<PdfImportOptions> {
     o.insert("sheets".into(), json!(places(cmd, p)?));
     let o: PdfImportOptions = serde_json::from_value(Value::Object(o)).map_err(|e| bad(cmd, format!("the options are not right: {e}")))?;
     if o.sheets.len() > plan::SHEETS {
-        return Err(bad(cmd, format!("at most {} sheets at once", plan::SHEETS)));
+        return Err(bad(cmd, format!("at most {} sheets at once", plan::SHEETS)).because(PdfRefusalCode::TooManySheets.code()));
     }
     if let Some(t) = &o.scale
         && bidcad_pdf::scale_given(t).is_none()
@@ -84,10 +84,14 @@ fn pictures(s: &Session, cmd: &str, p: &Value, plans: &mut [Plan]) -> Result<()>
             let Some(png) = base64_decode(&picture.png) else { continue };
             let name = format!("{folder}{stem}-sheet{}-{}", q.sheet, n + 1);
             let free = std::iter::once(format!("{name}.png")).chain((2..1000).map(|k| format!("{name}-{k}.png"))).find(|f| !s.vfs.is_file(f));
-            picture.path = free.ok_or_else(|| refused(cmd, "There are too many pictures of this sheet already."))?;
+            picture.path = free
+                .ok_or_else(|| refused(cmd, "There are too many pictures of this sheet already.").because(PdfRefusalCode::TooManyPictures.code()))?;
             picture.png = String::new();
             let kept = s.vfs.write(&picture.path, png);
-            kept.map_err(|e| refused(cmd, format!("A picture of the sheet could not be kept: {e}. Leave pictures out (leaveOut: [\"pictures\"]).")))?;
+            kept.map_err(|e| {
+                refused(cmd, format!("A picture of the sheet could not be kept: {e}. Leave pictures out (leaveOut: [\"pictures\"])."))
+                    .because(PdfRefusalCode::PictureNotKept.code())
+            })?;
         }
     }
     Ok(())
@@ -110,7 +114,8 @@ pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let k = length / drawn;
     if !(1e-6..=1e6).contains(&k) {
-        return Err(refused(cmd, "The length and the distance between the points are too far apart to be a scale."));
+        return Err(refused(cmd, "The length and the distance between the points are too far apart to be a scale.")
+            .because(PdfRefusalCode::ScaleTooFar.code()));
     }
     let group = sheet_at(s.doc()?, cmd, str_param(p, "name"), &points)?;
     let (name, members) = (group.name.clone(), group.members.clone());
@@ -133,12 +138,14 @@ pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
 fn sheet_at<'a>(d: &'a Drawing, cmd: &str, name: Option<&str>, points: &[Vec2]) -> Result<&'a Group> {
     let ours: Vec<&Group> = d.groups.iter().filter(|g| place::is_ours(g)).collect();
     if ours.is_empty() {
-        return Err(refused(cmd, "There is no sheet of a PDF file in this drawing."));
+        return Err(refused(cmd, "There is no sheet of a PDF file in this drawing.").because(PdfRefusalCode::ScaleNoSheet.code()));
     }
     let names = || ours.iter().map(|g| g.name.as_str()).take(20).collect::<Vec<_>>().join(", ");
     if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
         let found = ours.iter().find(|g| g.name.eq_ignore_ascii_case(n)).copied();
-        return found.ok_or_else(|| refused(cmd, format!("There is no sheet \"{n}\" of a PDF file. There are: {}.", names())));
+        return found.ok_or_else(|| {
+            refused(cmd, format!("There is no sheet \"{n}\" of a PDF file. There are: {}.", names())).because(PdfRefusalCode::ScaleUnknownName.code())
+        });
     }
     let area = |g: &Group| g.members.iter().filter_map(|h| d.entity(*h)).fold(Bounds2::EMPTY, |b, e| b.union(&bidcad_doc::entity_bounds(d, e, 0)));
     let around = ours.iter().map(|g| (*g, area(g))).filter(|(_, b)| {
@@ -146,5 +153,7 @@ fn sheet_at<'a>(d: &'a Drawing, cmd: &str, name: Option<&str>, points: &[Vec2]) 
         points.iter().all(|p| b.contains(*p))
     });
     let best = around.min_by(|(_, a), (_, b)| (a.width() * a.height()).total_cmp(&(b.width() * b.height())));
-    best.map(|b| b.0).ok_or_else(|| refused(cmd, format!("The points are on no sheet of a PDF file. Give its `name`: {}.", names())))
+    best.map(|b| b.0).ok_or_else(|| {
+        refused(cmd, format!("The points are on no sheet of a PDF file. Give its `name`: {}.", names())).because(PdfRefusalCode::ScaleOffSheet.code())
+    })
 }

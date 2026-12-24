@@ -61,6 +61,10 @@ pub struct PdfSheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// The same, for programs that have their own words for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem_code: Option<PdfProblemCode>,
 }
 
 /// `pdf.sheets`: what is in a PDF file.
@@ -189,6 +193,79 @@ pub struct PdfView {
     pub area: [[f64; 2]; 2],
 }
 
+/// What a doubt says, for programs that have their own words for it. In brackets the names of its `values`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum PdfDoubtCode {
+    /// No scale is written and no dimensions tell one (`view`).
+    ScaleMissing,
+    /// The view says that it is not to scale (`view`).
+    NotToScale,
+    /// `count` of `of` dimensions say the scale `other`, not the `written` one (`view`).
+    ScaleDiffers,
+    /// Shapes that look like letters (`count`).
+    LettersDrawn,
+    /// Letters without a meaning in the file (`count`).
+    LettersUnreadable,
+    PictureUnreadable,
+    /// Areas with a pattern or a shading that came in as solid gray (`count`).
+    Pattern,
+    /// There is more on the sheet than is converted.
+    Cut,
+}
+
+/// Why a sheet cannot be converted, or only in part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum PdfProblemCode {
+    /// There is more on it than is converted.
+    Cut,
+    Unreadable,
+}
+
+/// Why `pdf.import` or `pdf.scale` was refused: the `reason` of the error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+pub enum PdfRefusalCode {
+    #[serde(rename = "pdf-no-sheet-to-import")]
+    NoSheetToImport,
+    #[serde(rename = "pdf-too-many-sheets")]
+    TooManySheets,
+    #[serde(rename = "pdf-picture-not-kept")]
+    PictureNotKept,
+    #[serde(rename = "pdf-too-many-pictures")]
+    TooManyPictures,
+    /// There is no sheet of a PDF file in the drawing.
+    #[serde(rename = "pdf-scale-no-sheet")]
+    ScaleNoSheet,
+    /// The points are on none.
+    #[serde(rename = "pdf-scale-off-sheet")]
+    ScaleOffSheet,
+    #[serde(rename = "pdf-scale-unknown-name")]
+    ScaleUnknownName,
+    /// The length and the distance of the points are too far apart to be a scale.
+    #[serde(rename = "pdf-scale-too-far")]
+    ScaleTooFar,
+}
+
+impl PdfRefusalCode {
+    /// As it is sent.
+    pub const fn code(self) -> &'static str {
+        match self {
+            PdfRefusalCode::NoSheetToImport => "pdf-no-sheet-to-import",
+            PdfRefusalCode::TooManySheets => "pdf-too-many-sheets",
+            PdfRefusalCode::PictureNotKept => "pdf-picture-not-kept",
+            PdfRefusalCode::TooManyPictures => "pdf-too-many-pictures",
+            PdfRefusalCode::ScaleNoSheet => "pdf-scale-no-sheet",
+            PdfRefusalCode::ScaleOffSheet => "pdf-scale-off-sheet",
+            PdfRefusalCode::ScaleUnknownName => "pdf-scale-unknown-name",
+            PdfRefusalCode::ScaleTooFar => "pdf-scale-too-far",
+        }
+    }
+}
+
 /// Something the person should look at.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
@@ -197,6 +274,14 @@ pub struct PdfDoubt {
     pub sheet: u32,
     /// What it is about: `scale`, `letters`, `unreadable`, `picture`, `pattern`, `cut`, …
     pub about: String,
+    /// The same, exactly; `values` has the numbers and names that belong in its sentence. `view` is missing when the
+    /// view has no title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub code: Option<PdfDoubtCode>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<std::collections::BTreeMap<String, String>>", optional))]
+    pub values: std::collections::BTreeMap<String, String>,
     /// In plain words.
     pub message: String,
     /// The objects it is about (at most 200).
@@ -262,4 +347,17 @@ pub struct PdfProgress {
     pub of: u32,
     /// Of the sheet it is at, 0 to 1.
     pub fraction: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_sent_as_its_code() {
+        use PdfRefusalCode::*;
+        for c in [NoSheetToImport, TooManySheets, PictureNotKept, TooManyPictures, ScaleNoSheet, ScaleOffSheet, ScaleUnknownName, ScaleTooFar] {
+            assert_eq!(serde_json::to_value(c).unwrap(), c.code());
+        }
+    }
 }

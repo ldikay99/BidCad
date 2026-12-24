@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use bidcad_geom::Vec2;
 use bidcad_pdf::plan::{Plan, PlanObject, PlanStyle, Shape};
-use bidcad_pdf::{Document, PdfImportOptions, PdfLayers, PdfPart, PdfSure};
+use bidcad_pdf::{Document, PdfDoubtCode, PdfImportOptions, PdfLayers, PdfPart, PdfSure};
 
 use crate::make::{self, words};
 
@@ -256,11 +256,15 @@ fn a_scale_that_the_dimensions_deny_and_one_that_is_missing() {
     let p = sheet("SCALE: 1/8\" = 1'-0\"", 1.0);
     assert_eq!((p.views[0].ratio, p.views[0].sure, p.views[0].disagree), (96.0, PdfSure::Doubtful, 3));
     assert!(p.doubts.iter().any(|d| d.about == "scale" && d.message.contains("1/4\" = 1'-0\"") && d.objects.len() == 3), "{:?}", p.doubts);
+    let d = &p.doubts[0];
+    let values: Vec<_> = d.values.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let said = [("count", "3"), ("of", "3"), ("other", "1/4\" = 1'-0\""), ("view", "FLOOR PLAN"), ("written", "1/8\" = 1'-0\"")];
+    assert_eq!((d.code, values.as_slice()), (Some(PdfDoubtCode::ScaleDiffers), said.as_slice()));
     let p = sheet("SEE NOTES", 1.0);
     assert_eq!((p.views[0].ratio, p.views[0].sure, p.views[0].agree), (48.0, PdfSure::Likely, 3));
     let p = simple("300 700 720 480 re S");
     assert_eq!((p.views[0].ratio, p.views[0].sure), (1.0, PdfSure::Unknown));
-    assert_eq!(p.doubts[0].about, "scale");
+    assert_eq!((p.doubts[0].about.as_str(), p.doubts[0].code, p.doubts[0].values.len()), ("scale", Some(PdfDoubtCode::ScaleMissing), 0));
 }
 
 #[test]

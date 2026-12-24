@@ -407,6 +407,7 @@ pub fn error(e: &engine::EngineError) -> ErrorInfo {
         E::BadParams { cmd, .. } => (ErrorCode::BadParams, Some(cmd.clone()), None),
         E::NoDocument => (ErrorCode::NoDocument, None, None),
         E::FileRead { cmd, code, .. } => (ErrorCode::Io, Some(cmd.clone()), code.clone()),
+        E::Reasoned { reason, error: e } => return error(e).with_reason(*reason),
         E::Other(_) => (ErrorCode::Other, None, None),
         E::Internal(c, _) => (ErrorCode::Internal, Some(c.clone()), None),
     };

@@ -183,6 +183,7 @@ export class PdfReader {
           objects: 0,
           scales: [],
           problem: e.message,
+          problemCode: "unreadable",
         };
       }
       sheets.push(found);

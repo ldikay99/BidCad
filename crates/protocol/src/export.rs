@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, TS};
 
 use crate::{
-    EXT_METHODS, Envelope, Exported3d, ExtEnvelope, ExtRequest, Film3dFile, FontList, FontNeeds, FontRegistered, METHODS, PROTOCOL_VERSION, PdfImportOptions,
-    PdfImported, PdfPicture, PdfProgress, PdfSheets, Plan3d, Request, Response, ResultValue, Rooms3d, Scene3dFile, Tour3dStatus, VfsFile, VfsListing, VfsRemoved, View3dStatus, WorkerMessage,
+    EXT_METHODS, Envelope, Exported3d, ExtEnvelope, ExtRequest, Film3dFile, FontList, FontNeeds, FontRegistered, METHODS, PROTOCOL_VERSION,
+    PdfImportOptions, PdfImported, PdfPicture, PdfProgress, PdfRefusalCode, PdfSheets, Plan3d, Request, Response, ResultValue, Rooms3d, Scene3dFile,
+    Tour3dStatus, VfsFile, VfsListing, VfsRemoved, View3dStatus, WorkerMessage,
 };
 
 /// The first line of every generated file.
@@ -46,6 +47,7 @@ pub fn export_typescript(dir: &Path) -> Result<Vec<String>, String> {
     PdfImportOptions::export_all(&cfg).map_err(err)?;
     PdfImported::export_all(&cfg).map_err(err)?;
     PdfProgress::export_all(&cfg).map_err(err)?;
+    PdfRefusalCode::export_all(&cfg).map_err(err)?;
     std::fs::write(dir.join("methods.ts"), methods_ts()).map_err(|e| format!("methods.ts: {e}"))?;
     std::fs::write(dir.join("extMethods.ts"), ext_methods_ts()).map_err(|e| format!("extMethods.ts: {e}"))?;
 

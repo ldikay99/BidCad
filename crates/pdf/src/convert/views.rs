@@ -11,7 +11,7 @@ use super::{Item, Kind};
 use crate::plan::{PlanDoubt, PlanView, Shape};
 use crate::scale::{self, Note, Unit};
 use crate::text::Line;
-use crate::{PdfPart, PdfSure};
+use crate::{PdfDoubtCode, PdfPart, PdfSure};
 
 /// Points: things nearer than this belong together. Two views can be 15 points apart.
 const CELL: f64 = 5.0;
@@ -242,7 +242,11 @@ fn judge(v: &mut PlanView, dims: &[&Dim], given: Option<f64>, not_to_scale: bool
     const BARE: [Unit; 3] = [Unit::Millimetres, Unit::Metres, Unit::Centimetres];
     let agrees = |d: &Dim, r: f64| BARE.iter().any(|u| (d.ratio(*u) / r - 1.0).abs() <= d.slack());
     let name = v.title.clone().map(|t| format!("\"{t}\"")).unwrap_or_else(|| "The sheet".into());
-    let mut doubt = |message: String, at: Vec<Vec2>| doubts.push((PlanDoubt { about: "scale".into(), message, objects: Vec::new() }, at));
+    let title = v.title.clone();
+    let mut doubt = |code: PdfDoubtCode, message: String, values: &[(&str, String)], at: Vec<Vec2>| {
+        let named = title.iter().map(|t| ("view", t.clone())).chain(values.iter().cloned());
+        doubts.push((named.fold(PlanDoubt::new(code, message), |d, (k, v)| d.with(k, v)), at));
+    };
     if let Some(r) = given {
         v.ratio = r;
         v.sure = PdfSure::Sure;
@@ -267,7 +271,13 @@ fn judge(v: &mut PlanView, dims: &[&Dim], given: Option<f64>, not_to_scale: bool
                 v.ratio = 1.0;
                 v.sure = PdfSure::Unknown;
                 let why = if not_to_scale { "says that it is not to scale" } else { "has no scale written on it, nor dimensions that tell one" };
-                doubt(format!("{name} {why}: it came in at its size on paper. Give two points and the length between them (PDF.SCALE)."), Vec::new());
+                let code = if not_to_scale { PdfDoubtCode::NotToScale } else { PdfDoubtCode::ScaleMissing };
+                doubt(
+                    code,
+                    format!("{name} {why}: it came in at its size on paper. Give two points and the length between them (PDF.SCALE)."),
+                    &[],
+                    Vec::new(),
+                );
             }
         }
         return;
@@ -292,12 +302,15 @@ fn judge(v: &mut PlanView, dims: &[&Dim], given: Option<f64>, not_to_scale: bool
     };
     if let Some((r, n)) = other {
         let written = v.scale.clone().unwrap_or_default();
+        let values = [("count", n.to_string()), ("of", dims.len().to_string()), ("other", scale::written(r)), ("written", written.clone())];
         doubt(
+            PdfDoubtCode::ScaleDiffers,
             format!(
                 "{name} is written as {written}, but {n} of its {} dimensions say {}. Check it with two points and a length (PDF.SCALE).",
                 dims.len(),
                 scale::written(r)
             ),
+            &values,
             dims.iter().filter(|d| !agrees(d, v.ratio)).map(|d| d.at).collect(),
         );
     }

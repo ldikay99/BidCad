@@ -4,7 +4,7 @@ use bidcad_geom::{Bounds2, Vec2};
 
 use crate::ink::Ink;
 use crate::text::Line;
-use crate::{PdfSheet, PdfSheetKind, scale};
+use crate::{PdfProblemCode, PdfSheet, PdfSheetKind, scale};
 
 /// Words that a title of a plan has, in the languages plans here come in.
 const PLAN_WORDS: [&str; 40] = [
@@ -140,6 +140,7 @@ pub(crate) fn describe(ink: &Ink, texts: &[Line], sheet: u32, label: Option<&str
         objects: lines.saturating_add(texts).saturating_add(pictures),
         scales,
         problem: ink.cut.then(|| "It has more in it than BidCad converts: a part of it would be missing.".to_string()),
+        problem_code: ink.cut.then_some(PdfProblemCode::Cut),
     }
 }
 

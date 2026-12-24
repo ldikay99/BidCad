@@ -152,7 +152,14 @@ fn sheet(d: &mut Drawing, space: &Space, f: &Frame<'_>) -> Result<(PdfConverted,
         .iter()
         .map(|q| {
             let of = q.objects.iter().filter_map(|i| handles.get(*i as usize)).filter(|h| h.0 != 0).take(NAMED);
-            PdfDoubt { sheet: plan.sheet, about: q.about.clone(), message: q.message.clone(), handles: of.map(|h| h.hex()).collect() }
+            PdfDoubt {
+                sheet: plan.sheet,
+                about: q.about.clone(),
+                code: q.code,
+                values: q.values.clone(),
+                message: q.message.clone(),
+                handles: of.map(|h| h.hex()).collect(),
+            }
         })
         .collect();
     let done = PdfConverted {

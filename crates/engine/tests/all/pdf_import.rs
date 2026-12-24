@@ -7,7 +7,7 @@ use bidcad_engine::cmd::file::base64_encode;
 use bidcad_engine::doc::geom::{Bounds2, Vec2};
 use bidcad_engine::doc::{EntityKind, Handle};
 use bidcad_pdf::plan::*;
-use bidcad_pdf::{PdfPart, PdfSure};
+use bidcad_pdf::{PdfDoubtCode, PdfPart, PdfSure};
 use serde_json::{Value, json};
 
 use super::pdf_plans::{call, install};
@@ -77,7 +77,10 @@ pub fn plan(sheet: u32) -> Plan {
         ],
         objects,
         pictures: vec![PlanPicture { width: 4, height: 2, png: base64_encode(b"\x89PNG"), path: String::new() }],
-        doubts: vec![PlanDoubt { about: "letters".into(), message: "Some words are only shapes.".into(), objects: vec![1, 5, 999] }],
+        doubts: vec![PlanDoubt {
+            objects: vec![1, 5, 999],
+            ..PlanDoubt::new(PdfDoubtCode::LettersDrawn, "Some words are only shapes.").with("count", 3)
+        }],
         ..Plan::default()
     }
 }
@@ -133,6 +136,7 @@ fn a_sheet_comes_in_at_its_true_size() {
     assert_eq!(sheet["name"], "A-101 FLOOR PLAN");
     assert_eq!((sheet["objects"]["Line"].clone(), sheet["views"][1]["ratio"].clone()), (json!(2), json!(48.0)));
     assert_eq!(r["doubts"][0]["handles"].as_array().unwrap().len(), 2);
+    assert_eq!((&r["doubts"][0]["code"], &r["doubts"][0]["values"]), (&json!("letters-drawn"), &json!({ "count": "3" })));
     let named = Handle::parse_hex(r["doubts"][0]["handles"][0].as_str().unwrap()).unwrap();
     assert!(matches!(s.doc().unwrap().entity(named).unwrap().kind, EntityKind::LwPolyline(_)));
     assert!(r["message"].as_str().unwrap().contains("6 dimensions agree"), "{}", r["message"]);

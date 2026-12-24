@@ -26,7 +26,7 @@ use crate::about::{Named, is_white};
 use crate::ink::{Ink, NO_LAYER, Tint};
 use crate::plan::{Plan, PlanDash, PlanDoubt, PlanFont, Ring, Shape};
 use crate::text::Line;
-use crate::{PdfImportOptions, PdfPart};
+use crate::{PdfDoubtCode, PdfImportOptions, PdfPart};
 
 /// How a line is drawn. Widths in thousandths of a point, so that they compare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -306,11 +306,7 @@ pub(crate) fn convert(
             continue;
         }
         let Some(pixels) = p.pixels.take() else {
-            plan.doubts.push(PlanDoubt {
-                about: "picture".into(),
-                message: "A picture on the sheet could not be read and is missing.".into(),
-                objects: Vec::new(),
-            });
+            plan.doubts.push(PlanDoubt::new(PdfDoubtCode::PictureUnreadable, "A picture on the sheet could not be read and is missing."));
             continue;
         };
         let picture = u16::try_from(plan.pictures.len()).unwrap_or(u16::MAX);
@@ -343,26 +339,16 @@ pub(crate) fn convert(
     layers::give(&mut plan, &items, &ink.layers, o.layers);
     letters::doubt(&mut plan, &items);
     if unread > 0 {
-        plan.doubts.push(PlanDoubt {
-            about: "unreadable".into(),
-            message: format!("{unread} letters have no meaning in the file: their texts have gaps or are missing."),
-            objects: Vec::new(),
-        });
+        let message = format!("{unread} letters have no meaning in the file: their texts have gaps or are missing.");
+        plan.doubts.push(PlanDoubt::new(PdfDoubtCode::LettersUnreadable, message).with("count", unread));
     }
     let patterns = ink.marks.iter().filter(|m| m.fill.is_some_and(|f| f.pattern)).count();
     if patterns > 0 {
-        plan.doubts.push(PlanDoubt {
-            about: "pattern".into(),
-            message: format!("{patterns} areas are filled with a pattern or a shading: they came in as solid gray."),
-            objects: Vec::new(),
-        });
+        let message = format!("{patterns} areas are filled with a pattern or a shading: they came in as solid gray.");
+        plan.doubts.push(PlanDoubt::new(PdfDoubtCode::Pattern, message).with("count", patterns));
     }
     if ink.cut {
-        plan.doubts.push(PlanDoubt {
-            about: "cut".into(),
-            message: "The sheet has more in it than BidCad converts: a part of it is missing.".into(),
-            objects: Vec::new(),
-        });
+        plan.doubts.push(PlanDoubt::new(PdfDoubtCode::Cut, "The sheet has more in it than BidCad converts: a part of it is missing."));
     }
     Some(plan)
 }

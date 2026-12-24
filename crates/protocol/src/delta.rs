@@ -251,7 +251,8 @@ pub struct ErrorInfo {
     pub command: Option<String>,
     /// A finer, stable reason the UI can map to its own words. For files that could not be read
     /// (`code` is `io`): `file.empty`, `file.not-drawing`, `file.damaged`, `file.truncated`,
-    /// `file.too-large`, `file.unsupported-type`, `file.dwg-unreadable` or `file.svg-invalid`.
+    /// `file.too-large`, `file.unsupported-type`, `file.dwg-unreadable` or `file.svg-invalid`. For `pdf.import`
+    /// and `pdf.scale`: a `PdfRefusalCode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<String>,

@@ -3,8 +3,8 @@
 use bidcad_geom::Bounds2;
 
 use super::{Item, Kind};
-use crate::PdfPart;
 use crate::plan::{Plan, PlanDoubt, Shape};
+use crate::{PdfDoubtCode, PdfPart};
 
 /// Points: how high drawn letters are.
 const HIGH: std::ops::Range<f64> = 2.5..40.0;
@@ -102,13 +102,9 @@ pub(crate) fn doubt(plan: &mut Plan, items: &[Item]) {
     let of: Vec<u32> =
         items.iter().enumerate().filter(|(_, i)| i.part == Some(PdfPart::DrawnLetters)).filter_map(|(n, _)| u32::try_from(n).ok()).collect();
     if !of.is_empty() {
-        plan.doubts.push(PlanDoubt {
-            about: "letters".into(),
-            message: format!(
-                "{} shapes look like letters that the file only draws: they are on the layer \"PDF Drawn letters\" as shapes, not as text.",
-                of.len()
-            ),
-            objects: of,
-        });
+        let count = of.len();
+        let message =
+            format!("{count} shapes look like letters that the file only draws: they are on the layer \"PDF Drawn letters\" as shapes, not as text.");
+        plan.doubts.push(PlanDoubt { objects: of, ..PlanDoubt::new(PdfDoubtCode::LettersDrawn, message).with("count", count) });
     }
 }
