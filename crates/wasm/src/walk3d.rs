@@ -14,7 +14,7 @@ use bidcad_engine::doc::{Category3d, Drawing, EntityKind, Handle, Model3d, Openi
 use bidcad_engine::geom::{PolyVertex, Vec2, Vec3, point_in_polygon};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::view3d::{EYE_HEIGHT, Hit, Pose3d, Ray};
-use bidcad_scene::walk::ways_in;
+use bidcad_scene::walk::{self, ways_in};
 
 use crate::view3d::{Host3d, level};
 
@@ -427,7 +427,7 @@ impl Host3d {
 
     /// How much of the level step `v` walls allow.
     fn allowed(&self, eye: Vec3, v: Vec3) -> Vec3 {
-        let mut v = v;
+        let (whole, mut v) = (v, v);
         // Along a first wall, then along the second one of a corner.
         for _ in 0..3 {
             let l = v.len();
@@ -441,7 +441,7 @@ impl Host3d {
                 .filter_map(|a| self.wall(eye, side(a), l + BODY))
                 // Going away from it, or along it, is free.
                 .find(|h| v.dot(h.normal) < -1e-6 * l);
-            let Some(h) = hit else { return v };
+            let Some(h) = hit else { return walk::worth(v.xy(), whole.xy()).to3(v.z) };
             let n = Vec3::new(h.normal.x, h.normal.y, 0.0).normalized();
             v = v - n * v.dot(n);
         }

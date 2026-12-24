@@ -84,6 +84,116 @@ fn walls_stop_and_one_slides_along_them() {
     assert!(f.slide(v(1.0, 1.0), Vec2::new(500.0, 0.0)).x < 3.9);
 }
 
+/// Seconds of one frame after another: even ones, and those of a busy machine.
+fn uneven(slowest: f64) -> impl Iterator<Item = f64> {
+    let mut n = 7_u32;
+    std::iter::repeat_with(move || {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let part = f64::from((n >> 16) & 0x7fff) / 32768.0;
+        0.016 + (slowest - 0.016) * part
+    })
+}
+
+/// The sine from which on one slides along a wall at full pace, and the one up to which one stands still.
+const SLIDES: (f64, f64) = (0.21, 0.15);
+
+#[test]
+fn who_keeps_walking_against_something_comes_to_rest() {
+    let mut d = rooms(vec![opening(OpeningKind::Hole, 1.5, 0.9)]);
+    table(&mut d, 2.5, 2.5);
+    let (f, ..) = survey(&d);
+    let mut restless = Vec::new();
+    for slowest in [0.016, 0.06, 0.12, 0.25] {
+        for deg in 0..180 {
+            let a = f64::from(deg * 2 + 1).to_radians();
+            let dir = Vec2::new(a.cos(), a.sin());
+            let (mut p, mut time, mut moved) = (v(1.4, 1.2), 0.0, 0.0);
+            for s in uneven(slowest) {
+                let q = f.slide(p, dir * (1.4 * s));
+                assert!((q - p).xy().dot(dir) >= -1e-12, "never back: {p:?} {q:?}");
+                if q != p {
+                    moved = time;
+                }
+                (p, time) = (q, time + s);
+                if time > 30.0 {
+                    break;
+                }
+            }
+            // Just past standing still one slides slowly, and may still be on the way to the corner.
+            let slow = (SLIDES.1..SLIDES.0).contains(&dir.x.abs().min(dir.y.abs()));
+            if moved > 28.0 && !slow {
+                restless.push((slowest, deg * 2 + 1, p));
+            }
+        }
+    }
+    assert!(restless.is_empty(), "{} of 720: {restless:?}", restless.len());
+}
+
+#[test]
+fn walls_are_not_sticky_and_sliding_begins_softly() {
+    let (f, ..) = survey(&rooms(vec![]));
+    for slowest in [0.016, 0.06, 0.12, 0.25] {
+        let mut before = 0.0;
+        for deg in 0..=80 {
+            // So many degrees off square to the wall at x = 4, from where that wall stops one.
+            let a = f64::from(deg).to_radians();
+            let dir = Vec2::new(a.cos(), a.sin());
+            // Turned there, one settles by a millimetre or two.
+            let start = go(&f, go(&f, v(3.0, 1.0), (1.0, 0.0), 3.0), (dir.x, dir.y), 0.3);
+            let (mut p, mut time, mut paces) = (start, 0.0, Vec::new());
+            for s in uneven(slowest) {
+                let q = f.slide(p, dir * (1.4 * s));
+                paces.push((q.y - p.y) / s);
+                (p, time) = (q, time + s);
+                if time > 1.2 {
+                    break;
+                }
+            }
+            let (pace, full) = ((p.y - start.y) / time, 1.4 * a.sin());
+            assert!((p.x - start.x).abs() < 0.03, "{deg}: beside the wall {p:?}");
+            if deg <= 8 {
+                assert!(pace.abs() < 1e-3, "{slowest}, {deg}: stands still: {pace}");
+            } else if deg >= 15 {
+                assert!((pace - full).abs() < 0.05 * full, "{slowest}, {deg}: {pace} of {full}");
+            }
+            assert!(pace >= before - 0.01 && pace - before < 0.13, "{slowest}, {deg}: from {before} to {pace} by one degree");
+            let (lo, hi) = paces.iter().fold((f64::MAX, 0.0_f64), |(l, h), p| (l.min(*p), h.max(*p)));
+            assert!(hi - lo < 0.12, "{slowest}, {deg}: evenly: {lo} to {hi}");
+            before = pace;
+        }
+    }
+}
+
+#[test]
+fn a_door_met_aslant_is_walked_through() {
+    use OpeningKind::*;
+    let (mut stuck, mut all) = (Vec::new(), 0);
+    for (kind, wide) in [(Door, 0.8), (Hole, 0.9), (DoubleDoor, 1.4)] {
+        let (f, ..) = survey(&rooms(vec![opening(kind, 2.0 - wide / 2.0, wide)]));
+        // Wherever a narrow body passes the frame.
+        let most = wide / 2.0 - 0.2;
+        for (off, deg) in [-1.0, -0.5, 0.0, 0.5, 1.0].iter().flat_map(|o| (-25..=25).step_by(2).map(move |a| (o * most, a))) {
+            let a = f64::from(deg).to_radians();
+            let dir = Vec2::new(a.cos(), a.sin());
+            let from = Vec2::new(4.0, 2.0 + off) - dir * 1.2;
+            for slowest in [0.016, 0.12, 0.25] {
+                let (mut p, mut time) = (from.to3(0.0), 0.0);
+                for s in uneven(slowest) {
+                    (p, time) = (f.slide(p, dir * (1.4 * s)), time + s);
+                    if time > 3.0 {
+                        break;
+                    }
+                }
+                all += 1;
+                if p.x <= 4.5 {
+                    stuck.push(format!("{kind:?} {off:.2} m beside, {deg} degrees, {slowest}: {:.2} {:.2}", p.x, p.y));
+                }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{} of {all}: {stuck:#?}", stuck.len());
+}
+
 #[test]
 fn shut_doors_let_through_and_furniture_does_not() {
     use OpeningKind::*;

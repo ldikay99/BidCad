@@ -136,6 +136,69 @@ fn walk3d_keys_stop_at_walls_and_end_a_way() {
     assert!(!f.view3d.on_a_trip() && e.last().unwrap().x < e[0].x);
 }
 
+/// Holds W for 30 seconds of frames up to `slowest` ms long; how long before the end the eye still moved, seconds.
+fn hold_forward(f: &mut Facade, slowest: f64) -> f64 {
+    ok(f, key(p::KeyKind::Down, "KeyW"));
+    let (from, mut n, mut now, mut moved) = (f.view3d.clock, 7_u32, 0.0, 0.0);
+    let mut last = f.view3d.view.camera().eye();
+    while now < 30_000.0 {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        now += 16.0 + (slowest - 16.0) * f64::from((n >> 16) & 0x7fff) / 32768.0;
+        f.frame(from + now);
+        let eye = f.view3d.view.camera().eye();
+        if (eye - last).len() > 1e-9 {
+            moved = now;
+        }
+        last = eye;
+    }
+    ok(f, key(p::KeyKind::Up, "KeyW"));
+    (now - moved) / 1000.0
+}
+
+#[test]
+fn walk3d_a_key_held_against_something_ends_in_rest() {
+    // Square to a wall and aslant, into corners, and beside a door that stands open.
+    let mut restless = Vec::new();
+    for slowest in [17.0, 60.0, 150.0, 300.0] {
+        let mut f = small_room(760.0, 520.0);
+        for deg in [0, 2, 5, 8, 15, 45, 88, 91, 183, 225, 268, 275, 356] {
+            place(&mut f, [2.0, 2.0], f64::from(deg).to_radians());
+            frames(&mut f, 0.1);
+            let rest = hold_forward(&mut f, slowest);
+            let e = f.view3d.view.camera().eye();
+            assert!((0.2..5.8).contains(&e.x) && (0.2..4.3).contains(&e.y), "inside: {e:?}");
+            if rest < 2.0 {
+                restless.push(("room", slowest, deg, e));
+            }
+        }
+        // The way of the browser's test: to the floor, to the wall, back a bit, and against it.
+        let mut f = small_room(692.0, 512.0);
+        for up in [0.8, 0.35] {
+            click(&mut f, [346.0, 512.0 * up]);
+            frames(&mut f, 5.0);
+        }
+        ok(&mut f, key(p::KeyKind::Down, "KeyS"));
+        frames(&mut f, 0.7);
+        ok(&mut f, key(p::KeyKind::Up, "KeyS"));
+        let looks = f.view3d.view.camera().pose().azimuth.to_degrees();
+        if hold_forward(&mut f, slowest) < 2.0 {
+            restless.push(("as in the browser", slowest, looks.round() as i32, f.view3d.view.camera().eye()));
+        }
+        let mut f = standing([7.0, 2.5], EAST);
+        ok(&mut f, key(p::KeyKind::Down, "KeyE"));
+        ok(&mut f, key(p::KeyKind::Up, "KeyE"));
+        frames(&mut f, 2.0);
+        for deg in [60, 75, 85, 90, 97, 110, 130] {
+            place(&mut f, [6.0, 2.5], f64::from(deg).to_radians());
+            frames(&mut f, 0.1);
+            if hold_forward(&mut f, slowest) < 2.0 {
+                restless.push(("door", slowest, deg, f.view3d.view.camera().eye()));
+            }
+        }
+    }
+    assert!(restless.is_empty(), "{}: {restless:?}", restless.len());
+}
+
 /// One room of 6 m by 4.5 m under a bare slab, which is what the view from outside looks at, shown in a drawing area of this size.
 fn small_room(width: f64, height: f64) -> Facade {
     let (mut f, _) = facade();

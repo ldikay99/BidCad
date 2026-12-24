@@ -373,12 +373,15 @@ impl Host3d {
         }
         if let (Some(feet), Some(f)) = (self.feet(), &self.walk.floors) {
             let mut next = f.slide(feet, step.xy());
-            // Along a leaf that stands open; whoever is in one gets out of it.
-            if self.hands.push(feet).is_none()
+            // Along a leaf that stands open; whoever is in one gets out of it. Touching it is not being in it:
+            // from there one would walk on through.
+            let inside = |at: Vec3| self.hands.push(at).is_some_and(|by| by.len() > 0.01);
+            if !inside(feet)
                 && let Some(by) = self.hands.push(next)
             {
-                next = f.slide(next, by);
-                next = if self.hands.push(next).is_some_and(|by| by.len() > 0.01) { feet } else { next };
+                let out = f.slide(next, by);
+                next = f.slide(feet, walk::worth((out - feet).xy(), step.xy()));
+                next = if inside(next) { feet } else { next };
             }
             return self.stand_at(next, seconds);
         }

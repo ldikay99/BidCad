@@ -14,6 +14,7 @@ use crate::Scene;
 use crate::tour::nav::{self, Nav};
 use crate::tour::{Door, Room, Solids};
 
+pub use crate::tour::nav::worth;
 pub use leaf::OPEN;
 
 /// Rooms and streets are looked at up to this far around somebody in a large model, metres.

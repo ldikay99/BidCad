@@ -17,6 +17,28 @@ const TREAD: f64 = 0.05;
 const MAX_TREADS: usize = 400;
 /// Room wanted at the end of a way, metres.
 const COMFORT: f64 = 0.35;
+/// Somebody who walks against a wall closer to square than the first (the sine of it) stands still, and
+/// from the second on slides along it at the full pace of that part of the step.
+const SQUARE: (f64, f64) = (0.15, 0.21);
+/// The least share of a slide that is made at all: it must come to an end somewhere.
+const LEAST: f64 = 0.05;
+/// So far to the side a way that goes on is looked for, and so far ahead it must be free, metres.
+const BESIDE: [f64; 3] = [0.1, 0.2, 0.3];
+const AHEAD: [f64; 4] = [0.0, 0.15, 0.3, 0.45];
+
+/// How much of being moved by `by` is made when the step was `d` and something turned it aside, 0 to 1.
+fn share(by: Vec2, d: Vec2) -> f64 {
+    let part = (by.dot(d).max(0.0) / d.dot(d)).sqrt();
+    let share = ((part - SQUARE.0) / (SQUARE.1 - SQUARE.0)).min(1.0);
+    if share >= LEAST { share } else { 0.0 }
+}
+
+/// What is left of a step `d` that would lead `by` away, after what is in the way turned it aside.
+/// Nobody creeps along a wall they walk against, and nothing ever goes to and fro: a step gets on in
+/// its own direction, or there is none.
+pub fn worth(by: Vec2, d: Vec2) -> Vec2 {
+    by * share(by, d)
+}
 
 impl Nav {
     pub fn part(&self, i: u32) -> u32 {
@@ -62,10 +84,13 @@ impl Nav {
             return from;
         }
         let n = ((l / TREAD).ceil() as usize).clamp(1, MAX_TREADS);
-        let d = step * ((l / n as f64).min(TREAD) / l);
+        let (d, part) = (step * (TREAD / l), (l / n as f64 / TREAD).min(1.0));
+        if !d.is_finite() {
+            return from;
+        }
         let mut p = from;
         for _ in 0..n {
-            let q = self.tread(p, d);
+            let q = self.tread(p, d, part);
             if q == p {
                 break;
             }
@@ -74,9 +99,10 @@ impl Nav {
         p
     }
 
-    fn tread(&self, p: Vec3, d: Vec2) -> Vec3 {
+    /// `part` of the step `d`, which is `TREAD` long. What becomes of it is always found out for all of it:
+    /// if that hung on how long a frame takes, somebody in a corner would never come to rest.
+    fn tread(&self, p: Vec3, d: Vec2, part: f64) -> Vec3 {
         let (room, slope) = self.room(p.xy(), p.z);
-        let long = d.len();
         // Never closer than allowed, unless it was closer already and gets no closer.
         let least = TIGHT.min(room);
         let stand = |q: Vec2| {
@@ -88,22 +114,36 @@ impl Nav {
         for _ in 0..3 {
             let (c, g) = self.room(q, p.z);
             let steep = g.len();
-            if c >= BODY || steep < 0.3 || g.dot(d) >= 0.0 || pushed >= long {
+            if c >= BODY || steep < 0.3 || g.dot(d) >= 0.0 || pushed >= TREAD {
                 break;
             }
             // Away from the wall by no more than the step came towards it.
-            let back = ((BODY - c) / steep).min(long - pushed);
+            let back = ((BODY - c) / steep).min(TREAD - pushed);
             q += g * (back / steep);
             pushed += back;
         }
-        if let Some(q) = stand(q) {
-            return q;
+        // Whether the way goes on a little to the side: past the post of a door, or a corner.
+        let opens = |by: Vec2| {
+            let across = d.perp() * (by.dot(d.perp()).signum() / TREAD);
+            let free = |s: f64, on: f64| stand(p.xy() + across * s + d * (on / TREAD)).is_some();
+            by.len() > 1e-6 && by.dot(d) > 0.0 && BESIDE.iter().any(|s| AHEAD.iter().all(|on| free(*s, *on)))
+        };
+        // Turned aside or cut short, and still a place to stand.
+        let ends = |by: Vec2| {
+            let on = match share(by, d) {
+                s if s < 1.0 && opens(by) => by.normalized() * by.len().max(SQUARE.1 * TREAD),
+                s => by * s,
+            };
+            if on == Vec2::ZERO { None } else { stand(p.xy() + on * part) }
+        };
+        if stand(q).is_some() {
+            return ends(q - p.xy()).unwrap_or(p);
         }
         // Along what is in the way.
         let s = slope.len();
         let along = if s > 1e-6 { d - slope * (d.dot(slope) / (s * s)) } else { Vec2::ZERO };
         let tries = [along, Vec2::new(d.x, 0.0), Vec2::new(0.0, d.y)];
-        tries.into_iter().filter(|t| t.len() > long * 0.05).find_map(|t| stand(p.xy() + t)).unwrap_or(p)
+        tries.into_iter().find_map(ends).unwrap_or(p)
     }
 
     /// The nearest place to stand comfortably, not farther from `at` than `reach` in the plan and

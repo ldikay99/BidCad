@@ -15,6 +15,8 @@ use crate::Scene;
 
 mod tread;
 
+pub use tread::worth;
+
 /// Side of a column, metres.
 const CELL: f64 = 0.1;
 /// Headroom a person needs, metres.
