@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 10:52 -05 — Realistic videos are clean from the first image of every take
+- **What changed:** The first image after the start and after every cut was blotchy for a third of a second (2 rays a pixel and no image before it to help); it now gets 16. The same holds for images of a moving door or sun. The told time counts it (P11.29).
+- **Files:** packages/engine-client/src/card/{alone,studio}.ts, src/video/video.ts and tests; docs/performance.md, docs/adr/0008
+- **Commits:** 0d83b1c6
+- **Gate:** NOT RUN: scoped tests only. 59 of 59 of the client, types clean; tours.spec on the development server red once at load 28 (the split view did not open within 5 s, before the video part), green when repeated
+- **Push:** pushed (origin/main at 0d83b1c6)
+- **Agents/models:** P11.29 (opus), orchestrator (opus); escalations: none
+- **Cleanup:** build directories stay while the agents work
+- **Notes:** Each take costs about 3.5 s more at 1280x720 on the RX 560; images after the first are as quick as before (464 ms). Films with a moving door or sun take as long as before engine 19 in those stretches.
+
 ### 2026-12-24 09:30 -05 — Engine 19 in main: PDF plans come in as objects, realistic videos in a seventh of the time
 - **What changed:** A PDF shows all its sheets, the chosen ones come in as objects at true size (P11.46a, P11.46b). Realistic videos with lens and motion blur (P11.29), films asked for in words with a sheet of pictures and a told time (P11.44), signs over shops and age of buildings (P11.28), larger scenes on the graphics card (P11.48 part 2), walking against a wall comes to rest (P11.33), a line goes on after a choice, cistern and curtains (P11.43), a resting finger opens the menu of what is under it (P11.49), keys in the timeline are never lost (P11.31).
 - **Faults found on the way:** The slider of a door stayed at 100 % after opening and closing at once: corrected with a test. serde_json had three advisories: 1.0.157.
