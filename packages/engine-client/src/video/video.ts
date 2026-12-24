@@ -23,6 +23,7 @@ import {
   type VideoRequest,
   type VideoSpent,
 } from "./messages.ts";
+import { isEnough, type Pace, paceOf, RUN } from "./pace.ts";
 import { CUT, lightAt } from "./shutter.ts";
 
 export type VideoPicture = "view" | "realistic";
@@ -128,8 +129,9 @@ export interface VideoJob {
 export interface VideoCost {
   frames: number;
   seconds: number;
-  /** One image, and all of them. */
+  /** One image, what comes on top once, and all of them. */
   frameMs: number;
+  startMs: number;
   totalMs: number;
   /** What makes them. */
   device: string;
@@ -367,17 +369,16 @@ class Tracer {
   }
 }
 
-/** A quick video is measured at so many places of its tour, with so many images one after the other. */
-const PLACES = 3;
-const RUN = 4;
+/** A quick video is measured at so many places of its tour at most. */
+const PLACES = 4;
 
-/** The cameras of a few images of a video: short runs of them, spread over all of it. */
+/** The cameras of a few images of a video: short runs of them, the first where it begins, as every video does. */
 export function fewOf(poses: Float64Array, frames: number): Float64Array<ArrayBuffer> {
   const run = Math.min(RUN, frames);
   const places = Math.min(PLACES, Math.max(1, Math.floor(frames / run)));
   const out = new Float64Array(places * run * FILM_NUMBERS);
   for (let k = 0; k < places; k++) {
-    const first = Math.min(frames - run, Math.floor(((k + 0.5) * frames) / places));
+    const first = Math.min(frames - run, Math.floor((k * frames) / places));
     const at = k * run * FILM_NUMBERS;
     out.set(poses.subarray(first * FILM_NUMBERS, (first + run) * FILM_NUMBERS), at);
     // Each run is a shot of its own.
@@ -388,22 +389,18 @@ export function fewOf(poses: Float64Array, frames: number): Float64Array<ArrayBu
 
 /**
  * Make a few images of a video to know how long all of them take: of a realistic one a single one, of a quick
- * one enough to tell what the first, which waits for the card to get ready, hides.
+ * one until the images that need not wait for the card take the same at two places.
  */
 export async function measureVideo(engine: RenderSource, o: VideoOptions): Promise<VideoCost> {
   if (o.picture !== "realistic") {
     const job = new Job(engine, { ...o, file: null, previewSize: 0 }, true);
     const r = await job.result;
     const { frames, seconds } = job.whole;
-    const rest = Math.max(0, r.spent.all - r.spent.ready);
-    const frameMs = rest / Math.max(1, r.frames - 1);
-    return {
-      frames,
-      seconds,
-      frameMs,
-      totalMs: Math.max(0, r.elapsedMs - rest) + frameMs * frames,
-      device: r.device,
-    };
+    const { pace } = job;
+    const frameMs = pace?.frameMs ?? r.elapsedMs / Math.max(1, r.frames);
+    // So short that all of it was made: that is its time.
+    const startMs = pace?.startMs ?? 0;
+    return { frames, seconds, frameMs, startMs, totalMs: startMs + frameMs * frames, device: r.device };
   }
   const p = await prepare(engine, o);
   const tracer = new Tracer(engine, o, p);
@@ -422,7 +419,7 @@ export async function measureVideo(engine: RenderSource, o: VideoOptions): Promi
       frameMs = performance.now() - begun;
     }
     const { frames, seconds } = p.file;
-    return { frames, seconds, frameMs, totalMs: frameMs * frames, device: tracer.device };
+    return { frames, seconds, frameMs, startMs: 0, totalMs: frameMs * frames, device: tracer.device };
   } catch (e) {
     throw o.signal?.aborted ? new VideoError("cancelled", "The video was cancelled.") : asError(e);
   } finally {
@@ -459,6 +456,9 @@ class Job implements VideoJob {
   readonly #few: boolean;
   /** All of the video, also when only a few images of it are made. */
   whole = { frames: 0, seconds: 0 };
+  /** When the work on each of the few began, ms since the video was asked for. */
+  readonly #begun: number[] = [];
+  readonly #asked = performance.timeOrigin + performance.now();
   #device = "";
   #done = 0;
   #bytes = 0;
@@ -488,6 +488,11 @@ class Job implements VideoJob {
     }
     options.signal?.addEventListener("abort", this.#abort, { once: true });
     void this.#run().catch((e: unknown) => this.#fail(asError(e)));
+  }
+
+  /** What its few images tell; `null` when none of them was free of waiting for the card. */
+  get pace(): Pace | null {
+    return paceOf(this.#begun);
   }
 
   get encoding(): Encoding | null {
@@ -614,6 +619,7 @@ class Job implements VideoJob {
         film,
         previewSize: o.previewSize ?? 480,
         previewEveryMs: o.previewEveryMs ?? 400,
+        measure: this.#few,
       },
       transfer,
     );
@@ -680,6 +686,13 @@ class Job implements VideoJob {
         this.#roomy();
         this.#times = [];
         this.#set("rendering");
+        return;
+      case "begun":
+        this.#begun.push(m.at - this.#asked);
+        if (!this.#enough && isEnough(this.#begun)) {
+          this.#enough = true;
+          this.#send({ type: "control", what: "finish" });
+        }
         return;
       case "progress": {
         this.#done = m.done;

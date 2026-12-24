@@ -73,6 +73,8 @@ export type VideoRequest =
       /** Longest side of the previews, and the time between them, ms. */
       previewSize: number;
       previewEveryMs: number;
+      /** Say when the work on each image begins. */
+      measure: boolean;
     }
   | { type: "frame"; index: number; frame: VideoFrame | ImageBitmap }
   | { type: "control"; what: "pause" | "resume" | "finish" | "cancel" };
@@ -80,6 +82,8 @@ export type VideoRequest =
 export type VideoReply =
   /** `drawn`: what draws the images. */
   | { type: "open"; drawn: string }
+  /** The work on the next image begins, or that on the last one is done: ms since 1970. */
+  | { type: "begun"; at: number }
   /** Images that are in the video; room for so many more from the page. */
   | { type: "progress"; done: number; bytes: number; room: number }
   | { type: "preview"; index: number; image: ImageBitmap }

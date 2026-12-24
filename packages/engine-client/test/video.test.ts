@@ -4,6 +4,7 @@ import { bitrate, candidates, chooseEncoding, evenSize } from "../src/video/code
 import { FILM_NUMBERS } from "../src/video/messages.ts";
 import { Mp4Muxer } from "../src/video/mp4.ts";
 import { colorOf, type Muxer } from "../src/video/muxer.ts";
+import { RUN } from "../src/video/pace.ts";
 import { lightAt, shutterAt } from "../src/video/shutter.ts";
 import { FileSink, MemorySink, type Sink } from "../src/video/sink.ts";
 import { stepOptions, VIDEO_STEPS } from "../src/video/steps.ts";
@@ -368,10 +369,12 @@ describe("what a video takes", () => {
       Number(lightAt(few, i).cut),
     ]);
 
-  it("is told by short runs of images from all of it, each a shot of its own", () => {
+  it("is told by short runs of images, the first where it begins, each a shot of its own", () => {
     const few = taken(fewOf(film(300), 300));
-    expect(few.map(([x]) => x)).toEqual([50, 51, 52, 53, 150, 151, 152, 153, 250, 251, 252, 253]);
-    expect(few.map(([, cut]) => cut)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+    expect(few).toHaveLength(4 * RUN);
+    const begins = few.filter(([, cut]) => cut === 1);
+    expect(begins.map(([x]) => x)).toEqual([0, 75, 150, 225]);
+    expect(few.slice(RUN, RUN + 3).map(([x]) => x)).toEqual([75, 76, 77]);
   });
 
   it("is told by all the images there are when they are few", () => {

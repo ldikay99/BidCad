@@ -46,6 +46,8 @@ interface Remembered {
   shutter: Shutter | null;
   /** What images of each step took here: milliseconds for each of their `workOf`. */
   pace: Pace;
+  /** What a video of each step takes here before its images come at that pace, once, ms. */
+  starts: Pace;
 }
 
 export interface TourPrefs extends Remembered {
@@ -65,6 +67,7 @@ export const TOUR_DEFAULTS: Remembered = {
   device: "auto",
   shutter: null,
   pace: {},
+  starts: {},
 };
 
 export function sanitizeTour(persisted: unknown): Partial<Remembered> {
@@ -86,13 +89,15 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("detail", ["draft", "good", "best"]);
   pick("device", MAKE_WITH);
   pick("shutter", SHUTTERS);
-  if (typeof data.pace === "object" && data.pace !== null) {
-    const known = data.pace as Record<string, unknown>;
-    out.pace = {};
+  for (const key of ["pace", "starts"] as const) {
+    if (typeof data[key] !== "object" || data[key] === null) continue;
+    const known = data[key] as Record<string, unknown>;
+    const kept: Pace = {};
     for (const step of VIDEO_STEPS) {
       const v = known[step];
-      if (typeof v === "number" && v > 0 && Number.isFinite(v)) out.pace[step] = v;
+      if (typeof v === "number" && v > 0 && Number.isFinite(v)) kept[step] = v;
     }
+    out[key] = kept;
   }
   return out;
 }
@@ -108,9 +113,14 @@ export function workOf(step: VideoStep, size: Size, samples: number): number {
 }
 
 /** How long `frames` images take on this computer, ms; `null` when none of their step was made here. */
-export function timeOf(pace: Pace, step: VideoStep, frames: number, work: number): number | null {
-  const each = pace[step];
-  return each === undefined ? null : each * frames * work;
+export function timeOf(
+  known: Pick<Remembered, "pace" | "starts">,
+  step: VideoStep,
+  frames: number,
+  work: number,
+): number | null {
+  const each = known.pace[step];
+  return each === undefined ? null : (known.starts[step] ?? 0) + each * frames * work;
 }
 
 /**

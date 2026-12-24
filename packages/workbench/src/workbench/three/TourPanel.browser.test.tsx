@@ -379,8 +379,15 @@ describe("videos of a tour", () => {
   });
 
   it("says what each quality leaves out and how long it takes here, from images really made", async () => {
-    // Four images a second: 300 take 75 seconds.
-    cost.answer = { frames: 300, seconds: 10, frameMs: 250, totalMs: 75_000, device: "Card" };
+    // Five images a second and 15 seconds to begin: 300 take 75.
+    cost.answer = {
+      frames: 300,
+      seconds: 10,
+      frameMs: 200,
+      startMs: 15_000,
+      totalMs: 75_000,
+      device: "Card",
+    };
     const { dialog } = await open();
     await userEvent.click(await button("Make a video"));
     const summary = await screen.findByTestId("video-summary");
@@ -410,7 +417,7 @@ describe("videos of a tour", () => {
   });
 
   it("says how long a realistic one takes before it begins", async () => {
-    cost.answer = { frames: 300, seconds: 10, frameMs: 2000, totalMs: 600_000, device: "Card" };
+    cost.answer = { frames: 300, seconds: 10, frameMs: 2000, startMs: 0, totalMs: 600_000, device: "Card" };
     await open();
     vi.stubGlobal("showSaveFilePicker", undefined);
     await userEvent.click(await button("Make a video"));

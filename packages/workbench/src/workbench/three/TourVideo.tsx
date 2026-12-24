@@ -188,7 +188,7 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
   });
   const measuring = useMeasured(tour, s.step, format?.container != null && !working, options);
-  const time = timeOf(s.pace, s.step, frames, workOf(s.step, size, SAMPLES[s.detail]));
+  const time = timeOf(s, s.step, frames, workOf(s.step, size, SAMPLES[s.detail]));
   const start = async () => {
     if (format?.container == null) return;
     // A realistic one asks for the file once the person knows how long it takes.
@@ -209,7 +209,7 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
           onValueChange={(v) => prefs.setState({ step: v as VideoStep })}
           options={VIDEO_STEPS.map((step) => {
             const at = videoSize({ ...s, resolution: s.resolution ?? usualResolution(step) }, custom, view);
-            const ms = timeOf(s.pace, step, frames, workOf(step, at.size, SAMPLES[s.detail]));
+            const ms = timeOf(s, step, frames, workOf(step, at.size, SAMPLES[s.detail]));
             const label = steps[step];
             return {
               value: step,

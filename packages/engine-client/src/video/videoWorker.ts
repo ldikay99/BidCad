@@ -80,11 +80,15 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
   }
   post({ type: "open", drawn: stage.drawnWith });
   const start = performance.now();
+  const begun = () => {
+    if (m.measure) post({ type: "begun", at: performance.timeOrigin + performance.now() });
+  };
   for (let i = 0; i < m.frames; i++) {
     await check();
     if (enough && i > 0) break;
     const pose = poses.subarray(i * FILM_NUMBERS, (i + 1) * FILM_NUMBERS);
-    const begun = performance.now();
+    begun();
+    const placed = performance.now();
     const until = shutterAt(poses, i, film.shutter) ?? new Float64Array(0);
     stage.place(pose, until, i === 0 ? 0 : 1 / m.fps);
     for (let tries = 0; ; tries++) {
@@ -105,11 +109,12 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
     if (previews.size > 0 && (i === 0 || performance.now() - shown >= previews.every))
       await preview(i, canvas);
     await added;
-    spent[i === 0 ? "ready" : "draw"] += drawn - begun;
+    spent[i === 0 ? "ready" : "draw"] += drawn - placed;
     spent.take += taken - drawn;
     spent.wait += performance.now() - taken;
     await breathe();
   }
+  begun();
   stage.free();
   spent.all = performance.now() - start;
 }

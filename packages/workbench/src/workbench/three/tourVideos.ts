@@ -72,11 +72,20 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
   const measures = new Map<number, AbortController>();
   let serial = 0;
   const measured = new Set<string>();
-  const learn = (step: VideoStep, frameMs: number, o: VideoOptions) => {
+  const learn = (step: VideoStep, frameMs: number, startMs: number, o: VideoOptions) => {
     measured.add(`${o.tour} ${step}`);
     if (!(frameMs > 0)) return;
     const each = frameMs / workOf(step, o, o.samples ?? 1);
-    tourPrefsOf(session).setState((s) => ({ pace: { ...s.pace, [step]: each } }));
+    tourPrefsOf(session).setState((s) => ({
+      pace: { ...s.pace, [step]: each },
+      starts: { ...s.starts, [step]: startMs },
+    }));
+  };
+  /** A video that was made: its images took what is left of its time without the start, as far as that is known. */
+  const learnFrom = (step: VideoStep, r: VideoResult, o: VideoOptions) => {
+    if (r.frames === 0) return;
+    const start = Math.min(tourPrefsOf(session).getState().starts[step] ?? 0, r.elapsedMs / 2);
+    learn(step, (r.elapsedMs - start) / r.frames, start, o);
   };
   const find = (id: number) => store.getState().videos.find((v) => v.id === id);
   const patch = (id: number, change: Partial<TourVideo>) =>
@@ -121,7 +130,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       (r) => {
         end();
         find(id)?.preview?.close();
-        if (r.frames > 0) learn(v.step, r.elapsedMs / r.frames, v.options);
+        learnFrom(v.step, r, v.options);
         patch(id, {
           status: "done",
           preview: null,
@@ -171,7 +180,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
         .measure(engine, { ...video.options, signal: abort.signal })
         .then(
           (cost) => {
-            learn(step, cost.frameMs, options);
+            learn(step, cost.frameMs, cost.startMs, options);
             patch(id, { status: "asking", cost });
           },
           (e: unknown) => failed(id, e),
@@ -183,7 +192,7 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       const engine = session.engine;
       if (engine === null) return;
       const cost = await makers.measure(engine, { ...options, signal });
-      if (!signal.aborted) learn(step, cost.totalMs / cost.frames, options);
+      if (!signal.aborted) learn(step, cost.frameMs, cost.startMs, options);
     },
     start,
     pause: (id) => jobs.get(id)?.pause(),
