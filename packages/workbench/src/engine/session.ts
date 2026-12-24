@@ -3,6 +3,7 @@ import {
   type CanvasTheme,
   type CrashEvent,
   type DeliverEvent,
+  type DraftingSettings,
   type EngineApi,
   EngineCrashed,
   type FontLoader,
@@ -23,6 +24,7 @@ import {
   addNotice,
   applyDelta,
   createEngineStore,
+  type EngineState,
   type EngineStore,
   needsTables,
   pushHistory,
@@ -57,6 +59,15 @@ export interface DynamicInputControls {
   /** Types text into its focused field (and focuses it). */
   type(text: string): void;
 }
+
+/** What a hand does in the drawing. */
+export type InputMethod =
+  | "input.pointer"
+  | "input.wheel"
+  | "input.key"
+  | "view.zoom"
+  | "view.pan"
+  | "selection.lasso";
 
 export interface SessionCallbacks {
   /** File bytes the engine delivered (the SAVE command typed at the command line). */
@@ -111,6 +122,8 @@ export class EngineSession {
   #generation = 0;
   #unsubscribe: Array<() => void> = [];
   #queue: Promise<unknown> = Promise.resolve();
+  /** The last thing submitted that has no answer yet; clicks and keys wait for it. */
+  #submitted: Promise<unknown> | null = null;
   #commandLine: CommandLineControls | null = null;
   #typedCommand: ((id: string) => boolean) | null = null;
   #dynamicInput: DynamicInputControls | null = null;
@@ -202,6 +215,7 @@ export class EngineSession {
     this.#engine?.terminate();
     this.#engine = null;
     this.#queue = Promise.resolve();
+    this.#submitted = null;
   }
 
   /** The drawing canvas, transferred to the worker (once per `<canvas>` element and engine). */
@@ -318,6 +332,7 @@ export class EngineSession {
       revision: 0,
     });
     this.#queue = Promise.resolve();
+    this.#submitted = null;
   }
 
   #onRecovered(e: RecoveredEvent): void {
@@ -416,6 +431,7 @@ export class EngineSession {
    */
   async beginLasso(): Promise<boolean> {
     try {
+      await this.#submitted;
       await this.call("selection.lasso", { points: [], crossing: false, shift: false });
       return true;
     } catch {
@@ -425,7 +441,7 @@ export class EngineSession {
 
   /** Select with the lasso drawn (CSS pixels of the canvas). */
   lasso(points: readonly Point[], crossing: boolean, shift: boolean): Promise<void> {
-    return this.send("selection.lasso", { points: [...points], crossing, shift });
+    return this.input("selection.lasso", { points: [...points], crossing, shift });
   }
 
   /**
@@ -441,9 +457,20 @@ export class EngineSession {
         pushHistory(this.store, [{ text: message(e), kind: "error" }]);
       }
     };
-    const next = this.#queue.then(run, run);
-    this.#queue = next;
-    return next;
+    return this.together(run);
+  }
+
+  /**
+   * A click, a key or a turn of the wheel in the drawing. It goes at once when nothing submitted is
+   * waiting for an answer, else after it: a click right behind a typed command answers that command. What
+   * is submitted later waits for the presses, not for the moves.
+   */
+  input<M extends InputMethod>(method: M, ...args: CallArgs<M>): Promise<void> {
+    const go = () => this.send(method, ...args);
+    const answered = this.#submitted === null ? go() : this.#submitted.then(go);
+    const kind = (args[0] as { kind?: string } | undefined)?.kind;
+    if (kind === "down" || kind === "up") this.#queue = Promise.all([this.#queue, answered]);
+    return answered;
   }
 
   /**
@@ -467,16 +494,18 @@ export class EngineSession {
   /** Text typed at the command line (empty: Enter). Coordinates and keywords are parsed by the engine. */
   submit(text: string): Promise<void> {
     remember(this.store, text);
-    const handler = this.#typedCommand;
-    if (handler !== null && this.store.getState().running === null) {
-      const id = this.#typedCommandId(text);
-      if (id !== null && handler(id)) {
-        // The command line shows what was asked for, as the engine echoes typed commands.
-        pushHistory(this.store, [{ text: `Command: ${text.trim().toUpperCase()}`, kind: "engine" }]);
-        return Promise.resolve();
+    return this.#enqueue(async () => {
+      const handler = this.#typedCommand;
+      if (handler !== null && this.store.getState().running === null) {
+        const id = this.#typedCommandId(text);
+        if (id !== null && handler(id)) {
+          // The command line shows what was asked for, as the engine echoes typed commands.
+          pushHistory(this.store, [{ text: `Command: ${text.trim().toUpperCase()}`, kind: "engine" }]);
+          return;
+        }
       }
-    }
-    return this.#enqueue(() => this.call("cmd.line", { text }));
+      await this.call("cmd.line", { text });
+    });
   }
 
   /** A keyword clicked in the prompt. */
@@ -516,9 +545,17 @@ export class EngineSession {
     });
   }
 
-  /** Run a command's JSON form (never prompts). */
-  executeCommand(id: string, params: JsonValue = null): Promise<void> {
-    return this.#enqueue(() => this.call("cmd.execute", { id, params }));
+  /**
+   * Run a command's JSON form (never prompts). A switch gives its parameters as a function of the state
+   * when its turn comes, or two quick presses would both turn it on.
+   */
+  executeCommand(id: string, params: JsonValue | ((s: EngineState) => JsonValue) = null): Promise<void> {
+    return this.#enqueue(() =>
+      this.call("cmd.execute", {
+        id,
+        params: typeof params === "function" ? params(this.store.getState()) : params,
+      }),
+    );
   }
 
   /**
@@ -535,10 +572,15 @@ export class EngineSession {
    */
   together<T>(run: () => Promise<T>): Promise<T> {
     const next = this.#queue.then(run, run);
-    this.#queue = next.then(
+    const answered: Promise<unknown> = next.then(
       () => undefined,
       () => undefined,
     );
+    this.#queue = answered;
+    this.#submitted = answered;
+    void answered.then(() => {
+      if (this.#submitted === answered) this.#submitted = null;
+    });
     return next;
   }
 
@@ -552,13 +594,13 @@ export class EngineSession {
     }
   }
 
-  /** Change session settings (the status bar toggles) and mirror the answer. */
-  async setSettings(values: Record<string, JsonValue>): Promise<void> {
-    try {
-      const r = await this.call("settings.set", { values });
+  /** Change session settings (the status bar toggles) from what they are then, and mirror the answer. */
+  changeSettings(values: (now: DraftingSettings) => Record<string, JsonValue>): Promise<void> {
+    return this.#enqueue(async () => {
+      const { drafting } = this.store.getState();
+      if (drafting === null) return;
+      const r = await this.call("settings.set", { values: values(drafting) });
       this.store.setState({ drafting: r.value.drafting });
-    } catch (e) {
-      if (!(e instanceof EngineCrashed)) pushHistory(this.store, [{ text: message(e), kind: "error" }]);
-    }
+    });
   }
 }

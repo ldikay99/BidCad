@@ -131,14 +131,14 @@ export function CanvasHost() {
     const canvas = canvasRef.current;
     if (canvas === null) return;
     const forwarder = new InputForwarder({
-      pointer: (e) => session.send("input.pointer", e),
-      wheel: (e) => session.send("input.wheel", e),
+      pointer: (e) => session.input("input.pointer", e),
+      wheel: (e) => session.input("input.wheel", e),
     });
     // Pinch zoom and two-finger pan: a zoom about the canvas centre, then a pan, one pair at a time.
     const nudges = new NudgeSender((n) =>
       Promise.all([
-        n.factor === 1 ? null : session.send("view.zoom", { factor: n.factor, half: "plan" }),
-        n.dx === 0 && n.dy === 0 ? null : session.send("view.pan", { dx: n.dx, dy: n.dy, half: "plan" }),
+        n.factor === 1 ? null : session.input("view.zoom", { factor: n.factor, half: "plan" }),
+        n.dx === 0 && n.dy === 0 ? null : session.input("view.pan", { dx: n.dx, dy: n.dy, half: "plan" }),
       ]),
     );
     // The selection gesture of the primary button: windows are the engine's; a press held still and
@@ -343,7 +343,7 @@ export function CanvasHost() {
       if (!(scale > 0) || !Number.isFinite(scale)) return;
       const factor = scale / lastScale;
       lastScale = scale;
-      if (factor !== 1) void session.send("view.zoom", { factor, half: pinched });
+      if (factor !== 1) void session.input("view.zoom", { factor, half: pinched });
     };
     const block = (e: Event) => e.preventDefault();
     canvas.addEventListener("pointermove", onMove);

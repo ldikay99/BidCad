@@ -35,7 +35,7 @@ export function sendKey(
   modifiers: Modifiers = NONE,
   repeat = false,
 ): void {
-  void session.send("input.key", { kind, key, code, modifiers, repeat, half: "model" });
+  void session.input("input.key", { kind, key, code, modifiers, repeat, half: "model" });
 }
 
 /**

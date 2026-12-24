@@ -16,7 +16,7 @@ export function lookWithMouse(session: EngineSession, canvas: HTMLElement, onEnd
   const mine = () => document.pointerLockElement === canvas;
   const point = (kind: "move" | "down" | "up", e: MouseEvent) => {
     const at = modelMiddle(session, canvas);
-    void session.send("input.pointer", {
+    void session.input("input.pointer", {
       kind,
       ...at,
       button: kind === "move" ? -1 : 0,
