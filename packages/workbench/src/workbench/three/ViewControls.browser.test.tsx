@@ -59,9 +59,9 @@ it("keeps the names of the cube apart and the card's lines whole in Spanish", as
   await waitFor(() => expect(card.getBoundingClientRect().height).toBeLessThan(170));
 });
 
-async function open(over: Parameters<typeof show3dView>[1] = {}) {
+async function open(over: Parameters<typeof show3dView>[1] = {}, high?: number) {
   const engine = threeEngine();
-  await renderWithEngine(engine);
+  await renderWithEngine(engine, {}, high);
   show3dView(engine, { bounds: BOUNDS, ...over });
   const toolbar = await screen.findByRole("toolbar", { name: "3D view tools" }, { timeout: DIALOG_TIMEOUT });
   return { engine, toolbar };
@@ -160,6 +160,37 @@ describe("3D view controls", () => {
     await waitFor(() => expect(engine.callsOf("view3d.walk")).toHaveLength(2));
     show3dView(engine, { bounds: BOUNDS });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Walking" })).toBeNull());
+  });
+
+  it("goes inside from beside the switch of the views, and out again", async () => {
+    const { engine } = await open({ objects: 3 });
+    const ways = await screen.findByRole("group", { name: "How to move in 3D" });
+    const way = (name: string) => within(ways).getByRole("button", { name });
+    expect(way("Camera").getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(way("Walk inside"));
+    await waitFor(() => expect(paramsOf(engine, "view3d.walk")).toEqual([{ on: true }]));
+    show3dView(engine, { bounds: BOUNDS, objects: 3, walking: true });
+    await waitFor(() => expect(way("Walk inside").getAttribute("aria-pressed")).toBe("true"));
+    await userEvent.click(way("Camera"));
+    await waitFor(() => expect(paramsOf(engine, "view3d.walk")).toEqual([{ on: true }, { on: false }]));
+  });
+
+  it.each([620, 700, 768, 900])("leaves every way to move free on a laptop %i high", async (high) => {
+    localStorage.removeItem("bidcad:onboarding");
+    await page.viewport(1366, high);
+    await open({ objects: 3 }, high);
+    // The first-time card may lie over them in the lowest view, until it is read.
+    await userEvent.click(await screen.findByRole("button", { name: "Got it" }));
+    // The view has its size after the first picture.
+    await waitFor(() => {
+      const group = screen.getByRole("group", { name: "Move the view" });
+      for (const button of group.querySelectorAll("button")) {
+        const box = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        const free = button.contains(hit) || (button.disabled && group.contains(hit));
+        expect(free, button.getAttribute("aria-label") ?? button.textContent ?? "").toBe(true);
+      }
+    });
   });
 
   it("keeps every tool inside a narrow window", async () => {

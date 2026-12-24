@@ -7,6 +7,7 @@ import { useUi, useUiStore } from "../../state/ui.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import { is3d } from "./actions.ts";
 import { acceptDrops } from "./drop.ts";
+import { MoveSwitch } from "./MoveSwitch.tsx";
 import { keepMode } from "./modes.ts";
 import { usePlanStatus } from "./planStatus.ts";
 import { keepSplit, wantsSplit } from "./split.ts";
@@ -102,6 +103,7 @@ export function ThreeLayer() {
             ) : null}
           </Button>
         ) : null}
+        {on && !both && !only ? <MoveSwitch /> : null}
         <ViewSwitch />
       </div>
       {panel === null ? null : (

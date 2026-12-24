@@ -6,7 +6,7 @@ import { useCanvasGpu } from "../canvas/EngineStatus.tsx";
 import { is3d, show3d } from "./actions.ts";
 import { showSplit, wantsSplit } from "./split.ts";
 
-const SEGMENT = [
+export const SEGMENT = [
   "inline-flex items-center gap-1 px-2.5 text-xs font-semibold cursor-default select-none",
   "h-(--bc-control-height) text-text-dim hover:bg-control-hover",
   "aria-pressed:bg-control aria-pressed:text-accent aria-disabled:opacity-50",

@@ -1,21 +1,20 @@
-import { type RefObject, useEffect, useState } from "react";
-import { useStore } from "zustand";
-import { useEngineSession } from "../../../engine/index.ts";
-import { timelinePrefsOf } from "./prefs.ts";
+import { type RefObject, useLayoutEffect, useState } from "react";
 
-/** How high the 3D view is over an open timeline, for controls that need their room; else no limit. */
+/**
+ * How high the 3D view is, for controls that need their room: on a laptop, with the command line open or over
+ * a timeline there is not enough for all of them at full size.
+ */
 export function useRoom(view: RefObject<HTMLElement | null>): number {
-  const open = useStore(timelinePrefsOf(useEngineSession()), (s) => s.open);
   const [height, setHeight] = useState(Number.POSITIVE_INFINITY);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = view.current;
-    if (!open || el === null) return;
-    const sizes = new ResizeObserver(() => setHeight(el.clientHeight));
+    if (el === null) return;
+    // Nothing is laid out yet, or the view is out of sight: that is no lack of room.
+    const measure = () => setHeight(el.clientHeight || Number.POSITIVE_INFINITY);
+    measure();
+    const sizes = new ResizeObserver(measure);
     sizes.observe(el);
-    return () => {
-      sizes.disconnect();
-      setHeight(Number.POSITIVE_INFINITY);
-    };
-  }, [open, view]);
+    return () => sizes.disconnect();
+  }, [view]);
   return height;
 }

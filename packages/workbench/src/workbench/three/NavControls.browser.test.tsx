@@ -13,7 +13,8 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-async function open(over: Parameters<typeof show3dView>[1] = {}) {
+/** In a window with room for the controls at full size, if not said otherwise. */
+async function open(over: Parameters<typeof show3dView>[1] = {}, high = 900) {
   const engine = threeEngine();
   engine.handleExt("view3d.rooms", () => ({
     value: {
@@ -23,7 +24,7 @@ async function open(over: Parameters<typeof show3dView>[1] = {}) {
       ],
     },
   }));
-  await renderWithEngine(engine);
+  await renderWithEngine(engine, {}, high);
   show3dView(engine, { objects: 3, ...over });
   const group = await screen.findByRole("group", { name: "Move the view" }, { timeout: DIALOG_TIMEOUT });
   return { engine, group };
@@ -151,10 +152,12 @@ describe("moving in 3D with buttons", () => {
   });
 
   it("fits a phone", async () => {
-    const { group } = await open();
+    await open({}, 700);
     await page.viewport(390, 800);
     const tools = screen.getByRole("toolbar", { name: "3D view tools" });
-    await waitFor(() => expect(group.getBoundingClientRect().right).toBeLessThanOrEqual(390));
+    const now = () => screen.getByRole("group", { name: "Move the view" });
+    await waitFor(() => expect(now().getBoundingClientRect().right).toBeLessThanOrEqual(390));
+    const group = now();
     expect(group.getBoundingClientRect().bottom).toBeLessThanOrEqual(tools.getBoundingClientRect().top);
     for (const b of group.querySelectorAll("button:enabled")) {
       const box = b.getBoundingClientRect();

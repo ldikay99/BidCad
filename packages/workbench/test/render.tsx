@@ -8,9 +8,10 @@ import { workbenchEngine } from "./engine.ts";
 export async function renderWithEngine(
   engine: FakeEngine = workbenchEngine(),
   props: Omit<BidCadWorkbenchProps, "engine"> = {},
+  high = 700,
 ) {
   const view = render(
-    <div style={{ height: "700px", display: "flex" }}>
+    <div style={{ height: `${high}px`, display: "flex" }}>
       <BidCadWorkbench locale="en" theme="dark" {...props} engine={() => engine} />
     </div>,
   );
