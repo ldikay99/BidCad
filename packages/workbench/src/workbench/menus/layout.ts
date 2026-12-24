@@ -33,7 +33,14 @@ export type MenuName = (typeof MENU_NAMES)[number];
  * `new` is the quick New (Alt+N: the region's units, nothing asked); `new-metric` and `new-imperial` name the
  * units; the New Drawing... dialog is `{ dialog: "newDrawing" }`.
  */
-export type FileActionName = "new" | "new-metric" | "new-imperial" | "open" | "save" | "save-as";
+export type FileActionName =
+  | "new"
+  | "new-metric"
+  | "new-imperial"
+  | "open"
+  | "save"
+  | "save-as"
+  | "import-pdf";
 
 export type LayoutNode =
   /** A separator. */
@@ -72,6 +79,7 @@ export const MENU_LAYOUT: Readonly<Record<MenuName, readonly LayoutNode[]>> = {
     { file: "save-as" },
     "-",
     "import",
+    { file: "import-pdf" },
     "export",
     "exportpdf",
     "-",

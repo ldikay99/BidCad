@@ -1,6 +1,7 @@
 import { Suspense, useEffect } from "react";
 import { useEngineState } from "../../engine/index.ts";
 import { ErrorBoundary } from "../ErrorBoundary.tsx";
+import { PdfHost } from "../pdf/PdfHost.tsx";
 import { useCurrentDialog, useDialogs } from "./DialogsProvider.tsx";
 import { useExportTypedCommands } from "./export/typed.ts";
 import { FontsWatcher } from "./fonts/FontsWatcher.tsx";
@@ -191,11 +192,19 @@ export function DialogHost() {
   }, [engineReady]);
   // Missing-font notices and dropped font files, whatever dialog is open.
   const watcher = <FontsWatcher onOpenManager={() => open({ kind: "fonts" })} />;
-  if (request === null) return watcher;
+  // The window of a PDF being imported, and the report of the last one, live beside the dialogs.
+  if (request === null)
+    return (
+      <>
+        {watcher}
+        <PdfHost />
+      </>
+    );
   const tab = request.tab;
   return (
     <>
       {watcher}
+      <PdfHost />
       <ErrorBoundary>
         <Suspense fallback={null}>
           {request.kind === "export3d" ? <Export3dDialog.Component onClose={close} /> : null}

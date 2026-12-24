@@ -22,6 +22,14 @@
       "El modelo es anterior al plano y sus pisos: ahora cambiaría {n} objeto. Los demás hallazgos son del modelo antiguo.",
       "El modelo es anterior al plano y sus pisos: ahora cambiarían {n} objetos. Los demás hallazgos son del modelo antiguo."
     ],
+    "The scale is likely, by {n} dimension: check a known length|The scale is likely, by {n} dimensions: check a known length": [
+      "La escala es probable, según {n} cota: comprueba una longitud conocida",
+      "La escala es probable, según {n} cotas: comprueba una longitud conocida"
+    ],
+    "The scale is sure: {n} dimension agrees|The scale is sure: {n} dimensions agree": [
+      "La escala es segura: {n} cota coincide",
+      "La escala es segura: {n} cotas coinciden"
+    ],
     "The titles leave {n} storey between it and the next plan|The titles leave {n} storeys between it and the next plan": [
       "Los títulos dejan {n} piso entre este y el plano siguiente",
       "Los títulos dejan {n} pisos entre este y el plano siguiente"
@@ -121,7 +129,16 @@
       "{n} muro que forma conjunto",
       "{n} muros que forman conjunto"
     ],
-    "{n} warning|{n} warnings": ["{n} advertencia", "{n} advertencias"]
+    "{n} warning|{n} warnings": ["{n} advertencia", "{n} advertencias"],
+    "Convert {n} sheet|Convert {n} sheets": ["Convertir {n} hoja", "Convertir {n} hojas"],
+    "PDF imported: {n} thing to check|PDF imported: {n} things to check": [
+      "PDF importado: {n} cosa por revisar",
+      "PDF importado: {n} cosas por revisar"
+    ],
+    "{n} sheet in this file|{n} sheets in this file": [
+      "{n} hoja en este archivo",
+      "{n} hojas en este archivo"
+    ]
   },
   "messages": {
     "(current)": "(actual)",
@@ -2109,6 +2126,7 @@
     "Pickbox": "Cuadro de selección",
     "Pickbox size (pixels)": "Tamaño del cuadro de selección (píxeles)",
     "Picture of {name}": "Imagen de {name}",
+    "Picture or scan": "Imagen o escaneo",
     "Pictures": "Imágenes",
     "Pink neon": "Neón rosa",
     "Pipe": "Tubería",
@@ -2945,6 +2963,9 @@
     "The realistic picture starts when the view rests": "La imagen realista empieza cuando la vista se queda quieta",
     "The references of {name} now match its attribute definitions.": "Las referencias de {name} coinciden ahora con sus definiciones de atributos.",
     "The roofs “{first}” and “{second}” are in each other on about {area}.": "Las cubiertas «{first}» y «{second}» se superponen en unos {area}.",
+    "The scale is doubtful: its dimensions say something else": "La escala es dudosa: sus cotas dicen otra cosa",
+    "The scale is likely: its dimensions do not tell. Check a known length": "La escala es probable: sus cotas no lo aclaran. Comprueba una longitud conocida",
+    "The scale is likely: there is no dimension to check it with": "La escala es probable: no hay ninguna cota con que comprobarla",
     "The selected object": "El objeto seleccionado",
     "The selection": "La selección",
     "The shaft “{name}” of “{level}” does not go on in “{to}”, and it is there again higher up.": "El ducto «{name}» de «{level}» no continúa en «{to}», y vuelve a aparecer más arriba.",
@@ -3510,6 +3531,64 @@
     "“{name}” hits “{other}” when it is opened: it opens only {share} % of its way.": "«{name}» choca con «{other}» al abrirse: solo se abre un {share} %.",
     "“{name}” opens over the steps of “{other}”: there is no landing to stand on.": "«{name}» se abre sobre los peldaños de «{other}»: no hay descansillo donde pararse.",
     "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.": "«{second}» tiene una cara en el mismo lugar que «{first}», en unos {area}, y no se ven iguales.",
-    "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}.": "«{storey}» no está alineado con el piso de abajo: el {now} % de sus muros quedan sobre muros, y sería el {best} % si estuviera {ways}."
+    "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}.": "«{storey}» no está alineado con el piso de abajo: el {now} % de sus muros quedan sobre muros, y sería el {best} % si estuviera {ways}.",
+    "Adding it to the drawing": "Agregándolo al dibujo",
+    "Automatic, as written under each view": "Automática, como está escrita bajo cada vista",
+    "Back to all sheets": "Volver a todas las hojas",
+    "Choose another file": "Elegir otro archivo",
+    "Close the report": "Cerrar el informe",
+    "Conversion options": "Opciones de conversión",
+    "Convert sheets": "Convertir hojas",
+    "Convert this sheet": "Convertir esta hoja",
+    "Converting {sheet} ({n} of {of})": "Convirtiendo {sheet} ({n} de {of})",
+    "Correct the scale with a known length": "Corregir la escala con una medida conocida",
+    "Drawing with pictures": "Dibujo con imágenes",
+    "Empty": "Vacía",
+    "Filter by number or title": "Filtrar por número o título",
+    "Fold the report away": "Plegar el informe",
+    "Has a problem": "Tiene un problema",
+    "How long is it really?": "¿Cuánto mide en realidad?",
+    "Import PDF: {name}": "Importar PDF: {name}",
+    "Import PDF…": "Importar PDF…",
+    "Leave out title block and notes": "Dejar fuera el cajetín y las notas",
+    "Like {imperial}, {metric} or 50": "Como {imperial}, {metric} o 50",
+    "Look at the sheets and mark the ones to turn into plans.": "Mira las hojas y marca las que se volverán planos.",
+    "Looking at the sheets": "Revisando las hojas",
+    "Mostly notes": "Sobre todo notas",
+    "No picture": "Sin imagen",
+    "No sheet matches the filter.": "Ninguna hoja coincide con el filtro.",
+    "None found": "No hay ninguna",
+    "Only the drawings": "Solo los dibujos",
+    "Opening the file": "Abriendo el archivo",
+    "Opening {name}…": "Abriendo {name}…",
+    "PDF import report": "Informe de la importación de PDF",
+    "PDF imported": "PDF importado",
+    "Page {page}": "Página {page}",
+    "Password": "Contraseña",
+    "Pick one end of a length you know": "Marca un extremo de una medida que conozcas",
+    "Pick the other end": "Marca el otro extremo",
+    "Reading sheet {n} of {count}": "Leyendo la hoja {n} de {count}",
+    "Reading…": "Leyendo…",
+    "Scale for all views": "Escala para todas las vistas",
+    "Scale unknown: it came in at its paper size": "Escala desconocida: entró al tamaño del papel",
+    "Scales written": "Escalas escritas",
+    "Sheet {name}, zoom {percent}%": "Hoja {name}, zoom {percent} %",
+    "Sheets of the file": "Hojas del archivo",
+    "Show the report": "Mostrar el informe",
+    "Show the whole sheet": "Ver la hoja completa",
+    "Show this sheet large": "Ver esta hoja en grande",
+    "Tables and legends too, so that the plan comes in clean.": "También tablas y leyendas, para que el plano entre limpio.",
+    "That password does not open it.": "Esa contraseña no lo abre.",
+    "The same for all views": "La misma para todas las vistas",
+    "The scale is corrected.": "La escala está corregida.",
+    "The scale is sure": "La escala es segura",
+    "This file is protected. Type its password.": "Este archivo está protegido. Escribe su contraseña.",
+    "p. {page}": "pág. {page}",
+    "page {page}": "página {page}",
+    "{marked} of {count} marked": "{marked} de {count} marcadas",
+    "{name}, page {page}, {kind}": "{name}, página {page}, {kind}",
+    "{width} × {height} in": "{width} × {height} pulg.",
+    "Mark all": "Marcar todas",
+    "Unmark all": "Desmarcar todas"
   }
 }

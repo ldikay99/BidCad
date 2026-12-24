@@ -374,6 +374,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "Open...": t("Open..."),
     "No recent files": t("No recent files"),
     "Open…": t("Open…"),
+    "Import PDF…": t("Import PDF…"),
     "Options...": t("Options..."),
     Orbit: t("Orbit"),
     Ordinate: t("Ordinate"),

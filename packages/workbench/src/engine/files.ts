@@ -2,6 +2,7 @@ import { type DeliverEvent, type DxfVersion, EngineCrashed, type JsonValue } fro
 import { NotAvailableYet } from "../host/index.ts";
 import type { RecentHandle } from "../recent/backend.ts";
 import { RecentFiles } from "../recent/RecentFiles.ts";
+import { isPdfName, openPdfImport } from "../workbench/pdf/open.ts";
 import { fileErrorCode, type OpenFailure, openFailureOf, printable } from "./fileErrors.ts";
 import type { EngineSession } from "./session.ts";
 import { activeDocument, addNotice, pushHistory } from "./store.ts";
@@ -39,7 +40,12 @@ const PICKER_TYPES = [{ description: "DXF", accept: { [DXF_MIME]: [".dxf"] } }];
 const OPEN_TYPES = [
   {
     description: "Drawings",
-    accept: { [DXF_MIME]: [".dxf"], "application/octet-stream": [".dwg"] },
+    // A PDF plan opens its sheets, to choose which become plans.
+    accept: {
+      [DXF_MIME]: [".dxf"],
+      "application/octet-stream": [".dwg"],
+      "application/pdf": [".pdf"],
+    },
   },
 ];
 
@@ -386,6 +392,11 @@ export class FileActions {
   }
 
   async openFile(file: File, handle?: FileHandle): Promise<void> {
+    // A PDF is not read into the engine: its own window shows the sheets.
+    if (isPdfName(file.name)) {
+      openPdfImport(this.#session, file);
+      return;
+    }
     // Said before the first byte: the engine may be busy, and a large file takes long to read.
     this.#store.setState({ waiting: { stage: "reading", done: 0, total: 0 } });
     try {
@@ -403,6 +414,10 @@ export class FileActions {
   }
 
   async openBytes(bytes: ArrayBuffer, name: string, handle?: FileHandle): Promise<void> {
+    if (isPdfName(name)) {
+      openPdfImport(this.#session, new File([bytes], name, { type: "application/pdf" }));
+      return;
+    }
     const kind = fileKind(name);
     if (kind === "dwg") {
       addNotice(this.#store, { code: "dwgNeedsServer", detail: name, tone: "info" });

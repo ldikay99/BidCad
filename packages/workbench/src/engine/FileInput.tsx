@@ -26,7 +26,7 @@ export function FileInput() {
       type="file"
       hidden
       multiple
-      accept=".dxf,.dwg"
+      accept=".dxf,.dwg,.pdf"
       tabIndex={-1}
       aria-label={t("Open drawing file")}
       data-testid="file-input"

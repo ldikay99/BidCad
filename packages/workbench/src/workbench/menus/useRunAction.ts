@@ -2,6 +2,7 @@ import { useEngineSession, useFileActions } from "../../engine/index.ts";
 import { type UiState, useUiStore } from "../../state/ui.ts";
 import { runCommandOrDialog, useDialogs } from "../dialogs/index.ts";
 import { useOnboardingOptional } from "../onboarding/OnboardingProvider.tsx";
+import { choosePdf } from "../pdf/open.ts";
 import { toggleOnlyDrawing } from "../shell/onlyDrawing.ts";
 import type { FileActionName } from "./layout.ts";
 import type { MenuRun, PanelsItem } from "./model.ts";
@@ -26,7 +27,8 @@ export function useRunAction(): (run: MenuRun) => void {
         runCommandOrDialog(session, dialogs, run.id, run.interactive);
         return;
       case "file":
-        runFile(run.action, files);
+        if (run.action === "import-pdf") choosePdf(session);
+        else runFile(run.action, files);
         return;
       case "dialog":
         dialogs.open({ kind: run.kind });
@@ -69,7 +71,10 @@ function switchPanel(state: UiState, item: Exclude<PanelsItem, "onlyDrawing">): 
   state.setRegion(item, !open);
 }
 
-function runFile(action: FileActionName, files: ReturnType<typeof useFileActions>): void {
+function runFile(
+  action: Exclude<FileActionName, "import-pdf">,
+  files: ReturnType<typeof useFileActions>,
+): void {
   switch (action) {
     case "new":
       void files.newDrawing();

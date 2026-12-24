@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useEngineSession } from "../../../engine/index.ts";
+import { choosePdf } from "../../pdf/open.ts";
 import { panelFor } from "../../three/panels.ts";
 import { useDialogs } from "../DialogsProvider.tsx";
 import { dialogFor } from "../model.ts";
@@ -36,6 +37,11 @@ export function useExportTypedCommands(): void {
   const dialogs = useDialogs();
   useEffect(() => {
     session.setTypedCommandHandler((id) => {
+      // PDF.IMPORT alone at `Command:`: the sheets are chosen in their window.
+      if (id === "pdf.import") {
+        choosePdf(session);
+        return true;
+      }
       // Pictures are made by the Render palette (the engine refuses them in the browser), 3D from Plan
       // shows what it found before it builds, and the storeys are worked on in their palette.
       const panel = panelFor(id);

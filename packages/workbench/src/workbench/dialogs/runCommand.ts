@@ -1,4 +1,5 @@
 import type { EngineSession } from "../../engine/index.ts";
+import { choosePdf } from "../pdf/open.ts";
 import { is3d, show3d } from "../three/actions.ts";
 import { panelFor } from "../three/panels.ts";
 import { showSplit, wantsSplit } from "../three/split.ts";
@@ -42,6 +43,11 @@ export function runCommandOrDialog(
   }
   if (id === "view3d.split") {
     void showSplit(session, { on: !wantsSplit(session.store.getState()) });
+    return;
+  }
+  // The sheets of a PDF are looked at and chosen in their own window; the command takes what was chosen.
+  if (id === "pdf.import") {
+    choosePdf(session);
     return;
   }
   const panel = panelFor(id);

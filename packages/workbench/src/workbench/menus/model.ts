@@ -110,6 +110,7 @@ const FILE_COMMAND: Readonly<Record<FileActionName, string>> = {
   open: "open",
   save: "qsave",
   "save-as": "saveas",
+  "import-pdf": "pdf.import",
 };
 
 /** Source text of the file actions (the registry's labels are for the dialog forms). */
@@ -120,6 +121,7 @@ export const FILE_LABEL: Readonly<Record<FileActionName, string>> = {
   open: "Open…",
   save: "Save",
   "save-as": "Save As…",
+  "import-pdf": "Import PDF…",
 };
 
 /** Source text of the items that open the workbench's own dialogs. */
@@ -138,6 +140,7 @@ export const FILE_ICON: Readonly<Record<FileActionName, IconName>> = {
   open: "open",
   save: "save",
   "save-as": "save-as",
+  "import-pdf": "insert",
 };
 
 export const FILE_SHORTCUT: Readonly<Partial<Record<FileActionName, string>>> = {

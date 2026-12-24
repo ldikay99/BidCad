@@ -84,6 +84,8 @@ describe("buildMenus", () => {
       "-",
       "Save",
       "Save As…",
+      "-",
+      "Import PDF…",
     ]);
   });
 
