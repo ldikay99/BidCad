@@ -186,14 +186,45 @@ fn every_little_thing_is_a_solid_of_its_own() {
     let m = mesh(&b).unwrap();
     for part in 5..17 {
         let one = m.only_part(part);
-        // Glass, shops and roof are faces of the walls; the others stand alone.
-        if ![6, 14].contains(&part) && !one.is_empty() {
+        // Glass, shops and roof are faces of the walls; the others stand alone. Letters have dark sides.
+        if ![5, 6, 8, 9, 14].contains(&part) && !one.is_empty() {
             assert!(one.check().is_closed() && one.volume() > 0.0, "part {part}: {}", one.volume());
         }
     }
+    let mut signs = m.clone();
+    signs.part.iter_mut().for_each(|p| *p = if [5, 8, 9, 18].contains(p) { 99 } else { *p });
+    let signs = signs.only_part(99);
+    assert!(signs.check().is_closed() && signs.volume() > 0.0);
     // An awning is a cloth of 5 cm that hangs 1.3 m before the shop.
     let cloth: f64 = [10, 11].iter().map(|p| m.only_part(*p).volume()).sum();
     assert!(cloth > 0.0);
+}
+
+#[test]
+fn shops_have_their_names_over_them() {
+    let b = |seed: u32| Building3d { ground: Ground3d::Shops, bay: 0.0, seed: seed.into(), ..bare(&BLOCK, 5) };
+    let names = |b: &Building3d| {
+        let m = mesh(b).unwrap();
+        // The faces of letters look away from the wall, or along it on the small signs across the pavement.
+        let one = m.only_part(18);
+        (one.tris.len(), one.bounds())
+    };
+    let all: Vec<_> = (1..7).map(|s| names(&b(s))).collect();
+    assert!(all.iter().all(|(n, _)| *n < 6_000));
+    assert!(all.iter().filter(|(n, _)| *n > 40).count() > 3, "most rows of shops have white letters");
+    for (lo, hi) in all.iter().filter_map(|(_, b)| *b) {
+        assert!(lo.z > 2.2 && hi.z < 4.6, "over the heads and under the storeys: {} to {}", lo.z, hi.z);
+        assert!(lo.x > -1.1 && hi.x < 25.1 && lo.y > -1.1 && hi.y < 16.1, "before the wall");
+    }
+    assert_eq!(names(&b(3)), names(&b(3)), "the same seed gives the same names");
+    assert_eq!(names(&Building3d { simple: true, ..b(3) }).0, 0);
+    // Names of one's own, a shop without a sign, letters no font has, and nothing at all.
+    for own in ["A | B | | \u{1F98A}", "|||||||||||||||||||||||||||||||||||", " ", "\u{0}|\n|x", "\u{200B}|\u{FEFF}|\u{E000}"] {
+        assert!(mesh(&Building3d { names: own.into(), ..b(3) }).is_ok(), "{own:?}");
+    }
+    let none = Building3d { names: "|".repeat(200), ..b(3) };
+    assert_eq!(mesh(&none).unwrap().only_part(18).tris.len(), 0);
+    assert_eq!(names(&Building3d { ground: Ground3d::Blind, ..b(3) }).0, 0);
 }
 
 #[test]

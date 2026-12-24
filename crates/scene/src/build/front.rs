@@ -2,6 +2,7 @@
 //! what stands on the roof. A building is one object of a dozen parts, however many windows it has.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::hash::BuildHasher as _;
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use bidcad_mesh::{Cell, Outline, TriMesh, extrude, relief};
 use super::body::{Body, Finish, Part, Uv, text};
 use super::hash::Fast;
 use super::shape::{Eval, outline};
-use super::{Res, path};
+use super::{Res, letters, path};
 
 /// Fronts end where the outline turns by more than this (cosine of 25 degrees).
 const CORNER: f64 = 0.906;
@@ -38,7 +39,8 @@ const ROOF: u16 = 14;
 const PLANT: u16 = 15;
 const TANKS: u16 = 16;
 const LIT_SHOPS: u16 = 17;
-const PARTS: [(&str, Finish); 18] = [
+const LETTERS: u16 = 18;
+const PARTS: [(&str, Finish); 19] = [
     ("wall", Finish::Object),
     ("glass", Finish::Named("window.dark")),
     ("lit", Finish::Named("window.lit")),
@@ -57,6 +59,12 @@ const PARTS: [(&str, Finish); 18] = [
     ("plant", Finish::Named("galvanized")),
     ("tanks", Finish::Named("wood.cedar")),
     ("lit.shops", Finish::Named("shop.lit")),
+    ("letters", Finish::Named("sign.white")),
+];
+/// What the shops are called: words that say what they sell and are nobody's name.
+const NAMES: [&str; 20] = [
+    "CAFE", "BAR", "PIZZA", "BOOKS", "SHOES", "MUSIC", "FLOWERS", "BAKERY", "SUSHI", "OPTICS", "GIFTS", "TOYS", "TEA", "NOODLES", "PHOTO", "BIKES",
+    "FASHION", "PHARMACY", "GAMES", "HATS",
 ];
 /// The colours of the shops of a building: two of these, by its seed.
 const SIGN: [&str; 4] = ["sign.red", "sign.blue", "sign.amber", "sign.green"];
@@ -383,6 +391,12 @@ struct Maker {
     panes: Vec<Panes>,
     /// Bars, blocks under cornices, signs, awnings: many small ones in one piece for each part.
     small: BTreeMap<u16, TriMesh>,
+    /// Words for signs that are made already.
+    words: BTreeMap<String, (TriMesh, f64)>,
+    /// Shops so far: they are named in turn.
+    shops: usize,
+    /// All of them where they hang, with the parts of the building.
+    letters: TriMesh,
     windows: usize,
 }
 
@@ -466,6 +480,25 @@ impl Maker {
 
     fn small(&mut self, part: u16) -> &mut TriMesh {
         self.small.entry(part).or_default()
+    }
+
+    /// A word whose middle is before the wall at `p`, read from the side `out`: letters `high` and `deep`,
+    /// smaller when they would be wider than `room`. Their faces are `part`, their sides dark.
+    fn word(&mut self, part: u16, name: &str, p: Vec3, out: Vec2, (high, deep, room): (f64, f64, f64)) {
+        let (word, wide) = match self.words.entry(name.to_string()) {
+            Entry::Occupied(e) => e.into_mut(),
+            // A name whose letters no font has leaves the board empty.
+            Entry::Vacant(e) => e.insert(letters::word(name, 0.02).unwrap_or_default()),
+        };
+        let size = high.min(room / wide.max(1e-6));
+        // It grows about its middle, and from its back.
+        let right = out.perp();
+        let at = |q: &Vec3| p + (right * -(q.x * size) + out * (q.y * deep)).to3((q.z - 0.5) * size);
+        let m = &mut self.letters;
+        let n = m.points.len() as u32;
+        m.points.extend(word.points.iter().map(at));
+        m.tris.extend(word.tris.iter().map(|t| t.map(|i| i + n)));
+        m.part.extend(word.part.iter().map(|face| if *face == 1 { part } else { FRAMES }));
     }
 
     /// An upright bar at `s` along a front, from `inwards` behind its face to `out` before it.
@@ -589,7 +622,15 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
         return Err("A storey is at least 1.5 m high and a bay 0.4 m wide.".into());
     }
     let blind: Vec<Vec2> = b.blind.iter().map(|p| *p * k).collect();
-    let mut make = Maker { body: Body { parts: parts(b), ..Body::default() }, panes: Vec::new(), small: BTreeMap::new(), windows: 0 };
+    let mut make = Maker {
+        body: Body { parts: parts(b), ..Body::default() },
+        panes: Vec::new(),
+        small: BTreeMap::new(),
+        words: BTreeMap::new(),
+        shops: 0,
+        letters: TriMesh::default(),
+        windows: 0,
+    };
     let all = outlines(b, k, tol)?;
     let mut z = 0.0;
     for (n, (t, here)) in b.tiers.iter().zip(&all).enumerate() {
@@ -609,7 +650,7 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
     if let Some(o) = all.last().and_then(|o| o.first()).filter(|_| b.plant) {
         plant(&mut make, b, o, z)?;
     }
-    let Maker { mut body, small, panes, .. } = make;
+    let Maker { mut body, small, letters, panes, .. } = make;
     if !panes.is_empty() {
         let uv = rooms(panes);
         for part in (GLASS..FRAMES).chain([SHOPS, LIT_SHOPS]) {
@@ -620,6 +661,9 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
     }
     for (part, m) in small {
         body.add(m, part);
+    }
+    if !letters.is_empty() {
+        body.solids.push(letters);
     }
     Ok(body)
 }
@@ -665,11 +709,43 @@ fn shops(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
             let (a, c) = (f.point(from + 0.1).0, f.point(to - 0.1).0);
             let along = (c - a).normalized();
             let out = -along.perp();
-            if r(0) < 0.85 {
+            let any = |what: u32, of: usize| ((r(what) * of as f64) as usize).min(of - 1);
+            // What the names of the building say, and one of ours after the last of them.
+            let clean = |n: &str| n.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(40).collect::<String>();
+            let own = b.names.split('|').nth(make.shops).filter(|_| !b.names.trim().is_empty()).map(clean);
+            make.shops += 1;
+            let sign = own.as_ref().map_or(r(0) < 0.85, |n| !n.is_empty());
+            let name = own.unwrap_or_else(|| NAMES.get(any(4, NAMES.len())).copied().unwrap_or("BAR").into());
+            let name = name.as_str();
+            let colour = SIGNS + u16::from(r(1) < 0.5);
+            if sign {
                 // Straight, and before the wall of a round front too.
-                let before = 0.17 + (f.point((from + to) / 2.0).0 - (a + c) / 2.0).dot(out).max(0.0);
-                let ring = [a + out * before, c + out * before, c - out * 0.05, a - out * 0.05];
-                block(make.small(SIGNS + u16::from(r(1) < 0.5)), ring, board + 0.08, board + high - 0.08);
+                let mid = (a + c) / 2.0;
+                let before = 0.12 + (f.point((from + to) / 2.0).0 - mid).dot(out).max(0.0);
+                let (tall, long) = (high - 0.16, a.dist(c));
+                let at = |near: f64| (mid + out * near).to3(board + high / 2.0);
+                match any(5, 5) {
+                    // A box of light with its name, as wide as the shop or only as the name needs it.
+                    k @ (0 | 1) => {
+                        let half = along * (if k == 0 { long } else { (tall * 0.75 * name.chars().count() as f64).clamp(tall, long) } / 2.0);
+                        let ring = [mid - half + out * (before + 0.16), mid + half + out * (before + 0.16), mid + half, mid - half];
+                        block(make.small(colour), ring, board + 0.08, board + high - 0.08);
+                        make.word(LETTERS, name, at(before + 0.16), out, (tall * 0.6, 0.03, half.len() * 1.8));
+                    }
+                    // Letters of light that stand before the dark board.
+                    4 => make.word(LETTERS, name, at(before), out, (tall * 0.8, 0.09, long * 0.9)),
+                    _ => make.word(colour, name, at(before), out, (tall * 0.95, 0.09, long * 0.9)),
+                }
+            }
+            if sign && r(6) < 0.3 {
+                // A small box across the pavement, on the pier at the side of the shop, read from both ways.
+                let (p, side) = (a - along * 0.38, along * 0.07);
+                let (near, far, z) = (0.0, 0.85, z + (top - 0.75).max(2.3));
+                block(make.small(colour), [p - side + out * near, p - side + out * far, p + side + out * far, p + side + out * near], z, z + 0.8);
+                let first: String = name.chars().take(1).collect();
+                for dir in [along, -along] {
+                    make.word(LETTERS, &first, (p + out * near.midpoint(far) + dir * 0.07).to3(z + 0.4), dir, (0.5, 0.02, 0.6));
+                }
             }
             if r(2) < b.awnings {
                 awning(make.small(AWNINGS + u16::from(r(3) < 0.5)), a - along * 0.15, c + along * 0.15, board - 0.04);

@@ -205,6 +205,7 @@ impl Hash {
                         self.vertices(o);
                     }
                 }
+                self.text(&b.names);
                 b.blind.iter().for_each(|p| [p.x, p.y].iter().for_each(|v| self.f(*v)));
             }
             Shape3d::Text { text, font, bold, italic, height, depth, spacing, align, radius } => {

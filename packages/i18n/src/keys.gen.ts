@@ -3164,6 +3164,7 @@ export const MESSAGE_KEYS = [
   "White model",
   "White paint",
   "White plastic",
+  "White sign",
   "White stucco",
   "White tiles",
   "Whiteness (0 to 1)",

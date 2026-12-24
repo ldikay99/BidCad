@@ -436,6 +436,9 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
                     return fail(at, format!("The share of {what} goes from 0 to 1."));
                 }
             }
+            if b.names.chars().take(MAX_TEXT3D * 4 + 1).count() > MAX_TEXT3D * 4 {
+                return fail("names", format!("The names of the shops have at most {} characters together.", MAX_TEXT3D * 4));
+            }
             number("seed", "seed", b.seed)?;
             if b.tiers.is_empty() || b.tiers.len() > MAX_TIERS {
                 return fail("tiers", format!("A building has from 1 to {MAX_TIERS} tiers."));

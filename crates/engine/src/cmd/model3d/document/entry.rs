@@ -415,6 +415,9 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
             put("plant", json!(b.plant));
             put("lit", json!(b.lit));
             put("awnings", json!(b.awnings));
+            if !b.names.is_empty() {
+                put("names", json!(b.names));
+            }
             put("seed", json!(b.seed));
             if b.simple {
                 put("simple", json!(true));

@@ -271,7 +271,11 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
   stands back from the tier below, or an `outline` of its own. An inset never makes an outline that
   crosses itself: what becomes too narrow closes, and a tier can split in two.
 - `ground` is `shops`, `same` (as the storeys over it) or `blind`. `awnings` is the share of the shops
-  with an awning. The boards and the awnings of a building have two colours each, by its `seed`.
+  with an awning. Over the shops hang signs with words that say what they sell: letters of light before
+  a dark board, or boxes of light with white letters, and here and there a small one across the pavement.
+  `"names": "MOSS AND LAMP | PHARMACY | | BOOKS"` names the shops from the first side of the outline on; nothing
+  between two bars is a shop without a sign, and those after the last get words of the program.
+  The signs and the awnings of a building have two colours each, by its `seed`.
 - `bands` is `tiers` (a cornice at the top of every tier and a band over the shops), `floors` (one at
   every floor too) or `none`, as a curtain wall has it when nothing is said.
 - `bay` is the distance from window to window; every front fits a whole number of them. `floorHeight`,
@@ -292,8 +296,8 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
 - `simple` draws it with a fraction of the triangles, for what is far away.
 
 Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
-`lit.cool`, `lit.dim`, `frames`, `shops`, `fascia`, `signs`, `signs.2`, `awnings`, `awnings.2`, `bands`,
-`parapet`, `roof`, `plant`, `tanks` and `lit.shops` (shops with light); `material` is that of the walls, the bands and the parapet. A
+`lit.cool`, `lit.dim`, `frames`, `shops`, `fascia`, `signs`, `signs.2`, `letters` (the white ones),
+`awnings`, `awnings.2`, `bands`, `parapet`, `roof`, `plant`, `tanks` and `lit.shops` (shops with light); `material` is that of the walls, the bands and the parapet. A
 building has at most 400 storeys and 60,000 windows. For a building one goes into, use `walls` and
 `rooms`. In the program it is made with `building` (3D > Building > Building) from any closed outline of
 the plan.

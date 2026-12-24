@@ -541,6 +541,10 @@ pub struct Building3d {
     pub bay: f64,
     /// Share of the shops with an awning, 0 to 1.
     pub awnings: f64,
+    /// Names of the shops from the first side of the outline on, with `|` between them; nothing between two
+    /// is a shop without a sign. The shops after the last one get words of the program.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub names: String,
     pub window_width: f64,
     pub window_height: f64,
     pub sill: f64,
@@ -570,6 +574,7 @@ impl Default for Building3d {
             ground: Ground3d::Shops,
             bay: 0.0,
             awnings: 0.35,
+            names: String::new(),
             window_width: 0.0,
             window_height: 0.0,
             sill: 0.0,

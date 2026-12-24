@@ -193,6 +193,7 @@ static LIBRARY: &[Row] = &[
     Row { emission: [0.06, 0.25, 0.85], emission_strength: 0.35, ..base("sign.blue", [0.07, 0.2, 0.62], 0.3) },
     Row { emission: [1.0, 0.55, 0.06], emission_strength: 0.22, ..base("sign.amber", [0.88, 0.5, 0.08], 0.3) },
     Row { emission: [0.05, 0.6, 0.25], emission_strength: 0.25, ..base("sign.green", [0.06, 0.42, 0.2], 0.3) },
+    Row { emission: [1.0, 0.96, 0.9], emission_strength: 0.3, ..base("sign.white", [0.86, 0.85, 0.82], 0.3) },
     Row { emission: [1.0, 0.04, 0.015], emission_strength: 2.0, ..base("lamp.red", [0.45, 0.02, 0.015], 0.3) },
     // Weaker than a signal, which is seen in full sun: at night a stronger red burns white.
     Row { emission: [1.0, 0.02, 0.008], emission_strength: 0.07, ..base("lamp.rear", [0.45, 0.015, 0.012], 0.3) },

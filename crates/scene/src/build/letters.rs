@@ -6,7 +6,7 @@
 use bidcad_doc::{MAX_TEXT3D, Shape3d, TEXT3D_FONT, TextAlign3d};
 use bidcad_fonts::{TextFont, font_resolution, shape_line, text_width, ttf};
 use bidcad_geom::{Mat4, PolyVertex, TAU, Vec2};
-use bidcad_mesh::Outline;
+use bidcad_mesh::{Outline, TriMesh};
 
 use super::body::{Body, Finish, Part, text as said};
 use super::shape::Eval;
@@ -219,6 +219,29 @@ pub(super) fn evaluate(shape: &Shape3d, e: &Eval) -> Res<Body> {
     }
     body.notes.extend(d.note);
     Ok(body)
+}
+
+/// A short word for a sign: letters 1 high and 1 deep around x = 0, as [`evaluate`] lays them out, whose
+/// faces are part 1 and all else part 0; and how wide it is. For letters of a building, of which there are
+/// many and that are seen from the street, `tol` is coarse.
+pub(super) fn word(text: &str, tol: f64) -> Res<(TriMesh, f64)> {
+    let font = TextFont::styled(TEXT3D_FONT, true, false);
+    let d = Definition { text, font, note: None, height: 1.0, depth: 1.0, spacing: 1.06, align: TextAlign3d::Center, radius: 0.0 };
+    let mut out = TriMesh::default();
+    let mut wide = 0.0f64;
+    for l in &letters(&d, tol)? {
+        wide = wide.max(l.lo.x.abs().max(l.hi.x.abs()) * 2.0);
+        for o in Outline::regions(&l.loops).map_err(said)? {
+            let mut solid = bidcad_mesh::extrude(&o, 1.0, 0.0).map_err(said)?;
+            let n = out.points.len() as u32;
+            let face = |t: &[u32; 3]| t.iter().all(|i| solid.points.get(*i as usize).is_some_and(|p| p.z > 0.5));
+            out.part.extend(solid.tris.iter().map(|t| u16::from(face(t))));
+            out.tris.extend(solid.tris.iter().map(|t| t.map(|i| i + n)));
+            solid.transform(&stand(&d, l)).map_err(said)?;
+            out.points.append(&mut solid.points);
+        }
+    }
+    Ok((out, wide))
 }
 
 /// The band a text covers in the plan and the lowest and highest point of its letters, with a unit

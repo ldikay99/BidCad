@@ -392,6 +392,11 @@ pub static BUILDINGS: Kind = Kind {
         f("ground", F::Choice(super::super::fronts::GROUNDS), "Shops, the same as over it, or no openings"),
         f("awnings", F::Num, "Share of its shops with an awning, 0 to 1; 0.35 when left out"),
         f(
+            "names",
+            F::Text,
+            "Names over its shops from the first side of the outline on, with | between them: \"MOSS AND LAMP | PHARMACY\"; nothing between two: no sign; left out, and after the last: words such as BOOKS",
+        ),
+        f(
             "bay",
             F::Len,
             "From window to window, or from bar to bar; left out: 1.6 m for curtain, about 3 m for the others. It is fitted to every front",

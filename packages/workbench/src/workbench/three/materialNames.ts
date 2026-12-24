@@ -112,6 +112,7 @@ export function materialNames(t: ReturnType<typeof useI18n>["t"]): Readonly<Reco
     "sign.blue": t("Blue sign"),
     "sign.amber": t("Amber sign"),
     "sign.green": t("Green sign"),
+    "sign.white": t("White sign"),
     "lamp.amber": t("Amber light"),
     "lamp.green": t("Green light"),
     "pipe.cold": t("Cold water pipe"),
