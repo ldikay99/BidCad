@@ -36,7 +36,9 @@ test("open a double door with its slider, a button, a double click, and undo", a
   await expect(first).toHaveAttribute("aria-valuetext", "0%");
   await part.getByRole("button", { name: "Open all" }).click();
   await expect(second).toHaveAttribute("aria-valuetext", "100%");
-  await typeCommand(page, "undo");
+  await typeCommand(page, "u");
+  // Undo leaves nothing selected.
+  await typeCommand(page, "selectall");
   await expect(second).toHaveAttribute("aria-valuetext", "0%");
 
   // In the 3D view the pointer says what a double click does, and it does it.
