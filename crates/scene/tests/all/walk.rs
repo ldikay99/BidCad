@@ -253,6 +253,51 @@ fn stairs_go_up_and_down_and_nobody_falls() {
     }
 }
 
+/// Every centimetre along a line: the place somebody at `from` would stand, which is where the way ends.
+fn along(f: &Floors, from: Vec3, a: Vec3, dir: Vec2, metres: f64) -> Vec<(Vec3, Vec3)> {
+    (0..=(metres * 100.0).round() as i32)
+        .map(|i| {
+            let at = a + (dir * (f64::from(i) * 0.01)).to3(0.0);
+            let place = f.near(at, 0.55, Some(from)).unwrap_or_else(|| panic!("no place at {at:?}"));
+            let end = f.way(from, place).and_then(|w| w.last().copied()).unwrap_or_else(|| panic!("no way to {place:?}"));
+            assert!((end - place).len() < 1e-9, "pointed at {at:?}, shown {place:?}, gone to {end:?}");
+            (at, place)
+        })
+        .collect()
+}
+
+#[test]
+fn a_place_is_exactly_where_it_is_asked_for_and_the_way_ends_there() {
+    let mut d = rooms(vec![opening(OpeningKind::Hole, 1.5, 0.9)]);
+    table(&mut d, 1.5, 2.5);
+    let (f, ..) = survey(&d);
+    let from = v(1.0, 1.0);
+    // Over the edges of several columns, slanting, and close to the feet: never on a grid.
+    for (a, dir) in [(v(1.7, 1.2), Vec2::new(1.0, 0.0)), (v(1.0, 1.0), Vec2::new(0.8, 0.6)), (v(5.0, 1.0), Vec2::new(0.0, 1.0))] {
+        for (at, place) in along(&f, from, a, dir, 0.6) {
+            assert!((place - at).len() < 1e-6, "asked for {at:?}, got {place:?}");
+        }
+    }
+    // Towards a wall it stays away from it, as far as somebody stands from one.
+    let wall = along(&f, from, v(2.0, 1.0), Vec2::new(0.0, -1.0), 0.92);
+    assert!(wall.iter().all(|(at, p)| (p.xy() - at.xy()).len() < 0.45 && p.y > 0.3 && f.room(*p) > 0.3), "{wall:?}");
+    assert!(wall.iter().any(|(at, p)| (*p - *at).len() > 0.1) && wall.iter().any(|(at, p)| (*p - *at).len() < 1e-6));
+}
+
+#[test]
+fn a_place_on_a_stair_is_on_its_tread() {
+    let mut d = metres();
+    d.scene3d.ground = false;
+    slab(&mut d, &[(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)], vec![], 0.0);
+    let stair = Shape3d::Stair { kind: StairKind::Straight, width: 1.6, run: 4.0, height: 2.8, steps: 16, railing: false };
+    put(&mut d, Model3d { placement: at(3.0, 1.0, 0.0), ..Model3d::new("Stair", Category3d::Stair, stair) });
+    let (f, ..) = survey(&d);
+    // The middle of the seventh tread of 0.25 m, 7/16 of the height up.
+    let tread = Vec3::new(3.8, 2.625, 2.8 * 7.0 / 16.0);
+    let found = along(&f, v(3.8, 0.5), tread - Vec3::new(0.15, 0.0, 0.0), Vec2::new(1.0, 0.0), 0.3);
+    assert!(found.iter().all(|(at, p)| (p.xy() - at.xy()).len() < 1e-6 && (p.z - at.z).abs() < 0.02), "{found:?}");
+}
+
 #[test]
 fn values_nobody_expects_do_nothing() {
     let (f, ..) = survey(&rooms(vec![]));

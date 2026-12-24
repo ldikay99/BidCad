@@ -173,13 +173,14 @@ impl Floors {
         self.nav.slide(from, step)
     }
 
-    /// The nearest good place to stand, where somebody at `from` can walk to if it is given.
+    /// `at` itself when it is a good place to stand, or the nearest one; where somebody at `from` can
+    /// walk to if it is given. [`Self::way`] leads exactly there.
     pub fn near(&self, at: Vec3, reach: f64, from: Option<Vec3>) -> Option<Vec3> {
         let part = match from {
             Some(f) => Some(self.nav.part(self.foot(f)?)),
             None => None,
         };
-        self.nav.point(self.nav.close_to(at, reach, STEP, part)?)
+        self.stop(at, reach, part).map(|s| s.1)
     }
 
     /// The nearest good place to stand of the floor at that height: the top of a wall or of a ceiling a
@@ -188,18 +189,28 @@ impl Floors {
         self.nav.point(self.nav.close_to(at, reach, 0.2, None)?)
     }
 
+    fn stop(&self, at: Vec3, reach: f64, part: Option<u32>) -> Option<(u32, Vec3)> {
+        self.nav.exact(at, STEP, part).or_else(|| {
+            let i = self.nav.close_to(at, reach, STEP, part)?;
+            Some((i, self.nav.point(i)?))
+        })
+    }
+
     fn foot(&self, at: Vec3) -> Option<u32> {
         self.nav.under(at, 0.3, 0.3).filter(|i| self.nav.part(*i) != 0).or_else(|| self.nav.close_to(at, 0.6, STEP, None))
     }
 
     /// The way from one place to another, a point every tenth of a metre.
     pub fn way(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        let (a, b) = (self.foot(from)?, self.nav.close_to(to, 0.3, STEP, None)?);
-        if self.nav.part(a) != self.nav.part(b) {
-            return None;
+        let a = self.foot(from)?;
+        let (b, end) = self.stop(to, 0.3, Some(self.nav.part(a)))?;
+        let column = self.nav.point(b)?;
+        let mut way = self.nav.find(a, |_, p| p == column, |p| (p - column).xy().len())?;
+        // The last step is to the place itself and not to the middle of its column.
+        if way.len() > 1 {
+            way.pop();
         }
-        let end = self.nav.point(b)?;
-        let way = self.nav.find(a, |_, p| p == end, |p| (p - end).xy().len())?;
+        way.push(end);
         Some(self.from(from, &way))
     }
 

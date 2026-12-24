@@ -101,6 +101,73 @@ fn walk3d_a_click_goes_through_the_door_which_opens_and_closes() {
     assert_eq!(f.view3d.view.scene().nodes.len(), nodes - 1);
 }
 
+/// Point at a pixel; the middle of the ring there.
+fn ring(f: &mut Facade, at: [f64; 2]) -> Vec3 {
+    pointer(f, p::PointerKind::Move, at, -1);
+    let around: Vec<Vec3> = f.view3d.view.over().lines.iter().take(28).map(|l| l[0]).collect();
+    assert_eq!(around.len(), 28, "a ring at {at:?}");
+    around.iter().fold(Vec3::ZERO, |a, b| a + *b) * (1.0 / 28.0)
+}
+
+/// Click there; where the feet end.
+fn went(f: &mut Facade, at: [f64; 2]) -> Vec3 {
+    click(f, at);
+    assert!(f.view3d.on_a_trip(), "a click at {at:?} walks");
+    let e = *frames(f, 6.0).last().unwrap();
+    assert!(!f.view3d.on_a_trip());
+    Vec3::new(e.x, e.y, e.z - 1.6)
+}
+
+#[test]
+fn walk3d_the_ring_follows_every_move_and_a_click_goes_exactly_there() {
+    let mut f = standing([2.0, 2.5], EAST);
+    // Two centimetres at a time over the edges of several columns: every move is a new picture.
+    let mut last = Vec3::ZERO;
+    for i in 0..30 {
+        let floor = [4.5 + f64::from(i) * 0.003, 2.2 + f64::from(i) * 0.02];
+        let at = px(&f, floor[0], floor[1], 0.0);
+        let r = ring(&mut f, at);
+        assert!((r.xy() - bidcad_engine::geom::Vec2::new(floor[0], floor[1])).len() < 1e-3, "{i}: pointed at {floor:?}, ring {r:?}");
+        assert!((r - last).len() > 0.01, "{i}: the ring stays behind at {r:?}");
+        last = r;
+    }
+    // On a column's edge, in its middle, close to a wall, and at the wall itself: the click goes to the ring.
+    for floor in [[4.5, 2.5, 0.0], [4.537, 2.263, 0.0], [5.0, 0.2, 0.0], [6.0, 0.1, 1.0], [7.9, 4.0, 1.2]] {
+        place(&mut f, [2.0, 2.5], EAST);
+        frames(&mut f, 0.1);
+        let at = px(&f, floor[0], floor[1], floor[2]);
+        let r = ring(&mut f, at);
+        assert!((0.3..4.7).contains(&r.y) && (0.3..7.7).contains(&r.x), "inside the room: {r:?}");
+        let e = went(&mut f, at);
+        assert!((e.xy() - r.xy()).len() < 1e-3 && e.z.abs() < 0.02, "pointed at {floor:?}, ring {r:?}, gone to {e:?}");
+    }
+}
+
+#[test]
+fn walk3d_the_ring_on_a_stair_leads_to_its_other_end() {
+    let (mut f, _) = house();
+    // Five steps towards +X in the middle of the room, up to a landing.
+    exec(&mut f, "stair", json!({"at": [3.5, 3.0], "rotation": -90.0, "width": 1.2, "run": 1.5, "height": 0.8, "steps": 5, "railing": false}));
+    exec(&mut f, "box", json!({"at": [5.0, 1.5], "to": [7.5, 3.3], "height": 0.8}));
+    f.frame(1700.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    place(&mut f, [1.0, 2.4], EAST);
+    f.frame(2000.0);
+    let mut last = Vec3::ZERO;
+    for i in 0..10 {
+        // The third tread, a centimetre further each time.
+        let at = px(&f, 4.25, 2.2 + f64::from(i) * 0.01, 0.48);
+        let hit = f.view3d.view.pick(at).unwrap();
+        let r = ring(&mut f, at);
+        assert!((r - hit.point).len() < 0.02 && (r - last).len() > 0.005, "{i}: {r:?} {hit:?}");
+        assert!(f.view3d.view.over().lines.len() > 28, "with an arrow");
+        last = r;
+    }
+    let at = px(&f, 4.25, 2.3, 0.48);
+    let e = went(&mut f, at);
+    assert!((e.z - 0.8).abs() < 0.02 && e.x > 4.9, "up the stair: {e:?}");
+}
+
 #[test]
 fn walk3d_keys_stop_at_walls_and_end_a_way() {
     let mut f = standing([6.0, 1.0], EAST);

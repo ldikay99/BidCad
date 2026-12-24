@@ -146,6 +146,14 @@ impl Nav {
         tries.into_iter().find_map(ends).unwrap_or(p)
     }
 
+    /// Exactly `at` when one can stand there comfortably: the column it is in, and the point on its floor,
+    /// not more than `high` up or down and in the part `part` when one is given.
+    pub fn exact(&self, at: Vec3, high: f64, part: Option<u32>) -> Option<(u32, Vec3)> {
+        let i = self.stand(at, high).filter(|i| part.is_none_or(|k| k == self.part(*i)))?;
+        let p = at.xy().to3(f64::from(self.place(i)?.z));
+        (self.room(p.xy(), p.z).0 >= COMFORT).then_some((i, p))
+    }
+
     /// The nearest place to stand comfortably, not farther from `at` than `reach` in the plan and
     /// `high` up or down, and in the part `part` when one is given.
     pub fn close_to(&self, at: Vec3, reach: f64, high: f64, part: Option<u32>) -> Option<u32> {
