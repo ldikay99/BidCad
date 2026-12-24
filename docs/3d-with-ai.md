@@ -34,6 +34,23 @@ For surfaces that look lived in, name a look of the library (`asphalt.puddles`, 
 not know. Every kind and field is under [Living materials](3d-model-document.md#living-materials).
 `model_render` takes `time` in seconds for water, rain and signs that move.
 
+### For another program of the same computer
+
+`scripts/control.py serve` keeps one `bidcad-cli mcp` running and offers its tools over HTTP at
+`http://127.0.0.1:47320/mcp`, so that the drawing stays open between calls. It answers this computer only,
+wants the key of `~/.config/bidcad/control.key` as `Authorization: Bearer …`, and refuses web pages. The key
+is made at the first start; who has it can open and save files as the user does.
+
+```sh
+python3 -I scripts/control.py status
+python3 -I scripts/control.py tools model_render
+python3 -I scripts/control.py call execute '{"command": "circle", "params": {"center": [0, 0], "radius": 5}}'
+```
+
+All its clients work on the same drawing, one request after the other. It is not the drawing of the browser:
+save it to a file and open that file there. When the program ends, the service starts it again with an empty
+drawing.
+
 ### A building of several floors
 
 `model_storeys` → answer its questions → `model_from_plan` → `model_check` → `correct` → `model_render`.
