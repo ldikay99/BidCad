@@ -206,6 +206,7 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
   - [~] b. The viewer: all the sheets in a horizontal strip, look closely, choose, options, progress, report of what is doubtful — frontend-engineer (sonnet), after the contract of a
   - [~] c. Walls, doors, windows, rooms and furniture recognised on the imported plan, doubtful ones shown for correction by hand or by an AI; then 3D — cad-geometry-engineer (opus)
   - [ ] d. Scanned sheets (a picture without lines): straighten, lines and texts from the picture — later
+- [~] P11.47 Another program of the same computer drives BidCad (owner request 2026-12-23): the MCP tools at an address of this computer only, with a key; one shared drawing apart from the one in the window — orchestrator · `scripts/control.py`, how in `docs/3d-with-ai.md` · works since 2026-12-24, full gate not run yet
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)

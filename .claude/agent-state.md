@@ -6,7 +6,7 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-12-23 19:28 -05 · PAUSED by the owner to switch the machine off; go on only when the owner says so. main = origin/main. The owner's BidCad runs engine 18. The full gate has not run on any commit of Phase 11.
+Last update: 2026-12-24 05:49 -05 · RUNNING again on the owner's word (05:47): all eleven agents of the table below answered and go on, common note `~/.cache/bidcad/work/RESUMED.md`. Join worktree on branch join13. The owner's BidCad (engine 18): `systemctl --user start bidcad`. The full gate has not run on any commit of Phase 11.
 
 GO ON FROM HERE:
 1. `git status && git log --oneline -3`, then `TAREAS.md` Phase 11.
