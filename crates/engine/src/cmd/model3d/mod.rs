@@ -26,6 +26,7 @@ mod materials;
 pub(super) mod measure;
 mod openings;
 mod opens;
+mod pictures;
 mod place;
 pub(crate) mod plan;
 pub(crate) mod profiles;
@@ -70,6 +71,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(lights::specs());
     v.extend(materials::specs());
     v.extend(material_layers::specs());
+    v.extend(pictures::specs());
     v.extend(scene::specs());
     v.extend(edit::specs());
     v.extend(from_plan::specs());

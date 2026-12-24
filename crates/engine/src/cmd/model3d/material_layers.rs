@@ -1,15 +1,35 @@
 //! The layers of materials: add, change, move and remove them, and make them from words.
 
-use bidcad_doc::{Blend3d, LAYER_KINDS, Layer3d, LayerKind3d, LayerSpace3d, MAX_LAYERS, MaskBy3d, Material3d};
+use bidcad_doc::{Blend3d, Drawing, LAYER_KINDS, Layer3d, LayerKind3d, LayerSpace3d, MAX_LAYERS, MaskBy3d, Material3d};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide};
 use super::materials::{self, over, srgb};
-use super::{describe, text_param};
+use super::{describe, pictures, text_param};
 use crate::cmd::{CommandSpec, bad, refused};
 use crate::{Result, Session};
 
-const FIELDS: &[&str] = &["kind", "on", "amount", "scale", "seed", "color", "roughness", "metallic", "height", "mask", "blend", "space", "speed"];
+const FIELDS: &[&str] = &[
+    "kind",
+    "on",
+    "amount",
+    "scale",
+    "seed",
+    "color",
+    "roughness",
+    "metallic",
+    "height",
+    "mask",
+    "blend",
+    "space",
+    "speed",
+    "picture",
+    "size",
+    "at",
+    "turn",
+    "repeat",
+    "glow",
+];
 
 /// No number of a layer is larger, metres or not.
 const MOST: f64 = 1e6;
@@ -55,7 +75,29 @@ fn layer(cmd: &str, path: &str, old: Option<&Layer3d>, p: &Value) -> Result<Laye
             let t = x.as_str().and_then(|t| all.iter().find(|n| n.eq_ignore_ascii_case(t.trim())));
             t.map(|t| json!(t)).ok_or_else(|| bad(cmd, format!("`{path}.{k}` must be one of: {}", all.join(", "))))
         };
+        let picture = matches!(k.as_str(), "picture" | "size" | "at" | "turn" | "repeat" | "glow");
+        if picture && kind != LayerKind3d::Picture {
+            return Err(bad(cmd, format!("`{path}.{k}` is only for layers of the kind picture")));
+        }
+        // One number is how wide it is: as high as the picture asks for.
+        if k == "size" && x.is_number() {
+            o.remove("size");
+            o.insert("scale".into(), x.clone());
+            continue;
+        }
         let x = match k.as_str() {
+            "picture" => json!(
+                x.as_str()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .ok_or_else(|| bad(cmd, format!("`{path}.picture` must be the name of a picture (picture.list shows them)")))?
+            ),
+            "size" | "at" if !x.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|v| v.as_f64().is_some_and(|n| n.abs() <= MOST))) => {
+                return Err(bad(
+                    cmd,
+                    format!("`{path}.{k}` must be {} in metres", if k == "at" { "[x, y]" } else { "a width, or [width, height]," }),
+                ));
+            }
             "color" => json!(srgb(cmd, &format!("{path}.color"), x)?),
             "blend" => one_of(&BLENDS.map(|b| b.0))?,
             "space" => one_of(&SPACES.map(|b| b.0))?,
@@ -66,7 +108,7 @@ fn layer(cmd: &str, path: &str, old: Option<&Layer3d>, p: &Value) -> Result<Laye
         o.insert(k.clone(), x);
         if serde_json::from_value::<Layer3d>(Value::Object(o.clone())).is_err() {
             let what = match k.as_str() {
-                "on" => "true or false",
+                "on" | "repeat" => "true or false",
                 "seed" => "a whole number from 0 to 65535",
                 _ => "a number",
             };
@@ -110,10 +152,10 @@ pub fn list(cmd: &str, v: &Value) -> Result<Vec<Layer3d>> {
 }
 
 /// Change the material called by `p.name`; one of the library becomes the drawing's own.
-fn change(s: &mut Session, cmd: &str, p: &Value, f: impl FnOnce(&mut Vec<Layer3d>) -> Result<usize>) -> Result<Value> {
+fn change(s: &mut Session, cmd: &str, p: &Value, f: impl FnOnce(&Drawing, &mut Vec<Layer3d>) -> Result<usize>) -> Result<Value> {
     let name = text_param(cmd, p, "name")?;
     let mut m = materials::known(s, cmd, name)?;
-    let at = f(&mut m.layers)?;
+    let at = f(s.doc()?, &mut m.layers)?;
     // Everything is checked as when the material is written whole.
     let m = over(cmd, &m, &json!({}))?;
     let r = json!({ "material": &m, "layer": at });
@@ -141,10 +183,12 @@ fn which(cmd: &str, p: &Value, all: &[Layer3d]) -> Result<usize> {
     })
 }
 
-/// The fields of the layer itself.
+/// The fields of the layer itself. `at` is the corner of a picture when it is a point, and a place in
+/// the list when it is a number.
 fn own(p: &Value) -> Value {
     let mut o = p.as_object().cloned().unwrap_or_default();
-    o.retain(|k, _| !matches!(k.as_str(), "name" | "at" | "layer" | "to"));
+    let changes = o.contains_key("layer");
+    o.retain(|k, v| !matches!(k.as_str(), "name" | "layer" | "to") && (k != "at" || changes || v.is_array()));
     Value::Object(o)
 }
 
@@ -158,11 +202,12 @@ fn place(cmd: &str, p: &Value, key: &str, most: usize) -> Result<Option<usize>> 
 fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "material.layer.add";
     let l = layer(cmd, "layer", None, &own(p))?;
-    change(s, cmd, p, |all| {
+    pictures::known(s.doc()?, cmd, std::slice::from_ref(&l))?;
+    change(s, cmd, p, |_, all| {
         if all.len() >= MAX_LAYERS {
             return Err(refused(cmd, format!("A material can have at most {MAX_LAYERS} layers: remove or change one.")));
         }
-        let at = place(cmd, p, "at", all.len())?.unwrap_or(all.len());
+        let at = if p.get("at").is_some_and(Value::is_array) { None } else { place(cmd, p, "at", all.len())? }.unwrap_or(all.len());
         all.insert(at, l);
         Ok(at)
     })
@@ -170,10 +215,11 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "material.layer.set";
-    change(s, cmd, p, |all| {
+    change(s, cmd, p, |d, all| {
         let i = which(cmd, p, all)?;
         if let Some(slot) = all.get_mut(i) {
             *slot = layer(cmd, "layer", Some(slot), &own(p))?;
+            pictures::known(d, cmd, std::slice::from_ref(slot))?;
         }
         Ok(i)
     })
@@ -181,7 +227,7 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "material.layer.move";
-    change(s, cmd, p, |all| {
+    change(s, cmd, p, |_, all| {
         let i = which(cmd, p, all)?;
         let to = place(cmd, p, "to", all.len().saturating_sub(1))?.ok_or_else(|| bad(cmd, "`to` is required: the new place, 0 for the lowest"))?;
         let l = all.remove(i);
@@ -192,7 +238,7 @@ fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_remove(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "material.layer.remove";
-    change(s, cmd, p, |all| {
+    change(s, cmd, p, |_, all| {
         let i = which(cmd, p, all)?;
         all.remove(i);
         Ok(i)
@@ -254,7 +300,8 @@ pub fn kinds() -> Value {
         "masks": masks.collect::<Vec<_>>(),
         "blends": BLENDS.map(|b| b.0),
         "ranges": {
-            "amount": [0, 1], "scale": [0.0001, 1000], "seed": [0, 65535], "roughness": [0, 1], "metallic": [0, 1], "height": [-1, 1], "speed": [-20, 20]
+            "amount": [0, 1], "scale": [0.0001, 1000], "seed": [0, 65535], "roughness": [0, 1], "metallic": [0, 1], "height": [-1, 1], "speed": [-20, 20],
+            "size": [0.001, 10000], "at": [-100000, 100000], "turn": [-360, 360], "glow": [0, 10000]
         },
     })
 }
@@ -287,7 +334,7 @@ const DESCRIBE: Guide = guide(
 
 macro_rules! layer_fields {
     () => {
-        "amount? (0 to 1), scale? (metres), seed?, color?, roughness?, metallic?, height? (metres), mask? ({by: none|height|slope|edge|noise|ground, from, to}), blend? (mix|multiply|screen|add), space? (object|world), speed?, on? (true|false)"
+        "amount? (0 to 1), scale? (metres), seed?, color?, roughness?, metallic?, height? (metres), mask? ({by: none|height|slope|edge|noise|ground, from, to}), blend? (mix|multiply|screen|add), space? (object|world), speed?, on? (true|false); of a picture: picture (its name), size? ([width, height] or the width, metres; it fills the surface when left out), at? ([x, y] of its lower left corner), turn? (degrees), repeat? (true|false), glow? (it shines: 3 for a screen)"
     };
 }
 
@@ -296,9 +343,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("material.layer.add", "Add Material Layer", run_add)
             .menu(&["3D", "Materials", "Add Layer"])
             .params(concat!(
-                "{name, kind: noise|clouds|cells|scratches|fingerprints|dust|wear|stains|rainStreaks|wet|ripples|moss|snow|weave|brushed|flakes|gradient|glow|screen|drops|room, ",
+                "{name, kind: noise|clouds|cells|scratches|fingerprints|dust|wear|stains|rainStreaks|wet|ripples|moss|snow|weave|brushed|flakes|gradient|glow|screen|drops|room|picture, ",
                 layer_fields!(),
-                ", at? (place from 0, the lowest; on top when left out)} \u{2192} {material, layer}"
+                ", at? (a number: its place from 0, the lowest; on top when left out)} \u{2192} {material, layer}"
             ))
             .interactive(|_| guide::run(&ADD)),
         CommandSpec::new("material.layer.set", "Change Material Layer", run_set)

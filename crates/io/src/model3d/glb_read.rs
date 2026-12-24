@@ -319,30 +319,6 @@ fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     Ok((json.ok_or_else(|| damaged("it has no JSON part"))?, bin.unwrap_or(&[])))
 }
 
-/// Bytes of base64 text (RFC 4648), padded or not.
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 3);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.trim_end_matches('=').bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => return None,
-        };
-        acc = (acc << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
 /// The buffers of a document: the GLB's binary chunk or embedded data.
 fn buffers<'a>(doc: &Gltf, bin: &'a [u8]) -> Result<Vec<std::borrow::Cow<'a, [u8]>>> {
     let mut out = Vec::new();
@@ -355,7 +331,7 @@ fn buffers<'a>(doc: &Gltf, bin: &'a [u8]) -> Result<Vec<std::borrow::Cow<'a, [u8
                     return Err(refused("its geometry is in a separate file; save it as GLB, or with embedded buffers"));
                 };
                 let text = rest.split_once(";base64,").map(|(_, t)| t).ok_or_else(|| damaged(format_args!("buffer {i} is not base64")))?;
-                std::borrow::Cow::Owned(base64(text).ok_or_else(|| damaged(format_args!("buffer {i} is not base64")))?)
+                std::borrow::Cow::Owned(crate::base64::decode(text).ok_or_else(|| damaged(format_args!("buffer {i} is not base64")))?)
             }
         };
         if data.len() < b.byte_length {

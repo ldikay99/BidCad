@@ -4,7 +4,7 @@ use bidcad_doc::{EntityKind, Material3d};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, objects};
-use super::{catalogue, check, describe, material_layers, models, text_param};
+use super::{catalogue, check, describe, material_layers, models, pictures, text_param};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
@@ -136,6 +136,7 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
         None => from_words(p).unwrap_or_default(),
     };
     let m = over(cmd, &start, &fields(p, &["like", "describe"]))?;
+    pictures::known(s.doc()?, cmd, &m.layers)?;
     let r = json!({ "material": &m });
     s.doc_mut()?.materials3d.push(m);
     Ok(r)
@@ -188,6 +189,9 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let start = from_words(p).map(|m| Material3d { name: old.name.clone(), ..m });
     let m = over(cmd, start.as_ref().unwrap_or(&old), &patch)?;
+    if patch.get("layers").is_some_and(|v| !v.is_null()) {
+        pictures::known(s.doc()?, cmd, &m.layers)?;
+    }
     if !m.name.eq_ignore_ascii_case(&old.name) {
         if find(s, &m.name)?.is_some() {
             return Err(refused(cmd, format!("There is already a material called \"{}\".", m.name)));

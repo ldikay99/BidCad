@@ -90,6 +90,7 @@ pub fn shader(k: Kernel, living: bool) -> String {
             common,
             cache,
             lean!(bidcad_scene::layer::WGSL),
+            lean!(bidcad_scene::picture::WGSL),
             lean!(include_str!("shaders/pattern.wgsl")),
             lean!(include_str!("shaders/bsdf.wgsl")),
             lights,

@@ -181,7 +181,7 @@ fn components_take_any_mixture_of_parameters() {
                     "w" | "d" | "h" => default * rng.f(0.25f64.ln(), 6f64.ln()).exp().clamp(0.25, 6.0),
                     "chaise" => default * rng.f(0.25, 3.0),
                     "sink_x" => p["w"] * rng.f(-0.5, 0.5),
-                    "mirror_h" => rng.f(0.0, 1.0),
+                    "mirror_h" | "frame" => rng.f(0.0, 1.0),
                     "seats" => rng.f(0.0, 41.0).floor().min(super::dining::most_seats(p["w"], p["d"]) as f64),
                     "basins" => rng.f(0.0, 7.0).floor().min(6.0),
                     "power" => rng.f(0.0, 200.0),
@@ -360,6 +360,7 @@ fn components_face_forward() {
         ("grill", "knobs"),
         ("grill", "doors"),
         ("painting", "art.sun"),
+        ("picture", "picture"),
         ("bin", "lid"),
         ("mirror", "mirror"),
         ("screen", "screen"),
@@ -429,6 +430,9 @@ fn hostile_component_parameters_give_plain_errors() {
                 bad.extend([-1.0, -1e-9, 1.01, 1e6]);
             } else if *name == "white" {
                 bad.extend([-0.1, 1.1, 1e6]);
+            } else if (c.id, *name) == ("picture", "frame") {
+                // None at all is a frame of 0.
+                bad.extend([-1.0, -1e-9, 1.01, 1e6]);
             } else if Component::is_length(name) {
                 bad.extend([0.0, -1.0, 1e-9, 1e6, f64::MIN_POSITIVE]);
             } else if !matches!(*name, "power" | "seed") {

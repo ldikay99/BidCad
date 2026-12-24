@@ -22,8 +22,8 @@ use super::opens::{self, Course, Part};
 use super::simplify::Fast;
 use super::tours;
 use super::{
-    BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, TexturesOf, UpAxis, clean_material, diagonal, fits_node, is_finite, mesh_parts, mirrors,
-    to_linear, unit, vec3,
+    BakedTextures, GROUND_GAP, Image, InfoOf, NormalMap, PicturePlace, TexturesOf, UpAxis, clean_material, diagonal, fits_node, is_finite,
+    mesh_parts, mirrors, to_linear, unit, vec3,
 };
 use crate::{IoError, MeshDetail, Result};
 
@@ -52,12 +52,12 @@ pub struct GlbOptions<'a> {
     pub ground: bool,
 }
 
-/// Attributes and indices of a primitive, and whether it has texture coordinates.
+/// Attributes and indices of a primitive, and what its texture coordinates are for.
 #[derive(Clone)]
 struct Triangles {
     attributes: Map<String, Value>,
     indices: usize,
-    with_uvs: bool,
+    how: Images,
 }
 
 /// The JSON lists and the binary buffer of the file being written.
@@ -77,6 +77,8 @@ struct Glb {
     /// The triangles of parts that are in the file, for the same shape in other materials.
     forms: HashMap<Form, Vec<Option<Triangles>>>,
     extensions: std::collections::BTreeSet<&'static str>,
+    /// A picture is shown once.
+    once: bool,
 }
 
 impl Glb {
@@ -121,9 +123,9 @@ impl Glb {
     }
 
     /// The mesh in the file, with one primitive per part; `None` when nothing of it can be drawn.
-    /// `patterned` tells for each material whether it has images: only those need texture
+    /// `images` tells for each material what it has: only those with images need texture
     /// coordinates. `place` moves the vertices themselves.
-    fn mesh(&mut self, mesh: &SceneMesh, name: &str, patterned: &[bool], place: Option<&Mat4>) -> Option<usize> {
+    fn mesh(&mut self, mesh: &SceneMesh, name: &str, images: &[Images], place: Option<&Mat4>) -> Option<usize> {
         let parts = mesh_parts(mesh);
         if parts.is_empty() {
             return None;
@@ -131,10 +133,10 @@ impl Glb {
         let mut known = place.is_none().then(|| self.forms.remove(&mesh.form()).unwrap_or_default());
         let mut primitives = Vec::new();
         for (k, (part, material, tris)) in parts.iter().enumerate() {
-            let material = material.and_then(|m| usize::try_from(m).ok()).filter(|m| *m < patterned.len());
-            let with_uvs = mesh.uvs.len() == mesh.positions.len() && material.and_then(|m| patterned.get(m)).copied().unwrap_or(false);
-            let have = known.as_ref().and_then(|l| l.get(k)?.clone()).filter(|t| t.with_uvs == with_uvs);
-            let t = have.unwrap_or_else(|| self.triangles(mesh, tris, with_uvs, place));
+            let material = material.and_then(|m| usize::try_from(m).ok()).filter(|m| *m < images.len());
+            let how = material.and_then(|m| images.get(m)).copied().filter(|_| mesh.uvs.len() == mesh.positions.len()).unwrap_or(Images::None);
+            let have = known.as_ref().and_then(|l| l.get(k)?.clone()).filter(|t| t.how == how);
+            let t = have.unwrap_or_else(|| self.triangles(mesh, tris, how, place));
             let mut p = json!({"attributes": t.attributes, "indices": t.indices, "mode": 4});
             if let Some(l) = &mut known {
                 l.resize(l.len().max(k + 1), None);
@@ -160,7 +162,7 @@ impl Glb {
     }
 
     /// The vertices and indices of a part, in the file.
-    fn triangles(&mut self, mesh: &SceneMesh, tris: &[[u32; 3]], with_uvs: bool, place: Option<&Mat4>) -> Triangles {
+    fn triangles(&mut self, mesh: &SceneMesh, tris: &[[u32; 3]], how: Images, place: Option<&Mat4>) -> Triangles {
         let n = mesh.positions.len();
         let fix = |p: [f32; 3]| p.map(|v| if v.is_finite() { v } else { 0.0 });
         let turn = place.map(NormalMap::new);
@@ -174,7 +176,7 @@ impl Glb {
             let [x, y, z] = fix(mesh.positions.get(i).copied().unwrap_or_default());
             let normal = mesh.normals.get(i).filter(|_| mesh.normals.len() == n);
             let [a, b, c] = normal.map_or([0.0; 3], |v| fix(*v));
-            let uv = mesh.uvs.get(i).filter(|_| with_uvs).map(|t| [t[0], -t[1]].map(|v| if v.is_finite() { v } else { 0.0 }));
+            let uv = mesh.uvs.get(i).and_then(|t| how.uv(*t)).map(|t| t.map(|v| if v.is_finite() { v } else { 0.0 }));
             let [u, v] = uv.unwrap_or_default();
             let next = u32::try_from(positions.len()).unwrap_or(u32::MAX);
             let k = *seen.entry([x, y, z, a, b, c, u, v].map(|v| (v + 0.0).to_bits())).or_insert(next);
@@ -205,16 +207,21 @@ impl Glb {
         };
         let view = self.view(&bytes, Some(ELEMENT_ARRAY_BUFFER));
         let indices = self.accessor(json!({"bufferView": view, "componentType": kind, "count": index.len(), "type": "SCALAR"}));
-        Triangles { attributes, indices, with_uvs }
+        Triangles { attributes, indices, how }
     }
 
-    /// A texture reference to a picture, repeating every `size` metres; `None` when it is plain.
-    fn texture(&mut self, picture: &Option<Picture>, name: &str, size: [f32; 2]) -> Option<Value> {
+    /// A texture reference to an image of a material; `None` when it is plain.
+    fn texture(&mut self, picture: &Option<Picture>, name: &str, look: &Look) -> Option<Value> {
         let Some(Picture::File(mime, bytes)) = picture else { return None };
         let view = self.view(bytes, None);
         self.images.push(json!({"name": name, "bufferView": view, "mimeType": mime}));
-        self.textures.push(json!({"sampler": 0, "source": self.images.len() - 1}));
-        let scale = size.map(|s| if s.is_finite() && s > 1e-6 { 1.0 / s } else { 1.0 });
+        let once = look.place.is_some_and(|p| !p.repeat);
+        self.once |= once;
+        self.textures.push(json!({"sampler": u8::from(once), "source": self.images.len() - 1}));
+        if look.place.is_some() {
+            return Some(json!({"index": self.textures.len() - 1}));
+        }
+        let scale = look.size.map(|s| if s.is_finite() && s > 1e-6 { 1.0 / s } else { 1.0 });
         self.extensions.insert("KHR_texture_transform");
         Some(json!({"index": self.textures.len() - 1, "extensions": {"KHR_texture_transform": {"scale": scale}}}))
     }
@@ -224,9 +231,10 @@ impl Glb {
         let m = &clean_material(m.clone());
         let mut pbr = Map::new();
         let linear = |c: [f32; 3]| c.map(to_linear);
-        let color = self.texture(&look.color, &format!("{} color", m.name), look.size);
-        let surface = self.texture(&look.surface, &format!("{} surface", m.name), look.size);
-        let normal = self.texture(&look.normal, &format!("{} normal", m.name), look.size);
+        let color = self.texture(&look.color, &format!("{} color", m.name), look);
+        let surface = self.texture(&look.surface, &format!("{} surface", m.name), look);
+        let normal = self.texture(&look.normal, &format!("{} normal", m.name), look);
+        let glow = look.glow.as_ref().map(|(p, k)| (self.texture(p, &format!("{} light", m.name), look), *k));
         let of = |b: u8| f32::from(b) / 255.0;
         let [r, g, b] = match look.color {
             Some(Picture::File(..)) => [1.0; 3],
@@ -262,9 +270,10 @@ impl Glb {
         if m.clearcoat > 0.0 {
             add("KHR_materials_clearcoat", json!({"clearcoatFactor": m.clearcoat, "clearcoatRoughnessFactor": 0.03}));
         }
-        let glows = m.emission_strength > 0.0 && m.emission.iter().any(|v| *v > 0.0);
+        let strength = glow.as_ref().map_or(m.emission_strength, |g| g.1);
+        let glows = strength > 0.0 && (glow.is_some() || m.emission.iter().any(|v| *v > 0.0));
         if glows {
-            add("KHR_materials_emissive_strength", json!({"emissiveStrength": m.emission_strength}));
+            add("KHR_materials_emissive_strength", json!({"emissiveStrength": strength}));
         }
         let mut v = json!({
             "name": m.name,
@@ -275,7 +284,15 @@ impl Glb {
         });
         if let Some(o) = v.as_object_mut() {
             if glows {
-                o.insert("emissiveFactor".into(), json!(linear(m.emission)));
+                let plain = look.glow.as_ref().and_then(|(p, _)| match p {
+                    Some(Picture::Plain([r, g, b, _])) => Some(linear([*r, *g, *b].map(of))),
+                    _ => None,
+                });
+                let color = if glow.is_some() { plain.unwrap_or([1.0; 3]) } else { linear(m.emission) };
+                o.insert("emissiveFactor".into(), json!(color));
+            }
+            if let Some(t) = glow.and_then(|g| g.0) {
+                o.insert("emissiveTexture".into(), t);
             }
             if let Some(t) = normal {
                 o.insert("normalTexture".into(), t);
@@ -364,19 +381,19 @@ impl Glb {
         self.accessor(a)
     }
 
-    /// The parts of an object that open, each with its node in it. `patterned` as for [`Self::mesh`].
+    /// The parts of an object that open, each with its node in it. `images` as for [`Self::mesh`].
     fn parts<'a, 'p>(
         &mut self,
         parts: &'p [Part],
         light: &dyn Fn(u32) -> Option<&'a SceneMesh>,
         n: &Node,
-        patterned: &[bool],
+        images: &[Images],
         known: &mut HashMap<u32, Option<usize>>,
     ) -> Vec<(usize, &'p Part)> {
         let mut out = Vec::with_capacity(parts.len());
         for p in parts {
             let name = format!("{} {}", named(&n.name, "Object"), p.name());
-            let mesh = *known.entry(p.mesh).or_insert_with(|| light(p.mesh).and_then(|m| self.mesh(m, &name, patterned, None)));
+            let mesh = *known.entry(p.mesh).or_insert_with(|| light(p.mesh).and_then(|m| self.mesh(m, &name, images, None)));
             let (Some(mesh), Some(place)) = (mesh, p.drawn()) else { continue };
             let extras = json!({
                 "bidcad_handle": n.handle.hex(), "bidcad_layer": n.layer, "bidcad_category": category_key(n.category), "bidcad_opens": p.json(),
@@ -465,8 +482,10 @@ impl Glb {
             doc.insert("extensions".into(), json!({"KHR_lights_punctual": {"lights": self.lights}}));
         }
         if !self.textures.is_empty() {
-            // Linear filters with mipmaps, repeated both ways.
-            doc.insert("samplers".into(), json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]));
+            // Linear filters with mipmaps, repeated both ways; and for pictures shown once.
+            let sampler = |wrap: u32| json!({"magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap});
+            let kinds = if self.once { vec![sampler(10497), sampler(33071)] } else { vec![sampler(10497)] };
+            doc.insert("samplers".into(), json!(kinds));
         }
         self.bin.resize(self.bin.len().next_multiple_of(4), 0);
         if !self.bin.is_empty() {
@@ -529,6 +548,29 @@ struct Look {
     normal: Option<Picture>,
     surface: Option<Picture>,
     size: [f32; 2],
+    /// Its light and how strong.
+    glow: Option<(Option<Picture>, f32)>,
+    place: Option<PicturePlace>,
+}
+
+/// What images a material has.
+#[derive(Clone, Copy, PartialEq)]
+enum Images {
+    None,
+    /// They repeat every so many metres.
+    Pattern,
+    Picture(PicturePlace),
+}
+
+impl Images {
+    /// Texture coordinates of a place in metres: glTF counts from the upper left corner.
+    fn uv(self, t: [f32; 2]) -> Option<[f32; 2]> {
+        match self {
+            Images::None => None,
+            Images::Pattern => Some([t[0], -t[1]]),
+            Images::Picture(p) => Some(p.apply(t)).map(|[x, y]| [x as f32, (1.0 - y) as f32]),
+        }
+    }
 }
 
 /// Quality of the JPEG images: differences are not seen at it, only measured.
@@ -548,11 +590,19 @@ impl Look {
             // How rough a grain is: half the detail is enough.
             surface: t.surface.as_ref().and_then(|i| Picture::new(i.halved().as_ref().unwrap_or(i), Keep::Numbers)),
             size: t.size,
+            glow: t.glow.as_ref().map(|(i, k)| (Picture::new(i, Keep::Look), *k)),
+            place: t.picture,
         }
     }
 
-    fn has_images(&self) -> bool {
-        [&self.color, &self.normal, &self.surface].iter().any(|p| matches!(p, Some(Picture::File(..))))
+    fn images(&self) -> Images {
+        let glow = self.glow.as_ref().and_then(|g| g.0.as_ref());
+        let any = [self.color.as_ref(), self.normal.as_ref(), self.surface.as_ref(), glow].iter().any(|p| matches!(p, Some(Picture::File(..))));
+        match self.place {
+            Some(p) if any => Images::Picture(p),
+            None if any => Images::Pattern,
+            _ => Images::None,
+        }
     }
 }
 
@@ -701,7 +751,7 @@ pub fn write_glb_with(scene: &Scene, opts: &GlbOptions, detail: MeshDetail) -> R
     for (m, look) in materials.iter().zip(&looks) {
         g.material(m, look);
     }
-    let materials: Vec<bool> = looks.iter().map(Look::has_images).collect();
+    let materials: Vec<Images> = looks.iter().map(Look::images).collect();
     let materials = materials.as_slice();
     let opened = opens::apart(scene);
     // The same scene, with what opens in it as meshes of their own.

@@ -11,7 +11,7 @@ use super::body::{Baked, Finish};
 use super::context::{Around, Context, study};
 use super::steps::{self, Later};
 use super::{BuildOptions, Cache, Key, Made, even_scale, mat, metres_per_unit, overrides, shape, tidy};
-use crate::{Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library, moving};
+use crate::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour, library, moving, picture};
 
 /// Most objects of a scene, copies in block references included.
 const MAX_NODES: usize = 500_000;
@@ -31,6 +31,8 @@ struct Walk<'a> {
     /// Numbers of the meshes in the scene, by address.
     meshes: HashMap<usize, u32>,
     materials: BTreeMap<String, u32>,
+    /// Those whose picture takes the size of what it is on: each size is a material of its own.
+    fitted: BTreeMap<String, Material3d>,
     colors: BTreeMap<[u8; 3], u32>,
     contexts: BTreeMap<(String, u64), Arc<Context>>,
     said: BTreeSet<(Handle, String)>,
@@ -62,6 +64,7 @@ pub(super) fn scene<'a>(d: &'a Drawing, options: &'a BuildOptions, cache: &'a mu
         out: Scene { settings: d.scene3d.clone(), ..Scene::default() },
         meshes: HashMap::new(),
         materials: BTreeMap::new(),
+        fitted: BTreeMap::new(),
         colors: BTreeMap::new(),
         contexts: BTreeMap::new(),
         said: BTreeSet::new(),
@@ -98,7 +101,7 @@ impl Walk<'_> {
     fn ground(&mut self) {
         let name = self.d.scene3d.ground_material.trim();
         if self.d.scene3d.ground && !self.out.nodes.is_empty() && library::material(self.d, name).is_some() {
-            self.material(Handle(0), "", name, Rgb(128, 128, 128));
+            self.material(Handle(0), "", name, Rgb(128, 128, 128), None);
         }
     }
 
@@ -403,30 +406,51 @@ impl Walk<'_> {
                 (None, Finish::Or(n)) if whole.is_empty() => n,
                 (None, _) => whole,
             };
-            out.push(self.material(h, name, wanted, rgb));
+            out.push(self.material(h, name, wanted, rgb, Some((&baked.mesh, p))));
         }
         out
     }
 
-    fn material(&mut self, h: Handle, object: &str, name: &str, rgb: Rgb) -> u32 {
+    /// The number of a material as the part `on` shows it: a picture without a size fills the part.
+    fn material(&mut self, h: Handle, object: &str, name: &str, rgb: Rgb, on: Option<(&SceneMesh, &MeshPart)>) -> u32 {
         if name.is_empty() {
             return self.color(rgb);
         }
         if let Some(i) = self.materials.get(name) {
             return *i;
         }
-        match library::material(self.d, name) {
-            Some(m) => {
-                let number = self.later.is_some().then(|| self.cache.numbers.name(name));
-                let i = self.add(m, number);
-                self.materials.insert(name.to_owned(), i);
-                i
-            }
-            None => {
+        if !self.fitted.contains_key(name) {
+            let Some(mut m) = library::material(self.d, name) else {
                 self.problem(h, format!("{object}: there is no material named \"{name}\"; the object's colour is used."));
-                self.color(rgb)
+                return self.color(rgb);
+            };
+            if let Some(e) = picture::show(self.d, &mut m) {
+                self.problem(h, format!("{object}: {e}"));
             }
+            if !picture::fits(&m) {
+                return self.named(name.to_owned(), m);
+            }
+            self.fitted.insert(name.to_owned(), m);
         }
+        let space = on.and_then(|(mesh, part)| picture::extent(mesh, part));
+        // To the millimetre: the same surface elsewhere has the same material.
+        let size = space.map(|(lo, hi)| [lo[0], lo[1], hi[0], hi[1]].map(|v| (v * 1000.0).round() as i64));
+        let key = format!("{name}\u{0}{size:?}");
+        if let Some(i) = self.materials.get(&key) {
+            return *i;
+        }
+        let Some(mut m) = self.fitted.get(name).cloned() else { return self.color(rgb) };
+        if let Some((lo, hi)) = space {
+            picture::fit(&mut m, lo, hi);
+        }
+        self.named(key, m)
+    }
+
+    fn named(&mut self, key: String, m: Material3d) -> u32 {
+        let number = self.later.is_some().then(|| self.cache.numbers.name(&key));
+        let i = self.add(m, number);
+        self.materials.insert(key, i);
+        i
     }
 
     /// `number`: the place it has had in the scenes before.

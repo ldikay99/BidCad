@@ -189,6 +189,11 @@ fn check(c: &Component, name: &str, default: f64, value: f64, width: f64) -> Res
     let (what, low, high, unit) = match name {
         "w" if c.id.starts_with("cabinet.") => ("width", NARROWEST, default * 6.0, " m"),
         "w" if c.id == "fence" => ("length", 0.2, 120.0, " m"),
+        // From a postcard to the side of a building.
+        "w" if c.id == "picture" => ("width", 0.05, 100.0, " m"),
+        "h" if c.id == "picture" => ("height", 0.05, 100.0, " m"),
+        "d" if c.id == "picture" => ("depth", 0.005, 2.0, " m"),
+        "frame" => ("width of the frame", 0.0, 1.0, " m"),
         "w" => ("width", default * 0.25, default * 6.0, " m"),
         "d" => ("depth", default * 0.25, default * 6.0, " m"),
         "h" => ("height", default * 0.25, default * 6.0, " m"),

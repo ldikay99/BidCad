@@ -9,15 +9,16 @@ use std::sync::Arc;
 
 use bidcad_doc::{
     Blend3d, Category3d, Grade3d, Handle, LAYER_KINDS, Layer3d, LayerMask3d, LayerSpace3d, LightKind, MAX_LAYERS, MaskBy3d, Material3d, Pattern3d,
-    Scene3d,
+    Pixels3d, Scene3d,
 };
 use bidcad_geom::{Mat4, Vec2, Vec3};
+use bidcad_scene::picture::{MAX_SIDE, from_texels};
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 
 use crate::Error;
 
 const MAGIC: [u8; 4] = *b"BCRS";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 const CATEGORIES: [Category3d; 29] = [
     Category3d::Generic,
@@ -106,19 +107,32 @@ impl Writer {
 const BLENDS: [Blend3d; 4] = [Blend3d::Mix, Blend3d::Multiply, Blend3d::Screen, Blend3d::Add];
 
 /// A layer of a material. A number that is not said is not a number here either.
-fn layer(w: &mut Writer, l: &Layer3d) {
+fn layer(w: &mut Writer, l: &Layer3d, pictures: &[&Arc<Pixels3d>]) {
     w.u8(l.kind as u8);
-    w.u8(u8::from(l.on) | u8::from(l.color.is_some()) << 1 | u8::from(l.space.is_some()) << 2 | u8::from(l.space == Some(LayerSpace3d::World)) << 3);
+    w.u8(u8::from(l.on)
+        | u8::from(l.color.is_some()) << 1
+        | u8::from(l.space.is_some()) << 2
+        | u8::from(l.space == Some(LayerSpace3d::World)) << 3
+        | u8::from(l.repeat) << 4);
     w.u8(l.blend.map_or(u8::MAX, |b| code(&BLENDS, &b)));
     w.u8(l.mask.by as u8);
     w.u32(l.seed);
     w.f32s(&l.color.unwrap_or_default());
     w.f32s(&[l.amount, l.scale, l.roughness, l.metallic, l.height, l.speed, l.mask.from, l.mask.to].map(|v| v.unwrap_or(f32::NAN)));
+    w.text(&l.picture);
+    let [a, b] = [l.size, l.at].map(|v| v.unwrap_or([f32::NAN; 2]));
+    w.f32s(&[a[0], a[1], b[0], b[1], l.turn.unwrap_or(f32::NAN), l.glow.unwrap_or(f32::NAN)]);
+    w.u32(l.pixels.as_ref().and_then(|p| pictures.iter().position(|q| *q == p)).map_or(u32::MAX, |i| i as u32));
 }
 
-fn read_layer(r: &mut Reader) -> Result<Layer3d, Error> {
+fn read_layer(r: &mut Reader, pictures: &[Arc<Pixels3d>]) -> Result<Layer3d, Error> {
     let (kind, flags, blend, by, seed, color) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u32()?, r.f32s()?);
     let [amount, scale, roughness, metallic, height, speed, from, to] = r.f32s::<8>()?.map(|v| Some(v).filter(|v| !v.is_nan()));
+    let picture = r.text()?;
+    let [a, b, c, d, turn, glow] = r.f32s::<6>()?;
+    let pair = |v: [f32; 2]| Some(v).filter(|v| !v.iter().any(|v| v.is_nan()));
+    let known = |v: f32| Some(v).filter(|v| !v.is_nan());
+    let pixels = pictures.get(r.u32()? as usize).cloned();
     let space = if flags & 8 != 0 { LayerSpace3d::World } else { LayerSpace3d::Object };
     Ok(Layer3d {
         kind: LAYER_KINDS.get(usize::from(kind)).map(|i| i.kind).unwrap_or_default(),
@@ -134,6 +148,13 @@ fn read_layer(r: &mut Reader) -> Result<Layer3d, Error> {
         blend: BLENDS.get(usize::from(blend)).copied(),
         space: (flags & 4 != 0).then_some(space),
         speed,
+        picture,
+        size: pair([a, b]),
+        at: pair([c, d]),
+        turn: known(turn),
+        repeat: flags & 16 != 0,
+        glow: known(glow),
+        pixels,
     })
 }
 
@@ -169,6 +190,19 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
         w.u32(n.mesh);
         w.matrix(&n.transform);
     }
+    // Every picture once, in its largest size.
+    let mut pictures: Vec<&Arc<Pixels3d>> = Vec::new();
+    for p in s.materials.iter().flat_map(|m| m.layers.iter().take(MAX_LAYERS)).filter_map(|l| l.pixels.as_ref()) {
+        if !pictures.contains(&p) {
+            pictures.push(p);
+        }
+    }
+    w.count(pictures.len());
+    for p in &pictures {
+        w.0.extend(p.key.to_le_bytes());
+        [p.width(), p.height()].into_iter().for_each(|v| w.u32(v));
+        w.0.extend(p.levels.first().map_or(&[][..], |l| l.texels.as_flattened()));
+    }
     w.count(s.materials.len());
     for m in &s.materials {
         w.text(&m.name);
@@ -182,7 +216,7 @@ pub fn scene_to_bytes(s: &Scene) -> Vec<u8> {
         w.f32s(&[m.sheen, m.anisotropy, m.thin, m.coat_roughness, m.iridescence]);
         w.count(m.layers.len().min(MAX_LAYERS));
         for l in m.layers.iter().take(MAX_LAYERS) {
-            layer(&mut w, l);
+            layer(&mut w, l, &pictures);
         }
     }
     w.count(s.lights.len());
@@ -315,6 +349,14 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
             transform: r.matrix()?,
         })
     })?;
+    let pictures = r.list(20, |r| {
+        let (key, width, height) = (r.handle()?.0, r.u32()?, r.u32()?);
+        if width.max(height) > MAX_SIDE || width.min(height) == 0 {
+            return Err(Error::Bytes("a picture has no size"));
+        }
+        let texels = r.take(width as usize * height as usize * 4)?.as_chunks::<4>().0.to_vec();
+        Ok(Arc::new(from_texels(key, width, height, texels)))
+    })?;
     let materials = r.list(105, |r| {
         let name = r.text()?;
         let (color, color2) = (r.f32s()?, r.f32s()?);
@@ -324,7 +366,7 @@ pub fn scene_from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
         let pattern_size = r.f32s()?;
         let pattern = PATTERNS.get(r.u8()? as usize).copied().unwrap_or_default();
         let [sheen, anisotropy, thin, coat_roughness, iridescence] = r.f32s()?;
-        let layers = r.list(52, read_layer)?;
+        let layers = r.list(84, |r| read_layer(r, &pictures))?;
         Ok(Material3d {
             name,
             color,

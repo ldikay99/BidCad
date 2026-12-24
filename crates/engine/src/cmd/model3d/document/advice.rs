@@ -158,6 +158,7 @@ const FIXED: &[&str] = &[
     "refrigerator",
     "mirror",
     "painting",
+    "picture",
     "towel.rail",
     "switch",
     "receptacle",

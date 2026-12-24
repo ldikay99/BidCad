@@ -1,8 +1,11 @@
 //! The layers of living materials are written twice, in Rust and in WGSL (`bidcad_scene::layer`): both must
 //! give the same surface. Run on whatever adapter the machine has, skipped without one.
 
-use bidcad_engine::doc::{Blend3d, LAYER_KINDS, Layer3d, LayerKind3d, LayerMask3d, LayerSpace3d, MaskBy3d, Material3d};
+use std::sync::Arc;
+
+use bidcad_engine::doc::{Blend3d, LAYER_KINDS, Layer3d, LayerKind3d, LayerMask3d, LayerSpace3d, MaskBy3d, Material3d, Pixels3d};
 use bidcad_scene::layer::{FAR, Layers, NO_EDGE, ROWS, Spot, Surf, WGSL};
+use bidcad_scene::picture::from_texels;
 use wgpu::util::DeviceExt;
 
 use super::tests::wait;
@@ -16,7 +19,10 @@ const HOST: &str = "
 @group(0) @binding(0) var<storage, read> layers: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> asked: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> given: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> texels: array<u32>;
 fn layer_row(at: u32, row: u32) -> vec4<f32> { return layers[at + row]; }
+fn layer_word(i: u32) -> u32 { return texels[i]; }
+fn layer_texel(image: u32, size: vec2<u32>, uv: vec2<f32>, level: f32) -> vec4<f32> { return px_texel(image, size, uv, level); }
 fn sincos_turn(x: f32) -> vec2<f32> { let a = (x - floor(x)) * 6.2831853; return vec2<f32>(sin(a), cos(a)); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
@@ -87,6 +93,12 @@ fn materials() -> Vec<(String, Vec<Layer3d>)> {
     for (seed, height) in [(0, None), (1, None), (2, None), (3, None), (4, Some(1.0)), (5, Some(1.0))] {
         out.push((format!("{WINDOWS}{seed}"), vec![Layer3d { seed, height, color: Some([0.9, 0.8, 0.7]), ..Layer3d::new(LayerKind3d::Room) }]));
     }
+    // Pictures: once and turned, over and over, one that runs, and one that shines.
+    let show = |l: Layer3d| Layer3d { picture: "p".into(), pixels: Some(picture()), kind: LayerKind3d::Picture, ..l };
+    out.push(("picture".into(), vec![show(Layer3d { size: Some([3.0, 2.0]), at: Some([0.5, 0.2]), turn: Some(20.0), ..Layer3d::default() })]));
+    out.push(("wallpaper".into(), vec![show(Layer3d { scale: Some(0.7), repeat: true, amount: Some(0.6), ..Layer3d::default() })]));
+    let band = Layer3d { size: Some([4.0, 1.0]), speed: Some(0.3), glow: Some(3.0), color: Some([1.0, 0.7, 0.4]), ..Layer3d::default() };
+    out.push(("band over dust".into(), vec![Layer3d::new(LayerKind3d::Dust), show(band)]));
     out
 }
 
@@ -106,6 +118,12 @@ fn window(k: usize, s: &Spot) -> Spot {
         size: [0.0, 0.004, 0.02, 0.3, 1.0][k % 5],
         ..*s
     }
+}
+
+/// Colours and holes, not of equal sides.
+fn picture() -> Arc<Pixels3d> {
+    let texels = (0..40 * 28).map(|i: u32| if i.is_multiple_of(9) { [0; 4] } else { [(i * 7) as u8, (i / 40 * 9) as u8, (i % 40 * 6) as u8, 255] });
+    Arc::new(from_texels(1, 40, 28, texels.collect()))
 }
 
 /// Floors, walls and slopes of an object that is turned, seen from near and far.
@@ -160,7 +178,7 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
     for (name, layers) in &materials {
         let l = Layers::new(&Material3d { layers: layers.clone(), ..Material3d::default() });
         let at = rows.len();
-        rows.extend(l.iter().flat_map(|l| l.rows()));
+        rows.extend(l.iter().flat_map(|l| l.image_at(0, 40, 28)));
         assert_eq!(rows.len(), at + l.len() * ROWS);
         for (k, s) in spots.iter().enumerate() {
             let s = &if name.starts_with(WINDOWS) { window(k, s) } else { *s };
@@ -180,7 +198,7 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
         }
     }
     assert_eq!(asked.len(), expected.len() * ASKED);
-    let source = format!("{HOST}{WGSL}");
+    let source = format!("{HOST}{WGSL}{}", bidcad_scene::picture::WGSL);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: None,
@@ -197,6 +215,8 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
     let size = (expected.len() * GIVEN * 16) as u64;
     let make = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
     let (layers, places) = (input(&rows), input(&asked));
+    let words: Vec<u8> = bidcad_scene::picture::words(&picture(), 0).flat_map(u32::to_le_bytes).collect();
+    let texels = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &words, usage: wgpu::BufferUsages::STORAGE });
     let given = make(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
     let read = make(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -206,6 +226,7 @@ fn view3d_layers_are_the_same_on_the_card_as_on_the_processor() {
             wgpu::BindGroupEntry { binding: 0, resource: layers.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: places.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: given.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: texels.as_entire_binding() },
         ],
     });
     let mut encoder = device.create_command_encoder(&Default::default());

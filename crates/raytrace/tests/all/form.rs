@@ -1,5 +1,7 @@
 //! The form of the bytes of a scene has a number: whoever changes the form changes the number.
 
+use std::sync::Arc;
+
 use bidcad_doc::{
     Blend3d, Category3d, Grade3d, Handle, LAYER_KINDS, Layer3d, LayerKind3d, LayerMask3d, LayerSpace3d, LightKind, MaskBy3d, Material3d, Pattern3d,
     Scene3d,
@@ -7,11 +9,12 @@ use bidcad_doc::{
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_raytrace::{scene_from_bytes, scene_to_bytes};
 use bidcad_scene::moving::{Mover, MoverKind, Piece, Step, Tie, Track, Way};
+use bidcad_scene::picture::from_texels;
 use bidcad_scene::{MeshPart, Node, Scene, SceneCamera, SceneLight, SceneMesh};
 
 /// Every form there was: its number, and what [`full`] gives in it. A line that is here never changes: another
 /// form is a new line, and `VERSION` in `src/bytes.rs` one more.
-const FORMS: [(u32, u64); 2] = [(4, 0xf23091fbb1aa8518), (5, 0x655a5a883f391254)];
+const FORMS: [(u32, u64); 3] = [(4, 0xf23091fbb1aa8518), (5, 0x655a5a883f391254), (6, 0x4ac8b8db74be237b)];
 
 /// A scene with something in every field that is written. The values are said here, none comes from a default.
 fn full() -> Scene {
@@ -62,6 +65,13 @@ fn full() -> Scene {
         blend: Some(Blend3d::Add),
         space: Some(LayerSpace3d::World),
         speed: Some(3.0),
+        picture: "poster".into(),
+        size: Some([1.0, 2.0]),
+        at: Some([3.0, 4.0]),
+        turn: Some(5.0),
+        repeat: true,
+        glow: Some(6.0),
+        pixels: Some(Arc::new(from_texels(77, 2, 1, vec![[1, 2, 3, 4], [5, 6, 7, 8]]))),
         ..Layer3d::new(LayerKind3d::Moss)
     };
     let material = Material3d {

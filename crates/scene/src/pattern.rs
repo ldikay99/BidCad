@@ -643,6 +643,24 @@ impl Sampler {
         self.period
     }
 
+    /// The pattern seen from far away.
+    pub fn average(&self) -> Sample {
+        if self.is_plain() {
+            return self.sample(0.0, 0.0);
+        }
+        const N: u32 = 1024;
+        let [w, h] = self.period();
+        let (mut color, mut roughness) = ([0f32; 3], 0.0);
+        for i in 0..N {
+            // Evenly spread over one repeat.
+            let (u, v) = ((f64::from(i) + 0.5) / f64::from(N), (f64::from(i) * 0.618_033_988_75).fract());
+            let s = self.sample(u * f64::from(w), v * f64::from(h));
+            color.iter_mut().zip(s.color).for_each(|(a, b)| *a += b / N as f32);
+            roughness += s.roughness / N as f32;
+        }
+        Sample { color, roughness, height: 0.0 }
+    }
+
     /// The colour, roughness and height do not depend on the point.
     pub fn is_plain(&self) -> bool {
         self.pattern == Pattern3d::None

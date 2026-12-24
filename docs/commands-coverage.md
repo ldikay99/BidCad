@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 585 |
-| With an interactive form (prompts) | 447 |
-| JSON form only | 138 |
-| In a menu | 397 |
+| Commands in the registry | 588 |
+| With an interactive form (prompts) | 449 |
+| JSON form only | 139 |
+| In a menu | 399 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 323 |
-| Of those, with a documented example | 322 |
+| JSON form needs parameters | 325 |
+| Of those, with a documented example | 324 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 388 |
+| Commands with an example (all) | 391 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -466,6 +466,9 @@ None.
 | `pdfbook` | Sheet Books to PDF... | File > Sheet Books to PDF... | no | no | yes |  |
 | `pedit` | Polyline | Modify > Object > Polyline | yes | yes | yes |  |
 | `pickstyle` | Group Selection |  | yes | no | not needed |  |
+| `picture.add` | Add Picture | 3D > Materials > Add Picture | yes | yes | yes |  |
+| `picture.delete` | Delete Picture | 3D > Materials > Delete Picture | yes | yes | yes |  |
+| `picture.list` | List Pictures |  | no | no | yes |  |
 | `pipe` | Pipe | 3D > Building > Pipe | yes | yes | yes |  |
 | `placeon` | Place on Top | 3D > Edit > Place on Top | yes | yes | yes |  |
 | `pline` | Polyline | Draw > Polyline | yes | yes | yes |  |

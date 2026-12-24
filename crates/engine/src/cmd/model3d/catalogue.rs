@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use bidcad_doc::{Category3d, Drawing, Material3d};
-use bidcad_io::model3d::{BakedTextures, Image};
+use bidcad_io::model3d::{BakedTextures, Image, PicturePlace};
 pub use bidcad_pick::component::{SIDES, complete_params, find as component, hangs, size as component_size};
 use bidcad_scene::components::{Component, catalogue};
 use serde_json::{Value, json};
@@ -75,15 +75,28 @@ pub fn library_materials() -> &'static [Material3d] {
 /// Pixels along a side of the pattern images of exported files, unless asked otherwise.
 pub const TEXTURE_PIXELS: u32 = 512;
 
-/// The images of a material's pattern for exported files; `None` for a plain one.
+/// The images of a material's pattern or picture for exported files; `None` for a plain one. A
+/// picture has twice as many pixels along a side.
 pub fn bake(m: &Material3d, pixels: u32) -> Option<BakedTextures> {
+    if let Some(p) = bidcad_scene::picture::print(m, pixels.saturating_mul(2)) {
+        let image = |rgba: Vec<u8>| Image { width: p.width, height: p.height, rgba };
+        let part = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        return Some(BakedTextures {
+            color: Some(image(p.color)),
+            normal: None,
+            surface: Some(Image { width: 1, height: 1, rgba: vec![255, part(p.roughness), part(p.metallic), 255] }),
+            size: [1.0, 1.0],
+            glow: p.light.map(|l| (image(l), p.strength)),
+            picture: Some(PicturePlace { map: p.place, repeat: p.repeat }),
+        });
+    }
     if m.pattern == bidcad_doc::Pattern3d::None {
         return None;
     }
     let b = bidcad_scene::pattern::bake(m, pixels);
     let image = |rgba: Vec<u8>| Some(Image { width: b.width, height: b.height, rgba }).filter(Image::is_valid);
     let size = [b.size[0] as f32, b.size[1] as f32];
-    Some(BakedTextures { color: image(b.base_color), normal: image(b.normal), surface: image(b.roughness_metallic), size })
+    Some(BakedTextures { color: image(b.base_color), normal: image(b.normal), surface: image(b.roughness_metallic), size, glow: None, picture: None })
 }
 
 /// The material called `name`: the drawing's own, else the library's.

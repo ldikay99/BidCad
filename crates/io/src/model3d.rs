@@ -87,6 +87,25 @@ pub struct BakedTextures {
     pub surface: Option<Image>,
     /// Metres one repeat covers (u, v).
     pub size: [f32; 2],
+    /// Light it gives, sRGB, and how strong; the material's own colour of light does not count then.
+    pub glow: Option<(Image, f32)>,
+    /// The images are a picture that lies somewhere: `size` does not count then.
+    pub picture: Option<PicturePlace>,
+}
+
+/// Where a picture lies on a surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PicturePlace {
+    /// Rows that take metres along the surface (and 1) to parts of the image from its lower left corner.
+    pub map: [[f32; 3]; 2],
+    /// Over and over; if not, its outermost pixels go on for ever.
+    pub repeat: bool,
+}
+
+impl PicturePlace {
+    fn apply(&self, [u, v]: [f32; 2]) -> [f64; 2] {
+        self.map.map(|[a, b, c]| f64::from(a) * f64::from(u) + f64::from(b) * f64::from(v) + f64::from(c))
+    }
 }
 
 /// Supplies the baked images of a material; `None` for a plain one.

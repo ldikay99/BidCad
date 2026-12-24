@@ -8,7 +8,9 @@ use std::sync::Arc;
 use bidcad_doc::{Category3d, LightKind, Model3d, Shape3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
 use bidcad_io::MeshDetail;
-use bidcad_io::model3d::{BakedTextures, GlbOptions, Image, ImportOptions, UpAxis, read_3d, read_gltf, write_glb, write_glb_with};
+use bidcad_io::model3d::{
+    BakedTextures, GlbOptions, Image, ImportOptions, ObjOptions, PicturePlace, UpAxis, read_3d, read_gltf, write_glb, write_glb_with, write_obj,
+};
 use bidcad_scene::{Node, Scene, SceneMesh};
 use serde_json::{Value, json};
 
@@ -686,6 +688,7 @@ fn images_take_the_shortest_form() {
                 normal: Some(normal.clone()),
                 surface: Some(surface.clone()),
                 size: [1.0, 1.0],
+                ..BakedTextures::default()
             })
         };
         strict(&write_glb(&s, &GlbOptions { textures: Some(&bake), ..GlbOptions::default() }).unwrap()).0
@@ -702,4 +705,47 @@ fn images_take_the_shortest_form() {
     assert!((pbr["roughnessFactor"].as_f64().unwrap() - 0.2).abs() < 1e-6 && pbr["metallicFactor"] == 1.0);
     // Nothing with an image: no texture coordinates either.
     assert!(list(&doc, "meshes").iter().flat_map(|m| list(m, "primitives")).all(|p| p["attributes"].get("TEXCOORD_0").is_none()));
+}
+
+/// A picture lies where it is told, once, with its light: in GLB and in OBJ.
+#[test]
+fn a_picture_is_an_image_with_a_place_and_light() {
+    let s = scene();
+    let image =
+        |c: [u8; 4]| Image { width: 16, height: 8, rgba: (0..16 * 8).flat_map(|i| if i % 16 < 8 { c } else { [20, 60, 220, 255] }).collect() };
+    let place = PicturePlace { map: [[0.5, 0.0, 0.25], [0.0, 2.0, -1.0]], repeat: false };
+    let bake = |place: PicturePlace| {
+        move |m: &bidcad_doc::Material3d| {
+            (m.name == "Tiles").then(|| BakedTextures {
+                color: Some(image([230, 30, 30, 255])),
+                glow: Some((image([250, 0, 0, 255]), 4.0)),
+                picture: Some(place),
+                ..BakedTextures::default()
+            })
+        }
+    };
+    let once = bake(place);
+    let doc = strict(&write_glb(&s, &GlbOptions { textures: Some(&once), ..GlbOptions::default() }).unwrap()).0;
+    let m = list(&doc, "materials").iter().find(|m| m["name"] == "Tiles").unwrap();
+    let color = &m["pbrMetallicRoughness"]["baseColorTexture"];
+    assert!(color["index"].is_number() && color.get("extensions").is_none(), "{m}");
+    assert!(m["emissiveTexture"]["index"].is_number(), "{m}");
+    assert_eq!(
+        (&m["emissiveFactor"], &m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"]),
+        (&json!([1.0, 1.0, 1.0]), &json!(4.0))
+    );
+    let wrap = |doc: &Value, m: &Value| {
+        let t = &doc["textures"][u(&m["pbrMetallicRoughness"]["baseColorTexture"]["index"])];
+        doc["samplers"][u(&t["sampler"])]["wrapS"].as_u64()
+    };
+    assert_eq!(wrap(&doc, m), Some(33071), "its edge goes on, it does not come again");
+    let again = bake(PicturePlace { repeat: true, ..place });
+    let doc = strict(&write_glb(&s, &GlbOptions { textures: Some(&again), ..GlbOptions::default() }).unwrap()).0;
+    assert_eq!(wrap(&doc, list(&doc, "materials").iter().find(|m| m["name"] == "Tiles").unwrap()), Some(10497));
+
+    let files = write_obj(&s, &ObjOptions { name: "house", textures: Some(&once), ..ObjOptions::default() }).unwrap();
+    let text = |end: &str| String::from_utf8(files.iter().find(|f| f.0.ends_with(end)).unwrap().1.clone()).unwrap();
+    let mtl = text(".mtl");
+    assert!(mtl.contains("map_Kd -clamp on ") && mtl.contains("map_Ke -clamp on ") && mtl.contains("Ke 4"), "{mtl}");
+    assert_eq!(files.iter().filter(|f| f.0.ends_with(".png")).count(), 2);
 }

@@ -348,6 +348,12 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("material.layer.move", r#"{"name":"$MAT3","layer":0,"to":1}"#),
     ("material.layer.remove", r#"{"name":"$MAT3","layer":"dust"}"#),
     ("material.describe", r#"{"text":"old wet brick with moss","name":"Garden wall"}"#),
+    (
+        "picture.add",
+        r#"{"name":"poster","data":"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAGUlEQVR42mN8JifHwMCgJ7ePgYGBiQEJAAAuagIw7PJWfwAAAABJRU5ErkJggg==","glow":3}"#,
+    ),
+    ("picture.list", "{}"),
+    ("picture.delete", r#"{"name":"$PICTURE3"}"#),
     ("sun", r#"{"date":"2026-06-21","time":"15:00","latitude":40,"longitude":-74}"#),
     ("scene.settings", r#"{"width":1280,"height":720,"exposure":0.5}"#),
     ("level", r#"{"name":"$LEVEL3"}"#),

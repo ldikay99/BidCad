@@ -622,6 +622,18 @@ pub fn material(m: &Material3d) -> Check {
         said(l.mask.from, "mask.from", -1e4, 1e4)?;
         said(l.mask.to, "mask.to", -1e4, 1e4)?;
         l.color.iter().flatten().try_for_each(|v| unit(&at("color"), *v))?;
+        said(l.turn, "turn", -360.0, 360.0)?;
+        said(l.glow, "glow", 0.0, 1e4)?;
+        l.size.iter().flatten().try_for_each(|v| range(&at("size"), *v, 1e-3, 1e4))?;
+        l.at.iter().flatten().try_for_each(|v| range(&at("at"), *v, -1e5, 1e5))?;
+        if l.kind == bidcad_doc::LayerKind3d::Picture {
+            if l.picture_name().is_none() {
+                return fail(at("picture"), "Give the name of a picture of the drawing: picture.add brings one in, picture.list shows them.");
+            }
+            if m.layers.iter().take(i).any(|o| o.kind == l.kind) {
+                return fail(at("kind"), "A material can show one picture.");
+            }
+        }
         if l.seed > 65_535 {
             return fail(at("seed"), "Use a whole number from 0 to 65535.");
         }

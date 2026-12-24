@@ -152,6 +152,8 @@ pub struct Drawing {
     pub scales: Vec<AnnoScale>,
     /// Materials of the 3D model (ADR-0007); they shadow the built-in library by name.
     pub materials3d: Vec<Material3d>,
+    /// Pictures that materials show, each kept once.
+    pub pictures3d: Vec<Picture3d>,
     /// Sun, sky, camera and render settings of the 3D model.
     pub scene3d: Scene3d,
     /// Next free handle.
@@ -224,6 +226,7 @@ impl Drawing {
             parametric: Parametric::default(),
             scales: imperial_scales(),
             materials3d: Vec::new(),
+            pictures3d: Vec::new(),
             scene3d: Scene3d::default(),
             handseed: 0x100,
             hidden_objects: BTreeSet::new(),

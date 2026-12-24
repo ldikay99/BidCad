@@ -253,6 +253,9 @@ fn read(s: &mut Session, p: &Value) -> Result<Value> {
         let l = sc.levels.iter().map(|l| json!({ "name": l.name, "elevation": unit.out(l.elevation), "height": unit.out(l.height) }));
         doc.insert("levels".into(), l.collect());
     }
+    if wants("pictures") && !d.pictures3d.is_empty() {
+        doc.insert("pictures".into(), d.pictures3d.iter().map(|p| json!({ "name": p.name })).collect());
+    }
     if wants("materials") && !d.materials3d.is_empty() {
         doc.insert("materials".into(), d.materials3d.iter().map(material).collect());
     }

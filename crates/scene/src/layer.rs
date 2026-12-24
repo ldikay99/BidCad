@@ -12,7 +12,9 @@
 //! * Time enters as [`Spot::time`] only, so the same moment gives the same picture.
 //! * Only arithmetic, square roots and [`det::sincos_turn`] are used: the same bits on every processor.
 
-use bidcad_doc::{Blend3d, Layer3d, LayerKind3d as Kind, LayerSpace3d, MAX_LAYERS, MaskBy3d, Material3d};
+use std::sync::Arc;
+
+use bidcad_doc::{Blend3d, Layer3d, LayerKind3d as Kind, LayerSpace3d, MAX_LAYERS, MaskBy3d, Material3d, Pixels3d};
 
 use crate::pattern::{det, srgb_to_linear};
 
@@ -20,11 +22,14 @@ mod room;
 
 /// The same evaluator for graphics cards. The host gives it
 /// `fn layer_row(at: u32, row: u32) -> vec4<f32>`, with the rows of [`Layer::rows`] one layer after
-/// the other from `at` on, and `fn sincos_turn(x: f32) -> vec2<f32>`.
+/// the other from `at` on, `fn sincos_turn(x: f32) -> vec2<f32>`, and the picture of the material:
+/// `fn layer_texel(image: u32, size: vec2<u32>, uv: vec2<f32>, level: f32) -> vec4<f32>`, light times
+/// opacity and opacity at a place counted from its upper left corner, over and over. `image` is the third
+/// number of the layer, for hosts that keep several in one place ([`Layer::image_at`]).
 pub const WGSL: &str = concat!(include_str!("layer.wgsl"), include_str!("layer/room.wgsl"));
 
 /// Rows of four numbers per layer.
-pub const ROWS: usize = 4;
+pub const ROWS: usize = 5;
 /// Steepest relief, metres per metre.
 const STEEPEST: f32 = 2.0;
 /// Of a layer that is not near an edge.
@@ -121,6 +126,24 @@ pub struct Layer {
     pub speed: f32,
     pub from: f32,
     pub to: f32,
+    pub picture: Placed,
+}
+
+/// Where a picture lies on the surface, and its light.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Placed {
+    pub(crate) at: [f32; 2],
+    pub(crate) height: f32,
+    /// Of a full turn.
+    pub(crate) turn: f32,
+    repeat: bool,
+    /// It shines by itself: around it there is no light.
+    pub(crate) own: bool,
+    /// What brings [`light`] back to the light of the material.
+    light: [f32; 3],
+    texels: [u32; 2],
+    /// Where a graphics card keeps it.
+    image: u32,
 }
 
 fn finite(x: Option<f32>, or: f32) -> f32 {
@@ -148,19 +171,55 @@ impl Layer {
             speed: finite(l.speed, i.speed).clamp(-100.0, 100.0),
             from: finite(Some(from), 0.0).clamp(-1e6, 1e6),
             to: finite(Some(to), 0.0).clamp(-1e6, 1e6),
+            picture: Placed::default(),
         }
+    }
+
+    /// A layer that shows a picture.
+    fn showing(l: &Layer3d, p: &Pixels3d) -> Layer {
+        let size = |v: f32, or: f32| if v.is_finite() { v.clamp(1e-3, 1e4) } else { or };
+        let mut o = Layer::new(l);
+        let texels = [p.width(), p.height()];
+        let [w, h] = l.size.unwrap_or([o.scale, o.scale * texels[1] as f32 / texels[0] as f32]);
+        o.scale = size(w, 1.0);
+        (o.seed, o.height) = (0, 0.0);
+        o.picture = Placed {
+            at: l.at.unwrap_or_default().map(|v| finite(Some(v), 0.0).clamp(-1e5, 1e5)),
+            height: size(h, 1.0),
+            turn: finite(l.turn, 0.0).clamp(-1e4, 1e4) / 360.0,
+            repeat: l.repeat,
+            own: shines(l) > 0.0,
+            light: lit(l, p).map(|v| 1.0 / v),
+            texels,
+            image: 0,
+        };
+        o
     }
 
     /// For the graphics card.
     pub fn rows(&self) -> [[f32; 4]; ROWS] {
         let what = self.kind as u32 | (self.blend as u32) << 5 | u32::from(self.world) << 7 | (self.by as u32) << 8;
+        let p = &self.picture;
+        let what = what | u32::from(p.repeat) << 11 | u32::from(p.own) << 12;
         let [r, g, b] = self.color;
+        // A picture has no relief and always its own colours.
+        let (tints, height, seed) = if self.kind == Kind::Picture {
+            (p.turn, (p.texels[0] * 4096 + p.texels[1]) as f32, p.image)
+        } else {
+            (self.tints, self.height, self.seed)
+        };
         [
-            [self.amount, self.scale, self.seed as f32, what as f32],
-            [r, g, b, self.tints],
-            [self.roughness, self.metallic, self.height, self.speed],
-            [self.from, self.to, 0.0, 0.0],
+            [self.amount, self.scale, seed as f32, what as f32],
+            [r, g, b, tints],
+            [self.roughness, self.metallic, height, self.speed],
+            [self.from, self.to, p.at[0], p.at[1]],
+            [p.height, p.light[0], p.light[1], p.light[2]],
         ]
+    }
+
+    /// The rows of a layer whose picture is kept at `at`, with this size.
+    pub fn image_at(&self, at: u32, width: u32, height: u32) -> [[f32; 4]; ROWS] {
+        Layer { picture: Placed { image: at, texels: [width, height], ..self.picture }, ..*self }.rows()
     }
 
     /// The picture changes from one moment to the next.
@@ -171,7 +230,28 @@ impl Layer {
 
 /// The layers of a material that do anything, from the bottom up.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Layers(Vec<Layer>);
+pub struct Layers(Vec<Layer>, Option<Arc<Pixels3d>>);
+
+/// How strongly the picture of a layer shines by itself.
+fn shines(l: &Layer3d) -> f32 {
+    finite(l.glow, 0.0).clamp(0.0, 1e4)
+}
+
+/// The mean colour of a picture as this layer tints it, never quite black.
+fn lit(l: &Layer3d, p: &Pixels3d) -> [f32; 3] {
+    let tint = l.color.map_or([1.0; 3], |c| c.map(srgb_to_linear));
+    std::array::from_fn(|k| (p.mean[k] * tint[k]).max(1e-3))
+}
+
+/// The light of a material, linear and with its strength, before [`Layers::pulse`] and
+/// [`Surf::glow`]: with a picture it is that of the whole picture, so that what it lights gets its colour.
+pub fn light(m: &Material3d) -> [f32; 3] {
+    let k = finite(Some(m.emission_strength), 0.0).clamp(0.0, 1e6);
+    let own = m.emission.map(|c| srgb_to_linear(c) * k);
+    let Some((l, p)) = crate::picture::shown(m) else { return own };
+    let (own, mean) = (if shines(l) > 0.0 { [shines(l); 3] } else { own }, lit(l, p));
+    std::array::from_fn(|k| own[k] * mean[k])
+}
 
 /// Where the surface is looked at.
 #[derive(Clone, Copy, Debug, Default)]
@@ -447,6 +527,28 @@ fn nearest(p: F3, seed: u32) -> Near {
     Near { gap: l2 - l1, g: v2 * (1.0 / l2) - v1 * (1.0 / l1), id }
 }
 
+/// A picture at a place counted from its upper left corner, over and over; `px`: how many of its
+/// texels are not told apart.
+#[inline]
+fn texel(p: &Pixels3d, u: f32, v: f32, px: f32) -> [f32; 4] {
+    let (mut level, mut px) = (0, px);
+    while px > std::f32::consts::SQRT_2 && level + 1 < p.levels.len() {
+        px *= 0.5;
+        level += 1;
+    }
+    let Some(l) = p.levels.get(level) else { return [0.0; 4] };
+    let (w, h) = (l.width as f32, l.height as f32);
+    let (x, y) = ((u - u.floor()) * w - 0.5, (v - v.floor()) * h - 0.5);
+    let (ix, iy) = (x.floor(), y.floor());
+    let at = |a: i32, b: i32| {
+        let (i, j) = ((ix as i32 + a).rem_euclid(l.width as i32), (iy as i32 + b).rem_euclid(l.height as i32));
+        let [r, g, b, a] = l.texels.get(j as usize * l.width as usize + i as usize).copied().unwrap_or_default();
+        [crate::picture::linear(r), crate::picture::linear(g), crate::picture::linear(b), f32::from(a) / 255.0]
+    };
+    let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+    std::array::from_fn(|k| mix(mix(a[k], b[k], x - ix), mix(c[k], d[k], x - ix), y - iy))
+}
+
 /// What a layer is at a point.
 #[derive(Clone, Copy, Default)]
 struct Shape {
@@ -463,7 +565,20 @@ struct Shape {
 impl Layers {
     /// Those that do something: a `glow` that does not pulse still says that it is a sign.
     pub fn new(m: &Material3d) -> Layers {
-        Layers(m.layers.iter().filter(|l| l.on).take(MAX_LAYERS).map(Layer::new).filter(|l| l.amount > 0.0 || l.kind == Kind::Glow).collect())
+        // One picture for each material: the first that is there.
+        let shown = crate::picture::shown(m);
+        let one = |l: &Layer3d| match (l.kind, shown) {
+            (Kind::Picture, Some((which, p))) => std::ptr::eq(which, l).then(|| Layer::showing(l, p)),
+            (Kind::Picture, None) => None,
+            _ => Some(Layer::new(l)),
+        };
+        let list = m.layers.iter().filter(|l| l.on).take(MAX_LAYERS).filter_map(one).filter(|l| l.amount > 0.0 || l.kind == Kind::Glow).collect();
+        Layers(list, shown.map(|s| s.1.clone()))
+    }
+
+    /// The picture that one of the layers shows.
+    pub fn picture(&self) -> Option<&Arc<Pixels3d>> {
+        self.1.as_ref()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -495,7 +610,7 @@ impl Layers {
 
     /// The light of the material is not the same all over.
     pub fn glows(&self) -> bool {
-        self.0.iter().any(|l| matches!(l.kind, Kind::Glow | Kind::Screen | Kind::Room))
+        self.0.iter().any(|l| matches!(l.kind, Kind::Glow | Kind::Screen | Kind::Room | Kind::Picture))
     }
 
     /// How much of the light of a sign or screen the eye takes in when it looks at it: a bright one
@@ -523,7 +638,7 @@ impl Layers {
     #[inline]
     pub fn dress(&self, mut b: Surf, s: &Spot) -> Surf {
         for l in &self.0 {
-            l.lay(&mut b, s);
+            l.lay(&mut b, s, self.1.as_deref());
         }
         let steep = F3::from(b.tilt).len();
         if steep > STEEPEST {
@@ -549,13 +664,16 @@ impl Layer {
         if self.from < self.to { smooth(self.from, self.to, x) } else { 1.0 - smooth(self.to, self.from, x) }
     }
 
-    fn lay(&self, b: &mut Surf, s: &Spot) {
+    fn lay(&self, b: &mut Surf, s: &Spot, picture: Option<&Pixels3d>) {
         let at = F3::from(if self.world { s.world } else { s.object });
         let inv = 1.0 / self.scale;
         // The footprint in features of the layer.
         let z = s.size * inv;
         let a = self.amount * self.mask(s, at, z);
         if a <= 0.0 {
+            if self.picture.own {
+                b.glow = [0.0; 3];
+            }
             return;
         }
         let seed = self.seed.wrapping_mul(31).wrapping_add(self.kind as u32 * 1009);
@@ -760,8 +878,54 @@ impl Layer {
                 b.coat = b.coat.max(o.k);
                 b.coat_roughness = mix(b.coat_roughness, 0.03, o.k);
             }
+            Kind::Picture => {
+                let Some((c, inside)) = picture.and_then(|p| self.picture_at(s, t, p)) else {
+                    if self.picture.own {
+                        b.glow = [0.0; 3];
+                    }
+                    return;
+                };
+                o.k = a * inside * c[3];
+                let whole = 1.0 / c[3].max(1e-4);
+                let light = self.picture.light;
+                for (k, g) in b.glow.iter_mut().enumerate() {
+                    let tinted = c[k] * whole * self.color[k];
+                    *g *= mix(if self.picture.own { 0.0 } else { light[k] }, tinted * light[k], o.k);
+                }
+                b.cover = 1.0 - (1.0 - b.cover) * (1.0 - o.k);
+                let color = std::array::from_fn(|k| c[k] * whole * self.color[k]);
+                Layer { color, tints: 1.0, ..*self }.put(b, s, &o, 0.0, 0.0);
+                return;
+            }
         }
         self.put(b, s, &o, height, cover);
+    }
+
+    /// The picture at a place, light times opacity and opacity; and how much of the place it takes.
+    fn picture_at(&self, s: &Spot, t: f32, p: &Pixels3d) -> Option<([f32; 4], f32)> {
+        let (w, h) = (self.scale, self.picture.height);
+        let (sin, cos) = det::sincos_turn(self.picture.turn);
+        let (dx, dy) = (s.uv[0] - self.picture.at[0], s.uv[1] - self.picture.at[1]);
+        let (mut x, mut y) = ((dx * cos + dy * sin) / w, (dy * cos - dx * sin) / h);
+        let [tw, th] = self.picture.texels.map(|v| v as f32);
+        // Texels within the footprint.
+        let px = (s.size / w * tw).max(s.size / h * th).max(1.0);
+        let mut inside = 1.0;
+        if !self.picture.repeat {
+            let soft = s.size.max(1e-6).min(0.01 * w.min(h));
+            let near = |x: f32, l: f32| ((0.5 - (x - 0.5).abs()) * l / soft + 0.5).clamp(0.0, 1.0);
+            inside = near(x, w) * near(y, h);
+            if inside <= 0.0 {
+                return None;
+            }
+            // Its other side does not show at an edge.
+            let (ex, ey) = (((px - 0.5) / tw).min(0.5), ((px - 0.5) / th).min(0.5));
+            if self.speed == 0.0 {
+                x = x.clamp(ex, 1.0 - ex);
+            }
+            y = y.clamp(ey, 1.0 - ey);
+        }
+        Some((texel(p, x + t / w, 1.0 - y, px), inside))
     }
 
     /// Colour, polish and relief of a layer over what is below.
@@ -1157,7 +1321,10 @@ mod tests {
     #[test]
     fn the_same_moment_is_the_same_surface_and_another_is_not() {
         for i in LAYER_KINDS.iter().filter(|i| !i.moves.is_empty()) {
-            let l = with(Layer3d { amount: Some(0.8), speed: Some(0.5), ..Layer3d::new(i.kind) });
+            let texels = (0..64u8).map(|k| [k * 3, 255 - k, k, 255]).collect();
+            let picture = (i.kind == Kind::Picture).then(|| Arc::new(crate::picture::from_texels(1, 8, 8, texels)));
+            let shown = Layer3d { picture: "p".into(), pixels: picture, repeat: true, ..Layer3d::new(i.kind) };
+            let l = with(Layer3d { amount: Some(0.8), speed: Some(0.5), ..shown });
             assert!(l.moving(), "{}", i.name);
             let at = |time: f32| -> Vec<Surf> {
                 (0..400)

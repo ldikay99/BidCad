@@ -88,6 +88,7 @@ export function componentNames(t: I18n["t"]): Readonly<Record<string, string>> {
     curtain: t("Curtains"),
     blind: t("Blind"),
     painting: t("Framed picture"),
+    picture: t("Board for a picture"),
     vase: t("Vase"),
     "plant.indoor": t("Potted plant"),
     books: t("Stack of books"),

@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 mod from_plan;
 mod grade;
 mod layers;
+mod pictures;
 mod storeys;
 mod tour;
 pub use from_plan::*;
 pub use grade::*;
 pub use layers::*;
+pub use pictures::*;
 pub use storeys::*;
 pub use tour::*;
 

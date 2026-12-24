@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod base64;
 /// What a DXF file holds that BidCad doesn't model, kept and written back.
 mod dxf_raw;
 

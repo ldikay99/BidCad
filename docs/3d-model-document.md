@@ -154,7 +154,7 @@ how: see [3D from an AI](3d-with-ai.md#opening-doors-and-windows).
 
 ### Components, parts and infos
 
-`model3d.help {"topic": "furniture"}` lists the library (about 125 components) with sizes and with the
+`model3d.help {"topic": "furniture"}` lists the library (about 126 components) with sizes and with the
 `params` some have besides `width`, `depth` and `height`:
 
 - `sink` = 1 puts a sink into `cabinet.base` and `kitchen.island`, `sink_x` to one side of their middle.
@@ -305,6 +305,46 @@ Each building is one object, however many windows it has. Its parts are `wall`, 
 building has at most 400 storeys and 60,000 windows. For a building one goes into, use `walls` and
 `rooms`. In the program it is made with `building` (3D > Building > Building) from any closed outline of
 the plan.
+
+### Pictures on surfaces
+
+Posters, screens, signs and paintings: `pictures` brings the files into the drawing, and each brings a
+material of the same name that shows it.
+
+```json
+{
+  "pictures": [
+    { "name": "poster", "path": "/home/me/poster.png" },
+    { "name": "advert", "path": "/home/me/advert.jpg", "glow": 3 }
+  ],
+  "furniture": [
+    { "id": "board", "component": "picture", "wall": "south", "along": 2, "above": 1.2, "width": 1.5, "height": 1, "material": "poster" },
+    { "id": "tv", "component": "tv.unit", "wall": "south", "along": 5, "parts": { "screen": "advert" } }
+  ],
+  "materials": [{
+    "name": "mural", "like": "brick",
+    "layers": [{ "kind": "picture", "picture": "poster", "size": [2, 3], "at": [1, 0.5], "amount": 0.9 }]
+  }]
+}
+```
+
+- PNG, JPEG and WebP, from a `path` that the program can read or as base64 `data` (also a `data:` address).
+  `picture.add` brings one without a document, `picture.list {}` shows them with their size, and
+  `picture.delete {"name": "poster"}` takes one out. The same name again replaces the picture everywhere.
+  A name that a material of the library has is refused, for that material has other uses.
+- The material fills the surface it is given to, whatever its size: the board `picture` (its `params.frame`
+  is the width of the frame, 0 for none, at most an eighth of a side), the `screen` of `tv.unit` or `screen`, the front of a sign, a wall.
+  `shownAs` tells the proportions to give the surface.
+- `glow` makes it shine and light what is near it: 3 for a screen, more for an advertisement in daylight.
+- As a layer of any material it has `size` in metres (`[width, height]`, or the width alone), `at` for its
+  lower left corner, `turn` in degrees, `repeat` for wallpaper, `amount`, `color` as a tint, and `speed` in
+  metres a second for a band that runs. On a wall x runs along it and y is the height. A material shows one
+  picture; other layers may lie over it.
+- What is transparent in the file shows what is below.
+- The drawing file keeps the bytes of each picture once, also when two names have the same one: at most 64
+  pictures, 8 MB each and 32 MB together. They are shown with at most 1024 pixels along a side. A damaged
+  picture is told by name in the `problems` of the model, and its material is plain.
+- GLB, OBJ and the package for Blender get them as images, with their light.
 
 ### Letters
 

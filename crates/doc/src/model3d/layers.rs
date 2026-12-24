@@ -44,6 +44,7 @@ pub enum LayerKind3d {
     Screen,
     Drops,
     Room,
+    Picture,
 }
 
 /// How the colour of a layer meets the one below.
@@ -137,6 +138,9 @@ fn yes() -> bool {
 fn is_true(v: &bool) -> bool {
     *v
 }
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
@@ -177,6 +181,27 @@ pub struct Layer3d {
     /// How fast it moves, see [`LayerInfo::speed`]; 0 stands still.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<f32>,
+    /// Of a picture: its name among those of the drawing.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    /// Its width and height, metres. Left out: `scale` wide, and as high as the picture asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 2]>,
+    /// Its lower left corner on the surface, metres; it turns about this corner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f32; 2]>,
+    /// Degrees, counter-clockwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<f32>,
+    /// Over and over instead of once.
+    #[serde(skip_serializing_if = "is_false")]
+    pub repeat: bool,
+    /// How strongly it shines by itself, as a screen does: the `emissionStrength` of its light parts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<f32>,
+    /// Its pixels, put here when the scene is made; `None` when there is no such picture.
+    #[serde(skip)]
+    pub pixels: Option<std::sync::Arc<super::Pixels3d>>,
 }
 
 impl Default for Layer3d {
@@ -202,6 +227,13 @@ impl Layer3d {
             blend: None,
             space: None,
             speed: None,
+            picture: String::new(),
+            size: None,
+            at: None,
+            turn: None,
+            repeat: false,
+            glow: None,
+            pixels: None,
         }
     }
 
@@ -217,6 +249,13 @@ impl Layer3d {
         fit(&mut self.speed, -100.0, 100.0);
         fit(&mut self.mask.from, -1e6, 1e6);
         fit(&mut self.mask.to, -1e6, 1e6);
+        fit(&mut self.turn, -1e4, 1e4);
+        fit(&mut self.glow, 0.0, 1e4);
+        let pair = |v: &mut Option<[f32; 2]>, lo: f32, hi: f32| {
+            *v = v.filter(|x| x.iter().all(|x| x.is_finite())).map(|x| x.map(|x| x.clamp(lo, hi)));
+        };
+        pair(&mut self.size, 1e-3, 1e4);
+        pair(&mut self.at, -1e5, 1e5);
         self.color = self.color.filter(|c| c.iter().all(|x| x.is_finite())).map(|c| c.map(|x| x.clamp(0.0, 1.0)));
     }
 }
@@ -266,7 +305,7 @@ const fn info(kind: LayerKind3d, name: &'static str, about: &'static str) -> Lay
 const DRIFT: &str = "metres per second along x";
 
 /// Every kind, in the order of [`LayerKind3d`].
-pub static LAYER_KINDS: [LayerInfo; 21] = [
+pub static LAYER_KINDS: [LayerInfo; 22] = [
     LayerInfo {
         color: Some([0.45, 0.42, 0.38]),
         blend: Blend3d::Multiply,
@@ -445,6 +484,17 @@ pub static LAYER_KINDS: [LayerInfo; 21] = [
             "a look through a window into a room with walls, lamps, furniture, sometimes people, blinds and curtains, which moves as one \
              walks past: one every `scale` metres and one for each window of a building. `emission` is the light in the rooms (none: they \
              are dark, and seen by daylight), `color` tints the glass; with `height` above 0 they are shops full of goods",
+        )
+    },
+    LayerInfo {
+        scale: 1.0,
+        scales: (0.01, 100.0),
+        amount: 1.0,
+        moves: "metres per second to the left, round and round: a line of news",
+        ..info(
+            LayerKind3d::Picture,
+            "picture",
+            "a picture of the drawing (`picture`), once or repeated; `size` is [width, height] in metres, `at` its lower left corner on the surface, `glow` how strongly it shines by itself. One for each material",
         )
     },
 ];

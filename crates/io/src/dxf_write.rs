@@ -2033,6 +2033,9 @@ fn tags_for(d: &Drawing, version: Version, target: Version, detail: MeshDetail, 
     if let Some(chunks) = dxf_model3d::material_chunks(&d.materials3d) {
         xrecords.push((dxf_model3d::MATERIALS_KEY, w.h(), chunks));
     }
+    if let Some(chunks) = dxf_model3d::picture_chunks(&d.pictures3d) {
+        xrecords.push((dxf_model3d::PICTURES_KEY, w.h(), chunks));
+    }
     if let Some(chunks) = dxf_model3d::scene_chunks(d) {
         xrecords.push((dxf_model3d::SCENE_KEY, w.h(), chunks));
     }

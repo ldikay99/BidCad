@@ -1,7 +1,7 @@
 // The layers of a living material. The twin of layer.rs, which explains it: a change here is a change
-// there. The host gives `layer_row(at, row)` and `sincos_turn(x)`.
+// there. The host gives `layer_row(at, row)`, `sincos_turn(x)` and `layer_texel(image, size, uv, level)`.
 
-const LY_ROWS: u32 = 4u;
+const LY_ROWS: u32 = 5u;
 const LY_FAR: f32 = 1e9;
 const LY_TAU: f32 = 6.2831853;
 
@@ -203,6 +203,9 @@ struct Layer {
     height: f32,
     speed: f32,
     from_to: vec2<f32>,
+    what: u32,
+    spot: vec2<f32>,
+    row: u32,
 }
 
 fn ly_layer(at: u32) -> Layer {
@@ -211,7 +214,7 @@ fn ly_layer(at: u32) -> Layer {
     let r2 = layer_row(at, 2u);
     let r3 = layer_row(at, 3u);
     let w = u32(r0.w);
-    return Layer(r0.x, r0.y, u32(r0.z), w & 31u, (w >> 5u) & 3u, ((w >> 7u) & 1u) == 1u, w >> 8u, r1.xyz, r1.w, r2.x, r2.y, r2.z, r2.w, r3.xy);
+    return Layer(r0.x, r0.y, u32(r0.z), w & 31u, (w >> 5u) & 3u, ((w >> 7u) & 1u) == 1u, (w >> 8u) & 7u, r1.xyz, r1.w, r2.x, r2.y, r2.z, r2.w, r3.xy, w, r3.zw, at);
 }
 
 fn ly_turned(s: Spot, g: vec3<f32>) -> vec3<f32> {
@@ -225,7 +228,7 @@ fn ly_mask(l: Layer, s: Spot, at: vec3<f32>, z: f32) -> f32 {
         case 1u: { x = at.z; }
         case 2u: { x = s.n.z; }
         case 3u: { x = s.edge; }
-        case 4u: { x = ly_even(ly_noise(at * (0.6 / l.scale), l.seed + 77u).x * 1.4 * ly_seen(z * 0.6)); }
+        case 4u: { x = ly_even(ly_noise(at * (0.6 / l.scale), select(l.seed, 0u, l.kind == 21u) + 77u).x * 1.4 * ly_seen(z * 0.6)); }
         default: { x = s.ground; }
     }
     let a = l.from_to.x;
@@ -421,6 +424,46 @@ fn ly_drops(l: Layer, s: Spot, z: f32, a: f32, seed: u32, t: f32) -> Shape {
     return o;
 }
 
+// A picture of the drawing: `Layer::picture_at` and what is done with it.
+fn ly_picture(l: Layer, b0: Surf, s: Spot, a: f32, t: f32) -> Surf {
+    var b = b0;
+    let last = layer_row(l.row, 4u);
+    let w = l.scale;
+    let h = last.x;
+    let own = ((l.what >> 12u) & 1u) == 1u;
+    let turn = sincos_turn(l.tints);
+    let d = s.uv - l.spot;
+    var x = (d.x * turn.y + d.y * turn.x) / w;
+    var y = (d.y * turn.y - d.x * turn.x) / h;
+    let dims = u32(l.height);
+    let tw = f32(dims / 4096u);
+    let th = f32(dims % 4096u);
+    let px = max(max(s.size / w * tw, s.size / h * th), 1.0);
+    var inside = 1.0;
+    if ((l.what >> 11u) & 1u) == 0u {
+        let soft = clamp(s.size, 1e-6, 0.01 * min(w, h));
+        inside = clamp((0.5 - abs(x - 0.5)) * w / soft + 0.5, 0.0, 1.0) * clamp((0.5 - abs(y - 0.5)) * h / soft + 0.5, 0.0, 1.0);
+        if inside <= 0.0 {
+            if own { b.glow = vec3<f32>(0.0); }
+            return b;
+        }
+        let ex = min((px - 0.5) / tw, 0.5);
+        let ey = min((px - 0.5) / th, 0.5);
+        if l.speed == 0.0 { x = clamp(x, ex, 1.0 - ex); }
+        y = clamp(y, ey, 1.0 - ey);
+    }
+    let c = layer_texel(l.seed, vec2<u32>(dims / 4096u, dims % 4096u), vec2<f32>(x + t / w, 1.0 - y), log2(px));
+    var o = Shape(a * inside * c.w, vec3<f32>(0.0), vec2<f32>(0.0), 0.0);
+    let tinted = c.xyz * (1.0 / max(c.w, 1e-4)) * l.color;
+    b.glow *= mix(select(last.yzw, vec3<f32>(0.0), own), tinted * last.yzw, o.k);
+    b.cover = 1.0 - (1.0 - b.cover) * (1.0 - o.k);
+    var p = l;
+    p.color = tinted;
+    p.tints = 1.0;
+    p.height = 0.0;
+    return ly_put(p, b, s, o, 0.0);
+}
+
 // Colour, polish and relief of a layer over what is below.
 fn ly_put(l: Layer, b0: Surf, s: Spot, o: Shape, cover: f32) -> Surf {
     var b = b0;
@@ -450,7 +493,10 @@ fn ly_lay(l: Layer, b0: Surf, s: Spot) -> Surf {
     let inv = 1.0 / l.scale;
     let z = s.size * inv;
     let a = l.amount * ly_mask(l, s, at, z);
-    if a <= 0.0 { return b; }
+    if a <= 0.0 {
+        if ((l.what >> 12u) & 1u) == 1u { b.glow = vec3<f32>(0.0); }
+        return b;
+    }
     let seed = l.seed * 31u + l.kind * 1009u;
     let t = l.speed * s.time;
     let p = at * inv;
@@ -623,6 +669,7 @@ fn ly_lay(l: Layer, b0: Surf, s: Spot) -> Surf {
             b.coat = max(b.coat, o.k);
             b.coat_roughness = mix(b.coat_roughness, 0.03, o.k);
         }
+        case 21u: { return ly_picture(l, b, s, a, t); }
         default: { return b; }
     }
     return ly_put(l, b, s, o, cover);

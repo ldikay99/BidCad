@@ -14,6 +14,7 @@ pub mod library;
 pub mod looks;
 pub mod moving;
 pub mod pattern;
+pub mod picture;
 pub mod picture_looks;
 pub mod plan;
 mod plan_symbol;

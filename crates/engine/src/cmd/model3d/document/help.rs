@@ -22,7 +22,7 @@ pub fn shapes() -> Value {
     serde_json::from_str(include_str!("examples/shapes.json")).unwrap_or(Value::Null)
 }
 
-const TOPICS: [&str; 15] = [
+const TOPICS: [&str; 16] = [
     "overview",
     "document",
     "walls",
@@ -37,6 +37,7 @@ const TOPICS: [&str; 15] = [
     "lights",
     "cameras",
     "materials",
+    "pictures",
     "examples",
 ];
 
@@ -127,6 +128,13 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "`layers` make a surface look alive: up to 6, from the bottom up, each {\"kind\", \"amount\"} and what differs from the usual of its kind; `layers` below lists them all with their ranges. A layer with `speed` moves in the view and in videos.",
             "`mask` keeps a layer to a part: {\"by\": \"ground\", \"from\": 1, \"to\": 0} is all of it at the ground and none a metre above. `from` above `to` turns it round.",
             "The quickest way is words: {\"name\": \"garden wall\", \"describe\": \"old wet brick with moss\"} in `materials`, or material.describe to see what it gives. Then change single layers with material.layer.set.",
+        ],
+        "pictures" => &[
+            "Photographs, posters, screens, signs and paintings on surfaces. `pictures` in a document brings them into the drawing: [{\"name\": \"poster\", \"path\": \"poster.png\"}], or with the bytes of the file in base64 as `data`. PNG, JPEG and WebP; picture.add does one, picture.list and picture.delete the rest.",
+            "Each brings a material of the same name that shows it, and fills with it the whole surface it is given to. `glow` makes it shine: 3 for a screen, 8 for an advertisement in daylight; left out it is a print.",
+            "Give that material to a part of anything: {\"id\": \"board\", \"component\": \"picture\", \"wall\": \"w1\", \"along\": 2, \"above\": 1.2, \"width\": 1.5, \"height\": 1, \"material\": \"poster\"} in `furniture` is a board with a frame ({\"params\": {\"frame\": 0}}: none); {\"parts\": {\"screen\": \"advert\"}} is a television that shows it. The surface decides the proportions: give it those of the picture (`shownAs` of picture.list).",
+            "For a picture somewhere on a larger surface, or over and over, write the layer yourself in `materials`: {\"name\": \"mural\", \"like\": \"brick\", \"layers\": [{\"kind\": \"picture\", \"picture\": \"poster\", \"size\": [2, 3], \"at\": [1, 0.5]}]}. `size` in metres ([width, height], or the width), `at` its lower left corner on the surface, `turn` in degrees, `repeat`: true for wallpaper, `amount` below 1 lets the wall through. On a wall x runs along it and y is the height.",
+            "The file of the drawing keeps each picture once, whoever shows it: at most 64 pictures, 8 MB each and 32 MB together. They are shown with at most 1024 pixels along a side.",
         ],
         "examples" => &["Whole documents that work as they are. Send one to model3d.apply in an empty drawing, look at it, and change it."],
         _ => &[],
@@ -221,6 +229,10 @@ pub fn document_schema() -> Value {
     let list = |k: &Kind| json!({ "type": "array", "items": fields::schema(k) });
     p.insert("levels".into(), list(&fields::LEVELS));
     p.insert(
+        "pictures".into(),
+        json!({ "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "path": { "type": "string", "description": "A PNG, JPEG or WebP file" }, "data": { "type": "string", "description": "Or its bytes in base64" }, "glow": { "type": "number", "description": "How strongly it shines; left out: a print" }, "material": { "type": "boolean", "description": "false: no material that shows it" } } } }),
+    );
+    p.insert(
         "materials".into(),
         json!({ "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "like": { "type": "string", "description": "Start from this material" }, "color": { "type": ["string", "array"] }, "layers": { "type": "array", "maxItems": 6, "items": { "type": "object", "required": ["kind"], "properties": { "kind": { "type": "string" }, "amount": { "type": "number" }, "scale": { "type": "number" } } } }, "describe": { "type": "string", "description": "Words instead of fields" } } } }),
     );
@@ -252,7 +264,8 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
         "roof" => "roofs",
         "doors" | "windows" | "door" | "window" | "opening" => "openings",
         "sun" => "lights",
-        "render" | "pictures" => "cameras",
+        "render" => "cameras",
+        "posters" | "poster" | "screens" | "screen" | "images" | "image" | "paintings" | "textures" => "pictures",
         "slabs" => "rooms",
         "letters" | "signs" | "sign" => "texts",
         "building" | "towers" | "tower" | "facades" | "fronts" | "city" => "buildings",
@@ -301,10 +314,27 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
                 ] }),
             );
         }
+        "pictures" => {
+            o.insert(
+                "inThisDrawing".into(),
+                json!(s.doc().map(|d| d.pictures3d.iter().map(|m| m.name.clone()).collect::<Vec<_>>()).unwrap_or_default()),
+            );
+            o.insert(
+                "example".into(),
+                json!({
+                    "pictures": [{ "name": "poster", "path": "poster.png" }, { "name": "advert", "path": "advert.jpg", "glow": 3 }],
+                    "furniture": [
+                        { "id": "board", "component": "picture", "at": [2, 0], "facing": "south", "above": 1.2, "width": 1.5, "height": 1, "material": "poster" },
+                        { "id": "tv", "component": "tv.unit", "at": [5, 0], "facing": "south", "parts": { "screen": "advert" } }
+                    ]
+                }),
+            );
+        }
         "document" => {
             let mut top = Map::new();
             for (k, t) in [
                 ("units", "Unit of every length: m, cm, mm, ft or in; metres when left out"),
+                ("pictures", "Picture files for posters, screens and paintings: see the topic pictures"),
                 ("materials", "New materials and changes to them: see the topic materials"),
                 ("roof", "One roof, instead of the list `roofs`"),
                 ("objects", "Whole definitions, for what no other list can say"),
@@ -358,7 +388,7 @@ fn help(s: &mut Session, p: &Value) -> Result<Value> {
         o.insert(
             "schema".into(),
             match topic {
-                "document" | "overview" | "examples" | "materials" => document_schema(),
+                "document" | "overview" | "examples" | "materials" | "pictures" => document_schema(),
                 t => kinds(t).iter().map(|k| (k.list.to_string(), fields::schema(k))).collect::<Map<_, _>>().into(),
             },
         );
@@ -374,7 +404,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Help for Building Documents", help)
             .params(
-                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|buildings|texts|services|lights|cameras|materials|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
+                "{topic?: overview|document|walls|openings|rooms|roofs|stairs|furniture|buildings|texts|services|lights|cameras|materials|pictures|examples, schema? (true: with the JSON schema), example?: room|change|house} \u{2192} {topic, text: [sentences], lists?: [{list, about, fields, example}], example?, examples?, schema?}",
             )
             .enabled(|_| Ok(()))
             .noundo(),

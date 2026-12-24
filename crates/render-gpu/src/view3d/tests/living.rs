@@ -32,7 +32,7 @@ fn only_what_a_plain_surface_has_not_is_sent() {
     // The coat of a surface without one changes nothing.
     assert!(living::bytes(&Material3d { coat_roughness: 0.5, ..Material3d::default() }).is_none());
     let all = living::bytes(&with(&[LayerKind3d::Moss; 9])).unwrap();
-    assert_eq!(all.len(), 26 * 16);
+    assert_eq!(all.len(), 32 * 16);
     // A room behind a window is for pictures; what else lies on the pane shows.
     assert!(living::bytes(&with(&[LayerKind3d::Room])).is_none());
     assert_eq!(living::bytes(&with(&[LayerKind3d::Room, LayerKind3d::Dust])), living::bytes(&with(&[LayerKind3d::Dust])));

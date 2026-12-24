@@ -12,9 +12,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bidcad_engine::doc::{Material3d, Pattern3d};
+use bidcad_engine::doc::{Material3d, Pattern3d, Pixels3d};
 use bidcad_engine::geom::{Vec2, Vec3};
-use bidcad_scene::SceneMesh;
+use bidcad_scene::{SceneMesh, picture};
 use wgpu::util::DeviceExt;
 
 use super::cinema::Cinema;
@@ -267,6 +267,8 @@ pub(super) struct Resources {
     worn_of: Vec<bool>,
     /// Which materials are living.
     living: Vec<bool>,
+    /// The pictures they show, and whether this scene still does.
+    pictures: HashMap<u64, (wgpu::TextureView, bool)>,
     /// Two triangles per edge, for the mesh with the most edges.
     quads: (wgpu::Buffer, u32),
     /// The numbers from 0 on, one for each object: how many.
@@ -437,10 +439,8 @@ pub(super) fn texture(device: &wgpu::Device, size: (u32, u32), format: wgpu::Tex
         .create_view(&Default::default())
 }
 
-/// An image with its smaller versions, four bytes per pixel.
-fn image(t: &Target<'_>, size: (u32, u32), mut data: Vec<u8>, format: wgpu::TextureFormat) -> wgpu::TextureView {
-    let levels = size.0.max(size.1).max(1).ilog2() + 1;
-    let texture = t.device.create_texture(&wgpu::TextureDescriptor {
+fn texture_of(t: &Target<'_>, size: (u32, u32), levels: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    t.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("view3d_image"),
         size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
         mip_level_count: levels,
@@ -449,15 +449,34 @@ fn image(t: &Target<'_>, size: (u32, u32), mut data: Vec<u8>, format: wgpu::Text
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
+    })
+}
+
+fn write_level(t: &Target<'_>, texture: &wgpu::Texture, mip_level: u32, (width, height): (u32, u32), data: &[u8]) {
+    t.queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        data,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+}
+
+/// A picture of a material: its smaller versions are made already.
+fn picture_image(t: &Target<'_>, p: &Pixels3d) -> wgpu::TextureView {
+    let texture = texture_of(t, (p.width(), p.height()), p.levels.len().max(1) as u32, wgpu::TextureFormat::Rgba8UnormSrgb);
+    for (i, l) in (0..).zip(&p.levels) {
+        write_level(t, &texture, i, (l.width, l.height), l.texels.as_flattened());
+    }
+    texture.create_view(&Default::default())
+}
+
+/// An image with its smaller versions, four bytes per pixel.
+fn image(t: &Target<'_>, size: (u32, u32), mut data: Vec<u8>, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let levels = size.0.max(size.1).max(1).ilog2() + 1;
+    let texture = texture_of(t, size, levels, format);
     let (mut w, mut h) = size;
     for mip_level in 0..levels {
-        t.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            &data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
+        write_level(t, &texture, mip_level, (w, h), &data);
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         let at = |x: u32, y: u32, c: usize| u32::from(data.get(((y.min(h - 1) * w + x.min(w - 1)) as usize) * 4 + c).copied().unwrap_or(0));
         let mut next = Vec::with_capacity((nw * nh * 4) as usize);
@@ -659,7 +678,7 @@ impl Resources {
         let l_image =
             layout(&[sampled(wgpu::TextureSampleType::Depth), comparing, float, float, filtering, sampled(wgpu::TextureSampleType::Depth), float]);
         let l_material = layout(&[uniform, float, float, filtering]);
-        let l_living = layout(&[uniform, float, float, filtering, uniform]);
+        let l_living = layout(&[uniform, float, float, filtering, uniform, float]);
         let full = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("view3d"),
             bind_group_layouts: &[Some(&l_frame), Some(&l_image), Some(&l_material)],
@@ -880,6 +899,7 @@ impl Resources {
             worn: MeshStore::new(),
             worn_of: Vec::new(),
             living: Vec::new(),
+            pictures: HashMap::new(),
             quads: (buffer(device, 0, BufferUsages::INDEX), 0),
             instances: (buffer(device, 0, BufferUsages::VERTEX), 0),
             nodes_gen: 0,
@@ -940,6 +960,14 @@ impl Resources {
                 i.used = self.turn;
             }
         }
+        // Pictures that a material of this scene shows are kept, others leave.
+        for p in self.pictures.values_mut() {
+            p.1 = false;
+        }
+        for (_, p) in mats.iter().filter_map(picture::shown) {
+            self.pictures.entry(p.key).or_insert_with(|| (picture_image(t, p), true)).1 = true;
+        }
+        self.pictures.retain(|_, p| p.1);
         let mut spare: Vec<(u64, u64)> = self.textures.iter().filter(|(_, i)| i.used != self.turn).map(|(k, i)| (i.used, *k)).collect();
         spare.sort_unstable_by(|a, b| b.cmp(a));
         spare.iter().skip(SPARE_TEXTURES).for_each(|(_, k)| drop(self.textures.remove(k)));
@@ -954,14 +982,13 @@ impl Resources {
             .enumerate()
             .map(|(i, m)| {
                 let tex = self.textures.get(&pattern_key(m));
-                let (c, e) = (linear(m.color), linear(m.emission));
+                let (c, e) = (linear(m.color), bidcad_scene::layer::light(m));
                 let fin = |x: f32, d: f32| if x.is_finite() { x } else { d };
-                let glow = fin(m.emission_strength, 0.0).clamp(0.0, 20.0);
                 let f0 = ((fin(m.ior, 1.45) - 1.0) / (fin(m.ior, 1.45) + 1.0)).powi(2).clamp(0.0, 0.3);
                 let size = tex.map_or([1.0; 2], |t| t.size).map(|s| if s.is_finite() && s > 1e-4 { 1.0 / s } else { 1.0 });
                 let mut b = Vec::with_capacity(64);
                 put(&mut b, &[c[0], c[1], c[2], coverage(m)]);
-                put(&mut b, &[e[0] * glow, e[1] * glow, e[2] * glow, fin(m.roughness, 0.6).clamp(0.0, 1.0)]);
+                put(&mut b, &[e[0].min(20.0), e[1].min(20.0), e[2].min(20.0), fin(m.roughness, 0.6).clamp(0.0, 1.0)]);
                 put(
                     &mut b,
                     &[fin(m.metallic, 0.0).clamp(0.0, 1.0), f0, fin(m.clearcoat, 0.0).clamp(0.0, 1.0), if tex.is_some() { 1.0 } else { 0.0 }],
@@ -988,7 +1015,8 @@ impl Resources {
                 let layers = wgpu::util::BufferInitDescriptor { label: Some("view3d_layers"), contents: &layers, usage: wgpu::BufferUsages::UNIFORM };
                 let layers = t.device.create_buffer_init(&layers);
                 let [a, b, c, d] = resources;
-                group(t.device, &self.l_living, [a, b, c, d, layers.as_entire_binding()])
+                let shown = picture::shown(m).and_then(|(_, p)| self.pictures.get(&p.key)).map_or(&self.white, |p| &p.0);
+                group(t.device, &self.l_living, [a, b, c, d, layers.as_entire_binding(), view(shown)])
             })
             .collect();
         self.living = mats.iter().map(|m| v.options.living && living::bytes(m).is_some()).collect();

@@ -439,7 +439,7 @@ pub fn usual_height(id: &str) -> Option<f64> {
         "tableware" | "books" | "vase" | "screen" | "lamp.table" => 0.75,
         "switch" => 1.05,
         "receptacle" => 0.3,
-        "painting" | "mirror" | "water.heater" | "panel.electrical" => 1.2,
+        "painting" | "picture" | "mirror" | "water.heater" | "panel.electrical" => 1.2,
         "meter.electric" | "meter.gas" => 0.8,
         "lamp.wall" => 1.6,
         "lamp.wall.outdoor" => 1.9,

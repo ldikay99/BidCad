@@ -42,8 +42,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bidcad_doc::{
-    Block, Category3d, Drawing, Entity, EntityKind, EntityStore, Handle, Insert, MAX_MESH_TRIANGLES, MAX_SHAPE_DEPTH, Material3d, MeshData3d,
-    Model3d, Placed3d, Scene3d, Shape3d,
+    Block, Category3d, Drawing, Entity, EntityKind, EntityStore, Handle, Insert, MAX_MESH_TRIANGLES, MAX_PICTURE_BYTES, MAX_PICTURES,
+    MAX_PICTURES_BYTES, MAX_SHAPE_DEPTH, Material3d, MeshData3d, Model3d, Picture3d, PictureFile3d, Placed3d, Scene3d, Shape3d,
 };
 use bidcad_dxf::{Section, Tag};
 use bidcad_geom::{Bounds2, Mat4, Vec3};
@@ -82,6 +82,8 @@ const BLOCK_PREFIX: &str = "BIDCAD_3D_";
 /// Named object dictionary keys of the XRECORDs.
 pub(crate) const MODELS_KEY: &str = "BIDCAD_MODEL3D";
 pub(crate) const MATERIALS_KEY: &str = "BIDCAD_MATERIALS3D";
+/// Pictures that materials show.
+pub(crate) const PICTURES_KEY: &str = "BIDCAD_PICTURES3D";
 pub(crate) const SCENE_KEY: &str = "BIDCAD_SCENE3D";
 
 /// Most bytes of definition kept in xdata: an object holds 16 383 bytes from all applications,
@@ -1138,6 +1140,62 @@ pub(crate) fn material_chunks(m: &[Material3d]) -> Option<Vec<String>> {
 pub(crate) fn parse_materials(text: &str) -> Option<Vec<Material3d>> {
     let p: MaterialsPayload = serde_json::from_str(text).ok()?;
     (p.version == 1 && p.materials.len() <= MAX_MATERIALS).then(|| p.materials.into_iter().map(clean_material).collect())
+}
+
+/// What the text of the pictures begins with; the bytes of the files follow in base64, one after another.
+#[derive(Serialize, Deserialize)]
+struct PicturesHead {
+    version: u32,
+    /// Bytes of each file.
+    #[serde(default)]
+    files: Vec<usize>,
+    /// Names, and which file each shows.
+    #[serde(default)]
+    pictures: Vec<(String, usize)>,
+}
+
+/// Text of the drawing's pictures, or `None` without any: every file once, whoever shows it.
+pub(crate) fn picture_chunks(list: &[Picture3d]) -> Option<Vec<String>> {
+    let mut files: Vec<&PictureFile3d> = Vec::new();
+    let mut pictures = Vec::with_capacity(list.len());
+    for p in list {
+        let at = files.iter().position(|f| **f == *p.file).unwrap_or_else(|| {
+            files.push(&p.file);
+            files.len() - 1
+        });
+        pictures.push((p.name.clone(), at));
+    }
+    let head = PicturesHead { version: 1, files: files.iter().map(|f| f.bytes().len()).collect(), pictures };
+    let mut chunks = (!list.is_empty()).then(|| serde_json::to_string(&head).ok()).flatten().map(|t| json_chunks(&t))?;
+    for f in files {
+        // Whole groups of three bytes are whole groups of four letters.
+        chunks.extend(f.bytes().chunks(180).map(crate::base64::encode));
+    }
+    Some(chunks)
+}
+
+/// The pictures of such a text. What is damaged or missing in one stays with it, and is told when it is shown.
+pub(crate) fn parse_pictures(text: &str) -> Option<Vec<Picture3d>> {
+    let mut start = serde_json::Deserializer::from_str(text).into_iter::<PicturesHead>();
+    let head = start.next()?.ok().filter(|h| h.version == 1)?;
+    let mut rest = text.get(start.byte_offset()..)?;
+    let (mut files, mut total) = (Vec::new(), 0usize);
+    for n in head.files.into_iter().take(MAX_PICTURES) {
+        let letters = n.div_ceil(3).saturating_mul(4).min(rest.len());
+        let (mine, others) = rest.split_at_checked(letters)?;
+        rest = others;
+        total = total.saturating_add(n);
+        let fits = n <= MAX_PICTURE_BYTES && total <= MAX_PICTURES_BYTES;
+        files.push(Arc::new(PictureFile3d::new(if fits { crate::base64::decode(mine).unwrap_or_default() } else { Vec::new() })));
+    }
+    let mut out: Vec<Picture3d> = Vec::new();
+    for (name, file) in head.pictures.into_iter().take(MAX_PICTURES) {
+        let name = name.trim();
+        if let (Some(f), false) = (files.get(file), name.is_empty() || out.iter().any(|p| p.name.eq_ignore_ascii_case(name))) {
+            out.push(Picture3d { name: name.to_string(), file: f.clone() });
+        }
+    }
+    Some(out)
 }
 
 /// JSON chunks of the drawing's sun, sky and render settings, or `None` when they are those of

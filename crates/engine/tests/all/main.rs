@@ -130,6 +130,7 @@ mod pdf_plans;
 mod pedit_splinedit;
 mod pick_text;
 mod pickdrag;
+mod picture_files;
 mod pline_arc_xline_options;
 mod plot_sheets;
 mod plot_styles;

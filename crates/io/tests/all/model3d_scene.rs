@@ -180,6 +180,7 @@ pub fn textures(m: &Material3d) -> Option<BakedTextures> {
         normal: Some(paint(&|_| [128, 128, 255])),
         surface: Some(paint(&|joint| if joint { [0, 240, 0] } else { [0, 76, 0] })),
         size: m.pattern_size,
+        ..BakedTextures::default()
     })
 }
 

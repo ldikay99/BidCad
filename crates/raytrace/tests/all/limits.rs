@@ -9,6 +9,7 @@ use bidcad_raytrace::{
     Developer, Error, Film, Options, Part, Renderer, Task, Tile, TileSamples, exterior_camera, interior_camera, render, scene_from_bytes,
     scene_to_bytes,
 };
+use bidcad_scene::picture::from_texels;
 use bidcad_scene::{MeshPart, Scene, SceneMesh};
 
 use crate::util::*;
@@ -180,6 +181,21 @@ fn hostile_layers_render() {
     }
 }
 
+/// A picture with a hole, red above and blue below, that shines.
+fn poster() -> Material3d {
+    let texels = (0..12).map(|i| if i == 5 { [0; 4] } else { [[250, 0, 0, 255], [0, 0, 250, 255]][i / 8] }).collect();
+    let layer = Layer3d {
+        picture: "p".into(),
+        size: Some([1.0, 2.0]),
+        at: Some([0.0, -1.0]),
+        turn: Some(5.0),
+        glow: Some(2.0),
+        pixels: Some(Arc::new(from_texels(77, 4, 3, texels))),
+        ..Layer3d::new(LayerKind3d::Picture)
+    };
+    Material3d { layers: vec![layer], ..Material3d::default() }
+}
+
 fn sample_scene() -> Scene {
     let mut b = Build::default();
     let wet = Layer3d { mask: LayerMask3d { by: MaskBy3d::Ground, from: Some(2.0), to: None }, speed: Some(0.5), ..Layer3d::new(LayerKind3d::Wet) };
@@ -194,6 +210,7 @@ fn sample_scene() -> Scene {
         ..Material3d::default()
     };
     b.material(cloth);
+    b.material(poster());
     b.scene.time = 1.25;
     let m = b.material(Material3d { name: "wood é".into(), pattern: Pattern3d::WoodPlanks, ..Material3d::default() });
     b.cuboid(v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0), m);
@@ -208,6 +225,38 @@ fn scenes_survive_the_trip_as_bytes() {
     for s in [sample_scene(), Scene::default(), Build::dark().scene] {
         assert_eq!(scene_from_bytes(&scene_to_bytes(&s)).unwrap(), s);
     }
+    // Pictures are the same when their numbers are: here every texel counts.
+    let levels = |s: &Scene| s.materials.iter().flat_map(|m| &m.layers).find_map(|l| l.pixels.clone()).unwrap().levels.clone();
+    let s = sample_scene();
+    assert_eq!(levels(&scene_from_bytes(&scene_to_bytes(&s)).unwrap()), levels(&s));
+}
+
+#[test]
+fn a_picture_shows_and_lights_the_room() {
+    // A shining board 2 m wide in the dark, before a white floor: red above, blue below.
+    let mut b = Build::dark();
+    let mut m = poster();
+    (m.layers[0].size, m.layers[0].at, m.layers[0].turn) = (Some([2.0, 2.0]), Some([-1.0, 0.0]), None);
+    m.color = [0.0; 3];
+    let m = b.material(m);
+    let mut board = square(1.0);
+    // It stands on the ground and looks to -y; its texture coordinates are metres along it.
+    board.positions = vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 2.0], [-1.0, 0.0, 2.0]].into();
+    board.normals = vec![[0.0, -1.0, 0.0]; 4].into();
+    board.uvs = vec![[-1.0, 0.0], [1.0, 0.0], [1.0, 2.0], [-1.0, 2.0]].into();
+    let id = b.mesh(board, m);
+    b.place(id, Mat4::IDENTITY);
+    let white = b.paint([0.9; 3], 1.0);
+    b.cuboid(v(-3.0, -4.0, -0.1), v(3.0, 0.0, 0.0), white);
+    // The light itself, before anything exposes it: what is alone in the dark comes out pale.
+    let seen = |eye: Vec3, at: Vec3| radiance(b.scene.clone(), options(spot(eye, at, 0.2), 4, 64));
+    let [above, below] = [1.6, 0.2].map(|z| seen(v(0.5, -3.0, z), v(0.5, 0.0, z)));
+    let floor = seen(v(0.0, -1.0, 3.0), v(0.0, -1.0, 0.0));
+    // The eye takes in a sign mildly: 1.91, the red of the picture times its glow of 2, is seen as 0.81.
+    let mild = |c: f64| c > 0.8 && c < 0.9;
+    assert!(mild(above[0]) && above[2] < 0.01, "red above: {above:?}");
+    assert!(mild(below[2]) && below[0] < 0.01, "blue below: {below:?}");
+    assert!(floor[0] > 0.01 && floor[2] > 0.01, "its light is on the floor: {floor:?}");
 }
 
 #[test]

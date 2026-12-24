@@ -286,6 +286,9 @@ fn pattern_of(m: u32) -> Pat {
 fn unpack_period(x: f32, size: vec2f) -> vec2f { return size * vec2f(floor(x / 256.0), x - 256.0 * floor(x / 256.0)); }
 
 fn layer_row(at: u32, row: u32) -> vec4f { return T[at + row]; }
+/// Pictures are kept after the triangles.
+fn layer_word(i: u32) -> u32 { return skins[i / 4u][i % 4u]; }
+fn layer_texel(image: u32, size: vec2u, uv: vec2f, level: f32) -> vec4f { return px_texel(image * 4u, size, uv, level); }
 fn sincos_turn(x: f32) -> vec2f {
   let a = (x - floor(x)) * TAU;
   return vec2f(sin(a), cos(a));
@@ -332,7 +335,7 @@ fn beat(at: u32, count: u32) -> f32 {
 fn is_sign(at: u32, count: u32) -> bool {
   for (var i = 0u; i < count; i++) {
     let kind = u32(T[at + i * LY_ROWS].w) & 31u;
-    if (kind == 17u || kind == 18u || kind == 20u) { return true; }
+    if (kind == 17u || kind == 18u || kind == 20u || kind == 21u) { return true; }
   }
   return false;
 }

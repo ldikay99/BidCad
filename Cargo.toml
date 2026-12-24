@@ -51,6 +51,11 @@ encoding_rs = "0.8.42"
 # XML for the SVG reader (streaming parser, no entity expansion beyond the five predefined ones)
 quick-xml = "0.42.0"
 miniz_oxide = "0.9.1"
+# Pictures on the surfaces of the 3D model: PNG (also in tiny-skia), JPEG and WebP. Decoders in safe
+# Rust without other dependencies of weight; only what they need to read a file.
+png = "0.18.1"
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["std"] }
+image-webp = { version = "0.2.5", default-features = false }
 # R-tree spatial index for picking, window selection and object snaps.
 rstar = { version = "0.13.0", default-features = false }
 # DWG <-> DXF conversion (MPL-2.0, used unmodified, native targets only).

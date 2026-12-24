@@ -2250,6 +2250,9 @@ impl Objects {
         if let Some(m) = self.xrecord_text(crate::dxf_model3d::MATERIALS_KEY).and_then(|t| crate::dxf_model3d::parse_materials(&t)) {
             d.materials3d = m;
         }
+        if let Some(p) = self.xrecord_text(crate::dxf_model3d::PICTURES_KEY).and_then(|t| crate::dxf_model3d::parse_pictures(&t)) {
+            d.pictures3d = p;
+        }
         if let Some(s) = self.xrecord_text(crate::dxf_model3d::SCENE_KEY).and_then(|t| crate::dxf_model3d::parse_scene(&t, d)) {
             d.scene3d = s;
         }

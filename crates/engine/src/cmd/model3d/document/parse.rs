@@ -17,7 +17,7 @@ const CMD: &str = "model3d.apply";
 const CONTROL: [&str; 4] = ["document", "dryRun", "allOrNone", "advice"];
 /// Everything a document may have at its top.
 pub fn parts() -> Vec<&'static str> {
-    let mut v = vec!["units", "levels", "materials"];
+    let mut v = vec!["units", "levels", "pictures", "materials"];
     v.extend(fields::KINDS.iter().map(|k| k.list));
     v.extend(["roof", "objects", "sun", "site", "render", "remove"]);
     v

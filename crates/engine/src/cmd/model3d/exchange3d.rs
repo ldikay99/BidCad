@@ -227,8 +227,10 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
     }
     got.objects.iter_mut().for_each(|m| m.placement = place.mul(&m.placement));
     // Materials the drawing does not have yet.
-    for m in got.materials {
+    for mut m in got.materials {
         let d = s.doc_mut()?;
+        // The file has images of them, not the pictures themselves.
+        m.layers.retain(|l| l.picture_name().is_none_or(|n| d.picture3d(n).is_some()));
         if !m.name.is_empty() && !d.materials3d.iter().any(|o| o.name.eq_ignore_ascii_case(&m.name)) {
             d.materials3d.push(m);
         }

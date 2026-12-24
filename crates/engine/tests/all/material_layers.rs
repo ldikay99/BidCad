@@ -170,13 +170,18 @@ fn words_become_layers() {
 #[test]
 fn every_kind_is_told_with_its_ranges() {
     let mut r = Rig::new();
+    r.run("picture.add", json!({ "name": "poster", "data": crate::picture_files::PNG }));
     let v = r.run("material.layer.kinds", json!({}));
     assert_eq!(v["kinds"].as_array().unwrap().len(), LAYER_KINDS.len());
     for k in v["kinds"].as_array().unwrap() {
         let (s, lo, hi) = (k["scale"].as_f64().unwrap(), k["scaleFrom"].as_f64().unwrap(), k["scaleTo"].as_f64().unwrap());
         assert!(lo <= s && s <= hi && !k["about"].as_str().unwrap().is_empty(), "{k}");
         // What the list says can be given back as a layer.
-        r.run("material.new", json!({ "name": k["kind"], "layers": [{ "kind": k["kind"], "scale": s, "amount": k["amount"] }] }));
+        let mut layer = json!({ "kind": k["kind"], "scale": s, "amount": k["amount"] });
+        if k["kind"] == "picture" {
+            layer["picture"] = json!("poster");
+        }
+        r.run("material.new", json!({ "name": k["kind"], "layers": [layer] }));
     }
     let help = r.run("model3d.help", json!({ "topic": "materials" })).to_string();
     assert!(LAYER_KINDS.iter().all(|k| help.contains(k.name)), "the help lists every kind");

@@ -219,6 +219,7 @@ fn same_context_but_layers(a: &Drawing, b: &Drawing, space: &Space) -> bool {
         scales,
         // Materials and sun only matter in the 3D view and renders, storeys in the plan too.
         materials3d: _,
+        pictures3d: _,
         scene3d,
         handseed: _,
         hidden_objects,

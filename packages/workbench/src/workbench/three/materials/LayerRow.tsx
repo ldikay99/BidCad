@@ -13,6 +13,7 @@ import {
 } from "@bidcad/ui-kit";
 import { type KeyboardEvent, useId } from "react";
 import { useI18n } from "../../../i18n/index.ts";
+import { str } from "../../dialogs/common/json.ts";
 import { NumberInput } from "../../dialogs/common/NumberInput.tsx";
 import { useColorPickerLabels } from "../../dialogs/pickers/colorLabels.ts";
 import { hexColor } from "../swatch.ts";
@@ -68,7 +69,9 @@ export function LayerRow({
   const labels = useColorPickerLabels();
   const moreId = useId();
   const v = layerValues(layer, kinds);
-  const name = layerNames(t)[layer.kind] ?? layer.kind;
+  const picture = layer.kind === "picture" ? str(layer.picture) : "";
+  const kind = layerNames(t)[layer.kind] ?? layer.kind;
+  const name = picture === "" ? kind : `${kind}: ${picture}`;
   const percent = (x: number) =>
     new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(x);
   const handleKey = (e: KeyboardEvent) => {
@@ -160,7 +163,9 @@ export function LayerRow({
         <Button aria-expanded={open} aria-controls={moreId} onClick={onOpen}>
           {open ? t("Less") : t("More")}
         </Button>
-        <Button onClick={() => onChange({ seed: (v.seed + 1) % 65536 })}>{t("Another arrangement")}</Button>
+        {picture === "" ? (
+          <Button onClick={() => onChange({ seed: (v.seed + 1) % 65536 })}>{t("Another arrangement")}</Button>
+        ) : null}
       </div>
       {open ? (
         <div id={moreId} className="flex flex-col gap-1">

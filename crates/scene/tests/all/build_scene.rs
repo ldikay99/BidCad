@@ -228,6 +228,67 @@ fn materials_by_name_part_and_colour() {
     assert!(s.problems[0].0 == h && s.problems[0].1.contains("\"Nothing\""), "{:?}", s.problems);
 }
 
+/// 4 x 2 pixels, black on the left and bright on the right.
+fn picture() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, 4, 2);
+    e.set_color(png::ColorType::Grayscale);
+    e.write_header().unwrap().write_image_data(&[0, 80, 160, 240, 0, 80, 160, 240]).unwrap();
+    out
+}
+
+#[test]
+fn a_picture_fills_the_board_it_is_on() {
+    let mut d = metres();
+    for (name, bytes) in [("poster", picture()), ("torn", picture()[..40].to_vec())] {
+        d.pictures3d.push(Picture3d { name: name.into(), file: Arc::new(PictureFile3d::new(bytes)) });
+    }
+    for (name, picture) in [("Poster", "poster"), ("Torn", "TORN"), ("Gone", "nowhere")] {
+        let l = Layer3d { picture: picture.into(), ..Layer3d::new(LayerKind3d::Picture) };
+        d.materials3d.push(Material3d { name: name.into(), layers: vec![l], ..Material3d::default() });
+    }
+    let mut board = |x: f64, w: f64, material: &str| {
+        let params = std::collections::BTreeMap::from([("w".to_string(), w), ("h".to_string(), 1.0), ("frame".to_string(), 0.0)]);
+        let mut m = Model3d::new("board", Category3d::Decoration, Shape3d::Component { id: "picture".into(), params });
+        (m.placement, m.material) = (at(x, 0.0, 0.0), material.into());
+        put(&mut d, m)
+    };
+    for (x, w) in [(0.0, 2.0), (4.0, 2.0), (8.0, 3.0)] {
+        board(x, w, "Poster");
+    }
+    let (torn, gone) = (board(12.0, 1.0, "Torn"), board(14.0, 1.0, "Gone"));
+    let s = all(&d);
+    let shown = |i: usize| {
+        let mesh = &s.meshes[s.nodes[i].mesh as usize];
+        (mesh.clone(), mesh.parts.iter().find(|p| p.name == "picture").unwrap().clone())
+    };
+    let layer = |i: usize| s.materials[shown(i).1.material as usize].layers[0].clone();
+    for (i, w) in [(0, 2.0), (2, 3.0)] {
+        let size = layer(i).size.unwrap();
+        assert!((size[0] - w).abs() < 1e-3 && (size[1] - 1.0).abs() < 1e-3, "{i}: {size:?}");
+    }
+    assert_eq!(shown(0).1.material, shown(1).1.material, "boards of one size share it");
+    assert_ne!(shown(0).1.material, shown(2).1.material);
+    // Upright and not mirrored for who stands in front of it, on the +y side.
+    let (mesh, part) = shown(0);
+    let l = layer(0);
+    let (at, size) = (l.at.unwrap(), l.size.unwrap());
+    for i in &mesh.indices[part.start as usize..(part.start + part.count) as usize] {
+        let i = *i as usize;
+        if mesh.normals[i][1] > 0.99 {
+            let ([x, _, z], [u, v]) = (mesh.positions[i], mesh.uvs[i]);
+            let (along, up) = ((u - at[0]) / size[0], (v - at[1]) / size[1]);
+            // Its left is where x is largest.
+            assert!((along - (1.0 - x) / 2.0).abs() < 1e-3 && (up - z).abs() < 1e-3, "{x} {z}: {along} {up}");
+        }
+    }
+    let said = |h: Handle| s.problems.iter().find(|p| p.0 == h).map(|p| p.1.as_str()).unwrap_or_default();
+    assert_eq!(s.problems.len(), 2, "{:?}", s.problems);
+    assert!(said(torn).contains("\"TORN\"") && said(torn).contains("damaged"), "{}", said(torn));
+    assert!(said(gone).contains("no such picture"), "{}", said(gone));
+    assert!(layer(3).pixels.is_none(), "it is plain");
+}
+
 #[test]
 fn lights_and_cameras() {
     let mut d = metres();

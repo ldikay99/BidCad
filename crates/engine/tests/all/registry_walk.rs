@@ -314,6 +314,11 @@ impl Fixture {
                 self.tokens.insert(token.to_string(), "Walk paint".into());
                 "Walk paint".into()
             }
+            "PICTURE3" => {
+                self.make("picture.add", json!({"name": "Walk poster", "data": crate::picture_files::PNG}));
+                self.tokens.insert(token.to_string(), "Walk poster".into());
+                "Walk poster".into()
+            }
             "LEVEL3" => {
                 self.make("level.new", json!({"name": "Upper", "elevation": 0, "height": 100, "current": false}));
                 self.tokens.insert(token.to_string(), "Upper".into());

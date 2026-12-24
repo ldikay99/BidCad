@@ -160,17 +160,47 @@ impl Run<'_> {
         }
     }
 
-    fn material_entries(&mut self, v: &Value) {
-        let list: Vec<(String, Value)> = match v {
-            Value::Array(a) => a.iter().enumerate().map(|(i, v)| (format!("materials[{i}]"), v.clone())).collect(),
-            Value::Object(o) => o.iter().map(|(k, v)| (format!("materials.{k}"), super::super::with(v, "name", json!(k)))).collect(),
-            Value::Null => return,
+    /// The entries of a list of things with names, which may also be an object by name.
+    fn named(&mut self, list: &str, v: &Value, how: &str) -> Vec<(String, Value)> {
+        match v {
+            Value::Array(a) => a.iter().enumerate().map(|(i, v)| (format!("{list}[{i}]"), v.clone())).collect(),
+            Value::Object(o) => o.iter().map(|(k, v)| (format!("{list}.{k}"), super::super::with(v, "name", json!(k)))).collect(),
+            Value::Null => Vec::new(),
             _ => {
-                let how = "For example [{\"name\": \"wall blue\", \"like\": \"paint.white\", \"color\": \"#8fb0c8\"}].";
-                return self.say(Note::new("materials", "`materials` must be a list.", how));
+                self.say(Note::new(list, format!("`{list}` must be a list."), how));
+                Vec::new()
             }
-        };
-        for (path, p) in list {
+        }
+    }
+
+    /// Run a command for an entry; when it fails nothing of it stays.
+    fn try_command(&mut self, cmd: &str, path: &str, p: &Value) {
+        let before = self.s.state().ok().map(|st| st.doc.clone());
+        if let Some(c) = find_command(cmd)
+            && let Err(e) = (c.run)(self.s, p)
+        {
+            if let (Some(d), Ok(st)) = (before, self.s.state_mut()) {
+                st.doc = d;
+            }
+            self.say(note_of(path, as_fault(&e)));
+        }
+    }
+
+    fn picture_entries(&mut self, v: &Value) {
+        for (path, p) in self.named("pictures", v, "For example [{\"name\": \"poster\", \"path\": \"poster.png\"}].") {
+            let has = |k: &str| p.get(k).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty());
+            let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
+            // model3d.read gives the names: the drawing has the pictures.
+            if !has("path") && !has("data") && self.s.doc().is_ok_and(|d| d.picture3d(name).is_some()) {
+                continue;
+            }
+            self.try_command("picture.add", &path, &p);
+        }
+    }
+
+    fn material_entries(&mut self, v: &Value) {
+        let how = "For example [{\"name\": \"wall blue\", \"like\": \"paint.white\", \"color\": \"#8fb0c8\"}].";
+        for (path, p) in self.named("materials", v, how) {
             let name = p.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
             let own = self.s.doc().is_ok_and(|d| d.materials3d.iter().any(|m| m.name.eq_ignore_ascii_case(&name)));
             let mut p = p;
@@ -185,15 +215,7 @@ impl Run<'_> {
                 }
             }
             let cmd = if own { "material.edit" } else { "material.new" };
-            let before = self.s.state().ok().map(|st| st.doc.clone());
-            if let Some(c) = find_command(cmd)
-                && let Err(e) = (c.run)(self.s, &p)
-            {
-                if let (Some(d), Ok(st)) = (before, self.s.state_mut()) {
-                    st.doc = d;
-                }
-                self.say(note_of(&path, as_fault(&e)));
-            }
+            self.try_command(cmd, &path, &p);
         }
     }
 
@@ -753,6 +775,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         moved: Vec::new(),
         removed: 0,
     };
+    r.picture_entries(doc.get("pictures").unwrap_or(&Value::Null));
     r.material_entries(doc.get("materials").unwrap_or(&Value::Null));
     let names: BTreeSet<String> = {
         let own = r.s.doc()?.materials3d.iter().map(|m| m.name.to_lowercase());
@@ -895,6 +918,6 @@ fn follow(r: &mut Run) {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new(CMD, "Building from a Document", apply).params(
-        "{document: {units: m|cm|mm|ft|in, levels?, materials?, walls?: [{id, points, doors: [{id, middle}], windows}], rooms?: [{id, name, at}], roof?, stairs?, furniture?: [{id, component, at|center|wall + along|around + count|on, facing}], slabs?, columns?, beams?, railings?, footings?, services?, lights?, cameras?, sun?, site?, render?, objects?, remove?: [id]} (or its JSON text, or the same fields here), dryRun? (true: only tell), allOrNone?, advice? (true | false | \"all\")} \u{2192} {ok, added, updated, unchanged, removed, ids: {id: handle}, problems: [{path, message, suggestion}], advice: [{id, message, suggestion}], notes, message}. Entries with an id that exists change it; everything else stays. model3d.help explains the document with examples",
+        "{document: {units: m|cm|mm|ft|in, levels?, pictures?: [{name, path | data, glow}], materials?, walls?: [{id, points, doors: [{id, middle}], windows}], rooms?: [{id, name, at}], roof?, stairs?, furniture?: [{id, component, at|center|wall + along|around + count|on, facing}], slabs?, columns?, beams?, railings?, footings?, services?, lights?, cameras?, sun?, site?, render?, objects?, remove?: [id]} (or its JSON text, or the same fields here), dryRun? (true: only tell), allOrNone?, advice? (true | false | \"all\")} \u{2192} {ok, added, updated, unchanged, removed, ids: {id: handle}, problems: [{path, message, suggestion}], advice: [{id, message, suggestion}], notes, message}. Entries with an id that exists change it; everything else stays. model3d.help explains the document with examples",
     )]
 }

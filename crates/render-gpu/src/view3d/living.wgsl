@@ -8,11 +8,13 @@
 struct Living {
   base: vec4f, // sheen, anisotropy, share of light that shines through, roughness of the coat
   more: vec4f, // iridescence, layers
-  rows: array<vec4f, 24>,
+  rows: array<vec4f, 30>,
 }
 @group(2) @binding(4) var<uniform> living: Living;
+@group(2) @binding(5) var layer_t: texture_2d<f32>;
 
 fn layer_row(at: u32, row: u32) -> vec4f { return living.rows[at + row]; }
+fn layer_texel(image: u32, size: vec2u, uv: vec2f, level: f32) -> vec4f { return textureSampleLevel(layer_t, tile_s, uv, level); }
 fn sincos_turn(x: f32) -> vec2f {
   let a = (x - floor(x)) * LY_TAU;
   return vec2f(sin(a), cos(a));
@@ -216,7 +218,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   for (var i = 0u; i < count; i++) {
     let head = living.rows[i * LY_ROWS];
     let kind = u32(head.w) & 31u;
-    is_sign = is_sign || kind == 17u || kind == 18u || kind == 20u;
+    is_sign = is_sign || kind == 17u || kind == 18u || kind == 20u || kind == 21u;
     if kind == 17u {
       glow *= 1.0 - head.x * (0.5 - 0.5 * sincos_turn(f.place.w * living.rows[i * LY_ROWS + 2u].w).y);
     }

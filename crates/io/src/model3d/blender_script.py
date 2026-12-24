@@ -396,7 +396,10 @@ def set_glowing():
     sits inside them."""
     for m in bpy.data.materials:
         d = plain(m.get("bidcad_material"))
-        if not d or d.get("emissionStrength", 0) <= 0 or max(d.get("emission", (0,))) <= 0 or not m.node_tree:
+        if not d or not m.node_tree:
+            continue
+        lamp = d.get("emissionStrength", 0) > 0 and max(d.get("emission", (0,))) > 0
+        if not lamp and not any(l.get("glow") for l in d.get("layers", ())):
             continue
         nodes, links = m.node_tree.nodes, m.node_tree.links
         for n in nodes:

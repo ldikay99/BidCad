@@ -191,7 +191,10 @@ export function MaterialStudio({
               }}
               options={[
                 { value: "", label: t("Add a layer…"), disabled: true },
-                ...kinds.kinds.map((k) => ({ value: k.kind, label: names[k.kind] ?? k.kind })),
+                // A picture comes from a file: the command that adds one makes its material.
+                ...kinds.kinds
+                  .filter((k) => k.kind !== "picture")
+                  .map((k) => ({ value: k.kind, label: names[k.kind] ?? k.kind })),
               ]}
             />
             {layers.length === 0 ? (

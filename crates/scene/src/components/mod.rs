@@ -66,8 +66,8 @@ pub(crate) use build::keep;
 pub use build::{Built, BuiltLight, BuiltPart, BuiltPiece, alike, build, movers};
 
 /// A parameter with its default. `w` (along the back), `d` (depth), `h` (height), `chaise` (its
-/// length from the back) and `sink_x` (the sink's middle from the middle of the cabinets) are
-/// lengths in metres; the others are counts, watts of light, how white it is (0
+/// length from the back) `sink_x` (the sink's middle from the middle of the cabinets) and
+/// `frame` (its width, 0 for none) are lengths in metres; the others are counts, watts of light, how white it is (0
 /// warm, 1 neutral), seeds, choices ([`Component::choices`]), or 1 for yes (`sink`, `mirror`,
 /// `coat`, `lights`, `slats`). How open something is, is no part of the list: [`Component::opens`].
 pub type Param = (&'static str, f64);
@@ -85,7 +85,7 @@ pub struct Component {
 impl Component {
     /// Whether a parameter is a length (drawing units in a drawing, metres here).
     pub fn is_length(param: &str) -> bool {
-        matches!(param, "w" | "d" | "h" | "chaise" | "sink_x" | "mirror_h")
+        matches!(param, "w" | "d" | "h" | "chaise" | "sink_x" | "mirror_h" | "frame")
     }
     /// The words for the values 0, 1, 2... of a parameter that is a choice; none for any other.
     pub fn choices(&self, param: &str) -> &'static [&'static str] {
@@ -269,6 +269,7 @@ static CATALOGUE: &[Component] = &[
     c("curtain", "Curtains", Category3d::Decoration, "decoration", &[("w", 2.4), ("d", 0.12), ("h", 2.5)]),
     c("blind", "Blind", Category3d::Decoration, "decoration", &[("w", 1.2), ("d", 0.07), ("h", 1.4), ("slats", 0.0)]),
     c("painting", "Framed picture", Category3d::Decoration, "decoration", &[("w", 0.7), ("d", 0.03), ("h", 0.9)]),
+    c("picture", "Board for a picture", Category3d::Decoration, "decoration", &[("w", 1.2), ("d", 0.03), ("h", 0.8), ("frame", 0.02)]),
     c("vase", "Vase", Category3d::Decoration, "decoration", &[("w", 0.16), ("d", 0.16), ("h", 0.32)]),
     c("plant.indoor", "Potted plant", Category3d::Vegetation, "decoration", &[("w", 0.7), ("d", 0.7), ("h", 1.5)]),
     c("books", "Stack of books", Category3d::Decoration, "decoration", &[("w", 0.24), ("d", 0.17), ("h", 0.1)]),

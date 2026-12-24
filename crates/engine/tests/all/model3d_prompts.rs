@@ -35,6 +35,8 @@ fn drawing() -> Rig {
             b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 9 0 0\nvertex 0 9 0\nendloop\nendfacet\nendsolid s\n".to_vec(),
         )
         .unwrap();
+    r.0.vfs.put("sign.png", crate::picture_files::png()).unwrap();
+    r.run("picture.add", json!({ "name": "stamp", "data": crate::picture_files::PNG }));
     r.0.set_selection(Vec::new());
     r
 }
@@ -110,6 +112,9 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("material.layer.remove", &["Clay", "dust"], true),
     ("material.describe", &["old wet brick with moss", "Garden wall"], true),
     ("material.describe", &["old wet brick with moss"], false),
+    ("picture.add", &["sign.png", "", ""], true),
+    ("picture.add", &["sign.png", "Cinema", "3"], true),
+    ("picture.delete", &["stamp"], true),
     ("sun", &["direction", "180", "30"], true),
     ("sun", &["date", "2026-06-21"], true),
     ("scene.settings", &["800"], true),

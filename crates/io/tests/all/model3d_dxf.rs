@@ -270,6 +270,66 @@ fn materials_and_scene_settings_come_back() {
     }
 }
 
+#[test]
+fn pictures_come_back_and_each_file_is_kept_once() {
+    let file = |seed: u32, n: usize| {
+        let mut x = seed;
+        let mut next = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        };
+        Arc::new(PictureFile3d::new((0..n).map(|_| next()).collect()))
+    };
+    let pair = |name: &str, file: &Arc<PictureFile3d>| Picture3d { name: name.into(), file: file.clone() };
+    let mut d = Drawing::new_metric();
+    let (big, small, none) = (file(1, 20_000), file(2, 7), file(3, 0));
+    d.pictures3d = vec![pair("Cartel \"uno\" 图", &big), pair("small", &small), pair("again", &big), pair("empty", &none)];
+    let mut sizes = Vec::new();
+    for (version, binary) in [(Version::R2000, false), (Version::R2018, false), (Version::R2018, true)] {
+        let bytes = save(&d, version, binary);
+        let back = read(&bytes, "x.dxf").unwrap();
+        assert_eq!(back.pictures3d, d.pictures3d, "{version}");
+        assert!(back.pictures3d.iter().zip(&d.pictures3d).all(|(a, b)| a.file.bytes() == b.file.bytes()));
+        assert!(Arc::ptr_eq(&back.pictures3d[0].file, &back.pictures3d[2].file), "one file for two names");
+        sizes.push(bytes.len());
+    }
+    d.pictures3d.remove(2);
+    let one = save(&d, Version::R2018, false).len();
+    assert!(sizes[1] - one < 100, "the second name costs {} bytes", sizes[1] - one);
+}
+
+#[test]
+fn damaged_pictures_cost_only_themselves() {
+    let mut d = Drawing::new_metric();
+    let file = |b: u8| Arc::new(PictureFile3d::new(vec![b; 600]));
+    d.pictures3d = vec![Picture3d { name: "a".into(), file: file(1) }, Picture3d { name: "b".into(), file: file(2) }];
+    d.materials3d = vec![Material3d { name: "Wall".into(), ..Material3d::default() }];
+    let good = String::from_utf8(save(&d, Version::R2018, false)).unwrap();
+    let count = |t: &str| {
+        let back = read_dxf(t.as_bytes()).unwrap();
+        assert_eq!(back.materials3d, d.materials3d);
+        back.pictures3d.iter().map(|p| (p.name.clone(), p.file.bytes().len())).collect::<Vec<_>>()
+    };
+    let both = |a: usize, b: usize| vec![("a".to_string(), a), ("b".to_string(), b)];
+    assert_eq!(count(&good), both(600, 600));
+    // A letter that is none in the bytes of the first: it is empty, the second is whole.
+    assert_eq!(count(&good.replacen("AQEBAQEB", "AQEB!QEB", 1)), both(0, 600));
+    // Sizes that are not true, or far too large, give no more than there is.
+    for sizes in ["[600,99999999999]", "[18446744073709551615,600]", "[600]", "[]", "[0,0]", "[8388609,1]"] {
+        let back = count(&good.replacen("[600,600]", sizes, 1));
+        assert!(back.iter().all(|(_, n)| *n <= 1200), "{sizes}: {back:?}");
+    }
+    for (from, to) in
+        [("\"version\":1,\"files\"", "\"version\":2,\"files\""), ("[[\"a\",0],[\"b\",1]]", "[[\"a\",0],[\"b\",7]]"), ("\"files\"", "\"files")]
+    {
+        assert!(good.contains(from), "{from}");
+        assert!(count(&good.replacen(from, to, 1)).len() < 2, "{from}");
+    }
+    let many: Vec<String> = (0..500).map(|i| format!("[\"n{i}\",0]")).collect();
+    let back = read_dxf(good.replacen("[[\"a\",0],[\"b\",1]]", &format!("[{}]", many.join(",")), 1).as_bytes()).unwrap();
+    assert!(back.pictures3d.len() <= MAX_PICTURES);
+}
+
 /// The link to the floor plan of everything in model space: the second object was changed by hand
 /// since, the third erased.
 fn from_plan(d: &mut Drawing) {

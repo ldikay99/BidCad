@@ -17,8 +17,13 @@ export interface RunOptions {
   readonly fromKey?: boolean;
 }
 
-/** Where IMPORT puts the file the person chose before answering its prompt with that path. */
+/** Where the file the person chose goes before its path answers the prompt. */
 const IMPORT_DIR = "imports";
+/** The commands whose first prompt asks for a file, and what the browser's file chooser offers for them. */
+const ASKS_FILE: Readonly<Record<string, string>> = {
+  import: ".dxf,.dwg",
+  "picture.add": "image/png,image/jpeg,image/webp",
+};
 
 /**
  * Starts a command the way a person asking for it by name expects: the commands whose desktop form is a
@@ -26,8 +31,8 @@ const IMPORT_DIR = "imports";
  * the command's JSON form; everything else starts in the engine as if typed (`cmd.start`: it prompts for
  * what it needs and reports what it did on the command line; a running command is cancelled first).
  * Shortcut keys run a prompt-less command's JSON form instead, and an interactive command they toggle at
- * once (F5) too. Hatch and Gradient honour HPDLGMODE: 0 keeps them on the command line. IMPORT also offers
- * the browser's file chooser. Menus, tools, shortcuts and the Command Reference all start commands here.
+ * once (F5) too. Hatch and Gradient honour HPDLGMODE: 0 keeps them on the command line. IMPORT and
+ * Add Picture also offer the browser's file chooser. Menus, tools, shortcuts and the Command Reference all start commands here.
  */
 export function runCommandOrDialog(
   session: EngineSession,
@@ -61,7 +66,7 @@ export function runCommandOrDialog(
   const dialog = dialogFor(id);
   if (dialog === undefined) {
     void session.shortcutCommand(id, startsAsTyped(session, id, interactive, options));
-    if (id === "import" && !(options.fromKey ?? false)) chooseImportFile(session);
+    if (Object.hasOwn(ASKS_FILE, id) && !(options.fromKey ?? false)) chooseFile(session, id);
   } else if (dialog.kind === "hatch") {
     void readVar(session, "HPDLGMODE").then((mode) => {
       if (mode === 0 || mode === false) void session.shortcutCommand(id, interactive);
@@ -91,22 +96,22 @@ export function startsAsTyped(
 }
 
 /**
- * IMPORT's prompt asks for a file name; in the browser the file comes from the file chooser instead: the
- * chosen file is mounted in the engine's file system and its path answers the prompt (so the import is the
+ * The prompt asks for a file name; in the browser the file comes from the file chooser instead: the
+ * chosen file is mounted in the engine's file system and its path answers the prompt (so it is the
  * engine's one command and one undo step). Dismissing the chooser leaves the prompt for a typed path or Esc.
  */
-function chooseImportFile(session: EngineSession): void {
+function chooseFile(session: EngineSession, id: string): void {
   if (typeof document === "undefined") return;
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".dxf,.dwg";
+  input.accept = ASKS_FILE[id] ?? "";
   input.style.display = "none";
   input.addEventListener(
     "change",
     () => {
       const file = input.files?.[0];
       input.remove();
-      if (file !== undefined) void importFile(session, file);
+      if (file !== undefined) void giveFile(session, id, file);
     },
     { once: true },
   );
@@ -115,16 +120,16 @@ function chooseImportFile(session: EngineSession): void {
   input.click();
 }
 
-async function importFile(session: EngineSession, file: File): Promise<void> {
+async function giveFile(session: EngineSession, id: string, file: File): Promise<void> {
   const engine = session.engine;
   if (engine === null) return;
-  const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-128) || "import.dxf";
+  const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-128) || "file";
   const path = `${IMPORT_DIR}/${safe}`;
   try {
     await engine.vfsPut(path, await file.arrayBuffer());
   } catch {
     return;
   }
-  // Still at IMPORT's prompt: the path answers it (the person may have typed one meanwhile).
-  if (session.store.getState().running?.toUpperCase() === "IMPORT") await session.submit(path);
+  // Still at the prompt: the path answers it (the person may have typed one meanwhile).
+  if (session.store.getState().running?.toUpperCase() === id.toUpperCase()) await session.submit(path);
 }

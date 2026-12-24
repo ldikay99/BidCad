@@ -1,5 +1,8 @@
 //! A scene in the form the kernels read.
 
+use std::sync::Arc;
+
+use bidcad_doc::Pixels3d;
 use bidcad_geom::Vec3;
 use bidcad_raytrace::{Environment, LAMPS_BY_DAY, Lamps, Options};
 use bidcad_scene::pattern::srgb_to_linear;
@@ -188,6 +191,61 @@ fn frame(t: &mut Table, x: Option<&Xf>) -> u32 {
     at
 }
 
+/// The pictures of the materials, kept after the triangles so that no other buffer is needed.
+struct Pictures {
+    list: Vec<Arc<Pixels3d>>,
+    /// Sizes left out from the largest on, when they would not fit.
+    from: usize,
+    /// Where each begins, in rows of four words.
+    at: Vec<u32>,
+}
+
+/// Words that travel together in a buffer of triangles.
+const TOGETHER: usize = 12;
+
+impl Pictures {
+    fn new(mats: &[Mat], triangles: usize) -> Pictures {
+        let mut list: Vec<Arc<Pixels3d>> = Vec::new();
+        for p in mats.iter().filter_map(|m| m.layers.picture()) {
+            if !list.contains(p) {
+                list.push(p.clone());
+            }
+        }
+        let size = |p: &Pixels3d, from: usize| {
+            p.levels.iter().skip(from.min(p.levels.len().saturating_sub(1))).map(|l| l.texels.len()).sum::<usize>().div_ceil(TOGETHER)
+        };
+        let room = MAX_TRIANGLES.saturating_sub(triangles);
+        let last = list.iter().map(|p| p.levels.len()).max().unwrap_or(1) - 1;
+        let from = (0..last).find(|from| list.iter().map(|p| size(p, *from)).sum::<usize>() <= room).unwrap_or(last);
+        let mut next = triangles;
+        let at = list
+            .iter()
+            .map(|p| {
+                let at = next;
+                next += size(p, from);
+                (at * TOGETHER / 4) as u32
+            })
+            .collect();
+        Pictures { list, from, at }
+    }
+
+    /// Where a picture is and its size there.
+    fn find(&self, p: &Arc<Pixels3d>) -> (u32, u32, u32) {
+        let at = self.list.iter().position(|q| q == p).and_then(|i| self.at.get(i)).copied().unwrap_or(0);
+        let l = p.levels.get(self.from.min(p.levels.len().saturating_sub(1)));
+        l.map_or((at, 1, 1), |l| (at, l.width, l.height))
+    }
+
+    fn rows(&self) -> impl Iterator<Item = [u32; TOGETHER]> + '_ {
+        self.list.iter().flat_map(|p| {
+            // A smaller picture than the others still has its last size.
+            let words: Vec<u32> = bidcad_scene::picture::words(p, self.from.min(p.levels.len().saturating_sub(1))).collect();
+            let row = |c: &[u32]| std::array::from_fn(|i| c.get(i).copied().unwrap_or(0));
+            words.chunks(TOGETHER).map(row).collect::<Vec<_>>()
+        })
+    }
+}
+
 /// Rows of a table being written.
 struct Table(Vec<Row>);
 
@@ -237,9 +295,11 @@ impl Pack {
         let mut t = Table(Vec::new());
         let mut w = Words([0.0; SETTINGS], Vec::new());
         let mut layers_at = Vec::with_capacity(mats.len());
+        let pictures = Pictures::new(&mats, accel.tris.len());
         for m in &mats {
             layers_at.push(t.at());
-            t.0.extend(m.layers.iter().flat_map(|l| l.rows()));
+            let (at, width, height) = m.layers.picture().map_or((0, 1, 1), |p| pictures.find(p));
+            t.0.extend(m.layers.iter().flat_map(|l| l.image_at(at, width, height)));
         }
         let at_materials = t.at();
         mats.iter().zip(&sources).zip(&layers_at).for_each(|((m, s), l)| t.0.extend(material(m, s, *l)));
@@ -325,6 +385,7 @@ impl Pack {
                 let frame = frames.get(s.object as usize).copied().unwrap_or(NONE);
                 join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame, edge]])
             })
+            .chain(pictures.rows())
             .collect();
         Ok(Pack { table: t.0, nodes: accel.tree.nodes.clone(), tris, skins, cells, cells_at, origin, accel, settings: w.0, words: w.1, living })
     }

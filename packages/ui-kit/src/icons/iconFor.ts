@@ -176,6 +176,8 @@ const ALIASES: Readonly<Record<string, IconName>> = {
   "material-new": "material",
   "material-edit": "material",
   "material-delete": "material",
+  "picture-add": "material",
+  "picture-delete": "material",
   mat: "material",
   shell3d: "hollow",
   interfere: "clash",
