@@ -176,7 +176,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     };
     let mut things = if o.furniture { furnish::furnish(&set, work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
     let kinds = things.kinds.clone();
-    let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, work) } else { Vec::new() };
+    let mut regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, work) } else { Vec::new() };
     let (settled, defaults) = settle_openings(&sheet, &walls, &rooms, &kinds, &things.items, &regions, &high, o);
     let walls = settled;
     let stack = Stack { walls: &walls, ..stack };
@@ -282,18 +282,22 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     made.extend(site::railings(&sheet, &inside).into_iter().map(lifted));
     let mut paved: Vec<Vec<Vec2>> = Vec::new();
     if o.site {
-        let mut garages = Vec::new();
+        let (mut garages, mut doors) = (Vec::new(), Vec::new());
         for (i, w) in walls.iter().enumerate() {
-            for q in w.opens.iter().filter(|q| q.kind == OpeningKind::GarageDoor) {
+            for q in w.opens.iter().filter(|q| openings::is_door(q.kind)) {
                 let s = (q.s0 + q.s1) / 2.0;
                 let out = match rooms.beside(i, s) {
                     (Some(_), None) => -w.c.tangent(s).perp(),
                     (None, Some(_)) => w.c.tangent(s).perp(),
                     _ => continue,
                 };
-                garages.push(site::Mouth { at: w.c.at(s) + out * (w.t / 2.0), out, w: (q.s1 - q.s0).abs() });
+                let list = if q.kind == OpeningKind::GarageDoor { &mut garages } else { &mut doors };
+                list.push(site::Mouth { at: w.c.at(s) + out * (w.t / 2.0), out, w: (q.s1 - q.s0).abs() });
             }
         }
+        let used: BTreeSet<u32> = things.items.iter().flat_map(|i| &i.src).copied().collect();
+        doors.retain(|m: &site::Mouth| level_of(m.at - m.out * 0.5).is_none_or(|l| l == b.ground));
+        site::steps(&mut regions, &doors, &used, work);
         let out = site::outside(&sheet, &rooms, &regions, &things.others, garages, o, &inside);
         paved = out.paved;
         made.extend(out.made.into_iter().map(|m| {

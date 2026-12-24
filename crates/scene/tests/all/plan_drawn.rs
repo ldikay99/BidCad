@@ -266,3 +266,51 @@ fn outlines_that_stay_lines_are_said() {
     assert_eq!(r.report.unsure.len(), 1, "{:?}", r.report.counts);
     assert!(says(&r, "1 outline is as large as a piece of furniture"), "{:?}", r.report.assumptions);
 }
+
+/// A house of one room, 6.0 x 4.0 m, with a door in its south wall from `x` on.
+fn with_a_door(x: f64) -> Pen {
+    let mut p = Pen::new(4);
+    p.rect("WALL", v(-0.2, -0.2), v(x, 0.0));
+    p.rect("WALL", v(x + 0.9, -0.2), v(6.2, 0.0));
+    p.rect("WALL", v(-0.2, 4.0), v(6.2, 4.2));
+    p.rect("WALL", v(-0.2, 0.0), v(0.0, 4.0));
+    p.rect("WALL", v(6.0, 0.0), v(6.2, 4.0));
+    p.line(INK, v(x, 0.0), v(x, 0.9));
+    p.arc(INK, v(x, 0.0), 0.9, 0.0, std::f64::consts::FRAC_PI_2);
+    p.text("PDF Text", v(4.6, 2.4), 0.12, "HALL");
+    p
+}
+
+/// Top and bottom of what has this name, in metres over the floor.
+fn heights(r: &PlanResult, p: &Pen, name: &str) -> Vec<[f64; 2]> {
+    let of = r.objects.iter().filter(|o| o.called == name);
+    of.filter_map(|o| match &o.model.shape {
+        Shape3d::Slab { thickness, .. } => Some([o.model.placement.m[2][3] / p.k, (o.model.placement.m[2][3] - thickness) / p.k]),
+        _ => None,
+    })
+    .collect()
+}
+
+/// A box before the entrance is a step, a little over the ground, and like boxes that go on from it
+/// are the slabs of a path. A box elsewhere at the house stays what is drawn.
+#[test]
+fn a_step_before_the_entrance_and_the_path_to_it() {
+    for slabs in [1, 4] {
+        let mut p = with_a_door(2.0);
+        for i in 0..slabs {
+            let y = -0.25 - 0.9 * f64::from(i);
+            p.rect(INK, v(1.8, y - 0.6), v(3.0, y));
+        }
+        p.rect(INK, v(4.4, -0.85), v(5.6, -0.25));
+        p.rect(INK, v(-2.0, 1.0), v(-0.8, 1.6));
+        let r = p.run();
+        let step = heights(&r, &p, "Entrance step");
+        assert_eq!(step.len(), 1, "{:?}", all(&r));
+        let ground = r.scene.ground_level;
+        assert!(step[0][0] > ground + 0.01 && step[0][0] < ground + 0.1 && step[0][1] < ground, "{step:?}, ground at {ground}");
+        assert_eq!(heights(&r, &p, "Path").len(), slabs as usize - 1, "{:?}", all(&r));
+        let told = r.objects.iter().filter(|o| matches!(o.called.as_str(), "Entrance step" | "Path"));
+        assert!(told.clone().all(|o| o.model.info.contains_key("doubt") && !o.sources.is_empty()));
+        assert_eq!(told.count(), slabs as usize);
+    }
+}
