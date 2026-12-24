@@ -7,7 +7,10 @@ use bidcad_doc::{
     MLineStyle, OpeningKind, Shape3d, Space, Table, TableCell, Text,
 };
 use bidcad_geom::{PolyVertex, Vec2, Vec3, shoelace};
-use bidcad_scene::plan::{LayerRole, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice, RoomKind, recognise, same_plan};
+use bidcad_scene::plan::{
+    LayerRole, LayerRule, MAX_OBJECTS, MAX_WORK, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice, RoomKind, recognise, recognise_counted,
+    same_plan,
+};
 
 pub(super) fn v(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
@@ -1507,6 +1510,18 @@ fn the_same_drawing_gives_the_same_result() {
 
 // ---- Hostile input ---------------------------------------------------------------------------
 
+/// The work ends at its allowance, counted in steps because a clock also counts what else the
+/// machine does. A plan that was not read to its end says so.
+#[track_caller]
+fn bounded(p: &Pen, what: &str) {
+    let (r, steps) = recognise_counted(&p.d, &PlanOptions::default());
+    println!("{what}: {steps} steps, {} objects", r.objects.len());
+    assert!(steps > 0 && steps <= MAX_WORK && r.objects.len() <= MAX_OBJECTS, "{what}: {steps} steps, {} objects", r.objects.len());
+    let short = r.report.warnings.iter().any(|w| w.contains("too large to be read completely"));
+    // (What is left when it stops is less than one more loop would take.)
+    assert!(!short || steps > MAX_WORK / 2, "{what}: stopped after {steps} steps");
+}
+
 #[test]
 fn two_hundred_thousand_random_lines() {
     for layer in ["WALL", "X"] {
@@ -1517,11 +1532,7 @@ fn two_hundred_thousand_random_lines() {
             let b = a + v(6.0 * dice.next() - 3.0, 6.0 * dice.next() - 3.0);
             p.line(layer, a, b);
         }
-        let start = std::time::Instant::now();
-        let r = p.run();
-        // The allowance is counted in steps (`MAX_WORK`); this is far above what they take.
-        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
-        assert!(r.objects.len() <= bidcad_scene::plan::MAX_OBJECTS);
+        bounded(&p, layer);
     }
 }
 
@@ -1533,9 +1544,7 @@ fn a_grid_of_walls_is_bounded() {
         p.line("WALL", v(c, 0.0), v(c, 200.0));
         p.line("WALL", v(0.0, c), v(200.0, c));
     }
-    let start = std::time::Instant::now();
-    p.run();
-    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+    bounded(&p, "a grid");
 }
 
 #[test]

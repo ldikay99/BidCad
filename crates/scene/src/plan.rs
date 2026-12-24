@@ -809,7 +809,15 @@ fn is_model_layer(name: &str) -> bool {
 
 /// Turn the floor plan of a drawing into 3D objects. See the module documentation.
 pub fn recognise(d: &Drawing, options: &PlanOptions) -> PlanResult {
-    layout::run(d, &options.sane())
+    recognise_counted(d, options).0
+}
+
+/// [`recognise`] with the steps it took of [`MAX_WORK`]: the same number on every machine, however
+/// busy it is.
+pub fn recognise_counted(d: &Drawing, options: &PlanOptions) -> (PlanResult, u64) {
+    let mut work = Work::new();
+    let r = layout::run(d, &options.sane(), &mut work);
+    (r, MAX_WORK.saturating_sub(work.left))
 }
 
 /// What is hidden in a drawing, for [`PlanOptions::unseen`]. With `before`, only what was hidden

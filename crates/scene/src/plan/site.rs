@@ -556,10 +556,11 @@ pub(super) fn stairs(s: &Sheet, others: &[(&'static str, Symbol)], how: &Climb, 
     for (_, y) in others.iter().filter(|(id, _)| *id == "@stair") {
         segs.extend(segments(y).into_iter().map(|(a, b)| (a, b, y.tag.src)));
     }
-    if segs.is_empty() {
+    let told = !segs.is_empty();
+    if !told {
         segs = s.lines.iter().filter(|l| s.role(l.tag) == LayerRole::Unknown && inside(l.a.mid(l.b))).map(|l| (l.a, l.b, l.tag.src)).collect();
     }
-    let flights = flights(&segs, work);
+    let mut flights = flights(&segs, work);
     // Words and arrow heads that say which end is up.
     let mut signs: Vec<(Vec2, bool)> = Vec::new();
     let texts = s.texts.iter().map(|t| (t.p, t.value.as_str()));
@@ -577,6 +578,13 @@ pub(super) fn stairs(s: &Sheet, others: &[(&'static str, Symbol)], how: &Climb, 
         }
     }
     let heads: Vec<Vec2> = arrow_heads(&segs);
+    if !told {
+        // Lines on a layer that says nothing are steps when a word or an arrow says which way is up.
+        flights.retain(|f| {
+            let by = |p: &Vec2| poly::seg_dist(*p, f.a, f.b) < f.width / 2.0 + 0.6;
+            signs.iter().any(|(p, _)| by(p)) || heads.iter().any(by)
+        });
+    }
     let mut used = vec![false; flights.len()];
     let mut out = Vec::new();
     for i in 0..flights.len() {

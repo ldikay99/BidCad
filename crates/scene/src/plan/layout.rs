@@ -85,11 +85,10 @@ pub(super) struct Plan {
     pub moved: Vec2,
 }
 
-pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
-    let mut work = Work::new();
-    let mut sheet = flatten::read(d, o, &mut work);
+pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
+    let mut sheet = flatten::read(d, o, work);
     let mut report = PlanReport { metres_per_unit: sheet.mpu, warnings: std::mem::take(&mut sheet.notes), ..PlanReport::default() };
-    let found = wall_pieces(&mut sheet, o, &mut work, &mut report);
+    let found = wall_pieces(&mut sheet, o, work, &mut report);
     report.unsure = found
         .maybe
         .iter()
@@ -101,12 +100,12 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             reason: m.why.into(),
         })
         .collect();
-    let mut runs = walls::runs(found.bands, &mut work);
-    let hints = openings::hints(&sheet, &runs, &mut work);
-    let (mut opens, lost) = walls::place(&runs, &hints.list, &mut work);
+    let mut runs = walls::runs(found.bands, work);
+    let hints = openings::hints(&sheet, &runs, work);
+    let (mut opens, lost) = walls::place(&runs, &hints.list, work);
     let lost = door_walls(&mut runs, &mut opens, &hints.list, lost);
-    let (mut walls, rooms) = network(&sheet, &runs, &opens, o, &mut work);
-    openings::marks(&sheet, &mut walls, &mut work);
+    let (mut walls, rooms) = network(&sheet, &runs, &opens, o, work);
+    openings::marks(&sheet, &mut walls, work);
 
     // What somebody drew around a plan parts it from the one beside it.
     let areas: Vec<Bounds2> = o
@@ -117,12 +116,12 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         .filter_map(|x| x.area.value)
         .map(|a| Bounds2::from_points(a.map(|p| (p - sheet.origin) * sheet.mpu)))
         .collect();
-    let mut plans = plans(&sheet, &walls, &rooms, &areas, &mut work);
-    let labels = labels(&sheet, &rooms, &mut work);
+    let mut plans = plans(&sheet, &walls, &rooms, &areas, work);
+    let labels = labels(&sheet, &rooms, work);
     let asked = asked(&plans, &o.plans, &sheet);
     let named = |r: usize| room_name(&labels, r);
     let outdoors = |r: usize| labels.get(r).and_then(|l| l.kind).is_some_and(RoomKind::outdoors);
-    let b = storeys::read(d, &sheet, &rooms, &walls, &named, &outdoors, &mut plans, asked, o, &mut work);
+    let b = storeys::read(d, &sheet, &rooms, &walls, &named, &outdoors, &mut plans, asked, o, work);
     for (p, l) in plans.iter_mut().zip(&b.of_plan) {
         p.level = l.first().copied();
     }
@@ -162,14 +161,16 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         inside: &inside,
         kinds: labels.iter().map(|l| l.kind).collect(),
     };
-    let mut things =
-        if o.furniture { furnish::furnish(&set, &mut work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
+    let mut things = if o.furniture { furnish::furnish(&set, work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
     let kinds = things.kinds.clone();
-    let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, &mut work) } else { Vec::new() };
+    let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, work) } else { Vec::new() };
     let (settled, defaults) = settle_openings(&sheet, &walls, &rooms, &kinds, &things.items, &regions, &high, o);
     let walls = settled;
     let stack = Stack { walls: &walls, ..stack };
     furnish::mirrors(&mut things.items, &walls);
+    if o.furniture && things.items.is_empty() && !symbols::told(&sheet) {
+        report.assumptions.push("No layer says what is furniture, so lines that may be furniture stay lines.".into());
+    }
 
     let mut made: Vec<Made> = Vec::new();
     let level_of = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).and_then(|p| p.level);
@@ -185,7 +186,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
             if split {
                 let rim = over.first().map(|x| x.1);
                 made.extend(
-                    stack.walls(level, p, rim, &mut work).into_iter().filter_map(|(p, up)| Some(emit::wall(&p, &walls, up, &sills, o)?.only(level))),
+                    stack.walls(level, p, rim, work).into_iter().filter_map(|(p, up)| Some(emit::wall(&p, &walls, up, &sills, o)?.only(level))),
                 );
                 continue;
             }
@@ -201,7 +202,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     let climb = |foot: Vec2, head: Vec2, risers: usize, sure: bool| {
         level_of(foot).map_or((0.0, o.wall_height + o.slab_thickness, false), |l| stack.climb(l, foot, head, risers, sure))
     };
-    let stairs = site::stairs(&sheet, &things.others, &climb, &inside, &mut work);
+    let stairs = site::stairs(&sheet, &things.others, &climb, &inside, work);
     let mut holes = place_stairs(&stairs, &stack, &plan_of, &mut made);
     if !stairs.is_empty() && count_levels < 2 {
         let rise = b.levels.first().map_or(o.wall_height + o.slab_thickness, |l| l.rise);
@@ -244,7 +245,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         things.items.retain(|i| rooms.at(i.center()).is_some());
     }
     if o.services {
-        let (runs, note) = services::runs(&sheet, &|p| raised(p).1, &inside, &mut work);
+        let (runs, note) = services::runs(&sheet, &|p| raised(p).1, &inside, work);
         made.extend(runs.into_iter().map(lifted));
         report.assumptions.extend(note);
     }
@@ -347,7 +348,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
         &lost,
         &things.left,
         &level_of,
-        &work,
+        work,
         &b,
         &mut report,
     );

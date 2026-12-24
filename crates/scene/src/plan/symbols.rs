@@ -98,64 +98,8 @@ impl Shape {
         if parts.len() < 3 || parts.len() > 2000 {
             return;
         }
-        let mut ends: Vec<(Vec2, usize)> = Vec::new();
-        let mut node = Vec::new();
-        let mut cells: BTreeMap<(i64, i64), usize> = BTreeMap::new();
-        for p in &parts {
-            let mut pair = [0usize; 2];
-            for (slot, q) in pair.iter_mut().zip([p.first(), p.last()].into_iter().flatten()) {
-                let c = ((q.x / TOUCH).round() as i64, (q.y / TOUCH).round() as i64);
-                let hit =
-                    (-1..=1).flat_map(|i| (-1..=1).map(move |j| (c.0.saturating_add(i), c.1.saturating_add(j)))).find_map(|k| cells.get(&k)).copied();
-                *slot = hit.unwrap_or_else(|| {
-                    ends.push((*q, 0));
-                    cells.insert(c, ends.len() - 1);
-                    ends.len() - 1
-                });
-                if let Some(e) = ends.get_mut(*slot) {
-                    e.1 += 1;
-                }
-            }
-            node.push(pair);
-        }
-        let groups = connected(ends.len(), &node.iter().map(|p| (p[0], p[1])).collect::<Vec<_>>());
-        let mut of: Vec<Vec<usize>> = vec![Vec::new(); ends.len()];
-        for (i, p) in node.iter().enumerate() {
-            for e in p {
-                if let Some(v) = of.get_mut(*e) {
-                    v.push(i);
-                }
-            }
-        }
-        for g in groups {
-            if g.len() < 2 || g.iter().any(|n| ends.get(*n).is_none_or(|e| e.1 != 2)) {
-                continue;
-            }
-            let Some(start) = g.first().copied() else { continue };
-            let mut at = start;
-            let mut last = usize::MAX;
-            let mut ring: Vec<Vec2> = Vec::new();
-            for _ in 0..=g.len() {
-                let Some(i) = of.get(at).and_then(|v| v.iter().find(|i| **i != last)).copied() else { break };
-                let (Some(p), Some(n)) = (parts.get(i), node.get(i)) else { break };
-                if n[0] == at {
-                    ring.extend(p.iter().take(p.len() - 1));
-                    at = n[1];
-                } else {
-                    ring.extend(p.iter().rev().take(p.len() - 1));
-                    at = n[0];
-                }
-                last = i;
-                if at == start {
-                    break;
-                }
-            }
-            if ring.len() > 2 {
-                self.rings.push(Ring::new(ring, false));
-            }
-        }
+        self.rings.extend(chains(&parts).into_iter().map(|p| Ring::new(p, false)));
     }
-
     pub fn long(&self) -> f64 {
         self.b.width().max(self.b.height())
     }
@@ -180,6 +124,69 @@ impl Shape {
         s.b = *b;
         s
     }
+}
+
+/// The closed outlines that lines and arcs drawn one by one make: ends that meet, no more than
+/// two in a place.
+pub(super) fn chains(parts: &[Vec<Vec2>]) -> Vec<Vec<Vec2>> {
+    let mut out = Vec::new();
+    let mut ends: Vec<(Vec2, usize)> = Vec::new();
+    let mut node = Vec::new();
+    let mut cells: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    for p in parts {
+        let mut pair = [0usize; 2];
+        for (slot, q) in pair.iter_mut().zip([p.first(), p.last()].into_iter().flatten()) {
+            let c = ((q.x / TOUCH).round() as i64, (q.y / TOUCH).round() as i64);
+            let hit =
+                (-1..=1).flat_map(|i| (-1..=1).map(move |j| (c.0.saturating_add(i), c.1.saturating_add(j)))).find_map(|k| cells.get(&k)).copied();
+            *slot = hit.unwrap_or_else(|| {
+                ends.push((*q, 0));
+                cells.insert(c, ends.len() - 1);
+                ends.len() - 1
+            });
+            if let Some(e) = ends.get_mut(*slot) {
+                e.1 += 1;
+            }
+        }
+        node.push(pair);
+    }
+    let groups = connected(ends.len(), &node.iter().map(|p| (p[0], p[1])).collect::<Vec<_>>());
+    let mut of: Vec<Vec<usize>> = vec![Vec::new(); ends.len()];
+    for (i, p) in node.iter().enumerate() {
+        for e in p {
+            if let Some(v) = of.get_mut(*e) {
+                v.push(i);
+            }
+        }
+    }
+    for g in groups {
+        if g.len() < 2 || g.iter().any(|n| ends.get(*n).is_none_or(|e| e.1 != 2)) {
+            continue;
+        }
+        let Some(start) = g.first().copied() else { continue };
+        let mut at = start;
+        let mut last = usize::MAX;
+        let mut ring: Vec<Vec2> = Vec::new();
+        for _ in 0..=g.len() {
+            let Some(i) = of.get(at).and_then(|v| v.iter().find(|i| **i != last)).copied() else { break };
+            let (Some(p), Some(n)) = (parts.get(i), node.get(i)) else { break };
+            if n[0] == at {
+                ring.extend(p.iter().take(p.len().saturating_sub(1)));
+                at = n[1];
+            } else {
+                ring.extend(p.iter().rev().take(p.len().saturating_sub(1)));
+                at = n[0];
+            }
+            last = i;
+            if at == start {
+                break;
+            }
+        }
+        if ring.len() > 2 {
+            out.push(ring);
+        }
+    }
+    out
 }
 
 /// Seats of about a chair's size: `(bounds, round)`.
@@ -397,12 +404,15 @@ fn edge(a: &Bounds2, of: &Bounds2) -> bool {
     near(a.min.x, of.min.x) || near(a.max.x, of.max.x) || near(a.min.y, of.min.y) || near(a.max.y, of.max.y)
 }
 
-/// Put loose lines, arcs and outlines on furniture and unknown layers together into symbols.
-pub(super) fn loose(s: &Sheet, taken: &BTreeSet<u32>, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<Symbol> {
-    // Lines on layers of unknown meaning are looked at when nothing is on a furniture layer.
+/// Whether the drawing says on which layers its furniture is.
+pub(super) fn told(s: &Sheet) -> bool {
     let own = |t: Tag| matches!(s.role(t), LayerRole::Furniture | LayerRole::Fixture);
-    let named = s.symbols.iter().any(|y| own(y.tag)) || s.lines.iter().any(|l| own(l.tag)) || s.loops.iter().any(|l| own(l.tag));
-    let pick = |t: Tag| (own(t) || !named && s.role(t) == LayerRole::Unknown) && !taken.contains(&t.src);
+    s.symbols.iter().any(|y| own(y.tag)) || s.lines.iter().any(|l| own(l.tag)) || s.loops.iter().any(|l| own(l.tag))
+}
+
+/// Put loose lines, arcs and outlines on furniture layers together into symbols.
+pub(super) fn loose(s: &Sheet, taken: &BTreeSet<u32>, inside: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<Symbol> {
+    let pick = |t: Tag| matches!(s.role(t), LayerRole::Furniture | LayerRole::Fixture) && !taken.contains(&t.src);
     // One entry per drawn object: its marks and bounds.
     let mut of: BTreeMap<u32, (Vec<Mark>, Bounds2, Tag)> = BTreeMap::new();
     let mut add = |t: Tag, m: Mark| {
@@ -527,7 +537,7 @@ fn slant(marks: &[Mark]) -> f64 {
 }
 
 /// A mark moved by a rotation about the origin of `turn` and a translation.
-fn moved(m: Mark, t: &Mat3, turn: f64) -> Mark {
+pub(super) fn moved(m: Mark, t: &Mat3, turn: f64) -> Mark {
     let p = |v: Vec2| t.apply(v);
     match m {
         Mark::Line(a, b) => Mark::Line(p(a), p(b)),

@@ -1,7 +1,7 @@
 //! Plans as they come from paper: nothing says which lines are walls. A house of our own is drawn
 //! in the ways such sheets are drawn, and what is recognised is measured against it.
 
-use bidcad_doc::{Arc, Circle, Common, EntityKind, Hatch, HatchLoop, OpeningKind, Space};
+use bidcad_doc::{Arc, Circle, Common, EntityKind, Hatch, HatchLoop, OpeningKind, Shape3d, Space};
 use bidcad_geom::{PolyVertex, Vec2};
 use bidcad_scene::plan::{PlanOptions, PlanResult, recognise};
 
@@ -376,6 +376,18 @@ fn walls_on_a_turned_sheet_and_in_other_units() {
         bad.extend(faults(&format!("turned {turn}, unit {unit}"), Style { look: Look::Outline, one: true, turn, unit }));
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Where no layer says it, boards and beds make no stairs, tables or chairs, and the answer says
+/// what stays as lines.
+#[test]
+fn nothing_is_made_up_where_no_layer_says_it() {
+    for look in [Look::Filled, Look::Outline, Look::Pieces] {
+        let r = house(Style { look, one: true, ..PLAIN }).run();
+        let stairs = r.objects.iter().filter(|x| matches!(x.model.shape, Shape3d::Stair { .. })).count();
+        let tables = r.report.counts.iter().filter(|(k, _)| k.contains("tables") || k.contains("seats")).count();
+        assert_eq!((stairs, tables), (0, 0), "{look:?} {:?}", r.report.counts);
+    }
 }
 
 /// Lines that are no plan: found out in bounded work, and nothing is made of them.
