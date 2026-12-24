@@ -254,10 +254,11 @@ model_video { "tour": "Phone", "path": "/home/me/phone.mp4", "shape": "9:16", "q
 ```
 
 "Make it slower" is `model3d.tour.edit { "tour": "Phone", "seconds": 60 }`. A flight can also be planned anew with
-more time, `model3d.tour.flight { "tour": "Flight", "seconds": 25 }`: say its `through`, `to` and `style` again, only
-what is given counts. `model3d.tour.rooms` goes through every room; without `seconds` it takes the time it needs,
-in a hurry it turns too fast to see anything, which the preview tells. "Leave out the bathroom" is
-`model3d.tour.keys` to find the numbers of its shot, and `model3d.tour.change` with `delete`.
+more time, `model3d.tour.flight { "tour": "Flight", "seconds": 25 }`: it goes where it went before, and only what is
+given changes. `model3d.tour.rooms` goes through every room; with fewer `seconds` than that takes it leaves out the
+least interesting ones, and rooms that you name take the time they need: `inTime` in its answer says which.
+"Leave out the bathroom" is `model3d.tour.keys` to find the numbers of its shot, and `model3d.tour.change` with
+`delete`.
 
 ### A film
 

@@ -174,3 +174,17 @@ fn rest(stops: Vec<TourStop3d>) -> Vec<TourStop3d> {
     }
     out
 }
+
+/// Bring a whole tour to `seconds`.
+pub fn stretch_to(stops: &mut [TourStop3d], closed: bool, seconds: f64) {
+    // The stretch before a cut takes no time.
+    let moves = |i: usize| stops.get(i + 1).or(stops.first().filter(|_| closed)).is_some_and(|n| !n.cut);
+    let all: f64 = stops.iter().enumerate().map(|(i, s)| s.pause + if moves(i) { s.seconds } else { 0.0 }).sum();
+    if all > 0.0 {
+        let k = seconds / all;
+        for s in stops {
+            s.seconds = (s.seconds * k).clamp(super::SHORTEST, super::LONGEST);
+            s.pause = (s.pause * k).min(super::LONGEST);
+        }
+    }
+}

@@ -6,7 +6,9 @@ use std::f64::consts::TAU;
 use bidcad_doc::{Category3d, Handle, TourStop3d};
 use bidcad_geom::{Vec2, Vec3};
 
+use super::calm::Paces;
 use super::route::{Ground, Leg, Pace, TURN, WALK, look, travel};
+use super::seen::Worth;
 use super::solid::crossing;
 use super::{Close, EYE_HEIGHT, LENS, Motion, Pose, Room, Sample, Solids, fov_of, heading, simplify, wrap};
 use crate::Scene;
@@ -15,6 +17,8 @@ use crate::Scene;
 const HEADINGS: usize = 24;
 /// Farther views count no more, metres.
 const LONG_VIEW: f64 = 12.0;
+/// The lens of a tour of the rooms, millimetres.
+const WIDE: f64 = 20.0;
 /// Most stops a ready-made tour gets.
 const MOST: usize = 400;
 
@@ -143,6 +147,9 @@ pub struct RoomTour {
     pub order: Vec<Handle>,
     /// Eyes over the floor, metres.
     pub eye: Option<f64>,
+    /// How long it is to take. Without haste there may be no time for all rooms: the least interesting ones are left out
+    /// then, but those of `order` never; it takes longer instead.
+    pub seconds: Option<f64>,
 }
 
 /// A ready-made tour.
@@ -153,6 +160,36 @@ pub struct Made {
     pub visits: Vec<(String, Handle, f64)>,
     /// What it does not visit, and why.
     pub left_out: Vec<(String, Handle, String)>,
+    /// How many of these, the first ones, are left out because there is no time for them.
+    pub no_time: usize,
+    /// How long it takes, seconds; and how long all of its rooms take at least without the camera being too fast.
+    pub seconds: f64,
+    pub needs: f64,
+}
+
+/// A way through some rooms that has not got its time yet.
+struct Way {
+    made: Made,
+    paces: Paces,
+}
+
+impl Way {
+    fn within(self, seconds: Option<f64>) -> Made {
+        let mut out = self.made;
+        let stops = self.paces.within(seconds);
+        let arrivals = |s: &[TourStop3d]| Motion::new(s, false).map(|m| (m.arrivals(), m.duration())).unwrap_or_default();
+        let ((old, _), (new, long)) = (arrivals(&out.stops), arrivals(&stops));
+        let at = |t: f64| {
+            let i = old.partition_point(|a| *a < t).clamp(1, old.len().max(2) - 1);
+            let of = |l: &[f64], i: usize| l.get(i).copied().unwrap_or(long);
+            let (a, b) = (of(&old, i - 1), of(&old, i));
+            let k = if b > a { ((t - a) / (b - a)).clamp(0.0, 1.0) } else { 1.0 };
+            of(&new, i - 1) + (of(&new, i) - of(&new, i - 1)) * k
+        };
+        out.visits.iter_mut().for_each(|v| v.2 = at(v.2));
+        (out.stops, out.seconds, out.needs) = (stops, long, self.paces.least);
+        out
+    }
 }
 
 /// A place of a room and the looks from there.
@@ -179,13 +216,27 @@ impl Ground<'_> {
     }
 
     /// The best place of a room to look around: a long view, elbow room, and not a long walk.
-    fn spot(&self, r: &Room, cost: &[f32]) -> Option<Spot> {
+    fn spot(&self, r: &Room, rooms: &[Room], cost: &[f32]) -> Option<Spot> {
+        let inside = |p: Vec3| rooms.iter().any(|q| (q.z - r.z).abs() < 0.5 && q.holds(p.xy()));
+        // Out of an open door there is only grass: a view ends where the rooms do.
+        let view = |eye: Vec3, way: Vec3| {
+            let long = self.solids.free(eye, way, LONG_VIEW);
+            if inside(eye + way * (long - 0.4).max(0.0)) {
+                return long;
+            }
+            let (mut a, mut b) = (0.0, long);
+            for _ in 0..6 {
+                let m = (a + b) / 2.0;
+                *(if inside(eye + way * m) { &mut a } else { &mut b }) = m;
+            }
+            a
+        };
         let turn = TAU / HEADINGS as f64;
         let mut best: Option<(f64, Spot)> = None;
         for (k, at, clear) in self.places(r) {
             let Some(walk) = cost.get(k as usize).filter(|c| c.is_finite()) else { continue };
             let eye = at + Vec3::Z * EYE_HEIGHT;
-            let views: Vec<f64> = (0..HEADINGS).map(|i| self.solids.free(eye, heading(i as f64 * turn), LONG_VIEW)).collect();
+            let views: Vec<f64> = (0..HEADINGS).map(|i| view(eye, heading(i as f64 * turn))).collect();
             // As long as the shortest of three neighbouring directions: a slit is no view.
             let wide = |i: usize| [0, 1, HEADINGS - 1].iter().filter_map(|j| views.get((i + j) % HEADINGS)).fold(f64::INFINITY, |a, b| a.min(*b));
             let longest = |but: Option<usize>| {
@@ -210,6 +261,20 @@ impl Ground<'_> {
         best.map(|b| b.1)
     }
 
+    /// How much there is to see in a room: its best view from where there is most room to stand; large rooms show more, those of service less.
+    fn interest(&self, r: &Room, worth: &Worth, fov: f64) -> f64 {
+        let Some((_, at, _)) = self.places(r).into_iter().max_by(|a, b| a.2.total_cmp(&b.2)) else { return 0.0 };
+        let view = |i: usize| Pose {
+            eye: at + Vec3::Z * EYE_HEIGHT,
+            azimuth: i as f64 * TAU / HEADINGS as f64,
+            elevation: 0.12,
+            distance: 3.0,
+            fov,
+            ..Pose::default()
+        };
+        (0..HEADINGS).step_by(2).map(|i| worth.picture(&view(i))).fold(0.0, f64::max) * r.area.max(0.0).sqrt() * super::part::appeal(r)
+    }
+
     /// Where people come in: just inside a door that leads outside.
     fn entrance(&self, rooms: &[Room]) -> Option<(u32, f64)> {
         let nav = self.nav.as_ref()?;
@@ -220,14 +285,46 @@ impl Ground<'_> {
     }
 }
 
-/// A tour of the rooms, one after another through the doors, at eye height.
+/// A tour of the rooms, one after another through the doors, at eye height. It never hurries: see [`RoomTour::seconds`].
 pub fn rooms_in_order(scene: &Scene, solids: &Solids, rooms: &[Room], o: &RoomTour) -> Result<Made, String> {
     let g = Ground::new(scene, solids);
-    let fov = fov_of(o.lens.unwrap_or(20.0));
+    let all = walk(&g, rooms, o, None)?;
+    let needs = all.paces.least;
+    let Some(seconds) = o.seconds.filter(|s| s.is_finite() && *s < needs && o.order.is_empty()) else {
+        return Ok(all.within(o.seconds.filter(|s| s.is_finite())));
+    };
+    let worth = Worth::new(solids, rooms);
+    let fov = fov_of(o.lens.unwrap_or(WIDE));
+    let seen = all.made.visits.iter().filter_map(|v| rooms.iter().find(|r| r.handle == v.1));
+    let mut best: Vec<(f64, Handle)> = seen.map(|r| (g.interest(r, &worth, fov), r.handle)).collect();
+    best.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let with = |n: usize| walk(&g, rooms, o, Some(&best.iter().take(n).map(|b| b.1).collect::<Vec<_>>()));
+    // As many of the best rooms as there is time for, at least one.
+    let mut way = with(1)?;
+    let (mut few, mut many) = (1, if way.paces.least > seconds { 1 } else { best.len() });
+    while many > few + 1 {
+        let n = few.midpoint(many);
+        match with(n)? {
+            w if w.paces.least <= seconds => (way, few) = (w, n),
+            _ => many = n,
+        }
+    }
+    let made = way.within(Some(seconds));
+    let gone = all.made.visits.iter().filter(|v| !made.visits.iter().any(|m| m.1 == v.1));
+    let list: Vec<_> = gone.map(|v| (v.0.clone(), v.1, "There is no time for it: the camera would turn too fast.".to_string())).collect();
+    Ok(Made { no_time: list.len(), left_out: list.into_iter().chain(all.made.left_out).collect(), needs, ..made })
+}
+
+/// The tour at its own pace; `only`: through no other rooms.
+fn walk(g: &Ground, rooms: &[Room], o: &RoomTour, only: Option<&[Handle]>) -> Result<Way, String> {
+    let fov = fov_of(o.lens.unwrap_or(WIDE));
     let pace = Pace { speed: o.speed.unwrap_or(WALK).clamp(0.1, 20.0), turn: TURN };
     let mut out = Made::default();
     let mut left: Vec<&Room> =
         if o.order.is_empty() { rooms.iter().collect() } else { o.order.iter().filter_map(|h| rooms.iter().find(|r| r.handle == *h)).collect() };
+    if let Some(only) = only {
+        left.retain(|r| only.contains(&r.handle));
+    }
     if left.is_empty() {
         return Err("There are no rooms: a room is a floor with walls around it.".into());
     }
@@ -257,7 +354,7 @@ pub fn rooms_in_order(scene: &Scene, solids: &Solids, rooms: &[Room], o: &RoomTo
     }
     while !left.is_empty() {
         let (cost, _) = nav.reach(here, 0.12, None);
-        let spots: Vec<Option<Spot>> = left.iter().map(|r| g.spot(r, &cost)).collect();
+        let spots: Vec<Option<Spot>> = left.iter().map(|r| g.spot(r, rooms, &cost)).collect();
         let price = |s: &Spot| cost.get(s.at as usize).copied().unwrap_or(f32::INFINITY);
         let next = if o.order.is_empty() {
             let near = spots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| (i, price(s)))).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -304,8 +401,8 @@ pub fn rooms_in_order(scene: &Scene, solids: &Solids, rooms: &[Room], o: &RoomTo
     if let Some(e) = o.eye {
         list.iter_mut().for_each(|s| s.pose.eye.z += e.clamp(0.3, 2.5) - EYE_HEIGHT);
     }
-    out.stops = stops(&list, solids);
-    Ok(out)
+    out.stops = stops(&list, g.solids);
+    Ok(Way { paces: Paces::new(out.stops.clone(), o.speed.is_some()), made: out })
 }
 
 /// A tour from one pose to the next, on foot through doors or around the building where the

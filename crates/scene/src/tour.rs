@@ -6,6 +6,7 @@
 //! [`route`] and [`ready`] make stops that go round it.
 
 mod boxes;
+mod calm;
 mod fit;
 mod flight;
 mod motion;
@@ -22,7 +23,7 @@ mod tracks;
 use bidcad_doc::{Handle, TourStop3d, Track3d};
 use bidcad_geom::{Mat4, Vec3};
 
-pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at};
+pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at, stretch_to};
 pub use flight::{Flight, Flown, Place, Style as FlightStyle, flight};
 pub use motion::{Motion, Pose, ShotSpan};
 pub use part::{part_of_room, room_for};

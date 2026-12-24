@@ -155,6 +155,6 @@ pub(super) fn tour_of(v: &Value, name: &str, world: &Mat4, unit: f64) -> Option<
     let name = if name.is_empty() { "Tour" } else { name };
     Some(Model3d {
         placement: *world,
-        ..Model3d::new(name, bidcad_doc::Category3d::Generic, Shape3d::Tour { stops, closed, tracks, other: Default::default() })
+        ..Model3d::new(name, bidcad_doc::Category3d::Generic, Shape3d::Tour { stops, closed, tracks, plan: Value::Null, other: Default::default() })
     })
 }

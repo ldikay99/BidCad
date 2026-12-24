@@ -191,7 +191,8 @@ fn a_tour_that_opens_a_door_is_an_animation_of_it() {
         track(open_channel(fridge, None), vec![key(0.0, 0.0), key(3.0, 0.8)]),
     ];
     let stop = |x: f64| TourStop3d { position: Vec3::new(x, -3.0, 1.6), target: Vec3::new(x, 5.0, 1.2), seconds: 4.0, ..Default::default() };
-    let tour = Shape3d::Tour { stops: vec![stop(0.0), stop(4.0)], closed: false, tracks: tracks.clone(), other: BTreeMap::new() };
+    let tour =
+        Shape3d::Tour { stops: vec![stop(0.0), stop(4.0)], closed: false, tracks: tracks.clone(), plan: Default::default(), other: BTreeMap::new() };
     add(&mut d, "Film", tour, Mat4::IDENTITY);
     let s = build(&d, &BuildOptions::default());
     let bytes = glb(&s);

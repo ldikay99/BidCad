@@ -184,6 +184,33 @@ impl Track3d {
     pub const SUN_AZIMUTH: &'static str = "sunAzimuth";
 }
 
+/// Move the places of the plan of a flight by `at` and bring its lengths to `k` times what they are.
+pub fn move_plan(plan: &mut Value, at: &dyn Fn(Vec3) -> Vec3, k: f64) {
+    let point = |v: &mut Value| {
+        let Some(list) = v.as_array_mut() else { return };
+        let n: Vec<f64> = list.iter().filter_map(Value::as_f64).collect();
+        if let [x, y, rest @ ..] = n.as_slice()
+            && n.len() == list.len()
+            && rest.len() < 2
+        {
+            let p = at(Vec3::new(*x, *y, rest.first().copied().unwrap_or(0.0)));
+            *list = [p.x, p.y, p.z].into_iter().take(n.len()).map(Value::from).collect();
+        }
+    };
+    for key in ["from", "to", "through"] {
+        match plan.get_mut(key) {
+            Some(Value::Array(a)) if !a.first().is_some_and(Value::is_number) => a.iter_mut().for_each(point),
+            Some(v) => point(v),
+            None => {}
+        }
+    }
+    if let Some(v) = plan.get_mut("height")
+        && let Some(h) = v.as_f64()
+    {
+        *v = Value::from(h * k);
+    }
+}
+
 #[derive(Deserialize)]
 struct Track {
     #[serde(default)]
@@ -208,6 +235,7 @@ impl From<Track> for Track3d {
 mod tests {
     use super::*;
     use crate::Shape3d;
+    use serde_json::json;
 
     fn trip(text: &str) -> (Shape3d, Value) {
         let s: Shape3d = serde_json::from_str(text).unwrap();
@@ -229,12 +257,27 @@ mod tests {
             "lens":24.0,"seconds":3.0,"cut":true,"name":"Door","roll":-5.0,"focus":2.0,"blur":2.8,"ease":[0.1,-0.5,0.9,1.5],"shake":{"by":3}},
             {"position":{"x":1.0,"y":2.0,"z":3.0},"target":{"x":0.0,"y":0.0,"z":0.0},"lens":24.0,"seconds":3.0,"ease":"hold"}],
             "tracks":[{"channel":"exposure","keys":[{"time":0.0,"value":1.0,"ease":[0.0,0.0,1.0,1.0],"why":"x"},{"time":2.0,"value":-1.0}],"muted":true},
-            {"channel":"colour","keys":[{"time":0.0,"value":[1,2,3]}]},{"channel":"noKeys"}],"mood":"calm"}"#;
+            {"channel":"colour","keys":[{"time":0.0,"value":[1,2,3]}]},{"channel":"noKeys"}],"plan":{"to":"Kitchen","through":[[1.0,2.0],"Hall"]},"mood":"calm"}"#;
         let (s, v) = trip(text);
         assert_eq!(v, serde_json::from_str::<Value>(text).unwrap());
         let Shape3d::Tour { stops, tracks, .. } = s else { panic!() };
         assert_eq!((stops[0].cut, stops[0].ease, stops[1].ease), (true, Some(Ease3d::Curve([0.1, -0.5, 0.9, 1.5])), Some(Ease3d::Hold)));
         assert_eq!((tracks[0].keys.len(), tracks[1].keys.len()), (2, 0));
+    }
+
+    #[test]
+    fn the_places_of_a_plan_move_and_all_else_stays() {
+        let mut p =
+            json!({ "from": [1.0, 2.0], "to": "Hall", "through": [[1.0, 2.0, 3.0], "Bath", ["a", 1], []], "height": 3.0, "lens": 22, "x": [1] });
+        move_plan(&mut p, &|v| v * 2.0 + Vec3::new(1.0, 0.0, 0.0), 2.0);
+        let want =
+            json!({ "from": [3.0, 4.0], "to": "Hall", "through": [[3.0, 4.0, 6.0], "Bath", ["a", 1], []], "height": 6.0, "lens": 22, "x": [1] });
+        assert_eq!(p, want);
+        for mut odd in [Value::Null, json!(5), json!([1, 2]), json!({ "from": {}, "through": 3, "height": "high" })] {
+            let was = odd.clone();
+            move_plan(&mut odd, &|v| v * f64::NAN, 2.0);
+            assert_eq!(odd, was);
+        }
     }
 
     #[test]

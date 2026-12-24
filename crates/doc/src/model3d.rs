@@ -473,6 +473,9 @@ pub enum Shape3d {
         /// What else changes with time: light, exposure.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tracks: Vec<Track3d>,
+        /// What a flight was asked for, so that it can be planned again: places and lengths as the stops have them.
+        #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+        plan: serde_json::Value,
         /// Fields of a newer version.
         #[serde(flatten)]
         other: BTreeMap<String, serde_json::Value>,

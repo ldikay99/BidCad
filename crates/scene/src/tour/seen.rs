@@ -144,7 +144,7 @@ impl<'a> Worth<'a> {
     }
 
     /// How much of a picture is worth to be seen.
-    fn picture(&self, q: &Pose) -> f64 {
+    pub fn picture(&self, q: &Pose) -> f64 {
         let inside = self.of_house(q.eye);
         mean(q, |dir| self.of(q.eye, dir, inside))
     }

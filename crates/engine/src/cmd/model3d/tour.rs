@@ -65,12 +65,27 @@ impl Tour {
     fn motion(&self, metres: f64) -> Option<Motion> {
         Motion::new(&motion::placed(self.stops(), &self.model.placement, metres), self.closed())
     }
+    /// What a flight was asked for, in drawing units, where it is in the drawing.
+    fn plan(&self) -> Value {
+        let Shape3d::Tour { plan, .. } = &self.model.shape else { return Value::Null };
+        let (mut plan, at) = (plan.clone(), &self.model.placement);
+        if *at != bidcad_geom::Mat4::IDENTITY {
+            bidcad_doc::move_plan(&mut plan, &|p| at.apply(p), (at.apply(Vec3::Z) - at.apply(Vec3::ZERO)).len());
+        }
+        plan
+    }
+    fn set_plan(&mut self, new: Value) {
+        if let Shape3d::Tour { plan, .. } = &mut self.model.shape {
+            *plan = new;
+        }
+    }
     /// Put the stops where they are in the drawing, so that they can be changed there.
     fn settle(&mut self) {
-        let world = self.world();
+        let (world, plan) = (self.world(), self.plan());
         if let Some(s) = self.stops_mut() {
             *s = world;
         }
+        self.set_plan(plan);
         self.model.placement = bidcad_geom::Mat4::IDENTITY;
     }
 }
@@ -298,20 +313,6 @@ fn plain(text: &str, cmd: &str) -> String {
     text.trim_start_matches(cmd).trim_start_matches([':', ' ']).to_string()
 }
 
-/// Bring the whole tour to `seconds`.
-fn stretch_to(stops: &mut [TourStop3d], closed: bool, seconds: f64) {
-    // The stretch before a cut takes no time.
-    let moves = |i: usize| stops.get(i + 1).or(stops.first().filter(|_| closed)).is_some_and(|n| !n.cut);
-    let all: f64 = stops.iter().enumerate().map(|(i, s)| s.pause + if moves(i) { s.seconds } else { 0.0 }).sum();
-    if all > 0.0 {
-        let k = seconds / all;
-        for s in stops {
-            s.seconds = (s.seconds * k).clamp(motion::SHORTEST, motion::LONGEST);
-            s.pause = (s.pause * k).min(motion::LONGEST);
-        }
-    }
-}
-
 // ---------- what is in the way ----------
 
 /// The meshes of the last look at the model: the next one is quick.
@@ -452,7 +453,7 @@ fn report(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String) -> Resul
 }
 
 fn add(cmd: &str, s: &mut Session, name: String, stops: Vec<TourStop3d>, closed: bool, tracks: Vec<Track3d>) -> Result<Tour> {
-    let shape = Shape3d::Tour { stops, closed, tracks, other: BTreeMap::default() };
+    let shape = Shape3d::Tour { stops, closed, tracks, plan: Value::Null, other: BTreeMap::default() };
     let m = Model3d::new(&name, Category3d::Generic, shape);
     let r = add_models(s, cmd, vec![m], &Extras::default())?;
     let h = r.get("handle").and_then(crate::cmd::curves::handle_value).ok_or_else(|| refused(cmd, "The tour could not be kept."))?;
@@ -475,13 +476,19 @@ fn tours_all(s: &Session) -> Vec<Tour> {
 }
 
 /// Put new stops into the tour `tour` names, or make a new tour of them.
-fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourStop3d>, closed: bool) -> Result<Tour> {
+fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, stops: Vec<TourStop3d>, closed: bool) -> Result<Tour> {
+    keep_planned(cmd, s, p, usual, stops, closed, Value::Null)
+}
+
+/// The same, with what it was asked for.
+fn keep_planned(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourStop3d>, closed: bool, plan: Value) -> Result<Tour> {
     if let Some(t) = size_opt(cmd, p, "seconds")? {
-        stretch_to(&mut stops, closed, t);
+        motion::stretch_to(&mut stops, closed, t);
     }
     if p.get("tour").is_some_and(|v| !v.is_null()) {
         let mut t = which(cmd, s, p)?;
         t.set(stops, closed);
+        t.set_plan(plan);
         t.model.placement = bidcad_geom::Mat4::IDENTITY;
         if let Some(n) = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()) {
             t.model.name = n.to_string();
@@ -491,7 +498,12 @@ fn keep(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: Vec<TourS
     }
     let name = free_name(s, str_param(p, "name"), usual);
     let tracks = keys::read_tracks(cmd, s, p, &[])?;
-    add(cmd, s, name, stops, closed, tracks)
+    let mut t = add(cmd, s, name, stops, closed, tracks)?;
+    if !plan.is_null() {
+        t.set_plan(plan);
+        super::replace(s, cmd, t.handle, t.model.clone())?;
+    }
+    Ok(t)
 }
 
 // ---------- commands ----------
@@ -541,7 +553,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = size_opt(cmd, p, "seconds")?
         && let Some(x) = t.stops_mut()
     {
-        stretch_to(x, closed, v);
+        motion::stretch_to(x, closed, v);
     }
     if let Some(v) = lens(cmd, p)?
         && let Some(x) = t.stops_mut()
@@ -838,6 +850,7 @@ fn run_rooms(s: &mut Session, p: &Value) -> Result<Value> {
         speed: size_opt(cmd, p, "speed")?.map(|v| v / per),
         order,
         eye: size_opt(cmd, p, "eyeHeight")?.map(|v| v / per),
+        seconds: size_opt(cmd, p, "seconds")?,
     };
     let (open, closed) = (opens(cmd, p)?, false);
     let mut made = motion::Made::default();
@@ -853,14 +866,24 @@ fn run_rooms(s: &mut Session, p: &Value) -> Result<Value> {
             break;
         }
     }
-    let t = keep(cmd, s, p, "Rooms", in_units(made.stops, per), closed)?;
-    let mut text = format!("Tour \"{}\" goes through {} rooms.", t.model.name, made.visits.len());
+    // It has its time already.
+    let t = keep(cmd, s, &super::with(p, "seconds", Value::Null), "Rooms", in_units(made.stops, per), closed)?;
+    let count = made.visits.len();
+    let mut text = format!("Tour \"{}\" goes through {count} {}.", t.model.name, if count == 1 { "room" } else { "rooms" });
+    let say = |v: f64| guide::number_text((v * 10.0).round() / 10.0);
+    let longer = o.seconds.filter(|a| made.seconds > a + 0.05);
+    if let Some(asked) = longer {
+        text += &format!(" {} s are too few to see anything: it takes {} s.", say(asked), say(made.seconds));
+    }
     if opened > 0 {
         text += &format!(" {opened} doors on the way were opened.");
     }
     if !made.left_out.is_empty() {
         let names: Vec<&str> = made.left_out.iter().take(10).map(|r| r.0.as_str()).collect();
         text += &format!(" Left out: {}.", names.join(", "));
+    }
+    if made.no_time > 0 {
+        text += &format!(" All of them need {} s.", say(made.needs.ceil()));
     }
     let mut r = report(cmd, s, p, &t, text)?;
     r.insert(
@@ -871,6 +894,15 @@ fn run_rooms(s: &mut Session, p: &Value) -> Result<Value> {
         "leftOut".into(),
         json!(made.left_out.iter().map(|(n, h, why)| json!({ "room": n, "handle": h.hex(), "why": why })).collect::<Vec<_>>()),
     );
+    let in_time = if longer.is_some() {
+        "longer"
+    } else if made.no_time > 0 {
+        "roomsLeftOut"
+    } else {
+        "asked"
+    };
+    r.insert("inTime".into(), json!(in_time));
+    r.insert("needs".into(), json!(made.needs.ceil()));
     r.insert("doorsOpened".into(), json!(opened));
     Ok(Value::Object(r))
 }
@@ -1111,7 +1143,7 @@ pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         CommandSpec::new("model3d.tour.rooms", "Tour of the Rooms", run_rooms)
             .menu(&["3D", MENU, "Tour of the Rooms"])
-            .params(concat!("{name?, tour? (change this one), rooms?: [names or handles] (in this order; else all, the nearest first), level?, lens? (mm, 20), speed? (drawing units a second), seconds? (whole tour), eyeHeight?, doors?: open|keep (doors on the way are opened)}", answer!(), " and visits, leftOut, doorsOpened"))
+            .params(concat!("{name?, tour? (change this one), rooms?: [names or handles] (in this order; else all, the nearest first), level?, lens? (mm, 20), speed? (drawing units a second), seconds? (whole tour; it never turns too fast to see anything: with too few of them the least interesting rooms are left out, and rooms that are named take the time they need), eyeHeight?, doors?: open|keep (doors on the way are opened)}", answer!(), " and visits, leftOut: [{room, handle, why}], inTime: asked|roomsLeftOut|longer, needs (the fewest seconds for all of its rooms), doorsOpened"))
             .interactive(|_| guide::run(&ROOMS)),
         CommandSpec::new("model3d.tour.orbit", "Tour Around the Building", run_orbit)
             .menu(&["3D", MENU, "Tour Around the Building"])

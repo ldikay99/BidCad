@@ -20,8 +20,8 @@ const LASTS: f64 = 1.0;
 /// How long an empty picture outside may last, seconds.
 const EMPTY_FOR: f64 = 1.5;
 /// Fastest the eye may go under a roof and in the open, metres in a second, and turn, radians in a second.
-const FAST: (f64, f64) = (3.5, 12.0);
-const TURNS: f64 = 1.2;
+pub(super) const FAST: (f64, f64) = (3.5, 12.0);
+pub(super) const TURNS: f64 = 1.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FaultKind {

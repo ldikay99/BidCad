@@ -112,7 +112,10 @@ fn shape(s: &mut Shape3d, k: f64, depth: usize) {
             b.blind.iter_mut().for_each(|p| *p = *p * k);
         }
         Shape3d::Text { height, depth, radius, .. } => [height, depth, radius].into_iter().for_each(|v| *v *= k),
-        Shape3d::Tour { stops, .. } => stops.iter_mut().for_each(|s| (s.position, s.target, s.focus) = (s.position * k, s.target * k, s.focus * k)),
+        Shape3d::Tour { stops, plan, .. } => {
+            stops.iter_mut().for_each(|s| (s.position, s.target, s.focus) = (s.position * k, s.target * k, s.focus * k));
+            bidcad_doc::move_plan(plan, &|p| p * k, k);
+        }
     }
 }
 
