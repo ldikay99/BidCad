@@ -208,6 +208,8 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
   - [ ] d. Scanned sheets (a picture without lines): straighten, lines and texts from the picture — later
 - [~] P11.47 Another program of the same computer drives BidCad (owner request 2026-12-23): the MCP tools at an address of this computer only, with a key; one shared drawing apart from the one in the window — orchestrator · `scripts/control.py`, how in `docs/3d-with-ai.md` · works since 2026-12-24, full gate not run yet
 - [~] P11.48 Large scenes on the graphics card: Times Square is refused today (fixed limit of 2.7 million triangles) and falls back to the processor; limit taken from the card, repeated objects stored once, less detail far away — gpu-renderer-engineer (opus) · started 2026-12-24
+  - Count: the square has 13.2 million triangles placed, 6.5 million with copies stored once, 2.67 million when the same form with other materials is stored once too (1.5 GB to 305 MB on the card).
+  - Follow-up: the tracer on the processor keeps about 6.4 million; the same form with other materials stored once would bring it to about 2.6 million and make the 283 MB of scene bytes smaller. The 3D view does this already (050e0f6).
 
 ## Phase 12 — Hardening and release
 - [ ] P12.1 Performance budgets in CI — `performance-engineer` (opus)
