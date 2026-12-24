@@ -18,6 +18,17 @@
 
 ## 2026-12-24
 
+### 2026-12-24 12:41 -05 — Engine 20 in main: a PDF plan becomes a furnished 3D house
+- **What changed:** Walls, doors, windows and rooms of a plan are found by their shape, without layers, and furniture by its outlines; what is not certain stays lines and is asked in the storeys panel or answered with model3d.plan.say (P11.46c). Pictures on surfaces, lamps of rooms, other words for each shop (P11.28), large scenes on the graphics card with repeated forms stored once (P11.48 part 3), the ways to move at hand on every screen and films named after the model (P11.49), a flight planned again keeps its way and a tour of the rooms never hurries (P11.50), the first step after going inside comes at once (P11.33), doubts of the PDF reader carry a code (P11.46a).
+- **Faults found on the way:** A break of 7 cm in the face of a wall built the wall twice; samples of a sheet's legend stood in the grass as surfaces; a spin of 153 degrees in under a second in tours. All corrected with tests.
+- **Files:** crates/scene, engine, doc, io, pdf, raytrace, raytrace-gpu, render-gpu, wasm-render, wasm-trace, mcp; packages/workbench, i18n, engine-client; docs
+- **Commits:** 16 commits up to 2d8ff43f
+- **Gate:** NOT RUN: scoped tests only. Rust 368 (pictures, card, lamps) and 251 (engine: 3D, plans, PDF, commands) passed; plans of the scene crate 142 and mcp 13 passed on the agent's branch; browser 35 of 35 on chromium with the built page; types, texts, style, branding and layers clean. Sizes (gzip): engine 7.99 MB, render 401 KB, trace 316 KB, pdf 2.03 MB.
+- **Push:** pushed (origin/main at 2d8ff43f), by the owner's permission to push current work
+- **Agents/models:** P11.28, P11.33, P11.46a, P11.46c, P11.48, P11.49, P11.50 (all opus), orchestrator (opus); escalations: none
+- **Cleanup:** work trees and build directories of P11.28 and P11.49 removed; cleanup.sh --gate at the end
+- **Notes:** Known in the sheet A-101 of the garden house: a shower and a bathtub of the wrong kind or side, doors that must slide, a sink and two tall cabinets missing, two wall cabinets the sheet does not draw, three garden chairs of six, and the window does not say how many outlines stay lines. The trace module is over its limit of 250 KiB.
+
 ### 2026-12-24 10:52 -05 — Realistic videos are clean from the first image of every take
 - **What changed:** The first image after the start and after every cut was blotchy for a third of a second (2 rays a pixel and no image before it to help); it now gets 16. The same holds for images of a moving door or sun. The told time counts it (P11.29).
 - **Files:** packages/engine-client/src/card/{alone,studio}.ts, src/video/video.ts and tests; docs/performance.md, docs/adr/0008
