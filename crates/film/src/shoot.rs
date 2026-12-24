@@ -213,6 +213,18 @@ impl Shooting {
         self.screen.shoot().map_err(|e| e.to_string())
     }
 
+    /// The next image is not looked at as one that follows the last.
+    pub fn jump(&mut self) {
+        self.last = -1.0;
+    }
+
+    /// One moment alone, as a photograph: rows from the top, four bytes a pixel.
+    pub fn still(&mut self, v: &Video, time: f64) -> Result<Vec<u8>, String> {
+        self.jump();
+        self.draw(v, time, 0.0)?;
+        self.screen.picture().map_err(|e| e.to_string())
+    }
+
     /// The next of the images that are still on their way.
     pub fn rest(&mut self) -> Result<Option<Vec<u8>>, String> {
         self.screen.next_shot().map_err(|e| e.to_string())

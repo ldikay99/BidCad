@@ -108,6 +108,28 @@ fn a_video_with_all_the_view_has_the_images_and_the_length_of_the_tour() {
 }
 
 #[test]
+fn how_long_a_video_takes_is_known_from_a_few_images() {
+    if !draws() || !encodes() {
+        return;
+    }
+    let mut s = room();
+    let of = |s: &mut Session, fps: u32| {
+        let v = video(s, json!({ "estimate": true, "quality": "draft", "width": 320, "height": 180, "fps": fps }));
+        v.map(|v| v["estimates"][0]["seconds"].as_f64().unwrap())
+    };
+    // Beside another test one waits for the end of its video.
+    let seconds = (0..200).find_map(|_| match of(&mut s, 24) {
+        Ok(n) => Some(n),
+        Err(e) => {
+            assert!(e.contains("is being made"), "{e}");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            None
+        }
+    });
+    assert!(seconds.is_some_and(|n| (1.0..600.0).contains(&n)), "{seconds:?}");
+}
+
+#[test]
 fn a_video_that_is_stopped_leaves_nothing_and_the_old_file() {
     if !draws() || !encodes() {
         return;
@@ -166,4 +188,18 @@ fn the_images_have_the_colours_of_the_picture() {
     for (got, want) in [planes[4 * 64 + 20], planes[c], planes[c + 1]].into_iter().zip(want) {
         assert!((f64::from(got) - want).abs() < 2.0, "{got} for {want}");
     }
+}
+
+#[test]
+fn a_tour_is_seen_at_a_glance() {
+    if !draws() {
+        return;
+    }
+    let mut s = room();
+    let v = s.execute("model3d.tour.sheet", &json!({})).unwrap();
+    assert_eq!(v["shots"].as_array().unwrap().len(), 2);
+    let b = bidcad_engine::cmd::file::base64_decode(v["data"].as_str().unwrap()).unwrap();
+    assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n");
+    // Three images of 480 x 270 in two rows, with their captions.
+    assert_eq!((at(&b, 16), at(&b, 20)), (3 * 488 + 8, 2 * (270 + 24 + 8) + 8));
 }

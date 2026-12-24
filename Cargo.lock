@@ -245,10 +245,12 @@ version = "0.1.0"
 dependencies = [
  "bidcad-doc",
  "bidcad-engine",
+ "bidcad-fonts",
  "bidcad-render-gpu",
  "bidcad-scene",
  "openh264",
  "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]

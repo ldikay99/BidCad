@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bidcad_engine::cmd::{Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
+use bidcad_engine::cmd::{Sheet, Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
 use serde_json::{Value, json};
 
 use crate::model3d::Rig;
@@ -44,6 +44,12 @@ impl VideoMaker for Promises {
         };
         all.push((v, state.clone()));
         Ok(state)
+    }
+    fn measure(&self, v: Video) -> Result<f64, String> {
+        Ok(f64::from(v.images()) * f64::from(v.height) / 1e4)
+    }
+    fn sheet(&self, s: Sheet) -> Result<Vec<u8>, String> {
+        Ok(s.images.iter().map(|i| format!("{}|{}\n", i.label, i.wrong)).collect::<String>().into_bytes())
     }
     fn look(&self, job: Option<u64>, _: Duration) -> Result<VideoState, String> {
         self.change(job, |s| (s.stage, s.done, s.left) = (VideoStage::Making, 60, Some(100.0)))
@@ -99,6 +105,30 @@ fn a_video_is_asked_for_in_a_few_words() {
 }
 
 #[test]
+fn how_long_it_takes_is_told_for_each_quality() {
+    let mut r = rig();
+    let v = r.run(CMD, json!({ "tour": "Walk", "estimate": true }));
+    let all = v["estimates"].as_array().unwrap();
+    let of = |k: &str| all.iter().map(|e| e[k].clone()).collect::<Vec<_>>();
+    assert_eq!((of("quality"), of("seconds")), (vec![json!("draft"), json!("fast"), json!("high")], vec![json!(9.0), json!(13.0), json!(13.0)]));
+    assert!(
+        all[0]["without"].as_str().unwrap().contains("shadows") && v["message"].as_str().unwrap().contains("draft about 9 s (1280 x 720)"),
+        "{v}"
+    );
+    // One of them, for the video one has in mind.
+    let v = r.run(CMD, json!({ "tour": "Walk", "estimate": true, "quality": "fast", "size": "4k", "fps": 60 }));
+    assert_eq!((v["estimates"].as_array().unwrap().len(), v["estimates"][0]["images"].as_u64()), (1, Some(240)));
+    for (p, says) in [
+        (json!({ "estimate": true }), "Walk"),
+        (json!({ "estimate": "yes" }), "`estimate`"),
+        (json!({ "tour": "Walk", "estimate": true, "quality": 3 }), "draft, fast, high, realistic"),
+    ] {
+        let e = refusal(&mut r, p.clone());
+        assert!(e.contains(says), "{p}: {e}");
+    }
+}
+
+#[test]
 fn what_cannot_be_made_says_what_can() {
     let mut r = rig();
     let e = refusal(&mut r, json!({ "tour": "Morning", "path": "a.mp4" }));
@@ -129,4 +159,35 @@ fn without_a_program_that_makes_videos_one_is_told_where_they_are_made() {
     let mut r = Rig::new();
     let e = refusal(&mut r, json!({}));
     assert!(e.contains("Camera Tours") && e.contains("3d video"), "{e}");
+}
+
+#[test]
+fn a_sheet_has_three_images_of_every_shot_and_says_what_is_wrong_with_it() {
+    set_video3d(&PROMISES);
+    let mut r = Rig::new();
+    r.run("wall", json!({ "points": [[-3000, 4000], [8000, 4000]], "height": 2700 }));
+    let stops = json!([
+        { "time": 0, "from": [0, -6000, 1600], "to": [0, 4000, 1600], "name": "Garden" },
+        { "time": 4, "from": [1000, -6000, 1600], "to": [1000, 4000, 1600] },
+        { "time": 4, "from": [0, 3000, 1300], "to": [0, 4000, 1300], "cut": true, "name": "Wall" },
+        { "time": 8, "from": [100, 3000, 1300], "to": [100, 4000, 1300] },
+        { "time": 8, "from": [0, 0, 1600], "to": [0, 4000, 1600], "cut": true },
+        { "time": 10, "from": [0, 9000, 1600], "to": [0, 10000, 1600] },
+    ]);
+    r.run("model3d.tour.new", json!({ "name": "Film", "check": false, "stops": stops }));
+    let v = r.run("model3d.tour.sheet", json!({}));
+    let text = bidcad_engine::cmd::file::base64_decode(v["data"].as_str().unwrap()).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!((lines[0], lines[1]), ("1  Garden  0.3 s|false", "2.0 s|false"));
+    assert!(lines[3].starts_with("2  Wall  ") && lines[3].ends_with("|true"), "{text}");
+    let kinds = |i: usize| v["shots"][i]["findings"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect::<Vec<_>>();
+    assert!(kinds(1).contains(&"facesWall") && kinds(2).contains(&"crosses"), "{v}");
+    assert_eq!((v["ok"].as_bool(), v["shots"][1]["stops"].clone()), (Some(false), json!([3, 4])));
+    // Only one of them, as often as fits: it is short.
+    let v = r.run("model3d.tour.sheet", json!({ "shots": [1] }));
+    assert_eq!((v["ok"].as_bool(), v["shots"].as_array().unwrap().len()), (Some(true), 1));
+    let e = r.refused("model3d.tour.sheet", json!({ "shots": [4] }));
+    assert!(e.contains("from 1 to 3"), "{e}");
 }

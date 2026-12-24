@@ -67,7 +67,7 @@ mod storeys;
 mod symbols;
 mod views;
 mod walls;
-mod words;
+pub(crate) mod words;
 
 /// Most lines, arcs and outlines read from a drawing; the rest is left out and reported.
 pub const MAX_PIECES: usize = 250_000;

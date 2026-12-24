@@ -413,14 +413,16 @@ pub fn definitions() -> Vec<Value> {
             "Make an MP4 video of a camera tour of the model and save it to `path`. First make the tour with execute: \
              model3d.tour.flight (one take that flows, as a drone films: from outside through the house and out again), model3d.tour.film (a film of the building with cuts from shot to shot), model3d.tour.rooms (one walk through the \
              rooms), model3d.tour.orbit (once around it) or model3d.tour.new (your own stops). quality: draft (720p, plain \
-             colours, seconds: to see the way of the camera), fast (default: 1080p with colours, materials and shadows, about as \
-             long as the film plays) or high (all that the 3D view shows). The call comes back after `wait` seconds at most, with \
+             colours, seconds: to see the way of the camera), fast (default: 1080p with colours, materials and shadows: for \
+             most videos) or high (all that the 3D view shows). {\"estimate\": true} instead of `path` says how long each \
+             takes on this computer, from a few images really made, and what it leaves out: ask it when the person wonders which \
+             to take. The call comes back after `wait` seconds at most, with \
              the video ready or with its job number, the images done and the seconds left: ask again with {\"job\": 1} until \
              state is done. {\"job\": 1, \"stop\": true} ends it and leaves no file. One video is made at a time; meanwhile \
              the other tools work and what they change is not in it. Tell the person what `without` says the quality leaves out. \
              Examples: {\"path\": \"/home/me/house.mp4\"}; {\"tour\": \"Evening\", \"path\": \"/home/me/evening.mp4\", \
              \"quality\": \"high\", \"size\": \"4k\", \"fps\": 60}; {\"path\": \"/home/me/phone.mp4\", \"shape\": \"9:16\", \
-             \"quality\": \"draft\"}; {\"job\": 1}.",
+             \"quality\": \"draft\"}; {\"tour\": \"Evening\", \"estimate\": true}; {\"job\": 1}.",
             object(
                 json!({
                     "tour": {"type": "string", "description": "Name of the tour; needed when the drawing has several."},
@@ -431,6 +433,7 @@ pub fn definitions() -> Vec<Value> {
                     "fps": {"type": "integer", "enum": [24, 30, 60], "description": "Images a second; default 30."},
                     "from": {"type": "number", "minimum": 0, "description": "Only from this second of the tour."},
                     "to": {"type": "number", "minimum": 0, "description": "Only to this second of the tour."},
+                    "estimate": flag("Only say how long a video takes here, in `quality` or in each of them; no file is made."),
                     "job": {"type": "integer", "minimum": 1, "description": "Ask for a video that was started; the last one with {}."},
                     "stop": flag("End the video of `job`, or the last one."),
                     "wait": {"type": "number", "minimum": 0, "maximum": 50, "description": "Seconds to wait for it; default 20."}
@@ -440,6 +443,27 @@ pub fn definitions() -> Vec<Value> {
             false,
             true,
             false,
+        ),
+        tool(
+            "model_video_preview",
+            "Look at a tour before its video",
+            "Look at a camera tour in seconds before you make its video: one picture with three small images of every shot, each \
+             with its number, name and time, and the faults of each shot: the camera goes through something, looks at a bare wall, \
+             has something right before it, sees only sky, goes or turns too fast. Shots with faults have red captions, and every \
+             fault says how to correct it. Look at the picture yourself: is each shot what the person asked for? Correct the \
+             tour, look again at the shots you changed, then call model_video. Examples: {}; {\"tour\": \"Evening\"}; \
+             {\"tour\": \"Evening\", \"shots\": [2, 5]}.",
+            object(
+                json!({
+                    "tour": {"type": "string", "description": "Name of the tour; needed when the drawing has several."},
+                    "shots": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "Only these shots, by number; default all."},
+                    "quality": {"type": "string", "enum": ["draft", "fast", "high"], "description": "As in model_video; default fast."}
+                }),
+                &[],
+            ),
+            true,
+            false,
+            true,
         ),
         tool(
             "model_views",
@@ -503,6 +527,7 @@ pub fn call(b: &mut dyn Backend, name: &str, args: &Value) -> Value {
         "model_export" => export(b, args),
         "model_views" => views(b, args),
         "model_video" => video(b, args),
+        "model_video_preview" => video_preview(b, args),
         other => Err(format!("unknown tool `{other}`")),
     };
     r.unwrap_or_else(|e| error(&e))
@@ -1054,6 +1079,9 @@ fn video(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
     if data["state"] == "failed" {
         return Err(text);
     }
+    section(&mut text, "Qualities", items(&data, "estimates"), |v| {
+        format!("{}: about {} s; {}; left out: {}", field(v, "quality"), words(&v["seconds"]), field(v, "about"), field(v, "without"))
+    });
     for (key, says) in [("drawnWith", "Drawn with"), ("writtenWith", "Written with"), ("without", "Left out in this quality")] {
         let v = field(&data, key);
         if !v.is_empty() {
@@ -1061,6 +1089,29 @@ fn video(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
         }
     }
     Ok(answer(text, data))
+}
+
+fn video_preview(b: &mut dyn Backend, mut args: Value) -> Result<Value, String> {
+    if let Some(o) = args.as_object_mut() {
+        o.remove("path");
+    }
+    let mut data = execute(b, "model3d.tour.sheet", args)?;
+    let picture = data.as_object_mut().and_then(|o| o.remove("data")).and_then(|v| v.as_str().map(str::to_string));
+    let mut text = field(&data, "message").to_string();
+    section(&mut text, "Shots", items(&data, "shots"), |v| {
+        let name = field(v, "name");
+        let named = if name.is_empty() { String::new() } else { format!(" {name}") };
+        let mut line = format!("{}{named}: {} to {} s, stops {}", words(&v["shot"]), words(&v["from"]), words(&v["to"]), words(&v["stops"]));
+        for f in items(v, "findings") {
+            line.push_str(&format!("\n  - {} {}", field(f, "message"), field(f, "suggestion")));
+        }
+        line
+    });
+    let mut out = answer(text, data);
+    if let (Some(c), Some(p)) = (out.get_mut("content").and_then(Value::as_array_mut), picture) {
+        c.push(json!({"type": "image", "data": p, "mimeType": "image/png"}));
+    }
+    Ok(out)
 }
 
 fn views(b: &mut dyn Backend, args: Value) -> Result<Value, String> {

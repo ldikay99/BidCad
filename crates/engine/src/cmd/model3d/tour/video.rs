@@ -55,7 +55,7 @@ impl VideoQuality {
     pub fn about(self) -> &'static str {
         match self {
             VideoQuality::Draft => "to see the way of the camera, in seconds",
-            VideoQuality::Fast => "colours, materials and shadows, at about the speed the film plays",
+            VideoQuality::Fast => "colours, materials and shadows: for most videos",
             VideoQuality::High => "all that the 3D view can show",
             VideoQuality::Realistic => "every image with real light, as a finished picture: seconds to minutes for each",
         }
@@ -167,9 +167,32 @@ pub struct VideoState {
     pub error: String,
 }
 
+/// One image of a [`Sheet`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetImage {
+    /// Seconds of the tour.
+    pub time: f64,
+    pub label: String,
+    /// Something is wrong with its shot.
+    pub wrong: bool,
+}
+
+/// Small images of a tour on one picture.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    /// How they look, and the size of each; it has no file.
+    pub video: Video,
+    pub images: Vec<SheetImage>,
+    pub columns: u32,
+}
+
 /// Makes videos beside everything else.
 pub trait VideoMaker: Sync {
     fn start(&self, v: Video) -> std::result::Result<VideoState, String>;
+    /// Seconds a video takes here, all of it, from a few of its images really made. It writes no file.
+    fn measure(&self, v: Video) -> std::result::Result<f64, String>;
+    /// The bytes of a PNG file.
+    fn sheet(&self, sheet: Sheet) -> std::result::Result<Vec<u8>, String>;
     /// How far a job is; `None`: the last one. It waits so long for the job to end.
     fn look(&self, job: Option<u64>, wait: Duration) -> std::result::Result<VideoState, String>;
     /// End a job and leave nothing of its file.
@@ -181,6 +204,16 @@ static MAKER: OnceLock<&'static dyn VideoMaker> = OnceLock::new();
 /// Install what makes videos here.
 pub fn set_video3d(m: &'static dyn VideoMaker) {
     let _ = MAKER.set(m);
+}
+
+/// What makes videos here, or where they are made.
+pub(super) fn maker(cmd: &str) -> Result<&'static dyn VideoMaker> {
+    MAKER.get().copied().ok_or_else(|| {
+        refused(
+            cmd,
+            "Videos are not made here by a command. Export the video in the Camera Tours palette of the 3D view, or use the command-line program (`3d video`).",
+        )
+    })
 }
 
 /// Width over height by its name.
@@ -230,19 +263,25 @@ fn size(p: &Value, quality: VideoQuality) -> Result<(u32, u32)> {
     Ok((small(w), small(h)))
 }
 
+/// The quality that is asked for, if one is.
+fn quality(p: &Value) -> Result<Option<VideoQuality>> {
+    let Some(v) = p.get("quality").filter(|v| !v.is_null()) else { return Ok(None) };
+    v.as_str().and_then(VideoQuality::named).map(Some).ok_or_else(|| {
+        let names = VideoQuality::ALL.map(VideoQuality::name);
+        bad(CMD, format!("`quality` must be one of: {}", names.join(", ")))
+    })
+}
+
 fn new_video(s: &Session, p: &Value) -> Result<Video> {
     let path = str_param(p, "path").map(str::trim).filter(|t| !t.is_empty());
     let path = path.ok_or_else(|| bad(CMD, "`path` (the .mp4 file to write) is required"))?;
     if !path.to_ascii_lowercase().ends_with(".mp4") {
         return Err(bad(CMD, "`path` must end in .mp4"));
     }
-    let quality = match p.get("quality").filter(|v| !v.is_null()) {
-        None => VideoQuality::default(),
-        Some(v) => v.as_str().and_then(VideoQuality::named).ok_or_else(|| {
-            let names = VideoQuality::ALL.map(VideoQuality::name);
-            bad(CMD, format!("`quality` must be one of: {}", names.join(", ")))
-        })?,
-    };
+    video_of(s, p, quality(p)?.unwrap_or_default(), PathBuf::from(path))
+}
+
+fn video_of(s: &Session, p: &Value, quality: VideoQuality, path: PathBuf) -> Result<Video> {
     let device = match str_param(p, "device").map(|t| t.trim().to_ascii_lowercase()).as_deref() {
         None | Some("auto") => VideoDevice::Auto,
         Some("card") => VideoDevice::Card,
@@ -274,7 +313,7 @@ fn new_video(s: &Session, p: &Value) -> Result<Video> {
         return Err(refused(CMD, "There is nothing to see: make 3D objects first."));
     }
     let tracks = Tracks::new(tour.tracks());
-    Ok(Video { doc, name: tour.model.name, motion, tracks, path: PathBuf::from(path), quality, width, height, fps, from, to, device })
+    Ok(Video { doc, name: tour.model.name, motion, tracks, path, quality, width, height, fps, from, to, device })
 }
 
 /// Seconds in words.
@@ -343,7 +382,37 @@ fn answer(v: &VideoState) -> Value {
     Value::Object(o)
 }
 
+/// How long a video of each quality takes on this computer.
+fn estimate(s: &Session, p: &Value) -> Result<Value> {
+    let asked = match quality(p)? {
+        Some(q) => vec![q],
+        // Those that a command makes.
+        None => vec![VideoQuality::Draft, VideoQuality::Fast, VideoQuality::High],
+    };
+    let videos = asked.into_iter().map(|q| video_of(s, p, q, PathBuf::new())).collect::<Result<Vec<_>>>()?;
+    let maker = maker(CMD)?;
+    let (mut all, mut told, mut name) = (Vec::new(), Vec::new(), String::new());
+    for v in videos {
+        let (q, images, width, height, fps) = (v.quality, v.images(), v.width, v.height, v.fps);
+        name.clone_from(&v.name);
+        let seconds = maker.measure(v).map_err(|e| refused(CMD, crate::as_sentence(&e)))?;
+        told.push(format!("{} about {} ({width} x {height})", q.name(), long(seconds)));
+        all.push(json!({
+            "quality": q.name(), "seconds": seconds.max(0.0).ceil(), "images": images, "width": width, "height": height, "fps": fps,
+            "about": q.about(), "without": q.without(),
+        }));
+    }
+    let message = format!(
+        "A video of \"{name}\" takes on this computer: {}. Measured with some images of each, with the computer as busy as it is now.",
+        told.join(", ")
+    );
+    Ok(json!({ "tour": name, "estimates": all, "message": message }))
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
+    if flag(CMD, p, "estimate", false)? {
+        return estimate(s, p);
+    }
     let job = count_opt(CMD, p, "job", u64::from(u32::MAX))?;
     let stop = flag(CMD, p, "stop", false)?;
     let wait = Duration::from_secs_f64(range(CMD, p, "wait", 0.0, MAX_WAIT)?.unwrap_or(0.0));
@@ -352,12 +421,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "Give `job` to ask for a video that is being made, or `path` for a new one, not both"));
     }
     let video = if new { Some(new_video(s, p)?) } else { None };
-    let Some(maker) = MAKER.get() else {
-        return Err(refused(
-            CMD,
-            "Videos are not made here by a command. Export the video in the Camera Tours palette of the 3D view, or use the command-line program (`3d video`).",
-        ));
-    };
+    let maker = maker(CMD)?;
     let state = match video {
         Some(v) => maker.start(v).and_then(|first| if wait.is_zero() { Ok(first) } else { maker.look(Some(first.job), wait) }),
         None if stop => maker.stop(job),
@@ -369,7 +433,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Video of a Tour", run)
-            .params("{tour?: name (needed when there are several), path: file.mp4, quality?: draft|fast|high|realistic (fast), size?: 720p|1080p|1440p|4k (1080p; draft 720p), shape?: 16:9|9:16|1:1|4:3|3:4|4:5|21:9, width?, height? (in place of size), fps?: 24|30|60 (30), from?, to? (seconds: a part of the tour), device?: auto|card|processor, wait? (seconds to wait for it, at most 50)} | {job?: number (the last one), wait?} (how far it is) | {job?, stop: true} (end it: no file is left) \u{2192} {job, state: preparing|making|done|failed|stopped, tour, path, quality, without (what this quality leaves out), width, height, fps, images, done, seconds (of film), elapsed, left?, bytes?, drawnWith, writtenWith, error?, message}. The video is made beside other commands, one at a time")
+            .params("{tour?: name (needed when there are several), path: file.mp4, quality?: draft|fast|high|realistic (fast), size?: 720p|1080p|1440p|4k (1080p; draft 720p), shape?: 16:9|9:16|1:1|4:3|3:4|4:5|21:9, width?, height? (in place of size), fps?: 24|30|60 (30), from?, to? (seconds: a part of the tour), device?: auto|card|processor, wait? (seconds to wait for it, at most 50)} | {estimate: true, tour?, quality? (else draft, fast and high), size?, shape?, fps?, from?, to?} (how long it takes here, from a few images really made) \u{2192} {tour, estimates: [{quality, seconds, images, width, height, fps, about, without}], message} | {job?: number (the last one), wait?} (how far it is) | {job?, stop: true} (end it: no file is left) \u{2192} {job, state: preparing|making|done|failed|stopped, tour, path, quality, without (what this quality leaves out), width, height, fps, images, done, seconds (of film), elapsed, left?, bytes?, drawnWith, writtenWith, error?, message}. The video is made beside other commands, one at a time")
             .noundo(),
     ]
 }

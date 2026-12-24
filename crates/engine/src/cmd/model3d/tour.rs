@@ -4,6 +4,7 @@
 
 mod flight;
 mod keys;
+mod sheet;
 mod shots;
 pub mod video;
 
@@ -774,8 +775,7 @@ fn chosen_rooms(cmd: &str, s: &Session, p: &Value) -> Result<(Vec<Room>, Vec<Han
     let mut order = Vec::new();
     for v in list {
         let t = v.as_str().map_or_else(|| v.to_string(), |t| t.trim().to_string());
-        let named = rooms.iter().find(|r| r.name.eq_ignore_ascii_case(&t) && !order.contains(&r.handle));
-        let found = named.or_else(|| rooms.iter().find(|r| r.handle.hex().eq_ignore_ascii_case(t.trim_start_matches('#'))));
+        let found = room_named(&rooms, &t, &order);
         let r = found.ok_or_else(|| {
             let names: Vec<&str> = rooms.iter().take(30).map(|r| r.name.as_str()).collect();
             refused(cmd, format!("There is no room \"{t}\". Rooms: {}.", names.join(", ")))
@@ -783,6 +783,15 @@ fn chosen_rooms(cmd: &str, s: &Session, p: &Value) -> Result<(Vec<Room>, Vec<Han
         order.push(r.handle);
     }
     Ok((rooms, order))
+}
+
+/// A room by its name, its handle, a part of its name or what it is in another language ("cocina"); of several with one name the first
+/// that is not in `taken`.
+fn room_named<'a>(rooms: &'a [Room], t: &str, taken: &[Handle]) -> Option<&'a Room> {
+    let (free, low) = (|r: &&Room| !taken.contains(&r.handle), t.trim().to_lowercase());
+    let by_handle = || rooms.iter().find(|r| r.handle.hex().eq_ignore_ascii_case(t.trim_start_matches('#')));
+    let in_part = || rooms.iter().filter(free).find(|r| low.chars().count() > 2 && r.name.to_lowercase().contains(&low));
+    rooms.iter().filter(free).find(|r| r.name.to_lowercase() == low).or_else(by_handle).or_else(in_part).or_else(|| motion::room_for(rooms, t, taken))
 }
 
 /// Open the doors a motion goes through, but none in front of the cameras at `eyes`; how many.
@@ -1163,5 +1172,6 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(shots::specs());
     v.extend(flight::specs());
     v.extend(video::specs());
+    v.extend(sheet::specs());
     v
 }

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{in_model_space, per_metre, size_opt};
-use super::{Model, NAME, in_units, keep, lens, num, open_doors, opens, range, report, round};
+use super::{Model, NAME, in_units, keep, lens, num, open_doors, opens, range, report, room_named, round};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
@@ -29,14 +29,7 @@ fn place(key: &str, v: &Value, rooms: &[Room], per: f64, eye: f64) -> Result<Pla
     if t.eq_ignore_ascii_case("outside") {
         return Ok(Place::Outside);
     }
-    // The whole name first, then a part of it: "living" is the living room.
-    let low = t.to_lowercase();
-    let found = rooms
-        .iter()
-        .find(|r| r.name.to_lowercase() == low)
-        .or_else(|| rooms.iter().find(|r| r.handle.hex().eq_ignore_ascii_case(t.trim_start_matches('#'))))
-        .or_else(|| rooms.iter().find(|r| low.chars().count() > 2 && r.name.to_lowercase().contains(&low)));
-    found.map(|r| Place::Room(r.handle)).ok_or_else(|| {
+    room_named(rooms, t, &[]).map(|r| Place::Room(r.handle)).ok_or_else(|| {
         let names: Vec<&str> = rooms.iter().take(30).map(|r| r.name.as_str()).collect();
         refused(CMD, format!("There is no room \"{t}\". Rooms: {}. Or say `outside`, or a point [x, y, z].", names.join(", ")))
     })

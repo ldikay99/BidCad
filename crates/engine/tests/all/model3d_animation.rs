@@ -347,6 +347,13 @@ fn shots_are_added_one_after_another_and_undone_one_by_one() {
     r.run("undo", json!({}));
     let v = r.run("model3d.tour.keys", json!({}));
     assert_eq!(v["shots"].as_array().unwrap().len(), 2);
+    // Another tour begins with a shot; a room may be named in part.
+    let v = r.run("model3d.tour.shot", json!({ "new": "Second", "kind": "still", "room": "living" }));
+    assert_eq!(
+        (v["name"].as_str(), v["shots"].as_array().map(Vec::len), v["shots"][0]["name"].as_str()),
+        (Some("Second"), Some(1), Some("Living room"))
+    );
+    r.refused("model3d.tour.shot", json!({ "new": "Third", "tour": "Second", "kind": "still", "room": "living" }));
     r.refused("model3d.tour.shot", json!({ "kind": "spin", "object": sofa }));
     r.refused("model3d.tour.shot", json!({ "kind": "slide", "room": "Cellar" }));
     r.refused("model3d.tour.shot", json!({ "kind": "slide", "object": sofa, "seconds": 0 }));

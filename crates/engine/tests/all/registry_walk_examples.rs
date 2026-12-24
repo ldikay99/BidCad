@@ -188,6 +188,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("model3d.tour.new", r#"{"name":"Visit","stops":[{"from":[0,0,1600],"to":[0,3000,1600],"seconds":4},{"from":[2000,0,1600],"lens":35}]}"#),
     ("model3d.tour.record", r#"{"metres":true,"samples":[[0,0,0,1.6,90,0,74],[1,1,0,1.6,90,0,74],[2,2,0,1.6,45,5,74]]}"#),
     ("model3d.tour.shot", r#"{"kind":"still","of":"view","_setup":["$WALL3"]}"#),
+    ("model3d.tour.sheet", r#"{"_setup":["$TOUR3"]}"#),
     ("model3d.tour.video", r#"{"path":"walk.mp4","size":"720p","_setup":["$TOUR3"]}"#),
     ("move", r#"{"handles":["$LINE"],"delta":[1,1]}"#),
     ("mtext", r#"{"at":[0,0],"text":"Hello","height":1}"#),

@@ -8,18 +8,24 @@ use serde_json::{Map, Value, json};
 use crate::threed::{Failure, execute, failed, make_folder, open, say, usage};
 
 pub const HELP: &str = "usage:
-  bidcad-cli 3d video MODEL.dxf --out FILM.mp4 [--tour NAME] [--quality Q] [--size S] [--shape W:H]
-    [--fps 24|30|60] [--from S] [--to S] [--device auto|card|processor] [--report json|text]
+  bidcad-cli 3d video MODEL.dxf --out FILM.mp4|SHEET.png [--tour NAME | --make KIND] [--quality Q] [--size S] [--shape W:H]
+    [--estimate] [--fps 24|30|60] [--from S] [--to S] [--device auto|card|processor] [--report json|text]
 
-Makes the video of a camera tour of the drawing. Tours are made with commands: `run` with
---cmd 'model3d.tour.film {}' makes a film of the building with cuts (see docs/3d-with-ai.md).
+Makes the video of a camera tour of the drawing, or a sheet with three small pictures of each of its
+shots and what is wrong with them: that takes a moment. Tours are kept in the drawing by commands
+(see docs/3d-with-ai.md); --make makes one for this video alone.
 
 options:
   --out FILM.mp4        the file; it appears when it is complete, and an old one is replaced then
+  --out SHEET.png       a sheet with pictures of the tour instead
   --tour NAME           which tour; needed when the drawing has several
+  --make KIND           flight (one take from outside through the house), film (shots with cuts), rooms
+                        or orbit; the drawing stays as it is
   --quality draft       to see the way of the camera: small, plain colours, seconds
-  --quality fast        colours, materials and shadows, at about the speed it plays (default)
+  --quality fast        colours, materials and shadows, for most videos (default)
   --quality high        all that the 3D view can show
+  --estimate            only say how long each quality takes on this computer, from a few images
+                        really made, and what it leaves out; no --out
   --size S              720p, 1080p, 1440p, 4k or WIDTHxHEIGHT (default 1080p; draft 720p)
   --shape W:H           16:9, 9:16, 1:1, 4:3, 3:4, 4:5 or 21:9 (default 16:9)
   --fps N               images a second: 24, 30 or 60 (default 30)
@@ -31,26 +37,35 @@ Ctrl+C stops it and leaves no file. The program `ffmpeg` writes the file and mus
 the video circuits of the graphics card where they work. BIDCAD_FFMPEG says where it is.
 
 examples:
-  bidcad-cli 3d video house.dxf --out house.mp4
+  bidcad-cli 3d video house.dxf --make flight --out house.mp4
+  bidcad-cli 3d video house.dxf --tour Film --out look.png
   bidcad-cli 3d video house.dxf --tour \"Evening walk\" --out phone.mp4 --shape 9:16 --quality high
   bidcad-cli 3d video house.dxf --out look.mp4 --quality draft --from 10 --to 20";
 
-const FLAGS: [&str; 10] = ["--out", "--tour", "--quality", "--size", "--shape", "--fps", "--from", "--to", "--device", "--report"];
+/// Ready-made tours.
+const MAKES: [&str; 4] = ["flight", "film", "rooms", "orbit"];
+const FLAGS: [&str; 11] = ["--make", "--out", "--tour", "--quality", "--size", "--shape", "--fps", "--from", "--to", "--device", "--report"];
 
 #[derive(Debug, PartialEq)]
 struct Asked {
     file: String,
     out: String,
+    make: Option<String>,
+    estimate: bool,
     json: bool,
     params: Map<String, Value>,
 }
 
 fn parse(args: &[String]) -> Result<Asked, Failure> {
-    let (mut files, mut json, mut params) = (Vec::new(), false, Map::new());
+    let (mut files, mut make, mut estimate, mut json, mut params) = (Vec::new(), None, false, false, Map::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with("--") {
             files.push(a.clone());
+            continue;
+        }
+        if a == "--estimate" {
+            estimate = true;
             continue;
         }
         if !FLAGS.contains(&a.as_str()) {
@@ -64,6 +79,8 @@ fn parse(args: &[String]) -> Result<Asked, Failure> {
                 "text" => json = false,
                 _ => return Err(usage(format!("--report is json or text, not `{v}`"), HELP)),
             },
+            "make" if MAKES.contains(&v.as_str()) => make = Some(v.clone()),
+            "make" => return Err(usage(format!("--make is one of {}, not `{v}`", MAKES.join(", ")), HELP)),
             "out" => {
                 params.insert("path".into(), json!(v));
             }
@@ -87,10 +104,15 @@ fn parse(args: &[String]) -> Result<Asked, Failure> {
         }
     }
     let [file] = files.as_slice() else { return Err(usage("3d video needs one drawing", HELP)) };
-    let Some(out) = params.get("path").and_then(Value::as_str).map(str::to_owned) else {
-        return Err(usage("3d video needs --out FILM.mp4", HELP));
-    };
-    Ok(Asked { file: file.clone(), out, json, params })
+    let out = params.get("path").and_then(Value::as_str).map(str::to_owned);
+    if estimate && out.is_some() {
+        return Err(usage("--estimate makes no file: leave out --out", HELP));
+    }
+    let out = if estimate { String::new() } else { out.ok_or_else(|| usage("3d video needs --out FILM.mp4", HELP))? };
+    if make.is_some() && params.contains_key("tour") {
+        return Err(usage("--make makes a tour of its own: leave out --tour", HELP));
+    }
+    Ok(Asked { file: file.clone(), out, make, estimate, json, params })
 }
 
 /// Stop a video that is being made when the program is told to end, so that no half file stays.
@@ -103,6 +125,23 @@ pub fn stop_with_the_program() {
     let _ = ctrlc::set_handler(end);
 }
 
+/// The pictures of a tour, and what is wrong with it.
+fn sheet(s: &mut Session, params: &Map<String, Value>, json: bool) -> Result<u8, Failure> {
+    let v = execute(s, "model3d.tour.sheet", &Value::Object(params.clone()))?;
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return Ok(0);
+    }
+    outln!("{}", v["message"].as_str().unwrap_or_default());
+    for shot in v["shots"].as_array().into_iter().flatten() {
+        for f in shot["findings"].as_array().into_iter().flatten() {
+            outln!("{}: {}", shot["shot"], f["message"].as_str().unwrap_or_default());
+        }
+    }
+    outln!("Pictures: {}", v["path"].as_str().unwrap_or_default());
+    Ok(0)
+}
+
 pub fn run(args: &[String]) -> Result<u8, Failure> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         outln!("{HELP}");
@@ -113,9 +152,40 @@ pub fn run(args: &[String]) -> Result<u8, Failure> {
     stop_with_the_program();
     let mut s = Session::empty();
     open(&mut s, &asked.file)?;
-    make_folder(&asked.out)?;
+    if !asked.estimate {
+        make_folder(&asked.out)?;
+    }
+    let mut params = asked.params;
+    if let Some(kind) = &asked.make {
+        say(&format!("Making the {kind} ..."));
+        let t = execute(&mut s, &format!("model3d.tour.{kind}"), &json!({}))?;
+        say(t["message"].as_str().unwrap_or_default());
+        params.insert("tour".into(), t["handle"].clone());
+    }
+    if asked.estimate {
+        params.insert("estimate".into(), json!(true));
+        let v = execute(&mut s, "model3d.tour.video", &Value::Object(params))?;
+        if asked.json {
+            outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            return Ok(0);
+        }
+        outln!("{}", v["message"].as_str().unwrap_or_default());
+        for e in v["estimates"].as_array().into_iter().flatten() {
+            outln!(
+                "{}: about {} s. Left out: {}.",
+                e["quality"].as_str().unwrap_or_default(),
+                e["seconds"],
+                e["without"].as_str().unwrap_or_default()
+            );
+        }
+        return Ok(0);
+    }
+    if asked.out.to_ascii_lowercase().ends_with(".png") {
+        params.retain(|k, _| matches!(k.as_str(), "path" | "tour" | "quality"));
+        return sheet(&mut s, &params, asked.json);
+    }
     let terminal = std::io::stderr().is_terminal();
-    let mut v = execute(&mut s, "model3d.tour.video", &Value::Object(asked.params))?;
+    let mut v = execute(&mut s, "model3d.tour.video", &Value::Object(params))?;
     let job = v["job"].clone();
     let mut shown = -1;
     let wait = if terminal { 0.25 } else { 1.0 };
@@ -172,12 +242,17 @@ mod tests {
         assert_eq!((a.file.as_str(), a.out.as_str(), a.json), ("h.dxf", "a.mp4", true));
         assert_eq!(Value::Object(a.params), json!({"tour": "Walk", "path": "a.mp4", "width": 640, "height": 360, "fps": 24.0, "from": 1.5}));
         assert_eq!(parsed(&["h.dxf", "--out", "a.mp4", "--size", "4k"]).unwrap().params["size"], "4k");
+        let a = parsed(&["h.dxf", "--estimate", "--make", "flight"]).unwrap();
+        assert!(a.estimate && a.params.is_empty());
         for (a, say) in [
             (&["h.dxf"][..], "needs --out"),
             (&["--out", "a.mp4"], "one drawing"),
+            (&["h.dxf", "--estimate", "--out", "a.mp4"], "leave out --out"),
             (&["h.dxf", "--out"], "--out needs a value"),
             (&["h.dxf", "--out", "a.mp4", "--fps", "many"], "needs a number"),
             (&["h.dxf", "--out", "a.mp4", "--speed", "2"], "unknown option --speed"),
+            (&["h.dxf", "--out", "a.mp4", "--make", "magic"], "flight, film, rooms, orbit"),
+            (&["h.dxf", "--out", "a.mp4", "--make", "film", "--tour", "Walk"], "leave out --tour"),
         ] {
             let e = parsed(a).unwrap_err();
             assert_eq!(e.code, 2);

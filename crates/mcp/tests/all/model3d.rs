@@ -4,13 +4,13 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use bidcad_engine::cmd::{Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
+use bidcad_engine::cmd::{Sheet, Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
 use bidcad_mcp::render::{self, RenderWatch};
 use bidcad_mcp::{Backend, Headless, Server};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 13] = [
     "model_help",
     "model_from_plan",
     "model_storeys",
@@ -23,6 +23,7 @@ const NAMES: [&str; 12] = [
     "model_export",
     "model_views",
     "model_video",
+    "model_video_preview",
 ];
 
 fn server() -> Server {
@@ -361,6 +362,12 @@ impl VideoMaker for Quick {
         let (images, bytes) = (v.images(), 2_000_000);
         Ok(VideoState { job: 1, name: v.name, path: v.path, fps: v.fps, images, stage, bytes, drawn: "the card".into(), ..VideoState::default() })
     }
+    fn measure(&self, v: Video) -> Result<f64, String> {
+        Ok(if v.quality == VideoQuality::High { 95.0 } else { 12.4 })
+    }
+    fn sheet(&self, s: Sheet) -> Result<Vec<u8>, String> {
+        Ok(s.images.iter().map(|i| i.label.clone()).collect::<Vec<_>>().join(",").into_bytes())
+    }
     fn look(&self, job: Option<u64>, wait: std::time::Duration) -> Result<VideoState, String> {
         // The tool waits by itself, but no client waits a minute.
         assert!((1..=50).contains(&wait.as_secs()), "{wait:?}");
@@ -398,6 +405,9 @@ fn a_video_is_asked_for_looked_after_and_stopped() {
     let r = ok(&mut s, "model_video", json!({"path": "a.mp4"}));
     assert_eq!((&r["structuredContent"]["state"], &r["structuredContent"]["left"]), (&json!("making"), &json!(12.0)));
     assert!(text(&r).contains("30 of 90 images, about 12 s left"), "{}", text(&r));
+    let r = ok(&mut s, "model_video", json!({"estimate": true}));
+    assert!(text(&r).contains("draft about 13 s") && text(&r).contains("high about 2 min"), "{}", text(&r));
+    assert_eq!(r["structuredContent"]["estimates"].as_array().map(Vec::len), Some(3));
     let r = ok(&mut s, "model_video", json!({"job": 1, "stop": true}));
     assert!(text(&r).contains("No file was left"), "{}", text(&r));
     let e = error_of(&mut s, "model_video", json!({"job": 9}));
@@ -406,6 +416,18 @@ fn a_video_is_asked_for_looked_after_and_stopped() {
     assert!(e.contains("Visit"), "{e}");
     let e = error_of(&mut s, "model_video", json!({"path": "a.mp4", "quality": "best"}));
     assert!(e.contains("quality") && e.contains("draft"), "{e}");
+}
+
+#[test]
+fn a_tour_is_looked_at_before_its_video() {
+    let mut s = built();
+    let stops = json!([{"from": [0.4, 3.7, 1.6], "to": [4, 1, 1.2], "seconds": 3}, {"from": [2, 3, 1.6], "to": [4, 1, 1.2]}]);
+    ok(&mut s, "execute", json!({"command": "model3d.tour.new", "params": {"name": "Visit", "check": false, "stops": stops}}));
+    set_video3d(&Quick);
+    let r = ok(&mut s, "model_video_preview", json!({}));
+    assert_eq!((&r["content"][1]["type"], &r["content"][1]["mimeType"]), (&json!("image"), &json!("image/png")));
+    assert!(r["structuredContent"].get("data").is_none(), "the picture is there once");
+    assert!(text(&r).contains("1: 0 to 3 s"), "{}", text(&r));
 }
 
 #[test]

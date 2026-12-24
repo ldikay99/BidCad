@@ -371,3 +371,98 @@ fn the_lens_of_a_camera_opens_as_its_f_number_says() {
     assert_eq!(pose(0.0, 0.0).opening, 0.0);
     assert_eq!(pose(f64::NAN, 0.0).opening, 0.0);
 }
+
+#[test]
+fn what_is_wrong_with_the_picture_of_a_shot_is_told_where_it_is_worst() {
+    use tour::FaultKind as K;
+    let d = house(0.0);
+    let scene = made(&d);
+    let solids = Solids::new(&d, &scene, None);
+    let cut = |s: TourStop3d| TourStop3d { cut: true, ..s };
+    let of = |stops: &[TourStop3d]| {
+        let m = Motion::new(stops, false).unwrap();
+        tour::review(&m, &solids, &tour::rooms(&d)).into_iter().map(|f| (f.shot, f.kind, f.time)).collect::<Vec<_>>()
+    };
+    // The house from outside, slowly.
+    let good = [stop((-6.0, -8.0, 1.6), (6.0, 2.0, 1.4), 4.0), stop((-3.0, -9.0, 1.6), (6.0, 2.0, 1.4), 4.0)];
+    assert_eq!(of(&good), []);
+    // Then a bare wall of the hall, a table against the lens, the sky, and along the street in no time.
+    let all = [
+        good[0].clone(),
+        good[1].clone(),
+        cut(stop((2.0, 2.0, 1.6), (0.0, 2.0, 1.5), 4.0)),
+        stop((2.1, 2.0, 1.6), (0.0, 2.0, 1.5), 4.0),
+        cut(stop((6.1, 1.2, 0.5), (6.1, 1.8, 0.5), 3.0)),
+        stop((6.2, 1.2, 0.5), (6.2, 1.8, 0.5), 3.0),
+        cut(stop((-6.0, -8.0, 1.6), (-6.0, -7.0, 9.0), 3.0)),
+        stop((-6.1, -8.0, 1.6), (-6.1, -7.0, 9.0), 3.0),
+        cut(stop((0.0, -10.0, 1.6), (6.0, 2.0, 1.4), 0.6)),
+        stop((20.0, -10.0, 1.6), (6.0, 2.0, 1.4), 3.0),
+    ];
+    let found = of(&all);
+    let kinds: Vec<_> = found.iter().map(|f| (f.0, f.1)).collect();
+    for want in [(1, K::FacesWall), (2, K::TooClose), (3, K::Nothing), (4, K::TooFast), (4, K::TurnsFast)] {
+        assert!(kinds.contains(&want), "{want:?} in {kinds:?}");
+    }
+    assert!(kinds.iter().all(|k| k.0 > 0), "{kinds:?}");
+    let spans = Motion::new(&all, false).unwrap().shots();
+    assert!(found.iter().all(|f| spans[f.0].from <= f.2 && f.2 <= spans[f.0].to), "{found:?}");
+}
+
+#[test]
+fn a_camera_under_a_roof_is_too_fast_sooner_than_one_in_the_open() {
+    let run = [stop((8.6, 3.4, 1.6), (12.0, 2.0, 1.0), 0.8), stop((11.0, 3.4, 1.6), (14.4, 2.0, 1.0), 0.8)];
+    let fast = |d: &Drawing| {
+        let solids = Solids::new(d, &made(d), None);
+        let m = Motion::new(&run, false).unwrap();
+        tour::review(&m, &solids, &tour::rooms(d)).iter().any(|f| f.kind == tour::FaultKind::TooFast)
+    };
+    let mut d = house(0.0);
+    assert!(!fast(&d), "open above");
+    let shape = Shape3d::Slab { profile: profile(&[(0.0, 0.0), (12.0, 0.0), (12.0, 4.0), (0.0, 4.0)]), thickness: 0.2 };
+    put(&mut d, Model3d { placement: at(0.0, 0.0, 2.7), ..Model3d::new("Roof", Category3d::Roof, shape) });
+    assert!(fast(&d), "roofed");
+}
+
+#[test]
+fn a_shot_of_grass_and_the_wall_of_the_plot_is_told() {
+    let mut d = house(0.0);
+    let shape = Shape3d::Box { size: Vec3::new(40.0, 0.2, 2.0) };
+    put(&mut d, Model3d { placement: at(-14.0, 14.0, 0.0), ..Model3d::new("Plot wall", Category3d::Site, shape) });
+    let of = |to: (f64, f64, f64)| {
+        let solids = Solids::new(&d, &made(&d), None);
+        let m = Motion::new(&[stop((6.0, 6.0, 1.6), to, 4.0), stop((6.4, 6.0, 1.6), to, 4.0)], false).unwrap();
+        tour::review(&m, &solids, &tour::rooms(&d)).iter().map(|f| f.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(of((6.2, 14.0, 1.4)), [tour::FaultKind::Empty]);
+    // From farther off the house itself is worth it.
+    assert!(!of((6.2, 4.0, 1.4)).contains(&tour::FaultKind::Empty));
+}
+
+#[test]
+fn a_part_of_an_open_room_is_what_stands_there() {
+    let mut d = metres();
+    let mut floor = Model3d::new(
+        "Floor",
+        Category3d::Floor,
+        Shape3d::Slab { profile: profile(&[(0.0, 0.0), (9.0, 0.0), (9.0, 5.0), (0.0, 5.0)]), thickness: 0.2 },
+    );
+    floor.info.insert("room".into(), "LIVING, DINING AND KITCHEN".into());
+    put(&mut d, floor);
+    let mut thing = |id: &str, x: f64, y: f64| {
+        let shape = Shape3d::Component { id: id.into(), params: Default::default() };
+        put(&mut d, Model3d { placement: at(x, y, 0.0), ..Model3d::new(id, Category3d::Furniture, shape) })
+    };
+    let (sofa, island) = (thing("sofa.corner", 2.0, 2.0), thing("kitchen.island", 7.0, 2.0));
+    thing("sofa.outdoor", 2.0, 9.0);
+    thing("refrigerator", 8.5, 4.5);
+    let rooms = tour::rooms(&d);
+    let of = |word: &str| tour::part_of_room(&d, &rooms[0], word);
+    assert_eq!((of("Kitchen"), of("cocina"), of("living"), of("Sala")), (vec![island], vec![island], vec![sofa], vec![sofa]));
+    // Nothing to dine at; all of it; no word for a room.
+    for word in ["dining", "LIVING, DINING AND KITCHEN", "", "sesame"] {
+        assert_eq!(of(word), [], "{word}");
+    }
+    assert_eq!(tour::room_for(&rooms, "Comedor", &[]).map(|r| r.handle), Some(rooms[0].handle));
+    assert!(tour::room_for(&rooms, "garage", &[]).is_none() && tour::room_for(&rooms, "cocina", &[rooms[0].handle]).is_none());
+}

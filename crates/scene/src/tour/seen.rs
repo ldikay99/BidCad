@@ -8,10 +8,14 @@ use bidcad_doc::{Category3d, Handle};
 use bidcad_geom::{Vec2, Vec3};
 
 use super::shots::content;
-use super::{Motion, Room, Solids, heading};
+use super::{Motion, Pose, Room, Solids, heading};
 
 /// A picture with less than this to see is nearly empty.
 const EMPTY: f64 = 0.15;
+/// Worth this much a thing is one to look at: the building, furniture, a tree, water. A picture outside with less
+/// than such a share of them shows only grass, the wall of the plot and sky.
+const THING: f64 = 0.5;
+const THINGS: f64 = 0.04;
 /// With this much it is full enough.
 const FULL: f64 = 0.4;
 /// How far one looks, and from where on things are small, metres.
@@ -55,6 +59,35 @@ fn good(seen: f64) -> f64 {
     (seen / FULL).min(1.0) - (1.0 - seen / EMPTY).max(0.0)
 }
 
+/// The mean of what `of` says of looks all over a picture.
+fn mean(q: &Pose, of: impl Fn(Vec3) -> f64) -> f64 {
+    const N: (usize, usize) = (13, 7);
+    let (forward, right, wide) = (q.forward(), q.right(), (q.fov / 2.0).tan());
+    let up = right.cross(forward);
+    let place = |i: usize, n: usize| 2.0 * (i as f64 + 0.5) / n as f64 - 1.0;
+    let looks = (0..N.0).flat_map(|i| (0..N.1).map(move |j| (i, j)));
+    let sum: f64 = looks.map(|(i, j)| of((forward + right * (place(i, N.0) * wide) + up * (place(j, N.1) * wide * TALL)).normalized())).sum();
+    sum / (N.0 * N.1) as f64
+}
+
+/// The times, from and to, at which the picture is one that `is` tells.
+fn spans(m: &Motion, is: impl Fn(&Pose) -> bool) -> Vec<(f64, f64)> {
+    let n = (m.duration() / 0.2).ceil().clamp(1.0, 3000.0) as usize;
+    let time = |i: usize| m.duration() * i as f64 / n as f64;
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut open = false;
+    for i in 0..=n {
+        let now = is(&m.at(time(i)));
+        match out.last_mut() {
+            Some(l) if now && open => l.1 = time(i),
+            _ if now => out.push((time(i), time(i))),
+            _ => {}
+        }
+        open = now;
+    }
+    out
+}
+
 impl<'a> Worth<'a> {
     pub fn new(solids: &'a Solids, rooms: &[Room]) -> Worth<'a> {
         const WALL: Vec2 = Vec2 { x: 0.7, y: 0.7 };
@@ -78,12 +111,17 @@ impl<'a> Worth<'a> {
 
     /// From 0 to 1, and less for what is too close; `inside`: the camera is in the building, and its walls are only walls.
     fn of(&self, eye: Vec3, dir: Vec3, inside: bool) -> f64 {
-        use Category3d as C;
         let Some((d, at, h, c)) = self.solids.sight(eye, dir, FAR) else { return 0.0 };
-        if d < NEAR && !matches!(c, C::Floor | C::Site) {
+        if d < NEAR && !matches!(c, Category3d::Floor | Category3d::Site) {
             return -0.5;
         }
-        let v = match c {
+        self.worth(at, h, c, inside) * (SMALL / d.max(1e-6)).min(1.0)
+    }
+
+    /// What a thing that is seen at this place is worth, from 0 to 1.
+    fn worth(&self, at: Vec3, h: Handle, c: Category3d, inside: bool) -> f64 {
+        use Category3d as C;
+        match c {
             C::Site => self.site.get(&h).map_or(0.3, |(lo, hi)| {
                 let thin = (hi.x - lo.x).min(hi.y - lo.y) < 0.6;
                 if lo.z < self.ground - 0.7 {
@@ -99,41 +137,32 @@ impl<'a> Worth<'a> {
             _ if content(c) => 1.0,
             C::Window => 0.6,
             _ if !inside && self.of_house(at) => 0.7,
+            // Without rooms nobody knows which walls are the building.
+            C::Wall if !inside && self.rooms.is_empty() => 0.7,
             _ => 0.1,
-        };
-        v * (SMALL / d.max(1e-6)).min(1.0)
+        }
     }
 
     /// How much of a picture is worth to be seen.
-    fn picture(&self, eye: Vec3, forward: Vec3, right: Vec3, wide: f64) -> f64 {
-        const N: (usize, usize) = (13, 7);
-        let up = right.cross(forward);
-        let inside = self.of_house(eye);
-        let place = |i: usize, n: usize| 2.0 * (i as f64 + 0.5) / n as f64 - 1.0;
-        let rays = (0..N.0).flat_map(|i| (0..N.1).map(move |j| (i, j)));
-        let sum: f64 = rays
-            .map(|(i, j)| self.of(eye, (forward + right * (place(i, N.0) * wide) + up * (place(j, N.1) * wide * TALL)).normalized(), inside))
-            .sum();
-        sum / (N.0 * N.1) as f64
+    fn picture(&self, q: &Pose) -> f64 {
+        let inside = self.of_house(q.eye);
+        mean(q, |dir| self.of(q.eye, dir, inside))
+    }
+
+    /// Whether a picture from outside shows only grass, the wall of the plot and sky: a room is judged by its walls.
+    fn only_ground(&self, q: &Pose) -> bool {
+        let thing = |dir| self.solids.sight(q.eye, dir, FAR).is_some_and(|(_, at, h, c)| self.worth(at, h, c, false) >= THING);
+        !self.of_house(q.eye) && mean(q, |dir| f64::from(u8::from(thing(dir)))) < THINGS
     }
 
     /// When the camera sees nearly nothing: from, to.
     pub fn bare(&self, m: &Motion) -> Vec<(f64, f64)> {
-        let n = (m.duration() / 0.2).ceil().clamp(1.0, 3000.0) as usize;
-        let time = |i: usize| m.duration() * i as f64 / n as f64;
-        let mut out: Vec<(f64, f64)> = Vec::new();
-        let mut open = false;
-        for i in 0..=n {
-            let q = m.at(time(i));
-            let bare = self.picture(q.eye, q.forward(), q.right(), (q.fov / 2.0).tan()) < EMPTY;
-            match out.last_mut() {
-                Some(l) if bare && open => l.1 = time(i),
-                _ if bare => out.push((time(i), time(i))),
-                _ => {}
-            }
-            open = bare;
-        }
-        out
+        spans(m, |q| self.picture(q) < EMPTY)
+    }
+
+    /// When a camera outside sees nothing but the ground, the wall of the plot and the sky: from, to.
+    pub fn empty(&self, m: &Motion) -> Vec<(f64, f64)> {
+        spans(m, |q| self.only_ground(q))
     }
 
     /// What there is around a place, for looks from `from` over `by` and as far as a picture reaches.

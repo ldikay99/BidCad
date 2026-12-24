@@ -18,27 +18,38 @@ fn model(s: &Session) -> Result<(bidcad_scene::Scene, Solids)> {
     Ok((scene, solids))
 }
 
-fn about(cmd: &str, s: &Session, p: &Value) -> Result<About> {
+/// What a shot is of, and what it is called when the person named only a part of a room.
+fn about(cmd: &str, s: &Session, p: &Value) -> Result<(About, Option<(Handle, String)>)> {
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
     if let Some(v) = given("object").or(given("objects")).or(given("handles")) {
         let l = if v.is_array() { v.clone() } else { json!([v]) };
         let list = super::super::models(cmd, s, &with(&json!({}), "handles", l))?;
-        return Ok(About::Things(list.into_iter().map(|(h, _)| h).collect()));
+        return Ok((About::Things(list.into_iter().map(|(h, _)| h).collect()), None));
     }
     if let Some(v) = given("room") {
         let q = with(p, "rooms", json!([v]));
-        let (_, order) = chosen_rooms(cmd, s, &q)?;
-        return order.first().map(|h| About::Room(*h)).ok_or_else(|| bad(cmd, "`room` must be the name or handle of a room"));
+        let (rooms, order) = chosen_rooms(cmd, s, &q)?;
+        let room = order.first().and_then(|h| rooms.iter().find(|r| r.handle == *h));
+        let room = room.ok_or_else(|| bad(cmd, "`room` must be the name or handle of a room"))?;
+        // The kitchen of an open living room is where one cooks, not its sofa.
+        let word = v.as_str().map(str::trim).unwrap_or_default();
+        let part = motion::part_of_room(s.doc()?, room, word);
+        if !part.is_empty() {
+            let mut name = word.chars();
+            let name = name.next().map(|c| c.to_uppercase().chain(name).take(120).collect()).unwrap_or_default();
+            return Ok((About::Things(part), Some((room.handle, name))));
+        }
+        return Ok((About::Room(room.handle), None));
     }
     match str_param(p, "of").map(|t| t.trim().to_ascii_lowercase()).as_deref() {
-        Some("building") => return Ok(About::Building),
+        Some("building") => return Ok((About::Building, None)),
         None | Some("" | "view") => {}
         Some(_) => return Err(bad(cmd, "`of` must be building or view")),
     }
     let v = motion::placed(&[view_stop(s)?], &bidcad_geom::Mat4::IDENTITY, 1.0 / per_metre(s));
     v.first()
         .and_then(pose_of)
-        .map(About::Seen)
+        .map(|q| (About::Seen(q), None))
         .ok_or_else(|| refused(cmd, "The 3D view shows nothing: say what the shot is of (`object`, `room` or `of`: building)."))
 }
 
@@ -95,15 +106,26 @@ fn run_shot(s: &mut Session, p: &Value) -> Result<Value> {
     let kind = str_param(p, "kind").and_then(ShotKind::named).ok_or_else(|| bad(cmd, format!("`kind` must be one of {}", names.join(", "))))?;
     let seconds = range(cmd, p, "seconds", 0.5, 600.0)?.unwrap_or(kind.seconds());
     let at = num_opt(cmd, p, "at")?.filter(|v| *v >= 0.0);
-    let what = about(cmd, s, p)?;
+    let (what, part) = about(cmd, s, p)?;
     let per = per_metre(s);
     // Before the work, so that a wrong name says so at once.
-    let named = p.get("tour").is_some_and(|v| !v.is_null()) || !tours(s).is_empty();
+    let fresh = str_param(p, "new").map(str::trim).filter(|n| !n.is_empty());
+    if fresh.is_some() && p.get("tour").is_some_and(|v| !v.is_null()) {
+        return Err(bad(cmd, "give `tour` (put the shot in it) or `new` (begin one with it), not both"));
+    }
+    let named = p.get("tour").is_some_and(|v| !v.is_null()) || (fresh.is_none() && !tours(s).is_empty());
     let old = if named { Some(which(cmd, s, p)?) } else { None };
     let mut shot = {
         let rooms = motion::rooms(s.doc()?);
         let (scene, solids) = model(s)?;
-        Director::new(&scene, &solids, &rooms).shot(kind, &what, seconds).map_err(|e| refused(cmd, e))?
+        let director = Director::new(&scene, &solids, &rooms);
+        let shot = director.shot(kind, &what, seconds);
+        match part {
+            None => shot,
+            // Where there is no place for it, the whole room.
+            Some((room, name)) => shot.map(|s| Shot { name, handle: Some(room), ..s }).or_else(|_| director.shot(kind, &About::Room(room), seconds)),
+        }
+        .map_err(|e| refused(cmd, e))?
     };
     call_outside(p, std::slice::from_mut(&mut shot));
     let mut stops = in_units(shot.stops.clone(), per);
@@ -118,7 +140,7 @@ fn run_shot(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => {
             let touched = (1..=stops.len()).collect();
-            let name = free_name(s, None, "Film");
+            let name = free_name(s, fresh, "Film");
             (add(cmd, s, name, stops, false, Vec::new())?, touched)
         }
     };
@@ -187,7 +209,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("model3d.tour.shot", "Add Shot", run_shot)
             .menu(&["3D", MENU, "Add Shot"])
-            .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), object?: handle | objects?: [handles] | room?: name or handle | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), outside? (what a shot of the whole building is called), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
+            .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), new? (begin a tour of this name with the shot), object?: handle | objects?: [handles] | room?: name or handle (also a part of an open room: kitchen, dining, living) | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), outside? (what a shot of the whole building is called), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
             .interactive(|_| guide::run(&SHOT)),
         CommandSpec::new("model3d.tour.film", "Film of the Building", run_film)
             .menu(&["3D", MENU, "Film of the Building"])

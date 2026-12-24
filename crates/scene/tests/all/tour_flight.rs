@@ -119,6 +119,9 @@ fn a_flight_goes_where_it_is_told() {
     let (_, m, solids) = fly(&d, &o).unwrap();
     assert!((0..40).all(|i| (m.at(f64::from(i) * 0.5).eye.z - 1.6).abs() < 0.15 && m.at(f64::from(i) * 0.5).roll == 0.0));
     assert_eq!(tour::crossings(&m, &solids), []);
+    // It turns round in the garden and ends with a look at the house.
+    let last = m.at(20.0);
+    assert!(last.eye.y > 5.0 && last.forward().y < -0.3, "{last:?}");
     // From a point outside to a point outside.
     let (a, b) = (Vec3::new(2.0, -9.0, 5.0), Vec3::new(9.0, 12.0, 4.0));
     let (_, m, _) = fly(&d, &Flight { from: Some(Place::At(a)), to: Some(Place::At(b)), seconds: 15.0, ..Flight::default() }).unwrap();

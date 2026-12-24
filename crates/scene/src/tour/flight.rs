@@ -484,23 +484,20 @@ impl Pilot<'_> {
     fn departure(&self, g: &Gate) -> Option<(Vec<Vec3>, End)> {
         let out = g.outward.to3(0.0);
         let begin = g.at + Vec3::Z * self.low + out * 0.7;
-        if self.style == Style::Walk {
-            return [4.0, 2.5, 1.4].into_iter().find_map(|d| {
-                let line = bezier([begin, begin + out * (d * 0.3), begin + out * (d * 0.6), begin + out * d]);
-                self.clear_line(&line, 0.25).then_some((line, End::On))
-            });
-        }
+        let walks = self.style == Style::Walk;
         let back = self.back_of(g);
         let left = g.outward.perp().to3(0.0);
         let long = (back.to - back.from).clamp(8.0, 45.0);
         let mut ends: Vec<(f64, Vec3, f64, f64)> = Vec::new();
-        for d in [3.0, 5.5, 8.0].into_iter().chain([0.45, 0.6, 0.7, 0.8, 0.95, 1.1].map(|k| k * long)) {
+        let far = [3.0, 5.5, 8.0].into_iter().chain([0.45, 0.6, 0.7, 0.8, 0.95, 1.1].map(|k| k * long));
+        // Who walks turns round after a few steps.
+        for d in far.filter(|d| !walks || *d <= 8.0) {
             for c in [-0.1, 0.1, 0.3, 0.5, 0.7, 0.9, 1.1] {
                 let (o, l) = (back.out + d, back.from + (back.to - back.from) * c);
                 if l.abs() > o * 1.2 + 1.0 {
                     continue;
                 }
-                for h in [1.0, 1.35, 1.7, 0.75, 0.5] {
+                for h in [1.0, 1.35, 1.7, 0.75, 0.5].into_iter().filter(|h| !walks || *h == 1.0) {
                     let end = g.at + out * o + left * l + Vec3::Z * (self.high * h).max(self.low);
                     let (v, azimuth, tilt) = self.seen_from(end, &back);
                     if v > 0.3 {
@@ -535,6 +532,12 @@ impl Pilot<'_> {
             return Some((line, end));
         }
         // There is no place to look back from.
+        if walks {
+            return [2.5, 1.4].into_iter().find_map(|d| {
+                let line = bezier([begin, begin + out * (d * 0.3), begin + out * (d * 0.6), begin + out * d]);
+                self.clear_line(&line, 0.25).then_some((line, End::On))
+            });
+        }
         let line = vec![begin, begin + out * 1.2];
         self.clear_line(&line, 0.2).then_some((line, End::On))
     }
@@ -1005,7 +1008,8 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
         _ => 0.0,
     }
     .rem_euclid(std::f64::consts::TAU);
-    let exit_speed = if turned > 0.0 { (after / (turned * 1.2 / TURN + 0.6)).clamp(0.8, 3.2) } else { inside };
+    let exit_speed =
+        if turned > 0.0 { (after / (turned * 1.2 / TURN + 0.6)).clamp(if drone { 0.8 } else { 0.5 }, if drone { 3.2 } else { 1.4 }) } else { inside };
     let base: Vec<f64> = (0..line.len())
         .map(|i| {
             let s = track.far.get(i).copied().unwrap_or(0.0);

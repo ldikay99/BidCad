@@ -21,6 +21,7 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 | `model_render` | A picture, returned as an image with its camera and size |
 | `model_export` | GLB, Blender package, OBJ or STL, saved to a path or returned |
 | `model_views` | Plans, elevations, sections and axonometric drawings of the model |
+| `model_video_preview` | A camera tour at a glance: three small pictures of every shot on one sheet, and what is wrong with a shot |
 | `model_video` | An MP4 video of a camera tour, saved to a file; a job that can be asked about and stopped |
 
 The working loop: `model_help`, `model_apply` with `dryRun`, `model_apply`, `model_render`, correct
@@ -152,6 +153,7 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
 | `model3d.tour.change` | Changes keys and tracks by their time, all of them in one undo step |
 | `model3d.tour.curves` | The values of the animation at equal times: place, look, lens, speed, light |
+| `model3d.tour.sheet` | Three small pictures of every shot with their times, and what is wrong with it (`model_video_preview`) |
 | `model3d.tour.video` | The video of a tour as a file (`model_video`, and `bidcad-cli 3d video`) |
 
 ```json
@@ -179,9 +181,13 @@ view, or by the processor where there is no card (`drawnWith` says so, and it is
 | `quality` | What it is for | Left out |
 |---|---|---|
 | `draft` | The way of the camera, in seconds: 720p, plain colours | patterns of materials, shadows, reflections, soft light, blur of lens and movement |
-| `fast` (default) | 1080p with colours, materials and shadows, at about the speed it plays | dark corners, glow, motion blur, real reflections, light from walls |
+| `fast` (default) | 1080p with colours, materials and shadows, for most videos | dark corners, glow, motion blur, real reflections, light from walls |
 | `high` | All that the 3D view can show | real reflections, light from walls |
 | `realistic` | Every image as a finished picture | nothing; only in the 3D view for now |
+
+How long each takes on this computer is known before it begins: `model_video { "tour": "Evening", "estimate": true }`
+makes a few images of `draft`, `fast` and `high` (or only of `quality`) from all along the tour, writes no file, and
+answers the seconds, for a computer as busy as it is then, and what each leaves out. The video card of the 3D view does the same for the quality one chooses.
 
 `size` (720p to 4k), or `width` and `height`, `shape`, `fps` (24, 30, 60) and a part of the tour (`from`, `to`)
 can be chosen with each. `model_video` comes back after 20 seconds at most (`wait` changes it) with the
@@ -189,12 +195,69 @@ video or with its job, the images done and the seconds left. One video is made a
 as it was when it was asked for; the other tools work meanwhile. The file gets its name when it is complete:
 a video that is stopped or fails leaves nothing and does not touch an older file.
 
-On the command line: `bidcad-cli 3d video house.dxf --out house.mp4` (`3d video --help`).
+On the command line: `bidcad-cli 3d video house.dxf --out house.mp4`, and `--estimate` in place of `--out`
+(`3d video --help`).
 
 The file is MP4 with H.264, which plays everywhere. The program `ffmpeg` writes it and must be installed on
 the computer; `BIDCAD_FFMPEG` says where it is when it is not on the path. Without it a video is refused at
 once. `writtenWith` says what did the work: the video circuits of the graphics card where they work (nothing
 for the processor to do), else the processor.
+
+### Look before the video is made
+
+`model_video_preview { "tour": "Evening" }` returns one picture: three small images of every shot with its
+number, name and times; a long shot has more. A shot with something wrong has a red caption, and its
+`findings` say what and when, with what to do: the camera goes through something, looks at a bare wall or only
+at the sky, shows only grass and the wall of the plot for a while, has something right before the lens, goes or
+turns too fast. `shots` shows only some of them.
+On the command line the same sheet is `bidcad-cli 3d video house.dxf --out sheet.png`.
+
+### From words to a file
+
+A request for a film is answered in four steps: make the tour, look at it (`model_video_preview`), correct what
+is wrong, make the video (`model_video`). Every call below is a tool with its arguments; commands go through
+`execute`. First open the drawing: `open { "path": "/home/me/house.dxf" }`. The name of a room may be said in part
+("kitchen") or in another language ("cocina"); of an open living room with its kitchen the shot is then of what
+stands there: the island, the sofa, the dining table.
+
+**"Make me a film of the house: outside, then the living room, cut to the kitchen, slow and at evening light.
+Quick, 1080p."** Each shot is one call; the next one begins with a cut.
+
+```
+execute { "command": "model3d.tour.shot", "params": { "new": "Evening", "kind": "crane", "of": "building", "seconds": 7 } }
+execute { "command": "model3d.tour.shot", "params": { "tour": "Evening", "kind": "slide", "room": "Living", "seconds": 7 } }
+execute { "command": "model3d.tour.shot", "params": { "tour": "Evening", "kind": "pushIn", "room": "Kitchen", "seconds": 7 } }
+execute { "command": "model3d.tour.change", "params": { "tour": "Evening", "changes": [
+  { "do": "track", "channel": "sunAltitude", "keys": [ { "time": 0, "value": 9 }, { "time": 21, "value": 3 } ] } ] } }
+model_video_preview { "tour": "Evening" }
+model_video { "tour": "Evening", "path": "/home/me/evening.mp4", "quality": "fast" }
+model_video { "job": 1 }
+```
+
+**"One take of 15 seconds, like a drone, from the street through the house into the garden."** One call makes
+it; `through` and `to` name rooms when the person does.
+
+```
+execute { "command": "model3d.tour.flight", "params": { "name": "Flight" } }
+model_video_preview { "tour": "Flight" }
+model_video { "tour": "Flight", "path": "/home/me/flight.mp4" }
+```
+
+**"A walk through the house that ends with a view from outside, upright for the phone. Show me a draft first."**
+A walk, then a shot after it: a mix of both.
+
+```
+execute { "command": "model3d.tour.flight", "params": { "name": "Phone", "style": "walk", "seconds": 40 } }
+execute { "command": "model3d.tour.shot", "params": { "tour": "Phone", "kind": "pullOut", "of": "building" } }
+model_video { "tour": "Phone", "path": "/home/me/draft.mp4", "shape": "9:16", "quality": "draft" }
+model_video { "tour": "Phone", "path": "/home/me/phone.mp4", "shape": "9:16", "quality": "high" }
+```
+
+"Make it slower" is `model3d.tour.edit { "tour": "Phone", "seconds": 60 }`. A flight can also be planned anew with
+more time, `model3d.tour.flight { "tour": "Flight", "seconds": 25 }`: say its `through`, `to` and `style` again, only
+what is given counts. `model3d.tour.rooms` goes through every room; without `seconds` it takes the time it needs,
+in a hurry it turns too fast to see anything, which the preview tells. "Leave out the bathroom" is
+`model3d.tour.keys` to find the numbers of its shot, and `model3d.tour.change` with `delete`.
 
 ### A film
 

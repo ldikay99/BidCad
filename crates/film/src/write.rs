@@ -211,6 +211,34 @@ pub fn open(path: &Path, f: Format) -> Result<Box<dyn Encode>, String> {
     open_with(program().as_deref(), path, f)
 }
 
+/// The same encoder with no file: to know how long it takes.
+pub fn scrap(f: Format) -> Result<Box<dyn Encode>, String> {
+    let program = program();
+    if let Some(p) = program.as_deref()
+        && let Some(w) = way(p, f)
+    {
+        let mut c = command(p, w, f);
+        c.args(["-f", "null", "-"]);
+        return Ok(Box::new(Program::start(c, w).map_err(|e| format!("the installed encoder does not start: {e}"))?));
+    }
+    Ok(Box::new(Nothing))
+}
+
+/// Where no program writes the file only the drawing is measured.
+struct Nothing;
+
+impl Encode for Nothing {
+    fn name(&self) -> &'static str {
+        ""
+    }
+    fn add(&mut self, _: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 fn open_with(program: Option<&str>, path: &Path, f: Format) -> Result<Box<dyn Encode>, String> {
     if let Some(p) = program
         && let Some(w) = way(p, f)
