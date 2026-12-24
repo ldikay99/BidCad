@@ -34,8 +34,8 @@ bidcad-raytrace-gpu = { path = "crates/raytrace-gpu" }
 
 # foundation
 thiserror = "2.0.21"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 log = "0.4.34"
 rayon = "1.12.0"
 
