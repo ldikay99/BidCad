@@ -70,11 +70,11 @@ function Card({ under, onClose }: { under: boolean; onClose: () => void }) {
       data-hints=""
       aria-label={t("How to move in 3D")}
       className={cx(
-        "pointer-events-auto absolute left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-2 text-xs shadow-lg",
+        "pointer-events-auto absolute left-2 w-max max-w-[calc(100%-8.5rem)] rounded-bc border border-panel-border bg-chrome-alt/95 p-1.5 text-xs shadow-lg sm:p-2",
         under ? "top-11" : "top-2",
       )}
     >
-      <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-0.5">
+      <dl className="m-0 grid grid-cols-[auto_auto] items-center gap-x-2 sm:gap-y-0.5">
         {lines.map(([gesture, what, does]) => (
           <div key={what} className="contents">
             <dt className="flex items-center gap-1.5 font-semibold">
