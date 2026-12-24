@@ -9,15 +9,17 @@ use crate::math::{V3, v3};
 
 /// In a child: a leaf. The next three bits are its triangles less one, the rest the first of them.
 pub const LEAF: u32 = 1 << 31;
+/// In a child: a copy of something that has a tree of its own; the last 28 bits tell which.
+pub const COPY: u32 = LEAF | 7 << 28;
 /// A child that is not there.
 pub const NONE: u32 = u32::MAX;
 /// Most triangles of a leaf.
 const LEAF_SIZE: usize = 4;
 const BINS: usize = 16;
-/// Below this depth boxes are split in halves, which bounds the depth of the tree.
-const SAH_DEPTH: usize = 40;
+/// Levels of halves that no scene has.
+const DEEP: u32 = 1 << 20;
 /// Nodes that a walk on the card has room for: 64 lanes of these are the workgroup memory that every
-/// card has. Splitting in halves alone never needs more for the triangles a scene may have.
+/// card has.
 pub const MOST_WAITING: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,7 +71,8 @@ struct Item {
     lo: [f32; 3],
     id: u32,
     hi: [f32; 3],
-    _even: u32,
+    /// What it costs a ray that enters its box, in triangles. More than one: it needs a leaf of its own.
+    cost: u32,
 }
 
 /// Bounds without the checks for numbers that are none: all boxes are finite.
@@ -129,32 +132,40 @@ impl Item {
 impl Tree {
     /// `boxes` must be finite.
     pub fn build(boxes: &[Aabb]) -> Tree {
-        // The deeper the tree, the more nodes may wait. Hardly any scene needs a second try.
-        let mut t = Tree::with(boxes, SAH_DEPTH);
-        for depth in [SAH_DEPTH / 2, 0] {
-            if t.waiting <= MOST_WAITING {
-                break;
-            }
-            t = Tree::with(boxes, depth);
+        Tree::of(boxes, &[], MOST_WAITING)
+    }
+
+    /// Those after `boxes` in number, `copies`, get leaves of their own and come with their cost; no more than
+    /// `most` nodes shall wait.
+    pub fn of(boxes: &[Aabb], copies: &[(Aabb, u32)], most: u32) -> Tree {
+        // The deeper the tree, the more nodes may wait. Hardly any scene of one tree needs a second try.
+        let mut t = if most < MOST_WAITING { Tree::default() } else { Tree::with(boxes, copies, DEEP, u32::MAX) };
+        if t.nodes.is_empty() || t.waiting > most {
+            // Two levels of halves make one of fours, of which three wait.
+            t = Tree::with(boxes, copies, most.saturating_sub(1) / 3 * 2, most);
         }
         t
     }
 
-    /// Below `sah` levels boxes are split in halves.
-    fn with(boxes: &[Aabb], sah: usize) -> Tree {
-        let mut items: Vec<Item> =
-            boxes.iter().take((1 << 28) - 1).enumerate().map(|(i, b)| Item { lo: b.lo.into(), id: i as u32, hi: b.hi.into(), _even: 0 }).collect();
+    /// Boxes are parted where it is best as long as halving what is left keeps the tree of halves within
+    /// `depth` levels.
+    fn with(boxes: &[Aabb], copies: &[(Aabb, u32)], depth: u32, most: u32) -> Tree {
+        let all = boxes.iter().map(|b| (b, 1)).chain(copies.iter().map(|(b, cost)| (b, (*cost).max(2))));
+        let item = |(i, (b, cost)): (usize, (&Aabb, u32))| Item { lo: b.lo.into(), id: i as u32, hi: b.hi.into(), cost };
+        let mut items: Vec<Item> = all.take((1 << 28) - 1).enumerate().map(item).collect();
         if items.is_empty() {
             // One node without children.
             return Tree { nodes: vec![pack(&[])], order: Vec::new(), waiting: 1 };
         }
         let mut halves = vec![Half { bounds: Aabb::EMPTY, first: 0, count: items.len() as u32 }];
-        let mut todo = vec![(0usize, 0usize, Part::of(&items))];
-        while let Some((at, depth, known)) = todo.pop() {
+        let mut todo = vec![(0usize, 0u32, Part::of(&items))];
+        while let Some((at, level, known)) = todo.pop() {
             let Some(h) = halves.get(at).copied() else { continue };
             let (from, count) = (h.first as usize, h.count as usize);
             let Some(part) = items.get_mut(from..from + count) else { continue };
-            let split = split(part, &known, depth < sah);
+            // Levels that halving takes until every item is alone.
+            let left = count.next_power_of_two().trailing_zeros();
+            let split = split(part, &known, level + left < depth);
             let kids = halves.len();
             if let Some(h) = halves.get_mut(at) {
                 h.bounds = Aabb { lo: known.all.lo.into(), hi: known.all.hi.into() };
@@ -165,28 +176,36 @@ impl Tree {
             if let Some((k, left, right)) = split {
                 halves.push(Half { bounds: Aabb::EMPTY, first: from as u32, count: k as u32 });
                 halves.push(Half { bounds: Aabb::EMPTY, first: (from + k) as u32, count: (count - k) as u32 });
-                todo.push((kids + 1, depth + 1, right));
-                todo.push((kids, depth + 1, left));
+                todo.push((kids + 1, level + 1, right));
+                todo.push((kids, level + 1, left));
             }
         }
-        let (nodes, waiting) = fold(&halves);
+        let (nodes, waiting) = fold(&halves, most);
         Tree { nodes, order: items.iter().map(|i| i.id).collect(), waiting }
     }
 
     /// Walk to the items whose boxes the ray may touch before `tmax`, near ones first. `visit` gets
     /// a place in `order` and may shorten the ray.
-    pub fn walk(&self, o: V3, d: V3, mut tmax: f32, mut visit: impl FnMut(usize, f32) -> f32) {
+    pub fn walk(&self, o: V3, d: V3, tmax: f32, mut visit: impl FnMut(usize, f32) -> f32) {
+        self.walk_from(0, o, d, tmax, |leaf, mut tmax| {
+            let first = (leaf & 0x0fff_ffff) as usize;
+            for k in first..=first + (leaf >> 28 & 7) as usize {
+                tmax = visit(k, tmax).min(tmax);
+            }
+            tmax
+        });
+    }
+
+    /// The same from the node `root` on; `visit` gets whole leaves. Returns how far the ray came.
+    pub fn walk_from(&self, root: u32, o: V3, d: V3, mut tmax: f32, mut visit: impl FnMut(u32, f32) -> f32) -> f32 {
         let inv = d.map(|x| 1.0 / if x.abs() < 1e-20 { 1e-20f32.copysign(x) } else { x });
-        let mut stack = vec![(0u32, 0f32)];
+        let mut stack = vec![(root, 0f32)];
         while let Some((at, near)) = stack.pop() {
             if near > tmax {
                 continue;
             }
             if at & LEAF != 0 {
-                let first = (at & 0x0fff_ffff) as usize;
-                for k in first..=first + (at >> 28 & 7) as usize {
-                    tmax = visit(k, tmax).min(tmax);
-                }
+                tmax = visit(at, tmax).min(tmax);
                 continue;
             }
             let Some(n) = self.nodes.get(at as usize) else { continue };
@@ -201,6 +220,7 @@ impl Tree {
             hits.sort_by(|a, b| b.1.total_cmp(&a.1));
             stack.extend(hits);
         }
+        tmax
     }
 }
 
@@ -271,10 +291,22 @@ fn pack(kids: &[(Aabb, u32)]) -> Node {
 }
 
 /// Turn the tree of halves into one of fours: each node takes over the children of its largest
-/// children.
-fn fold(halves: &[Half]) -> (Vec<Node>, u32) {
+/// children, or of those that are too deep for what may wait. Returns how many do.
+fn fold(halves: &[Half], most: u32) -> (Vec<Node>, u32) {
     let mut out = vec![pack(&[])];
     let Some(root) = halves.first().copied() else { return (out, 1) };
+    // Nodes that wait at most below each half, when both levels under it are taken over.
+    let mut levels = vec![0u32; halves.len()];
+    for (i, h) in halves.iter().enumerate().rev().filter(|(_, h)| h.count == 0) {
+        let below = [0, 1].map(|k| levels.get(h.first as usize + k).copied().unwrap_or(0));
+        if let Some(l) = levels.get_mut(i) {
+            *l = 1 + below[0].max(below[1]);
+        }
+    }
+    let level = |h: &Half| match levels.get(h.first as usize..h.first as usize + 2) {
+        Some([a, b]) if h.count == 0 => 1 + a.max(b),
+        _ => 0,
+    };
     let mut todo = vec![(root, 0usize, 1u32)];
     let mut waiting = 1;
     while let Some((from, at, wait)) = todo.pop() {
@@ -286,9 +318,13 @@ fn fold(halves: &[Half]) -> (Vec<Node>, u32) {
             have.push(from);
         }
         while have.len() < 4 {
-            let open =
-                (0..have.len()).filter(|i| have[*i].count == 0).max_by(|a, b| have[*a].bounds.half_area().total_cmp(&have[*b].bounds.half_area()));
-            let Some(i) = open else { break };
+            // Largest first, but before that whatever would let too many wait.
+            let worth = |h: &Half| {
+                let l = level(h);
+                (if wait + 3 + 3 * l.div_ceil(2) > most { l } else { 0 }, h.bounds.half_area())
+            };
+            let inner = have.iter().enumerate().filter(|(_, h)| h.count == 0).map(|(i, h)| (i, worth(h)));
+            let Some((i, _)) = inner.max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))) else { break };
             let h = have.swap_remove(i);
             have.extend(kids(&h).into_iter().flatten());
         }
@@ -328,8 +364,9 @@ fn split(items: &mut [Item], known: &Part, sah: bool) -> Option<(usize, Part, Pa
         let (a, b) = items.split_at(n / 2);
         Some((n / 2, Part::of(a), Part::of(b)))
     };
+    let leaf = n <= LEAF_SIZE && items.iter().all(|i| i.cost == 1);
     if size[widest] <= 0.0 || !sah {
-        return if n <= LEAF_SIZE { None } else { halves(items) };
+        return if leaf { None } else { halves(items) };
     }
     // Most parts are small, and for those many bins are mostly empty ones.
     let count = match n {
@@ -345,7 +382,7 @@ fn split(items: &mut [Item], known: &Part, sah: bool) -> Option<(usize, Part, Pa
         for (a, bins) in bins.iter_mut().enumerate() {
             let b = &mut bins[bin(&c, a)];
             b.0.join(&i.lo, &i.hi);
-            b.1 += 1;
+            b.1 += i.cost;
         }
     }
     let mut best = (f32::INFINITY, 0usize, 0usize);
@@ -370,7 +407,7 @@ fn split(items: &mut [Item], known: &Part, sah: bool) -> Option<(usize, Part, Pa
         }
     }
     let area = all.half_area().max(1e-30);
-    if n <= LEAF_SIZE && (best.0 / area + 1.0 >= n as f32 || best.0 == f32::INFINITY) {
+    if leaf && (best.0 / area + 1.0 >= n as f32 || best.0 == f32::INFINITY) {
         return None;
     }
     if best.0 == f32::INFINITY {
@@ -477,7 +514,17 @@ mod tests {
         let mut all: Vec<Aabb> = (0..37).map(|i| Aabb { lo: V3::ZERO, hi: v3(1.0, 1.0, 1.0) * 10f32.powi(18 - i) }).collect();
         all.extend((0..60_000).map(|i| Aabb { lo: v3(i as f32, 0.0, 0.0) * 1e-3, hi: v3(i as f32 + 1.0, 1.0, 1.0) * 1e-3 }));
         assert!(Tree::build(&all).waiting <= MOST_WAITING);
-        assert!(Tree::with(&all, 0).waiting <= MOST_WAITING);
+        assert!(Tree::with(&all, &[], 0, MOST_WAITING).waiting <= MOST_WAITING);
+        // With little room for those that wait, nothing is lost either.
+        let (most, copies) = (31, [(all[3], 9), (all[50_000], 30)]);
+        let t = Tree::of(&all, &copies, most);
+        assert!(t.waiting <= most, "{}", t.waiting);
+        let mut order = t.order.clone();
+        order.sort_unstable();
+        assert_eq!(order, (0..all.len() as u32 + 2).collect::<Vec<_>>());
+        let alone = |k: u32| t.order.get(k as usize).is_some_and(|i| *i >= all.len() as u32);
+        let leaves = t.nodes.iter().flat_map(|n| children(n).map(|c| c.1).collect::<Vec<_>>()).filter(|c| c & LEAF != 0);
+        assert!(leaves.into_iter().all(|c| c >> 28 & 7 == 0 || (0..=c >> 28 & 7).all(|k| !alone((c & !COPY) + k))));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Integration tests of the packed scene and the kernels.
 
+mod copies;
 mod finish;
 mod kernels;
 mod session;

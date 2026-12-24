@@ -659,10 +659,31 @@ load of 18 to 21; milliseconds for an image, the middle one of 10 to 24:
   464 ms, as before. The told time counts it for every take. An image for which a door or the sun moved is such a first
   one too.
 - One sample takes 636 ms in the living room and is not offered: glass gets dark specks. Six samples take 2569 ms.
-- The whole city square does not run on the card: it has more than 2.7 million triangles, every copy of a person or car
-  counted. The row above is a copy of the drawing without the people and cars more than 30 m from the camera.
+- The row above is a copy of the drawing without the people and cars more than 30 m from the camera; the whole square
+  is below.
 - An image of 128 samples with a traced lens takes 22 s at 1280 x 720. The card tells the page that it is at work, so
   such an image is finished.
+
+### Large scenes on the card (December 2026)
+
+The whole city square: 13,214,656 triangles when every copy of a person or car is counted, 13,887 objects. Above
+2.7 million triangles (or what the card has room for, if that is less) a form that repeats is stored once with its own
+tree, and a second tree holds the boxes of its copies (`accel.rs`, `shaders/copies.wgsl`). The square then takes 2,669,611
+triangles, 310 MB on the card. Scenes that fit without it keep the kernels and buffers they had. RX 560 with 2 GB and
+a processor of 4 cores, one after the other, load of 9 to 19; 960 x 540, 64 samples, seconds:
+
+| | Card | Processor |
+|---|---|---|
+| First picture, with the scene opened | 54.1 | 203.4 |
+| Each picture after that | 12.1 | 184.5 |
+| An image of a video with 64 samples | 12.0 | - |
+| An image of a video with 12 samples | 3.3 | - |
+
+- Opening the square takes 41 s, and most of it is spent on finding out which lamps are seen from 61,740 places.
+- A test draws the same scene with and without copies, turned, mirrored and pulled out of shape, with lamps, layers and
+  pictures in them: on average the two are less than 0.5 % apart.
+- A card says how large a buffer may be, not how much memory is left, and it grants more than it has: this one gave 10 GB. So
+  there is an upper limit of 5 million stored triangles.
 
 ### Plans with very many lines (December 2026)
 

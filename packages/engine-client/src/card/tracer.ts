@@ -9,6 +9,7 @@ import {
   COUNTERS_BYTES,
   type Done,
   type Kernels,
+  type Needs,
   PIECE_MS,
   WAITING,
   type Work,
@@ -19,6 +20,8 @@ export interface PackedScene {
   counts(): Uint32Array;
   /** It has materials with layers. */
   living(): boolean;
+  /** It has forms that are stored once for many objects; an older module has none. */
+  copies?(): boolean;
   takeBuffer(which: number): Uint8Array;
 }
 /** One picture (`CardView`). */
@@ -103,6 +106,9 @@ const KERNELS: Kernels[] = [
   { name: "args", which: 4, entries: ["between", "around", "first"], uses: [["counters", RW], ["args", RW]] },
 ];
 
+/** The kernels that know triangles. */
+const WALKERS = ["cells", "trace", "shade"];
+
 export class CardTracer<S extends PackedScene> {
   readonly work: Work;
   readonly scene: S;
@@ -112,15 +118,13 @@ export class CardTracer<S extends PackedScene> {
   #cost = 0;
   readonly #groups: { trace: GPUBindGroup; shade: GPUBindGroup; args: GPUBindGroup };
 
-  /** Compile the kernels: they are the same for every scene, but `shade` for living materials. */
-  static async compile(work: Work, living: boolean): Promise<void> {
-    await Promise.all(KERNELS.map((k) => work.compile(k, undefined, living && k.name === "shade")));
-  }
-
-  /** Compile the one kernel that differs between scenes. */
-  static async compileShade(work: Work, living: boolean): Promise<void> {
-    const shade = KERNELS.find((k) => k.name === "shade");
-    if (shade) await work.compile(shade, undefined, living);
+  /** Compile the kernels for scenes with these needs: all, or those that are not the same as for `had`. */
+  static async compile(work: Work, needs: Needs, had?: Needs): Promise<void> {
+    const differs = (k: Kernels) =>
+      !had ||
+      (needs.copies !== had.copies && WALKERS.includes(k.name)) ||
+      (needs.living !== had.living && k.name === "shade");
+    await Promise.all(KERNELS.filter(differs).map((k) => work.compile(k, undefined, needs)));
   }
 
   /** `work` must have the kernels (`compile`). */

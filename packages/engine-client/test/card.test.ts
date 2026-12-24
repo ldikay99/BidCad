@@ -9,7 +9,7 @@ import { CardShelf, type PictureOptions, type RenderDevice, renderPicture } from
 import { CardCancelled, CardRefused, CardStage, CardUnavailable } from "../src/card/stage.ts";
 import { type PictureSpec, Studio, type TraceModule } from "../src/card/studio.ts";
 import { CardTracer, type PackedScene } from "../src/card/tracer.ts";
-import { Work } from "../src/card/work.ts";
+import { PLAIN, Work } from "../src/card/work.ts";
 import type { RenderSource, RenderWorkerMessage, RenderWorkerRequest } from "../src/render3d.ts";
 
 class Pretend<Q, A> {
@@ -392,7 +392,7 @@ describe("what is read back from the card", () => {
   }
   async function open() {
     const work = new Work(copyist(), () => "");
-    await Promise.all([CardTracer.compile(work, false), Developer.compile(work)]);
+    await Promise.all([CardTracer.compile(work, PLAIN), Developer.compile(work)]);
     const scene: PackedScene = {
       counts: () => new Uint32Array(3),
       living: () => false,

@@ -13,6 +13,7 @@ fn trace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_ind
   let d = bitcast<vec3f>(paths[at + 1u].xyz);
   let h = closest(o, d, ground_hit(o, d), lane);
   paths[at + 8u] = vec4u(bitcast<u32>(h.t), h.tri, bitcast<u32>(h.u), bitcast<u32>(h.v));
+  if (COPIES) { paths[at + 9u].w = h.copy_; }
 }
 
 @compute @workgroup_size(64)

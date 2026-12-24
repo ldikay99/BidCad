@@ -45,12 +45,17 @@ impl Session {
 
     /// Cells to look around in, the row of the table where they go, the rows of each, triangles.
     pub fn counts(&self) -> [u32; 4] {
-        [self.pack.cells, self.pack.cells_at, CELL_ROWS as u32, self.pack.tris.len() as u32]
+        [self.pack.cells, self.pack.cells_at, CELL_ROWS as u32, self.pack.accel.tris.len() as u32]
     }
 
     /// The scene needs the kernels for living materials: see [`crate::shader`].
     pub fn living(&self) -> bool {
         self.pack.living
+    }
+
+    /// The scene has forms that are stored once for many objects, and needs the kernels for that.
+    pub fn copies(&self) -> bool {
+        !self.pack.accel.copies.is_empty()
     }
 
     /// The bytes of a buffer, which is forgotten here: 0 table, 1 nodes, 2 triangles, 3 skins.

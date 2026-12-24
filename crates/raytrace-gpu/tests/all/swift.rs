@@ -39,7 +39,7 @@ impl Card {
         let limits = wgpu::Limits { max_storage_buffers_per_shader_stage: 8, ..wgpu::Limits::downlevel_defaults() };
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })).ok()?;
         let of = |k| {
-            let source = wgpu::ShaderSource::Wgsl(shader(k, false).into());
+            let source = wgpu::ShaderSource::Wgsl(shader(k, false, false).into());
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source })
         };
         let (module, grade) = (of(Kernel::Swift), of(Kernel::Grade));

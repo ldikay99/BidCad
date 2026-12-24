@@ -16,10 +16,10 @@ fn fail(e: impl std::fmt::Display) -> JsError {
 }
 
 /// The source of a kernel: 0 cells, 1 flow, 2 trace, 3 shade, 4 args, 5 denoise, 6 grade,
-/// 7 reuse, 8 finish. `living`: for scenes that are ([`CardScene::living`]).
+/// 7 reuse, 8 finish. `living` and `copies`: for scenes that say so of themselves ([`CardScene`]).
 #[wasm_bindgen(js_name = kernelSource)]
-pub fn kernel_source(which: u32, living: bool) -> String {
-    Kernel::ALL.get(which as usize).map(|k| shader(*k, living)).unwrap_or_default()
+pub fn kernel_source(which: u32, living: bool, copies: bool) -> String {
+    Kernel::ALL.get(which as usize).map(|k| shader(*k, living, copies)).unwrap_or_default()
 }
 
 /// A scene packed for the card. Any number of views share it.
@@ -47,6 +47,11 @@ impl CardScene {
     /// It has materials with layers: `shade` must be compiled for them.
     pub fn living(&self) -> bool {
         self.inner.living()
+    }
+
+    /// It has forms stored once for many objects: the kernels must be compiled for that.
+    pub fn copies(&self) -> bool {
+        self.inner.copies()
     }
 
     /// The bytes of a buffer: 0 table, 1 nodes, 2 triangles, 3 skins. Each can be taken once.

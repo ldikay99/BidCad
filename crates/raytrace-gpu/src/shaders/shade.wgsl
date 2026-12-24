@@ -36,19 +36,35 @@ fn place_on_ground(p: vec3f) -> Place {
   let up = vec3f(0.0, 0.0, 1.0);
   return Place(p, up, up, p.xy + S.shift.xy, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec2f(1.0), true, u32(S.ground.y), NONE, NONE, 1e3);
 }
-fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
+fn place_on_triangle(i: u32, u: f32, v: f32, copy_: u32) -> Place {
   let row = tris[i * 3u];
-  let a = bitcast<vec3f>(row.xyz);
-  let e1 = bitcast<vec3f>(tris[i * 3u + 1u].xyz);
-  let e2 = bitcast<vec3f>(tris[i * 3u + 2u].xyz);
+  let copied = COPIES && copy_ != NONE;
+  var a = bitcast<vec3f>(row.xyz);
+  var e1 = bitcast<vec3f>(tris[i * 3u + 1u].xyz);
+  var e2 = bitcast<vec3f>(tris[i * 3u + 2u].xyz);
+  if (copied) {
+    a = copy_across(copy_, 3u, vec4f(a, 1.0));
+    e1 = copy_across(copy_, 3u, vec4f(e1, 0.0));
+    e2 = copy_across(copy_, 3u, vec4f(e2, 0.0));
+  }
   let s0 = skins[i * SKIN_ROWS];
   let s1 = bitcast<vec4f>(skins[i * SKIN_ROWS + 1u]);
   let s2 = bitcast<vec4f>(skins[i * SKIN_ROWS + 2u]);
   var at: Place;
   at.p = a + e1 * u + e2 * v;
   at.ng = unit_or(cross(e1, e2), vec3f(0.0, 0.0, 1.0));
+  // Mirrored objects keep their outside outside.
+  if (copied && copy_larger(copy_) < 0.0) { at.ng = -at.ng; }
   let w = 1.0 - u - v;
-  at.ns = unit_or(unpack_dir(s0.x) * w + unpack_dir(s0.y) * u + unpack_dir(s0.z) * v, at.ng);
+  var n0 = unpack_dir(s0.x);
+  var n1 = unpack_dir(s0.y);
+  var n2 = unpack_dir(s0.z);
+  if (copied) {
+    n0 = unit_or(copy_normal(copy_, n0), vec3f(0.0));
+    n1 = unit_or(copy_normal(copy_, n1), vec3f(0.0));
+    n2 = unit_or(copy_normal(copy_, n2), vec3f(0.0));
+  }
+  at.ns = unit_or(n0 * w + n1 * u + n2 * v, at.ng);
   if (dot(at.ns, at.ng) < 0.0) { at.ns = -at.ns; }
   at.uv = s1.xy * w + s1.zw * u + s2.xy * v;
   let d1 = s1.zw - s1.xy;
@@ -64,13 +80,21 @@ fn place_on_triangle(i: u32, u: f32, v: f32) -> Place {
   }
   at.mat = row.w;
   at.lamp = s0.w;
+  if (copied) {
+    let part = copy_part(copy_, row.w);
+    at.mat = (row.w & ~MATERIAL) | part.x;
+    at.lamp = part.y;
+  }
   if (LIVING) {
     let own = skins[i * SKIN_ROWS + 2u].zw;
     at.frame = own.x;
+    if (copied) { at.frame = tris[copy_ + 6u].y; }
     at.edge = 1e3;
     if (own.y != NONE) {
       let d = min(abs(T[own.y] * w + T[own.y + 1u] * u + T[own.y + 2u] * v), vec4f(1e3));
       at.edge = min(min(d.x, d.y), min(d.z, d.w));
+      // What is as far as this is nowhere.
+      if (copied && at.edge < 999.0) { at.edge *= abs(copy_larger(copy_)); }
     }
   }
   return at;
@@ -411,7 +435,12 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
       break;
     }
     var at: Place;
-    if (on_ground) { at = place_on_ground(o + d * dist0); } else { at = place_on_triangle(hit.y, bitcast<f32>(hit.z), bitcast<f32>(hit.w)); }
+    if (on_ground) { at = place_on_ground(o + d * dist0); }
+    else {
+      var copy_ = NONE;
+      if (COPIES) { copy_ = paths[at_ + 9u].w; }
+      at = place_on_triangle(hit.y, bitcast<f32>(hit.z), bitcast<f32>(hit.w), copy_);
+    }
     let m0 = material_row(at.mat, 0u);
     let m1 = material_row(at.mat, 1u);
     let m2 = material_row(at.mat, 2u);

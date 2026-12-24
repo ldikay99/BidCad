@@ -40,6 +40,18 @@ fn see(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index
     let d = max(max(length(a.xyz - center) - half_, 0.5 * half_), a.w);
     total += T[S.at_a.y + i * LAMP_ROWS + 2u].y / (d * d);
   }
+  // Next to a cell of a city there are hundreds of lamps, and most of the work here goes into them: with
+  // so many to choose from it matters less how well each one is known.
+  var rays = RAYS;
+  if (COPIES) {
+    var many = 0u;
+    for (var i = 0u; i < S.count.x; i++) {
+      let a = T[S.at_a.y + i * LAMP_ROWS];
+      let d = max(max(length(a.xyz - center) - half_, 0.5 * half_), a.w);
+      if (T[S.at_a.y + i * LAMP_ROWS + 2u].y / (d * d) > 0.01 * total) { many += 1u; }
+    }
+    if (many > 2u * LAMP_SLOTS) { rays = 2u; }
+  }
   var lamps = 0u;
   for (var i = 0u; i < S.count.x; i++) {
     let l = lamp_at(i);
@@ -47,13 +59,13 @@ fn see(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index
     let w = l.power / (d * d);
     if (!(w > 0.01 * total)) { continue; }
     var seen = 0.0;
-    for (var k = 0u; k < RAYS; k++) {
+    for (var k = 0u; k < rays; k++) {
       rng_start(number, 0x51edu, k, 0u, 0u);
       let r = pair();
       let p = low + vec3f(r, one()) * side;
       let way = way_to(l, p, one(), pair());
       if (way.pdf > 0.0 && top3(way.light) > 0.0) {
-        seen += min(lum(passes(p, way.dir, way.dist * 0.9999 - 1e-4, SKIP_EMISSIVE, lane)), 1.0) / f32(RAYS);
+        seen += min(lum(passes(p, way.dir, way.dist * 0.9999 - 1e-4, SKIP_EMISSIVE, lane)), 1.0) / f32(rays);
       }
     }
     keep(LAMP_SLOTS, &lamps, w * mix(UNSEEN, 1.0, seen), seen_item(i, seen));

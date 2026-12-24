@@ -22,7 +22,7 @@ use crate::windows::{self, Pane};
 pub const COMMON_ROOM: u64 = 1 << 27;
 /// Bytes of a triangle in each of its two buffers; those of the nodes are never more.
 const TRIANGLE: u64 = size_of::<[u32; 12]>() as u64;
-/// Most triangles on any card, every copy counted: some 600 MB with their nodes. A card with 2 GB
+/// Most triangles on any card, those of repeated forms counted once: some 600 MB with their nodes. A card with 2 GB
 /// keeps room for its pictures and for what else is on the screen; it does not tell when it is full.
 pub const MAX_TRIANGLES: usize = 5_000_000;
 
@@ -31,7 +31,7 @@ pub fn room_of(told: f64) -> u64 {
     if told.is_finite() && told >= 1.0 { told as u64 } else { COMMON_ROOM }
 }
 
-/// Most triangles, every copy counted, when a kernel may see `room` bytes of a buffer.
+/// Most triangles, counted in the same way, when a kernel may see `room` bytes of a buffer.
 pub fn most_triangles(room: u64) -> usize {
     usize::try_from(room / TRIANGLE).unwrap_or(usize::MAX).min(MAX_TRIANGLES)
 }
@@ -68,7 +68,8 @@ pub struct Pack {
     pub table: Vec<Row>,
     pub nodes: Vec<Node>,
     /// Three rows of four words a triangle each: see `shaders/bvh.wgsl` and `shaders/shade.wgsl`.
-    pub tris: Vec<[u32; 12]>,
+    /// Three rows each, then the copies.
+    pub tris: Vec<[u32; 4]>,
     pub skins: Vec<[u32; 12]>,
     /// Cells the card has to look around in, and the row of the first in the table.
     pub cells: u32,
@@ -204,7 +205,7 @@ struct Pictures {
 const TOGETHER: usize = 12;
 
 impl Pictures {
-    fn new(mats: &[Mat], triangles: usize) -> Pictures {
+    fn new(mats: &[Mat], triangles: usize, most: usize) -> Pictures {
         let mut list: Vec<Arc<Pixels3d>> = Vec::new();
         for p in mats.iter().filter_map(|m| m.layers.picture()) {
             if !list.contains(p) {
@@ -214,7 +215,7 @@ impl Pictures {
         let size = |p: &Pixels3d, from: usize| {
             p.levels.iter().skip(from.min(p.levels.len().saturating_sub(1))).map(|l| l.texels.len()).sum::<usize>().div_ceil(TOGETHER)
         };
-        let room = MAX_TRIANGLES.saturating_sub(triangles);
+        let room = most.saturating_sub(triangles);
         let last = list.iter().map(|p| p.levels.len()).max().unwrap_or(1) - 1;
         let from = (0..last).find(|from| list.iter().map(|p| size(p, *from)).sum::<usize>() <= room).unwrap_or(last);
         let mut next = triangles;
@@ -295,7 +296,7 @@ impl Pack {
         let mut t = Table(Vec::new());
         let mut w = Words([0.0; SETTINGS], Vec::new());
         let mut layers_at = Vec::with_capacity(mats.len());
-        let pictures = Pictures::new(&mats, accel.tris.len());
+        let pictures = Pictures::new(&mats, accel.tris.len(), most);
         for m in &mats {
             layers_at.push(t.at());
             let (at, width, height) = m.layers.picture().map_or((0, 1, 1), |p| pictures.find(p));
@@ -372,18 +373,29 @@ impl Pack {
         w.set(17, row(V3::from(bidcad_scene::layer::world(scene, [origin.x, origin.y, origin.z])), (level - origin.z) as f32));
 
         let words = |v: V3, w: u32| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), w];
-        let tris = accel.tris.iter().zip(&accel.skins).map(|(t, s)| join([words(t.v0, t.mat), words(t.e1, 0), words(t.e2, s.object)])).collect();
+        let lamp = |object: u32, mat: u32| lights.glow.get(&(object, mat)).copied().unwrap_or(NONE);
+        let frame_of = |object: u32| frames.get(object as usize).copied().unwrap_or(NONE);
+        let mut tris: Vec<[u32; 4]> =
+            accel.tris.iter().zip(&accel.skins).flat_map(|(t, s)| [words(t.v0, t.mat), words(t.e1, 0), words(t.e2, s.object)]).collect();
+        // Behind the triangles, the copies (`shaders/copies.wgsl`).
+        for c in &accel.copies {
+            for x in [&c.to_local, &c.to_world] {
+                let t: [f32; 3] = x.t.into();
+                tris.extend(x.r.iter().zip(t).map(|(r, t)| words(*r, t.to_bits())));
+            }
+            tris.push([c.root, frame_of(c.object), c.larger.to_bits(), c.object]);
+            tris.extend(c.parts.iter().map(|m| [*m, lamp(c.object, *m), 0, 0]));
+        }
         let skins = accel
             .tris
             .iter()
             .zip(&accel.skins)
             .map(|(t, s)| {
-                let lamp = (t.mat & EMISSIVE != 0).then(|| lights.glow.get(&(s.object, t.mat & MATERIAL)).copied()).flatten().unwrap_or(u32::MAX);
+                let lamp = if t.mat & EMISSIVE != 0 { lamp(s.object, t.mat & MATERIAL) } else { NONE };
                 let [a, b, c] = s.uvs.map(|p| p.map(f32::to_bits));
                 let n = s.normals.map(pack_dir);
                 let edge = if s.edge == NONE { NONE } else { at_edges + s.edge * 3 };
-                let frame = frames.get(s.object as usize).copied().unwrap_or(NONE);
-                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame, edge]])
+                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame_of(s.object), edge]])
             })
             .chain(pictures.rows())
             .collect();

@@ -72,9 +72,11 @@ impl Kernel {
 
 /// The WGSL of a kernel: the same for every scene, so it can be compiled while the scene is packed.
 /// `living`: with layers and what else only [`Session::living`] scenes have. Leaving it out keeps the
-/// others as fast as if it did not exist; it matters to [`Kernel::Shade`] alone.
-pub fn shader(k: Kernel, living: bool) -> String {
+/// others as fast as if it did not exist; it matters to [`Kernel::Shade`] alone. `copies`: the same for
+/// [`Session::copies`], which matters to [`Kernel::Cells`] and [`Kernel::Trace`] too.
+pub fn shader(k: Kernel, living: bool, copies: bool) -> String {
     let living = format!("const LIVING = {living};\n");
+    let copies = format!("const COPIES = {copies};\n{}", lean!(include_str!("shaders/copies.wgsl")));
     let stack = format!("const STACK = {}u;\n", tree::MOST_WAITING);
     let common = lean!(include_str!("shaders/common.wgsl"));
     let bvh = lean!(include_str!("shaders/bvh.wgsl"));
@@ -82,11 +84,12 @@ pub fn shader(k: Kernel, living: bool) -> String {
     let guide = lean!(include_str!("shaders/guide.wgsl"));
     let lights = lean!(include_str!("shaders/lights.wgsl"));
     let parts: &[&str] = match k {
-        Kernel::Cells => &[&stack, common, bvh, lights, lean!(include_str!("shaders/cells.wgsl"))],
+        Kernel::Cells => &[&stack, &copies, common, bvh, lights, lean!(include_str!("shaders/cells.wgsl"))],
         Kernel::Flow => &[common, cache, guide, lean!(include_str!("shaders/flow.wgsl"))],
-        Kernel::Trace => &[&stack, common, bvh, lean!(include_str!("shaders/trace.wgsl"))],
+        Kernel::Trace => &[&stack, &copies, common, bvh, lean!(include_str!("shaders/trace.wgsl"))],
         Kernel::Shade => &[
             &living,
+            &copies,
             common,
             cache,
             lean!(bidcad_scene::layer::WGSL),

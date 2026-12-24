@@ -7,7 +7,7 @@ import { type Card, openCard } from "./device.ts";
 import type { FinishModule } from "./finisher.ts";
 import { TextureUse } from "./flags.ts";
 import { CardTracer, type Film, type PackedScene, type PackedView } from "./tracer.ts";
-import { CardLost, type Tally, Work } from "./work.ts";
+import { CardLost, PLAIN, type Tally, Work } from "./work.ts";
 
 /** A camera anywhere in the scene, in metres; what the page may send. */
 export interface CameraPose {
@@ -69,7 +69,7 @@ export interface PictureWatch {
 
 /** The wasm module, as far as it is needed here. */
 export interface TraceModule extends FinishModule {
-  kernelSource(which: number, living: boolean): string;
+  kernelSource(which: number, living: boolean, copies: boolean): string;
   CardScene: new (scene: Uint8Array, room: number) => Scene;
   CardView: {
     // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
@@ -145,8 +145,8 @@ export class Studio {
   /** The last frame's exposure and white balance. */
   #grade: Float32Array | null = null;
   #last: Promise<unknown> = Promise.resolve();
-  /** Whether the last scene had materials with layers: the next one is most likely the same drawing. */
-  static #living = false;
+  /** What the last scene asked of the kernels: the next one is most likely the same drawing. */
+  static #needs = PLAIN;
 
   private constructor(
     card: Card,
@@ -165,17 +165,18 @@ export class Studio {
   /** Throws `NoCard` when there is none or it is too small, and `Error` for a scene that cannot be read. */
   static async open(module: TraceModule, bytes: Uint8Array, card?: Card): Promise<Studio> {
     const on = card ?? (await openCard());
-    const living = Studio.#living;
+    const guess = Studio.#needs;
     try {
       // The card's driver compiles while this worker packs the scene, once the orders have left.
-      const work = new Work(on, (which, living) => module.kernelSource(which, living));
-      const kernels = Promise.all([CardTracer.compile(work, living), Developer.compile(work)]);
+      const work = new Work(on, (which, n) => module.kernelSource(which, n.living, n.copies));
+      const kernels = Promise.all([CardTracer.compile(work, guess), Developer.compile(work)]);
       kernels.catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve));
       const scene = new module.CardScene(bytes, Math.min(on.maxBinding, on.device.limits.maxBufferSize));
       await kernels;
-      Studio.#living = scene.living();
-      if (Studio.#living !== living) await CardTracer.compileShade(work, Studio.#living);
+      const needs = { living: scene.living(), copies: scene.copies?.() ?? false };
+      Studio.#needs = needs;
+      await CardTracer.compile(work, needs, guess);
       let t: CardTracer<Scene> | undefined;
       let d: Developer<Scene> | undefined;
       const fits = await work.fits(() => {

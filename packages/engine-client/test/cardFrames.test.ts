@@ -9,8 +9,12 @@ import { type CameraPose, Studio } from "../src/card/studio.ts";
 import { CardTracer } from "../src/card/tracer.ts";
 import { Work } from "../src/card/work.ts";
 
-/** The room that the scene was told of. */
-const scene = vi.hoisted(() => ({ room: 0 }));
+/** The room that the scene was told of, whether it has forms stored once, and the kernels asked for: number and needs. */
+const scene = vi.hoisted(() => ({
+  room: 0,
+  copies: undefined as (() => boolean) | undefined,
+  kernels: [] as unknown[][],
+}));
 /** Bytes on the card: what there is, and the buffers that are there. */
 const memory = vi.hoisted(() => ({ all: 2 ** 40, had: new Map<object, number>() }));
 
@@ -22,6 +26,7 @@ vi.mock("#wasm-trace", () => {
     }
     free() {}
     living = () => false;
+    copies = scene.copies;
     retake = () => true;
     takeBuffer = () => new Uint8Array(16);
   }
@@ -35,7 +40,14 @@ vi.mock("#wasm-trace", () => {
     free() {}
   }
   class FinishPlan {}
-  const functions = { default: async () => undefined, kernelSource: () => "", finishRecipe: () => undefined };
+  const functions = {
+    default: async () => undefined,
+    kernelSource: (...given: unknown[]) => {
+      scene.kernels.push(given);
+      return "";
+    },
+    finishRecipe: () => undefined,
+  };
   return { ...functions, CardScene, CardView, FinishPlan };
 });
 vi.mock("../src/card/device.ts", async (original) => ({
@@ -138,6 +150,25 @@ it("opens a scene for what this card lets a kernel see, and says so when it has 
   } finally {
     memory.all = 2 ** 40;
   }
+});
+
+it("compiles the kernels that know triangles again for a scene with forms stored once, and no others", async () => {
+  const opened = async (copies?: () => boolean) => {
+    [scene.copies, scene.kernels] = [copies, []];
+    (await open()).close();
+    return scene.kernels;
+  };
+  // A module from before has no such scenes.
+  expect((await opened()).every(([, living, copies]) => !living && !copies)).toBe(true);
+  const [first, again] = [await opened(() => true), await opened(() => true)];
+  const all = first.length - 3;
+  expect(first.slice(0, all).every(([, , copies]) => copies === false)).toBe(true);
+  // Cells, trace and shade.
+  expect(first.slice(all)).toEqual([0, 2, 3].map((which) => [which, false, true]));
+  // The next scene is most likely the same.
+  expect(again).toHaveLength(all);
+  expect(again.filter(([, , copies]) => copies).length).toBeGreaterThan(2);
+  await opened();
 });
 
 it("gives a frame that cannot use the ones before it the samples it needs on its own", async () => {

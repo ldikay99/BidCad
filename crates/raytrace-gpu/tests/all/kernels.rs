@@ -12,8 +12,8 @@ const GROUP_BYTES: u32 = 16_384;
 fn every_kernel_is_sound_on_every_card() {
     let mut names = std::collections::HashSet::new();
     for k in Kernel::ALL {
-        for living in [false, true] {
-            let text = shader(k, living);
+        for (living, copies) in [(false, false), (true, false), (false, true), (true, true)] {
+            let text = shader(k, living, copies);
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{k:?} {}", e.emit_to_string(&text)));
             // No optional feature: none is asked for in the text either. (Packing half floats is in WGSL itself.)
             assert!(!text.contains("enable "));
@@ -22,7 +22,7 @@ fn every_kernel_is_sound_on_every_card() {
             assert!(!module.entry_points.is_empty());
             for (i, entry) in module.entry_points.iter().enumerate() {
                 // The page finds the programs of all files by name.
-                assert!(living || names.insert(entry.name.clone()), "{k:?} {} is there twice", entry.name);
+                assert!(living || copies || names.insert(entry.name.clone()), "{k:?} {} is there twice", entry.name);
                 let used = info.get_entry_point(i);
                 let of = |space: fn(&AddressSpace) -> bool| {
                     module.global_variables.iter().filter(move |(h, v)| !used[*h].is_empty() && space(&v.space)).map(|(_, v)| v)
