@@ -41,15 +41,18 @@ pub(crate) fn mark(items: &mut [Item], texts: &[Line], size: Vec2, names: &Named
     }
     let tables = tables(items, texts, size);
     found.areas.extend(tables.iter().map(|b| (PdfPart::Tables, *b)));
-    columns(items, texts, size, &mut found);
     for i in items.iter_mut().filter(|i| i.part.is_none()) {
         i.part = match i.kind {
-            _ if is_frame(i, size) => Some(PdfPart::TitleBlock),
             Kind::Picture => Some(PdfPart::Pictures),
+            _ if is_frame(i, size) => Some(PdfPart::TitleBlock),
             _ => found.part_of(&i.bounds),
         };
     }
     found.parting = dividers(items, size);
+    columns(items, texts, size, &mut found);
+    for i in items.iter_mut().filter(|i| i.part.is_none()) {
+        i.part = found.part_of(&i.bounds);
+    }
     found
 }
 
@@ -314,12 +317,18 @@ fn columns(items: &[Item], texts: &[Line], size: Vec2, found: &mut Found) {
     under.sort_by(|a, b| b.bounds.max.y.total_cmp(&a.bounds.max.y));
     for (h, part) in &heads {
         let mut b = h.bounds();
+        // What is behind a line that parts the sheet is of something else.
+        let behind = |i: &Item| {
+            let c = i.bounds.center();
+            found.parting.iter().any(|(p, q)| (p.x - q.x).abs() < 0.3 && c.y > p.y.min(q.y) && c.y < p.y.max(q.y) && (c.x < p.x) != (h.at.x < p.x))
+        };
         // Smaller than its heading, never larger.
         let pieces: Vec<&Item> = under
             .iter()
             .copied()
             .filter(|i| i.bounds.max.y < h.at.y && i.bounds.min.x > h.at.x - 4.0 * h.em && i.bounds.min.x < h.at.x + 0.3 * size.x)
             .collect();
+        let pieces: Vec<&Item> = pieces.into_iter().filter(|i| !behind(i)).collect();
         let floor = heads
             .iter()
             .filter(|(o, _)| o.at.y < h.at.y - h.em && o.at.x < h.at.x + 0.12 * size.x && o.end().x > h.at.x - 2.0 * h.em)
@@ -452,5 +461,21 @@ mod tests {
         let part = |t: &str| i.iter().find(|i| matches!(&i.shape, Shape::Text { text, .. } if text == t)).unwrap().part;
         assert_eq!([part("RELATED SHEETS"), part("1."), part("Plumbing, P-101.")], [Some(PdfPart::Notes); 3]);
         assert_eq!(part("BEDROOM"), None);
+    }
+
+    /// The post of a drawing right beside the line behind which a column of keys stands.
+    #[test]
+    fn a_column_ends_at_the_line_that_parts_the_sheet() {
+        let size = Vec2::new(2592.0, 1728.0);
+        let mut i = vec![
+            line((40.0, 40.0), (2550.0, 40.0)),
+            line((40.0, 1690.0), (2550.0, 1690.0)),
+            line((1700.0, 40.0), (1700.0, 1690.0)),
+            line((1680.0, 600.0), (1680.0, 760.0)),
+            line((1720.0, 740.0), (1760.0, 740.0)),
+        ];
+        let texts = with_texts(&mut i, &[("KEY PLAN", 1715.0, 780.0, 14.0), ("FRONT, STREET", 1770.0, 736.0, 9.0)]);
+        mark(&mut i, &texts, size, &Named::default());
+        assert_eq!([i[2].part, i[3].part, i[4].part], [Some(PdfPart::TitleBlock), None, Some(PdfPart::Legends)]);
     }
 }

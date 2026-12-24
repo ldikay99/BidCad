@@ -193,6 +193,7 @@ impl Reading<'_> {
 }
 
 /// The length that `text` is, and nothing else but a sign or a plus-or-minus.
+#[cfg(feature = "read")]
 pub(crate) fn length(text: &str) -> Option<Length> {
     let p = plain(text);
     let t = p.trim().trim_start_matches(['\u{b1}', '+', '\u{d8}', '\u{2300}', '~']).trim_start();
@@ -303,6 +304,7 @@ pub fn given(text: &str) -> Option<f64> {
 }
 
 /// How a ratio is written: `1/4" = 1'-0"` for those of feet and inches, else `1:50`.
+#[cfg(feature = "read")]
 pub(crate) fn written(ratio: f64) -> String {
     let near = |r: f64| (ratio / r - 1.0).abs() < 1e-3;
     const PARTS: [(&str, f64); 14] = [
@@ -332,6 +334,7 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The name of a sheet of paper of this size (inches), whichever way it lies.
+#[cfg(feature = "read")]
 pub(crate) fn paper(w: f64, h: f64) -> Option<&'static str> {
     const PAPERS: [(&str, f64, f64); 20] = [
         ("Letter", 8.5, 11.0),
@@ -363,6 +366,7 @@ pub(crate) fn paper(w: f64, h: f64) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "read")]
     #[test]
     fn lengths_as_plans_write_them() {
         let v = |s: &str| length(s).map(|l| (l.value * 1e6).round() / 1e6);
@@ -421,6 +425,11 @@ mod tests {
             assert_eq!(r(s), None, "{s}");
         }
         assert_eq!(["1/4\" = 1'-0\"", "1:50", "50", "1", "0", "x"].map(given), [Some(48.0), Some(50.0), Some(50.0), Some(1.0), None, None]);
+    }
+
+    #[cfg(feature = "read")]
+    #[test]
+    fn scales_and_papers_by_their_names() {
         assert_eq!([written(48.0), written(50.0)], ["1/4\" = 1'-0\"", "1:50"]);
         assert_eq!(paper(36.0, 24.0), Some("ARCH D"));
         assert_eq!(paper(210.0 / 25.4, 297.0 / 25.4), Some("A4"));
