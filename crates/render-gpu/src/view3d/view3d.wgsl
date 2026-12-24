@@ -264,9 +264,9 @@ fn mesh_corner(v: Vert, i: Inst) -> V {
   if is_cut(v.w) { discard; }
 }
 
-// 0 in full shadow, 1 in the sun.
-fn sunlight(w: vec3f, n: vec3f) -> f32 {
-  if f.sun_dir.w < 0.5 { return 1.0; }
+// 0 in full shadow, 1 in the sun. A view without shadows has none under a roof (`inside`): it would shine through.
+fn sunlight(w: vec3f, n: vec3f, inside: f32) -> f32 {
+  if f.sun_dir.w < 0.5 { return 1.0 - inside; }
   let s = to_sun(w + n * f.below.w * 2.0);
   let uv = vec2f(s.x, -s.y) * 0.5 + 0.5;
   let texel = 1.0 / f32(textureDimensions(sun_map).x);
@@ -316,7 +316,7 @@ fn lit(albedo: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, n: vec3f, geo:
   let spec0 = mix(vec3f(f0), albedo, metal);
   let fr = spec0 + (1.0 - spec0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
   var sun = vec3f(0.0);
-  if nl > 0.0 { sun = f.sun.rgb * nl * sunlight(w, geo) * mix(1.0, ao, 0.5); }
+  if nl > 0.0 { sun = f.sun.rgb * nl * sunlight(w, geo, inside) * mix(1.0, ao, 0.5); }
   // Reflected sky with the usual fit of the environment response.
   let q = r * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
   let e = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;

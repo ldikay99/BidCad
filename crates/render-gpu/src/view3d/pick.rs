@@ -343,7 +343,7 @@ impl View3d {
 
     /// Where a ray first meets each node. `found` says whether what lies farther is of no
     /// interest any more.
-    fn cast(&self, ray: Ray, mut found: impl FnMut(Hit) -> bool) {
+    pub(super) fn cast(&self, ray: Ray, mut found: impl FnMut(Hit) -> bool) {
         if !(ray.origin.is_finite() && ray.dir.is_finite()) {
             return;
         }

@@ -12,6 +12,7 @@ use crate::overlay::GripState;
 
 mod cinema;
 mod corners;
+mod eye;
 mod fight;
 mod large;
 mod living;

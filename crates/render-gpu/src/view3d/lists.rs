@@ -61,8 +61,14 @@ pub(super) enum Casters {
     Sun,
     /// What takes part in contact darkening in the picture.
     InView,
-    /// What rooms are made of: no plants or furniture.
+    /// What rooms are made of ([`covers`]).
     Roofs,
+}
+
+/// Rooms are made of it: no plants or furniture.
+pub(super) fn covers(c: Category3d) -> bool {
+    use Category3d::{Ceiling, Floor, Foundation, Generic, Roof, Stair, Structure, Wall};
+    matches!(c, Generic | Wall | Floor | Ceiling | Roof | Stair | Structure | Foundation)
 }
 
 /// The part of the scene the map of roofs covers, from straight above.
@@ -180,11 +186,7 @@ impl View3d {
 
     /// The model without its clear parts, for a map of it.
     pub(super) fn casters(&self, which: Casters) -> Vec<Draw> {
-        use Category3d::{Ceiling, Floor, Foundation, Generic, Roof, Stair, Structure, Wall};
-        let roofs = |n: &super::NodeRec| {
-            let c = self.scene.nodes.get(n.source as usize).map(|s| s.category);
-            c.is_some_and(|c| matches!(c, Generic | Wall | Floor | Ceiling | Roof | Stair | Structure | Foundation))
-        };
+        let roofs = |n: &super::NodeRec| self.scene.nodes.get(n.source as usize).is_some_and(|s| covers(s.category));
         let mut out = Vec::new();
         // In a large scene, what is smaller than a pixel of the shadow map throws no shadow.
         let least = if self.large { self.sun().map_or(0.0, |s| super::gpu::sun_texel(&s) / 2.0) } else { 0.0 };

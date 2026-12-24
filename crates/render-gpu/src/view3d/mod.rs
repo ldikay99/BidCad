@@ -366,6 +366,14 @@ struct NodeRec {
 const DETAILS_MS: f64 = 8.0;
 const DETAILS_MOST_MS: f64 = 40.0;
 
+/// Time in which the brightness goes most of the way from a room to the outside, ms: as in the videos of tours.
+const ADAPTS_MS: f64 = 450.0;
+/// How long the first frame of such a change is taken to be, and every one where no clock runs, ms.
+const FIRST_MS: f64 = 16.0;
+const NO_CLOCK_MS: f64 = 75.0;
+/// A ceiling higher than this over the eye is the sky of a hall: one is used to the light outside, metres.
+const CEILING: f64 = 12.0;
+
 /// A 3D view of a scene.
 pub struct View3d {
     scene: Arc<Scene>,
@@ -417,6 +425,8 @@ pub struct View3d {
     details_ms: f64,
     /// How much the eye is used to a roofed room, 0 to 1: the picture is made brighter there.
     adapted: f32,
+    /// When it last came nearer to that, by [`View3d::clock`], while it still does.
+    adapting: Option<f64>,
     /// The step the brightness takes with the next frame, when a video says so.
     pace: Option<f32>,
     /// Made when first needed, and again when the settings or the lamps of the scene change.
@@ -592,6 +602,7 @@ impl View3d {
             turn: 1,
             turned: None,
             adapted: 0.0,
+            adapting: None,
             light: OnceCell::new(),
             skies: light::Skies::default(),
             light_gen: 1,
@@ -1082,7 +1093,8 @@ impl View3d {
     }
 
     /// For the images of a video: the brightness goes `share` (0 to 1) of the way to what suits where
-    /// the eye is, once, and not with every frame drawn.
+    /// the eye is, once, and not with every frame drawn. All of the way (a cut) is taken at once, and
+    /// what comes after it goes by the clock again unless this is called again.
     pub fn adapt_by(&mut self, share: f32) {
         self.pace = Some(share.clamp(0.0, 1.0));
     }
@@ -1153,23 +1165,46 @@ impl View3d {
         }
     }
 
+    /// What rooms are made of is over the eye: not a tree, a parasol or a lamp.
+    fn roofed(&self, eye: Vec3) -> bool {
+        let mut roofed = false;
+        self.cast(Ray { origin: eye, dir: Vec3::Z }, |h| {
+            roofed |= h.distance < CEILING && self.scene.nodes.get(h.node).is_some_and(|n| lists::covers(n.category));
+            false
+        });
+        roofed
+    }
+
     /// Move the brightness towards what suits where the eye is. True while it still changes.
     fn adapt(&mut self) -> bool {
         let eye = self.camera.eye();
         // Nobody is in a room from outside the model's bounds (and no picking tree is built).
         let within = self.bounds.is_some_and(|(lo, hi)| eye.x > lo.x && eye.y > lo.y && eye.x < hi.x && eye.y < hi.y && eye.z < hi.z);
         let look_up = within && self.style.lit() && !self.camera.pose().parallel;
-        let roofed = look_up && self.pick_ray(Ray { origin: eye, dir: Vec3::Z }).is_some_and(|h| h.distance < 12.0);
-        let to = if roofed { 1.0 } else { 0.0 };
-        // The first frame starts adapted. The images of a video take one step each, however often they
-        // are drawn until all is there.
+        let to = if look_up && self.roofed(eye) { 1.0 } else { 0.0 };
+        let now = (self.clock)();
         let paced = self.pace.is_some();
-        let step = if self.drawn.is_none() { 1.0 } else { self.pace.replace(0.0).unwrap_or(0.15) };
+        let step = match &mut self.pace {
+            // The images of a video take one step each, however often they are drawn until all is there.
+            Some(share) => std::mem::take(share),
+            // The first frame starts adapted.
+            None if self.drawn.is_none() => 1.0,
+            None => {
+                let ms = self.adapting.map_or(FIRST_MS, |last| now - last);
+                (1.0 - (-(if ms > 0.0 { ms } else { NO_CLOCK_MS }) / ADAPTS_MS).exp()) as f32
+            }
+        };
         self.adapted += (to - self.adapted) * step;
         if (to - self.adapted).abs() < 0.01 {
             self.adapted = to;
         }
-        self.adapted != to && !paced
+        if step >= 1.0 {
+            // After the cut of a tour in the view the eye gets used to the light by itself again.
+            self.pace = None;
+        }
+        let adapting = self.adapted != to && !paced;
+        self.adapting = adapting.then_some(now);
+        adapting
     }
 
     /// In a large scene: how much detail each node needs for its size in the picture and in the shadow

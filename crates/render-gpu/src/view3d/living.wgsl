@@ -117,7 +117,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   var sun = vec3f(0.0);
   var bright = vec3f(0.0);
   if f.sun_dir.w >= 0.0 && (nl > 0.0 || living.base.z > 0.0) {
-    bright = f.sun.rgb * sunlight(u.w, select(-u.geo, u.geo, facing > 0.0)) * mix(1.0, u.ao, 0.5);
+    bright = f.sun.rgb * sunlight(u.w, select(-u.geo, u.geo, facing > 0.0), u.inside) * mix(1.0, u.ao, 0.5);
     sun = bright * nl;
   }
   let ambient = mix(around(n), room(n), u.inside);
