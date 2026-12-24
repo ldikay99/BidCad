@@ -1276,12 +1276,13 @@ mod tests {
                 day.iter_mut().zip(s.color).for_each(|(m, v)| *m += f64::from(v) / n as f64);
             }
             let far = f64::from(window(&l, used, 1, FAR, 0.0).color[1]);
-            let shown = light.map(|m| m / f64::from(room::SHOWN));
+            let shown = light.map(|m| m / f64::from(room::SHOWN[used as usize]));
             println!("use {used}: light {shown:.3?}, by day {:.4}", day[1]);
             if shown.iter().any(|m| !(0.88..1.12).contains(m)) || (day[1] - far).abs() > 0.02 {
                 wrong.push(format!("{used}: light {shown:.3?}, by day {day:.3?} and {far:.3} from far away"));
             }
-            assert_eq!(window(&l, used, 1, FAR, 0.0).glow, [room::SHOWN; 3]);
+            let one = window(&l, used, 1, FAR, 0.0).glow;
+            assert!(one.iter().all(|m| (m - room::SHOWN[used as usize]).abs() < 1e-5), "{used}: {one:?} from far away");
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }

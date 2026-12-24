@@ -116,7 +116,7 @@ fn rooms_give_back_what_their_colours_say() {
         let (all, pane) = (windows_give_back(used, &with(1.0)), windows_give_back(used, &with(0.0)));
         // So much gives a box of the colours of the room back through a hole as large as the glass, after what
         // the pane takes on the way in and out: `rooms_by_day_give_back_what_their_colours_say` follows it.
-        let due = [0.067, 0.029, 0.055, 0.054][used as usize];
+        let due = [0.067, 0.029, 0.055, 0.050][used as usize];
         let room = all - pane;
         println!("use {used}: {all:.4}, of it the pane mirrors {pane:.4}, the room {room:.4} of {due:.4}");
         // Curtains and blinds give more back than a room, up to the half.

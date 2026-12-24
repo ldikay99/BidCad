@@ -1,9 +1,8 @@
 // The layer `room`: what is seen through a window. The twin of room.rs, which explains it: a change here
 // is a change there.
 
-fn ly_n(h: ptr<function, u32>) -> f32 {
-    *h = ly_next(*h);
-    return ly_unit(*h);
+fn ly_four(h: u32) -> vec4<f32> {
+    return vec4<f32>((vec4<u32>(h) >> vec4<u32>(0u, 8u, 16u, 24u)) & vec4<u32>(255u)) * (1.0 / 256.0);
 }
 fn ly_below(x: f32, a: f32, w: f32) -> f32 {
     return clamp((a - x) / w + 0.5, 0.0, 1.0);
@@ -12,11 +11,8 @@ fn ly_tri(x: f32) -> f32 { return abs(2.0 * fract(x) - 1.0); }
 fn ly_tone(v: f32, h: f32, s: f32) -> vec3<f32> {
     return mix(vec3<f32>(1.0), vec3<f32>(ly_tri(h), ly_tri(h + 2.0 / 3.0), ly_tri(h + 1.0 / 3.0)), s) * v;
 }
-fn ly_thing(r: ptr<function, u32>) -> vec3<f32> {
-    let v = 0.08 + 0.62 * ly_n(r);
-    let h = ly_n(r);
-    let q = ly_n(r);
-    return ly_tone(v, h * h, 0.1 + 0.7 * q * q);
+fn ly_thing(r: vec3<f32>) -> vec3<f32> {
+    return ly_tone(0.08 + 0.62 * r.x, r.y * r.y, 0.1 + 0.7 * r.z * r.z);
 }
 
 struct LyView { day: vec3<f32>, lamp: vec3<f32>, near: f32 }
@@ -53,10 +49,13 @@ fn ly_room(l: Layer, b0: Surf, s: Spot, a: f32, seed: u32) -> Surf {
     }
     let office = use_ == 0;
     let shop = use_ == 3;
-    let whole = ly_seen(s.size * 2.0 / grow.y);
-    var day = vec3<f32>(vec4<f32>(0.1, 0.119, 0.165, 0.057)[use_ & 3]);
-    var lamp = vec3<f32>(0.45);
-    if whole > 0.0 {
+    let far = s.size * 2.0 / grow.y;
+    let some = ly_seen(far);
+    let whole = 1.0 - ly_smooth(0.1, 0.28, far);
+    var day = vec3<f32>(vec4<f32>(0.093, 0.126, 0.161, 0.059)[use_ & 3]);
+    let shown = vec4<f32>(0.45, 0.34, 0.34, 0.28)[use_ & 3];
+    var lamp = vec3<f32>(shown);
+    if some > 0.0 {
         var n = 1;
         var k = 0;
         if code > 2 && code < 6 {
@@ -67,61 +66,61 @@ fn ly_room(l: Layer, b0: Surf, s: Spot, a: f32, seed: u32) -> Surf {
             k = code - 1;
         }
         let id = select(ix, ix >> 3u, coded);
-        var r = ly_hash(id, iy, 1, seed);
-        var p = ly_hash(ix, iy, 2, seed);
-        var st = ly_hash(select(iy, (iy >> 2u) & 15, coded), use_, 3, seed);
-        let q = ly_n(&r);
-        var cool = ly_n(&r);
-        let dye = ly_n(&r);
-        var much = 0.3 + 1.5 * q * q * q;
+        let r1 = ly_hash(id, iy, 1, seed);
+        let own = ly_four(r1);
+        let st = ly_four(ly_hash(select(iy, (iy >> 2u) & 15, coded), use_, 3, seed));
+        var much = 0.3 + 1.5 * own.x * own.x * own.x;
+        var cool = own.y;
         if office {
-            much = 0.5 + 0.6 * ly_n(&st);
-            cool = (ly_n(&st) - 0.5) * 1.4;
+            much = 0.5 + 0.6 * st.x;
+            cool = (st.y - 0.5) * 1.4;
         } else if shop {
-            much = 0.7 + 0.6 * q;
+            much = 0.7 + 0.6 * own.x;
             cool = (cool - 0.5) * 0.6;
         } else {
             cool = (cool - 0.6) * 0.8;
         }
-        let slope = vec2<f32>(dot(s.eye, s.tu), dot(s.eye, s.tv)) / max(-dot(s.eye, s.n), 0.05);
-        let t1 = ly_n(&p);
-        let t2 = ly_n(&p);
-        let t3 = ly_n(&p);
-        let t4 = ly_n(&p);
-        let lean = s.tu * ((t1 - 0.5) * 0.016 + (t2 - 0.5) * 0.03 * (f.x - 0.5)) + s.tv * ((t3 - 0.5) * 0.012 + (t4 - 0.3) * 0.03 * (f.y - 0.5));
-        b.tilt += lean * (a * whole);
-        let high = grow.y - select(0.25, 0.45, office);
-        let look = LyLook(use_, f32(n), id, iy, f.x, grow, vec2<f32>(f32(k) + f.x, f.y) * grow, slope, max(s.size, 0.004), high);
-        var v = ly_view(look, &r, seed);
-        ly_cloth(&v, look, &p, ly_n(&st), dye);
-        let inside = ly_below(look.at.y, high, look.size);
-        much *= inside * 0.45 / vec4<f32>(0.354, 0.125, 0.085, 0.407)[use_ & 3];
-        day = mix(day, v.day * inside, whole);
-        lamp = mix(lamp, v.lamp * vec3<f32>(1.0 - 0.1 * cool, 1.0 + 0.06 * cool, 1.0 + 0.5 * cool) * much, whole);
+        let light = vec3<f32>(1.0 - 0.1 * cool, 1.0 + 0.06 * cool, 1.0 + 0.5 * cool) * (much * shown);
+        lamp = mix(lamp, light * (1.0 / vec4<f32>(0.8, 0.675, 0.675, 1.0)[use_ & 3]), some);
+        let p1 = ly_hash(ix, iy, 2, seed);
+        let t = ly_four(p1);
+        let lean = s.tu * ((t.x - 0.5) * 0.016 + (t.y - 0.5) * 0.03 * (f.x - 0.5)) + s.tv * ((t.z - 0.5) * 0.012 + (t.w - 0.3) * 0.03 * (f.y - 0.5));
+        b.tilt += lean * (a * some);
+        day *= mix(1.0, 0.4 + 1.2 * t.y, some);
+        if whole > 0.0 {
+            let slope = vec2<f32>(dot(s.eye, s.tu), dot(s.eye, s.tv)) / max(-dot(s.eye, s.n), 0.05);
+            let high = grow.y - select(0.25, 0.45, office);
+            let look = LyLook(use_, f32(n), id, iy, f.x, grow, vec2<f32>(f32(k) + f.x, f.y) * grow, slope, max(s.size, 0.004), high);
+            var v = ly_view(look, own.w, ly_next(r1), seed);
+            ly_cloth(&v, look, ly_four(ly_next(p1)), st.z, own.z);
+            let inside = ly_below(look.at.y, high, look.size);
+            day = mix(day, v.day * inside, whole);
+            lamp = mix(lamp, v.lamp * light * (inside / vec4<f32>(0.324, 0.109, 0.070, 0.215)[use_ & 3]), whole);
+        }
     }
     b.color = mix(b.color, b.color * b.metallic + day * l.color * (1.0 - b.metallic), a);
     b.glow *= mix(vec3<f32>(1.0), lamp * l.color, a);
     return b;
 }
 
-fn ly_view(o: LyLook, r: ptr<function, u32>, seed: u32) -> LyView {
+fn ly_view(o: LyLook, plain: f32, r2: u32, seed: u32) -> LyView {
     let office = o.use_ == 0;
     let shop = o.use_ == 3;
     let home = !office && !shop;
     let wide = o.grow.x * o.n;
-    let deep = select(5.0, 3.2, home) + select(3.0, 1.8, home) * ly_n(r);
+    let r3 = ly_next(r2);
+    let a = ly_four(r2);
+    let b = ly_four(r3);
+    let deep = select(5.0, 3.2, home) + select(3.0, 1.8, home) * b.z;
     let tx = ly_to(o.slope.x, o.at.x, wide);
     let tz = ly_to(o.slope.y, o.at.y, o.high);
-    let wv = 0.32 + 0.5 * ly_n(r);
-    let wh = 0.98 + 0.2 * ly_n(r);
-    let wq = ly_n(r);
-    var wall = ly_tone(wv, wh, 0.08 + 0.5 * wq * wq * wq);
-    if !home { wall = mix(wall, vec3<f32>(0.78, 0.78, 0.76), 0.6) * select(1.0, 0.7, shop); }
-    let lx = wide * (0.25 + 0.5 * ly_n(r));
-    let hang = ly_n(r);
+    var wall = ly_tone(0.32 + 0.5 * plain, 0.98 + 0.2 * a.x, 0.08 + 0.5 * a.y * a.y * a.y);
+    if !home { wall = mix(wall, vec3<f32>(0.78, 0.78, 0.76), 0.6) * select(1.0, 0.6, shop); }
+    let lx = wide * (0.25 + 0.5 * a.z);
+    let hang = a.w;
     let lz = o.high - select(1.0, 0.35, hang < 0.5);
-    let lt = deep * (0.35 + 0.4 * ly_n(r));
-    let spread = ly_n(r);
+    let lt = deep * (0.35 + 0.4 * b.x);
+    let spread = b.y;
     let bulb = vec4<f32>(lx, lz, lt, spread);
 
     let t0 = max(min(min(tx, tz), deep), 0.0);
@@ -137,27 +136,26 @@ fn ly_view(o: LyLook, r: ptr<function, u32>, seed: u32) -> LyView {
         let q = (p.x + 1.7 * hang) * (1.0 / 1.5);
         let iq = floor(q);
         let u = abs((q - iq - 0.5) * 1.5);
-        var h = ly_hash(i32(iq), o.id, o.iy, seed + 9u);
+        let h = ly_hash(i32(iq), o.id, o.iy, seed + 9u);
+        let g = ly_four(h);
         if shop {
             let row = floor(p.y * 2.5);
-            var g = ly_hash(i32(floor(p.x * 6.0)), i32(row), i32(iq), seed + 7u);
-            let there = ly_below(p.y - row * 0.4, 0.12 + 0.2 * ly_n(&g), w) * ly_seen(w * 5.0);
-            let goods = mix(vec3<f32>(0.22, 0.2, 0.18), ly_thing(&g), there);
-            c = mix(c, goods, ly_below(u, 0.66, w) * ly_below(p.y, 1.6 + 0.8 * ly_n(&h), w));
+            let k = ly_four(ly_hash(i32(floor(p.x * 6.0)), i32(row), i32(iq), seed + 7u));
+            let one = ly_below(p.y - row * 0.4, 0.12 + 0.2 * k.x, w) * ly_seen(w * 5.0);
+            let goods = mix(vec3<f32>(0.22, 0.2, 0.18), ly_thing(k.yzw), one);
+            c = mix(c, goods, ly_below(u, 0.66, w) * ly_below(p.y, 1.6 + 0.8 * g.z, w));
         } else {
             c = mix(c, vec3<f32>(0.33, 0.25, 0.18), door * 0.9);
-            if ly_n(&h) < 0.5 {
-                let half = 0.16 + 0.3 * ly_n(&h);
-                let tall = 0.14 + 0.24 * ly_n(&h);
-                let d = max(u - half, abs(p.y - 1.6) - tall);
+            if g.x < 0.5 {
+                let d = max(u - (0.16 + 0.3 * g.y), abs(p.y - 1.6) - (0.14 + 0.24 * g.z));
                 c = mix(c, vec3<f32>(0.08, 0.07, 0.06), ly_below(d, 0.03, w) * (1.0 - door));
-                c = mix(c, ly_thing(&h), ly_below(d, 0.0, w) * (1.0 - door));
+                c = mix(c, ly_thing(ly_four(ly_next(h)).xyz), ly_below(d, 0.0, w) * (1.0 - door));
             }
         }
     } else if tz <= tx {
         if o.slope.y > 0.0 {
             c = vec3<f32>(0.8, 0.8, 0.78);
-            e *= 0.7;
+            e *= select(0.7, 0.5, shop);
             day *= 0.8;
             let every = select(vec2<f32>(1.3), vec2<f32>(2.4, 1.8), office);
             let u = abs(fract(vec2<f32>(p.x, t0) / every) - 0.5) * every;
@@ -173,26 +171,31 @@ fn ly_view(o: LyLook, r: ptr<function, u32>, seed: u32) -> LyView {
     } else {
         let q = t0 * (1.0 / 1.4);
         let iq = floor(q);
-        var h = ly_hash(i32(iq), o.id, select(8, 7, o.slope.x > 0.0), seed + bitcast<u32>(o.iy));
-        if ly_n(&h) < 0.5 {
-            let own = ly_thing(&h) * 0.7;
-            c = mix(c, own, ly_below(p.y, 0.7 + 1.4 * ly_n(&h), w) * ly_below(abs(q - iq - 0.5) * 1.4, 0.6, w));
+        let h = ly_four(ly_hash(i32(iq), o.id, select(8, 7, o.slope.x > 0.0), seed + bitcast<u32>(o.iy)));
+        if h.x < 0.5 {
+            let own = ly_thing(h.yzw) * 0.7;
+            c = mix(c, own, ly_below(p.y, 0.7 + 2.8 * h.x, w) * ly_below(abs(q - iq - 0.5) * 1.4, 0.6, w));
         }
     }
     let near = 1.0 - min((t1 - t0) * 1.1, 1.0);
     let shade = 1.0 - 0.35 * near * near;
     var v = LyView(c * (day * shade), c * (e * shade), ly_lamps(o, bulb, deep, o.at, 0.1) * select(1.1, 1.7, home));
-    if o.size < 0.35 {
+    let fine = 1.0 - ly_smooth(0.045, 0.09, o.size);
+    if fine > 0.0 {
+        let empty = v;
+        let rows = ly_four(ly_next(r3));
         for (var far = 1; far >= 0; far--) {
-            let q = ly_n(r);
+            let q = select(rows.z, rows.x, far == 0);
+            let at = select(rows.w, rows.y, far == 0);
             let t = select(deep * select(mix(0.42, 0.8, q), mix(0.5, 0.85, q), shop), 0.55 + 0.7 * q, far == 0);
-            let at = ly_n(r);
             if t < t0 {
                 let x = o.at + o.slope * t;
-                let light = ly_lamps(o, bulb, deep, x, t) * select(0.55, 0.85, far == 1);
+                let light = ly_lamps(o, bulb, deep, x, t) * select(select(0.55, 0.85, far == 1), 1.15, shop);
                 ly_figures(&v, o, far, vec4<f32>(x, o.size * (1.0 + 0.12 * t), at), ly_day(sky, sky.x, t), light, seed);
             }
         }
+        v.day = mix(empty.day, v.day, fine);
+        v.lamp = mix(empty.lamp, v.lamp, fine);
     }
     if home && lt < t0 {
         let x = o.at + o.slope * lt - vec2<f32>(lx, lz);
@@ -204,13 +207,16 @@ fn ly_view(o: LyLook, r: ptr<function, u32>, seed: u32) -> LyView {
 }
 fn ly_lamps(o: LyLook, bulb: vec4<f32>, deep: f32, p: vec2<f32>, t: f32) -> f32 {
     if o.use_ == 0 { return 0.8 + 0.2 * p.y / o.high - 0.35 * max(t / deep - 0.6, 0.0); }
-    if o.use_ == 3 { return 0.3 + 0.75 * p.y / o.high; }
+    if o.use_ == 3 {
+        let d = fract(p.x * (1.0 / 1.3)) - 0.5;
+        return (0.25 + 0.85 / (1.0 + 9.0 * d * d)) * (1.25 - 0.75 * p.y / o.high) * (1.0 - 0.5 * t / deep);
+    }
     let d = vec3<f32>(p, t) - bulb.xyz;
-    return 0.06 + 1.9 / (1.0 + dot(d, d) / (0.35 + 1.1 * bulb.w));
+    return 0.04 + 2.2 / (1.0 + dot(d, d) / (0.3 + 0.7 * bulb.w));
 }
 fn ly_sky(o: LyLook, wide: f32, deep: f32) -> vec4<f32> {
     let k = o.use_ & 3;
-    let back = vec4<f32>(0.47, 0.45, 0.42, 0.42)[k];
+    let back = vec4<f32>(0.47, 0.45, 0.42, 0.4)[k];
     let open = vec4<f32>(0.8, 0.28, 0.67, 0.6)[k] * wide * o.grow.y;
     let inner = 2.0 * (wide * o.high + (wide + o.high) * deep) - open;
     let q = open * 0.31830988618;
@@ -231,10 +237,11 @@ fn ly_figures(v: ptr<function, LyView>, o: LyLook, far: i32, at: vec4<f32>, day:
     let iq = floor(q);
     let u = (q - iq - 0.5) * step;
     let au = abs(u);
-    var h = ly_hash(i32(iq), o.id * 2 + far, o.iy, seed + 21u);
-    let what = ly_n(&h);
-    let m = ly_n(&h);
-    let own = ly_thing(&h);
+    let h = ly_hash(i32(iq), o.id * 2 + far, o.iy, seed + 21u);
+    let two = ly_four(h);
+    let what = two.x;
+    let m = two.y;
+    let own = ly_thing(ly_four(ly_next(h)).xyz);
     var person = vec3<f32>(0.0);
     if (shop && (far == 1 || what < 0.4)) || (home && far == 1 && what < 0.2) {
         let top = select(0.4 + 0.45 * m, 1.3 + 0.9 * m, far == 1);
@@ -242,9 +249,9 @@ fn ly_figures(v: ptr<function, LyView>, o: LyLook, far: i32, at: vec4<f32>, day:
         let thick = select(0.1 + 0.18 * fract(m * 7.0), 0.06, home);
         let row = floor(z * (1.0 / 0.34));
         let col = floor((u + 9.0) / thick);
-        var g = ly_hash(i32(col), i32(row), i32(iq), seed + 5u);
-        let one = ly_below(z - row * 0.34, 0.13 + 0.17 * ly_n(&g), w) * ly_below(abs(u + 9.0 - (col + 0.5) * thick), thick * 0.44, w);
-        let c = mix(vec3<f32>(0.09, 0.08, 0.07), mix(own * 0.8, ly_thing(&g), 0.55), one);
+        let g = ly_four(ly_hash(i32(col), i32(row), i32(iq), seed + 5u));
+        let one = ly_below(z - row * 0.34, 0.13 + 0.17 * g.x, w) * ly_below(abs(u + 9.0 - (col + 0.5) * thick), thick * 0.44, w);
+        let c = mix(vec3<f32>(0.09, 0.08, 0.07), mix(own * 0.8, ly_thing(g.yzw), 0.55), one);
         ly_over(v, there, mix(vec3<f32>(0.24, 0.22, 0.2), c, ly_seen(w * 1.5 / thick)), day, e * select(0.9, 1.6, shop));
     } else if shop {
         if what < 0.75 { person = vec3<f32>(u, 0.22, e * 1.5); }
@@ -293,13 +300,13 @@ fn ly_figures(v: ptr<function, LyView>, o: LyLook, far: i32, at: vec4<f32>, day:
     }
 }
 
-fn ly_cloth(v: ptr<function, LyView>, o: LyLook, p: ptr<function, u32>, storey: f32, dye: f32) {
+fn ly_cloth(v: ptr<function, LyView>, o: LyLook, p: vec4<f32>, storey: f32, dye: f32) {
     let office = o.use_ == 0;
     let home = !office && o.use_ != 3;
     let w = o.size;
-    let what = ly_n(p);
-    let m = ly_n(p);
-    let cream = mix(vec3<f32>(0.74, 0.71, 0.64), vec3<f32>(0.5, 0.49, 0.46), ly_n(p));
+    let what = p.x;
+    let m = p.y;
+    let cream = mix(vec3<f32>(0.74, 0.71, 0.64), vec3<f32>(0.5, 0.49, 0.46), p.z);
     let x = vec2<f32>(o.fx * o.grow.x, o.at.y) + o.slope * 0.07;
     var many = select(0.0, 0.4, home);
     if office { many = select(0.2, 0.62, storey < 0.7); }
@@ -317,7 +324,7 @@ fn ly_cloth(v: ptr<function, LyView>, o: LyLook, p: ptr<function, u32>, storey: 
         if hotel { open = select(0.12 + 0.1 * m, 0.5, m < 0.25); }
         let fold = mix(0.75, 0.5 + 0.5 * ly_tri(x.x * (1.0 / 0.13) + m), ly_seen(w * (1.0 / 0.07)));
         let k = ly_below(min(o.fx, 1.0 - o.fx) * o.grow.x, open * o.grow.x, w);
-        if ly_n(p) < 0.35 {
+        if p.w < 0.35 {
             let net = mix(0.95, 0.85 + 0.2 * ly_tri(x.x * (1.0 / 0.09)), ly_seen(w * (1.0 / 0.05)));
             ly_over(v, (1.0 - k) * 0.45, vec3<f32>(0.8, 0.8, 0.78), 0.42, 0.45 * net * (*v).near);
         }
