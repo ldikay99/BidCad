@@ -3,6 +3,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../../engine/index.ts";
 import { errorText } from "../../dialogs/common/errors.ts";
 import { asArray, asObject, num, str } from "../../dialogs/common/json.ts";
+import { aheadOf, goAhead } from "../ahead.ts";
 import { changesTours } from "../tourData.ts";
 import { tourPrefsOf } from "../tourPrefs.ts";
 import { type Animation, animationOf, type Change, keyAt, type TrackChannel } from "./animation.ts";
@@ -32,6 +33,8 @@ export interface TimelineState {
   /** A change is being made. */
   busy: boolean;
   marks: Marks;
+  /** Being taken away: out of sight already. */
+  gone: Marks;
   /** The mark the arrow keys go on from. */
   current: MarkId | null;
   /** What a drag would make, while it lasts. */
@@ -55,6 +58,7 @@ const START: TimelineState = {
   error: null,
   busy: false,
   marks: NOTHING,
+  gone: NOTHING,
   current: null,
   draft: null,
   fitted: null,
@@ -132,6 +136,8 @@ export class TimelineControl {
       const at = camera?.tourTime ?? null;
       // What the person drags is ahead of the picture.
       if (at === null || this.#seeks.busy || s.store.getState().view3d?.tour?.handle !== handle) return;
+      // Nor does it run on once it was told to stop.
+      if (aheadOf(s, handle)?.playing === false) return;
       if (Math.abs(at - store.getState().time) > 1e-6) store.setState({ time: at });
     });
     const delta = s.engine?.onDelta((d) => {
@@ -192,6 +198,7 @@ export class TimelineControl {
       error: null,
       fitted: refit ? end : fitted,
       marks: next,
+      gone: NOTHING,
       current:
         old.current !== null && next.has(old.current) ? old.current : (next.values().next().value ?? null),
       time: Math.min(old.time, end),
@@ -200,13 +207,15 @@ export class TimelineControl {
   }
 
   /** One `view3d.tour` request for this animation. */
-  async ask(params: Tour3dParams): Promise<void> {
+  async ask(params: Tour3dParams): Promise<boolean> {
     const tour = this.handle;
-    if (tour === null) return;
+    if (tour === null) return false;
     try {
       await this.#session.engine?.ext("view3d.tour", { tour, ...params });
+      return true;
     } catch (e) {
       this.store.setState({ error: errorText(e) });
+      return false;
     }
   }
 
@@ -214,9 +223,11 @@ export class TimelineControl {
    * Makes changes: one step of undo. Resolves whether they were made; the engine's reason is shown when not.
    * `keep` says what is chosen afterwards when it is not just the camera keys it was about.
    */
-  async change(changes: readonly Change[], keep?: Keep): Promise<boolean> {
+  async change(changes: readonly Change[], keep?: Keep, removes = false): Promise<boolean> {
     const tour = this.handle;
     if (tour === null || changes.length === 0) return false;
+    // While keys are being taken away, the numbers of the others may soon be those of their neighbours.
+    if (this.store.getState().gone.size > 0 && changes.some((c) => "keys" in c) && !removes) return false;
     const before = this.store.getState();
     this.store.setState({ busy: true });
     this.#own++;
@@ -297,6 +308,8 @@ export class TimelineControl {
   // ---------------- the player ----------------
 
   get playing(): boolean {
+    const ahead = aheadOf(this.#session, this.handle)?.playing ?? null;
+    if (ahead !== null) return ahead;
     const t = this.#session.store.getState().view3d?.tour;
     return t?.playing === true && t.handle === this.handle;
   }
@@ -307,18 +320,34 @@ export class TimelineControl {
     const range = repeat === "part" ? part : null;
     const [from, to] = range === null ? [0, animation.seconds] : [range.from, range.to];
     const inside = time >= from - 1e-6 && time < to - 1e-3;
-    await this.ask({
-      action: "play",
-      time: inside ? time : from,
-      speed,
-      repeat: repeat !== "once",
-      from: range?.from ?? null,
-      to: range?.to ?? null,
-    });
+    await this.#ahead(true, null, () =>
+      this.ask({
+        action: "play",
+        time: inside ? time : from,
+        speed,
+        repeat: repeat !== "once",
+        from: range?.from ?? null,
+        to: range?.to ?? null,
+      }),
+    );
+  }
+
+  /** Shows it playing, or stopped, before the engine says so. */
+  async #ahead(playing: boolean, time: number | null, send: () => Promise<boolean>): Promise<void> {
+    const tour = this.handle;
+    if (tour !== null) await goAhead(this.#session, { tour, playing, time }, send);
+  }
+
+  async #pause(): Promise<void> {
+    const { handle } = this;
+    await this.#ahead(false, null, () => this.ask({ action: "pause" }));
+    // Where it stopped indeed.
+    if (handle === null || handle !== this.handle || this.playing || this.#seeks.busy) return;
+    this.store.setState({ time: this.#seen(handle) });
   }
 
   togglePlay(): void {
-    if (this.playing) void this.ask({ action: "pause" });
+    if (this.playing) void this.#pause();
     else void this.play();
   }
 
@@ -348,7 +377,8 @@ export class TimelineControl {
     const end = this.store.getState().animation?.seconds ?? 0;
     const to = Math.min(end, Math.max(0, time));
     this.store.setState({ time: to });
-    return this.#seeks.push(to);
+    // The engine stops it there.
+    return this.#ahead(false, to, () => this.#seeks.push(to).then(() => true));
   }
 
   step(frames: number): void {
@@ -407,12 +437,16 @@ export class TimelineControl {
 
   /** Takes the chosen keys away. */
   async removeChosen(ripple = false): Promise<void> {
-    const { animation, marks } = this.store.getState();
-    if (!animation) return;
+    const { animation, marks, current, gone } = this.store.getState();
+    if (!animation || marks.size === 0 || gone.size > 0) return;
+    // They go at once, and come back if the engine does not take them away.
+    this.store.setState({ gone: marks, marks: NOTHING, current: null });
     // Without a camera there is no animation.
-    if (animation.keys.every((k) => marks.has(cameraMark(k.key))))
-      await this.begin("model3d.tour.delete", { tour: animation.handle });
-    else await this.change(remove(animation, marks, ripple), () => new Set());
+    const all = animation.keys.every((k) => marks.has(cameraMark(k.key)));
+    const done = all
+      ? await this.begin("model3d.tour.delete", { tour: animation.handle })
+      : await this.change(remove(animation, marks, ripple), () => new Set(), true);
+    if (!done) this.store.setState({ gone: NOTHING, marks, current });
   }
 
   /** A command that makes an animation, or adds to one; the timeline goes on with it. */

@@ -323,12 +323,14 @@ export function usePresses({
     if (at("names")) return;
     const mark = at("mark");
     const part = at("part");
-    if (mark?.dataset.mark) {
-      // The keys go on from here; without the browser's own drag or text selection.
-      mark.focus({ preventScroll: true });
+    // The keys go on from here; without the browser's own drag or text selection, and without the menu of the
+    // drawing, which the workbench opens for a finger that rests: it would take the keyboard away.
+    if (mark !== null || e.pointerType !== "mouse") {
+      e.target.closest<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
       e.preventDefault();
-      pressMark(e, mark.dataset.mark);
-    } else if (part) pressPart(e, part.dataset.part === "from" ? "from" : "to");
+    }
+    if (mark?.dataset.mark) pressMark(e, mark.dataset.mark);
+    else if (part) pressPart(e, part.dataset.part === "from" ? "from" : "to");
     else if (at("ruler")) pressRuler(e);
     else if (at("stretch")) pressStretch(e, at("stretch")?.dataset.stretch === "from" ? "from" : "to");
     else if (at("shot")) pressShot(e, Number(at("shot")?.dataset.shot));

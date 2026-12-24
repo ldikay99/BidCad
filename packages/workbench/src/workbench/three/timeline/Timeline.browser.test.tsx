@@ -1,3 +1,4 @@
+import { fakeCamera3d } from "@bidcad/engine-client/testing";
 import type { Loading } from "@bidcad/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -289,7 +290,13 @@ describe("the timeline", () => {
     const lane = two.closest("[data-lane]") as HTMLElement;
     const r = lane.getBoundingClientRect();
     const start = two.getBoundingClientRect().left - 20;
-    fireEvent.pointerDown(lane, { pointerId: 7, button: 0, clientX: start, clientY: r.top + 4 });
+    fireEvent.pointerDown(lane, {
+      pointerId: 7,
+      pointerType: "mouse",
+      button: 0,
+      clientX: start,
+      clientY: r.top + 4,
+    });
     fireEvent.pointerMove(window, {
       pointerId: 7,
       clientX: three.getBoundingClientRect().right,
@@ -302,12 +309,18 @@ describe("the timeline", () => {
     act(() => two.focus());
     await userEvent.keyboard("{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}");
     await waitFor(() => expect(times()).toEqual([0, 5, 9]));
+    expect(changes).toHaveLength(1);
     const lens = within(line).getByLabelText("Lens");
     await userEvent.clear(lens);
     await userEvent.type(lens, "35{Enter}");
     await waitFor(() => expect(changes.at(-1)).toEqual([{ do: "set", keys: [2, 3], lens: 35 }]));
     // Ctrl adds the first; Delete takes all away in one step.
-    fireEvent.pointerDown(await button(/^Key 1,/), { pointerId: 8, button: 0, ctrlKey: true });
+    fireEvent.pointerDown(await button(/^Key 1,/), {
+      pointerId: 8,
+      pointerType: "mouse",
+      button: 0,
+      ctrlKey: true,
+    });
     act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
     await within(line).findByText("3 keys");
     act(() => two.focus());
@@ -315,10 +328,30 @@ describe("the timeline", () => {
     await waitFor(() => expect(ran("model3d.tour.delete")).toEqual([{ tour: "A1" }]));
   });
 
+  it("keeps the keyboard when a finger rests on the rows (regression)", async () => {
+    const { line, button, times } = await open();
+    const two = await button(/^Key 2,/);
+    fireEvent.pointerDown(two, { pointerId: 8, pointerType: "mouse", button: 0 });
+    act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
+    const lane = two.closest("[data-lane]") as HTMLElement;
+    const r = lane.getBoundingClientRect();
+    for (const place of [lane, within(line).getByRole("slider", { name: "Playhead" })]) {
+      const finger = { pointerId: 9, pointerType: "touch", button: 0, clientX: r.left + 40 };
+      fireEvent.pointerDown(place, { ...finger, clientY: place.getBoundingClientRect().top + 4 });
+      // Longer than the workbench waits before it opens the menu of the drawing.
+      await act(async () => void (await new Promise((done) => setTimeout(done, 900))));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(line.contains(document.activeElement)).toBe(true);
+      act(() => void window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 9 })));
+    }
+    await userEvent.keyboard("{Delete}");
+    await waitFor(() => expect(times()).toHaveLength(2));
+  });
+
   it("keeps what is chosen while a change is still being made (regression)", async () => {
     const { line, button, changes, engine } = await open();
     const press = async (name: RegExp) => {
-      fireEvent.pointerDown(await button(name), { pointerId: 8, button: 0 });
+      fireEvent.pointerDown(await button(name), { pointerId: 8, pointerType: "mouse", button: 0 });
       act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
     };
     await press(/^Key 2,/);
@@ -345,10 +378,98 @@ describe("the timeline", () => {
     expect((await button(/^Key 2,/)).getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("stops and goes to the start at once, however long the engine takes", async () => {
+    const { line, button, asked, engine } = await open();
+    act(() => within(line).getByRole("slider", { name: "Playhead" }).focus());
+    await userEvent.keyboard(" ");
+    await button("Pause (Space)");
+    await waitFor(() => expect(asked().at(-1)).toMatchObject({ action: "play" }));
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const ext = engine.ext.bind(engine);
+    engine.ext = (async (...args: Parameters<typeof ext>) => {
+      await held;
+      return ext(...args);
+    }) as typeof ext;
+    const before = asked().length;
+    const moment = within(line).getByRole("textbox", { name: /^Moment/ }) as HTMLInputElement;
+    await userEvent.keyboard(" ");
+    await button("Play (Space)");
+    // Pictures made before the engine heard of it do not move the playhead.
+    const stopped = moment.value;
+    act(() => engine.emitCamera3d(fakeCamera3d({ tourTime: 3.5 })));
+    expect(moment.value).toBe(stopped);
+    await userEvent.keyboard("{Home}");
+    expect(moment.value).toBe("0:00:00");
+    expect(asked()).toHaveLength(before);
+    await act(async () => {
+      answer();
+      await frame();
+    });
+    await waitFor(() =>
+      expect(
+        asked()
+          .slice(before)
+          .map((q) => q.action),
+      ).toEqual(["pause", "seek"]),
+    );
+    await button("Play (Space)");
+    expect(moment.value).toBe("0:00:00");
+  });
+
+  it("takes keys away at once, and only those however often Delete is pressed", async () => {
+    const { button, changes, times, engine } = await open({ keys: fakeKeys([0, 2, 4, 6, 8]) });
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const call = engine.call.bind(engine);
+    engine.call = (async (...args: Parameters<typeof call>) => {
+      if (JSON.stringify(args).includes("model3d.tour.change")) await held;
+      return call(...args);
+    }) as typeof call;
+    const press = async (name: RegExp) => {
+      fireEvent.pointerDown(await button(name), { pointerId: 8, pointerType: "mouse", button: 0 });
+      act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
+    };
+    const seen = async (name: RegExp) => getComputedStyle(await button(name)).opacity;
+    await press(/^Key 2,/);
+    await userEvent.keyboard("{Delete}{Delete}");
+    expect(await seen(/^Key 2,/)).toBe("0");
+    // The number of another key would soon be that of its neighbour.
+    await press(/^Key 3,/);
+    await userEvent.keyboard("{Delete}");
+    expect(await seen(/^Key 3,/)).toBe("1");
+    expect(changes).toHaveLength(0);
+    await act(async () => {
+      answer();
+      await frame();
+    });
+    await waitFor(() => expect(times()).toEqual([0, 4, 6, 8]));
+    await waitFor(async () => expect(await seen(/^Key 2,/)).toBe("1"));
+    expect(changes).toHaveLength(1);
+  });
+
+  it("brings keys back that the engine does not take away", async () => {
+    const { line, button } = await open(
+      {},
+      { answers: { "model3d.tour.change": new Error("It is locked.") } },
+    );
+    fireEvent.pointerDown(await button(/^Key 2,/), { pointerId: 8, pointerType: "mouse", button: 0 });
+    act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
+    await userEvent.keyboard("{Delete}");
+    await within(line).findByText("It is locked.");
+    const two = await button(/^Key 2,/);
+    await waitFor(() => expect(getComputedStyle(two).opacity).toBe("1"));
+    expect(two.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("copies, pastes and duplicates", async () => {
     const { button, changes, at } = await open();
     const two = await button(/^Key 2,/);
-    fireEvent.pointerDown(two, { pointerId: 8, button: 0 });
+    fireEvent.pointerDown(two, { pointerId: 8, pointerType: "mouse", button: 0 });
     act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
     await userEvent.keyboard("{Control>}c{/Control}");
     at(6);
@@ -381,7 +502,7 @@ describe("the timeline", () => {
     expect(set).toMatchObject({ do: "set", keys: [1] });
     expect(Array.isArray(set?.ease) ? set.ease[0] : 0).toBeGreaterThan(0.33);
     // The ready-made ones.
-    fireEvent.pointerDown(await button(/^Key 2,/), { pointerId: 8, button: 0 });
+    fireEvent.pointerDown(await button(/^Key 2,/), { pointerId: 8, pointerType: "mouse", button: 0 });
     act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
     await userEvent.click(await button(/^Way to the next key/));
     await userEvent.click(await screen.findByRole("button", { name: "Hold" }));
@@ -423,7 +544,7 @@ describe("the timeline", () => {
     const { button, asked, press } = await open();
     press(3);
     await waitFor(async () => expect((await button(/^Key 3,/)).getAttribute("aria-pressed")).toBe("true"));
-    fireEvent.pointerDown(await button(/^Key 2,/), { pointerId: 8, button: 0 });
+    fireEvent.pointerDown(await button(/^Key 2,/), { pointerId: 8, pointerType: "mouse", button: 0 });
     act(() => void window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 })));
     await waitFor(() => expect(asked()).toContainEqual(expect.objectContaining({ keys: [2] })));
   });

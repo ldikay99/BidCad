@@ -1,11 +1,14 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../test/styles.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../test/render.tsx";
 import { show3dView, threeEngine } from "../../../test/three.ts";
+
+// A busy machine takes longer to load them than a test waits.
+beforeAll(() => import("./View3dOverlay.tsx"), 120_000);
 
 beforeEach(async () => {
   resetStorage();

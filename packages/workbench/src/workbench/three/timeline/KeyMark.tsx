@@ -13,6 +13,7 @@ export function KeyMark({
   current,
   hovered = false,
   small = false,
+  gone = false,
   name,
   time,
 }: {
@@ -23,6 +24,8 @@ export function KeyMark({
   current: boolean;
   hovered?: boolean;
   small?: boolean;
+  /** Being taken away: out of sight, but it still has the keyboard. */
+  gone?: boolean;
   /** "Key 3" */
   name: string;
   time: number;
@@ -39,6 +42,7 @@ export function KeyMark({
       className={cx(
         "group absolute inset-y-0 -left-2.5 flex w-5 cursor-ew-resize touch-none items-center justify-center outline-none pointer-coarse:-left-4 pointer-coarse:w-8",
         chosen ? "z-2" : "z-1",
+        gone && "pointer-events-none opacity-0",
       )}
     >
       <span

@@ -7,7 +7,7 @@ import { useI18n } from "../../../i18n/index.ts";
 import { type Animation, TRACKS } from "./animation.ts";
 import { ChannelList, CurveGraph } from "./CurveGraph.tsx";
 import { timelineOf } from "./control.ts";
-import { cameraMark, type Draft, type MarkId, spanOf, timeOfMark, trackMark } from "./edit.ts";
+import { cameraMark, type Draft, type MarkId, type Marks, spanOf, timeOfMark, trackMark } from "./edit.ts";
 import { KeyMark } from "./KeyMark.tsx";
 import { channelNames, shotName } from "./names.ts";
 import { Playhead } from "./Playhead.tsx";
@@ -55,6 +55,7 @@ export function Tracks({
   );
   const marks = useStore(control.store, (s) => s.marks);
   const current = useStore(control.store, (s) => s.current);
+  const gone = useStore(control.store, (s) => s.gone);
   const draft = useStore(control.store, (s) => s.draft);
   const hover = useStore(control.store, (s) => s.hover);
   const { perSecond } = zoom;
@@ -242,7 +243,7 @@ export function Tracks({
         <div style={{ height: KEYS }} className={cx("flex shrink-0", seam)}>
           {name(t("Camera"), KEYS - 1)}
           <div data-lane="camera" className="relative flex-1">
-            <Stretches animation={animation} place={place} perSecond={perSecond} />
+            <Stretches animation={animation} gone={gone} place={place} perSecond={perSecond} />
             {animation.keys.map((k) => {
               const mark = cameraMark(k.key);
               const time = place(mark, k.time);
@@ -252,6 +253,7 @@ export function Tracks({
                   mark={mark}
                   x={xOf(time, perSecond)}
                   chosen={marks.has(mark)}
+                  gone={gone.has(mark)}
                   current={mark === tabTo}
                   hovered={hover === k.key}
                   name={t("Key {n}", { n: k.key })}
@@ -363,6 +365,7 @@ export function Tracks({
                               mark={mark}
                               x={xOf(time, perSecond)}
                               chosen={marks.has(mark)}
+                              gone={gone.has(mark)}
                               current={mark === tabTo}
                               name={`${label} ${Number(k.value.toFixed(2))}`}
                               time={time}
@@ -435,10 +438,12 @@ function ChannelPanel({ height, children }: { height: number; children: React.Re
 /** The way between the keys: a line, dashed where the camera stays and then jumps; a bar where it waits. */
 function Stretches({
   animation,
+  gone,
   place,
   perSecond,
 }: {
   animation: Animation;
+  gone: Marks;
   place: Draft["place"];
   perSecond: number;
 }) {
@@ -447,6 +452,7 @@ function Stretches({
   let held = "";
   let wait = "";
   const at = animation.keys
+    .filter((k) => !gone.has(cameraMark(k.key)))
     .map((k) => ({ k, time: place(cameraMark(k.key), k.time) }))
     .sort((a, b) => a.time - b.time);
   for (const [i, { k, time }] of at.entries()) {

@@ -235,6 +235,41 @@ describe("the tours palette", () => {
     expect(screen.getByRole("button", { name: /^Stop 2/ }).getAttribute("aria-current")).toBe("step");
   });
 
+  it("pauses and goes to the start at once, however long the engine takes", async () => {
+    const { engine, asked } = await open();
+    act(() => {
+      show3dView(engine, { tour: { handle: "A1", playing: true, duration: 10, look: "camera", keys: [] } });
+      engine.emitCamera3d(fakeCamera3d({ tourTime: 5.2 }));
+    });
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const ext = engine.ext.bind(engine);
+    engine.ext = (async (...args: Parameters<typeof ext>) => {
+      const reply = await ext(...args);
+      await held;
+      return reply;
+    }) as typeof ext;
+    await userEvent.click(await button("Pause"));
+    await button("Play");
+    const slider = screen.getByRole("slider", { name: "Moment of the tour" });
+    act(() => slider.focus());
+    await userEvent.keyboard("{Home}");
+    const text = () => slider.getAttribute("aria-valuetext");
+    expect(text()).toBe("0:00.0 of 0:10.0");
+    expect(asked().at(-1)).toMatchObject({ action: "seek", time: 0 });
+    await act(async () => answer());
+    // The answer comes before the picture: nothing jumps back meanwhile.
+    expect(text()).toBe("0:00.0 of 0:10.0");
+    act(() => {
+      show3dView(engine, { tour: { handle: "A1", playing: false, duration: 10, look: "camera", keys: [] } });
+      engine.emitCamera3d(fakeCamera3d({ tourTime: 0.4 }));
+    });
+    // From then on the engine says where it is.
+    expect(text()).toBe("0:00.4 of 0:10.0");
+  });
+
   it("changes stops with the keyboard and with the buttons", async () => {
     const { ran } = await open();
     const second = await button(/^Stop 2/);

@@ -1,8 +1,9 @@
 import { cx, IconButton, Select } from "@bidcad/ui-kit";
 import { useStore } from "zustand";
-import { useEngineSession, useEngineState } from "../../../engine/index.ts";
+import { useEngineSession } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { useFocusTarget } from "../../shell/regions.ts";
+import { usePlaying } from "../ahead.ts";
 import type { Tour } from "../tourData.ts";
 import { tourPrefsOf } from "../tourPrefs.ts";
 import type { Animation } from "./animation.ts";
@@ -35,9 +36,7 @@ export function PlayerBar({
   const control = timelineOf(session);
   const prefs = timelinePrefsOf(session);
   const fps = useStore(tourPrefsOf(session), (s) => s.fps);
-  const playing = useEngineState(
-    (s) => s.view3d?.tour?.playing === true && s.view3d.tour.handle === animation.handle,
-  );
+  const playing = usePlaying(animation.handle);
   const speed = useStore(control.store, (s) => s.speed);
   const repeat = useStore(control.store, (s) => s.repeat);
   const region = useTimelineRegion();

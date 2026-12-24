@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
+import { goAhead, usePlaying, usePut } from "./ahead.ts";
 import { askTour, momentText, type Tour } from "./tourData.ts";
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
@@ -17,11 +18,21 @@ export function TourPlayer({ tour }: { tour: Tour }) {
   const at = useStore(session.camera, (s) => s.camera?.tourTime ?? null);
   const [speed, setSpeed] = useState(1);
   const [repeat, setRepeat] = useState(false);
-  const playing = shown?.playing ?? false;
-  const time = shown === null || at === null ? 0 : Math.min(at, tour.seconds);
+  const playing = usePlaying(tour.handle);
+  const put = usePut(tour.handle);
+  const time = put ?? (shown === null || at === null ? 0 : Math.min(at, tour.seconds));
   const ready = tour.seconds > 0;
-  const ask = (params: Omit<Parameters<typeof askTour>[1], "tour">) =>
-    void askTour(session, { tour: tour.handle, ...params });
+  const ask = (params: {
+    action: "play" | "pause" | "seek";
+    time?: number;
+    speed?: number;
+    repeat?: boolean;
+  }) =>
+    void goAhead(
+      session,
+      { tour: tour.handle, playing: params.action === "play", time: params.time ?? null },
+      async () => (await askTour(session, { tour: tour.handle, ...params })) !== null,
+    );
   return (
     <section aria-label={t("Playback")} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
