@@ -33,7 +33,7 @@ export function TourFindings({
     if (single || wait) return;
     let live = true;
     const timer = setTimeout(() => {
-      session.runCommand("model3d.tour.check", { tour: tour.handle }).then(
+      session.read("model3d.tour.check", { tour: tour.handle }).then(
         (v) => {
           if (!live) return;
           setFound(findingsOf(v));

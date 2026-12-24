@@ -35,8 +35,8 @@ export async function loadMaterials(
   session: EngineSession,
 ): Promise<{ materials: Material[]; used: string[] }> {
   const [materials, objects] = await Promise.all([
-    session.runCommand("model3d.materials", {}),
-    session.runCommand("model3d.list", { limit: 100000 }),
+    session.read("model3d.materials", {}),
+    session.read("model3d.list", { limit: 100000 }),
   ]);
   const used = new Set(asArray(asObject(objects).objects).map((o) => str(asObject(o).material)));
   used.delete("");

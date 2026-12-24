@@ -567,6 +567,16 @@ export class EngineSession {
   }
 
   /**
+   * Asks with a command that changes nothing (`getvar`, a list) and answers with its result. It sees what was
+   * submitted before it, and nothing waits for it: while the 3D view draws, every answer costs a whole
+   * picture, and what a palette reads must not hold up what the person does.
+   */
+  read(id: string, params: JsonValue = null): Promise<JsonValue> {
+    const ask = async () => (await this.call("cmd.execute", { id, params })).value;
+    return this.#submitted === null ? ask() : this.#submitted.then(ask);
+  }
+
+  /**
    * Runs `run` after what was submitted before it. Requests it sends without waiting for one another
    * arrive together, so the engine draws nothing between them.
    */

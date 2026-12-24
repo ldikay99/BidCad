@@ -67,7 +67,7 @@ export function sceneReport(value: JsonValue | undefined): SceneReport {
 }
 
 export async function loadScene(session: EngineSession): Promise<SceneReport> {
-  return sceneReport(await session.runCommand("model3d.scene", {}));
+  return sceneReport(await session.read("model3d.scene", {}));
 }
 
 export interface Level {
@@ -97,5 +97,5 @@ export function levelsOf(value: JsonValue | undefined): Levels {
 }
 
 export async function loadLevels(session: EngineSession): Promise<Levels> {
-  return levelsOf(await session.runCommand("level", {}));
+  return levelsOf(await session.read("level", {}));
 }

@@ -9,7 +9,7 @@ import { readCurrentColor } from "./currentColor.ts";
 function sessionWith(vars: Record<string, JsonValue>): { session: EngineSession; asked: string[] } {
   const asked: string[] = [];
   const session = {
-    runCommand: async (id: string, params: { name?: string }) => {
+    read: async (id: string, params: { name?: string }) => {
       const name = String(params.name ?? "").toUpperCase();
       asked.push(name);
       if (id !== "getvar" || vars[name] === undefined) throw new Error(`unknown variable \`${name}\``);

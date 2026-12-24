@@ -93,7 +93,7 @@ export function useTours(): { tours: readonly Tour[] | null; error: string | nul
     let asked = 0;
     const read = () => {
       const mine = ++asked;
-      session.runCommand("model3d.tour.list", {}).then(
+      session.read("model3d.tour.list", {}).then(
         (v) => {
           if (!live || mine !== asked) return;
           setTours(toursOf(v));

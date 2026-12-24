@@ -8,7 +8,7 @@ import { asObject } from "./json.ts";
  */
 export async function readVar(session: EngineSession, name: string): Promise<JsonValue | undefined> {
   try {
-    return asObject(await session.runCommand("getvar", { name })).value;
+    return asObject(await session.read("getvar", { name })).value;
   } catch {
     return undefined;
   }
@@ -19,7 +19,8 @@ export async function readVars(
   session: EngineSession,
   names: readonly string[],
 ): Promise<Record<string, JsonValue | undefined>> {
-  const out: Record<string, JsonValue | undefined> = {};
-  for (const name of names) out[name] = await readVar(session, name);
-  return out;
+  // Asked together: one after the other, each would wait for a whole picture of the 3D view.
+  return Object.fromEntries(
+    await Promise.all(names.map(async (n) => [n, await readVar(session, n)] as const)),
+  );
 }

@@ -53,7 +53,7 @@ const ALL = "all";
 async function load(session: EngineSession) {
   const [scene, tours, looks] = await Promise.all([
     loadScene(session),
-    session.runCommand("model3d.tour.list", {}).then(toursOf),
+    session.read("model3d.tour.list", {}).then(toursOf),
     session.runCommand("render.look", {}),
   ]);
   return {

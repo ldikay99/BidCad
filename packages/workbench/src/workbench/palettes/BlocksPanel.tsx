@@ -39,7 +39,7 @@ export function BlocksPanel({ className }: { className?: string }) {
       return;
     }
     let current = true;
-    session.runCommand("blocks.list", {}).then(
+    session.read("blocks.list", {}).then(
       (answer) => {
         if (current) setBlocks(blocksFromEngine(answer));
       },

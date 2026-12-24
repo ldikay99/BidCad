@@ -104,6 +104,26 @@ describe("what is done in the drawing", () => {
     session.stop();
   });
 
+  it("does not wait for what the palettes read, and they see what was done before", async () => {
+    const { session, seen, slow, answer } = await started();
+    slow("cmd.line");
+    slow("cmd.execute");
+    slow("input.pointer");
+    void session.submit("line");
+    void session.read("getvar", { name: "CLAYER" });
+    void session.read("getvar", { name: "LUPREC" });
+    await settle();
+    expect(seen).toHaveLength(1);
+    await answer();
+    // Both together, and neither holds up the split view, a click or a typed word.
+    expect(seen).toHaveLength(3);
+    void session.input("input.pointer", press);
+    void session.executeCommand("view3d.split", { on: true });
+    await settle();
+    expect(seen.at(-1)).toContain("input.pointer");
+    session.stop();
+  });
+
   it("two quick presses of a switch turn it on and off again", async () => {
     const { session, engine } = await started();
     session.store.setState({ drafting: { ...FAKE_DRAFTING, orthomode: false } });

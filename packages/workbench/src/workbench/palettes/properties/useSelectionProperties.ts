@@ -87,9 +87,10 @@ export function useDrawingInfo(): DrawingInfo | null {
     let current = true;
     (async () => {
       try {
-        const general = (await session.call("cmd.execute", { id: "properties", params: {} })).value;
-        const units = (await session.call("cmd.execute", { id: "getvar", params: { name: "INSUNITS" } }))
-          .value;
+        const [general, units] = await Promise.all([
+          session.read("properties", {}),
+          session.read("getvar", { name: "INSUNITS" }),
+        ]);
         const g = typeof general === "object" && general !== null && !Array.isArray(general) ? general : {};
         const u = typeof units === "object" && units !== null && !Array.isArray(units) ? units : {};
         if (!current) return;

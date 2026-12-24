@@ -71,7 +71,7 @@ export function MovingParts({
   useEffect(() => {
     let current = true;
     session
-      .runCommand("model3d.parts", { handles: objects.map((o) => o.handle), limit: MOST })
+      .read("model3d.parts", { handles: objects.map((o) => o.handle), limit: MOST })
       .then((v) => partsOf(v))
       .catch(() => [])
       .then((list) => {

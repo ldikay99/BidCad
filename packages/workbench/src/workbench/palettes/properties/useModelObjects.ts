@@ -115,15 +115,13 @@ export function useModelObjects(): ModelData | null {
     (async () => {
       try {
         // Refused when nothing of the selection is 3D.
-        const objects = modelObjectsOf(await session.runCommand("model3d.get", { handles: [...selection] }));
+        const objects = modelObjectsOf(await session.read("model3d.get", { handles: [...selection] }));
         const letters = objects.some((o) => o.shape === "text");
         const [materials, levels, scene, fonts] = await Promise.all([
-          session.runCommand("model3d.materials", {}),
-          session.runCommand("level", {}),
+          session.read("model3d.materials", {}),
+          session.read("level", {}),
           loadScene(session),
-          letters
-            ? session.runCommand("fonts.list", {}).then((v) => fontOptions(fontListFromEngine(v), []))
-            : [],
+          letters ? session.read("fonts.list", {}).then((v) => fontOptions(fontListFromEngine(v), [])) : [],
         ]);
         if (!current) return;
         setData({
