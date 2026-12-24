@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # heavy COMMAND...  Runs one heavy command (build, tests, browser) in one of the shared slots, so that
 # many agents never compile at once: each waits its turn and then goes at full speed. Who came first
-# goes first; HEAVY_FIRST=1 goes before the others (orchestrator only).
+# goes first; HEAVY_FIRST=1 goes before the others (orchestrator only). HEAVY_LIGHT=1 is a lane of its
+# own for one short command (a check of one crate, one test file): one at a time, stopped after 150 s.
 S=$HOME/.cache/bidcad/slots; Q=$S/queue; mkdir -p "$Q"; N=${HEAVY_SLOTS:-3}; t0=$SECONDS
+if [ -n "${HEAVY_LIGHT:-}" ]; then
+  exec 8>"$S/light.lock"; flock 8
+  export CARGO_BUILD_JOBS=2; unset HEAVY_LIGHT
+  taskset -c 0-7 nice -n 19 ionice -c3 timeout 150 "$@" 8>&-; r=$?
+  [ "$r" -eq 124 ] && echo "heavy: not a short command, stopped after 150 s: take a normal turn" >&2
+  exit "$r"
+fi
 T=$( [ -n "${HEAVY_FIRST:-}" ] && printf 0 || printf 1 )$(date +%s%N).$$; : > "$Q/$T"
 trap 'rm -f "$Q/$T"' EXIT; trap 'exit 130' INT TERM HUP
 mine() { # is this the oldest ticket whose process still lives?
