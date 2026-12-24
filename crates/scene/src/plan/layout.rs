@@ -187,6 +187,32 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
             many(things.by_outline, "piece was", "pieces were")
         ));
     }
+    if !things.unnamed.is_empty() {
+        report.assumptions.push(format!(
+            "{} as large as a piece of furniture, but the drawing does not tell which. {}, and the checks ask what {}.",
+            many(things.unnamed.len(), "outline is", "outlines are"),
+            if things.unnamed.len() == 1 { "It stays lines" } else { "They stay lines" },
+            if things.unnamed.len() == 1 { "it is" } else { "they are" },
+        ));
+    }
+    if things.sliding > 0 {
+        report.assumptions.push(format!(
+            "{} sliding doors, because there is no room before them to swing.",
+            many(things.sliding, "closet or shower was given", "closets and showers were given")
+        ));
+    }
+    let added = |id: &str| things.items.iter().filter(|i| i.added && i.id == id).count();
+    let over: Vec<String> = [(added("cabinet.wall"), "wall cabinet", "wall cabinets"), (added("hood"), "hood", "hoods")]
+        .into_iter()
+        .filter(|x| x.0 > 0)
+        .map(|(n, one, more)| many(n, one, more))
+        .collect();
+    if !over.is_empty() {
+        report.assumptions.push(format!(
+            "The plan does not draw what hangs over the worktops: {} added where there is no window.",
+            over.join(" and ") + if added("cabinet.wall") + added("hood") == 1 { " was" } else { " were" }
+        ));
+    }
     report.unsure.extend(things.unnamed.iter().map(|(y, likely)| {
         let size = y.size();
         let (half, wide, along) = if size.x >= size.y { (size.x / 2.0, size.y, Vec2::X) } else { (size.y / 2.0, size.x, Vec2::Y) };

@@ -77,7 +77,12 @@ impl Shape {
                         s.lines.extend(p.windows(2).filter_map(|w| Some((*w.first()?, *w.get(1)?))));
                     }
                 }
-                Mark::Loop(p) => s.rings.push(Ring::new(p.clone(), false)),
+                Mark::Loop(p) => {
+                    // (The circles of a PDF come as outlines of many short strokes.)
+                    let circle = poly::as_circle(p);
+                    s.circles.extend(circle);
+                    s.rings.push(Ring::new(p.clone(), circle.is_some() && p.len() > 10));
+                }
                 Mark::Text(p, t) => s.texts.push((*p, t.clone())),
             }
         }

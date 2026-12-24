@@ -40,6 +40,8 @@ pub(super) struct Item {
     pub src: Vec<u32>,
     pub sure: f64,
     pub doubt: String,
+    /// Made because it belongs there, although the plan does not draw it.
+    pub added: bool,
 }
 
 impl Item {
@@ -96,6 +98,8 @@ pub(super) struct Furnished {
     /// How many pieces were told by their outline, and the outlines that stay lines with what each
     /// may be.
     pub by_outline: usize,
+    /// How many closets and showers have sliding doors for want of room before them.
+    pub sliding: usize,
     pub unnamed: Vec<(Symbol, Option<&'static str>)>,
     /// Symbols for the other parts of the recognition: stairs, columns, north arrows, canopies.
     pub others: Vec<(&'static str, Symbol)>,
@@ -123,8 +127,10 @@ struct Known {
     id: Option<&'static str>,
     sure: f64,
     room: Option<usize>,
-    /// Told by its outline and by what stands beside it.
+    /// Told by its outline and by what stands beside it, or by somebody.
     given: Option<&'static str>,
+    /// Somebody said it.
+    said: bool,
 }
 
 /// Recognise the furniture of a plan.
@@ -151,9 +157,9 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     };
     let named = set.sheet.symbols.iter().enumerate().filter(|(i, y)| !set.used.contains(i) && (set.inside)(y.center())).map(|(_, y)| y.clone());
     out.by_outline = found.list.len();
-    let told = set.told.iter().filter(|(y, _)| (set.inside)(y.center())).map(|(y, id)| (y.clone(), Some(*id)));
-    let found_pieces = found.list.into_iter().map(|(y, id)| (y, Some(id)));
-    for (symbol, given) in named.chain(loose).map(|y| (y, None)).chain(found_pieces).chain(told) {
+    let told = set.told.iter().filter(|(y, _)| (set.inside)(y.center())).map(|(y, id)| (y.clone(), Some(*id), true));
+    let found_pieces = found.list.into_iter().map(|(y, id)| (y, Some(id), false));
+    for (symbol, given, said) in named.chain(loose).map(|y| (y, None, false)).chain(found_pieces).chain(told) {
         if !work.take(20 + symbol.marks.len() as u64) {
             break;
         }
@@ -162,7 +168,7 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
             continue;
         }
         let room = set.rooms.at(symbol.center());
-        list.push(Known { symbol, shape, id: None, sure: 1.0, room, given });
+        list.push(Known { symbol, shape, id: None, sure: 1.0, room, given, said });
     }
     identify(set.sheet, set.rooms, &mut list, &out.kinds);
     if infer(&list, set.rooms, &mut out.kinds) {
@@ -170,7 +176,9 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     }
     tables(&mut list);
     let targets = list.iter().filter(|k| matches!(k.id, Some("tv.unit" | "table.coffee" | "fireplace"))).map(|k| k.symbol.center()).collect();
-    let scene = Scene { rooms: set.rooms, targets };
+    let stands = |k: &&Known| k.id.is_some_and(|id| !matches!(id, "rug" | "@column" | "@stair") && !id.starts_with("lamp."));
+    let things = list.iter().filter(stands).map(|k| k.shape.b.corners().map(|p| k.symbol.place.apply(p))).take(5_000).collect();
+    let scene = Scene { rooms: set.rooms, targets, things };
     for k in &list {
         let y = &k.symbol;
         let Some(id) = k.id else {
@@ -208,7 +216,38 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     rugs(set, &mut out.items);
     sinks(&mut out.items);
     settle(&mut out.items);
+    out.sliding = swing(&mut out.items, &scene, work);
     out
+}
+
+/// Doors that have no room before them to swing slide: those of closets and of showers. How many.
+fn swing(items: &mut [Item], scene: &Scene, work: &mut Work) -> usize {
+    let boxes: Vec<[Vec2; 4]> = items.iter().map(Item::outline).collect();
+    let stands: Vec<bool> = items.iter().map(|i| i.id != "rug" && i.z < 2.0 && !i.id.starts_with("lamp.")).collect();
+    let mut n = 0;
+    for (k, i) in items.iter_mut().enumerate() {
+        let (w, d) = i.size();
+        // The part of the front that opens, from its left to its right end, and how wide a leaf is.
+        let (from, to, leaf) = match i.id {
+            "wardrobe" => (-w / 2.0, w / 2.0, w / (w / 0.55).round().max(1.0)),
+            "shower" => (-0.16 * w, w / 2.0, 0.66 * w),
+            _ => continue,
+        };
+        if i.extra.iter().any(|e| e.0 == "doors") || !work.take(boxes.len() as u64) {
+            continue;
+        }
+        let (x, edge) = (-i.front.perp(), i.at + i.front * d);
+        let way = [edge + x * from, edge + x * to, edge + x * to + i.front * leaf, edge + x * from + i.front * leaf];
+        let wall = [0.1, 0.5, 0.9].iter().any(|t| {
+            let p = edge + x * (from + (to - from) * t) + i.front * 0.02;
+            scene.sight(p, i.front).is_some_and(|v| v + 0.02 < leaf)
+        });
+        if wall || boxes.iter().zip(&stands).enumerate().any(|(j, (b, s))| j != k && *s && poly::meet(&way, b)) {
+            i.extra.push(("doors", 1.0));
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Name every symbol.
@@ -257,7 +296,7 @@ fn worktop(s: &Sheet, k: &Known, rooms: &Rooms, room: Option<RoomKind>) -> bool 
     if !(room == Some(RoomKind::Kitchen) || layer || symbols::burners(&k.shape) >= 3) || room.is_some_and(RoomKind::wet) || r.round {
         return false;
     }
-    let scene = Scene { rooms, targets: Vec::new() };
+    let scene = Scene { rooms, targets: Vec::new(), things: Vec::new() };
     if r.fill() < 0.85 {
         return arms(&r.pts, &k.symbol, &scene).len() > 1;
     }
@@ -413,6 +452,7 @@ fn item(id: &'static str, y: &Symbol, f: Facing, b: &Bounds2) -> Item {
         src: y.sources.clone(),
         sure,
         doubt: if sure < 0.65 { "its front could not be told for certain".into() } else { String::new() },
+        added: false,
     }
 }
 
@@ -470,6 +510,16 @@ fn make(id: &'static str, k: &Known, scene: &Scene, set: &Setting, room: Option<
     let f = orient::face(id, y, s, &b, scene);
     let mut i = item(id, y, f, &b);
     match id {
+        // Shut in at its back and at both ends it is built in, unless its own outline is round.
+        "bathtub" if !k.said && s.rings.first().is_some_and(|r| r.fill() > 0.93) => {
+            let (c, front) = (i.center(), i.front);
+            let (w, d) = i.size();
+            let end = |x: Vec2| scene.shut(c, x, d / 2.0, w / 2.0);
+            let long = |x: Vec2| scene.shut(c, x, w / 2.0, d / 2.0);
+            if end(front.perp()) && end(-front.perp()) && (long(-front) || long(front)) {
+                i.id = "bathtub.builtin";
+            }
+        }
         "sofa" | "sofa.corner" => corner(&mut i, y, s, f),
         "vanity" => i.extra.push(("basins", symbols::bowls(s, &s.b).len().clamp(1, 2) as f64)),
         "table.dining" | "table.meeting" => {
@@ -560,7 +610,8 @@ fn at_table(id: &'static str, y: &Symbol, s: &Shape, table: &Ring, seats: &[Boun
     let sure = Facing { front, sure: 1.0 };
     let kind = match id {
         _ if desk => "desk",
-        _ if outdoors => "set.outdoor",
+        // (The set has as many seats on one long side as on the other and none at its ends.)
+        _ if outdoors && paired(&b, seats) => "set.outdoor",
         _ if table.round => "table.round",
         _ => "table.dining",
     };
@@ -591,6 +642,18 @@ fn at_table(id: &'static str, y: &Symbol, s: &Shape, table: &Ring, seats: &[Boun
         all.push(i);
     }
     all
+}
+
+/// Whether seats stand in two like rows along the long sides of a table.
+fn paired(table: &Bounds2, seats: &[Bounds2]) -> bool {
+    let wide = table.width() > table.height();
+    let side = |q: &Bounds2| {
+        let v = q.center() - table.center();
+        let (along, across) = if wide { (v.x, v.y) } else { (v.y, v.x) };
+        (across.abs() - table.width().min(table.height()) / 2.0 > along.abs() - table.width().max(table.height()) / 2.0).then_some(across > 0.0)
+    };
+    let (one, all) = (seats.iter().filter(|q| side(q) == Some(true)).count(), seats.len());
+    all > 0 && 2 * one == all && seats.iter().all(|q| side(q).is_some()) && one as f64 * 0.62 <= table.width().max(table.height())
 }
 
 /// The things let into a worktop: sinks and cooktops, in symbol coordinates.
@@ -702,7 +765,9 @@ pub(super) fn mirrors(items: &mut [Item], walls: &[Wall]) {
 /// A kitchen worktop, with what is drawn in it, as cabinets and appliances. Works on a straight
 /// block; an outline that turns a corner is taken apart first.
 fn kitchen(y: &Symbol, s: &Shape, scene: &Scene, set: &Setting) -> Vec<Item> {
-    let Some(outer) = s.rings.first() else {
+    // (An outline that is only a part of it is an oven or a sink.)
+    let whole = |r: &&Ring| r.b.width() * r.b.height() > 0.6 * s.b.width() * s.b.height();
+    let Some(outer) = s.rings.first().filter(whole) else {
         let f = orient::face("cabinet.base", y, s, &s.b, scene);
         return run(y, s, &s.b, f, set);
     };
@@ -878,12 +943,13 @@ fn run(y: &Symbol, s: &Shape, b: &Bounds2, f: Facing, set: &Setting) -> Vec<Item
                 hood.id = "hood";
                 (hood.w, hood.d, hood.z) = (0.0, 0.0, mounting("hood"));
                 hood.at = y.place.apply(back(c, 0.0));
+                hood.added = true;
                 out.push(hood);
             }
         }
         for (p, q) in free {
             let mut c = item("cabinet.wall", y, f, &Bounds2::new(back(p, 0.0), back(q, 0.35)));
-            c.sure = f.sure;
+            (c.sure, c.added) = (f.sure, true);
             out.push(c);
         }
         out.extend(things);
@@ -928,7 +994,21 @@ fn rugs(set: &Setting, out: &mut Vec<Item>) {
 }
 
 pub(super) fn plain(id: &'static str, at: Vec2, front: Vec2, src: u32) -> Item {
-    Item { id, at, front, w: 0.0, d: 0.0, h: 0.0, z: 0.0, extra: Vec::new(), name: String::new(), src: vec![src], sure: 1.0, doubt: String::new() }
+    Item {
+        id,
+        at,
+        front,
+        w: 0.0,
+        d: 0.0,
+        h: 0.0,
+        z: 0.0,
+        extra: Vec::new(),
+        name: String::new(),
+        src: vec![src],
+        sure: 1.0,
+        doubt: String::new(),
+        added: false,
+    }
 }
 
 /// A sink drawn in a worktop is part of its cabinets, which leave room for the bowls. Cabinets

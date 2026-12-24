@@ -13,7 +13,7 @@ pub(super) fn make(id: &str, a: &Args, k: &mut Kit) {
         "bidet" => bidet(k, w, d, h),
         "vanity" => vanity(k, w, d, h, a.count("basins").max(1), a.get("mirror_h")),
         "basin" => wall_basin(k, w, d, h),
-        "shower" => shower(k, w, d, h),
+        "shower" => shower(k, w, d, h, a.count("doors") == 1),
         "bathtub" => bathtub(k, w, d, h),
         "bathtub.builtin" => builtin_bathtub(k, w, d, h),
         "urinal" => urinal(k, w, d, h),
@@ -252,8 +252,9 @@ fn wall_basin(k: &mut Kit, w: f64, d: f64, h: f64) {
     tap(k, 0.0, d * 0.11, h - 0.001, 0.17, d * 0.3, "chrome");
 }
 
-/// Tray, glass on the front and on the +X side, rain shower on the back wall.
-fn shower(k: &mut Kit, w: f64, d: f64, h: f64) {
+/// Tray, glass on the front and on the +X side, rain shower on the back wall. Its door turns or,
+/// with `slides`, runs behind the fixed glass.
+fn shower(k: &mut Kit, w: f64, d: f64, h: f64, slides: bool) {
     let hw = w * 0.5;
     let base = 0.045f64.min(h * 0.04);
     k.mat("tray", "ceramic");
@@ -276,22 +277,33 @@ fn shower(k: &mut Kit, w: f64, d: f64, h: f64) {
     // Glass 8 mm thick; the door on the front opens beside a fixed part.
     let (g, gx, gy) = (0.008, hw - 0.022f64.min(w * 0.05), d - 0.022f64.min(d * 0.05));
     let z = [base, h - 0.02];
-    let post = -hw + w * 0.34;
+    let post = if slides { 0.0 } else { -hw + w * 0.34 };
     k.mat("glass", "glass");
     k.block(mid(gx, g), [0.012, gy - g * 0.7], z, 0.0);
     k.block([-hw + 0.012, post - 0.003], mid(gy, g), z, 0.0);
     let hold = k.mover("door", MoverKind::Leaf, Tie::Free);
-    let leaf = [post + 0.003, gx - g * 0.7];
-    door(k, hold.n, leaf, mid(gy, g), true, |k| {
+    let leaf = [post + if slides { -0.03f64.min(w * 0.03) } else { 0.003 }, gx - g * 0.7];
+    let behind = gy - 0.016f64.min(d * 0.04);
+    let pane = |k: &mut Kit| {
         k.mat("glass", "glass");
-        k.block(leaf, mid(gy, g), [z[0] + 0.012, z[1]], 0.0);
+        k.block(leaf, mid(if slides { behind } else { gy }, g), [z[0] + 0.012, z[1]], 0.0);
         k.mat("handles", "metal.black");
         let hx = gx - 0.09f64.min(w * 0.12);
+        if slides {
+            // On the inside of the glass: it passes behind the fixed pane.
+            return k.block(mid(hx, 0.02f64.min(w * 0.03)), mid(behind - g * 1.4, g * 1.6), [h * 0.4, h * 0.56], 0.002);
+        }
         let grip = [v(hx, d - 0.006, h * 0.44), v(hx, d - 0.006, h * 0.56)];
         k.tube(&grip, 0.006, 8);
         k.tube(&[v(hx, gy, h * 0.45), v(hx, d - 0.006, h * 0.45)], 0.005, 8);
         k.tube(&[v(hx, gy, h * 0.55), v(hx, d - 0.006, h * 0.55)], 0.005, 8);
-    });
+    };
+    if slides {
+        let by = -(hw + leaf[0] - 0.02f64.min(w * 0.03));
+        k.hang(vec![Step::new(hold.n, Way::Slide { by: v(by, 0.0, 0.0) })], pane);
+    } else {
+        door(k, hold.n, leaf, mid(gy, g), true, pane);
+    }
     k.mat("metal", "metal.black");
     let p = 0.012f64.min(w * 0.02);
     for (x, y) in [(gx, p), (-hw + p, gy), (gx, gy)] {

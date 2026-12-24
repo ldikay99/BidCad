@@ -175,7 +175,8 @@ toilet, curtains and blinds open, and lamps and screens are switched on and off:
   order of `model3d.parts`. Curtains and blinds are drawn aside with 1.
 - `lit` is whether its lamp or its screen is on: 1 or 0, or how bright. Lamps are on and screens are
   off when nobody says otherwise.
-- `"params": {"doors": "sliding"}` gives a `wardrobe` `hinged`, `sliding` or `folding` doors.
+- `"params": {"doors": "sliding"}` gives a `wardrobe` `hinged`, `sliding` or `folding` doors, and a
+  `shower` a `hinged` or a `sliding` one.
 
 ```json
 { "furniture": [
@@ -430,6 +431,10 @@ a leaf is a door, lines through the thickness of a wall are a window; furniture 
 an outline, its size, what stands beside it and the room. Of several views on a sheet the ones with rooms
 are plans, whatever their title. What is not certain stays lines and is told in `unsure`:
 `{what: "wall" | "thing", likely, line, length, thickness, handles, reason}`, lengths in metres.
+
+`assumptions` says what is made although the plan does not draw it, or not so: the lamps, the cabinets on
+the wall over a worktop, the sliding doors of a closet or a shower that has no room before it for doors
+that swing, and how many outlines stay lines.
 
 Once there is a building, the flat filled areas of its plan are ink and are not shown in 3D: those within
 the plan, and of a PDF sheet its title and legend too. Areas drawn elsewhere, or with an elevation or a

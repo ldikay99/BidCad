@@ -110,6 +110,32 @@ pub(super) fn as_rect(poly: &[Vec2], tol: f64) -> Option<(Vec2, Vec2, Vec2)> {
     Some((a.mid(*cc), Vec2::new(lu / 2.0, lv / 2.0), u / lu))
 }
 
+/// Middle and radius of a circle that is drawn with short straight strokes.
+pub(super) fn as_circle(poly: &[Vec2]) -> Option<(Vec2, f64)> {
+    if poly.len() < 8 {
+        return None;
+    }
+    let n = poly.len() as f64;
+    let c = poly.iter().fold(Vec2::ZERO, |s, p| s + *p) * (1.0 / n);
+    let r = poly.iter().map(|p| p.dist(c)).sum::<f64>() / n;
+    let round = r > 1e-3 && poly.iter().all(|p| (p.dist(c) - r).abs() < 0.04 * r) && edges(poly).all(|(a, b)| a.dist(b) < 0.85 * r);
+    round.then_some((c, r))
+}
+
+/// Whether two boxes, turned any way, have more than a touch in common.
+pub(super) fn meet(a: &[Vec2; 4], b: &[Vec2; 4]) -> bool {
+    let apart = |d: Vec2| {
+        let on = |q: &[Vec2; 4]| q.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |s, v| (s.0.min(v), s.1.max(v)));
+        let (p, q) = (on(a), on(b));
+        // (Not a number: nothing is known of it.)
+        !(p.1 - q.0 > 0.01 && q.1 - p.0 > 0.01)
+    };
+    ![a, b].into_iter().any(|q| {
+        let [p, x, _, y] = q;
+        apart((*x - *p).normalized()) || apart((*y - *p).normalized())
+    })
+}
+
 /// Area of a polygon, positive.
 pub(super) fn area(poly: &[Vec2]) -> f64 {
     shoelace(poly).abs()

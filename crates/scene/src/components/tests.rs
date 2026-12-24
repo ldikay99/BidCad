@@ -275,6 +275,33 @@ fn components_keep_the_conventions_of_plans() {
     assert!(part(&island, "doors")[1][0] > 0.9 && part(&island, "handles")[1][0] > 0.9);
 }
 
+/// The door of a shower turns out into the room, or slides within the shower's own size.
+#[test]
+fn a_shower_door_turns_or_slides() {
+    for (w, d) in [(0.8, 0.8), (1.0, 0.97), (1.5, 0.85)] {
+        // Parts are given where they are when it is closed: moved here as far as they go.
+        let at = |doors: f64, share: f64, name: &str| {
+            let b = make("shower", &[("w", w), ("d", d), ("doors", doors), ("open", share)]);
+            let points = b.parts.iter().filter(|p| p.name.starts_with(name)).flat_map(|p| {
+                let by = p.piece.map(|i| &b.pieces[i]).map(|piece| {
+                    let to = crate::moving::chain(&piece.steps, &vec![share; b.movers.len()]);
+                    piece.place.mul(&to).mul(&crate::build::mat::inverse(&piece.place).unwrap())
+                });
+                p.mesh.points.iter().map(move |q| by.as_ref().map_or(*q, |m| m.apply(*q))).collect::<Vec<_>>()
+            });
+            span(points)
+        };
+        let (shut, open) = (at(1.0, 0.0, ""), at(1.0, 1.0, ""));
+        for a in 0..2 {
+            assert!((shut[a][0] - open[a][0]).abs() < 0.02 && (shut[a][1] - open[a][1]).abs() < 0.02, "{shut:?} {open:?}");
+        }
+        assert!(at(0.0, 1.0, "")[1][1] > d + 0.3, "{:?}", at(0.0, 1.0, ""));
+        // Shut, its handle is at the free edge; open, nothing of it is left on the way in.
+        let (shut, open) = (at(1.0, 0.0, "handles")[0], at(1.0, 1.0, "handles")[0]);
+        assert!(shut[0] > 0.2 * w && open[1] < 0.02, "{shut:?} {open:?}");
+    }
+}
+
 /// Parts that belong at the back or at the front, and those that belong at the top.
 #[test]
 fn components_face_forward() {

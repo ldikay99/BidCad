@@ -5,7 +5,7 @@
 //! the free space in front of it and by where its insertion point is. The best side wins; how
 //! far it is ahead is the confidence.
 
-use bidcad_geom::{Bounds2, Vec2};
+use bidcad_geom::{Bounds2, Vec2, point_in_polygon};
 
 use super::{flatten::Symbol, graph::Rooms, poly, symbols::Shape};
 use crate::components;
@@ -214,6 +214,8 @@ pub(super) struct Scene<'a> {
     pub rooms: &'a Rooms,
     /// Middles of televisions, coffee tables and fireplaces: seats turn to them.
     pub targets: Vec<Vec2>,
+    /// The boxes of the things that stand on the floor.
+    pub things: Vec<[Vec2; 4]>,
 }
 
 impl Scene<'_> {
@@ -223,6 +225,21 @@ impl Scene<'_> {
             Some(f) => std::iter::once(&f.clear).chain(&f.holes).filter_map(|r| poly::ray(r, p, d)).min_by(f64::total_cmp),
             None => self.rooms.outlines.iter().filter_map(|r| poly::ray(r, p, d)).min_by(f64::total_cmp),
         }
+    }
+    /// How much of the way into a box is taken, 0 to 1: the half metre before the middle of its side.
+    fn taken(&self, c: Vec2, out: Vec2, half_w: f64, half_d: f64) -> f64 {
+        let mut n = 0;
+        for i in 0..5 {
+            for j in 0..3 {
+                let p = c + out.perp() * (half_w * 0.4 * f64::from(i - 2)) + out * (half_d + 0.1 + 0.2 * f64::from(j));
+                n += i32::from(self.things.iter().any(|q| point_in_polygon(q, p)));
+            }
+        }
+        f64::from(n) / 15.0
+    }
+    /// Whether the side of a box is shut: a wall or a thing stands at it.
+    pub fn shut(&self, c: Vec2, out: Vec2, half_w: f64, half_d: f64) -> bool {
+        self.gap(c, out, half_w, half_d) < 0.1 || self.things.iter().any(|q| point_in_polygon(q, c + out * (half_d + 0.06)))
     }
     /// Gap between a box side and the wall it faces: `None` when the wall is far or not parallel.
     fn gap(&self, c: Vec2, out: Vec2, half_w: f64, half_d: f64) -> f64 {
@@ -273,6 +290,10 @@ pub(super) fn face(id: &str, y: &Symbol, s: &Shape, b: &Bounds2, scene: &Scene) 
             v -= 0.5 * (0.5 + ww).min(1.2);
         }
         v += 0.1 * ahead.clamp(0.0, SIGHT) / SIGHT;
+        // One steps into a shower: its way in is the side where nothing stands.
+        if id == "shower" {
+            v -= scene.taken(mid, front, w / 2.0, d / 2.0);
+        }
         // Libraries put the insertion point in the middle of the back.
         if !y.name.is_empty() && back.dist(Vec2::ZERO) < 0.03 + 0.02 * w {
             v += 0.3;
@@ -308,7 +329,6 @@ pub(super) fn faceless(id: &str) -> bool {
             | "bin"
             | "pergola"
             | "carport"
-            | "shower"
             | "bathtub"
             | "bathtub.builtin"
             | "furnace"

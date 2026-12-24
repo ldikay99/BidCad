@@ -21,7 +21,7 @@ use super::{
     LayerRole, RoomKind, Work,
     bands::connected,
     flatten::{Mark, Sheet, Symbol, Tag},
-    symbols,
+    poly, symbols,
 };
 
 /// Most outlines and most pieces that are looked at.
@@ -734,7 +734,7 @@ fn outlines(marks: &[(Mark, Bounds2, Tag)], work: &mut Work) -> Vec<Outline> {
             break;
         }
         match m {
-            Mark::Loop(p) => all.extend(Outline::new(p.clone(), false)),
+            Mark::Loop(p) => all.extend(Outline::new(p.clone(), p.len() > 10 && poly::as_circle(p).is_some())),
             Mark::Circle(c, r) if *r > 0.012 => {
                 let p = (0..24).map(|i| Vec2::polar(*c, *r, f64::from(i) * TAU / 24.0)).collect();
                 all.extend(Outline::new(p, true).map(|o| Outline { c: *c, l: 2.0 * r, w: 2.0 * r, ..o }));
