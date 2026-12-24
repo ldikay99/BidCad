@@ -52,11 +52,16 @@ pub(super) struct Hints {
     pub symbols: BTreeSet<usize>,
 }
 
-struct Swing {
-    hinge: Vec2,
-    jamb: Vec2,
-    open: Vec2,
+/// A door's swing.
+pub(super) struct Swing {
+    pub hinge: Vec2,
+    pub jamb: Vec2,
+    /// Where the leaf ends when the door stands open.
+    pub open: Vec2,
     leaf: bool,
+    /// Both ends of the arc have a line from the hinge: one is the leaf, the other closes the
+    /// opening, and only the wall tells which.
+    pub either: bool,
     src: Vec<u32>,
 }
 
@@ -79,8 +84,10 @@ fn swings(arcs: &[ArcOf], lines: &[Leaf]) -> Vec<Swing> {
             continue;
         }
         let ends = [Vec2::polar(*c, *r, *start), Vec2::polar(*c, *r, start + sweep)];
-        // (distance off, end, line)
-        let mut best: Option<(f64, usize, u32)> = None;
+        // The best line from the hinge to each end of the arc: how far off, and which.
+        let mut best: [Option<(f64, u32)>; 2] = [None; 2];
+        // How far beside each end there are lines, to tell a leaf drawn as a box from a threshold.
+        let mut beside: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
         let (cx, cy) = cell(*c);
         for k in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cy + j))) {
             for (a, b, s) in near.get(&k).into_iter().flatten().take(200).filter_map(|i| lines.get(*i)) {
@@ -89,20 +96,65 @@ fn swings(arcs: &[ArcOf], lines: &[Leaf]) -> Vec<Swing> {
                     if at_hinge > 0.1 * r + 0.03 {
                         continue;
                     }
-                    for (e, end) in ends.iter().enumerate() {
+                    for ((end, best), beside) in ends.iter().zip(&mut best).zip(&mut beside) {
                         let off = q.dist(*end) + at_hinge;
-                        if q.dist(*end) < 0.1 * r + 0.03 && best.is_none_or(|x| off < x.0 - 1e-9) {
-                            best = Some((off, e, *s));
+                        if q.dist(*end) >= 0.1 * r + 0.03 {
+                            continue;
+                        }
+                        if best.is_none_or(|x| off < x.0 - 1e-9) {
+                            *best = Some((off, *s));
+                        }
+                        let side = (*end - *c).normalized().cross(p.mid(*q) - *c);
+                        if at_hinge.max(q.dist(*end)) < 0.065 && !beside.iter().any(|x| (x - side).abs() < 0.004) {
+                            beside.push(side);
                         }
                     }
                 }
             }
         }
-        let e = best.map_or(1, |b| b.1);
+        // Lines to both ends: a leaf has two sides and a threshold one; else only the wall tells.
+        let [first, second] = &beside;
+        let either = best.iter().all(Option::is_some) && first.len() == second.len();
+        let e = match best {
+            [Some(_), None] => 0,
+            [Some(a), Some(b)] if either => usize::from(b.0 < a.0 - 1e-9),
+            [Some(_), Some(_)] => usize::from(second.len() > first.len()),
+            _ => 1,
+        };
+        let best = best.get(e).copied().flatten();
         let (Some(open), Some(jamb)) = (ends.get(e), ends.get(1 - e)) else { continue };
         let mut from = vec![*src];
-        from.extend(best.map(|b| b.2));
-        out.push(Swing { hinge: *c, jamb: *jamb, open: *open, leaf: best.is_some(), src: from });
+        from.extend(best.map(|b| b.1));
+        out.push(Swing { hinge: *c, jamb: *jamb, open: *open, leaf: best.is_some(), either, src: from });
+    }
+    out
+}
+
+/// The swings with a leaf among the loose lines and arcs of some layers.
+/// The ends of the doors and windows that are blocks: a wall ends there, whatever its layer.
+pub(super) fn drawn_blocks(s: &Sheet, work: &mut Work) -> Vec<(Vec2, Vec2)> {
+    let mut out = Vec::new();
+    for y in &s.symbols {
+        if out.len() >= 4_000 || !work.take(1 + y.marks.len() as u64) {
+            break;
+        }
+        out.extend(symbol(s, y).into_iter().flatten().flat_map(|h| h.spots).map(|p| (p.a, p.b)));
+    }
+    out
+}
+
+pub(super) fn drawn_swings(s: &Sheet, pick: &dyn Fn(Tag) -> bool, work: &mut Work) -> Vec<Swing> {
+    let arcs: Vec<ArcOf> = s.arcs.iter().filter(|a| pick(a.tag)).map(|a| (a.c, a.r, a.start, a.sweep, a.tag.src)).collect();
+    let lines: Vec<Leaf> = s.lines.iter().filter(|l| pick(l.tag)).map(|l| (l.a, l.b, l.tag.src)).collect();
+    if !work.take((arcs.len() + lines.len()) as u64) {
+        return Vec::new();
+    }
+    let mut out: Vec<Swing> = Vec::new();
+    for w in swings(&arcs, &lines).into_iter().filter(|w| w.leaf).take(2_000) {
+        if w.either {
+            out.push(Swing { jamb: w.open, open: w.jamb, src: w.src.clone(), ..w });
+        }
+        out.push(w);
     }
     out
 }
@@ -116,7 +168,7 @@ fn swing_hint(s: &Swing, firm: bool) -> Hint {
         Spot { a: s.hinge, b: jamb, hinge: Some(s.hinge), swing: Some(across.normalized()) }
     };
     let mut spots = vec![spot(s.jamb, s.open)];
-    if !s.leaf {
+    if !s.leaf || s.either {
         spots.push(spot(s.open, s.jamb));
     }
     Hint { kind: OpeningKind::Door, spots, firm, sill: None, head: None, mark: String::new(), src: s.src.clone(), doubt: None }
@@ -307,6 +359,8 @@ fn strips(s: &Sheet, r: &Run, work: &mut Work, out: &mut Vec<Hint>) {
             }
         }
     }
+    // Without layers to go by, gap by gap: what is drawn within one, whatever else runs through.
+    glazed(r, &found, &caps, half, work, out);
     let mut group = |keep: &dyn Fn(&(f64, f64, f64, LayerRole, u32)) -> bool, test: &dyn Fn(f64, f64, &[f64]) -> Option<(OpeningKind, bool)>| {
         let mut list: Vec<(f64, f64, f64, LayerRole, u32)> = found.iter().copied().filter(|f| keep(f)).collect();
         list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -338,15 +392,98 @@ fn strips(s: &Sheet, r: &Run, work: &mut Work, out: &mut Vec<Hint>) {
     // Lines on a door layer: panels inside the wall slide, lines along its faces mark a passage.
     group(&|f| f.3 == LayerRole::Door && f.2.abs() < half - 0.006, &|_, _, _| Some((OpeningKind::SlidingDoor, true)));
     group(&|f| f.3 == LayerRole::Door && strict(f), &|a, b, _| in_gap(a, b).then_some((OpeningKind::Hole, false)));
-    // Without layers to go by: lines that fill a gap, or lines inside a wall between two jambs.
+    // Lines that fill a gap, or lines inside a wall between two jambs.
     let capped = |a: f64, b: f64| caps.iter().any(|c| (c - a).abs() < 0.03) && caps.iter().any(|c| (c - b).abs() < 0.03);
+    // What runs on over more jambs is the faces of the wall together with its windows.
+    let on = |a: f64, b: f64| caps.iter().any(|c| *c > a + 0.05 && *c < b - 0.05);
     group(&|f| f.3 == LayerRole::Unknown && strict(f), &|a, b, o| {
         let inner = o.iter().any(|x| x.abs() < half - 0.006);
-        (in_gap(a, b) || capped(a, b)).then_some(if inner { (OpeningKind::Window, true) } else { (OpeningKind::Hole, false) })
+        (in_gap(a, b) || capped(a, b) && !on(a, b)).then_some(if inner { (OpeningKind::Window, true) } else { (OpeningKind::Hole, false) })
     });
     group(&|f| f.3 == LayerRole::Wall && f.2.abs() < half - 0.012, &|a, b, _| {
         (b - a <= 6.0 && (capped(a, b) || in_gap(a, b))).then_some((OpeningKind::Window, true))
     });
+}
+
+/// Windows drawn as loose lines on no telling layer: lines inside the wall that fill a gap in it,
+/// or fill what lies between two lines across it. A line that runs on past the gap (an axis, a
+/// floor board, a dimension) is none of them.
+fn glazed(r: &Run, found: &[(f64, f64, f64, LayerRole, u32)], caps: &[f64], half: f64, work: &mut Work, out: &mut Vec<Hint>) {
+    /// Least share of an opening that its glass and frames fill.
+    const FULL: f64 = 0.75;
+    let inner: Vec<&(f64, f64, f64, LayerRole, u32)> =
+        found.iter().filter(|f| f.3 == LayerRole::Unknown && f.2.abs() < half - 0.006).take(4_000).collect();
+    if inner.is_empty() {
+        return;
+    }
+    // How much of `a`-`b` the lines that lie in it fill, and which they are.
+    let filled = |a: f64, b: f64, over: f64| -> (f64, Vec<u32>) {
+        let mut spans: Vec<(f64, f64, u32)> = inner.iter().filter(|f| f.0 > a - over && f.1 < b + over).map(|f| (f.0, f.1, f.4)).collect();
+        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let (mut at, mut sum) = (a, 0.0);
+        for (x, y, _) in &spans {
+            let (x, y) = (x.max(at), y.min(b));
+            if y > x {
+                sum += y - x;
+                at = y;
+            }
+        }
+        let mut src: Vec<u32> = spans.into_iter().map(|s| s.2).collect();
+        src.sort_unstable();
+        src.dedup();
+        (sum / (b - a).max(1e-9), src)
+    };
+    let mut window = |a: f64, b: f64, src: Vec<u32>| {
+        if WINDOW.contains(&(b - a)) {
+            let spot = Spot { a: r.c.at(a), b: r.c.at(b), hinge: None, swing: None };
+            out.push(Hint {
+                kind: OpeningKind::Window,
+                spots: vec![spot],
+                firm: true,
+                sill: None,
+                head: None,
+                mark: String::new(),
+                src,
+                doubt: None,
+            });
+        }
+    };
+    for (a, b) in r.gaps() {
+        if !work.take(1 + inner.len() as u64) {
+            return;
+        }
+        let (full, src) = filled(a, b, 0.08);
+        if full >= FULL {
+            window(a, b, src);
+        }
+    }
+    // Between two lines across a wall that is drawn through; panes beside each other are one
+    // window.
+    let mut at: Vec<f64> = caps.to_vec();
+    at.sort_by(f64::total_cmp);
+    at.dedup_by(|b, a| *b - *a < 0.02);
+    let solid = |a: f64, b: f64| r.pieces.iter().any(|p| a > p.s0 - 0.03 && b < p.s1 + 0.03);
+    let mut open: Option<(f64, f64, Vec<u32>)> = None;
+    for (a, b) in at.iter().copied().zip(at.iter().copied().skip(1)) {
+        if !work.take(1 + inner.len() as u64) {
+            return;
+        }
+        let (full, src) = if solid(a, b) { filled(a, b, 0.03) } else { (0.0, Vec::new()) };
+        if full >= FULL {
+            match &mut open {
+                Some(o) => {
+                    o.1 = b;
+                    o.2.extend(src);
+                }
+                None => open = Some((a, b, src)),
+            }
+        } else if let Some((a, b, src)) = open.take() {
+            window(a, b, src);
+        }
+    }
+    if let Some((a, b, src)) = open {
+        window(a, b, src);
+    }
 }
 
 /// Marks written on the plan with their sizes from the schedules.

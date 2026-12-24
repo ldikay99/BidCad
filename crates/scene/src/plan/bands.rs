@@ -71,6 +71,8 @@ pub(super) struct Found {
     pub single: Option<f64>,
     /// Sum of the face lengths looked at.
     pub total: f64,
+    /// What may be a wall too, found where no layer says it.
+    pub maybe: Vec<super::shapes::Maybe>,
 }
 
 /// What to look for.
@@ -83,7 +85,7 @@ pub(super) struct Search<'a> {
 
 /// Call `f` once for every two nearly parallel segments that can be within `reach` of each other
 /// sideways and touch or overlap along their direction.
-fn near_parallel(items: &[(Vec2, Vec2)], reach: f64, work: &mut Work, f: &mut dyn FnMut(usize, usize)) {
+pub(super) fn near_parallel(items: &[(Vec2, Vec2)], reach: f64, work: &mut Work, f: &mut dyn FnMut(usize, usize)) {
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); BUCKETS as usize];
     let mut longest = 0.0f64;
     for (i, (a, b)) in items.iter().enumerate() {
@@ -288,7 +290,7 @@ impl Inside {
 }
 
 /// Parts of `a..b` outside the used intervals.
-fn free(a: f64, b: f64, used: &[(f64, f64)]) -> Vec<(f64, f64)> {
+pub(super) fn free(a: f64, b: f64, used: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut u: Vec<(f64, f64)> = used.iter().copied().filter(|(x, y)| *y > a && *x < b).collect();
     u.sort_by(|x, y| x.0.total_cmp(&y.0));
     let mut out = Vec::new();
@@ -477,7 +479,7 @@ pub(super) fn search(s: &Sheet, q: &Search, work: &mut Work) -> Found {
         }
         single = Some(t);
     }
-    Found { bands, faces, single, total }
+    Found { bands, faces, single, total, maybe: Vec::new() }
 }
 
 /// Drop pieces that lie inside a thicker wall: the glass lines of a window pair up too.
@@ -509,7 +511,7 @@ fn within(bands: &mut Vec<Band>, work: &mut Work) {
 }
 
 /// Pairs of arcs around one centre.
-fn arc_bands(arcs: &[ArcP], [tmin, tmax]: [f64; 2], work: &mut Work) -> Vec<Band> {
+pub(super) fn arc_bands(arcs: &[ArcP], [tmin, tmax]: [f64; 2], work: &mut Work) -> Vec<Band> {
     let mut a: Vec<ArcP> = arcs.iter().filter(|a| a.r > 0.15 && a.sweep * a.r > 0.05).take(5000).copied().collect();
     a.sort_by(|x, y| (y.sweep * y.r).total_cmp(&(x.sweep * x.r)));
     let mut out = Vec::new();

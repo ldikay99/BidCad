@@ -7,18 +7,18 @@ use bidcad_geom::{Bounds2, PolyVertex, Vec2, Vec3, point_in_polygon};
 
 use super::{
     Crowded, Footprint, FoundPlan, FoundRoom, LayerRole, LeftOut, MAX_OBJECTS, PlanChoice, PlanObject, PlanOptions, PlanReport, PlanResult,
-    RoofChoice, RoomKind, Shaft, Work,
+    RoofChoice, RoomKind, Shaft, Unsure, Work,
     bands::{self, Band, Face, Search, connected},
     carrier::Carrier,
     emit::{self, Made, Place, Upright},
-    flatten::{self, Sheet, Tag},
+    flatten::{self, LayerP, Sheet, Tag},
     furnish::{self, Item, Setting},
     graph::{self, Rooms},
     lights,
     openings::{self, Around, LINTEL, Schedule},
     poly,
     rims::{self, Rim},
-    services, site, steps,
+    services, shapes, site, steps,
     steps::{Holes, Stack},
     storeys::{self, Building},
     symbols, views,
@@ -90,6 +90,17 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions) -> PlanResult {
     let mut sheet = flatten::read(d, o, &mut work);
     let mut report = PlanReport { metres_per_unit: sheet.mpu, warnings: std::mem::take(&mut sheet.notes), ..PlanReport::default() };
     let found = wall_pieces(&mut sheet, o, &mut work, &mut report);
+    report.unsure = found
+        .maybe
+        .iter()
+        .map(|m| Unsure {
+            what: "wall".into(),
+            line: [sheet.out(m.a), sheet.out(m.b)],
+            thickness: sheet.length(m.t),
+            handles: sheet.handles(&m.src),
+            reason: m.why.into(),
+        })
+        .collect();
     let mut runs = walls::runs(found.bands, &mut work);
     let hints = openings::hints(&sheet, &runs, &mut work);
     let (mut opens, lost) = walls::place(&runs, &hints.list, &mut work);
@@ -409,37 +420,42 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
         report.assumptions.push(format!("Walls are drawn as single lines; their thickness was taken as {}.", said.join(", ")));
         return all;
     }
-    // No layer is called a wall: look for one that is drawn like walls.
-    let unknown: Vec<u32> =
-        (0..s.layers.len() as u32).filter(|i| s.role(Tag { layer: *i, src: 0 }) == LayerRole::Unknown && used(*i)).take(60).collect();
-    let mut best: Vec<(f64, u32)> = Vec::new();
-    for i in &unknown {
-        let pick = |t: Tag| t.layer == *i;
-        let f = bands::search(s, &Search { pick: &pick, range: o.wall_thickness, single: None }, work);
-        let kept = strict(f.bands);
-        let l: f64 = kept.iter().map(Band::len).sum();
-        if l > 6.0 {
-            best.push((l * (l * 2.0 / f.total.max(1.0)).min(1.0), *i));
+    // No layer is called a wall: look for what is drawn like walls.
+    let named = |s: &Sheet, bands: &[Band]| -> String {
+        let on: BTreeMap<u32, &str> = s.lines.iter().map(|l| l.tag).chain(s.wides.iter().map(|w| w.tag)).map(|t| (t.src, s.layer_name(t))).collect();
+        let mut by: BTreeMap<&str, f64> = BTreeMap::new();
+        for b in bands {
+            let mut on: Vec<&str> = b.src.iter().filter_map(|x| on.get(x).copied()).collect();
+            on.sort_unstable();
+            on.dedup();
+            for l in on {
+                *by.entry(l).or_default() += b.len();
+            }
         }
-    }
-    best.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let top = best.first().map_or(0.0, |b| b.0);
-    let chosen: Vec<u32> = best.iter().filter(|b| b.0 > 0.3 * top).map(|b| b.1).collect();
-    let names = |l: &[u32]| l.iter().map(|i| s.layer_name(Tag { layer: *i, src: 0 }).to_string()).collect::<Vec<_>>().join(", ");
-    if !chosen.is_empty() {
-        let pick = |t: Tag| chosen.contains(&t.layer);
-        let mut f = bands::search(s, &Search { pick: &pick, range: o.wall_thickness, single: None }, work);
-        f.bands = strict(f.bands);
-        f.faces.clear();
+        let most = by.values().copied().fold(0.0, f64::max);
+        let mut list: Vec<(&str, f64)> = by.into_iter().filter(|x| x.1 > 0.2 * most).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        list.into_iter().take(5).map(|x| x.0).collect::<Vec<_>>().join(", ")
+    };
+    if let Some(f) = shapes::walls(s, o.wall_thickness, work) {
         report.assumptions.push(format!(
             "No layer is named after walls, so the walls were found by their shape on layer {}. A layer rule makes this certain.",
-            names(&chosen)
+            named(s, &f.bands)
         ));
-        return f;
+        // An axis through a window is not its glass.
+        let layer = s.layers.len() as u32;
+        s.layers.push(LayerP { name: "axes".into(), role: LayerRole::Annotation });
+        for l in s.lines.iter_mut().filter(|l| f.axes.contains(&l.tag.src) && l.of_loop.is_none()) {
+            l.tag.layer = layer;
+        }
+        return bands::Found { bands: f.bands, maybe: f.maybe, ..bands::Found::default() };
     }
+    let unknown: Vec<u32> =
+        (0..s.layers.len() as u32).filter(|i| s.role(Tag { layer: *i, src: 0 }) == LayerRole::Unknown && used(*i)).take(60).collect();
     // Single lines on a layer of their own.
     if let [one] = unknown.as_slice()
         && s.lines.iter().filter(|l| l.tag.layer == *one).count() < 2_000
+        && !shapes::patterned(s, *one, work)
     {
         let one = *one;
         let pick = |t: Tag| t.layer == one;
@@ -448,7 +464,7 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
             f.bands = strict(f.bands);
             report.assumptions.push(format!(
                 "Walls were taken from the single lines on layer {}, {} m thick.",
-                names(&[one]),
+                s.layer_name(Tag { layer: one, src: 0 }),
                 o.centre_line_thickness
             ));
             return f;
@@ -753,7 +769,7 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, areas: &[Bounds2], work: &mut
         }
     }
     // Titles.
-    for t in &s.texts {
+    for t in s.texts.iter().filter(|t| !words::beside_the_drawings(s.layer_name(t.tag)) && words::title_line(&t.value).is_some()) {
         let (storey, other) = (words::storey(&t.value), words::other_view(&t.value));
         let several = words::several(&t.value);
         let typical = several.span.is_some() || several.typical && words::names_a_storey(&t.value);
@@ -775,6 +791,18 @@ fn plans(s: &Sheet, walls: &[Wall], rooms: &Rooms, areas: &[Bounds2], work: &mut
             p.storey = storey;
             p.several = if typical { several } else { words::Several::default() };
             p.other = other && storey.is_none() && !typical;
+        }
+    }
+    // A title that names no storey still names the plan: "FURNISHED PLAN".
+    for p in out.iter_mut().filter(|p| p.title.is_empty() && p.area > 0.0) {
+        let near = s
+            .texts
+            .iter()
+            .filter(|t| !words::beside_the_drawings(s.layer_name(t.tag)) && outside_by(&p.bounds, t.p) < 4.0 && !rooms.indoors(t.p))
+            .filter_map(|t| Some((t, words::title_line(&t.value).filter(|l| words::plan_title(l))?)))
+            .max_by(|a, b| a.0.h.total_cmp(&b.0.h).then(outside_by(&p.bounds, b.0.p).total_cmp(&outside_by(&p.bounds, a.0.p))));
+        if let Some((_, l)) = near {
+            p.title = l.to_string();
         }
     }
     // An outbuilding belongs to the plan it stands beside; a second plan has a title of its own,
@@ -1162,6 +1190,12 @@ fn flat_roof(s: &Slab, h: f64, o: &PlanOptions, made: &mut Vec<Made>) {
     let on = |m: Made, material: &str| m.of(material).only(s.level);
     let slab = |q: &[Vec2]| emit::plate("Roof slab", Category3d::Roof, q, &[], h + t, t, "roof parts").map(|m| on(m, &o.materials.roof));
     let ring = |name: &str, line: &[Vec2], thickness: f64, from: f64, height: f64| {
+        // (A wall that ends free gives an outline that turns back on itself, with a point twice.)
+        let mut line = line.to_vec();
+        line.dedup_by(|b, a| a.dist(*b) < 1e-6);
+        while line.len() > 1 && line.first().zip(line.last()).is_some_and(|(a, b)| a.dist(*b) < 1e-6) {
+            line.pop();
+        }
         let first = line.first().copied().filter(|_| line.len() > 2)?;
         let path = line.iter().map(|p| PolyVertex::new(*p - first)).collect();
         let shape = Shape3d::Wall { path, closed: true, thickness, height, side: Default::default(), openings: Vec::new() };

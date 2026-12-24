@@ -90,6 +90,9 @@ fn longest<T: Copy>(s: &str, table: &[(&str, T)]) -> Option<(T, usize)> {
 
 /// What a layer holds, from its name.
 pub fn layer_role(name: &str) -> LayerRole {
+    if beside_the_drawings(name) || name.eq_ignore_ascii_case("PDF Drawn letters") {
+        return LayerRole::Annotation;
+    }
     // An xref's layer is "file|layer": only the layer's own name counts.
     let own = name.rsplit('|').next().unwrap_or(name);
     let w: Vec<String> = words(own).into_iter().take(40).collect();
@@ -578,6 +581,24 @@ pub fn is_shaft(text: &str) -> bool {
         ]
         .contains(&x.as_str())
     })
+}
+
+/// Whether a layer of a sheet from paper holds what is written beside its drawings: notes,
+/// schedules, legends, the title block. Its texts speak of plans and are the title of none.
+pub fn beside_the_drawings(layer: &str) -> bool {
+    ["PDF Notes", "PDF Tables", "PDF Title block", "PDF Legends"].iter().any(|n| layer.eq_ignore_ascii_case(n))
+}
+
+/// The line of a text that can be a title: short, and not a sentence.
+pub fn title_line(text: &str) -> Option<&str> {
+    let l = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    (l.chars().count() <= 80 && l.split_whitespace().count() <= 10 && !(l.ends_with('.') && l.split_whitespace().count() > 4)).then_some(l)
+}
+
+/// Whether a title says that it stands under a plan, of whatever storey.
+pub fn plan_title(text: &str) -> bool {
+    let w = words(text);
+    w.iter().any(|x| matches!(x.as_str(), "plan" | "planta" | "grundriss" | "pianta" | "plattegrond")) && !other_view(text)
 }
 
 /// Whether a title says that the drawing over it is not a floor plan.

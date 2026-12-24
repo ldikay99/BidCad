@@ -61,6 +61,7 @@ mod orient;
 mod poly;
 mod rims;
 mod services;
+mod shapes;
 mod site;
 mod steps;
 mod storeys;
@@ -714,6 +715,21 @@ pub struct LeftOut {
     pub suggestion: String,
 }
 
+/// Lines that may stand for something and were left as lines: a person or a caller says what they
+/// are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Unsure {
+    /// What they may be: "wall".
+    pub what: String,
+    /// Its ends in the drawing.
+    pub line: [Vec2; 2],
+    /// Its thickness in drawing units.
+    pub thickness: f64,
+    pub handles: Vec<Handle>,
+    pub reason: String,
+}
+
 /// What was found, assumed and left out, in plain English.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -730,6 +746,9 @@ pub struct PlanReport {
     pub left_out: Vec<LeftOut>,
     /// Objects left out beyond those listed.
     pub left_out_more: usize,
+    /// What may be there too, and was left as lines.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsure: Vec<Unsure>,
     /// Objects recognised with doubt (`info["confidence"]`).
     pub doubtful: usize,
 }

@@ -605,6 +605,19 @@ fn joints(walls: &mut [Wall], work: &mut Work) {
             }
         }
     }
+    // A piece as short as the wall it crosses has both ends at the one crossing. Only the nearer
+    // end meets it, else the piece would have no length.
+    for pair in &mut found {
+        if let [Some(a), Some(b)] = pair
+            && a.1 == b.1
+            && (a.2 - b.2).abs() < 0.02
+        {
+            let far = usize::from(b.0 >= a.0);
+            if let Some(slot) = pair.get_mut(far) {
+                *slot = None;
+            }
+        }
+    }
     // Ends that continue in line: a change of thickness, or a straight wall running into a curve.
     let end_point = |w: &Wall, e: usize| if e == 0 { w.c.at(w.lo) } else { w.c.at(w.hi) };
     let away = |w: &Wall, e: usize| if e == 0 { -w.c.tangent(w.lo) } else { w.c.tangent(w.hi) };
@@ -817,7 +830,10 @@ pub(super) fn paths(walls: &[Wall]) -> Vec<Path> {
             let from = bound(e, closed || !path.verts.is_empty());
             let to = bound(1 - e, next.is_some());
             let bulge = w.c.bulge(from, to);
-            path.verts.push(PolyVertex::with_bulge(w.c.at(from), if bulge.abs() < 1e-12 { 0.0 } else { bulge }));
+            // (Both ends at one joint: the wall adds nothing to the path.)
+            if (to - from).abs() > 1e-6 {
+                path.verts.push(PolyVertex::with_bulge(w.c.at(from), if bulge.abs() < 1e-12 { 0.0 } else { bulge }));
+            }
             for (k, o) in w.opens.iter().enumerate() {
                 let (a, b) = ((o.s0 - from).abs(), (o.s1 - from).abs());
                 path.opens.push(OnPath { from: length + a.min(b), to: length + a.max(b), wall: at, open: k, back: from > to });

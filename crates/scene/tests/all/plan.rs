@@ -9,22 +9,22 @@ use bidcad_doc::{
 use bidcad_geom::{PolyVertex, Vec2, Vec3, shoelace};
 use bidcad_scene::plan::{LayerRole, LayerRule, PlanChoice, PlanObject, PlanOptions, PlanResult, RoofChoice, RoomKind, recognise, same_plan};
 
-fn v(x: f64, y: f64) -> Vec2 {
+pub(super) fn v(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
 }
 
 /// Draws in metres into a drawing of any unit.
-struct Pen {
-    d: Drawing,
+pub(super) struct Pen {
+    pub(super) d: Drawing,
     /// Drawing units per metre.
-    k: f64,
+    pub(super) k: f64,
     /// Everything is moved by this, in metres.
-    at: Vec2,
+    pub(super) at: Vec2,
 }
 
 impl Pen {
     /// `insunits`: 1 inches, 2 feet, 4 millimetres, 6 metres.
-    fn new(insunits: i64) -> Pen {
+    pub(super) fn new(insunits: i64) -> Pen {
         let mut d = Drawing::new_metric();
         d.header.set_i64("INSUNITS", insunits);
         let k = match insunits {
@@ -35,40 +35,40 @@ impl Pen {
         };
         Pen { d, k, at: Vec2::ZERO }
     }
-    fn p(&self, p: Vec2) -> Vec2 {
+    pub(super) fn p(&self, p: Vec2) -> Vec2 {
         (p + self.at) * self.k
     }
-    fn add(&mut self, layer: &str, kind: EntityKind) {
+    pub(super) fn add(&mut self, layer: &str, kind: EntityKind) {
         if self.d.layer(layer).is_none() {
             self.d.layers.push(Layer::new(layer));
         }
         self.d.add(&Space::Model, Common { layer: layer.into(), ..Common::default() }, kind).unwrap();
     }
-    fn line(&mut self, layer: &str, a: Vec2, b: Vec2) {
+    pub(super) fn line(&mut self, layer: &str, a: Vec2, b: Vec2) {
         let kind = EntityKind::Line(Line { a: self.p(a).to3(0.0), b: self.p(b).to3(0.0) });
         self.add(layer, kind);
     }
-    fn poly(&mut self, layer: &str, pts: &[Vec2], closed: bool, width: f64) {
+    pub(super) fn poly(&mut self, layer: &str, pts: &[Vec2], closed: bool, width: f64) {
         let kind = poly(&pts.iter().map(|p| self.p(*p)).collect::<Vec<_>>(), closed, width * self.k);
         self.add(layer, kind);
     }
-    fn rect(&mut self, layer: &str, a: Vec2, b: Vec2) {
+    pub(super) fn rect(&mut self, layer: &str, a: Vec2, b: Vec2) {
         self.poly(layer, &[a, v(b.x, a.y), b, v(a.x, b.y)], true, 0.0);
     }
-    fn arc(&mut self, layer: &str, c: Vec2, r: f64, start: f64, end: f64) {
+    pub(super) fn arc(&mut self, layer: &str, c: Vec2, r: f64, start: f64, end: f64) {
         let kind = EntityKind::Arc(Arc { center: self.p(c).to3(0.0), radius: r * self.k, start, end });
         self.add(layer, kind);
     }
-    fn circle(&mut self, layer: &str, c: Vec2, r: f64) {
+    pub(super) fn circle(&mut self, layer: &str, c: Vec2, r: f64) {
         let kind = EntityKind::Circle(Circle { center: self.p(c).to3(0.0), radius: r * self.k });
         self.add(layer, kind);
     }
-    fn text(&mut self, layer: &str, p: Vec2, h: f64, value: &str) {
+    pub(super) fn text(&mut self, layer: &str, p: Vec2, h: f64, value: &str) {
         let t = text(self.p(p), h * self.k, value);
         self.add(layer, EntityKind::Text(t));
     }
     /// A block drawn in metres at its own origin.
-    fn block(&mut self, name: &str, parts: Vec<EntityKind>) {
+    pub(super) fn block(&mut self, name: &str, parts: Vec<EntityKind>) {
         let mut b = Block::new(name);
         let k = self.k;
         for (i, e) in parts.into_iter().enumerate() {
@@ -88,7 +88,7 @@ impl Pen {
         }
         self.d.blocks.insert(name.to_uppercase(), Shared::new(b));
     }
-    fn insert(&mut self, layer: &str, name: &str, at: Vec2, rotation: f64, scale: Vec2, attribs: &[(&str, &str)]) {
+    pub(super) fn insert(&mut self, layer: &str, name: &str, at: Vec2, rotation: f64, scale: Vec2, attribs: &[(&str, &str)]) {
         let insert = self.p(at).to3(0.0);
         let attribs = attribs
             .iter()
@@ -116,17 +116,17 @@ impl Pen {
         });
         self.add(layer, kind);
     }
-    fn run(&self) -> PlanResult {
+    pub(super) fn run(&self) -> PlanResult {
         self.with(&PlanOptions::default())
     }
-    fn with(&self, o: &PlanOptions) -> PlanResult {
+    pub(super) fn with(&self, o: &PlanOptions) -> PlanResult {
         let r = recognise(&self.d, o);
         check(&r);
         r
     }
 }
 
-fn text(p: Vec2, height: f64, value: &str) -> Text {
+pub(super) fn text(p: Vec2, height: f64, value: &str) -> Text {
     Text {
         insert: p.to3(0.0),
         align_pt: None,
@@ -141,7 +141,7 @@ fn text(p: Vec2, height: f64, value: &str) -> Text {
     }
 }
 
-fn poly(pts: &[Vec2], closed: bool, width: f64) -> EntityKind {
+pub(super) fn poly(pts: &[Vec2], closed: bool, width: f64) -> EntityKind {
     EntityKind::LwPolyline(LwPolyline {
         vertices: pts.iter().map(|p| PolyVertex::new(*p)).collect(),
         closed,
@@ -151,26 +151,26 @@ fn poly(pts: &[Vec2], closed: bool, width: f64) -> EntityKind {
     })
 }
 
-fn seg(a: Vec2, b: Vec2) -> EntityKind {
+pub(super) fn seg(a: Vec2, b: Vec2) -> EntityKind {
     EntityKind::Line(Line { a: a.to3(0.0), b: b.to3(0.0) })
 }
 
-fn boxed(a: Vec2, b: Vec2) -> EntityKind {
+pub(super) fn boxed(a: Vec2, b: Vec2) -> EntityKind {
     poly(&[a, v(b.x, a.y), b, v(a.x, b.y)], true, 0.0)
 }
 
 /// A wall in the world: its path in drawing units, thickness, and openings.
-struct Seen {
-    pts: Vec<Vec2>,
-    t: f64,
-    opens: Vec<SeenOpen>,
+pub(super) struct Seen {
+    pub(super) pts: Vec<Vec2>,
+    pub(super) t: f64,
+    pub(super) opens: Vec<SeenOpen>,
     arcs: bool,
 }
 
-struct SeenOpen {
-    kind: OpeningKind,
-    a: Vec2,
-    b: Vec2,
+pub(super) struct SeenOpen {
+    pub(super) kind: OpeningKind,
+    pub(super) a: Vec2,
+    pub(super) b: Vec2,
     hinge: Vec2,
     /// Into the side the leaf swings to.
     swing: Vec2,
@@ -179,16 +179,16 @@ struct SeenOpen {
     mark: String,
 }
 
-fn at(o: &PlanObject, p: Vec2) -> Vec2 {
+pub(super) fn at(o: &PlanObject, p: Vec2) -> Vec2 {
     o.model.placement.apply(p.to3(0.0)).xy()
 }
 
 /// Where a component stands and the direction of its front.
-fn stands(o: &PlanObject) -> (Vec2, Vec2) {
+pub(super) fn stands(o: &PlanObject) -> (Vec2, Vec2) {
     (at(o, Vec2::ZERO), (at(o, Vec2::Y) - at(o, Vec2::ZERO)).normalized())
 }
 
-fn walls(r: &PlanResult) -> Vec<Seen> {
+pub(super) fn walls(r: &PlanResult) -> Vec<Seen> {
     let mut out = Vec::new();
     for o in &r.objects {
         let Shape3d::Wall { path, closed, thickness, openings, .. } = &o.model.shape else { continue };
@@ -231,16 +231,16 @@ fn walls(r: &PlanResult) -> Vec<Seen> {
     out
 }
 
-fn opens(r: &PlanResult) -> Vec<SeenOpen> {
+pub(super) fn opens(r: &PlanResult) -> Vec<SeenOpen> {
     walls(r).into_iter().flat_map(|w| w.opens).collect()
 }
 
-fn components<'a>(r: &'a PlanResult, id: &str) -> Vec<&'a PlanObject> {
+pub(super) fn components<'a>(r: &'a PlanResult, id: &str) -> Vec<&'a PlanObject> {
     r.objects.iter().filter(|o| matches!(&o.model.shape, Shape3d::Component { id: i, .. } if i.starts_with(id))).collect()
 }
 
 /// What must hold for every result: finite numbers, openings inside their walls and in order.
-fn check(r: &PlanResult) {
+pub(super) fn check(r: &PlanResult) {
     for o in &r.objects {
         assert!(o.model.placement.m.iter().flatten().all(|x| x.is_finite()), "{}", o.model.name);
         let text = format!("{:?}", o.model);
@@ -251,7 +251,7 @@ fn check(r: &PlanResult) {
             for i in 0..path.len() - usize::from(!closed) {
                 let (a, b) = (path[i], path[(i + 1) % path.len()]);
                 let chord = a.p.dist(b.p);
-                assert!(chord > 0.0, "a wall with a point twice");
+                assert!(chord > 0.0, "{} of {} has point {i} twice: {path:?}", o.model.name, o.model.placement.m[0][3]);
                 let sweep = 4.0 * a.bulge.atan();
                 length += if sweep.abs() < 1e-9 { chord } else { chord / (2.0 * (sweep / 2.0).sin().abs()) * sweep.abs() };
             }
@@ -276,7 +276,7 @@ fn check(r: &PlanResult) {
     assert!(r.scene.camera.is_none_or(|c| matches!(r.objects[c].model.shape, Shape3d::Camera { .. })));
 }
 
-fn is_window(k: OpeningKind) -> bool {
+pub(super) fn is_window(k: OpeningKind) -> bool {
     matches!(k, OpeningKind::Window | OpeningKind::SlidingWindow | OpeningKind::AwningWindow | OpeningKind::FixedWindow)
 }
 
