@@ -82,7 +82,7 @@ fn run_attach(s: &mut Session, p: &Value) -> Result<Value> {
         "png" | "jpg" | "jpeg" | "bmp" | "gif" | "tif" | "tiff" | "webp" => {
             return Err(refused("attach", "Pictures cannot be attached yet. Draw over a DXF, DWG or SVG file of the plan instead."));
         }
-        "pdf" => return Err(refused("attach", "PDF files cannot be attached yet. Save the page as DXF or SVG and attach that.")),
+        "pdf" => return Err(refused("attach", "A PDF file cannot be attached. PDF.IMPORT turns its sheets into objects of the drawing.")),
         "" => return Err(refused("attach", "The file name has no ending that tells what it is: .dwg, .dxf, .svg, .glb, .gltf, .obj or .stl.")),
         k => return Err(refused("attach", format!("A .{k} file cannot be attached. Use DWG, DXF, SVG, GLB, glTF, OBJ or STL."))),
     };

@@ -48,6 +48,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("pick", Class::Layer(3)),
     ("dwg", Class::Layer(3)),
     ("io", Class::Layer(3)),
+    ("pdf", Class::Layer(3)),
     ("engine", Class::Layer(4)),
     ("protocol", Class::Layer(5)),
     ("render-gpu", Class::Layer(5)),
@@ -55,6 +56,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("wasm", Class::Layer(6)),
     ("wasm-render", Class::Layer(6)),
     ("wasm-trace", Class::Layer(6)),
+    ("wasm-pdf", Class::Layer(6)),
     ("mcp", Class::Layer(6)),
     ("film", Class::Layer(6)),
     ("server-core", Class::Layer(6)),
@@ -102,7 +104,7 @@ pub const RESTRICTED: &[Restricted] = &[
         min_layer: None,
         // The wasm facade, and the browser renderer (L5), which draws through wgpu or, without a GPU context
         // in the worker, through the canvas 2D API (plan.md §4.1: nothing below L5 uses browser bindings).
-        only: &["wasm", "wasm-render", "wasm-trace", "render-gpu"],
+        only: &["wasm", "wasm-render", "wasm-trace", "wasm-pdf", "render-gpu"],
     },
     Restricted {
         what: "server runtime",

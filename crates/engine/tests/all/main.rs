@@ -125,6 +125,8 @@ mod options_profile;
 mod overkill;
 mod page_setups;
 mod parallel_display_list;
+mod pdf_import;
+mod pdf_plans;
 mod pedit_splinedit;
 mod pick_text;
 mod pickdrag;

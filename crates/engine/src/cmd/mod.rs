@@ -31,6 +31,7 @@ mod modify;
 mod modify2;
 mod mtext_opts;
 mod overkill;
+pub mod pdf;
 mod pline_opts;
 pub mod plotters;
 mod props;
@@ -206,6 +207,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(layer::specs());
         v.extend(layout::specs());
         v.extend(exchange::specs());
+        v.extend(pdf::specs());
         v.extend(model3d::specs());
         v.extend(props::specs());
         v.extend(inquiry::specs());

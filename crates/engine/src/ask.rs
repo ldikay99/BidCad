@@ -641,6 +641,37 @@ fn drawing_from_one(_: &Session, p: &mut Map<String, Value>) -> std::result::Res
     }
 }
 
+/// `3,4,5` as the list of sheets that PDF.IMPORT takes.
+fn sheet_list(_: &Session, p: &mut Map<String, Value>) -> std::result::Result<(), String> {
+    let text = p.get("sheets").and_then(Value::as_str).unwrap_or_default();
+    let all: Option<Vec<u32>> = text.split([',', ' ']).filter(|t| !t.is_empty()).map(|t| t.parse::<u32>().ok().filter(|n| *n > 0)).collect();
+    let all = all.filter(|a| !a.is_empty()).ok_or("Enter the sheets as whole numbers, 1 is the first")?;
+    p.insert("sheets".into(), json!(all));
+    Ok(())
+}
+
+/// The two points of PDF.SCALE as one list, and a bare number as a number.
+fn two_points(_: &Session, p: &mut Map<String, Value>) -> std::result::Result<(), String> {
+    let (Some(a), Some(b)) = (p.remove("p1"), p.remove("p2")) else { return Err("Pick two points".into()) };
+    p.insert("points".into(), json!([a, b]));
+    if let Some(n) = p.get("length").and_then(Value::as_str).and_then(|t| t.trim().parse::<f64>().ok()) {
+        p.insert("length".into(), json!(n));
+    }
+    Ok(())
+}
+
+/// What PDF.SHEETS found, a line for each sheet.
+fn report_sheets(r: &Value) -> Vec<String> {
+    let sheets = r.get("sheets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut out = vec![format!("{} sheet(s) in the file.", r.get("count").and_then(Value::as_u64).unwrap_or(0))];
+    out.extend(sheets.iter().take(200).map(|s| {
+        let t = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or_default();
+        let n = |k: &str| s.get(k).and_then(Value::as_u64).unwrap_or(0);
+        format!("{}: {} {} ({}, {} objects) {}", n("sheet"), t("number"), t("title"), t("kind"), n("objects"), t("problem")).trim_end().to_string()
+    }));
+    out
+}
+
 /// TABLE.MERGE asks for two corner cells; the JSON form takes the first cell and a size.
 fn merge_corners(_: &Session, p: &mut Map<String, Value>) -> std::result::Result<(), String> {
     let n = |p: &Map<String, Value>, k: &str| p.get(k).and_then(Value::as_u64);
@@ -746,6 +777,20 @@ const BASE: &[Ask] = &[Ask::Point { key: "at", msg: "Enter base point", default:
 const IMPORT: &[Ask] = &[Ask::Text { key: "path", msg: "Enter the name of the DXF or DWG file to import", default: None, optional: false }];
 const ATTACH: &[Ask] =
     &[Ask::Text { key: "path", msg: "Enter the name of the DWG, DXF, SVG, GLB, OBJ or STL file to attach", default: None, optional: false }];
+const PDF_PATH: Ask = Ask::Text { key: "path", msg: "Enter the name of the PDF file", default: None, optional: false };
+const PDF_SHEETS: &[Ask] = &[PDF_PATH];
+const PDF_PICTURE: &[Ask] = &[
+    PDF_PATH,
+    Ask::Number { key: "sheet", msg: "Enter the sheet (1 is the first)", default: Some(|_, _| Some(1.0)), integer: true },
+    Ask::Text { key: "out", msg: "Enter the name of the PNG file", default: Some(|_, _| Some("sheet.png".into())), optional: false },
+];
+const PDF_IMPORT: &[Ask] =
+    &[PDF_PATH, Ask::Text { key: "sheets", msg: "Enter the sheets (such as 1 or 3,4,5)", default: Some(|_, _| Some("1".into())), optional: false }];
+const PDF_SCALE: &[Ask] = &[
+    Ask::Point { key: "p1", msg: "Specify first point of a length you know", default: None, from: None },
+    Ask::Point { key: "p2", msg: "Specify second point", default: None, from: Some("p1") },
+    Ask::Text { key: "length", msg: "Enter the true length between them (such as 12'-6\" or 3.5 m)", default: None, optional: false },
+];
 const EXPORT: &[Ask] = &[
     Ask::Choice {
         key: "format",
@@ -933,6 +978,10 @@ static PROMPTED: &[Form] = &[
     form("import", IMPORT),
     form("attach", ATTACH),
     form("export", EXPORT),
+    form("pdf.sheets", PDF_SHEETS).report(report_sheets),
+    form("pdf.picture", PDF_PICTURE).report(|r| vec![format!("Sheet {} is in {}.", r["sheet"], r["path"].as_str().unwrap_or("the answer"))]),
+    form("pdf.import", PDF_IMPORT).prepare(sheet_list),
+    form("pdf.scale", PDF_SCALE).prepare(two_points),
     form("datalink", DATALINK),
     form("radius.measure", RADIUS),
     form("angle.measure", ANGLE),

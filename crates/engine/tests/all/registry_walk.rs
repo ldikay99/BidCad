@@ -334,6 +334,10 @@ impl Fixture {
                 self.tokens.insert(token.to_string(), "walk/part.stl".into());
                 "walk/part.stl".into()
             }
+            "PDFSHEET" => {
+                self.make("pdf.import", json!({"data": "JVBERi0=", "sheets": [1], "leaveOut": ["pictures"], "place": [0, 0]}));
+                "PDFSHEET".into()
+            }
             other => panic!("the example asks for the unknown fixture object ${other}"),
         };
         self.session.set_selection(Vec::new());
@@ -737,6 +741,7 @@ fn install_host_hooks() {
     });
     file::set_entity_codec(EntityCodec { groups: bidcad_io::entity_groups, entity: bidcad_io::entity_from_groups });
     file::set_deliver(|_name, _mime, _bytes| Ok(()));
+    crate::pdf_plans::install();
     bidcad_engine::cmd::set_video3d(&crate::model3d_video::PROMISES);
     bidcad_engine::cmd::set_render3d(|_, what| Ok(bidcad_engine::cmd::Rendered3d { bytes: b"picture".to_vec(), grade: what.grade.clone() }));
 }

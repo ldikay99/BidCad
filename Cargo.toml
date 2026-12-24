@@ -28,6 +28,7 @@ bidcad-render-gpu = { path = "crates/render-gpu" }
 bidcad-mesh = { path = "crates/mesh" }
 bidcad-scene = { path = "crates/scene" }
 bidcad-film = { path = "crates/film" }
+bidcad-pdf = { path = "crates/pdf" }
 bidcad-raytrace = { path = "crates/raytrace" }
 bidcad-raytrace-gpu = { path = "crates/raytrace-gpu" }
 
@@ -54,6 +55,11 @@ miniz_oxide = "0.9.1"
 rstar = { version = "0.13.0", default-features = false }
 # DWG <-> DXF conversion (MPL-2.0, used unmodified, native targets only).
 acadrust = "0.6.6"
+
+# PDF: the reader (objects, fonts, pictures, drawing instructions) and the drawing of small pictures of
+# sheets. Used by bidcad-pdf only.
+hayro = "0.10.0"
+hayro-syntax = { version = "0.10.0", default-features = false }
 
 # build tooling
 regex = "1.13.1"
@@ -173,6 +179,16 @@ opt-level = 3
 opt-level = 3
 # Packing a scene for the graphics card, while the person waits for the first picture.
 [profile.wasm-render.package.bidcad-raytrace-gpu]
+opt-level = 3
+
+# The reader of PDF plans: size first, but what runs for every pixel and every letter of a sheet.
+[profile.wasm-pdf]
+inherits = "wasm-release"
+[profile.wasm-pdf.package.bidcad-pdf]
+opt-level = 3
+[profile.wasm-pdf.package.vello_cpu]
+opt-level = 3
+[profile.wasm-pdf.package.vello_common]
 opt-level = 3
 
 # `cargo xtask wasm --dev`: quick builds for development and the browser tests.

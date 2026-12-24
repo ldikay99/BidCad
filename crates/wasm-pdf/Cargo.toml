@@ -1,0 +1,22 @@
+[package]
+name = "bidcad-wasm-pdf"
+description = "BidCad PDF reader in the browser: a module of its own for the worker that reads PDF plans"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+# cdylib for wasm-bindgen; rlib so that the workspace checks it natively.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bidcad-pdf = { workspace = true, features = ["read"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The same version as the engine's module and the installed `wasm-bindgen` CLI.
+wasm-bindgen = "=0.2.129"

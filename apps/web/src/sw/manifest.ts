@@ -39,11 +39,11 @@ export function isLatinFont(path: string): boolean {
 
 /**
  * Files used by few and only after a click (the path tracers of realistic renders, on the processor and on the
- * graphics card, and the maker of videos, with their workers): the first download goes without them, and the worker keeps them when
- * they are first used.
+ * graphics card, the maker of videos and the reader of PDF plans, with their workers): the first download goes
+ * without them, and the worker keeps them when they are first used.
  */
 export function isOnDemand(path: string): boolean {
-  return /^assets\/(bidcad_wasm_render|renderWorker|bidcad_wasm_trace|cardWorker|videoWorker)[-_.]/.test(
+  return /^assets\/(bidcad_wasm_render|renderWorker|bidcad_wasm_trace|cardWorker|videoWorker|bidcad_wasm_pdf|pdfWorker)[-_.]/.test(
     path,
   );
 }

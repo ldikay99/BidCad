@@ -30,6 +30,7 @@ macro_rules! outln {
     }};
 }
 
+mod pdf;
 mod threed;
 mod video;
 
@@ -189,6 +190,7 @@ fn install_io() {
         groups: bidcad_io::entity_groups,
         entity: bidcad_io::entity_from_groups,
     });
+    bidcad_engine::cmd::pdf::set_pdf_reader(pdf::reader());
 }
 
 fn open(s: &mut Session, path: &str) -> Result<(), String> {

@@ -22,12 +22,14 @@ export interface Chunk {
     | "worker"
     | "render-js"
     | "card-js"
+    | "pdf-js"
     | "route"
     | "lazy"
     | "css"
     | "wasm"
     | "render-wasm"
-    | "card-wasm";
+    | "card-wasm"
+    | "pdf-wasm";
   readonly raw: number;
   readonly gzip: number;
   readonly brotli: number;
@@ -53,6 +55,9 @@ const RENDER_WORKER = "renderWorker";
 /** The same for pictures on the graphics card. */
 const CARD_WASM = "bidcad_wasm_trace_bg";
 const CARD_WORKER = "cardWorker";
+/** The reader of PDF plans, fetched with the first one that is opened. */
+const PDF_WASM = "bidcad_wasm_pdf_bg";
+const PDF_WORKER = "pdfWorker";
 
 const gz = (b: Buffer): number => gzipSync(b, { level: 9 }).length;
 const br = (b: Buffer): number =>
@@ -97,7 +102,9 @@ export function measureDist(dist: string): SizeReport {
           ? "render-wasm"
           : name === CARD_WASM
             ? "card-wasm"
-            : "wasm"
+            : name === PDF_WASM
+              ? "pdf-wasm"
+              : "wasm"
         : ext === ".css"
           ? "css"
           : file === entry
@@ -110,9 +117,11 @@ export function measureDist(dist: string): SizeReport {
                   ? "render-js"
                   : name === CARD_WORKER
                     ? "card-js"
-                    : ROUTE_CHUNKS.has(name)
-                      ? "route"
-                      : "lazy";
+                    : name === PDF_WORKER
+                      ? "pdf-js"
+                      : ROUTE_CHUNKS.has(name)
+                        ? "route"
+                        : "lazy";
     // Development engines export the test hooks (`loseGpu`); release engines never do.
     const dev = role === "wasm" && bytes.includes("loseGpu");
     if (dev) devWasm = true;
@@ -133,6 +142,7 @@ export function measureDist(dist: string): SizeReport {
   const lazy = of("lazy");
   const render = of("render-wasm");
   const card = of("card-wasm");
+  const pdf = of("pdf-wasm");
   const largestLazy = [...lazy].sort((a, b) => b.gzip - a.gzip)[0];
   const measured: Measured[] = [
     { id: "size.wasm.raw", value: sum(wasm, "raw") },
@@ -150,6 +160,10 @@ export function measureDist(dist: string): SizeReport {
     { id: "size.card.wasm.gzip", value: sum(card, "gzip") },
     { id: "size.card.wasm.brotli", value: sum(card, "brotli") },
     { id: "size.card.js.gzip", value: sum(of("card-js"), "gzip") },
+    { id: "size.pdf.wasm.raw", value: sum(pdf, "raw"), detail: "not in the first download" },
+    { id: "size.pdf.wasm.gzip", value: sum(pdf, "gzip") },
+    { id: "size.pdf.wasm.brotli", value: sum(pdf, "brotli") },
+    { id: "size.pdf.js.gzip", value: sum(of("pdf-js"), "gzip") },
     {
       id: "size.js.initial.raw",
       value: sum(of("entry", "initial"), "raw"),
@@ -166,7 +180,7 @@ export function measureDist(dist: string): SizeReport {
     { id: "size.js.route.gzip", value: sum(of("route"), "gzip") },
     {
       id: "size.js.total.gzip",
-      value: sum(of("entry", "initial", "worker", "render-js", "card-js", "route", "lazy"), "gzip"),
+      value: sum(of("entry", "initial", "worker", "render-js", "card-js", "pdf-js", "route", "lazy"), "gzip"),
     },
     { id: "size.css.gzip", value: sum(of("css"), "gzip") },
   ];
@@ -189,8 +203,10 @@ function chunkTable(chunks: readonly Chunk[]): string {
     "render-js": 6,
     "card-wasm": 7,
     "card-js": 8,
-    route: 9,
-    lazy: 10,
+    "pdf-wasm": 9,
+    "pdf-js": 10,
+    route: 11,
+    lazy: 12,
   } as const;
   const rows = [...chunks].sort((a, b) => order[a.role] - order[b.role] || b.gzip - a.gzip);
   const kb = (n: number): string => `${(n / 1024).toFixed(1)} KB`.padStart(12);

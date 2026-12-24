@@ -130,6 +130,20 @@ export {
 export { LiveRender, type LiveRenderOptions, type LiveRenderState } from "./live/render.ts";
 export { localFontPermission, looseFontName, mapLocalFonts, matchLocalFont } from "./localFonts.ts";
 export { type MaterialPictureRequest, MaterialPictures } from "./materialPicture.ts";
+// PDF plans: a function of its own too, so only who opens one loads the reader.
+export {
+  openPdf,
+  type PdfConvertOptions,
+  type PdfConvertRequest,
+  PdfError,
+  type PdfErrorCode,
+  type PdfOpenOptions,
+  type PdfPixels,
+  type PdfPlaceOptions,
+  PdfReader,
+  type PdfRequestOptions,
+  placePdfPlan,
+} from "./pdf/reader.ts";
 export {
   defaultRenderWorkers,
   type ProcessorJob,

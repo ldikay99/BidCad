@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 bidcad-engine = { workspace = true }
+# The types of PDF plans.
+bidcad-pdf = { workspace = true, features = ["ts"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # TypeScript declarations from the Rust types (packages/protocol, `cargo xtask types`).

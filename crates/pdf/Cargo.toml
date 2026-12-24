@@ -1,0 +1,35 @@
+[package]
+name = "bidcad-pdf"
+description = "BidCad PDF plans: lists the sheets of a PDF file, draws small pictures of them and turns a sheet into objects of a drawing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Reading PDF files. Without it only the types are here, which is all the browser's engine needs: there a
+# module of its own reads them (bidcad-wasm-pdf).
+read = ["dep:hayro", "dep:hayro-syntax", "dep:thiserror"]
+# TypeScript declarations of the contract (enabled by bidcad-protocol).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+bidcad-geom = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+miniz_oxide = { workspace = true }
+hayro = { workspace = true, optional = true }
+# The reader's own crate, for its object types.
+hayro-syntax = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"], optional = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+required-features = ["read"]

@@ -1,8 +1,8 @@
-//! `cargo xtask wasm [--dev]`: build the browser engine and the path tracer's module.
+//! `cargo xtask wasm [--dev]`: build the browser engine and the modules beside it.
 //!
-//! Three modules, one after the other: `bidcad-wasm` (the engine), `bidcad-wasm-trace` (realistic pictures on
-//! the graphics card) and `bidcad-wasm-render` (the path
-//! tracer, loaded only by render workers).
+//! Four modules, one after the other: `bidcad-wasm` (the engine), `bidcad-wasm-render` (the path tracer, loaded
+//! only by render workers), `bidcad-wasm-trace` (realistic pictures on the graphics card) and `bidcad-wasm-pdf`
+//! (the reader of PDF plans, loaded with the first one).
 //!
 //! 1. Check that the `wasm-bindgen` CLI is the version `Cargo.lock` pins for the crates.
 //! 2. `cargo build -p <package> --target wasm32-unknown-unknown` with the module's
@@ -35,6 +35,7 @@ const MODULES: &[Module] = &[
     Module { package: "bidcad-wasm", profile: "wasm-release", dev_features: &["test-hooks"], vectors: false, max_gzip: None },
     Module { package: "bidcad-wasm-render", profile: "wasm-render", dev_features: &[], vectors: true, max_gzip: Some(400 << 10) },
     Module { package: "bidcad-wasm-trace", profile: "wasm-render", dev_features: &[], vectors: true, max_gzip: Some(250 << 10) },
+    Module { package: "bidcad-wasm-pdf", profile: "wasm-pdf", dev_features: &[], vectors: true, max_gzip: Some(2100 << 10) },
 ];
 
 impl Module {

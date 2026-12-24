@@ -12,16 +12,16 @@ and runs hostile variants of every example (huge, negative, empty and wrong-type
 
 | What | Count |
 |---|---|
-| Commands in the registry | 580 |
-| With an interactive form (prompts) | 443 |
+| Commands in the registry | 584 |
+| With an interactive form (prompts) | 447 |
 | JSON form only | 137 |
 | In a menu | 397 |
 | With a shortcut | 25 |
 | With aliases | 165 |
-| JSON form needs parameters | 319 |
-| Of those, with a documented example | 318 |
+| JSON form needs parameters | 323 |
+| Of those, with a documented example | 322 |
 | Of those, without an example yet | 1 |
-| Commands with an example (all) | 383 |
+| Commands with an example (all) | 387 |
 | Known gaps (real defects, listed below) | 0 |
 
 ## Commands without an example yet
@@ -458,6 +458,10 @@ None.
 | `pasteblock` | Paste as Block | Edit > Paste as Block | yes | no | not needed |  |
 | `pasteclip` | Paste | Edit > Paste | yes | no | not needed |  |
 | `pasteorig` | Paste to Original Coordinates | Edit > Paste to Original Coordinates | yes | no | not needed |  |
+| `pdf.import` | Import PDF Sheets |  | yes | yes | yes |  |
+| `pdf.picture` | Picture of a PDF Sheet |  | yes | yes | yes |  |
+| `pdf.scale` | Correct the Scale of a PDF Sheet |  | yes | yes | yes |  |
+| `pdf.sheets` | List PDF Sheets |  | yes | yes | yes |  |
 | `pdfbook` | Sheet Books to PDF... | File > Sheet Books to PDF... | no | no | yes |  |
 | `pedit` | Polyline | Modify > Object > Polyline | yes | yes | yes |  |
 | `pickstyle` | Group Selection |  | yes | no | not needed |  |

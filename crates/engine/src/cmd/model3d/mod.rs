@@ -23,7 +23,7 @@ mod layers3d;
 mod lights;
 mod material_layers;
 mod materials;
-mod measure;
+pub(super) mod measure;
 mod openings;
 mod opens;
 mod place;

@@ -24,6 +24,8 @@ bidcad-pick = { workspace = true }
 bidcad-scene = { workspace = true }
 # 3D interchange files and the evaluated triangles of saved drawings (io is a lower layer).
 bidcad-io = { workspace = true }
+# What the commands for PDF plans answer; the reader itself is the host's (feature `read`).
+bidcad-pdf = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
