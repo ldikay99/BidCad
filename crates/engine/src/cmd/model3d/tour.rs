@@ -937,7 +937,7 @@ fn run_orbit(s: &mut Session, p: &Value) -> Result<Value> {
     let (stops, _) = motion::orbit(&o, &model.solids);
     drop(model);
     let q = super::with(p, "seconds", json!(o.seconds));
-    let t = keep(cmd, s, &q, "Around the Building", in_units(stops, per), true)?;
+    let t = keep(cmd, s, &q, "Around the Model", in_units(stops, per), true)?;
     let text = format!("Tour \"{}\" goes once around in {} s.", t.model.name, guide::number_text(o.seconds));
     report(cmd, s, p, &t, text).map(Value::Object)
 }
@@ -1145,8 +1145,8 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", MENU, "Tour of the Rooms"])
             .params(concat!("{name?, tour? (change this one), rooms?: [names or handles] (in this order; else all, the nearest first), level?, lens? (mm, 20), speed? (drawing units a second), seconds? (whole tour; it never turns too fast to see anything: with too few of them the least interesting rooms are left out, and rooms that are named take the time they need), eyeHeight?, doors?: open|keep (doors on the way are opened)}", answer!(), " and visits, leftOut: [{room, handle, why}], inTime: asked|roomsLeftOut|longer, needs (the fewest seconds for all of its rooms), doorsOpened"))
             .interactive(|_| guide::run(&ROOMS)),
-        CommandSpec::new("model3d.tour.orbit", "Tour Around the Building", run_orbit)
-            .menu(&["3D", MENU, "Tour Around the Building"])
+        CommandSpec::new("model3d.tour.orbit", "Tour Around the Model", run_orbit)
+            .menu(&["3D", MENU, "Tour Around the Model"])
             .params(concat!("{name?, tour? (change this one), around?: handles, radius?, height? (over the lowest point), lens? (mm, 28), seconds? (24), start? (degrees), clockwise?}", answer!()))
             .interactive(|_| guide::run(&ORBIT)),
         CommandSpec::new("model3d.tour.cameras", "Tour from Cameras", run_cameras)

@@ -211,8 +211,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", MENU, "Add Shot"])
             .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), new? (begin a tour of this name with the shot), object?: handle | objects?: [handles] | room?: name or handle (also a part of an open room: kitchen, dining, living) | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), outside? (what a shot of the whole building is called), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
             .interactive(|_| guide::run(&SHOT)),
-        CommandSpec::new("model3d.tour.film", "Film of the Building", run_film)
-            .menu(&["3D", MENU, "Film of the Building"])
+        CommandSpec::new("model3d.tour.film", "Film of the Model", run_film)
+            .menu(&["3D", MENU, "Film of the Model"])
             .params("{name?, tour? (put it in this one), seconds? (whole film), dusk? (the sun goes down in the last shot), outside? (what the shots of the whole building are called)} (6 to 10 shots with cuts: outside, the rooms with the best pictures, outside again) \u{2192} the answer of model3d.tour.keys, made: [{kind, of, handle, score}]")
             .interactive(|_| guide::run(&FILM)),
     ]

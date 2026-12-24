@@ -257,9 +257,9 @@ fn prompts_and_echoes_name_the_command_not_its_registry_id() {
     assert_eq!(bidcad_engine::command_name("circle.ttr"), "CIRCLE");
     assert_eq!(bidcad_engine::command_name("line"), "LINE");
     // A family that is no command itself is not a name for anybody.
-    assert_eq!(bidcad_engine::command_name("model3d.tour.film"), "Film of the Building");
+    assert_eq!(bidcad_engine::command_name("model3d.tour.film"), "Film of the Model");
     s.start("model3d.tour.film").unwrap();
-    assert!(log_has(&s, "Command: Film of the Building"), "{:?}", s.log);
+    assert!(log_has(&s, "Command: Film of the Model"), "{:?}", s.log);
     assert!(!s.log.iter().any(|l| l.contains("MODEL3D")), "{:?}", s.log);
     s.cancel();
 }

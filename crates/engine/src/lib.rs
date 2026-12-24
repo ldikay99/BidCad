@@ -2279,7 +2279,7 @@ fn mtext_contents(text: &str) -> Result<String> {
 /// The name the command line shows for the command `id`: the command a person typed or picked,
 /// in upper case. Registry sub-forms (`arc.sce`, `zoom.window`, `erase.selection`) show as the
 /// command they belong to (`ARC`, `ZOOM`, `ERASE`), never as the internal id; where there is no such
-/// command (`model3d.tour.film`) by their name in the menus (`Film of the Building`).
+/// command (`model3d.tour.film`) by their name in the menus (`Film of the Model`).
 pub fn command_name(id: &str) -> String {
     let base = id.split_once('.').map_or(id, |(b, _)| b);
     let base = if base.trim_matches(['-', '_', '\'']).is_empty() { id } else { base };

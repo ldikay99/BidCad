@@ -189,8 +189,8 @@ const FLIGHT: Guide = guide(CMD, &[num("seconds", "Specify how long it takes in 
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "Flight Through the Building", run)
-            .menu(&["3D", "Camera Tours", "Flight Through the Building"])
+        CommandSpec::new(CMD, "Flight Through the Model", run)
+            .menu(&["3D", "Camera Tours", "Flight Through the Model"])
             .params("{seconds? (15), style?: drone (from above, down to the way in, through the house, out and up again with a look back) | walk (at the height of the eyes), from?, through?: [places], to?: a place is outside | name or handle of a room | [x, y, z] (left out: in by the main door from outside, through the largest rooms and out by the large glass door), height? (outside for drone, 4.6 m; of the eyes for walk), lens? (mm, 22), lean? (how far it may lean into its turns, degrees; 0: the horizon stays level), name?, tour? (plan this one again: what is not given stays as it was asked for before, so `seconds` alone makes it slower; `through`: [] forgets its places), tracks? (as model3d.tour.new: let the sun move while the camera is indoors), doors?: open|keep (doors on the way are opened)}. One take without cuts at an even speed, for a film that flows \u{2192} the answer of model3d.tour.new and rooms: [{room, handle}], indoors: [from, to] (seconds), calm (seconds that do not hurry), fast, bare: [[from, to]] (seconds outside with little to see), kept: [names of the parameters that stayed as before], doorsOpened")
             .interactive(|_| guide::run(&FLIGHT)),
     ]

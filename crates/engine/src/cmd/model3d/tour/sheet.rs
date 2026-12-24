@@ -44,7 +44,7 @@ fn fault_json(f: &Fault, name: &str, stops: (usize, usize)) -> Value {
         FaultKind::Empty => (
             "empty",
             format!("There is little to see from {:.1} s to {:.1} s: only grass, a wall or the sky.", f.time, f.time + f.amount),
-            format!("Turn the camera to the house or the garden there (stops {a} to {b}), or let the shot end before."),
+            format!("Turn the camera to the model or the garden there (stops {a} to {b}), or let the shot end before."),
         ),
         FaultKind::TooFast => {
             ("tooFast", format!("The camera goes too fast {at}: {:.1} metres a second.", f.amount), format!("Give stops {a} to {b} more seconds."))
