@@ -4,7 +4,6 @@ import { Button, cx, Input, Sheet, useBreakpoint } from "@bidcad/ui-kit";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useEngineSession, useFileActions } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
-import { errorText } from "../dialogs/common/errors.ts";
 import {
   bringToFront,
   type Choice,
@@ -22,6 +21,7 @@ import { DEFAULT_SETTINGS, ImportOptions, type Settings, scaleLooksRight } from 
 import { LargeView } from "./LargeView.tsx";
 import { choosePdfFile, closePdfImport, openPdfImport, type PdfState, showReport } from "./open.ts";
 import { SheetStrip } from "./SheetStrip.tsx";
+import { errorWords } from "./said.ts";
 import { type Sheets, useSheets } from "./useSheets.ts";
 import { progressShare, stageWords } from "./words.ts";
 
@@ -36,7 +36,8 @@ interface Running {
 export default function PdfWindow({ job }: { job: NonNullable<PdfState["job"]> }) {
   const session = useEngineSession();
   const files = useFileActions();
-  const { t, tp } = useI18n();
+  const i18n = useI18n();
+  const { t, tp } = i18n;
   const breakpoint = useBreakpoint();
   const compact = breakpoint.width === "xs" || breakpoint.width === "s" || breakpoint.short;
   const sheets = useSheets(job.file);
@@ -49,7 +50,7 @@ export default function PdfWindow({ job }: { job: NonNullable<PdfState["job"]> }
   const [large, setLarge] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [running, setRunning] = useState<Running | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   // A conversion does not go on behind a window that is gone.
   const working = useRef<AbortController | null>(null);
@@ -109,7 +110,7 @@ export default function PdfWindow({ job }: { job: NonNullable<PdfState["job"]> }
       showReport(session, result);
       close();
     } catch (e) {
-      if (!controller.signal.aborted && errorCode(e) !== "stopped") setError(errorText(e));
+      if (!controller.signal.aborted && errorCode(e) !== "stopped") setError(e);
       setRunning((now) => (now?.controller === controller ? null : now));
     }
   };
@@ -137,11 +138,11 @@ export default function PdfWindow({ job }: { job: NonNullable<PdfState["job"]> }
               />
             ) : error !== null ? (
               <p role="alert" className="m-0 text-danger">
-                {error}
+                {errorWords(i18n, error)}
               </p>
-            ) : opened?.failed != null ? (
+            ) : opened !== null && opened.failed !== null ? (
               <p role="alert" className="m-0 text-danger">
-                {opened.failed}
+                {errorWords(i18n, opened.failed)}
               </p>
             ) : reading ? (
               <Progress
@@ -299,7 +300,8 @@ function Progress({ text, share }: { text: string; share: number }) {
 
 /** Before the sheets: opening, the password, or why the file cannot be read. */
 function Waiting({ sheets, name }: { sheets: Sheets; name: string }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const session = useEngineSession();
   const [password, setPassword] = useState("");
   const { state } = sheets;
@@ -345,7 +347,7 @@ function Waiting({ sheets, name }: { sheets: Sheets; name: string }) {
       ) : state.phase === "error" ? (
         <>
           <p role="alert" className="m-0 max-w-prose">
-            {state.message}
+            {errorWords(i18n, state.error)}
           </p>
           <Button onClick={other}>{t("Choose another file")}</Button>
         </>

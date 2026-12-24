@@ -5,15 +5,16 @@ import { type FormEvent, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
-import { errorText } from "../dialogs/common/errors.ts";
 import { type PickedPoint, usePick } from "../dialogs/common/pick.tsx";
 import type { PdfConverted, PdfDoubt, PdfImported } from "./contract.ts";
 import { dismissReport } from "./open.ts";
+import { doubtWords, errorWords } from "./said.ts";
 import { sureWords } from "./words.ts";
 
 export default function PdfReport({ report }: { report: PdfImported }) {
   const session = useEngineSession();
-  const { t, tp } = useI18n();
+  const i18n = useI18n();
+  const { t, tp } = i18n;
   const container = usePortalContainer();
   const [open, setOpen] = useState(true);
   const pick = usePick();
@@ -75,7 +76,7 @@ export default function PdfReport({ report }: { report: PdfImported }) {
                       className="w-full cursor-default rounded-sm px-1 py-1 text-start hover:bg-control-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
                       onClick={() => void show(doubt)}
                     >
-                      {doubt.message}
+                      {doubtWords(i18n, doubt)}
                     </button>
                   </li>
                 ))}
@@ -118,15 +119,26 @@ function Converted({ sheet }: { sheet: PdfConverted }) {
   );
 }
 
+/** What `pdf.scale` did: the sheet, its new size and what is on it; `plain` when it did not tell. */
+type Scaled = { readonly name: string; readonly percent: number; readonly objects: number } | "plain";
+
+function scaled(value: unknown): Scaled {
+  const v = (value ?? {}) as { name?: unknown; factor?: unknown; objects?: unknown };
+  return typeof v.name === "string" && typeof v.factor === "number" && typeof v.objects === "number"
+    ? { name: v.name, percent: Math.round(v.factor * 10_000) / 100, objects: v.objects }
+    : "plain";
+}
+
 /** Two points on the drawing and the length they really are: the engine makes the sheet that large. */
 function ScaleCorrection({ pick }: { pick: ReturnType<typeof usePick> }) {
   const session = useEngineSession();
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t, tp } = i18n;
   const id = useId();
   const [points, setPoints] = useState<readonly [PickedPoint, PickedPoint] | null>(null);
   const [length, setLength] = useState("");
-  const [said, setSaid] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [said, setSaid] = useState<Scaled | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   const choose = async () => {
@@ -153,19 +165,12 @@ function ScaleCorrection({ pick }: { pick: ReturnType<typeof usePick> }) {
         ],
         length: length.trim(),
       });
-      const message =
-        value !== null &&
-        typeof value === "object" &&
-        !Array.isArray(value) &&
-        typeof value.message === "string"
-          ? value.message
-          : t("The scale is corrected.");
-      setSaid(message);
+      setSaid(scaled(value));
       setError(null);
       setPoints(null);
       setLength("");
     } catch (e) {
-      setError(errorText(e));
+      setError(e);
     } finally {
       setBusy(false);
     }
@@ -194,12 +199,18 @@ function ScaleCorrection({ pick }: { pick: ReturnType<typeof usePick> }) {
       )}
       {said === null ? null : (
         <p role="status" className="m-0">
-          {said}
+          {said === "plain"
+            ? t("The scale is corrected.")
+            : tp(
+                "{name} is now {percent}% of the size it was: {n} object|{name} is now {percent}% of the size it was: {n} objects",
+                said.objects,
+                { name: said.name, percent: new Intl.NumberFormat(i18n.locale).format(said.percent) },
+              )}
         </p>
       )}
       {error === null ? null : (
         <p role="alert" className="m-0 text-danger">
-          {error}
+          {errorWords(i18n, error)}
         </p>
       )}
     </div>

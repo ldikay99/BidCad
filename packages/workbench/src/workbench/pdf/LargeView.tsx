@@ -2,11 +2,11 @@
 import { Checkbox, cx, IconButton } from "@bidcad/ui-kit";
 import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/index.ts";
-import { errorText } from "../dialogs/common/errors.ts";
 import { sheetNumber } from "./choice.ts";
 import type { PdfPixels, PdfReaderLike, PdfSheet } from "./contract.ts";
 import type { PictureCache } from "./pictures.ts";
 import { SheetCanvas } from "./SheetCanvas.tsx";
+import { errorWords, problemWords } from "./said.ts";
 import { type Box, clamp, FIT, fitted, pictureSide, type View, zoomAt } from "./view.ts";
 
 export interface LargeViewProps {
@@ -36,7 +36,9 @@ export function LargeView({
   large,
   onLarge,
 }: LargeViewProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const problem = sheet === undefined ? undefined : problemWords(i18n, sheet);
   const area = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Box>({ width: 0, height: 0 });
   const [looking, setLooking] = useState<{ place: number; view: View }>({ place, view: FIT });
@@ -235,14 +237,14 @@ export function LargeView({
         </div>
         {picture.failed === null ? null : (
           <p role="alert" className="absolute inset-x-0 top-2 m-0 px-4 text-center text-ui text-warn">
-            {picture.failed}
+            {errorWords(i18n, picture.failed)}
           </p>
         )}
       </div>
       {/* Under the sheet, never over it: what is wrong with it is often exactly where a note would lie. */}
-      {sheet?.problem === undefined ? null : (
+      {problem === undefined ? null : (
         <p className="m-0 max-h-12 shrink-0 overflow-auto border-t border-panel-border px-3 py-1 text-ui text-warn">
-          {sheet.problem}
+          {problem}
         </p>
       )}
     </div>
@@ -257,8 +259,8 @@ function useLargePicture(
   reader: PdfReaderLike,
   place: number,
   side: number,
-): { pixels: PdfPixels | undefined; failed: string | null } {
-  const [had, setHad] = useState<{ place: number; pixels?: PdfPixels; failed: string | null }>({
+): { pixels: PdfPixels | undefined; failed: unknown } {
+  const [had, setHad] = useState<{ place: number; pixels?: PdfPixels; failed: unknown }>({
     place,
     failed: null,
   });
@@ -272,7 +274,7 @@ function useLargePicture(
           if (!controller.signal.aborted) setHad({ place, pixels, failed: null });
         },
         (e: unknown) => {
-          if (!controller.signal.aborted) setHad({ place, failed: errorText(e) });
+          if (!controller.signal.aborted) setHad({ place, failed: e });
         },
       );
     }, 120);

@@ -102,7 +102,10 @@ async function start(pdf: FakeFile): Promise<{ engine: FakeEngine; opener: FakeO
   engine.handle("cmd.execute", (params) => {
     const { id } = params as { id: string };
     if (id === "pdf.import") return { value: RESULT as never };
-    if (id === "pdf.scale") return { value: { message: '"A-102 PLAN 2" is 2 times as large now.' } };
+    if (id === "pdf.scale") {
+      const message = '"A-102 PLAN 2" is 2.0000 times as large now: 107 objects.';
+      return { value: { name: "A-102 PLAN 2", factor: 2, objects: 107, message } };
+    }
     return {};
   });
   engine.handle("input.pointer", (params) => {
@@ -361,7 +364,10 @@ describe("Import PDF: ways in and what can go wrong", () => {
   it("says why a file cannot be read and lets another be chosen", async () => {
     await start({ sheets: [], broken: new PdfError("damaged", "The file is too damaged to read.") });
     const dialog = await openFromMenu();
-    expect((await within(dialog).findByRole("alert")).textContent).toBe("The file is too damaged to read.");
+    // The text of the code, not the reader's sentence.
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "The PDF file is damaged and cannot be read.",
+    );
     setPdfOpener(fakeOpener({ sheets: fakeSet(2) }).open);
     await userEvent.click(button(dialog, "Choose another file"));
     await choose(file("other.pdf"));
@@ -496,7 +502,11 @@ describe("Import PDF: converting", () => {
     press(300, 100);
     const length = await within(report).findByRole("textbox", { name: "How long is it really?" });
     await userEvent.type(length, "12'-6\"{Enter}");
-    await waitFor(() => expect(within(report).getByText(/is 2 times as large now/)).toBeTruthy());
+    await waitFor(() =>
+      expect(
+        within(report).getByText(/A-102 PLAN 2 is now 200% of the size it was: 107 objects/),
+      ).toBeTruthy(),
+    );
     expect(commands(engine).at(-1)).toEqual({
       id: "pdf.scale",
       params: {

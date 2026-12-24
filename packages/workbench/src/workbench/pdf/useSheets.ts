@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { errorText } from "../dialogs/common/errors.ts";
 import { errorCode, type PdfReaderLike, type PdfSheet } from "./contract.ts";
 import { pdfOpener } from "./opener.ts";
 import { PictureCache } from "./pictures.ts";
@@ -13,13 +12,14 @@ export interface OpenedFile {
   /** By place in the file; a sheet not read yet is absent. */
   readonly sheets: ReadonlyMap<number, PdfSheet>;
   /** Why the rest of the sheets could not be read. */
-  readonly failed: string | null;
+  /** What stopped the list of sheets, as it was thrown: said in words where it is shown. */
+  readonly failed: unknown;
 }
 
 export type FileState =
   | { readonly phase: "opening" }
   | { readonly phase: "password"; readonly wrong: boolean }
-  | { readonly phase: "error"; readonly message: string }
+  | { readonly phase: "error"; readonly error: unknown }
   | OpenedFile;
 
 export interface Sheets {
@@ -57,18 +57,18 @@ export function useSheets(file: File): Sheets {
         const code = errorCode(e);
         if (code === "password" || code === "wrong-password") {
           setState({ phase: "password", wrong: code === "wrong-password" || password !== undefined });
-        } else setState({ phase: "error", message: errorText(e) });
+        } else setState({ phase: "error", error: e });
         return;
       }
       const opened = reader;
       const count = opened.about.count;
       const sheets = new Map<number, PdfSheet>();
-      const show = (failed: string | null) => {
+      const show = (failed: unknown) => {
         frame = 0;
         setState({ phase: "open", reader: opened, pictures, count, sheets: new Map(sheets), failed });
       };
       show(null);
-      let failed: string | null = null;
+      let failed: unknown = null;
       try {
         await opened.sheets(
           (sheet) => {
@@ -79,7 +79,7 @@ export function useSheets(file: File): Sheets {
           { signal },
         );
       } catch (e) {
-        failed = errorText(e);
+        failed = e;
       }
       cancelAnimationFrame(frame);
       if (!signal.aborted) show(failed);

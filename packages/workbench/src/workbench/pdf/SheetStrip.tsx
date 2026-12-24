@@ -10,6 +10,7 @@ import { bringToFront, type Choice, markAll, markRange, sheetNumber, toggle } fr
 import type { PdfPixels, PdfSheet } from "./contract.ts";
 import type { PictureCache } from "./pictures.ts";
 import { SheetCanvas } from "./SheetCanvas.tsx";
+import { problemWords } from "./said.ts";
 import { kindWords } from "./words.ts";
 
 /** Width of one sheet in the strip, and the height of the strip, in CSS pixels. */
@@ -42,7 +43,8 @@ export function SheetStrip({
   size: fit,
 }: SheetStripProps) {
   "use no memo"; // `useVirtualizer` returns a stable object that changes inside: memoized items would not scroll.
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const id = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const size = SIZE[fit];
@@ -166,7 +168,7 @@ export function SheetStrip({
               aria-label={t("{name}, page {page}, {kind}", {
                 name: sheet?.title === undefined ? name : `${name} ${sheet.title}`,
                 page: place,
-                kind: sheet?.problem === undefined ? kind : `${kind}, ${sheet.problem}`,
+                kind: sheet?.problem === undefined ? kind : `${kind}, ${problemWords(i18n, sheet)}`,
               })}
               data-sheet={place}
               onClick={(event) => handleClick(event, place)}
