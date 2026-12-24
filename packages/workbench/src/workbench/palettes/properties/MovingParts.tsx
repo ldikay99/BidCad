@@ -179,9 +179,10 @@ function Part({
 }) {
   const { t, locale } = useI18n();
   const [draft, setDraft] = useState<number | null>(null);
-  // The drawing has a new value: it counts.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `share` is the trigger.
-  useEffect(() => setDraft(null), [part.share]);
+  // The engine told the parts anew: what it says counts, also when it is the value from before (opened and
+  // closed again at once).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new `part` is the trigger.
+  useEffect(() => setDraft(null), [part]);
   const set = (share: number) => {
     setDraft(share);
     void run("model3d.open", { object: part.object, part: part.part, share }).then((refused) => {

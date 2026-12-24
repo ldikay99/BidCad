@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../test/styles.ts";
+import { doc } from "../../../../test/engine.ts";
 import { DIALOG_TIMEOUT, resetStorage } from "../../../../test/helpers.ts";
 import { paramsOf, renderWithEngine } from "../../../../test/render.tsx";
 import { type Answer, threeEngine } from "../../../../test/three.ts";
@@ -113,6 +114,28 @@ describe("3D object properties", () => {
     await userEvent.click(await screen.findByRole("option", { name: "The storey Ground" }));
     await userEvent.click(within(parts).getByRole("button", { name: "Close all" }));
     await sent({ level: "Ground", share: 0 });
+  });
+
+  it("shows how open a part is when it was opened and closed again at once", async () => {
+    // Both changes are done before the parts are asked for again: the answer is the one from before.
+    const leaf = { part: 0, name: "active leaf", kind: "leaf", mark: "", share: 0, least: 0 };
+    const engine = await select(
+      { objects: [WALL] },
+      { "model3d.parts": { objects: [{ object: "1A", parts: [leaf] }], count: 1 }, "model3d.open": {} },
+    );
+    const slider = await screen.findByRole(
+      "slider",
+      { name: "How far open: First leaf" },
+      { timeout: DIALOG_TIMEOUT },
+    );
+    slider.focus();
+    await userEvent.keyboard("{End}");
+    expect(slider.getAttribute("aria-valuetext")).toBe("100%");
+    await userEvent.click(screen.getByRole("button", { name: "Close all" }));
+    act(() => {
+      engine.pushDelta({ docs: [doc(0, "Drawing1", { revision: 99 })], activeDoc: 0 });
+    });
+    await waitFor(() => expect(slider.getAttribute("aria-valuetext")).toBe("0%"));
   });
 
   it("shows the engine's refusal of an opening", async () => {
