@@ -56,6 +56,7 @@ fn toilet(k: &mut Kit, w: f64, d: f64, h: f64) {
     if lid.inside {
         k.mat("water", "water");
         k.skin(&[well(rim * 0.505, 0.3), well(rim * 0.6, 0.55)], false);
+        k.mat("body", "ceramic");
     }
     k.block([-hw * 0.8, hw * 0.8], [0.01, tank], [rim * 0.55, rim * 1.02], 0.012);
     let top = h - 0.004;

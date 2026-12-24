@@ -81,26 +81,28 @@ fn curtains(k: &mut Kit, w: f64, d: f64, h: f64) {
     let top = rod - r * 2.3;
     let deep = (d * 0.5 - 0.006).max(d * 0.2);
     let steps = folds * 8;
+    let thick = 0.003;
     let hold = k.mover("curtain", MoverKind::Curtain, Tie::Free);
     for s in [-1.0, 1.0] {
         let outer = s * (hw - r * 7.0);
-        // From where it hangs aside to the middle.
-        let far = (outer.abs() - 0.004f64.min(w * 0.01)) / (panel * 1.06 + 0.02);
+        // From where it hangs aside to the middle, where the two just do not touch.
+        let far = (outer.abs() - 0.002f64.min(w * 0.005)) / (panel + thick * 0.5);
         let gather = Way::Gather { pin: v(outer, y, 0.0), axis: v(-s * panel, 0.0, 0.0), left: far.max(1.0) };
         k.hang(vec![Step { span: [1.0, 0.0], ..Step::new(hold.n, gather) }], |k| {
             k.mat_soft("curtain", "fabric.cream");
-            // Folds are even at the top and wander towards the hem.
+            // Folds are even at the top and wander towards the hem. The edge hangs straight: closed,
+            // the two meet there from the rod to the floor.
             let ring = |z: f64, open: f64, sway: f64| -> Ring {
                 let line: Vec<(f64, f64)> = (0..=steps)
                     .map(|i| {
                         let t = i as f64 / steps as f64;
                         let phase = t * folds as f64 * std::f64::consts::TAU;
-                        let drift = sway * ((t * 9.0 + s).sin() * 0.6 + (t * 23.0).sin() * 0.3);
+                        let drift = sway * (1.0 - t.powi(4)) * ((t * 9.0 + s).sin() * 0.6 + (t * 23.0).sin() * 0.3);
                         let a = deep * open * (0.82 + 0.18 * (t * 13.0 + s * 2.0).sin());
-                        (outer - s * (t * panel * (1.0 + 0.05 * sway) + 0.012 * drift), y + a * (phase + drift * 0.8).sin())
+                        (outer - s * (t * panel + 0.012 * drift), y + a * (phase + drift * 0.8).sin())
                     })
                     .collect();
-                ribbon(&line, 0.003, z)
+                ribbon(&line, thick, z)
             };
             k.skin(
                 &[ring(hem, 1.0, 1.0), ring(h * 0.3, 0.96, 0.7), ring(h * 0.65, 0.88, 0.3), ring(top - h * 0.02, 0.7, 0.0), ring(top, 0.62, 0.0)],

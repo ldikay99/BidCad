@@ -781,6 +781,59 @@ fn what_opens_says_so_and_is_sound_inside() {
     assert!(most.0 < 40_000, "{most:?}");
 }
 
+/// The inside is drawn in between: what comes after it has to go on in the material of before. (The
+/// cistern of a toilet was once made of water.)
+#[test]
+fn opening_changes_no_material() {
+    let of = |b: &Built, name: &str| span(b.parts.iter().filter(|p| p.name == name).flat_map(|p| p.mesh.points.iter().copied()));
+    let (mut seen, mut gone) = (0, Vec::new());
+    for c in catalogue().iter().filter(|c| c.opens()) {
+        let closed = opened(c, 0.0, BTreeMap::new());
+        let open = opened(c, 1.0, BTreeMap::new());
+        let names: BTreeSet<&str> = closed.parts.iter().filter(|p| !p.mesh.points.is_empty()).map(|p| p.name).collect();
+        for name in names {
+            // The dark ground behind the fronts of a vanity goes: the drawers come out through it.
+            if (c.id, name) == ("vanity", "gaps") {
+                continue;
+            }
+            // Both are given where they are when closed.
+            let (a, b) = (of(&closed, name), of(&open, name));
+            if a.into_iter().zip(b).any(|(a, b)| b[0] > a[0] + 0.03 || b[1] < a[1] - 0.03) {
+                gone.push(format!("{}: the {name} is {a:?} closed and {b:?} open", c.id));
+            }
+            seen += 1;
+        }
+    }
+    assert!(gone.is_empty(), "{gone:#?}");
+    assert!(seen > 100, "{seen}");
+}
+
+#[test]
+fn closed_curtains_meet_from_the_rod_to_the_floor() {
+    for list in [vec![], vec![("w", 1.0)], vec![("w", 4.0), ("h", 2.9)], vec![("w", 7.0), ("h", 2.9)]] {
+        let mut p = params(&list);
+        p.insert("open".into(), 0.0);
+        let b = build("curtain", &p).unwrap();
+        let cloth: Vec<Vec3> = b
+            .parts
+            .iter()
+            .filter(|p| p.name == "curtain")
+            .flat_map(|p| {
+                let piece = &b.pieces[p.piece.unwrap()];
+                let to = crate::moving::chain(&piece.steps, &[0.0]);
+                p.mesh.points.iter().map(move |p| piece.place.mul(&to).mul(&crate::build::mat::inverse(&piece.place).unwrap()).apply(*p))
+            })
+            .collect();
+        let [_, _, z] = span(cloth.iter().copied());
+        for t in [0.0, 1.0] {
+            let height = z[0] + (z[1] - z[0]) * t;
+            let near = |side: f64| cloth.iter().filter(|p| (p.z - height).abs() < 0.03 && p.x * side > 0.0).map(|p| p.x.abs()).fold(f64::MAX, f64::min);
+            let (left, right) = (near(-1.0), near(1.0));
+            assert!(left + right < 0.012 && left.min(right) > 0.0, "{list:?} at {height}: {left} and {right} from the middle");
+        }
+    }
+}
+
 #[test]
 fn what_nobody_touched_is_as_it_always_was() {
     let mut at_rest = 0;
