@@ -4,6 +4,7 @@
 // path tracer, image by image: on the graphics card, and on the processor when that cannot. Image `i` shows
 // the tour at exactly `i / fps` seconds. The page only passes images on, a few at a time.
 import type { Film3dFile, View3dStatus } from "@bidcad/protocol";
+import { ALONE, timesOf } from "../card/alone.ts";
 import type { CardShelf } from "../card/render.ts";
 import { CardCancelled, type CardStage, type CardStageOptions, type CardTask } from "../card/stage.ts";
 import type { CameraPose } from "../card/studio.ts";
@@ -141,8 +142,6 @@ export interface VideoCost {
 const SHUTTER = 0.5;
 /** Below so many samples the images of a video help each other (`PictureSpec.swift`). */
 const SWIFT = 64;
-/** Samples at least where they cannot, on the processor: fewer are only grain. */
-const ALONE = 16;
 /** Images asked of the card ahead of the one that is due. */
 const AHEAD = 2;
 /** Times of the last images that tell how long the rest takes. */
@@ -152,6 +151,26 @@ const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The sun is taken to be where it was until it has moved this far, radians (a third of a degree). */
 const SUN_STEP = 0.006;
+
+/** The sun or a door is not where it was for the light `was`: the scene must be opened anew. */
+function isOther(was: ReturnType<typeof lightAt>, now: ReturnType<typeof lightAt>): boolean {
+  const turned = Math.max(Math.abs(now.altitude - was.altitude), Math.abs(now.azimuth - was.azimuth));
+  return now.opens || turned > SUN_STEP;
+}
+
+/**
+ * Which images of a realistic video have none before them to help: the first one of a take, and one whose scene is
+ * opened anew. The card makes them several times (`timesOf`).
+ */
+export function firstOnes(poses: Float64Array, frames: number): boolean[] {
+  let was = lightAt(poses, 0);
+  return Array.from({ length: frames }, (_, i) => {
+    const now = lightAt(poses, i);
+    const other = isOther(was, now);
+    if (other) was = now;
+    return i === 0 || now.cut || other;
+  });
+}
 
 /**
  * The camera of image `i` in metres, from the numbers of `view3d.film`, for a scene whose exposure is `stops`.
@@ -201,14 +220,14 @@ function cameraOf(numbers: Float64Array, exposure: number): CameraPose {
   };
 }
 
-interface Prepared {
+export interface Prepared {
   file: Film3dFile;
   poses: ArrayBuffer;
   fps: number;
   size: { width: number; height: number };
 }
 
-async function prepare(engine: RenderSource, o: VideoOptions): Promise<Prepared> {
+export async function prepare(engine: RenderSource, o: VideoOptions): Promise<Prepared> {
   const fps = o.fps ?? 30;
   const ok = (v: number) => Number.isFinite(v) && v >= 16 && v <= 8192;
   if (!ok(o.width) || !ok(o.height))
@@ -220,7 +239,7 @@ async function prepare(engine: RenderSource, o: VideoOptions): Promise<Prepared>
 }
 
 /** Makes the images of the path tracer, one or a few at a time. */
-class Tracer {
+export class Tracer {
   readonly #engine: RenderSource;
   readonly #o: VideoOptions;
   readonly #p: Prepared;
@@ -234,7 +253,7 @@ class Tracer {
   /** Images go to the card in their order. */
   #turn: Promise<void> = Promise.resolve();
   /** The light of the scene on the card. */
-  #light = { stops: 0, altitude: 0, azimuth: 0 };
+  #light = lightAt(new Float64Array(FILM_NUMBERS), 0);
   device = "";
 
   constructor(engine: RenderSource, o: VideoOptions, p: Prepared) {
@@ -247,6 +266,11 @@ class Tracer {
   /** How many images may be asked for at once. */
   get ahead(): number {
     return this.#stage && !this.#p.file.sunMoves && !this.#p.file.opens ? AHEAD : 1;
+  }
+
+  /** How many times an image is made that has none before it to help. */
+  get times(): number {
+    return this.#stage && this.#samples < SWIFT ? timesOf(this.#samples) : 1;
   }
 
   async open(): Promise<void> {
@@ -295,14 +319,12 @@ class Tracer {
 
   /** Take the next shot, or the scene with its new sun, to the card once the images before are done. */
   async #before(stage: CardStage, i: number): Promise<void> {
-    const { altitude, azimuth, cut, opens } = lightAt(this.#poses, i);
-    const was = this.#light;
-    const moved =
-      opens || Math.max(Math.abs(altitude - was.altitude), Math.abs(azimuth - was.azimuth)) > SUN_STEP;
-    if (i > 0 && !cut && !moved) return;
+    const now = lightAt(this.#poses, i);
+    const moved = isOther(this.#light, now);
+    if (i > 0 && !now.cut && !moved) return;
     await Promise.allSettled([...this.#tasks.values()].map((t) => t.result));
     if (moved) await stage.load(await this.#scene(i));
-    if (cut) stage.cut();
+    if (now.cut) stage.cut();
   }
 
   /** Give image `i` to the card, after the one before it. */
@@ -441,18 +463,26 @@ export async function measureVideo(engine: RenderSource, o: VideoOptions): Promi
   o.signal?.addEventListener("abort", stop, { once: true });
   try {
     await tracer.open();
-    // The first image on the card also warms it up: the one after it counts.
-    const middle = Math.floor(p.file.frames / 2);
-    const tries = tracer.ahead > 1 ? 2 : 1;
+    const { frames, seconds } = p.file;
+    const { times } = tracer;
+    // An image that has one before it to help tells the time; where none has, each takes what the timed one takes.
+    const first = times > 1 ? firstOnes(new Float64Array(p.poses), frames) : [];
+    const middle = Math.floor(frames / 2);
+    const later = first.indexOf(false, middle);
+    const helped = later < 0 ? first.lastIndexOf(false) : later;
+    const extra = helped < 0 ? 0 : (times - 1) * first.filter(Boolean).length;
+    const timed = helped < 0 ? Math.min(frames - 1, middle + 1) : helped;
+    // On the card the one before it warms it up, too.
+    const tries = tracer.device === "" || timed === 0 ? [timed] : [timed - 1, timed];
     let frameMs = 0;
-    for (let k = 0; k < tries; k++) {
+    for (const i of tries) {
       if (o.signal?.aborted) throw new VideoError("cancelled", "The video was cancelled.");
       const begun = performance.now();
-      (await tracer.image(Math.min(p.file.frames - 1, middle + k))).close();
+      (await tracer.image(i)).close();
       frameMs = performance.now() - begun;
     }
-    const { frames, seconds } = p.file;
-    return { frames, seconds, frameMs, startMs: 0, totalMs: frameMs * frames, device: tracer.device };
+    const startMs = frameMs * extra;
+    return { frames, seconds, frameMs, startMs, totalMs: startMs + frameMs * frames, device: tracer.device };
   } catch (e) {
     throw o.signal?.aborted ? new VideoError("cancelled", "The video was cancelled.") : asError(e);
   } finally {

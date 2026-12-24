@@ -1,6 +1,7 @@
 // A scene on the graphics card, and everything made of it: single pictures, a view that gets better while the
 // camera rests, and the frames of a video. The scene and the light found in it stay on the card, so what
 // changes between pictures is only the camera (ADR-0008).
+import { ALONE, timesOf } from "./alone.ts";
 import { Developer, PICTURE_FORMAT } from "./developer.ts";
 import { type Card, openCard } from "./device.ts";
 import type { FinishModule } from "./finisher.ts";
@@ -117,10 +118,10 @@ const CLEAN = 0.012;
 const CLEAN_ALONE = 0.004;
 /** The same of swift frames, in samples. */
 const SWIFT_REMEMBERED = 24;
-/** Samples at least of a frame that gets no help from those before. */
-const ALONE = 16;
 /** Places in a pixel that swift frames go through, one after the other. */
 const AIMS = 16;
+/** Away from the seeds of the frames of a video, a multiple of `AIMS`. */
+const ELSEWHERE = 2 ** 24;
 /** Frames whose light is remembered in the next one, about. */
 const REMEMBERED = 8;
 /** Share of a new frame's exposure and white balance: they follow a moving camera slowly. */
@@ -370,8 +371,19 @@ export class Studio {
       // This frame goes where the one before the last was.
       const last = this.#before;
       this.#before = null;
-      const swift = p.swift && denoise ? await this.#swift(p, last, onPart, signal) : null;
-      if (swift) return swift;
+      if (p.swift && denoise) {
+        // The first one of a take is made a few times, each time with other rays: the last of them has their help.
+        const times = last ? 1 : timesOf(samples);
+        let made: GPUTexture | null = null;
+        let before = last;
+        for (let k = times - 1; k >= 0; k--) {
+          const spec = k === 0 ? p : { ...p, seed: seed + ELSEWHERE + k };
+          made = await this.#swift(spec, before, onPart, signal);
+          if (made === null) break;
+          before = this.#before;
+        }
+        if (made) return made;
+      }
       // A parallel camera, or no room for the frames before: this one has to do on its own.
       const enough = p.swift ? Math.max(ALONE, samples) : samples;
       [this.#film, this.#spare] = [this.#spare, this.#film];

@@ -5,7 +5,7 @@ import { Developer } from "../src/card/developer.ts";
 import type { Card } from "../src/card/device.ts";
 import type { CardRequest } from "../src/card/messages.ts";
 import { CardStage, CardUnavailable } from "../src/card/stage.ts";
-import { Studio } from "../src/card/studio.ts";
+import { type CameraPose, Studio } from "../src/card/studio.ts";
 import { CardTracer } from "../src/card/tracer.ts";
 import { Work } from "../src/card/work.ts";
 
@@ -26,8 +26,11 @@ vi.mock("#wasm-trace", () => {
     takeBuffer = () => new Uint8Array(16);
   }
   class CardView {
+    static look = () => new CardView();
+    setTime() {}
     setLevel() {}
     shareLevel() {}
+    setAim() {}
     settings = () => new Uint32Array(92);
     free() {}
   }
@@ -145,6 +148,34 @@ it("gives a frame that cannot use the ones before it the samples it needs on its
   await stage.frame({ ...spec, samples: 40, swift: true }, 1, 1000).result;
   const wanted = vi.mocked(CardTracer.prototype.sample).mock.calls.map((c) => c[5]);
   expect(wanted.slice(-2)).toEqual([16, 40]);
+});
+
+it("makes the first frame of a take several times, so that it is as clean as the ones after it", async () => {
+  const stage = await open();
+  pieces = { every: 1, count: 1 };
+  const camera: CameraPose = { eye: [0, 0, 0], target: [0, 1, 0], up: [0, 0, 1], fov: 1 };
+  const swift = { ...spec, camera, samples: 2, swift: true };
+  const calls = () => vi.mocked(CardTracer.prototype.sample).mock.calls;
+  const made = async (seed: number) => {
+    const n = calls().length;
+    await stage.frame({ ...swift, seed }, seed, 1000).result;
+    // (Without the small trial picture that tells the brightness.)
+    return calls()
+      .slice(n)
+      .filter((c) => c[5] === 2)
+      .map((c) => c[3]);
+  };
+  // As every video begins: the worker may still have the scene of the one before.
+  stage.cut();
+  const first = await made(1);
+  expect(first).toHaveLength(8);
+  expect(new Set(first.map((seed) => seed % 16)).size).toBe(8);
+  expect(first.at(-1)).toBe(1);
+  expect(await made(2)).toEqual([2]);
+  // The first one after a cut has nothing before it either; the second has.
+  stage.cut();
+  expect(await made(3)).toHaveLength(8);
+  expect(await made(4)).toEqual([4]);
 });
 
 it("finishes a frame that takes longer than a silent card is waited for, and gives up one that is silent", async () => {

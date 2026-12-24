@@ -654,6 +654,10 @@ load of 18 to 21; milliseconds for an image, the middle one of 10 to 24:
 
 - Images below 64 samples help each other (`shaders/swift.wgsl`), so 2 samples look calmer than 16 did: with a still
   camera a pixel changes by 0.31 to 0.39 of 255 from image to image on average, before by 1.6 falling to 0.61.
+- The first image of a take has none before it to help. It is made eight times and the last is shown, 16 samples in all:
+  4.4 s in place of 0.9 s in the living room at 1280 x 720, two runs each, one after the other; the images after it take
+  464 ms, as before. The told time counts it for every take. An image for which a door or the sun moved is such a first
+  one too.
 - One sample takes 636 ms in the living room and is not offered: glass gets dark specks. Six samples take 2569 ms.
 - The whole city square does not run on the card: it has more than 2.7 million triangles, every copy of a person or car
   counted. The row above is a copy of the drawing without the people and cars more than 30 m from the camera.
