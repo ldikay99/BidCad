@@ -1,6 +1,7 @@
 //! Every 3D command started like a menu item and answered as a person would: nothing ends in a
 //! dead end, a raw error or a question that cannot be answered, and Enter takes the defaults.
 
+use bidcad_doc::{OpeningKind, Shape3d};
 use bidcad_geom::Vec2;
 use serde_json::json;
 
@@ -253,4 +254,50 @@ fn a_refused_answer_is_asked_again() {
     r.line("");
     let bidcad_doc::Shape3d::Wall { path, .. } = r.last().shape else { panic!("{:?}", r.0.log) };
     assert_eq!(path.len(), 2);
+}
+
+#[test]
+fn a_line_goes_on_after_a_choice() {
+    use OpeningKind as K;
+    let there = "3000,0 3000,1000";
+    let whole = |kind: &str| vec![format!("door kind {kind} width 1800 {there}")];
+    // The page ends a word at a space, but at a question for text it sends the rest of the line.
+    let page = |rest: &str| vec!["door".to_string(), "kind".into(), rest.into()];
+    let doors = [
+        (whole("double"), K::DoubleDoor, 1800.0),
+        (whole("DOUBLE"), K::DoubleDoor, 1800.0),
+        (whole("Both ways"), K::SwingDoor, 1800.0),
+        (whole("on the wall"), K::WallSlidingDoor, 1800.0),
+        (page(&format!("double width 1800 {there}")), K::DoubleDoor, 1800.0),
+        (page(&format!("both ways width 1800 {there}")), K::SwingDoor, 1800.0),
+        (page(&format!("Both {there}")), K::SwingDoor, 900.0),
+        (page(&format!("SLIDING {there}")), K::SlidingDoor, 900.0),
+        // Without a width each kind has its own.
+        (page(&format!("doubleDoor {there}")), K::DoubleDoor, 1600.0),
+        (page(&format!("d {there}")), K::DoubleDoor, 1600.0),
+        // A space behind the word is no second answer.
+        ([page("garage "), vec![there.into()]].concat(), K::GarageDoor, 2700.0),
+        // And no word at all is what is offered first.
+        ([page(""), vec![there.into()]].concat(), K::Door, 900.0),
+    ];
+    for (lines, kind, width) in doors {
+        let mut r = Rig::new();
+        let w = r.make("wall", json!({ "points": [[0, 0], [6000, 0]], "thickness": 150, "height": 2700 }));
+        lines.iter().for_each(|l| r.line(l));
+        r.0.cancel();
+        let Shape3d::Wall { openings, .. } = r.model(&w).shape else { panic!() };
+        assert_eq!(openings.iter().map(|o| (o.kind, o.width)).collect::<Vec<_>>(), [(kind, width)], "{lines:?}: {:?}", r.0.log);
+    }
+    // What is no choice is told, nothing of the line is used, and the question stays.
+    let mut r = Rig::new();
+    let w = r.make("wall", json!({ "points": [[0, 0], [6000, 0]], "thickness": 150, "height": 2700 }));
+    r.line("door");
+    r.line("kind");
+    let from = r.0.log.len();
+    r.line(&format!("triple width 1800 {there}"));
+    let told = r.0.log[from..].iter().filter(|l| l.contains("Choose one of: Single, Double")).count();
+    assert_eq!(told, 1, "{:?}", &r.0.log[from..]);
+    assert!(r.0.prompt_text().contains("Which kind of door?"), "{}", r.0.prompt_text());
+    let Shape3d::Wall { openings, .. } = r.model(&w).shape else { panic!() };
+    assert!(openings.is_empty());
 }

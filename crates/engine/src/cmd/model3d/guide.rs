@@ -530,11 +530,11 @@ impl Interactive for GuideRun {
             }
             Q::Choice { key, msg, options } => {
                 let k: Vec<&str> = options.iter().map(|o| o.0).collect();
-                let p = Prompt::new(msg, Accept::TEXT).kw(&k);
+                let p = Prompt::new(msg, Accept::TEXT).choice(&k);
                 return self.first_choice(s, key, options).map(|c| p.clone().default(c.0)).unwrap_or(p);
             }
             Q::Text { msg, .. } => return Prompt::new(msg, Accept::TEXT),
-            Q::YesNo { msg, default, .. } => return Prompt::new(msg, Accept::TEXT).kw(&["Yes", "No"]).default(if default { "Yes" } else { "No" }),
+            Q::YesNo { msg, default, .. } => return Prompt::new(msg, Accept::TEXT).choice(&["Yes", "No"]).default(if default { "Yes" } else { "No" }),
             Q::Objects { msg, .. } => {
                 return if self.sel.removing { self.sel.prompt() } else { Prompt::new(msg, Accept::SELECT) };
             }

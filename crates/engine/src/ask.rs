@@ -279,7 +279,7 @@ impl Interactive for AskRun {
             Ask::Text { msg, default, .. } => with_default(Prompt::new(msg, Accept::TEXT), default.and_then(|f| f(s, &self.params))),
             Ask::Choice { msg, options, .. } => {
                 let kws: Vec<&str> = options.iter().map(|(k, _)| *k).collect();
-                with_default(Prompt::new(msg, Accept::TEXT).kw(&kws), options.first().map(|(k, _)| k.to_string()))
+                with_default(Prompt::new(msg, Accept::TEXT).choice(&kws), options.first().map(|(k, _)| k.to_string()))
             }
             Ask::Number { msg, default, .. } => {
                 let d = default.and_then(|f| f(s, &self.params)).filter(|v| v.is_finite()).map(number_text);

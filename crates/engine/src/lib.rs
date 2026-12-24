@@ -1844,8 +1844,11 @@ impl Session {
     pub fn cmdline(&mut self, text: &str) -> Result<()> {
         let t = text.trim_end_matches(['\r', '\n']);
         // The command line types spaces literally at free-text prompts: the line is one input.
-        if self.current_prompt().is_some_and(|p| p.accept.text && !p.accept.point && !p.accept.number) {
-            return self.typed(t);
+        // At a question with choices the line goes on after the choice (`double width 1.8 3,0`).
+        match self.current_prompt() {
+            Some(p) if p.choice => return self.input_line(t.trim_end(), false),
+            Some(p) if p.accept.text && !p.accept.point && !p.accept.number => return self.typed(t),
+            _ => {}
         }
         // At `Command:` leading blanks before a command name are not Enter (`" LINE"` from the
         // control channel starts LINE); a line of only blanks still is.
@@ -1883,9 +1886,17 @@ impl Session {
                 return self.typed(rest);
             }
             first = false;
-            let (tok, more) = next_token(rest);
+            let question = self.current_prompt().filter(|p| p.choice);
+            let choice = question.as_ref().and_then(|p| next_choice(p, rest));
+            let unknown = question.filter(|_| choice.is_none());
+            let (tok, more) = choice.unwrap_or_else(|| next_token(rest));
             if self.running.is_some() || self.lisp_prompt().is_some() {
                 self.typed(tok)?;
+                // There is no such choice: the rest of the line was meant for what follows it.
+                let again = |q: Prompt| self.current_prompt().is_some_and(|p| p.choice && p.message == q.message);
+                if !script && unknown.is_some_and(again) {
+                    return Ok(());
+                }
             } else if tok.trim().is_empty() {
                 self.input(Input::Enter)?;
             } else if lisp_expression(tok) {
@@ -2286,6 +2297,17 @@ fn lisp_expression(t: &str) -> bool {
 fn looks_like_input(tok: &str) -> bool {
     let t = tok.trim();
     !t.is_empty() && (prompt::parse_point(t, Vec2::ZERO).is_some() || t.parse::<f64>().is_ok_and(f64::is_finite))
+}
+
+/// The longest choice of a question that a line begins with, and the rest of the line.
+fn next_choice<'a>(p: &Prompt, line: &'a str) -> Option<(&'a str, Option<&'a str>)> {
+    if line.starts_with(' ') {
+        return None;
+    }
+    let words = p.keywords.iter().map(|k| k.split(' ').count()).max()?;
+    let ends = line.match_indices(' ').map(|m| m.0).chain([line.len()]).take(words);
+    let split = |end: usize| Some((line.get(..end)?, line.get(end + 1..)));
+    ends.filter_map(split).filter(|(text, _)| p.match_keyword(text).is_some()).last()
 }
 
 fn next_token(rest: &str) -> (&str, Option<&str>) {

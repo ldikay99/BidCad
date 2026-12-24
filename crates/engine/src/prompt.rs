@@ -57,6 +57,10 @@ pub struct Prompt {
     /// prompt (the routine writes all of it).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub raw: bool,
+    /// Only one of the keywords answers the prompt, never a text of one's own. So a space ends the
+    /// answer here, unless the keyword has a space itself ("Both ways").
+    #[serde(skip)]
+    pub choice: bool,
     /// The prompt asks for a distance from `base` (a radius, a diameter, a length), and a point
     /// answers with its distance from it: Dynamic Input shows one distance field instead of the
     /// pointer boxes.
@@ -99,6 +103,11 @@ impl Prompt {
     pub fn kw(mut self, k: &[&str]) -> Self {
         self.keywords = k.iter().map(|s| s.to_string()).collect();
         self
+    }
+    /// One of these answers it and nothing else (the `choice` field).
+    pub fn choice(mut self, k: &[&str]) -> Self {
+        self.choice = true;
+        self.kw(k)
     }
     pub fn base(mut self, p: Vec2) -> Self {
         self.base = Some(p);
