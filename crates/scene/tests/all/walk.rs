@@ -352,3 +352,20 @@ fn a_large_model_is_looked_at_near_the_feet_first_and_its_edge_is_no_end() {
     let f = look(corner + Vec3::Z * 40.0, false);
     assert!(f.under(Vec3::new(5.0, 5.0, 40.1), 1.0).is_some() && !f.ends_near(corner + Vec3::Z * 40.0));
 }
+
+#[test]
+fn a_first_look_at_a_house_leaves_the_ground_far_around_it_for_later() {
+    let mut d = rooms(vec![opening(OpeningKind::Door, 1.5, 0.9)]);
+    d.scene3d.ground = true;
+    let scene = Arc::new(build(&d, &BuildOptions::default()));
+    let look = |first: bool| {
+        let mut s = Survey::new(&d, Arc::clone(&scene), v(1.0, 1.0), first).unwrap();
+        while !s.step() {}
+        s.finish().unwrap()
+    };
+    let (near, all) = (look(true), look(false));
+    assert!(near.is_part() && near.ends_near(v(1.0, 1.0)) && !all.is_part() && !all.ends_near(v(1.0, 1.0)));
+    // The rooms are known at once, and it is known what is not.
+    assert!(near.way(v(1.0, 1.0), v(5.5, 3.0)).is_some());
+    assert!(near.knows(v(5.5, 3.0)) && !near.knows(v(20.0, 3.0)) && all.knows(v(20.0, 3.0)));
+}

@@ -95,10 +95,12 @@ pub(crate) struct Walk {
     /// A click from before it was known where one can walk, the view it was made in, and whether
     /// it was a double one.
     wish: Option<([f64; 2], Pose3d, bool)>,
+    /// A click on something farther off than what is known of the floor: the way goes on when more is.
+    pub(super) beyond: Option<Ray>,
     /// What was found out in an earlier walk, and for which scene.
     known: Option<(Weak<Scene>, Floors)>,
     pub(super) storeys: Vec<Storey>,
-    feet: Option<Vec3>,
+    pub(super) feet: Option<Vec3>,
     /// Where the last step went and how fast, metres a second.
     going: (Vec3, f64),
 }
@@ -116,6 +118,7 @@ impl Default for Walk {
             looked: None,
             trip: None,
             wish: None,
+            beyond: None,
             known: None,
             storeys: Vec::new(),
             feet: None,
@@ -125,9 +128,15 @@ impl Default for Walk {
 }
 
 impl Walk {
+    /// Nobody is on the way anywhere any more.
+    fn stay(&mut self) {
+        (self.trip, self.beyond) = (None, None);
+    }
+
     /// Somebody is put elsewhere: nothing goes on.
     pub(super) fn stop(&mut self) {
-        (self.trip, self.wish, self.feet, self.stick, self.gaze) = (None, None, None, [0.0; 2], [0.0; 2]);
+        self.stay();
+        (self.wish, self.feet, self.stick, self.gaze) = (None, None, [0.0; 2], [0.0; 2]);
         self.going = (Vec3::ZERO, 0.0);
     }
 }
@@ -172,7 +181,8 @@ impl Host3d {
                 let survey = if known.is_some() { None } else { Survey::new(d, Arc::clone(base), feet, true) };
                 let floors = storeys(d, self.metres);
                 let w = &mut self.walk;
-                (w.survey, w.storeys, w.floors, w.trip) = (survey, floors, known, None);
+                (w.survey, w.storeys, w.floors) = (survey, floors, known);
+                w.stay();
             }
             self.hands.walk(doors, eye.xy());
             if self.walk.floors.is_some() {
@@ -191,7 +201,7 @@ impl Host3d {
                 if s.step() {
                     // Where nobody can stand rays go on telling what is in the way.
                     w.floors = s.finish().or(w.floors.take());
-                    self.grant_wish();
+                    if w.wish.is_some() { self.grant_wish() } else { self.go_on() }
                 } else {
                     w.survey = Some(s);
                 }
@@ -211,12 +221,29 @@ impl Host3d {
         }
     }
 
+    /// More of the floor is known: a way that ended too soon goes on to what was pointed at.
+    fn go_on(&mut self) {
+        let Some(r) = self.walk.beyond.take() else { return };
+        let (before, feet) = (self.walk.trip.take(), self.feet());
+        let end = before.as_ref().and_then(|t| t.line.last().copied()).or(feet);
+        if !self.walk_to(r) {
+            self.walk.trip = before;
+            return;
+        }
+        let Some(t) = &mut self.walk.trip else { return };
+        if t.line.last().zip(end).is_some_and(|(a, b)| (*a - b).len() < 0.3) {
+            self.walk.trip = before;
+        } else if let Some(b) = before {
+            (t.speed, t.own) = (b.speed, b.own);
+        }
+    }
+
     /// A click of somebody on foot: go where it leads, `twice` to look at the thing there.
     pub(crate) fn click_walk(&mut self, px: [f64; 2], twice: bool) {
         if self.walk.floors.is_none() && self.preparing_walk() {
             self.walk.wish = Some((px, self.view.camera().pose(), twice));
         } else if !(twice && self.walk_before(px)) {
-            self.walk_to(px);
+            self.walk_to(self.view.ray(px));
         }
     }
 
@@ -231,15 +258,32 @@ impl Host3d {
     /// All that is needed to answer a request about places.
     fn finish_walk_survey(&mut self) {
         self.prepare_walk(f64::INFINITY);
+        if self.walk.floors.as_ref().is_some_and(Floors::is_part) {
+            let feet = self.view.camera().eye() - Vec3::Z * self.walk.eyes;
+            self.walk.looked = Some(feet);
+            self.survey_around(feet, false);
+            self.prepare_walk(f64::INFINITY);
+        }
     }
 
     /// How long a frame may work for that, ms: somebody who clicked waits for it.
     pub(crate) fn walk_slice(&self, moving: bool) -> f64 {
         match (self.walk.wish.is_some(), moving || self.walk.floors.is_some()) {
             (true, _) => 60.0,
+            _ if self.short_of_floor() => 30.0,
+            _ if self.walk.beyond.is_some() || self.walk.floors.as_ref().is_some_and(Floors::is_part) => 10.0,
             (false, true) => 5.0,
             (false, false) => 16.0,
         }
+    }
+
+    /// Somebody stands at the end of what is known of the floor, or is there in a second: no wall must
+    /// be felt where there is none.
+    fn short_of_floor(&self) -> bool {
+        let (going, speed) = self.walk.going;
+        let soon = self.feet().map(|f| f + going * speed);
+        (self.walk.beyond.is_some() && self.walk.trip.is_none())
+            || self.walk.floors.as_ref().zip(soon).is_some_and(|(f, at)| f.is_part() && !f.knows(at))
     }
 
     pub(crate) fn preparing_walk(&self) -> bool {
@@ -321,7 +365,7 @@ impl Host3d {
             self.look_around(input.turn * seconds, input.look * seconds);
         }
         if input.forward != 0.0 || input.right != 0.0 || input.up != 0.0 {
-            self.walk.trip = None;
+            self.walk.stay();
         }
         if self.walk.trip.is_some() {
             return self.follow_way(seconds);
@@ -444,7 +488,7 @@ impl Host3d {
     /// Walk to a place of the floor and look a certain way there. False when no way leads there.
     pub(super) fn walk_way(&mut self, line: Option<Vec<Vec3>>, look: Option<(f64, f64)>) -> bool {
         let Some(line) = line.filter(|l| !l.is_empty()) else { return false };
-        self.walk.trip = Some(Trip::new(line, look));
+        (self.walk.trip, self.walk.beyond) = (Some(Trip::new(line, look)), None);
         true
     }
 
@@ -452,7 +496,7 @@ impl Host3d {
     fn jump(&mut self, feet: Vec3) {
         let pose = self.view.camera().pose();
         let by = feet + Vec3::Z * self.walk.eyes - self.view.camera().eye();
-        self.walk.trip = None;
+        self.walk.stay();
         self.walk.feet = Some(feet);
         self.go(Pose3d { target: pose.target + by, ..pose });
         self.clear_mark();
@@ -506,7 +550,7 @@ impl Host3d {
 
     /// A few metres forward or back at once (a pinch).
     pub(crate) fn stride_by(&mut self, metres: f64) {
-        self.walk.trip = None;
+        self.walk.stay();
         let seconds = 0.05;
         let speed = metres.abs().min(2.0) / (seconds * self.walk.pace);
         self.stride(WalkInput { forward: metres.signum(), speed, ..WalkInput::default() }, seconds);
@@ -572,7 +616,7 @@ impl Host3d {
             }
         }
         self.walk.fly = fly;
-        self.walk.trip = None;
+        self.walk.stay();
     }
 
     /// `view3d.steer`.

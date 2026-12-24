@@ -288,6 +288,42 @@ fn walk3d_starts_under_the_sky_beside_hollow_buildings() {
 }
 
 #[test]
+fn walk3d_a_click_far_off_starts_at_once_and_goes_on_all_the_way() {
+    let (mut f, _) = facade();
+    exec(&mut f, "selectall", json!({}));
+    exec(&mut f, "erase", json!({}));
+    exec(&mut f, "floor", json!({"outline": [[0, 0], [60, 0], [60, 60], [0, 60]]}));
+    f.frame(1600.0);
+    status(&mut f, walk(p::Walk3dParams::default()));
+    // Clicked before anything is known of the floor.
+    let c = f.view3d.view.camera();
+    let from = c.eye();
+    let far = from.xy() + c.basis().forward.xy().normalized() * 20.0;
+    assert!((1.0..59.0).contains(&far.x) && (1.0..59.0).contains(&far.y), "on the slab: {from:?} {far:?}");
+    let at = px(&f, far.x, far.y, 0.0);
+    click(&mut f, at);
+    let clock = f.view3d.clock;
+    f.frame(clock + 16.0);
+    assert!(f.view3d.on_a_trip(), "the first look is enough to start");
+    // The rest is looked at sooner than what nobody waits for, and at once near the edge of the first look.
+    assert_eq!(f.view3d.walk_slice(true), 10.0);
+    let (feet, pose) = (f.view3d.walk.feet, f.view3d.view.camera().pose());
+    place(&mut f, [from.x + 5.5, from.y], EAST);
+    assert_eq!(f.view3d.walk_slice(true), 30.0);
+    f.view3d.view.camera_mut().set_pose(pose);
+    f.view3d.walk.feet = feet;
+    let (mut last, mut before) = (f.view3d.view.camera().eye(), 0.0);
+    for i in 2..900 {
+        f.frame(clock + f64::from(i) * 16.0);
+        let eye = f.view3d.view.camera().eye();
+        let by = (eye - last).len();
+        assert!((by - before).abs() < 0.03, "{i}: no jerk when more is known: {before} {by}");
+        (last, before) = (eye, by);
+    }
+    assert!((last.xy() - far).len() < 0.5 && !f.view3d.on_a_trip(), "{from:?} to {far:?}: {last:?}");
+}
+
+#[test]
 fn walk3d_a_second_walk_knows_the_floor_at_once() {
     let mut f = standing([2.0, 1.0], EAST);
     let leave = ExtRequest::View3dWalk(p::Walk3dParams::default());

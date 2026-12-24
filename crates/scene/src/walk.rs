@@ -21,6 +21,8 @@ pub use leaf::OPEN;
 const AROUND: f64 = 32.0;
 /// The same for a first look, which is there soon.
 const FIRST: f64 = 11.0;
+/// In a small model, whose rooms are full of furniture, and where the rest is known soon after.
+const FIRST_INSIDE: f64 = 6.0;
 /// In a large model nothing farther below or above the feet is looked at, metres.
 const HEIGHTS: (f64, f64) = (6.0, 9.0);
 /// Going up or down this near to the end of that, it is time to look again, metres.
@@ -82,6 +84,8 @@ pub struct Survey {
     scene: Arc<Scene>,
     inner: nav::Survey<'static>,
     seen: Seen,
+    /// It is a first look at a model that is looked at as a whole then.
+    part: bool,
 }
 
 /// The box that was looked at; endless where the model ends before it.
@@ -99,18 +103,24 @@ impl Seen {
 }
 
 impl Survey {
-    /// Around `at` (feet) in a large model, everywhere in others; at `first` only the nearest part of
-    /// a large one. `None` when there is nothing to stand on.
+    /// Around `at` (feet) in a large model, everywhere in others; at `first` only the nearest part.
+    /// `None` when there is nothing to stand on.
     pub fn new(d: &Drawing, scene: Arc<Scene>, at: Vec3, first: bool) -> Option<Survey> {
         let (lo, hi) = scene.bounds?;
         let size = (hi - lo).xy();
-        let whole = size.x.max(size.y) <= WHOLE;
-        let reach = if first { FIRST } else { AROUND };
+        let small = size.x.max(size.y) <= WHOLE;
+        // Even a small house has a lot of ground around it: nobody waits for all of that.
+        let (whole, part) = (small && !first, small && first);
+        let reach = match (first, small) {
+            (true, true) => FIRST_INSIDE,
+            (true, false) => FIRST,
+            _ => AROUND,
+        };
         let r = Vec2::new(reach, reach);
         let (low, high) = (at.z - HEIGHTS.0, at.z + HEIGHTS.1);
         let mut seen = Seen::all();
         if !whole {
-            let cut = |inside: bool, v: f64, end: f64| if inside { v } else { end };
+            let cut = |inside: bool, v: f64, end: f64| if inside || part { v } else { end };
             seen.lo.x = cut(at.x - reach > lo.x, at.x - reach, seen.lo.x);
             seen.lo.y = cut(at.y - reach > lo.y, at.y - reach, seen.lo.y);
             seen.lo.z = cut(low > lo.z, low, seen.lo.z);
@@ -123,7 +133,7 @@ impl Survey {
         let solid: nav::Solid<'static> = Box::new(move |n, m| leaf::without(n, m, &open));
         let inner = nav::Survey::new(&scene, &solids, if whole { None } else { Some((at.xy() - r, at.xy() + r)) }, solid)?.enough(FREE);
         let inner = if whole { inner } else { inner.between(low, high) };
-        Some(Survey { scene, inner, seen })
+        Some(Survey { scene, inner, seen, part })
     }
 
     /// A bit more; true once all is done.
@@ -133,7 +143,7 @@ impl Survey {
 
     /// `None` when there is nothing to stand on, or it is not done.
     pub fn finish(self) -> Option<Floors> {
-        Some(Floors { nav: self.inner.finish()?, seen: self.seen })
+        Some(Floors { nav: self.inner.finish()?, seen: self.seen, part: self.part })
     }
 }
 
@@ -142,6 +152,7 @@ impl Survey {
 pub struct Floors {
     nav: Nav,
     seen: Seen,
+    part: bool,
 }
 
 impl Floors {
@@ -210,6 +221,17 @@ impl Floors {
             *p = from;
         }
         self.nav.eased(&way)
+    }
+
+    /// Whether this was only a first look at a model that is looked at as a whole then.
+    pub fn is_part(&self) -> bool {
+        self.part
+    }
+
+    /// Whether what is around `at` was looked at: if not, a way there may end too soon.
+    pub fn knows(&self, at: Vec3) -> bool {
+        let (a, b) = (at - self.seen.lo, self.seen.hi - at);
+        [a.x, a.y, b.x, b.y].iter().all(|d| *d > 1.0) && a.z.min(b.z) > 0.0
     }
 
     /// Whether somebody there will soon come to the end of what was looked at.
