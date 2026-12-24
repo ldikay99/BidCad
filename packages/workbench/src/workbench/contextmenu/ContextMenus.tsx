@@ -25,11 +25,23 @@ import { RightClickTracker } from "./rightClick.ts";
 const MenuBody = preloadable(() => import("./ContextMenuBody.tsx").then((m) => ({ default: m.MenuBody })));
 
 /**
+ * The place an element is in, if that has a menu. Text fields keep the browser's own (cut, copy, paste,
+ * spelling); the command line has one of its own.
+ */
+function placeOf(element: Element): ContextTarget | null {
+  const where = classifyTarget(element);
+  return isEditable(element) && where?.kind !== "commandLine" ? null : where;
+}
+
+/**
  * The shortcut menus of the workbench. It wraps the workbench's root element: a secondary click anywhere
  * inside is classified (canvas, command line, file tab, layout tab, Layers palette, Properties palette)
  * and the menu for that place opens. Over the canvas, while a command runs, the secondary button is
  * Enter or the menu as the user's right-click setting says (see `RightClickTracker`); text fields keep
  * the browser's own menu. In the 3D view a drag with that button slides the model and opens nothing.
+ *
+ * A finger or a pen that rests opens the menu as well. The menu primitive does that by itself, without any
+ * event, so the place is looked up when the finger goes down; where there is no menu none opens.
  */
 export function ContextMenus({ children }: { children: ReactElement }) {
   const session = useEngineSession();
@@ -41,6 +53,9 @@ export function ContextMenus({ children }: { children: ReactElement }) {
   /** The `contextmenu` event this component sends itself is being handled (see `showMenuAt`). */
   const resending = useRef(false);
   const place = useRef({ x: 0, y: 0 });
+  const [open, setOpen] = useState(false);
+  /** What was pressed last has a menu. */
+  const hasMenu = useRef(false);
 
   /** The view of the canvas at a point of the screen. */
   const halfUnder = ({ x, y }: { x: number; y: number }) => {
@@ -85,6 +100,14 @@ export function ContextMenus({ children }: { children: ReactElement }) {
   }, [engineReady]);
 
   const handlePointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "mouse" && event.target instanceof Element) {
+      const where = placeOf(event.target);
+      hasMenu.current = where !== null;
+      if (where !== null) {
+        void MenuBody.preload();
+        setTarget(where);
+      }
+    }
     if (event.button !== 2 || !(event.target instanceof Element)) return;
     if (!event.target.closest('[data-testid="canvas-host"]')) return;
     rootRef.current = event.currentTarget;
@@ -95,6 +118,7 @@ export function ContextMenus({ children }: { children: ReactElement }) {
   const handleContextMenu = (event: MouseEvent<HTMLElement>) => {
     rootRef.current = event.currentTarget;
     void MenuBody.preload();
+    hasMenu.current = resending.current;
     if (resending.current) {
       // The event sent by `showMenuAt`: it is for the canvas, and the menu primitive may take it.
       const both = shownSplit(session.store.getState()) !== null;
@@ -102,9 +126,8 @@ export function ContextMenus({ children }: { children: ReactElement }) {
       return;
     }
     const element = event.target;
-    const where = element instanceof Element ? classifyTarget(element) : null;
-    // Text fields keep the browser's own menu (cut, copy, paste, spelling); the command line has its own.
-    if (element instanceof Element && isEditable(element) && where?.kind !== "commandLine") {
+    const where = element instanceof Element ? placeOf(element) : null;
+    if (element instanceof Element && where === null && isEditable(element)) {
       event.stopPropagation();
       return;
     }
@@ -114,6 +137,7 @@ export function ContextMenus({ children }: { children: ReactElement }) {
       if (where !== null && tracker.menu() === "open") showMenuAt(event.clientX, event.clientY);
       return;
     }
+    hasMenu.current = true;
     setTarget(where);
   };
 
@@ -123,7 +147,7 @@ export function ContextMenus({ children }: { children: ReactElement }) {
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu open={open} onOpenChange={(next) => setOpen(next && hasMenu.current)}>
       <ContextMenuTrigger
         asChild
         onPointerDownCapture={handlePointerDown}

@@ -483,3 +483,43 @@ describe("where the browser's own menu stays", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });
+
+describe("a finger that rests", () => {
+  /** Longer than the menu waits for a resting finger. */
+  const rest = () => act(async () => void (await new Promise((done) => setTimeout(done, 900))));
+  const finger = (kind: "pointerDown" | "pointerUp", element: Element) =>
+    fireEvent[kind](element, { button: 0, pointerId: 5, pointerType: "touch", clientX: 40, clientY: 40 });
+
+  it("opens the menu of what is under it, whatever menu was open before", async () => {
+    await start({ layouts: true });
+    rightClick(canvas());
+    expect(await items(await menu())).toContain("Repeat last command");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    const tab = await screen.findByRole("tab", { name: "Layout1" });
+    finger("pointerDown", tab);
+    await rest();
+    const list = await items(await menu());
+    expect(list).toContain("New layout");
+    expect(list).not.toContain("Repeat last command");
+    finger("pointerUp", tab);
+  });
+
+  it("opens nothing where there is no menu, and leaves the keyboard where it is", async () => {
+    const { input } = await start();
+    rightClick(canvas());
+    await menu();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    act(() => input.focus());
+    const ortho = screen.getByRole("button", { name: "ORTHO" });
+    for (const element of [ortho, screen.getByRole("banner")]) {
+      finger("pointerDown", element);
+      await rest();
+      expect(screen.queryByRole("menu"), element.tagName).toBeNull();
+      finger("pointerUp", element);
+    }
+    expect(document.activeElement).toBe(input);
+  });
+});
