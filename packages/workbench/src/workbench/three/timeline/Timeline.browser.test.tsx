@@ -175,7 +175,7 @@ describe("the timeline", () => {
   it("says what to do when there is nothing, with the two buttons that do it", async () => {
     const { line, button, ran } = await open({ keys: [] });
     await within(line).findByText(/where your video begins/);
-    await userEvent.click(await button("Make a film of the house"));
+    await userEvent.click(await button("Make a film of the model"));
     await waitFor(() => expect(ran("model3d.tour.film")).toEqual([{ name: "Film", outside: "Outside" }]));
     await button(/^Key 4/);
     await button("Shot 2");

@@ -158,7 +158,7 @@ export default function TourPanel() {
           <legend className="mb-1 text-xs font-semibold text-text-dim">{t("Make a tour")}</legend>
           <div className="grid grid-cols-2 gap-1">
             <Button onClick={() => void make("model3d.tour.rooms")}>{t("Through the rooms")}</Button>
-            <Button onClick={() => void make("model3d.tour.orbit")}>{t("Around the building")}</Button>
+            <Button onClick={() => void make("model3d.tour.orbit")}>{t("Around the model")}</Button>
             <Button onClick={() => void make("model3d.tour.cameras")}>{t("From the cameras")}</Button>
             <Button disabled={!on} onClick={() => void make("model3d.tour.new")}>
               {t("From this view")}

@@ -41,7 +41,7 @@ test("a tour is made, played, scrubbed and exported as a video", async ({ page }
   // Without rooms it says so.
   await tours.getByRole("button", { name: "Through the rooms" }).click();
   await expect(tours.getByRole("alert")).toContainText("no rooms");
-  await tours.getByRole("button", { name: "Around the building" }).click();
+  await tours.getByRole("button", { name: "Around the model" }).click();
   await expect(tours.getByRole("list", { name: "Stops" })).toBeVisible({ timeout: 30_000 });
   await expect(tours.getByText("Nothing is in the way of the camera.")).toBeVisible({ timeout: 30_000 });
 

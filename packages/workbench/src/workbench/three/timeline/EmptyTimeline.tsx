@@ -30,7 +30,7 @@ export function EmptyTimeline({ loading }: { loading: boolean }) {
         <>
           <p className="max-w-md text-ui text-balance">
             {t(
-              "Place the 3D view where your video begins and add the first key, or let BidCad film the house for you.",
+              "Place the 3D view where your video begins and add the first key, or let BidCad film the model for you.",
             )}
           </p>
           <div className="flex flex-wrap justify-center gap-2">
@@ -40,7 +40,7 @@ export function EmptyTimeline({ loading }: { loading: boolean }) {
             </Button>
             <Button disabled={busy} onClick={() => void control.begin("model3d.tour.film", filmWords(t))}>
               <Icon name="film" size={16} />
-              {t("Make a film of the house")}
+              {t("Make a film of the model")}
             </Button>
           </div>
           <Searching any />

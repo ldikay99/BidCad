@@ -94,7 +94,7 @@ function Shots({ close }: { close: () => void }) {
           onValueChange={setAround}
           options={[
             { value: VIEW, label: t("What the view shows") },
-            { value: BUILDING, label: t("The whole house") },
+            { value: BUILDING, label: t("The whole model") },
             ...(selected === null ? [] : [{ value: CHOSEN, label: t("The selected object") }]),
             ...rooms.map((r, i) => ({
               value: r.handle,
@@ -139,7 +139,7 @@ function Shots({ close }: { close: () => void }) {
       )}
       <Button disabled={busy} onClick={() => void film()}>
         <Icon name="film" size={16} />
-        {t("Make a film of the house")}
+        {t("Make a film of the model")}
       </Button>
     </div>
   );
