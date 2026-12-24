@@ -1,9 +1,11 @@
 //! Plans as they come from paper: nothing says which lines are walls. A house of our own is drawn
 //! in the ways such sheets are drawn, and what is recognised is measured against it.
 
-use bidcad_doc::{Arc, Circle, Common, EntityKind, Hatch, HatchLoop, OpeningKind, Shape3d, Space};
+use std::collections::BTreeSet;
+
+use bidcad_doc::{Arc, Circle, Common, EntityKind, Handle, Hatch, HatchLoop, OpeningKind, Shape3d, Space};
 use bidcad_geom::{PolyVertex, Vec2};
-use bidcad_scene::plan::{PlanOptions, PlanResult, recognise};
+use bidcad_scene::plan::{PlanOptions, PlanResult, Said, SaidIs, recognise};
 
 use super::plan::{Pen, components, is_window, opens, seg, stands, text, v, walls};
 
@@ -556,6 +558,82 @@ fn patterns_are_no_furniture() {
         let n = components(&r, id).len();
         assert_eq!(n, 0, "{id}");
     }
+}
+
+/// Handles of what `draw` puts on the paper.
+fn put(p: &mut Paper, draw: impl FnOnce(&mut Paper)) -> Vec<Handle> {
+    let before: BTreeSet<Handle> = p.p.d.model.iter().map(|e| e.handle).collect();
+    draw(p);
+    p.p.d.model.iter().map(|e| e.handle).filter(|h| !before.contains(h)).collect()
+}
+
+fn said(is: &str, handles: &[Handle], alike: bool) -> Said {
+    Said { handles: handles.to_vec(), is: SaidIs::from(is.to_string()), alike, ..Said::default() }
+}
+
+/// A person says what the recognition does not know: it holds for the shape, for the same shape
+/// drawn turned and mirrored, and for walls by their place.
+#[test]
+fn what_is_said_about_a_shape_holds() {
+    let s = Style { look: Look::Outline, one: true, turn: 30.0, unit: 4 };
+    let mut p = house(s);
+    // A shape nobody knows, with a corner cut and a stroke; three times in the study, once larger.
+    let odd = |c: Vec2, a: f64, flip: f64, k: f64| {
+        let to = move |x: f64, y: f64| c + v(x * flip * k, y * k).rotate(a);
+        move |p: &mut Paper| {
+            p.ring(&[to(-0.5, -0.3), to(0.5, -0.3), to(0.5, 0.1), to(0.3, 0.3), to(-0.5, 0.3)]);
+            p.line(to(-0.4, -0.2), to(0.1, 0.2));
+        }
+    };
+    let first = put(&mut p, odd(v(8.2, 0.8), 0.0, 1.0, 1.0));
+    put(&mut p, odd(v(8.4, 1.9), 1.5, 1.0, 1.0));
+    put(&mut p, odd(v(9.6, 1.9), 0.4, -1.0, 1.0));
+    put(&mut p, odd(v(9.6, 0.8), 0.0, 1.0, 1.2));
+    let with = |l: Vec<Said>| recognise(&p.p.d, &PlanOptions { said: l, ..PlanOptions::default() });
+    let count = |r: &PlanResult, id: &str| components(r, id).len();
+    assert_eq!(count(&with(vec![]), "sofa"), 0);
+    assert_eq!(count(&with(vec![said("sofa", &first, false)]), "sofa"), 1);
+    let r = with(vec![said("sillón", &first, true), said("sofá", &first, true)]);
+    assert_eq!(count(&r, "sofa") + count(&r, "armchair"), 3, "{:?}", r.report.counts);
+    // The bed is nothing.
+    let bed: Vec<Handle> =
+        p.p.d
+            .model
+            .iter()
+            .filter(|e| {
+                let b = bidcad_doc::entity_bounds(&p.p.d, e, 0);
+                let c = (b.center() / p.p.k).rotate(-s.turn.to_radians());
+                c.dist(v(1.2, 6.0)) < 1.1 && b.width().max(b.height()) < 2.7 * p.p.k
+            })
+            .map(|e| e.handle)
+            .collect();
+    assert!(bed.len() >= 3, "{bed:?}");
+    assert_eq!(count(&with(vec![]), "bed"), 1);
+    assert_eq!(count(&with(vec![said("nothing", &bed, false)]), "bed"), 0);
+    // A wall that is none, and one that is drawn as nothing at all.
+    let at = |a: Vec2, b: Vec2| Some([p.to(a) * p.p.k, p.to(b) * p.p.k]);
+    let long = |r: &PlanResult| walls(r).iter().map(|w| w.pts.windows(2).map(|q| q[0].dist(q[1])).sum::<f64>()).sum::<f64>() / p.p.k;
+    let plain = with(vec![]);
+    let less = with(vec![Said { line: at(v(9.6, 4.0), v(9.6, 7.4)), is: SaidIs::Nothing, ..Said::default() }]);
+    assert!((long(&plain) - long(&less) - 3.15).abs() < 0.4, "{} {}", long(&plain), long(&less));
+    assert_eq!(less.report.rooms.len() + 1, plain.report.rooms.len());
+    let more = with(vec![Said { line: at(v(9.0, 0.0), v(9.0, 4.0)), thickness: Some(0.1 * p.p.k), is: SaidIs::Wall, ..Said::default() }]);
+    assert!(long(&more) - long(&plain) > 3.0, "{} {}", long(&more), long(&plain));
+    assert_eq!(more.report.rooms.len(), plain.report.rooms.len() + 1);
+    // What is gone is told, and odd values do no harm.
+    let bad = [f64::NAN, f64::INFINITY, 0.0, -1.0, 1e300];
+    let mut l = vec![said("sofa", &[Handle(0xffff_ffff)], true), said("wall", &[], true), said("flying carpet", &first, true)];
+    for x in bad {
+        for is in [SaidIs::Wall, SaidIs::Nothing, SaidIs::Door] {
+            l.push(Said { handles: first.clone(), is, alike: true, line: Some([v(x, 0.0), v(1.0, x)]), thickness: Some(x) });
+        }
+    }
+    let r = with(l);
+    assert!(r.report.warnings.iter().any(|w| w.contains("corrections of the plan were not used")), "{:?}", r.report.warnings);
+    // The words survive the drawing's file.
+    let o = PlanOptions { said: vec![said("sofa", &first, true), said("nothing", &bed, false)], ..PlanOptions::default() };
+    let back: PlanOptions = serde_json::from_value(serde_json::to_value(&o).unwrap()).unwrap();
+    assert_eq!(back, o);
 }
 
 /// Lines that are no plan: found out in bounded work, and nothing is made of them.

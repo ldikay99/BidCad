@@ -142,13 +142,12 @@ export default function StoreysPanel() {
       await refresh();
     });
 
-  const correct = (finding: Finding) => {
-    const command = finding.command;
+  const correct = (command: Finding["command"]) => {
     if (command === null) return;
     // A change of the storeys reaches a model that does not follow by itself with an update; both are
     // one step to undo.
-    const both =
-      command.id.startsWith("model3d.storeys.") && status?.model && !status.follow && status.problem === "";
+    const ofPlan = command.id.startsWith("model3d.storeys.") || command.id === "model3d.plan.say";
+    const both = ofPlan && status?.model && !status.follow && status.problem === "";
     void attempt(async () => {
       if (both) await session.runCommand("undo", { mode: "begin" });
       try {
@@ -172,7 +171,9 @@ export default function StoreysPanel() {
           metresPerUnit,
         ),
       ),
-    correct,
+    correct: (f) => correct(f.command),
+    answer: ({ answers }, is) =>
+      correct(answers === null ? null : { id: answers.id, params: { ...asObject(answers.params), is } }),
     dismiss: async (f, reason) => {
       let done = false;
       await attempt(async () => {

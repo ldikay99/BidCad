@@ -32,6 +32,7 @@ pub(crate) mod plan;
 pub(crate) mod profiles;
 pub(crate) mod query;
 pub(crate) mod render3d;
+mod say;
 mod scene;
 mod schedule;
 mod services;
@@ -75,6 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(scene::specs());
     v.extend(edit::specs());
     v.extend(from_plan::specs());
+    v.extend(say::specs());
     v.extend(follow::specs());
     v.extend(storeys::specs());
     v.extend(storeys::checks::specs());

@@ -102,6 +102,7 @@ mod model3d_grade;
 mod model3d_opens;
 mod model3d_pictures;
 mod model3d_prompts;
+mod model3d_say;
 mod model3d_silent;
 mod model3d_storeys;
 mod model3d_tour_plans;

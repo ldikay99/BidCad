@@ -74,11 +74,15 @@ or a sheet with two points and the length between them; the first point stays wh
 ## A model in 3D
 
 ```text
-model3d.fromplan {"window": [[300, 6000], [19400, 17000]], "layers": {"PDF Fill black": "wall"}}
+pdf.import       {"path": "house.pdf", "sheets": [9]}
+model3d.fromPlan {}
+model3d.check    {}
 ```
 
-The sheet has more on it than the plan: give the area of the view (`area` in the answer of `pdf.import`) as
-`window`, and the layer that has the walls, often a filled one.
+`model3d.fromPlan` finds the plan on the sheet and reads its walls, doors, windows, rooms and furniture by
+their shapes: nobody has to choose a window or name a layer. What it is not sure of stays lines and is told
+by `model3d.check`, with the answers that are likely; `model3d.plan.say` takes one. See "From a floor plan" in
+[3d-model-document.md](3d-model-document.md).
 
 ## In the browser
 

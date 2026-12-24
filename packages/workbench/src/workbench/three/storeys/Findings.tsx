@@ -1,12 +1,15 @@
-import { Button, cx, Icon, INPUT_CLASSES } from "@bidcad/ui-kit";
+import { Button, cx, Icon, INPUT_CLASSES, Select } from "@bidcad/ui-kit";
 import { useId, useState } from "react";
 import { useI18n } from "../../../i18n/index.ts";
+import { componentNames } from "../componentNames.ts";
 import type { Check, Finding } from "./data.ts";
 import type { Words } from "./words.ts";
 
 export interface FindingDoes {
   show: (f: Finding) => void;
   correct: (f: Finding) => void;
+  /** What the shape of the plan is, as the person says. */
+  answer: (f: Finding, is: string) => void;
   dismiss: (f: Finding, reason: string) => Promise<boolean>;
   restore: (finding: string) => void;
 }
@@ -67,6 +70,57 @@ function Dismiss({
   );
 }
 
+/** What the shape is: the likely answers first. */
+function Answers({
+  finding,
+  busy,
+  onAnswer,
+}: {
+  finding: Finding;
+  busy: boolean;
+  onAnswer: (is: string) => void;
+}) {
+  const { t } = useI18n();
+  const likely = finding.answers?.is ?? [];
+  const [is, setIs] = useState(likely[0] ?? "nothing");
+  if (likely.includes("wall")) {
+    return (
+      <>
+        <Button variant="primary" disabled={busy} onClick={() => onAnswer("wall")}>
+          {t("It is a wall")}
+        </Button>
+        <Button disabled={busy} onClick={() => onAnswer("nothing")}>
+          {t("It is nothing")}
+        </Button>
+      </>
+    );
+  }
+  const names: Readonly<Record<string, string>> = {
+    ...componentNames(t),
+    wall: t("Wall"),
+    door: t("Door"),
+    window: t("Window"),
+    passage: t("Opening without a door"),
+    nothing: t("Nothing"),
+  };
+  const others = Object.keys(names).filter((id) => !likely.includes(id));
+  others.sort((a, b) => (names[a] ?? a).localeCompare(names[b] ?? b));
+  return (
+    <div className="flex min-w-0 flex-1 basis-full gap-1">
+      <Select
+        aria-label={t("What is it?")}
+        className="min-w-0 flex-1"
+        value={is}
+        onValueChange={setIs}
+        options={[...likely, ...others].map((id) => ({ value: id, label: names[id] ?? id }))}
+      />
+      <Button variant="primary" disabled={busy} onClick={() => onAnswer(is)}>
+        {t("Apply")}
+      </Button>
+    </div>
+  );
+}
+
 function Item({
   finding,
   words,
@@ -104,8 +158,11 @@ function Item({
         />
       ) : (
         <div className="flex flex-wrap justify-end gap-1">
+          {finding.answers === null ? null : (
+            <Answers finding={finding} busy={busy} onAnswer={(is) => does.answer(finding, is)} />
+          )}
           <Button onClick={() => does.show(finding)}>{t("Show")}</Button>
-          {finding.command === null ? null : (
+          {finding.command === null || finding.answers !== null ? null : (
             <Button variant="primary" disabled={busy} onClick={() => does.correct(finding)}>
               {t("Correct")}
             </Button>

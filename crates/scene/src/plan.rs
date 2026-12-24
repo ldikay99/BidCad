@@ -61,6 +61,7 @@ mod orient;
 mod pieces;
 mod poly;
 mod rims;
+mod said;
 mod services;
 mod shapes;
 mod site;
@@ -279,6 +280,9 @@ pub struct PlanOptions {
     pub metres_per_unit: Option<f64>,
     /// Checked in order; the first pattern that matches a layer wins.
     pub layers: Vec<LayerRule>,
+    /// What somebody said about shapes of the plan.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Said>,
     pub plans: PlanChoice,
     /// The storeys of the drawing as they are known: what is settled in them is used as it is, and
     /// the rest is read from the plan around it. They are in the drawing, not in these options'
@@ -316,6 +320,71 @@ pub struct PlanOptions {
     pub materials: PlanMaterials,
 }
 
+/// What somebody said a shape of the plan is, where the recognition was wrong or in doubt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Said {
+    /// The objects of the drawing it was said about.
+    pub handles: Vec<Handle>,
+    pub is: SaidIs,
+    /// Also where the same shape is drawn again, turned and mirrored too.
+    pub alike: bool,
+    /// The ends of a wall in drawing units, when a place is meant and not the objects: lines of a
+    /// plan often belong to more than one wall.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<[Vec2; 2]>,
+    /// Its thickness in drawing units; `None`: as wide as it is drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<f64>,
+}
+
+/// What a shape can be.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum SaidIs {
+    /// Nothing the model has: it stays lines.
+    #[default]
+    Nothing,
+    Wall,
+    Door,
+    Window,
+    /// An opening without a door.
+    Passage,
+    /// A component: its id, or a word for it.
+    Thing(String),
+}
+
+impl From<String> for SaidIs {
+    fn from(t: String) -> SaidIs {
+        match t.trim().to_ascii_lowercase().as_str() {
+            "" | "nothing" | "none" => SaidIs::Nothing,
+            "wall" => SaidIs::Wall,
+            "door" => SaidIs::Door,
+            "window" => SaidIs::Window,
+            "passage" => SaidIs::Passage,
+            _ => SaidIs::Thing(t.trim().chars().take(100).collect()),
+        }
+    }
+}
+
+impl From<SaidIs> for String {
+    fn from(v: SaidIs) -> String {
+        match v {
+            SaidIs::Nothing => "nothing".into(),
+            SaidIs::Wall => "wall".into(),
+            SaidIs::Door => "door".into(),
+            SaidIs::Window => "window".into(),
+            SaidIs::Passage => "passage".into(),
+            SaidIs::Thing(id) => id,
+        }
+    }
+}
+
+/// The component a word in any of the languages of the plan names, or its id.
+pub fn component_named(word: &str) -> Option<&'static str> {
+    said::component(word)
+}
+
 impl Default for PlanOptions {
     fn default() -> Self {
         PlanOptions {
@@ -325,6 +394,7 @@ impl Default for PlanOptions {
             unseen: None,
             metres_per_unit: None,
             layers: Vec::new(),
+            said: Vec::new(),
             plans: PlanChoice::All,
             storeys: None,
             wall_height: 2.7,
@@ -755,6 +825,12 @@ pub struct PlanReport {
     pub unsure: Vec<Unsure>,
     /// Objects recognised with doubt (`info["confidence"]`).
     pub doubtful: usize,
+}
+
+/// Whether the area of a room is another one than the plan says, both in square metres: more than
+/// a rounded number and another way to measure explain.
+pub fn area_differs(area: f64, written: f64) -> bool {
+    (written - area).abs() > 0.05 * written.max(1.0)
 }
 
 /// The layer objects of a category are put on.

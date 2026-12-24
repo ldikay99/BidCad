@@ -18,7 +18,7 @@ use super::{
     openings::{self, Around, LINTEL, Schedule},
     poly,
     rims::{self, Rim},
-    services, shapes, site, steps,
+    said, services, shapes, site, steps,
     steps::{Holes, Stack},
     storeys::{self, Building},
     symbols, views,
@@ -88,7 +88,11 @@ pub(super) struct Plan {
 pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     let mut sheet = flatten::read(d, o, work);
     let mut report = PlanReport { metres_per_unit: sheet.mpu, warnings: std::mem::take(&mut sheet.notes), ..PlanReport::default() };
-    let found = wall_pieces(&mut sheet, o, work, &mut report);
+    let mut told = said::read(&mut sheet, &o.said, o.centre_line_thickness, work);
+    report.warnings.append(&mut told.notes);
+    let mut found = wall_pieces(&mut sheet, o, work, &mut report);
+    told.correct(&mut found.bands);
+    found.maybe.retain(|m| !told.settles(m.a, m.b));
     report.unsure = found
         .maybe
         .iter()
@@ -102,7 +106,13 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
         })
         .collect();
     let mut runs = walls::runs(found.bands, work);
-    let hints = openings::hints(&sheet, &runs, work);
+    let mut hints = openings::hints(&sheet, &runs, work);
+    if !told.hints.is_empty() {
+        // What was said about these lines counts, whatever else they look like.
+        let own: BTreeSet<u32> = told.hints.iter().flat_map(|h| &h.src).copied().collect();
+        hints.list.retain(|h| !h.src.iter().any(|x| own.contains(x)));
+        hints.list.append(&mut told.hints);
+    }
     let (mut opens, lost) = walls::place(&runs, &hints.list, work);
     let lost = door_walls(&mut runs, &mut opens, &hints.list, lost);
     let (mut walls, rooms) = network(&sheet, &runs, &opens, o, work);
@@ -161,6 +171,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
         taken: &taken,
         inside: &inside,
         kinds: labels.iter().map(|l| l.kind).collect(),
+        told: &told.things,
     };
     let mut things = if o.furniture { furnish::furnish(&set, work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
     let kinds = things.kinds.clone();
@@ -1459,7 +1470,7 @@ fn say(
         let kind = kinds.get(i).copied().flatten();
         let r = FoundRoom { name: l.name.clone(), kind: kind.unwrap_or_default(), level, area: f.area, written_area: l.written, at: s.out(f.at) };
         let name = if r.name.is_empty() { format!("Room {}", i + 1) } else { r.name.clone() };
-        if let Some(w) = l.written.filter(|w| (w - f.area).abs() > 0.08 * w.max(1.0)) {
+        if let Some(w) = l.written.filter(|w| super::area_differs(f.area, *w)) {
             let text = format!("{name}: the plan says {w:.1} m2, but its walls enclose {:.1} m2. Check that its walls are closed.", f.area);
             if !report.warnings.contains(&text) {
                 report.warnings.push(text);

@@ -360,7 +360,7 @@ pub fn several() -> crate::EngineError {
 }
 
 /// What the answer says about the result, with handles as the drawing shows them.
-fn report(r: &PlanResult) -> Map<String, Value> {
+pub fn report(r: &PlanResult) -> Map<String, Value> {
     let p = &r.report;
     let left: Vec<Value> = p
         .left_out
@@ -493,7 +493,12 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     // A model beside another one is read by itself: the storeys are those of the first.
     let own = !keep || before.runs.is_empty();
     let stored = if own { storeys::kept(s.doc()?) } else { None };
-    let mut o = options(s, p, storeys::pending(stored.as_ref()).unwrap_or_default())?;
+    let mut base = storeys::pending(stored.as_ref()).unwrap_or_default();
+    if own && base.said.is_empty() {
+        // What was said about the plan holds for the next model of it too.
+        base.said = super::follow::first_settings(s.doc()?).map(|o| o.said).unwrap_or_default();
+    }
+    let mut o = options(s, p, base)?;
     let read = storeys::read(CMD, &s.state()?.doc.clone(), storeys::choose_again(stored, p), o.clone(), &Said::of(CMD, p)?, true)?;
     let r = read.found.clone();
     // What was picked is in the storeys from here on.

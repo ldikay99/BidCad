@@ -10,6 +10,7 @@
 //! engineer, and every answer says so.
 
 mod cover;
+mod doubts;
 mod faces;
 mod plan;
 mod signs;
@@ -39,7 +40,7 @@ pub(crate) const NOTE: &str = "These checks look at the shape of the model. They
 /// Most findings told at once.
 const MOST: usize = 300;
 /// What is looked for, by the kind of its findings.
-const KINDS: [&str; 23] = [
+const KINDS: [&str; 26] = [
     "outdated",
     "unsupported",
     "misaligned",
@@ -63,6 +64,9 @@ const KINDS: [&str; 23] = [
     "door-way",
     "window-escape",
     "same-place",
+    "maybe-wall",
+    "unknown-shape",
+    "room-area",
 ];
 
 /// How much it matters.
@@ -92,6 +96,9 @@ pub(crate) struct Finding {
     sources: Vec<Handle>,
     /// The command that corrects it.
     command: Option<(&'static str, Value)>,
+    /// For what only somebody who knows the plan can say: the parameters of `model3d.plan.say` without
+    /// its `is`, and the answers that are likely.
+    answers: Option<(Value, Vec<&'static str>)>,
     /// What tells it from others of its kind, and what it comes from: a dismissed one is back
     /// when that is not the same any more.
     about: String,
@@ -113,6 +120,7 @@ impl Finding {
             handles: Vec::new(),
             sources: Vec::new(),
             command: None,
+            answers: None,
             about: String::new(),
             cause: String::new(),
         }
@@ -129,6 +137,9 @@ impl Finding {
     }
     fn fix(self, id: &'static str, params: Value) -> Finding {
         Finding { command: Some((id, params)), ..self }
+    }
+    fn answers(self, params: Value, likely: Vec<&'static str>) -> Finding {
+        Finding { answers: Some((params, likely)), ..self }
     }
     fn says(self, code: &'static str, params: Value) -> Finding {
         Finding { code, params, ..self }
@@ -373,6 +384,7 @@ fn all(s: &Session, r: &Read, behind: usize, faces: bool) -> Result<Vec<Finding>
     plan::check(&h, &mut out);
     signs::check(&h, &mut out);
     swings::check(&h, &mut out);
+    doubts::check(&h, &mut out);
     if faces {
         faces::check(&h, &mut out);
     }
@@ -417,6 +429,7 @@ fn finding(r: &Read, f: &Finding) -> Value {
         "handles": f.handles.iter().map(|h| h.hex()).collect::<Vec<_>>(),
         "sources": f.sources.iter().map(|h| h.hex()).collect::<Vec<_>>(),
         "command": f.command.as_ref().map(|(id, p)| json!({ "id": id, "params": p })),
+        "answers": f.answers.as_ref().map(|(p, likely)| json!({ "id": "model3d.plan.say", "params": p, "is": likely })),
     })
 }
 
@@ -562,7 +575,7 @@ macro_rules! with_findings {
     ($own:literal) => {
         concat!(
             $own,
-            " \u{2192} {findings: [{id, kind, code, params (the sentence for another language), severity: error|warning, message, suggestion, storey, level, at: [x, y, z], handles (3D objects), sources (objects of the plan), command: {id, params} | null (corrects it)}], findingsMore, errors, dismissed: [the same with reason], checked: [kind], clean, note, message}"
+            " \u{2192} {findings: [{id, kind, code, params (the sentence for another language), severity: error|warning, message, suggestion, storey, level, at: [x, y, z], handles (3D objects), sources (objects of the plan), command: {id, params} | null (corrects it), answers: {id: model3d.plan.say, params, is: [likely]} | null (somebody says what it is: run it with one `is`)}], findingsMore, errors, dismissed: [the same with reason], checked: [kind], clean, note, message}"
         )
     };
 }
@@ -571,7 +584,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CHECK, "Check Building", check)
             .alias(&["check3d"])
-            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end, signs so bright that pictures show them white, faces of two objects in one place that look different. It does not replace the structural calculation of an engineer"))
+            .params(with_findings!("{}: what is wrong with the building: walls and columns with nothing under them, storeys that do not line up, stairs that end short or have no opening or headroom, floors and roofs with gaps or in each other, floors that contradict the levels on the plan, openings above their wall, two plans in one storey, shafts and pipes that end, signs so bright that pictures show them white, faces of two objects in one place that look different, and what the plan leaves open: lines that may be a wall, outlines without a name, rooms whose written area is another one. It does not replace the structural calculation of an engineer"))
             .noundo(),
         CommandSpec::new(DISMISS, "Dismiss Finding", dismiss)
             .params(with_findings!("{finding: id, reason: text}: it is not told again until what it comes from changes; the reason is kept in the drawing"))

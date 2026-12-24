@@ -11,6 +11,7 @@ sequence of calls.
 | `model3d.apply` | Makes or changes a building from a document, in one undo step |
 | `model3d.read` | Gives the document of what is in the drawing |
 | `model3d.fromPlan` | Turns a 2D floor plan in the drawing into a furnished model |
+| `model3d.plan.say` | Says what a shape of that plan is where the recognition was wrong or in doubt |
 | `model3d.update` | Carries what changed in that plan over to the model |
 | `model3d.follow` | Does so by itself after every change of the plan |
 | `model3d.status` | Tells whether the model is behind the plan, and by how many objects |
@@ -423,6 +424,30 @@ The report has `counts`, `rooms`, `assumptions`, `warnings`, `doubtful` objects 
 `leftOut`, each with a handle and a suggestion. Running it again replaces what it made before,
 unless `"keep": true`. Lengths among its options are metres unless `units` says otherwise.
 
+The plan needs no layers that say what is what: a sheet that came in from a PDF is read by its shapes.
+Filled areas, outlines and pairs of lines that hold together as a network of walls are walls; an arc with
+a leaf is a door, lines through the thickness of a wall are a window; furniture is known by the outlines in
+an outline, its size, what stands beside it and the room. Of several views on a sheet the ones with rooms
+are plans, whatever their title. What is not certain stays lines and is told in `unsure`:
+`{what: "wall" | "thing", likely, line, length, thickness, handles, reason}`, lengths in metres.
+
+### When the recognition is wrong
+
+`model3d.plan.say` takes the word of a person or an AI. It is kept with the plan, holds whenever the plan
+is read again and is undone like anything else.
+
+```text
+model3d.plan.say {"handles": ["2A1", "2A2"], "is": "sideboard", "alike": true}
+model3d.plan.say {"line": [[2500, 0], [2500, 4000]], "thickness": 0.1, "is": "wall"}
+model3d.plan.say {"handles": ["2A1"], "forget": true}
+```
+
+`is` is `wall`, `door`, `window`, `passage`, `nothing`, or a component of `model3d.catalogue` by its id or
+a usual word in the languages of plans. `alike` says it of the same shape elsewhere on the plan too, turned
+and mirrored. `line` means a wall by its place, as `unsure` gives it, because a line of a plan often
+belongs to more than one wall. Without parameters it lists what was said; `"forget": "all"` starts afresh.
+A model that follows its plan changes in the same step, any other with `model3d.update`.
+
 ### When the plan changes
 
 The drawing keeps, for each object made from the plan, the plan objects it comes from and what was
@@ -541,6 +566,8 @@ model that follows its plan tell it too, after every build; only `same-place` is
 | `doors-meet`, `door-way` | Two doors that hit each other, and one that stands before another when it is open |
 | `window-escape` | A bedroom nobody gets out of through a window: a leaf that opens at least 0.5 m by 0.6 m, 0.53 m² in all, with its sill at most 1.12 m over the floor |
 | `sign-white` | Bright light in one colour without a `glow` layer, which pictures show white |
+| `maybe-wall`, `unknown-shape` | Lines that may be a wall, and outlines of the size of a piece of furniture that nothing names |
+| `room-area` | A room whose walls enclose more than 5 % more or less than the area written in it |
 | `same-place` | Faces of two objects in one plane, or nearer than 1 mm, on 250 cm² or more, that are both seen and look different |
 
 Of two faces in one place BidCad always shows the same one: what is put on others before what carries
@@ -548,7 +575,9 @@ them (a rug before the floor), then the smaller object, then the later one. Othe
 model may flicker there, so it is better to keep them 3 mm apart, which is what `command` does. An
 object that shows on both sides of another, such as a door as thick as its wall, is cut out of it.
 
-`command` corrects it and is ready to run; it is null when somebody has to decide. A finding
+`command` corrects it and is ready to run; it is null when somebody has to decide. `answers` is there when
+only somebody who knows the plan can say what a shape is: run its `id` with its `params` and one `is`; the
+likely ones are listed first. A finding
 that is right as it is can be dismissed: `model3d.check.dismiss {"finding": "...", "reason": "..."}`. It
 is kept in the drawing with its reason, comes back when what it came from changes, and
 `model3d.check.restore` tells it again.

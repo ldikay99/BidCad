@@ -566,6 +566,33 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
           "The light of “{material}” is so bright that pictures show it white and not in its colour.",
           { material: s(p, "material") },
         );
+      case "maybe-wall":
+        return t("Two lines {length} long and {thickness} apart may be a wall.", {
+          length: length(p, "length"),
+          thickness: length(p, "thickness"),
+        });
+      case "maybe-walls":
+        return tp(
+          "{n} more pair of lines may be a wall and stays as it is drawn.|{n} more pairs of lines may be walls and stay as they are drawn.",
+          count,
+        );
+      case "unknown-shape":
+        return tp(
+          "{n} outline of {length} x {width} on the plan could not be named.|{n} outlines of {length} x {width} on the plan could not be named.",
+          count,
+          { length: length(p, "length"), width: length(p, "width") },
+        );
+      case "unknown-shapes":
+        return tp(
+          "{n} more outline of the size of furniture stays as it is drawn.|{n} more outlines of the size of furniture stay as they are drawn.",
+          count,
+        );
+      case "room-area":
+        return t("“{name}”: the plan says {written}, and its walls enclose {area}.", {
+          name: s(p, "name") === "" ? t("Room") : s(p, "name"),
+          written: len.area(n(p, "written")),
+          area: len.area(n(p, "area")),
+        });
       default:
         return null;
     }
@@ -656,6 +683,17 @@ export function wordsFor({ t, tp }: Pick<I18n, "t" | "tp">, len: Lengths): Words
         );
       case "sign-white":
         return t("Make it a steady sign that keeps its colour, or dismiss this if it is a lamp.");
+      case "maybe-wall":
+        return t("Say that it is a wall, or that it is nothing. Until then it stays lines.");
+      case "unknown-shape":
+        return t("Say what it is, or that it is nothing. Until then it stays lines.");
+      case "maybe-walls":
+      case "unknown-shapes":
+        return t("Answer the others first: these come next. Or dismiss this if nothing of it matters.");
+      case "room-area":
+        return t(
+          "Look at its walls: one may be missing or too many. Dismiss this if the plan counts the area in another way.",
+        );
       default:
         return null;
     }

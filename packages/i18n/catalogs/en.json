@@ -171,6 +171,7 @@
     "Another height ({unit})": "Another height ({unit})",
     "Another number": "Another number",
     "Another parameter has this name.": "Another parameter has this name.",
+    "Answer the others first: these come next. Or dismiss this if nothing of it matters.": "Answer the others first: these come next. Or dismiss this if nothing of it matters.",
     "Answer the questions about the storeys first. Nothing is built meanwhile.": "Answer the questions about the storeys first. Nothing is built meanwhile.",
     "Apparent Intersection": "Apparent Intersection",
     "Append to current selection set": "Append to current selection set",
@@ -1326,11 +1327,13 @@
     "It comes back with its changes when the plan has it again; undo brings it back now.": "It comes back with its changes when the plan has it again; undo brings it back now.",
     "It has no title": "It has no title",
     "It has walls and rooms like a floor plan": "It has walls and rooms like a floor plan",
+    "It is a wall": "It is a wall",
     "It is called typical, and the levels of the next plan leave these storeys for it": "It is called typical, and the levels of the next plan leave these storeys for it",
     "It is called typical, and the titles leave these storeys for it": "It is called typical, and the titles leave these storeys for it",
     "It is called typical: how many is not written": "It is called typical: how many is not written",
     "It is called typical: it stands over the storeys with a title of their own": "It is called typical: it stands over the storeys with a title of their own",
     "It is not one of the plans that were asked for": "It is not one of the plans that were asked for",
+    "It is nothing": "It is nothing",
     "It is one of the plans that were asked for": "It is one of the plans that were asked for",
     "It is outside of what the model is made from": "It is outside of what the model is made from",
     "It is the lowest storey": "It is the lowest storey",
@@ -1526,6 +1529,7 @@
     "Look around by moving the mouse": "Look around by moving the mouse",
     "Look around by moving the mouse: Esc ends it": "Look around by moving the mouse: Esc ends it",
     "Look at it in the 3D view.": "Look at it in the 3D view.",
+    "Look at its walls: one may be missing or too many. Dismiss this if the plan counts the area in another way.": "Look at its walls: one may be missing or too many. Dismiss this if the plan counts the area in another way.",
     "Look at the height of the storey and of the door.": "Look at the height of the storey and of the door.",
     "Look at the model from outside": "Look at the model from outside",
     "Look at the sheets and mark the ones to turn into plans.": "Look at the sheets and mark the ones to turn into plans.",
@@ -1890,6 +1894,7 @@
     "Opening DWG files requires the server, which is available in a later version.": "Opening DWG files requires the server, which is available in a later version.",
     "Opening the file": "Opening the file",
     "Opening the print dialog…": "Opening the print dialog…",
+    "Opening without a door": "Opening without a door",
     "Opening {name}…": "Opening {name}…",
     "Opening…": "Opening…",
     "Opens and closes": "Opens and closes",
@@ -2404,6 +2409,9 @@
     "Saved {n} pictures in {folder}.": "Saved {n} pictures in {folder}.",
     "Saved {n} pictures.": "Saved {n} pictures.",
     "Saving the drawing": "Saving the drawing",
+    "Say What It Is": "Say What It Is",
+    "Say that it is a wall, or that it is nothing. Until then it stays lines.": "Say that it is a wall, or that it is nothing. Until then it stays lines.",
+    "Say what it is, or that it is nothing. Until then it stays lines.": "Say what it is, or that it is nothing. Until then it stays lines.",
     "Scale": "Scale",
     "Scale (paper : drawing)": "Scale (paper : drawing)",
     "Scale List...": "Scale List...",
@@ -3071,6 +3079,7 @@
     "Turning": "Turning",
     "Two files. Keep them in one folder, then run: blender -P {name}.py": "Two files. Keep them in one folder, then run: blender -P {name}.py",
     "Two fingers": "Two fingers",
+    "Two lines {length} long and {thickness} apart may be a wall.": "Two lines {length} long and {thickness} apart may be a wall.",
     "Two storeys of {height} with the same plan": "Two storeys of {height} with the same plan",
     "Two, side by side": "Two, side by side",
     "Two, stacked": "Two, stacked",
@@ -3227,6 +3236,7 @@
     "Wet paving": "Wet paving",
     "Wet with puddles": "Wet with puddles",
     "What dragging does": "What dragging does",
+    "What is it?": "What is it?",
     "What it shows": "What it shows",
     "What looks up": "What looks up",
     "What should change?": "What should change?",
@@ -3483,6 +3493,7 @@
     "“{name}” and “{other}” hit each other when both are open.": "“{name}” and “{other}” hit each other when both are open.",
     "“{name}” hits “{other}” when it is opened: it opens only {share} % of its way.": "“{name}” hits “{other}” when it is opened: it opens only {share} % of its way.",
     "“{name}” opens over the steps of “{other}”: there is no landing to stand on.": "“{name}” opens over the steps of “{other}”: there is no landing to stand on.",
+    "“{name}”: the plan says {written}, and its walls enclose {area}.": "“{name}”: the plan says {written}, and its walls enclose {area}.",
     "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.": "“{second}” has a face in the same place as “{first}”, on about {area}, and they look different.",
     "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}.": "“{storey}” does not line up with the storey below: {now} % of its walls stand over walls, and it would be {best} % if it were {ways}."
   },
@@ -3585,6 +3596,14 @@
       "{n} more finding is not listed.",
       "{n} more findings are not listed."
     ],
+    "{n} more outline of the size of furniture stays as it is drawn.|{n} more outlines of the size of furniture stay as they are drawn.": [
+      "{n} more outline of the size of furniture stays as it is drawn.",
+      "{n} more outlines of the size of furniture stay as they are drawn."
+    ],
+    "{n} more pair of lines may be a wall and stays as it is drawn.|{n} more pairs of lines may be walls and stay as they are drawn.": [
+      "{n} more pair of lines may be a wall and stays as it is drawn.",
+      "{n} more pairs of lines may be walls and stay as they are drawn."
+    ],
     "{n} more|{n} more": ["{n} more", "{n} more"],
     "{n} object changes|{n} objects change": ["{n} object changes", "{n} objects change"],
     "{n} object selected|{n} objects selected": ["{n} object selected", "{n} objects selected"],
@@ -3592,6 +3611,10 @@
     "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.|{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high.": [
       "{n} opening of “{level}” goes up to {top} over the floor in a wall that is only {wall} high.",
       "{n} openings of “{level}” go up to {top} over the floor in a wall that is only {wall} high."
+    ],
+    "{n} outline of {length} x {width} on the plan could not be named.|{n} outlines of {length} x {width} on the plan could not be named.": [
+      "{n} outline of {length} x {width} on the plan could not be named.",
+      "{n} outlines of {length} x {width} on the plan could not be named."
     ],
     "{n} plan has a title of the same storey|{n} plans have a title of the same storey": [
       "{n} plan has a title of the same storey",

@@ -15,6 +15,7 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "Keep 3D Up to Date": t("Keep 3D Up to Date"),
     Storeys: t("Storeys"),
     "Check Building": t("Check Building"),
+    "Say What It Is": t("Say What It Is"),
     "Add Shot": t("Add Shot"),
     "Add Stop": t("Add Stop"),
     "Change Stop": t("Change Stop"),

@@ -49,6 +49,10 @@ const PARAMS = {
   top: 3,
   wall: 2,
   thing: "wall",
+  length: 1.2,
+  width: 0.5,
+  thickness: 0.1,
+  written: 20,
   out: 0.2,
   properties: ["height"],
   property: "width",
@@ -71,6 +75,7 @@ const FINDINGS = `outdated unsupported-air unsupported-column unsupported-out mi
   stair-to-nothing stair-no-floor stair-short stair-long stair-opening stair-headroom slab-missing
   roof-missing slab-overlap roof-overlap level-mark level-mark-repeat level-mark-room two-plans two-titles
   no-plan opening-above door-low shaft-gap shaft-ends riser-drain riser-vent sign-white
+  maybe-wall maybe-walls unknown-shape unknown-shapes room-area
   door-blocked door-stair doors-meet door-way window-escape window-escape-small
   same-place same-place-many`;
 const QUESTIONS = "storey-used storey-order storey-repeat storey-height storey-align";

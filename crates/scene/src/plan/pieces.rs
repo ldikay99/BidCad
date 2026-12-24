@@ -30,6 +30,8 @@ const PIECES: usize = 3_000;
 /// Longest outline of something that is not a building, and widest.
 const LONG: f64 = 7.0;
 const WIDE: f64 = 2.8;
+/// Longest thing somebody can say something about.
+const FAR: f64 = 500.0;
 /// How far a part may stand out of the outline it belongs to.
 const LOOSE: f64 = 0.02;
 /// Outlines without a name that are told.
@@ -63,7 +65,11 @@ struct Outline {
 }
 
 impl Outline {
+    /// Of something that is not a building.
     fn new(pts: Vec<Vec2>, round: bool) -> Option<Outline> {
+        Outline::any(pts, round).filter(|o| o.l < LONG)
+    }
+    fn any(pts: Vec<Vec2>, round: bool) -> Option<Outline> {
         if pts.len() < 3 || pts.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
             return None;
         }
@@ -89,7 +95,7 @@ impl Outline {
         let (size, u, c, l, w) = best?;
         let (u, l, w) = if l < w { (u.perp(), w, l) } else { (u, l, w) };
         let fill = shoelace(&pts).abs() / size.max(1e-9);
-        (l > 0.02 && l < LONG).then_some(Outline { pts, round, c, u, l, w, fill })
+        (l > 0.02).then_some(Outline { pts, round, c, u, l, w, fill })
     }
     /// A place from the middle of the box, along its sides.
     fn at(&self, p: Vec2) -> Vec2 {
@@ -684,12 +690,12 @@ fn tree(of: impl Iterator<Item = Bounds2>) -> BoxTree {
 }
 
 /// Everything drawn that may be part of a piece, with its bounds.
-fn marks(s: &Sheet, pick: &dyn Fn(Tag) -> bool, inside: &dyn Fn(Vec2) -> bool) -> Vec<(Mark, Bounds2, Tag)> {
+fn marks(s: &Sheet, longest: f64, pick: &dyn Fn(Tag) -> bool, inside: &dyn Fn(Vec2) -> bool) -> Vec<(Mark, Bounds2, Tag)> {
     let closed: BTreeSet<u32> = s.loops.iter().map(|l| l.tag.src).collect();
     let mut out: Vec<(Mark, Bounds2, Tag)> = Vec::new();
     let mut add = |m: Mark, t: Tag| {
         let b = m.bounds();
-        if !b.is_empty() && b.is_finite() && b.width().max(b.height()) < LONG && inside(b.center()) {
+        if !b.is_empty() && b.is_finite() && b.width().max(b.height()) < longest && inside(b.center()) {
             out.push((m, b, t));
         }
     };
@@ -791,7 +797,7 @@ pub(super) fn find(
         LayerRole::Unknown => !told,
         _ => false,
     };
-    let mut marks = marks(s, &own, inside);
+    let mut marks = marks(s, LONG, &own, inside);
     // The back of a cupboard may lie on the face of the wall and is then one of the wall's lines,
     // but only an outline that lies in the wall altogether is a part of it.
     let mut at_walls = 0;
@@ -900,11 +906,6 @@ fn symbol(s: &Sheet, marks: &[(Mark, Bounds2, Tag)], drawn: &BoxTree, f: &Frame,
         return None;
     }
     hits.sort_unstable();
-    // Along the axes of the sheet where it nearly is.
-    let quarter = TAU / 4.0;
-    let turn = f.u.angle() - (f.u.angle() / quarter).round() * quarter;
-    let turn = if turn.abs() < 0.004 { 0.0 } else { turn };
-    let back = Mat3::rotate(-turn).then_before(Mat3::translate(-f.c));
     let holds = |m: &Mark| match m {
         Mark::Line(a, b) => f.holds(*a) && f.holds(*b),
         Mark::Arc(c, r, a, w) => [0.0, 0.5, 1.0].iter().all(|k| f.holds(Vec2::polar(*c, *r, a + w * k))),
@@ -917,6 +918,16 @@ fn symbol(s: &Sheet, marks: &[(Mark, Bounds2, Tag)], drawn: &BoxTree, f: &Frame,
         Mark::Text(..) => false,
     };
     let own: Vec<&(Mark, Bounds2, Tag)> = hits.iter().filter_map(|i| marks.get(*i as usize)).filter(|m| holds(&m.0)).take(5_000).collect();
+    group(s, &own, f)
+}
+
+/// Marks as one symbol, around the middle of a frame and along its sides.
+fn group(s: &Sheet, own: &[&(Mark, Bounds2, Tag)], f: &Frame) -> Option<Symbol> {
+    // Along the axes of the sheet where it nearly is.
+    let quarter = TAU / 4.0;
+    let turn = f.u.angle() - (f.u.angle() / quarter).round() * quarter;
+    let turn = if turn.abs() < 0.004 { 0.0 } else { turn };
+    let back = Mat3::rotate(-turn).then_before(Mat3::translate(-f.c));
     let tag = own.first()?.2;
     let mut sources: Vec<u32> = own.iter().map(|m| m.2.src).collect();
     sources.sort_unstable();
@@ -927,4 +938,90 @@ fn symbol(s: &Sheet, marks: &[(Mark, Bounds2, Tag)], drawn: &BoxTree, f: &Frame,
     let bounds = local.iter().fold(Bounds2::EMPTY, |b, m| b.union(&m.bounds()));
     let place = Mat3::translate(f.c).then_before(Mat3::rotate(turn));
     (!bounds.is_empty()).then_some(Symbol { name: String::new(), tag, attribs: Vec::new(), marks: local, bounds, place, sources })
+}
+
+/// A stroke without its place: a point that turns with it, and its size.
+fn stroke(m: &Mark) -> (Vec2, f64) {
+    match m {
+        Mark::Line(a, b) => (a.mid(*b), a.dist(*b)),
+        Mark::Arc(c, r, ..) | Mark::Circle(c, r) => (*c, *r),
+        Mark::Ellipse(e) => (e.center, e.major.len()),
+        Mark::Loop(p) => {
+            let c = p.iter().fold(Vec2::ZERO, |s, q| s + *q) * (1.0 / p.len().max(1) as f64);
+            (c, shoelace(p).abs().sqrt())
+        }
+        Mark::Text(p, _) => (*p, 0.0),
+    }
+}
+
+/// What these objects draw together as one symbol, and with `alike` what is drawn like it
+/// elsewhere, also turned and mirrored; no more than `most`.
+pub(super) fn drawn(s: &Sheet, src: &BTreeSet<u32>, alike: bool, most: usize, work: &mut Work) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    // A block is one already.
+    out.extend(s.symbols.iter().filter(|y| src.contains(&y.tag.src) || y.sources.iter().any(|x| src.contains(x))).take(most).cloned());
+    if let Some(name) = out.first().map(|y| y.name.clone()).filter(|n| alike && !n.is_empty()) {
+        out.extend(s.symbols.iter().filter(|y| y.name == name && !src.contains(&y.tag.src)).take(most).cloned());
+    }
+    let marks = marks(s, FAR, &|_| true, &|_| true);
+    let own: Vec<usize> = marks.iter().enumerate().filter(|(_, m)| src.contains(&m.2.src)).map(|(i, _)| i).take(5_000).collect();
+    let ends = |m: &Mark| match m {
+        Mark::Line(a, b) => vec![*a, *b],
+        Mark::Loop(p) => p.clone(),
+        m => {
+            let b = m.bounds();
+            b.corners().to_vec()
+        }
+    };
+    let pts: Vec<Vec2> = own.iter().filter_map(|i| marks.get(*i)).flat_map(|m| ends(&m.0)).collect();
+    let of: Vec<(Mark, Bounds2, Tag)> = own.iter().filter_map(|i| marks.get(*i)).cloned().collect();
+    let first = outlines(&of, work).into_iter().next();
+    let frame = match &first {
+        Some(o) => o.frame().with(pts.iter()),
+        // A line alone, or lines that do not close.
+        None => match (pts.as_slice(), Outline::any(pts.clone(), false)) {
+            (_, Some(o)) => o.frame(),
+            ([a, b], _) if a.dist(*b) > 1e-6 => Frame { c: a.mid(*b), u: (*b - *a).normalized(), half: Vec2::new(a.dist(*b) / 2.0, 0.0) },
+            _ => return out,
+        },
+    };
+    out.extend(group(s, &of.iter().collect::<Vec<_>>(), &frame));
+    let Some(o) = first.filter(|_| alike) else { return out };
+    // Its strokes from the middle of its outline, along the sides.
+    let strokes: Vec<(Vec2, f64)> = of.iter().map(|m| stroke(&m.0)).map(|(p, r)| (o.at(p), r)).collect();
+    let middle = o.at(frame.c);
+    let tree = tree(marks.iter().map(|m| Bounds2::new(stroke(&m.0).0, stroke(&m.0).0)));
+    let square = (o.l - o.w).abs() < 0.01;
+    let mut hits = Vec::new();
+    for x in outlines(&marks, work) {
+        let same = |a: f64, b: f64| (a - b).abs() < 0.004 + 0.015 * b;
+        if out.len() >= most || !same(x.l, o.l) || !same(x.w, o.w) || (x.fill - o.fill).abs() > 0.03 || x.c.dist(o.c) < 0.3 * o.w {
+            continue;
+        }
+        let turns: &[Vec2] = if square { &[x.u, x.u.perp()] } else { &[x.u] };
+        let mut best: Option<(Vec<usize>, Frame)> = None;
+        for u in turns {
+            for (sx, sy) in [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)] {
+                let to = |q: Vec2| x.c + *u * (q.x * sx) + u.perp() * (q.y * sy);
+                let mut got = Vec::new();
+                for (p, r) in &strokes {
+                    let q = to(*p);
+                    hits.clear();
+                    tree.query_into([q.x - 0.015, q.y - 0.015], [q.x + 0.015, q.y + 0.015], 0, &mut hits);
+                    if !work.take(1 + hits.len() as u64) {
+                        return out;
+                    }
+                    hits.sort_unstable();
+                    got.extend(
+                        hits.iter().map(|i| *i as usize).find(|i| marks.get(*i).is_some_and(|m| same(stroke(&m.0).1, *r) && !got.contains(i))),
+                    );
+                }
+                if 10 * got.len() >= 9 * strokes.len() && best.as_ref().is_none_or(|b| got.len() > b.0.len()) {
+                    best = Some((got, Frame { c: to(middle), u: *u, half: frame.half }));
+                }
+            }
+        }
+        out.extend(best.and_then(|(own, f)| group(s, &own.iter().filter_map(|i| marks.get(*i)).collect::<Vec<_>>(), &f)));
+    }
+    out
 }

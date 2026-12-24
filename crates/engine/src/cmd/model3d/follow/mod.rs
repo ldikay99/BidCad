@@ -338,7 +338,7 @@ pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid:
     // Inside a routine or while a block is edited in its place the plan is half way: it is read
     // when that ends.
     let half_way = st.block_edit.is_some() || st.doc.refedit.is_some() || s.lisp_groups_undo();
-    let as_it_was = || storeys::same(before, &st.doc) && plan::same_plan(before, &st.doc);
+    let as_it_was = || storeys::same(before, &st.doc) && plan::same_plan(before, &st.doc) && said(before) == said(&st.doc);
     if !on || half_way || uid.is_some_and(|u| u != st.uid) || as_it_was() {
         return;
     }
@@ -367,6 +367,11 @@ pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid:
         }
         Err(e) => s.echo(format!("The 3D model could not follow the plan: {e}")),
     }
+}
+
+/// What somebody said about shapes of the plan of the model.
+fn said(d: &Drawing) -> Option<&Value> {
+    d.scene3d.from_plan.as_ref()?.runs.first()?.options.get("said")
 }
 
 /// The Block Editor closed: blocks of the plan may be others now. The step that saved the block is

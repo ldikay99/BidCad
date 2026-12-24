@@ -154,6 +154,18 @@
     "{n} sheet in this file|{n} sheets in this file": [
       "{n} hoja en este archivo",
       "{n} hojas en este archivo"
+    ],
+    "{n} more pair of lines may be a wall and stays as it is drawn.|{n} more pairs of lines may be walls and stay as they are drawn.": [
+      "{n} par de líneas más puede ser un muro y se queda como está dibujado.",
+      "{n} pares de líneas más pueden ser muros y se quedan como están dibujados."
+    ],
+    "{n} outline of {length} x {width} on the plan could not be named.|{n} outlines of {length} x {width} on the plan could not be named.": [
+      "{n} figura del plano de {length} x {width} no se pudo reconocer.",
+      "{n} figuras del plano de {length} x {width} no se pudieron reconocer."
+    ],
+    "{n} more outline of the size of furniture stays as it is drawn.|{n} more outlines of the size of furniture stay as they are drawn.": [
+      "{n} figura más del tamaño de un mueble se queda como está dibujada.",
+      "{n} figuras más del tamaño de un mueble se quedan como están dibujadas."
     ]
   },
   "messages": {
@@ -3640,6 +3652,17 @@
     "{name}, page {page}, {kind}": "{name}, página {page}, {kind}",
     "{width} × {height} in": "{width} × {height} pulg.",
     "Mark all": "Marcar todas",
-    "Unmark all": "Desmarcar todas"
+    "Unmark all": "Desmarcar todas",
+    "Two lines {length} long and {thickness} apart may be a wall.": "Dos líneas de {length} de largo, separadas {thickness}, pueden ser un muro.",
+    "Answer the others first: these come next. Or dismiss this if nothing of it matters.": "Responda primero a los otros avisos: estos vienen después. O descarte este si nada de eso importa.",
+    "“{name}”: the plan says {written}, and its walls enclose {area}.": "«{name}»: el plano dice {written} y sus muros encierran {area}.",
+    "Say that it is a wall, or that it is nothing. Until then it stays lines.": "Diga si es un muro o si no es nada. Mientras tanto se queda en líneas.",
+    "Say what it is, or that it is nothing. Until then it stays lines.": "Diga qué es, o que no es nada. Mientras tanto se queda en líneas.",
+    "Look at its walls: one may be missing or too many. Dismiss this if the plan counts the area in another way.": "Revise sus muros: puede faltar o sobrar alguno. Descarte este aviso si el plano mide el área de otra forma.",
+    "It is a wall": "Es un muro",
+    "It is nothing": "No es nada",
+    "What is it?": "¿Qué es?",
+    "Opening without a door": "Paso sin puerta",
+    "Say What It Is": "Decir qué es"
   }
 }

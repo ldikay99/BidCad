@@ -733,6 +733,12 @@ pub fn finding(v: &Value) -> String {
     if let Some(c) = command(v) {
         t.push_str(&format!("\n    corrected by: {c}"));
     }
+    // What only somebody who knows the plan can say: the command that takes the answer.
+    if let Some(a) = v.get("answers").filter(|a| a.is_object()) {
+        let is = items(a, "is").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+        let params = a.get("params").map(Value::to_string).unwrap_or_default();
+        t.push_str(&format!("\n    answered by: {} {} with `is`, likely one of: {is}", field(a, "id"), trim_text(params)));
+    }
     t
 }
 

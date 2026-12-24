@@ -240,6 +240,45 @@ describe("findings", () => {
     expect(calls(engine).map((c) => (c as { id: string }).id)).not.toContain("model3d.update");
   });
 
+  it("takes what the person says a shape is", async () => {
+    const doubt = (code: string, is: readonly string[]) => ({
+      ...UNKNOWN,
+      id: `${code}:1`,
+      kind: code,
+      code,
+      params: { length: 1.4, width: 0.5, thickness: 0.1 },
+      answers: { id: "model3d.plan.say", params: { handles: ["5A"], alike: true }, is: [...is] },
+    });
+    const { engine, panel } = await checks({
+      "model3d.check": {
+        findings: [
+          doubt("unknown-shape", ["dresser", "sideboard"]),
+          doubt("maybe-wall", ["wall", "nothing"]),
+        ],
+        findingsMore: 0,
+        errors: 0,
+        dismissed: [],
+      },
+      "model3d.plan.say": {},
+    });
+    const said = (is: string) => ({
+      id: "model3d.plan.say",
+      params: { handles: ["5A"], alike: true, is },
+    });
+    const thing = within(item(panel, "unknown-shape"));
+    expect(thing.queryByRole("button", { name: "Correct" })).toBeNull();
+    await userEvent.click(thing.getByRole("combobox", { name: "What is it?" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Sideboard" }));
+    await userEvent.click(thing.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(calls(engine)).toContainEqual(said("sideboard")));
+    const wall = within(item(panel, "maybe-wall"));
+    await waitFor(() =>
+      expect(wall.getByRole<HTMLButtonElement>("button", { name: "It is nothing" }).disabled).toBe(false),
+    );
+    await userEvent.click(wall.getByRole("button", { name: "It is nothing" }));
+    await waitFor(() => expect(calls(engine)).toContainEqual(said("nothing")));
+  });
+
   it("makes the correction and the update of the model one step", async () => {
     const { engine, panel } = await checks({
       "model3d.status": { model: true, follow: false, behind: false, known: true, problem: "" },

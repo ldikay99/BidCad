@@ -113,6 +113,8 @@ pub(super) struct Setting<'a> {
     /// Whether a place belongs to this plan.
     pub inside: &'a dyn Fn(Vec2) -> bool,
     pub kinds: Vec<Option<RoomKind>>,
+    /// What somebody said is a piece of furniture.
+    pub told: &'a [(Symbol, &'static str)],
 }
 
 struct Known {
@@ -149,8 +151,9 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     };
     let named = set.sheet.symbols.iter().enumerate().filter(|(i, y)| !set.used.contains(i) && (set.inside)(y.center())).map(|(_, y)| y.clone());
     out.by_outline = found.list.len();
+    let told = set.told.iter().filter(|(y, _)| (set.inside)(y.center())).map(|(y, id)| (y.clone(), Some(*id)));
     let found_pieces = found.list.into_iter().map(|(y, id)| (y, Some(id)));
-    for (symbol, given) in named.chain(loose).map(|y| (y, None)).chain(found_pieces) {
+    for (symbol, given) in named.chain(loose).map(|y| (y, None)).chain(found_pieces).chain(told) {
         if !work.take(20 + symbol.marks.len() as u64) {
             break;
         }

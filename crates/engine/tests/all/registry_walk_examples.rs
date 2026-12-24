@@ -379,6 +379,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("model3d.update", r#"{"_setup":["$MODEL3"]}"#),
     ("model3d.follow", r#"{"on":true,"_setup":["$MODEL3"]}"#),
     ("model3d.status", r#"{"_setup":["$MODEL3"]}"#),
+    ("model3d.plan.say", r#"{"line":[[2100,6],[2100,204]],"thickness":0.1,"is":"wall","_setup":["$MODEL3"]}"#),
     ("model3d.storeys", r#"{"units":"in","_setup":["$STOREYS3"]}"#),
     ("model3d.storeys.propose", r#"{"accept":true,"window":[[1990,-10],[2270,220]],"layers":{"*":"wall"},"_setup":["$PLAN3"]}"#),
     ("model3d.storeys.set", r#"{"storey":1,"height":3.2,"name":"Shop","_setup":["$STOREYS3"]}"#),

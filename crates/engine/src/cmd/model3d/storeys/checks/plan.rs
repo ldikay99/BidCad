@@ -63,7 +63,7 @@ pub(super) fn check(h: &House, out: &mut Vec<Finding>) {
 }
 
 /// A point of a plan in the building.
-fn in_building(h: &House, storey: u32, at: bidcad_geom::Vec2) -> bidcad_geom::Vec2 {
+pub(super) fn in_building(h: &House, storey: u32, at: bidcad_geom::Vec2) -> bidcad_geom::Vec2 {
     at + moved(&h.r.found, storey).unwrap_or_default()
 }
 

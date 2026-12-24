@@ -26,7 +26,8 @@ Start it with `bidcad-cli mcp` (standard input and output). The 3D tools:
 
 The working loop: `model_help`, `model_apply` with `dryRun`, `model_apply`, `model_render`, correct
 what `problems` and `advice` name, `model_export`. A floor plan starts with `open` and
-`model_from_plan` instead. Drawing files are opened and saved with `open` and `save`.
+`model_from_plan` instead. Drawing files are opened and saved with `open` and `save`. A plan can also come
+from a PDF: `execute` with `pdf.import`, and `model3d.plan.say` where a shape was read wrong or is in doubt.
 
 For surfaces that look lived in, name a look of the library (`asphalt.puddles`, `brick.mossy`,
 `floor.oak.worn`), or put layers on any material: `{"name": "wall", "like": "brick", "layers": ["stains",

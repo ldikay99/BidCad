@@ -103,6 +103,8 @@ export interface Finding extends Coded {
   /** Objects of the plan. */
   sources: readonly string[];
   command: Command | null;
+  /** For what only a person can say: the command that takes the answer as `is`, and likely answers. */
+  answers: (Command & { is: readonly string[] }) | null;
   /** Why it was dismissed. */
   reason: string;
 }
@@ -206,6 +208,7 @@ function finding(value: JsonValue): Finding {
   const o = asObject(value);
   const at = asArray(o.at);
   const command = asObject(o.command);
+  const answers = asObject(o.answers);
   return {
     ...coded(value),
     id: str(o.id),
@@ -222,6 +225,10 @@ function finding(value: JsonValue): Finding {
     handles: strings(o.handles),
     sources: strings(o.sources),
     command: typeof command.id === "string" ? { id: command.id, params: command.params ?? {} } : null,
+    answers:
+      typeof answers.id === "string"
+        ? { id: answers.id, params: answers.params ?? {}, is: strings(answers.is) }
+        : null,
     reason: str(o.reason),
   };
 }
