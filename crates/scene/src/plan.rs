@@ -58,6 +58,7 @@ mod layout;
 mod lights;
 mod openings;
 mod orient;
+mod pieces;
 mod poly;
 mod rims;
 mod services;
@@ -720,14 +721,17 @@ pub struct LeftOut {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Unsure {
-    /// What they may be: "wall".
+    /// What they may be: "wall", or "thing" for an outline of a size of furniture.
     pub what: String,
-    /// Its ends in the drawing.
+    /// Its ends in the drawing, along the middle.
     pub line: [Vec2; 2],
-    /// Its thickness in drawing units.
+    /// How thick or wide it is, in drawing units.
     pub thickness: f64,
     pub handles: Vec<Handle>,
     pub reason: String,
+    /// The component a thing looks like, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likely: Option<String>,
 }
 
 /// What was found, assumed and left out, in plain English.

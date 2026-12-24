@@ -380,10 +380,41 @@ fn report(r: &PlanResult) -> Map<String, Value> {
         ("warnings", json!(p.warnings)),
         ("leftOut", json!(left)),
         ("leftOutMore", json!(more)),
+        ("unsure", json!(p.unsure.iter().take(LISTED).map(|x| unsure(x, p.metres_per_unit)).collect::<Vec<_>>())),
     ] {
         o.insert(k.into(), v);
     }
     o
+}
+
+/// What may be there too and stays lines: points as they are drawn, lengths in metres.
+fn unsure(x: &plan::Unsure, metre: f64) -> Value {
+    let m = |v: f64| (v * metre * 1e6).round() / 1e6;
+    json!({
+        "what": x.what,
+        "likely": x.likely,
+        "line": x.line.map(|p| [p.x, p.y]),
+        "length": m(x.line[0].dist(x.line[1])),
+        "thickness": m(x.thickness),
+        "handles": x.handles.iter().take(50).map(|h| h.hex()).collect::<Vec<_>>(),
+        "reason": x.reason,
+    })
+}
+
+/// What stays lines and why, in a sentence.
+fn as_lines(p: &plan::PlanReport) -> String {
+    let count = |what: &str| p.unsure.iter().filter(|x| x.what == what).count();
+    let one = |n: usize, one: &str, more: &str| if n == 0 { None } else { Some(format!("{n} {}", if n == 1 { one } else { more })) };
+    let parts = [
+        one(count("wall"), "pair of lines may be a wall", "pairs of lines may be walls"),
+        one(count("thing"), "outline may be a piece of furniture", "outlines may be pieces of furniture"),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let it = if p.unsure.len() == 1 { "It stays as it is drawn" } else { "They stay as they are drawn" };
+    format!(" {}, but the drawing does not settle it. {it}: see `unsure`.", parts.join(" and "))
 }
 
 fn doubtful(x: &PlanObject, handle: Option<&str>) -> Option<Value> {
@@ -593,6 +624,7 @@ fn sentence(r: &PlanResult, made: usize, replaced: usize, preview: bool) -> Stri
     if p.doubtful > 0 {
         t += &format!(" {} to look at: see `doubtful`.", many(p.doubtful, "object needs somebody", "objects need somebody"));
     }
+    t += &as_lines(p);
     let left = p.left_out.len() + p.left_out_more;
     if left > 0 {
         t += &format!(" {} of the plan left out: see `leftOut`.", many(left, "object was", "objects were"));
@@ -629,7 +661,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["3D", "3D from Plan"])
             .alias(&["planto3d", "3dfromplan"])
             .params(
-                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), follow? (true: keep the model up to date with the plan from here on), answers? (to the `questions` a preview or model3d.storeys gives: {\"height:1\": 3.2, \"order\": [1, 2]} or {\"height:1\": {option: 0}}; nothing is built while one is open), accept? (true: what is not answered is as it is proposed), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, follow, counts, rooms, plans, levels, storeys, questions, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], camera, handles, findings: [as model3d.check], findingsMore, errors, dismissed (how many), note, message}. The 2D plan stays as it is",
+                "{preview? (true: only report), keep? (true: do not replace what an earlier run made), follow? (true: keep the model up to date with the plan from here on), answers? (to the `questions` a preview or model3d.storeys gives: {\"height:1\": 3.2, \"order\": [1, 2]} or {\"height:1\": {option: 0}}; nothing is built while one is open), accept? (true: what is not answered is as it is proposed), units? (m|cm|mm|ft|in|drawing, for the lengths here; default m), handles? | window?: [[x, y], [x, y]] (drawing units; default: the whole drawing), wallHeight? (2.7; else from the levels on the plan), heightFromLevels?, roof?: flat|gable|hip|none | {kind, angle? (degrees), overhang?, parapet?}, layers?: {\"A-WALL*\": \"wall\"}, plans?: \"all\" | [0, 1], floors?, ceilings?, furniture?, site?, services?, lamps?, sun?, cameras?, doorOpen? (0 to 1), wallThickness?: [thinnest, thickest], centreLineThickness?, slabThickness?, maxGap?, openings?: {door|slidingDoor|glassSlider|garageDoor|window|pictureWindow|highWindow|kitchenWindow|passage: {sill, head}}, materials?: {wall, ceiling, roof, pitchedRoof, slab, column, floors: {kitchen: name, other: name}}, hiddenLayers?, metresPerUnit?} \u{2192} {made, replaced, follow, counts, rooms, plans, levels, storeys, questions, assumptions, warnings, doubtful: [{handle, name, confidence, doubt, suggestion}], leftOut: [{handle, what, reason, suggestion}], unsure (what stays lines): [{what: wall|thing, likely (a component), line, length, thickness, handles, reason}], camera, handles, findings: [as model3d.check], findingsMore, errors, dismissed (how many), note, message}. The 2D plan stays as it is",
             )
             .interactive(|_| guide::run(&FROM_PLAN)),
     ]

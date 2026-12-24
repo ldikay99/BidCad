@@ -5,7 +5,7 @@ use bidcad_doc::{Arc, Circle, Common, EntityKind, Hatch, HatchLoop, OpeningKind,
 use bidcad_geom::{PolyVertex, Vec2};
 use bidcad_scene::plan::{PlanOptions, PlanResult, recognise};
 
-use super::plan::{Pen, is_window, opens, seg, text, v, walls};
+use super::plan::{Pen, components, is_window, opens, seg, stands, text, v, walls};
 
 /// How the walls are drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -387,6 +387,174 @@ fn nothing_is_made_up_where_no_layer_says_it() {
         let stairs = r.objects.iter().filter(|x| matches!(x.model.shape, Shape3d::Stair { .. })).count();
         let tables = r.report.counts.iter().filter(|(k, _)| k.contains("tables") || k.contains("seats")).count();
         assert_eq!((stairs, tables), (0, 0), "{look:?} {:?}", r.report.counts);
+    }
+}
+
+/// Which furniture a drawing shows: component and middle, in metres.
+type Shown = Vec<(&'static str, Vec2)>;
+
+/// The house with furniture drawn the way it is everywhere, on the layer of everything else.
+fn furnished(s: Style) -> (Paper, Shown) {
+    let mut p = house(s);
+    let mut all: Shown = vec![("bed.double", v(1.225, 6.0))];
+    let oval = |c: Vec2, l: f64, w: f64| {
+        (0..20).map(|i| f64::from(i) * std::f64::consts::TAU / 20.0).map(|a| c + v(l / 2.0 * a.cos(), w / 2.0 * a.sin())).collect::<Vec<_>>()
+    };
+    let circle = |p: &mut Paper, c: Vec2, r: f64| {
+        let (l, c) = (p.layer("PDF Black 0.18 mm"), p.to(c));
+        p.p.circle(l, c, r);
+    };
+    // A box with a round lamp at the head of the bed.
+    p.rect(0.225, 6.85, 0.625, 7.25);
+    circle(&mut p, v(0.425, 7.05), 0.11);
+    all.push(("nightstand", v(0.425, 7.05)));
+    // A sofa: back, arms, two cushions; before it a low table on the rug.
+    p.rect(1.2, 3.42, 3.4, 4.32);
+    p.rect(1.2, 4.12, 3.4, 4.32);
+    p.rect(1.2, 3.42, 1.4, 4.12);
+    p.rect(3.2, 3.42, 3.4, 4.12);
+    p.rect(1.4, 3.42, 2.3, 4.12);
+    p.rect(2.3, 3.42, 3.2, 4.12);
+    all.push(("sofa", v(2.3, 3.87)));
+    p.rect(1.7, 2.1, 2.9, 2.7);
+    all.push(("table.coffee", v(2.3, 2.4)));
+    // A table with four chairs.
+    p.rect(4.2, 1.9, 5.4, 2.7);
+    all.push(("table.dining", v(4.8, 2.3)));
+    for (x, y) in [(4.5, 1.65), (5.1, 1.65), (4.5, 2.95), (5.1, 2.95)] {
+        p.rect(x - 0.21, y - 0.21, x + 0.21, y + 0.21);
+        all.push(("chair.dining", v(x, y)));
+    }
+    // Eight leaves around a pot.
+    let c = v(6.6, 0.55);
+    for i in 0..8 {
+        let d = Vec2::polar(Vec2::ZERO, 1.0, f64::from(i) * std::f64::consts::TAU / 8.0);
+        p.ring(&[c + d * 0.05, c + d * 0.18 + d.perp() * 0.05, c + d * 0.32, c + d * 0.18 - d.perp() * 0.05]);
+    }
+    all.push(("plant.indoor", c));
+    // Four rings on the worktop, a tap at the sink, and a crossed box beside it.
+    for (x, y) in [(6.2, 8.4), (6.5, 8.4), (6.2, 8.65), (6.5, 8.65)] {
+        circle(&mut p, v(x, y), 0.08);
+    }
+    p.rect(4.3, 7.625, 4.9, 8.225);
+    p.line(v(4.3, 7.625), v(4.9, 8.225));
+    p.line(v(4.3, 8.225), v(4.9, 7.625));
+    all.push(("cooktop", v(6.35, 8.525)));
+    all.push(("refrigerator", v(4.6, 7.925)));
+    // Bathroom: tank and bowl, basin with a tap, shower with its falls and a drain, tub.
+    p.rect(7.04, 7.4, 7.22, 7.8);
+    p.ring(&oval(v(7.47, 7.6), 0.5, 0.36));
+    all.push(("toilet", v(7.38, 7.6)));
+    p.rect(7.04, 8.05, 7.5, 8.65);
+    p.ring(&oval(v(7.27, 8.35), 0.3, 0.42));
+    circle(&mut p, v(7.09, 8.35), 0.02);
+    all.push(("basin", v(7.27, 8.35)));
+    p.rect(7.04, 4.04, 7.94, 4.94);
+    p.line(v(7.04, 4.04), v(7.94, 4.94));
+    p.line(v(7.04, 4.94), v(7.94, 4.04));
+    circle(&mut p, v(7.49, 4.49), 0.05);
+    all.push(("shower", v(7.49, 4.49)));
+    p.rect(8.2, 5.5, 8.9, 7.2);
+    let round: Vec<Vec2> = oval(v(8.55, 6.35), 0.54, 0.54).iter().map(|q| *q + v(0.0, if q.y > 6.35 { 0.5 } else { -0.5 })).collect();
+    p.ring(&round);
+    all.push(("bathtub", v(8.55, 6.35)));
+    // A drum in a box, in a room where nobody washes; a desk with a chair that has a back.
+    p.rect(11.1, 4.04, 11.7, 4.64);
+    circle(&mut p, v(11.4, 4.34), 0.2);
+    p.rect(10.0, 3.3, 11.4, 3.96);
+    p.rect(10.48, 2.75, 10.94, 3.2);
+    p.rect(10.5, 2.68, 10.92, 2.74);
+    all.push(("desk", v(10.7, 3.63)));
+    all.push(("chair.office", v(10.71, 2.95)));
+    (p, all)
+}
+
+/// What is not right about the furniture of a style.
+fn wrong_furniture(name: &str, s: Style) -> Option<String> {
+    let (p, shown) = furnished(s);
+    let r = p.run();
+    // Furniture and fixtures; lamps, switches and trees are put there by rule.
+    let kinds = [
+        "bed",
+        "sofa",
+        "armchair",
+        "chair",
+        "table",
+        "set",
+        "desk",
+        "nightstand",
+        "wardrobe",
+        "bookcase",
+        "tv",
+        "plant",
+        "cooktop",
+        "range",
+        "toilet",
+    ]
+    .iter()
+    .chain(&["bidet", "basin", "vanity", "shower", "bathtub", "washer", "refrigerator", "car", "sideboard", "dresser", "stool"]);
+    let kinds: Vec<&&str> = kinds.collect();
+    let mut found: Vec<(String, Vec2)> = Vec::new();
+    for o in components(&r, "") {
+        let Shape3d::Component { id, params } = &o.model.shape else { continue };
+        if kinds.iter().any(|k| id.split('.').next() == Some(k)) {
+            // It stands on the middle of its back.
+            let depth = params.get("d").map(|d| d / p.p.k).or_else(|| bidcad_scene::components::find(id)?.default("d")).unwrap_or_default();
+            let (back, front) = stands(o);
+            found.push((id.clone(), (back / p.p.k + front * (depth / 2.0)).rotate(-s.turn.to_radians())));
+        }
+    }
+    let mut missing = Vec::new();
+    for (id, c) in shown {
+        match found.iter().position(|(i, q)| i.starts_with(id) && q.dist(c) < 0.3) {
+            Some(i) => drop(found.remove(i)),
+            None => missing.push(format!("{id} at {:.2},{:.2}", c.x, c.y)),
+        }
+    }
+    let more: Vec<String> = found.iter().map(|(i, c)| format!("{i} at {:.2},{:.2}", c.x, c.y)).collect();
+    let stairs = r.objects.iter().filter(|o| matches!(o.model.shape, Shape3d::Stair { .. })).count();
+    // The shelves, the plain wardrobe, the radiator and the box with a drum are told, not guessed.
+    let told: Vec<Option<&str>> = r.report.unsure.iter().filter(|x| x.what == "thing").map(|x| x.likely.as_deref()).collect();
+    let good = missing.is_empty() && more.is_empty() && stairs == 0 && told.len() == 4 && told.contains(&Some("washer"));
+    (!good).then(|| format!("{name}: missing {missing:?}\n    invented {more:?}\n    {stairs} stairs, told {told:?}"))
+}
+
+#[test]
+fn furniture_by_its_outlines() {
+    let mut bad = Vec::new();
+    for (name, s) in [
+        ("filled", PLAIN),
+        ("outline, one layer", Style { look: Look::Outline, one: true, ..PLAIN }),
+        ("turned 30, metres", Style { look: Look::Outline, one: true, turn: 30.0, unit: 6 }),
+        ("turned 90, inches", Style { look: Look::Pieces, one: true, turn: 90.0, unit: 1 }),
+    ] {
+        bad.extend(wrong_furniture(name, s));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Tiles, boards as closed strips, crosses and stacks of boxes: none of it is furniture.
+#[test]
+fn patterns_are_no_furniture() {
+    let mut p = house(Style { look: Look::Outline, one: true, ..PLAIN });
+    for i in 0..8 {
+        for j in 0..5 {
+            let (x, y) = (7.1 + 0.45 * f64::from(i), 0.7 + 0.45 * f64::from(j));
+            p.rect(x, y, x + 0.44, y + 0.44);
+        }
+    }
+    for i in 0..12 {
+        let y = 4.7 + 0.1 * f64::from(i);
+        p.rect(7.1, y, 9.5, y + 0.1);
+    }
+    for i in 1..30 {
+        let d = 0.01 * f64::from(i);
+        p.rect(4.4 + d, 5.0 + d, 6.0 - d, 6.0 - d);
+    }
+    let r = p.run();
+    for id in ["chair", "table", "desk", "sofa", "shower", "wardrobe", "refrigerator", "cabinet", "car"] {
+        let n = components(&r, id).len();
+        assert_eq!(n, 0, "{id}");
     }
 }
 

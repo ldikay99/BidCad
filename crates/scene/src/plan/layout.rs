@@ -98,6 +98,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
             thickness: sheet.length(m.t),
             handles: sheet.handles(&m.src),
             reason: m.why.into(),
+            likely: None,
         })
         .collect();
     let mut runs = walls::runs(found.bands, work);
@@ -168,9 +169,30 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     let walls = settled;
     let stack = Stack { walls: &walls, ..stack };
     furnish::mirrors(&mut things.items, &walls);
-    if o.furniture && things.items.is_empty() && !symbols::told(&sheet) {
-        report.assumptions.push("No layer says what is furniture, so lines that may be furniture stay lines.".into());
+    if things.by_outline > 0 && !symbols::told(&sheet) {
+        report.assumptions.push(format!(
+            "No layer says what is furniture, so {} known by the shape of the outline and by what stands beside it.",
+            many(things.by_outline, "piece was", "pieces were")
+        ));
     }
+    report.unsure.extend(things.unnamed.iter().map(|(y, likely)| {
+        let size = y.size();
+        let (half, wide, along) = if size.x >= size.y { (size.x / 2.0, size.y, Vec2::X) } else { (size.y / 2.0, size.x, Vec2::Y) };
+        let d = y.place.apply_vec(along).normalized() * half;
+        Unsure {
+            what: "thing".into(),
+            line: [sheet.out(y.center() - d), sheet.out(y.center() + d)],
+            thickness: sheet.length(wide),
+            handles: sheet.handles(&y.sources),
+            reason: if likely.is_some() {
+                "its size and place fit, but its drawing does not settle it"
+            } else {
+                "it has the size of a piece of furniture, but its drawing does not tell which"
+            }
+            .into(),
+            likely: likely.map(Into::into),
+        }
+    }));
 
     let mut made: Vec<Made> = Vec::new();
     let level_of = |p: Vec2| plan_of(p).and_then(|i| plans.get(i)).and_then(|p| p.level);

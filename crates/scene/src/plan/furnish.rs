@@ -11,7 +11,7 @@ use super::{
     flatten::{Mark, Sheet, Symbol},
     graph::Rooms,
     orient::{self, FRONTS, Facing, Scene},
-    poly,
+    pieces, poly,
     symbols::{self, Ring, Shape},
     walls::Wall,
     words,
@@ -93,6 +93,10 @@ pub(super) struct Furnished {
     pub items: Vec<Item>,
     pub lamps: Vec<LampMark>,
     pub left: Vec<Left>,
+    /// How many pieces were told by their outline, and the outlines that stay lines with what each
+    /// may be.
+    pub by_outline: usize,
+    pub unnamed: Vec<(Symbol, Option<&'static str>)>,
     /// Symbols for the other parts of the recognition: stairs, columns, north arrows, canopies.
     pub others: Vec<(&'static str, Symbol)>,
     pub kinds: Vec<Option<RoomKind>>,
@@ -117,15 +121,36 @@ struct Known {
     id: Option<&'static str>,
     sure: f64,
     room: Option<usize>,
+    /// Told by its outline and by what stands beside it.
+    given: Option<&'static str>,
 }
 
 /// Recognise the furniture of a plan.
 pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     let mut out = Furnished { kinds: set.kinds.clone(), ..Furnished::default() };
     let mut list: Vec<Known> = Vec::new();
-    let loose = symbols::loose(set.sheet, set.taken, set.inside, work);
+    let room = |p: Vec2| set.rooms.at(p).and_then(|r| set.kinds.get(r).copied().flatten());
+    let indoors = |p: Vec2| set.rooms.at(p).is_some();
+    let in_wall = |p: Vec2| {
+        set.walls.iter().any(|w| {
+            let s = w.c.param(p);
+            w.c.side(p).abs() < w.t / 2.0 + 0.02 && s > w.lo.min(w.axis[0]) - 0.02 && s < w.hi.max(w.axis[1]) + 0.02
+        })
+    };
+    let mut found = pieces::find(set.sheet, set.taken, set.inside, &room, &indoors, &in_wall, work);
+    let loose = if symbols::told(set.sheet) {
+        // The layers say what is furniture: what is left of it is looked at in groups.
+        found.rest.clear();
+        let mut taken = set.taken.clone();
+        taken.extend(found.list.iter().flat_map(|(y, _)| &y.sources));
+        symbols::loose(set.sheet, &taken, set.inside, work)
+    } else {
+        Vec::new()
+    };
     let named = set.sheet.symbols.iter().enumerate().filter(|(i, y)| !set.used.contains(i) && (set.inside)(y.center())).map(|(_, y)| y.clone());
-    for symbol in named.chain(loose) {
+    out.by_outline = found.list.len();
+    let found_pieces = found.list.into_iter().map(|(y, id)| (y, Some(id)));
+    for (symbol, given) in named.chain(loose).map(|y| (y, None)).chain(found_pieces) {
         if !work.take(20 + symbol.marks.len() as u64) {
             break;
         }
@@ -134,7 +159,7 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
             continue;
         }
         let room = set.rooms.at(symbol.center());
-        list.push(Known { symbol, shape, id: None, sure: 1.0, room });
+        list.push(Known { symbol, shape, id: None, sure: 1.0, room, given });
     }
     identify(set.sheet, set.rooms, &mut list, &out.kinds);
     if infer(&list, set.rooms, &mut out.kinds) {
@@ -176,6 +201,7 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
         }
         out.items.append(&mut made);
     }
+    out.unnamed = found.rest;
     rugs(set, &mut out.items);
     sinks(&mut out.items);
     settle(&mut out.items);
@@ -189,6 +215,11 @@ fn identify(s: &Sheet, rooms: &Rooms, list: &mut [Known], kinds: &[Option<RoomKi
         let role = s.role(y.tag);
         let room = k.room.and_then(|r| kinds.get(r).copied().flatten());
         let outdoors = k.room.is_none() && !rooms.indoors(y.center()) || room.is_some_and(RoomKind::outdoors);
+        if let Some(id) = k.given {
+            k.sure = 1.0;
+            k.id = Some(symbols::refine(id, &k.shape, room, outdoors));
+            continue;
+        }
         k.sure = 1.0;
         k.id = match words::block_kind(&y.name) {
             Some("@ignore") => None,
@@ -243,7 +274,10 @@ fn tables(list: &mut [Known]) {
         Some((r.pts.iter().map(|p| k.symbol.place.apply(*p)).collect(), r.long(), r.short()))
     };
     let seat = |k: &Known| {
-        k.id.is_none_or(|id| id.starts_with("chair") || id == "table.side") && (0.3..=0.72).contains(&k.shape.long()) && k.shape.short() > 0.3
+        k.given.is_none()
+            && k.id.is_none_or(|id| id.starts_with("chair") || id == "table.side")
+            && (0.3..=0.72).contains(&k.shape.long())
+            && k.shape.short() > 0.3
     };
     let mut seats: Vec<(usize, Vec2)> = list.iter().enumerate().filter(|(_, k)| seat(k)).map(|(i, k)| (i, k.symbol.center())).take(5_000).collect();
     let tops: Vec<usize> = list
@@ -251,6 +285,7 @@ fn tables(list: &mut [Known]) {
         .enumerate()
         .filter(|(_, k)| {
             matches!(k.id, None | Some("table.dining" | "table.round" | "desk"))
+                && k.given.is_none()
                 && k.shape.short() >= 0.45
                 && k.shape.long() >= 0.7
                 && k.shape.long() <= 6.5
