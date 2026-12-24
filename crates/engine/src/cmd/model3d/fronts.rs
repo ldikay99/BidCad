@@ -15,7 +15,7 @@ pub const FRONTS: &[&str] = &["windows", "ribbon", "curtain", "grid"];
 pub const GROUNDS: &[&str] = &["shops", "same", "blind"];
 pub const BANDS: &[&str] = &["tiers", "floors", "none"];
 /// What the command takes besides where it stands.
-pub const KEYS: [&str; 21] = [
+pub const KEYS: [&str; 22] = [
     "outline",
     "floors",
     "height",
@@ -35,6 +35,7 @@ pub const KEYS: [&str; 21] = [
     "plant",
     "lit",
     "seed",
+    "age",
     "simple",
     "blind",
 ];
@@ -105,6 +106,7 @@ pub fn build_building(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
         plant: flag(CMD, p, "plant", true)?,
         lit: num_opt(CMD, p, "lit")?.unwrap_or(0.0),
         seed: num_opt(CMD, p, "seed")?.unwrap_or(usual.seed),
+        age: num_opt(CMD, p, "age")?.unwrap_or(usual.age),
         simple: flag(CMD, p, "simple", false)?,
         blind: match p.get("blind").filter(|v| !v.is_null()) {
             Some(v) => points(v, "blind")?.into_iter().map(|v| v.p).collect(),
@@ -173,7 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Building", |s, p| make(s, p, CMD, build_building))
             .menu(&["3D", "Building", "Building"])
             .params(with_common!(
-                "at: [x, y] (inside a closed outline) | handles (closed outlines) | outline: [[x, y, bulge?]], holes?, floors? (5) | height? | tiers?: [{floors | height, inset?, outline?, front?}], floorHeight?, groundHeight?, front?: windows|ribbon|curtain|grid, ground?: shops|same|blind, awnings? (0 to 1), names? (of the shops, with | between them), bay?, windowWidth?, windowHeight?, sill?, bands?: tiers|floors|none, parapet?, plant?, lit? (0 to 1), seed?, simple?, blind? (points near fronts without windows)"
+                "at: [x, y] (inside a closed outline) | handles (closed outlines) | outline: [[x, y, bulge?]], holes?, floors? (5) | height? | tiers?: [{floors | height, inset?, outline?, front?}], floorHeight?, groundHeight?, front?: windows|ribbon|curtain|grid, ground?: shops|same|blind, awnings? (0 to 1), names? (of the shops, with | between them), bay?, windowWidth?, windowHeight?, sill?, bands?: tiers|floors|none, parapet?, plant?, lit? (0 to 1), seed?, age? (0 to 1), simple?, blind? (points near fronts without windows)"
             ))
             .interactive(|_| guide::run(&BUILDING)),
     ]

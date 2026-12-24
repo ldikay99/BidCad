@@ -556,6 +556,9 @@ pub struct Building3d {
     /// Share of the windows with light, 0 to 1, and which ones.
     pub lit: f64,
     pub seed: f64,
+    /// How old and lived in, 0 to 1: air conditioners in its windows and, from the middle on, fire escapes
+    /// before houses of a few storeys.
+    pub age: f64,
     /// For buildings far away: flat windows, no bars and no awnings.
     pub simple: bool,
     /// A point near every front without windows.
@@ -583,6 +586,7 @@ impl Default for Building3d {
             plant: true,
             lit: 0.0,
             seed: 1.0,
+            age: 0.0,
             simple: false,
             blind: Vec::new(),
         }

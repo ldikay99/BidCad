@@ -106,6 +106,7 @@ export const MESSAGE_KEYS = [
   "After",
   "After OK, click in the drawing where it goes.",
   "Again",
+  "Age, 0 to 1",
   "Aim Camera or Light",
   "Alias",
   "Alias file",

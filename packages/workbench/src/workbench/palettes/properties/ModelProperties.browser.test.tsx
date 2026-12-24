@@ -220,6 +220,7 @@ describe("3D object properties", () => {
         lit: 0.3,
         awnings: 0.35,
         seed: 1,
+        age: 0,
         simple: false,
       },
     };
@@ -243,6 +244,8 @@ describe("3D object properties", () => {
     await sent({ lit: 0 });
     await type("Share of shops with an awning", "0.5");
     await sent({ awnings: 0.5 });
+    await type("Age, 0 to 1", "0.8");
+    await sent({ age: 0.8 });
     await type("Window spacing (m), 0 for the usual one", "2.5");
     await sent({ bay: 2500 });
     await userEvent.click(within(panel).getByRole("combobox", { name: "Fronts" }));

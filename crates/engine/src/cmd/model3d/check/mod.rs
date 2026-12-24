@@ -431,9 +431,11 @@ fn shape_at(s: &Shape3d, depth: usize, parts: &mut usize) -> Check {
             ] {
                 size0(at, what, v)?;
             }
-            for (at, what, v) in [("lit", "lit windows", b.lit), ("awnings", "shops with an awning", b.awnings)] {
+            for (at, what, v) in
+                [("lit", "share of lit windows", b.lit), ("awnings", "share of shops with an awning", b.awnings), ("age", "age of a building", b.age)]
+            {
                 if !(0.0..=1.0).contains(&v) {
-                    return fail(at, format!("The share of {what} goes from 0 to 1."));
+                    return fail(at, format!("The {what} goes from 0 to 1."));
                 }
             }
             if b.names.chars().take(MAX_TEXT3D * 4 + 1).count() > MAX_TEXT3D * 4 {

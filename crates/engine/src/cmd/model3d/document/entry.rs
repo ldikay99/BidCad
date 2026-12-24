@@ -419,6 +419,9 @@ pub fn entry_of(d: &Drawing, h: Handle, id: &str, m: &Model3d, st: &Storeys) -> 
                 put("names", json!(b.names));
             }
             put("seed", json!(b.seed));
+            if b.age > 0.0 {
+                put("age", json!(b.age));
+            }
             if b.simple {
                 put("simple", json!(true));
             }

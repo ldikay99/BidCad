@@ -15,6 +15,8 @@ use super::hash::Fast;
 use super::shape::{Eval, outline};
 use super::{Res, letters, path};
 
+mod life;
+
 /// Fronts end where the outline turns by more than this (cosine of 25 degrees).
 const CORNER: f64 = 0.906;
 /// Most windows of one building.
@@ -40,7 +42,9 @@ const PLANT: u16 = 15;
 const TANKS: u16 = 16;
 const LIT_SHOPS: u16 = 17;
 const LETTERS: u16 = 18;
-const PARTS: [(&str, Finish); 19] = [
+const COOLERS: u16 = 19;
+const ESCAPES: u16 = 20;
+const PARTS: [(&str, Finish); 21] = [
     ("wall", Finish::Object),
     ("glass", Finish::Named("window.dark")),
     ("lit", Finish::Named("window.lit")),
@@ -60,6 +64,8 @@ const PARTS: [(&str, Finish); 19] = [
     ("tanks", Finish::Named("wood.cedar")),
     ("lit.shops", Finish::Named("shop.lit")),
     ("letters", Finish::Named("sign.white")),
+    ("coolers", Finish::Named("metal.white")),
+    ("escapes", Finish::Named("metal.black")),
 ];
 /// What the shops are called: words that say what they sell and are nobody's name.
 const NAMES: [&str; 20] = [
@@ -813,6 +819,10 @@ fn tier(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
                 _ => {}
             }
         }
+    }
+    if t.front == Front3d::Windows && !b.simple {
+        let rows: Vec<(f64, f64, f64)> = floors.iter().zip(&storeys).map(|(z, (_, from, to))| (*z, *from, *to)).collect();
+        life::add(make, b, t, zone.rooms.used, &layout, &sides, &rows);
     }
     if t.front == Front3d::Curtain && !b.simple {
         // Bars at every floor and over the band that hides it.

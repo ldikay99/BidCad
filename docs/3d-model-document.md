@@ -292,12 +292,16 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
 - The glass is `window.dark`. `"parts": {"glass": "window.dark.bronze"}` tints it (`.grey`, `.bronze`,
   `.blue`, `.green`, or `window.mirror`); a glass of your own keeps the rooms with
   `{"name": "blue glass", "like": "window.dark", "ior": 2.4}`.
+- `age`, 0 (when left out) to 1, is how old and lived in a building with separate windows is: the higher, the
+  more air conditioners stand in the windows of its flats, and from 0.5 on houses of up to 9 storeys have fire
+  escapes. Under the windows are sills, unless `bands` is `none`.
 - `blind` has a point near every front without windows, such as one against a neighbour.
 - `simple` draws it with a fraction of the triangles, for what is far away.
 
 Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
 `lit.cool`, `lit.dim`, `frames`, `shops`, `fascia`, `signs`, `signs.2`, `letters` (the white ones),
-`awnings`, `awnings.2`, `bands`, `parapet`, `roof`, `plant`, `tanks` and `lit.shops` (shops with light); `material` is that of the walls, the bands and the parapet. A
+`awnings`, `awnings.2`, `bands`, `parapet`, `roof`, `plant`, `tanks`, `coolers`,
+`escapes` and `lit.shops` (shops with light); `material` is that of the walls, the bands and the parapet. A
 building has at most 400 storeys and 60,000 windows. For a building one goes into, use `walls` and
 `rooms`. In the program it is made with `building` (3D > Building > Building) from any closed outline of
 the plan.

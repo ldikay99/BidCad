@@ -343,6 +343,7 @@ function BuildingFields({
       {field("parapet", t("Parapet (m)"), true, false)}
       {field("lit", t("Share of lit windows"), false, false)}
       {field("seed", t("Variant"), false, false)}
+      {words.front === "windows" ? field("age", t("Age, 0 to 1"), false, false) : null}
       <SelectField
         label={t("Detail")}
         value={object.flags.simple === true ? "simple" : "full"}

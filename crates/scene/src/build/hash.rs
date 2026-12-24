@@ -193,6 +193,7 @@ impl Hash {
                         b.lit,
                         b.seed,
                         b.awnings,
+                        b.age,
                         f64::from(form),
                     ],
                 );

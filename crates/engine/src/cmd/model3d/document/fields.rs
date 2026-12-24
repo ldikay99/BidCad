@@ -409,6 +409,11 @@ pub static BUILDINGS: Kind = Kind {
         f("plant", F::Flag, "Machines on the roof; true when left out"),
         f("lit", F::Num, "Share of its windows with light, 0 to 1"),
         f("seed", F::Num, "Another number lights other windows, gives the shops other colours and moves the machines"),
+        f(
+            "age",
+            F::Num,
+            "How old and lived in, 0 to 1: with separate windows air conditioners in some of them, and from 0.5 on fire escapes before houses of up to 9 storeys; 0 when left out",
+        ),
         f("simple", F::Flag, "Less detail, for buildings far away: flat windows, no bars and no awnings"),
         f("blind", F::Vertices, "A point near every front without windows, such as one against a neighbour: [[10, 5]]"),
     ],

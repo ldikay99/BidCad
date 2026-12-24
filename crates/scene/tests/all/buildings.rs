@@ -228,6 +228,31 @@ fn shops_have_their_names_over_them() {
 }
 
 #[test]
+fn old_houses_have_sills_coolers_and_fire_escapes() {
+    let b = |age: f64, floors: u32| Building3d { ground: Ground3d::Shops, bands: Bands3d::Tiers, bay: 0.0, age, seed: 3.0, ..bare(&BLOCK, floors) };
+    let volume = |b: &Building3d, part: u16| {
+        let one = mesh(b).unwrap().only_part(part);
+        assert!(one.is_empty() || one.check().is_closed(), "part {part}");
+        one.volume()
+    };
+    assert_eq!((volume(&b(0.0, 6), 19), volume(&b(0.0, 6), 20)), (0.0, 0.0), "a new house has neither");
+    assert!(volume(&b(0.4, 6), 19) + volume(&Building3d { seed: 4.0, ..b(0.4, 6) }, 19) > 0.0);
+    assert_eq!(volume(&b(0.4, 6), 20), 0.0);
+    let old = b(1.0, 6);
+    assert!(volume(&old, 20) > 0.0);
+    // They hang free: over the heads, and at most a metre before the wall.
+    let (lo, hi) = mesh(&old).unwrap().only_part(20).bounds().unwrap();
+    assert!(lo.z > 2.3 && hi.z < 4.5 + 5.0 * 3.4 && lo.x > -1.0 && hi.x < 25.0 && lo.y > -1.0 && hi.y < 16.0, "{lo:?} {hi:?}");
+    // Towers and buildings far away have none.
+    assert_eq!(volume(&b(1.0, 14), 20), 0.0);
+    assert_eq!(volume(&Building3d { simple: true, ..old.clone() }, 20), 0.0);
+    for age in [f64::NAN, f64::INFINITY, -3.0, 9.0] {
+        assert!(mesh(&b(age, 4)).is_ok());
+    }
+    assert!(mesh(&old).unwrap().tris.len() < 40_000);
+}
+
+#[test]
 fn far_away_a_building_is_light() {
     let full = Building3d { ground: Ground3d::Shops, bands: Bands3d::Tiers, parapet: 1.0, plant: true, lit: 0.3, bay: 0.0, ..bare(&BLOCK, 12) };
     let all = |b: &Building3d| mesh(b).unwrap().tris.len();
