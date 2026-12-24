@@ -20,7 +20,7 @@ export interface Pace {
   startMs: number;
 }
 
-const middle = (values: readonly number[]): number => {
+export const middleOf = (values: readonly number[]): number => {
   const v = [...values].sort((a, b) => a - b);
   const k = v.length >> 1;
   return v.length % 2 === 1 ? (v[k] ?? 0) : ((v[k - 1] ?? 0) + (v[k] ?? 0)) / 2;
@@ -34,7 +34,7 @@ function runsOf(begun: readonly number[]): number[] {
     const later: number[] = [];
     for (let i = first + WARM; i < Math.min(images, first + RUN); i++)
       later.push((begun[i + 1] ?? 0) - (begun[i] ?? 0));
-    out.push(middle(later));
+    out.push(middleOf(later));
   }
   return out;
 }

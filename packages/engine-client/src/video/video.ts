@@ -24,7 +24,7 @@ import {
   type VideoRequest,
   type VideoSpent,
 } from "./messages.ts";
-import { isEnough, type Pace, paceOf, RUN } from "./pace.ts";
+import { isEnough, middleOf, type Pace, paceOf, RUN } from "./pace.ts";
 import { CUT, lightAt, shutterAt } from "./shutter.ts";
 
 export type VideoPicture = "view" | "realistic";
@@ -159,17 +159,23 @@ function isOther(was: ReturnType<typeof lightAt>, now: ReturnType<typeof lightAt
 }
 
 /**
- * Which images of a realistic video have none before them to help: the first one of a take, and one whose scene is
- * opened anew. The card makes them several times (`timesOf`).
+ * What comes before each image of a realistic video: `cut` for the first one of a take, `opened` where the scene is
+ * opened anew.
  */
-export function firstOnes(poses: Float64Array, frames: number): boolean[] {
+function breaksOf(poses: Float64Array, frames: number): ("" | "cut" | "opened")[] {
   let was = lightAt(poses, 0);
   return Array.from({ length: frames }, (_, i) => {
     const now = lightAt(poses, i);
     const other = isOther(was, now);
     if (other) was = now;
-    return i === 0 || now.cut || other;
+    if (other && i > 0) return "opened";
+    return i === 0 || now.cut ? "cut" : "";
   });
+}
+
+/** Which images have none before them to help: the card makes them several times (`timesOf`). */
+export function firstOnes(poses: Float64Array, frames: number): boolean[] {
+  return breaksOf(poses, frames).map((b) => b !== "");
 }
 
 /**
@@ -256,7 +262,11 @@ export class Tracer {
   #light = lightAt(new Float64Array(FILM_NUMBERS), 0);
   device = "";
 
-  constructor(engine: RenderSource, o: VideoOptions, p: Prepared) {
+  /** Only the time of its images counts. */
+  readonly #timed: boolean;
+
+  constructor(engine: RenderSource, o: VideoOptions, p: Prepared, timed = false) {
+    this.#timed = timed;
     this.#engine = engine;
     this.#o = o;
     this.#p = p;
@@ -348,6 +358,7 @@ export class Tracer {
         ...size,
         samples: this.#samples,
         swift: this.#samples < SWIFT,
+        ...(this.#timed ? { once: true } : {}),
         seed: i + 1,
         time: i / fps,
         grade: this.#grade,
@@ -442,8 +453,43 @@ export function fewOf(poses: Float64Array, frames: number): Float64Array<ArrayBu
   return out;
 }
 
+/** Images of a realistic video that are timed at most; no more once they took so long together, ms. */
+const TIMED = 3;
+const LONG = 2500;
+
 /**
- * Make a few images of a video to know how long all of them take: of a realistic one a single one, of a quick
+ * What the images of a realistic video take on the card. `make` makes image `i` once, with or without others that
+ * help, and tells its time: it is much the same all over a tour. `kept`: the card keeps its scene for the video.
+ */
+async function cardCost(
+  poses: Float64Array,
+  breaks: readonly string[],
+  times: number,
+  kept: boolean,
+  make: (i: number) => Promise<number>,
+): Promise<{ frameMs: number; startMs: number }> {
+  const opened = breaks.indexOf("opened");
+  // Gets the card ready. In a tour that moves doors or the sun it opens the scene for the second time: the first
+  // time also took what is loaded and built only once.
+  const first = await make(Math.max(0, opened));
+  // While a door moves every image does so, but not the one before; the sun is now where it is.
+  const after = opened > 0 && lightAt(poses, opened).opens ? opened - 1 : opened;
+  const all: number[] = [];
+  for (let k = 0, spent = 0; k < TIMED && spent < LONG; k++) {
+    const ms = await make(opened < 0 ? Math.floor(((k + 0.5) * breaks.length) / TIMED) : after);
+    all.push(ms);
+    spent += ms;
+  }
+  const frameMs = middleOf(all);
+  const sceneMs = opened < 0 ? 0 : Math.max(0, first - frameMs);
+  const alone = breaks.filter((b) => b !== "").length;
+  // The scene that is kept is now not that of the first image.
+  const anew = breaks.filter((b) => b === "opened").length + (kept ? 1 : 0);
+  return { frameMs, startMs: frameMs * (times - 1) * alone + sceneMs * anew };
+}
+
+/**
+ * Make a few images of a video to know how long all of them take: of a realistic one two to four, of a quick
  * one until the images that need not wait for the card take the same at two places.
  */
 export async function measureVideo(engine: RenderSource, o: VideoOptions): Promise<VideoCost> {
@@ -458,30 +504,35 @@ export async function measureVideo(engine: RenderSource, o: VideoOptions): Promi
     return { frames, seconds, frameMs, startMs, totalMs: startMs + frameMs * frames, device: r.device };
   }
   const p = await prepare(engine, o);
-  const tracer = new Tracer(engine, o, p);
+  const tracer = new Tracer(engine, o, p, true);
   const stop = () => tracer.close();
   o.signal?.addEventListener("abort", stop, { once: true });
+  const make = async (i: number) => {
+    if (o.signal?.aborted) throw new VideoError("cancelled", "The video was cancelled.");
+    const begun = performance.now();
+    (await tracer.image(i)).close();
+    return performance.now() - begun;
+  };
   try {
+    const asked = performance.now();
     await tracer.open();
+    // The scene stays on the card for the video when it is kept.
+    const openMs = o.keep ? 0 : performance.now() - asked;
     const { frames, seconds } = p.file;
-    const { times } = tracer;
-    // An image that has one before it to help tells the time; where none has, each takes what the timed one takes.
-    const first = times > 1 ? firstOnes(new Float64Array(p.poses), frames) : [];
-    const middle = Math.floor(frames / 2);
-    const later = first.indexOf(false, middle);
-    const helped = later < 0 ? first.lastIndexOf(false) : later;
-    const extra = helped < 0 ? 0 : (times - 1) * first.filter(Boolean).length;
-    const timed = helped < 0 ? Math.min(frames - 1, middle + 1) : helped;
-    // On the card the one before it warms it up, too.
-    const tries = tracer.device === "" || timed === 0 ? [timed] : [timed - 1, timed];
-    let frameMs = 0;
-    for (const i of tries) {
-      if (o.signal?.aborted) throw new VideoError("cancelled", "The video was cancelled.");
-      const begun = performance.now();
-      (await tracer.image(i)).close();
-      frameMs = performance.now() - begun;
-    }
-    const startMs = frameMs * extra;
+    const poses = new Float64Array(p.poses);
+    const breaks = breaksOf(poses, frames);
+    // The card may give up on the way: then the image that the processor made instead tells the time.
+    let other: number | null = null;
+    const makeOnCard = async (i: number) => {
+      if (other !== null) return other;
+      const ms = await make(i);
+      if (tracer.device === "") other = ms;
+      return ms;
+    };
+    const card =
+      tracer.device !== "" ? await cardCost(poses, breaks, tracer.times, !!o.keep, makeOnCard) : null;
+    const frameMs = other ?? card?.frameMs ?? (await make(Math.floor(frames / 2)));
+    const startMs = openMs + (other === null ? (card?.startMs ?? 0) : 0);
     return { frames, seconds, frameMs, startMs, totalMs: startMs + frameMs * frames, device: tracer.device };
   } catch (e) {
     throw o.signal?.aborted ? new VideoError("cancelled", "The video was cancelled.") : asError(e);

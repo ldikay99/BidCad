@@ -46,6 +46,8 @@ export interface PictureSpec {
    * blur by distance.
    */
   swift?: boolean;
+  /** Made once also without a frame before it to help: only its time counts, not its picture. */
+  once?: boolean;
   /** The moment shown, seconds: moving materials follow it. That of the scene when left out. */
   time?: number;
 }
@@ -374,7 +376,7 @@ export class Studio {
       this.#before = null;
       if (p.swift && denoise) {
         // The first one of a take is made a few times, each time with other rays: the last of them has their help.
-        const times = last ? 1 : timesOf(samples);
+        const times = last || p.once ? 1 : timesOf(samples);
         let made: GPUTexture | null = null;
         let before = last;
         for (let k = times - 1; k >= 0; k--) {
