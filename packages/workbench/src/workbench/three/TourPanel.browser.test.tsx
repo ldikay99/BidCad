@@ -30,7 +30,11 @@ const videos = vi.hoisted(
     }[],
 );
 /** What was measured, and what the test answers. */
-const cost = vi.hoisted(() => ({ asked: [] as VideoOptions[], answer: null as VideoCost | null }));
+const cost = vi.hoisted(() => ({
+  asked: [] as VideoOptions[],
+  answer: null as VideoCost | null,
+  error: null as Error | null,
+}));
 
 vi.mock("@bidcad/engine-client", async (original) => ({
   ...(await original<typeof import("@bidcad/engine-client")>()),
@@ -41,7 +45,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
   }),
   measureVideo: async (_engine: unknown, options: VideoOptions) => {
     cost.asked.push(options);
-    if (cost.answer === null) throw new Error("not now");
+    if (cost.answer === null) throw cost.error ?? new Error("not now");
     return cost.answer;
   },
   renderVideo: (_engine: unknown, options: VideoOptions): VideoJob => {
@@ -154,6 +158,7 @@ beforeEach(async () => {
   videos.length = 0;
   cost.asked.length = 0;
   cost.answer = null;
+  cost.error = null;
   resetStorage();
   localStorage.removeItem("bidcad:tour-video");
   await page.viewport(1440, 900);
@@ -449,6 +454,28 @@ describe("videos of a tour", () => {
     await userEvent.click(await screen.findByRole("option", { name: /^Fast/ }));
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(cost.asked).toHaveLength(2);
+  });
+
+  it("says why no time can be told, and makes the video all the same", async () => {
+    const { VideoError } = await import("@bidcad/engine-client");
+    cost.error = new VideoError("gpu", "device lost 42");
+    await open();
+    vi.stubGlobal("showSaveFilePicker", undefined);
+    await userEvent.click(await button("Make a video"));
+    const why = await screen.findByTestId("video-no-time", {}, { timeout: 5000 });
+    expect(why.textContent).toMatch(/graphics card could not make the first images. You can still export/);
+    // The panel has plain words, the history what really happened.
+    expect(why.textContent).not.toContain("device lost");
+    const history = screen.getByRole("log", { name: "Command history", hidden: true });
+    expect(history.textContent).toContain("device lost 42");
+    expect(screen.getByTestId("video-summary").textContent).not.toContain("to make");
+    // Images that take no time tell none either: another step is tried again.
+    cost.answer = { frames: 300, seconds: 10, frameMs: 0, startMs: 0, totalMs: 0, device: "Card" };
+    await userEvent.click(await screen.findByRole("combobox", { name: "Quality" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Draft" }));
+    await screen.findByText(/making a few images first did not work/, {}, { timeout: 5000 });
+    await userEvent.click(await button("Export the video"));
+    await waitFor(() => expect(videos).toHaveLength(1));
   });
 
   it("says how long a realistic one takes before it begins", async () => {

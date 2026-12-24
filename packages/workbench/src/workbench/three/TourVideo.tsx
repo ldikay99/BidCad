@@ -1,6 +1,7 @@
 import {
   stepOptions,
   VIDEO_STEPS,
+  VideoError,
   type VideoOptions,
   type VideoQuality,
   type VideoStep,
@@ -9,9 +10,10 @@ import { Button, Field, IconButton, Select } from "@bidcad/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { useEngineSession } from "../../engine/index.ts";
+import { pushHistory, useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { readCanvasTheme } from "../../state/canvasTheme.ts";
+import { errorText } from "../dialogs/common/errors.ts";
 import { fileSizeText } from "./fileTypes.ts";
 import { canTurn, pixels, type Resolution, resolutionsFor, resolutionValue } from "./renderFormats.ts";
 import { MAKE_WITH, type MakeWith, renderPrefsOf } from "./renderPrefs.ts";
@@ -40,12 +42,14 @@ const USUAL = "usual";
 /** The person may go through the qualities: only the one they stay with is tried, ms. */
 const SETTLED = 600;
 
-/** Make a few images of the chosen step, once, to know how long a video takes here; true while it does. */
-function useMeasured(tour: Tour, step: VideoStep, ready: boolean, options: () => VideoOptions): boolean {
+/** Make a few images of the chosen step, once, to know how long a video takes here: busy while it does, and why it could not. */
+function useMeasured(tour: Tour, step: VideoStep, ready: boolean, options: () => VideoOptions) {
   const session = useEngineSession();
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
-  const latest = useRef(options);
-  latest.current = options;
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
+  const latest = useRef({ options, t });
+  latest.current = { options, t };
   // A realistic image may take minutes: it is made when the person asks for the video.
   const wanted = ready && tour.seconds > 0 && step !== "realistic";
   useEffect(() => {
@@ -55,9 +59,15 @@ function useMeasured(tour: Tour, step: VideoStep, ready: boolean, options: () =>
     const wait = setTimeout(() => {
       setBusy(true);
       videos
-        .estimate(latest.current(), step, abort.signal)
-        // Without a time the choices are as good.
-        .catch(() => undefined)
+        .estimate(latest.current.options(), step, abort.signal)
+        // Without a time the choices are as good, but the person knows why there is none.
+        .catch((error: unknown) => {
+          if (abort.signal.aborted) return;
+          setFailure({ error });
+          const { t } = latest.current;
+          const text = t("The time of the video could not be told: {error}", { error: errorText(error) });
+          pushHistory(session.store, [{ text, kind: "error" }]);
+        })
         .finally(() => {
           if (!abort.signal.aborted) setBusy(false);
         });
@@ -66,9 +76,10 @@ function useMeasured(tour: Tour, step: VideoStep, ready: boolean, options: () =>
       clearTimeout(wait);
       abort.abort();
       setBusy(false);
+      setFailure(null);
     };
   }, [session, wanted, tour.handle, step]);
-  return busy;
+  return { busy, failure };
 }
 
 /** The videos made so far, the newest first, and under them the choices of one of `tour`. */
@@ -179,8 +190,22 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     device: s.device,
     ...(root.current ? { theme: readCanvasTheme(root.current) } : {}),
   });
-  const measuring = useMeasured(tour, s.step, format?.container != null && !working, options);
+  const measured = useMeasured(tour, s.step, format?.container != null && !working, options);
   const time = timeOf(s, s.step, frames, workOf(size));
+  const whyNoTime = (error: unknown) => {
+    const code = error instanceof VideoError ? error.code : null;
+    if (code === "gpu")
+      return t(
+        "How long it takes is not known: the graphics card could not make the first images. You can still export the video.",
+      );
+    if (code === "unsupported" || code === "encoder")
+      return t(
+        "How long it takes is not known: this browser could not write the first images. You can still export the video.",
+      );
+    return t(
+      "How long it takes is not known: making a few images first did not work. You can still export the video.",
+    );
+  };
   const start = async () => {
     if (format?.container == null) return;
     // A realistic one asks for the file once the person knows how long it takes.
@@ -310,8 +335,13 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
             })}`
           : null}
         {time === null ? null : `. ${t("About {time} to make", { time: longTime(time, locale) })}`}
-        {measuring ? `. ${t("Making a few images to know how long it takes…")}` : null}
+        {measured.busy ? `. ${t("Making a few images to know how long it takes…")}` : null}
       </p>
+      {time === null && measured.failure ? (
+        <p role="status" className="text-xs text-text-dim" data-testid="video-no-time">
+          {whyNoTime(measured.failure.error)}
+        </p>
+      ) : null}
       {!fits || format?.container === null ? (
         <p role="alert" className="text-xs text-danger">
           {t("This browser cannot make a video of this size. Choose a smaller one.")}

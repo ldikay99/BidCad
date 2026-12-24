@@ -192,7 +192,9 @@ function createTourVideos(session: EngineSession, makers: VideoMakers): TourVide
       const engine = session.engine;
       if (engine === null) return;
       const cost = await makers.measure(engine, { ...options, signal });
-      if (!signal.aborted) learn(step, cost.frameMs, cost.startMs, options);
+      if (signal.aborted) return;
+      if (!(cost.frameMs > 0)) throw new Error("The images that were made told no time.");
+      learn(step, cost.frameMs, cost.startMs, options);
     },
     start,
     pause: (id) => jobs.get(id)?.pause(),
