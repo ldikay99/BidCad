@@ -118,7 +118,10 @@ In words: the role is one of owner, administrator or member, and it stands on th
 
 When a membership ends, the database itself withdraws the invitation to that person and those that the person wrote. An invitation written before a goodbye never counts after it.
 
-**Not kept by the database:** that a seat goes to a different person only once in 30 days. The columns for it are there (`last_given_to`, `last_given_at`), the rule is the program's (designed). Also, whoever may move a seat to another person can change these columns and `ends_at` in the same step, because the guard compares only who has it, its workspace and its order.
+**Not kept by the database yet, designed for P15.10:**
+
+- That a seat goes to a **different** person only once in 30 days. The columns are there (`last_given_to`, `last_given_at`). A guard is to keep the rule like the other rules of seats, with the exceptions of [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-companies): the same person again, the owner for themselves, an invitation nobody accepted. It then writes these columns itself. Today whoever may move a seat can change them, and `ends_at`, in the same step.
+- That a member or administrator may end **their own** membership. Today the guard refuses a member.
 
 ### 2.3 Paying
 
@@ -145,7 +148,7 @@ erDiagram
 
 In words:
 
-- The **order** is written before anybody pays. Which state may follow which is listed in [the README of the migrations](../../crates/server-core/migrations/README.md#guards). `failed` can still be paid. `given_back` means all of the money; if only a part went back, the state stays and the amount is noted. What was given back never gets smaller, and the number of a payment, once written, stays.
+- The **order** is written before anybody pays. Which state may follow which is listed in [the README of the migrations](../../crates/server-core/migrations/README.md#guards) and drawn in [states 5](states.md#5-order). `failed` can still be paid. `given_back` means all of the money; if only a part went back, the state stays and the amount is noted. What was given back never gets smaller, and the number of a payment, once written, stays.
 - Sums are whole cents. Tax and total are both known or both not, and total is net plus tax. The address for the bill is complete or absent.
 - **Prices are not a table.** They are in `prices.json`, and a subscription keeps the number of the price it was bought with.
 - When the state no longer allows editing (`read_only`, `disputed`, `blocked`), the database closes the pens of the workspace in the same step. `payment_failed` still allows it. That the 7 days end, and the state then becomes `read_only`, is a job (designed).
@@ -183,15 +186,15 @@ The diagram leaves some lines out: a block of older records and a used file each
 | `uploads` | A file on its way | random number | Open, finished or refused. A session that has ended finishes at most one |
 | `drawing_rights` | One thing that is allowed: state of payment, holder or owner, with or without seat | all four | A copy of `permissions.json`. Only a migration changes it |
 
-What `drawing_rights` says today:
+What `drawing_rights` says, once the change below is in:
 
 | State of the subscription | Holder with a seat | Owner of the workspace with a seat | Owner without a seat |
 |---|---|---|---|
-| `active`, `payment_failed` | look, download, edit, use | look, download, edit, use | look |
-| `read_only`, `disputed`, `blocked` | look, download | look, download | look, download |
+| `active`, `payment_failed` | look, edit, use | look, edit, use | look |
+| `read_only`, `disputed`, `blocked` | look | look | look |
 | `pending` | nothing | nothing | nothing |
 
-A holder without a seat gets nothing.
+A holder without a seat gets nothing. **Today the table still has a fourth word**, `download`, in every line but the one of the owner without a seat while it is paid. It was decided on 2026-12-25 that whoever looks may download ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)); a migration of P15.2b takes the word out.
 
 In words:
 
@@ -252,7 +255,7 @@ erDiagram
 
 In words:
 
-- **The log** is read by the owner of the workspace, all of it, and by an administrator, the lines about people only. Nobody else reads it. No role of the server can write a line of our own help today (the tool for it is designed, P15.20b).
+- **The log** is read by the owner of the workspace, all of it, and by an administrator, the lines about people only. Nobody else reads it yet. Designed (P15.20b): everybody also reads the lines about themselves, and each time we opened a drawing they hold. No role of the server can write a line of our own help today (the tool for it is designed, P15.20b).
 - **Keys:** key, effect and answer go into the database in one transaction, so there is never a half-done one ([processes, 18](processes.md#18-the-same-thing-arrives-twice)).
 - **There is no table of jobs.** A job looks in the tables for what is due.
 
@@ -268,7 +271,7 @@ The server program checks who may do what. That is the first wall. The database 
 | `bidcad_auth` | The server program | Accounts, sessions, companies, payments, AI connections. No content of any drawing |
 | `bidcad_owner` | Whoever runs the migrations. Never the running server | Owns the tables |
 | `bidcad_rules` | Nobody | Owns the functions of the database and ignores row security inside them |
-| `bidcad_backup` | Only for the copy before a change of the structure | Reads everything, changes nothing |
+| `bidcad_backup` | Only for the copies on the machine: each day, and before a change of the structure | Reads everything, changes nothing |
 
 The administrator of the database runs [`setup/roles.sql`](../../crates/server-core/setup/roles.sql) and [`setup/database.sql`](../../crates/server-core/setup/database.sql) once. The two roles of the server own nothing, are members of no other role and cannot ignore row security. A new function may be called by neither of them until a line says so. The server is to check the two roles at every start and refuse to run (in progress).
 
@@ -320,6 +323,19 @@ The database reads role, seat, state of payment and, for drawings, the live sess
 
 The hidden columns are the number of the session in records and versions, and the hashes of pen and ticket. Of uploads a session sees only its own.
 
+**The functions of the database** that the two roles may call. They run with the rights of `bidcad_rules`, look at who asks by themselves, and are the only way to do what they do:
+
+| Function | Who calls it | What it does |
+|---|---|---|
+| `may(action, relation)` | Both, and the walls | Says whether this person may, from membership, seat and payment |
+| `my_role()` | `bidcad_app`, for the wall of the log | The role of the person who asks in this workspace, or nothing |
+| `here()`, `owned()` | `bidcad_auth`, and its walls | The workspace, if the person who asks belongs to it, or owns it |
+| `bin_drawing(drawing, away)` | `bidcad_app` | Into the bin and back. Closes the pen first |
+| `end_session(session, reason)` | `bidcad_auth` | The one way a session ends |
+| `lock_people(accounts)`, `lock_order(order)` | `bidcad_auth` | [Section 4](#4-the-order-of-locks) |
+| `migrations_that_ran()` | `bidcad_auth` | What ran, for the comparison at the start |
+| `take_pen`, `append`, `begin_upload`, `finish_upload`; `leave`, `hand_over`; `delete_what_is_due` | – | Designed: P15.5b, P15.10, P15.20b |
+
 ### 3.4 "Nobody asks"
 
 Some work has no person: a job, a message of the payment provider, somebody who is just signing up. Such a transaction says so aloud (`bidcad.nobody` = `on`, and no account). Only then the workspace it names counts as it is, for the tables of companies and payments. With an account set, the word has no effect.
@@ -370,7 +386,7 @@ Payment comes early because a failed payment closes pens, and taking a pen is to
 
 **Rules that follow:**
 
-- **`lock_people(everybody concerned)`** is called first by whoever changes memberships, roles, seats or invitations, or passes on a drawing. It locks accounts, sessions and memberships of these people and of the person who asks, each in a fixed order, and says who belongs, with which role. It is called once, before any `end_session()`. A change without it, a call that comes too late, or a second call that brings somebody new is refused. Ending a session alone, joining and founding need no call.
+- **`lock_people(everybody concerned)`** is called first by whoever changes memberships, roles or seats, writes or withdraws an invitation, or passes on a drawing. It locks accounts, sessions and memberships of these people and of the person who asks, each in a fixed order, and says who belongs, with which role. It is called once, before any `end_session()`. A change without it, a call that comes too late, or a second call that brings somebody new is refused. Ending a session alone, joining and founding need no call.
 - **`lock_order(order)`** is called before `lock_people` by whoever puts seats in. It locks the order and then the subscription, and says how the order stands. So everything about the payment of one workspace goes one after the other.
 - **`end_session(session, reason)`** is the one way in which a session ends. It ends the session, stops the AI, closes the pen and limits the uploads, in that order. It leaves 5 seconds for the last records and 10 minutes to finish uploads, and for a reason of safety (`recovered`, `not_me`, `two_copies`, `by_us`) nothing.
 - Whoever changes the holder of a drawing, or puts it in the bin, closes the pen before touching the drawing.
@@ -407,45 +423,60 @@ Without step 1, taking the seat first could go wrong. The owner would hold the s
 
 ## 5. How long each thing stays
 
-The database deletes almost nothing by itself. What removes things are jobs, and of these very little is built. "No job named" means that no decision says who removes the rows.
+The database deletes almost nothing by itself. What removes things are background jobs, and of these very little is built. **"The job of deleting"** is the one of P15.20b: every hour it calls `delete_what_is_due()`, which finds by its own columns and clock what is over ([below](#deleting-an-account-or-a-company)).
 
 Where the time comes from: **P** = the [privacy text](../legal/privacy.md) §2, **A** = [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md), **S** = the SQL.
 
 | What | How long | Who deletes it | State of the deleting |
 |---|---|---|---|
-| Logins (`sessions`) | 90 days after the end (P). The account page lists 30 days (A) | Job for the times of the privacy text, P15.20b | Designed. The server has no right to remove |
-| Known browsers | With the logins (P). No column says when one ends | The same | Designed |
-| Login ticket | Good for 5 minutes, once (A) | No job named | Designed |
-| Link in a mail | 24 hours to confirm, 30 minutes to recover, 7 days to undo (A) | No job named | Designed |
-| Counters of wrong tries | They count per hour or day (A). No time said for the rows | No job named | Designed |
-| Account never confirmed | 30 days, then with its empty workspace (A) | P15.3 | Designed. [The database has no way for it yet](#before-customers-are-on) |
-| Account | As long as it exists. After *Delete my account* gone within 60 days (P) | P15.20b | Designed, [see section 7](#before-customers-are-on) |
-| Mail to send | Its link and fields are emptied when it is sent or given up (S). The row 30 days (P) | Emptying: whoever sends. Row: P15.20b | Rule built. Jobs designed |
+| Logins (`sessions`) | 90 days after the end (P). The account page lists 30 days (A) | The job of deleting | Designed |
+| Known browsers | With the logins (P). No column says when one ends yet | The job of deleting | Designed |
+| Login ticket | Good for 5 minutes, once (A). The row goes a day later | The job of deleting | Designed |
+| Link in a mail | 24 hours to confirm, 30 minutes to recover, counted from sending, 7 days to undo (A). The row goes a day later | The job of deleting | Designed |
+| Counters of wrong tries | They count per hour or day (A). The rows go a day later | The job of deleting | Designed |
+| Account never confirmed | 30 days, then whole, with its empty workspace (A) | The job of deleting | Designed |
+| Account | As long as it exists. After *Delete my account* gone within 60 days (P); a number stays while something names it (A) | The job of deleting | Designed, [see below](#deleting-an-account-or-a-company) |
+| Mail to send | Its link and fields are emptied when it is sent or given up (S). The row 30 days (P) | Emptying: whoever sends. Row: the job of deleting | Rule built. Jobs designed |
 | Action keys | 7 days (S) | The server, every hour | In progress |
-| Membership | Not removed (S). Company data as long as the company is in BidCad (P) | Nobody | Guard built |
+| Membership | Not removed (S), ended ones neither. They go with the company (P) | The job of deleting | Guard built. Removing designed |
 | Seat that was given up | Until the next renewal (A) | P15.11 | Designed |
-| Invitation | Good for 7 days at most (S). The row 30 days more (P) | P15.20b | Limit built. Removing designed, no right yet |
-| Order | 7 years after the payment (P) | P15.20b | Designed, no right yet |
-| What was agreed to | As long as the subscription runs and 3 years after (P). The SQL notes: 3 years, or 1 year after the end if that is longer | P15.20b | Designed, no right yet |
-| Reminder that went out | 3 years (P, S) | P15.20b | Designed, no right yet |
+| Invitation | Good for 7 days at most (S). The row 30 days more (P) | The job of deleting | Limit built. Removing designed |
+| Order | 7 years after the payment, with name and address of the bill (P) | The job of deleting | Designed |
+| What was agreed to | **3 years, or 1 year after the end of the subscription if that is longer** ([N1](../legal/README.md#3-what-the-program-must-do-because-of-the-law), S). The privacy text still says longer and is to follow | The job of deleting | Designed |
+| Reminder that went out | 3 years (P, S) | The job of deleting | Designed |
 | Log | As long as the account or company exists (P) | With them | Designed |
-| AI connection | Until ended, or 30 days unused; then 90 days (P) | Ending: P15.8. Removing: P15.20b | Designed |
-| Keys of an AI, questions of sign-in | Each has its `expires_at` (S) | No job named | Designed |
+| AI connection | Until ended, or 30 days unused; then 90 days (P) | Ending: P15.8. Removing: the job of deleting | Designed |
+| Keys of an AI, questions of sign-in | Each has its `expires_at` (S). The row goes a day later | The job of deleting | Designed |
 | Right to finish an upload after its session ended | 10 minutes, none for a reason of safety (S) | Ended by `end_session()` | Built |
 | Right of a pen after a right ends | 5 seconds, none for safety or the bin (S) | Ended by triggers and `end_session()` | Built |
 | Unfinished file on the disk | Thrown away after 24 hours without a sign of life, after 48 hours in any case (branch of P15.5e) | File store | In progress. No program calls it yet |
-| Rows of uploads, descriptions of AI programs | No time said | No job named | Designed |
+| Rows of uploads, descriptions of AI programs | Uploads with their session, 90 days after its end. A description when no connection names it | The job of deleting | Designed |
 | Drawing | As long as the person keeps it. No date of deletion for who stopped paying (P, A) | – | – |
 | Drawing in the bin | 30 days; then marked removed, the bytes up to 30 days later (A, P) | P15.5b | Bin built. Jobs designed |
 | Single steps | The last 1,000; they go 200 at a time (A) | P15.5b | Designed |
-| Marks, version of the start, separate, before an AI, at a passing on | As long as the drawing (A) | – | Designed |
+| Marks, version of the start, separate, before an AI, at a passing on, with a name | As long as the drawing (A) | – | Designed. The name: P15.5b |
 | Newest version, versions in between | Until there is a newer one; until their step is not among the last 1,000 (A) | P15.5b | Designed |
 | A file nobody needs | Marked first (`removed_at`), the bytes 30 days later, because there is no copy (S) | P15.5b | Designed |
 | What a new browser opened | Counted over 24 hours (A). The rows have no end; the server cannot remove them | With the drawing or account | Table built |
-| Growth per hour (`storage_growth`) | No time said | No job named | Designed |
-| Copy of the database before a change of structure | One is kept (ADR-0011, proposed) | Delivery | Designed |
+| Growth per hour (`storage_growth`) | Two days: it is looked at by the hour and by the day (A) | The job of deleting | Designed |
+| Copy of the database | The two newest of each day, and one from before a change of structure ([ADR-0011 §4.6](../adr/0011-hosting.md#46-the-daily-copy-of-the-database)). All on the same machine | A timer of the machine; the delivery | Designed |
 
-The technical records of the server and letters to us have times too (P). They are not in the database.
+The technical records of the server (30 days) and letters to us (2 years) have times too (P). They are not in the database.
+
+### Deleting an account or a company
+
+Designed: P15.20b, the company P15.10 · [ADR-0009 §6.1](../adr/0009-web-accounts-sessions-and-ai.md#61-leaving-by-oneself-closing-a-company-deleting-an-account) · step by step: [process 20](processes.md#20-an-account-is-deleted)
+
+An account is leaned on. Steps and versions in a company drawing name their author, an ended membership stays, an order stays for years. So the row of such an account cannot be removed, and it is **emptied**:
+
+| | What stays | What goes |
+|---|---|---|
+| **An account that never confirmed** | Nothing | The account, its workspace, what it agreed to |
+| **A person who worked alone** | Until their times are over: orders, agreed texts with the last day of the subscription, reminders, and the bare numbers of account and workspace | Everything else, drawings and files too |
+| **A person who was in a company** | The same, and in that company: its drawings, its log, and the name at the steps, kept in the ended membership (`memberships.name`) | The rest of the account |
+| **A company** | Until their times are over: orders, agreed texts with the last day of the subscription, reminders, and its bare number | Its drawings, files, people, seats, log |
+
+The click only writes `closed_at` and ends every membership; from then on the walls show nothing to anybody. The deleting is done by `delete_what_is_due()`. It is given **no name**: so a mistake in the server program, or somebody who took it over, can delete nobody who did not ask for it. No role gets a right to delete for this.
 
 ## 6. Where drawings, history and files lie
 
@@ -512,15 +543,15 @@ BidCad's share of the machine, and what happens when it gets full, are in [resou
 | 0500-0599 | Subscriptions | P15.11 |
 | 0600-0699 | Connection of an AI | P15.8 |
 | 0700-0799 | Server base | P15.2b |
+| 0800-0899 | Deleting, and our own help | P15.20b |
 
 - A file may use what stands in 0001-0099 and in its own area, nothing of another area. A new database runs the files by number; one that exists runs them as they arrive.
 - A migration that corrects data switches row security off for itself and on again, so that it fails loudly instead of finding no rows.
-- A delivery only adds; what is no longer needed is removed two deliveries later at the earliest, and a copy of the database is made before a change of structure ([ADR-0011 §4](../adr/0011-hosting.md), proposed).
+- A delivery only adds; what is no longer needed is removed two deliveries later at the earliest, and a copy of the database is made before a change of structure ([ADR-0011 §4](../adr/0011-hosting.md#4-delivery), proposed).
 
 ### Before customers are on
 
 - **From the first database with customers on, numbers simply go up from 1000.**
-- **Deleting needs new rights.** The server can remove neither sessions, memberships, workspaces, subscriptions, orders, invitations, reminders, log lines nor agreed texts. So the delete jobs of the privacy text, the removal of an account or company and of an unconfirmed account need functions and grants of their own.
-- **An account is leaned on.** Steps and versions in a company drawing name their author, an ended membership stays, and an agreed text stays for years. The database will not remove the row of such an account. What "delete my account" leaves of it is still to be designed (P15.20b).
-- **An old login is leaned on too** by the uploads it made, until those rows are removed.
+- **Deleting needs a function of its own.** Today the server can remove neither sessions, memberships, workspaces, subscriptions, orders, invitations, reminders, log lines nor agreed texts, and the guard on memberships refuses everybody. The migration of P15.20b brings `delete_what_is_due()`, changes that guard for closed workspaces, and lets the fields of an account be empty when it was emptied ([above](#deleting-an-account-or-a-company)).
+- **An old login is leaned on** by the uploads it made. Their rows go first.
 - What the law asks and the tables do not hold yet is listed at the end of [the README of the migrations](../../crates/server-core/migrations/README.md) (P15.5b, P15.11, P15.20b).

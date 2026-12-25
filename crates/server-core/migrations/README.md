@@ -12,10 +12,11 @@ All transactions lock in one order (ADR-0009 §3.3):
 > action key, company, payment (order, then subscription), account, session, membership, AI connection, sign-in request,
 > invitation, seat, pen, upload, drawing
 
-- **The goodbye, a seat taken back, a role, a drawing passed on:** `lock_people(everybody concerned)`, then
-  `end_session` if there is one to end, then the change. `lock_people` locks accounts, sessions and memberships of these
-  people and of the person who asks, and gives back who belongs, with which role. It is called once. A transaction that
-  calls it has not locked a session before.
+- **The goodbye, a seat taken back, a role, an invitation written or withdrawn, a drawing passed on:**
+  `lock_people(everybody concerned)`, then `end_session` if there is one to end, then the change. `lock_people` locks
+  accounts, sessions and memberships of these people and of the person who asks (for an invitation there is nobody else:
+  `lock_people('{}')`), and gives back who belongs, with which role. It is called once. A transaction that calls it has
+  not locked a session before.
   The database refuses the wrong order with 55000: a change without the call, a second call that brings somebody new,
   `end_session` before it, and `end_session` for somebody who was not in it. Ending a session alone, joining and founding
   need no call.
@@ -87,6 +88,7 @@ Each area has its own numbers, so that several people can work side by side:
 | 0500-0599 | Memberships | P15.11 |
 | 0600-0699 | Connection of an AI | P15.8 |
 | 0700-0799 | Server base | P15.2b |
+| 0800-0899 | Deleting, and our own help (`*_deleting_rules.sql`, ADR-0009 §6.1) | P15.20b |
 
 Asked for by the law (`docs/legal/README.md`) and not here, because it is more than a column:
 

@@ -15,7 +15,7 @@ State: 2026-12-25. Words as in the [glossary](glossary.md). The states that thin
 | 7 | [12 hours without activity](#7-12-hours-without-activity) | 17 | [Going back in the history](#17-going-back-in-the-history) |
 | 8 | [An AI connects](#8-an-ai-connects) | 18 | [The same thing arrives twice](#18-the-same-thing-arrives-twice) |
 | 9 | [An AI works in the open tab](#9-an-ai-works-in-the-open-tab) | 19 | [Our server restarts](#19-our-server-restarts) |
-| 10 | [Render or export](#10-render-or-export) | | |
+| 10 | [Render or export](#10-render-or-export) | 20 | [An account is deleted](#20-an-account-is-deleted) |
 
 **Two rules hold in all of them.** A change in the database happens completely or not at all, so a power cut in the middle leaves the state from before. And each thing a person does carries a key, so a repeat does nothing new ([18](#18-the-same-thing-arrives-twice)).
 
@@ -38,7 +38,7 @@ sequenceDiagram
   participant B as Page
   participant S as Server program
   participant M as Mail service
-  P->>B: name, mail, password, state
+  P->>B: name, mail, password, country, state
   B->>S: sign up
   S->>S: account, workspace and mail, all in one
   S-->>B: look into your mail
@@ -48,13 +48,13 @@ sequenceDiagram
   S-->>B: confirmed
 ```
 
-1. The person enters name, mail address, a password of at least 15 characters, and the state they live in. They tick that they are 18 or older and accept the terms. Another box, about being told of a leak by mail, is voluntary.
+1. The person enters name, mail address, a password of at least 15 characters, and the country and state they live in. Only the United States are served for now. They tick that they are 18 or older and accept the terms. Another box, about being told of a leak by mail, is voluntary.
 2. The server refuses passwords that are common, stolen or contain the own name. It asks a public list for the stolen ones and shows it only five characters of a hash.
 3. It makes the account, its personal workspace and the mail in one step.
 4. The answer on the screen is **the same for every address**, also when it has an account already. Only the mail says so. Nobody can find out who is a customer.
 5. The link opens a page with a button. Only the button confirms, because some mail programs open links by themselves. The link works for 24 hours, once.
 6. The browser in which it is pressed counts as a usual one from the start.
-7. Until it is confirmed, the account can do one thing: ask for a new link. After 30 days without that it is deleted, and the address is free again.
+7. Until it is confirmed, the account can do one thing: ask for a new link. After 30 days without that it is deleted whole, and the address is free again.
 8. After logging in there is nothing yet but the page to pay ([11](#11-buy)). There is no trial (R-62). Who was invited by a company accepts the invitation instead.
 
 **If it breaks:** the page is closed after sending: the mail comes all the same. The link is too old: log in and ask for a new one. The mail service is away: the mail waits in the outbox and is tried again. Pressed twice: one account.
@@ -91,8 +91,9 @@ flowchart TB
 2. The server looks at the counters first. Wrong tries are counted for each known browser, for all unknown ones together, and for each network. When too many have come, it no longer checks passwords from there. **The account is never locked**, so a stranger who fails on purpose does not shut anybody out at their usual browser.
 3. If the account is open elsewhere and that place answered within the last 2 minutes, the question of [3](#3-log-in-elsewhere) comes. If it was silent for longer, its session ends without a question: that place cannot be reached, and waiting for it would lock the person out. Its work is in its journal and comes back as a separate version. The person reads when it was last seen.
 4. The session begins. The browser gets a cookie. The page then proves about every 4 minutes with its place key that it is still the same browser. A copied cookie alone opens nothing.
-5. A **new browser** is let in, but the person gets a mail, and a line appears at the usual place with *It was not me*. In its first 24 hours it opens 30 drawings at full speed and then one a minute, and it cannot change the account.
-6. If an AI was connected before, BidCad asks "Go on with it?" ([8](#8-an-ai-connects)).
+5. A **new browser** is let in, but the person gets a mail, and a line appears at the usual place with *It was not me*. In its first 24 hours it opens 30 drawings at full speed and then one a minute, and it cannot change password or mail address, buy more seats or change anything about people.
+6. If the terms have changed and this person has to accept them, that comes before anything else. Until then they look and download ([ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions)).
+7. If an AI was connected before, BidCad asks "Go on with it?" ([8](#8-an-ai-connects)).
 
 ## 3. Log in elsewhere
 
@@ -101,7 +102,7 @@ Designed: P15.4, P15.6 · [ADR-0009 §2.2](../adr/0009-web-accounts-sessions-and
 | | |
 |---|---|
 | **Who starts it** | The person at another browser, also one on the same computer |
-| **What they see** | At the new place: where BidCad is open and since when, *Go on here* or *Cancel*. At the old one: that somebody logs in, and then that BidCad was closed here |
+| **What they see** | At the new place: where BidCad is open, since when and when it was last seen, *Go on here* or *Cancel*. At the old one: that somebody logs in, and then that BidCad was closed here |
 | **What is kept** | Everything that was drawn. A render under way goes on to its end |
 | **If it breaks in the middle** | Before the confirmation nothing has changed. After it the old place is closed, whatever happens to the new one |
 
@@ -111,7 +112,7 @@ sequenceDiagram
   participant S as Server program
   participant O as Old place
   N->>S: mail and password
-  S-->>N: open in another browser since 9.12
+  S-->>N: open in another browser since 9.12, last seen 14.03
   S->>O: somebody is logging in
   O->>S: sends what is still waiting
   alt Cancel
@@ -192,6 +193,18 @@ sequenceDiagram
 5. When it is on the disk, the page says "Saved" and removes it from the journal.
 6. The pen comes by itself to the tab in which somebody draws. Any number of drawings can be open. If two people meet in one drawing, the second one sees who works there and looks on.
 
+### What New, Save and Save as mean then
+
+Designed: P15.5b, P15.5c, P15.7 · [ADR-0009 §3.2](../adr/0009-web-accounts-sessions-and-ai.md#32-what-is-saved-when-and-where)
+
+| Word | What it does |
+|---|---|
+| **New** | Makes a drawing on the server at once |
+| **Add a file** | The browser reads a file from the computer and makes a drawing of it |
+| **Save** | Sends what still waits. With a name it also keeps the state of now as a version with that name, for as long as the drawing |
+| **Save as** | A second drawing with the state of now. The history stays with the first |
+| **"Save changes?"** | Comes only while something could not be sent |
+
 ### Versions, so that the way back stays short
 
 Designed: P15.5b, P15.5c. How large they become is measured in P15.23a, in progress · [ADR-0009 §3.2](../adr/0009-web-accounts-sessions-and-ai.md#32-what-is-saved-when-and-where), [§3.6](../adr/0009-web-accounts-sessions-and-ai.md#36-the-history-the-last-1000-steps-one-by-one-before-them-every-200th-for-good)
@@ -203,6 +216,7 @@ From time to time the browser sends the whole drawing instead of a step:
 | Every 200th step | mark | As long as the drawing |
 | Before the first change by an AI | before the AI | As long as the drawing |
 | Work that came too late | separate | As long as the drawing |
+| *Save* with a name | with a name | As long as the drawing |
 | Closing a drawing, logging out, 4 MiB of records since the last one | in between | Until its step is no longer among the last 1,000 |
 | A step too large for a record, or one that brought a file along | in between | The same |
 
@@ -236,7 +250,7 @@ Designed: P15.5d. Opening a file from the computer is built · [ADR-0009 §3.7](
 | | |
 |---|---|
 | **Who starts it** | The holder, or the owner of the company |
-| **What they see** | The drawing. With a right to look only, the tools for changing are not there |
+| **What they see** | The drawing. With a right to look only, the tools for changing are not there, and a line says why. Downloading as DXF works for everybody who can open it |
 | **What is kept** | Nothing changes by opening |
 | **If it breaks in the middle** | The last good state opens, with one line that says so |
 
@@ -320,7 +334,7 @@ Designed: P15.8 · [ADR-0009 §5.1](../adr/0009-web-accounts-sessions-and-ai.md#
 | | |
 |---|---|
 | **Who starts it** | The person, in their own AI |
-| **What they see** | Four steps: copy an address, paste it in the AI, log in, allow. No technical word (R-72) |
+| **What they see** | Four steps: copy an address, paste it in the AI, log in, allow. No technical word (R-72), except in the address itself and under *Show me how* |
 | **What is kept** | That this AI may work for this account, until it is ended or not used for 30 days |
 | **If it breaks in the middle** | Nothing is connected. They begin again in their AI |
 
@@ -344,7 +358,7 @@ sequenceDiagram
 
 1. The person copies an address under *Your AI* and adds it in their AI.
 2. The AI asks our server and is sent to a page of BidCad. Whoever is not logged in logs in first.
-3. The page says what the AI can and cannot do, that what it reads **goes to the company of that AI**, and from which address the question comes. It warns when something does not fit, for example when the person did not start this in BidCad.
+3. The page says what the AI can and cannot do (see and draw in the open drawing, and make renders, videos and exports of it on this computer), that what it reads **goes to the company of that AI**, and from which address the question comes. It warns when something does not fit, for example when the person did not start this in BidCad.
 4. *Allow* works from one second after the page is in front, so a click meant for another page does not hit it.
 5. The AI is connected. A strip above the drawing says so, with *End*.
 
@@ -483,7 +497,9 @@ sequenceDiagram
 5. The seats exist from then on. A mail says what was agreed.
 6. When the hour is over and nobody has paid, the provider closes its page, and the order is *expired*. The person can simply begin again.
 
-A seat bought in the middle of a period costs the days that are left. Buying **more** asks for the password again and for a usual browser; the first purchase does not.
+A seat bought in the middle of a period costs the days that are left. **Buying more** asks for the password again and for a usual browser, because it charges what the provider has stored. **The first purchase, and beginning again after paying stopped, ask for neither:** they lead to the page of the provider, where the person says how they pay.
+
+If somebody begins again with fewer seats than there are people with one, the page asks who keeps a seat. The others lose theirs in the step that gives the period.
 
 **If it breaks:** pressed twice, or two pages open: one order, one charge. Once paid, an order is never open again. Paid just as the hour ended, and we learn of it later: we ask the provider, and the order counts if nothing has taken its place; otherwise all of the money goes back. A payment too many goes back too, once, and we are told. No money stays with us without anything for it. Once a day all payments are compared with all orders.
 
@@ -512,7 +528,7 @@ flowchart TB
 1. **Reminders:** 35 and 10 days before a year ends, 10 days before a quarter ends, and once a year for everybody. Each has a link to stop. If the first one of a year is not out in time, we get an alarm, because the renewal may then not count.
 2. We make the order for the next period before this one ends. There is one for each period, so it cannot be charged twice. Seats that are bought or given up meanwhile change this order.
 3. The charge comes only after the last day has ended.
-4. A seat that was given up ends here. A new price counts from here, never in the middle; a mail says so 25 days before.
+4. A seat that the owner gave up ends here. Until then they can take that back. A new price counts from here, never in the middle; a mail says so 25 days before.
 
 **If it breaks:** stopped in time and charged all the same: the money goes back. Our server was away: it asks the provider later.
 
@@ -523,7 +539,7 @@ Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7
 | | |
 |---|---|
 | **Who starts it** | The provider could not charge |
-| **What the person sees** | Who pays gets a mail and a notice. For 7 days everything works |
+| **What the person sees** | Who pays gets a mail and a notice, both with *Pay now*. For 7 days everything works |
 | **What is kept** | All drawings. There is no date on which they are deleted |
 | **If it breaks in the middle** | A work under way is saved before the right to edit ends |
 
@@ -539,10 +555,10 @@ flowchart TB
 
 1. The 7 days begin with the **first** failure. A new try of the provider does not start them again.
 2. After them the pens are closed with 5 seconds for the last records. The session stays: the person sees their drawings and can download them as DXF (R-81). A render under way is finished.
-3. Paying brings everything back.
+3. *Pay now* on *Account*, *Subscription* opens the page of the provider for the order that failed. Paying brings everything back.
 4. If somebody asks their bank to take a payment back, the 7 days do not apply.
 
-In a company the owner then sees and downloads all drawings, everybody else with a seat their own.
+In a company the owner then sees and downloads all drawings, everybody else with a seat their own. The seats stay where they are. Memberships can end, but nobody is invited, no seat or role changes, and no drawing is passed on until it is paid again.
 
 ## 14. Stop the renewal
 
@@ -601,9 +617,9 @@ flowchart TB
 ```
 
 1. Taking back works at once. The session of that person ends as in a take-over, with 5 seconds and one last upload.
-2. A seat goes to a **different** person at most once in 30 days, counted from the last acceptance. The owner may always take one for themselves.
+2. A seat goes to a **different** person at most once in 30 days, counted from the last acceptance. The owner may always take one for themselves. The database keeps this rule too (designed, P15.10).
 3. Who has no account yet gets a link that is tied to their mail address. An invitation that nobody accepts does not count, and it dies when the one who wrote it leaves.
-4. Without a seat a person sees only the frame of the page: the name of the company, and "ask your owner". No drawing, not even a name (R-80).
+4. Without a seat a person sees only the frame of the page: the name of the company, and whom to ask: the owner, by name. No drawing, not even the name of one (R-80).
 5. The drawings stay where they are: with the company, and with this person as their holder. With a new seat they find them again. The owner sees them all the time and can pass them on to somebody else.
 
 ## 16. A person leaves a company
@@ -612,7 +628,7 @@ Designed: P15.10 · [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6
 
 | | |
 |---|---|
-| **Who starts it** | The owner, or an administrator |
+| **Who starts it** | The owner, or an administrator. Or the person themselves |
 | **What they see** | One page with two questions: who gets the seat, who gets the drawings |
 | **What is kept** | All drawings and their whole history, in the company (R-70). The person keeps their own personal workspace |
 | **If it breaks in the middle** | One step of the database: all of it or nothing |
@@ -639,6 +655,8 @@ sequenceDiagram
 5. **The receiver** sees each drawing as it is now and everything from then on. The past stays with the owner, who can open it to them. Until the newest version was put together they read "This drawing is being prepared".
 
 **When an administrator does it,** the drawings are not given on. They wait for the owner, who finds a line about it and decides. So nobody reaches the drawings of a colleague by a detour.
+
+**When the person leaves by themselves,** it is the same step without the two questions: the seat is free, the drawings stay with the company and wait for the owner. It asks for the password and a usual browser. The owner cannot leave: they close the company, or we pass it on. After paying stopped, too, the two questions are not asked.
 
 *What cannot be taken back:* what the person had downloaded before.
 
@@ -667,7 +685,7 @@ flowchart TB
 1. *Undo* works as always in the open drawing. When a drawing was opened again and *Undo* has nothing left, the same key opens the history.
 2. The last 1,000 steps are there one by one, across days and computers. Before them there is a state every 200 steps, for as long as the drawing exists.
 3. *Use this one* makes an ordinary new step. So one can go back from going back.
-4. The state before an AI began stays for good, because a busy AI makes 1,000 steps quickly.
+4. A version that somebody gave a name stands in the list with it and stays for good. So does the state before an AI began, because a busy AI makes 1,000 steps quickly.
 
 A receiver of a drawing sees its history only from the day it was passed on.
 
@@ -754,4 +772,36 @@ sequenceDiagram
 
 **A fault without notice** is the same without the 30 seconds. For the first 2 minutes afterwards every session counts as present, so that a login still asks before it closes another place.
 
-**The machine itself is down:** nobody can log in, and open tabs draw on for up to 12 hours. **The disk is dead:** everything on it is lost, because there is no copy outside (R-95).
+**The machine itself is down:** nobody can log in, and open tabs draw on for up to 12 hours. **The disk is dead:** everything on it is lost, because there is no copy outside (R-95). The daily copy of the database lies on the same disk; it helps against a mistake of ours and not against this.
+
+## 20. An account is deleted
+
+Designed: P15.20b, the company P15.10 · [ADR-0009 §6.1](../adr/0009-web-accounts-sessions-and-ai.md#61-leaving-by-oneself-closing-a-company-deleting-an-account) · what we promise: [privacy text §7](../legal/privacy.md#7-deleting-your-account)
+
+| | |
+|---|---|
+| **Who starts it** | The person, under *Account*, *Delete my account*. The owner closes a company in the same way |
+| **What they see** | The question twice, and before it the offer to download. Then they are logged out, and a mail says that it is done |
+| **What is kept** | Orders and agreed texts for the times of the law. Drawings of a company, with the name at the steps. Nothing else |
+| **If it breaks in the middle** | The next run finds what is still there and goes on |
+
+```mermaid
+flowchart TB
+  begin["Delete my account,<br/>asked twice"] --> leave["Leaves every company,<br/>session and AI end"]
+  leave --> empty["Within the hour: mail, password,<br/>name and places are gone"]
+  empty --> wait["30 days: drawings are still<br/>on our disk, seen by nobody"]
+  wait --> rows["Steps and versions go"]
+  rows --> bytes["Files go from the disk,<br/>then their rows"]
+  bytes --> rest["The workspace goes.<br/>A number stays while an order<br/>or a company names it"]
+```
+
+1. The page asks for the password and a usual browser. The owner of a company is told to close it first.
+2. In one step the person leaves every company, as in [16](#16-a-person-leaves-a-company), the renewal stops, and nobody can log in to this account any more. **It cannot be taken back.** What was paid is not given back.
+3. A background job then empties the account. The address is free again.
+4. The drawings of the own workspace wait for 30 days, because there is no copy if the mistake was ours. Then steps, versions and files are really deleted. Everything is gone within 60 days.
+5. In a company the drawings stay, and so does the name at the steps the person made there. The job writes it into the ended membership before it empties the account.
+6. What the law wants kept stays with a number and without the mail address, and goes when its time is over. The number goes last.
+
+**Why a crash does no harm:** each piece is one step of the database and looks only at what is still there. A file goes from the disk before the row that names it. So a run that was cut off is simply done again, and no file is left that nobody knows.
+
+**Who can delete:** only one function of the database, and it is not told whom. It finds by itself what was closed and when. An account that was never confirmed goes the same way, whole, after 30 days.

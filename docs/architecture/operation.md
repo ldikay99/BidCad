@@ -21,7 +21,7 @@ Where a step is a command that is already decided, the command stands here. Wher
 | Handle a secret | [5](#5-secrets) |
 | Data got out | [6](#6-when-data-got-out) |
 | See what to make larger | [7](#7-growing) |
-| See what nobody has decided | [8](#8-what-is-not-decided) |
+| See what is still open | [8](#8-what-is-still-open) |
 
 ## 1. Where everything runs
 
@@ -64,13 +64,15 @@ The share is what the system lets BidCad use ([ADR-0011 §3](../adr/0011-hosting
 
 | Part | What it is for | Memory | Processor | Disk |
 |---|---|---|---|---|
-| **Server program** | Accounts, keeping drawings, passing calls of an AI, background jobs, the files of the page | 1 GB at most (works in 0.7) | 1 core | Its server log: 10 MB, 5 files. The files of the page lie in a folder of their own, size not fixed |
+| **Server program** | Accounts, keeping drawings, passing calls of an AI, background jobs, the files of the page | 1 GB at most (works in 0.7) | 1 core | Its server log: 10 MB, 5 files, nothing older than 30 days. The files of the page lie in a folder of their own, size not fixed |
 | **Database** (PostgreSQL 18) | Who, what and in which order | 2 GB at most | half a core | `db.img`, 10 GB. Its server log as above |
-| **Files of drawings** | Versions, packed records, placed pictures | in the program | in the program | `files.img`, 30 GB |
+| **Files of drawings** | Versions, packed records, placed pictures | in the program | in the program | `files.img`, 30 GB. The daily copies of the database lie here too |
 | **BidCad together** | | 3 GB, no swap | 1.5 of 4 cores | 40 GB, set aside from the first day |
 | **Test system** | The same image, invented drawings | 1 GB | half a core | 5 GB, and a database of its own |
 | **Watcher** | Looks every minute | outside the share, not given | not given | not given |
 | **Proxy** | Certificate, limits, routes. **It belongs to all products** | 128 MB, of which 95 were in use; it needs more for BidCad ([server-baseline.md](server-baseline.md)) | not BidCad's | not BidCad's |
+
+**The containers start again by themselves** after a crash and after a restart of the machine, but not when somebody stopped them by hand ([§3.1](../adr/0011-hosting.md#31-memory-and-processor)). So "stop BidCad" holds until somebody starts it.
 
 The two disks are files of fixed size, each used as a disk. A full disk of a neighbour does not stop BidCad, and a full disk of BidCad does not stop the neighbours ([ADR-0011 §3.2](../adr/0011-hosting.md#32-disk-set-aside-not-only-counted)). What the machine has free was measured once: [server-baseline.md](server-baseline.md).
 
@@ -80,7 +82,7 @@ The two disks are files of fixed size, each used as a disk. A full disk of a nei
 |---|---|---|
 | **Proxy** | Ports 80 and 443 | Everybody. **The only door.** Port 80 only sends on to https |
 | **Server program** | Port 47320, on the network `bidcad-edge` | The proxy only. That network has these two members |
-| **Server program**, figures and health | A second port (47321 on the branch of P15.2b) | Only the machine itself. Numbers, no names |
+| **Server program**, figures and health | A second port, 47321, that the container hands to `127.0.0.1` of the machine and nowhere else | The machine itself, for the watcher. Numbers, no names |
 | **Database** | Its usual port, on the network `bidcad-data` | The program only. **No port on the machine**, no way out |
 | **Test system** | Through the proxy, under a name of its own | Everybody, because AI programs on the web connect from there. Sign-up is closed |
 
@@ -102,13 +104,13 @@ bash scripts/dev.sh stop --with-services
 
 | | Step | State and source |
 |---|---|---|
-| 1 | The open questions of [ADR-0011 §0](../adr/0011-hosting.md#0-what-needs-a-yes-first) are answered | Open, see [8](#8-what-is-not-decided) |
+| 1 | The open questions of [ADR-0011 §0](../adr/0011-hosting.md#0-what-needs-a-yes-first) are answered | Open, see [8](#8-what-is-still-open) |
 | 2 | One visit to the proxy, agreed with whoever runs the other products: supported version, a network for BidCad, routes from a folder | Designed, [§2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first) |
 | 3 | The share and the two disks | Designed. The script of P15.19 does this |
 | 4 | The secrets are made on the machine, one file each | Designed, [5](#5-secrets) |
 | 5 | The database is prepared by its administrator: `setup/roles.sql`, then `setup/database.sql`, then the passwords of the roles | The files are built (`crates/server-core/setup/`) |
 | 6 | `bidcad-server migrate` | In progress (P15.2b) |
-| 7 | The folder of the files is prepared **once, by hand** | In progress (P15.5e). No command for it is decided yet |
+| 7 | `bidcad-server prepare-files`, **once, by hand**. It takes only a new or empty folder and refuses one it does not know | The store does it (P15.5e, in progress); the command is designed, [§3.2](../adr/0011-hosting.md#32-disk-set-aside-not-only-counted) |
 | 8 | `bidcad-server check`, then start, then `bidcad-server health` | In progress (P15.2b) |
 | 9 | The route, then the trial round of [2](#2-deliver-a-new-build) | Designed. The script of P15.19 does this |
 
@@ -120,7 +122,7 @@ The server program refuses to start when something is wrong and says each thing 
 
 Designed: P15.19. The commands `check`, `migrate` and `health` are in progress (P15.2b) · [ADR-0011 §4](../adr/0011-hosting.md#4-delivery) · [process 19](processes.md#19-our-server-restarts)
 
-**Who:** only the orchestrator. **When:** at the quietest hour that the figures of the watcher show. **Never while an alarm is open.** **How:** the script of P15.19 does the steps; it is described here so that you can check each one. The way of the image (step 2) waits for a yes, see [8](#8-what-is-not-decided).
+**Who:** only the orchestrator. **When:** at the quietest hour that the figures of the watcher show. **Never while an alarm is open.** **How:** the script of P15.19 does the steps; it is described here so that you can check each one. The way of the image (step 2) waits for a yes, see [8](#8-what-is-still-open).
 
 ```mermaid
 flowchart TB
@@ -144,7 +146,7 @@ In words: build and test, try on the test system, carry it over and compare, let
 | 4 | Carry the image and its SHA-256 to the machine, over the existing access | The sum is right. There is room on the disk. No alarm is open | Stop. Carry it again |
 | 5 | Lay the new files of the page **beside** the old ones | The old files are still there | Stop. Nothing has changed for anybody |
 | 6 | `bidcad-server check` with the new program, beside the old one, without work | "Everything is ready.", and the list of planned changes of the database | Fix the setting it names. The old program works on |
-| 7 | Only if the database changes: make the copy of it | The copy is there. **How it is checked is not decided** | Stop |
+| 7 | Only if the database changes: make a copy of it, in the way of [every day](#the-daily-copy-of-the-database) | The copy is complete and the rows of each table were written down | Stop |
 | 8 | `bidcad-server migrate` | One "Done:" line for each planned change. The old program still answers `bidcad-server health` | Stop. The old program goes on |
 | 9 | Ask the old program to end | It ended. It had 30 seconds; the container gets 40 | – |
 | 10 | Start the new program | `bidcad-server health` answers, with the new number of the build | Go back |
@@ -181,7 +183,7 @@ Only one program runs at a time, so there is a short gap. Its length is not meas
 
 **Not possible:** beyond a delivery that **removed** something from the database. The script knows that and refuses. Going back past the delivery that first learned to read a new form of records would meet drawings that the older build cannot open.
 
-**Last resort: the copy of the database** of step 7. It is against a mistake of our own. **Everything saved since the copy is lost.** It never happens by itself, only on the owner's word. After it all sessions end, and the comparison with the payment provider runs at once. One such copy is kept, on the disk of the files, readable by root only. It does not help when the disk dies ([ADR-0011 §4.4](../adr/0011-hosting.md#44-the-way-back)).
+**Last resort: the copy of the database** of step 7. It is against a mistake of our own. **Everything saved since the copy is lost.** It never happens by itself, only on the owner's word. After it all sessions end, and the comparison with the payment provider runs at once. One such copy is kept beside the daily ones, on the disk of the files, readable by root only. It does not help when the disk dies ([ADR-0011 §4.4](../adr/0011-hosting.md#44-the-way-back)).
 
 A delivery never touches the proxy. A small update of PostgreSQL travels the same way as a delivery.
 
@@ -189,37 +191,50 @@ A delivery never touches the proxy. A small update of PostgreSQL travels the sam
 
 ### Background jobs that run by themselves
 
-The server program does its background jobs itself. **When the program is down, none of them runs.** What was due waits until it is up again; the records say how it catches up only for payments. All are designed unless marked.
+The server program does its background jobs itself. **When the program is down, none of them runs.** What was due waits until it is up again: each looks for what is due and not for the hour. **Each writes down when it last succeeded**, and the watcher sees when that is too long ago (alarm [*A job did not run*](#a-job-did-not-run)). All are designed unless marked.
 
-| Background job | When | If it does not run | How you would see it |
+| Background job | When | If it does not run | What else you would see |
 |---|---|---|---|
 | Send the mails that wait (outbox) | All the time, with new tries | Nobody can confirm an account or recover a password | Alarm *Mail* |
 | Ask the payment provider about open orders older than 2 minutes | Every 5 minutes, and right after a start | Who paid waits, if the provider's message did not arrive either | Alarm *Payments* |
 | Compare all payments with all orders | Once a day | A difference stays unseen and unrepaired | Alarm *Payments*, after 26 hours |
-| Make the renewal order; send the reminders (35 and 10 days before a year, 10 before a quarter) and the mail about a new price (25 days before) | Before the period ends | A renewal without its reminder may not count in one state ([N4](../legal/README.md#3-what-the-program-must-do-because-of-the-law)) | An alarm is asked for by N4; it is not in the table of ADR-0011 §5 |
+| Make the renewal order; send the reminders (35 and 10 days before a year, 10 before a quarter) and the mail about a new price (25 days before) | Before the period ends | A renewal without its reminder may not count in one state ([N4](../legal/README.md#3-what-the-program-must-do-because-of-the-law)) | Alarm *Late reminder* |
 | Pack steps into blocks, check a mark before steps are removed, join a drawing that is passed on | When the mark is there, or 4 MiB (drawing) or 8 MiB (account) wait. One at a time | Rows pile up in the database. Nothing is removed. A passed drawing stays "being prepared" | Alarm *Disk* |
-| Remove drawings from the bin | After 30 days; the bytes up to 30 days later | The disk fills, and the privacy text is broken | Not watched |
-| Delete accounts that were never confirmed | After 30 days | Addresses stay taken | Not watched |
-| Delete what is older than the times of the privacy text ([N9](../legal/README.md#3-what-the-program-must-do-because-of-the-law)) | Not fixed | We keep what we said we delete | Not watched |
-| Look at how fast accounts grow; list the high use | Every 5 minutes; the list once a day | A fast growth is seen late | Not watched |
+| Remove drawings from the bin | After 30 days; the bytes up to 30 days later | The disk fills, and the privacy text is broken | – |
+| Delete what is due: accounts never confirmed (30 days), closed accounts and companies, and what is older than the times of the privacy text ([N9](../legal/README.md#3-what-the-program-must-do-because-of-the-law), [process 20](processes.md#20-an-account-is-deleted)) | Every hour, in small pieces | We keep what we said we delete | – |
+| Look at how fast accounts grow; list the high use | Every 5 minutes; the list once a day | A fast growth is seen late | – |
 | Send us one mail with the figures and the lists | Once a day, same hour | We miss the lists | The mail does not come |
 | Clear old action keys. **In progress** (P15.2b) | Every hour | The table grows | A warning in the server log |
-| Throw away uploads that nobody touched for 24 hours; read all files slowly and report damaged ones. **In progress** (P15.5e) | How often is not decided | Room is wasted; damage is found late | Not watched |
+| Throw away uploads that nobody touched for 24 hours. **In progress** (P15.5e) | Every hour | Room is wasted | – |
+| Read all files and compare each with its sum. **In progress** (P15.5e) | A thirtieth each day, so all of them once in 30 days | Damage is found late | Alarm *Damaged file*, when it finds one |
 
 Outside the program:
 
 | What | When | If it does not run |
 |---|---|---|
 | Watcher | Every minute; reports "fine" every five minutes, "not fine" at once | The listening alarm service sees silence and raises the alarm |
+| Daily copy of the database; its weekly trial | Once a day at the quietest hour; once a week | A mistake of ours cannot be taken back. Alarm *A job did not run* |
 | Look from outside | Every 5 minutes | The watcher notices after 20 minutes |
 | Look for security fixes of the proxy, the database and our libraries | Once a day | *Too old* stays quiet |
 | Weekly report of the listening service | Mondays | It is missing from the mailbox: the chain to the mailbox is broken |
 | Renewal of the certificate, by the proxy | 30 days before it ends | Alarm *Certificate* |
 | Security updates of the machine | By themselves | Not watched by BidCad |
 
+### The daily copy of the database
+
+Designed: P15.19 · [ADR-0011 §4.6](../adr/0011-hosting.md#46-the-daily-copy-of-the-database)
+
+**It is against mistakes of our own, and only that.** It lies on the same machine. If the machine or its disk is lost, it is lost too.
+
+- **Once a day** a timer of the machine has PostgreSQL write a copy onto the disk of the files, readable by root only. The two newest stay.
+- **Once a week** the newest is restored into a throwaway database, inside BidCad's share and without a network. Its rows are counted table by table and compared with what was written down when the copy was made. Then it is removed.
+- It holds the rows, not the files. The files need no copy for this: they are never written over, and one that is marked for removal stays 30 days.
+
+**To bring back a few rows,** restore the copy beside the real database and take only these. **To go back altogether** is the last resort of [Go back](#go-back): only on the owner's word, and everything saved since then is lost.
+
 ### What is watched
 
-Designed: P15.19. The figures the program gives are in progress (P15.2b): answers, server errors, overload answers, savings and slow savings, waits for the database, panics, open requests and jobs, and the time of the last look from outside. They hold numbers only, never a name.
+Designed: P15.19. The figures the program gives are in progress (P15.2b): answers, server errors, overload answers, savings and slow savings, waits for the database, panics, open requests and jobs, and the time of the last look from outside. They hold numbers only, never a name. Designed on top of that: when each background job last succeeded.
 
 The watcher reports to a service that **listens** for signs of life and to one that **looks in** from outside. They watch each other: a dead watcher is silence; a dead listening service is seen by the watcher, which then sends a mail through BidCad; a dead looking-in service is seen because nothing looked for 20 minutes.
 
@@ -267,9 +282,15 @@ Designed: P15.19. Thresholds from [ADR-0011 §5](../adr/0011-hosting.md#5-alarms
 
 #### Errors
 
-- **Sounds when:** 5 answers of the kind 5xx in 5 minutes, or a single panic.
+- **Sounds when:** 5 answers of the kind 5xx in 5 minutes, or a single panic. "Try again in a moment" (503) is counted on its own.
 - **Means:** a defect, or something BidCad needs is away.
 - **Do:** 1. Search the server log by the number of the request. 2. Did it start with a delivery? Then [go back](#go-back). 3. Write the defect down with the number, for a test and a fix.
+
+#### Overloaded
+
+- **Sounds when:** people are told "try again in a moment" (503) 5 minutes in a row, and no delivery is running.
+- **Means:** one of the lines of the program is full. Nothing is lost: the browser keeps the work and tries again.
+- **Do:** 1. The figures say which line: connections to the database, uploads, password hashes, sockets. 2. Look for one account or one address that fills it. 3. See [database full or slow](#the-database-is-full-or-slow).
 
 #### Slow answers
 
@@ -298,9 +319,21 @@ Designed: P15.19. Thresholds from [ADR-0011 §5](../adr/0011-hosting.md#5-alarms
 
 #### Mail
 
-- **Sounds when:** the oldest unsent mail is older than 15 minutes, or the mail service refuses us.
-- **Means:** new people cannot confirm, others cannot recover.
+- **Sounds when:** a mail that must never wait is older than 15 minutes; any other is older than a day; half of the reserved part of the day is used; or the mail service refuses us.
+- **Means:** new people cannot confirm, others cannot recover, or soon will not.
 - **Do:** 1. Look at the mail service. 2. See the [fault](#the-mail-limit-is-reached). 3. Is somebody signing up in bulk?
+
+#### Late reminder
+
+- **Sounds when:** a reminder of a renewal is not out on its day. For the first renewal of a year the last day is the 31st before it.
+- **Means:** without it the renewal may not count ([N4](../legal/README.md#3-what-the-program-must-do-because-of-the-law)).
+- **Do:** 1. See whether mails go out at all ([fault](#the-mail-limit-is-reached)). 2. Get it out today. 3. If the day has passed: do not charge before the owner has decided.
+
+#### A job did not run
+
+- **Sounds when:** a background job, the daily copy or its weekly trial has not succeeded for twice its usual time.
+- **Means:** nobody notices this otherwise. What it stands for is in the tables above.
+- **Do:** 1. Read its last line in the server log. 2. For the copy: is there room on the disk of the files? 3. If a delivery came before: [go back](#go-back).
 
 #### Too old
 
@@ -310,9 +343,21 @@ Designed: P15.19. Thresholds from [ADR-0011 §5](../adr/0011-hosting.md#5-alarms
 
 #### Direct writing is off
 
-- **Sounds when:** a disk of BidCad does not write directly (`dio` is not `1`), [ADR-0011 §3.2](../adr/0011-hosting.md#32-disk-set-aside-not-only-counted). It is not in the table of §5.
+- **Sounds when:** a disk of BidCad does not write directly (`dio` is not `1`), [ADR-0011 §3.2](../adr/0011-hosting.md#32-disk-set-aside-not-only-counted).
 - **Means:** "Saved" may no longer be true after an error of the real disk.
 - **Do:** 1. Stop taking deliveries. 2. See how the disk was set up after the last start. 3. Set it up again with the unit of P15.19; the mount must fail while `dio` is not `1`.
+
+#### Disk is read only
+
+- **Sounds when:** the system no longer lets BidCad write on one of its two disks.
+- **Means:** the disk had an error. Work stays in the browsers.
+- **Do:** 1. Stop BidCad. 2. Change nothing. 3. Call both people. See the [fault](#the-disk-of-the-files-is-full-read-only-or-damaged).
+
+#### Damaged file
+
+- **Sounds when:** the file store finds a file that is not what was saved.
+- **Means:** one state of one drawing cannot be read. It may be the first sign of a dying disk.
+- **Do:** 1. Keep the file as it is. 2. Write down which drawing. 3. Look at the disk. See the [fault](#the-disk-of-the-files-is-full-read-only-or-damaged).
 
 ## 4. Faults
 
@@ -343,7 +388,7 @@ All designed, with P15.19 unless said. Each in the same form. Where no record sa
 
 1. After a delivery: [go back](#go-back).
 2. Fix the one thing the sentence names, then `check` again.
-3. If a disk is not mounted, mount it. **Never prepare an empty folder or a new database to make the program start.** An empty folder must never look like an empty BidCad. That is why the program refuses.
+3. If a disk is not mounted, mount it. **Never use `prepare-files` or prepare an empty folder or a new database to make the program start.** An empty folder must never look like an empty BidCad. That is why the program refuses.
 
 **How you know it is over:** `bidcad-server health` answers, the trial round passes, the alarm is quiet on both sides.
 
@@ -380,11 +425,9 @@ In progress (P15.5e) for what the store does; designed for the disk itself.
 | State | Sign |
 |---|---|
 | Full | Alarm *Disk* before. Uploads are refused: "the disk is full". Work stays in the browsers |
-| Read-only | Uploads are refused: "the disk cannot be written to". The system does this at the first error of the disk (`errors=remount-ro`) |
-| Damaged file | The store reports a file that is not what was saved. It never removes or repairs it |
+| Read-only | Alarm *Disk is read only*. Uploads are refused: "the disk cannot be written to". The system does this at the first error of the disk (`errors=remount-ro`) |
+| Damaged file | Alarm *Damaged file*. The store reports a file that is not what was saved. It never removes or repairs it |
 | Not there | The program does not start |
-
-No alarm of ADR-0011 §5 names read-only or a damaged file.
 
 **What to look at:** the server log (it names the step that failed and the error number), the log of the system about the disk, the size of both disks, `dio`.
 
@@ -407,7 +450,7 @@ No alarm of ADR-0011 §5 names read-only or a damaged file.
 
 - The end date and the name of the certificate that is **really served**.
 - The log of the proxy: did the renewal fail? The issuer no longer warns by mail ([§2.5](../adr/0011-hosting.md#25-certificates)).
-- Does port 80 send on to https? Does the name still point to the machine? With a domain of our own: does its CAA record still allow this issuer?
+- Does port 80 send on to https? Does the name still point to the machine? When there is a domain of our own: does its CAA record still allow this issuer?
 
 **What to do**
 
@@ -431,12 +474,12 @@ No alarm of ADR-0011 §5 names read-only or a damaged file.
 
 **What to do**
 
-1. Nothing is lost: mails wait in our queue and go out the next day, recovery and confirmation first. **A recovery link lives 30 minutes**, so people ask for a new one once mail goes again ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)).
-2. Look whether somebody signs up or asks for recovery in bulk. The limits are 5 sign-ups an hour per network and 3 such mails an hour per account.
-3. If the service itself fails or refuses: change to another one. It is one secret file (`BIDCAD_SMTP_URL_FILE`) and a restart.
+1. Nothing is lost: mails wait in our queue. **Two lines:** confirming, recovery, change of the mail address, security, and the mails that the law wants at once have a part of the day's number that nobody else may use, so they go on. Reminders, invitations and other notices go out the next day, reminders first ([ADR-0011 §6](../adr/0011-hosting.md#6-mail)). A recovery link lives 30 minutes from being sent, so it does not arrive dead.
+2. Look whether somebody signs up or asks for recovery in bulk. The limits are 5 sign-ups an hour per network, and 3 such mails an hour per account with a limit for the day.
+3. If even the reserved part is used up, or the service itself fails or refuses: change to another one that costs nothing. It is one secret file (`BIDCAD_SMTP_URL_FILE`) and a restart.
 4. A renewal reminder that waits can void a renewal ([N4](../legal/README.md#3-what-the-program-must-do-because-of-the-law)): check that the reminders went out.
 
-**How you know it is over:** nothing older than 15 minutes waits, a real mail to a test address arrives in the inbox.
+**How you know it is over:** no mail of the first line is older than 15 minutes, a real mail to a test address arrives in the inbox.
 
 ### Payment messages do not arrive
 
@@ -476,7 +519,7 @@ No alarm of ADR-0011 §5 names read-only or a damaged file.
 2. The disks must be mounted before Docker starts, then the database, then the program. A missing disk means no start, not an empty BidCad.
 3. For 2 minutes afterwards every session counts as present, so a login still asks before it closes another place. Run the trial round.
 
-**What is true if the disks are gone: there is no copy outside the server for now (R-95).** A copy is planned and not done ([ADR-0009 §8.7](../adr/0009-web-accounts-sessions-and-ai.md#87-no-copy-outside-the-machine-for-now-r-95)).
+**What is true if the disks are gone: there is no copy outside the server for now (R-95).** The daily copies of the database are gone with it. A copy outside is planned and not done ([ADR-0009 §8.7](../adr/0009-web-accounts-sessions-and-ai.md#87-no-copy-outside-the-machine-for-now-r-95)).
 
 | Lost for good | What customers still have |
 |---|---|
@@ -484,15 +527,15 @@ No alarm of ADR-0011 §5 names read-only or a damaged file.
 | All placed pictures, plans and files | Their own originals, if they kept them |
 | Accounts, passwords, companies, memberships, seats | – |
 | Who has paid | The payment provider still has each order, with the workspace and mail address |
-| Logs, the log of what people did, secrets on the machine | The owner keeps the secret of the journals |
+| Logs, the log of what people did, secrets on the machine | The owner keeps the secrets of the journals |
 | | In a browser: only work not yet sent, locked; finished files not yet saved |
 
-1. **Tell customers at once, if you can reach them: an open tab still holds its drawing. Do not close it; download it as DXF first.** Time counts: after 12 hours without contact a tab only shows the drawing.
+1. **Tell customers at once. The list is at the payment provider:** it has the mail address of everybody who pays, and it is the only list left. Write from an address that does not need our server. An open tab still holds its drawing: **do not close it; download it as DXF first.** Time counts: after 12 hours without contact a tab only shows the drawing.
 2. Say plainly what is gone. The [terms](../legal/terms.md) told them before they paid.
-3. Build anew: a machine, the proxy, the share and disks, new secrets (the journals secret from the owner), an empty database, then [Start it](#start-it). The code and the image come from the development computer, not from the lost machine.
+3. Build anew: a machine, the proxy, the share and disks, new secrets (the journals secrets from the owner), an empty database, then [Start it](#start-it). The code and the image come from the development computer, not from the lost machine.
 4. Find who paid from the provider. Everybody signs up again.
 
-Whether work that is locked in a browser can be opened by an account that is new has not been decided.
+**Work that is locked in a browser stays locked** for an account that is new: its key needs a value of the old account, and that is gone with the database.
 
 **How you know it is over:** the trial round passes, and every paying customer was told.
 
@@ -507,7 +550,7 @@ The program reads its settings once, at the start. So a changed file counts afte
 | Secret | For | Change it | If it leaks |
 |---|---|---|---|
 | **Signing** | Passes and proofs | New secret on the first line; the old one behind it, with the time until which it counts (10 minutes). Restart | Change at once, leave the old one out, `bidcad-server end-all-sessions` |
-| **Journals** | Keys of work sealed in the browsers | **Only add** a new line above. Never remove one. Restart | With a copy of a browser's storage, old sealed work could be opened. Adding does not close that. **No way to withdraw it is decided** |
+| **Journals** | Keys of work sealed in the browsers | **Two are valid at a time.** New one on the first line, the older one behind it. Restart. At each login the page seals again with the newer one | With a copy of a browser's storage, sealed work could be opened. Change it at once. The older one goes out when the time is over that the texts for customers name; **they name none yet** ([ADR-0011 §7](../adr/0011-hosting.md#7-secrets)) |
 | **Database**, one password for each role (running server: two; changes of the structure; copy) | Access to the database | New password in the database, new file, restart | The database has no port on the machine; still change it, and ask how it got out |
 | **Mail login** | Sending mails | At the mail service, new file, restart | Somebody can send in our name. Change it at once; tell customers if it was used |
 | **Payments:** key, and secret of the messages | Acting at the provider; proving its messages | At the provider, which lets both count for a while | Key: withdraw it at the provider at once. Message secret: forged messages are only hints, but change it |
@@ -515,9 +558,9 @@ The program reads its settings once, at the start. So a changed file counts afte
 
 Change a secret when somebody who could read it leaves, and after a leak. Change each once on the test system, so that it is known to work. Signing and journals are **two** secrets on purpose.
 
-**The owner also keeps the journals secret** in the password safe. If it is lost, unsent work and finished films in browsers can never be opened again.
+**The owner also keeps the journals secrets** in the password safe. If they are lost, unsent work and finished films in browsers can never be opened again.
 
-**Even more dangerous are the owner's logins** at the seller of a domain, the DNS, the hosting company, the mail service and the payment provider. Each needs a long password of its own and a second factor. Whoever has the domain has BidCad. The same goes for the access to the machine.
+**Even more dangerous are the owner's logins** at the seller of a domain, the DNS, the hosting company, the mail service and the payment provider. Each needs a long password of its own and a second factor. When there is a domain, whoever has it has BidCad. The same goes for the access to the machine.
 
 ## 6. When data got out
 
@@ -528,7 +571,7 @@ In this order:
 1. Write down the time, who noticed and what was seen, not on the affected machine. Tell the owner.
 2. **Stop it:** `bidcad-server end-all-sessions` (in progress, P15.2b) ends every session and every AI. Not enough? Take BidCad's route away; the other products run on.
 3. **Keep the traces before anything is restarted:** the server logs, `audit_log`, the log of the proxy, the running image, the list of containers.
-4. **Change the secrets** of [5](#5-secrets), and the owner's logins if in doubt. Journals: add only.
+4. **Change the secrets** of [5](#5-secrets), and the owner's logins if in doubt. Journals: a new one on top, the older one stays for now.
 5. Find out who is affected. Whoever was on the machine itself leaves no trace in BidCad: then everybody counts.
 6. Tell companies, people and authorities as [leak.md](../legal/leak.md#the-first-hours) says.
 7. Write what happened, close the hole, add the test that would have found it.
@@ -549,11 +592,9 @@ What is known about room ([storage-figures.md](storage-figures.md)):
 
 - **Database, 10 GB:** the rows of 1,000 people fit with ordinary work. At the limits of 8 MiB for each account they can take up to 15 GB.
 - **Files, 30 GB:** 1,000 people like the middle one of the estimate have 18 GB, just where the alarm sounds. That rests on assumptions, not on measurements.
-- The copy of the database before a change of structure lies on the disk of the files, and takes room there.
+- The copies of the database (two daily ones, one from before a change of structure) lie on the disk of the files and take room there. How much is measured on the test system.
 
-## 8. What is not decided
-
-Listed here, not solved.
+## 8. What is still open
 
 **Waiting for the owner** ([ADR-0011 §0](../adr/0011-hosting.md#0-what-needs-a-yes-first)):
 
@@ -561,17 +602,6 @@ Listed here, not solved.
 - Whether the proxy may be updated. Without it BidCad does not open to the public behind it.
 - How the program gets to the server: as an image, or as a service of the system.
 
-**The domain** (R-97: none is bought for now). BidCad then gets a name made from the address of the server. The switch against floods ([ADR-0011 §8](../adr/0011-hosting.md#8-when-bidcad-is-attacked-with-floods-s9)), the CAA record and mail under our own name need a domain. When it comes, sign-ins and AI connections made with the old name are made again.
+**The domain** (R-97: none is bought for now). BidCad then gets a name made from the address of the server. Everything here that needs a domain is marked "when there is one": the switch against floods ([ADR-0011 §8](../adr/0011-hosting.md#8-when-bidcad-is-attacked-with-floods-s9)), the CAA record and mail under our own name. When it comes, sign-ins and AI connections made with the old name are made again.
 
-**Not fixed by any decision:**
-
-- Whether the containers start again by themselves after a crash or a restart of the machine.
-- Which command prepares the folder of the files.
-- How the watcher, outside the containers, reaches the second port of the program.
-- How the copy of the database is made, checked and restored.
-- How logs are deleted after 30 days, when their limit is one of size.
-- Alarms for a read-only disk, a damaged file, a job that does not run, a late reminder.
-- How often the store reads all files.
-- How customers are reached when the server and its mail addresses are lost.
-- How a leaked journals secret is taken out of use.
-- Which mail service and which payment provider.
+**Belongs to a task, and must cost nothing fixed** (R-97): which mail service (P15.3), which payment provider (P15.11).

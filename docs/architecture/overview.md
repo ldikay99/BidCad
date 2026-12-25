@@ -33,7 +33,7 @@ flowchart LR
 | **Person** | Uses BidCad | Everything that is theirs | Built for one person without account |
 | **AI program** | Draws, asks and renders for the person | The one drawing that is open, only after *Allow* | Designed. A connection on one's own computer is built, for development |
 | **Payment provider** | Takes the money, keeps the cards | What is bought, name, addresses. We never see a card number | Designed, not chosen |
-| **Mail service** | Confirming, recovering, notices | Address and text of the mail | Designed |
+| **Mail service** | Confirming, recovering, notices. One that costs nothing; we run no mail server of our own | Address and text of the mail | Designed, not chosen |
 | **List of stolen passwords** | Refuses a password that is known to thieves | The first 5 characters of a hash, nothing else | Designed |
 | **Alarm services** | Tell us when BidCad does not answer | Figures, no names | Designed |
 
@@ -281,7 +281,7 @@ Each promise is held by one place in the design, mostly the database, because th
 
 ## 8. The weak points, said plainly
 
-- **One machine, one disk, no copy outside** (R-95). When it stops, nobody can log in; open tabs draw on. When its disk dies, everything of everybody is lost.
+- **One machine, one disk, no copy outside** (R-95). When it stops, nobody can log in; open tabs draw on. When its disk dies, everything of everybody is lost. A copy of the database is to be made there each day (designed); it helps against a mistake of ours, not against a dead disk.
 - **The machine is shared** with other products. BidCad gets a fixed share of it. What is free there was measured once: [server-baseline.md](server-baseline.md).
 - **An AI needs an open tab that is awake.** On a telephone, or in a tab hidden for long, it will often get no answer.
 - **The password is the only lock** at login. There is no second code (R-83).

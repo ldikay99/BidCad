@@ -2,13 +2,13 @@
 
 State: 2026-12-25. Words as in the [glossary](glossary.md). What happens behind a screen is told in [processes.md](processes.md), the states in [states.md](states.md).
 
-**Built today is the drawing window without accounts**, with its start page, the page "not found" and the notice of a new build. **Every screen that needs an account is designed**, mostly in [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md). This document decides nothing. Where no document says something, it reads **not decided**, and [section 7](#7-not-decided-or-in-contradiction) lists it.
+**Built today is the drawing window without accounts**, with its start page, the page "not found" and the notice of a new build. **Every screen that needs an account is designed**, mostly in [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md). This document decides nothing; it shows what was decided elsewhere. [Section 7](#7-what-is-still-open) lists the little that is open.
 
 | | |
 |---|---|
 | [1. Map of the screens](#1-map-of-the-screens) | [5. The messages](#5-the-messages) |
 | [2. The screens one by one](#2-the-screens-one-by-one) | [6. Paid, payment failed, ended](#6-paid-payment-failed-ended) |
-| [3. Rights](#3-rights) | [7. Not decided or in contradiction](#7-not-decided-or-in-contradiction) |
+| [3. Rights](#3-rights) | [7. What is still open](#7-what-is-still-open) |
 | [4. How page and server stay equal](#4-how-page-and-server-stay-equal) | |
 
 ---
@@ -36,7 +36,7 @@ flowchart TB
   account --> subs["Subscription"]
 ```
 
-One signs up, confirms the mail address and logs in. Whoever never paid sees the page to pay. Whoever paid sees their drawings. If BidCad is open at another place, a question comes first. A forgotten password leads back to logging in. From the list one opens a drawing, and from there its history and *Your AI*. The account holds the subscription.
+One signs up, confirms the mail address and logs in. Whoever never paid sees the page to pay. Whoever paid sees their drawings. If BidCad is open at another place, a question comes first. A forgotten password leads back to logging in. From the list one opens a drawing, and from there its history and *Your AI*. The account holds the subscription, the own activity, *My data*, *Create a company* and *Delete my account*.
 
 ### A company
 
@@ -57,7 +57,7 @@ flowchart TB
   leaves -->|"by an administrator"| waiting["Drawings that wait<br/>for the owner"]
 ```
 
-An invited person accepts after signing up or logging in. Without a seat they see only the page "no seat yet". With a seat they see their drawings. The owner also buys, and looks after the subscription. Owner and administrators have *People and seats* and the log. When somebody leaves and an administrator does it, the drawings wait for the owner. How a company is founded is [not decided](#7-not-decided-or-in-contradiction).
+An invited person accepts after signing up or logging in. Without a seat they see only the page "no seat yet". With a seat they see their drawings. The owner also buys, and looks after the subscription. Owner and administrators have *People and seats* and the log. When somebody leaves and an administrator does it, the drawings wait for the owner. A company is founded in the account of a person, with *Create a company*. Whoever belongs to more than one workspace chooses above the list of drawings which one it shows.
 
 ### The drawing window
 
@@ -90,10 +90,13 @@ Menu bar and file tabs are at the top, the tool sets on the left, the drawing ar
 
 Rules for all designed screens:
 
-- **Address:** only the two built ones are decided. Server routes (`/api/v1/…`) are not addresses of screens.
+- **Address:** decided in [ADR-0009 §8.1](../adr/0009-web-accounts-sessions-and-ai.md#81-tables-routes-messages). Today only `/` exists, and it is the drawing window. Server routes (`/api/v1/…`) are not addresses of screens.
+- **Every screen has words for four cases:** nothing there yet, loading, no network, refused. Where no fixed words stand below, the task that builds the screen writes them, in the way of the ones in [section 5](#5-the-messages).
 - **Without network:** BidCad cannot be **started** without network in the first version ([ADR-0009 §11](../adr/0009-web-accounts-sessions-and-ai.md#11-what-the-first-version-leaves-out)). An open drawing window goes on.
 - **Server not reachable:** a page believes "log in", "not allowed" or "not found" only from an answer in BidCad's own form of error. Everything else means "try again" ([ADR-0011](../adr/0011-hosting.md), proposed).
+- **Refused:** the server says why with one word (section 4), and the page makes a sentence of it.
 - **Pressed twice:** one effect, the same answer ([R-88](../../REGLAS.md)).
+- **Notices that we owe** ([N12](../legal/README.md#3-what-the-program-must-do-because-of-the-law)): new terms or privacy text, the protection service switched on or off, a leak, "choose a new password". They stand in a line at the top of every page with an account, from the next login on.
 - **Words:** `M…` points to [section 5](#5-the-messages).
 
 ### Sign up
@@ -102,15 +105,15 @@ Designed (P15.3, P15.7), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/sign-up` |
 | **Who gets here** | Somebody without an account, also somebody a company invited |
 | **On it** | Name, mail address, password, country and state, the two boxes (M1). The page proposes four random words as a password, and pasting is allowed ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)). Links to the legal texts |
 | **Can be done** | Sign up |
 | **Leads to** | "Look into your mail" |
 | **Empty** | The empty form |
-| **Loading** | Not decided |
+| **Loading** | Words with the screen |
 | **Without network** | Cannot be opened |
-| **Refused** | Password too short, common, stolen or holding the own name. A country that is not served: a plain sentence, words not decided. A known mail address gets the **same answer** as a new one. Too many tries from one network |
+| **Refused** | Password too short, common, stolen or holding the own name. A country that is not served: a plain sentence. A known mail address gets the **same answer** as a new one. Too many tries from one network |
 
 ### Confirm mail
 
@@ -118,14 +121,14 @@ Designed (P15.3), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-a
 
 | | |
 |---|---|
-| **Address** | Not decided. The secret of the link stands behind `#` |
-| **Who gets here** | After signing up; from the link in the mail; after a right password while not confirmed |
+| **Address** | `/confirm`. The secret of the link stands behind `#` |
+| **Who gets here** | After signing up; from the link in the mail; after a right password while not confirmed; to confirm a new mail address |
 | **On it** | "Look into your mail"; on the page from the link one button; a way to ask for a new link |
 | **Can be done** | Confirm (only the button uses the link); ask for a new link |
 | **Leads to** | Log in. That browser counts as a usual one |
 | **Empty** | Does not apply |
-| **Loading** | Not decided |
-| **Without network** | Not decided |
+| **Loading** | Words with the screen |
+| **Without network** | The button works again when the network is back |
 | **Refused** | Link older than 24 hours or used already: log in and ask for a new one. No session begins before confirming. After 30 days without it the account is deleted ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)) |
 
 ### Log in
@@ -134,13 +137,13 @@ Designed (P15.3, P15.4), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/log-in`. `/` shows the same to whoever is not logged in |
 | **Who gets here** | Everybody without a live session in this browser; after being logged out |
 | **On it** | Mail address, password, *Forgot password*. No code (R-83). After being logged out, why (M4, M6) |
 | **Can be done** | Log in |
-| **Leads to** | BidCad is open elsewhere; or the drawings; or the page to pay if never paid; or "no seat yet". If an AI was connected, the question *Go on* (M13). From a new browser, M7 goes to the usual place and by mail |
+| **Leads to** | BidCad is open elsewhere; or the drawings; or the page to pay if never paid; or "no seat yet". New terms that wait for a yes come first. If an AI was connected, the question *Go on* (M13). From a new browser, M7 goes to the usual place and by mail |
 | **Empty** | The empty form |
-| **Loading** | Not decided. While the server is busy the page tries again. While it starts: M8 |
+| **Loading** | While the server is busy the page tries again. While it starts: M8 |
 | **Without network** | Cannot log in |
 | **Refused** | Wrong mail or password: one same answer. Too many tries: M2 |
 
@@ -150,14 +153,14 @@ Designed (P15.4, P15.6), ADR-0009 [§2](../adr/0009-web-accounts-sessions-and-ai
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | None of its own: the login page changes |
 | **Who gets here** | Who gives the right password while another place is present |
-| **On it** | Browser, system and since when (M3); one line more if a video is being made there |
+| **On it** | Browser, system, since when and when it was last seen (M3); one line more if a video is being made there |
 | **Can be done** | *Go on here* or *Cancel* |
 | **Leads to** | Go on: the drawings, and the other place is closed. Cancel: log in, nothing changed |
 | **Empty** | Does not apply |
-| **Loading** | Not decided |
-| **Without network** | Not decided |
+| **Loading** | Words with the screen |
+| **Without network** | The question stays, and *Go on here* works when the network is back, within the 5 minutes |
 | **Refused** | The question is valid for 5 minutes. If the other place changed meanwhile, the question comes again with what is open now ([ADR-0009 §2.2](../adr/0009-web-accounts-sessions-and-ai.md#22-logging-in-when-the-account-is-open-elsewhere)) |
 
 A place that was silent for 2 minutes is ended without this question (M5).
@@ -176,7 +179,7 @@ Designed (P15.4, P15.6), ADR-0009 [§2](../adr/0009-web-accounts-sessions-and-ai
 | **Empty** | Does not apply |
 | **Loading** | While work is still on its way, M4 says so |
 | **Without network** | The place learns of the end at its next contact |
-| **Refused** | *It was not me* works only against a browser younger than this one. Words for other reasons of the end are not decided |
+| **Refused** | *It was not me* works only against a browser younger than this one. For the other reasons of an end the page has a sentence of its own (section 4) |
 
 ### Forgotten password
 
@@ -184,15 +187,15 @@ Designed (P15.3), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-a
 
 | | |
 |---|---|
-| **Address** | Not decided. The secret of the link stands behind `#` |
+| **Address** | `/recover`. The secret of the link stands behind `#` |
 | **Who gets here** | From *Forgot password* on the login; from the mail about a new login (*It was not me*) |
 | **On it** | First the mail address; on the page from the link the new password |
 | **Can be done** | Ask for the mail; set a new password |
 | **Leads to** | Log in. The open session ends, the AI connection is revoked, this browser is the one known browser |
 | **Empty** | The empty form |
-| **Loading** | Not decided |
+| **Loading** | Words with the screen |
 | **Without network** | Cannot be done |
-| **Refused** | Unknown address: same answer as a known one. Link older than 30 minutes or used. At most 3 such mails an hour ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)) |
+| **Refused** | Unknown address: same answer as a known one. Link older than 30 minutes, counted from the sending of the mail, or used. At most 3 such mails an hour, and a limit for the day ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)) |
 
 ### Accept an invitation
 
@@ -200,15 +203,15 @@ Designed (P15.10), [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-
 
 | | |
 |---|---|
-| **Address** | Not decided. The secret of the link stands behind `#` |
+| **Address** | `/invite`. The secret of the link stands behind `#` |
 | **Who gets here** | Who has the link, for one mail address |
 | **On it** | A button to accept; sign up or log in first |
 | **Can be done** | Accept |
 | **Leads to** | Drawings if a seat was kept, else "no seat yet" |
 | **Empty** | Does not apply |
-| **Loading** | Not decided |
+| **Loading** | Words with the screen |
 | **Without network** | Cannot be done |
-| **Refused** | Older than 7 days, withdrawn, written for another address, or its writer has left or lost the role |
+| **Refused** | Older than 7 days, withdrawn, written for another address, or its writer has left or lost the role. The company has stopped paying |
 
 ### No seat yet
 
@@ -216,14 +219,14 @@ Designed (P15.10), [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/drawings`, which shows this instead of the list |
 | **Who gets here** | A member or administrator of a company without a seat |
-| **On it** | Name of the company, the own account, M9. The server sends no drawing and not the program |
-| **Can be done** | Look at the own account; log out. An administrator also has *People and seats* |
+| **On it** | Name of the company, name of its owner, the own account, M9. The server sends no other name, no drawing and not the program |
+| **Can be done** | Look at the own account; leave the company; log out. An administrator also has *People and seats* |
 | **Leads to** | Account |
 | **Empty** | This is the empty screen |
-| **Loading** | Not decided |
-| **Without network** | Not decided |
+| **Loading** | Words with the screen |
+| **Without network** | Words with the screen |
 | **Refused** | Every address of a drawing answers "not found" |
 
 ### Drawings
@@ -232,15 +235,15 @@ Designed (P15.7), [ADR-0009 §3](../adr/0009-web-accounts-sessions-and-ai.md#3-n
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/drawings`, the bin `/drawings/bin`. `/` leads here when logged in |
 | **Who gets here** | Whoever may look at something: with a seat, or the owner of a workspace |
-| **On it** | The own drawings; the owner sees all drawings of the company. A small picture of each. Which other columns: not decided |
-| **Can be done** | New, rename, put in the bin, restore (30 days), open |
+| **On it** | The own drawings; the owner sees all drawings of the company. For each a small picture, **name, when it was changed, size** (of the newest version with its files), and in a company **the holder**. Last changed first. A search by name. Above the list the workspace, for whoever has more than one |
+| **Can be done** | **New** makes a drawing on the server at once. **Add a file** makes one from a file of the computer. Open, rename, download, put in the bin. In the bin: restore, for 30 days |
 | **Leads to** | Drawing window, history, account |
-| **Empty** | Not decided |
-| **Loading** | A drawing just passed on: M19. A new browser opens 30 different drawings in 24 hours at full speed, then one a minute ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)); words not decided |
-| **Without network** | Not decided |
-| **Refused** | A drawing of somebody else looks like one that does not exist. Without the right to edit, no new, rename, bin or restore |
+| **Empty** | *New* and *Add a file* |
+| **Loading** | A drawing just passed on: M19. A new browser opens 30 different drawings in 24 hours at full speed, then one a minute ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)), and says so |
+| **Without network** | A drawing that is open goes on. The list cannot be loaded |
+| **Refused** | A drawing of somebody else looks like one that does not exist. Without the right to edit, no new, rename, bin or restore, and a line says why |
 
 ### Drawing window
 
@@ -248,15 +251,15 @@ Built for one person without account. Designed: saving on the server, the pen ([
 
 | | |
 |---|---|
-| **Address** | Today `/` |
+| **Address** | Today `/`. Designed: `/d/{drawing}` |
 | **Who gets here** | Today everybody. Designed: a session that may look at something |
 | **On it** | See [the map](#the-drawing-window). Designed: "Saving" or "Saved", and notices |
-| **Can be done** | Every command of the engine, by menu, tool, command line, shortcut or AI |
+| **Can be done** | Every command of the engine, by menu, tool, command line, shortcut or AI. Designed: *Save* sends what waits and can give the state a name; *Save as* makes a second drawing; "Save changes?" comes only while something could not be sent ([process 4](processes.md#4-working-and-saving)) |
 | **Leads to** | Dialogs; history; *Your AI* |
 | **Empty** | The start page (M22), built |
 | **Loading** | Built: the steps of starting the engine and of opening a file, with *Cancel* where it can be stopped |
-| **Without network** | Built: "Offline" (M23). Designed: drawing goes on, "Saving" lasts; after 12 hours M17 |
-| **Refused** | Built: the engine cannot start or the browser cannot draw (*Retry*); a file cannot be opened; a part fails (M25). Designed: no pen (M16); no room for another finished file (M21); right ended (section 4) |
+| **Without network** | Built: "Offline" (M23), and a sentence that says BidCad starts without a connection. That will not be true for the hosted BidCad and changes with it (P15.4 or P15.16). Designed: drawing goes on, "Saving" lasts; after 12 hours M17 |
+| **Refused** | Built: the engine cannot start or the browser cannot draw (*Retry*); a file cannot be opened; a part fails (M25). A sentence says that DWG needs the server; it changes with P15.14, because DWG is read in the browser. Designed: no pen (M16); no room for another finished file (M21); right ended (section 4) |
 
 ### One drawing with its history
 
@@ -264,14 +267,14 @@ Designed (P15.5b, P15.7). *Undo* in the open drawing is built.
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/d/{drawing}/history` |
 | **Who gets here** | Who may look. Also by *Undo* with nothing left to undo after opening again |
-| **On it** | The steps with time, person or AI, and command. The last 1,000 one by one, before them every 200th ([ADR-0009 §3.6](../adr/0009-web-accounts-sessions-and-ai.md#36-the-history-the-last-1000-steps-one-by-one-before-them-every-200th-for-good)). Separate versions (M18). A receiver sees only from the day of passing on |
-| **Can be done** | Go through the states; *Use this one* (needs the right to edit): a new step on top, nothing deleted |
+| **On it** | The steps with time, person or AI, and command. The last 1,000 one by one, before them every 200th ([ADR-0009 §3.6](../adr/0009-web-accounts-sessions-and-ai.md#36-the-history-the-last-1000-steps-one-by-one-before-them-every-200th-for-good)). Versions with a name. Separate versions (M18). A receiver sees only from the day of passing on |
+| **Can be done** | Go through the states; give a version a name; *Use this one* (needs the right to edit): a new step on top, nothing deleted |
 | **Leads to** | Back to the drawing window |
-| **Empty** | Not decided |
-| **Loading** | Not decided. M19 after passing on |
-| **Without network** | Not decided |
+| **Empty** | A new drawing has one state: the start |
+| **Loading** | Words with the screen. M19 after passing on |
+| **Without network** | The history cannot be loaded; the drawing goes on |
 | **Refused** | A state that cannot be opened: the last good one, with M20 |
 
 ### Look only
@@ -283,12 +286,12 @@ Designed (P15.5d). Today there are no rights, so there is no such screen.
 | **Address** | The drawing window |
 | **Who gets here** | (a) The owner without a seat while the company pays. (b) Everybody who may see it after paying stopped. (c) Who does not have the pen, because somebody else works there. (d) After 12 hours without contact |
 | **On it** | The drawing. The tools for changing are not there ([processes 5](processes.md#5-open-a-drawing)) |
-| **Can be done** | (a) and (b): move the view, layers on and off for oneself, measure, search. (b) also downloads as DXF |
+| **Can be done** | Move the view, layers on and off for oneself, measure, search, **download as DXF** |
 | **Leads to** | History; drawings |
 | **Empty** | Does not apply |
 | **Loading** | As the drawing window |
 | **Without network** | (d) M17 |
-| **Refused** | The engine refuses every other command, from menu, command line, script or AI ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). A line that says why: only (c) M16 and (d) M17 have words |
+| **Refused** | The engine refuses every other command, from menu, command line, script or AI ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). A line says why, from the word the server sends (section 4): (a) seat, (b) payment, (c) M16, (d) M17 |
 
 ### People and seats
 
@@ -296,15 +299,15 @@ Designed (P15.10), [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-
 
 | | |
 |---|---|
-| **Address** | Not decided |
-| **Who gets here** | Owner and administrators of a company |
+| **Address** | `/w/{workspace}/people` |
+| **Who gets here** | Owner and administrators of a company, also without a seat |
 | **On it** | People with name, mail, role, since, seat; the owner also sees their drawings. Invitations. Seats. For the owner, the waiting drawings (M11). On the page of somebody leaving, M10 |
-| **Can be done** | Invite, withdraw, give and take back a seat, somebody leaves. Only the owner: change roles, pass drawings on |
+| **Can be done** | Invite, withdraw, give and take back a seat, somebody leaves. Only the owner: change roles, pass drawings on, give up a bought seat for the next renewal, close the company |
 | **Leads to** | The page "somebody leaves"; buying more seats (owner) |
-| **Empty** | Not decided |
-| **Loading** | Not decided |
-| **Without network** | Not decided |
-| **Refused** | Inviting, roles, leaving and passing on ask the password again (passing on may take the key) and a browser that is not new. A seat goes to a different person once in 30 days. An administrator cannot touch the owner or another administrator. Words not decided |
+| **Empty** | Only the owner is there: *Invite* |
+| **Loading** | Words with the screen |
+| **Without network** | Nothing can be changed |
+| **Refused** | Inviting, roles, leaving and passing on ask the password again (passing on may take the key) and a browser that is not new. A seat goes to a different person once in 30 days. An administrator cannot touch the owner or another administrator. After paying stopped only memberships can end: no inviting, no seats, no roles, no passing on |
 
 ### Company log
 
@@ -312,13 +315,13 @@ Designed (P15.10, P15.20b), [ADR-0009 §6](../adr/0009-web-accounts-sessions-and
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/w/{workspace}/activity` |
 | **Who gets here** | Owner and administrators |
 | **On it** | When, kind, who, about whom, action, outcome, count. The owner also sees drawing, AI and reason, and times when we opened a drawing ([privacy 4](../legal/privacy.md#4-who-sees-it)). An administrator sees only the lines about people |
 | **Can be done** | Read |
-| **Leads to** | Not decided |
-| **Empty, loading, without network** | Not decided |
-| **Refused** | Members do not get here |
+| **Leads to** | People and seats; a drawing, for the owner |
+| **Empty, loading, without network** | Words with the screen |
+| **Refused** | Members do not get here. What concerns themselves they read under [*My activity*](#my-activity) |
 
 ### Buy and pay
 
@@ -326,29 +329,29 @@ Designed (P15.11), [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/account/subscription/buy` |
 | **Who gets here** | A person for themselves; the owner of a company |
-| **On it** | Month, quarter or year; a company: how many seats; state and postal address; price, tax and total; the text above the button and the two boxes ([M15](#5-the-messages)) |
+| **On it** | Month, quarter or year; a company: how many seats; state and postal address; price, tax and total; the text above the button and the two boxes ([M15](#5-the-messages)). With fewer seats than there are people with one: who keeps a seat |
 | **Can be done** | *Pay {total}* or *Not now* |
 | **Leads to** | The page of the payment provider, then BidCad; a mail as proof |
 | **Empty** | The empty form. A second page shows the same open order |
-| **Loading** | Not decided |
+| **Loading** | Words with the screen |
 | **Without network** | Cannot be done |
-| **Refused** | A box not ticked: the page says which. A country not served. Buying more asks for a usual browser; see [7](#7-not-decided-or-in-contradiction) for the password. An order not paid within an hour is over: begin again |
+| **Refused** | A box not ticked: the page says which. A country not served. **Buying more seats** asks for the password and a usual browser. The first purchase, and beginning again after paying stopped, ask for neither. An order not paid within an hour is over: begin again |
 
 ### Subscription
 
-Designed (P15.11), [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions). On the screens of the legal texts it is *Account → Membership*.
+Designed (P15.11), [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions). The texts for customers still write *Account → Membership*; they change with this screen (P15.11).
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/account/subscription`. Links in mails lead here |
 | **Who gets here** | Everybody who belongs to a workspace; who pays is the owner |
 | **On it** | Owner: state, price, seats, period, when a charge failed, when it ends, when it was stopped. Others: the state only. *Stop renewal* is visible without scrolling |
-| **Can be done** | Owner: stop the renewal (M14), *Renew again*, buy seats |
+| **Can be done** | Owner: stop the renewal (M14), *Renew again*, buy seats, give up a seat. After a failed charge **Pay now**, which leads to the page of the provider |
 | **Leads to** | Buy and pay; account |
 | **Empty** | Never paid: the page to pay instead |
-| **Loading, without network** | Not decided |
+| **Loading, without network** | Words with the screen |
 | **Refused** | Stopping is never refused to the owner: no password, no usual browser, in every state ([legal N2](../legal/README.md#3-what-the-program-must-do-because-of-the-law)) |
 
 ### Account
@@ -357,14 +360,28 @@ Designed (P15.3, P15.7), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/account` |
 | **Who gets here** | Everybody logged in, also without a seat |
-| **On it** | The places of the last 30 days; change password; whether to be told of a leak by mail; how many separate versions there are; log out |
-| **Can be done** | Change password (current password, usual browser); give or take back the consent; log out |
-| **Leads to** | Subscription; [closing the account](#closing-an-account) |
+| **On it** | The own name and mail address; the places of the last 30 days; change password; whether to be told of a leak by mail; how many separate versions there are; log out |
+| **Can be done** | Correct the name; change the mail address or the password (password, usual browser); *Create a company*; leave a company (password, usual browser); *My data*, the account data as a file; give or take back the consent; log out |
+| **Leads to** | Subscription; [*My activity*](#my-activity); [closing the account](#closing-an-account) |
 | **Empty** | Does not apply |
-| **Loading, without network** | Not decided |
-| **Refused** | A new browser cannot change the password; *Forgot password* is the way. Logging out with a render under way asks: wait or stop. With unsent work it offers to wait or to download |
+| **Loading, without network** | Words with the screen |
+| **Refused** | A new browser cannot change password or mail address; *Forgot password* is the way. Logging out with a render under way asks: wait or stop. With unsent work it offers to wait or to download |
+
+### My activity
+
+Designed (P15.7, P15.20b), [ADR-0009 §8.1](../adr/0009-web-accounts-sessions-and-ai.md#81-tables-routes-messages).
+
+| | |
+|---|---|
+| **Address** | `/account/activity` |
+| **Who gets here** | Everybody logged in |
+| **On it** | What happened in the own account and workspace, and **each time we opened a drawing this person holds**, with the reason ([privacy 4](../legal/privacy.md#4-who-sees-it)). In a company only the lines about oneself |
+| **Can be done** | Read |
+| **Leads to** | Account |
+| **Empty, loading, without network** | Words with the screen |
+| **Refused** | Nothing about other people is shown; the owner reads the [company log](#company-log) |
 
 ### Your AI and the question
 
@@ -372,9 +389,9 @@ Designed (P15.8), [ADR-0009 §5](../adr/0009-web-accounts-sessions-and-ai.md#5-t
 
 | | |
 |---|---|
-| **Address** | *Your AI* is a menu entry. The question opens from `/oauth/authorize` |
+| **Address** | `/account/ai`, also from the menu entry *Your AI*. The question opens from `/oauth/authorize` |
 | **Who gets here** | *Your AI*: who is logged in. The question: who is sent there by their AI program |
-| **On it** | Four steps (M12); the question (M26); in each new session *Go on* (M13); in the drawing window a strip (M27) |
+| **On it** | Four steps (M12), and under *Show me how* the steps for an AI program in general, with the address to copy and a link to the manual; the question (M26); in each new session *Go on* (M13); in the drawing window a strip (M27) |
 | **Can be done** | Copy the address; *Allow* or not; *Go on*, *Not now*, *Remove*; *End*, *Stop* |
 | **Leads to** | Back to the drawing |
 | **Empty** | No AI connected: the four steps |
@@ -384,16 +401,18 @@ Designed (P15.8), [ADR-0009 §5](../adr/0009-web-accounts-sessions-and-ai.md#5-t
 
 ### Closing an account
 
-**Not designed.** Only the [privacy text](../legal/privacy.md#7-deleting-your-account) promises it (P15.20b).
+Designed (P15.20b; the company P15.10), [ADR-0009 §6.1](../adr/0009-web-accounts-sessions-and-ai.md#61-leaving-by-oneself-closing-a-company-deleting-an-account), [privacy text](../legal/privacy.md#7-deleting-your-account). What happens behind it: [process 20](processes.md#20-an-account-is-deleted).
 
 | | |
 |---|---|
-| **Address** | Not decided. The path is *Account → Delete my account* |
-| **Who gets here** | Everybody for their own account; the owner also to delete the company |
-| **On it** | It asks twice and offers the download first |
-| **Can be done** | Delete the account. Also *Account → My data*: the account data as a file |
-| **Leads to** | Not decided |
-| **Empty, loading, without network, refused** | Not decided |
+| **Address** | None of its own: *Account → Delete my account*; for a company at the end of *People and seats* |
+| **Who gets here** | Everybody for their own account; the owner for the company |
+| **On it** | It asks twice, offers the download first, and says what goes, what stays and that nothing is paid back |
+| **Can be done** | Delete the account; close the company. Password and usual browser |
+| **Leads to** | Logged out, the login page. A mail says it is done |
+| **Empty, loading** | Words with the screen |
+| **Without network** | Cannot be done |
+| **Refused** | The owner of a company: close it first, or let us pass it on. A new browser |
 
 ### Legal texts
 
@@ -401,12 +420,13 @@ Designed (P15.7, P15.20b). The texts are written; none goes online before what i
 
 | | |
 |---|---|
-| **Address** | Not decided |
+| **Address** | `/terms`, `/privacy`, `/rules`, `/customer-data` |
 | **Who gets here** | Everybody, also without an account. The privacy text is linked with the word "Privacy" from the first page |
 | **On it** | [Terms](../legal/terms.md), [rules of use](../legal/acceptable-use.md), [privacy](../legal/privacy.md), [agreement on customer data](../legal/customer-data.md), each with version and date |
-| **Can be done** | Read |
+| **Can be done** | Read. When a new version waits for a yes: accept it, or look and download until then |
 | **Leads to** | Back |
-| **Empty, loading, without network, refused** | Not decided |
+| **Loading, without network** | Words with the screen |
+| **Empty, refused** | Does not apply |
 
 ### Not found
 
@@ -414,13 +434,13 @@ Built.
 
 | | |
 |---|---|
-| **Address** | Every address other than `/` |
+| **Address** | Today every address other than `/`. Designed: every one that is not in the list of [ADR-0009 §8.1](../adr/0009-web-accounts-sessions-and-ai.md#81-tables-routes-messages) |
 | **Who gets here** | Today everybody. Designed: also who asks for something that is not theirs |
 | **On it** | M24 |
 | **Can be done** | Go back to the workbench |
 | **Leads to** | `/` |
 | **Empty, loading** | Nothing while the page loads |
-| **Without network** | Not decided |
+| **Without network** | As built: the page itself is in the browser |
 | **Refused** | "Not yours" and "does not exist" are the same answer |
 
 ### Being updated
@@ -443,7 +463,7 @@ Built: the notice in the status bar. Designed: the rest ([ADR-0011](../adr/0011-
 
 ## 3. Rights
 
-The source is [`crates/server-core/permissions.json`](../../crates/server-core/permissions.json), as it stood on 2026-12-25. **If this section and the file differ, the file counts.** Four rights: **look** (see it on the screen, history too), **download** (as a DXF file), **edit**, **use** (export, print, render, video, AI).
+The source is [`crates/server-core/permissions.json`](../../crates/server-core/permissions.json), with the changes decided on 2026-12-25 that P15.2b brings into it ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). **When they are in, the file counts before this section.** Three rights: **look** (see it on the screen, its history too, and download it as DXF), **edit**, **use** (export, print, render, video, AI).
 
 ### On a drawing
 
@@ -451,53 +471,58 @@ A person stands to a drawing as **owner** of its workspace, or as its **holder**
 
 | Who, on which drawing | Paid, or payment failed | Read only, disputed, blocked | Never paid |
 |---|---|---|---|
-| Owner with a seat, every drawing of the workspace | look, download, edit, use | look, download | nothing |
-| Owner without a seat, every drawing of the workspace | look | look, download | nothing |
-| Administrator or member with a seat, a drawing they hold | look, download, edit, use | look, download | nothing |
+| Owner with a seat, every drawing of the workspace | look, edit, use | look | nothing |
+| Owner without a seat, every drawing of the workspace | look | look | nothing |
+| Administrator or member with a seat, a drawing they hold | look, edit, use | look | nothing |
 | Administrator or member with a seat, a drawing of another | nothing | nothing | nothing |
 | Administrator or member without a seat, any drawing, also their own | nothing | nothing | nothing |
 
-A person alone is the owner of their own workspace.
+A person alone is the owner of their own workspace. **Whoever may open a drawing may download it.** It is no right of its own: what is shown has to be sent, so nobody could hold such a line.
 
 ### In a company
 
 The roles are owner, administrator and member. The file names the role; some lines are narrowed further by the database ([`0007_guard_rules.sql`](../../crates/server-core/migrations/0007_guard_rules.sql)).
 
-| Action | Owner | Administrator | Member | Asked again |
-|---|---|---|---|---|
-| See the company | yes | yes | yes | – |
-| See the subscription | all | state only | state only | – |
-| Rename the company | yes | no | no | – |
-| See people | yes, with their drawings | yes, without drawings | no | – |
-| See, write, withdraw invitations | yes | yes, for members | no | Writing: password, usual browser |
-| See, give, take back seats | yes | yes, not the owner's, not other administrators' | no | – |
-| Somebody leaves | yes | yes, members and themselves | no | Password, usual browser |
-| Change a role | yes | no | no | Password, usual browser |
-| See waiting drawings | yes | no | no | – |
-| Pass drawings on | yes | no | no | Usual browser, password or key |
-| Read the log | everything | lines about people, no drawing, AI or reason | no | – |
-| Stop the renewal, take it back | yes | no | no | Nothing |
-| Buy | yes | no | no | Password, usual browser. First purchase: no usual browser |
-| See an order | yes | no | no | – |
+| Action | Owner | Administrator | Member | Asked again | After paying stopped |
+|---|---|---|---|---|---|
+| See the company | yes | yes | yes | – | yes |
+| See the subscription | all | state only | state only | – | yes |
+| Rename the company | yes | no | no | – | yes |
+| See people | yes, with their drawings | yes, without drawings | no | – | yes |
+| See and withdraw invitations | yes | yes, for members | no | – | yes |
+| Write an invitation; accept one | yes | yes, for members | accept | Writing: password, usual browser | **no** |
+| See seats | yes | yes | no | – | yes |
+| Give a seat, take it back | yes | yes, not the owner's, not other administrators' | no | – | **no** |
+| Give up a bought seat at the next renewal | yes | no | no | – | does not apply |
+| Send somebody away | yes | yes, members | no | Password, usual browser | yes |
+| Leave by oneself | no | yes | yes | Password, usual browser | yes |
+| Change a role | yes | no | no | Password, usual browser | **no** |
+| See waiting drawings | yes | no | no | – | yes |
+| Pass drawings on | yes | no | no | Usual browser, password or key | **no** |
+| Read the log of the company | everything | lines about people, no drawing, AI or reason | no | – | yes |
+| Stop the renewal, take it back | yes | no | no | Nothing | does not apply |
+| Buy the first time, or begin again; *Pay now* | yes | no | no | Nothing | **yes** |
+| Buy more seats | yes | no | no | Password, usual browser | no, begin again |
+| Close the company | yes | no | no | Password, usual browser | yes |
 
-The file asks only for the role in these lines. It does not look at seat or payment.
+These lines look at the role and not at the seat. So **an administrator without a seat** looks after people as before and sees no drawing.
 
 ### On a drawing, by operation
 
 | Needs | Operations of the file |
 |---|---|
-| look | list, read, records, history, versions and their files, give the pen back, get the program folder `app` |
-| edit | create, rename, bin, restore, take the pen, save records, start an upload |
+| look | list, read, records, history, versions and their files (that is the download too), give the pen back, get the program folder `app` |
+| edit | create, rename, bin, restore, take the pen, save records, start an upload, give a version a name |
 | use | allow, activate and mark an AI, a call of an AI, get the program folder `use` |
 
-Everybody logged in may also look at and change the own account, its places and password, create a company, accept an invitation and end an AI connection. Anybody may sign up, log in and recover a password.
+Everybody logged in may also look at the own account, its places and its activity; correct the name; change password and mail address; get *My data*; create a company; accept an invitation; end an AI connection; delete the account. Anybody may sign up, log in and recover a password.
 
 ### The four cases people ask about
 
-- **No seat.** Sees no drawing, also not their own, and gets not even the program. The one exception is the owner of a company, who looks (R-80).
+- **No seat.** Sees no drawing, also not their own, and gets not even the program. The one exception is the owner of a company, who looks and downloads (R-80).
 - **Stopped paying.** Opens and downloads what is theirs, and does not edit, export, print, render or use an AI (R-81). In a company that is every drawing for the owner, and the own ones for who has a seat. Drawings are not deleted.
-- **The owner** sees every drawing of the company with its history (R-76). Without a seat they only look.
-- **An administrator** sees no drawing of others. They look after people and seats. When an administrator sends somebody away, the drawings wait for the owner.
+- **The owner** sees every drawing of the company with its history (R-76). Without a seat they look and download, and change nothing (R-80).
+- **An administrator** sees no drawing of others. They look after people and seats, also without a seat of their own. When an administrator sends somebody away, the drawings wait for the owner.
 
 ---
 
@@ -506,7 +531,7 @@ Everybody logged in may also look at and change the own account, its places and 
 Designed (R-78, [ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). Today there are no rights in the page.
 
 1. **One file** says who may do what. The server reads it. The database gets a copy of its drawing lines; the server refuses to start if the two differ.
-2. **The server sends, with every object, the operations this person may do on it** (`can`). The page shows exactly these and holds **no name of a role**.
+2. **The server sends, with every object, the operations this person may do on it** (`can`). The page shows exactly these and holds **no name of a role**. Beside it stands **why** something is not there, as one word: `session`, `terms`, `payment`, `seat`, `holder` or `role`. The page makes a sentence of it. For what is not theirs there is no reason, only "not found".
 3. **The page only hides. The server decides**, and the database checks again by itself. A call that was not offered is refused.
 4. **The engine keeps to it too.** It gets the rights when it opens a drawing, and refuses what they do not allow, however it was started.
 5. A changed page could edit its own copy of what it may look at. It could not save it, use the AI or see one drawing more.
@@ -517,14 +542,14 @@ Designed (R-78, [ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-
 | What changes | What the person sees |
 |---|---|
 | Logged in elsewhere | "Closed here" (M4). 5 seconds for the last records, 10 minutes for one upload |
-| Seat taken back, role changed, left the company | The session ends, the drawing leaves the screen, a render stops. Words not decided |
-| Password recovered, *It was not me*, two copies found | The same, and nothing more is accepted. Two copies: the person is told why, words not decided |
-| The subscription becomes read only, disputed or blocked | The session stays. The pen closes after 5 seconds. The drawing is now "look only". The render under way finishes; the AI is told at its next call |
+| Seat taken back, role changed, left the company | The session ends, the drawing leaves the screen, a render stops. A sentence says which of the three it was |
+| Password recovered, *It was not me*, two copies found | The same, and nothing more is accepted. Two copies: the person is told why |
+| The subscription becomes read only, disputed or blocked | The session stays. The pen closes after 5 seconds. The drawing is now "look only", and the line says that it is the payment. The render under way finishes; the AI is told at its next call |
 | A charge failed | Nothing changes for 7 days; who pays gets a notice |
-| The drawing is passed on or put in the bin by another | It goes from the screen. Words not decided |
+| The drawing is passed on or put in the bin by another | It goes from the screen, and a sentence says so |
 | Somebody else takes the pen | M16, and one looks on |
 
-The times are those of [ADR-0009 §2.3](../adr/0009-web-accounts-sessions-and-ai.md#23-how-a-session-ends) and [§3.3](../adr/0009-web-accounts-sessions-and-ai.md#33-one-pen-and-nobody-writes-late). The socket tells the tab (`rights.changed`, `place.ended`, `drawing.gone`). A place without network learns it at its next contact and can write nothing meanwhile ([states 1](states.md#1-session)).
+The times are those of [ADR-0009 §2.3](../adr/0009-web-accounts-sessions-and-ai.md#23-how-a-session-ends) and [§3.3](../adr/0009-web-accounts-sessions-and-ai.md#33-one-pen-and-nobody-writes-late). The socket tells the tab (`rights.changed` with the same word for why, `place.ended` with its reason, `drawing.gone`). The sentences are written with the screens (P15.7, P15.10, P15.11). A place without network learns it at its next contact and can write nothing meanwhile ([states 1](states.md#1-session)).
 
 ---
 
@@ -559,7 +584,7 @@ Words in quotes are fixed by the document linked. `{…}` is filled in by the pr
 M3, at the new place:
 
 > **Your account is open somewhere else**
-> {browser} on {system}, since {time}.
+> {browser} on {system}, since {time}, last seen at {time}.
 > You can only work in one place at a time. If you go on here, BidCad closes there. Everything is saved.
 > **[Go on here]** [Cancel]
 
@@ -626,13 +651,15 @@ M12, *Your AI*:
 >
 > Keep BidCad open while your AI works. **[Show me how]**
 
+*Show me how* gives the steps for an AI program in general, with the address to copy and a link to the manual. "MCP" stands only there and in the address.
+
 Above the login, if needed: "Log in to connect {AI}."
 
 M26, the question:
 
 > **Allow {AI} to work on your drawing?**
 >
-> **It can** see the drawing you have open, and draw in it. BidCad keeps the drawing as it was before.
+> **It can** see the drawing you have open, draw in it, and make renders, videos and exports of it on this computer. BidCad keeps the drawing as it was before.
 > **It cannot** open your other drawings or the files of your computer, and it cannot delete or share a drawing.
 >
 > **What {AI} reads of your drawing is sent to the company of that AI.** What happens to it there is decided by your agreement with that company, not by BidCad.
@@ -648,7 +675,7 @@ One line more when it applies:
 - "The answer goes to a program on your computer (**{address}**). Allow it only if you have just connected it yourself."
 - "You did not start this in BidCad. If somebody sent you a link, choose **Do not allow**."
 
-M13, in a new session: "**Go on with {AI}** ({domain})**?** It can see this drawing and draw in it. What it reads is sent to the company of that AI. **[Go on]** [Not now] [Remove]"
+M13, in a new session: "**Go on with {AI}** ({domain})**?** It can see this drawing, draw in it, and make renders, videos and exports of it on this computer. What it reads is sent to the company of that AI. **[Go on]** [Not now] [Remove]"
 
 M27, above the drawing: "**{AI} is connected to this drawing.** Try asking it: "What do you see in my drawing?" **[End]**". While it works: "{AI} is drawing … **[Stop]**". With another drawing in front: "{AI} works on *{drawing}*. **[Work on this one instead]**"
 
@@ -675,48 +702,20 @@ The three states an owner cares about. **Ended** is `read_only`: after 7 days wi
 | Export, print, render, video | Yes, with a seat | Yes, with a seat | No. One under way finishes |
 | Your AI | Yes, with a seat | Yes, with a seat | No (M29) |
 | History | Look; *Use this one* with the right to edit | The same | Look only |
-| Download as DXF | With a seat | With a seat | With a seat; the owner also without |
-| People and seats, log | As section 3 | As section 3 | Not decided |
-| Subscription | State, *Stop renewal* | State and the day of the failed charge; mail to who pays with a link to pay; *Stop renewal* | Paying again brings everything back |
-| Buy and pay | More seats | Not decided | Buy again |
+| Download as DXF | With a seat; the owner also without | The same | The same |
+| People and seats, log | As section 3 | As section 3 | Look; send away or leave. No inviting, no seats, no roles, no passing on |
+| Subscription | State, *Stop renewal*, give up a seat | State and the day of the failed charge; **Pay now**, also by the link in the mail; *Stop renewal* | Paying again brings everything back |
+| Buy and pay | More seats | More seats | Begin again. With fewer seats than before, who keeps one |
 
-"With a seat" holds for each person. The owner of a company without a seat only looks while it is paid. A workspace that **never paid** sees nothing but the page to pay.
+"With a seat" holds for each person, and seats stay with their people after paying stopped. The owner of a company without a seat looks and downloads in all three. A workspace that **never paid** sees nothing but the page to pay.
 
 ---
 
-## 7. Not decided or in contradiction
+## 7. What is still open
 
-Listed, not solved here. Line numbers are of 2026-12-25.
+The contradictions and gaps that stood here were settled on 2026-12-25; the answers are in the sections above and in [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md). What is left:
 
-### In contradiction
-
-1. **Password at the first purchase.** `permissions.json` line 66 asks password and usual browser for every order, and its note lifts only the usual browser. [processes.md](processes.md#11-buy) line 486 says the first purchase asks neither. [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md) line 526 names "buying more".
-2. **The no-seat screen.** ADR-0009 line 744 shows "Ask {owner}" and says in the next sentence that the server sends no names of people. `permissions.json` line 48 lets a member read the company without the accounts.
-3. **The right to download.** ADR-0009 line 528 says routes and engine make the difference to look. No operation of `permissions.json` asks for `download`, so only the engine can.
-4. **Menu entry.** [before-paying.md](../legal/before-paying.md) lines 30 and 90 and [terms.md](../legal/terms.md) line 65 say *Account → Membership*. [glossary.md](glossary.md) line 14 says subscription, and [processes.md](processes.md#14-stop-the-renewal) line 553 writes *Subscription*. The legal words count until changed.
-5. **The sentence about the AI before buying.** before-paying.md line 56 ends with "You cannot switch this off." ADR-0009 line 761 does not.
-6. **Sign up.** [processes.md](processes.md#1-sign-up) lines 41 and 51 ask for the state. `permissions.json` line 10 and [legal N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law) ask for country and state.
-7. **Change of the mail address.** `TAREAS.md` line 245 (P15.3) includes it. ADR-0009 line 1270 leaves it out of the first version.
-8. **No technical word.** ADR-0009 §5.1 says "MCP" appears on no screen (line 541). The address to copy ends in `/mcp` (line 546).
-9. **What the AI can do.** The question (ADR-0009 line 559) says it can see and draw. §5.7 also lets it start renders, videos and exports.
-10. **DWG, built text.** `packages/workbench/src/engine/Notices.tsx` line 39 says opening DWG needs the server. ADR-0009 line 1025 reads DWG in the browser and never on the server.
-11. **Start without network, built text.** `apps/web/src/pwa/PwaStatus.tsx` line 19 says BidCad starts without a connection. ADR-0009 line 1274 leaves that out of the first hosted version.
-12. **Promised, with no operation.** *My data*, *Delete my account*, *Delete the company* ([privacy.md](../legal/privacy.md) lines 92, 101 and 107), correcting the own name (line 93), and giving up a seat ([terms.md](../legal/terms.md) line 45) have no operation in `permissions.json`.
-
-### Not decided
-
-1. The address of every screen with an account, and what `/` shows to somebody not logged in.
-2. The list of drawings: columns, order, search, the bin, how a file from the computer becomes a drawing there. What *New*, *Open*, *Save*, *Save as* and "Save changes?" mean once the server saves everything.
-3. How a company is founded, and where a person switches between workspaces (ADR-0009 §6 only says they can).
-4. Words for empty, loading, without network and refused on most designed screens.
-5. Words when a session ends for another reason than a take-over, and a line that says why one only looks. `can` says what, not why, and what `rights.changed` carries is not written.
-6. Whether owner and administrators may still invite, give seats and pass drawings on after paying stopped. The file asks only for the role; R-81 says no change of any kind.
-7. Whether seats stay after a subscription ended. The file asks for a seat; ADR-0009 §7 says "if they had a seat".
-8. Where a failed charge is paid: the mail has `{pay_link}`, no screen or operation for it is named. The words of M14 fit a paid subscription, but stopping works in every state.
-9. An administrator without a seat: R-80 speaks of "only the menu of the page", [states 3](states.md#3-membership) and the file let them look after people.
-10. A member cannot leave a company by their own wish: only owner and administrators have that operation. What deleting an account does to the membership is not written.
-11. Closing a company: ADR-0009 §6 gives it to the owner, no operation and no screen exist.
-12. Where a person alone reads their log, and where a member sees that we opened one of their drawings ([privacy 4](../legal/privacy.md#4-who-sees-it)).
-13. Where the notices of [legal N12](../legal/README.md#3-what-the-program-must-do-because-of-the-law) stand, and whether new terms must be accepted again.
-14. The answer "open elsewhere" also carries when the place was last seen; the words of M3 do not show it.
-15. What *Show me how* shows.
+- **For the owner to confirm:** R-80 says that an owner without a seat "only looks". It is read here as "changes nothing", so downloading is included, because the [agreement on customer data](../legal/customer-data.md) promises it at any time.
+- **Texts for customers that have to follow** the screens stand in one list: [docs/legal, part 8](../legal/README.md#8-texts-for-customers-that-have-to-follow). Until then the legal texts count.
+- **Two sentences of the page that is built** are not true for the hosted BidCad and change with their tasks: that DWG needs the server (`packages/workbench/src/engine/Notices.tsx`, P15.14), and that BidCad starts without a connection (`apps/web/src/pwa/PwaStatus.tsx`, P15.4 or P15.16).
+- The sentences for empty, loading, no network and refused are written by the tasks that build the screens.
