@@ -67,7 +67,7 @@ Stages 1 to 3 are skipped when no Rust input changed since the last green gate (
 **5 repo rules**
 - `layers` — "crate X (Lk) depends on Y (Lm)": violates §4.1. Move the code or extract an interface downward; never edit the layer map to make it pass.
 - `assets` — a non-code asset (icon, font, pattern, image) is missing from `docs/assets.md` or has no licence. Add it with provenance (original / OFL / CC0) or remove it.
-- `branding` — a forbidden third-party name/URL/identifier was found; the output lists `file:line`. Rename or delete it; also check test fixtures, i18n JSON and comments. Legal notices live only in `LICENSES/THIRD_PARTY_NOTICES.md`.
+- `branding` — a forbidden third-party name/URL/identifier was found; the output lists `file:line`. Rename or delete it; also check test fixtures, i18n JSON and comments. The licences of libraries are mentioned only on the small page made for it (R-74, P15.18), nowhere else.
 - `types --check` — generated TS in `packages/protocol` is stale: run `cargo xtask types`, review, commit. Never hand-edit generated files.
 
 **6 supply chain**
