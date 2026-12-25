@@ -687,6 +687,16 @@ fn a_middle_drag_keeps_the_grabbed_point_under_the_pointer_to_the_release() {
 }
 
 #[test]
+fn the_query_says_what_a_dimension_measures() {
+    let mut f = Facade::default();
+    ok(&mut f, exec("dimlinear", json!({"p1": [0, 0], "p2": [30, 0], "at": [15, 5]})));
+    let h = f.session.doc().unwrap().model.iter().next().unwrap().handle.hex();
+    let ask = p::QueryEntitiesParams { handles: Some(vec![h]), limit: None };
+    let (ResultValue::Entities(e), _) = ok(&mut f, Request::QueryEntities(ask)) else { panic!() };
+    assert_eq!(e.entities[0].fields["measurement"], 30.0, "{:?}", e.entities[0].fields);
+}
+
+#[test]
 fn selection_entities_and_tables_queries() {
     let mut f = Facade::default();
     ok(&mut f, exec("layer.new", json!({"name": "Walls", "current": true})));

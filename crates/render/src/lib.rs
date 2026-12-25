@@ -1540,6 +1540,18 @@ pub fn dim_text(d: &Drawing, st: &bidcad_doc::DimStyle) -> DimText {
     DimText { font: bidcad_fonts::TextFont::resolve(&ts.font), fixed_height: ts.height, width_factor: ts.width_factor, oblique: ts.oblique }
 }
 
+/// What a dimension measures (radians for an angle), with the style's factor for lengths: the number
+/// its text says before it is rounded.
+pub fn measured(g: &DimGeometry, dm: &bidcad_doc::Dimension, style: &bidcad_doc::DimStyle) -> f64 {
+    let angle = matches!(dm.kind, bidcad_doc::DimKind::Angular | bidcad_doc::DimKind::Angular3P);
+    if angle { g.measurement } else { g.measurement * style.with_overrides(&dm.overrides).linear_factor }
+}
+
+/// [`measured`] of a dimension in a drawing.
+pub fn measured_in(d: &Drawing, dm: &bidcad_doc::Dimension) -> f64 {
+    measured(&dimension_in(d, dm), dm, &d.dim_style(&dm.style).cloned().unwrap_or_default())
+}
+
 /// Geometry of a dimension in a drawing: its style, overrides and text font.
 pub fn dimension_in(d: &Drawing, dm: &bidcad_doc::Dimension) -> DimGeometry {
     let style = d.dim_style(&dm.style).cloned().unwrap_or_default();

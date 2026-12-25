@@ -921,8 +921,9 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                 DimKind::ArcLength => 1,
             };
             w.i(70, ty | 32 | if dm.user_text_pos { 128 } else { 0 });
-            // The actual measurement (read-only in DXF): LISP's entget shows it.
-            w.f(42, g.measurement);
+            // The measurement (read-only in DXF), lengths times the style's factor as they are shown: LISP's
+            // entget shows it.
+            w.f(42, bidcad_render::measured(&g, dm, &style));
             if !dm.text.is_empty() {
                 w.s(1, &dm.text);
             }

@@ -101,6 +101,12 @@ pub(super) fn entity_props(d: &bidcad_doc::Drawing, e: &bidcad_doc::Entity) -> V
             o.insert("bounds".into(), json!([[b.min.x, b.min.y], [b.max.x, b.max.y]]));
         }
         match &e.kind {
+            // What it measures now, not what the file said once.
+            EntityKind::Dimension(dm) => {
+                if let Some(g) = o.get_mut("geometry").and_then(Value::as_object_mut) {
+                    g.insert("measurement".into(), json!(bidcad_render::measured_in(d, dm)));
+                }
+            }
             EntityKind::Line(l) => {
                 o.insert("length".into(), json!(l.a.xy().dist(l.b.xy())));
                 o.insert("angle".into(), json!(l.a.xy().angle_to(l.b.xy()).to_degrees()));
