@@ -17,6 +17,9 @@ use crate::Session;
 /// Most pieces of advice at once.
 const MOST: usize = 100;
 
+/// Size in metres of the foot of a post with an arm.
+const FOOT: f64 = 0.6;
+
 /// Something with a footprint: a rectangle turned any way, from `lo` to `hi`.
 struct Thing {
     h: Handle,
@@ -35,12 +38,20 @@ struct Thing {
 }
 
 impl Thing {
-    fn new(h: Handle, id: String, m: &Model3d) -> Option<Thing> {
-        let Shape3d::Component { id: kind, .. } = &m.shape else { return None };
+    fn new(h: Handle, id: String, m: &Model3d, u: f64) -> Option<Thing> {
+        let Shape3d::Component { id: kind, params } = &m.shape else { return None };
         if !plan::upright(&m.placement) {
             return None;
         }
-        let (a, b) = plan::local_box(&m.shape, 0)?;
+        let (mut a, mut b) = plan::local_box(&m.shape, 0)?;
+        let mut foot = false;
+        // A post with an arm stands where its foot is: there is room under the arm.
+        match kind.as_str() {
+            "lamp.street" | "lamp.street.tall" => (foot, b.y) = (true, b.y.min(a.y + FOOT * u)),
+            "signal.traffic" | "flagpole" if params.get("mirror").is_some_and(|v| *v > 0.0) => (foot, a.x) = (true, a.x.max(b.x - FOOT * u)),
+            "signal.traffic" | "flagpole" => (foot, b.x) = (true, b.x.min(a.x + FOOT * u)),
+            _ => {}
+        }
         let [x, y, _, _] = xf::axes(&m.placement);
         let (lx, ly) = (x.xy().len(), y.xy().len());
         if lx <= 0.0 || ly <= 0.0 {
@@ -48,6 +59,11 @@ impl Thing {
         }
         let (lo, hi) = plan::box_of(m);
         let c = (a + b) * 0.5;
+        let bounds = if foot {
+            Bounds2::from_points([(a.x, a.y), (b.x, a.y), (a.x, b.y), (b.x, b.y)].map(|(x, y)| m.placement.apply(Vec3::new(x, y, a.z)).xy()))
+        } else {
+            Bounds2::new(lo.xy(), hi.xy())
+        };
         Some(Thing {
             h,
             id,
@@ -59,7 +75,7 @@ impl Thing {
             half: Vec2::new((b.x - a.x) * lx / 2.0, (b.y - a.y) * ly / 2.0),
             lo: lo.z,
             hi: hi.z,
-            bounds: Bounds2::new(lo.xy(), hi.xy()),
+            bounds,
             around: m.info.get(super::entry::AROUND).cloned(),
         })
     }
@@ -221,7 +237,7 @@ pub fn about(s: &Session, unit: &Unit, touched: Option<&BTreeMap<Handle, String>
         return l.out;
     }
     let list = visible(s);
-    let mut things: Vec<Thing> = list.iter().filter_map(|(h, m)| Thing::new(*h, shown(*h), m)).collect();
+    let mut things: Vec<Thing> = list.iter().filter_map(|(h, m)| Thing::new(*h, shown(*h), m, u)).collect();
     things.arrange_by(|a, b| a.bounds.min.x.total_cmp(&b.bounds.min.x));
     let walls: Vec<(Handle, Wall)> = list
         .iter()

@@ -470,6 +470,36 @@ fn two_entries_with_one_id_are_told() {
 }
 
 #[test]
+fn a_post_with_an_arm_stands_where_its_foot_is() {
+    // The pavement ends at y = 1 and x = 1; the arms reach out over the road, and a car is under them.
+    let look = |above: f64, post: Value| {
+        let mut r = Rig::new();
+        let mut post = post;
+        post["above"] = json!(above);
+        let v = r.apply(json!({
+            "units": "m",
+            "objects": [{ "id": "kerb", "at": [-3, -3, 0], "shape": { "type": "box", "size": [4, 4, 0.15] } }],
+            "furniture": [
+                post,
+                { "id": "under the lamp", "component": "car", "center": [0, 2.7], "facing": "east" },
+                { "id": "under the signal", "component": "car", "center": [3, -1.2], "facing": "north" },
+            ],
+        }));
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        v["advice"].as_array().unwrap().iter().map(|a| a["message"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    for post in [
+        json!({ "id": "p", "component": "lamp.street.tall", "center": [0, 1.8], "facing": "north" }),
+        json!({ "id": "p", "component": "lamp.street", "center": [0, 1.2], "facing": "north" }),
+        json!({ "id": "p", "component": "signal.traffic", "center": [3, 0], "facing": "south", "params": { "mirror": 1 } }),
+        json!({ "id": "p", "component": "signal.traffic", "center": [3, 0], "facing": "north" }),
+    ] {
+        assert_eq!(look(0.15, post.clone()), Vec::<String>::new(), "{post}");
+        assert!(look(1.0, post.clone()).iter().any(|t| t.contains("floats 0.85 m")), "{post}");
+    }
+}
+
+#[test]
 fn advice_a_careful_person_would_give() {
     let mut r = Rig::new();
     r.good(room());
