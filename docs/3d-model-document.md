@@ -203,8 +203,8 @@ hand, and `person.child` is one of 1.2 m. All of them have:
 | `bag` | `none`, `backpack`, `handbag`; who sits has it on the lap |
 | `mirror` | 1 swaps left and right |
 
-Their `parts` are `jumper`, `trousers`, `shoes`, `soles`, `hair`, `skin`, `coat`, `bag`, `straps`,
-`cap` and `phone`. Another step, build, hair, side and colour for each makes a crowd without twins:
+Their `parts` are `jumper`, `trousers`, `shoes`, `soles`, `hair` (with the brows), `skin`, `eyes`,
+`irises`, `lips`, `coat`, `bag`, `straps`, `cap` and `phone`. Another step, build, hair, side and colour for each makes a crowd without twins:
 
 ```json
 { "furniture": [
