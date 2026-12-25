@@ -199,7 +199,7 @@ pub async fn a_missing_setting_shows_nothing(w: &World) -> Found {
                     same(format!("{who:?} in {table}"), rows.len(), 0)?;
                 }
                 // Tables of companies and payments are no business of this role at all.
-                Err(e) => same(format!("{table}"), refused::<()>(Err(e)), Some(NO_RIGHT.to_owned()))?,
+                Err(e) => same(table, refused::<()>(Err(e)), Some(NO_RIGHT.to_owned()))?,
             }
         }
         same("tables the role for content reads", read, 9)?;
