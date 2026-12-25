@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use bidcad_doc::{AssocSnap, DimAssoc, DimKind, Dimension, Drawing, EntityKind, Handle, Space};
 use bidcad_geom::{Vec2, Vec3};
+use bidcad_render::AngleOfLines;
 
 /// Definition point names in the order they are tried.
 const POINTS: [&str; 5] = ["defpt", "p13", "p14", "p15", "p16"];
@@ -284,6 +285,15 @@ pub fn recompute(dm: &Dimension, prev: Option<&Dimension>, before: &Drawing, aft
         }
         nd.text_mid.x += first.x;
         nd.text_mid.y += first.y;
+    } else if nd.kind == DimKind::Angular
+        && !moved.iter().any(|m| m == "p16")
+        && deltas.iter().any(|d| d.len() > 0.0)
+        && let (Some(was), Some(now)) = (AngleOfLines::of(dm), AngleOfLines::of(&nd))
+    {
+        // The lines turned: the arc stays in the angle it measures.
+        let p = was.follow(dm.p16.xy(), &now);
+        nd.p16.x = p.x;
+        nd.p16.y = p.y;
     }
     if nd != *dm {
         nd.block = None;

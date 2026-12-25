@@ -443,6 +443,52 @@ fn ext_line(origin: Vec2, foot: Vec2, st: &DimStyle, k: f64) -> Option<Vec<Vec2>
     Some(vec![start, foot + u * (st.ext_extend * k)])
 }
 
+/// The two lines of an angular dimension ([`DimKind::Angular`]: `p13`-`p14` and `defpt`-`p15`), which
+/// make four angles at the point where they meet.
+#[derive(Clone, Copy, Debug)]
+pub struct AngleOfLines {
+    /// Where the lines meet.
+    pub vertex: Vec2,
+    /// Their directions, of length 1.
+    dirs: (Vec2, Vec2),
+    /// Whether each line lies more on the other side of the vertex.
+    behind: (bool, bool),
+}
+
+impl AngleOfLines {
+    /// `None` when the lines are parallel or one of them is a point.
+    pub fn of(d: &Dimension) -> Option<Self> {
+        let (a, b, c, e) = (d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.p15.xy());
+        let (vertex, _, _) = bidcad_geom::line_line_infinite(a, b, c, e)?;
+        let dirs = ((b - a).normalized(), (e - c).normalized());
+        let behind = |p: Vec2, q: Vec2, u: Vec2| (p - vertex).dot(u) + (q - vertex).dot(u) < 0.0;
+        let behind = (behind(a, b, dirs.0), behind(c, e, dirs.1));
+        (vertex.is_finite() && dirs.0.cross(dirs.1).abs() > 1e-12).then_some(Self { vertex, dirs, behind })
+    }
+
+    /// How far `p` is from the vertex along each line.
+    fn along(&self, p: Vec2) -> (f64, f64) {
+        let (w, (u1, u2)) = (p - self.vertex, self.dirs);
+        let den = u1.cross(u2);
+        (w.cross(u2) / den, u1.cross(w) / den)
+    }
+
+    /// The directions from the vertex that enclose the angle `p` is in. A point on one of the lines is in
+    /// two of them: in the one on the side the other line lies on, at the vertex in the one between both.
+    fn legs(&self, p: Vec2) -> (Vec2, Vec2) {
+        let (along, tol) = (self.along(p), 1e-9 * p.dist(self.vertex));
+        let leg = |t: f64, u: Vec2, behind: bool| if t < -tol || (t <= tol && behind) { -u } else { u };
+        (leg(along.0, self.dirs.0, self.behind.0), leg(along.1, self.dirs.1, self.behind.1))
+    }
+
+    /// Where `p` goes when these lines become `new`: into the same angle, as far from the vertex.
+    pub fn follow(&self, p: Vec2, new: &Self) -> Vec2 {
+        let (t1, t2) = self.along(p);
+        let dir = new.dirs.0 * t1 + new.dirs.1 * t2;
+        if dir.is_finite() && dir.len() > 1e-12 { new.vertex + dir.normalized() * p.dist(self.vertex) } else { p }
+    }
+}
+
 /// An angle reduced to the readable range (text never upside down).
 fn readable(a: f64) -> f64 {
     let mut a = bidcad_geom::norm_angle(a);
@@ -816,19 +862,33 @@ pub fn dimension_geometry_with(d: &Dimension, st: &DimStyle, dimscale: f64, font
                 }
             }
         }
+        DimKind::Angular if AngleOfLines::of(d).is_none() => {
+            // Lines side by side, or a line without a direction: no angle and no arc, only the text.
+            g.mtext =
+                inspected(apply_override(&format_angle(0.0, st.angular_unit, st.angular_decimals, (st.angular_zero_suppression & 3) * 4), d), d);
+            text_angle = if st.text_inside_horizontal { 0.0 } else { readable((d.p14.xy() - d.p13.xy()).angle()) };
+            if !d.user_text_pos {
+                text_mid = d.p16.xy();
+            }
+        }
         DimKind::Angular | DimKind::Angular3P => {
-            // Angular3P: p15 vertex, p13/p14 on the legs, defpt on the arc.
-            // Angular (2 lines): lines p13-p14 and defpt-p15; p16 on the arc.
-            let (vertex, a1, a2, arc_pt) = if matches!(d.kind, DimKind::Angular3P) {
-                (d.p15.xy(), d.p13.xy(), d.p14.xy(), d.defpt.xy())
-            } else {
-                let v = bidcad_geom::line_line_infinite(d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.p15.xy()).map(|x| x.0).unwrap_or(d.p14.xy());
-                (v, d.p14.xy(), d.p15.xy(), d.p16.xy())
+            // Angular3P: p15 vertex, p13/p14 on the legs, defpt on the arc; the arc may be the reflex one.
+            // Angular (2 lines): the one of their four angles that p16 is in, always under 180°.
+            let lines = if matches!(d.kind, DimKind::Angular) { AngleOfLines::of(d) } else { None };
+            let (vertex, a1, a2, arc_pt) = match &lines {
+                Some(l) => {
+                    let (leg1, leg2) = l.legs(d.p16.xy());
+                    (l.vertex, l.vertex + leg1, l.vertex + leg2, d.p16.xy())
+                }
+                None => (d.p15.xy(), d.p13.xy(), d.p14.xy(), d.defpt.xy()),
             };
             let r = vertex.dist(arc_pt).max(1e-9);
             let s = vertex.angle_to(a1);
             let e = vertex.angle_to(a2);
-            let arc = if bidcad_geom::angle_in_sweep(vertex.angle_to(arc_pt), s, e) { Arc::new(vertex, r, s, e) } else { Arc::new(vertex, r, e, s) };
+            // Whether the arc runs from leg 1 to leg 2.
+            let forward =
+                if lines.is_some() { ccw_sweep(s, e) <= std::f64::consts::PI } else { bidcad_geom::angle_in_sweep(vertex.angle_to(arc_pt), s, e) };
+            let arc = if forward { Arc::new(vertex, r, s, e) } else { Arc::new(vertex, r, e, s) };
             let sweep = ccw_sweep(arc.start, arc.end);
             g.measurement = sweep;
             // DIMAZIN 1 / 2 suppress leading / trailing zeros (DIMZIN's bits 4 / 8).
@@ -845,12 +905,19 @@ pub fn dimension_geometry_with(d: &Dimension, st: &DimStyle, dimscale: f64, font
             // the arc location is outside the leg 1 → leg 2 sweep the arc runs from leg 2 to
             // leg 1, and each leg keeps its own extension line, DIMSE1/2 and DIMBLK1/2.
             let (start, finish) = ((sp, -(sp - vertex).perp().normalized()), (ep, (ep - vertex).perp().normalized()));
-            let ((p1, dir1), (p2, dir2)) = if bidcad_geom::angle_in_sweep(vertex.angle_to(arc_pt), s, e) { (start, finish) } else { (finish, start) };
+            let ((p1, dir1), (p2, dir2)) = if forward { (start, finish) } else { (finish, start) };
+            // From the leg's point, or from the end of the line nearest to the arc; none where it reaches the arc.
+            let from = |foot: Vec2, leg: Vec2, line: (Vec2, Vec2)| {
+                let u = (foot - vertex).normalized();
+                let at = |p: Vec2| (p - vertex).dot(u);
+                let (near, far) = if lines.is_some() { (at(line.0).min(at(line.1)), at(line.0).max(at(line.1))) } else { (0.0, vertex.dist(leg)) };
+                vertex + u * r.clamp(near, far.max(near))
+            };
             if !st.suppress_ext1 {
-                g.ext_n(ext_line(vertex + (p1 - vertex).normalized() * vertex.dist(a1).min(r), p1, st, k), false);
+                g.ext_n(ext_line(from(p1, a1, (d.p13.xy(), d.p14.xy())), p1, st, k), false);
             }
             if !st.suppress_ext2 {
-                g.ext_n(ext_line(vertex + (p2 - vertex).normalized() * vertex.dist(a2).min(r), p2, st, k), true);
+                g.ext_n(ext_line(from(p2, a2, (d.defpt.xy(), d.p15.xy())), p2, st, k), true);
             }
             end(&mut g, blk1, p1, dir1);
             end(&mut g, blk2, p2, dir2);

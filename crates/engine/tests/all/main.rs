@@ -35,6 +35,7 @@ mod current_true_color;
 mod dash_block;
 mod data_extraction;
 mod dialog_json_forms;
+mod dim_angle_of_lines;
 mod dim_baseline_spacing;
 mod dim_chain;
 mod dim_commands;
