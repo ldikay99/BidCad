@@ -20,11 +20,12 @@ Approved by the owner on 2026-12-24 and brought in line with [ADR-0009](../adr/0
 - One call of an AI, however large, is one step and is undone as a whole. A group that a person opened is one step too, but each command in it is saved at once.
 - What is saved is the **result** of a step, not the command. Opening a drawing runs nothing, and old versions of BidCad are not needed for it. Every form in which something was ever saved stays readable for ever.
 - What a person downloads is a DXF file, also after they stopped paying (R-81).
+- A deleted drawing stays **30 days in the bin**. After that nobody can bring it back, and its bytes are deleted up to 30 days later.
 
 ## Saving little
 
 - **Compressed:** the whole drawing once, then only what changed, in blocks of steps. **Sizes: to be measured (P15.23a).** The first figures came from DXF files, which is no longer how a drawing is saved. No size per person is promised until then.
-- **Indexed:** by account, drawing and number of step. Recent steps live in the database, older ones in compressed files behind the object storage interface. They move there at every 200th step, and earlier when a drawing has 4 MiB of them or an account 64 MiB, so nobody fills the database.
+- **Indexed:** by account, drawing and number of step. Recent steps live in the database, older ones in compressed files in our own file store (R-96). They move there at every 200th step, and earlier when a drawing has 4 MiB of them or an account 8 MiB, so nobody fills the database. The server then only packs earlier; nobody is stopped.
 - **"Saved" means that it is on the disk**, not only in memory. Nothing is removed before what takes its place is there and was compared.
 - **Not vectorised for now.** Vectors do not save space; they serve to search by meaning. Names, dates and texts come first.
 
@@ -41,7 +42,7 @@ Approved by the owner on 2026-12-24 and brought in line with [ADR-0009](../adr/0
 |---|---|---|
 | Disk at 60 % of the share | More room: a larger share or disk, or old versions move to a storage outside, which would be built then (P15.19b) | the owner, with the figures |
 | Memory or processor at 70 % for long, or slow answers | A server of its own: a move, and it costs money | the owner, with the figures |
-| A second server | Something shared between both, such as Redis | with that step |
+| A second server | Both talk through the notifications of the database we have (`LISTEN/NOTIFY`) and pass calls on directly. A store in memory comes in only if that is measured as the limit (ADR-0009 §8.3) | with that step |
 
 ## Order of work
 
