@@ -103,6 +103,7 @@ per method by `ExtResults` (`packages/protocol`, `extMethods.ts`).
 | `view3d.go` | `{ to }` (`home`, `back`, `forward` among the views one stopped at) | `View3dStatus` |
 | `view3d.movement` | `{ turn, slide, zoom, look, wheelBack, lookBack, sideKeys }` (speeds, 1 is usual; directions; `turn` or `rise` for Q and E) | `View3dStatus` |
 | `view3d.tool` | `{ tool }` (`turn`, `slide`, `zoom`, `select`: what dragging the primary button does) | `View3dStatus` |
+| `view3d.handle` | `{ mode?, ownAxes?, text?, act? }` (`mode`: `select`, `move`, `turn`, `size`, `all`: what the handle on the selection is for, over the plan too; `ownAxes`: along the axes of the object; `text`: the number typed for the part in the hand, all of it, drawing units or degrees, `1.5,2` for two; `act`: `done` lets it go there in one undo step, `drop` puts it back). What is left out stays | `View3dStatus` |
 | `view3d.rooms` | none | `Rooms3d` `{ rooms: [{ handle, name, area }] }`, the largest first |
 | `view3d.scene` | `{ camera?, hidden }` | `Scene3dFile` + `bytes` (for the render workers) |
 | `view3d.export` | `{ params }` (those of `export3d`) | `Exported3d` `{ format, files: [{ name, mime, offset, length }], problems, message }` + `bytes` |
@@ -172,6 +173,8 @@ Every answer carries one; unsolicited ones arrive as `delta` events.
 | `point3d?` | `Point3` | In the 3D view: the point under the cursor, on the surface or the current level. |
 | `hovered?` | `CycleCandidate` | In the 3D view: the object under the cursor. |
 | `hand?` | `HandHint { act, part, near }` | In the 3D view: what a click opens, closes or switches (`open`, `close`, `switchOn`, `switchOff`). `near`: on foot, one click or the key E does it; else a double click. |
+| `handle?` | `HandleHint { part, by?, size?, text?, wrong, asks?, copy, caught }` | The part of the handle on the selection under the pointer, or in the hand: how far it was pulled (drawing units, one or two numbers) or turned (degrees), how long the object is that way now (`size`, for the parts that size it), what was typed. `asks`: it was clicked and waits for a number, there on the canvas. `caught`: it came to something near. |
+| `picture?` | `[x, y, width, height]` | While a camera is moved: where on the 3D view what it sees is drawn small, CSS pixels. |
 
 ## Events (worker to main thread)
 

@@ -2,7 +2,7 @@
 
 use bidcad_engine::geom::Vec3;
 
-use super::{Axis, Eye, Handle, MIDDLE, Part, Px, RING, Shape, add, away, sub};
+use super::{Axis, END, Eye, Handle, MIDDLE, Part, Px, RING, Shape, add, away, sub};
 use crate::marks::letters;
 use crate::mesh::MeshData;
 use crate::theme::Rgba;
@@ -29,7 +29,7 @@ pub struct Figure {
 fn color(part: Part) -> Rgba {
     match part {
         Part::Free => MID,
-        Part::Move(a) | Part::Plane(a) | Part::Turn(a) => a.of(&[X, Y, Z]),
+        Part::Move(a) | Part::Plane(a) | Part::Turn(a) | Part::Size(a, _) => a.of(&[X, Y, Z]),
     }
 }
 
@@ -52,7 +52,7 @@ impl Figure {
     pub fn held(h: &Handle, eye: &impl Eye, part: Part, turned: Option<(f64, f64)>) -> Figure {
         let mut f = Figure::default();
         let Some(seat) = h.seat(eye) else { return f };
-        let unit = eye.pixel(seat);
+        let unit = eye.pixel(seat) * h.scale;
         let long = |a: Axis, f: &mut Figure| {
             let v = a.of(&h.axes) * (unit * 4000.0);
             // From the seat outwards, as far as it is in front of the eye.
@@ -66,10 +66,18 @@ impl Figure {
         match part {
             Part::Move(a) => long(a, &mut f),
             Part::Plane(a) => a.others().into_iter().for_each(|a| long(a, &mut f)),
+            Part::Size(a, far) => {
+                // From one side to the other, as that is what changes.
+                if let Some(e) = &h.ends
+                    && let (Some(p), Some(q)) = (eye.show(e.side(a, far).0), eye.show(e.side(a, !far).0))
+                {
+                    f.lines.push((p, q, color(part), 1.6));
+                }
+            }
             Part::Free | Part::Turn(_) => {}
         }
         if let (Part::Turn(a), Some((from, by))) = (part, turned) {
-            let ([u, v], n) = (a.others().map(|a| a.of(&h.axes)), ((by.abs() / 0.08).ceil() as usize).clamp(1, 160));
+            let ([u, v], n) = (a.others().map(|a| a.of(&h.about)), ((by.abs() / 0.08).ceil() as usize).clamp(1, 160));
             let on = |t: f64| eye.show(seat + (u * t.cos() + v * t.sin()) * (RING * unit));
             let c = color(part);
             if let Some(o) = eye.show(seat) {
@@ -87,6 +95,23 @@ impl Figure {
             f.shape(part, &shape, true);
         }
         f
+    }
+
+    /// Another one beside it.
+    pub fn join(&mut self, o: Figure) {
+        self.lines.extend(o.lines);
+        self.faces.extend(o.faces);
+        self.letters.extend(o.letters);
+    }
+
+    /// An edge of what is in the hand, as it is not drawn otherwise.
+    pub fn frame(&mut self, a: Px, b: Px) {
+        self.lines.push((a, b, MID, 1.6));
+    }
+
+    /// The edge of something the things came to.
+    pub fn catch(&mut self, a: Px, b: Px) {
+        self.lines.push((a, b, LIT, 2.0));
     }
 
     fn shape(&mut self, part: Part, shape: &Shape, lit: bool) {
@@ -114,6 +139,12 @@ impl Figure {
                 let main = part == Part::Turn(Axis::Z);
                 let wide = if main { 3.4 } else { 2.4 } + if lit { 1.2 } else { 0.0 };
                 self.lines.extend(r.iter().zip(r.iter().skip(1)).map(|(a, b)| (*a, *b, c, wide)));
+            }
+            Shape::End(o) => {
+                for (r, c) in [(END + 1.8, DARK), (END + if lit { 1.2 } else { 0.0 }, c)] {
+                    let [a, b, k, d] = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|v| add(*o, v, 1.0));
+                    self.faces.extend([([a, b, k], c), ([a, k, d], c)]);
+                }
             }
             Shape::Middle(o) => {
                 for (r, c) in [(MIDDLE + 1.6, DARK), (MIDDLE, c)] {
@@ -155,6 +186,6 @@ impl Figure {
 
 /// The angle of a direction on the ring of an axis.
 pub(super) fn angle_on(h: &Handle, a: Axis, v: Vec3) -> f64 {
-    let [u, w] = a.others().map(|a| a.of(&h.axes));
+    let [u, w] = a.others().map(|a| a.of(&h.about));
     v.dot(w).atan2(v.dot(u))
 }

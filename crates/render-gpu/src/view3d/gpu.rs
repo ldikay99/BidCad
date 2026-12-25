@@ -251,6 +251,9 @@ pub(super) struct Resources {
     /// The picture shown in place of the model, and which one it is.
     picture: Option<(u64, wgpu::BindGroup)>,
     sized: Option<Sized>,
+    /// Depths of the small picture of a camera, and the sun the shadows were last drawn for.
+    small: Option<((u32, u32), wgpu::TextureView)>,
+    sun: Option<Sun>,
     cinema: Option<Cinema>,
     meshes: MeshStore<Place>,
     pub(super) pages: Pages,
@@ -889,6 +892,8 @@ impl Resources {
             g_plain,
             picture: None,
             sized: None,
+            small: None,
+            sun: None,
             cinema: None,
             meshes: MeshStore::new(),
             pages: Pages::default(),
@@ -1367,6 +1372,7 @@ impl Resources {
         let contact = warm && lit && v.options.contact_shading;
         let filled = ground_shown(v);
         let ground_on = warm && v.bounds.is_some() && (v.options.grid || filled);
+        self.sun = sun;
         t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows, self.webgl));
         if self.sky_gen != v.light_gen {
             let (width, height, data) = &v.light().sky;
@@ -1471,6 +1477,31 @@ impl Resources {
         }
         t.queue.submit(std::iter::once(encoder.finish()));
         stats
+    }
+
+    /// What another camera sees, small and without the shading of corners: with everything that is on the
+    /// card for the picture drawn before.
+    pub fn small(&mut self, t: &Target<'_>, v: &View3d) {
+        if self.warm != usize::MAX {
+            return;
+        }
+        if self.small.as_ref().is_none_or(|s| s.0 != t.size) {
+            self.small = Some((t.size, texture(t.device, t.size, DEPTH, t.samples)));
+        }
+        let Some((_, depth)) = &self.small else { return };
+        let (lit, filled) = (v.style.lit(), ground_shown(v));
+        let sun = self.sun.filter(|_| lit);
+        let shadows = v.options.shadows && sun.is_some();
+        t.queue.write_buffer(&self.frame, 0, &frame_bytes(v, t.size, t.format.is_srgb(), sun.as_ref(), shadows, self.webgl));
+        let (lists, mut stats) = (v.lists(), Stats3d::default());
+        let mut encoder = t.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("view3d_small") });
+        {
+            let (color, resolve) = (t.msaa.unwrap_or(t.view), t.msaa.map(|_| t.view));
+            let mut pass = color_pass(&mut encoder, Some((color, resolve, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT))), Some((depth, 0.0, false)));
+            self.full(&mut pass, &self.pipes.back, &self.g_plain);
+            self.model(&mut pass, v, &lists, (lit, filled, v.bounds.is_some() && filled), &mut stats);
+        }
+        t.queue.submit(std::iter::once(encoder.finish()));
     }
 
     /// The model, its ground and its lines. `lit`: with the light of the scene; `filled` and `ground`: the ground

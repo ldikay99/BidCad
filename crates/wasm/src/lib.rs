@@ -29,6 +29,7 @@ mod hands3d;
 pub mod hooks;
 mod input3d;
 mod loading;
+mod reach3d;
 pub mod render;
 mod scene3d;
 mod split;

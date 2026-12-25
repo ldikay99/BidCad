@@ -1,6 +1,7 @@
 import type { Loading, LoadingStage } from "@bidcad/protocol";
 import { Button, cx } from "@bidcad/ui-kit";
 import { useEffect, useState } from "react";
+import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { show3d } from "../three/actions.ts";
@@ -11,6 +12,9 @@ import { SLOW_STARTUP_MS } from "./EngineStatus.tsx";
 export const LOADING_DELAY_MS = 300;
 /** One piece of work follows another this closely: the message stays. */
 const LINGER_MS = 150;
+
+/** From the lower edge of the view to its tools, and from them to a note above them, pixels. */
+const ABOVE_TOOLS = 16;
 
 /** Work that goes on beside a drawing that can already be used. */
 const BESIDE: ReadonlySet<LoadingStage> = new Set(["plants", "details"]);
@@ -98,6 +102,7 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
   const loading = useShown(useNow(), delayMs);
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const model = useHalfBox("model");
+  const edge = useStore(session.three, (s) => s.edge);
   const visible = loading !== null;
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -126,13 +131,14 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
           className={cx(
             "absolute flex w-56 flex-col gap-1.5 rounded-bc border border-field-border bg-chrome-alt/95 px-2.5 py-1.5 text-xs text-text-dim",
             // Where the arrows for walking are not, nor the tools on their rows.
-            walking ? "top-44 right-2" : "left-2",
-            walking
+            walking ? "top-44 right-2" : edge?.left ? "right-12" : "left-2",
+            walking || edge !== null
               ? ""
               : box === undefined
                 ? "bottom-48 sm:bottom-14 sm:pointer-coarse:bottom-20"
                 : "bottom-24",
           )}
+          style={walking || edge === null ? undefined : { bottom: edge.tools + ABOVE_TOOLS }}
         >
           <span className="flex justify-between gap-2">
             <span>{what(stage)}</span>

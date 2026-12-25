@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useDialogs } from "../dialogs/DialogsProvider.tsx";
+import { HandleSwitch } from "./HandleSwitch.tsx";
 import { LevelPopover } from "./LevelPopover.tsx";
 import { ModeSwitch } from "./ModeSwitch.tsx";
 import { useOneRow } from "./oneRow.ts";
@@ -22,9 +23,17 @@ const LINE = <span aria-hidden="true" className="mx-0.5 h-6 w-px self-center bg-
 const AWAY = "invisible absolute top-0 left-0";
 
 /** The buttons of the 3D view: how to look at the model, what to show, pictures and files. Moving is beside the view cube.
- * `low`: over a view with little height they take one row, and what has no room there is behind a button; in a
- * `flat` one all of them are in that row, which then scrolls. */
-export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat?: boolean }) {
+ * `low`: over a view with little height they take `rows` at most, and only what has no room there is behind a
+ * button; in a `flat` one all of them are then in one row, which scrolls. */
+export function ViewToolbar({
+  low = false,
+  flat = false,
+  rows = 1,
+}: {
+  low?: boolean;
+  flat?: boolean;
+  rows?: number;
+}) {
   const { t } = useI18n();
   const session = useEngineSession();
   const dialogs = useDialogs();
@@ -36,7 +45,7 @@ export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat
   );
   const bar = useRef<HTMLDivElement>(null);
   const [all, setAll] = useState(false);
-  const over = useOneRow(bar, low && !all);
+  const over = useOneRow(bar, low && !all, rows);
   const toggle = (next: "components" | "materials" | "render" | "colour" | "tours" | "storeys") =>
     session.three.setState({ panel: panel === next ? null : next });
   const home = () =>
@@ -47,6 +56,7 @@ export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat
   const tools: readonly (readonly [string, ReactNode])[] = [
     ["modes", <ModeSwitch key="modes" />],
     ["style", <StylePopover key="style" />],
+    ["handle", <HandleSwitch key="handle" />],
     ["line1", null],
     ["view-home", <ToolButton key="view-home" icon="view-home" label={t("Home view")} onClick={home} />],
     ["views", <ViewsPopover key="views" />],
@@ -137,7 +147,7 @@ export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat
       role="toolbar"
       aria-label={t("3D view tools")}
       className={cx(
-        "pointer-events-auto relative flex max-w-full items-center gap-0.5 @max-4xl:gap-x-0 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg",
+        "pointer-events-auto relative flex max-w-full items-center gap-0.5 @max-[69rem]:gap-x-0 rounded-bc border border-panel-border bg-chrome-alt/95 p-1 shadow-lg",
         flat && all ? "overflow-x-auto *:shrink-0" : "flex-wrap justify-center",
       )}
     >
@@ -145,7 +155,7 @@ export function ViewToolbar({ low = false, flat = false }: { low?: boolean; flat
         <div
           key={name}
           data-tool={name}
-          className={cx("flex", tool === null && "@max-4xl:hidden", over.has(name) && AWAY)}
+          className={cx("flex", tool === null && "@max-[69rem]:hidden", over.has(name) && AWAY)}
         >
           {tool ?? LINE}
         </div>

@@ -22,6 +22,8 @@ pub enum Change {
     Move(Vec3),
     /// About a line through the handle's place, right-handed, radians.
     Turn { axis: Vec3, angle: f64 },
+    /// A side goes out so far (metres); the other one stays.
+    Size { axis: Axis, far: bool, by: f64 },
 }
 
 /// A part in the hand.
@@ -99,12 +101,13 @@ fn wrap(a: f64) -> f64 {
 
 /// How far a pointer goes round a ring from one pixel to the next.
 fn round(eye: &impl Eye, seat: Vec3, h: &Handle, axis: Axis, from: Px, to: Px) -> Option<f64> {
-    let (o, unit) = (eye.show(seat)?, eye.pixel(seat));
-    let [u, v] = axis.others().map(|a| a.of(&h.axes));
+    let (o, unit) = (eye.show(seat)?, eye.pixel(seat) * h.scale);
+    let [u, v] = axis.others().map(|a| a.of(&h.about));
     let radius = if axis == Axis::Z { RING } else { ARC };
     let on = |v: Vec3| Some(sub(eye.show(seat + v * (radius * unit))?, eye.show(seat - v * (radius * unit))?).map(|c| c / 2.0));
     let (a, b) = (on(u)?, on(v)?);
     let det = a[0] * b[1] - a[1] * b[0];
+    let radius = radius * h.scale;
     if det.abs() > FLAT * radius * radius {
         // The ring is an ellipse on screen, and there the pointer is taken back to it.
         let at = |p: Px| {
@@ -114,7 +117,7 @@ fn round(eye: &impl Eye, seat: Vec3, h: &Handle, axis: Axis, from: Px, to: Px) -
         return Some(wrap(at(to) - at(from)));
     }
     // From the side it is a line: what is nearest to the eye goes with the pointer.
-    let n = axis.of(&h.axes);
+    let n = axis.of(&h.about);
     let front = n.cross(eye.towards(seat));
     if front.len() < 1e-6 {
         return Some(0.0);
@@ -130,7 +133,7 @@ impl Pull {
         let seat = h.seat(eye)?;
         let from = match part {
             Part::Turn(a) => {
-                let n = a.of(&h.axes);
+                let n = a.of(&h.about);
                 onto(eye, seat, n, px).map_or(0.0, |q| angle_on(h, a, q - seat))
             }
             _ => 0.0,
@@ -140,7 +143,7 @@ impl Pull {
 
     /// The axes of the plane it moves in.
     fn plane(&self) -> [Vec3; 2] {
-        let a = if let Part::Plane(a) = self.part { a } else { Axis::Z };
+        let a = if let Part::Plane(a) = self.part { a } else { self.start.level };
         a.others().map(|a| a.of(&self.start.axes))
     }
 
@@ -154,6 +157,10 @@ impl Pull {
                 along(eye, seat, v, px).zip(along(eye, seat, v, from)).map(|(a, b)| [a - b, 0.0])
             }
             Part::Turn(a) => round(eye, seat, h, a, from, px).map(|a| [a, 0.0]),
+            Part::Size(a, far) => h.ends.and_then(|e| {
+                let (at, v) = e.side(a, far);
+                along(eye, at, v, px).zip(along(eye, at, v, from)).map(|(a, b)| [a - b, 0.0])
+            }),
             Part::Plane(_) | Part::Free => {
                 let [u, v] = self.plane();
                 let n = u.cross(v);
@@ -177,7 +184,8 @@ impl Pull {
     pub fn ways(&self) -> ([Vec3; 2], bool) {
         match self.part {
             Part::Move(a) => ([a.of(&self.start.axes), Vec3::ZERO], false),
-            Part::Turn(a) => ([a.of(&self.start.axes), Vec3::ZERO], false),
+            Part::Turn(a) => ([a.of(&self.start.about), Vec3::ZERO], false),
+            Part::Size(a, far) => ([self.start.ends.map_or(Vec3::ZERO, |e| e.side(a, far).1), Vec3::ZERO], false),
             Part::Plane(_) | Part::Free => (self.plane(), true),
         }
     }
@@ -187,6 +195,7 @@ impl Pull {
         let ([u, v], _) = self.ways();
         match self.part {
             Part::Turn(_) => Change::Turn { axis: u, angle: by[0] },
+            Part::Size(axis, far) => Change::Size { axis, far, by: by[0] },
             _ => Change::Move(u * by[0] + v * by[1]),
         }
     }

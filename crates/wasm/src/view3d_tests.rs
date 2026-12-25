@@ -872,6 +872,53 @@ fn view3d_large_scenes_arrive_in_parts_and_say_so() {
 }
 
 #[test]
+fn view3d_is_being_prepared_until_a_picture_shows_the_model() {
+    use p::LoadingStage::Scene;
+    let (mut f, list) = grove();
+    (f.renderer.draws3d, f.renderer.warming) = (true, u32::MAX);
+    let mut frames = 0;
+    let mut run = |f: &mut Facade| {
+        f.frame(2000.0 + f64::from(frames) * 16.0);
+        frames += 1;
+        assert!(frames < 300);
+    };
+    let mut ready = 0;
+    while ready < 5 {
+        run(&mut f);
+        ready += u32::from(!f.view3d.making.building());
+        let now = list.borrow().last().copied().flatten().expect("the sky alone is not the end");
+        assert!(now.stage == Scene && now.done == 0, "{now:?}");
+        assert!(f.wants_frame());
+    }
+    f.renderer.warming = 0;
+    // The first picture with the model ends it.
+    run(&mut f);
+    assert_eq!(list.borrow().last(), Some(&None));
+    // Shown again: the same, and something that is out of the picture is not waited for.
+    exec(&mut f, "view3d", json!({"on": false}));
+    run(&mut f);
+    exec(&mut f, "view3d", json!({"on": true}));
+    f.renderer.warming = 2;
+    run(&mut f);
+    run(&mut f);
+    assert_eq!(list.borrow().last().copied().flatten().map(|l| l.stage), Some(Scene));
+    run(&mut f);
+    assert_eq!(list.borrow().last(), Some(&None));
+}
+
+#[test]
+fn view3d_of_an_empty_drawing_prepares_nothing() {
+    let mut f = Facade::default();
+    let list = heard(&mut f);
+    (f.renderer.draws3d, f.renderer.warming) = (true, 3);
+    exec(&mut f, "view3d", json!({"on": true}));
+    for i in 0..6 {
+        f.frame(1000.0 + f64::from(i) * 16.0);
+    }
+    assert_eq!(list.borrow().last().copied().flatten().map(|l| l.stage), None);
+}
+
+#[test]
 fn view3d_parts_end_when_the_plan_is_shown_and_when_all_is_needed() {
     let (mut f, list) = grove();
     f.frame(2000.0);

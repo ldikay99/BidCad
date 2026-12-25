@@ -4,6 +4,8 @@ use bidcad_doc::{EntityKind, Handle, Model3d};
 use bidcad_geom::{Mat4, Vec3};
 use serde_json::{Value, json};
 
+use super::along::{self, Along};
+use super::follow::carry;
 use super::guide::{self, Def, Guide, Q, dist, guide, num, object, objects, point, point_from};
 use super::{angle_opt, count_opt, flag, model_param, models, num_opt, plan, pt3, pt3_opt, replace, xf};
 use crate::cmd::{CommandSpec, bad, refused};
@@ -17,9 +19,47 @@ fn transform(s: &mut Session, cmd: &str, p: &Value, list: Objects, t: Mat4) -> R
         let hs = list.into_iter().map(|(h, m)| copy_with(s, cmd, h, &m, &t)).collect::<Result<Vec<_>>>()?;
         return Ok(json!({ "handles": hs }));
     }
-    super::change(s, cmd, list, |m| {
+    let named: Vec<Handle> = list.iter().map(|q| q.0).collect();
+    let mut all = list;
+    let mut ends = Along::default();
+    if flag(cmd, p, "along", false)? {
+        ends = along::along(s.doc()?, &named);
+        let more: Vec<(Handle, Model3d)> =
+            ends.whole.iter().filter_map(|h| Some((*h, super::follow::model_of(s.doc().ok()?, *h)?.1.clone()))).collect();
+        all.extend(more);
+    }
+    let riders = ends.whole.clone();
+    // Only what is moved, not turned, has corners to keep.
+    let by = t.apply(Vec3::ZERO);
+    let ends = if t == xf::translate(by) { ends } else { Along::default() };
+    let joined = ends.joined(s.doc()?, by).map_err(|why| refused(cmd, why))?;
+    let (walls, bands) = (ends.moves(s.doc()?, by), ends.bands(s.doc()?, &named));
+    let (mut whole, mut wide): (Vec<Handle>, Vec<Handle>) =
+        all.iter().map(|q| q.0).partition(|h| !named.contains(h) || bands.is_empty() || !ends.has_corners(s, *h));
+    let r = super::change(s, cmd, all, |m| {
         m.placement = t.mul(&m.placement);
         Ok(())
+    })?;
+    for (h, m) in joined {
+        replace(s, cmd, h, m)?;
+    }
+    if walls.is_empty() {
+        whole.append(&mut wide);
+    } else {
+        carry::walls_along(s, &wide, by.xy(), &walls, &bands)?;
+    }
+    carry::plan_along(s, &whole, &t)?;
+    // What was asked for; the rest came along.
+    Ok(match r {
+        Value::Object(mut o) => {
+            o.insert("handles".into(), json!(named.iter().map(|h| h.hex()).collect::<Vec<_>>()));
+            let more: Vec<String> = riders.iter().chain(walls.iter().map(|w| &w.0)).map(|h| h.hex()).collect();
+            if !more.is_empty() {
+                o.insert("along".into(), json!(more));
+            }
+            Value::Object(o)
+        }
+        r => r,
     })
 }
 
@@ -81,6 +121,40 @@ fn middle(list: &Objects) -> Vec3 {
         (Vec3::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y), a.0.z.min(b.0.z)), Vec3::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y), a.1.z.max(b.1.z)))
     });
     all.map_or(Vec3::ZERO, |(a, b)| Vec3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, a.z))
+}
+
+/// `3dscale` with `side`: one side of one object goes, the other stays.
+fn pull_side(s: &mut Session, p: &Value, side: &str) -> Result<Value> {
+    let cmd = "3dscale";
+    let list = models(cmd, s, p)?;
+    let [(h, m)] = list.as_slice() else { return Err(bad(cmd, "`side` is of one object: give one handle.")) };
+    let (h, m) = (*h, m.clone());
+    let (far, axis) = match side {
+        "+x" | "x" => (true, 0),
+        "-x" => (false, 0),
+        "+y" | "y" => (true, 1),
+        "-y" => (false, 1),
+        "+z" | "z" => (true, 2),
+        "-z" => (false, 2),
+        _ => return Err(bad(cmd, "`side` is one of \"+x\", \"-x\", \"+y\", \"-y\", \"+z\", \"-z\", along the axes of the object itself.")),
+    };
+    let long = num_opt(cmd, p, "length")?.ok_or_else(|| bad(cmd, "`length` (how long it is that way afterwards) is required with `side`"))?;
+    let new = super::size::resized(s.doc()?, &m, axis, far, long).map_err(|why| refused(cmd, &why))?;
+    // What stands on it goes up with its top.
+    let riders = if axis == 2 && far && flag(cmd, p, "along", false)? { along::along(s.doc()?, &[h]).whole } else { Vec::new() };
+    let top = |m: &Model3d, s: &Session| s.doc().ok().and_then(|d| super::size::sides(d, m)).map(|q| q.at[2][1]);
+    let by = top(&new, s).zip(top(&m, s)).map_or(Vec3::ZERO, |(a, b)| a - b);
+    replace(s, cmd, h, new)?;
+    let more: Vec<(Handle, Model3d)> = riders.iter().filter_map(|h| Some((*h, super::follow::model_of(s.doc().ok()?, *h)?.1.clone()))).collect();
+    super::change(s, cmd, more, |m| {
+        m.placement = xf::translate(by).mul(&m.placement);
+        Ok(())
+    })?;
+    Ok(if riders.is_empty() {
+        json!({ "handles": [h.hex()] })
+    } else {
+        json!({ "handles": [h.hex()], "along": riders.iter().map(|h| h.hex()).collect::<Vec<_>>() })
+    })
 }
 
 fn turning(s: &Session, p: &Value) -> Result<Mat4> {
@@ -444,7 +518,7 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .menu(&["3D", "Edit", "3D Move"])
         .alias(&["3m"])
-        .params("{handles?, from: [x, y, z?], to: [x, y, z?] | by: [x, y, z], z? (extra height), copy?}")
+        .params("{handles?, from: [x, y, z?], to: [x, y, z?] | by: [x, y, z], z? (extra height), copy?, along? (true: what stands or hangs on them goes along, and walls joined to a wall keep their corner)} \u{2192} {handles, along?: [what went with them]}. A symbol of the plan an object was made from goes with it")
         .interactive(|_| guide::run(&MOVE)),
         CommandSpec::new("3drotate", "3D Rotate", |s, p| {
             let list = models("3drotate", s, p)?;
@@ -453,16 +527,19 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .menu(&["3D", "Edit", "3D Rotate"])
         .alias(&["3r"])
-        .params("{handles?, angle (degrees), axis? (x|y|z|[x, y, z]; z), at?: [x, y, z] (their middle), copy?}")
+        .params("{handles?, angle (degrees), axis? (x|y|z|[x, y, z]; z), at?: [x, y, z] (their middle), copy?, along? (what stands on them goes along)}")
         .interactive(|_| guide::run(&ROTATE)),
         CommandSpec::new("3dscale", "3D Scale", |s, p| {
+            if let Some(side) = p.get("side").and_then(Value::as_str) {
+                return pull_side(s, p, side);
+            }
             let list = models("3dscale", s, p)?;
             let t = sizing(s, p)?;
             transform(s, "3dscale", p, list, t)
         })
         .menu(&["3D", "Edit", "3D Scale"])
         .alias(&["3s"])
-        .params("{handles?, factor | factors: [x, y, z], at?: [x, y, z] (their middle), copy?}")
+        .params("{handles?, factor | factors: [x, y, z], at?: [x, y, z] (their middle), copy?} or, for one object, {handles?, side: \"+x\"|\"-x\"|\"+y\"|\"-y\"|\"+z\"|\"-z\" (along its own axes), length: how long it is that way afterwards; the other side stays, along?: true takes what stands on it up with its top}")
         .interactive(|_| guide::run(&SCALE)),
         CommandSpec::new("3dalign", "3D Align", |s, p| {
             let list = models("3dalign", s, p)?;

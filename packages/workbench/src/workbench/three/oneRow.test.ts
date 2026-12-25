@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inOneRow } from "./oneRow.ts";
+import { inOneRow, rowsOf } from "./oneRow.ts";
 
 const tools = (n: number, used: number[] = []) =>
   Array.from({ length: n }, (_, i) => ({ width: 30, used: used.includes(i) }));
@@ -22,4 +22,10 @@ describe("the tools of a low view in one row", () => {
     const list = [...tools(2), { width: 0, used: false }, ...tools(2)];
     expect(inOneRow(list, 126, 2, 30)).toEqual([true, true, true, true, true]);
   });
+});
+
+it("counts the rows they take when none is hidden", () => {
+  const widths = Array.from({ length: 6 }, () => 30);
+  expect([190, 189, 94, 93, 20].map((room) => rowsOf(widths, room, 2))).toEqual([1, 2, 2, 3, 6]);
+  expect(rowsOf([30, 0, 30], 62, 2)).toBe(1);
 });

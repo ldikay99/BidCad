@@ -20,7 +20,9 @@ const REST: Readonly<Record<Tool3d, Cursor>> = {
 export function canvasCursor(
   state: Pick<EngineState, "view3d" | "activeDoc" | "running">,
   over: Half3d,
+  onHandle = false,
 ): Cursor {
+  if (onHandle) return "move";
   if (over === "plan" || state.running !== null) return "none";
   if (state.view3d?.walking === true) return "grab";
   return REST[state.view3d?.tool ?? "turn"];
@@ -41,15 +43,19 @@ function dragCursor(state: EngineState, button: number, shift: boolean, ctrl: bo
 export class DragCursor {
   readonly #canvas: HTMLElement;
   readonly #state: () => EngineState;
+  readonly #onHandle: () => boolean;
   #press: { x: number; y: number; cursor: Cursor | null } | null = null;
 
-  constructor(canvas: HTMLElement, state: () => EngineState) {
+  constructor(canvas: HTMLElement, state: () => EngineState, onHandle: () => boolean = () => false) {
     this.#canvas = canvas;
+    this.#onHandle = onHandle;
     this.#state = state;
   }
 
   down(e: PointerEvent): void {
     const state = this.#state();
+    // What the handle does has its own pointer.
+    if (this.#onHandle()) return;
     if (this.#press !== null || halfAt(state, e.offsetX, e.offsetY) === "plan") return;
     const cursor = dragCursor(state, e.button, e.shiftKey, e.ctrlKey);
     this.#press = { x: e.offsetX, y: e.offsetY, cursor };

@@ -17,12 +17,14 @@ fn eye(target: Vec3, distance: f64, azimuth: f64, elevation: f64, parallel: bool
     c
 }
 
+const WORLD: [Vec3; 3] = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::Z];
+
 fn all() -> Parts {
     Parts { moves: [true; 3], planes: [true; 3], free: true, turns: [true; 3], whole_rings: false }
 }
 
 fn handle(at: Vec3) -> Handle {
-    Handle { at, axes: [v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), Vec3::Z], parts: all() }
+    Handle { at, axes: WORLD, about: WORLD, parts: all(), scale: 1.0, level: Axis::Z, ends: None }
 }
 
 /// Every view there is trouble with, and ordinary ones.
@@ -75,6 +77,29 @@ fn it_has_the_same_size_from_everywhere_and_each_part_is_taken_where_it_is() {
 }
 
 #[test]
+fn an_arrow_is_taken_where_it_is_drawn_also_where_an_arc_crosses_it() {
+    let h = handle(v(0.0, -3.0, 1.6));
+    let mut crossed = 0;
+    for azimuth in (0..360).step_by(15) {
+        for elevation in [10.0, 25.0, 40.0, 60.0] {
+            let c = eye(v(0.5, 0.3, 0.9), 14.0, f64::from(azimuth), elevation, false);
+            let shapes = h.shapes(&c);
+            for a in Axis::ALL {
+                let Some((_, Shape::Arrow(from, to))) = shapes.iter().find(|s| s.0 == Part::Move(a)) else { continue };
+                let q = add(*from, sub(*to, *from), 0.9);
+                // Another arrow or a square may lie on it; an arc never does.
+                let hit = h.hit(&c, q, false);
+                assert!(hit.is_some_and(|p| !matches!(p, Part::Turn(_))), "{a:?} from {azimuth} and {elevation}: {hit:?}");
+                crossed += usize::from(
+                    shapes.iter().any(|s| matches!(&s.1, Shape::Ring(r) if r.len() < PIECES && r.windows(2).any(|w| beside(q, w[0], w[1]) < ON_IT))),
+                );
+            }
+        }
+    }
+    assert!(crossed > 3, "the test sees none that is crossed");
+}
+
+#[test]
 fn what_would_do_anything_is_not_there() {
     let h = handle(Vec3::ZERO);
     let has = |c: &Camera3d, p: Part| h.place(c, p).is_some();
@@ -106,7 +131,7 @@ fn pull(h: &Handle, c: &Camera3d, part: Part, to: Px) -> Pull {
 fn moved(p: &Pull) -> Vec3 {
     match p.change(p.raw()) {
         Change::Move(v) => v,
-        Change::Turn { .. } => panic!("it turns"),
+        c => panic!("{c:?}"),
     }
 }
 
@@ -273,4 +298,45 @@ fn the_figure_shows_what_is_under_the_pointer_and_only_what_is_in_the_hand() {
     plain.draw(&mut m, 2.0);
     assert!(m.tri_vertices() > 20 && m.quad_instances() > 100);
     assert!(Figure::of(&Handle { parts: Parts::default(), ..h }, &c, None).is_empty());
+}
+
+/// A box of 2 x 1 x 1 on the floor, as its sides.
+fn ends(alone: bool) -> Ends {
+    let at = [[v(-1.0, 0.0, 0.5), v(1.0, 0.0, 0.5)], [v(0.0, -0.5, 0.5), v(0.0, 0.5, 0.5)], [v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0)]];
+    Ends { axes: WORLD, at, has: [[true; 2], [true; 2], [false, true]], alone }
+}
+
+#[test]
+fn the_sides_are_pulled_out_from_everywhere() {
+    let h = Handle { ends: Some(ends(true)), parts: Parts::default(), ..handle(Vec3::ZERO) };
+    for c in views(h.at) {
+        for (a, far) in [(Axis::X, true), (Axis::X, false), (Axis::Y, true), (Axis::Z, true)] {
+            let part = Part::Size(a, far);
+            let (at, out) = ends(true).side(a, far);
+            // Along the look there is nothing to see of it, and nothing behind who looks.
+            if out.dot(c.towards(at)).abs() > 0.97 || c.show(at).is_none() || c.show(at + out * 0.75).is_none() {
+                continue;
+            }
+            let from = h.place(&c, part).unwrap();
+            assert_eq!(h.hit(&c, from, false), Some(part));
+            let mut p = Pull::new(&h, &c, part, from).unwrap();
+            p.go(&c, c.show(at + out * 0.75).unwrap(), false);
+            assert!((p.raw()[0] - 0.75).abs() < 1e-6, "{part:?} {:?}", p.raw());
+            assert_eq!(p.change([0.5, 0.0]), Change::Size { axis: a, far, by: 0.5 });
+        }
+    }
+    assert_eq!(h.place(&eye(Vec3::ZERO, 6.0, 45.0, 35.0, false), Part::Size(Axis::Z, false)), None, "it stands on that side");
+}
+
+#[test]
+fn sides_among_the_arrows_are_only_there_when_nothing_else_is() {
+    let near = eye(Vec3::ZERO, 3.0, 45.0, 35.0, false);
+    let far = eye(Vec3::ZERO, 60.0, 45.0, 35.0, false);
+    let part = Part::Size(Axis::X, true);
+    for (alone, c, there) in [(false, &near, true), (false, &far, false), (true, &far, true)] {
+        let h = Handle { ends: Some(ends(alone)), ..handle(Vec3::ZERO) };
+        assert_eq!(h.place(c, part).is_some(), there, "{alone}");
+    }
+    let e = ends(true).pulled(Axis::X, false, 0.5);
+    assert_eq!((e.side(Axis::X, false).0, e.side(Axis::X, true).0), (v(-1.5, 0.0, 0.5), v(1.0, 0.0, 0.5)));
 }

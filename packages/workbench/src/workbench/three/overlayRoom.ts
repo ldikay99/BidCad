@@ -2,6 +2,8 @@
 
 /** The first row belongs to the switch of the views, when it is above this view. */
 export const UNDER_SWITCH = 56;
+/** The same where its buttons are made for fingers. */
+export const UNDER_SWITCH_FINGER = 66;
 export const EDGE = 8;
 /** Between two controls. */
 const GAP = 4;
@@ -23,6 +25,15 @@ export interface Corner {
   moves: MoveSize | null;
   /** The ways to move are at the other edge, not under the cube. */
   beside: boolean;
+}
+
+/** How high the tools at the lower edge are in so many rows. */
+const ROW = { mouse: 28, finger: 48 } as const;
+
+/** How many rows of tools a view of this height has room for without taking that of the ways to move. */
+export function toolRows(height: number, top: number, finger: boolean): number {
+  const [row, moves] = finger ? [ROW.finger, FLAT_FINGER] : [ROW.mouse, MOVES.flat];
+  return height - top - 3 * EDGE - moves >= 2 * row + 12 ? 2 : 1;
 }
 
 /**

@@ -1,9 +1,18 @@
 // The handle on what is selected in the 3D view: arrows and a ring to move and turn things without a
 // command. Each pull is one step of undo, and Escape puts things back.
 import { expect as base, type Page, test } from "@playwright/test";
-import { clickAt } from "../support/canvas.ts";
-import { isConsoleError } from "../support/console.ts";
-import { arrow, grab, onRing, type Point, pull, seen } from "../support/handle.ts";
+import {
+  arrow,
+  grab,
+  isAt,
+  onRing,
+  type Point,
+  pull,
+  seen,
+  selected,
+  show,
+  watch,
+} from "../support/handle.ts";
 import { openWorkbench, typeCommand } from "../support/workbench.ts";
 
 /** Without a graphics processor a frame of the 3D view takes seconds on a busy machine. */
@@ -18,39 +27,6 @@ async function shot(page: Page, name: string): Promise<void> {
   // Without a graphics card the picture comes a moment later.
   await page.waitForTimeout(2500);
   await page.screenshot({ path: `${shots}/${name}.png` });
-}
-
-function watch(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("console", (m) => {
-    if (isConsoleError(m)) errors.push(m.text());
-  });
-  page.on("pageerror", (e) => errors.push(e.message));
-  return errors;
-}
-
-async function show(page: Page, view: "3D view" | "2D drawing", card = false): Promise<void> {
-  await page.getByRole("group", { name: "View mode" }).first().getByRole("button", { name: view }).click();
-  if (view === "3D view") {
-    await expect(page.getByTestId("view-cube")).toBeVisible();
-    if (!card) return;
-    await page
-      .getByRole("region", { name: "How to move in 3D" })
-      .getByRole("button", { name: "Got it" })
-      .click();
-  } else await expect(page.getByTestId("view-cube")).toBeHidden();
-}
-
-const selected = (page: Page, n: number) =>
-  expect(page.getByText(`${n} object${n === 1 ? "" : "s"} selected`).first()).toBeVisible();
-
-/** Whether something is at a place of the plan. */
-async function isAt(page: Page, x: number, y: number, there: boolean): Promise<void> {
-  await page.keyboard.press("Escape");
-  await selected(page, 0);
-  await clickAt(page, x, y);
-  await selected(page, there ? 1 : 0);
-  await page.keyboard.press("Escape");
 }
 
 /** A cupboard of 1 x 0.6 m, 0.9 high, with its middle at (0.5, 0.3), between two pillars far away. */
@@ -114,7 +90,7 @@ test("a piece of furniture is moved and turned with the handle, one step each", 
   expect(errors).toEqual([]);
 });
 
-test("Escape puts back what is pulled", async ({ page }) => {
+test("Escape puts back what is pulled, and it stays selected", async ({ page }) => {
   test.setTimeout(240_000);
   const errors = watch(page);
   await furnished(page);
@@ -126,6 +102,7 @@ test("Escape puts back what is pulled", async ({ page }) => {
   await grab(page, [arrow(s, FOOT, 1), arrow(s, FOOT, 1, 2)]);
   await page.keyboard.press("Escape");
   await page.mouse.up();
+  await selected(page, 1);
   // Beside the handle the hand still turns the view.
   const before = await page.getByTestId("view-cube").getAttribute("data-camera");
   await pull(page, [

@@ -226,7 +226,11 @@ impl StretchArea {
 
 /// Move the vertices of `e` that lie inside any of the areas `wins` by `d` (STRETCH).
 fn stretch_entity(e: &mut Entity, wins: &[StretchArea], d: Vec2) {
-    let inside = |p: Vec2| wins.iter().any(|a| a.contains(p));
+    stretch_by(e, &|p: Vec2| wins.iter().any(|a| a.contains(p)), d);
+}
+
+/// Move the vertices of `e` that are `inside` by `d`.
+pub(crate) fn stretch_by(e: &mut Entity, inside: &dyn Fn(Vec2) -> bool, d: Vec2) {
     let mv = |p: &mut bidcad_geom::Vec3| {
         if inside(p.xy()) {
             p.x += d.x;
@@ -259,7 +263,7 @@ fn stretch_entity(e: &mut Entity, wins: &[StretchArea], d: Vec2) {
             }
             dm.block = None;
         }
-        EntityKind::Model3d(m) => super::model3d::plan::stretch(m, &inside, d),
+        EntityKind::Model3d(m) => super::model3d::plan::stretch(m, inside, d),
         k => {
             let g = crate::cmd::model3d::plan::grip_points(k);
             if g.first().is_some_and(|p| inside(*p)) {

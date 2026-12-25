@@ -24,6 +24,7 @@ fn samples() -> Vec<ExtRequest> {
         ExtRequest::View3dWalk(Walk3dParams { on: true, room: Some("2F".into()), storey: Some(-1), eyes: Some(1.1), ..Default::default() }),
         ExtRequest::View3dSteer(Steer3dParams { walk: Some([1.0, -0.5]), look: None, mouse: Some([3.0, 4.0]) }),
         ExtRequest::View3dMovement(Movement3d { turn: 2.0, side_keys: crate::SideKeys3d::Rise, ..Default::default() }),
+        ExtRequest::View3dHandle(crate::Handle3dParams { mode: Some(crate::HandleMode::Turn), text: Some("45".into()), ..Default::default() }),
         ExtRequest::View3dGo(Go3dParams { to: crate::Go3dTo::Back }),
         ExtRequest::View3dPlan,
         ExtRequest::View3dTool(Tool3dParams { tool: crate::Tool3d::Slide }),

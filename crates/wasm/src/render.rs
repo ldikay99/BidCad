@@ -17,6 +17,7 @@ use bidcad_engine::geom::Vec2;
 use bidcad_engine::snap::SnapHit;
 use bidcad_engine::{Drag, Session};
 use bidcad_protocol::CanvasTheme;
+use bidcad_render_gpu::handle::Flat;
 use bidcad_render_gpu::marks::Marks;
 use bidcad_render_gpu::view3d::{Stats3d, View3d};
 use bidcad_render_gpu::{CursorOverlay, Theme};
@@ -67,6 +68,8 @@ pub trait Renderer {
     fn overlay(&mut self, session: &Session, overlay: &Overlay);
     /// Cameras and their ways over the plan, drawing units.
     fn marks(&mut self, _marks: &Marks) {}
+    /// The handle on what is selected, over the plan.
+    fn handle(&mut self, _handle: &Flat) {}
     /// Overlay colours from the UI's design tokens.
     fn set_theme(&mut self, theme: &CanvasTheme);
     /// Whether the next animation frame should call [`Renderer::frame`].
@@ -219,6 +222,8 @@ pub struct NoopRenderer {
     /// Pretend to draw the 3D view, and how often it was.
     pub draws3d: bool,
     pub frames3d: u32,
+    /// So many pictures show the sky alone, as while a card gets its programs ready.
+    pub warming: u32,
     /// The same for the plan: changes since it was drawn, and how often it was.
     pub stale: bool,
     pub frames2d: u32,
@@ -228,6 +233,7 @@ pub struct NoopRenderer {
     due: bool,
     pub last_hover: Option<Handle>,
     pub marks: Marks,
+    pub handle: Flat,
 }
 
 impl Renderer for NoopRenderer {
@@ -260,7 +266,12 @@ impl Renderer for NoopRenderer {
         view.camera_mut().tick(now);
         view.drawn_elsewhere();
         self.due = self.halves.is_some();
-        Some(Stats3d::default())
+        if self.warming > 0 {
+            self.warming -= 1;
+            view.mark_dirty();
+            return Some(Stats3d { waiting: 1, ..Stats3d::default() });
+        }
+        Some(Stats3d { nodes: u32::try_from(view.scene().nodes.len()).unwrap_or(u32::MAX), ..Stats3d::default() })
     }
     #[cfg(target_arch = "wasm32")]
     fn attach_canvas(&mut self, canvas: web_sys::OffscreenCanvas) {
@@ -279,6 +290,12 @@ impl Renderer for NoopRenderer {
         self.last_cursor = overlay.cursor;
         self.last_hover = overlay.hover;
         self.stale = true;
+    }
+    fn handle(&mut self, handle: &Flat) {
+        if self.handle != *handle {
+            self.handle = handle.clone();
+            self.stale = true;
+        }
     }
     fn marks(&mut self, marks: &Marks) {
         if self.marks != *marks {
@@ -302,6 +319,7 @@ mod gpu {
     use bidcad_engine::Session;
     use bidcad_protocol::{CanvasTheme, GpuState, GpuStatus};
     use bidcad_render_gpu::canvas2d::Canvas2d;
+    use bidcad_render_gpu::handle::Flat;
     use bidcad_render_gpu::marks::Marks;
     use bidcad_render_gpu::recovery::{Plan, Recovery};
     use bidcad_render_gpu::view3d::{Stats3d, View3d};
@@ -698,6 +716,10 @@ mod gpu {
 
         fn marks(&mut self, marks: &Marks) {
             self.scene.set_marks(marks);
+        }
+
+        fn handle(&mut self, handle: &Flat) {
+            self.scene.set_handle(handle);
         }
 
         fn set_theme(&mut self, theme: &CanvasTheme) {

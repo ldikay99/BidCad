@@ -6,6 +6,8 @@
 //! Lengths in the scene are metres, on screen CSS pixels.
 
 mod figure;
+mod flat;
+mod magnets;
 mod pull;
 
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -13,6 +15,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use bidcad_engine::geom::Vec3;
 
 pub use figure::Figure;
+pub use flat::{Flat, FlatEye, Sight};
+pub use magnets::{Caught, Face, Faces, Level, along, on_floor, parallel, under};
 pub use pull::{Change, Pull};
 
 use crate::view3d::{Camera3d, Ray};
@@ -40,6 +44,9 @@ const REACH: f64 = 7.0;
 const REACH_FINGER: f64 = 19.0;
 /// Free space around the middle of the handle.
 const MARGIN: f64 = 56.0;
+/// Half a side of the ends that size an object, and how far from the middle they are clear of the arrows, pixels.
+const END: f64 = 5.0;
+const CLEAR: f64 = 96.0;
 /// The toolbar of the 3D view, and room for the near side of the ring over it, pixels.
 const TOOLS: f64 = 84.0;
 
@@ -133,10 +140,12 @@ pub enum Part {
     Move(Axis),
     /// In the plane an axis stands on.
     Plane(Axis),
-    /// Anywhere on the floor.
+    /// Anywhere on the floor, or on the wall it hangs on.
     Free,
     /// About an axis.
     Turn(Axis),
+    /// The side of the object along one of its own axes (`true`) or against it.
+    Size(Axis, bool),
 }
 
 /// What there is of it.
@@ -156,13 +165,55 @@ impl Parts {
     }
 }
 
+/// The sides of an object that can be pulled to size it, metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ends {
+    /// Its own directions, of length 1.
+    pub axes: [Vec3; 3],
+    /// The middles of its sides: against each axis, and along it.
+    pub at: [[Vec3; 2]; 3],
+    pub has: [[bool; 2]; 3],
+    /// There is nothing else: they are shown wherever they are.
+    pub alone: bool,
+}
+
+impl Ends {
+    /// The middle of a side, and the way out of it.
+    pub fn side(&self, a: Axis, far: bool) -> (Vec3, Vec3) {
+        let ([near, along], v) = (a.of(&self.at), a.of(&self.axes));
+        if far { (along, v) } else { (near, -v) }
+    }
+
+    /// The same with a side that was pulled out so far.
+    pub fn pulled(mut self, a: Axis, far: bool, by: f64) -> Ends {
+        let v = self.side(a, far).1 * by;
+        let [x, y, z] = &mut self.at;
+        let [near, along] = match a {
+            Axis::X => x,
+            Axis::Y => y,
+            Axis::Z => z,
+        };
+        let side = if far { along } else { near };
+        *side = *side + v;
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Handle {
     /// What it turns about, and where it is.
     pub at: Vec3,
     /// Of length 1 and at right angles.
     pub axes: [Vec3; 3],
+    /// The axes it turns about; a camera is moved along those of the world and tilts about its own.
+    pub about: [Vec3; 3],
     pub parts: Parts,
+    /// Its size against the ordinary one.
+    pub scale: f64,
+    /// The middle moves in the plane this axis stands on: the floor, or the wall something hangs on.
+    pub level: Axis,
+    /// The sides that can be pulled.
+    pub ends: Option<Ends>,
 }
 
 /// A part as it is on screen.
@@ -172,6 +223,7 @@ enum Shape {
     Patch([Px; 4]),
     Ring(Vec<Px>),
     Middle(Px),
+    End(Px),
 }
 
 fn add(a: Px, b: Px, k: f64) -> Px {
@@ -224,17 +276,18 @@ impl Handle {
     /// What there is of it as seen from here, from back to front.
     fn shapes(&self, eye: &impl Eye) -> Vec<(Part, Shape)> {
         let Some(seat) = self.seat(eye) else { return Vec::new() };
-        let (Some(o), unit, look) = (eye.show(seat), eye.pixel(seat), eye.towards(seat)) else { return Vec::new() };
+        let (Some(o), unit, look) = (eye.show(seat), eye.pixel(seat) * self.scale, eye.towards(seat)) else { return Vec::new() };
         let mut out = Vec::new();
         let (p, dir) = (&self.parts, |a: Axis| a.of(&self.axes));
         let on = |v: Vec3, k: f64| eye.show(seat + v * (k * unit));
         for a in [Axis::X, Axis::Y, Axis::Z].into_iter().filter(|a| a.of(&p.turns)) {
             let whole = a == Axis::Z || p.whole_rings;
             // The upright axis is what furniture turns about: its ring stays, seen from the side as well.
-            if a != Axis::Z && dir(a).dot(look).abs() < FLAT {
+            let about = |a: Axis| a.of(&self.about);
+            if a != Axis::Z && about(a).dot(look).abs() < FLAT {
                 continue;
             }
-            let (radius, [u, v]) = (if whole { RING } else { ARC }, a.others().map(dir));
+            let (radius, [u, v]) = (if whole { RING } else { ARC }, a.others().map(about));
             let radius = if p.whole_rings && a != Axis::Z { RING * 0.86 } else { radius };
             let (from, to) = if whole { (0.0, TAU) } else { (0.14 * FRAC_PI_2, 0.86 * FRAC_PI_2) };
             let n = if whole { PIECES } else { PIECES / 4 };
@@ -251,13 +304,25 @@ impl Handle {
         }
         for a in Axis::ALL.into_iter().filter(|a| a.of(&p.moves)) {
             if let (Some(from), Some(to)) = (on(dir(a), ARROW_FROM), on(dir(a), ARROW))
-                && away(o, to) > ARROW * SHORT
+                && away(o, to) > ARROW * SHORT * self.scale
             {
                 out.push((Part::Move(a), Shape::Arrow(from, to)));
             }
         }
-        if p.free && dir(Axis::Z).dot(look).abs() >= FLAT * 0.5 {
+        if p.free && dir(self.level).dot(look).abs() >= FLAT * 0.5 {
             out.push((Part::Free, Shape::Middle(o)));
+        }
+        if let Some(e) = &self.ends {
+            for (a, far) in Axis::ALL.into_iter().flat_map(|a| [(a, false), (a, true)]) {
+                let ([near, along], (at, _)) = (a.of(&e.has), e.side(a, far));
+                // Not among the arrows: a small object has them when nothing else is wanted.
+                if (if far { along } else { near })
+                    && let Some(q) = eye.show(at)
+                    && (e.alone || away(q, o) > CLEAR * self.scale)
+                {
+                    out.push((Part::Size(a, far), Shape::End(q)));
+                }
+            }
         }
         out
     }
@@ -266,16 +331,25 @@ impl Handle {
     pub fn hit(&self, eye: &impl Eye, px: Px, finger: bool) -> Option<Part> {
         let reach = if finger { REACH_FINGER } else { REACH };
         let mut best: Option<(f64, Part)> = None;
+        let mut on_arrow: Option<(f64, Part)> = None;
+        let mut on_arc = false;
         for (part, shape) in self.shapes(eye) {
             // Small parts first: they lie between the large ones.
             let d = match &shape {
                 Shape::Middle(o) => away(px, *o) - MIDDLE,
+                Shape::End(o) => away(px, *o) - END,
                 Shape::Patch(q) if inside(px, q) => -2.0,
                 Shape::Patch(q) => {
                     let [a, b, c, d] = *q;
                     [(a, b), (b, c), (c, d), (d, a)].iter().map(|(a, b)| beside(px, *a, *b)).fold(f64::INFINITY, f64::min) + 1.0
                 }
-                Shape::Arrow(a, b) => beside(px, *a, *b) - 2.0,
+                Shape::Arrow(a, b) => {
+                    let d = beside(px, *a, *b) - 2.0;
+                    if d < 1.0 && on_arrow.is_none_or(|b| d < b.0) {
+                        on_arrow = Some((d, part));
+                    }
+                    d
+                }
                 Shape::Ring(r) => {
                     // The short arcs cross the ring that goes round everything: there is enough of it elsewhere.
                     let d = r.iter().zip(r.iter().skip(1)).map(|(a, b)| beside(px, *a, *b)).fold(f64::INFINITY, f64::min);
@@ -284,9 +358,11 @@ impl Handle {
             };
             if d <= reach && best.is_none_or(|b| d < b.0) {
                 best = Some((d, part));
+                on_arc = matches!(&shape, Shape::Ring(r) if r.len() < PIECES);
             }
         }
-        best.map(|b| b.1)
+        // Where an arc crosses an arrow it is the arrow: there is more of the arc elsewhere.
+        on_arrow.filter(|_| on_arc).or(best).map(|b| b.1)
     }
 
     /// Whether something of it is so near to a pixel that a grip there would be in the way.
@@ -299,7 +375,7 @@ impl Handle {
         self.shapes(eye).into_iter().find(|s| s.0 == part).and_then(|(_, s)| match s {
             Shape::Arrow(_, b) => Some(b),
             Shape::Patch([a, _, c, _]) => Some([(a[0] + c[0]) / 2.0, (a[1] + c[1]) / 2.0]),
-            Shape::Middle(o) => Some(o),
+            Shape::Middle(o) | Shape::End(o) => Some(o),
             // The nearest place of a ring on screen is its lowest.
             Shape::Ring(r) if r.len() > PIECES => r.into_iter().reduce(|a, b| if b[1] > a[1] { b } else { a }),
             Shape::Ring(r) => r.get(r.len() / 2).copied(),

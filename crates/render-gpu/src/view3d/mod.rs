@@ -388,6 +388,8 @@ pub struct View3d {
     forms: u64,
     bounds: Option<(Vec3, Vec3)>,
     camera: Camera3d,
+    /// Another camera, whose picture is seen small at a place of the canvas: x, y, width, height, CSS pixels.
+    peek: Option<(Camera3d, [f64; 4])>,
     /// The camera has been placed (by the first scene or the host).
     placed: bool,
     style: Style3d,
@@ -577,6 +579,7 @@ impl View3d {
             forms: 0,
             bounds: None,
             camera: Camera3d::default(),
+            peek: None,
             placed: false,
             style: Style3d::default(),
             options: Options3d::default(),
@@ -1151,11 +1154,54 @@ impl View3d {
         }
         let Some(target) = gpu.target(part, &view, marks) else { return Ok(Stats3d::default()) };
         let mut stats = self.draw_to(&target);
+        self.draw_peek(gpu, &view, part);
         if let Some((texture, suboptimal)) = screen {
             gpu.present(texture, suboptimal);
         }
         stats.presented = Presented::Frame;
         Ok(stats)
+    }
+
+    /// What another camera sees, small over the picture; none: nothing.
+    pub fn set_peek(&mut self, peek: Option<(Pose3d, f64, [f64; 4])>) {
+        let dpr = self.camera.canvas().dpr;
+        let next = peek.map(|(pose, roll, at)| {
+            let mut c = Camera3d::new(pose);
+            c.resize(crate::view::Canvas::new(at[2], at[3], dpr));
+            c.lean(roll);
+            (c, at)
+        });
+        if self.peek != next {
+            self.peek = next;
+            self.dirty = true;
+        }
+    }
+
+    /// The camera of the small picture, and where that is, CSS pixels.
+    pub fn peek(&self) -> Option<(&Camera3d, [f64; 4])> {
+        self.peek.as_ref().map(|p| (&p.0, p.1))
+    }
+
+    fn draw_peek(&mut self, gpu: &mut Gpu, view: &wgpu::TextureView, part: Option<Part>) {
+        let dpr = self.camera.canvas().dpr;
+        gpu.peek_at(self.peek.as_ref().map(|p| p.1.map(|v| (v * dpr).round().clamp(0.0, 1e5) as u32)));
+        if self.peek.is_none() || self.film.is_some() {
+            // A film is only what its camera sees.
+            return;
+        }
+        if let Some(t) = gpu.peek_target() {
+            self.peek_to(&t);
+        }
+        gpu.put_peek(part, view);
+    }
+
+    /// The same view with the eyes of the other camera, for a moment.
+    fn peek_to(&mut self, t: &Target<'_>) {
+        let (Some((camera, _)), Some(mut res)) = (self.peek.clone(), self.gpu.take()) else { return };
+        let own = std::mem::replace(&mut self.camera, camera);
+        res.small(t, self);
+        self.camera = own;
+        self.gpu = Some(res);
     }
 
     /// Draw with the 2D canvas (no GPU): flat faces back to front, the nearest

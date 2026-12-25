@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import { expect } from "vitest";
 import { STORAGE_KEY } from "../src/state/ui.ts";
+import { HANDLE_STORAGE_KEY } from "../src/workbench/three/handlePrefs.ts";
 import { TIMELINE_STORAGE_KEY } from "../src/workbench/three/timeline/prefs.ts";
 
 /** Forgets every stored preference (and the recent files) so a test starts from the defaults. */
@@ -9,6 +10,7 @@ export function resetStorage(): void {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem("bidcad:recent");
     localStorage.removeItem(TIMELINE_STORAGE_KEY);
+    localStorage.removeItem(HANDLE_STORAGE_KEY);
   } catch {
     // Storage may be blocked; the tests then run from the defaults anyway.
   }

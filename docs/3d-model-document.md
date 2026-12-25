@@ -491,6 +491,30 @@ that changed the plan. It is kept in the drawing and off at first. A model made 
 kept these data is taken over by its first update: what is in it stays as it is and follows the
 plan from there on.
 
+### Moving, turning and sizing
+
+What the handle on the selection does when it is let go is one command each, for programs as well.
+Lengths are in drawing units, angles in degrees, and each is one undo step:
+
+| Command | What it does |
+|---|---|
+| `3dmove {"handles": [...], "by": [x, y, z]}` | Moves by that much. `from` and `to` instead of `by` go from a point to a point |
+| `3drotate {"handles": [...], "angle": 90, "at": [x, y, z], "axis": "z"}` | Turns about an axis through a point |
+| `3dscale {"handles": ["2F"], "side": "+x", "length": 1800}` | Makes one object so long along its own axis; the opposite side stays where it is |
+| `opening.edit {"wall": "2A", "index": 0, "by": 300, "up": 0}` | Slides a door or window along its wall, and up. It stays in its wall |
+| `camera.edit {"handle": "31", "from": [x, y, z], "to": [x, y, z]}` | Places a camera, or the point it looks at |
+| `model3d.tour.change` with `{"do": "set", "keys": [2], "position": [x, y, z]}` | Places a stop of a tour |
+
+`"along": true` with the first three does what the person at the handle gets: what stands on an object
+or hangs on it goes with it, and walls joined to a moved wall keep their corner. The answer names
+them in `along`. Without it exactly the objects named change. `copy` in `3dmove` and `3drotate` leaves the originals.
+
+An object that came from the plan stays in step with it: moved in the model, what it was made from
+is moved in the drawing by the same amount and in the same undo step, and the next
+`model3d.update` or `model3d.follow` does not put it back. Where a wall was moved, the rooms beside it
+have another shape: their floors and ceilings follow with that update, or at once while
+`model3d.follow` is on.
+
 ### Storeys
 
 The plans of a building of several floors stand side by side on the sheet. Which one is which

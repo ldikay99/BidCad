@@ -23,14 +23,26 @@ export function inOneRow(
   });
 }
 
+/** How many rows they take when each row gets as many as fit in it. */
+export function rowsOf(widths: readonly number[], room: number, gap: number): number {
+  let [rows, left] = [1, room];
+  for (const w of widths) {
+    if (w <= 0) continue;
+    if (w > left && left < room) [rows, left] = [rows + 1, room];
+    left -= w + gap;
+  }
+  return rows;
+}
+
 const IN_USE = '[aria-pressed="true"], [aria-expanded="true"], [role="radiogroup"]';
 
 /**
  * Keeps the children of `bar` marked with `data-tool` in one row while `on`: answers with the numbers of those
  * that have no room. These stay laid out but out of sight, and so does the button marked `data-more` while
- * nothing is behind it, so that they can be measured.
+ * nothing is behind it, so that they can be measured. Where `most` rows are enough for all of them nothing goes
+ * out of sight: a second row is better than a button nobody finds.
  */
-export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean): ReadonlySet<string> {
+export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean, most = 1): ReadonlySet<string> {
   const [over, setOver] = useState("");
   useLayoutEffect(() => {
     const el = bar.current;
@@ -52,6 +64,16 @@ export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean): Read
         .reduce((sum, x) => sum + x.offsetWidth + row, 0);
       const room = around.clientWidth - px(outer.paddingLeft) - px(outer.paddingRight) - edges - taken;
       const gap = px(inner.columnGap);
+      if (
+        rowsOf(
+          tools.map((x) => x.offsetWidth),
+          room,
+          gap,
+        ) <= most
+      ) {
+        setOver("");
+        return;
+      }
       const fit = inOneRow(
         tools.map((x) => ({
           width: x.offsetWidth,
@@ -74,6 +96,6 @@ export function useOneRow(bar: RefObject<HTMLElement | null>, on: boolean): Read
       sizes.disconnect();
       uses.disconnect();
     };
-  }, [bar, on]);
+  }, [bar, on, most]);
   return new Set(over === "" ? [] : over.split(" "));
 }

@@ -14,6 +14,7 @@ use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, Space};
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol as p;
 use bidcad_render_gpu::marks::{Dot, Line, Marks, Tone};
+use bidcad_render_gpu::view3d::Pose3d;
 use bidcad_scene::tour::lens_of;
 use serde_json::{Value, json};
 
@@ -38,6 +39,14 @@ const REACH_FINGER: f64 = 22.0;
 /// From the eye to the picture of a camera, and to its handle for up and down, metres.
 const DEEP: f64 = 0.5;
 const ABOVE: f64 = 0.45;
+/// The small picture of the camera that is moved: what part of the view it is wide, its least and most, and how far from the
+/// edges it stands, CSS pixels.
+const PICTURE: (f64, f64, f64) = (0.3, 150.0, 260.0);
+const EDGE: f64 = 8.0;
+/// Room for the switches above a view less wide than this, and for the tools below.
+const NARROW: f64 = 740.0;
+const SWITCHES: f64 = 56.0;
+const TOOLS: f64 = 92.0;
 /// Longest step of a drag, metres: farther the pointer is near the horizon.
 const MAX_STEP: f64 = 50.0;
 /// While it plays, the camera in the plan moves so often, ms.
@@ -59,23 +68,51 @@ pub(crate) enum What {
     Lens(Who),
     /// The eye, up and down.
     Height(Who),
+    /// How it leans, about the way it looks: degrees, as the x of a point.
+    Roll(Who),
     /// The way of the animation at a moment.
     Way(f64),
 }
 
 /// A camera as it is drawn; metres.
 #[derive(Clone, Debug, PartialEq)]
-struct Body {
-    eye: Vec3,
-    target: Vec3,
+pub(crate) struct Body {
+    pub eye: Vec3,
+    pub target: Vec3,
     right: Vec3,
     up: Vec3,
     forward: Vec3,
     fov: f64,
+    /// Radians.
+    pub lean: f64,
     name: String,
 }
 
 impl Body {
+    /// The view through it.
+    fn pose(&self) -> Pose3d {
+        let f = self.forward;
+        Pose3d {
+            target: self.target,
+            distance: (self.target - self.eye).len().max(1e-3),
+            azimuth: f.x.atan2(f.y),
+            elevation: (-f.z).clamp(-1.0, 1.0).asin(),
+            fov: self.fov,
+            parallel: false,
+        }
+    }
+
+    /// To its right, level.
+    pub fn level(&self) -> Vec3 {
+        let side = self.forward.cross(Vec3::Z);
+        if side.len() > 1e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) }
+    }
+
+    /// How far up it looks, radians.
+    pub fn tilt(&self) -> f64 {
+        self.forward.z.clamp(-1.0, 1.0).asin()
+    }
+
     fn new(eye: Vec3, target: Vec3, fov: f64, roll: f64, name: String) -> Body {
         let v = target - eye;
         let forward = if v.len() > 1e-9 { v.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
@@ -83,7 +120,7 @@ impl Body {
         // Straight down or up any side will do.
         let level = if side.len() > 1e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
         let (up, (s, c)) = (level.cross(forward), roll.sin_cos());
-        Body { eye, target, right: level * c - up * s, up: up * c + level * s, forward, fov: fov.clamp(0.01, 3.1), name }
+        Body { eye, target, right: level * c - up * s, up: up * c + level * s, forward, fov: fov.clamp(0.01, 3.1), lean: roll, name }
     }
 
     fn saved(m: &Model3d, metres: f64) -> Option<Body> {
@@ -113,7 +150,7 @@ impl Body {
             What::Target(_) => self.target,
             What::Lens(_) => self.edge(),
             What::Height(_) => self.eye + Vec3::Z * ABOVE,
-            What::Eye(_) | What::Way(_) => self.eye,
+            What::Eye(_) | What::Way(_) | What::Roll(_) => self.eye,
         }
     }
 
@@ -166,6 +203,8 @@ struct Drag {
     had: Vec<usize>,
     began: Vec3,
     moved: bool,
+    /// By the handle: every digit counts.
+    exact: bool,
     /// What `model3d.tour.change` or `camera.edit` will be asked.
     ask: Option<Value>,
 }
@@ -197,10 +236,6 @@ impl Cams {
     pub fn held(&self) -> bool {
         self.drag.is_some()
     }
-    /// The pointer is on one.
-    pub fn hovers(&self) -> bool {
-        self.hover.is_some()
-    }
 }
 
 fn away(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -215,9 +250,13 @@ fn beside(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     (away(p, [a[0] + d[0] * t, a[1] + d[1] * t]), t)
 }
 
-/// A point in drawing units, to a tenth of a millimetre.
-fn point(v: Vec3, metres: f64) -> Value {
-    let step = 10f64.powf((1e-4 / metres).log10().floor());
+/// How exact a point is: where the hand has it, and where a number put it, metres.
+const BY_HAND: f64 = 1e-4;
+const EXACT: f64 = 1e-10;
+
+/// A point in drawing units.
+fn point(v: Vec3, metres: f64, exact: f64) -> Value {
+    let step = 10f64.powf((exact / metres).log10().floor());
     let r = |v: f64| {
         let n = v / metres;
         let m = if step < 1.0 { (n / step).round() / (1.0 / step).round() } else { (n / step).round() * step };
@@ -239,7 +278,7 @@ fn finer(line: &[(f64, Vec3)], most: usize, at: impl Fn(f64) -> Vec3) -> Vec<(f6
 
 fn key_body(q: &Play, i: usize) -> Option<Body> {
     let k = q.tour.stops.get(i)?;
-    Some(Body::new(k.position, k.target, bidcad_scene::tour::fov_of(k.lens), k.roll, k.name.trim().to_string()))
+    Some(Body::new(k.position, k.target, bidcad_scene::tour::fov_of(k.lens), k.roll.to_radians(), k.name.trim().to_string()))
 }
 
 impl Host3d {
@@ -335,6 +374,8 @@ impl Host3d {
         let near = |v: Vec3| (v - eye).len() < 0.35;
         let seen = self.view.camera().clone();
         let ahead = |v: Vec3| seen.pose().parallel || seen.depth(v) > 0.35;
+        // The handle has an arrow for that.
+        let arrows = self.hold.has_arrows();
         let mut show = |who: Who, b: &Body, chosen: bool, whole: bool, label: Option<String>| {
             let tone = if chosen {
                 Tone::Hot
@@ -363,7 +404,7 @@ impl Host3d {
                     handles.push((w, b.handle(w), in3d));
                 }
                 // Up and down has no place in the plan.
-                if in3d {
+                if in3d && !arrows {
                     let w = What::Height(who);
                     only.lines.push(Line { a: b.eye, b: b.handle(w), tone: Tone::Hot, width: 1.0 });
                     only.dots.push(Dot { at: b.handle(w), tone: if lit(w) { Tone::Hover } else { Tone::Hot }, half: 3.5, handle: true });
@@ -433,9 +474,44 @@ impl Host3d {
             all.names.append(&mut flat.names);
             self.cams.plan = all.scaled(1.0 / self.metres_of(s));
         }
+        // Whoever moves a camera sees what it sees.
+        let moved = if clear || through { None } else { self.camera_in_hand() };
+        let peek = moved.map(|b| (b.pose(), b.lean, self.peek_place(b.eye)));
+        self.view.set_peek(peek);
     }
 
-    fn metres_of(&self, s: &Session) -> f64 {
+    /// The camera that is moved as it will be.
+    fn camera_in_hand(&self) -> Option<Body> {
+        let d = self.cams.drag.as_ref().filter(|d| d.moved)?;
+        match d.what {
+            What::Way(t) => {
+                let at = self.tours.play.as_ref()?.tour.motion.at(t);
+                Some(Body::new(at.eye, at.target(), at.fov, at.roll, String::new()))
+            }
+            What::Eye(w) | What::Target(w) | What::Lens(w) | What::Height(w) | What::Roll(w) => match w {
+                // The preview has it already.
+                Who::Key(i) => key_body(self.tours.play.as_ref()?, i),
+                Who::Saved(_) => d.body.as_ref().map(|b| dragged(b, d.what, d.at)),
+            },
+        }
+    }
+
+    /// Where its picture stands: at the left above beside the controls there, or below when the camera itself is there.
+    fn peek_place(&self, eye: Vec3) -> [f64; 4] {
+        let c = self.view.camera().canvas();
+        let w = (c.css_width * PICTURE.0).clamp(PICTURE.1, PICTURE.2).round();
+        let h = (w * 9.0 / 16.0).round();
+        let top = if c.css_width < NARROW { SWITCHES } else { EDGE };
+        // Beside the controls at this edge, unless the view has no room for it there.
+        let beside = EDGE + self.hold.left + if self.hold.left > 0.0 { EDGE } else { 0.0 };
+        let left = if beside + w + EDGE < c.css_width { beside } else { EDGE };
+        let near = |p: [f64; 2]| p[0] > left - 40.0 && p[0] < left + w + 40.0 && p[1] < top + h + 40.0;
+        let low = c.css_height - TOOLS - h;
+        let y = if low > top + h && self.view.camera().project(eye).is_some_and(|p| near(p.0)) { low } else { top };
+        [left.round(), y.round(), w, h]
+    }
+
+    pub(crate) fn metres_of(&self, s: &Session) -> f64 {
         s.doc().map_or(1.0, bidcad_scene::metres_per_unit)
     }
 
@@ -465,7 +541,7 @@ impl Host3d {
         best.map(|b| b.1)
     }
 
-    fn body_of(&self, s: &Session, who: Who) -> Option<Body> {
+    pub(crate) fn body_of(&self, s: &Session, who: Who) -> Option<Body> {
         match who {
             Who::Key(i) => key_body(self.tours.play.as_ref()?, i),
             Who::Saved(h) => match &s.doc().ok()?.entity(h)?.kind {
@@ -479,9 +555,13 @@ impl Host3d {
     fn take_camera_at(&mut self, s: &Session, what: What, px: [f64; 2]) {
         let (body, at) = match what {
             What::Way(t) => (None, self.tours.play.as_ref().map(|q| q.tour.motion.at(t).eye)),
-            What::Eye(w) | What::Target(w) | What::Lens(w) | What::Height(w) => {
+            What::Eye(w) | What::Target(w) | What::Lens(w) | What::Height(w) | What::Roll(w) => {
                 let b = self.body_of(s, w);
-                let at = b.as_ref().map(|b| if matches!(what, What::Height(_)) { b.eye } else { b.handle(what) });
+                let at = b.as_ref().map(|b| match what {
+                    What::Height(_) => b.eye,
+                    What::Roll(_) => Vec3::new(b.lean.to_degrees(), 0.0, 0.0),
+                    _ => b.handle(what),
+                });
                 (b, at)
             }
         };
@@ -493,7 +573,7 @@ impl Host3d {
             }
             _ => Vec::new(),
         };
-        self.cams.drag = Some(Drag { what, from: px, last: px, at, body, with, had, began: at, moved: false, ask: None });
+        self.cams.drag = Some(Drag { what, from: px, last: px, at, body, with, had, began: at, moved: false, exact: false, ask: None });
     }
 
     /// The drag goes on by `step` (metres), or to where the lens sees `at`.
@@ -505,24 +585,25 @@ impl Host3d {
             return;
         }
         d.at = to;
-        let by = to - d.began;
+        let (by, fine) = (to - d.began, if d.exact { EXACT } else { BY_HAND });
         let ask = match (d.what, &d.body) {
-            (What::Way(t), _) => Some(json!([{ "do": "add", "time": t, "position": point(to, metres) }])),
+            (What::Way(t), _) => Some(json!([{ "do": "add", "time": t, "position": point(to, metres, fine) }])),
             (What::Eye(Who::Key(i)) | What::Height(Who::Key(i)), _) => {
-                let one = |k: usize, v: Vec3| json!({ "do": "set", "keys": [k + 1], "position": point(v, metres) });
+                let one = |k: usize, v: Vec3| json!({ "do": "set", "keys": [k + 1], "position": point(v, metres, fine) });
                 let mut first = one(i, to);
                 // One camera goes on looking at the same thing; several move with what they look at.
                 if d.with.is_empty()
                     && let (Some(o), Some(b)) = (first.as_object_mut(), &d.body)
                 {
-                    o.insert("target".into(), point(b.target, metres));
+                    o.insert("target".into(), point(b.target, metres, fine));
                 }
                 Some(Value::Array(std::iter::once(first).chain(d.with.iter().map(|(k, v)| one(*k, *v + by))).collect()))
             }
-            (What::Target(Who::Key(i)), _) => Some(json!([{ "do": "set", "keys": [i + 1], "target": point(to, metres) }])),
+            (What::Target(Who::Key(i)), _) => Some(json!([{ "do": "set", "keys": [i + 1], "target": point(to, metres, fine) }])),
+            (What::Roll(Who::Key(i)), _) => Some(json!([{ "do": "set", "keys": [i + 1], "roll": to.x }])),
             (What::Lens(Who::Key(i)), Some(b)) => Some(json!([{ "do": "set", "keys": [i + 1], "lens": lens(b, to) }])),
-            (What::Eye(Who::Saved(h)) | What::Height(Who::Saved(h)), _) => Some(json!({ "handle": h.hex(), "from": point(to, metres) })),
-            (What::Target(Who::Saved(h)), _) => Some(json!({ "handle": h.hex(), "to": point(to, metres) })),
+            (What::Eye(Who::Saved(h)) | What::Height(Who::Saved(h)), _) => Some(json!({ "handle": h.hex(), "from": point(to, metres, fine) })),
+            (What::Target(Who::Saved(h)), _) => Some(json!({ "handle": h.hex(), "to": point(to, metres, fine) })),
             (What::Lens(Who::Saved(h)), Some(b)) => Some(json!({ "handle": h.hex(), "lens": lens(b, to) })),
             _ => None,
         };
@@ -543,6 +624,17 @@ impl Host3d {
         if let Some(d) = &mut self.cams.drag {
             d.ask = Some(ask);
         }
+    }
+
+    /// The handle has `what` of a camera at a point.
+    pub(crate) fn hold_camera(&mut self, s: &Session, what: What, to: Vec3) {
+        if self.cams.drag.as_ref().is_none_or(|d| d.what != what) {
+            self.take_camera_at(s, what, [0.0; 2]);
+        }
+        let Some(d) = &mut self.cams.drag else { return };
+        (d.moved, d.exact) = (true, true);
+        let step = to - d.at;
+        self.drag_camera(s, step);
     }
 
     /// Give up what is dragged. False without a drag.
@@ -600,7 +692,7 @@ fn dragged(b: &Body, what: What, at: Vec3) -> Body {
         What::Eye(_) | What::Height(_) => Body::new(at, b.target, b.fov, 0.0, name),
         What::Target(_) => Body::new(b.eye, at, b.fov, 0.0, name),
         What::Lens(_) => Body { fov: bidcad_scene::tour::fov_of(lens(b, at)), ..b.clone() },
-        What::Way(_) => b.clone(),
+        What::Way(_) | What::Roll(_) => b.clone(),
     }
 }
 
@@ -664,7 +756,7 @@ impl<R: Renderer> Facade<R> {
         }
     }
 
-    fn camera_at(&self, px: [f64; 2], touch: bool, in3d: bool) -> Option<What> {
+    pub(crate) fn camera_at(&self, px: [f64; 2], touch: bool, in3d: bool) -> Option<What> {
         let v = &self.view3d;
         if in3d {
             return v.camera_under(px, touch, true, |q| v.view.mark_at(q));
@@ -713,9 +805,17 @@ impl<R: Renderer> Facade<R> {
         if !d.moved {
             return self.click_camera(d.what, e);
         }
+        self.view3d.cams.drag = Some(d);
+        self.commit_camera();
+        true
+    }
+
+    /// The drawing has the camera where it is dragged.
+    pub(crate) fn commit_camera(&mut self) {
+        let Some(d) = self.view3d.cams.drag.take() else { return };
         let Some(ask) = d.ask else {
             let _ = self.view3d.preview_tour(&self.session, None);
-            return true;
+            return;
         };
         let made = if ask.is_array() {
             let tour = self.view3d.tours.play.as_ref().map(|q| q.handle.hex());
@@ -739,10 +839,9 @@ impl<R: Renderer> Facade<R> {
         }
         self.report(made.map(|_| ()));
         self.show_cameras();
-        true
     }
 
-    fn click_camera(&mut self, what: What, e: &p::PointerEvent) -> bool {
+    pub(crate) fn click_camera(&mut self, what: What, e: &p::PointerEvent) -> bool {
         let more = e.modifiers.shift || e.modifiers.ctrl;
         let who = match what {
             What::Way(t) => {
@@ -753,7 +852,7 @@ impl<R: Renderer> Facade<R> {
                 }
                 return free;
             }
-            What::Eye(w) | What::Target(w) | What::Lens(w) | What::Height(w) => w,
+            What::Eye(w) | What::Target(w) | What::Lens(w) | What::Height(w) | What::Roll(w) => w,
         };
         let eye = What::Eye(who);
         let twice =

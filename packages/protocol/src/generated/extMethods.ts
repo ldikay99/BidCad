@@ -31,6 +31,7 @@ export const EXT_METHODS = [
   "view3d.walk",
   "view3d.steer",
   "view3d.movement",
+  "view3d.handle",
   "view3d.go",
   "view3d.plan",
   "view3d.tool",
@@ -62,6 +63,7 @@ export interface ExtResults {
   "view3d.walk": View3dStatus;
   "view3d.steer": View3dStatus;
   "view3d.movement": View3dStatus;
+  "view3d.handle": View3dStatus;
   "view3d.go": View3dStatus;
   "view3d.plan": Plan3d;
   "view3d.tool": View3dStatus;

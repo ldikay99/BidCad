@@ -200,6 +200,14 @@ pub struct Cursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hand: Option<HandHint>,
+    /// The part of the handle on the selection under it, or in the hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handle: Option<crate::HandleHint>,
+    /// Where on the 3D view the camera that is moved shows what it sees: x, y, width, height, CSS pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picture: Option<[f64; 4]>,
 }
 
 /// One object a selection-cycling list offers.

@@ -69,7 +69,7 @@ fn notes(topic: &str) -> &'static [&'static str] {
         "openings" => &[
             "Doors, windows and openings go in a wall, by `middle` or `offset` (distance along it from its first point) or by a point `at`.",
             "Usual sizes and sills are filled in by `kind`. `hinge` is the edge of the wall path with the hinges, `swing` the side the door opens to, looking along the wall; `toward` says both with a point.",
-            "To move a door, send its wall and id with a new `middle`. To delete one, put its id in `remove`.",
+            "To move a door, send its wall and id with a new `middle`, or use opening.edit {\"wall\": handle, \"index\": 0, \"by\": 300} (drawing units along the wall, `up` for its height). To delete one, put its id in `remove`.",
         ],
         "rooms" => &[
             "A point `at` inside the walls makes the floor and the ceiling of the room, whatever its form. With an `outline` no walls are needed.",
@@ -85,6 +85,7 @@ fn notes(topic: &str) -> &'static [&'static str] {
             "A straight stair of 17 steps is about 4.8 m long and needs a free landing at its end. An L turns to the right and a U comes back on its right.",
         ],
         "furniture" => &[
+            "By how much instead of where to: 3dmove {\"handles\": [...], \"by\": [x, y, z]}, 3drotate {\"handles\", \"angle\": degrees, \"at\": [x, y, z]}, 3dscale {\"handles\": [one], \"side\": \"+x\", \"length\"} for one side of it. Lengths are in drawing units. {\"along\": true} takes along what stands on it.",
             "Say where: `wall` with `along` (its back against the wall), `center` or `at` (middle of its back) with `facing`, `around` a table with `count`, or `on` another piece.",
             "`facing` is where its front looks. Pieces near a wall turn their back to it by themselves.",
             "When a wall has rooms on both sides, say which with `room` or `side`. Lamps that hang go up to the ceiling by themselves, and things that go on a counter to its height.",

@@ -6,6 +6,7 @@
 //! step-by-step form ([`guide`]) and its preview. Every object is checked ([`check`]) before it
 //! goes into the drawing, so nothing half valid is ever stored.
 
+pub mod along;
 pub(crate) mod building;
 pub(crate) mod catalogue;
 pub(crate) mod check;
@@ -36,6 +37,7 @@ mod say;
 mod scene;
 mod schedule;
 mod services;
+pub mod size;
 mod solar;
 mod solids;
 pub(crate) mod storeys;
