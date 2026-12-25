@@ -112,6 +112,29 @@ async function still(page: Page): Promise<{ plan: string; model: string }> {
   return last;
 }
 
+/**
+ * The greatest difference of one colour of one pixel between two pictures, of 255. A first picture may be
+ * taken before the walls have the last of their texture, which changes it by 2 at most: nobody sees that.
+ */
+function difference(page: Page, a: string, b: string): Promise<number> {
+  return page.evaluate(
+    async (pictures) => {
+      const [x, y] = await Promise.all(
+        pictures.map(async (base64) => {
+          const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+          const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+          context?.drawImage(image, 0, 0);
+          return context?.getImageData(0, 0, image.width, image.height).data;
+        }),
+      );
+      if (x === undefined || y === undefined || x.length !== y.length) return 255;
+      return x.reduce((most, v, i) => Math.max(most, Math.abs(v - (y[i] ?? 0))), 0);
+    },
+    [a, b],
+  );
+}
+
 async function keep(page: Page, name: string): Promise<void> {
   if (SHOTS === undefined) return;
   // What the pictures of the halves hid is fading in again.
@@ -164,7 +187,10 @@ test("a wall moved in the plan moves in the 3D view beside it", async ({ page })
   // Undone in one step: both are what they were.
   await typeCommand(page, "u");
   await moveTo(page, 3, 2);
-  await expect.poll(async () => (await still(page)).model === start.model).toBe(true);
+  await expect
+    .poll(async () => difference(page, (await still(page)).model, start.model))
+    .toBeLessThanOrEqual(3);
+  expect(await difference(page, moved.model, start.model)).toBeGreaterThan(30);
 });
 
 /** An expression goes in whole: typed, its spaces would submit it word by word. */
@@ -207,7 +233,10 @@ test("a model made from the plan follows it live beside it", async ({ page }) =>
   await keep(page, "follow-after");
   await typeCommand(page, "u");
   await moveTo(page, 4.5, 1.5);
-  await expect.poll(async () => (await still(page)).model === start.model).toBe(true);
+  await expect
+    .poll(async () => difference(page, (await still(page)).model, start.model))
+    .toBeLessThanOrEqual(3);
+  expect(await difference(page, moved.model, start.model)).toBeGreaterThan(30);
 });
 
 test("each half has its own pointer, wheel and camera", async ({ page }) => {
