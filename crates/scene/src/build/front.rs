@@ -131,6 +131,25 @@ impl Front {
         (a.lerp(*b, ((s - from) / (to - from).max(1e-12)).clamp(0.0, 1.0)), (*b - *a).normalized())
     }
 
+    /// The band along it from `inwards` behind it to `out` before it, and as far past its ends.
+    fn strip(&self, inwards: f64, out: f64) -> Vec<Vec2> {
+        let n = self.points.len();
+        let at = |i: usize| self.points.get(i).copied().unwrap_or_default();
+        let place = |i: usize, by: f64| {
+            let (before, after) = (at(i.saturating_sub(1)), at((i + 1).min(n.saturating_sub(1))));
+            let along = (after - before).normalized();
+            let past = if i == 0 {
+                -out
+            } else if i + 1 == n {
+                out
+            } else {
+                0.0
+            };
+            at(i) + along * past - along.perp() * by
+        };
+        (0..n).map(|i| place(i, -inwards)).chain((0..n).rev().map(|i| place(i, out))).collect()
+    }
+
     /// How far `p` is from it, and the place along it that is nearest.
     fn nearest(&self, p: Vec2) -> (f64, f64) {
         let near = |(w, from): (&[Vec2], &f64)| match w {
@@ -168,6 +187,24 @@ fn fronts(l: &[Vec2]) -> Vec<Front> {
             Front { points, at: lengths }
         })
         .collect()
+}
+
+/// Every point of `blind` closes the front nearest to it: the loops and the numbers of those.
+fn closed(sides: &[Vec<Front>], blind: &[Vec2]) -> Vec<(usize, usize)> {
+    let nearest = |p: &Vec2| {
+        let each = sides.iter().enumerate().flat_map(|(l, s)| s.iter().enumerate().map(move |(i, f)| (l, i, f.nearest(*p).0)));
+        each.min_by(|a, b| a.2.total_cmp(&b.2)).map(|(l, i, _)| (l, i))
+    };
+    blind.iter().filter_map(nearest).collect()
+}
+
+/// The fronts of an outline that are closed, which stand against a neighbour.
+fn shut(o: &Outline, blind: &[Vec2]) -> Vec<Front> {
+    let sides: Vec<Vec<Front>> = o.loops().map(fronts).collect();
+    let mut list = closed(&sides, blind);
+    list.sort_unstable();
+    list.dedup();
+    list.iter().filter_map(|(l, i)| sides.get(*l)?.get(*i).cloned()).collect()
 }
 
 /// How the windows of a storey are laid out along a front.
@@ -446,15 +483,7 @@ impl Maker {
         let mut all = Vec::new();
         let (mut loops, mut cols) = (Vec::new(), Vec::new());
         let sides: Vec<Vec<Front>> = o.loops().map(fronts).collect();
-        // Every point of `blind` closes the front nearest to it.
-        let shut: Vec<Vec2> = zone.blind.to_vec();
-        let nearest: Vec<(usize, usize)> = shut
-            .iter()
-            .filter_map(|p| {
-                let each = sides.iter().enumerate().flat_map(|(l, s)| s.iter().enumerate().map(move |(i, f)| (l, i, f.nearest(*p).0)));
-                each.min_by(|a, b| a.2.total_cmp(&b.2)).map(|(l, i, _)| (l, i))
-            })
-            .collect();
+        let nearest = closed(&sides, zone.blind);
         for (l, (points, side)) in o.loops().zip(sides).enumerate() {
             let list: Vec<(Front, Bays)> = side
                 .into_iter()
@@ -537,12 +566,19 @@ impl Maker {
     }
 
     /// The outline between `inwards` behind its line and `out` before it, from `low` up. The line is never crossed:
-    /// where it closes, so does the ring.
-    fn ring(&mut self, o: &Outline, (inwards, out): (f64, f64), height: f64, lows: &[f64], part: u16) -> Res<()> {
-        let outer = if out > 0.0 { o.offset(out).map_err(text)? } else { vec![o.clone()] };
-        let mut loops: Vec<Vec<Vec2>> = outer.iter().flat_map(|o| o.loops().map(<[Vec2]>::to_vec).collect::<Vec<_>>()).collect();
-        for i in o.offset(-inwards).map_err(text)? {
-            loops.extend(i.loops().map(|l| l.iter().rev().copied().collect::<Vec<_>>()));
+    /// where it closes, so does the ring. Nothing of it is on the fronts of `shut`: it would be inside the neighbour.
+    fn ring(&mut self, o: &Outline, shut: &[Front], (inwards, out): (f64, f64), height: f64, lows: &[f64], part: u16) -> Res<()> {
+        let all = |list: &[Outline]| -> Vec<Vec<Vec2>> { list.iter().flat_map(|o| o.loops().map(<[Vec2]>::to_vec).collect::<Vec<_>>()).collect() };
+        let back = |list: Vec<Vec<Vec2>>| list.into_iter().map(|l| l.into_iter().rev().collect::<Vec<_>>());
+        let mut loops = if out > 0.0 { all(&o.offset(out).map_err(text)?) } else { all(std::slice::from_ref(o)) };
+        loops.extend(back(all(&o.offset(-inwards).map_err(text)?)));
+        if !shut.is_empty() {
+            // A loop that runs the other way round takes away only where there is something: the strips come first.
+            let strips: Vec<Vec<Vec2>> = shut.iter().map(|f| f.strip(inwards + 0.01, out + 0.01)).collect();
+            let gone = all(&Outline::regions(&strips).map_err(text)?);
+            loops.extend(gone.iter().cloned());
+            loops = all(&Outline::regions(&loops).map_err(text)?);
+            loops.extend(back(gone));
         }
         for r in Outline::regions(&loops).map_err(text)? {
             let m = extrude(&r, height, 0.0).map_err(text)?;
@@ -664,8 +700,8 @@ pub(crate) fn evaluate(b: &Building3d, e: &Eval) -> Res<Body> {
             // A parapet round every roof one can stand on.
             let open = next.is_none_or(|t| t.outline.is_some() || t.inset * k > 0.6);
             if b.parapet > 0.0 && open {
-                make.ring(o, (0.25, 0.0), b.parapet * k, &[z], PARAPET)?;
-                make.ring(o, (0.3, 0.05), 0.08, &[z + b.parapet * k], BANDS)?;
+                make.ring(o, &[], (0.25, 0.0), b.parapet * k, &[z], PARAPET)?;
+                make.ring(o, &[], (0.3, 0.05), 0.08, &[z + b.parapet * k], BANDS)?;
             }
         }
     }
@@ -718,6 +754,7 @@ fn shops(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
     let rooms = Rooms { seed, tier: t.n, used: Use::Shops };
     let zone = Zone { z, storeys: vec![(ground, low, top)], layout: shop, part: SHOPS, blind: t.blind, lit, rooms };
     let high = ground * 0.16;
+    let shut = shut(o, t.blind);
     let board = z + top + (ground - top - high) * 0.4;
     for (n, (f, bays)) in make.walls(o, &zone)?.into_iter().enumerate().filter(|_| !b.simple) {
         for i in 0..bays.count {
@@ -775,10 +812,10 @@ fn shops(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
         }
     }
     if b.ground == Ground3d::Shops {
-        make.ring(o, (0.02, 0.12), high, &[board], FASCIA)?;
+        make.ring(o, &shut, (0.02, 0.12), high, &[board], FASCIA)?;
     }
     if b.bands != Bands3d::None {
-        make.ring(o, (0.02, 0.22), 0.16, &[z + ground - 0.08], BANDS)?;
+        make.ring(o, &shut, (0.02, 0.22), 0.16, &[z + ground - 0.08], BANDS)?;
     }
     Ok(z + ground)
 }
@@ -813,6 +850,7 @@ fn tier(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
     let lit = if b.lit.is_finite() { b.lit.clamp(0.0, 1.0) } else { 0.0 };
     let zone = Zone { z, storeys: storeys.clone(), layout, part: GLASS, blind: t.blind, lit, rooms: Rooms::new(b, t.n, t.front) };
     let sides = make.walls(o, &zone)?;
+    let shut = shut(o, t.blind);
     for (f, bays) in sides.iter().filter(|(_, b)| b.count > 0) {
         if b.simple {
             break;
@@ -843,18 +881,18 @@ fn tier(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
     if t.front == Front3d::Curtain && !b.simple {
         // Bars at every floor and over the band that hides it.
         let lows: Vec<f64> = floors.iter().zip(&storeys).flat_map(|(z, (_, from, _))| [*z, z + from]).collect();
-        make.ring(o, (0.02, 0.08), 0.06, &lows, FRAMES)?;
+        make.ring(o, &shut, (0.02, 0.08), 0.06, &lows, FRAMES)?;
     }
     if b.bands == Bands3d::Floors {
-        make.ring(o, (0.02, 0.1), 0.22, floors.get(1..).unwrap_or_default(), BANDS)?;
+        make.ring(o, &shut, (0.02, 0.1), 0.22, floors.get(1..).unwrap_or_default(), BANDS)?;
     }
     if b.bands != Bands3d::None {
         if t.front == Front3d::Windows && !b.simple {
             // A cornice: steps that come forward, on blocks.
             for (out, high, low) in [(0.12, 0.42, 0.86), (0.4, 0.16, 0.28), (0.52, 0.12, 0.12)] {
-                make.ring(o, (0.02, out), high, &[top - low], BANDS)?;
+                make.ring(o, &shut, (0.02, out), high, &[top - low], BANDS)?;
             }
-            for (f, _) in &sides {
+            for (f, _) in sides.iter().filter(|(f, _)| !shut.iter().any(|s| s.points == f.points)) {
                 let n = ((f.length() - 0.5) / 0.75).floor().clamp(0.0, 2000.0);
                 for i in 0..n as u32 {
                     let s = f.length() / 2.0 + (f64::from(i) - (n - 1.0) / 2.0) * 0.75;
@@ -862,7 +900,7 @@ fn tier(make: &mut Maker, b: &Building3d, o: &Outline, t: &Tier) -> Res<f64> {
                 }
             }
         } else {
-            make.ring(o, (0.02, 0.3), 0.35, &[top - 0.35], BANDS)?;
+            make.ring(o, &shut, (0.02, 0.3), 0.35, &[top - 0.35], BANDS)?;
         }
     }
     Ok(top)

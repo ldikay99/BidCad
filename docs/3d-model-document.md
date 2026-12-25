@@ -299,7 +299,8 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
 - `age`, 0 (when left out) to 1, is how old and lived in a building with separate windows is: the higher, the
   more air conditioners stand in the windows of its flats, and from 0.5 on houses of up to 9 storeys have fire
   escapes. Under the windows are sills, unless `bands` is `none`.
-- `blind` has a point near every front without windows, such as one against a neighbour.
+- `blind` has a point near every front without windows, such as one against a neighbour. The cornices, the
+  boards of the shops and the bars end there, so that nothing goes into the house beside it.
 - `simple` draws it with a fraction of the triangles, for what is far away.
 
 Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
