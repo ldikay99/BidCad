@@ -1,0 +1,17 @@
+[package]
+name = "packer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+wasm-bindgen = "=0.2.129"
+zstd-safe = { version = "8.5.0", default-features = false, features = ["std", "experimental"] }
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+[workspace]
