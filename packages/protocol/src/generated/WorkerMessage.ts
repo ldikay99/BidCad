@@ -10,4 +10,4 @@ import type { StateDelta } from "./StateDelta";
 /**
  * Everything the worker posts to the main thread.
  */
-export type WorkerMessage = { "type": "ready", protocolVersion: number, engineVersion: string, testHooks: boolean, } | { "type": "response" } & Response | { "type": "delta", delta: StateDelta, } | { "type": "deliver", name: string, mime: string, } | { "type": "crash", message: string, } | { "type": "frame" } & FrameStats | { "type": "camera3d" } & Camera3dInfo | { "type": "loading", loading: Loading | null, } | { "type": "gpu" } & GpuStatus | { "type": "log", level: LogLevel, message: string, };
+export type WorkerMessage = { "type": "ready", protocolVersion: number, engineVersion: string, testHooks: boolean, } | { "type": "response" } & Response | { "type": "delta", delta: StateDelta, } | { "type": "deliver", name: string, mime: string, } | { "type": "crash", message: string, } | { "type": "frame" } & FrameStats | { "type": "camera3d" } & Camera3dInfo | { "type": "loading", loading: Loading | null, } | { "type": "working" } | { "type": "gpu" } & GpuStatus | { "type": "log", level: LogLevel, message: string, };

@@ -761,6 +761,7 @@ impl Resources {
                     blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: if fs == "fs_hide" { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
                 })];
+                bidcad_scene::alive::alive();
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(fs),
                     layout: Some(&layout),

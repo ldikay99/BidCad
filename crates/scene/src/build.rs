@@ -107,6 +107,7 @@ pub fn evaluate(d: &Drawing, m: &Model3d) -> Result<MeshData3d, String> {
 /// solids (a stair, a wall with its doors) gives them side by side, each of them closed, so its
 /// volume is that of the material in it.
 pub fn solid(d: &Drawing, m: &Model3d) -> Result<TriMesh, String> {
+    crate::alive::alive();
     // Joinery and profiles have real sizes, so the scale of the object counts.
     let s = even_scale(&m.placement).unwrap_or(1.0);
     let k = metres_per_unit(d) * s;
@@ -500,6 +501,7 @@ impl Making {
 
     /// The next part. False when there was none.
     pub fn step(&mut self) -> Res<bool> {
+        crate::alive::alive();
         self.baking.step()
     }
 

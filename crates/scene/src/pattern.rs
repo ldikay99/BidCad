@@ -165,7 +165,9 @@ pub fn sample(m: &Material3d, u: f64, v: f64) -> Sample {
 /// without a pattern gives a single pixel.
 pub fn bake(m: &Material3d, pixels: u32) -> Baked {
     let mut b = Baking::new(m, pixels);
-    while !b.rows(u32::MAX) {}
+    while !b.rows(64) {
+        crate::alive::alive();
+    }
     b.finish()
 }
 

@@ -244,6 +244,7 @@ impl Cinema {
         let pass = |fs: &str, formats: &[wgpu::TextureFormat], blend: Option<wgpu::BlendState>, count: u32| {
             let targets: Vec<_> =
                 formats.iter().map(|&format| Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })).collect();
+            bidcad_scene::alive::alive();
             let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&whole),

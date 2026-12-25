@@ -63,6 +63,7 @@ pub(super) fn meshes(scene: &Scene) -> Vec<SceneMesh> {
         })
         .collect();
     let made = crate::parallel::map(&jobs, |(mesh, category, scale)| {
+        bidcad_scene::alive::alive();
         let mut b = budget(*category, mesh.indices.len() / 3);
         b.error /= scale;
         b.loose /= scale;
