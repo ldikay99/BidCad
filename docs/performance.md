@@ -927,6 +927,40 @@ brotli 5,081,331 to 5,100,268 (+18,937). It was far over its budget before (gzip
 **What is left.** Single objects that take 0.8 to 1 s to evaluate, the wait for the card at the first picture, edges (still
 one draw for each mesh), and the path tracer on the CPU, which makes a tree for every set of colours of a shape.
 
+### The ring under the pointer while walking (December 2026)
+
+While walking a ring on the floor shows where a click leads. It seemed to hold up the picture: 29 pictures in 2.5 s, up to
+0.7 s apart. Nothing was waiting. The engine answers a movement in 0.5 to 1 ms, and one at a time is sent, the
+newest. But the ring stood on the grid of 10 cm that ways are looked for on, and the view is only drawn when something
+changes: about half of the movements left the ring where it was. Now it stands exactly where one points if there is
+0.35 m of room, and the click goes to that very place.
+
+Engines 20 (before) and 21 (after) in turn, release modules, WebGPU on the RX 560, headless browser, load 11 to 21. The
+pointer goes to and fro over 300 pixels of floor for 2.5 s, twice in a run; three runs each in the house, two in the square.
+Times are median / 95 % / longest in ms.
+
+| | House, before | after | Square, before | after |
+|---|---:|---:|---:|---:|
+| Movements that changed nothing | 332 of 673 | 197 of 585 | 94 of 295 | 3 of 458 |
+| The same in the middle 200 pixels, free floor | 49 of 290 | **0 of 244** | 5 of 117 | **0 of 201** |
+| Pictures | 337 | 369 | 173 | 438 |
+| Between two pictures | 32 / 175 / 255 | 28 / 170 / 484 | 46 / 109 / 259 | 18 / 36 / 87 |
+| From the pointer to the picture drawn | 16 / 23 / 44 | 16 / 27 / 222 | 49 / 142 / 368 | 27 / 56 / 123 |
+| Walking by keys, between two pictures | 17 / 23 / 299 | 17 / 41 / 367 | 38 / 147 / 304 | 23 / 59 / 92 |
+| Turning, between two pictures | 17 / 23 / 82 | 17 / 27 / 157 | 37 / 101 / 558 | 17 / 52 / 114 |
+| First step after going inside, each run | 285 to 2,576 | 60 to 417 | 316, 1,264 | 44, 145 |
+
+**What this shows, and what not.** Over free floor every movement now moves the ring. In the house a third of all movements
+still change nothing: they are at the two ends of the path, beside a plant pot and other furniture, where the ring keeps to
+the grid (and where the pointer turns and is slow). So the gaps there are hardly shorter. Over a kitchen counter it
+is much the same: 288 of 360 movements changed nothing before, 195 of 275 after. The time to the picture is not better in the house.
+Walking and turning were quicker in the square as well, which this change does not touch: so not all of the gain in the times
+there is its work. The first step (six runs in the house, two in the square; medians there 551 and 93) is not its work
+either; the engine before always ran first of a pair, and what else differs between the two was not looked for.
+
+**What protects it**: `walk3d_the_ring_follows_every_move_and_a_click_goes_exactly_there` and
+`a_place_is_exactly_where_it_is_asked_for_and_the_way_ends_there`.
+
 ### What was tried in November 2026
 
 | Lever | gzip | Speed | Taken |
