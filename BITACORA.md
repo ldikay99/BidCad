@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:31 -05 — Repository set to private
+- **What changed:** On the owner's word the GitHub repository is private again (R-32). Without a login it answers 404. No forks and no stars existed. Only the owner's account has access; anybody else needs an invitation.
+- **Files:** none
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** none
+- **Notes:** none
+
 ### 2026-12-24 20:29 -05 — Plan for the web approved by the owner; rules R-66 to R-70, phase 15
 - **What changed:** The owner approved the plan for BidCad on the web and it starts: own accounts, one place at a time with confirmation, no lost work, AI connection tied to the open session, companies own their drawings. Phase 15 added, executable dropped. Nothing of it is built yet; the design (P15.1) starts while the 3D work is closed.
 - **Files:** REGLAS.md, plan.md, TAREAS.md, .claude/skills/axum-backend/SKILL.md
