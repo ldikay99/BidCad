@@ -129,9 +129,16 @@
 - **R-74** · 2026-12-24 · **The licences of the libraries are mentioned in the small places nobody runs into**, to avoid legal trouble. Nowhere else: not on the main screens, plans, prints, PDFs, pictures or videos. BidCad itself stays closed and the owner's own product. (original: "las ponemos en las partes chicas, las que nadie ve, para tener la mención y evitar problemas")
 - **R-75** · 2026-12-24 · **No refunds**: the month, the quarter or the year that was paid is used up to its end. This is said clearly before paying and in the terms.
 - **R-76** · 2026-12-24 · **In a company, the owner sees the drawings of all their people; everybody else sees only their own.** Nothing is mixed: changing something in the address of the page never shows what belongs to a colleague, another company or another person. The owner sees nothing of anybody outside the company.
-- **R-77** · 2026-12-24 · **Without a place, BidCad does not work**, also for the owner of a company: the account and the people can be there, but nothing is shown and nothing can be used until a place is bought and assigned.
+- **R-77** · 2026-12-24 · **Without a place, BidCad does not work**, also for the owner of a company: the account and the people can be there, but nothing is shown and nothing can be used until a place is bought and assigned. SUPERSEDED for the owner of a company by R-80 (2026-12-24).
 - **R-78** · 2026-12-24 · **Roles, permissions and what each one sees are the same in the interface and in the server**, from one source, so that they never disagree.
 - **R-79** · 2026-12-24 · **A company cannot switch off the AI of its people**: it is a main part of BidCad.
+- **R-80** · 2026-12-24 · **The owner of a company without a place only looks at the drawings of their people; with a place they also edit them.** Whoever is invited and has no place sees only the menu of the page: no drawings, no 2D, no 3D, nothing of the inside. Roles, permissions and views of the interface are built for this.
+- **R-81** · 2026-12-24 · **Whoever stops paying can open and download what is theirs, and nothing else**: no editing or changing of any kind, no exporting, no rendering.
+- **R-82** · 2026-12-24 · **After 12 hours without activity the account is logged out by itself, and everything is saved, also what the person did not save.** Every change is in the history, and the history is large, so that work can really be recovered.
+- **R-83** · 2026-12-24 · **No codes and no confirmations by mail when logging in.** If a second factor ever comes, it must cost nothing and be complete; nothing is paid for sending. (R-67 stands.)
+- **R-84** · 2026-12-24 · **An account may create and open as many drawings as the person wants**; what is limited is the place where the account is used, never the number of drawings.
+- **R-85** · 2026-12-24 · **When a person leaves a company, their drawings can be given to another person in the same step in which the place changes hands.**
+- **R-86** · 2026-12-24 · **Security details are decided by the orchestrator as the expert**; the owner is asked only about the business, in plain words.
 
 ## Derived operating rules (from the above, binding)
 

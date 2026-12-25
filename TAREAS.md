@@ -246,7 +246,7 @@ Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanw
 - [ ] P15.5b Drawings, one writer each, log and versions on the server — `backend-engineer` (opus)
 - [ ] P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions — `wasm-bridge-engineer` (opus)
 - [ ] P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command — `test-engineer` (opus)
-- [ ] P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account — `frontend-engineer` (sonnet)
+- [ ] P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account — `frontend-engineer` (sonnet) · what each person sees: R-76, R-80, R-81
 - [ ] P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session — `mcp-engineer` (opus), review `security-auditor` (opus) · in plain words (R-72); the permission screen says that what the AI reads goes to the company of that AI; a list of the AIs that were really tried
 - [ ] P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person — `mcp-engineer` (opus)
 - [ ] P15.9a File of allowed tools and commands, with the test that fails for a new one — `mcp-engineer` (opus)
@@ -258,7 +258,7 @@ Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanw
 - [~] P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise — `file-formats-engineer` (opus) · research 2026-12-24: DWG in the browser as a module of its own if it works there (R-74); `.dwt` and SVG are read natively but refused by the web; libraries with allowed licences exist for DGN, IFC, RVT and SKP, to be reviewed; nothing open found for DWF · P15.14a started 2026-12-24
 - [ ] P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65) — `docs-writer` (haiku)
 - [ ] P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4) — `security-auditor` (opus) · plus a review by an outside expert before selling (recommended to the owner) · the list of licences (P15.18) goes to a lawyer before selling
-- [ ] P15.17 Later: one-time codes and authenticator apps (R-67) — `backend-engineer` (opus)
+- [ ] P15.17 Later: one-time codes and authenticator apps (R-67) — `backend-engineer` (opus) · R-83: free authenticator app only, no mails; not before the owner asks for it
 - [ ] P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74) — `compliance-auditor` (sonnet) + `frontend-engineer` (sonnet)
 - [ ] P15.19 ADR and setup of hosting: address, TLS, proxy, encrypted backups with a tested restore, monitoring, mail delivery — `software-architect` (opus)
 - [ ] P15.20 Terms, privacy, export and deletion of an account, invoices — `backend-engineer` (sonnet)
