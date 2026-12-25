@@ -114,6 +114,10 @@
 - **R-59** · 2026-12-23 · **Doors, windows and other objects can be used**: one opens and closes doors, windows and other interactive objects. Each knows how it opens and closes, also double doors, double windows, display cabinets and closets.
 - **R-60** · 2026-12-23 · **BidCad itself turns PDF plans into plans that can be edited**, and from them 3D and renders. On import, all the sheets are shown side by side in a horizontal viewer and the person chooses which ones to convert; only those are converted, so that descriptions and other texts are not redrawn as lines.
 - **R-61** · 2026-12-24 · **There is no AI inside the project and none is given away.** Everyone uses the AI they already have, and it works with BidCad through MCP. (original: "nosotros no vamos a poner ia en el proyecto, no vamos a regalar ia, … cada quien usa la ia que tenga y la usa via mcp")
+- **R-62** · 2026-12-24 · **BidCad is hosted and paid per person; no executable and no installer.** The membership is of one user, paid monthly, quarterly or yearly. There are two ways: a single person, or a company that buys the places of its people; both get the same product, there are no Pro or Ultra levels, no weekly usage and no free plan. (original: "lo vamos a hostear, y cobraremos licencia por persona"; "aquí no me vas a poner que si pro, ultra")
+- **R-63** · 2026-12-24 · **An account is logged in at one place only.** Logging in somewhere else, also in another browser of the same computer, logs out the place before, so an account can never be used by several people at once. (original: "solo puedes estar en un sitio")
+- **R-64** · 2026-12-24 · **Nobody can see or edit what belongs to another**: strict separation of customers, also through MCP, and nothing is exposed that must not be. (original: "evitar que alguien edite lo de otro o vea lo de otros, toca tener esto bien blindado")
+- **R-65** · 2026-12-24 · **All formats of plans are supported**, saved without losses. The manual (in `docs/`) and the README are kept up to date like a product.
 
 ## Derived operating rules (from the above, binding)
 

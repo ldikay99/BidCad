@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:14 -05 — Rules R-62 to R-65 recorded: hosted, paid per person, one login at a time
+- **What changed:** The owner decided how BidCad is sold: hosted, membership per person (monthly, quarterly, yearly), single persons or companies that buy places, same product for both, no free plan, no executable. An account is logged in at one place only. Customers are strictly separated, also through MCP. All plan formats, manual and README kept as a product. Nothing of it is built yet.
+- **Files:** REGLAS.md, TAREAS.md
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** none
+- **Notes:** Open: whether accounts and payment live in BidCad or in the owner's other product; R-33 (no accounts in BidCad) stays until the owner answers.
+
 ### 2026-12-24 19:54 -05 — Rule R-61 recorded: no AI inside BidCad
 - **What changed:** The owner decided that BidCad carries and pays for no AI; everyone uses their own through MCP. P13.3 (assistant inside the program) is cancelled.
 - **Files:** REGLAS.md, TAREAS.md, plan.md
