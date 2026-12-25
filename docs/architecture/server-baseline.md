@@ -18,6 +18,6 @@ Read-only look at the company's server. It is shared with the company's other pr
 
 1. **The customer's computer does the work (R-90):** drawing in 2D and 3D, renders, videos, exports, reading PDF and DWG, thumbnails, and every command of an AI, whether it comes by MCP or by hand.
 2. **The server only** checks who somebody is, keeps drawings and their history, passes the orders of an AI to the open tab, and answers payments.
-3. **Disk is what runs out first, not processor or memory.** 100 people with 1 GB each would fill the free disk almost completely. The large history of R-82 needs compaction, a measured size per person, and a place for files outside this disk.
+3. **Disk is what runs out first, not processor or memory.** How much a person needs is not measured yet; see [resources.md](resources.md) for how the history is kept small and where old files go.
 4. **BidCad gets a fixed share** (memory, processor, connections) so that it cannot take down the other products, nor they BidCad.
 5. **One machine for everything is a risk:** when it stops, all customers stop.
