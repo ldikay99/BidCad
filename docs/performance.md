@@ -799,6 +799,62 @@ The load was 14 for the single view and 18 to 20 side by side.
 | Finished (256 samples) after turning | 5.7 s | 2.4 s |
 | Frames drawn in 2.5 s once finished | 0 | 0 |
 
+### Living materials (December 2026)
+
+A material can have up to six layers (stains, streaks of rain, moss, water and so on), worked out at every point by the
+same formulas on the processor, on the card and in the 3D view (`crates/scene/src/layer.rs`, `layer.wgsl`). The goals: with
+three layers a picture takes at most 15 % longer on the card and 25 % on the processor, the 3D view of the furnished
+house stays at the speed of the screen, and a material without layers costs what it did.
+
+**Whole pictures on the card** (RX 560, headless browser, 256 samples, noise removal off). With and without by turns; the
+middle of the pairs, lowest and highest in brackets.
+
+| | Without layers, s | Three layers, s | Longer | Goal 15 % |
+|---|---:|---:|---:|---|
+| Furnished house from the garden, 1280 x 720, layers on its nine materials (4 pairs, load 15 to 22) | 25.3 | 27.9 | 10 % (9 to 11) | met |
+| Close-up of walls and balls, all with layers, 1600 x 900 (5 pairs, load 11 to 13) | 19.8 | 24.7 | 27 % (20 to 32) | **missed** |
+
+**Close-ups on the processor**, a stage with one material in most of the picture, 300 x 225, 32 samples (`looks` of
+`bidcad-raytrace`). Seconds of processor time, 6 pairs each, load 10 to 16. "Without" is the look with its layers taken off.
+
+| Look | Layers | Without | With | Longer | Goal 25 % |
+|---|---:|---:|---:|---:|---|
+| `floor.oak.worn` | 3 | 10.4 | 12.2 | 19 % (11 to 24) | met |
+| `earth.dry` | 3 | 7.4 | 9.7 | 33 % (21 to 42) | **missed** |
+| `steel.rusty` | 4 | 7.7 | 10.2 | 33 % (31 to 38) | **missed** |
+| `brick.mossy` | 4 | 9.5 | 12.5 | 37 % (26 to 39) | **missed** |
+| `asphalt.puddles` | 3 | 7.1 | 11.7 | 70 % (61 to 75) | **missed** |
+
+A picture of a whole house was not timed on the processor.
+
+**Without layers** nothing was measured against the version before them. The kernels of a scene without living materials are
+made without the code of the layers, the 3D view keeps its old program for plain materials, and the processor asks once
+at each point whether there are any.
+
+**The 3D view**, an orbit of the furnished house (1.09 million triangles) at 1920 x 1080, WebGPU, not held to the rate of
+the screen. Time between frames in ms, three orbits each, load 17 to 24:
+
+| | Without layers | Three layers on nine materials |
+|---|---:|---:|
+| Before | 10.5, 10.8, 12.4 | 25.3, 26.5, 28.6 |
+| Depths first | 8.6, 9.0, 10.3 | 19.9, 21.4, 21.8 |
+
+A screen of 60 Hz gives a frame 16.7 ms: the house as it is stays under it, **with layers on everything it does not** (about
+47 frames per second). Without layers both versions draw the same, so that column shows what the machine alone
+changes.
+
+**What made it faster**
+
+- **Depths first in the 3D view.** In a scene with living materials the solid objects are drawn once for their depths
+  only; layers and light are then worked out for what is seen and not for the rooms behind the walls. The pictures are the
+  same to the last pixel (house, glass, water and trees compared), and scenes without such materials do not do it.
+- **Faster noise.** It was most of the work at a point near the camera. Nanoseconds for a point, before and after:
+  `floor.oak.worn` 1697 and 1136, `earth.dry` 1954 and 1187, `steel.rusty` 2488 and 1179, `asphalt.puddles` 2253 and 1222,
+  `brick.mossy` 3979 and 1812. From afar only the coarse part is worked out, 120 to 280 ns as before.
+
+**What is left.** The first point a ray meets gets all of its layers for every sample, although the samples of a pixel
+see nearly the same place: keeping them for some samples would save most of the rest. It is not tried.
+
 ### A city square in 3D (December 2026)
 
 A square with its streets is what the furnished house is not: many small meshes, and many copies of a few detailed
