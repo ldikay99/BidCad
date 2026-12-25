@@ -13,8 +13,8 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# postgres 18.6 (alpine), by tag and digest, the same as in docker/compose.yaml
-IMAGE="postgres:18.6-alpine@sha256:83148c0bc09eac4d598b70a61e1404d0212b76c95c504bfd6c81a4c59ec91792"
+# postgres 18.7 (alpine), by tag and digest, the same as in docker/compose.yaml
+IMAGE="postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 PREFIX="bidcad-test-db"
 usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 fail() { echo "test-db: $*" >&2; exit 1; }
