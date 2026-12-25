@@ -647,7 +647,7 @@ A token by itself opens nothing. A call works only if the permission is valid, t
 
 One file, `crates/mcp/web-tools.json`, says everything, and it is the only thing a reviewer has to read. The server takes this file and nothing else of `crates/mcp` (§8.5):
 
-- **Tools**: name, description and schema (written into it from `crates/mcp`, a test compares), effect (`read`, `draw`, `confirm`), `long`, limits.
+- **Tools**: name, description and schema (written into it from `crates/mcp`, a test compares), effect (`read`, `draw`, `make`), `long`, limits.
 - **Commands**: *every* command of the registry with `allow` or `refuse` for the AI and a reason, for allowed ones the parameters that are refused, and the mark `look` for those that also run without the right to edit (§4.4).
 
 A tool or command that is not in the file does not exist on the web. A test compares file and registry in both directions and fails when either has something the other does not.
@@ -656,7 +656,7 @@ A tool or command that is not in the file does not exist on the web. A test comp
 |---|---|
 | `read` | `drawing_info`, `query_entities`, `find_text`, `list_commands` (allowed ones only), `picture` (what `render` does, without a path), `model_help`, `model_read`, `model_list`, `model_schedule` |
 | `draw` | `execute`, `model_apply`, `model_from_plan`, `model_storeys`, `model_check` (it can repair), `model_views` (it makes them), `undo_last` (only its own last step, by the helper of §5.5 and not by the command) |
-| `confirm` | `model_render`, `model_video`, `model_export`, all without a path: the AI prepares, the person presses *Start* (§5.7) |
+| `make` | `model_render`, `model_video`, `model_export`, all without a path: the AI starts them itself and the finished file waits in the tab (§5.7) |
 | Not on the web | `command_line`, `script`, `new_drawing`, `open`, `save`, `cancel`, `screenshot`, `ui_inspect`, `ui_click`, `model_video_preview` |
 
 `path` is refused in every tool. Commands refused, found in `crates/engine`:
@@ -680,12 +680,14 @@ A drawing from a third party can contain text that tells the AI what to do. BidC
 
 **The way back is the version `before_ai`, not the undo history.** It is made before the first change in **each drawing and each activation**, on the server, where no AI reaches it. Undo alone would not do: it ends after 2,000 steps, and the history keeps single ones for the last 1,000 (§3.6). A busy AI fills both. The screen therefore promises the version, not the undo.
 
-**What needs a click of the person** has the effect `confirm`: the BidCad screen asks, and without a click within 60 s it is `not-run`.
+**Renders, videos and exports are started by the AI, without a click of the person** (effect `make`; decided by the orchestrator on 2026-12-24: asking an AI for a film is the use of the product, and a question at every one would stop an AI that works alone).
 
-- **Renders, videos and exports.** The AI chooses cameras, light and quality; the screen shows what would be made, with *Start* and *No*. From the click on it is a job the person started (§2.4). It runs in the tab, the file stays on that computer, and the AI only learns that it began and how far it is.
-- **Deleting and sharing.** The first version offers the AI no tool for either.
+- The person has allowed the AI for this drawing already. The screen shows what is being made, how far it is, and *Stop*. It is a job as one the person started (§2.4), with the format, size and quality asked for (R-94).
+- It runs in the tab, one at a time; further ones wait in line, and the line can be emptied with one click. The AI learns that it began, how far it is and that it ended.
+- **No file is put on the computer by itself.** Finished files wait in the tab under *Finished files*, kept by the browser for this account until they are saved or deleted, and the person saves them with a click, or once chooses a folder for them. The AI never names a path and never gets the file, only a small picture of it through `picture`.
+- A text in a drawing can at most make the computer of the person work until they press *Stop*.
 
-The test of the file refuses a tool of these four kinds with any other effect.
+**Deleting and sharing.** The first version offers the AI no tool for either. The test of the file refuses one, and it refuses a tool that makes a file with any effect other than `make`.
 
 #### 5.8 Is this really the most secure way?
 
