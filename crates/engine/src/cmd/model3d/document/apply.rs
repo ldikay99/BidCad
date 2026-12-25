@@ -68,6 +68,19 @@ impl Run<'_> {
         self.problems.push(n);
     }
 
+    /// The document has an entry with this id. Two entries with one id are one object, and the last
+    /// one wins: whoever did not mean that has lost a piece. Openings of several walls may share
+    /// their mark.
+    fn gives(&mut self, id: &str, path: &str, mark: bool) {
+        if !self.given.insert(id.to_lowercase()) && !mark {
+            self.notes.push(Note::new(
+                path,
+                format!("The document has another entry with the id \"{id}\": both are the same object, and the last one counts."),
+                "Give every piece an id of its own.",
+            ));
+        }
+    }
+
     fn model(&self, h: Handle) -> Option<Model3d> {
         match &self.s.doc().ok()?.entity(h)?.kind {
             EntityKind::Model3d(m) => Some((**m).clone()),
@@ -798,7 +811,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(id) = text(&i.entry, "id") {
             // New ids given by the program keep clear of the ones the caller chose.
             r.ids.take(id);
-            r.given.insert(id.to_lowercase());
+            r.gives(id, &i.path, matches!(i.kind.list, "doors" | "windows" | "openings"));
         }
     }
     let listed: Vec<Handle> = {
@@ -823,7 +836,15 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     follow(&mut r);
     if let Some(v) = doc.get("objects").filter(|v| !v.is_null()) {
         match v.as_array() {
-            Some(a) => a.iter().enumerate().for_each(|(i, v)| r.object(&format!("objects[{i}]"), v)),
+            Some(a) => {
+                for (i, v) in a.iter().enumerate() {
+                    let path = format!("objects[{i}]");
+                    if let Some(id) = v.as_object().and_then(|o| text(o, "id")) {
+                        r.gives(id, &path, false);
+                    }
+                    r.object(&path, v);
+                }
+            }
             None => r.say(Note::new("objects", "`objects` must be a list.", "Use the other lists for walls, rooms and furniture.")),
         }
     }

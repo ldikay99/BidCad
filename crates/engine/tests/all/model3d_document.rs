@@ -455,6 +455,21 @@ fn hostile_documents_are_refused_in_words() {
 }
 
 #[test]
+fn two_entries_with_one_id_are_told() {
+    let mut r = Rig::new();
+    let said = |v: &Value| v["notes"].as_array().unwrap().iter().filter(|n| n["message"].as_str().unwrap().contains("another entry")).count();
+    let slab = json!({ "id": "walk 1", "name": "Pavement", "at": [0, 0, 0], "shape": { "type": "box", "size": [4, 4, 0.15] } });
+    let post = json!({ "id": "Walk 1", "component": "signal.pedestrian", "center": [1, 1], "above": 0.15 });
+    let v = r.apply(json!({ "units": "m", "objects": [slab.clone()], "furniture": [post.clone()] }));
+    assert_eq!((said(&v), &v["notes"][0]["path"]), (1, &json!("objects[0]")), "{v:#}");
+    // Alone, or sent again, each of them is well.
+    let mut r = Rig::new();
+    for d in [json!({ "units": "m", "objects": [slab] }), json!({ "units": "m", "furniture": [post] })] {
+        assert_eq!(said(&r.apply(d.clone())) + said(&r.apply(d)), 0);
+    }
+}
+
+#[test]
 fn advice_a_careful_person_would_give() {
     let mut r = Rig::new();
     r.good(room());

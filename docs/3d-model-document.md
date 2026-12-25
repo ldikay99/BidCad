@@ -45,6 +45,7 @@ If the drawing has a floor plan, start with `model3d.fromPlan {}` and continue w
   level nearest to zero.
 - **Ids.** Give every entry an `id`. Sending the same id again changes that object: only the
   fields you send change, and `null` puts a field back to its default. What you do not mention stays.
+  Two entries of one document with the same id are one object too: the last one counts, and `notes` tells it.
 - **Removing.** `"remove": ["sofa", "D2"]`, with ids of objects, rooms, groups, doors and windows.
 - **Defaults.** Leave out what you do not care about. Walls reach the next level, ceilings hang
   under it, roofs sit on the walls, stairs climb to the next level, windows get usual sills.
