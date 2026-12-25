@@ -176,4 +176,4 @@ The head of the script lists what it needs. Sizes do not depend on the load of t
 | `edits` | Small changes all over a drawing that is there already |
 | `moves` | Up to a third of the sheet is moved each time |
 
-`crates/wasm/examples/history.rs` makes them. It still writes a stand-in for the records, because format 1 is not on main yet. When it is, the example takes its records and versions from the engine, and `BIDCAD_HISTORY_AS=whole` measures them. The figures marked R were made that way.
+`crates/wasm/examples/history.rs` makes them. It takes its records and versions from the engine, in format 1; `BIDCAD_HISTORY_AS=whole` measures the versions in that format, as the figures marked R were.

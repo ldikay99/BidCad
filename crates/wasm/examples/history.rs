@@ -25,12 +25,11 @@
 //! - `moves`: many objects of `--base` are selected with a window and moved together.
 
 use std::error::Error;
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use bidcad_engine::doc::{Drawing, EntityStore, Handle};
+use bidcad_engine::doc::Handle;
 use bidcad_engine::geom::Vec2;
 use bidcad_engine::{Input, Session};
 use bidcad_protocol::{self as p, Request, ResultValue, map};
@@ -71,6 +70,11 @@ struct Log {
     dir: PathBuf,
     steps: std::io::BufWriter<std::fs::File>,
     results: std::io::BufWriter<std::fs::File>,
+    records: std::io::BufWriter<std::fs::File>,
+    take_ms: f64,
+    whole_ms: Vec<f64>,
+    slice_ms: f64,
+    finish_ms: f64,
     every: usize,
     n: usize,
     refused: usize,
@@ -119,65 +123,6 @@ fn opened(bytes: &[u8]) -> Res<Facade> {
     Ok(f)
 }
 
-/// An object as the lines of its DXF record.
-fn object(d: &Drawing, e: &bidcad_engine::doc::Entity) -> String {
-    let (kind, tags) = bidcad_io::entity_groups(d, e);
-    let mut out = kind;
-    for t in &tags {
-        let _ = write!(out, "\n{}\n{}", t.code, t.value.as_str());
-    }
-    out
-}
-
-/// The objects of `after` that `before` has not or has otherwise, and the handles of those that are gone.
-fn objects(d: &Drawing, before: &EntityStore, after: &EntityStore) -> Value {
-    let same = |e: &std::sync::Arc<bidcad_engine::doc::Entity>| before.get(e.handle).is_some_and(|b| std::sync::Arc::ptr_eq(b, e) || b == e);
-    let set: Vec<String> = after.iter().filter(|e| !same(e)).map(|e| object(d, e)).collect();
-    let gone: Vec<String> = before.iter().filter(|e| !after.contains(e.handle)).map(|e| map::hex(e.handle)).collect();
-    json!({"set": set, "gone": gone})
-}
-
-fn rows<T: serde::Serialize + PartialEq>(before: &[T], after: &[T]) -> Vec<Value> {
-    after.iter().filter(|r| !before.contains(r)).filter_map(|r| serde_json::to_value(r).ok()).collect()
-}
-
-/// What a step left, without knowing the command that made it.
-fn result(command: &str, before: &Drawing, after: &Drawing) -> Res<String> {
-    let mut out = json!({"command": command, "model": objects(after, &before.model, &after.model)});
-    let mut blocks = serde_json::Map::new();
-    for (name, b) in &after.blocks {
-        let old = before.blocks.get(name);
-        if old.is_some_and(|o| std::sync::Arc::ptr_eq(o, b)) {
-            continue;
-        }
-        let none = EntityStore::new();
-        blocks.insert(name.clone(), objects(after, old.map_or(&none, |o| &o.entities), &b.entities));
-    }
-    let layouts: Vec<Value> = after
-        .layouts
-        .iter()
-        .map(|l| {
-            let none = EntityStore::new();
-            let old = before.layouts.iter().find(|o| o.name == l.name).map_or(&none, |o| &o.entities);
-            json!({"name": l.name, "objects": objects(after, old, &l.entities)})
-        })
-        .filter(|v| v["objects"]["set"].as_array().is_some_and(|a| !a.is_empty()))
-        .collect();
-    let mut put = |k: &str, v: Vec<Value>| {
-        if !v.is_empty() {
-            out[k] = v.into();
-        }
-    };
-    put("layouts", layouts);
-    put("layers", rows(&before.layers, &after.layers));
-    put("materials", rows(&before.materials3d, &after.materials3d));
-    put("scene", rows(std::slice::from_ref(&before.scene3d), std::slice::from_ref(&after.scene3d)));
-    if !blocks.is_empty() {
-        out["blocks"] = blocks.into();
-    }
-    Ok(serde_json::to_string(&out)?)
-}
-
 impl Log {
     fn new(dir: &Path, every: usize, base: Option<&Path>) -> Res<Log> {
         std::fs::create_dir_all(dir)?;
@@ -194,6 +139,7 @@ impl Log {
             f,
             dir: dir.into(),
             steps: std::io::BufWriter::new(std::fs::File::create(dir.join("steps.ndjson"))?),
+            records: std::io::BufWriter::new(std::fs::File::create(dir.join("records.ndjson"))?),
             results: std::io::BufWriter::new(std::fs::File::create(dir.join("results.ndjson"))?),
             every,
             n: 0,
@@ -203,9 +149,21 @@ impl Log {
             bytes: 0,
             snapshot_ms: Vec::new(),
             command_ms: 0.0,
+            take_ms: 0.0,
+            whole_ms: Vec::new(),
+            slice_ms: 0.0,
+            finish_ms: 0.0,
         };
+        let uid = log.uid()?;
+        log.f.session.set_records(true);
+        log.f.session.set_record_limit(1 << 30);
+        log.f.session.name_drawing(uid, "history", 0, 0)?;
         log.keep()?;
         Ok(log)
+    }
+
+    fn uid(&self) -> Res<u64> {
+        Ok(self.f.session.state()?.uid)
     }
 
     /// Keep the drawing as it is now.
@@ -214,12 +172,27 @@ impl Log {
         let b = snapshot(&mut self.f)?;
         self.snapshot_ms.push(ms(t));
         std::fs::write(self.dir.join(format!("v{}.dxf", self.n)), b)?;
+        let uid = self.uid()?;
+        let t = Instant::now();
+        let mut writer = self.f.session.start_whole(uid)?;
+        let mut body = String::new();
+        loop {
+            let slice = Instant::now();
+            let Some(piece) = writer.next(32_768)? else { break };
+            self.slice_ms = self.slice_ms.max(ms(slice));
+            body.push_str(&piece);
+        }
+        let end = Instant::now();
+        let w = writer.finish(body)?;
+        self.finish_ms = self.finish_ms.max(ms(end));
+        self.whole_ms.push(ms(t));
+        std::fs::write(self.dir.join(format!("v{}.whole", self.n)), &w.body)?;
+        std::fs::write(self.dir.join(format!("v{}.head", self.n)), json!([w.format, w.seq, w.step, w.digest.to_string()]).to_string())?;
         Ok(())
     }
 
     /// One step: what `go` does in the engine; writes the records it leaves.
     fn step(&mut self, go: impl FnOnce(&mut Session) -> bidcad_engine::Result<()>) -> Res<bool> {
-        let before = self.f.session.state()?.doc.clone();
         let t = Instant::now();
         let done = go(&mut self.f.session);
         if self.f.session.running.is_some() {
@@ -230,15 +203,20 @@ impl Log {
         if done.is_err() || committed.is_empty() {
             self.refused += 1;
         }
-        if let Some(c) = committed.last() {
-            let name = match c {
-                p::Committed::Execute { id, .. } => id,
-                p::Committed::Interactive { name, .. } => name,
-            };
-            let line = result(name, &before, self.f.session.doc()?)?;
-            writeln!(self.results, "{line}")?;
+        let t = Instant::now();
+        let records = self.f.session.take_records();
+        self.take_ms += ms(t);
+        let mut keep = false;
+        for x in records {
+            let x = p::DrawingRecord::from(x);
+            writeln!(self.results, "{}", x.body)?;
+            writeln!(self.records, "{}", serde_json::to_string(&x)?)?;
+            self.n += 1;
+            keep |= self.n.is_multiple_of(self.every);
         }
-        drop(before);
+        if keep {
+            self.keep()?;
+        }
         for c in &committed {
             let line = serde_json::to_string(c)?;
             let (name, wants) = match c {
@@ -250,10 +228,6 @@ impl Log {
             self.wants_snapshot += usize::from(wants);
             self.bytes += line.len();
             writeln!(self.steps, "{line}")?;
-            self.n += 1;
-            if self.n.is_multiple_of(self.every) {
-                self.keep()?;
-            }
         }
         Ok(!committed.is_empty())
     }
@@ -283,6 +257,7 @@ impl Log {
     fn finish(mut self, session: &str) -> Res<()> {
         self.steps.flush()?;
         self.results.flush()?;
+        self.records.flush()?;
         if !self.n.is_multiple_of(self.every) {
             self.keep()?;
         }
@@ -301,7 +276,7 @@ impl Log {
         let out = json!({
             "session": session, "steps": self.n, "every": self.every, "objects": objects, "recordBytes": self.bytes,
             "refused": self.refused, "askSnapshot": self.wants_snapshot, "commandMs": self.command_ms / self.n.max(1) as f64,
-            "snapshotMs": mean, "peakMb": peak_mb(), "commands": commands,
+            "snapshotMs": mean, "longestSliceMs": self.slice_ms, "longestFinishMs": self.finish_ms, "takeMs": self.take_ms / self.n.max(1) as f64, "wholeMs": self.whole_ms.iter().sum::<f64>() / self.whole_ms.len().max(1) as f64, "peakMb": peak_mb(), "commands": commands,
         });
         std::fs::write(self.dir.join("session.json"), serde_json::to_string_pretty(&out)?)?;
         eprintln!("{out}");
@@ -666,57 +641,42 @@ fn make(args: &[String]) -> Res<()> {
     log.finish(session)
 }
 
-/// How two snapshots differ, in lines; empty when they are the same.
-fn difference(a: &[u8], b: &[u8]) -> String {
-    if a == b {
-        return String::new();
-    }
-    let (a, b) = (String::from_utf8_lossy(a), String::from_utf8_lossy(b));
-    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count() + a.len().abs_diff(b.len());
-    let mut out = format!("{differ} of {} lines", a.len());
-    if let Some(i) = a.iter().zip(&b).position(|(x, y)| x != y) {
-        let _ = write!(out, "; first at {i}: {:?} / {:?}", a.get(i.saturating_sub(3)..=i), b.get(i.saturating_sub(3)..=i));
-    }
-    out
-}
-
 fn open(args: &[String]) -> Res<()> {
     let [dir, from, to] = args else { return Err("open DIR FROM TO".into()) };
     let dir = Path::new(dir);
     let (from, to): (usize, usize) = (from.parse()?, to.parse()?);
-    let bytes = std::fs::read(dir.join(format!("v{from}.dxf")))?;
-    let steps = std::fs::read_to_string(dir.join("steps.ndjson"))?;
+    let body = std::fs::read_to_string(dir.join(format!("v{from}.whole")))?;
+    let (format, seq, step, digest): (u32, u64, u64, String) = serde_json::from_slice(&std::fs::read(dir.join(format!("v{from}.head")))?)?;
+    let records = std::fs::read_to_string(dir.join("records.ndjson"))?;
     let t = Instant::now();
-    let mut f = opened(&bytes)?;
+    let mut f = Facade::default();
+    let w = bidcad_engine::record::Whole { format, drawing: "history".into(), seq, step, digest: digest.parse()?, body };
+    f.session.set_records(true);
+    f.session.open_whole(&w, "history")?;
     let read = ms(t);
     let t = Instant::now();
     let mut failed = std::collections::BTreeMap::<String, usize>::new();
-    for line in steps.lines().skip(from).take(to.saturating_sub(from)) {
-        let rec = bidcad_engine::Committed::try_from(serde_json::from_str::<p::Committed>(line)?)?;
-        if let Err(e) = f.session.replay(&rec) {
-            let v: Value = serde_json::from_str(line)?;
-            *failed.entry(format!("{}: {e}", v["id"].as_str().or(v["kind"].as_str()).unwrap_or("?"))).or_default() += 1;
+    for line in records.lines().skip(from).take(to.saturating_sub(from)) {
+        let rec = bidcad_engine::record::Record::try_from(serde_json::from_str::<p::DrawingRecord>(line)?)?;
+        if let Err(e) = f.session.replay_record(&rec) {
+            *failed.entry(format!("{}: {e}", rec.head.command)).or_default() += 1;
         }
     }
     let replay = ms(t);
     let t = Instant::now();
-    let d = f.session.doc()?;
-    let list = bidcad_engine::render::build(d, &bidcad_engine::doc::Space::Model, &bidcad_engine::render::Options::default());
+    let list = bidcad_engine::render::build(f.session.doc()?, &bidcad_engine::doc::Space::Model, &bidcad_engine::render::Options::default());
     let picture = ms(t);
-    let peak = peak_mb();
     drop(list);
-    let same = match std::fs::read(dir.join(format!("v{to}.dxf"))) {
-        // Both read once, so that the order of what the reader keeps does not count.
-        Ok(want) => match difference(&snapshot(&mut opened(&want)?)?, &snapshot(&mut opened(&snapshot(&mut f)?)?)?) {
-            d if d.is_empty() => "equal".to_string(),
-            d => d,
-        },
-        Err(_) => "no snapshot to compare with".into(),
-    };
+    let peak = peak_mb();
+    let uid = f.session.state()?.uid;
+    let t = Instant::now();
+    let now = f.session.whole_drawing(uid)?;
+    let whole = ms(t);
+    let same = std::fs::read_to_string(dir.join(format!("v{to}.whole")))
+        .map_or("nothing to compare with", |b| if b == now.body { "equal" } else { "differs" });
     println!(
         "{}",
-        json!({"from": from, "to": to, "readMs": read, "replayMs": replay, "listMs": picture, "peakMb": peak, "failed": failed, "drawing": same})
+        json!({"from": from, "to": to, "readMs": read, "replayMs": replay, "listMs": picture, "wholeMs": whole, "peakMb": peak, "failed": failed, "drawing": same})
     );
     Ok(())
 }
