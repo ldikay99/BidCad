@@ -232,7 +232,7 @@ pub fn definitions() -> Vec<Value> {
              roof, stairs, furniture, pictures (posters, screens), whole buildings by rule, letters, services, lights, cameras, sun. Every entry has your own `id`; sending an id that exists \
              changes only the fields you send, `remove` deletes ids, and the same document twice changes nothing. Wrong entries \
              are left out and reported in `problems` with their path; `advice` names what looks wrong (blocked doors, furniture in \
-             walls). Try dryRun: true first. Lengths are in `units` (m by default). Example: \
+             walls). Try dryRun: true first. To move, turn or size what is there by an amount, the commands 3dmove, 3drotate and 3dscale (model_help, topic furniture) are shorter. Lengths are in `units` (m by default). Example: \
              {\"document\": {\"units\": \"m\", \"walls\": [{\"id\": \"south\", \"points\": [[0,0],[5,0]], \"windows\": [{\"id\": \"W1\", \"middle\": 2.5, \"width\": 2}]}], \
              \"furniture\": [{\"id\": \"sofa\", \"component\": \"sofa\", \"wall\": \"south\", \"along\": 1}]}}.",
             object(

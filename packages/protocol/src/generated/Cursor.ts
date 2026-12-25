@@ -2,6 +2,7 @@
 import type { CycleCandidate } from "./CycleCandidate";
 import type { GripHover } from "./GripHover";
 import type { HandHint } from "./HandHint";
+import type { HandleHint } from "./HandleHint";
 import type { Point } from "./Point";
 import type { Point3 } from "./Point3";
 import type { SnapInfo } from "./SnapInfo";
@@ -50,4 +51,12 @@ hovered?: CycleCandidate,
 /**
  * What a click there opens, closes or switches (the 3D view).
  */
-hand?: HandHint, };
+hand?: HandHint, 
+/**
+ * The part of the handle on the selection under it, or in the hand.
+ */
+handle?: HandleHint, 
+/**
+ * Where on the 3D view the camera that is moved shows what it sees: x, y, width, height, CSS pixels.
+ */
+picture?: [number, number, number, number], };

@@ -16,6 +16,7 @@ mod eye;
 mod fight;
 mod large;
 mod living;
+mod peek;
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -1103,13 +1104,19 @@ impl Offscreen {
 
     /// Draw until everything is uploaded; the picture as RGBA rows and what the last frame did.
     fn shoot(&self, view: &mut View3d, id: u64, w: u32, h: u32) -> (Vec<u8>, Stats3d) {
-        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         let picture = self.target(w, h);
-        let (out, t) = (&picture.out, picture.of(self, id));
+        let t = picture.of(self, id);
         let mut stats = view.draw_to(&t);
         while view.needs_redraw() {
             stats = view.draw_to(&t);
         }
+        (self.read(&picture), stats)
+    }
+
+    /// A picture as RGBA rows.
+    fn read(&self, picture: &Picture) -> Vec<u8> {
+        let (out, size) = (&picture.out, picture.out.size());
+        let (w, h) = (size.width, size.height);
         let row = (w * 4).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1132,7 +1139,7 @@ impl Offscreen {
         let data = buffer.slice(..).get_mapped_range().unwrap();
         let px = data.chunks(row as usize).flat_map(|r| r[..w as usize * 4].to_vec()).collect();
         assert_eq!(self.faults.take(), None);
-        (px, stats)
+        px
     }
 }
 

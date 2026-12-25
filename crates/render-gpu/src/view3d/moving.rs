@@ -21,6 +21,13 @@ pub(super) struct Built {
     moved: Option<(Vec3, Vec3)>,
 }
 
+impl Built {
+    /// How a node of the view stands.
+    pub(super) fn stand(&self, i: usize) -> Stand {
+        self.stands.get(i).copied().unwrap_or(Stand::There)
+    }
+}
+
 impl View3d {
     /// Put a node of the scene (by its index there) somewhere else until the next scene. Shadows
     /// follow once it is `there`: they are drawn anew for each move otherwise. False when there is
@@ -32,7 +39,7 @@ impl View3d {
         if let Some(rest) = self.built.rest.get_mut(i) {
             *rest = place;
         }
-        self.put(i, place, self.built.stands.get(i).copied().unwrap_or(Stand::There));
+        self.put(i, place, self.built.stand(i));
         self.nodes_gen += 1;
         self.casters_gen += u64::from(there);
         self.model_gen = self.model_gen.wrapping_add(1);
@@ -41,7 +48,7 @@ impl View3d {
     }
 
     /// A node at its own place `rest`, as far as it stands.
-    fn put(&mut self, i: usize, rest: Placement, stand: Stand) {
+    pub(super) fn put(&mut self, i: usize, rest: Placement, stand: Stand) {
         let place = match stand {
             Stand::At(m) => Placement::new(&m.mul(&rest.m)),
             _ => Some(rest),

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cornerOf } from "./overlayRoom.ts";
+import { cornerOf, toolRows } from "./overlayRoom.ts";
 
 const mouse = { finger: false, cubeOpen: true };
+
+it("gives the tools a second row only where the ways to move keep their place", () => {
+  expect([537, 260, 240].map((h) => toolRows(h, 56, false))).toEqual([2, 2, 1]);
+  expect([537, 300].map((h) => toolRows(h, 56, true))).toEqual([2, 1]);
+});
 
 describe("the corner with the cube and the ways to move", () => {
   it("gets smaller with the height, and the ways to move are the last to go", () => {

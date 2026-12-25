@@ -135,6 +135,7 @@ impl<R: Renderer> Facade<R> {
             }
             ExtRequest::View3dSteer(q) => self.view3d.steer(&q)?,
             ExtRequest::View3dMovement(q) => self.view3d.set_movement(q)?,
+            ExtRequest::View3dHandle(q) => self.handle3d(&q)?,
             ExtRequest::View3dGo(q) => {
                 if !self.shows3d() {
                     return Err(ErrorInfo::new(ErrorCode::BadParams, "Turn on the 3D view first."));

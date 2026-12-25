@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n/index.ts";
 import { DynamicInput } from "../dyninput/DynamicInput.tsx";
 import { CyclingMenu } from "./CyclingMenu.tsx";
 import { GripMenu } from "./GripMenu.tsx";
+import { CameraPicture, HandleTip } from "./HandleTip.tsx";
 import { MTextEditor } from "./MTextEditor.tsx";
 import { placeTip, TIP_OFFSET } from "./tip.ts";
 import { useCanvasLabels } from "./useCanvasLabels.ts";
@@ -27,6 +28,8 @@ export function CanvasOverlays() {
       <SnapTooltip />
       <TrackingTooltip />
       <HandTooltip />
+      <CameraPicture />
+      <HandleTip />
       <CyclingBadge />
       <GripMenu />
       <CyclingMenu />

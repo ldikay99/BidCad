@@ -4,11 +4,12 @@ import { useStore } from "zustand";
 import { useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUi } from "../../state/ui.ts";
+import { view3dRequest } from "./actions.ts";
 import { keepMovement } from "./movePrefs.ts";
 import { NavControls } from "./NavControls.tsx";
 import { NavHints, useNavHints } from "./NavHints.tsx";
 import { Overlay3dPart } from "./Overlay3dPart.tsx";
-import { cornerOf, EDGE, UNDER_SWITCH } from "./overlayRoom.ts";
+import { cornerOf, EDGE, toolRows, UNDER_SWITCH, UNDER_SWITCH_FINGER } from "./overlayRoom.ts";
 import { ASIDE_NARROW, ASIDE_WIDE } from "./panelWidths.ts";
 import { in3d, showSplit, useFocusBack, useHalfBox } from "./split.ts";
 import { WayHint } from "./timeline/WayHint.tsx";
@@ -33,7 +34,7 @@ const TALL = 330;
 /** The switches above have names from this width on, and how wide they are then and before (see `MoveSwitch`). */
 const NAMED = 672;
 const SWITCHES = { pictures: 256, named: 432 } as const;
-/** In a lower view the tools take one row. */
+/** In a lower view the tools take as few rows as they can. */
 const LOW = 560;
 /** A lower view has no room for the tools while a card is read, or while two sticks are in its corners. */
 const FLAT = 290;
@@ -88,11 +89,23 @@ export default function View3dOverlay() {
   const tight = height < FLAT && (card || (walking && finger));
   // The switch of the views is above, unless this is the lower half.
   const under = box === undefined || box.top === 0;
-  const top = under ? UNDER_SWITCH : EDGE;
+  const top = under ? (finger ? UNDER_SWITCH_FINGER : UNDER_SWITCH) : EDGE;
   const cubeOpen = useUi((s) => s.regions.viewCube);
   const corner = cornerOf(height - top - footHeight - 2 * EDGE, { finger, cubeOpen });
   // Where the card on moving would reach over them it comes first, then they.
   const moves = walking || !drawn || (card && (width < NARROW || corner.beside)) ? null : corner.moves;
+  const ways = useRef<HTMLDivElement>(null);
+  const waysWidth = useSize(ways)?.width ?? 0;
+  const left = moves !== null && corner.beside && !only ? waysWidth : 0;
+  useEffect(() => session.three.setState({ edge: { tools: footHeight, left } }), [session, footHeight, left]);
+  useEffect(() => () => session.three.setState({ edge: null }), [session]);
+  // The picture of a camera that is moved is the engine's: it stands beside them.
+  useEffect(() => {
+    if (left === 0) return;
+    const tell = (px: number) => void view3dRequest(session, "view3d.handle", { left: px });
+    tell(left);
+    return () => tell(0);
+  }, [session, left]);
   const beneath = under && width < NARROW;
   const below = beneath || (under && width < WIDE && height > TALL);
   // Ready before "Go inside" is pressed: its keys must answer from the first step.
@@ -108,40 +121,38 @@ export default function View3dOverlay() {
       <div
         className={cx(
           "absolute flex gap-1",
-          under ? "top-14" : "top-2",
           // At the other edge they leave the middle to the model.
           corner.beside
             ? "inset-x-2 flex-row-reverse items-start justify-between"
             : "right-2 flex-col items-end",
         )}
+        style={{ top }}
       >
-        {only ? null : (
-          <>
-            {corner.cube === null ? null : (
-              <Overlay3dPart
-                region="viewCube"
-                tab={t("View cube")}
-                icon="cube"
-                openName={t("Open the view cube")}
-                closeName={t("Hide the view cube")}
-              >
-                <ViewCube small={corner.cube === "small"} />
-              </Overlay3dPart>
-            )}
-            {moves === null ? null : (
-              <Overlay3dPart
-                region="navigation"
-                tab={t("Navigation")}
-                icon="orbit"
-                openName={t("Open the navigation buttons")}
-                closeName={t("Hide the navigation buttons")}
-                closeAt="before"
-              >
-                <NavControls size={moves} />
-              </Overlay3dPart>
-            )}
-          </>
+        {only || corner.cube === null ? null : (
+          <Overlay3dPart
+            region="viewCube"
+            tab={t("View cube")}
+            icon="cube"
+            openName={t("Open the view cube")}
+            closeName={t("Hide the view cube")}
+          >
+            <ViewCube small={corner.cube === "small"} />
+          </Overlay3dPart>
         )}
+        <div ref={ways} className="empty:hidden">
+          {only || moves === null ? null : (
+            <Overlay3dPart
+              region="navigation"
+              tab={t("Navigation")}
+              icon="orbit"
+              openName={t("Open the navigation buttons")}
+              closeName={t("Hide the navigation buttons")}
+              closeAt="before"
+            >
+              <NavControls size={moves} />
+            </Overlay3dPart>
+          )}
+        </div>
       </div>
       {card ? (
         <NavHints
@@ -220,7 +231,7 @@ export default function View3dOverlay() {
               // Above them are the switches when there is hardly any height.
               closeAt={height < FLAT ? "before" : "above"}
             >
-              <ViewToolbar low={height < LOW} flat={height < FLAT} />
+              <ViewToolbar low={height < LOW} flat={height < FLAT} rows={toolRows(height, top, finger)} />
             </Overlay3dPart>
           )}
         </div>

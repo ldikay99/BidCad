@@ -304,6 +304,7 @@ pub struct Scene {
     overlay: CursorOverlay,
     /// Cameras and their ways, drawing units (model space only).
     marks: crate::marks::Marks,
+    handle: crate::handle::Flat,
     overlay_gen: u64,
     /// The origin each separately tessellated layer's positions are relative to.
     origins: [Vec2; LAYERS],
@@ -369,6 +370,7 @@ impl Scene {
             hover: None,
             overlay: CursorOverlay::default(),
             marks: Default::default(),
+            handle: Default::default(),
             overlay_gen: 0,
             origins: [Vec2::ZERO; LAYERS],
             meshes: Default::default(),
@@ -431,6 +433,15 @@ impl Scene {
         self.overlay = o;
         self.overlay_gen = self.overlay_gen.wrapping_add(1);
         self.dirty = true;
+    }
+
+    /// The handle on what is selected, over the plan.
+    pub fn set_handle(&mut self, handle: &crate::handle::Flat) {
+        if self.handle != *handle {
+            self.handle = handle.clone();
+            self.overlay_gen = self.overlay_gen.wrapping_add(1);
+            self.dirty = true;
+        }
     }
 
     /// Draw these over the drawing in model space.
@@ -1478,6 +1489,8 @@ impl Scene {
             |a, b| Some([cam.px(a.xy()), cam.px(b.xy())]).filter(|s| s.iter().flatten().all(|v| v.is_finite())),
             |p| Some(cam.px(p.xy())).filter(|q| q.iter().all(|v| v.is_finite())),
         );
+        // Under the grips, that have the pointer first.
+        self.handle.figure(session).draw(&mut solid, ppp);
         // Selected infinite lines (their highlight follows the view).
         if let (Some(look), false, Some(shown)) = (Look::selection(s), split.is_some(), &self.shown)
             && !sel.is_empty()

@@ -76,11 +76,11 @@ pub(crate) struct Input3d {
     /// The last click with nothing running: when, and where.
     clicked: Option<(f64, [f64; 2])>,
     /// What was selected before it.
-    had: Vec<Handle>,
+    pub(crate) had: Vec<Handle>,
     /// Something else may be under a pointer at rest: a leaf went by, or a new scene came.
     pub again: bool,
     /// The host shows something about what the pointer is on.
-    told: bool,
+    pub told: bool,
     /// The first corner of a selection window.
     window: Option<[f64; 2]>,
     /// The window ends where the button comes up, not at a second click.
@@ -97,7 +97,7 @@ pub(crate) struct Input3d {
 
 /// What the cursor points at.
 #[derive(Clone, Copy, Debug)]
-struct Aim {
+pub(crate) struct Aim {
     /// Metres.
     at: Vec3,
     snap: Option<Snap3d>,
@@ -122,7 +122,7 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 impl Input3d {
     /// Whether a click here would be the second of a double click.
-    fn pairs(&self, px: [f64; 2], time: f64) -> bool {
+    pub(crate) fn pairs(&self, px: [f64; 2], time: f64) -> bool {
         // Events without a time (0) never pair up.
         self.clicked.is_some_and(|(t, at)| t > 0.0 && (0.0..=DOUBLE_CLICK_MS).contains(&(time - t)) && dist(at, px) <= CLICK_SLOP)
     }
@@ -139,6 +139,14 @@ impl Input3d {
     pub fn let_go(&mut self) {
         let (plane, given) = (self.plane, self.given);
         *self = Input3d { plane, given, ..Input3d::default() };
+    }
+    /// No selection window is drawn.
+    pub fn window_free(&self) -> bool {
+        self.window.is_none()
+    }
+    /// A button is down, or a window is drawn.
+    pub fn busy(&self) -> bool {
+        self.drag.is_some() || self.press.is_some() || self.second.is_some() || self.window.is_some()
     }
     pub fn cancel_window(&mut self) -> bool {
         self.window.take().is_some()
@@ -245,17 +253,22 @@ impl<R: Renderer> Facade<R> {
     }
 
     /// The grips of the selected objects, at the foot of each.
-    fn grips3d(&self) -> Vec<(Vec3, Handle, usize, Vec2)> {
+    pub(crate) fn grips3d(&self) -> Vec<(Vec3, Handle, usize, Vec2)> {
         let (s, k) = (&self.session, self.view3d.metres);
         let sel = s.selection();
-        if sel.is_empty() || !s.shows_grips(sel.len()) {
+        if sel.is_empty() || !s.shows_grips(sel.len()) || self.view3d.hold.pulls() {
             return Vec::new();
         }
         let mut out = Vec::new();
         for h in sel.iter().take(overlay::MAX_GRIP_OBJECTS) {
             let Some((lo, _)) = self.view3d.view.bounds_of(&[*h]) else { continue };
             for (i, g) in s.grips_of(*h).unwrap_or_default().into_iter().enumerate() {
-                out.push((Vec3::new(g.x * k, g.y * k, lo.z), *h, i, g));
+                let at = Vec3::new(g.x * k, g.y * k, lo.z);
+                // The handle has the place.
+                if !s.prompting() && self.view3d.view.mark_at(at).is_some_and(|q| self.view3d.under_handle(q)) {
+                    continue;
+                }
+                out.push((at, *h, i, g));
                 if out.len() >= overlay::MAX_GRIPS {
                     return out;
                 }
@@ -323,7 +336,7 @@ impl<R: Renderer> Facade<R> {
     }
 
     /// Whether a click at `px` is the second of a double click; the first is kept.
-    fn double3d(&mut self, px: [f64; 2], time: f64) -> bool {
+    pub(crate) fn double3d(&mut self, px: [f64; 2], time: f64) -> bool {
         let i = &mut self.view3d.input;
         let double = i.pairs(px, time);
         i.clicked = (!double).then_some((time, px));
@@ -351,6 +364,7 @@ impl<R: Renderer> Facade<R> {
         match self.view3d.view.pick(px) {
             Some(h) => {
                 let r = self.session.pick_cycled(h.handle, shift);
+                self.view3d.note_opening(&self.session, h.handle, h.point);
                 self.report(r);
             }
             // With the Select tool, and while a command asks for objects, two clicks make a window.
@@ -394,12 +408,13 @@ impl<R: Renderer> Facade<R> {
         let touch = e.pointer == Some(p::PointerType::Touch);
         (self.session.ctrl_down, self.session.touch_pointer) = (e.modifiers.ctrl, touch);
         if self.view3d.input.drag.is_none() && self.view3d.input.touches.is_empty() {
-            let held = self.view3d.cams.held();
-            if self.pointer_on_cameras(e, true) {
+            let held = self.view3d.cams.held() || self.view3d.hold.held();
+            let first = self.view3d.hold.held() || (e.kind == p::PointerKind::Down && self.handle_first(px, touch, e.modifiers.alt, None));
+            if (!first && self.pointer_on_cameras(e, true)) || self.pointer_on_handle(e, px, None) {
                 return Ok(());
             }
             if held && e.kind == p::PointerKind::Up {
-                // A click on the way that is for what is behind it.
+                // A click on the way or on the handle that is for what is behind it.
                 self.click_or_go(px, e.modifiers.shift, e.time);
                 return Ok(());
             }
@@ -655,7 +670,8 @@ impl<R: Renderer> Facade<R> {
 
     /// What the cursor shows: the crosshair, the snap marker, the rubber band, the grips, and what
     /// it is over.
-    fn mark3d(&mut self, px: [f64; 2], shift: bool, aim: bool) {
+    pub(crate) fn mark3d(&mut self, px: [f64; 2], shift: bool, aim: bool) {
+        self.view3d.note_handles(&self.session);
         let settings = &self.session.settings;
         let prompt = self.session.current_prompt();
         let picks = self.session.picking_objects();
@@ -687,6 +703,7 @@ impl<R: Renderer> Facade<R> {
                 over.grips.push((at, state));
             }
         }
+        over.lines = self.view3d.hold.ghost().to_vec();
         let found = if aim { self.aim(px, prompt.as_ref(), shift) } else { None };
         let hand = if aim && self.view3d.input.drag.is_none() { self.hand3d(px) } else { None };
         let mut lit = Vec::new();
@@ -748,7 +765,7 @@ impl<R: Renderer> Facade<R> {
         Some(p::HandHint { act, part: part.into(), near: self.view3d.walking })
     }
 
-    fn cursor3d(&self, a: Option<Aim>, at: Vec2) -> p::Cursor {
+    pub(crate) fn cursor3d(&self, a: Option<Aim>, at: Vec2) -> p::Cursor {
         let k = self.view3d.metres;
         let name = |s: &Snap3d| match s.kind {
             SnapKind::Vertex => (mode::END, "Endpoint"),
@@ -767,6 +784,8 @@ impl<R: Renderer> Facade<R> {
             point3d: a.map(|a| p::Point3 { x: at.x, y: at.y, z: tidy(a.at.z / k, k) }),
             hovered: self.view3d.input.hovered.and_then(|h| self.candidates(vec![h]).pop()),
             hand: None,
+            handle: self.told_handle(),
+            picture: None,
         }
     }
 

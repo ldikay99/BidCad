@@ -186,7 +186,7 @@ fn disc(m: &mut MeshData, at: [f32; 2], r: f32, color: [u8; 4]) {
 }
 
 /// A name in the stroke font, CSS pixels, y up.
-fn letters(name: &str) -> Vec<[[f32; 2]; 2]> {
+pub(crate) fn letters(name: &str) -> Vec<[[f32; 2]; 2]> {
     let short: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
     // What stands between two % signs would be a code.
     let run = bidcad_engine::fonts::layout_line(&short.replace("%%", "%"), 9.0, 1.0, 0.0);

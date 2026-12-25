@@ -303,6 +303,9 @@ fn edited(cmd: &str, s: &Session, p: &Value) -> Result<(Host, usize)> {
         let segment = w.segment_of(&old).or_else(|| w.segment_at(old.offset)).unwrap_or(0);
         seat(cmd, &w, segment, old.offset + old.width / 2.0, &mut o)?;
     }
+    // So much farther along the wall, and higher.
+    o.offset += num_opt(cmd, p, "by")?.unwrap_or(0.0);
+    o.sill += num_opt(cmd, p, "up")?.unwrap_or(0.0);
     if let Some(q) = pick(cmd, p, "toward")? {
         opens_to(&h, q, &mut o);
     }
@@ -510,7 +513,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("opening.edit", "Change Door or Window", run_edit)
             .menu(&["3D", "Building", "Change Door or Window"])
             .params(
-                "{at: [x, y] | wall: handle, index?; to?: [x, y] | offset?, kind?, width?, height?, sill?, hinge?, swing?, toward?, flipHinge?, flipSwing?, open?, panels?, mark?}",
+                "{at: [x, y] | wall: handle, index?; to?: [x, y] | offset? | by? (so much farther along the wall), up? (so much higher), kind?, width?, height?, sill?, hinge?, swing?, toward?, flipHinge?, flipSwing?, open?, panels?, mark?}",
             )
             .interactive(|_| guide::run(&EDIT)),
         CommandSpec::new("opening.remove", "Remove Door or Window", run_remove)

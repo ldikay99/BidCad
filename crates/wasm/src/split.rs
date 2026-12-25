@@ -261,6 +261,7 @@ impl<R: Renderer> Facade<R> {
         }
         self.fit_views(both && new.is_some());
         self.show_cameras();
+        self.show_plan_handle();
     }
 
     /// The pointers are over something else now: drags and half-drawn windows end where they are.
@@ -269,6 +270,7 @@ impl<R: Renderer> Facade<R> {
         self.halves.let_go();
         (self.press, self.pan, self.grip_press) = (None, None, None);
         self.view3d.input.let_go();
+        self.view3d.drop_handle(&self.session);
         self.view3d.view.set_over(Default::default());
         self.hover_in_plan(None);
         self.renderer.overlay(&self.session, &Overlay::default());
@@ -393,7 +395,7 @@ impl<R: Renderer> Facade<R> {
     fn hover_in_plan(&mut self, hovered: Option<Handle>) {
         if self.halves.told != hovered {
             self.halves.told = hovered;
-            self.renderer.overlay(&self.session, &Overlay { hover: hovered, ..Overlay::default() });
+            self.renderer.overlay(&self.session, &Overlay { hover: hovered, drag: self.plan_drag(), ..Overlay::default() });
         }
     }
 

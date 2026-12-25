@@ -187,6 +187,35 @@ fn a_key_is_chosen_and_dragged() {
 }
 
 #[test]
+fn whoever_moves_a_camera_sees_what_it_sees() {
+    let (mut f, _) = facade();
+    let (at, to) = (px(&f, Vec3::new(0.0, 6.0, 1.6)), px(&f, Vec3::new(2.0, 5.0, 1.6)));
+    let e = |kind, at| event(kind, at, 1000.0, false);
+    send(&mut f, e(p::PointerKind::Down, at));
+    assert!(f.view3d.view.peek().is_none());
+    send(&mut f, e(p::PointerKind::Move, to));
+    let (camera, [x, y, w, h]) = f.view3d.view.peek().unwrap();
+    assert!((camera.eye() - Vec3::new(2.0, 5.0, 1.6)).len() < 0.01, "{:?}", camera.eye());
+    let target = camera.pose().target;
+    assert!((target - Vec3::new(0.0, 9.0, 1.6)).len() < 1e-6, "{target:?}");
+    // In the view, and not over the camera itself.
+    let c = f.view3d.view.camera().canvas();
+    assert!(x >= 0.0 && y >= 0.0 && x + w < c.css_width && y + h < c.css_height && (w / h - 16.0 / 9.0).abs() < 0.02);
+    assert!(!(to[0] < x + w && (y..y + h).contains(&to[1])));
+    // Beside the controls at the left edge, whatever they are said to be, and still in the view.
+    for (left, least) in [(150.0, 158.0), (1.0e9, 0.0), (f64::NAN, 0.0), (-5.0, 0.0), (0.0, 0.0)] {
+        f.handle3d(&p::Handle3dParams { left: Some(left), ..Default::default() }).unwrap();
+        send(&mut f, e(p::PointerKind::Move, [to[0] + 1.0, to[1]]));
+        let [x, _, w, _] = f.view3d.view.peek().unwrap().1;
+        assert!(x >= least && x + w < c.css_width, "{left}: {x}");
+        send(&mut f, e(p::PointerKind::Move, to));
+    }
+    send(&mut f, e(p::PointerKind::Up, to));
+    go(&mut f, 2000.0);
+    assert!(f.view3d.view.peek().is_none());
+}
+
+#[test]
 fn the_way_bends_to_the_pointer() {
     let (mut f, h) = facade();
     let (from, to) = (Vec3::new(0.0, 3.0, 1.6), Vec3::new(3.0, 3.0, 1.6));

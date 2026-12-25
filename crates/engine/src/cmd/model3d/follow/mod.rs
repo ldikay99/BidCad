@@ -9,6 +9,7 @@
 //! The drawing keeps what the plan gave ([`bidcad_doc::FromPlan3d`]); [`pairs`] finds which object
 //! is which, [`merge`] decides each property and [`compare`] puts it together.
 
+pub(crate) mod carry;
 mod compare;
 mod doors;
 mod merge;

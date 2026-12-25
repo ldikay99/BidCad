@@ -40,14 +40,19 @@ export function ModeSwitch() {
           aria-label={names[m][0]}
           title={`${names[m][0]}: ${names[m][1]}`}
           className={cx(
-            "h-(--bc-control-height-lg) w-auto min-w-(--bc-control-height-lg) gap-1.5 rounded-none border-0 px-1 @2xl:px-2",
+            "h-(--bc-control-height-lg) w-auto min-w-(--bc-control-height-lg) gap-1.5 rounded-none border-0 px-1 @[52rem]:px-2",
             "bg-transparent not-first:border-s not-first:border-field-border data-[state=checked]:text-accent",
           )}
         >
           <Icon name={ICONS[m]} size={20} />
           <span
             aria-hidden="true"
-            className={cx("text-xs font-semibold", m === mode ? "hidden @3xl:inline" : "hidden @4xl:inline")}
+            className={cx(
+              "text-xs font-semibold",
+              m === mode ? "hidden @[52rem]:inline" : "hidden @[69rem]:inline",
+              // Fingers get no name under the pointer, and their buttons take two rows anyway.
+              "pointer-coarse:@[52rem]:inline",
+            )}
           >
             {names[m][0]}
           </span>

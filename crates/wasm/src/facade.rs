@@ -236,7 +236,7 @@ impl<R: Renderer> Facade<R> {
             docs: c.docs.map(|d| d.into_iter().map(p::DocSummary::from).collect()),
             tables_changed: c.tables.any().then(|| c.tables.into()),
             settings_changed: c.settings,
-            cursor: self.cursor.take(),
+            cursor: self.told_cursor(),
             running: c.running,
             errors: std::mem::take(&mut self.errors),
             committed: c.committed.into_iter().map(p::Committed::from).collect(),
@@ -245,6 +245,20 @@ impl<R: Renderer> Facade<R> {
             mtext_edit: self.mtext_changed(),
             view3d: self.take_info(),
         }
+    }
+
+    /// The cursor of this answer, with the place of the small picture of a camera; also when only that changed.
+    fn told_cursor(&mut self) -> Option<p::Cursor> {
+        let picture = if self.in3d() || self.halves.layout.is_some() {
+            self.view3d.view.peek().map(|p| p.1).filter(|_| self.renderer.textures())
+        } else {
+            None
+        };
+        let ended = picture.is_none() && self.view3d.pictured;
+        let mut cursor = self.cursor.take().or_else(|| ended.then(|| self.cursor3d(None, self.session.cursor)))?;
+        self.view3d.pictured = picture.is_some();
+        cursor.picture = picture;
+        Some(cursor)
     }
 
     /// The in-place MTEXT edit when it differs from what the last delta reported.
@@ -415,7 +429,10 @@ impl<R: Renderer> Facade<R> {
             Request::CmdCancel => {
                 self.view3d.input.cancel_window();
                 self.view3d.drop_camera(s);
-                s.cancel();
+                // What is on its way with the handle goes back, and stays selected.
+                if !self.view3d.drop_handle(s) {
+                    s.cancel();
+                }
                 none
             }
             Request::MTextUpdate(prm) => {
@@ -526,6 +543,8 @@ impl<R: Renderer> Facade<R> {
                 let hs = map::handles(&prm.handles).map_err(|m| err(ErrorCode::Protocol, m))?;
                 let d = s.doc().map_err(engine_err)?;
                 let hs: Vec<Handle> = hs.into_iter().filter(|h| d.entity(*h).is_some()).collect();
+                // What is pulled is not selected any more.
+                self.view3d.drop_handle(s);
                 s.set_selection(hs);
                 none
             }
@@ -895,16 +914,38 @@ impl<R: Renderer> Facade<R> {
         finite(e.y, "y")?;
         finite(e.time, "time")?;
         if self.pan.is_none() {
-            let held = self.view3d.cams.held();
-            if self.pointer_on_cameras(e, false) {
+            let held = self.view3d.cams.held() || self.view3d.hold.held();
+            if self.plan_handle_takes(e) || self.pointer_on_cameras(e, false) {
                 return Ok(());
             }
             if held && e.kind == p::PointerKind::Up {
-                // A click on the way of a camera that is for what is behind it.
+                // A click on the way of a camera or on the handle that is for what is behind it.
                 self.plan_pointer(&p::PointerEvent { kind: p::PointerKind::Down, ..e.clone() })?;
             }
         }
         self.plan_pointer(e)
+    }
+
+    /// The handle over the plan has the pointer: after the grips, before everything else.
+    fn plan_handle_takes(&mut self, e: &p::PointerEvent) -> bool {
+        let px = [e.x, e.y];
+        let touch = e.pointer == Some(p::PointerType::Touch);
+        let eye = bidcad_render_gpu::handle::FlatEye::of(&self.session, self.view3d.metres_of(&self.session));
+        if eye.is_none() {
+            return false;
+        }
+        if !self.view3d.hold.held() {
+            let at = self.to_world(e.x, e.y).ok();
+            // Grips come first, as far as a finger or the mouse reaches.
+            self.session.touch_pointer = touch;
+            let grip = at.is_some_and(|w| self.session.grip_at(w).is_some());
+            if grip || (e.kind == p::PointerKind::Down && (e.modifiers.shift || !self.handle_first(px, touch, e.modifiers.alt, eye))) {
+                return false;
+            }
+        }
+        let took = self.pointer_on_handle(e, px, eye);
+        // The crosshair goes on over it; what is pulled is seen instead of it.
+        took && (self.view3d.hold.held() || e.kind != p::PointerKind::Move)
     }
 
     fn plan_pointer(&mut self, e: &p::PointerEvent) -> Fallible<()> {
@@ -1023,8 +1064,11 @@ impl<R: Renderer> Facade<R> {
                 point3d: None,
                 hovered: None,
                 hand: None,
+                handle: None,
+                picture: None,
             },
         };
+        cursor.handle = self.told_handle();
         cursor.track = snap.as_ref().and_then(|c| self.track_info(c));
         cursor.grip = self.grip_hover(world);
         cursor.cycling = self.session.cycling_badge(world);
@@ -1072,7 +1116,7 @@ impl<R: Renderer> Facade<R> {
 
     fn key(&mut self, e: &p::KeyEvent) -> Fallible<()> {
         text_ok(&e.key, 64, "key")?;
-        if self.for3d(e.half, self.in3d()) && self.key3d(e) {
+        if self.key_on_handle(e) || (self.for3d(e.half, self.in3d()) && self.key3d(e)) {
             return Ok(());
         }
         if e.kind != p::KeyKind::Down {
@@ -1082,7 +1126,7 @@ impl<R: Renderer> Facade<R> {
         let plain = !(m.ctrl || m.alt || m.meta);
         match e.key.as_str() {
             // A selection window of the 3D view goes first.
-            "Escape" if self.view3d.input.cancel_window() => {}
+            "Escape" if self.view3d.input.cancel_window() || self.view3d.drop_handle(&self.session) => {}
             "Escape" => self.session.cancel(),
             "Enter" | " " if plain => {
                 let r = self.session.input(engine::Input::Enter);

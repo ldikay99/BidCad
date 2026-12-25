@@ -538,6 +538,11 @@ pub fn local_box(s: &Shape3d, depth: usize) -> Option<Box3> {
     }
 }
 
+/// The box around an object along its own axes, as its definition has it.
+pub fn local_of(m: &Model3d) -> Option<Box3> {
+    local_box(&m.shape, 0)
+}
+
 /// The box around an object in the drawing.
 pub fn box_of(m: &Model3d) -> Box3 {
     let o = m.origin();

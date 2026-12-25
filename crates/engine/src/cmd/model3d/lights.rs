@@ -82,7 +82,11 @@ pub fn build_light(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     };
     let mut m = Model3d::new(name, Category3d::Lighting, Shape3d::Light { kind, power, color: light_color(cmd, p)?, size, angle, blend });
     m.placement = match pt3_opt(cmd, p, "target", base_level(s))? {
-        Some(t) => xf::look_at(at, t, Vec3::Z).ok_or_else(|| bad(cmd, "The target must be away from the light."))?,
+        Some(t) => {
+            // Where it shines, to aim it later from there.
+            m.info.insert("distance".into(), far_text((t - at).len()));
+            xf::look_at(at, t, Vec3::Z).ok_or_else(|| bad(cmd, "The target must be away from the light."))?
+        }
         // Straight down.
         None => super::upright_at(at, angle_opt(cmd, p, "rotation")?.unwrap_or(0.0)),
     };
@@ -105,6 +109,11 @@ pub fn lens_of(fov: f64) -> f64 {
     FILM / 2.0 / (fov / 2.0).tan().max(1e-9)
 }
 
+/// How far away the point is that a camera or a light looks at: exactly, or it moves by itself when it is aimed again.
+fn far_text(v: f64) -> String {
+    format!("{v}")
+}
+
 pub fn build_camera(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     let cmd = "camera";
     // Eye height above the floor.
@@ -117,7 +126,7 @@ pub fn build_camera(s: &Session, p: &Value) -> Result<Vec<Model3d>> {
     m.placement = xf::look_at(from, to, Vec3::Z).ok_or_else(|| bad(cmd, "The camera must look at a point away from it."))?;
     // Where it looks, to turn round it and to edit it later.
     let away = (to - from).len();
-    m.info.insert("distance".into(), guide::number_text(away));
+    m.info.insert("distance".into(), far_text(away));
     Ok(vec![m])
 }
 
@@ -155,7 +164,7 @@ fn run_aim(s: &mut Session, p: &Value) -> Result<Value> {
     if from.is_some() || to.is_some() {
         let (from, to) = (from.unwrap_or(old), to.unwrap_or(was));
         m.placement = xf::look_at(from, to, Vec3::Z).ok_or_else(|| bad(cmd, "It must look at a point away from it."))?;
-        m.info.insert("distance".into(), guide::number_text((to - from).len()));
+        m.info.insert("distance".into(), far_text((to - from).len()));
     }
     let angle = view_angle(cmd, p)?;
     let (new_ortho, new_exposure) = (num_opt(cmd, p, "ortho")?, num_opt(cmd, p, "exposure")?);

@@ -1,6 +1,9 @@
 /** Pixels between a point and the label that names it. */
 export const TIP_OFFSET = 14;
 
+/** Pixels from the middle of a finger to a label above it. */
+const FINGER = 44;
+
 /** Pixels that stay free between a label and the edge of the view. */
 const EDGE = 4;
 
@@ -12,15 +15,17 @@ function open(x: number, y: number): boolean {
 /**
  * Puts a label beside the pointer where the view is free: below it on the right, else on its left, else
  * above it. The view is the label's parent; what lies over it (tools, palettes) is not covered as long as
- * there is another side.
+ * there is another side. `finger`: a finger is there and would cover it, so it goes higher.
  */
-export function placeTip(tip: HTMLElement, at: { x: number; y: number }): void {
+export function placeTip(tip: HTMLElement, at: { x: number; y: number }, finger = false): void {
   const view = tip.parentElement?.getBoundingClientRect();
   if (view === undefined) return;
   const { width, height } = tip.getBoundingClientRect();
   const [right, below] = [at.x + TIP_OFFSET, at.y + TIP_OFFSET];
-  const [left, above] = [at.x - TIP_OFFSET - width, at.y - TIP_OFFSET - height];
+  const [left, above] = [at.x - TIP_OFFSET - width, at.y - (finger ? FINGER : TIP_OFFSET) - height];
+  const middle = { x: at.x - width / 2, y: above };
   const sides = [
+    ...(finger ? [middle, { x: right, y: above }, { x: left, y: above }] : []),
     { x: right, y: below },
     { x: left, y: below },
     { x: right, y: above },

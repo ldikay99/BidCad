@@ -123,6 +123,10 @@ pub(crate) struct Host3d {
     pub input: crate::input3d::Input3d,
     /// The cameras one sees, and the one that is dragged.
     pub(crate) cams: crate::cameras3d::Cams,
+    /// The UI knows of the small picture of a camera.
+    pub(crate) pictured: bool,
+    /// The handle on what is selected.
+    pub(crate) hold: crate::handles3d::Hold,
     /// The tour in the view, and what is being recorded.
     pub(crate) tours: crate::tour3d::Tours3d,
     pub(crate) clock: f64,
@@ -137,6 +141,8 @@ pub(crate) struct Host3d {
     details: u32,
     /// Frames drawn in 3D.
     pub frames: u64,
+    /// A picture with the model was drawn since the view was opened: the first ones may show the sky alone.
+    seen: bool,
     stored: Option<Pose3d>,
     sent_info: Option<p::View3dInfo>,
     sent_camera: Option<p::Camera3dInfo>,
@@ -174,6 +180,8 @@ impl Default for Host3d {
             wishes: crate::hands3d::Wishes::default(),
             input: crate::input3d::Input3d::default(),
             cams: crate::cameras3d::Cams::default(),
+            hold: crate::handles3d::Hold::default(),
+            pictured: false,
             tours: crate::tour3d::Tours3d::default(),
             clock: 0.0,
             device: 0,
@@ -181,6 +189,7 @@ impl Default for Host3d {
             stats: p::Stats3dInfo::default(),
             uploads: 0,
             frames: 0,
+            seen: false,
             stored: None,
             sent_info: None,
             sent_camera: None,
@@ -259,6 +268,7 @@ impl Host3d {
             self.hands = crate::hands3d::Hands::default();
             self.wishes = crate::hands3d::Wishes::default();
             self.cams = crate::cameras3d::Cams::default();
+            self.hold.clear();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
         }
@@ -266,7 +276,7 @@ impl Host3d {
         let later = !other && s.lisp_busy() && self.making.scene_ms > 30.0;
         let changed = self.shown.as_ref().is_none_or(|k| other || !Arc::ptr_eq(&k.doc, &doc));
         let again = self.wishes.remake && !later && !self.making.building();
-        let build = again || (changed && (other || (!later && self.input.drag.is_none())));
+        let build = again || (changed && (other || (!later && self.input.drag.is_none() && !self.hold.pulls())));
         if build {
             if let Some(k) = self.shown.as_ref().filter(|_| changed && !other) {
                 self.wishes.follow(&k.doc, &doc);
@@ -672,6 +682,7 @@ impl Host3d {
         let opens = !self.active;
         if opens {
             self.active = true;
+            self.seen = false;
             self.view.mark_dirty();
         }
         let begun = crate::render::now();
@@ -708,7 +719,7 @@ impl Host3d {
         // Water and signs move on; while a tour plays or stands still, with its time.
         self.view.set_time(self.tours.time().unwrap_or_else(|| (now / MOVES_MS).floor() * MOVES_MS / 1000.0));
         // Whoever moves the camera wants to see it move, and uploading takes its share.
-        let moving = self.input.drag.is_some() || pressed || self.touring || self.view.camera().moving();
+        let moving = self.input.drag.is_some() || self.hold.pulls() || pressed || self.touring || self.view.camera().moving();
         let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
         let (since, drew) = (begun - self.last.0, std::mem::take(&mut self.last.1));
         if drew {
@@ -728,9 +739,10 @@ impl Host3d {
             self.view.camera_mut().tick(now);
         }
         self.mark_cameras(s);
+        self.mark_handle(s);
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
-            self.say(r.textures());
+            self.say(r);
             return;
         }
         // A new device: draw again, and bake its images again.
@@ -750,6 +762,8 @@ impl Host3d {
             self.frames += 1;
             self.last.1 = self.making.building();
             self.uploads = d.waiting;
+            // With nothing on its way what is not in the picture is somewhere else.
+            self.seen |= d.nodes > 0 || (d.waiting == 0 && !self.making.building());
             self.stats = p::Stats3dInfo {
                 scene_ms: self.making.scene_ms,
                 draw_ms: (crate::render::now() - t0).max(0.0),
@@ -768,13 +782,22 @@ impl Host3d {
             self.making.make_images(&mut self.view, if beside { SHARED_MS } else { SLICE_MS });
         }
         self.stats.waiting = self.uploads.saturating_add(self.making.left(&self.view));
-        self.say(r.textures());
+        self.say(r);
         self.store(s);
     }
 
     /// Tell what is still being made: the scene, then the meshes and images that it waits for.
-    fn say(&mut self, images: bool) {
-        if self.making.building() {
+    fn say<R: Renderer>(&mut self, r: &R) {
+        let (building, some) = (self.making.building(), !self.view.scene().nodes.is_empty());
+        self.seen &= building || some;
+        // Until the model can be seen its view is being prepared, whatever is ready behind the sky. Only as long
+        // as a picture is still to come.
+        let comes = r.wants_poll() || (r.ready() && (building || self.view.needs_redraw()));
+        if !self.seen && comes && (building || some) {
+            self.loading.say(p::LoadingStage::Scene, 0, self.making.objects());
+            return;
+        }
+        if building {
             let (done, all) = (self.making.shown(), self.making.objects());
             // The last ones are seen in the next frame: nothing new to tell.
             if done < all {
@@ -782,7 +805,7 @@ impl Host3d {
             }
             return;
         }
-        let left = self.uploads.saturating_add(if images { self.making.missed(&self.view) } else { 0 });
+        let left = self.uploads.saturating_add(if r.textures() { self.making.missed(&self.view) } else { 0 });
         if left == 0 {
             self.details = 0;
             self.loading.done();
@@ -822,6 +845,8 @@ impl Host3d {
             self.keys = 0;
             self.tours.pause();
             self.input = crate::input3d::Input3d::default();
+            self.view.put_back();
+            self.hold.clear();
             if self.loading.in_frames() {
                 self.loading.done();
             }

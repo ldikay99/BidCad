@@ -13,17 +13,26 @@ export interface LassoPath {
  * - `cursor`: the engine's answer to the last pointer move (snapped point, snap, tracking, grip);
  * - `view`: how drawing units map to canvas pixels (from the engine, when it changes);
  * - `pointer`: the pointer over the canvas in CSS pixels (`null` once it left);
+ * - `finger`: where a finger is, which covers what is beside it (`null` for a mouse); in the 3D view, where a
+ *   finger turns the view, it is no `pointer`;
  * - `lasso`: the lasso being drawn.
  */
 export interface CursorState {
   cursor: Cursor | null;
   view: View | null;
   pointer: Point | null;
+  finger: Point | null;
   lasso: LassoPath | null;
 }
 
 export type CursorStore = StoreApi<CursorState>;
 
 export function createCursorStore(): CursorStore {
-  return createStore<CursorState>()(() => ({ cursor: null, view: null, pointer: null, lasso: null }));
+  return createStore<CursorState>()(() => ({
+    cursor: null,
+    view: null,
+    pointer: null,
+    finger: null,
+    lasso: null,
+  }));
 }

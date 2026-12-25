@@ -534,13 +534,16 @@ fn wheel(at: [f64; 2], delta_x: f64, delta_y: f64, trackpad: bool, ctrl: bool) -
 fn view3d_primary_drag_turns_and_a_click_still_selects() {
     let (mut f, [table, _]) = facade();
     let grab = px(&f, 1.5, 1.0, 1.0);
-    let (before, held) = (pose(&f), f.view3d.view.pick(grab).unwrap().point);
+    let before = pose(&f);
     // Pressing alone does nothing; three pixels are still a click.
     pointer(&mut f, p::PointerKind::Down, grab, 0);
     assert!(selection(&f).is_empty());
     pointer(&mut f, p::PointerKind::Move, [grab[0] + 3.0, grab[1]], -1);
     pointer(&mut f, p::PointerKind::Up, [grab[0] + 3.0, grab[1]], 0);
     assert_eq!((selection(&f), pose(&f)), (vec![table.clone()], before));
+    // Beside the handle on what is selected now.
+    let grab = px(&f, 2.9, 1.9, 1.0);
+    let held = f.view3d.view.pick(grab).unwrap().point;
     drag(&mut f, 0, grab, [grab[0] + 120.0, grab[1] + 40.0]);
     assert!((pose(&f).azimuth - before.azimuth).abs() > 0.2 && pose(&f).elevation > before.elevation);
     assert!(near(px(&f, held.x, held.y, held.z), grab, 1e-6), "the point grabbed stays");
@@ -909,6 +912,53 @@ fn view3d_large_scenes_arrive_in_parts_and_say_so() {
     let names = |s: &bidcad_scene::Scene| s.nodes.iter().map(|n| (n.handle, s.meshes[n.mesh as usize].indices.len())).collect::<Vec<_>>();
     assert_eq!(names(f.view3d.view.scene()), names(&whole));
     assert!(!f.view3d.info(&f.session, &f.renderer, true, None).building);
+}
+
+#[test]
+fn view3d_is_being_prepared_until_a_picture_shows_the_model() {
+    use p::LoadingStage::Scene;
+    let (mut f, list) = grove();
+    (f.renderer.draws3d, f.renderer.warming) = (true, u32::MAX);
+    let mut frames = 0;
+    let mut run = |f: &mut Facade| {
+        f.frame(2000.0 + f64::from(frames) * 16.0);
+        frames += 1;
+        assert!(frames < 300);
+    };
+    let mut ready = 0;
+    while ready < 5 {
+        run(&mut f);
+        ready += u32::from(!f.view3d.making.building());
+        let now = list.borrow().last().copied().flatten().expect("the sky alone is not the end");
+        assert!(now.stage == Scene && now.done == 0, "{now:?}");
+        assert!(f.wants_frame());
+    }
+    f.renderer.warming = 0;
+    // The first picture with the model ends it.
+    run(&mut f);
+    assert_eq!(list.borrow().last(), Some(&None));
+    // Shown again: the same, and something that is out of the picture is not waited for.
+    exec(&mut f, "view3d", json!({"on": false}));
+    run(&mut f);
+    exec(&mut f, "view3d", json!({"on": true}));
+    f.renderer.warming = 2;
+    run(&mut f);
+    run(&mut f);
+    assert_eq!(list.borrow().last().copied().flatten().map(|l| l.stage), Some(Scene));
+    run(&mut f);
+    assert_eq!(list.borrow().last(), Some(&None));
+}
+
+#[test]
+fn view3d_of_an_empty_drawing_prepares_nothing() {
+    let mut f = Facade::default();
+    let list = heard(&mut f);
+    (f.renderer.draws3d, f.renderer.warming) = (true, 3);
+    exec(&mut f, "view3d", json!({"on": true}));
+    for i in 0..6 {
+        f.frame(1000.0 + f64::from(i) * 16.0);
+    }
+    assert_eq!(list.borrow().last().copied().flatten().map(|l| l.stage), None);
 }
 
 #[test]

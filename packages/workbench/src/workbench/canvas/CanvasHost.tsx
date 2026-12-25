@@ -2,7 +2,13 @@ import type { PointerEvent as EnginePointer, PointerKind } from "@bidcad/engine-
 import type { Half3d } from "@bidcad/protocol";
 import { cx } from "@bidcad/ui-kit";
 import { useEffect, useId, useRef, useState } from "react";
-import { activeDocument, useEngineSession, useEngineState, useFileActions } from "../../engine/index.ts";
+import {
+  activeDocument,
+  useCursorState,
+  useEngineSession,
+  useEngineState,
+  useFileActions,
+} from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { useUiStore } from "../../state/ui.ts";
 import { halfAt, shownSplit } from "../three/split.ts";
@@ -106,7 +112,10 @@ export function CanvasHost() {
   const gpu = useCanvasGpu();
   // The view under the pointer: with both on the canvas each has its own pointer.
   const [over, setOver] = useState<Half3d>("plan");
-  const pointer = useEngineState((s) => canvasCursor(s, shownSplit(s) === null ? halfAt(s, 0, 0) : over));
+  const onHandle = useCursorState((s) => (s.cursor?.handle ?? null) !== null);
+  const pointer = useEngineState((s) =>
+    canvasCursor(s, shownSplit(s) === null ? halfAt(s, 0, 0) : over, onHandle),
+  );
   // The browser cannot hand the canvas to the engine's worker (no OffscreenCanvas transfer).
   const [untransferable, setUntransferable] = useState(false);
 
@@ -149,7 +158,11 @@ export function CanvasHost() {
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
     const cursor = session.cursor;
     const wheelKind = new WheelKind();
-    const dragCursor = new DragCursor(canvas, () => session.store.getState());
+    const dragCursor = new DragCursor(
+      canvas,
+      () => session.store.getState(),
+      () => (session.cursor.getState().cursor?.handle ?? null) !== null,
+    );
     const stopHold = () => {
       if (holdTimer !== null) clearTimeout(holdTimer);
       holdTimer = null;
@@ -168,8 +181,10 @@ export function CanvasHost() {
       return s.running === null || s.prompt?.accept.select === true;
     };
     // The primary button (mouse, pen, or one finger replayed as a button): selection gesture + engine.
+    const told = ({ x, y, pointer }: EnginePointer) =>
+      cursor.setState({ pointer: { x, y }, finger: pointer === "touch" ? { x, y } : null });
     const primaryMove = (p: EnginePointer) => {
-      cursor.setState({ pointer: { x: p.x, y: p.y } });
+      told(p);
       if (gesture.pressed && (p.buttons & 1) !== 0) {
         const step = gesture.move({ x: p.x, y: p.y, t: p.time });
         if (step.kind === "lassoStart") {
@@ -187,7 +202,7 @@ export function CanvasHost() {
     };
     /** `held`: the press already rested for the lasso hold time (a finger's press is replayed late). */
     const primaryDown = (p: EnginePointer, held: boolean) => {
-      cursor.setState({ pointer: { x: p.x, y: p.y } });
+      told(p);
       if (p.button === 0 && selecting(p)) {
         gesture.down({ x: p.x, y: p.y, t: p.time });
         stopHold();
@@ -249,6 +264,9 @@ export function CanvasHost() {
       send: (kind, at) => {
         const button = kind === "move" || kind === "leave" ? -1 : 0;
         const event = touchPointer(kind, at, button, kind === "down" || kind === "move" ? 1 : 0);
+        // Only what it pulls with the handle is told beside it.
+        const there = kind === "down" || kind === "move";
+        cursor.setState({ pointer: null, finger: there ? { x: at.x, y: at.y } : null });
         if (kind === "move") forwarder.move(event);
         else forwarder.button(event);
       },

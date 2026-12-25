@@ -106,6 +106,9 @@ pub enum ExtRequest {
     /// How fast and which way the hand moves the view, in every drawing.
     #[serde(rename = "view3d.movement")]
     View3dMovement(Movement3d),
+    /// What the handle on the selection is for, and numbers typed for it.
+    #[serde(rename = "view3d.handle")]
+    View3dHandle(crate::Handle3dParams),
     /// Return to an earlier view.
     #[serde(rename = "view3d.go")]
     View3dGo(Go3dParams),
@@ -153,6 +156,7 @@ pub const EXT_METHODS: &[(&str, &str)] = &[
     ("view3d.walk", "View3dStatus"),
     ("view3d.steer", "View3dStatus"),
     ("view3d.movement", "View3dStatus"),
+    ("view3d.handle", "View3dStatus"),
     ("view3d.go", "View3dStatus"),
     ("view3d.plan", "Plan3d"),
     ("view3d.tool", "View3dStatus"),
@@ -185,6 +189,7 @@ impl ExtRequest {
             ExtRequest::View3dWalk(_) => "view3d.walk",
             ExtRequest::View3dSteer(_) => "view3d.steer",
             ExtRequest::View3dMovement(_) => "view3d.movement",
+            ExtRequest::View3dHandle(_) => "view3d.handle",
             ExtRequest::View3dGo(_) => "view3d.go",
             ExtRequest::View3dPlan => "view3d.plan",
             ExtRequest::View3dTool(_) => "view3d.tool",

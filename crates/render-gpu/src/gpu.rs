@@ -223,6 +223,8 @@ pub struct Gpu {
     whole: Option<Attachments>,
     /// The plan and the 3D view, while the canvas is divided.
     halves: Option<[Half; 2]>,
+    /// The small picture of a camera over the 3D view.
+    peek: Option<Half>,
     compose: Compose,
     off: Pipelines,
     inside: Pipelines,
@@ -478,6 +480,7 @@ impl Gpu {
             deep,
             whole,
             halves: None,
+            peek: None,
             compose,
             off,
             inside,
@@ -573,6 +576,63 @@ impl Gpu {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&color) }],
         });
         Half { at, color, with: attachments(&self.device, self.config.format, size, self.samples), bind_group, drawn: false }
+    }
+
+    /// A small picture at a place of the 3D view: made for its size, device pixels; none: not wanted any more.
+    pub(crate) fn peek_at(&mut self, rect: Option<[u32; 4]>) {
+        let Some([x, y, w, h]) = rect.filter(|r| r[2] > 0 && r[3] > 0) else {
+            self.peek = None;
+            return;
+        };
+        let size = (w.min(self.max_side), h.min(self.max_side));
+        self.peek = Some(match self.peek.take().filter(|p| p.with.size == size) {
+            Some(p) => Half { at: (x, y), ..p },
+            None => self.half((x, y), size),
+        });
+    }
+
+    /// Where the small picture is drawn into.
+    pub(crate) fn peek_target(&self) -> Option<crate::view3d::Target<'_>> {
+        let p = self.peek.as_ref()?;
+        Some(crate::view3d::Target {
+            device: &self.device,
+            queue: &self.queue,
+            id: self.id,
+            format: self.config.format,
+            samples: self.samples,
+            deep: self.deep,
+            size: p.with.size,
+            view: &p.color,
+            msaa: p.with.msaa.as_ref(),
+            over: None,
+        })
+    }
+
+    /// Put the small picture on a picture of the 3D view.
+    pub(crate) fn put_peek(&self, part: Option<Part>, view: &wgpu::TextureView) {
+        let (Some(p), Some(on)) = (&self.peek, self.picture(part).map(|w| w.size)) else { return };
+        let ((x, y), (w, h)) = (p.at, p.with.size);
+        if x.saturating_add(w) > on.0 || y.saturating_add(h) > on.1 {
+            return;
+        }
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bidcad_peek") });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bidcad_peek"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.compose.pipeline);
+            pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+            pass.set_bind_group(0, &p.bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit(std::iter::once(encoder.finish()));
     }
 
     fn part(&self, part: Part) -> Option<&Half> {
