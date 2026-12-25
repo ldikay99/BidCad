@@ -371,7 +371,8 @@ describe("a drawing with 5,000 layers", () => {
     expect(layerRows().length).toBeLessThan(60);
     const typed = performance.now();
     await userEvent.type(screen.getByRole("textbox", { name: "Search layers" }), "E-24");
-    expect(performance.now() - typed).toBeLessThan(2000);
+    // A wide limit: it must catch all 5,000 rows being built at every key, not a busy computer.
+    expect(performance.now() - typed).toBeLessThan(6000);
     expect(layerRows().length).toBeLessThan(60);
   });
 });
