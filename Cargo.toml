@@ -78,8 +78,6 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-gzip", "limit", "request-id", "set-header", "timeout", "trace"] }
 # PostgreSQL. Encryption with rustls and ring, so no C library is linked for it.
 sqlx = { version = "0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
-# Not here yet: object_store (ADR-0009 §3.6). Its 0.14.3 always brings chrono, which is reported as unmaintained
-# (RUSTSEC-2026-0543, no other version), so `cargo deny` refuses it until somebody decides about that.
 utoipa = { version = "6.0.0", features = ["axum_extras", "time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.30.0", features = ["serde", "v4"] }

@@ -35,9 +35,9 @@ Every port binds `127.0.0.1` only. The block was verified free on the reference 
 
 ## Configuration
 
-`.env` is created from `.env.example` the first time `scripts/dev.sh` runs. It is gitignored and holds development defaults only (never reuse them outside localhost). Notable entries:
+`.env` is created from `.env.example` the first time `scripts/dev.sh` runs. It is gitignored and holds development values only (never reuse them outside localhost). Its database password is drawn at that moment and stands nowhere else; `docker compose` refuses to start without one. A database volume keeps the password it was made with: after deleting `.env`, put the old one back or run `scripts/dev.sh services reset --yes`, which empties the database. Notable entries:
 
-- `DATABASE_URL=postgres://bidcad:bidcad_dev_only@127.0.0.1:47332/bidcad`
+- `DATABASE_URL=postgres://bidcad:<drawn>@127.0.0.1:47332/bidcad`
 - `BIDCAD_STORAGE_DIR=$HOME/.local/share/bidcad/storage`: the filesystem blob store used by the server in development. It lives on the Linux filesystem; a literal `$HOME` is expanded by `scripts/dev.sh`.
 - `RUST_LOG=info`
 
@@ -59,7 +59,7 @@ bash scripts/dev.sh services reset --yes   # down -v (deletes the database volum
 
 The compose project is named `bidcad` (`docker/compose.yaml`). Every container, volume (`bidcad-pgdata`) and network (`bidcad-net`) carries the label `com.bidcad.project=bidcad`; the restart policy is `no`, so nothing comes back after a reboot. Image tags are pinned together with their digests.
 
-Connect with `psql "postgres://bidcad:bidcad_dev_only@127.0.0.1:47332/bidcad"`. Outgoing mail sent to `127.0.0.1:47325` shows up in the Mailpit UI at <http://127.0.0.1:47326>.
+Connect with `psql "$(sed -n 's/^DATABASE_URL=//p' .env)"`. Outgoing mail sent to `127.0.0.1:47325` shows up in the Mailpit UI at <http://127.0.0.1:47326>.
 
 ### Server and web
 

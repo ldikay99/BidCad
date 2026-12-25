@@ -20,7 +20,7 @@
 | GPU | `wgpu`, WebGPU first with a WebGL2 fallback, drawing into an `OffscreenCanvas` | 30.0.1 |
 | User interface | React with the React Compiler, TypeScript (native compiler, `strict`), Vite (Rolldown) as a client-side SPA served as static files | React 19.3.1, TypeScript 7.0.2, Vite 8.3.5, `@vitejs/plugin-react` 6.1.2 |
 | Server | Axum on Tokio with `tower-http` | 0.8.9 / 1.54.1 / 0.7.1 |
-| Database | PostgreSQL with `sqlx` (compile-time checked queries, migrations) | PostgreSQL 18 (18.6 is the current minor), `sqlx` 0.9 |
+| Database | PostgreSQL with `sqlx` (compile-time checked queries, migrations) | PostgreSQL 18 (18.7 is the current minor), `sqlx` 0.9 |
 | Contracts across languages | `ts-rs` for the worker protocol; OpenAPI 3.1 (`utoipa`) for REST | per plan §3.2 |
 
 Principles that follow from the table:
@@ -68,6 +68,6 @@ Principles that follow from the table:
 - Reference repository (read-only): workspace `Cargo.toml` (`egui`, `eframe`, `egui-wgpu` 0.36); the browser runner's `Trunk.toml`; `Cargo.lock` (`wgpu` 30.0.1, `wasm-bindgen` 0.2.129).
 - crates.io API, 2026-10-22: `wgpu` 30.0.1, `wasm-bindgen` 0.2.129, `axum` 0.8.9, `tokio` 1.54.1, `tower-http` 0.7.1, `wasm-pack` versions 0.14.0 (2026-01-20) and 0.15.0 (2026-05-15).
 - npm registry, 2026-10-22: `react` 19.3.1, `typescript` 7.0.2 (published 2026-07-08; package exports), `vite` 8.3.5, `@vitejs/plugin-react` 6.1.2, `openapi-typescript` 7.13.0 (peer `typescript ^5.x`), `typescript` 5.9.3.
-- PostgreSQL versions feed (`https://www.postgresql.org/versions.json`): 18.6 current; release notes of 18.0 (2025-09-25): `https://www.postgresql.org/docs/release/18.0/`.
+- PostgreSQL versions feed (`https://www.postgresql.org/versions.json`): 18.7 current; release notes of 18.0 (2025-09-25): `https://www.postgresql.org/docs/release/18.0/`.
 - `wasm-pack build` documentation: `https://github.com/wasm-bindgen/wasm-pack/blob/master/docs/src/commands/build.md`.
 - Local toolchain: `rustc --version`, `wasm-bindgen --version`, `wasm-opt --version` on the development machine.

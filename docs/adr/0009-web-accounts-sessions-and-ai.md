@@ -141,7 +141,7 @@ create unique index one_live_session on sessions (account_id) where ended_at is 
 
 One tab at a time makes the proof (Web Lock `place-proof`), one minute before the pass ends, and gives pass and `chain` to the others through a `BroadcastChannel`.
 
-**What the server does with a proof**, with the row of the session locked. The signature is checked first; without a right one nothing else is looked at, so a stolen cookie alone cannot end a session. It keeps the last 8 pairs of `chain` and number, as hashes:
+**What the server does with a proof**, with the row of the session locked (`for no key update`, §3.3). The signature is checked first; without a right one nothing else is looked at, so a stolen cookie alone cannot end a session. It keeps the last 8 pairs of `chain` and number, as hashes:
 
 | It gets | It does |
 |---|---|
@@ -177,7 +177,7 @@ Hardware-bound sessions (DBSC) are not in the first version. The column `session
 4. **Confirm** is one transaction:
 
 ```sql
-select 1 from accounts where id = $account for update;      -- the second confirm waits here
+select 1 from accounts where id = $account for no key update;   -- the second confirm waits here (§3.3)
 -- the live session must still be the one the person was shown, else: 409 with what is open now
 select bidcad.end_session($old, 'taken_over');              -- session, AI, pen and uploads in one step
 insert into sessions (...);
@@ -306,7 +306,7 @@ perform 1 from drawing_leases
   for share;                                        -- waits for an end that is under way, then looks again
 if not found then return null; end if;              -- too late: nothing is written
 update drawings set head_seq = head_seq + n, head_step = last_step, head_digest = last_after
-  where tenant_id = tenant() and id = d and head_seq = base
+  where tenant_id = tenant() and id = d and deleted_at is null and head_seq = base
     and head_digest = first_before and first_step in (head_step, head_step + 1) returning head_seq into head;
 if not found then return null; end if;              -- somebody else wrote in between, or it does not follow
 insert into drawing_ops ...;                        -- (journal, position) is unique: the same batch twice counts once
@@ -314,9 +314,10 @@ insert into drawing_ops ...;                        -- (journal, position) is un
 
 - **The server reads the head of a record and nothing else** (§3.1): this drawing, a known format, the next place in the row, the same step or the next one, and `before` equal to the last `after`. Command and label have a greatest length and are shown as text. Who did it comes from the session, and whether an AI did it from the calls the server passed on, never from the record.
 - **An upload is allowed at its start and judged at its end.** `begin_upload` checks the pen and gives a ticket for this one upload. The bytes alone change nothing. `finish_upload` looks again: is the pen still held, it becomes the next version; is it not, it becomes a **separate version** that nobody opens by accident (if the drawing was handed over meanwhile, one for the owner of the company alone); is the time of §2.3 over or the session ended for safety, it is refused and the bytes are deleted. So a slow upload cannot decide what the next person sees, and a take-over in the middle of a large snapshot loses nothing.
-- `take_pen` locks the rows of session, membership and seat before it gives the pen, so nobody gets one for a session or a seat that ended a moment before.
-- Whatever changes the right to write (seat, role, holder, membership no longer paid) closes the pen in the same transaction, with the times of §2.3. An open pen is therefore always a rightful one.
-- All transactions lock in one order: action key, company, account, session, membership, seat, pen, drawing.
+- `take_pen` locks the rows of payment, session, membership and seat before it gives the pen, and the drawing after it, so nobody gets one for a payment, a session, a seat or a drawing that was gone a moment before. (Payment and drawing were missing here until 2026-12-25.)
+- Whatever changes the right to write (seat, role, holder, membership no longer paid, the bin) closes the pen in the same transaction, with the times of §2.3. An open pen is therefore always a rightful one.
+- All transactions lock in one order: action key, company, payment (order, then subscription), account, session, AI connection, sign-in request, membership, invitation, seat, pen, upload, drawing. `end_session` therefore always comes before seat and membership, and `close_pens` before the drawing.
+- **Never `for update` on a row that foreign keys point to** (accounts, sessions, drawings and most others), always `for no key update`. An insert needs a key lock on the rows it names, so a login that held the account `for update` and waited for the pen stood against a save that held the pen and waited for the account.
 
 #### 3.4 Work that comes back late
 
@@ -462,7 +463,7 @@ Records, history, versions and their files have the policy `exists (select 1 fro
 | Role | May | Pool |
 |---|---|---|
 | `bidcad_owner` | Owns the tables, runs migrations. Never used by the running server. | none |
-| `bidcad_app` | Under row security: read content, make drawings, change their name, put them in the bin. Records, versions and files only through the functions below. No access to accounts, sessions, tokens. | 15 |
+| `bidcad_app` | Under row security: read content, make drawings, change their name. The bin, records, versions and files only through the functions below. No access to accounts, sessions, tokens. | 15 |
 | `bidcad_auth` | Accounts, sessions, AI connections, company tables, payments, adding to `audit_log`. **No content at all**; what a company does with drawings goes through the functions. | 5 |
 | `bidcad_rules` | Nobody can log in as it. It owns the functions and ignores row security inside them. | none |
 | `bidcad_backup` | Reads everything (`BYPASSRLS`), only for the copy before a change of the structure (§8.7). | none |
@@ -471,10 +472,12 @@ Records, history, versions and their files have the policy `exists (select 1 fro
 |---|---|---|
 | `may(action, relation)` | the policies | see above |
 | `take_pen`, `append`, `begin_upload`, `finish_upload` | `bidcad_app` | §3.3 |
+| `bin_drawing(drawing, away)` | `bidcad_app` | Bin and back; closes the pen first |
 | `end_session(session, reason)` | `bidcad_auth` | §2.3 |
+| `here()`, `owned()` | the policies | The workspace of this transaction, if the person who asks belongs to it, or owns it |
 | `leave(account)`, `hand_over(drawings, account)` | `bidcad_auth` | §6 |
 
-These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the review of §9.4 reads first. Row security holds for `bidcad_auth` too: in tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
+These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the review of §9.4 reads first. Row security holds for `bidcad_auth` too: in `tenants` and all tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction, and the workspace counts only if that account belongs to it. Money and the name of the company are for the owner. Without an account (a message of the payment provider, a job) the workspace counts as it is. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
 
 #### 4.2 Nothing to guess
 
@@ -504,8 +507,8 @@ These functions are short, stand in the migrations named `*_rules.sql` (one per 
     { "status": ["active", "payment_failed"], "who": "holder", "seat": true,  "may": ["look", "download", "edit", "use"] },
     { "status": ["active", "payment_failed"], "who": "owner",  "seat": true,  "may": ["look", "download", "edit", "use"] },
     { "status": ["active", "payment_failed"], "who": "owner",  "seat": false, "may": ["look"] },
-    { "status": ["read_only", "disputed"],    "who": "holder", "seat": true,  "may": ["look", "download"] },
-    { "status": ["read_only", "disputed"],    "who": "owner",  "seat": "any", "may": ["look", "download"] } ],
+    { "status": ["read_only", "disputed", "blocked"], "who": "holder", "seat": true,  "may": ["look", "download"] },
+    { "status": ["read_only", "disputed", "blocked"], "who": "owner",  "seat": "any", "may": ["look", "download"] } ],
   "operations": {
     "drawings.append":  { "drawing": "edit", "pen": true },
     "versions.content": { "drawing": "look" },
@@ -514,7 +517,7 @@ These functions are short, stand in the migrations named `*_rules.sql` (one per 
     "people.role":      { "role": ["owner"], "extra": ["password", "usual browser"], "once": true } } }
 ```
 
-These five lines are R-76, R-80 and R-81. **Who is in no line gets nothing.** `look` is to see it on the screen, `download` to get it as a DXF file, `edit` to change it, `use` everything else: exporting, printing, rendering, video, the AI. The one difference that may surprise: an owner without a seat only looks while the company pays, but may also download after it stopped, because then the drawings are theirs and there is no other way out (R-81).
+These five lines are R-76, R-80 and R-81. **Who is in no line gets nothing.** `look` is to see it on the screen, `download` to get it as a DXF file, `edit` to change it, `use` everything else: exporting, printing, rendering, video, the AI. The one difference that may surprise: an owner without a seat only looks while the company pays, but may also download after it stopped, because then the drawings are theirs and there is no other way out (R-81). `blocked` is an account or company we ended (`docs/legal/README.md`, N10): the same rights as `read_only`, and the database lets no payment and no program lift it.
 
 - Each operation also says which extra proof it needs: `key` (a signature over this very request, §2.1; the person notices nothing), `password` (typed again), `usual browser` (§1). **Stopping the renewal asks for nothing but being logged in** (changed 2026-12-25: some states demand that stopping is as easy as buying; `docs/legal/README.md`, N2); a mail tells the payer at once, and it can be taken back until the period ends. Password and usual browser are asked for buying more, roles, invitations, somebody leaving and passing drawings on. It lists the tables it touches and the fields each role sees.
 - With every object the server sends the operations this person may do on it (`can: [...]`). The interface shows exactly these and **contains no name of a role**.
@@ -732,7 +735,7 @@ A program of our own would really be better at one thing: a key that cannot be c
 | Name administrators, buy seats, pay, close the company | yes | yes | no | no | no |
 | Read the log | everything | everything | people and seats, without names of drawings | no | no |
 
-A company has **one owner** (a unique index), so "the last owner leaves" cannot happen. Roles, the owner's seat and invitations with a role are checked by a trigger in the database as well: only the owner changes them.
+A company has **one owner** (a unique index), so "the last owner leaves" cannot happen. Memberships, seats and invitations are checked by triggers in the database as well (`0007_guard_rules.sql`): only the owner changes roles, invites with a role, and touches their own row or seat or those of an administrator; an administrator may touch their own. The role of the owner never changes, and the owner leaves last. An ended membership never comes back; joining needs an open invitation to that very address, from somebody who may still give it, and uses it up; a first owner exists only in an empty workspace.
 
 - **Whoever was invited and has no seat** sees the frame of the page: the name of the company, their own account, and "You have no place yet. Ask {owner}." The server sends nothing else, neither names of drawings nor of people, nor the program (§4.2).
 - **Invite:** a notice by mail, or the same link sent any other way. 7 days, tied to that address, for members only unless the owner invites. Whoever has an account logs in and accepts; whoever has none signs up first. An invitation remembers who wrote it and **dies when that person leaves or loses the role**. So nobody can invite their own private address on the way out.
@@ -781,6 +784,7 @@ Two ways lead to `read_only`: 7 days after a charge that failed, and the end of 
 | `payment_failed` (7 days) | yes | yes, with a notice to who pays |
 | `read_only` | yes, what is theirs | no: no editing, no exporting, no rendering, no AI |
 | `disputed` | the same as `read_only`, at once | no |
+| `blocked` (we ended it) | the same as `read_only` | no; only by hand it begins again |
 
 - In a company "what is theirs" is: for the owner every drawing of the company, for the others their own, if they had a seat. Enforced in server, database and engine (§4.4).
 - When a subscription becomes `read_only` while someone is drawing, the pen closes by §2.3 with the last work saved. The session stays.
@@ -851,22 +855,24 @@ trait PaymentProvider {
 
 | Table | Columns that matter |
 |---|---|
-| `accounts` | id, mail (unique without case), mail_confirmed_at, password_hash, name, locale, vault_salt, **epoch** |
+| `accounts` | id, mail (unique without case), mail_confirmed_at, password_hash, name, locale, country, state, leak_by_mail_at, vault_salt, **epoch** |
 | `known_browsers` | hash, account_id, since, usual_from, epoch, failures, struck_at |
 | `new_browser_opens` | account_id, drawing_id (unique together), opened_at (§1) |
 | `mail_tokens` | hash, account_id, purpose, payload, epoch, expires_at, used_at |
-| `mail_outbox` | id, to, template, values, attempts, next_at, sent_at |
-| `guess_counters` | subject (account, network), window_start, failures |
+| `mail_outbox` | id, recipient, template, fields (empty once it is over), attempts, next_at, sent_at, given_up_at |
+| `guess_counters` | subject (HMAC of account or network), window_start, failures |
 | `login_tickets` | hash, account_id, stage, public_key, expected_session, epoch, expires_at, used_at |
 | `sessions` | id, account_id, cookie_hash, public_key, binding, chain_hash, recent_proofs (8), networks (3), browser, system, last_seen_at, last_active_at, job (number, kind, **began_at**, done, of), ai_page_at, ended_at, end_reason |
 | `action_keys` | actor, key (unique together), operation, fingerprint, answer, expires_at (§8.2) |
-| `tenants` | id, kind (`person`, `company`), name, storage_used (for our list, never a quota, §3.6) |
+| `tenants` (row security by its own id) | id, kind (`person`, `company`), name, storage_used (for our list, never a quota, §3.6) |
 | `storage_growth` | account_id, hour (unique together), bytes (§3.6: growth, turns, the last 10 %) |
 | `memberships` † | tenant_id, account_id, role, ended_at; unique while not ended; one `owner` per workspace |
 | `seats` † | id, tenant_id, account_id, order_id, last_given_to, last_given_at, ends_at |
 | `invites` † | hash, tenant_id, seat_id (may be empty), mail, role, **invited_by**, expires_at, accepted_at, void_at |
-| `subscriptions` † | tenant_id, status, price_id, seats, period_start, period_end, failed_at, provider, provider_id, asking_no |
-| `payment_orders` † | id, purpose (`first`, `seats`, `renewal`), seats, net_cents, currency, **period_start, period_end, payable_until**, state (`open`, `paid`, `applied`, `failed`, `cancelled`), provider_payment (unique); unique (tenant_id, period_start) where purpose in (`first`, `renewal`) and state in (`open`, `paid`, `applied`); one open purchase per workspace |
+| `subscriptions` † | tenant_id, status, price_id, seats, period_start, period_end, cancelled_at, failed_at, provider, provider_id, asking_no |
+| `payment_orders` † | id, purpose (`first`, `seats`, `renewal`), seats, net_cents, currency, **period_start, period_end, payable_until**, state (`open`, `paid`, `applied`, `failed`, `cancelled`, `disputed`, `given_back`; only forward, and a paid order is not rewritten), provider_payment (unique), bill address, tax_cents, total_cents, given_back_cents; no two periods of a workspace overlap where purpose in (`first`, `renewal`) and state in (`open`, `paid`, `applied`); one open purchase per workspace |
+| `accepted_texts` † | account_id, tenant_id, order_id, text, version, locale, accepted_at. Only added to |
+| `payment_reminders` † | tenant_id, period_end, kind (`renewal`, `new_price`), days_before (unique together), account_id, mail_id, sent_at |
 | `drawing_rights` | status, relation, seat, action: copy of §4.4 |
 | `oauth_clients` | id, name, redirect_uris, fetched_at |
 | `oauth_requests` | id, client_id, redirect_uri, challenge, resource, state, epoch, expires_at; set by *Allow*: account_id, session_id, code_hash, used_at |
@@ -876,11 +882,11 @@ trait PaymentProvider {
 | `drawing_leases` † | drawing_id (unique), account_id, session_id, tab, pen_hash, state, closes_at |
 | `drawing_ops` † | drawing_id, seq (unique together), step, format, before, after, command, label, author, ai (which connection, or empty), journal, position (unique together), body, made_at |
 | `drawing_history` † | drawing_id, from_seq, to_seq, from_step, to_step, blob_id (one block of records, §3.6) |
-| `drawing_versions` † | id, drawing_id, at_seq, at_step, kind (`start`, `mark`, `between`, `separate`, `before_ai`, `hand_over`), rank, format, blob_id, drawing_digest, checked_at, author |
+| `drawing_versions` † | id, drawing_id, at_seq, at_step, kind (`start`, `mark`, `between`, `separate`, `before_ai`, `hand_over`), rank, format, blob_id, drawing_digest, checked_at, author, session_id, ai, owner_only (§6, S4) |
 | `version_files` † | version_id, path, blob_id |
 | `uploads` † | id, drawing_id, session_id, at_seq, named (reference, sizes, digests), ticket_hash, finish_by, state |
 | `blobs` † | id, drawing_id, sha256 of the bytes as stored (counted by the server, unique within the drawing), size, unpacked_sha256 and unpacked_size (named by the browser), base_id (empty: whole), key |
-| `audit_log` † | kind (`people`, `drawings`, `account`), actor, person, drawing_id, action, outcome, count |
+| `audit_log` † | kind (`people`, `drawings`, `account`, `support`), actor, person, drawing_id, ai, action, outcome, count, reason |
 
 **Routes** under `/api/v1` (`w` = `/w/{workspace}`):
 
@@ -928,7 +934,7 @@ insert into action_keys (actor, key, operation, fingerprint) values (...) on con
 | Operation | Key | What a repeat would do without it |
 |---|---|---|
 | Buy, change seats, cancel | of the person's action; the **order** is the key towards the provider | Charge twice |
-| Renewal | workspace and period, unique in `payment_orders` | Move the period twice |
+| Renewal | workspace and period, which never overlap in `payment_orders` | Move the period twice |
 | Giving a payment back | number of the payment | Give it back twice |
 | Message of the provider | its event number, actor `provider` | Handle it twice |
 | Create or copy a drawing, sign up, company | of the action | Two of them |

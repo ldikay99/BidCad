@@ -19,4 +19,8 @@ pub mod once;
 pub mod permissions;
 pub mod places;
 pub mod problem;
+pub mod schema;
 pub mod tenant;
+#[cfg(feature = "testing")]
+pub mod testing;
+pub mod values;
