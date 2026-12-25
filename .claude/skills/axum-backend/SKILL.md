@@ -54,7 +54,7 @@ Routes are thin: extract `Access` → call a `server-core` service → map to a 
 
 ## 3. Config (environment only)
 
-- Every setting comes from env vars prefixed `BIDCAD_`: `DATABASE_URL_APP`, `DATABASE_URL_AUTH`, `LISTEN_ADDR`, `PUBLIC_URL` (for `Origin`, `Host` and links), `TRUSTED_PROXY` (the only address whose header with the visitor's address is believed), `STORAGE_URL`, `SECRET` (at least 32 bytes), `SMTP_URL`, `IDLE_HOURS` (12), `NEW_BROWSER_HOURS` (24), `PAYMENT_GRACE_DAYS` (7), `SEAT_DAYS` (30), `DISK_GB`, `OTLP_ENDPOINT`, `LOG`.
+- Every setting comes from env vars prefixed `BIDCAD_`: `DATABASE_URL_APP`, `DATABASE_URL_AUTH`, `LISTEN_ADDR`, `PUBLIC_URL` (for `Origin`, `Host` and links), `TRUSTED_PROXY` (the only address whose header with the visitor's address is believed), `STORAGE_URL`, `SECRET` (at least 32 bytes), `SMTP_URL`, `IDLE_HOURS` (12), `NEW_BROWSER_HOURS` (24), `PAYMENT_GRACE_DAYS` (7), `SEAT_DAYS` (30), `DISK_GB` (40), `NOTICE_GB` (from when on high use is told to us), `OTLP_ENDPOINT`, `LOG`.
 - No config files, no secrets in the repo; `.env.example` documents names with dummy values only. `Config::from_env()` returns `Result<Config, ConfigError>` listing **all** missing/invalid vars at once; secrets implement `Debug` as `"<redacted>"` (newtype `Secret<String>`).
 - Parse once in `main`, pass `Arc<Config>` inside `AppState`; never read `std::env` elsewhere (clippy `disallowed-methods` in `clippy.toml`).
 - **At start the server refuses to run** when a database role owns tables, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`, or when `permissions.json` and the table `drawing_rights` differ.
@@ -146,11 +146,13 @@ let row = sqlx::query_as!(DrawingRow, r#"select id, name, head_seq from bidcad.d
 
 ## 7. Files and history
 
-- Keys are `t/<tenant>/<random>`, never the hash and never a name or a person. Equal files are stored once **only inside one drawing**. The server computes the hash itself and never answers "I have that already".
-- Everything through `object_store`; the database knows keys, never paths. The files must be able to move off this disk by changing `BIDCAD_STORAGE_URL`.
+- Keys are `t/<tenant>/<random>`, never the hash and never a name or a person. Equal files are stored once **only inside one drawing**. The server hashes the bytes it stores itself and never answers "I have that already".
+- Everything through `object_store`; the database knows keys, never paths. Each file has a place (`here` or `outside`): from 60 % of the disk share on, old versions move outside by themselves.
 - Files are served only through the API: sanitized RFC 6266 file name, `nosniff`, `Range`/`If-None-Match`, `Cache-Control: private`.
 - Never trust the content type or length a client declares; check the first bytes and the caps. That is all the server ever looks at.
-- The compaction (records into daily pieces, versions into differences) checks each piece by unpacking and comparing **before** it deletes, one drawing at a time, at most 300 MB. "Every change can be brought back" is tested record by record (ADR-0009 §3.6).
+- **The browser packs versions** (zstd, as a difference to an older one). On upload the server checks without unpacking: size and SHA-256 of what arrived, the unpacked size in the head of the frame (at most 256 MB), the most that can come out added up from the heads of the blocks, exactly one frame, reference and rank. The values are in `crates/server-core/history.json` (ADR-0009 §3.6).
+- **Remove nothing** (rows packed into a block, steps older than the last 1,000) before what takes its place was unpacked once and compared, and copied outside the machine (`blobs.copied_at`). One such job at a time, at most 300 MB.
+- **No quota.** Never refuse a save, a new drawing or a file for lack of room; high use goes into the daily list for us.
 
 ## 8. Who is asking, and what they may do
 
@@ -184,7 +186,7 @@ let listener = tokio::net::TcpListener::bind(cfg.listen_addr).await?;
 axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
     .with_graceful_shutdown(shutdown_signal(state.shutting_down.clone()))
     .await?;
-state.jobs.drain(Duration::from_secs(30)).await;     // mail, compaction, questions to the payment provider
+state.jobs.drain(Duration::from_secs(30)).await;     // mail, jobs on files, questions to the payment provider
 state.db.close().await;
 telemetry::shutdown();                                 // flush OTLP
 
@@ -213,7 +215,7 @@ What waits and what is refused is decided in ADR-0009 §8.6; keep its order: job
 
 ## 14. Pitfalls
 
-- Adding a crate of the engine "only for a type", or a conversion, thumbnail or plot on the server: forbidden (R-90).
+- Adding a crate of the engine "only for a type", starting another program, or a conversion, thumbnail, render, export or plot on the server: forbidden (R-90), and `server_has_no_engine` fails.
 - Checking a right at the start of a slow request and writing at its end; writing content in any other way than through the functions of the database.
 - A role in an `if`, a permission that is not in the file, a route without a row in the isolation table, a changing operation without `once`.
 - Treating a message of the payment provider as truth instead of asking for the state; sending a request to the provider before the order is stored.
