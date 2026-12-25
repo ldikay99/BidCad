@@ -244,15 +244,15 @@ Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanw
 - [ ] P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work — `wasm-bridge-engineer` (opus)
 - [ ] P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command — `test-engineer` (opus)
 - [ ] P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account — `frontend-engineer` (sonnet)
-- [ ] P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session — `mcp-engineer` (opus), review `security-auditor` (opus)
+- [ ] P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session — `mcp-engineer` (opus), review `security-auditor` (opus) · in plain words (R-72); the permission screen says that what the AI reads goes to the company of that AI; a list of the AIs that were really tried
 - [ ] P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person — `mcp-engineer` (opus)
 - [ ] P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company — `backend-engineer` (opus)
-- [ ] P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country) — `backend-engineer` (opus)
+- [ ] P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country) — `backend-engineer` (opus) · prices of R-71; open: money back within 14 days, country of the bank
 - [ ] P15.12 Tests that try to reach what belongs to another, one for every route and every tool; the gate fails when one is missing — `test-engineer` (opus), review `security-auditor` (opus)
 - [ ] P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file — `performance-engineer` (opus)
-- [ ] P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise — `file-formats-engineer` (opus)
+- [ ] P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise — `file-formats-engineer` (opus) · research 2026-12-24: DWG may open in the browser itself, without a server (being tried); `.dwt` and SVG are read natively but refused by the web; libraries with allowed licences exist for DGN, IFC, RVT and SKP, to be reviewed; nothing open found for DWF
 - [ ] P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65) — `docs-writer` (haiku)
-- [ ] P15.16 Complete security review before opening to the public — `security-auditor` (opus)
+- [ ] P15.16 Complete security review before opening to the public — `security-auditor` (opus) · plus a review by an outside expert before selling (recommended to the owner)
 - [ ] P15.17 Later: one-time codes and authenticator apps (R-67) — `backend-engineer` (opus)
 
 ## Phase 14 — BidCad as a program to sell (executable and installer dropped by the owner 2026-12-24, R-62: BidCad is hosted; what still applies moves to phases 7, 12 and 13)

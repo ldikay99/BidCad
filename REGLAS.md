@@ -123,6 +123,8 @@
 - **R-68** · 2026-12-24 · **Being logged out never loses work**: everything is saved. (original: "todo queda guardado, nada se pierde, eso quiero que lo manejes muy bien")
 - **R-69** · 2026-12-24 · **A connection of an AI cannot be shared around the membership**: it works only with the session that is open, one per account, and stops when that session closes. It must be easy to connect and very secure.
 - **R-70** · 2026-12-24 · **The drawings of a company belong to the company.** When a person leaves, the place is taken back and given to another, and the drawings stay.
+- **R-71** · 2026-12-24 · **Prices, in US dollars whatever the country, per person: 249 a month, 690 a quarter, 2,490 a year.** The place of a company costs the same. No offer for first customers. BidCad is not sold as a cheap program: it takes the place of the ones for plans, 3D, render and video together.
+- **R-72** · 2026-12-24 · **Connecting an AI must be easy to understand for somebody who is not technical**: copy an address, paste it in the AI, log in, allow. No technical words on those screens.
 
 ## Derived operating rules (from the above, binding)
 

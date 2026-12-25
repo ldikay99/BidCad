@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:41 -05 — Prices approved by the owner (R-71) and a clear AI connection (R-72)
+- **What changed:** The owner approved 249 a month, 690 a quarter and 2,490 a year per person in US dollars, the same for places of a company, without offers for first customers. Connecting an AI must be understandable for anybody. Research on formats added to P15.14.
+- **Files:** REGLAS.md, TAREAS.md
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus), codebase-researcher (haiku)
+- **Cleanup:** none
+- **Notes:** Open: money back within 14 days; country of the bank that receives the money.
+
 ### 2026-12-24 20:31 -05 — Repository set to private
 - **What changed:** On the owner's word the GitHub repository is private again (R-32). Without a login it answers 404. No forks and no stars existed. Only the owner's account has access; anybody else needs an invitation.
 - **Files:** none
