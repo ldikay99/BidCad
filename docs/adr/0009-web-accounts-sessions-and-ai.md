@@ -340,7 +340,7 @@ What is kept was decided with the plan of resources. This section says how.
 - **Going back:** the history page lists the steps with time, person or AI, and command. The arrows go one step at a time, and further back from mark to mark. *Use this one* makes a new step on top and deletes nothing. When a drawing was opened again and Undo has nothing left, the same key opens the history at the step before.
 - `before_ai` stays because a busy AI passes 1,000 steps quickly, and that version is what we promise (§5.7).
 
-**The browser makes the mark** right after the 200th step and before the next one, so it is exactly that state. Packing and sending go on beside the drawing. An AI waits for this one moment. Nothing depends on the mark being in time: **single steps are removed only when the marks that take their place are there, checked, and copied outside the machine** (§8.7). If one is missing (crash, closed tab), the next browser that opens the drawing makes it from the version before and the records, in the worker of §3.7. If P15.23a finds that writing a huge drawing holds people up, all marks are made this second way.
+**The browser makes the mark** right after the 200th step and before the next one, so it is exactly that state. Packing and sending go on beside the drawing. An AI waits for this one moment. Nothing depends on the mark being in time: **single steps are removed only when the marks that take their place are there and checked** (and copied outside, once that copy exists, §8.7). If one is missing (crash, closed tab), the next browser that opens the drawing makes it from the version before and the records, in the worker of §3.7. If P15.23a finds that writing a huge drawing holds people up, all marks are made this second way.
 
 **A version is stored as a difference**, made by zstd with an older state as reference. So that the way back stays short, there are three ranks:
 
@@ -401,7 +401,7 @@ There is no limit on the ratio itself: a drawing with thousands of equal parts p
 
 **Saving never stops for lack of room, and nobody meets a quota.** New drawings and files are not refused because a seat, a company or the disk has too much.
 
-- All bytes go through `object_store`, never through a path, and the database knows for each file where it lies. **At 60 % of BidCad's share of the disk** we are alarmed, and the oldest versions move by themselves to a storage outside. The newest version of each drawing and what it leans on stay here. A version that was moved must exist twice outside (P15.19).
+- All bytes go through `object_store`, never through a path, and the database knows for each file where it lies. **At 60 % of BidCad's share of the disk** we are alarmed. Once a storage outside is configured, the oldest versions move there by themselves; the first version has none, so the alarm comes early enough to add one. The newest version of each drawing and what it leans on stay here. A version that was moved must exist twice outside (P15.19).
 - **High use tells us, not the customer.** A daily list names workspaces above `BIDCAD_NOTICE_GB` and those that grew unusually fast. We look and ask; nothing is blocked by itself. Only who pays can store anything, so a stranger cannot fill the disk. What we accept: a paying customer can cost us room until the next day's list.
 - If the disk filled up all the same, because the storage outside did not answer for long, that would be a failure of ours and not a rule. Records go on, because the database has its own room; versions wait, sealed, in the browsers; drawing goes on.
 
@@ -999,12 +999,14 @@ The machine is shared, so BidCad gets a fixed share that the system enforces, an
 - One process in the first version (§8.3). The guarantees are in the database and hold with more.
 - **One machine is one risk.** When it stops, open tabs draw on for up to 12 hours, but nobody can log in. The copy of §8.7 is a condition for the first customer.
 
-#### 8.7 The copy outside the machine
+#### 8.7 The copy outside the machine: designed, not built now (R-95)
+
+**The owner decided on 2026-12-24 that it is planned and not done for now.** So the first version runs without it, and nothing may wait for it: `blobs.copied_at` exists and stays empty, "copied outside" is a condition only while `BIDCAD_COPY` is configured, and no alarm speaks of it. **What that means:** if the disk of the machine dies, what was on it is lost, except what is still in the browsers. Before a change of the database structure a copy is kept on the same machine, against mistakes of our own. What follows is the design for later.
 
 **All the time, encrypted, and a dead disk costs about one minute at most.** Which tool, which place and how long copies are kept is P15.19. What this design needs from it:
 
 - **Database:** a full copy from time to time and its log all the time, at the latest once a minute. PostgreSQL has this built in.
-- **Files** never change once written, so each is copied when it is new (`blobs.copied_at`). **Nothing is removed before what takes its place is outside**: neither rows that were packed into a block nor steps that a mark replaces. If a restored database names a file of the last minute that is missing, the version before it and the records are there.
+- **Files** never change once written, so each is copied when it is new (`blobs.copied_at`). **With the copy switched on, nothing is removed before what takes its place is outside**: neither rows that were packed into a block nor steps that a mark replaces. If a restored database names a file of the last minute that is missing, the version before it and the records are there.
 - **Encrypted before it leaves.** The key that opens it is not on the machine. The machine may add copies but not delete or overwrite them, so whoever breaks in cannot destroy them.
 - **A restore is tested every month**, on another computer: database and files come back, and a browser opens a sample of drawings and compares their digests. The result goes into a log with its date. A test that failed or did not happen is an alarm.
 - **A copy that is stuck** alarms after 5 minutes, and it must not fill the disk: PostgreSQL keeps its log until it was fetched, and stops when there is no room. So the waiting log has a ceiling, and above it a new full copy starts.
@@ -1078,7 +1080,7 @@ The machine is shared, so BidCad gets a fixed share that the system enforces, an
 | Script in our page | A dependency, a name shown as HTML | Strict content security policy without inline scripts (only `wasm-unsafe-eval` for the engine), `frame-ancestors 'none'`, no third-party scripts | Header test, browser test that injects markup in every name |
 | Customer with a prepared file | A few KB that unpack into gigabytes | The most that can come out is added up from the heads of the blocks, one frame, 256 MB; the browser stops there too (§3.6) | `small_file_cannot_grow_huge` |
 | Customer who stores without end | Uploads all day | Four at a time, old versions move outside, our daily list. **Accepted:** it costs us room until we see it (§3.6) | `full_share_moves_and_keeps_saving` |
-| Dead disk, or somebody who breaks in and deletes | The one machine | The copy of §8.7, which the machine cannot delete | `restore_opens_every_sample` (monthly), `nothing_removed_before_copied` |
+| Dead disk, or somebody who breaks in and deletes | The one machine | **Open for now** (R-95). Later the copy of §8.7, which the machine cannot delete | Later: `restore_opens_every_sample` (monthly), `nothing_removed_before_copied` |
 | Another product on the same machine | A container that was taken over reaches our database or files | Own user, own instance of PostgreSQL that listens only for BidCad, files readable by BidCad alone, secrets outside the repository | Checked in P15.19, part of §9.4 |
 | Reader of logs and backups | Tokens, mails | Only hashes stored, tokens behind `#`, no content in logs, encrypted backups | `logs_hold_no_secret` over the whole test run |
 
@@ -1090,7 +1092,7 @@ A single mistake must not be enough. For drawings: `Access` in the server, then 
 
 1. Every finding of §9.5 is closed, and its test was seen to **fail** when its defence is taken out.
 2. The wall inside a company holds in SQL alone, without the server.
-3. The copy outside the machine runs all the time (§8.7), its key lies elsewhere, and a restore was really tried (P15.19).
+3. *Taken off this list by the owner for now (R-95):* the copy outside the machine (§8.7, P15.19b).
 4. It is written down who at BidCad may open a customer's drawing, when, and that each time is in a log the customer can see (P15.20).
 5. There are alarms, a plan for a leak, one command that ends all sessions at once, and terms, export and deletion of an account (P15.19, P15.20).
 6. Somebody from outside reviewed the following, and tried the fixes again **themselves** (P15.16):
@@ -1146,7 +1148,7 @@ Pieces in one step do not touch the same files. Each is reviewed before the next
 | 1 | **C. Data file of tools and commands** (P15.9a) | `crates/mcp/web-tools.json`, `crates/mcp/src/web.rs` | Every command classified for the AI and for `look`; the test fails for a new one |
 | 1 | **Measuring the history** (P15.23a, under way) | nothing here | `history.json` (§3.6) has all its values, from real steps on small and huge drawings |
 | 2 | **D. Accounts and mail** (P15.3) | `server-core/{accounts,mail}`, `routes/auth*.rs` | Findings 10, 11, 16 (login); mail by our own SMTP |
-| 2 | **E. Drawings, pen, records, uploads, history on the server** (P15.5b) | `server-core/{drawings,blobs,history}`, their functions, `routes/drawings*.rs` | Findings 2, 8, 9; each of the last 1,000 steps and every mark comes back, compared by digest; prepared files are refused; nothing is removed before its successor is checked and copied; no wall for room; files only through `object_store` |
+| 2 | **E. Drawings, pen, records, uploads, history on the server** (P15.5b) | `server-core/{drawings,blobs,history}`, their functions, `routes/drawings*.rs` | Findings 2, 8, 9; each of the last 1,000 steps and every mark comes back, compared by digest; prepared files are refused; nothing is removed before its successor is checked; no wall for room; files only through `object_store` |
 | 2 | **F. Journal per account and drawing, sealed; uploader** (P15.5c) | `packages/engine-client/src/journal*.ts`, `packages/api-client`, `workbench/src/engine/recovery.ts` | Findings 3, 17; full storage is reported; versions packed and small pictures made in the browser, away from the drawing |
 | 3 | **G. One place** (P15.4) | `server-core/places`, `routes/place.rs`, `apps/server/ws.rs`, `api-client/src/place.ts` | Findings 1, 2, 12; two confirms at once; 12 hours; three browsers |
 | 3 | **H. Pages**, also for company, history and membership (P15.7) | `workbench/src/account/**`, `apps/web` routing, the three folders of the program | The texts of §2.2, §5.1 and §6 word for word; no name of a role in the interface; whole path by keyboard, English and Spanish, small screens; "Saved" only after the answer of the server |
@@ -1244,7 +1246,7 @@ The skill `axum-backend` was corrected together with this record.
 - The hard promises (one place, no late write, both walls, one connection, nothing twice) are rules of the database. A check forgotten in a route does not break them.
 - The server stays small: it stores, orders and relays. It has no engine, so nothing heavy can move there by accident.
 - One mechanism for every end of a session, for every action that must not happen twice, one file for all rights and one for everything an AI may do.
-- No running costs except the machine that exists, a place outside it for copies and old versions, and the provider's share of each payment.
+- No running costs except the machine that exists and the provider's share of each payment. A place outside for copies and old versions comes later (R-95).
 
 **The price**
 

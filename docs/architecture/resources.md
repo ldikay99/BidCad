@@ -29,14 +29,14 @@ Approved by the owner on 2026-12-24. Measured starting point: [server-baseline.m
 
 - To start: 3 GB of memory, 1.5 cores, 40 GB of disk, its own database. Values in configuration, corrected by the simulation.
 - **Saving never stops for lack of space.** The alarm sounds at 60 %.
-- **A continuous copy outside that machine,** encrypted, so that about a minute of work is the most that a dead disk can cost. A restore is tested every month.
+- **A continuous copy outside that machine is planned, not done now** (R-95, design in ADR-0009 §8.7). Until then a dead disk costs what was on it.
 - No rate limit on MCP (R-87): messages pass through and are not kept.
 
 ## Growing: the measure decides, not a date
 
 | Sign | What is done | Who decides |
 |---|---|---|
-| Disk at 60 % of the share | Old versions move to object storage outside | the system, with a notice |
+| Disk at 60 % of the share | Old versions move to object storage outside, which is added then | the owner, with the figures |
 | Memory or processor at 70 % for long, or slow answers | A server of its own: a move, and it costs money | the owner, with the figures |
 | A second server | Something shared between both, such as Redis | with that step |
 
@@ -46,4 +46,4 @@ Approved by the owner on 2026-12-24. Measured starting point: [server-baseline.m
 2. Measure small and huge drawings with real steps (P15.23a).
 3. Saving by steps, compression, indexes (P15.5a, P15.2, P15.5b, P15.5c).
 4. Simulate 100, 500 and 1,000 people against the real server program on a development computer (P15.23b). That gives the use per person. The limit of the real machine needs a short test there, with the owner's permission.
-5. Shares, alarms and copies (P15.19), and the simulation again before opening.
+5. Shares and alarms (P15.19), and the simulation again before opening.

@@ -147,6 +147,7 @@
 - **R-92** · 2026-12-24 · **Everything is written down in the project, not in the memory of an AI**: rules, decisions, plans and what is left. Whoever opens another session must find it all here.
 - **R-93** · 2026-12-24 (said 2026-12-22) · Work for the owner to look at is left as local files in their downloads folder, never as pages on another service; progress messages carry the real clock time.
 - **R-94** · 2026-12-24 · **What the person chose is what they get**: BidCad never lowers a format, size, quality or frame rate by itself because the computer is weak. If they chose a format, they wait for that format. (original: "si eligió un formato, espera ese formato")
+- **R-95** · 2026-12-24 · **No backup copy outside our server for now: planned, not done**, so that no time goes into it. (original: "no haremos copia de seguridad por fuera, no ahora, planeado pero no hecho")
 
 ## Derived operating rules (from the above, binding)
 
