@@ -1,6 +1,6 @@
 import type { JsonValue, Tour3dParams } from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import type { EngineSession } from "../../../engine/index.ts";
+import { type EngineSession, wasStopped } from "../../../engine/index.ts";
 import { errorText } from "../../dialogs/common/errors.ts";
 import { asArray, asObject, num, str } from "../../dialogs/common/json.ts";
 import { aheadOf, goAhead } from "../ahead.ts";
@@ -465,7 +465,8 @@ export class TimelineControl {
       }
       return true;
     } catch (e) {
-      this.store.setState({ error: errorText(e) });
+      // Who stopped it knows.
+      if (!wasStopped(e)) this.store.setState({ error: errorText(e) });
       return false;
     } finally {
       this.store.setState({ busy: false });

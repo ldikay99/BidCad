@@ -301,6 +301,9 @@ export class EngineClient {
   readonly #gpus = new Set<Listener<GpuStatus>>();
   readonly #cameras = new Set<Listener<Camera3dInfo>>();
   readonly #loadings = new Set<Listener<Loading | null>>();
+  #loading: Loading | null = null;
+  /** Holds the number of the work that is to end. */
+  #stopFlag: Int32Array<SharedArrayBuffer> | null = null;
 
   // Exports (see `export.ts`).
   #exporter: DrawingExporter | null = null;
@@ -396,6 +399,20 @@ export class EngineClient {
   /** The worker starts something that may take long, gets on with it, or is done (`null`). */
   onLoading(l: Listener<Loading | null>): () => void {
     return on(this.#loadings, l);
+  }
+
+  /**
+   * Stops what the engine is doing, when it can be stopped (`stop` of what {@link onLoading} tells): the drawing
+   * is as it was before, and its request is refused with the code `cancelled`. Tells whether it could.
+   *
+   * The worker reads no messages while it works, so it looks into memory that both share. Where a page has none
+   * (it is not cross-origin isolated), nothing can be stopped.
+   */
+  stop(): boolean {
+    const number = this.#loading?.stop;
+    if (number === undefined || this.#stopFlag === null) return false;
+    Atomics.store(this.#stopFlag, 0, number);
+    return true;
   }
 
   /** Send a request; resolves with its result or rejects with `EngineError`/`EngineCrashed`. */
@@ -788,8 +805,11 @@ export class EngineClient {
       };
       worker.onmessageerror = () =>
         this.#crash(worker, "messageerror", "A message from the engine could not be read.");
-      const init: { type: "init"; wasmUrl?: string } = { type: "init" };
+      const init: { type: "init"; wasmUrl?: string; stop?: SharedArrayBuffer } = { type: "init" };
       if (this.#options.wasmUrl !== undefined) init.wasmUrl = String(this.#options.wasmUrl);
+      const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
+      this.#stopFlag = shared ? new Int32Array(new SharedArrayBuffer(4)) : null;
+      if (this.#stopFlag !== null) init.stop = this.#stopFlag.buffer;
       worker.postMessage(init);
     });
   }
@@ -836,6 +856,7 @@ export class EngineClient {
         emit(this.#cameras, camera3d(data));
         break;
       case "loading":
+        this.#loading = data.loading;
         emit(this.#loadings, data.loading);
         break;
       case "gpu": {
@@ -1006,6 +1027,7 @@ export class EngineClient {
     if (replaying !== null) this.#replayCrashes.set(replaying, (this.#replayCrashes.get(replaying) ?? 0) + 1);
     this.#kill(new EngineCrashed(reason, message));
     // What it was doing died with it.
+    this.#loading = null;
     emit(this.#loadings, null);
     const now = Date.now();
     this.#crashes = this.#crashes.filter((t) => now - t < RESPAWN_WINDOW_MS);
@@ -1166,6 +1188,7 @@ export type EngineApi = Pick<
   | "onGpu"
   | "onCamera3d"
   | "onLoading"
+  | "stop"
   | "call"
   | "ext"
   | "attachCanvas"

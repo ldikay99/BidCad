@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bidcad_engine::cmd::{Sheet, Video, VideoMaker, VideoQuality, VideoStage, VideoState, set_video3d};
 use bidcad_mcp::render::{self, RenderWatch};
@@ -336,6 +336,31 @@ fn a_render_stops_when_cancelled_or_out_of_time() {
     let late = RenderWatch { deadline: Some(Arc::new(std::sync::RwLock::new(Some(std::time::Instant::now())))), ..Default::default() };
     let e = render::watched(late, || b.call("engine.execute", ask)).unwrap_err();
     assert!(e.contains("stopped after"), "{e}");
+}
+
+#[test]
+fn a_long_command_that_is_cancelled_says_so_and_changes_nothing() {
+    let mut b = Headless::default();
+    b.call("engine.execute", json!({"command": "new", "params": {"metric": true}})).unwrap();
+    b.call("engine.execute", json!({"command": "model3d.apply", "params": {"document": house()}})).unwrap();
+    let ask = json!({"command": "model3d.tour.build", "params": {}});
+    let tours = |b: &mut Headless| b.call("engine.execute", json!({"command": "model3d.tour.list"})).unwrap()["count"].clone();
+    let (cancel, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (stop, some) = (cancel.clone(), seen.clone());
+    // Somebody follows it and stops it after a while.
+    let progress = move |share: f32| {
+        some.store(share < 0.5, Ordering::Relaxed);
+        stop.store(share >= 0.5, Ordering::Relaxed);
+    };
+    let watch = RenderWatch { cancel: Some(cancel), progress: Some(Arc::new(progress)), ..Default::default() };
+    let e = render::watched(watch, || b.call("engine.execute", ask.clone())).unwrap_err();
+    assert_eq!(e, "Film of the Model Being Built was cancelled. Nothing changed.");
+    assert!(!seen.load(Ordering::Relaxed));
+    let late = RenderWatch { deadline: Some(Arc::new(std::sync::RwLock::new(Some(std::time::Instant::now())))), ..Default::default() };
+    assert_eq!(render::watched(late, || b.call("engine.execute", ask.clone())).unwrap_err(), e, "whoever asked is gone");
+    assert_eq!(tours(&mut b), json!(0));
+    b.call("engine.execute", ask).unwrap();
+    assert_eq!(tours(&mut b), json!(1));
 }
 
 #[test]

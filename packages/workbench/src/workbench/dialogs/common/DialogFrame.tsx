@@ -1,5 +1,6 @@
 import { Button, Dialog, DialogFooter, type DialogSize } from "@bidcad/ui-kit";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { wasStopped } from "../../../engine/index.ts";
 import { useI18n } from "../../../i18n/index.ts";
 import { LoadingLine } from "../../canvas/LoadingOverlay.tsx";
 import { errorText } from "./errors.ts";
@@ -68,7 +69,7 @@ export function DialogFrame({
       setError(null);
       if (closeAfter) onClose();
     } catch (e) {
-      setError(errorText(e));
+      setError(wasStopped(e) ? null : errorText(e));
     } finally {
       setBusy(false);
     }

@@ -39,7 +39,7 @@ pub mod vfs;
 use std::sync::Arc;
 
 use bidcad_doc::{Common, Drawing, Entity, EntityKind, Handle, Space};
-use bidcad_geom::{Bounds2, Vec2};
+use bidcad_geom::{Bounds2, Vec2, work};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -81,6 +81,9 @@ pub enum EngineError {
     /// Any of the others with a stable `reason` that hosts map to their own words.
     #[error("{error}")]
     Reasoned { reason: &'static str, error: Box<EngineError> },
+    /// Command `.0` was stopped while it worked ([`CommandSpec::long`]), or a script while one of its commands did.
+    #[error("{}", cancelled_message(.0))]
+    Cancelled(String),
     #[error("{0}")]
     Other(String),
     /// A command panicked; the guard kept the drawing as it was (a bug: please report it).
@@ -129,9 +132,20 @@ impl EngineError {
     }
 }
 
+/// The name of a command as people know it.
+fn label_of(id: &str) -> &str {
+    find_command(id).map_or(id, |c| c.label.trim_end_matches("...").trim_end_matches('…').trim())
+}
+
+/// Only a script keeps what it did before.
+fn cancelled_message(id: &str) -> String {
+    let rest = if find_command(id).is_some_and(|c| c.long) { "Nothing changed." } else { "What was done before stays." };
+    format!("{} was cancelled. {rest}", label_of(id).trim_start_matches("Run "))
+}
+
 /// What a refused command tells the person: the command by its name, and why.
 fn disabled_message(id: &str, why: &str) -> String {
-    let name = find_command(id).map_or(id, |c| c.label.trim_end_matches("...").trim_end_matches('…').trim());
+    let name = label_of(id);
     if why == cmd::NO_DRAWING {
         format!("{name} needs a drawing: start a new drawing or open one first.")
     } else {
@@ -1128,6 +1142,11 @@ impl Session {
         r
     }
 
+    /// Runs a part of a command, which can be stopped when the command is `long`.
+    fn working<R>(&mut self, long: bool, f: impl FnOnce(&mut Session) -> R) -> R {
+        work::within(long, || f(self))
+    }
+
     fn execute_unrecorded(&mut self, id: &str, params: &Value) -> Result<Value> {
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         (spec.enabled)(self).map_err(|m| EngineError::Disabled(spec.id.into(), m))?;
@@ -1137,7 +1156,7 @@ impl Session {
         let before = self.state().ok().map(|s| (s.doc.clone(), s.selection.clone(), s.uid));
         let editing = self.state().is_ok_and(|s| s.block_edit.is_some());
         let run = spec.run;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(self, params)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.working(spec.long, |s| run(s, params))));
         let result = match result {
             Ok(r) => r,
             Err(p) => {
@@ -1155,6 +1174,8 @@ impl Session {
         };
         let violation = before.as_ref().and_then(|b| cmd::blocks::refedit::after_command(self, &b.0, spec.id));
         let result = match (violation, result) {
+            // Whatever it made of what it had when it was stopped.
+            (_, _) if spec.long && work::stopped() => Err(EngineError::Cancelled(spec.id.into())),
             (Some(m), Ok(_)) => Err(EngineError::Other(m)),
             (_, r) => r,
         };
@@ -1165,7 +1186,7 @@ impl Session {
             && let Some((doc, sel, uid)) = &before
             && let Some(st) = self.docs.iter_mut().find(|d| d.uid == *uid)
             && st.block_edit.is_some() == editing
-            && !Arc::ptr_eq(doc, &st.doc)
+            && (!Arc::ptr_eq(doc, &st.doc) || matches!(result, Err(EngineError::Cancelled(_))))
         {
             st.doc = doc.clone();
             st.selection = sel.clone();
@@ -1519,6 +1540,7 @@ impl Session {
     fn feed(&mut self, input: Option<Input>) -> Result<()> {
         let base = if matches!(input, Some(Input::Point(_))) { self.current_prompt().and_then(|p| p.base) } else { None };
         let Some(mut run) = self.running.take() else { return Ok(()) };
+        let long = find_command(&run.id).is_some_and(|c| c.long);
         // What an answer that is refused must leave as it was (a cheap pointer copy).
         let before_input = self.state().ok().map(|st| (st.uid, st.doc.clone(), st.selection.clone(), st.block_edit.is_some()));
         let step = match input {
@@ -1534,7 +1556,7 @@ impl Session {
                 }
                 run.record.push(&i);
                 self.rec_depth = self.rec_depth.saturating_add(1);
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.machine.input(self, i)));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.working(long, |s| run.machine.input(s, i))));
                 self.rec_depth = self.rec_depth.saturating_sub(1);
                 match r {
                     Ok(r) => r,
@@ -1545,11 +1567,21 @@ impl Session {
             None => {
                 self.point_mods.clear();
                 self.rec_depth = self.rec_depth.saturating_add(1);
-                let r = run.machine.begin(self);
+                let r = self.working(long, |s| run.machine.begin(s));
                 self.rec_depth = self.rec_depth.saturating_sub(1);
                 r
             }
         };
+        // Stopped on the way: what it did goes back, and it ends as with Esc at a prompt.
+        let stopped = long && work::stopped();
+        if stopped
+            && let Some((uid, doc, sel, _)) = &before_input
+            && let Some(st) = self.docs.iter_mut().find(|d| d.uid == *uid)
+        {
+            st.doc = doc.clone();
+            st.selection = sel.clone();
+        }
+        let step = if stopped { Ok(Step::Cancel) } else { step };
         // Redraw what the command has added so far (LINE adds a segment per point), not only when it ends.
         if let Ok(st) = self.state_mut()
             && !Arc::ptr_eq(&run.before, &st.doc)
@@ -2049,6 +2081,10 @@ impl Session {
                 continue;
             }
             self.input_line(line, true)?;
+            // Who stops a command of it does not want the rest.
+            if work::stopped() {
+                return Err(EngineError::Cancelled("script".into()));
+            }
         }
         Ok(())
     }

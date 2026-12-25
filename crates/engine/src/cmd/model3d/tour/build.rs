@@ -2,13 +2,14 @@
 //! goes on through or around it.
 
 use bidcad_doc::{TourStop3d, Track3d, TrackKey3d};
+use bidcad_geom::work;
 use bidcad_scene::tour::{self as motion, Assembly, Motion, Orbit, Overture};
 use serde_json::{Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{in_model_space, per_metre};
 use super::{Model, NAME, Tour, flight, in_units, keep_planned, keys, num, opens, range, report_on, round, which};
-use crate::cmd::{CommandSpec, bad, refused};
+use crate::cmd::{CommandSpec, bad, go_on, refused};
 use crate::{Result, Session};
 
 const CMD: &str = "model3d.tour.build";
@@ -133,7 +134,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let way = flight::asked(CMD, s, &super::super::with(p, "seconds", Value::Null), &rooms)?;
     let open = opens(CMD, p)?;
     let given = keys::read_tracks(CMD, s, p, &[])?;
-    let mut model = Model::new(s, None)?;
+    let mut model = work::part(0.0, 0.3, || Model::new(CMD, s, None))?;
     let nothing = || refused(CMD, "There is nothing to build: make 3D objects first.");
     let around = motion::building(&model.scene).ok_or_else(nothing)?;
     let storeys = Assembly::new(&model.scene).storeys();
@@ -143,7 +144,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if after == After::Flight {
         let built = built_in(seconds, storeys, after);
         let o = motion::Flight { seconds: seconds - built + UNDER_WAY, ..way.clone() };
-        match flight::fly(CMD, s, &mut model, &rooms, &o, (open, true)) {
+        let found = work::part(0.3, 1.0, || flight::fly(CMD, s, &mut model, &rooms, &o, (open, true)));
+        go_on(CMD)?;
+        match found {
             Ok(f) => flown = Some(f),
             // Nobody asked for a flight: around it then.
             Err(_) if asked.is_none() => after = After::Orbit,
@@ -242,6 +245,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Film of the Model Being Built", run)
             .menu(&["3D", "Camera Tours", "Film of the Model Being Built"])
             .params("{seconds? (30, whole film), after?: flight|orbit|none (left out: a flight through it when it has rooms and a way in, else around it), from?, through?, to?, style?, height?, lens?, lean?, doors? (of the flight, as model3d.tour.flight), name?, tour? (plan this one again: what is not given stays as it was asked for before), tracks? (as model3d.tour.new, instead of its own of the same channel)}. The plan is drawn with light, walls rise, furniture comes down, plants grow, the roof closes, storey after storey, and the camera goes on without a cut. The flight that BidCad chooses shows a room upstairs and ends with the whole building in the picture, and is cut to them where one take cannot; with from, through or to it is one take that goes as told. It is a tour with the tracks `plan` and `build` (0 to 1) and tracks for the sun and the exposure, that can all be changed as any other \u{2192} the answer of model3d.tour.new and after, built: [from, to] (seconds), storeys, shots (1: one take), and for a flight rooms, indoors, fast, doorsOpened")
-            .interactive(|_| guide::run(&ASKS)),
+            .interactive(|_| guide::run(&ASKS))
+            .long(),
     ]
 }

@@ -21,6 +21,7 @@ export {
   type DynamicInputControls,
   type EngineFactory,
   EngineSession,
+  wasStopped,
 } from "./session.ts";
 export {
   activeDocument,

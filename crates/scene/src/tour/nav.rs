@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Vec2, Vec3, work};
 
 use super::solid::{Solids, triangles};
 use crate::Scene;
@@ -419,7 +419,11 @@ impl Nav {
     /// `None` when there is nothing to stand on.
     pub fn new(scene: &Scene, solids: &Solids) -> Option<Nav> {
         let mut s = Survey::new(scene, solids, None, Box::new(|n, m| triangles(n, m, &solids.doors).0))?;
-        while !s.step(scene) {}
+        while !s.step(scene) {
+            if work::stop(0.0) {
+                return None;
+            }
+        }
         s.finish()
     }
 

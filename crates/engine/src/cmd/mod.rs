@@ -59,7 +59,7 @@ pub mod machines;
 pub mod options;
 
 use bidcad_doc::Handle;
-use bidcad_geom::Vec2;
+use bidcad_geom::{Vec2, work};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -83,6 +83,8 @@ pub struct CommandSpec {
     pub interactive: Option<Factory>,
     /// Can run inside another command with a leading apostrophe.
     pub transparent: bool,
+    /// It may take so long that people want to stop it on the way ([`CommandSpec::long`]).
+    pub long: bool,
 }
 
 impl CommandSpec {
@@ -99,6 +101,7 @@ impl CommandSpec {
             undoable: true,
             interactive: None,
             transparent: false,
+            long: false,
         }
     }
     pub const fn menu(mut self, m: &'static [&'static str]) -> Self {
@@ -127,6 +130,12 @@ impl CommandSpec {
     }
     pub const fn interactive(mut self, f: Factory) -> Self {
         self.interactive = Some(f);
+        self
+    }
+    /// Its work says how far it is ([`work`]) and can be stopped: the command then ends with
+    /// [`EngineError::Cancelled`] and the drawing is as it was. For commands in undo, whose changes can be put back.
+    pub const fn long(mut self) -> Self {
+        self.long = true;
         self
     }
     pub const fn transparent(mut self) -> Self {
@@ -244,6 +253,12 @@ pub fn resolve_alias(name: &str) -> String {
 }
 
 // ---------- param helpers ----------
+
+/// Ends a command that was stopped on the way. A long one asks it after each part of its work, which is not whole then;
+/// one that forgets it only ends later.
+pub(crate) fn go_on(cmd: &str) -> Result<()> {
+    if work::waited_for() && work::stopped() { Err(EngineError::Cancelled(cmd.into())) } else { Ok(()) }
+}
 
 pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }

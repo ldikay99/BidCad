@@ -239,7 +239,12 @@ describe("the 3D view's own methods", () => {
           await wait(50);
         return red();
       };
-      const show = async () => s.c.showPicture(await picture(), s.camera()?.turn ?? -1);
+      const show = async () => {
+        const p = await picture();
+        // A picture of a view that still turns is refused.
+        await until("a view at rest", () => s.camera()?.moving === false);
+        await s.c.showPicture(p, s.camera()?.turn ?? -1);
+      };
       expect(await red()).toBe(false);
       await show();
       expect(await settles(true)).toBe(true);

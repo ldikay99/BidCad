@@ -711,7 +711,7 @@ fn run_change(s: &mut Session, p: &Value) -> Result<Value> {
     let mut o = keys_json(s, &t, per);
     o.insert("selected".into(), json!(touched));
     if look && let Some(m) = t.motion(1.0 / per) {
-        let model = super::Model::new(s, reach_of(&m))?;
+        let model = super::Model::new(cmd, s, reach_of(&m))?;
         let list = findings(&t, &m, &model.solids, per);
         o.insert("ok".into(), json!(list.is_empty()));
         o.insert("findings".into(), json!(list));

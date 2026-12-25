@@ -129,7 +129,7 @@ impl Server {
         Ok(())
     }
 
-    /// [`Server::serve`] that keeps reading while a tool runs, so that a long render stops when the
+    /// [`Server::serve`] that keeps reading while a tool runs, so that a render or a long command stops when the
     /// client cancels the request (`notifications/cancelled`), and soon after it closes the input.
     pub fn serve_watched(&mut self, input: impl BufRead + Send + 'static, mut output: impl Write) -> std::io::Result<()> {
         let watch = Arc::new(Watched::default());

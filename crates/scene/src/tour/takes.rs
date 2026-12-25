@@ -2,6 +2,7 @@
 //! building, and into an upper storey that the camera cannot reach by the stairs in the time there is.
 
 use bidcad_doc::TourStop3d;
+use bidcad_geom::work;
 
 use super::flight::{Flight, Flown, Pilot, Place, Style, flown};
 use super::shots::{Director, Shot, ShotKind, cut_together};
@@ -32,13 +33,13 @@ const TRIED: usize = 3;
 /// says where it goes gets that in one take.
 pub fn flight_in_takes(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Flight) -> Result<Flown, String> {
     let mut pilot = Pilot::new(scene, solids, rooms, o);
-    let one = flown(&mut pilot, o, f64::INFINITY)?;
+    let one = work::part(0.0, 0.4, || flown(&mut pilot, o, f64::INFINITY))?;
     let told = o.from.is_some() || !o.through.is_empty() || o.to.is_some();
     if told || o.style != Style::Drone || !o.seconds.is_finite() {
         return Ok(one);
     }
     let director = Director::on(pilot.ground.clone(), scene, rooms);
-    Ok(cut(&mut pilot, &director, rooms, o, &one).unwrap_or(one))
+    Ok(work::part(0.4, 1.0, || cut(&mut pilot, &director, rooms, o, &one)).unwrap_or(one))
 }
 
 /// `None`: nothing better than `one`.
@@ -51,7 +52,10 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
     if left < LEAST {
         return None;
     }
-    let of_all = |seconds: f64| director.best(&[ShotKind::PullOut, ShotKind::Rise, ShotKind::HalfOrbit, ShotKind::Slide], None, seconds, 0.0);
+    let of_all = |seconds: f64| {
+        let kinds = [ShotKind::PullOut, ShotKind::Rise, ShotKind::HalfOrbit, ShotKind::Slide];
+        work::part(0.0, 0.5, || director.best(&kinds, None, seconds, 0.0))
+    };
     if upper.is_empty()
         && one.out
         && let Some(m) = Motion::new(&one.stops, false)
@@ -84,7 +88,7 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
         rooms.iter().filter(|r| (r.z - floor).abs() < 0.6 && r.area >= ROOMY).take(2).map(|r| Place::Room(r.handle)).collect();
     below.reverse();
     let mut fly = |through: &[Place], to: Place, seconds: f64, most: f64| {
-        flown(pilot, &Flight { through: through.to_vec(), to: Some(to), seconds, ..o.clone() }, most).ok()
+        work::part(0.5, 0.7, || flown(pilot, &Flight { through: through.to_vec(), to: Some(to), seconds, ..o.clone() }, most)).ok()
     };
     let main = below.last().copied().or_else(|| one.rooms.first().map(|r| Place::Room(r.1)))?;
     // Up the stairs in one take when there is time for it.
@@ -105,10 +109,12 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
     if left - look >= LEAST {
         let kinds = [ShotKind::PushIn, ShotKind::Slide, ShotKind::Reveal];
         let mut best: Option<(f64, Shot, &Room)> = None;
-        for r in &upper {
+        for (i, r) in upper.iter().enumerate() {
+            let (from, each) = (0.7, 0.3 / upper.len() as f64);
             let large = 0.12 * r.area.max(1.0).ln();
             let least = best.as_ref().map_or(0.0, |b| b.0 - large);
-            if let Some(shot) = director.best(&kinds, Some(r), look, least) {
+            let shot = work::part(from + each * i as f64, from + each * (i + 1) as f64, || director.best(&kinds, Some(r), look, least));
+            if let Some(shot) = shot {
                 best = Some((shot.score + large, shot, r));
             }
         }

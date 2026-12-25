@@ -3,7 +3,7 @@
 // these keep type checking working without it.
 declare module "#wasm" {
   export default function init(options?: { module_or_path: string | URL }): Promise<unknown>;
-  export function startWorker(): void;
+  export function startWorker(stop?: SharedArrayBuffer | null): void;
   /** The export worker's engine (`crates/wasm/src/export_bindings.rs`). */
   export class Exporter {
     constructor();

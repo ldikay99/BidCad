@@ -119,7 +119,8 @@ argument is a tool error that names the field; a wrong entry of a building docum
 `problems`, with its path, and the other entries are made.
 
 A render stops when the client cancels the request (`notifications/cancelled`) or shortly after it
-closes the input. Limits of one picture for an agent: 2048 x 1152 pixels in `model_render`, 4K
+closes the input. So does a command that plans a tour, a flight or a film: the drawing is then as it was
+before it. Limits of one picture for an agent: 2048 x 1152 pixels in `model_render`, 4K
 and 1024 samples through `render3d`, 10 minutes, half the processor threads. What is above them is refused and
 never made smaller; the Render palette and `bidcad-cli render` make larger pictures. The environment
 variable `BIDCAD_RENDER_THREADS` sets the number of threads.

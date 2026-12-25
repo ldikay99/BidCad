@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bidcad_engine::cmd::file::{self, SaveAs};
 use bidcad_engine::doc::{Drawing, Handle};
-use bidcad_engine::geom::Vec2;
+use bidcad_engine::geom::{Vec2, work};
 use bidcad_engine::snap::tracking::{CursorQuery, CursorSnap};
 use bidcad_engine::{self as engine, ChangeTracker, Session};
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, Request, ResultValue, StateDelta, limits, map};
@@ -164,8 +164,8 @@ impl<R: Renderer> Facade<R> {
         if let Some(stage) = long {
             self.view3d.loading.say(stage, 0, 0);
         }
-        let result = self.dispatch(request, bytes, &mut out_bytes);
-        if long.is_some() {
+        let result = work::watched(self.view3d.loading.watch(long), || self.dispatch(request, bytes, &mut out_bytes));
+        if long.is_some() || self.view3d.loading.stage() == Some(p::LoadingStage::Working) {
             self.answered();
         }
         let delta = self.delta();
@@ -274,7 +274,10 @@ impl<R: Renderer> Facade<R> {
         if !self.session.lisp_busy() {
             return (None, false);
         }
-        self.session.lisp_tick();
+        work::watched(self.view3d.loading.watch(None), || self.session.lisp_tick());
+        if self.view3d.loading.stage() == Some(p::LoadingStage::Working) {
+            self.view3d.loading.done();
+        }
         let d = self.delta();
         let changed = d.prompt.is_some() || !d.log_append.is_empty() || d.docs.is_some() || !d.committed.is_empty() || d.selection.is_some();
         (changed.then_some(d), self.session.lisp_busy())

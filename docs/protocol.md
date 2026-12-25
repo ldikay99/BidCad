@@ -133,7 +133,7 @@ for added ones, and typed helpers (`open`, `save`, `execute`, `fontList`, `regis
 
 `ErrorInfo { code, message, command }`; `code` is one of `protocol` (malformed request), `unknownCommand`,
 `disabled`, `badParams`, `noDocument`, `internal` (an engine bug; the drawing was kept), `unsupported`,
-`tooLarge`, `io`, `other`.
+`tooLarge`, `io`, `cancelled` (the person stopped the command on the way: nothing changed), `other`.
 
 ## StateDelta
 
@@ -185,16 +185,29 @@ Every message has a `type`.
 | `deliver` | `name`, `mime` + `bytes` | The engine produced a file (SAVE, PLOT typed at the command line). |
 | `crash` | `message` | The engine panicked; the worker is about to trap. |
 | `frame` | `frames`, `listBuilds`, `buildMs`, `meshBuilds`, `meshMs`, `prepareMs`, `uploadMs`, `encodeMs`, `uploadBytes`, `prims`, `verts`, `heapBytes`, `view3d?` (`sceneMs`, `drawMs`, `draws`, `triangles`, `nodes`, `waiting`, `tooLarge`) | At most four a second, only when frames were drawn since the last one. |
-| `loading` | `{ loading: { stage, done, total } \| null }` | Something that may take long starts, gets on or is over. `stage`: `reading`, `building`, `drawing` (a file), `scene`, `plants`, `details` (the 3D view, already usable in part once `done` > 0), `fromPlan`, `importing`, `exporting`, `saving`. `total` 0: not known. Posted before the work; then at most ten times a second. |
+| `loading` | `{ loading: { stage, done, total, stop? } \| null }` | Something that may take long starts, gets on or is over. `stage`: `reading`, `building`, `drawing` (a file), `scene`, `plants`, `details` (the 3D view, already usable in part once `done` > 0), `fromPlan`, `importing`, `filming`, `exporting`, `saving`, `working` (any other command). `total` 0: not known; a command tells hundredths. `stop`: the number that stops it, see below. Posted before the work; then at most ten times a second. |
 | `working` | | The worker is before a picture or in the middle of long work (a step of the 3D scene, a shader, a texture) and has not stopped; at most one a second. The client restarts an engine only after a silence, and waits longer for one while a picture is drawn. |
 | `camera3d` | `Camera3dInfo`: `eye`, `target`, `right`, `up`, `forward`, `distance`, `azimuth`, `elevation`, `fov`, `parallel`, `moving`, `turn`, `scene`, `width`, `height` | The camera of the 3D view moved, or what it shows changed; at most once per frame. `turn` changes with everything a picture of the view shows but the selection, `scene` only with the model, its materials, light, hidden objects and cuts; the size is in device pixels. |
 | `gpu` | `state` (`waiting`, `connecting`, `ready`, `lost`, `failed`), `backend?`, `adapter?`, `format?`, `samples?`, `message?` | The renderer's GPU connection changed. |
 | `log` | `level`, `message` | Diagnostics (GPU notes, encoding problems). |
 
 `engine-client` exposes them as `onDelta`, `onDeliver`, `onCrash`, `onRecovered`, `onFrame`, `onGpu`,
-`onCamera3d`, `onLog`; `gpu` is also kept as `client.gpu`.
+`onCamera3d`, `onLoading`, `onLog`; `gpu` is also kept as `client.gpu`.
 
-Main thread to worker, besides requests: `{ type: "init", wasmUrl? }` (sent by the client on spawn)
+### Stopping a command
+
+A command that takes long tells how far it is while it runs, and can be stopped: `client.stop()`. The worker reads no
+messages meanwhile, so the client shares four bytes of memory with it (`stop` of the `init` message) and writes the
+number from the last `loading` message into them. The command then ends with the error `cancelled`; the drawing, its
+undo steps, the selection and the journal are as they were before it. The number of work that is over stops nothing.
+Memory is shared only by pages that are cross-origin isolated. Elsewhere `loading` has no `stop`, and the command goes
+on to its end.
+
+In the engine a command says so with `CommandSpec::long()`, and its work asks `bidcad_geom::work::stop(share)` in its
+loops and leaves them when it is told to. What it has then is thrown away by the engine. Other hosts watch it with
+`work::watched`, or with `bidcad_mcp::render::watched`.
+
+Main thread to worker, besides requests: `{ type: "init", wasmUrl?, stop? }` (sent by the client on spawn)
 and `{ type: "canvas", canvas, gpu?, msaa? }` with the `OffscreenCanvas` transferred
 (`attachCanvas(canvas, { gpu: "auto" | "webgpu" | "webgl", msaa: 1 | 4 })`; `webgl` forces WebGL2,
 `webgpu` and `auto` prefer WebGPU and fall back to WebGL2, `msaa: 1` turns multisampling off).

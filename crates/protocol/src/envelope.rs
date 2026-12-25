@@ -487,6 +487,8 @@ pub enum LoadingStage {
     Exporting,
     /// The drawing is written to a file.
     Saving,
+    /// Anything else that takes long.
+    Working,
 }
 
 /// How far the work people wait for is.
@@ -496,6 +498,11 @@ pub struct Loading {
     pub done: u32,
     /// 0: nobody knows how much there is.
     pub total: u32,
+    /// The number that stops this work when it is written into the memory both threads see (`stop` of the engine's
+    /// client does it). Absent: it goes on to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stop: Option<u32>,
 }
 
 /// Everything the worker posts to the main thread.

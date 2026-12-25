@@ -86,7 +86,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let maker = maker(CMD)?;
 
     // What is wrong with each.
-    let model = Model::new(s, None)?;
+    let model = Model::new(CMD, s, None)?;
     let through = findings(&t, &motion, &model.solids, per);
     let faults = review(&motion, &model.solids, &bidcad_scene::tour::rooms(s.doc()?));
     let doc = Arc::clone(&s.state()?.doc);

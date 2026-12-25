@@ -210,6 +210,8 @@ export interface FakeEngine extends EngineApi {
   emitCamera3d(camera: Camera3dInfo): void;
   /** The worker starts, continues or ends something long. */
   emitLoading(loading: Loading | null): void;
+  /** The numbers of the work that was stopped. */
+  readonly stopped: number[];
   /** Emit an unsolicited delta (absent fields are unchanged); the revision bumps unless given. */
   pushDelta(delta?: Partial<StateDelta>): StateDelta;
   /** Emit a crash, and later a recovery. */
@@ -308,6 +310,8 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const gpus = new Set<(s: GpuStatus) => void>();
   const cameras = new Set<(c: Camera3dInfo) => void>();
   const loadings = new Set<(l: Loading | null) => void>();
+  let told: Loading | null = null;
+  const stopped: number[] = [];
   const deltas = new Set<(d: StateDelta) => void>();
   const crashes = new Set<(e: CrashEvent) => void>();
   const recoveries = new Set<(e: RecoveredEvent) => void>();
@@ -620,6 +624,12 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       loadings.add(l);
       return () => loadings.delete(l);
     },
+    stopped,
+    stop() {
+      if (told?.stop === undefined) return false;
+      stopped.push(told.stop);
+      return true;
+    },
     call,
     ext,
     attachCanvas(canvas) {
@@ -719,6 +729,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       emit(gpus, status);
     },
     emitLoading(loading) {
+      told = loading;
       for (const l of [...loadings]) l(loading);
     },
     emitCamera3d(camera) {

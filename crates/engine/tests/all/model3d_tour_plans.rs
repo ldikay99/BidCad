@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::model3d::{Rig, close};
 
 /// Six furnished rooms along a corridor, with a door from outside; millimetres.
-fn house() -> Rig {
+pub fn house() -> Rig {
     let mut r = Rig::new();
     let outer =
         r.make("wall", json!({ "points": [[0, 0], [10000, 0], [10000, 10500], [0, 10500]], "close": true, "height": 2700, "thickness": 150 }));

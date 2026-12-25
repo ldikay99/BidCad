@@ -13,15 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use bidcad_doc::{Category3d, Drawing, Ease3d, Handle, MAX_TOUR_STOPS, Model3d, Shape3d, TourStop3d, Track3d};
-use bidcad_geom::Vec3;
+use bidcad_geom::{Vec3, work};
 use bidcad_scene::tour::{self as motion, Motion, Orbit, Pose, Room, RoomTour, Sample, Solids};
 use bidcad_scene::{BuildOptions, Scene};
 use serde_json::{Map, Value, json};
 
 use super::guide::{self, Def, Guide, Q, guide, num};
 use super::{Extras, add_models, angle_opt, count_opt, flag, in_model_space, lights, num_opt, per_metre, point_json, pt3_opt, size_opt};
-use crate::cmd::{CommandSpec, bad, refused, str_param};
-use crate::{Result, Session};
+use crate::cmd::{CommandSpec, bad, go_on, refused, str_param};
+use crate::{EngineError, Result, Session};
 
 pub use keys::preview;
 
@@ -322,8 +322,18 @@ static KNOWN: Mutex<Option<bidcad_scene::Cache>> = Mutex::new(None);
 /// The 3D objects of the drawing as meshes.
 pub(super) fn built(d: &Drawing) -> Scene {
     let mut cache = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let o = BuildOptions { tolerance: TOLERANCE, plan_objects: false, ..BuildOptions::default() };
-    bidcad_scene::build_with(d, &o, Some(cache.get_or_insert_default()))
+    bidcad_scene::build_with(d, &to_look_at(), Some(cache.get_or_insert_default()))
+}
+
+/// The same in a command that can be stopped.
+fn built_for(cmd: &str, s: &Session) -> Result<Scene> {
+    let mut cache = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let made = bidcad_scene::build_watched(&s.state()?.doc, &to_look_at(), cache.get_or_insert_default());
+    made.ok_or_else(|| EngineError::Cancelled(cmd.into()))
+}
+
+fn to_look_at() -> BuildOptions {
+    BuildOptions { tolerance: TOLERANCE, plan_objects: false, ..BuildOptions::default() }
 }
 
 /// The model, evaluated for looking at what is in the way.
@@ -333,10 +343,10 @@ struct Model {
 }
 
 impl Model {
-    fn new(s: &Session, region: Option<(Vec3, Vec3)>) -> Result<Model> {
-        let d = s.doc()?;
-        let scene = built(d);
-        let solids = Solids::new(d, &scene, region);
+    fn new(cmd: &str, s: &Session, region: Option<(Vec3, Vec3)>) -> Result<Model> {
+        let scene = work::part(0.0, 0.7, || built_for(cmd, s))?;
+        let solids = work::part(0.7, 1.0, || s.doc().map(|d| Solids::new(d, &scene, region)))?;
+        go_on(cmd)?;
         Ok(Model { scene, solids })
     }
 
@@ -344,9 +354,8 @@ impl Model {
     fn open_doors(&mut self, cmd: &str, s: &mut Session, m: &Motion, eyes: &[Vec3]) -> Result<usize> {
         let n = open_doors(cmd, s, m, &self.solids, eyes)?;
         if n > 0 {
-            let d = s.doc()?;
-            let scene = built(d);
-            self.solids = self.solids.again(&self.scene, d, &scene);
+            let scene = built_for(cmd, s)?;
+            self.solids = self.solids.again(&self.scene, s.doc()?, &scene);
             self.scene = scene;
         }
         Ok(n)
@@ -457,7 +466,7 @@ fn report_on(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String, model
     if flag(cmd, p, "check", true)?
         && let Some(m) = t.motion(metres)
     {
-        let own = if model.is_none() { Some(Model::new(s, reach_of(&m))?) } else { None };
+        let own = if model.is_none() { Some(Model::new(cmd, s, reach_of(&m))?) } else { None };
         let list = model.or(own.as_ref()).map_or_else(Vec::new, |k| findings(t, &m, &k.solids, per_metre(s)));
         let texts: Vec<&str> = list.iter().filter_map(|f| f.get("message").and_then(Value::as_str)).take(5).collect();
         if !texts.is_empty() {
@@ -724,7 +733,7 @@ fn run_check(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "model3d.tour.check";
     let t = which(cmd, s, p)?;
     let m = t.motion(1.0 / per_metre(s)).ok_or_else(|| refused(cmd, "The tour has no usable stops."))?;
-    let model = Model::new(s, reach_of(&m))?;
+    let model = Model::new(cmd, s, reach_of(&m))?;
     let list = findings(&t, &m, &model.solids, per_metre(s));
     let texts: Vec<&str> = list.iter().filter_map(|f| f.get("message").and_then(Value::as_str)).take(10).collect();
     let message = if texts.is_empty() { "Nothing is in the way of the camera.".to_string() } else { texts.join(" ") };
@@ -762,7 +771,7 @@ fn run_route(s: &mut Session, p: &Value) -> Result<Value> {
     let world = motion::placed(t.stops(), &t.model.placement, 1.0 / per);
     let ends = world.get(i).zip(world.get(j)).and_then(|(a, b)| pose_of(a).zip(pose_of(b)));
     let (a, b) = ends.ok_or_else(|| refused(cmd, "These stops cannot be used."))?;
-    let model = Model::new(s, None)?;
+    let model = Model::new(cmd, s, None)?;
     let speed = size_opt(cmd, p, "speed")?.map(|v| v / per);
     let Some((_, way)) = motion::route(&model.scene, &model.solids, a, b, speed) else {
         return Err(refused(
@@ -879,7 +888,7 @@ fn run_rooms(s: &mut Session, p: &Value) -> Result<Value> {
     let (open, closed) = (opens(cmd, p)?, false);
     let mut made = motion::Made::default();
     let mut opened = 0;
-    let mut model = Model::new(s, None)?;
+    let mut model = Model::new(cmd, s, None)?;
     // Once more when doors were opened: their leaves stand in the rooms now.
     for _ in 0..3 {
         made = motion::rooms_in_order(&model.scene, &model.solids, &rooms, &o).map_err(|e| refused(cmd, e))?;
@@ -935,7 +944,7 @@ fn run_orbit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "model3d.tour.orbit";
     in_model_space(cmd, s)?;
     let per = per_metre(s);
-    let model = Model::new(s, None)?;
+    let model = Model::new(cmd, s, None)?;
     let around = if p.get("handles").is_some() || p.get("around").is_some() {
         let q = p.get("around").map_or_else(|| p.clone(), |v| super::with(p, "handles", if v.is_array() { v.clone() } else { json!([v]) }));
         let list = super::models(cmd, s, &q)?;
@@ -989,7 +998,7 @@ fn run_cameras(s: &mut Session, p: &Value) -> Result<Value> {
     let speed = size_opt(cmd, p, "speed")?.map(|v| v / per);
     let (open, mut opened) = (opens(cmd, p)?, 0);
     let mut stops = Vec::new();
-    let mut model = Model::new(s, None)?;
+    let mut model = Model::new(cmd, s, None)?;
     for _ in 0..3 {
         stops = motion::through(&model.scene, &model.solids, &way, speed).0;
         let Some(m) = Motion::new(&stops, false).filter(|_| open) else { break };
@@ -1168,11 +1177,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("model3d.tour.rooms", "Tour of the Rooms", run_rooms)
             .menu(&["3D", MENU, "Tour of the Rooms"])
             .params(concat!("{name?, tour? (change this one), rooms?: [names or handles] (in this order; else all, the nearest first), level?, lens? (mm, 20), speed? (drawing units a second), seconds? (whole tour; it never turns too fast to see anything: with too few of them the least interesting rooms are left out, and rooms that are named take the time they need), eyeHeight?, doors?: open|keep (doors on the way are opened)}", answer!(), " and visits, leftOut: [{room, handle, why}], inTime: asked|roomsLeftOut|longer, needs (the fewest seconds for all of its rooms), doorsOpened"))
-            .interactive(|_| guide::run(&ROOMS)),
+            .interactive(|_| guide::run(&ROOMS))
+            .long(),
         CommandSpec::new("model3d.tour.orbit", "Tour Around the Model", run_orbit)
             .menu(&["3D", MENU, "Tour Around the Model"])
             .params(concat!("{name?, tour? (change this one), around?: handles, radius?, height? (over the lowest point), lens? (mm, 28), seconds? (24), start? (degrees), clockwise?}", answer!()))
-            .interactive(|_| guide::run(&ORBIT)),
+            .interactive(|_| guide::run(&ORBIT))
+            .long(),
         CommandSpec::new("model3d.tour.cameras", "Tour from Cameras", run_cameras)
             .menu(&["3D", MENU, "Tour from Cameras"])
             .params(concat!("{name?, tour? (change this one), cameras?: [names or handles] (else all), closed?, lens?, speed?, seconds?, doors?: open|keep}", answer!()))

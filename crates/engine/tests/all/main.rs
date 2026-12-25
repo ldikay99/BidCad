@@ -183,6 +183,7 @@ mod space_is_enter;
 mod spatial_edits;
 mod spline_degree;
 mod spline_options;
+mod stopping;
 mod stretch;
 mod stretch_select;
 mod support;
