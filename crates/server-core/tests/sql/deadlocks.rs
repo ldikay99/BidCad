@@ -77,7 +77,8 @@ pub async fn an_upload_locks_the_pen_first(w: &World) -> Found {
 
 /// A seat is taken back while its person asks for a pen: the session ends first, then the seat goes.
 pub async fn a_session_ends_before_its_seat_goes(w: &World) -> Found {
-    let seat = "update bidcad.seats set account_id = null where id = test.id('seat studio mia') returning 'gone'";
+    let seat = format!("{}; update bidcad.seats set account_id = null where id = test.id('seat studio mia') returning 'gone'", lock(&["mia"]));
+    let seat = seat.as_str();
     let pen = "select stand_in.take_pen(test.id('plan mia'), 'pen')::text";
     for (begins, goes_on, want) in [(END, seat, None), (seat, END, Some(DEADLOCK))] {
         let got = meet(w, w.auth(asks("olga", "studio")).await, begins, (w.app(asks("mia", "studio")).await, pen), goes_on).await?;
@@ -98,10 +99,43 @@ pub async fn passing_on_closes_the_pen_first(w: &World) -> Found {
     Ok(())
 }
 
+/// Two change people at the same moment, each with the rows in the order of the README. The guards look at memberships while
+/// they hold the seat or the invitation, so everybody concerned is locked at once and first. The one who only pretends to
+/// have done that stands against the other.
+pub async fn everybody_concerned_is_locked_at_once(w: &World) -> Found {
+    w.admin("insert into bidcad.seats (id, tenant_id) values (test.id('free seat'), test.id('studio'))").await?;
+    let ends =
+        |who: &str| format!("update bidcad.memberships set ended_at = now() where account_id = test.id('{who}') and tenant_id = test.id('studio')");
+    let withdraws = "update bidcad.invites set void_at = now() where hash = test.hash('invite') returning 'done'";
+    let gives_back = "update bidcad.seats set account_id = null where id = test.id('seat studio adam') returning 'done'";
+    let gives = |who: &str| format!("update bidcad.seats set account_id = test.id('{who}') where id = test.id('free seat') returning 'done'");
+    for (what, concerned, goes_on, second) in [
+        ("an administrator who withdraws an invitation", ["adam", "nina"], format!("{}; {withdraws}", ends("adam")), withdraws.to_owned()),
+        ("an administrator who gives back their seat", ["adam", "nina"], format!("{}; {gives_back}", ends("adam")), gives_back.to_owned()),
+        ("a member who is given a seat", ["carl", "nina"], format!("{}; {}", ends("carl"), gives("nina")), gives("carl")),
+    ] {
+        // Whoever waited finds out that they, or the one they wanted to give something to, are gone.
+        for (locks, want) in [(lock(&["carl", "nina"]), NO_RIGHT), (PRETEND.to_owned(), DEADLOCK)] {
+            let owner = w.auth(asks("olga", "studio")).await;
+            let second = format!("{locks}; {second}");
+            let got = meet(w, owner, &lock(&concerned), (w.auth(asks("adam", "studio")).await, &second), &goes_on).await?;
+            same(format!("the owner ends {what}: {locks}"), got, Some(want.to_owned()))?;
+            w.admin(
+                "update bidcad.seats set account_id = null where id = test.id('free seat');
+                 update bidcad.memberships set ended_at = null where tenant_id = test.id('studio') and account_id in (test.id('adam'), test.id('carl'));
+                 update bidcad.seats set account_id = test.id('adam') where id = test.id('seat studio adam');
+                 update bidcad.invites set void_at = null",
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 macro_rules! tests {
     ($($name:ident)+) => { mod tests { use super::*; $(#[tokio::test] async fn $name() { holds(check!(super::$name)).await; })+ } };
 }
 tests! {
     a_take_over_never_stands_against_a_save an_upload_locks_the_pen_first a_session_ends_before_its_seat_goes
-    passing_on_closes_the_pen_first
+    passing_on_closes_the_pen_first everybody_concerned_is_locked_at_once
 }

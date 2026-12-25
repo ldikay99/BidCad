@@ -31,7 +31,7 @@ pub async fn losing_the_right_closes_the_pen(w: &World) -> Found {
             "rival" => "rita",
             _ => "mia",
         };
-        let mut db = w.auth(asks(owner, tenant)).await;
+        let mut db = w.people(asks(owner, tenant)).await;
         if touch(&mut db, sql).await.map_err(say)? == 0 {
             return Err(format!("changed nothing: {sql}"));
         }
@@ -77,8 +77,8 @@ pub async fn a_pen_never_outlives_its_right(w: &World) -> Found {
     let state = "select coalesce((select state from bidcad.drawing_leases where drawing_id = test.id('plan adam')), 'none')";
     for takes_away in [
         "select ended::text from bidcad.end_session(test.id('session adam'), 'taken_over')",
-        "update bidcad.seats set account_id = null where account_id = test.id('adam') returning 'done'",
-        "update bidcad.memberships set role = 'member' where account_id = test.id('adam') returning 'done'",
+        &format!("{}; update bidcad.seats set account_id = null where account_id = test.id('adam') returning 'done'", lock(&["adam"])),
+        &format!("{}; update bidcad.memberships set role = 'member' where account_id = test.id('adam') returning 'done'", lock(&["adam"])),
         "update bidcad.subscriptions set status = 'read_only' returning 'done'",
     ] {
         // The pen first: its end finds it and closes it.
@@ -93,8 +93,8 @@ pub async fn a_pen_never_outlives_its_right(w: &World) -> Found {
     }
     for takes_away in [
         "select ended::text from bidcad.end_session(test.id('session adam'), 'taken_over')",
-        "update bidcad.seats set account_id = null where account_id = test.id('adam') returning 'done'",
-        "update bidcad.memberships set ended_at = now() where account_id = test.id('adam') returning 'done'",
+        &format!("{}; update bidcad.seats set account_id = null where account_id = test.id('adam') returning 'done'", lock(&["adam"])),
+        &format!("{}; update bidcad.memberships set ended_at = now() where account_id = test.id('adam') returning 'done'", lock(&["adam"])),
         "update bidcad.subscriptions set status = 'read_only' returning 'done'",
     ] {
         // The end first: no pen is given any more.
@@ -216,7 +216,32 @@ pub async fn the_bin_closes_the_pen(w: &World) -> Found {
     same("another way", w.truth::<String>(state).await, "closing t 6".into())
 }
 
+/// Mia puts a drawing away while she loses the right to: the bin waits for that, and then says no.
+pub async fn the_bin_asks_when_the_right_is_settled(w: &World) -> Found {
+    for (takes_away, gives_back) in [
+        ("update bidcad.memberships set ended_at = now()", "update bidcad.memberships set ended_at = null"),
+        ("update bidcad.seats set account_id = null", "update bidcad.seats set account_id = test.id('mia')"),
+    ] {
+        let which = if takes_away.contains("seats") {
+            "where id = test.id('seat studio mia')"
+        } else {
+            "where account_id = test.id('mia') and tenant_id = test.id('studio')"
+        };
+        // By the administrator, who locks this one row and nothing before it.
+        let mut goodbye = w.db.admin.begin().await.map_err(say)?;
+        // The pen is not what it waits for.
+        touch(&mut goodbye, "set local session_replication_role = replica").await.map_err(say)?;
+        same(takes_away, touch(&mut goodbye, &format!("{takes_away} {which}")).await.map_err(say)?, 1)?;
+        let away = At::once(w.app(asks("mia", "studio")).await, "select bidcad.bin_drawing(test.id('plan mia'), true)::text".into()).await;
+        away.waits(w).await.map_err(|e| format!("{takes_away}: {e}"))?;
+        goodbye.commit().await.map_err(say)?;
+        same(format!("the bin after {takes_away}"), away.end().await.map_err(say)?, vec![Some("false".into())])?;
+        w.admin(&format!("{gives_back} {which}")).await?;
+    }
+    Ok(())
+}
+
 macro_rules! tests {
     ($($name:ident)+) => { mod tests { use super::*; $(#[tokio::test] async fn $name() { holds(check!(super::$name)).await; })+ } };
 }
-tests! { losing_the_right_closes_the_pen one_pen_for_one_session a_pen_never_outlives_its_right a_record_and_the_end_at_once the_bin_closes_the_pen }
+tests! { losing_the_right_closes_the_pen one_pen_for_one_session a_pen_never_outlives_its_right a_record_and_the_end_at_once the_bin_closes_the_pen the_bin_asks_when_the_right_is_settled }
