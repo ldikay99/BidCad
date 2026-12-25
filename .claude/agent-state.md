@@ -95,3 +95,4 @@ Disk note: 2026-11-03 the owner approved growing the root filesystem into the SS
 - P11.56 menus and pointer over an open drawing: agent `a8ea034a8f65d1415` (cad-interaction-engineer, opus), branch agent/P11.56.
 - P15.16b (`a80f985b2eb581866`) has a second correction: files that a drawing names outside its folder.
 - When P11.55 is right: put pipes, ducts and wiring back on the README.
+- 12:58: P15.2b ready at f84ea5f1, attacked once more by `a9756373e2ecb512c` (security-auditor, has not seen it), then joined; its author `aaebdd17947a5c7e9` has finished. join18 holds the correction of formulas in tables (233ffd6a); next engine (26) = that + files named by a drawing (P15.16b) + first corrections of P11.55. `tools/later.sh` changes who goes first in the queue.
