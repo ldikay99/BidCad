@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use bidcad_doc::{AssocSnap, DimAssoc, DimKind, Dimension, Drawing, EntityKind, Handle, Space};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Plane, Vec2, Vec3};
 use bidcad_render::AngleOfLines;
 
 /// Definition point names in the order they are tried.
@@ -39,30 +39,37 @@ fn arc_geom(a: &bidcad_doc::Arc) -> bidcad_geom::Arc {
     bidcad_geom::Arc::new(a.center.xy(), a.radius, a.start, a.end)
 }
 
-/// Where a snap sits on an object now.
-pub fn snap_point(d: &Drawing, a: &DimAssoc) -> Option<Vec2> {
+/// Where a snap sits on an object now, in the drawing; `on` gives a point as the dimension holds it.
+fn snap_on(d: &Drawing, a: &DimAssoc, on: &dyn Fn(Vec3) -> Vec2) -> Option<Vec2> {
     let e = d.entity(a.handle)?;
+    let on_arc = |ar: &bidcad_doc::Arc, p: Vec2| on(p.to3(ar.center.z));
+    let vertex = |p: &bidcad_doc::LwPolyline, v: Option<&bidcad_geom::PolyVertex>| v.map(|v| on(v.p.to3(p.elevation)));
     match (&e.kind, &a.snap) {
-        (EntityKind::Line(l), AssocSnap::Start) => Some(l.a.xy()),
-        (EntityKind::Line(l), AssocSnap::End) => Some(l.b.xy()),
-        (EntityKind::Line(l), AssocSnap::Mid) => Some(l.a.xy().mid(l.b.xy())),
+        (EntityKind::Line(l), AssocSnap::Start) => Some(on(l.a)),
+        (EntityKind::Line(l), AssocSnap::End) => Some(on(l.b)),
+        (EntityKind::Line(l), AssocSnap::Mid) => Some(on(l.a).mid(on(l.b))),
         (EntityKind::Line(l), AssocSnap::Intersection { other }) => match &d.entity(*other)?.kind {
-            EntityKind::Line(m) => bidcad_geom::line_line_infinite(l.a.xy(), l.b.xy(), m.a.xy(), m.b.xy()).map(|x| x.0),
+            EntityKind::Line(m) => bidcad_geom::line_line_infinite(on(l.a), on(l.b), on(m.a), on(m.b)).map(|x| x.0),
             _ => None,
         },
-        (EntityKind::Arc(ar), AssocSnap::Start) => Some(arc_geom(ar).start_point()),
-        (EntityKind::Arc(ar), AssocSnap::End) => Some(arc_geom(ar).end_point()),
-        (EntityKind::Arc(ar), AssocSnap::Mid) => Some(arc_geom(ar).mid_point()),
-        (EntityKind::Arc(ar), AssocSnap::Center) => Some(ar.center.xy()),
-        (EntityKind::Arc(ar), AssocSnap::OnCircle { angle }) => Some(ar.center.xy() + Vec2::from_angle(*angle) * ar.radius),
-        (EntityKind::Circle(c), AssocSnap::Center) => Some(c.center.xy()),
-        (EntityKind::Circle(c), AssocSnap::OnCircle { angle }) => Some(c.center.xy() + Vec2::from_angle(*angle) * c.radius),
-        (EntityKind::LwPolyline(p), AssocSnap::Vertex { index }) => p.vertices.get(*index).map(|v| v.p),
-        (EntityKind::LwPolyline(p), AssocSnap::Start) => p.vertices.first().map(|v| v.p),
-        (EntityKind::LwPolyline(p), AssocSnap::End) => p.vertices.last().map(|v| v.p),
-        (EntityKind::Point(p), AssocSnap::Start | AssocSnap::Center) => Some(p.p.xy()),
+        (EntityKind::Arc(ar), AssocSnap::Start) => Some(on_arc(ar, arc_geom(ar).start_point())),
+        (EntityKind::Arc(ar), AssocSnap::End) => Some(on_arc(ar, arc_geom(ar).end_point())),
+        (EntityKind::Arc(ar), AssocSnap::Mid) => Some(on_arc(ar, arc_geom(ar).mid_point())),
+        (EntityKind::Arc(ar), AssocSnap::Center) => Some(on(ar.center)),
+        (EntityKind::Arc(ar), AssocSnap::OnCircle { angle }) => Some(on_arc(ar, ar.center.xy() + Vec2::from_angle(*angle) * ar.radius)),
+        (EntityKind::Circle(c), AssocSnap::Center) => Some(on(c.center)),
+        (EntityKind::Circle(c), AssocSnap::OnCircle { angle }) => Some(on((c.center.xy() + Vec2::from_angle(*angle) * c.radius).to3(c.center.z))),
+        (EntityKind::LwPolyline(p), AssocSnap::Vertex { index }) => vertex(p, p.vertices.get(*index)),
+        (EntityKind::LwPolyline(p), AssocSnap::Start) => vertex(p, p.vertices.first()),
+        (EntityKind::LwPolyline(p), AssocSnap::End) => vertex(p, p.vertices.last()),
+        (EntityKind::Point(p), AssocSnap::Start | AssocSnap::Center) => Some(on(p.p)),
         _ => None,
     }
+}
+
+/// [`snap_on`] in the plan.
+pub fn snap_point(d: &Drawing, a: &DimAssoc) -> Option<Vec2> {
+    snap_on(d, a, &|p| p.xy())
 }
 
 fn close(a: Vec2, b: Vec2) -> bool {
@@ -238,11 +245,19 @@ fn src_changed(before: &Drawing, after: &Drawing, h: Handle) -> bool {
 /// no longer hold (the object was erased, or the point had been moved off the object before
 /// this change) are dropped.
 /// `prev` is the dimension as it was before the change (when it existed).
-pub fn recompute(dm: &Dimension, prev: Option<&Dimension>, before: &Drawing, after: &Drawing) -> Dimension {
+/// `plane`: the wall it stands on, whose coordinates its points are in. An object in the plan is looked
+/// up there; one on the same wall is held in the wall's coordinates too.
+pub fn recompute(dm: &Dimension, plane: Option<Plane>, prev: Option<&Dimension>, before: &Drawing, after: &Drawing) -> Dimension {
+    let was = prev.unwrap_or(dm);
+    let on_wall = |p: Vec3| plane.map_or(p.xy(), |w| w.own(p).xy());
+    let snap_point = |d: &Drawing, a: &DimAssoc| {
+        let held = def_point(was, &a.point).map(|p| p.xy());
+        let flat = plane.is_some() && matches!((snap_point(before, a), held), (Some(p), Some(q)) if close(p, q));
+        if flat { snap_point(d, a) } else { snap_on(d, a, &on_wall) }
+    };
     let mut nd = dm.clone();
     let mut deltas: Vec<Vec2> = Vec::new();
     let mut moved: Vec<String> = Vec::new();
-    let was = prev.unwrap_or(dm);
     nd.assoc.retain(|a| {
         let Some(old) = def_point(was, &a.point) else { return false };
         // Only follow if the point sat on the object before the change.
@@ -324,7 +339,7 @@ pub fn update(after: &mut Arc<Drawing>, before: &Drawing) -> usize {
                     Some(EntityKind::Dimension(p)) => Some(p),
                     _ => None,
                 };
-                let nd = recompute(dm, prev, before, d);
+                let nd = recompute(dm, Plane::tilted(e.common.extrusion), prev, before, d);
                 if nd != *dm {
                     changes.push((e.handle, nd));
                 }

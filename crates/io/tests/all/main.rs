@@ -15,6 +15,7 @@ mod dim_angle_of_lines;
 mod dim_block_resave_roundtrip;
 mod dim_block_text;
 mod dim_marks_roundtrip;
+mod dim_on_a_wall;
 mod dimstyle_vars_roundtrip;
 mod drafting_spacing;
 mod dwg_header_vars;

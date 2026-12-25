@@ -432,15 +432,26 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
                 8 => DimKind::ArcLength,
                 _ => DimKind::Aligned,
             };
+            // A dimension on a wall is held in the coordinates of the wall, those its picture (the block) is
+            // drawn in: it measures there and not in the plan. The text's place and the point on the arc of an
+            // angle come in them.
+            let plane = bidcad_geom::Plane::tilted(c.extrusion);
+            let below = plane.is_none() && c.extrusion.z < 0.0;
+            let own = |p: Vec3| plane.map_or(p, |q| q.own(p));
+            let placed = |p: Vec3| if below { ocs(&c, p) } else { p };
+            let kind = match kind {
+                // Seen from below, the angle runs the other way.
+                DimKind::Linear { rotation } if below => DimKind::Linear { rotation: bidcad_geom::norm_angle(std::f64::consts::PI - rotation) },
+                k => k,
+            };
             EntityKind::Dimension(Dimension {
                 kind,
-                defpt: t.p(10),
-                // The text midpoint is the one OCS point of a DIMENSION.
-                text_mid: if c.extrusion.z < 0.0 { ocs(&c, t.p(11)) } else { t.p(11) },
-                p13: t.p(13),
-                p14: t.p(14),
-                p15: t.p(15),
-                p16: t.p(16),
+                defpt: own(t.p(10)),
+                text_mid: placed(t.p(11)),
+                p13: own(t.p(13)),
+                p14: own(t.p(14)),
+                p15: own(t.p(15)),
+                p16: placed(t.p(16)),
                 text: t.s(1).unwrap_or_default(),
                 style: t.s(3).unwrap_or_else(|| "Standard".into()),
                 measurement: t.fd(42, 0.0),
@@ -2347,7 +2358,7 @@ fn dimassoc(d: &mut Drawing, tags: &[Tag]) {
         let r = T(tail.get(s + 1..end).unwrap_or(&[]));
         let Some(main) = r.s(331).and_then(|h| Handle::parse_hex(&h)) else { continue };
         let other = r.s(332).and_then(|h| Handle::parse_hex(&h));
-        let at = r.p(10).xy();
+        let at = r.p(10);
         // A polyline's segment (subentity type 73 = 2, edge; 91 its 1-based index).
         let segment = r.i(91).filter(|k| *k >= 1 && r.i(73) == Some(2));
         if let Some(snap) = infer_snap(d, r.i(72).unwrap_or(0), main, other, at, segment) {
@@ -2366,7 +2377,8 @@ fn dimassoc(d: &mut Drawing, tags: &[Tag]) {
 /// A BidCad snap from a DIMASSOC object snap type and point, and for a polyline the segment
 /// the point is an end of: desktop CAD writes no usable point there (10/20 are 0), the segment
 /// and the osnap (1 its end, 13 its start) name the vertex.
-fn infer_snap(d: &Drawing, osnap: i64, main: Handle, other: Option<Handle>, at: Vec2, segment: Option<i64>) -> Option<AssocSnap> {
+fn infer_snap(d: &Drawing, osnap: i64, main: Handle, other: Option<Handle>, point: Vec3, segment: Option<i64>) -> Option<AssocSnap> {
+    let at = point.xy();
     let e = d.entity(main)?;
     if let (EntityKind::LwPolyline(p), Some(k), 1 | 13) = (&e.kind, segment, osnap) {
         let n = p.vertices.len();
@@ -2378,11 +2390,8 @@ fn infer_snap(d: &Drawing, osnap: i64, main: Handle, other: Option<Handle>, at: 
     Some(match osnap {
         1 | 13 => match &e.kind {
             EntityKind::Line(l) => {
-                if osnap == 13 || l.a.xy().dist(at) <= l.b.xy().dist(at) {
-                    AssocSnap::Start
-                } else {
-                    AssocSnap::End
-                }
+                // In space: the ends of a line up a wall are one point in the plan.
+                if osnap == 13 || (l.a - point).len() <= (l.b - point).len() { AssocSnap::Start } else { AssocSnap::End }
             }
             EntityKind::Arc(a) => {
                 let g = bidcad_geom::Arc::new(a.center.xy(), a.radius, a.start, a.end);
