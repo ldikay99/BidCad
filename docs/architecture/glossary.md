@@ -8,10 +8,10 @@ The last column is the name in the code or in the database. **What stands under 
 
 | We say | Instead of | Why |
 |---|---|---|
-| **Place** = the browser in which an account is logged in | "Place" for what a company buys (rules R-70, R-77, R-80, and the screen texts of ADR-0009 §6) | "One place at a time" and "you have no place" are two different things. What is bought is a **seat** |
+| **Place** = the browser in which an account is logged in | "Place" for what a company buys | "One place at a time" and "you have no place" are two different things. What is bought is a **seat**. In the rules R-70, R-77, R-80 and R-85 "place" means seat |
 | **Seat** = what is bought for one person | "Place" of a company, "licence" | See above |
 | **Workspace** = what owns drawings | "Tenant", "customer" | `tenant` stays the name in the database |
-| **Membership** = that a person belongs to a workspace | "Membership" for what is paid (ADR-0009 §7) | The database already has two names. On the screens people read "membership" for what they pay; in documents and code that is the **subscription** |
+| **Membership** = that a person belongs to a workspace | "Membership" for what is paid | What is paid is the **subscription**, on the screens too. In the rules R-62 and R-69 "membership" means that. The texts for customers in `docs/legal` still say "membership" and the menu entry *Membership*; they are to follow |
 | **Take-over** = the account moves to another place | "Hand over the session" (task P15.6) | "Hand over" is also used for drawings |
 | **Passing on** = a drawing gets another holder | "Hand-over" of drawings | See above. In the code it is `hand_over` |
 | **Order** = a purchase | "Order" for a command that a program carries out | We say **command** for the second |
@@ -122,7 +122,7 @@ This is built, except where it says so.
 
 | Name | What it is | In code and database |
 |---|---|---|
-| **Subscription** | What a workspace pays: how many seats, which price, until when. On the screen: "membership" | `subscriptions` |
+| **Subscription** | What a workspace pays: how many seats, which price, until when | `subscriptions` |
 | **Period** | The month, quarter or year that is paid | – |
 | **Order** | One purchase of ours: what, how many, how much, for which period. It exists before anybody pays | `payment_orders` |
 | **Renewal** | The order for the next period. We make it, one for each period | purpose `renewal` |

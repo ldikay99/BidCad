@@ -42,7 +42,7 @@ Why it ended decides what is still accepted from that place:
 | Logged in elsewhere `taken_over` · logged out `logged_out` · 12 hours without activity `idle` · seat taken back `seat_taken` · other role `role_changed` · left the company `left` | Records for 5 seconds. One last upload for 10 minutes, as a separate version |
 | Password recovered `recovered` · *It was not me* `not_me` · two copies of a browser found `two_copies` · ended by us `by_us` | Nothing. Somebody else may sit there. Honest work stays sealed in the browser and comes back as a separate version |
 
-A membership that is no longer paid does **not** end the session. It only takes away the right to edit.
+A subscription that is no longer paid does **not** end the session. It only takes away the right to edit.
 
 Decided in [ADR-0009 §2.3](../adr/0009-web-accounts-sessions-and-ai.md#23-how-a-session-ends), [§2.4](../adr/0009-web-accounts-sessions-and-ai.md#24-presence-and-12-hours-without-activity).
 
@@ -101,7 +101,7 @@ stateDiagram-v2
 | Opening drawings | – | 30 in 24 hours at full speed, then one a minute | At full speed |
 | Changing the password, buying more, inviting, giving a role, letting somebody go, passing on | – | No | Yes |
 
-A new password, changed or recovered, makes every other browser unknown again. After *Forgot password* the browser in which it was done is a usual one. For an ordinary change that is [not written down yet](processes.md#not-decided-yet).
+A new password, changed or recovered, makes every other browser unknown again. The browser in which it was done is a usual one afterwards.
 
 *It was not me* works only against a browser that is younger than the one it is pressed in. A thief who is inside cannot use it against the owner.
 
@@ -144,7 +144,7 @@ Decided in [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-companie
 
 ## 4. Subscription
 
-What a workspace pays. On the screens it is called the membership.
+What a workspace pays.
 
 ```mermaid
 stateDiagram-v2
@@ -179,9 +179,9 @@ stateDiagram-v2
 
 - "Yes" always needs a seat. The one exception is the owner of a company: without a seat they look while it is paid, and look and download when it is not.
 - **Drawings are deleted in none of these states.** There is no date for it.
-- A seventh state, `blocked`, comes from the law and not from ADR-0009: an account that we have to end may still download ([N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law)). It is being built into the database.
+- A seventh state, `blocked`, is being built into the database (P15.2a): an account or company that we had to end. It has the rights of *read only*, and no payment lifts it ([N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law)).
 
-Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-memberships). The way from *renewal stopped* to *read only* stands there in the text but not in its picture.
+Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions).
 
 ## 5. Order
 
@@ -194,23 +194,28 @@ stateDiagram-v2
   state "Applied" as Applied
   state "Failed" as Failed
   state "Cancelled" as Cancelled
+  state "Expired" as Expired
   [*] --> Open: we write it
   Open --> Paid: the provider says so
   Paid --> Applied: seats and period are given
   Open --> Failed: the charge did not work
   Open --> Cancelled: replaced, or not wanted
+  Open --> Expired: the hour is over
+  Expired --> Paid: paid late, nothing took its place
   Applied --> [*]
   Failed --> [*]
   Cancelled --> [*]
+  Expired --> [*]
 ```
 
 - Seats and period come **only** with *applied*, in one step, once.
 - For each workspace at most one purchase is open at a time. A second page shows the same one.
-- An order is cancelled only after the provider has closed its page to pay. If it was paid already, it is applied and not cancelled.
-- A payment that finds its order not open, or its period paid, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
-- A purchase can be paid for one hour. How it ends when nobody has paid is [not written down yet](processes.md#not-decided-yet).
+- An order is cancelled, or expires, only after the provider has closed its page to pay. If it was paid already, it is applied and not cancelled.
+- A payment for an **expired** order is checked with the provider. If nothing has taken its place, it is applied; otherwise all of it goes back.
+- Any other payment that finds its order not open, or its period paid, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
+- A purchase can be paid for one hour. A renewal has no page and no hour: it is charged, or it fails.
 
-Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-memberships), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88).
+Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88).
 
 ## 6. Pen
 

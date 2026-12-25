@@ -309,7 +309,7 @@ What an open tab notices:
 
 #### 4.5 The files of the program: compressed beforehand, kept by the browser
 
-- **Compressed once, when the image is made:** each file as Brotli (strongest level) and gzip, with what Node brings along, so no new library. The server only picks the one the browser takes. The engine alone goes from 18.6 MB to **5.1 MB** ([performance.md](../performance.md); ADR-0009 §8.4 still says 3.3). For 300 people and a delivery a week that is about 1.5 GB a week, still nothing for the line.
+- **Compressed once, when the image is made:** each file as Brotli (strongest level) and gzip, with what Node brings along, so no new library. The server only picks the one the browser takes. The engine alone goes from 18.6 MB to **5.1 MB** ([performance.md](../performance.md); ADR-0009 §8.4). For 300 people and a delivery a week that is about 1.5 GB a week, still nothing for the line.
 - Never while answering: that work belongs to the build and not to the processor that all products share. The proxy must not do it either; its `compress` had three holes in the last two months of this year.
 - Each name contains the digest of its content, so a file never changes: `Cache-Control: max-age=31536000, immutable`, `public` for `frame`, `private` for `app` and `use`, which are only sent to whoever may have them (ADR-0009 §4.2). The page itself and `sw.js`, which keeps the files in the browser, are `no-cache`, so a new version is found at the next opening. `Vary: Accept-Encoding`. The engine goes out as `application/wasm`, so that the browser translates it while it still arrives.
 - **The headers that protect the page come from the program, all of them and on every answer:** `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` (ADR-0002 §7), `Content-Security-Policy`, `Strict-Transport-Security`. The plan had left them to the proxy. There they would lie in settings that others look after, and nobody would notice if they were gone. The trial round of §4.2 looks for them.
@@ -357,7 +357,7 @@ Its weekly report on Mondays shows that the chain still reaches the mailbox.
 
 **Decided 2026-12-25 (R-97): nothing is paid for mail.** In this order: a further address in the mail service the company already has, if that costs nothing; otherwise the free plan of a sending service that puts no advertising of its own into the mails (one of them allows 3,000 a month and 100 a day, to be checked at its own page when it is set up; enough, because mails go out only for confirming, recovering and notices); last, a server of our own. All three speak ordinary SMTP, so changing is one address in the settings. When the free amount of a day is used up, mails wait in our own queue and go out next day, recovery and confirmation first, and we are told. The comparison below stands; its paid mailbox is not taken.
 
-**The way that arrives best is the mail service the company already has,** with an address of BidCad's own domain, by ordinary encrypted SMTP with a login. **Not from a mail server of our own.** ADR-0009 §1 says "by plain SMTP from our own server, without a paid service" and leaves the question of arrival to this record. The program stays the same, only the address in `BIDCAD_SMTP_URL` is another one.
+**The way that arrives best is the mail service the company already has,** with an address of BidCad's own domain, by ordinary encrypted SMTP with a login. **Not from a mail server of our own.** ADR-0009 §1 said "from our own server" until 2026-12-25 and now points here. The program stays the same, only the address in `BIDCAD_SMTP_URL` is another one.
 
 | | Own server | The company's mail service |
 |---|---|---|
@@ -589,8 +589,8 @@ Foreign cards cost a little more with some of them.
 | `plan.md` §3.4 and P12.4 | Another proxy (Caddy) with its own certificates, which also sets the headers; "for services only" as soon as the owner says yes to the image |
 | ADR-0002 §7 | "Later by the production proxy": the program sends the headers itself (§4.5) |
 | ADR-0006 §1, D-07 | "BidCad's own apps are never containerised": still true for development, no longer for the server, after the same yes |
-| ADR-0009 §1 and piece D | "By plain SMTP from our own server": by plain SMTP through the company's mail service (§6) |
-| ADR-0009 §8.4 | The engine weighs 5.1 MB compressed, not 3.3 |
+| ADR-0009 §1 and piece D | "By plain SMTP from our own server": through a mail service that costs nothing (§6). Corrected there on 2026-12-25 |
+| ADR-0009 §8.4 | The engine weighs 5.1 MB compressed, not 3.3. Corrected there |
 | ADR-0009 §5.5, §8.6 | Uploads do not wait unread for as long as it takes, but 20 s, and then in the browser |
 | Skill `axum-backend` §3 | Secrets as values of environment variables: as files |
 

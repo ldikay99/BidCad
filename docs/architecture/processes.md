@@ -15,7 +15,7 @@ State: 2026-12-25. Words as in the [glossary](glossary.md). The states that thin
 | 7 | [12 hours without activity](#7-12-hours-without-activity) | 17 | [Going back in the history](#17-going-back-in-the-history) |
 | 8 | [An AI connects](#8-an-ai-connects) | 18 | [The same thing arrives twice](#18-the-same-thing-arrives-twice) |
 | 9 | [An AI works in the open tab](#9-an-ai-works-in-the-open-tab) | 19 | [Our server restarts](#19-our-server-restarts) |
-| 10 | [Render or export](#10-render-or-export) | | [Not decided yet](#not-decided-yet) |
+| 10 | [Render or export](#10-render-or-export) | | |
 
 **Two rules hold in all of them.** A change in the database happens completely or not at all, so a power cut in the middle leaves the state from before. And each thing a person does carries a key, so a repeat does nothing new ([18](#18-the-same-thing-arrives-twice)).
 
@@ -54,9 +54,10 @@ sequenceDiagram
 4. The answer on the screen is **the same for every address**, also when it has an account already. Only the mail says so. Nobody can find out who is a customer.
 5. The link opens a page with a button. Only the button confirms, because some mail programs open links by themselves. The link works for 24 hours, once.
 6. The browser in which it is pressed counts as a usual one from the start.
-7. After logging in there is nothing yet but the page to pay ([11](#11-buy)). There is no trial (R-62). Who was invited by a company accepts the invitation instead.
+7. Until it is confirmed, the account can do one thing: ask for a new link. After 30 days without that it is deleted, and the address is free again.
+8. After logging in there is nothing yet but the page to pay ([11](#11-buy)). There is no trial (R-62). Who was invited by a company accepts the invitation instead.
 
-**If it breaks:** the page is closed after sending: the mail comes all the same. The mail service is away: the mail waits in the outbox and is tried again. Pressed twice: one account.
+**If it breaks:** the page is closed after sending: the mail comes all the same. The link is too old: log in and ask for a new one. The mail service is away: the mail waits in the outbox and is tried again. Pressed twice: one account.
 
 ## 2. Log in
 
@@ -88,7 +89,7 @@ flowchart TB
 
 1. The page makes a **place key** that never leaves this browser, and sends its public half along.
 2. The server looks at the counters first. Wrong tries are counted for each known browser, for all unknown ones together, and for each network. When too many have come, it no longer checks passwords from there. **The account is never locked**, so a stranger who fails on purpose does not shut anybody out at their usual browser.
-3. If the account is open elsewhere and that place answered within the last 2 minutes, the question of [3](#3-log-in-elsewhere) comes. If it was silent for longer, its session ends without a question, and the person reads when it was last seen.
+3. If the account is open elsewhere and that place answered within the last 2 minutes, the question of [3](#3-log-in-elsewhere) comes. If it was silent for longer, its session ends without a question: that place cannot be reached, and waiting for it would lock the person out. Its work is in its journal and comes back as a separate version. The person reads when it was last seen.
 4. The session begins. The browser gets a cookie. The page then proves about every 4 minutes with its place key that it is still the same browser. A copied cookie alone opens nothing.
 5. A **new browser** is let in, but the person gets a mail, and a line appears at the usual place with *It was not me*. In its first 24 hours it opens 30 drawings at full speed and then one a minute, and it cannot change the account.
 6. If an AI was connected before, BidCad asks "Go on with it?" ([8](#8-an-ai-connects)).
@@ -391,7 +392,7 @@ sequenceDiagram
 | BidCad is closed, or the tab sleeps | Please open BidCad, then ask me again | No |
 | Another drawing is in front | Go back, or choose that one | No |
 | The person is in the middle of something | Finish it, then ask me again | No |
-| The membership is not paid, or there is no seat | Why, in one sentence | No |
+| The subscription is not paid, or there is no seat | Why, in one sentence | No |
 | It took too long, or the AI itself broke off | That it was stopped | No, it was taken back |
 | The line broke after the tab had begun | Look at the drawing first | Perhaps. It is never sent twice |
 
@@ -442,13 +443,13 @@ flowchart TB
 | The tab is closed | The picture is gone. It can be made again from the drawing |
 | Another place takes over | It is finished here, and the file stays here |
 | The right ends (seat taken back, left the company) | It is stopped, the unfinished file is deleted |
-| The membership ends | The one under way is finished, no other begins |
+| The subscription ends | The one under way is finished, no other begins |
 
 The last three are designed. So is this: finished files wait sealed in the browser until they are saved, also after logging out.
 
 ## 11. Buy
 
-Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-memberships), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88) · the words on the screen: [before-paying.md](../legal/before-paying.md)
+Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88) · the words on the screen: [before-paying.md](../legal/before-paying.md)
 
 | | |
 |---|---|
@@ -480,14 +481,15 @@ sequenceDiagram
 3. The server writes the **order first** and then asks the provider for a page to pay it. We never see a card number.
 4. That it is paid can reach us in three ways: the message of the provider, the person who comes back, and our own question every 5 minutes. All three end in the same place, and it acts once.
 5. The seats exist from then on. A mail says what was agreed.
+6. When the hour is over and nobody has paid, the provider closes its page, and the order is *expired*. The person can simply begin again.
 
 A seat bought in the middle of a period costs the days that are left. Buying **more** asks for the password again and for a usual browser; the first purchase does not.
 
-**If it breaks:** pressed twice, or two pages open: one order, one charge. Paid although the order was no longer open: the money goes back, once, and we are told. Once a day all payments are compared with all orders.
+**If it breaks:** pressed twice, or two pages open: one order, one charge. Paid just as the hour ended, and we learn of it later: we ask the provider, and the order counts if nothing has taken its place; otherwise all of the money goes back. A payment too many goes back too, once, and we are told. No money stays with us without anything for it. Once a day all payments are compared with all orders.
 
 ## 12. Renew
 
-Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-memberships) · times and words: [before-paying.md](../legal/before-paying.md), [N3 to N6](../legal/README.md#3-what-the-program-must-do-because-of-the-law)
+Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions) · times and words: [before-paying.md](../legal/before-paying.md), [N3 to N6](../legal/README.md#3-what-the-program-must-do-because-of-the-law)
 
 | | |
 |---|---|
@@ -516,7 +518,7 @@ flowchart TB
 
 ## 13. A payment fails
 
-Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-memberships)
+Designed: P15.11 · [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions)
 
 | | |
 |---|---|
@@ -548,10 +550,10 @@ Designed: P15.11 · [ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md
 
 | | |
 |---|---|
-| **Who starts it** | Who pays: *Account*, *Membership*, *Stop renewal* |
+| **Who starts it** | Who pays: *Account*, *Subscription*, *Stop renewal* |
 | **What they see** | What happens then, one button, and a mail as proof. No password again, no reason, no offers |
 | **What is kept** | Everything works to the end of what was paid. The drawings stay after it |
-| **If it breaks in the middle** | Pressed again, it stops once. A charge that comes although it was stopped in time goes back |
+| **If it breaks in the middle** | Our own note counts, at once. The provider is told again until it answers. If it charges all the same, all of it goes back |
 
 ```mermaid
 sequenceDiagram
@@ -561,7 +563,7 @@ sequenceDiagram
   P->>S: Stop renewal
   S->>S: noted, mail written
   S-->>P: done, you will not be charged again
-  S->>V: do not renew this one
+  S->>V: do not renew this one, again until it answers
   Note over P,S: everything works until the last day
   opt before the last day ends
     P->>S: Renew again
@@ -602,7 +604,7 @@ flowchart TB
 2. A seat goes to a **different** person at most once in 30 days, counted from the last acceptance. The owner may always take one for themselves.
 3. Who has no account yet gets a link that is tied to their mail address. An invitation that nobody accepts does not count, and it dies when the one who wrote it leaves.
 4. Without a seat a person sees only the frame of the page: the name of the company, and "ask your owner". No drawing, not even a name (R-80).
-5. The drawings stay with the company. The owner sees them and can pass them on.
+5. The drawings stay where they are: with the company, and with this person as their holder. With a new seat they find them again. The owner sees them all the time and can pass them on to somebody else.
 
 ## 16. A person leaves a company
 
@@ -753,18 +755,3 @@ sequenceDiagram
 **A fault without notice** is the same without the 30 seconds. For the first 2 minutes afterwards every session counts as present, so that a login still asks before it closes another place.
 
 **The machine itself is down:** nobody can log in, and open tabs draw on for up to 12 hours. **The disk is dead:** everything on it is lost, because there is no copy outside (R-95).
-
----
-
-## Not decided yet
-
-Found while writing this. None of it loses work; each needs one sentence in an ADR before it is built.
-
-| Process | What is missing | Needed by |
-|---|---|---|
-| 1 | How somebody gets a new link when the 24 hours are over, and what an account can do before it is confirmed | P15.3 |
-| 2 | Changing the password makes every known browser unknown (the epoch goes up). Whether the browser in which it was changed stays a usual one is said for *Forgot password*, not for this | P15.3 |
-| 11 | How an order ends when its hour is over and nobody has paid | P15.11 |
-| 14 | The picture of the states in ADR-0009 §7 has no way from paid to read only at the end of a period that was not renewed. The text says that it goes there | P15.11 |
-| 14 | Whether stopping counts from our own note on, also when the provider does not answer at that moment. It is drawn that way here | P15.11 |
-| 15 | That drawings stay with a person who loses the seat but not the membership. It follows from the rights: they see nothing until they have a seat again | P15.10 |
