@@ -216,9 +216,11 @@ Docker has no limit for a folder on an ordinary disk. So BidCad gets **two files
 
 - They are written full once, with zeros, so the room really belongs to BidCad. **When another product fills the machine's disk, BidCad saves on; when BidCad fills its own, the others notice nothing.** Both directions at once, and no other setting of the machine is touched.
 - Two files and not one, because a full folder of drawings must not stop the database.
-- "On the disk" stays true: when a program forces a file to the disk, the system passes that on through the file underneath to the real disk (`loop.c`). ADR-0009 §3.6 counts on it.
+- "On the disk" holds only with **direct writing past the memory of the machine** (`losetup --direct-io=on`, `/sys/block/loopN/loop/dio` must read `1`). Without it the file underneath goes through the machine's memory, one flush covers all of it, and an error of the real disk is told once, to whoever flushes first: that one is told "failed", and another one, whose bytes were lost, "saved" (security review of P15.5e, 2026-12-25, reasoned from `loop.c`). It also makes the reading back of a file a reading of the disk and not of the memory. ADR-0009 §3.6 counts on it.
+- Because of this the device is set up by a small unit of its own before the mount, which fails when `dio` is not `1`; the mount then waits for it instead of using the option `loop`. An alarm tells when `dio` is ever `0`. To be proven on the test system (P15.19), with an error of the disk made on purpose.
+- The file system stops writing at the first error of its own (`errors=remount-ro`); the storage then refuses new files and says so.
 - They can be made larger while in use (more zeros at the end, `losetup -c`, `resize2fs`). Smaller only with a stop.
-- In `/etc/fstab` with `loop,nofail,nodev,nosuid,noexec,x-systemd.before=docker.service`. `nofail`, because the machine must start for the others even if this disk is damaged.
+- In `/etc/fstab` with `nofail,nodev,nosuid,noexec,errors=remount-ro,x-systemd.before=docker.service` and `x-systemd.requires=` the unit above. `nofail`, because the machine must start for the others even if this disk is damaged.
 - **An empty folder must never look like an empty BidCad.** If a disk is missing at start, Docker would create an empty folder in its place and PostgreSQL would begin a new database in it. Therefore the containers use a folder *inside* the disk and may not create it (`create_host_path: false`): no disk, no start, alarm. And the program refuses to start with a database that nobody has prepared by hand.
 
 Measured is what `df` says about both disks, each minute, by the watcher and by the program (its rules at 60, 80 and 90 %, ADR-0009 §3.6).
