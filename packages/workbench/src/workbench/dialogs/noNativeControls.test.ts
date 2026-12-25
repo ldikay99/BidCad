@@ -61,7 +61,7 @@ describe("native controls (R-40) in the dialog sources", () => {
 describe("content security policy: no Radix overlay, select or modal menu in the workbench sources", () => {
   it("the whole workbench source tree is clean", () => {
     expect(() => assertCspSafeSources(here("../.."))).not.toThrow();
-  });
+  }, 30_000); // reads every source file: slow from a cold disk
 
   it("the scanner does fail on a bad import, so the check above can fail", () => {
     const found = scanSourceForCspHazards(
