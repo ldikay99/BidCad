@@ -749,4 +749,5 @@ drawing stays as it was.
 Cameras that move are not part of the building document: they are tours, kept in the same drawing and
 made with their own commands. `model3d.apply` and `model3d.read` leave them as they are. See "Camera
 tours" in [3d-with-ai.md](3d-with-ai.md): `model3d.tour.film` makes a short film of a building in one call,
+`model3d.tour.build` one in which the model builds itself,
 `model3d.tour.new` takes the keys of an animation, and `model3d.tour.change` changes them.

@@ -954,7 +954,7 @@ impl Host3d {
                 .map(|(h, m)| p::Problem3d { handle: map::hex(*h), message: m.clone() })
                 .collect(),
             problem_count: map::to_u32(scene.problems.len()),
-            objects: map::to_u32(self.hands.objects(&self.view)),
+            objects: map::to_u32(self.hands.objects(&self.view).saturating_sub(self.making.lines)),
             bounds: self.view.bounds().map(of),
             section_box: x.section_box.map(of),
             section_plane: x.section_plane.map(|(at, n)| p::Plane3 { point: (at * k).into(), normal: n.into() }),
@@ -988,6 +988,16 @@ impl Host3d {
         });
         if scene.nodes.is_empty() {
             return Err(refused("There are no 3D objects to render yet: draw a wall or a solid first.".into()));
+        }
+        if let Some((_, t)) = of_tour.as_ref().filter(|(_, t)| t.builds())
+            && let Some(d) = self.shown.as_ref().map(|k| &k.doc)
+        {
+            if !q.film.unwrap_or(false) {
+                // Nothing of it may be there yet: then the picture is of the ground and the sky.
+                bidcad_scene::tour::built(d, &mut scene, t.stage(time));
+            } else if t.draws_plan() {
+                bidcad_scene::tour::draw_plan(d, &mut scene);
+            }
         }
         if q.hidden
             && let Some(x) = s.state().ok().and_then(|st| self.docs.get(&st.uid))

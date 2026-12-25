@@ -8,7 +8,7 @@ import { filmWords } from "./names.ts";
 import { useTimelineRegion } from "./region.ts";
 import { Searching } from "./Searching.tsx";
 
-/** There is no animation yet: what to do, and the two buttons that do it. `low`: the buttons only, in one row. */
+/** There is no animation yet: what to do, and the buttons that do it. `low`: the buttons only, in one row. */
 export function EmptyTimeline({ loading, low }: { loading: boolean; low: boolean }) {
   const { t } = useI18n();
   const session = useEngineSession();
@@ -46,6 +46,13 @@ export function EmptyTimeline({ loading, low }: { loading: boolean; low: boolean
             <Button disabled={busy} onClick={() => void control.begin("model3d.tour.film", filmWords(t))}>
               <Icon name="film" size={16} />
               {t("Make a film of the model")}
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => void control.begin("model3d.tour.build", { name: t("Model being built") })}
+            >
+              <Icon name="building" size={16} />
+              {t("Film it being built")}
             </Button>
           </div>
           <Searching any />

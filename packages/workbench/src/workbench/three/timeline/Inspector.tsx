@@ -202,6 +202,8 @@ function TrackKeys({ row, fps }: { row: ReturnType<typeof trackKeys>[number]; fp
   const control = timelineOf(useEngineSession());
   const { track, chosen } = row;
   const { name, digits } = channelNames(t)[track.channel] ?? { name: track.channel, digits: 2 };
+  // Everything but the sun counts in stops, or from nothing (0) to all of it (1).
+  const degrees = track.channel.startsWith("sun");
   const single = chosen.length === 1 ? chosen[0] : undefined;
   const edit = (fields: Partial<{ time: number; value: number; ease: Ease }>): Change =>
     trackChange(
@@ -234,9 +236,9 @@ function TrackKeys({ row, fps }: { row: ReturnType<typeof trackKeys>[number]; fp
       ) : null}
       <Quantity
         label={t("Value")}
-        {...(track.channel === "exposure" ? {} : { unit: "°" })}
+        {...(degrees ? { unit: "°" } : {})}
         value={agree(chosen.map((k) => k.value))}
-        step={track.channel === "exposure" ? 0.1 : 1}
+        step={degrees ? 1 : 0.1}
         digits={Math.max(1, digits)}
         onKeep={(value) => void control.change([edit({ value })], keep)}
         className="w-15!"

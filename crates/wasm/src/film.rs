@@ -9,7 +9,7 @@ use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo};
 use bidcad_render_gpu::view3d::{Film3d, Lens3d, Look3d, MOST_SHOTS, Options3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
-use bidcad_scene::tour::{Pose, Tracks};
+use bidcad_scene::tour::{Assembly, Pose, Tracks};
 use serde::Deserialize;
 
 use crate::hands3d::Hands;
@@ -26,7 +26,7 @@ pub struct Look {
     pub layers: Vec<(String, [u8; 3])>,
     #[serde(default)]
     pub theme: Option<p::CanvasTheme>,
-    /// What opens in it ([`p::Film3dFile::tracks`]).
+    /// What opens in it and how it is built ([`p::Film3dFile::tracks`]).
     #[serde(default)]
     pub tracks: String,
     #[serde(default)]
@@ -82,6 +82,8 @@ pub struct Filming {
     making: Making,
     hands: Hands,
     tracks: Tracks,
+    /// The order in which the model is built, where the tour does.
+    built: Option<Assembly>,
     parts: Parts,
     /// Seconds from the first image.
     time: f64,
@@ -125,8 +127,11 @@ impl Filming {
         let mut hands = Hands::default();
         if tracks.opens() {
             hands.follow(&mut view);
+            hands.show(&mut view, &tracks, 0.0, true);
         }
-        Ok(Filming { view, making: Making::default(), hands, tracks, parts: look.parts, time: 0.0 })
+        // Of the scene with its doors as they are filmed.
+        let built = tracks.builds().then(|| Assembly::new(view.scene()));
+        Ok(Filming { view, making: Making::default(), hands, tracks, built, parts: look.parts, time: 0.0 })
     }
 
     /// The camera of the next image, `seconds` after the last one, and its light (`view3d.film`).
@@ -150,6 +155,10 @@ impl Filming {
         self.view.set_time(self.time);
         // Every image is a picture of its own, with all of its shadows.
         self.hands.show(&mut self.view, &self.tracks, self.time, true);
+        if let Some(all) = &self.built {
+            let stage = self.tracks.stage(self.time);
+            self.view.build_up(|i| all.stand(i, stage));
+        }
         self.view.mark_dirty();
         self.making.look_for_images();
         Ok(())

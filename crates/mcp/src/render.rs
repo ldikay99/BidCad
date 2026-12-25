@@ -181,6 +181,12 @@ fn render(d: &Drawing, what: &Render3d) -> Result<Rendered3d, String> {
     let start = Instant::now();
     let watch = WATCH.with(|c| c.borrow().clone());
     let mut scene = bidcad_scene::build(d, &bidcad_scene::BuildOptions::default());
+    if let Some(stage) = what.built {
+        bidcad_scene::tour::built(d, &mut scene, stage);
+        if scene.nodes.is_empty() {
+            return Err("Nothing of the model is there at that moment of the film yet.".into());
+        }
+    }
     scene.settings.grade.clone_from(&what.grade);
     scene.time = what.time;
     if scene.nodes.is_empty() {
@@ -252,7 +258,7 @@ mod tests {
     fn requests_above_the_limits_are_refused_with_what_is_allowed() {
         let l = RenderLimits::server();
         let ask = |width, height, samples| {
-            check(&Render3d { shot: Shot::Active, width, height, samples, time: 0.0, grade: Default::default(), automatic: false }, &l)
+            check(&Render3d { shot: Shot::Active, width, height, samples, time: 0.0, built: None, grade: Default::default(), automatic: false }, &l)
         };
         assert_eq!(ask(960, 540, 64), Ok(()));
         assert!(ask(4000, 100, 1).unwrap_err().contains("2048"));
@@ -265,7 +271,8 @@ mod tests {
         let own = SceneCamera { handle: bidcad_engine::doc::Handle(7), ..bidcad_raytrace::exterior_camera(&Scene::default(), 1.0) };
         let whole = Scene { cameras: vec![own.clone()], ..Scene::default() };
         let of = |scene: &Scene, width, height| {
-            let what = Render3d { shot: Shot::Active, width, height, samples: 1, time: 0.0, grade: Default::default(), automatic: false };
+            let what =
+                Render3d { shot: Shot::Active, width, height, samples: 1, time: 0.0, grade: Default::default(), automatic: false, built: None };
             camera(scene, &what).unwrap()
         };
         assert_eq!(of(&whole, 1920, 1080), own, "lying pictures are as they were");
