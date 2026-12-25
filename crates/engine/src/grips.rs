@@ -235,9 +235,13 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
             }
         }
         EntityKind::Dimension(d) => {
+            let lines = d.kind == DimKind::Angular;
             match index {
                 0 => set_xy(&mut d.p13, to),
                 1 => set_xy(&mut d.p14, to),
+                2 if lines => set_xy(&mut d.p16, to),
+                4 if lines => set_xy(&mut d.defpt, to),
+                5 if lines => set_xy(&mut d.p15, to),
                 2 => {
                     set_xy(&mut d.defpt, to);
                     if matches!(d.kind, DimKind::Radius | DimKind::Diameter) {

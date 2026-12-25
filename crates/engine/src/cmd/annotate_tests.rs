@@ -1,4 +1,4 @@
-use bidcad_doc::{AssocSnap, DimKind, Dimension, EntityKind, Handle};
+use bidcad_doc::{DimKind, Dimension, EntityKind, Handle};
 use bidcad_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -208,11 +208,20 @@ fn angular_between_lines_follows_rotation() {
     let b = line(&mut s, [0.0, 0.0], [0.0, 10.0]);
     let d = h(&s.execute("dimangular", &json!({ "lines": [a.hex(), b.hex()], "at": [3, 3] })).unwrap());
     let dm = dim(&s, d);
-    assert!(dm.assoc.iter().any(|x| matches!(x.snap, AssocSnap::Intersection { .. })));
+    assert_eq!(dm.assoc.len(), 4, "both ends of both lines: {:?}", dm.assoc);
     assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dm).value, "90°");
     // Swing the second line to 45°.
     s.execute("properties.set", &json!({ "handles": [b.hex()], "end": [10, 10] })).unwrap();
     assert_eq!(bidcad_render::dimension_in(s.doc().unwrap(), &dim(&s, d)).value, "45°");
+    // Below where the arc was: it stays between the lines, as far from their corner.
+    s.execute("properties.set", &json!({ "handles": [b.hex()], "end": [10, 2] })).unwrap();
+    let dm = dim(&s, d);
+    let want = (0.2f64).atan();
+    assert!((bidcad_render::dimension_in(s.doc().unwrap(), &dm).measurement - want).abs() < 1e-9);
+    assert!((dm.p16.xy().len() - 18f64.sqrt()).abs() < 1e-9 && dm.p16.y > 0.0 && dm.p16.y < 0.2 * dm.p16.x, "{:?}", dm.p16);
+    // Both lines moved together carry it along.
+    s.execute("move", &json!({ "handles": [a.hex(), b.hex()], "from": [0, 0], "to": [5, 0] })).unwrap();
+    assert!(near(dim(&s, d).p16.xy(), dm.p16.xy() + Vec2::new(5.0, 0.0)));
 }
 
 #[test]

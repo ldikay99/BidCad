@@ -2,6 +2,7 @@
 
 mod aci7_display;
 mod annotative_viewport;
+mod dim_angle_of_lines;
 mod dim_angular_centre;
 mod dim_post_tolerance;
 mod dim_text_format;

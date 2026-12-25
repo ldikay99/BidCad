@@ -265,6 +265,11 @@ pub(crate) fn stretch_by(e: &mut Entity, inside: &dyn Fn(Vec2) -> bool, d: Vec2)
             for p in [&mut dm.p13, &mut dm.p14, &mut dm.defpt, &mut dm.text_mid] {
                 mv(p);
             }
+            // The second line and the arc of an angle between two lines, the vertex of a three-point one.
+            if matches!(dm.kind, bidcad_doc::DimKind::Angular | bidcad_doc::DimKind::Angular3P) {
+                mv(&mut dm.p15);
+                mv(&mut dm.p16);
+            }
             dm.block = None;
         }
         EntityKind::Model3d(m) => super::model3d::plan::stretch(m, inside, d),

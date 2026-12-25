@@ -1436,6 +1436,10 @@ impl EntityKind {
             EntityKind::MText(t) => vec![t.insert.xy()],
             EntityKind::AttDef(a) => vec![a.text.justify_point()],
             EntityKind::Insert(i) => std::iter::once(i.insert.xy()).chain(i.attribs.iter().map(|a| a.text.justify_point())).collect(),
+            // Between two lines `defpt` is an end of the second line and `p16` places the arc.
+            EntityKind::Dimension(d) if d.kind == DimKind::Angular => {
+                [d.p13, d.p14, d.p16, d.text_mid, d.defpt, d.p15].iter().map(|p| p.xy()).collect()
+            }
             EntityKind::Dimension(d) => vec![d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.text_mid.xy()],
             EntityKind::MLine(m) => m.points(),
             EntityKind::Leader(l) => l.vertices.iter().map(|v| v.xy()).collect(),

@@ -226,34 +226,27 @@ fn with_assoc(k: EntityKind, assoc: Vec<DimAssoc>) -> EntityKind {
     }
 }
 
-/// Angular dimension between two lines, attached to them (vertex = their intersection).
+/// Angular dimension between two lines, the one of their four angles that `at` is in.
+fn angle_of_lines(s: &Session, a: (Vec2, Vec2), b: (Vec2, Vec2), at: Vec2) -> EntityKind {
+    dim(s, DimKind::Angular, b.0, a.0, a.1, b.1, at, "")
+}
+
+/// [`angle_of_lines`] of two line objects, attached to them.
 fn angular_from_lines(s: &Session, h1: Handle, h2: Handle, at: Vec2) -> Option<EntityKind> {
     let d = s.doc().ok()?;
     let line = |h: Handle| match &d.entity(h)?.kind {
         EntityKind::Line(l) => Some((l.a.xy(), l.b.xy())),
         _ => None,
     };
-    let ((a1, a2), (b1, b2)) = (line(h1)?, line(h2)?);
-    let (v, _, _) = bidcad_geom::line_line_infinite(a1, a2, b1, b2)?;
-    // Use the leg ends on the side of the picked arc location (the quadrant the user meant).
-    let pick = |p: Vec2, q: Vec2, snap_p: AssocSnap, snap_q: AssocSnap| {
-        let dir = if (p - v).len() > (q - v).len() { (p, snap_p) } else { (q, snap_q) };
-        let other = if dir.1 == AssocSnap::Start { (q, AssocSnap::End) } else { (p, AssocSnap::Start) };
-        let side = |x: Vec2| (x - v).normalized().dot((at - v).normalized());
-        if side(other.0) > side(dir.0) && other.0.dist(v) > 1e-9 { other } else { dir }
+    let (a, b) = (line(h1)?, line(h2)?);
+    bidcad_geom::line_line_infinite(a.0, a.1, b.0, b.1)?;
+    let on = |point: &str, handle: Handle, snap: AssocSnap| DimAssoc { point: point.into(), handle, snap };
+    let assoc = if assoc_enabled(s) {
+        vec![on("p13", h1, AssocSnap::Start), on("p14", h1, AssocSnap::End), on("defpt", h2, AssocSnap::Start), on("p15", h2, AssocSnap::End)]
+    } else {
+        Vec::new()
     };
-    let (p1, s1) = pick(a1, a2, AssocSnap::Start, AssocSnap::End);
-    let (p2, s2) = pick(b1, b2, AssocSnap::Start, AssocSnap::End);
-    let k = dim(s, DimKind::Angular3P, at, p1, p2, v, Vec2::ZERO, "");
-    let mut assoc = Vec::new();
-    if assoc_enabled(s) {
-        assoc = vec![
-            DimAssoc { point: "p13".into(), handle: h1, snap: s1 },
-            DimAssoc { point: "p14".into(), handle: h2, snap: s2 },
-            DimAssoc { point: "p15".into(), handle: h1, snap: AssocSnap::Intersection { other: h2 } },
-        ];
-    }
-    Some(with_assoc(k, assoc))
+    Some(with_assoc(angle_of_lines(s, a, b, at), assoc))
 }
 
 fn run_linear(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1257,6 +1250,18 @@ impl AngularM {
         let far = |p: Vec2, q: Vec2| if p.dist(v) > q.dist(v) { p } else { q };
         Some((v, far(a1, a2), far(b1, b2)))
     }
+    /// The dimension with its arc at `at`.
+    fn kind(&self, s: &Session, at: Vec2) -> Option<EntityKind> {
+        let (v, a, b) = self.geometry()?;
+        let at = self.located(v, at);
+        Some(match (self.first, self.second) {
+            (Some(l1), Some(l2)) if self.arc.is_none() && self.vertex_mode.is_empty() => {
+                let attached = if let [h1, h2] = self.handles.as_slice() { angular_from_lines(s, *h1, *h2, at) } else { None };
+                attached.unwrap_or_else(|| angle_of_lines(s, l1, l2, at))
+            }
+            _ => dim(s, DimKind::Angular3P, at, a, b, v, Vec2::ZERO, ""),
+        })
+    }
     /// The arc location `at`, turned into the locked quadrant (same radius) when one is set.
     fn located(&self, v: Vec2, at: Vec2) -> Vec2 {
         match self.quadrant {
@@ -1305,15 +1310,10 @@ impl Interactive for AngularM {
             self.asking_quadrant = false;
             return Ok(Step::Continue);
         }
-        if let Some((v, a, b)) = self.geometry() {
+        if self.geometry().is_some() {
             return match i {
                 Input::Point(at) => {
-                    let at = self.located(v, at);
-                    let k = match (self.handles.as_slice(), self.arc) {
-                        ([h1, h2], None) => angular_from_lines(s, *h1, *h2, at),
-                        _ => None,
-                    };
-                    let k = k.unwrap_or_else(|| dim(s, DimKind::Angular3P, at, a, b, v, Vec2::ZERO, ""));
+                    let Some(k) = self.kind(s, at) else { return Ok(Step::Continue) };
                     add_dim(s, self.text.apply(k))?;
                     Ok(Step::Done)
                 }
@@ -1379,9 +1379,7 @@ impl Interactive for AngularM {
         }
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
-        self.geometry()
-            .map(|(v, a, b)| vec![self.text.apply(dim(s, DimKind::Angular3P, self.located(v, c), a, b, v, Vec2::ZERO, ""))])
-            .unwrap_or_default()
+        self.kind(s, c).map(|k| vec![self.text.apply(k)]).unwrap_or_default()
     }
 }
 
