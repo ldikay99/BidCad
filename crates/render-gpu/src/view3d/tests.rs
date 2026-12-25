@@ -1078,7 +1078,9 @@ impl Offscreen {
         let x4 = |f| adapter.get_texture_format_features(f).flags.sample_count_supported(4);
         let samples = if x4(FORMAT) && x4(wgpu::TextureFormat::Depth32Float) { 4 } else { 1 };
         println!("adapter: {:?}, {samples} samples", adapter.get_info());
-        Some(Offscreen { device, queue, samples, faults })
+        let gpu = Offscreen { device, queue, samples, faults };
+        gpu.shoot(&mut super::offscreen::first((64, 64)), 0, 64, 64);
+        Some(gpu)
     }
 
     fn target(&self, width: u32, height: u32) -> Picture {

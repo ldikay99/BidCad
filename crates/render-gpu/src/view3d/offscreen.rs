@@ -5,10 +5,15 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use bidcad_engine::doc::{Category3d, Handle, Material3d};
+use bidcad_engine::geom::Mat4;
+use bidcad_scene::{MeshPart, Node, Scene, SceneMesh};
+
 use super::gpu::{DEPTH, Target};
 use super::{Stats3d, View3d};
 use crate::RenderError;
 use crate::gpu::GpuFaults;
+use crate::view::Canvas;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const PLANES: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
@@ -140,6 +145,45 @@ fn adapter(which: Device3d) -> Result<wgpu::Adapter, RenderError> {
     list.into_iter().next().ok_or_else(|| RenderError::Adapter(none.into()))
 }
 
+/// A few cubes one behind the other.
+fn cubes() -> Scene {
+    let mut m = SceneMesh::default();
+    for axis in 0..3 {
+        for side in [-1.0_f32, 1.0] {
+            let start = m.positions.len() as u32;
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let place = |of: [f32; 3]| [of[(3 - axis) % 3], of[(4 - axis) % 3], of[(5 - axis) % 3]];
+                m.positions.push(place([side, a * side, b]));
+                m.normals.push(place([side, 0.0, 0.0]));
+                m.uvs.push([a, b]);
+            }
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+        }
+    }
+    m.parts.push(MeshPart { name: String::new(), start: 0, count: 36, material: 0 });
+    let at = |i: f64| Mat4 { m: [[1.0, 0.0, 0.0, i * 1.5], [0.0, 1.0, 0.0, i * 2.5], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] };
+    let node = |i: u32| Node {
+        name: String::new(),
+        handle: Handle(u64::from(i) + 1),
+        layer: "0".into(),
+        category: Category3d::default(),
+        mesh: 0,
+        transform: at(f64::from(i)),
+    };
+    Scene { materials: vec![Material3d::default()], meshes: vec![Arc::new(m)], nodes: (0..4).map(node).collect(), ..Scene::default() }
+}
+
+/// What a new device draws first, for nobody. Through the older interface some cards leave out pieces of the
+/// first picture of a new device, at times: what they remember of its depth is not ready yet. Once a picture
+/// with something in it was drawn **and read back** every later one is right, also one of another size. An empty
+/// picture, time, or waiting without reading it back make it rarer and no more.
+pub(super) fn first(size: (u32, u32)) -> View3d {
+    let mut view = View3d::new();
+    view.resize(Canvas::new(f64::from(size.0), f64::from(size.1), 1.0));
+    view.set_scene(Arc::new(cubes()));
+    view
+}
+
 impl Offscreen {
     /// Pictures of `size` pixels; even numbers for [`Offscreen::shoot`].
     pub fn open(size: (u32, u32), which: Device3d) -> Result<Offscreen, RenderError> {
@@ -193,9 +237,13 @@ impl Offscreen {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
         });
         let card = info.device_type != wgpu::DeviceType::Cpu;
-        let (name, fetches, spare) = (info.name, VecDeque::new(), Vec::new());
+        let (name, fetches, spare) = (info.name.clone(), VecDeque::new(), Vec::new());
         let mut o =
             Offscreen { device, queue, faults, name, card, samples, deep, size, out, view, msaa, planes, planes_view, pipe, group, fetches, spare };
+        if info.backend == wgpu::Backend::Gl {
+            o.draw(&mut first(size))?;
+            o.picture()?;
+        }
         o.check()?;
         Ok(o)
     }

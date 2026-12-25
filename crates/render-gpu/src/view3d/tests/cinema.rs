@@ -159,3 +159,18 @@ fn view3d_what_the_camera_passes_is_blurred_and_signs_glow() {
     let red = |px: &[u8]| (-3..=3).map(|y| pixel(px, W, [c[0] - 5.0, c[1] + f64::from(y)])[0]).sum::<i32>();
     assert!(red(&still) > red(&screen) + 12, "{} {}", red(&still), red(&screen));
 }
+
+/// The first picture of a new device had holes now and then, about one of ten: see `offscreen::first`.
+#[test]
+fn view3d_first_picture_of_a_new_device_is_whole() {
+    for i in 0..24 {
+        let Some(gpu) = Offscreen::new() else { return };
+        let mut view = stage();
+        let mut take = || {
+            film(&mut view, 1, 0.0);
+            gpu.shoot(&mut view, 1, W, H).0
+        };
+        let (first, second) = (take(), take());
+        assert!(first == second, "device {i}: {} apart", apart(&first, &second));
+    }
+}
