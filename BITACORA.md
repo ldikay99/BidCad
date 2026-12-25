@@ -18,6 +18,16 @@
 
 ## 2026-12-25
 
+### 2026-12-25 12:24 -05 — The owner's browser stays quick while the agents test
+- **What changed:** heavy.sh runs every command in a system box (idle weight against the owner's programs, at most 8 GB before it is slowed) and closes what the command leaves behind, also when it is stopped from outside, which it did not do before. Tests of the file storage force writes in memory instead of the only SSD.
+- **Files:** scripts/heavy.sh, REGLAS.md (D-18), TAREAS.md (P15.27), .claude/orchestrator/common-brief.md
+- **Commits:** this one
+- **Gate:** not run (tools); the box proven in both lanes: answer, input, leftovers closed, stopped with TERM and INT
+- **Push:** with this commit
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** old build folders of main and P11.53, worktree and branch of P11.53b removed
+- **Notes:** Measured with a load of about 24: a piece of work on eight cores took 195 and 209 ms outside the box and 129 and 104 ms with our work inside it. Forced writes on the SSD: 355 a second before, 1 after, in short samples.
+
 ### 2026-12-25 11:52 -05 — Product page, installation guide, and faults found by the owner in the garden house
 - **What changed:** P15.15: README as a product page with pictures and films made by BidCad itself; docs/install.md for people and AIs, followed in a clean copy. P11.54 (3D from Plan explains itself), P11.55 (pipes, ducts and cables from the plan: floor levels read wrong, fixed heights, loose pieces) and P11.56 (pointer and submenus over a drawing) written down; the last two started.
 - **Files:** README.md, docs/install.md, docs/media/ (9 files), docs/dev-setup.md, TAREAS.md

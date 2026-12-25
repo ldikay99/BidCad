@@ -5,18 +5,30 @@
 # own for one short command (a check of one crate, one test file): one at a time, on three cores, stopped
 # after 150 s. Helper crates outside the repository get its compiler too, so that the shared cache serves them.
 # HEAVY_MOST is the longest one command may hold a turn, in seconds (5400): what hangs must not stop the others.
+# Every command runs in a box of the system (slice app-bidcad): the owner's programs go before it on all cores,
+# `nice` alone counts only between programs of one window; and what a command leaves behind (a browser, a server)
+# is closed with the box. It waits for a command in the background, so that stopping `heavy` stops the command too.
+BOX=bidcad-$$
+box() {
+  local user="systemctl --user"
+  if $user set-property --runtime app-bidcad.slice CPUWeight=idle MemoryHigh=8G 2>/dev/null; then
+    systemd-run --user --scope -q --slice=app-bidcad.slice --unit="$BOX" -p TimeoutStopSec=5 -- "$@"
+  else "$@"; fi
+}
+unbox() { systemctl --user stop "$BOX.scope" 2>/dev/null; }
 S=$HOME/.cache/bidcad/slots; Q=$S/queue; mkdir -p "$Q"; N=${HEAVY_SLOTS:-3}; t0=$SECONDS
 [ -n "${RUSTUP_TOOLCHAIN:-}" ] || export RUSTUP_TOOLCHAIN=1.99.1
 ulimit -e 1 2>/dev/null # test browsers would raise their own priority above the owner's programs
 if [ -n "${HEAVY_LIGHT:-}" ]; then
   exec 8>"$S/light.lock"; flock 8
   export CARGO_BUILD_JOBS=2; unset HEAVY_LIGHT
-  taskset -c 5-7 nice -n 19 ionice -c3 timeout 150 "$@" 8>&-; r=$?
+  trap unbox EXIT; trap 'exit 130' INT TERM HUP
+  box taskset -c 5-7 nice -n 19 ionice -c3 timeout 150 "$@" 8>&- <&0 & wait $!; r=$?
   [ "$r" -eq 124 ] && echo "heavy: not a short command, stopped after 150 s: take a normal turn" >&2
   exit "$r"
 fi
 T=$( [ -n "${HEAVY_FIRST:-}" ] && printf 0 || printf 1 )$(date +%s%N).$$; : > "$Q/$T"
-trap 'rm -f "$Q/$T"' EXIT; trap 'exit 130' INT TERM HUP
+trap 'rm -f "$Q/$T"; unbox' EXIT; trap 'exit 130' INT TERM HUP
 mine() { # is this the oldest ticket whose process still lives?
   local f p
   for f in "$Q"/*; do
@@ -42,7 +54,7 @@ while :; do
         [ $((SECONDS - t0)) -gt 5 ] && echo "heavy: slot $i after $((SECONDS - t0)) s" >&2
         echo "$$ $(date +%H:%M:%S) $PWD $*" | cut -c1-300 > "$S/$i.who"
         export CARGO_BUILD_JOBS=3
-        taskset -c 0-7 nice -n 19 ionice -c3 timeout -k 20 "${HEAVY_MOST:-5400}" "$@" 9>&-; r=$?; [ "$r" -eq 124 ] && echo "heavy: stopped after ${HEAVY_MOST:-5400} s: something hangs, or it is work for several turns" >&2; : > "$S/$i.who"; exit $r
+        box taskset -c 0-7 nice -n 19 ionice -c3 timeout -k 20 "${HEAVY_MOST:-5400}" "$@" 9>&- <&0 & wait $!; r=$?; [ "$r" -eq 124 ] && echo "heavy: stopped after ${HEAVY_MOST:-5400} s: something hangs, or it is work for several turns" >&2; : > "$S/$i.who"; exit $r
       fi
       exec 9>&-
     done
