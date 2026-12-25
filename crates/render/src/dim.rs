@@ -911,7 +911,7 @@ pub fn dimension_geometry_with(d: &Dimension, st: &DimStyle, dimscale: f64, font
                 let u = (foot - vertex).normalized();
                 let at = |p: Vec2| (p - vertex).dot(u);
                 let (near, far) = if lines.is_some() { (at(line.0).min(at(line.1)), at(line.0).max(at(line.1))) } else { (0.0, vertex.dist(leg)) };
-                vertex + u * r.clamp(near, far.max(near))
+                vertex + u * r.max(near).min(far.max(near))
             };
             if !st.suppress_ext1 {
                 g.ext_n(ext_line(from(p1, a1, (d.p13.xy(), d.p14.xy())), p1, st, k), false);

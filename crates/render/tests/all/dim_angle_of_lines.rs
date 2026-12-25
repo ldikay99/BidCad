@@ -113,3 +113,18 @@ fn lines_and_arcs_without_an_angle_do_no_harm() {
         let _ = dimension_geometry(&d, &DimStyle::default(), 1.0);
     }
 }
+
+#[test]
+fn ends_and_arcs_far_out_never_stop_the_program() {
+    let ends = [0.0, 1.0, -3.0, 1e154, -1e155, 1e300, -1.7e308, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    for a in ends {
+        for b in ends {
+            for c in ends {
+                for e in ends {
+                    let d = dim((Vec2::new(a, 0.0), Vec2::new(b, c)), (Vec2::new(0.0, e), Vec2::new(c, a)), Vec2::new(e, b));
+                    let _ = dimension_geometry(&d, &DimStyle::default(), 1.0);
+                }
+            }
+        }
+    }
+}
