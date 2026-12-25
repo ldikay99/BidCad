@@ -2,7 +2,7 @@
 
 State: 2026-12-25. Every document of this folder uses these words, and new code and screens should too. The decisions behind them are in [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md) and [ADR-0011](../adr/0011-hosting.md).
 
-The last column is the name in the code or in the database. **What stands under "People", "Logging in", "Drawings on the server", "The AI" and "Paying" is designed, not built:** the names are fixed, the tables are being written (P15.2a). What is built is said where it is so.
+The last column is the name in the code or in the database. **What stands under "People", "Logging in", "Drawings on the server", "The AI" and "Paying" cannot be used yet:** the tables are written (P15.2a), the server program is not. What is built is said where it is so.
 
 ## Words that had two meanings, or two words for one thing
 
@@ -102,7 +102,7 @@ This is built, except where it says so.
 | **File** | Bytes on our disk: a version, a block, a picture somebody placed. Stored once inside one drawing | `blobs` |
 | **File store** | Our own small part that puts files on the disk and answers only when they are really there. *In progress* (P15.5e) | `FileStore` |
 | **Saved** | On the disk of our server, not only sent | the word on the screen |
-| **Bin** | Where a deleted drawing waits for 30 days | – |
+| **Bin** | Where a deleted drawing waits for 30 days. Its pen is closed first | `bin_drawing` |
 
 ## The AI
 
@@ -124,7 +124,7 @@ This is built, except where it says so.
 |---|---|---|
 | **Subscription** | What a workspace pays: how many seats, which price, until when | `subscriptions` |
 | **Period** | The month, quarter or year that is paid | – |
-| **Order** | One purchase of ours: what, how many, how much, for which period. It exists before anybody pays | `payment_orders` |
+| **Order** | One purchase of ours: what, how many, how much, for which period. It exists before anybody pays, and once paid it is never open again | `payment_orders` |
 | **Renewal** | The order for the next period. We make it, one for each period | purpose `renewal` |
 | **Stop the renewal** | Nothing is charged again; everything works until the period ends | `cancel` |
 | **Read only** | The state after paying stopped: open and download, nothing else | `read_only` |
@@ -166,7 +166,7 @@ This is built, except the three folders.
 
 ## Rights
 
-Four words, always the same ones ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). They stand in one file, `crates/server-core/permissions.json`, which is in progress (P15.2a).
+Four words, always the same ones ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). They stand in one file, `crates/server-core/permissions.json`.
 
 | Right | Means |
 |---|---|

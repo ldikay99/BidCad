@@ -2,7 +2,7 @@
 
 State: 2026-12-25. This folder describes BidCad for somebody who has never seen it: what it is made of, how it runs, and what happens step by step. Why it is made this way stands in the [decision records](../adr/README.md).
 
-**The most important thing first: the page is built, the server is not.** Today BidCad runs in the browser without accounts and keeps files on the computer of the person. Accounts, keeping drawings on our server, the AI in the open tab and paying are decided and partly begun. Every document marks this with one of three words:
+**The most important thing first: the page is built, the server is not.** Today BidCad runs in the browser without accounts and keeps files on the computer of the person. Accounts, keeping drawings on our server, the AI in the open tab and paying are decided and partly begun: the database is written, the program that uses it is not. Every document marks this with one of three words:
 
 | Word | It means |
 |---|---|

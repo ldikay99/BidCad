@@ -13,7 +13,8 @@ this map disagree, the code wins: fix the map (report it) rather than bending th
 The product is the Rust CAD core of the source repository (`/media/dikay/Disco F/cadcraft`, read-only,
 renamed `bidcad-*`) compiled to WebAssembly and run in a Web Worker, drawing through wgpu onto an
 `OffscreenCanvas`, with a TypeScript/React UI. The Axum server keeps accounts and drawings and passes on the calls of
-an AI. **It does nothing in 2D or 3D and contains no engine (R-90, ADR-0009 §8.5).** On 2026-12-25 it is an empty frame.
+an AI. **It does nothing in 2D or 3D and contains no engine (R-90, ADR-0009 §8.5).** On 2026-12-25 it is an empty frame with a finished
+database (`crates/server-core/migrations`, rules in its `README.md`).
 
 ## 1. Crates and layers
 

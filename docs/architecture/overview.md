@@ -4,7 +4,7 @@ State: 2026-12-25. Words as in the [glossary](glossary.md). Every part says whet
 
 In one sentence: BidCad is a web page that draws. The page carries the whole drawing program with it and works on the computer of the person. Our server knows who somebody is, keeps the drawings and passes on what an AI asks for. It never draws.
 
-**Today only the page is built.** It runs without accounts and without a server, opens and saves files on the computer of the person, and keeps a journal in the browser against crashes. The server is an empty frame.
+**Today only the page is built.** It runs without accounts and without a server, opens and saves files on the computer of the person, and keeps a journal in the browser against crashes. The server is an empty frame; its database is written.
 
 ## 1. BidCad and what is around it
 
@@ -114,8 +114,8 @@ flowchart TB
 | **Engine** | Knows the drawing, carries out commands, draws 2D and 3D | Rust, compiled for the browser | Built |
 | **Journal** | Every finished command is written down in the browser, so that a crash loses nothing | IndexedDB | Built for one tab. One for each account and drawing, locked: designed (P15.5c) |
 | **Proxy** | The door of the machine, for all its products. Holds the certificate and the limits | Exists already | Settings for BidCad: designed ([ADR-0011](../adr/0011-hosting.md), proposed) |
-| **Server program** | One process: requests, socket, AI connection, background jobs, and it hands out the page | Rust, Axum | Empty frame in `main`; first content in progress (P15.2b) |
-| **Database** | Who, what and in which order. Holds the hard promises, see section 7 | PostgreSQL 18 | In progress (P15.2a) |
+| **Server program** | One process: requests, socket, AI connection, background jobs, and it hands out the page | Rust, Axum | Empty frame; first content in progress (P15.2b) |
+| **Database** | Who, what and in which order. Holds the hard promises, see section 7 | PostgreSQL 18 | Tables, walls and guards written, with tests (P15.2a). Nothing uses them yet |
 | **File store** | Versions, packed records, placed pictures, as files on the disk | Our own code | In progress (P15.5e) |
 
 BidCad runs as **one** server program on one machine. A second one is prepared in the design but not used ([ADR-0009 §8.3](../adr/0009-web-accounts-sessions-and-ai.md#83-redis-or-not)).
@@ -265,7 +265,7 @@ flowchart TB
 
 ## 7. What holds the hard promises
 
-Each promise is held by one place in the design, mostly the database, because there a forgotten check cannot break it. All of it is designed or in progress.
+Each promise is held by one place in the design, mostly the database, because there a forgotten check cannot break it. The rules of the database are written (P15.2a); the server program that works with them is not. The rest is designed.
 
 | Promise | What holds it | Where decided |
 |---|---|---|

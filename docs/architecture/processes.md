@@ -485,7 +485,7 @@ sequenceDiagram
 
 A seat bought in the middle of a period costs the days that are left. Buying **more** asks for the password again and for a usual browser; the first purchase does not.
 
-**If it breaks:** pressed twice, or two pages open: one order, one charge. Paid just as the hour ended, and we learn of it later: we ask the provider, and the order counts if nothing has taken its place; otherwise all of the money goes back. A payment too many goes back too, once, and we are told. No money stays with us without anything for it. Once a day all payments are compared with all orders.
+**If it breaks:** pressed twice, or two pages open: one order, one charge. Once paid, an order is never open again. Paid just as the hour ended, and we learn of it later: we ask the provider, and the order counts if nothing has taken its place; otherwise all of the money goes back. A payment too many goes back too, once, and we are told. No money stays with us without anything for it. Once a day all payments are compared with all orders.
 
 ## 12. Renew
 

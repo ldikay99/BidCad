@@ -2,7 +2,7 @@
 
 State of this document: 2026-12-25. Words as in the [glossary](glossary.md). How one gets from one state to the next is told step by step in [processes.md](processes.md).
 
-**All of this is designed, not built.** The states of session, membership, seat, invitation, subscription, order, pen and upload are being written into the database now (P15.2a, in progress). Where the name in the database helps, it stands in `this type`.
+**None of this can be used yet.** The database is written and keeps the states of session, membership, seat, invitation, subscription, order, pen, upload and drawing (P15.2a). The server program that moves things from one to the next is designed. Where the name in the database helps, it stands in `this type`.
 
 | Thing | What it answers |
 |---|---|
@@ -154,6 +154,7 @@ stateDiagram-v2
   state "Payment failed" as Failed
   state "Read only" as Reading
   state "Disputed" as Disputed
+  state "Blocked" as Blocked
   [*] --> Pending: signed up
   Pending --> Active: first order paid
   Active --> Active: renewed
@@ -166,6 +167,8 @@ stateDiagram-v2
   Active --> Disputed: the bank takes it back
   Disputed --> Active: paid
   Reading --> Active: paid
+  Active --> Blocked: we end it, by hand
+  Blocked --> Active: we begin it again, by hand
 ```
 
 | State | In the database | Look and download | Edit, export, print, render, AI |
@@ -176,10 +179,11 @@ stateDiagram-v2
 | Payment failed | `payment_failed` | Yes | Yes, for 7 days |
 | Read only | `read_only` | Yes, what is theirs | No |
 | Disputed | `disputed` | Yes, what is theirs | No |
+| Blocked | `blocked` | Yes, what is theirs | No |
 
 - "Yes" always needs a seat. The one exception is the owner of a company: without a seat they look while it is paid, and look and download when it is not.
 - **Drawings are deleted in none of these states.** There is no date for it.
-- A seventh state, `blocked`, is being built into the database (P15.2a): an account or company that we had to end. It has the rights of *read only*, and no payment lifts it ([N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law)).
+- **Blocked** is an account or company that we had to end ([N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law)). It can follow on every state, not only on *paid*. No payment and no program lifts it, only we by hand.
 
 Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions).
 
@@ -190,29 +194,43 @@ One purchase: the first one, more seats, or a renewal.
 ```mermaid
 stateDiagram-v2
   state "Open" as Open
-  state "Paid" as Paid
-  state "Applied" as Applied
   state "Failed" as Failed
   state "Cancelled" as Cancelled
   state "Expired" as Expired
+  state "Paid" as Paid
   [*] --> Open: we write it
   Open --> Paid: the provider says so
-  Paid --> Applied: seats and period are given
   Open --> Failed: the charge did not work
+  Failed --> Open: tried again
   Open --> Cancelled: replaced, or not wanted
   Open --> Expired: the hour is over
   Expired --> Paid: paid late, nothing took its place
-  Applied --> [*]
-  Failed --> [*]
-  Cancelled --> [*]
-  Expired --> [*]
+```
+
+As long as nobody has paid, an order can fail, be cancelled or expire. **Once it is paid it never goes back to open,** and what it says is not rewritten:
+
+```mermaid
+stateDiagram-v2
+  state "Paid" as Paid
+  state "Applied" as Applied
+  state "Disputed" as Disputed
+  state "Given back" as Back
+  [*] --> Paid
+  Paid --> Applied: seats and period are given
+  Paid --> Back: the money goes back
+  Applied --> Disputed: the bank takes it back
+  Disputed --> Applied: settled for us
+  Disputed --> Back: the money stays away
+  Applied --> Back: the money goes back
 ```
 
 - Seats and period come **only** with *applied*, in one step, once.
+- What was given back stands in the order as an amount, because it can be a part.
 - For each workspace at most one purchase is open at a time. A second page shows the same one.
 - An order is cancelled, or expires, only after the provider has closed its page to pay. If it was paid already, it is applied and not cancelled.
 - A payment for an **expired** order is checked with the provider. If nothing has taken its place, it is applied; otherwise all of it goes back.
 - Any other payment that finds its order not open, or its period paid, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
+- *Expired* is decided and not in the database yet; P15.11 adds it.
 - A purchase can be paid for one hour. A renewal has no page and no hour: it is charged, or it fails.
 
 Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88).
@@ -230,7 +248,7 @@ stateDiagram-v2
   Free --> Held: a tab has something to write
   Held --> Closing: goes to another drawing, or a right ends
   Held --> Free: not present for 2 minutes
-  Held --> Free: session ended for safety
+  Held --> Free: session ended for safety, or drawing put in the bin
   Closing --> Free: last records in, or 5 seconds over
 ```
 
@@ -238,7 +256,7 @@ stateDiagram-v2
 - It moves by itself. The person never clicks for it, and drawing never waits for it, because steps are first written in the browser.
 - *A right ends* means: seat, role, holder or payment has changed. That closes the pen in the same step.
 - In *Closing* only the last records are taken. After it nothing is, and what comes then becomes a separate version.
-- For a session that ended for safety there are no 5 seconds.
+- For a session that ended for safety there are no 5 seconds, and none for a drawing that is put in the bin.
 
 Decided in [ADR-0009 §3.3](../adr/0009-web-accounts-sessions-and-ai.md#33-one-pen-and-nobody-writes-late).
 
@@ -282,6 +300,8 @@ stateDiagram-v2
   Bin --> Marked: 30 days are over
   Marked --> [*]: up to 30 more days
 ```
+
+Putting a drawing in the bin **closes its pen first**, in the same step, so nobody goes on writing in a drawing that is not there. There is one way to do it, and the server program has no other.
 
 In the last state nobody can bring it back on the screen. The bytes wait only because a mistake of our own could not be undone otherwise.
 
