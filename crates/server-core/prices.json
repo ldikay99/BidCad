@@ -1,0 +1,8 @@
+{
+  "currency": "USD",
+  "prices": [
+    { "id": "2026-month", "period": "month", "cents": 24900 },
+    { "id": "2026-quarter", "period": "quarter", "cents": 69000 },
+    { "id": "2026-year", "period": "year", "cents": 249000 }
+  ]
+}

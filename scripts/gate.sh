@@ -115,6 +115,8 @@ stage_ts() {
     run "engine wasm (dev build for client tests)" cargo xtask wasm --dev
   fi
   run "biome ci" pnpm exec biome ci .
+  run "diagrams of the documents" node scripts/check-diagrams.mjs
+  run "diagrams check, its own tests" node --test scripts/check-diagrams.test.mjs
   run "typecheck" pnpm -r --if-present typecheck
   if [[ -f e2e/perf/tsconfig.json ]]; then run "perf suite typecheck" pnpm exec tsc --noEmit -p e2e/perf; fi
   run "vitest" pnpm -r --if-present test

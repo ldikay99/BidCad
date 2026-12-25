@@ -43,8 +43,9 @@ cd "$ROOT"
 ensure_env() {
   if [[ ! -f "$ROOT/.env" ]]; then
     [[ -f "$ROOT/.env.example" ]] || { err ".env.example not found in $ROOT"; exit 2; }
-    cp "$ROOT/.env.example" "$ROOT/.env"
-    say "created .env from .env.example"
+    local drawn; drawn="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$drawn/" -e "s#^\(DATABASE_URL=postgres://[^:]*:\)@#\1$drawn@#" "$ROOT/.env.example" > "$ROOT/.env"
+    say "created .env from .env.example, with a database password of its own"
   fi
 }
 

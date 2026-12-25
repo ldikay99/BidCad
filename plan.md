@@ -233,7 +233,7 @@ BidCad/
 │   └── new-worktree.sh           # Creates an agent worktree + private CARGO_TARGET_DIR
 ├── xtask/                        # cargo xtask: layers, assets, branding, wasm, types, parity
 ├── docs/
-│   ├── architecture.md           # Living architecture description (diagrams)
+│   ├── architecture/             # Living architecture description (README.md, glossary, overview, processes, states)
 │   ├── protocol.md               # Worker RPC + delta protocol
 │   ├── api.md                    # REST/WebSocket API overview (OpenAPI is canonical)
 │   ├── parity.md                 # Command/UI parity checklist (generated + curated)
@@ -649,7 +649,7 @@ Every `Agent` call passes an explicit `model` matching this table (or uses an ag
 6. **Clean-room and assets:** no commercial vendor's icons, fonts, patterns, linetypes, templates, help text or screenshots; every non-code asset original or OFL/CC0/permissive and listed in `docs/assets.md`.
 7. **No third-party branding** in product, docs, metadata or UI.
 8. **Commits:** Conventional Commits (`feat(engine): …`), small and focused, English.
-9. **Docs:** every architectural decision gets an ADR; `docs/architecture.md` kept current.
+9. **Docs:** every architectural decision gets an ADR; `docs/architecture/` kept current; `node scripts/check-diagrams.mjs` passes.
 
 ---
 

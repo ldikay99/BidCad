@@ -11,7 +11,7 @@
 - Checked on 2026-10-22 with `ss -ltn`: none of 47310, 47311, 47320, 47325, 47326, 47332 is in use; other listeners include 3000, 4000, 5199, 5433-5441, 6380, 8080-8099, 11434, 54321-58080.
 - The kernel's ephemeral port range on this machine is 32768-60999 (`net.ipv4.ip_local_port_range`, the Linux default) and `net.ipv4.ip_local_reserved_ports` is empty. The BidCad block lies inside that range. Kernel documentation: reserved ports "will not be used by automatic port assignments (e.g. when calling `connect()` or `bind()` with port number 0)".
 - WebGPU and `navigator.storage` (persistent storage for the journal) are available only in secure contexts. `http://localhost` and `127.0.0.0/8` are potentially trustworthy origins; MDN notes that the `https:` requirement of the `Secure` cookie attribute is ignored when the cookie is set by `localhost`.
-- What P0.7 delivered on `main` (files `docker/compose.yaml`, `.env.example`, `scripts/dev.sh`, `docs/dev-setup.md`): a compose project `bidcad` with `postgres:18.6-alpine` and `axllent/mailpit:v1.31.6`, both pinned by tag and digest, labelled `com.bidcad.project=bidcad`, restart policy `no`, read-only root filesystems with `tmpfs`, health checks, a named volume `bidcad-pgdata` and network `bidcad-net`; `scripts/dev.sh` with `ports`, `services up|down|status|logs|reset`, `server`, `web`, `all` and `stop`.
+- What P0.7 delivered on `main` (files `docker/compose.yaml`, `.env.example`, `scripts/dev.sh`, `docs/dev-setup.md`): a compose project `bidcad` with `postgres:18.7-alpine` and `axllent/mailpit:v1.31.6`, both pinned by tag and digest, labelled `com.bidcad.project=bidcad`, restart policy `no`, read-only root filesystems with `tmpfs`, health checks, a named volume `bidcad-pgdata` and network `bidcad-net`; `scripts/dev.sh` with `ports`, `services up|down|status|logs|reset`, `server`, `web`, `all` and `stop`.
 
 ## Decision
 
@@ -78,4 +78,4 @@
 - Linux kernel documentation, `ip_local_port_range` and `ip_local_reserved_ports`: `https://docs.kernel.org/networking/ip-sysctl.html`.
 - MDN: Secure Contexts (potentially trustworthy origins); `Set-Cookie` (`Secure` attribute and `localhost`).
 - Mailpit README (default SMTP port 1025, web UI port 8025; MIT): `https://github.com/axllent/mailpit`; latest release v1.31.6 (2026-10-15) per the GitHub API on 2026-10-22.
-- PostgreSQL versions feed (18.6 current) and Docker Hub tags (`18-alpine`, `19rc1-alpine`), checked 2026-10-22.
+- PostgreSQL versions feed (18.7 current since 2026-12) and Docker Hub tags (`18-alpine`, `19rc1-alpine`), checked 2026-10-22.

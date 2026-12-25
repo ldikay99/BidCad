@@ -556,6 +556,7 @@ dependencies = [
 name = "bidcad-server-core"
 version = "0.1.0"
 dependencies = [
+ "bidcad-server-core",
  "bidcad-web-protocol",
  "bytes",
  "futures-util",

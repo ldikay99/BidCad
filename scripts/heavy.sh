@@ -4,6 +4,7 @@
 # goes first; HEAVY_FIRST=1 goes before the others (orchestrator only). HEAVY_LIGHT=1 is a lane of its
 # own for one short command (a check of one crate, one test file): one at a time, on three cores, stopped
 # after 150 s. Helper crates outside the repository get its compiler too, so that the shared cache serves them.
+# HEAVY_MOST is the longest one command may hold a turn, in seconds (5400): what hangs must not stop the others.
 S=$HOME/.cache/bidcad/slots; Q=$S/queue; mkdir -p "$Q"; N=${HEAVY_SLOTS:-3}; t0=$SECONDS
 [ -n "${RUSTUP_TOOLCHAIN:-}" ] || export RUSTUP_TOOLCHAIN=1.99.1
 ulimit -e 1 2>/dev/null # test browsers would raise their own priority above the owner's programs
@@ -41,7 +42,7 @@ while :; do
         [ $((SECONDS - t0)) -gt 5 ] && echo "heavy: slot $i after $((SECONDS - t0)) s" >&2
         echo "$$ $(date +%H:%M:%S) $PWD $*" | cut -c1-300 > "$S/$i.who"
         export CARGO_BUILD_JOBS=3
-        taskset -c 0-7 nice -n 19 ionice -c3 "$@" 9>&-; r=$?; : > "$S/$i.who"; exit $r
+        taskset -c 0-7 nice -n 19 ionice -c3 timeout -k 20 "${HEAVY_MOST:-5400}" "$@" 9>&-; r=$?; [ "$r" -eq 124 ] && echo "heavy: stopped after ${HEAVY_MOST:-5400} s: something hangs, or it is work for several turns" >&2; : > "$S/$i.who"; exit $r
       fi
       exec 9>&-
     done
