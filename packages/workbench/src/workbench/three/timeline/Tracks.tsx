@@ -169,6 +169,7 @@ export function Tracks({
   );
   const seam = "border-b border-panel-border/60";
   const lit = rows.some((x) => x.keys.length > 0);
+  const built = rows.some((x) => x.channel === "build" || x.channel === "plan");
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: presses are handled in one place for all marks, which are buttons of their own; the keys are the timeline's.
@@ -310,7 +311,7 @@ export function Tracks({
                   className="flex w-full cursor-default items-center gap-0.5 ps-1 text-start text-xs text-text-dim hover:bg-control-hover hover:text-text"
                 >
                   <Icon name={light ? "chevron-down" : "chevron-right"} size={12} />
-                  <span className="truncate">{t("Sun and light")}</span>
+                  <span className="truncate">{built ? t("Building and light") : t("Sun and light")}</span>
                 </button>
               </div>
               <div className="relative flex-1">

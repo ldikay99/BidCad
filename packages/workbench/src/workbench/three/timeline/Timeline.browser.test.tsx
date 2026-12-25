@@ -173,13 +173,25 @@ describe("the timeline", () => {
     expect(canvas()).toBeGreaterThan(low);
   });
 
-  it("says what to do when there is nothing, with the two buttons that do it", async () => {
+  it("says what to do when there is nothing, with the buttons that do it", async () => {
     const { line, button, ran } = await open({ keys: [] });
     await within(line).findByText(/where your video begins/);
     await userEvent.click(await button("Make a film of the model"));
     await waitFor(() => expect(ran("model3d.tour.film")).toEqual([{ name: "Film", outside: "Outside" }]));
     await button(/^Key 4/);
     await button("Shot 2");
+  });
+
+  it("films the model being built, and shows how far it is as a row of its own", async () => {
+    const { button, line, ran } = await open({ keys: [] });
+    await userEvent.click(await button("Film it being built"));
+    await waitFor(() => expect(ran("model3d.tour.build")).toEqual([{ name: "Model being built" }]));
+    await userEvent.click(await button("Building and light"));
+    await within(line).findByText("Model built");
+    // The values go from 0 to 1, without a unit.
+    await userEvent.click(await button(/^Model built.*0:02/));
+    const value = await within(line).findByRole("textbox", { name: "Value" });
+    expect((value as HTMLInputElement).value).toBe("1");
   });
 
   it("says that shots are looked for, whoever asked for them", async () => {

@@ -406,6 +406,7 @@ None.
 | `model3d.storeys.repeat` | Repeat Storey |  | yes | yes | yes |  |
 | `model3d.storeys.set` | Set Storey |  | yes | yes | yes |  |
 | `model3d.tour.addstop` | Add Tour Stop | 3D > Camera Tours > Add Stop | yes | no | not needed |  |
+| `model3d.tour.build` | Film of the Model Being Built | 3D > Camera Tours > Film of the Model Being Built | yes | no | not needed |  |
 | `model3d.tour.cameras` | Tour from Cameras | 3D > Camera Tours > Tour from Cameras | yes | no | not needed |  |
 | `model3d.tour.change` | Change Animation |  | no | no | not needed |  |
 | `model3d.tour.check` | Check Tour | 3D > Camera Tours > Check Tour | yes | no | not needed |  |

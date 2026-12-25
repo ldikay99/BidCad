@@ -542,6 +542,7 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.5b Drawings, one writer each, log and versions on the server; findings 21, 22, 25 (counted at every opening), S1, S2, S4, S11 to S13, S15, S18. — `backend-engineer`
 - P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions; finished files sealed (24); recovery after a crash from the same journal. — `wasm-bridge-engineer`
 - P15.5d Opening safely: version and records in a worker of its own with the checks of a file; what does not open shows the last good state; the engine keeps to the rights; a download makes a DXF and nothing else. After P15.5a and P15.9a. — `wasm-bridge-engineer`
+- P15.5e File storage of our own (R-96, ADR-0009 §3.6): parts that go on after a cut, sum compared before a file counts, never overwritten, on the disk before it is called saved, full or failing disk said and nothing lost, damaged files noticed, a missing disk refused; no known vulnerability, reviewed by the security auditor. Before P15.5b. — `backend-engineer`
 - P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command. — `test-engineer`
 - P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account. — `frontend-engineer`
 - P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session; finding 20 (open calls). — `mcp-engineer`; review `security-auditor` (opus)
@@ -554,13 +555,15 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file. — `performance-engineer`
 - P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise. — `file-formats-engineer`
 - P15.14b Objects of other programs (survey points, pipes, architectural walls and the like) are drawn from the picture stored with them in DWG and DXF: seen, printed, snapped to, kept unchanged, and said to be of another program. In one real site map they are 19,669 of 44,461 objects. — `file-formats-engineer`
+- P15.14c Sheets and views of files of other programs: the paper starts where the file says (margins, plot origin), on the screen and in print, so that the drawing is not 3 to 20 mm off; a file opens on the view it was saved with, and stray objects far away do not make it open as an empty screen. After P15.14a. — `file-formats-engineer`
 - P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65). — `docs-writer`
-- P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4). — `security-auditor`
+- P15.16 Complete security review before opening to the public (ADR-0009 §9.4), by us (R-98), each part by a reviewer who built none of it. — `security-auditor`
 - P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
 - P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74). — `compliance-auditor` + `frontend-engineer`
 - P15.19 Hosting. First on paper (ADR-0011): the seven points of ADR-0009 §8.4, alarms, mail, second address (S8, S9). Then a test system with invented drawings, reachable from outside, sign-up closed (S10), before P15.8. — `software-architect`
 - P15.19b Copy outside the server, storage outside for old versions, monthly test of a restore (ADR-0009 §8.7): planned, **not now** (R-95); starts only on the owner's word; S20. — `devops-engineer`
-- P15.20 Terms, privacy, export and deletion of an account, invoices; the terms say what is lost with the disk (ADR-0009 §8.7). — `backend-engineer`
+- P15.20a Legal texts written by us (R-98): terms, privacy, agreement on customer data, renewals, leaks. — `general-purpose` (opus)
+- P15.20b Export and deletion of an account, invoices, stored consent. — `backend-engineer`
 - P15.21 Architecture documents in `docs/architecture/` with diagrams (R-89): overview and parts, hosting, data, processes step by step, states, roles and screens, security, operation, tests; one glossary; a check that every diagram is readable by GitHub. — `software-architect` with `backend-engineer`, `frontend-engineer`, `devops-engineer`, `test-engineer`, `security-auditor`, `docs-writer`
 - P15.22 Nothing happens twice (R-88): one key per action of a person, repeated requests answer the same, payment events once, a daily comparison with the payment provider, tests with double clicks and repeated, late and swapped events. — `backend-engineer`
 - P15.23 Plan of resources of the server (`docs/architecture/server-baseline.md`): share for BidCad, disk per person and history, where files live, copies, alarms, when to move to a server of its own; a test that proves no 2D, 3D, render or export ever runs on the server (R-90). — orchestrator + `devops-engineer`
@@ -580,7 +583,7 @@ Measured 2026-12-22: the browser engine still holds 196 internal source paths an
 - P14.6 Encrypted internal files, integrity check, and a hidden mark per customer that tells where a leaked copy came from. — `security-auditor` + `backend-engineer`
 - P14.7 One-payment licence: signed key that works offline and can move to another computer; whatever happens to the licence, the customer can always open and save their drawings. Builds on P13.1. — `software-architect` + `backend-engineer`
 - P14.8 Final test: an agent tries to rebuild the product from the executable alone; what it finds is fixed. — `security-auditor`
-Owner decisions before selling: (a) third-party licences: the reference project (MIT/Apache) and the libraries ask for their notices to be included in what is distributed, which R-25 forbids; proposal: a separate file inside the installer, reviewed by a lawyer; (b) trademark, code registration and terms of use; (c) updates included for ever or for one year (proposal: one year); (d) Windows first.
+Owner decisions before selling: (a) third-party licences: the reference project (MIT/Apache) and the libraries ask for their notices to be included in what is distributed, which R-25 forbids; proposal: a separate file inside the installer, reviewed by us (R-98); (b) trademark, code registration and terms of use; (c) updates included for ever or for one year (proposal: one year); (d) Windows first.
 Also pending, noted with it: test on a real phone, lighter engine download, MCP over the internet (P8.4), web API (Phase 7).
 
 Also in Phase Q: Q.13 colour picker for every swatch and an audit of controls that look interactive but are not (REGLAS R-39).

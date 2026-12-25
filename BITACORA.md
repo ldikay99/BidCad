@@ -16,6 +16,18 @@
 
 ---
 
+## 2026-12-25
+
+### 2026-12-25 01:27 -05 — Engine 22 delivered: a model that builds itself, rooms and people of a plan, faster 3D files
+- **What changed:** P11.45 (first part): a film in which the model builds itself. P11.46c: steps, paths, rugs and columns of a plan in 3D; a room that does not close is told. P11.38: people have a face, posts stand on their foot, two entries with one id are told, nothing hangs on a wall against a neighbour. P11.24: 3D files written with less work, a busy engine is not taken for a stopped one. P15.9a: the file that says what an AI may do on the web. P15.2a (first part): the frame of the server.
+- **Files:** crates/{engine,scene,io,render-gpu,mcp,server-core,web-protocol,wasm*}, apps/server, packages/{engine-client,workbench,i18n}, e2e, docs/performance
+- **Commits:** 08dde637 to 7c163a3a (25)
+- **Gate:** not the full gate. Rust 1158/1158 of the touched crates and 143/143 of the graphics card part (3 skipped); layers, branding and types clean; browser 57 tests of 17 files: 55 at once, 2 after a correction of the tests (one dragged on the new switch for walking, then on the palette by my first correction; one waited 5 s on a busy computer)
+- **Push:** pushed to origin/main as 7c163a3a
+- **Agents/models:** rust-core, mcp, wasm-bridge, gpu-renderer and backend engineers (opus), orchestrator (opus)
+- **Cleanup:** modules of engine 20 removed, 21 and 22 kept until the final suite
+- **Notes:** The brightness difference of a film that failed once (3.68 against 2.0) was not found: its test passed 12 of 12 repetitions; stays open in P11.45. The development server did not answer for about 30 s while it reloaded the new files. The owner's BidCad was then checked itself: 15 of 15 browser tests (doors, panels, PDF, split view, timeline and video, walking).
+
 ## 2026-12-24
 
 ### 2026-12-24 22:13 -05 — The design of the web version accepted, the plan of resources started

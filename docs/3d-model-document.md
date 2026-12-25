@@ -45,6 +45,7 @@ If the drawing has a floor plan, start with `model3d.fromPlan {}` and continue w
   level nearest to zero.
 - **Ids.** Give every entry an `id`. Sending the same id again changes that object: only the
   fields you send change, and `null` puts a field back to its default. What you do not mention stays.
+  Two entries of one document with the same id are one object too: the last one counts, and `notes` tells it.
 - **Removing.** `"remove": ["sofa", "D2"]`, with ids of objects, rooms, groups, doors and windows.
 - **Defaults.** Leave out what you do not care about. Walls reach the next level, ceilings hang
   under it, roofs sit on the walls, stairs climb to the next level, windows get usual sills.
@@ -203,8 +204,8 @@ hand, and `person.child` is one of 1.2 m. All of them have:
 | `bag` | `none`, `backpack`, `handbag`; who sits has it on the lap |
 | `mirror` | 1 swaps left and right |
 
-Their `parts` are `jumper`, `trousers`, `shoes`, `soles`, `hair`, `skin`, `coat`, `bag`, `straps`,
-`cap` and `phone`. Another step, build, hair, side and colour for each makes a crowd without twins:
+Their `parts` are `jumper`, `trousers`, `shoes`, `soles`, `hair` (with the brows), `skin`, `eyes`,
+`irises`, `lips`, `coat`, `bag`, `straps`, `cap` and `phone`. Another step, build, hair, side and colour for each makes a crowd without twins:
 
 ```json
 { "furniture": [
@@ -298,7 +299,8 @@ its windows, its shops with their boards and awnings, cornices, parapet and what
 - `age`, 0 (when left out) to 1, is how old and lived in a building with separate windows is: the higher, the
   more air conditioners stand in the windows of its flats, and from 0.5 on houses of up to 9 storeys have fire
   escapes. Under the windows are sills, unless `bands` is `none`.
-- `blind` has a point near every front without windows, such as one against a neighbour.
+- `blind` has a point near every front without windows, such as one against a neighbour. The cornices, the
+  boards of the shops and the bars end there, so that nothing goes into the house beside it.
 - `simple` draws it with a fraction of the triangles, for what is far away.
 
 Each building is one object, however many windows it has. Its parts are `wall`, `glass`, `lit`,
@@ -403,7 +405,8 @@ program they are made with `text3d` (3D > Solids > 3D Text).
 - An entry with a problem is left out and the others are made. With `"allOrNone": true` nothing
   changes unless everything is right.
 - `"dryRun": true` tells what would happen and changes nothing.
-- `advice` never stops anything. It names furniture in walls or in other furniture, doors that are
+- `advice` never stops anything. It names things too big or too small for the library, which no view
+  shows, furniture in walls or in other furniture, doors that are
   blocked, things that float or have their back away from the wall, chairs that do not face their
   table, rooms without a door and stairs that miss the next level. It looks at what the document
   touched; `"advice": "all"` looks at the whole model and `"advice": false` at nothing.
@@ -429,12 +432,17 @@ The plan needs no layers that say what is what: a sheet that came in from a PDF 
 Filled areas, outlines and pairs of lines that hold together as a network of walls are walls; an arc with
 a leaf is a door, lines through the thickness of a wall are a window; furniture is known by the outlines in
 an outline, its size, what stands beside it and the room. Of several views on a sheet the ones with rooms
-are plans, whatever their title. What is not certain stays lines and is told in `unsure`:
+are plans, whatever their title. A box right before an outside door is a step, and boxes of its size that
+go on from it are the slabs of a path. Equal filled boxes in rows both ways are columns and no pieces of a
+wall, and a window goes past one that stands in it. A box with a border all round is a rug when something
+stands on it. What is not certain stays lines and is told in `unsure`:
 `{what: "wall" | "thing", likely, line, length, thickness, handles, reason}`, lengths in metres.
 
 `assumptions` says what is made although the plan does not draw it, or not so: the lamps, the cabinets on
 the wall over a worktop, the sliding doors of a closet or a shower that has no room before it for doors
-that swing, and how many outlines stay lines.
+that swing, and how many outlines stay lines. `warnings` says which rooms have walls that do not close, with
+the place of the gap: no floor is made there, but it stays indoors and keeps its furniture. It also says which
+doors and windows have no closed room on either side, because a wall was not read.
 
 Once there is a building, the flat filled areas of its plan are ink and are not shown in 3D: those within
 the plan, and of a PDF sheet its title and legend too. Areas drawn elsewhere, or with an elevation or a
@@ -749,4 +757,5 @@ drawing stays as it was.
 Cameras that move are not part of the building document: they are tours, kept in the same drawing and
 made with their own commands. `model3d.apply` and `model3d.read` leave them as they are. See "Camera
 tours" in [3d-with-ai.md](3d-with-ai.md): `model3d.tour.film` makes a short film of a building in one call,
+`model3d.tour.build` one in which the model builds itself,
 `model3d.tour.new` takes the keys of an animation, and `model3d.tour.change` changes them.

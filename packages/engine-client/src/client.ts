@@ -158,9 +158,9 @@ export interface EngineOptions {
   snapshotAfterMs?: number;
   /**
    * Watchdog: longest silence while a request runs, ms (default 60 000; 15 000 for cheap calls where a
-   * graphics card draws). Anything the engine tells counts, a picture or what it is loading too. While
-   * the engine starts it is the longest time without startup progress (a phase or a heartbeat of the
-   * worker, see `worker.ts`).
+   * graphics card draws and no picture is on its way). Anything the engine tells counts, a picture, what
+   * it is loading or that it works too. While the engine starts it is the longest time without startup
+   * progress (a phase or a heartbeat of the worker, see `worker.ts`).
    */
   timeoutMs?: number;
   /**
@@ -264,6 +264,8 @@ export class EngineClient {
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
   #watchdog: ReturnType<typeof setTimeout> | null = null;
+  /** The worker said that it is at work since it answered the last request. */
+  #working = false;
   #up: Promise<Hello>;
   #hello: Hello | null = null;
   #closed = false;
@@ -729,6 +731,7 @@ export class EngineClient {
         : new Worker(custom, { type: "module", name: "bidcad-engine" });
     this.#worker = worker;
     this.#gpu = null;
+    this.#working = false;
     this.#startup.begin();
     return new Promise<Hello>((resolve, reject) => {
       // The deadline is the longest silence, not the whole startup: each phase or heartbeat the worker
@@ -802,6 +805,7 @@ export class EngineClient {
       case "response": {
         const p = this.#pending.get(data.id);
         this.#pending.delete(data.id);
+        this.#working = false;
         this.#armWatchdog();
         const response: Response = {
           id: data.id,
@@ -840,6 +844,9 @@ export class EngineClient {
         emit(this.#gpus, status);
         break;
       }
+      case "working":
+        this.#working = true;
+        break;
       case "ready":
         break;
     }
@@ -847,20 +854,22 @@ export class EngineClient {
     if (data.type !== "response") this.#armWatchdog();
   }
 
-  /** The watchdog watches the oldest pending request (the one the worker is running). */
+  /**
+   * The watchdog watches the oldest pending request (the one the worker is running). Only a worker with a
+   * card that said nothing of a picture or of long work must answer a cheap request soon: a first picture
+   * waits for its shaders, and a drawing processor or a crowded one takes seconds for every picture.
+   */
   #armWatchdog(): void {
     if (this.#watchdog) clearTimeout(this.#watchdog);
     this.#watchdog = null;
     const head = this.#pending.values().next();
-    if (head.done) return;
     const worker = this.#worker;
+    if (head.done || !worker) return;
     const { timeoutMs } = this.#options;
-    const patient = LONG.has(head.value.method) || SOFTWARE.test(this.#gpu?.adapter ?? "");
+    const card = this.#gpu?.state === "ready" && !SOFTWARE.test(this.#gpu.adapter ?? "");
+    const patient = this.#working || !card || LONG.has(head.value.method);
     this.#watchdog = setTimeout(
-      () => {
-        if (worker)
-          this.#crash(worker, "watchdog", `The engine did not answer ${head.value.method} in time.`);
-      },
+      () => this.#crash(worker, "watchdog", `The engine did not answer ${head.value.method} in time.`),
       patient ? timeoutMs : Math.min(timeoutMs, CHEAP_MS),
     );
   }

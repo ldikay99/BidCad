@@ -5,12 +5,16 @@
 //! journey. It depends on the stops alone: what stands in the way is found by [`crossings`], and
 //! [`route`] and [`ready`] make stops that go round it.
 
+mod assembly;
 mod boxes;
+mod built;
 mod calm;
 mod fit;
 mod flight;
+mod lines;
 mod motion;
 pub(crate) mod nav;
+mod overture;
 mod part;
 mod ready;
 mod review;
@@ -23,9 +27,13 @@ mod tracks;
 use bidcad_doc::{Handle, TourStop3d, Track3d};
 use bidcad_geom::{Mat4, Vec3};
 
+pub use assembly::{Assembly, Stage, Stand};
+pub use built::built;
 pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at, stretch_to};
 pub use flight::{Flight, Flown, Place, Style as FlightStyle, flight};
+pub use lines::draw_plan;
 pub use motion::{Motion, Pose, ShotSpan};
+pub use overture::{Overture, goes_on, overture};
 pub use part::{part_of_room, room_for};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
 pub use review::{Fault, FaultKind, review};

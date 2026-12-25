@@ -20,7 +20,8 @@
 //!
 //! Before work that keeps the worker from answering for long (reading a file, making the 3D
 //! scene) it posts `{ type: "loading", loading: { stage, done, total } }`, and `loading: null` when
-//! that is over.
+//! that is over. In the middle of a picture or of long work it posts `{ type: "working" }` at most once
+//! a second, so that slow is not taken for stopped.
 //!
 //! Files the engine delivers (SAVE, PLOT) follow the response as `{ type: "deliver", name, mime,
 //! bytes }`. While an LISP routine runs, the worker pumps it every animation frame and posts
@@ -43,11 +44,16 @@ use crate::render::{GpuRenderer, Renderer};
 /// How often (ms) the slow timer looks at a renderer waiting for its GPU.
 const GPU_POLL_MS: i32 = 250;
 
+/// Least time between two signs of life, ms.
+const WORKING_MS: f64 = 1000.0;
+
 thread_local! {
     /// An animation frame is already requested for the renderer.
     static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
     /// The slow GPU timer runs.
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
+    /// When the worker last said that it works, ms.
+    static SAID_WORKING: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
     /// Frames drawn when the last `frame` event was posted.
     static POSTED_FRAMES: Cell<u64> = const { Cell::new(0) };
 }
@@ -291,6 +297,19 @@ fn post(scope: &DedicatedWorkerGlobalScope, msg: &JsValue) {
     }
 }
 
+/// Say that the worker works and has not stopped, at most once in [`WORKING_MS`]: before a picture and in
+/// the steps of long work.
+fn say_working() {
+    let now = crate::render::now_ms();
+    if now - SAID_WORKING.with(Cell::get) < WORKING_MS {
+        return;
+    }
+    SAID_WORKING.with(|t| t.set(now));
+    if let (Some(scope), Ok(msg)) = (worker_scope(), to_js(&WorkerMessage::Working)) {
+        post(&scope, &msg);
+    }
+}
+
 fn post_error(scope: &DedicatedWorkerGlobalScope, message: &str) {
     if let Ok(msg) = to_js(&WorkerMessage::Log { level: bidcad_protocol::LogLevel::Error, message: message.to_string() }) {
         post(scope, &msg);
@@ -343,7 +362,10 @@ fn on_message(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine>>, 
         .ok()
         .and_then(|b| b.dyn_into::<js_sys::ArrayBuffer>().ok())
         .map(|b| js_sys::Uint8Array::new(&b).to_vec());
-    match e.request(data, bytes) {
+    let answer = e.request(data, bytes);
+    // An answer ends what was said before it: the next picture says so again.
+    SAID_WORKING.with(|t| t.set(f64::NEG_INFINITY));
+    match answer {
         Ok(msg) => post(scope, &msg),
         Err(err) => post_error(scope, &format!("could not encode the response: {err:?}")),
     }
@@ -421,6 +443,7 @@ fn schedule_frame(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engine
         let now = now.as_f64().filter(|t| t.is_finite()).unwrap_or_else(crate::render::now_ms);
         let again = match e2.try_borrow_mut() {
             Ok(mut e) => {
+                say_working();
                 e.facade.frame(now);
                 post_notes(&s2, &mut e);
                 post_view3d(&s2, &mut e);
@@ -452,6 +475,7 @@ fn start_poll_timer(scope: &DedicatedWorkerGlobalScope, engine: &Rc<RefCell<Engi
         let due = engine.try_borrow().is_ok_and(|e| e.facade.renderer.needs_poll() || e.facade.renderer.lost_pending() || e.wants_frame());
         if due {
             if let Ok(mut e) = engine.try_borrow_mut() {
+                say_working();
                 e.facade.frame(crate::render::now_ms());
                 post_notes(&s2, &mut e);
                 post_view3d(&s2, &mut e);
@@ -490,6 +514,7 @@ fn schedule_tick(scope: DedicatedWorkerGlobalScope, engine: Rc<RefCell<Engine>>)
 #[wasm_bindgen(js_name = startWorker)]
 pub fn start_worker() -> Result<(), JsValue> {
     let scope = worker_scope().ok_or_else(|| JsValue::from_str("startWorker must run in a dedicated worker"))?;
+    bidcad_scene::alive::hear(say_working);
     let engine = Rc::new(RefCell::new(Engine::new()));
     let s2 = scope.clone();
     if let Ok(mut e) = engine.try_borrow_mut() {

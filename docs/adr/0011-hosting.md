@@ -35,7 +35,7 @@ Four things were found that change the plan:
 |---|---|---|
 | May the proxy be brought to a supported version? All products of the machine are away for a moment, once | §2.1. Its holes endanger the other products as much as BidCad | BidCad does not open to the public behind it. Way out: "BidCad does its own encryption" under Alternatives, with more parts and less protection |
 | May BidCad's program be delivered as an image (R-22)? | One closed package without tools inside, limits and way back are simple, and everything else on that machine works that way | It runs as a service of the system with the same share. It works, but everything on the machine is in its reach unless each thing is forbidden one by one |
-| May BidCad send its mails through the company's mail service? | §6. The mails arrive, for nothing or for the price of one mailbox | Our own mail server, with the risk that confirmations land among the unwanted mail |
+| ~~Mail~~ **Answered 2026-12-25 (R-97): what costs nothing** | §6 | – |
 | Which two people get the alarms? | §5 | One person, and nobody when that one is away |
 
 ### 1. What stands where
@@ -355,7 +355,9 @@ Its weekly report on Mondays shows that the chain still reaches the mailbox.
 
 ### 6. Mail
 
-**Recommendation: through the mail service the company already has,** with an address of BidCad's own domain, by ordinary encrypted SMTP with a login. **Not from a mail server of our own.** ADR-0009 §1 says "by plain SMTP from our own server, without a paid service" and leaves the question of arrival to this record. The program stays the same, only the address in `BIDCAD_SMTP_URL` is another one.
+**Decided 2026-12-25 (R-97): nothing is paid for mail.** In this order: a further address in the mail service the company already has, if that costs nothing; otherwise the free plan of a sending service that puts no advertising of its own into the mails (one of them allows 3,000 a month and 100 a day, to be checked at its own page when it is set up; enough, because mails go out only for confirming, recovering and notices); last, a server of our own. All three speak ordinary SMTP, so changing is one address in the settings. When the free amount of a day is used up, mails wait in our own queue and go out next day, recovery and confirmation first, and we are told. The comparison below stands; its paid mailbox is not taken.
+
+**The way that arrives best is the mail service the company already has,** with an address of BidCad's own domain, by ordinary encrypted SMTP with a login. **Not from a mail server of our own.** ADR-0009 §1 says "by plain SMTP from our own server, without a paid service" and leaves the question of arrival to this record. The program stays the same, only the address in `BIDCAD_SMTP_URL` is another one.
 
 | | Own server | The company's mail service |
 |---|---|---|
@@ -428,7 +430,7 @@ ADR-0009 §9.4 asks for a plan and for one command that ends all sessions.
 2. **Keep the traces** before anything is restarted: logs, `audit_log`, the running image, the list of containers.
 3. **Change the secrets** of §7, and the owner's logins if there is any doubt.
 4. **Find out who is affected.** `audit_log` says what accounts did. Whoever was on the machine itself leaves no trace there: then everybody counts as affected.
-5. **Tell them,** in plain words. In many places the law sets a time for this; the lawyer who reads the terms (P15.20) writes down which ones apply, before the opening.
+5. **Tell them,** in plain words. In many places the law sets a time for this; P15.20 writes down which ones apply, before the opening.
 6. **Write down** what happened, and add the test that would have found it.
 
 Steps 1 to 4 are practised on the test system once.
@@ -449,7 +451,7 @@ Steps 1 to 4 are practised on the test system once.
 
 - **Until BidCad opens, this is the only BidCad on the server.** It comes before P15.8, and with it the slice, the disk files, the route, the watcher and the delivery are tried out with nothing at stake.
 - **A name below the same domain** counts as "the same site" for browsers. So a hole in the test system must not be able to press buttons in the real one. The check of `Origin` (ADR-0009 §9.2) prevents it, and cookies with `__Host-` belong to one name only. A test sends such a request from the test system.
-- **The outside review** (P15.16) attacks this system and nothing else, and does not flood it, because the machine is shared. Tests of load run on a development computer (ADR-0009, P15.23b), never here.
+- **The review** (P15.16) attacks this system and nothing else, and does not flood it, because the machine is shared. Tests of load run on a development computer (ADR-0009, P15.23b), never here.
 - The fixed test session of ADR-0009 §10 exists only in the tests of the program, not in anything that is built for delivery. The test of the image (§4.1) looks for it.
 
 ### 11. What this asks of the program
@@ -529,13 +531,13 @@ Only what is really needed before the first customer. Prices looked up on 2026-1
 | What | What for | Usual cost |
 |---|---|---|
 | **The four answers of §0** | Without them it does not begin | – |
-| **A domain** for BidCad | Its address, and the sender of its mails | About 11 US dollars **a year** for a `.com` |
+| ~~A domain~~ Not now (R-97) | Until there is one, BidCad gets a name made from the address of the server (`nip.io`), like the other products there, with the same free certificates. **All those names count as one site for a browser:** cookies carry `__Host-`, and a request is accepted only from our exact address, never because it comes from the "same site". Mail is sent from an address the company has. When the domain comes, it is one setting; sign-ins and AI connections made with the old name are made again | Nothing |
 | **An account for the DNS** of that domain, with a second factor | The entries for address and mail, and the switch of §8 | Free |
 | **Access to the company's mail service** for whoever sets it up, and a mailbox `help@` that somebody reads | Confirmations, recovery, notices | Nothing, or one more mailbox: from 7 US dollars a month |
 | **An account at a payment provider** in the name of the Florida company, with its tax number and its bank account | Without it nobody can pay | No fixed cost, a part of each payment. See below |
 | **Two people** with a telephone | Alarms | Free |
-| **A lawyer** who reads terms, privacy, licences and the times of §9 | The terms say what is lost with the disk (R-95) and that there are no refunds (R-75) | By offer. Ask for a fixed price |
-| **A security review from outside** (ADR-0009 §9.4, P15.16) | Before the first confidential plan of somebody else is stored | The one large item: price lists of such companies say 5,000 to 15,000 US dollars for a product of this size, once |
+| ~~A lawyer~~ The texts are ours (R-98) | P15.20 writes terms, privacy, the agreement on customer data, licences and the times of §9 | Nothing |
+| ~~A security review from outside~~ It is ours (R-98) | P15.16, ADR-0009 §9.4: by reviewers who built none of it | Nothing |
 
 **What a payment of 249 dollars costs,** as an idea; which provider it will be is decided in P15.11 by the list of ADR-0009 §7:
 
@@ -547,7 +549,9 @@ Only what is really needed before the first customer. Prices looked up on 2026-1
 
 Foreign cards cost a little more with some of them.
 
-**Not needed:** a second server, a paid monitoring, a mail-sending service, a store for images, a network for delivering files, Redis, bought certificates. **So what runs every month** is about one dollar for the domain, perhaps 7 for a mailbox, and the provider's part of each payment.
+**Not needed:** a second server, a paid monitoring, a mail-sending service, a store for images, a network for delivering files, Redis, bought certificates. **So nothing runs every month** until there is a domain (about one dollar); of each payment the provider keeps its part.
+
+**Paying less to the provider** (R-97), for P15.11 to compare: by bank account inside the United States it is 0.8 % and never more than 5 dollars (about 2 on 249 and 5 on 2,490, where a card costs over 70). So paying from a bank account is offered first for the quarter and the year. And whether we start each renewal ourselves and save the fee for subscriptions.
 
 ## Alternatives considered
 
@@ -574,7 +578,7 @@ Foreign cards cost a little more with some of them.
 | §7 Secrets | A program for keeping secrets | One more thing to run, and its own secret would lie in a file again |
 | §8 Attack | The service in front all the time | ADR-0009 §8.4: it could read everything |
 | §8 Attack | A tunnel of that service instead of a second address | Free too, but a program of theirs would run on our machine all the time, and it goes out through the first address: switched off with it |
-| §10 Test system | On a rented machine | Cleaner, but a running cost, and the proxy and the share could not be tried where they will be used. Worth it for the days of the outside review if that wants to go further than §10 allows |
+| §10 Test system | On a rented machine | Cleaner, but a running cost, and the proxy and the share could not be tried where they will be used. Costs money, so not taken (R-97) |
 
 ## Consequences
 

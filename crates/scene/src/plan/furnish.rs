@@ -138,7 +138,7 @@ pub(super) fn furnish(set: &Setting, work: &mut Work) -> Furnished {
     let mut out = Furnished { kinds: set.kinds.clone(), ..Furnished::default() };
     let mut list: Vec<Known> = Vec::new();
     let room = |p: Vec2| set.rooms.at(p).and_then(|r| set.kinds.get(r).copied().flatten());
-    let indoors = |p: Vec2| set.rooms.at(p).is_some();
+    let indoors = |p: Vec2| set.rooms.at(p).is_some() || set.rooms.open.iter().any(|o| point_in_polygon(&o.poly, p));
     let in_wall = |p: Vec2| {
         set.walls.iter().any(|w| {
             let s = w.c.param(p);
@@ -538,6 +538,8 @@ fn make(id: &'static str, k: &Known, scene: &Scene, set: &Setting, room: Option<
             (i.w, i.d) = (r, r);
             i.extra.push(("seed", seed(i.at)));
         }
+        // Its long side is the depth.
+        "rug" if i.w > i.d + 1e-6 => turn(&mut i, y, &b, Vec2::new(-f.front.y, f.front.x)),
         "grill" | "umbrella" => {}
         _ => {}
     }

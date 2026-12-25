@@ -149,6 +149,7 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.route` | Corrects one stretch: through the doors, or around the building |
 | `model3d.tour.path` | The exact camera of every image at a number of images a second |
 | `model3d.tour.flight` | One take that flows: down from outside like a drone, in by the door, through the rooms, out into the garden and a look back at the house |
+| `model3d.tour.build` | One take in which the plan is drawn with light and the model builds itself, then a flight through it or once around it |
 | `model3d.tour.film` | A short film of the building: 6 to 10 shots with cuts, outside and in the best rooms |
 | `model3d.tour.shot` | One ready-made shot of an object, a room, the building or what the view shows |
 | `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
@@ -304,6 +305,34 @@ moment to let the sun move unseen, with tracks as in `model3d.tour.new`:
   { "do": "track", "channel": "sunAltitude", "keys": [ { "time": 5.8, "value": 17 }, { "time": 9.4, "value": 27 } ] } ] }
 ```
 
+### The model builds itself
+
+`model3d.tour.build {}` makes 30 seconds without a cut: at night the lines of the plan are drawn with light, the
+walls rise, furniture comes down, plants grow, ceilings and roof close, it becomes day, and the camera, which looked
+down on all of it, goes on as a flight through the finished rooms. Any model will do: several storeys are built one
+after the other, and one without a door from outside is seen from around it at the end. Nothing is added to the drawing
+but the tour.
+
+| Said | Call |
+|---|---|
+| "Show me how the building is built, 30 seconds" | `model3d.tour.build {}` |
+| "Only the building of it, 15 seconds" | `model3d.tour.build { "seconds": 15, "after": "none" }` |
+| "Go around it at the end" | `model3d.tour.build { "after": "orbit" }` |
+| "Longer, and end in the kitchen" | `model3d.tour.build { "tour": "Model Being Built", "seconds": 45, "to": "kitchen" }` |
+
+`from`, `through`, `to`, `style`, `height`, `lens`, `lean` and `doors` are those of the flight. The answer says in `built`
+from when to when the model is built, and in `storeys` how many storeys it found. `model_video` makes the file, and
+`bidcad-cli 3d video MODEL.dxf --make build --out FILM.mp4` does both in one line.
+
+How far the model is there are two tracks like any other, `plan` and `build`, from 0 to 1. They can be moved, bent and
+put into a tour of your own:
+
+```json
+{ "tour": "Evening", "changes": [
+  { "do": "track", "channel": "plan", "keys": [ { "time": 0, "value": 0 }, { "time": 3, "value": 1 } ] },
+  { "do": "track", "channel": "build", "keys": [ { "time": 3, "value": 0, "ease": "linear" }, { "time": 11, "value": 1 } ] } ] }
+```
+
 ### A tour as an animation
 
 A tour is an animation and its stops are its keys. A key has a time, a place, a target, a lens, how
@@ -333,7 +362,7 @@ happen, and one undo takes them back:
 
 `ease` is `auto` (smooth through all keys, the usual), `linear`, `in`, `out`, `inOut`, `hold` or the two
 handles of a curve `[x1, y1, x2, y2]`. Channels of tracks are `exposure` (stops), `sunAltitude` and
-`sunAzimuth` (degrees); they count in the view, in videos and in realistic pictures. A picture of one
+`sunAzimuth` (degrees), `plan` and `build` (0 to 1: how much of its lines and of the model is there); they count in the view, in videos and in realistic pictures. A picture of one
 moment is `render3d { "camera": { "tour": "Evening", "time": 6 } }`: look at a few of them before you
 make the video.
 

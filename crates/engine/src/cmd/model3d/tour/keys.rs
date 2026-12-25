@@ -720,7 +720,7 @@ fn run_change(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The curves there are, and their units. `m` stands for the unit of the drawing.
-const CURVES: [(&str, &str); 14] = [
+const CURVES: [(&str, &str); 16] = [
     ("x", "drawing units"),
     ("y", "drawing units"),
     ("z", "drawing units"),
@@ -734,10 +734,12 @@ const CURVES: [(&str, &str); 14] = [
     ("exposure", "stops"),
     ("sunAltitude", "degrees"),
     ("sunAzimuth", "degrees"),
+    ("plan", SHARE),
+    ("build", SHARE),
     ("distance", "drawing units"),
 ];
 
-/// The unit of what opens: 0 closed, 1 all open.
+/// The unit of what opens: 0 closed, 1 all open; and of what is drawn or built.
 const SHARE: &str = "share";
 /// Most curves of one answer.
 const MAX_CURVES: usize = 40;
@@ -809,6 +811,8 @@ fn run_curves(s: &mut Session, p: &Value) -> Result<Value> {
                 "exposure" => light(name, scene.exposure),
                 "sunAltitude" => light(name, scene.sun_altitude.map(f64::to_degrees)),
                 "sunAzimuth" => light(name, scene.sun_azimuth.map(f64::to_degrees)),
+                // Without a track all of it is there.
+                "build" => light(name, Some(1.0)),
                 _ => light(name, None),
             };
             out.push(round6(v));
@@ -837,12 +841,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .params(concat!("{tour?}", keys_answer!(), "} (a tour is an animation and its stops are its keys; `time` is when the camera arrives, `key` the number of the stop)"))
             .noundo(),
         CommandSpec::new("model3d.tour.change", "Change Animation", run_change).params(concat!(
-            "{tour?, changes: [{do: add, time, ...fields (left out: as the animation is then; view: true: the 3D view)} | {do: set, keys: [n], ...fields} | {do: move, keys: [n], by: seconds, ripple?: all later keys too} | {do: stretch, keys: [n], from: time, factor} | {do: copy, keys: [n], to: time} | {do: delete, keys: [n], ripple?} | {do: length, seconds (of all)} | {do: track, channel: exposure|sunAltitude|sunAzimuth, keys: [{time, value, ease?}] | null} | {do: track, channel: open, object: handle, name or mark, opening?, part? (as in model3d.open), keys: [{time, value: 0 closed to 1 open, ease?}] | null}] (all or none; numbers as at the start; fields: position, target, lens, roll, focus, blur, pause, seconds, flow, cut, name, ease), check?}",
+            "{tour?, changes: [{do: add, time, ...fields (left out: as the animation is then; view: true: the 3D view)} | {do: set, keys: [n], ...fields} | {do: move, keys: [n], by: seconds, ripple?: all later keys too} | {do: stretch, keys: [n], from: time, factor} | {do: copy, keys: [n], to: time} | {do: delete, keys: [n], ripple?} | {do: length, seconds (of all)} | {do: track, channel: exposure|sunAltitude|sunAzimuth|plan|build, keys: [{time, value, ease?}] | null} | {do: track, channel: open, object: handle, name or mark, opening?, part? (as in model3d.open), keys: [{time, value: 0 closed to 1 open, ease?}] | null}] (all or none; numbers as at the start; fields: position, target, lens, roll, focus, blur, pause, seconds, flow, cut, name, ease), check?}",
             keys_answer!(),
             ", selected: [numbers of the changed keys]}"
         )),
         CommandSpec::new("model3d.tour.curves", "Curves of an Animation", run_curves)
-            .params("{tour?, channels?: [x|y|z|azimuth|elevation|roll|lens|focus|distance|blur|speed|exposure|sunAltitude|sunAzimuth|open:handle/part (the `channel` of a track)], count? (200, at most 2000), from?, to? (seconds)} \u{2192} {seconds, from, to, count, channels: [{channel, unit, min, max, values}]} (at equal times)")
+            .params("{tour?, channels?: [x|y|z|azimuth|elevation|roll|lens|focus|distance|blur|speed|exposure|sunAltitude|sunAzimuth|plan|build|open:handle/part (the `channel` of a track)], count? (200, at most 2000), from?, to? (seconds)} \u{2192} {seconds, from, to, count, channels: [{channel, unit, min, max, values}]} (at equal times)")
             .noundo(),
     ]
 }

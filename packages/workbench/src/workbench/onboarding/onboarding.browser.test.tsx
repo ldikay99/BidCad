@@ -122,7 +122,7 @@ describe("first-run offer", () => {
     const offer = await screen.findByTestId("tour-offer");
     expect(within(offer).getByText("New to BidCad?")).toBeTruthy();
     await userEvent.click(within(offer).getByRole("button", { name: "Not now" }));
-    expect(screen.queryByTestId("tour-offer")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("tour-offer")).toBeNull());
     second.view.unmount();
 
     await renderWithEngine();

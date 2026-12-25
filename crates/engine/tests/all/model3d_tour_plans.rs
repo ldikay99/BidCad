@@ -204,3 +204,95 @@ fn a_tour_of_the_rooms_that_were_named_takes_the_time_it_needs() {
     let v = r.run(rooms, json!({ "tour": "Rooms", "seconds": 1 }));
     assert_eq!((hurry(&r), names(&v["visits"]).len(), v["inTime"].as_str()), (vec![], 1, Some("longer")), "{}", v["message"]);
 }
+
+/// The keys of a track of the only tour of the drawing.
+fn track(r: &Rig, channel: &str) -> Vec<(f64, f64)> {
+    let Shape3d::Tour { tracks, .. } = shape(r) else { panic!("a tour") };
+    tracks.iter().filter(|t| t.channel == channel).flat_map(|t| t.keys.iter().map(|k| (k.time, k.value))).collect()
+}
+
+#[test]
+fn a_model_that_builds_itself_is_one_take_in_one_step() {
+    let mut r = house();
+    let build = "model3d.tour.build";
+    let v = r.run(build, json!({}));
+    close(v["seconds"].as_f64().unwrap(), 30.0);
+    assert_eq!((v["after"].as_str(), v["storeys"].as_u64()), (Some("flight"), Some(1)), "{v:#}");
+    let (from, to) = (v["built"][0].as_f64().unwrap(), v["built"][1].as_f64().unwrap());
+    assert!(from > 2.0 && to > from + 5.0 && to < 16.0, "{v:#}");
+    assert!(v["indoors"][0].as_f64().unwrap() > to, "nobody is inside before the walls are there: {v:#}");
+    // One take: the parts of it are joined, and nothing stands still or jumps there.
+    let stops = v["stops"].as_array().unwrap();
+    assert!(stops.len() > 20 && stops.iter().all(|s| s["cut"] != json!(true)));
+    let Shape3d::Tour { stops, .. } = shape(&r) else { panic!("a tour") };
+    let m = Motion::new(&stops, false).unwrap();
+    // The drawing is in millimetres.
+    let speeds: Vec<f64> = (1..290).map(|i| m.speed(f64::from(i) / 10.0) / 1000.0).collect();
+    assert!(speeds.iter().all(|s| (0.05..9.0).contains(s)), "{speeds:?}");
+    assert!(speeds.windows(2).all(|w| (w[1] - w[0]).abs() < 0.9), "{speeds:?}");
+    // Lines, then the model, from nothing to all of it; night becomes day.
+    let (plan, built) = (track(&r, "plan"), track(&r, "build"));
+    assert_eq!((plan.first().unwrap(), plan.last().unwrap().1), (&(0.0, 0.0), 1.0));
+    assert_eq!((built.first().unwrap().1, built.last().unwrap()), (0.0, &(to, 1.0)));
+    assert!(track(&r, "sunAltitude")[0].1 < 0.0 && track(&r, "exposure").len() > 1);
+    // One step.
+    r.0.undo().unwrap();
+    assert_eq!(r.run("model3d.tour.list", json!({}))["count"], json!(0));
+    r.0.redo().unwrap();
+    assert_eq!(track(&r, "build"), built);
+    // The same in a file, and it can be changed like any other track.
+    let mut b = reopened(&r, |_| ());
+    assert_eq!((track(&b, "plan"), track(&b, "build")), (plan, built));
+    b.run("model3d.tour.change", json!({ "changes": [{ "do": "track", "channel": "build", "keys": [{ "time": 0, "value": 0 }, { "time": 9, "value": 1, "ease": "inOut" }] }] }));
+    assert_eq!(track(&b, "build"), [(0.0, 0.0), (9.0, 1.0)]);
+    let c = b.run("model3d.tour.curves", json!({ "channels": ["build", "plan"], "count": 3 }));
+    assert_eq!((c["channels"][0]["values"][2].as_f64(), c["channels"][0]["values"][0].as_f64()), (Some(1.0), Some(0.0)), "{c:#}");
+}
+
+#[test]
+fn a_model_that_builds_itself_can_be_filmed_again_in_other_ways() {
+    let mut r = house();
+    let build = "model3d.tour.build";
+    let v = r.run(build, json!({ "to": "kitchen", "style": "walk", "seconds": 40 }));
+    assert_eq!(names(&v["rooms"]).last(), Some(&"Kitchen"));
+    // Longer, with nothing said again.
+    let v = r.run(build, json!({ "tour": "Model Being Built", "seconds": 50 }));
+    close(v["seconds"].as_f64().unwrap(), 50.0);
+    assert_eq!((names(&v["rooms"]).last(), v["name"].as_str()), (Some(&"Kitchen"), Some("Model Being Built")));
+    let v = r.run(build, json!({ "tour": "Model Being Built", "after": "orbit" }));
+    close(v["seconds"].as_f64().unwrap(), 50.0);
+    assert_eq!((v["after"].as_str(), v["rooms"].is_null()), (Some("orbit"), true));
+    // Its light can be another; the rest is its own.
+    let v = r.run(build, json!({ "tour": "Model Being Built", "after": "none", "seconds": 12, "tracks": [{ "channel": "sunAltitude", "keys": [{ "time": 0, "value": 40 }] }] }));
+    close(v["seconds"].as_f64().unwrap(), 12.0);
+    assert_eq!((track(&r, "sunAltitude"), track(&r, "build").last().unwrap().1), (vec![(0.0, 40.0)], 1.0));
+    // A flight in its place has no walls that rise.
+    r.run("model3d.tour.flight", json!({ "tour": "Model Being Built", "seconds": 15 }));
+    assert_eq!((track(&r, "build"), track(&r, "plan"), track(&r, "exposure")), (vec![], vec![], vec![]));
+}
+
+#[test]
+fn any_model_can_be_filmed_as_it_is_built() {
+    let build = "model3d.tour.build";
+    let mut r = Rig::new();
+    assert!(r.refused(build, json!({})).contains("nothing to build"));
+    r.run("box", json!({ "at": [0, 0], "to": [4000, 3000], "height": 2500 }));
+    // No way in: around it. Whoever asks for the flight is told why there is none.
+    let v = r.run(build, json!({ "seconds": 16 }));
+    close(v["seconds"].as_f64().unwrap(), 16.0);
+    assert_eq!(v["after"].as_str(), Some("orbit"));
+    r.refused(build, json!({ "after": "flight" }));
+    for p in [
+        json!({ "seconds": 1 }),
+        json!({ "seconds": "long" }),
+        json!({ "after": "party" }),
+        json!({ "after": 7 }),
+        json!({ "style": "bird" }),
+        json!({ "tour": "Nobody" }),
+        json!({ "tracks": 5 }),
+        json!({ "tracks": [{ "channel": "build", "keys": [{ "time": 0, "value": 2 }] }] }),
+    ] {
+        r.refused(build, p);
+    }
+    assert_eq!(r.run("model3d.tour.list", json!({}))["count"], json!(1));
+}

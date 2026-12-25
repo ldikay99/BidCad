@@ -19,8 +19,8 @@ options:
   --out FILM.mp4        the file; it appears when it is complete, and an old one is replaced then
   --out SHEET.png       a sheet with pictures of the tour instead
   --tour NAME           which tour; needed when the drawing has several
-  --make KIND           flight (one take from outside through the house), film (shots with cuts), rooms
-                        or orbit; the drawing stays as it is
+  --make KIND           flight (one take from outside through the house), film (shots with cuts), rooms,
+                        orbit or build (it builds itself, then the flight); the drawing stays as it is
   --quality draft       to see the way of the camera: small, plain colours, seconds
   --quality fast        colours, materials and shadows, for most videos (default)
   --quality high        all that the 3D view can show
@@ -43,7 +43,7 @@ examples:
   bidcad-cli 3d video house.dxf --out look.mp4 --quality draft --from 10 --to 20";
 
 /// Ready-made tours.
-const MAKES: [&str; 4] = ["flight", "film", "rooms", "orbit"];
+const MAKES: [&str; 5] = ["flight", "film", "rooms", "orbit", "build"];
 const FLAGS: [&str; 11] = ["--make", "--out", "--tour", "--quality", "--size", "--shape", "--fps", "--from", "--to", "--device", "--report"];
 
 #[derive(Debug, PartialEq)]
@@ -251,7 +251,7 @@ mod tests {
             (&["h.dxf", "--out"], "--out needs a value"),
             (&["h.dxf", "--out", "a.mp4", "--fps", "many"], "needs a number"),
             (&["h.dxf", "--out", "a.mp4", "--speed", "2"], "unknown option --speed"),
-            (&["h.dxf", "--out", "a.mp4", "--make", "magic"], "flight, film, rooms, orbit"),
+            (&["h.dxf", "--out", "a.mp4", "--make", "magic"], "flight, film, rooms, orbit, build"),
             (&["h.dxf", "--out", "a.mp4", "--make", "film", "--tour", "Walk"], "leave out --tour"),
         ] {
             let e = parsed(a).unwrap_err();

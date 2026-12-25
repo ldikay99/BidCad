@@ -99,6 +99,24 @@ fn windows_follow_the_bays_and_the_seed_lights_them() {
     assert!((area(&own) - n as f64 * 4.4).abs() < 1e-6, "{} for {n}", area(&own));
 }
 
+/// Cornices, boards and the bars of a curtain wall end at the neighbour and do not go into it.
+#[test]
+fn nothing_hangs_on_a_wall_against_a_neighbour() {
+    for front in [Front3d::Windows, Front3d::Ribbon, Front3d::Curtain, Front3d::Grid] {
+        for bands in [Bands3d::Tiers, Bands3d::Floors] {
+            let open = Building3d { front, bands, ground: Ground3d::Shops, names: " | ".into(), awnings: 0.0, ..bare(&BLOCK, 6) };
+            let blind = Building3d { blind: vec![Vec2::new(12.0, 16.0)], ..open.clone() };
+            let (a, b) = (mesh(&open).unwrap(), mesh(&blind).unwrap());
+            let ((_, free), (lo, hi)) = (a.bounds().unwrap(), b.bounds().unwrap());
+            assert!(free.y > 15.2 && hi.y < 15.0 + 1e-6, "{front:?} {bands:?}: {} and {}", free.y, hi.y);
+            // The other three sides keep theirs, up to the corner.
+            assert!(lo.y < -0.2 && lo.x < -0.2 && hi.x > 24.2, "{front:?} {bands:?}: {lo:?} {hi:?}");
+            assert!(b.points.iter().any(|p| p.x < -0.2 && p.y > 14.9), "{front:?} {bands:?}");
+            assert!(b.check().is_closed(), "{front:?} {bands:?}");
+        }
+    }
+}
+
 #[test]
 fn every_window_says_which_room_is_behind_it() {
     let room = f64::from(bidcad_doc::ROOM);

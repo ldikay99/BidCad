@@ -16,6 +16,7 @@ pub mod render;
 mod schema;
 mod server;
 mod tools;
+pub mod web;
 
 pub use backend::{Backend, Headless, Remote};
 pub use server::{PROTOCOL_VERSION, Server};

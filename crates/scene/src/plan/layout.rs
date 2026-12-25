@@ -10,6 +10,7 @@ use super::{
     RoofChoice, RoomKind, Shaft, Unsure, Work,
     bands::{self, Band, Face, Search, connected},
     carrier::Carrier,
+    columns,
     emit::{self, Made, Place, Upright},
     flatten::{self, LayerP, Sheet, Tag},
     furnish::{self, Item, Setting},
@@ -118,6 +119,32 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     let lost = door_walls(&mut runs, &mut opens, &hints.list, lost);
     let (mut walls, rooms) = network(&sheet, &runs, &opens, o, work);
     openings::marks(&sheet, &mut walls, work);
+    for q in &rooms.open {
+        let name = if q.name.is_empty() { format!("a room of {:.0} m2", q.area) } else { q.name.clone() };
+        let at = sheet.out(q.at);
+        report.warnings.push(format!(
+            "The walls around {name} do not close: at ({:.0}, {:.0}) in the drawing there is a gap of {:.2} m without a door or a window that could be read. No floor was made for it.",
+            at.x, at.y, q.gap
+        ));
+    }
+    // A door or a window leads into a room: where neither side of it has one, walls are missing.
+    let astray: Vec<Vec2> = walls
+        .iter()
+        .enumerate()
+        .flat_map(|(i, w)| w.opens.iter().filter(|x| x.gap.is_none()).map(move |x| (i, w, (x.s0 + x.s1) / 2.0)))
+        .filter(|(i, _, s)| rooms.beside(*i, *s) == (None, None))
+        .map(|(_, w, s)| (w.c.at(s), w.c.tangent(s).perp() * (w.t + 0.3)))
+        .filter(|(p, out)| !rooms.open.iter().any(|q| point_in_polygon(&q.poly, *p + *out) || point_in_polygon(&q.poly, *p - *out)))
+        .map(|x| x.0)
+        .collect();
+    if let Some(at) = astray.first().map(|p| sheet.out(*p)) {
+        report.warnings.push(format!(
+            "{} no closed room on either side, the first at ({:.0}, {:.0}) in the drawing: a wall there may not have been read, or it may not close.",
+            many(astray.len(), "door or window has", "doors and windows have"),
+            at.x,
+            at.y
+        ));
+    }
 
     // What somebody drew around a plan parts it from the one beside it.
     let areas: Vec<Bounds2> = o
@@ -176,7 +203,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     };
     let mut things = if o.furniture { furnish::furnish(&set, work) } else { furnish::Furnished { kinds: set.kinds.clone(), ..Default::default() } };
     let kinds = things.kinds.clone();
-    let regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, work) } else { Vec::new() };
+    let mut regions = if o.site || walls.iter().any(|w| !w.opens.is_empty()) { site::regions(&sheet, &rooms, &inside, work) } else { Vec::new() };
     let (settled, defaults) = settle_openings(&sheet, &walls, &rooms, &kinds, &things.items, &regions, &high, o);
     let walls = settled;
     let stack = Stack { walls: &walls, ..stack };
@@ -278,22 +305,26 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
         let (l, z) = (at.and_then(level_of), at.map_or(0.0, |p| raised(p).0));
         m.on(l).moved(Vec2::ZERO, z)
     };
-    made.extend(site::columns(&sheet, &things.others, &|p| raised(p).1, &o.materials.column, &inside).into_iter().map(lifted));
+    made.extend(site::columns(&sheet, &things.others, &walls, &|p| raised(p).1, &o.materials.column, &inside).into_iter().map(lifted));
     made.extend(site::railings(&sheet, &inside).into_iter().map(lifted));
     let mut paved: Vec<Vec<Vec2>> = Vec::new();
     if o.site {
-        let mut garages = Vec::new();
+        let (mut garages, mut doors) = (Vec::new(), Vec::new());
         for (i, w) in walls.iter().enumerate() {
-            for q in w.opens.iter().filter(|q| q.kind == OpeningKind::GarageDoor) {
+            for q in w.opens.iter().filter(|q| openings::is_door(q.kind)) {
                 let s = (q.s0 + q.s1) / 2.0;
                 let out = match rooms.beside(i, s) {
                     (Some(_), None) => -w.c.tangent(s).perp(),
                     (None, Some(_)) => w.c.tangent(s).perp(),
                     _ => continue,
                 };
-                garages.push(site::Mouth { at: w.c.at(s) + out * (w.t / 2.0), out, w: (q.s1 - q.s0).abs() });
+                let list = if q.kind == OpeningKind::GarageDoor { &mut garages } else { &mut doors };
+                list.push(site::Mouth { at: w.c.at(s) + out * (w.t / 2.0), out, w: (q.s1 - q.s0).abs() });
             }
         }
+        let used: BTreeSet<u32> = things.items.iter().flat_map(|i| &i.src).copied().collect();
+        doors.retain(|m: &site::Mouth| level_of(m.at - m.out * 0.5).is_none_or(|l| l == b.ground));
+        site::steps(&mut regions, &doors, &used, work);
         let out = site::outside(&sheet, &rooms, &regions, &things.others, garages, o, &inside);
         paved = out.paved;
         made.extend(out.made.into_iter().map(|m| {
@@ -498,7 +529,7 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
         list.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
         list.into_iter().take(5).map(|x| x.0).collect::<Vec<_>>().join(", ")
     };
-    if let Some(f) = shapes::walls(s, o.wall_thickness, work) {
+    if let Some(mut f) = shapes::walls(s, o.wall_thickness, work) {
         report.assumptions.push(format!(
             "No layer is named after walls, so the walls were found by their shape on layer {}. A layer rule makes this certain.",
             named(s, &f.bands)
@@ -508,6 +539,10 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
         s.layers.push(LayerP { name: "axes".into(), role: LayerRole::Annotation });
         for l in s.lines.iter_mut().filter(|l| f.axes.contains(&l.tag.src) && l.of_loop.is_none()) {
             l.tag.layer = layer;
+        }
+        let posts = columns::find(s, &mut f.bands, work);
+        if posts > 0 {
+            report.assumptions.push(format!("{} and not a piece of a wall.", many(posts, "filled box is a column", "filled boxes are columns")));
         }
         return bands::Found { bands: f.bands, maybe: f.maybe, ..bands::Found::default() };
     }
@@ -645,10 +680,58 @@ fn network(s: &Sheet, runs: &[Run], opens: &[Vec<Open>], o: &PlanOptions, work: 
         }
         out = (walls, rooms);
         if drop.is_empty() {
-            return out;
+            break;
         }
         close.retain(|g| !drop.contains(g));
         extend.retain(|g| !drop.contains(&g.0));
+    }
+    out.1.open = unclosed(s, runs, opens, &out.1, (&close, &extend), work);
+    out
+}
+
+/// Rooms that a gap in a wall leaves open. They are none, but they are no garden either: what
+/// stands in them is indoors. A gap counts between two pieces of one wall when a piece just ends
+/// there, without a corner: between two corners is the way into a yard.
+fn unclosed(
+    s: &Sheet,
+    runs: &[Run],
+    opens: &[Vec<Open>],
+    rooms: &Rooms,
+    now: (&BTreeSet<GapId>, &[(GapId, f64)]),
+    work: &mut Work,
+) -> Vec<graph::OpenRoom> {
+    /// Widest gap, and the largest room without a name.
+    const WIDE: f64 = 6.5;
+    const LARGE: f64 = 60.0;
+    let (first, gaps) = walls::build(runs, opens, &BTreeSet::new(), &[], WIDE, work);
+    let free = |id: &GapId| {
+        first.iter().filter(|w| w.run == id.run).any(|w| {
+            w.last_piece == id.piece && w.ends.get(1) == Some(&End::Free) || w.first_piece == id.piece + 1 && w.ends.first() == Some(&End::Free)
+        })
+    };
+    let more: BTreeSet<GapId> = gaps.iter().map(|g| g.0).filter(|g| !now.0.contains(g) && free(g)).collect();
+    if more.is_empty() {
+        return Vec::new();
+    }
+    let (walls, _) = walls::build(runs, opens, &now.0.union(&more).copied().collect(), now.1, WIDE, work);
+    let shut = graph::rooms(&walls, work);
+    let labels = labels(s, &shut, work);
+    let mut out = Vec::new();
+    for (i, f) in shut.faces.iter().enumerate().take(500) {
+        let l = labels.get(i).cloned().unwrap_or_default();
+        if rooms.at(f.at).is_some() || f.area < 3.0 || l.kind.is_some_and(RoomKind::outdoors) || l.name.is_empty() && f.area > LARGE {
+            continue;
+        }
+        let gap = shut.walls_of(i).into_iter().filter_map(|w| walls.get(w).map(|q| (w, q))).find_map(|(w, q)| {
+            let x = q.opens.iter().find(|x| {
+                let (a, b) = shut.beside(w, (x.s0 + x.s1) / 2.0);
+                x.gap.is_some_and(|g| more.contains(&g)) && (a == Some(i) || b == Some(i))
+            })?;
+            Some((q.c.at((x.s0 + x.s1) / 2.0), x.s1 - x.s0))
+        });
+        if let Some((at, gap)) = gap {
+            out.push(graph::OpenRoom { poly: f.axis.clone(), name: l.name, area: f.area, at, gap });
+        }
     }
     out
 }

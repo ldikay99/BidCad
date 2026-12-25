@@ -592,6 +592,7 @@ fn shoe(k: &mut Kit, x: f64, cy: f64, sides: usize) {
 fn head(k: &mut Kit, f: &Figure) {
     k.moved(&|p| f.head(p), |k| {
         face(k, CY - 0.004, f.sides(28));
+        features(k, CY - 0.004);
         hair(k, CY - 0.004, f.look.hair, f.sides(28));
     });
 }
@@ -601,26 +602,72 @@ fn skull(cy: f64, (z, wide, back, front): (f64, f64, f64, f64), grow: f64, sides
     egg(0.0, cy + 0.008, z, wide + grow, [back + grow, front + grow], 2.15, sides)
 }
 
+/// The sections of a head, from the chin to the crown.
+const HEAD: [(f64, f64, f64, f64); 11] = [
+    (1.492, 0.018, -0.02, 0.066),
+    (1.496, 0.032, 0.0, 0.080),
+    (1.51, 0.047, 0.03, 0.088),
+    (1.535, 0.058, 0.066, 0.089),
+    (1.565, 0.066, 0.084, 0.088),
+    (1.60, 0.071, 0.094, 0.084),
+    (1.63, 0.073, 0.098, 0.087),
+    (1.66, 0.073, 0.098, 0.086),
+    (1.685, 0.066, 0.088, 0.074),
+    (1.70, 0.046, 0.066, 0.052),
+    (1.707, 0.022, 0.03, 0.026),
+];
+
+/// The point of the face `x` from its middle at the height `z`.
+fn on_face(cy: f64, x: f64, z: f64) -> Vec3 {
+    let (wide, front) = HEAD
+        .windows(2)
+        .find_map(|w| {
+            let [a, b] = w else { return None };
+            let t = (z - a.0) / (b.0 - a.0);
+            (0.0..=1.0).contains(&t).then_some((a.1 + (b.1 - a.1) * t, a.3 + (b.3 - a.3) * t))
+        })
+        .unwrap_or((0.07, 0.086));
+    let ahead = (1.0 - (x.abs() / wide).min(1.0).powf(2.15)).powf(1.0 / 2.15);
+    v(x, cy + 0.008 + front * ahead, z)
+}
+
+/// Eyes, brows and mouth, laid on the skin: from a few metres they are what makes it a face.
+fn features(k: &mut Kit, cy: f64) {
+    // Points from the middle outwards: how far, how high and how thick; `out` is before the skin.
+    let line = |k: &mut Kit, x: f64, points: &[(f64, f64, f64)], out: f64, sides: usize| {
+        let line: Vec<(Vec3, f64)> = points.iter().map(|&(a, z, r)| (on_face(cy, x * a, z) + v(0.0, out, 0.0), r)).collect();
+        k.limb(&line, sides, 1.0);
+    };
+    for x in [-1.0, 1.0] {
+        k.mat_soft("eyes", "ceramic");
+        line(
+            k,
+            x,
+            &[(0.0165, 1.6095, 0.0008), (0.023, 1.6115, 0.0046), (0.031, 1.612, 0.0058), (0.039, 1.6115, 0.0044), (0.0455, 1.611, 0.0008)],
+            -0.003,
+            6,
+        );
+        k.mat_soft("irises", "plastic.black");
+        let eye = on_face(cy, x * 0.031, 1.612);
+        k.limb(&[(eye + v(0.0, -0.001, 0.0), 0.0052), (eye + v(0.0, 0.0022, 0.0), 0.0048), (eye + v(0.0, 0.0036, 0.0), 0.002)], 8, 1.0);
+        k.mat_soft("hair", "hair");
+        line(k, x, &[(0.013, 1.6275, 0.0022), (0.03, 1.632, 0.0028), (0.047, 1.6275, 0.0012)], 0.0002, 4);
+    }
+    k.mat_soft("lips", "paint.terracotta");
+    line(
+        k,
+        1.0,
+        &[(-0.0235, 1.5415, 0.0008), (-0.009, 1.5445, 0.0034), (0.0, 1.5435, 0.003), (0.009, 1.5445, 0.0034), (0.0235, 1.5415, 0.0008)],
+        -0.0008,
+        5,
+    );
+    line(k, 1.0, &[(-0.02, 1.54, 0.0008), (0.0, 1.5375, 0.0042), (0.02, 1.54, 0.0008)], -0.0008, 5);
+}
+
 fn face(k: &mut Kit, cy: f64, sides: usize) {
     k.mat_soft("skin", "skin");
     k.limb(&[(v(0.0, cy - 0.016, 1.42), 0.056), (v(0.0, cy - 0.012, 1.48), 0.048), (v(0.0, cy - 0.006, 1.55), 0.047)], 18, 1.0);
-    k.skin(
-        &[
-            (1.492, 0.018, -0.02, 0.066),
-            (1.496, 0.032, 0.0, 0.080),
-            (1.51, 0.047, 0.03, 0.088),
-            (1.535, 0.058, 0.066, 0.089),
-            (1.565, 0.066, 0.084, 0.088),
-            (1.60, 0.071, 0.094, 0.084),
-            (1.63, 0.073, 0.098, 0.087),
-            (1.66, 0.073, 0.098, 0.086),
-            (1.685, 0.066, 0.088, 0.074),
-            (1.70, 0.046, 0.066, 0.052),
-            (1.707, 0.022, 0.03, 0.026),
-        ]
-        .map(|s| skull(cy, s, 0.0, sides)),
-        false,
-    );
+    k.skin(&HEAD.map(|s| skull(cy, s, 0.0, sides)), false);
     // Nose, brow and ears.
     let f = cy + 0.092;
     k.limb(

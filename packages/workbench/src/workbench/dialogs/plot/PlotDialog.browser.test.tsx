@@ -357,7 +357,9 @@ describe("Plot dialog", () => {
     expect((within(dialog).getByRole("textbox", { name: "File name" }) as HTMLInputElement).value).toBe(
       "Site plan.svg",
     );
-    expect(within(dialog).getByText(/No preview: this layout's plotter does not make pictures/)).toBeTruthy();
+    expect(
+      await within(dialog).findByText(/No preview: this layout's plotter does not make pictures/),
+    ).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Preview…" })).toHaveProperty("disabled", true);
     expect(engine.exports).toEqual([]);
   });

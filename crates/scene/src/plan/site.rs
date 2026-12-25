@@ -1,6 +1,9 @@
 //! Stairs, columns, railings and everything outside the walls.
 
-use std::f64::consts::FRAC_PI_2;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    f64::consts::FRAC_PI_2,
+};
 
 use bidcad_doc::{Category3d, Shape3d, StairKind};
 use bidcad_geom::{Bounds2, Vec2, Vec3, point_in_polygon};
@@ -11,7 +14,9 @@ use super::{
     flatten::{Mark, Sheet, Symbol},
     furnish::{Item, plain, segments},
     graph::Rooms,
-    poly, words,
+    poly,
+    walls::Wall,
+    words,
 };
 
 /// Ground, terraces and paving below the finished floor.
@@ -31,6 +36,8 @@ pub(super) struct Region {
     overhead: bool,
     /// On a layer for the site: paving, when nothing says what it is.
     site: bool,
+    /// A step before an outside door, or a slab of the path that leads to it.
+    step: Option<&'static str>,
 }
 
 impl Region {
@@ -51,7 +58,7 @@ pub(super) fn regions(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, w
         let p = l.points();
         let a = poly::area(&p);
         let c = Bounds2::from_points(p.iter().copied()).center();
-        if a > 0.4 && a < 5_000.0 && inside(c) && list.len() < 5_000 {
+        if a > 0.24 && a < 5_000.0 && inside(c) && list.len() < 5_000 {
             list.push((a, p, l.tag.src, role));
         }
     }
@@ -65,6 +72,7 @@ pub(super) fn regions(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, w
             src,
             overhead: role == LayerRole::Overhead,
             site: role == LayerRole::Site,
+            step: None,
         })
         .collect();
     // A label names the smallest outline around it.
@@ -88,6 +96,60 @@ pub(super) fn regions(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, w
     out
 }
 
+/// Steps: a box before an outside door that nothing says what it is, and boxes of its size that go
+/// on from it, the slabs of a path. `taken` are the outlines that something else is made of.
+pub(super) fn steps(regions: &mut [Region], doors: &[Mouth], taken: &BTreeSet<u32>, work: &mut Work) {
+    /// Most slabs of one path.
+    const PATH: usize = 100;
+    let boxes: Vec<(usize, Vec2, Vec2, Vec2)> = regions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == RoomKind::Other && !r.site && !r.overhead && !taken.contains(&r.src))
+        .filter_map(|(i, r)| poly::as_rect(&r.poly, 0.02).map(|(c, h, u)| (i, c, h, u)))
+        .collect();
+    let mut found: BTreeMap<usize, &'static str> = BTreeMap::new();
+    for m in doors.iter().take(200) {
+        if !work.take(boxes.len() as u64) {
+            break;
+        }
+        // Half its size along the wall and away from it, for a box that lies square to the wall.
+        let sized = |h: Vec2, u: Vec2| match u.dot(m.out).abs() {
+            v if v < 0.02 => Some(h),
+            v if v > 0.9998 => Some(Vec2::new(h.y, h.x)),
+            _ => None,
+        };
+        let first = boxes.iter().filter_map(|(i, c, h, u)| {
+            let h = sized(*h, *u)?;
+            let q = Vec2::new((*c - m.at).dot(m.out.perp()), (*c - m.at).dot(m.out));
+            let gap = q.y - h.y;
+            let fits = q.x.abs() < h.x && (0.3 * m.w..2.0).contains(&h.x) && (0.125..0.8).contains(&h.y) && (-0.06..0.45).contains(&gap);
+            fits.then_some((gap, *i, *c, h))
+        });
+        let Some((_, i, mut at, h)) = first.min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        found.insert(i, "Entrance step");
+        for _ in 0..PATH {
+            if !work.take(boxes.len() as u64) {
+                break;
+            }
+            let next = boxes.iter().filter_map(|(i, c, g, u)| {
+                let g = sized(*g, *u)?;
+                let v = *c - at;
+                let (x, y) = (v.dot(m.out.perp()), v.dot(m.out));
+                let on = g.dist(h) < 0.02 && x.abs() < 0.6 * h.x && y > 1.9 * h.y && y < 2.0 * h.y + 0.8;
+                on.then_some((y, *i, *c))
+            });
+            let Some((_, i, c)) = next.min_by(|a, b| a.0.total_cmp(&b.0)) else { break };
+            found.entry(i).or_insert("Path");
+            at = c;
+        }
+    }
+    for (i, name) in found {
+        if let Some(r) = regions.get_mut(i) {
+            r.step = Some(name);
+        }
+    }
+}
+
 /// Whether an outline can be what it is called, for a pool: a small box on its layer is a pump, a
 /// filter or a tank.
 fn swims(kind: RoomKind, outline: &[Vec2]) -> bool {
@@ -102,7 +164,7 @@ pub(super) struct Outside {
     pub paved: Vec<Vec<Vec2>>,
 }
 
-/// An opening for cars: its middle, the way out and its width.
+/// An opening to the outside: its middle on the outer face, the way out and its width.
 pub(super) struct Mouth {
     pub at: Vec2,
     pub out: Vec2,
@@ -297,6 +359,14 @@ pub(super) fn outside(
                 );
             }
             RoomKind::Garden => {}
+            _ if r.step.is_some() => made.extend(
+                emit::plate(r.step.unwrap_or_default(), Category3d::Site, &r.poly, &[], PAVING, PAVING - GROUND + ROOTED, "outdoor surfaces").map(
+                    |m| {
+                        let m = m.of(&floor(RoomKind::Driveway)).from(&[r.src]);
+                        m.doubt(0.75, "an outline before an outside door was taken for a step")
+                    },
+                ),
+            ),
             _ if role_of(r.src) == Some(LayerRole::Site) => {
                 let Some((_, h, u)) = rect else { continue };
                 let (long, thin) = (h.x.max(h.y) * 2.0, h.x.min(h.y) * 2.0);
@@ -375,7 +445,7 @@ pub(super) fn ground(regions: &[Region], paved: &[Vec<Vec2>], p: Vec2) -> f64 {
         .map(|r| match r.kind {
             RoomKind::Terrace => TERRACE,
             RoomKind::Pool | RoomKind::Driveway | RoomKind::Carport => PAVING,
-            _ if r.site && r.kind != RoomKind::Garden => PAVING,
+            _ if (r.site || r.step.is_some()) && r.kind != RoomKind::Garden => PAVING,
             // (Nothing is made of it: an outline of a bench is no paving under it.)
             _ => GROUND,
         })
@@ -432,6 +502,7 @@ fn plants(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, items: &mut V
 pub(super) fn columns(
     s: &Sheet,
     others: &[(&'static str, Symbol)],
+    walls: &[Wall],
     high: &dyn Fn(Vec2) -> f64,
     material: &str,
     inside: &dyn Fn(Vec2) -> bool,
@@ -449,20 +520,41 @@ pub(super) fn columns(
         Made::new("Column", Category3d::Structure, Shape3d::Cylinder { radius: r, top_radius: r, height: high(c) }, c.to3(0.0), "columns")
             .from(&[src])
     };
-    let square = |p: &[Vec2], src: u32| -> Option<Made> {
+    // One that was found by its shape and is buried in a wall is not seen; one that is flush with
+    // the wall it stands in is a trace thinner, or both faces would show through each other.
+    let buried = |c: Vec2, h: Vec2, u: Vec2| {
+        let mut flush = false;
+        for w in walls.iter().filter(|w| w.c.side(c).abs() < w.t / 2.0) {
+            let at = w.c.param(c);
+            let d = w.c.tangent(at);
+            let (along, across) = if d.dot(u).abs() > 0.7 { (h.x, h.y) } else { (h.y, h.x) };
+            let (off, within) = (w.c.side(c).abs() + across - w.t / 2.0, at - along > w.lo - 0.01 && at + along < w.hi + 0.01);
+            if within && off < 0.005 && !w.opens.iter().any(|x| x.s0 < at + along && x.s1 > at - along) {
+                return None;
+            }
+            flush |= off.abs() < 0.005;
+        }
+        Some(if flush { 0.002 } else { 0.0 })
+    };
+    let square = |p: &[Vec2], src: u32, found: bool| -> Option<Made> {
         let (c, h, u) = poly::as_rect(p, 0.01)?;
+        let less = if found { buried(c, h, u).unwrap_or_default() } else { 0.0 };
+        let h = h - Vec2::new(less, less);
         let corner = c - u * h.x - u.perp() * h.y;
         let m =
             Made::new("Column", Category3d::Structure, Shape3d::Box { size: Vec3::new(h.x * 2.0, h.y * 2.0, high(c)) }, corner.to3(0.0), "columns");
         Some(m.facing(u.perp()).from(&[src]))
     };
     let fits = |v: f64| (0.06..=1.5).contains(&v);
-    let mut shape = |p: &[Vec2], src: u32| {
+    let mut shape = |p: &[Vec2], src: u32, found: bool| {
         let b = Bounds2::from_points(p.iter().copied());
         if !fits(b.width()) || !fits(b.height()) {
             return;
         }
-        let made = square(p, src).or_else(|| {
+        if found && poly::as_rect(p, 0.01).is_some_and(|(c, h, u)| buried(c, h, u).is_none()) {
+            return;
+        }
+        let made = square(p, src, found).or_else(|| {
             let (profile, at) = emit::profile(p, &[])?;
             Some(
                 Made::new(
@@ -480,7 +572,7 @@ pub(super) fn columns(
         }
     };
     for l in s.loops.iter().filter(|l| s.role(l.tag) == LayerRole::Column) {
-        shape(&l.points(), l.tag.src);
+        shape(&l.points(), l.tag.src, s.layer_name(l.tag) == super::columns::LAYER);
     }
     let mut rounds: Vec<(Vec2, f64, u32)> = s.circles.iter().filter(|c| s.role(c.2) == LayerRole::Column).map(|(c, r, t)| (*c, *r, t.src)).collect();
     for (_, y) in others.iter().filter(|(id, _)| *id == "@column") {
@@ -488,7 +580,7 @@ pub(super) fn columns(
             y.marks.iter().filter_map(|m| if let Mark::Loop(p) = m { Some(p) } else { None }).max_by(|a, b| poly::area(a).total_cmp(&poly::area(b)));
         let circle = y.marks.iter().filter_map(|m| if let Mark::Circle(c, r) = m { Some((*c, *r)) } else { None }).max_by(|a, b| a.1.total_cmp(&b.1));
         match (ring, circle) {
-            (Some(p), _) => shape(&p.iter().map(|q| y.place.apply(*q)).collect::<Vec<_>>(), y.tag.src),
+            (Some(p), _) => shape(&p.iter().map(|q| y.place.apply(*q)).collect::<Vec<_>>(), y.tag.src, false),
             (None, Some((c, r))) => rounds.push((y.place.apply(c), r, y.tag.src)),
             _ => {}
         }

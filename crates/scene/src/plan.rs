@@ -50,6 +50,7 @@ use serde::{Deserialize, Serialize};
 
 mod bands;
 mod carrier;
+mod columns;
 mod emit;
 mod flatten;
 mod furnish;

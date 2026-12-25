@@ -108,9 +108,40 @@ pub(super) fn encode(img: &Image) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// About how long the file would be, from an eighth of the image in bands all over it; 0 when it is too
+/// small to be worth it.
+pub(super) fn guess(img: &Image) -> usize {
+    const ROWS: usize = 8;
+    let band = usize::try_from(img.width).unwrap_or(0).saturating_mul(4 * ROWS);
+    if band == 0 || img.height < 128 || !img.is_valid() {
+        return 0;
+    }
+    let rgba = img.rgba.chunks_exact(band).step_by(8).flatten().copied().collect::<Vec<u8>>();
+    let height = u32::try_from(rgba.len() / band * ROWS).unwrap_or(0);
+    let some = encode(&Image { width: img.width, height, rgba });
+    some.map_or(0, |b| (b.len() as f64 * f64::from(img.height) / f64::from(height.max(1))) as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guess_is_near_the_length() {
+        let mut x = 1u32;
+        let mut noise = |many: u32| {
+            x = x.wrapping_mul(0x343F_D5AD).wrapping_add(0x0026_9EC3);
+            ((x >> 16) % many) as u8
+        };
+        for many in [2, 40, 250] {
+            let rgba: Vec<u8> = (0..256 * 200).flat_map(|_| [noise(many), 0, 0, 255]).collect();
+            let img = Image { width: 256, height: 200, rgba };
+            let (real, guess) = (encode(&img).unwrap().len() as f64, guess(&img) as f64);
+            assert!((guess / real - 1.0).abs() < 0.2, "{many}: {guess} for {real}");
+        }
+        assert_eq!([guess(&Image::default()), guess(&Image { width: 4, height: 4, rgba: vec![9; 64] })], [0; 2]);
+        assert_eq!(guess(&Image { width: u32::MAX, height: u32::MAX, rgba: vec![] }), 0);
+    }
 
     #[test]
     fn pixels_come_back() {

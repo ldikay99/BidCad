@@ -133,6 +133,7 @@ const TYPED: &[(&str, &[&str], bool)] = &[
     ("model3d.tour.shot", &[], true),
     ("model3d.tour.film", &[], true),
     ("model3d.tour.flight", &["12", "Through"], true),
+    ("model3d.tour.build", &["after", "orbit", "20", "Built"], true),
     ("model3d.tour.check", &[], false),
     ("model3d.tour.delete", &[], true),
     ("level", &["0"], true),

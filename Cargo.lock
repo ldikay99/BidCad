@@ -524,7 +524,6 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
- "thiserror",
  "zune-jpeg",
 ]
 
