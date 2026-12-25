@@ -120,7 +120,8 @@ argument is a tool error that names the field; a wrong entry of a building docum
 
 A render stops when the client cancels the request (`notifications/cancelled`) or shortly after it
 closes the input. Limits of one picture for an agent: 2048 x 1152 pixels in `model_render`, 4K
-and 1024 samples through `render3d`, 10 minutes, half the processor threads. The environment
+and 1024 samples through `render3d`, 10 minutes, half the processor threads. What is above them is refused and
+never made smaller; the Render palette and `bidcad-cli render` make larger pictures. The environment
 variable `BIDCAD_RENDER_THREADS` sets the number of threads.
 
 The colour of a picture changes without rendering it again. `model_render` takes `grade`
@@ -166,7 +167,8 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 
 Your stops are never changed on their own: an answer with `ok: false` has `findings`, and each has
 a `fix` to run. Lengths are drawing units. The "Camera Tours" palette of the 3D view plays the
-tours, records a walk and exports videos (MP4 or WebM, whichever the browser makes).
+tours, records a walk and exports videos, as MP4 or WebM: the kind that is chosen, and a browser that cannot make
+it says so before the video begins.
 
 ### A video as a file
 

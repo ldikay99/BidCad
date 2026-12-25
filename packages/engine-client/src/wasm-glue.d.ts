@@ -50,6 +50,8 @@ declare module "#wasm-render" {
     exterior: boolean;
     fixedExposure: boolean;
     denoise: boolean;
+    /** Rows of the picture that `PictureMaker` holds at once, about; 0: all of them. */
+    held: number;
   }
   export class PreparedScene {
     constructor(scene: Uint8Array, options: RenderOptions, listener: { progress(share: number): void });
@@ -71,6 +73,21 @@ declare module "#wasm-render" {
     readonly progress: number;
     /** The round only removes noise. */
     readonly last: boolean;
+    /** The tasks of the round are large: take one when a worker is free. */
+    readonly large: boolean;
+    /** Rows that have begun or are done, when only some are held; else 0. */
+    readonly begun: number;
+    /** Rows that are done since this was asked last, 16 bytes a pixel, from the top on: kept outside until … */
+    finished(): Uint8Array;
+    /** … the last round is merged: then `finished` has the last rows, and all of them become the picture. */
+    settle(): void;
+    /** Whether `survey` has to see all rows before `develop` does. */
+    readonly surveys: boolean;
+    survey(first: number, rows: Uint8Array): void;
+    /** The light of rows of `finished`, as `kept` gives that of a whole picture. */
+    rows(first: number, rows: Uint8Array): Uint8Array;
+    /** The next rows of the picture, RGBA; a few may come later, and the last with the last. */
+    develop(first: number, rows: Uint8Array): Uint8ClampedArray;
     nextRound(): number;
     lastRound(): number;
     task(i: number): Uint8Array;
@@ -96,6 +113,23 @@ declare module "#wasm-render" {
     deep(grade: string, seed: number): Uint16Array;
     automatic(grade: string): string;
     free(): void;
+  }
+  /** A `Darkroom` for light that comes a few rows at a time, from the top. */
+  export class LightStrips {
+    constructor(width: number, height: number, cutOut: boolean);
+    /** Whether `survey` has to see all of the light before a picture with this grade is made. */
+    static surveys(grade: string): boolean;
+    survey(light: Uint8Array): void;
+    /** The next rows: a few of those that went in come later, and the last with the last. */
+    picture(light: Uint8Array, grade: string, seed: number): Uint8ClampedArray;
+    deep(light: Uint8Array, grade: string, seed: number): Uint16Array;
+    free(): void;
+  }
+  /** `Darkroom.smaller` for such light. */
+  export class LightShrink {
+    constructor(width: number, height: number, side: number);
+    add(light: Uint8Array): void;
+    finish(): Darkroom;
   }
   export function finishSource(): string;
   export function finishRecipe(grade: string, seed: number, always: boolean): Uint32Array;

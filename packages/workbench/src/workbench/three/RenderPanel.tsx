@@ -78,7 +78,7 @@ export default function RenderPanel() {
     ...scene.data.cameras.map((c) => ({ id: c.handle, label: c.name || c.handle })),
   ];
   const chosen = state.cameras.filter((id) => choices.some((c) => c.id === id));
-  const { size, fits } = chosenPicture(state);
+  const { size, parts } = chosenPicture(state);
   const dpi = chosenDpi(state);
   const { quality, device, denoise, hidden } = state;
   const empty = scene.data.count === 0;
@@ -117,7 +117,7 @@ export default function RenderPanel() {
     );
   };
   const render = (
-    <Button variant="primary" disabled={empty || chosen.length === 0 || !fits} onClick={start}>
+    <Button variant="primary" disabled={empty || chosen.length === 0} onClick={start}>
       {chosen.length > 1 ? t("Render {n} pictures", { n: chosen.length }) : t("Render picture")}
     </Button>
   );
@@ -138,7 +138,7 @@ export default function RenderPanel() {
           {t("There are no 3D objects to render yet.")}
         </p>
       ) : null}
-      {!empty && fits && (device === "processor" || (device === "auto" && approximate)) ? (
+      {!empty && (device === "processor" || (device === "auto" && (parts || approximate))) ? (
         <RenderTime
           width={size.width}
           height={size.height}

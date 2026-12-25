@@ -1,5 +1,7 @@
 // What the page and the darkroom's worker tell each other.
 
+import type { AsideFile } from "../aside.ts";
+
 export type FileFormat = "png" | "png16" | "jpeg" | "webp";
 
 export interface FileOptions {
@@ -15,7 +17,9 @@ export interface FileOptions {
 export type DarkroomRequest =
   | { type: "load"; card: boolean; wasmUrl?: string }
   /** `light`: eight bytes a pixel. */
-  | { type: "open"; picture: number; width: number; height: number; light: ArrayBuffer }
+  | { type: "open"; picture: number; width: number; height: number; light: ArrayBuffer | AsideFile }
+  /** Its light goes from the memory to the disk: it is needed less often now. */
+  | { type: "aside"; picture: number }
   | { type: "close"; picture: number }
   /**
    * Of one place where pictures are shown only the newest is made. The processor makes it no larger than `side`

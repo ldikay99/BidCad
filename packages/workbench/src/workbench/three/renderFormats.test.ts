@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   canTurn,
-  fits,
   heightOverView,
-  largestFit,
+  inParts,
   pixels,
   proportion,
   resolutionOf,
@@ -70,17 +69,11 @@ describe("picture shapes and sizes", () => {
     expect(resolutionsFor("a3")).toContain("d150");
   });
 
-  it("knows the memory limits of the renderer and the largest size of a shape that fits", () => {
-    expect(fits({ width: 3840, height: 2160 }, 8 * GB)).toBe(true);
-    expect(fits({ width: 4961, height: 3508 }, 8 * GB)).toBe(false);
-    expect(fits({ width: 20_000, height: 16 }, 8 * GB)).toBe(false);
-    const most = largestFit({ width: 4961, height: 3508 }, 8 * GB);
-    expect(fits(most, 8 * GB)).toBe(true);
-    expect(fits({ width: most.width + 2, height: most.height + 2 }, 8 * GB)).toBe(false);
-    expect(most.width / most.height).toBeCloseTo(4961 / 3508, 2);
-    expect(largestFit({ width: 640, height: 360 }, 8 * GB)).toEqual({ width: 640, height: 360 });
-    // The longest side is limited too.
-    expect(largestFit({ width: 32_768, height: 64 }, 8 * GB)).toEqual({ width: 16_384, height: 32 });
+  it("knows what is made in parts here, and changes no size for it", () => {
+    expect(inParts({ width: 3840, height: 2160 }, 8 * GB)).toBe(false);
+    expect(inParts({ width: 4961, height: 3508 }, 8 * GB)).toBe(true);
+    // The best paper has 300 dots per inch whatever the computer.
+    expect(resolutionOf(of("a3"), null, "best")).toBe("d300");
   });
 
   it("compares the picture with the view: narrower ones leave the sides out", () => {

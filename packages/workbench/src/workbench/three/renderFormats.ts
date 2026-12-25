@@ -6,7 +6,7 @@
  * leaves out the sides (the engine narrows the camera for it, `shape` of `view3d.scene`).
  */
 
-import { Render3dError, renderSize } from "@bidcad/engine-client";
+import { inOnePiece } from "@bidcad/engine-client";
 
 export interface Size {
   width: number;
@@ -130,45 +130,19 @@ export function resolutionsFor(shape: ShapeId): readonly Resolution[] {
 
 /**
  * The resolution in force: what the person picked, if the shape offers it, else what goes with the
- * quality (the largest of them that fits this computer, on paper).
+ * quality.
  */
 export function resolutionOf(choice: ShapeChoice, picked: Resolution | null, quality: Quality): Resolution {
   if (picked !== null && resolutionsFor(choice.shape).includes(picked)) return picked;
-  if (!isPaper(choice.shape)) return QUALITY_SIDE[quality];
-  const wanted = QUALITY_DPI[quality];
-  return fits(pixels(choice, wanted)) ? wanted : "d200";
+  return (isPaper(choice.shape) ? QUALITY_DPI : QUALITY_SIDE)[quality];
 }
 
 export const MIN_SIDE = 16;
 export const MAX_SIDE = 16_384;
 
-/** Whether this computer can render a picture of this size (the path tracer's own limits). */
-export function fits(size: Size, memory?: number): boolean {
-  try {
-    renderSize(size, size, memory);
-    return true;
-  } catch (e) {
-    if (e instanceof Render3dError) return false;
-    throw e;
-  }
-}
-
-/** The largest picture of the same shape that fits this computer. */
-export function largestFit(size: Size, memory?: number): Size {
-  if (fits(size, memory)) return size;
-  const at = (k: number): Size => ({
-    width: Math.max(1, Math.floor(size.width * k)),
-    height: Math.max(1, Math.floor(size.height * k)),
-  });
-  let low = 0;
-  let high = 1;
-  // 30 halvings are finer than one pixel of the longest side.
-  for (let i = 0; i < 30; i++) {
-    const middle = (low + high) / 2;
-    if (fits(at(middle), memory)) low = middle;
-    else high = middle;
-  }
-  return at(low);
+/** Whether a picture of this size is made in parts here: all of it, only slower. */
+export function inParts(size: Size, memory?: number): boolean {
+  return size.width * size.height > inOnePiece(memory);
 }
 
 /** How much taller than the view the picture is in proportion: 1 for the same shape. */

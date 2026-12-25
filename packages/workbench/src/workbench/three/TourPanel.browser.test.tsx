@@ -38,11 +38,20 @@ const cost = vi.hoisted(() => ({
 
 vi.mock("@bidcad/engine-client", async (original) => ({
   ...(await original<typeof import("@bidcad/engine-client")>()),
-  chooseEncoding: async () => ({
-    container: "mp4",
-    hardware: true,
-    config: { codec: "avc1.640028", bitrate: 8_000_000, width: 1920, height: 1080 },
-  }),
+  // This browser makes MP4, and WebM only with 30 images a second.
+  chooseEncoding: async (v: { fps: number }, container: "mp4" | "webm" = "mp4") =>
+    container === "webm" && v.fps !== 30
+      ? null
+      : {
+          container,
+          hardware: true,
+          config: {
+            codec: container === "mp4" ? "avc1.640028" : "vp09.00.40.08",
+            bitrate: 8_000_000,
+            width: 1920,
+            height: 1080,
+          },
+        },
   measureVideo: async (_engine: unknown, options: VideoOptions) => {
     cost.asked.push(options);
     if (cost.answer === null) throw cost.error ?? new Error("not now");
@@ -396,6 +405,33 @@ describe("videos of a tour", () => {
     await within(dialog).findByText(/Image 120 of 300/);
     await userEvent.click(await button("Cancel"));
     await waitFor(() => expect(videos[0]?.cancelled).toBe(true));
+    vi.unstubAllGlobals();
+  });
+
+  it("makes the kind of file that was chosen, or says before the start that it cannot", async () => {
+    const { dialog } = await open();
+    vi.stubGlobal("showSaveFilePicker", undefined);
+    await userEvent.click(await button("Make a video"));
+    await within(dialog).findByText(/MP4 \(H\.264\)/);
+    const pick = async (label: string, option: string) => {
+      await userEvent.click(within(dialog).getByRole("combobox", { name: label }));
+      await userEvent.click(await screen.findByRole("option", { name: option }));
+    };
+    await pick("File type", "WebM");
+    await within(dialog).findByText(/WebM \(VP9\)/);
+    await pick("Images a second", "60");
+    const why = await within(dialog).findByText(
+      "This browser cannot make WebM like this. Choose MP4, a smaller size or fewer images a second.",
+    );
+    expect(why.getAttribute("role")).toBe("alert");
+    expect(await button("Export the video")).toHaveProperty("disabled", true);
+    await pick("Images a second", "30");
+    const start = await button("Export the video");
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    await userEvent.click(start);
+    await waitFor(() => expect(videos).toHaveLength(1));
+    expect(videos[0]?.options).toMatchObject({ container: "webm", fps: 30, width: 1920, height: 1080 });
+    act(() => videos[0]?.finish());
     vi.unstubAllGlobals();
   });
 

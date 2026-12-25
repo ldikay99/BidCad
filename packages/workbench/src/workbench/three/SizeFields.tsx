@@ -1,4 +1,4 @@
-import { Button, Checkbox, Field, Select } from "@bidcad/ui-kit";
+import { Checkbox, Field, Select } from "@bidcad/ui-kit";
 import { useId } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -8,9 +8,7 @@ import { NumberInput } from "../dialogs/common/NumberInput.tsx";
 import { is3d } from "./actions.ts";
 import { SaveSize } from "./OwnSizes.tsx";
 import {
-  fits,
   heightOverView,
-  largestFit,
   MAX_SIDE,
   MIN_SIDE,
   pixels,
@@ -99,6 +97,7 @@ function OwnSize() {
     cm: [t("Width (cm)"), t("Height (cm)")],
     in: [t("Width (inches)"), t("Height (inches)")],
   };
+  const longest = Math.max(custom.width, custom.height);
   const perUnit = unit === "px" ? 1 : unit === "cm" ? dpi / 2.54 : dpi;
   const shown = (n: number) => (unit === "px" ? n : Math.round((n / perUnit) * 100) / 100);
   const field = (id: string, label: string, side: "width" | "height") => (
@@ -136,7 +135,8 @@ function OwnSize() {
             id={dpiId}
             integer
             min={MIN_DPI}
-            max={MAX_DPI}
+            // More would make a side longer than a picture may be, and the paper another one.
+            max={Math.max(dpi, Math.min(MAX_DPI, Math.floor((dpi * MAX_SIDE) / longest)))}
             value={dpi}
             onValueChange={(next) => {
               // It stays as large on paper.
@@ -168,7 +168,7 @@ export function SizeFields() {
       thirds: s.thirds,
     })),
   );
-  const { resolution, size, fits: fitting } = chosenPicture(state);
+  const { resolution, size, parts } = chosenPicture(state);
   const custom = state.shape === "custom";
   const names: Partial<Record<Resolution, string>> = { s360: t("Small") };
   const sizeFor = (r: Resolution) => {
@@ -184,7 +184,7 @@ export function SizeFields() {
       : names[r] !== undefined
         ? t("{name} ({w} × {h})", { ...values, name: names[r] as string })
         : t("{n}p ({w} × {h})", values);
-    return { value: r as string, label: fits(s) ? label : t("{size}, too large here", { size: label }) };
+    return { value: r as string, label };
   });
   const pick = (value: string) => {
     if (value === "custom") return prefs.getState().choose("custom");
@@ -192,7 +192,6 @@ export function SizeFields() {
     if (custom) prefs.getState().setCustom(sizeFor(r));
     else prefs.setState({ resolution: r });
   };
-  const largest = fitting ? size : largestFit(size);
   const megapixels = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(
     (size.width * size.height) / 1e6,
   );
@@ -219,24 +218,11 @@ export function SizeFields() {
       <p className="text-xs text-text-dim" data-testid="render-pixels">
         {t("{w} × {h} pixels, {mp} MP", { w: size.width, h: size.height, mp: megapixels })}
       </p>
-      {fitting ? null : (
-        <div className="flex flex-col items-start gap-1">
-          <p role="alert" className="text-xs text-danger">
-            {t(
-              "This is more than the page has memory for. The largest picture of this shape here is {w} × {h}.",
-              { w: largest.width, h: largest.height },
-            )}
-          </p>
-          <Button
-            onClick={() => {
-              prefs.getState().setCustom(largest);
-              prefs.getState().choose("custom");
-            }}
-          >
-            {t("Use {w} × {h}", { w: largest.width, h: largest.height })}
-          </Button>
-        </div>
-      )}
+      {parts ? (
+        <p role="status" className="text-xs text-text-dim">
+          {t("This size is made in parts: it takes longer, and this page has to stay open.")}
+        </p>
+      ) : null}
       <Framing picture={size} />
       <Checkbox checked={state.thirds} onCheckedChange={(v) => prefs.setState({ thirds: v === true })}>
         {t("Thirds lines in the view")}

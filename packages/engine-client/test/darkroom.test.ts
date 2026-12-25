@@ -2,9 +2,10 @@
 // files that it writes.
 import { inflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { Aside } from "../src/aside.ts";
 import { Darkroom } from "../src/darkroom/darkroom.ts";
 import type { DarkroomReply, DarkroomRequest } from "../src/darkroom/messages.ts";
-import { jpegWithDpi, pngFile } from "../src/png.ts";
+import { jpegWithDpi, pngFile, pngStream } from "../src/png.ts";
 
 class Pretend {
   onmessage: ((e: { data: DarkroomReply }) => void) | null = null;
@@ -109,6 +110,40 @@ describe("picture files", () => {
     expect([...(chunks.IHDR?.subarray(8, 10) ?? [])]).toEqual([8, 2]);
     expect(chunks.pHYs).toBeUndefined();
     expect([...raw]).toEqual([2, 1, 2, 3, 2, 3, 3, 3]);
+  });
+
+  it("writes the same file from a few rows at a time, and none with rows missing", async () => {
+    const [width, height] = [37, 301];
+    const pixels = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i * 7919) >> 5);
+    const whole = await read(await pngFile({ width, height, pixels, alpha: true, dpi: 300 }));
+    const strips = (rows: number, end = pixels.length) => {
+      let at = 0;
+      const strip = rows * width * 4;
+      return async () => {
+        if (at >= end) return null;
+        at += strip;
+        return pixels.subarray(at - strip, Math.min(end, at));
+      };
+    };
+    for (const rows of [1, 40, 301]) {
+      const file = await read(await pngStream({ width, height, alpha: true, dpi: 300 }, strips(rows)));
+      expect(file).toEqual(whole);
+    }
+    await expect(pngStream({ width, height }, strips(40, width * 4 * 300))).rejects.toThrow("missing");
+  });
+
+  it("keeps what is put aside in order, also where the browser has no disk for it", async () => {
+    const a = await Aside.open();
+    for (let i = 0; i < 10; i++) a.append(new Uint8Array(100).fill(i));
+    expect(a.size).toBe(1000);
+    expect([...(await a.read(395, 10))]).toEqual([3, 3, 3, 3, 3, 4, 4, 4, 4, 4]);
+    expect((await a.read(950, 100)).length).toBe(50);
+    const b = await Aside.take(a.give());
+    expect(a.size).toBe(0);
+    b.append(Uint8Array.of(77));
+    expect([...(await b.read(998, 9))]).toEqual([9, 9, 77]);
+    await b.drop();
+    expect(b.size).toBe(0);
   });
 
   it("puts the size in print into a JPEG, and leaves other files alone", async () => {

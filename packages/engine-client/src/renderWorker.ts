@@ -9,7 +9,8 @@ import init, {
   RenderOptions,
   SpeedTest,
 } from "#wasm-render";
-import { encodePng } from "./png.ts";
+import { Aside } from "./aside.ts";
+import { encodePng, pngStream } from "./png.ts";
 import type { RenderWorkerMessage, RenderWorkerRequest, TraceOptions } from "./render3d.ts";
 
 interface Scope {
@@ -24,8 +25,16 @@ const GRAINY_SAMPLES = 4;
 const scope = globalThis as unknown as Scope;
 let tracer: PathTracer | null = null;
 let picture: PictureMaker | null = null;
-/** What cleaning a picture takes here, ms per pixel (0: not known yet). */
+/** What cleaning a picture takes here, ms per pixel (0: not known yet), and how many the last one had. */
 let cleaning = 0;
+let shown = 0;
+/** Rows of a picture made in parts that are done, until all are. */
+let done: Aside | null = null;
+/** Bytes of a pixel there, and of its light. */
+const RAW = 16;
+const LIGHT = 8;
+/** Rows that become the picture at once. */
+const ROWS = 128;
 
 const post = (message: RenderWorkerMessage, transfer: Transferable[] = []) =>
   scope.postMessage(message, transfer);
@@ -95,6 +104,39 @@ async function load(m: { module?: WebAssembly.Module; wasmUrl?: string }): Promi
   post({ type: "loaded", ...(m.module ? {} : { module }) });
 }
 
+/** Put aside what is finished: the module has no room for all of the picture. */
+async function putAside(maker: PictureMaker): Promise<void> {
+  const rows = maker.finished();
+  if (rows.length === 0) return;
+  done ??= await Aside.open();
+  done.append(new Uint8Array(own(rows)));
+}
+
+/** The file of a picture made in parts, and its light when it is asked for. */
+async function join(maker: PictureMaker, keep: boolean): Promise<{ blob: Blob; light: Aside | null }> {
+  const { width, height } = maker;
+  maker.settle();
+  await putAside(maker);
+  const all = done;
+  if (all === null || all.size !== width * height * RAW) throw new Error("The picture has rows missing.");
+  const strip = (y: number) => all.read(y * width * RAW, ROWS * width * RAW);
+  if (maker.surveys) for (let y = 0; y < height; y += ROWS) maker.survey(y, await strip(y));
+  const light = keep ? await Aside.open() : null;
+  let y = 0;
+  const blob = await pngStream({ width, height }, async () => {
+    if (y >= height) return null;
+    const rows = await strip(y);
+    light?.append(new Uint8Array(own(maker.rows(y, rows))));
+    const pixels = maker.develop(y, rows);
+    y += ROWS;
+    return pixels;
+  });
+  if (light !== null && light.size !== width * height * LIGHT) throw new Error("The light has rows missing.");
+  await all.drop();
+  done = null;
+  return { blob, light };
+}
+
 async function handle(m: RenderWorkerRequest): Promise<void> {
   switch (m.type) {
     case "load":
@@ -141,17 +183,18 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
     case "next": {
       if (!picture) return;
       const n = m.last ? picture.lastRound() : picture.nextRound();
+      await putAside(picture);
       const light = picture.light();
-      const { last } = picture;
+      const { last, large, begun } = picture;
       const tasks = Array.from({ length: n }, (_, i) => ({
-        task: last || !picture ? null : own(picture.task(i)),
+        task: large || !picture ? null : own(picture.task(i)),
         share: picture?.share(i) ?? 0,
         brings: picture?.brings(i) ?? 0,
       }));
       const bytes = light ? own(light) : null;
       const move = tasks.flatMap((t) => (t.task ? [t.task] : []));
       post(
-        { type: "round", tasks, light: bytes, progress: picture.progress, last },
+        { type: "round", tasks, light: bytes, progress: picture.progress, last, begun, cleaning: large },
         bytes ? [...move, bytes] : move,
       );
       break;
@@ -164,7 +207,7 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
     }
     case "preview": {
       if (!picture) return;
-      const pixels = picture.width * picture.height;
+      const pixels = shown || picture.width * picture.height;
       // The first one is a sketch: small, so that it says how long the next would take.
       const clean = m.samples === 0 || (cleaning > 0 && cleaning * pixels < QUICK_MS);
       const enough = clean || m.samples >= Math.min(GRAINY_SAMPLES, m.of);
@@ -172,7 +215,10 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       if (enough) {
         const at = performance.now();
         const made = picture.image(clean);
-        if (clean) cleaning = (performance.now() - at) / Math.max(1, made.width * made.height);
+        const size = Math.max(1, made.width * made.height);
+        if (clean) cleaning = (performance.now() - at) / size;
+        // (In parts it is shown smaller than it is.)
+        if (picture.begun > 0) shown = size;
         image = await bitmap(made.take(), made.width, made.height, picture, m.side);
         made.free();
       }
@@ -184,6 +230,11 @@ async function handle(m: RenderWorkerRequest): Promise<void> {
       break;
     case "finish": {
       if (!picture) return;
+      if (picture.begun > 0) {
+        const { blob, light } = await join(picture, m.light);
+        post({ type: "finish", blob, image: null, light: light?.give() ?? null });
+        break;
+      }
       const { width, height } = picture;
       const made = picture.image(m.denoise);
       const rgba = made.take();

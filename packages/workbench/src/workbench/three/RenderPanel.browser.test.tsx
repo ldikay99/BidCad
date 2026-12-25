@@ -50,6 +50,7 @@ vi.mock("@bidcad/engine-client", async (original) => ({
       samples: options.samples ?? 0,
       width: options.width ?? 0,
       height: options.height ?? 0,
+      rows: 0,
       workers: 1,
       elapsedMs: 0,
       remainingMs: null,
@@ -271,20 +272,18 @@ describe("render panel", () => {
     expect(jobs[0]?.options).toMatchObject({ width: 1080, height: 1350 });
   });
 
-  it("offers paper by dots per inch and refuses, in plain words, what does not fit", async () => {
+  it("offers paper by dots per inch, and says of what does not fit that it is made in parts", async () => {
     const { panel } = await open();
     await ready(panel);
     await userEvent.click(shape(panel, "A3, landscape"));
     await choose(panel, "Size", "150 dpi (2480 × 1754)");
     expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(false);
-    await choose(panel, "Size", "300 dpi (4961 × 3508), too large here");
-    expect(within(panel).getByRole("alert").textContent).toContain(
-      "The largest picture of this shape here is",
-    );
-    expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(within(panel).getByRole("button", { name: /^Use \d+ × \d+$/ }));
-    expect(shape(panel, "Custom, your size").getAttribute("aria-checked")).toBe("true");
-    expect((button(panel, "Render picture") as HTMLButtonElement).disabled).toBe(false);
+    expect(within(panel).queryByText(/made in parts/)).toBeNull();
+    await choose(panel, "Size", "300 dpi (4961 × 3508)");
+    expect(within(panel).getByText(/^This size is made in parts/)).toBeTruthy();
+    await userEvent.click(button(panel, "Render picture"));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    expect(jobs[0]?.options).toMatchObject({ width: 4961, height: 3508 });
   });
 
   it("keeps own sizes with a name: use, rename, delete", async () => {

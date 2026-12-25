@@ -1,6 +1,6 @@
 /* What the person chose for the videos of tours, remembered on this computer. */
 
-import { VIDEO_STEPS, type VideoQuality, type VideoStep } from "@bidcad/engine-client";
+import { type Container, VIDEO_STEPS, type VideoQuality, type VideoStep } from "@bidcad/engine-client";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
@@ -24,6 +24,7 @@ export type Fps = (typeof FPS)[number];
 /** Motion blur: none, a little, that of a film camera, much. */
 export const SHUTTERS = [0, 0.25, 0.5, 1] as const;
 export type Shutter = (typeof SHUTTERS)[number];
+export const CONTAINERS: readonly Container[] = ["mp4", "webm"];
 /** The largest side browsers encode. */
 export const MAX_VIDEO_SIDE = 8192;
 
@@ -38,6 +39,8 @@ interface Remembered {
   resolution: Resolution | null;
   fps: Fps;
   quality: VideoQuality;
+  /** The kind of file. */
+  container: Container;
   device: MakeWith;
   /** How much of the time of an image the shutter is open; `null`: as the step has it. */
   shutter: Shutter | null;
@@ -60,6 +63,7 @@ export const TOUR_DEFAULTS: Remembered = {
   resolution: null,
   fps: 30,
   quality: "good",
+  container: "mp4",
   device: "auto",
   shutter: null,
   pace: {},
@@ -82,6 +86,7 @@ export function sanitizeTour(persisted: unknown): Partial<Remembered> {
   pick("resolution", RESOLUTIONS);
   pick("fps", FPS);
   pick("quality", ["small", "good", "best"]);
+  pick("container", CONTAINERS);
   pick("device", MAKE_WITH);
   pick("shutter", SHUTTERS);
   for (const key of ["pace", "starts"] as const) {

@@ -1,5 +1,6 @@
 // Realistic pictures on the fastest device there is: the graphics card when it can, the processor's workers
 // (`render3d.ts`) when it cannot, and the caller is told which and why.
+import { type Underway, underWay } from "../activity.ts";
 import {
   Render3dError,
   type Render3dOptions,
@@ -162,6 +163,9 @@ class Job implements PictureJob {
   #state: Render3dState = "preparing";
   #stage: CardStage | null = null;
   #task: CardTask<CardPicture> | null = null;
+  /** The scene, for the processor when the card gives up: the drawing may be closed or changed by then. */
+  #scene: RenderSource | null = null;
+  readonly #work: Underway = underWay("picture");
   /** The processor's render, once it is its turn. */
   #other: RenderJob | null = null;
   #size = { width: 0, height: 0 };
@@ -209,6 +213,7 @@ class Job implements PictureJob {
       samplesDone: this.#done,
       samples: this.#samples,
       ...this.#size,
+      rows: 0,
       workers: this.#state === "rendering" ? 1 : 0,
       elapsedMs,
       remainingMs: known ? (elapsedMs * (1 - this.#fraction)) / this.#fraction : null,
@@ -282,6 +287,10 @@ class Job implements PictureJob {
     this.#samples = samples;
     const grade = o.grade ?? file.grade;
     this.#size = renderSize(o, file);
+    const copy = new Blob([reply.bytes]);
+    this.#scene = {
+      ext: (async () => ({ ...reply, bytes: await copy.arrayBuffer() })) as RenderSource["ext"],
+    };
     this.#prepared = { done: 1, total: 2 };
     this.#emit();
     const stage = o.keep ? await o.keep.take(reply.bytes, o.card) : await CardStage.open(reply.bytes, o.card);
@@ -308,6 +317,7 @@ class Job implements PictureJob {
         previewEveryMs: o.previewEveryMs ?? 700,
         ...(o.light ? { light: true } : {}),
         onProgress: (fraction, n) => {
+          if (fraction > this.#fraction) this.#work.step();
           this.#fraction = Math.max(this.#fraction, fraction);
           if (n !== null) this.#done = n;
           if (this.#state === "rendering" && fraction >= 1) this.#set("finishing");
@@ -359,8 +369,12 @@ class Job implements PictureJob {
   #onProcessor(why: string): void {
     this.#leave();
     this.#clock(false);
+    this.#work.end();
     const { device: _, card: __, keep: ___, processorSamples: samples, ...options } = this.#options;
-    const job = render3d(this.#engine, samples === undefined ? options : { ...options, samples });
+    const job = render3d(
+      this.#scene ?? this.#engine,
+      samples === undefined ? options : { ...options, samples },
+    );
     this.#other = job;
     for (const l of this.#progressListeners) job.onProgress(l);
     for (const l of this.#previewListeners) job.onPreview(l);
@@ -416,6 +430,8 @@ class Job implements PictureJob {
     if (this.#over) return;
     this.#clock(false);
     this.#leave();
+    this.#work.end();
+    this.#scene = null;
     if (error) this.#reject(error);
     this.#set(state);
     this.#progressListeners.clear();

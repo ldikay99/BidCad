@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { EngineSession } from "../../engine/index.ts";
 import { NAMESPACE } from "../../recent/backend.ts";
-import { type RenderPicture, type RenderQueue, renderQueueOf } from "./renderQueue.ts";
+import { isLarge, type RenderPicture, type RenderQueue, renderQueueOf } from "./renderQueue.ts";
 
 /*
  * The last pictures of every drawing with their settings and a small thumbnail. It is kept in the browser and
@@ -200,6 +200,15 @@ export class PictureHistory {
     }
   }
 
+  async #thumb(p: RenderPicture, result: NonNullable<RenderPicture["result"]>): Promise<Blob | null> {
+    if (p.kept === null || !isLarge(result)) return await thumbnail(result.blob);
+    const [image] = await this.#queue.darkroom.small(p.kept, [result.grade], THUMB_SIDE).catch(() => []);
+    if (image === undefined) return null;
+    const small = await thumbnail(image);
+    image.close();
+    return small;
+  }
+
   async #write(p: RenderPicture): Promise<void> {
     const { result, options } = p;
     if (result === null) return;
@@ -218,7 +227,7 @@ export class PictureHistory {
       dpi: p.dpi,
       view: result.view,
       grade: result.grade,
-      thumb: await thumbnail(result.blob),
+      thumb: await this.#thumb(p, result),
     };
     await remember(this.#kept, past);
     const gone = new Set(surplus([past, ...this.store.getState().pictures]));

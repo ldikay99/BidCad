@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { useEngineSession } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { fileSizeText } from "./fileTypes.ts";
-import { videoFormat } from "./tourFormat.ts";
 import { chooseVideoFile, longTime, type TourVideo, tourVideosOf, videoFileName } from "./tourVideos.ts";
 
 function Preview({ image }: { image: ImageBitmap }) {
@@ -62,9 +61,7 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
   }, [status]);
 
   const start = async () => {
-    const { width, height, fps = 30, quality = "good" } = video.options;
-    const format = await videoFormat({ width, height, fps, quality });
-    const to = await chooseVideoFile(session, video.name, format.container ?? "mp4", t("Video"));
+    const to = await chooseVideoFile(session, video.name, video.options.container ?? "mp4", t("Video"));
     if (to !== "cancelled") videos.start(video.id, to.file);
   };
   const download = () => {
@@ -133,7 +130,8 @@ export function TourVideoCard({ video }: { video: TourVideo }) {
       </p>
       {status === "asking" ? (
         <p className="text-xs text-text-dim">
-          {t("You can go on drawing meanwhile, and stop it at any moment.")}
+          {t("You can go on drawing meanwhile, and stop it at any moment.")}{" "}
+          {t("Keep this page open until it is ready.")}
           {made === "" ? null : ` ${t("Made with {name}.", { name: made })}`}
         </p>
       ) : null}
