@@ -311,6 +311,7 @@ insert into drawing_ops ...;                        -- (journal, position) is un
 - `take_pen` locks the rows of payment, session, membership and seat before it gives the pen, and the drawing after it, so nobody gets one for a payment, a session, a seat or a drawing that was gone a moment before. (Payment and drawing were missing here until 2026-12-25.)
 - Whatever changes the right to write (seat, role, holder, membership no longer paid, the bin) closes the pen in the same transaction, with the times of §2.3. An open pen is therefore always a rightful one.
 - All transactions lock in one order: action key, company, payment (order, then subscription), account, session, AI connection, sign-in request, membership, invitation, seat, pen, upload, drawing. `end_session` therefore always comes before seat and membership, and `close_pens` before the drawing.
+- Whoever changes people, seats or invitations, or passes a drawing on, calls `lock_people` first, with everybody concerned: their memberships are locked by one statement in one order, before any invitation, seat or drawing. The guards of §6 look at memberships while they hold a seat or an invitation, so without it two such changes can stand against each other. A forgotten call is refused every time (55000).
 - **Never `for update` on a row that foreign keys point to** (accounts, sessions, drawings and most others), always `for no key update`. An insert needs a key lock on the rows it names, so a login that held the account `for update` and waited for the pen stood against a save that held the pen and waited for the account.
 
 #### 3.4 Work that comes back late
@@ -452,7 +453,7 @@ $$;
 
 Records, history, versions and their files have the policy `exists (select 1 from drawings …)`. The policy of `drawings` applies inside it, so they inherit the wall. One condition is added: the holder sees them **from `holder_from_seq` on** (§6), the owner of the company all of them.
 
-`TenantTx::begin` sets workspace, account and session with `set_config(…, true)` as its first statement. The values end with the transaction, so a pooled connection never carries them on. Not set means null, and no row matches. Foreign keys ignore row security, therefore they always contain the workspace: `foreign key (tenant_id, drawing_id) references drawings (tenant_id, id)`.
+`TenantTx::begin` sets workspace, account and session, or that nobody asks (`bidcad.nobody` = `on`: a job, a message of the payment provider, somebody who signs up), with `set_config(…, true)` as its first statement. The values end with the transaction, so a pooled connection never carries them on. Not set means null, and no row matches. Foreign keys ignore row security, therefore they always contain the workspace: `foreign key (tenant_id, drawing_id) references drawings (tenant_id, id)`.
 
 | Role | May | Pool |
 |---|---|---|
@@ -469,9 +470,11 @@ Records, history, versions and their files have the policy `exists (select 1 fro
 | `bin_drawing(drawing, away)` | `bidcad_app` | Bin and back; closes the pen first |
 | `end_session(session, reason)` | `bidcad_auth` | §2.3 |
 | `here()`, `owned()` | the policies | The workspace of this transaction, if the person who asks belongs to it, or owns it |
+| `lock_people(accounts)` | `bidcad_auth` | §3.3. Locks the memberships of these people and of the person who asks, and says who belongs, with which role |
+| `migrations_that_ran()` | `bidcad_auth` | Number, checksum and success of each migration, for the comparison at start (§4.1) |
 | `leave(account)`, `hand_over(drawings, account)` | `bidcad_auth` | §6 |
 
-These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the review of §9.4 reads first. Row security holds for `bidcad_auth` too: in `tenants` and all tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction, and the workspace counts only if that account belongs to it. Money and the name of the company are for the owner. Without an account (a message of the payment provider, a job) the workspace counts as it is. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
+These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the review of §9.4 reads first. Row security holds for `bidcad_auth` too: in `tenants` and all tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction, and the workspace counts only if that account belongs to it. Money and the name of the company are for the owner. Without an account nothing of the workspace is seen or changed, unless the transaction says that nobody asks; then the workspace counts as it is. So a request in which the server forgets the person gets nothing. A person is never nobody. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
 
 #### 4.2 Nothing to guess
 
@@ -729,7 +732,7 @@ A program of our own would really be better at one thing: a key that cannot be c
 | Name administrators, buy seats, pay, close the company | yes | yes | no | no | no |
 | Read the log | everything | everything | people and seats, without names of drawings | no | no |
 
-A company has **one owner** (a unique index), so "the last owner leaves" cannot happen. Memberships, seats and invitations are checked by triggers in the database as well (`0007_guard_rules.sql`): only the owner changes roles, invites with a role, and touches their own row or seat or those of an administrator; an administrator may touch their own. The role of the owner never changes, and the owner leaves last. An ended membership never comes back; joining needs an open invitation to that very address, from somebody who may still give it, and uses it up; a first owner exists only in an empty workspace.
+A company has **one owner** (a unique index), so "the last owner leaves" cannot happen. Memberships, seats and invitations are checked by triggers in the database as well (`0007_guard_rules.sql`): only the owner changes roles, invites with a role, and touches their own row or seat or those of an administrator; an administrator may touch their own. The role of the owner never changes, and the owner leaves last. An ended membership never comes back; joining needs an open invitation to that very address, from somebody who may still give it, and uses it up; a first owner exists only in an empty workspace. An address has one open invitation: a newer one withdraws the older. A goodbye withdraws the one to that address, and an invitation older than the last goodbye never counts. An order gives as many seats as it was paid for.
 
 - **Whoever was invited and has no seat** sees the frame of the page: the name of the company, their own account, and "You have no place yet. Ask {owner}." The server sends nothing else, neither names of drawings nor of people, nor the program (§4.2).
 - **Invite:** a notice by mail, or the same link sent any other way. 7 days, tied to that address, for members only unless the owner invites. Whoever has an account logs in and accepts; whoever has none signs up first. An invitation remembers who wrote it and **dies when that person leaves or loses the role**. So nobody can invite their own private address on the way out.
@@ -849,7 +852,7 @@ trait PaymentProvider {
 | `seats` † | id, tenant_id, account_id, order_id, last_given_to, last_given_at, ends_at |
 | `invites` † | hash, tenant_id, seat_id (may be empty), mail, role, **invited_by**, expires_at, accepted_at, void_at |
 | `subscriptions` † | tenant_id, status, price_id, seats, period_start, period_end, cancelled_at, failed_at, provider, provider_id, asking_no |
-| `payment_orders` † | id, purpose (`first`, `seats`, `renewal`), seats, net_cents, currency, **period_start, period_end, payable_until**, state (`open`, `paid`, `applied`, `failed`, `cancelled`, `disputed`, `given_back`; only forward, and a paid order is not rewritten), provider_payment (unique), bill address, tax_cents, total_cents, given_back_cents; no two periods of a workspace overlap where purpose in (`first`, `renewal`) and state in (`open`, `paid`, `applied`); one open purchase per workspace |
+| `payment_orders` † | id, purpose (`first`, `seats`, `renewal`), seats, net_cents, currency, **period_start, period_end, payable_until**, state (`open`, `paid`, `applied`, `failed`, `cancelled`, `expired`, `disputed`, `given_back`; it begins `open` and never comes back to it, and from the step that pays it on it is not rewritten), provider_payment (unique), bill address, tax_cents, total_cents, given_back_cents; no two periods of a workspace overlap where purpose in (`first`, `renewal`) and state in (`open`, `paid`, `applied`); one open purchase per workspace |
 | `accepted_texts` † | account_id, tenant_id, order_id, text, version, locale, accepted_at. Only added to |
 | `payment_reminders` † | tenant_id, period_end, kind (`renewal`, `new_price`), days_before (unique together), account_id, mail_id, sent_at |
 | `drawing_rights` | status, relation, seat, action: copy of §4.4 |
@@ -926,7 +929,7 @@ insert into action_keys (actor, key, operation, fingerprint) values (...) on con
 
 An AI that repeats a call itself sends a new number. After a normal answer that is a new wish and runs. Only after an answer that got lost (`may-have-run`) the tab compares: the same tool with the same content in the next 10 minutes gets the result of the first time, with "this had already been done".
 
-**Paying, walked through.** An order goes `open → paid → applied`. `apply_order` locks its row and does everything in one transaction. If this same payment was applied already, nothing happens. If the order still waits for it, it gives seats and period and sets `applied`. In every other case the payment is one too many and goes back (§7). Whoever learns of a payment calls it: the page after returning, the message, and the comparison.
+**Paying, walked through.** An order goes `open → paid → applied`. When its hour is over it is `expired`; a payment that comes late still makes it `paid` if the period is free. `apply_order` locks its row and does everything in one transaction. If this same payment was applied already, nothing happens. If the order still waits for it, it gives seats and period and sets `applied`. In every other case the payment is one too many and goes back (§7). Whoever learns of a payment calls it: the page after returning, the message, and the comparison.
 
 | Case | What happens |
 |---|---|
