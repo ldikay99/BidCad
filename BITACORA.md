@@ -18,6 +18,16 @@
 
 ## 2026-12-25
 
+### 2026-12-25 11:52 -05 — Product page, installation guide, and faults found by the owner in the garden house
+- **What changed:** P15.15: README as a product page with pictures and films made by BidCad itself; docs/install.md for people and AIs, followed in a clean copy. P11.54 (3D from Plan explains itself), P11.55 (pipes, ducts and cables from the plan: floor levels read wrong, fixed heights, loose pieces) and P11.56 (pointer and submenus over a drawing) written down; the last two started.
+- **Files:** README.md, docs/install.md, docs/media/ (9 files), docs/dev-setup.md, TAREAS.md
+- **Commits:** ac461dd0, ca1b2b47
+- **Gate:** not run (documentation); branding and links checked; installation: 7 of 7 smoke tests with a development build
+- **Push:** pushed (origin/main at ca1b2b47)
+- **Agents/models:** orchestrator (opus); P11.55 cad-geometry-engineer (opus), P11.56 cad-interaction-engineer (opus)
+- **Cleanup:** clean copy, temporary specs and their results removed
+- **Notes:** Services in 3D are not promised on the product page until P11.55 is right.
+
 ### 2026-12-25 10:54 -05 — Engine 25: values of drawings from other programs
 - **What changed:** Drawings made in other programs show what they say: table cells with numbers, dates and formats and their way back, attributes of blocks where they are aligned, viewports with a target of their own, dimensions on a wall measured in the wall, the real measurement in properties and queries (P15.14h, P15.14g). The figures of the history use the final records. The test of undo beside the plan compares as eyes see it: the first picture could be taken before the walls had the last of their texture (2 of 255).
 - **Files:** crates/{io,engine,geom,doc,render,wasm}, e2e/specs/split-view.spec.ts, crates/wasm/examples/history.rs, docs/architecture/storage-figures.md

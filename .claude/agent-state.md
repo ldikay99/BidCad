@@ -89,3 +89,9 @@ Disk note: 2026-11-03 the owner approved growing the root filesystem into the SS
 - Orchestrator logging: `python3 -I scripts/logbook.py <entry.json>` (entry files in `~/.cache/bidcad/work/orchestrator/`).
 - Live dev server for the owner: `pnpm --filter web dev` on http://127.0.0.1:47310 (started from the main tree, log `~/.cache/bidcad/logs/live-web.log`). Restart after interruptions.
 - Priority governor: `nohup setsid bash scripts/governor.sh >/dev/null 2>&1 &` — restart after interruptions.
+
+## Added 2026-12-25 11:55
+- P11.55 services in 3D from the plan: agent `a661c8c08a271486d` (cad-geometry-engineer, opus), branch agent/P11.55; piece 1 (floor levels and heights) is joined as soon as it is green, next engine.
+- P11.56 menus and pointer over an open drawing: agent `a8ea034a8f65d1415` (cad-interaction-engineer, opus), branch agent/P11.56.
+- P15.16b (`a80f985b2eb581866`) has a second correction: files that a drawing names outside its folder.
+- When P11.55 is right: put pipes, ducts and wiring back on the README.
