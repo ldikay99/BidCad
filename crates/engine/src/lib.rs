@@ -26,6 +26,7 @@ mod order;
 pub mod pointmod;
 pub mod prompt;
 mod recent;
+pub mod record;
 pub mod sample;
 pub mod select;
 pub mod snap;
@@ -828,6 +829,8 @@ pub struct Session {
     /// Records of completed state-changing commands not yet taken by the host.
     committed: Vec<track::Committed>,
     committed_dropped: u64,
+    /// The history of the open drawings ([`record`]).
+    recorder: record::Recorder,
     /// Nesting of units whose inner commands are not recorded on their own (a command running
     /// inside `execute` or a command's input, a replay).
     rec_depth: u32,
@@ -901,6 +904,7 @@ impl Session {
             recording: false,
             committed: Vec::new(),
             committed_dropped: 0,
+            recorder: record::Recorder::default(),
             rec_depth: 0,
             log_seq: 0,
             answering: false,
@@ -1120,6 +1124,7 @@ impl Session {
         let r = self.execute_unrecorded(id, params);
         self.rec_depth = self.rec_depth.saturating_sub(1);
         self.record_execute(mark, id, params);
+        self.record_step(find_command(id).map_or(id, |c| c.id));
         r
     }
 
@@ -1600,6 +1605,7 @@ impl Session {
         let id = run.id.clone();
         self.finish_unrecorded(run, cancelled);
         self.record_interactive(&id, record);
+        self.record_step(&id);
     }
 
     fn finish_unrecorded(&mut self, run: Running, cancelled: bool) {
@@ -2050,26 +2056,20 @@ impl Session {
     // ---------------- undo ----------------
 
     pub fn undo(&mut self) -> Result<Option<String>> {
-        let st = self.state_mut()?;
-        let Some(snap) = st.undo.pop() else { return Ok(None) };
-        let cur = Snapshot { label: snap.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() };
-        st.doc = snap.doc;
-        st.follow_layout(&cur.doc);
-        st.selection = Vec::new();
-        st.redo.push(cur);
-        st.revision += 1;
-        Ok(Some(snap.label))
+        let label = self.state_mut()?.go_step(true);
+        if label.is_some() {
+            self.recorder.undone = self.recorder.undone.saturating_add(1);
+            self.recorder.moved.clone_from(&label);
+        }
+        Ok(label)
     }
     pub fn redo(&mut self) -> Result<Option<String>> {
-        let st = self.state_mut()?;
-        let Some(snap) = st.redo.pop() else { return Ok(None) };
-        let cur = Snapshot { label: snap.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() };
-        st.doc = snap.doc;
-        st.follow_layout(&cur.doc);
-        st.selection = Vec::new();
-        st.undo.push(cur);
-        st.revision += 1;
-        Ok(Some(snap.label))
+        let label = self.state_mut()?.go_step(false);
+        if label.is_some() {
+            self.recorder.redone = self.recorder.redone.saturating_add(1);
+            self.recorder.moved.clone_from(&label);
+        }
+        Ok(label)
     }
 
     // ---------------- picking without a command ----------------

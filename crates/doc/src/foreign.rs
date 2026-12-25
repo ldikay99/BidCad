@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Handle, RawTag};
 
 /// What a file handle stood for when the object it named is one BidCad writes itself (under a
@@ -17,7 +19,7 @@ use crate::{Handle, RawTag};
 pub type ForeignKey = (String, String);
 
 /// A non-graphical object of a type or role BidCad does not model.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ForeignObject {
     /// Its handle in the file it came from (kept on save).
     pub handle: Handle,
@@ -28,7 +30,7 @@ pub struct ForeignObject {
 }
 
 /// What an entity, table record or block carries beyond what BidCad models.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ForeignExtra {
     /// Its extension dictionary (one of [`Foreign::objects`]).
     pub xdict: Option<Handle>,
@@ -50,8 +52,22 @@ impl ForeignExtra {
     }
 }
 
+/// A map as a list of pairs: its keys are not texts, which JSON asks for.
+mod pairs {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::{BTreeMap, ForeignExtra, ForeignKey};
+
+    pub fn serialize<S: Serializer>(m: &BTreeMap<ForeignKey, ForeignExtra>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(m)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<ForeignKey, ForeignExtra>, D::Error> {
+        Ok(Vec::<(ForeignKey, ForeignExtra)>::deserialize(d)?.into_iter().collect())
+    }
+}
+
 /// Everything of a file BidCad keeps without modelling it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Foreign {
     /// CLASS records (groups after `0 CLASS`) of the kept objects' and entities' types.
     pub classes: Vec<Vec<RawTag>>,
@@ -63,6 +79,7 @@ pub struct Foreign {
     pub entities: BTreeMap<Handle, ForeignExtra>,
     /// Extras of table records (`("LAYER", "WALLS")`), tables (`("TABLE", "LAYER")`) and blocks
     /// (`("BLOCK", "DOOR")`), by [`ForeignKey`].
+    #[serde(with = "pairs")]
     pub records: BTreeMap<ForeignKey, ForeignExtra>,
     /// The roles of the file handles the kept data refers to, for objects BidCad rewrites.
     pub targets: BTreeMap<Handle, ForeignKey>,

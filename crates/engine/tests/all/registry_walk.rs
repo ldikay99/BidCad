@@ -15,6 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use bidcad_engine::cmd::{CommandSpec, command_specs, find_command, resolve_alias};
+use bidcad_engine::record::{Record, Whole};
 use bidcad_engine::{EngineError, Input, Session};
 use bidcad_geom::Vec2;
 use serde_json::{Value, json};
@@ -626,6 +627,139 @@ fn check_hostile(spec: &CommandSpec, json_text: &str, out: &mut Vec<Finding>) {
     }
 }
 
+/// The most a record of the examples was, by command (`BIDCAD_RECORD_SIZES=file` writes them all).
+type Sizes = BTreeMap<&'static str, usize>;
+
+/// A whole drawing, as the storage keeps it: only text.
+fn kept(s: &mut Session, uid: u64) -> Whole {
+    let w = s.whole_drawing(uid).unwrap_or_else(|e| panic!("whole drawing: {e}"));
+    serde_json::from_str(&serde_json::to_string(&w).unwrap_or_default()).unwrap_or_else(|e| panic!("whole drawing as text: {e}"))
+}
+
+/// Plays `records` in an engine that knows nothing but the drawing `from`. Its session then.
+fn play(from: &Whole, records: &[Record]) -> Result<Session, String> {
+    let mut fresh = Session::new();
+    fresh.set_records(true);
+    let i = fresh.open_whole(from, "replayed").map_err(|e| format!("the drawing before does not open: {e}"))?;
+    // Without the empty drawing it began with.
+    let uid = fresh.docs[i].uid;
+    fresh.docs.retain(|d| d.uid == uid);
+    fresh.active = 0;
+    for r in records.iter().filter(|r| r.head.drawing == from.drawing) {
+        let text = serde_json::to_string(r).map_err(|e| e.to_string())?;
+        let r: Record = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        fresh.replay_record(&r).map_err(|e| format!("{e} Its body: {}", r.body.chars().take(600).collect::<String>()))?;
+    }
+    Ok(fresh)
+}
+
+/// Records with one value changed each: refused, and the drawing is as it was, or what comes out is a
+/// drawing that passes the check of a whole one. `after` is set to what comes out, as somebody who
+/// means harm would do.
+fn spoil(from: &Whole, r: &Record, out: &mut dyn FnMut(String)) {
+    let Ok(body) = serde_json::from_str::<Value>(&r.body) else { return out("the body is no JSON".into()) };
+    let mut places = Vec::new();
+    pointers(&body, "", &mut places);
+    // Enough of a large one, from everywhere in it.
+    let every = places.len().div_ceil(40).max(1);
+    for place in places.iter().step_by(every) {
+        let Some(original) = body.pointer(place) else { continue };
+        for m in mutations(original) {
+            let mut b = body.clone();
+            if let Some(slot) = b.pointer_mut(place) {
+                *slot = m.clone();
+            }
+            let r = Record { body: b.to_string(), ..r.clone() };
+            let mut s = Session::new();
+            s.set_records(true);
+            let Ok(i) = s.open_whole(from, "spoiled") else { return out("the drawing before does not open".into()) };
+            SPOILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let was = s.docs[i].doc.clone();
+            let shown = || format!("(at {place} = {})", m.to_string().chars().take(40).collect::<String>());
+            match catch_unwind(AssertUnwindSafe(|| s.try_record(&r))) {
+                Err(_) => out(format!("a changed record panicked {}", shown())),
+                Ok(Err(_)) => {
+                    if !Arc::ptr_eq(&was, &s.docs[i].doc) || !s.docs[i].undo.is_empty() {
+                        out(format!("a refused record left a trace {}", shown()));
+                    }
+                }
+                Ok(Ok(d)) => {
+                    if let Err(e) = bidcad_engine::record::check::step(&bidcad_doc::change::nothing(), &d) {
+                        out(format!("a changed record gave a drawing that does not pass: {e} {}", shown()));
+                    }
+                }
+            }
+        }
+    }
+}
+static SPOILED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Checks (g): what `run` does to the drawings of the fixture can be played again from its records
+/// alone, taking it back included, and a run that changes nothing leaves none.
+fn check_records(spec: &CommandSpec, check: &'static str, f: &mut Fixture, sizes: &mut Sizes, out: &mut Vec<Finding>, run: impl Fn(&mut Session)) {
+    let mut bad = |message: String| out.push(Finding { check, id: spec.id.into(), message });
+    let s = &mut f.session;
+    s.set_records(true);
+    s.set_record_limit(usize::MAX);
+    let uids: Vec<u64> = s.docs.iter().map(|d| d.uid).collect();
+    let before: Vec<Whole> = uids.iter().map(|u| kept(s, *u)).collect();
+    if catch_unwind(AssertUnwindSafe(|| run(s))).is_err() {
+        return bad("panicked".into());
+    }
+    let compare = |bad: &mut dyn FnMut(String), s: &mut Session, records: &[Record], before: &[Whole], one: bool| {
+        for w in before {
+            let Some(uid) = s.docs.iter().map(|d| d.uid).find(|u| format!("session:{u}") == w.drawing) else { continue };
+            let now = kept(s, uid);
+            let of_it = records.iter().filter(|r| r.head.drawing == w.drawing).count();
+            // A step and its undo together end where they began.
+            if one && (of_it > 0) != (now.digest != w.digest) {
+                bad(format!("{of_it} record(s), but the digest is {}", if now.digest == w.digest { "the same" } else { "another one" }));
+            }
+            match play(w, records) {
+                Err(m) => bad(m),
+                Ok(mut fresh) => {
+                    let uid = fresh.docs[0].uid;
+                    let again = kept(&mut fresh, uid);
+                    // Everything about it is the same, not only the digest.
+                    if again != now {
+                        bad("played again, the drawing is another one".into());
+                    }
+                }
+            }
+        }
+    };
+    let records = s.take_records();
+    if let ([r, ..], "records") = (records.as_slice(), check)
+        && let Some(w) = before.iter().find(|w| w.drawing == r.head.drawing)
+    {
+        spoil(w, r, &mut bad);
+    }
+    if let Some(n) = records.iter().map(|r| r.body.len()).max() {
+        let most = sizes.entry(spec.id).or_default();
+        *most = n.max(*most);
+    }
+    if records.len() > s.docs.len() {
+        bad(format!("{} records for one command", records.len()));
+    }
+    compare(&mut bad, s, &records, &before, true);
+    // Drawings it opened can be kept too.
+    for uid in s.docs.iter().map(|d| d.uid).filter(|u| !uids.contains(u)).collect::<Vec<_>>() {
+        let w = kept(s, uid);
+        if let Err(m) = play(&w, &[]) {
+            bad(m);
+        }
+    }
+    // Taken back, from the drawing after it: a replay that starts there never saw the step.
+    let after: Vec<Whole> = s.docs.iter().map(|d| d.uid).collect::<Vec<_>>().into_iter().map(|u| kept(s, u)).collect();
+    if s.execute("u", &json!({})).is_ok() {
+        let undone = s.take_records();
+        compare(&mut bad, s, &undone, &after, true);
+        // And both steps from the start: the replay went back on its own undo stack.
+        let all: Vec<Record> = records.iter().chain(&undone).cloned().collect();
+        compare(&mut bad, s, &all, &before, false);
+    }
+}
+
 const ALLOWED_NON_ASCII: &[char] = &['…', '→', '–', '—', '·', '°', '×', '±', '²', '³', '≤', '≥', '⌀', '∠', '′', '″'];
 
 fn english(text: &str) -> bool {
@@ -757,14 +891,18 @@ fn install_host_hooks() {
 struct ScratchDir {
     dir: crate::support::TempDir,
     previous: Option<std::path::PathBuf>,
+    /// The directory belongs to the whole process: one walk after the other. Released last.
+    _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 impl ScratchDir {
     fn enter() -> ScratchDir {
+        static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = crate::support::TempDir::new("walk-cwd");
         let previous = std::env::current_dir().ok();
         let _ = std::env::set_current_dir(dir.path());
-        ScratchDir { dir, previous }
+        ScratchDir { dir, previous, _alone: alone }
     }
 }
 
@@ -844,6 +982,41 @@ fn every_command_that_needs_parameters_has_an_example_or_is_listed() {
     assert!(new.is_empty(), "commands whose JSON form needs parameters but have no example: {new:?}");
     let stale: Vec<&&str> = listed.iter().filter(|id| !missing.contains(**id)).collect();
     assert!(stale.is_empty(), "NO_EXAMPLE_YET lists commands that have an example or need none: {stale:?}");
+}
+
+#[test]
+fn every_command_leaves_records_that_can_be_played_alone() {
+    install_host_hooks();
+    let _scratch = ScratchDir::enter();
+    let examples: BTreeMap<&str, &str> = EXAMPLES.iter().copied().collect();
+    let (mut findings, mut sizes) = (Vec::new(), Sizes::new());
+    for spec in command_specs() {
+        let mut f = Fixture::new();
+        let p = examples.get(spec.id).map_or_else(|| json!({}), |ex| f.params(ex));
+        check_records(spec, "records", &mut f, &mut sizes, &mut findings, |s| _ = s.execute(spec.id, &p));
+        // The same through its prompts, as far as these answers carry it.
+        check_records(spec, "records-input", &mut Fixture::new(), &mut sizes, &mut findings, |s| {
+            let _ = s.start(spec.id);
+            for input in [Input::Point(Vec2::new(1.0, 2.0)), Input::Point(Vec2::new(4.0, 3.0)), Input::Text("1".into()), Input::Enter, Input::Enter] {
+                if s.running.is_some() {
+                    let _ = s.input(input);
+                }
+            }
+            s.cancel();
+        });
+    }
+    if let Some(path) = std::env::var_os("BIDCAD_RECORD_SIZES") {
+        let mut list: Vec<_> = sizes.iter().collect();
+        list.sort_by_key(|(id, n)| (std::cmp::Reverse(**n), **id));
+        let _ = std::fs::write(path, list.iter().map(|(id, n)| format!("{n}\t{id}\n")).collect::<String>());
+    }
+    // Most commands change something here: a walk that finds no records would pass for no reason.
+    assert!(sizes.len() > 250, "only {} commands left a record", sizes.len());
+    let spoiled = SPOILED.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(spoiled > 5_000, "only {spoiled} changed records were tried");
+    findings.sort();
+    let lines: Vec<String> = findings.iter().map(|f| format!("[{}] {}: {}", f.check, f.id, f.message)).collect();
+    assert!(lines.is_empty(), "{} problem(s):\n{}", lines.len(), lines.join("\n"));
 }
 
 #[test]

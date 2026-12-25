@@ -1186,7 +1186,8 @@ fn parse_entities(recs: &[(String, &[Tag])], d: &mut Drawing, rx: &mut Rx, skipp
         let t = T(tags);
         let owner = crate::dxf_ext::owner(tags);
         let paper = t.i(67) == Some(1);
-        let handle = t.s(5).and_then(|h| Handle::parse_hex(&h));
+        // One that no program gives out (hostile files) is not kept: the object gets a new one.
+        let handle = t.s(5).and_then(|h| crate::dxf_raw::handle(&h));
         let mut kindent;
         // A 3D object is its definition, whatever happened to the triangles beside it.
         let mut defined = false;
@@ -1812,7 +1813,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     // , so it is left to that.
     let ours = secs.iter().any(|s| s.name == "OBJECTS" && s.tags.iter().any(|t| t.code == 3 && t.str() == crate::dxf_ext::HANDSEED_KEY));
     for t in secs.iter().filter(|_| !ours).flat_map(|s| s.tags.iter()).filter(|t| t.code == 5 || t.code == 105) {
-        if let Some(h) = Handle::parse_hex(t.str().trim()) {
+        if let Some(h) = crate::dxf_raw::handle(&t.str()) {
             d.bump_handseed(h);
         }
     }
@@ -1887,7 +1888,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     }
     // A file BidCad wrote names its own next handle: its table records and objects
     // are numbered above it and rebuilt on save, so following $HANDSEED would drift every save.
-    let own_seed = objs.xrecord_text(crate::dxf_ext::HANDSEED_KEY).and_then(|t| Handle::parse_hex(t.trim()));
+    let own_seed = objs.xrecord_text(crate::dxf_ext::HANDSEED_KEY).and_then(|t| crate::dxf_raw::handle(&t));
     // Named page setups (PLOTSETTINGS), each name once.
     for tg in &plot_settings {
         let key = T(tg).s(5).and_then(|h| objs.names.get(&h.trim().to_ascii_uppercase()).cloned());
@@ -1999,7 +2000,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
     crate::dxf_mline::resolve(&secs, &mut d);
     // Keep handles unique against the header's seed.
     let seed = d.header.str("HANDSEED", "");
-    if let Some(h) = own_seed.or_else(|| Handle::parse_hex(&seed)) {
+    if let Some(h) = own_seed.or_else(|| crate::dxf_raw::handle(&seed)) {
         d.bump_handseed(Handle(h.0.saturating_sub(1)));
     }
     if d.layer("0").is_none() {

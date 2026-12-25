@@ -13,6 +13,8 @@ type Objects = Vec<(Handle, Model3d)>;
 
 /// Move every object by one transform; `copy` leaves the originals.
 fn transform(s: &mut Session, cmd: &str, p: &Value, list: Objects, t: Mat4) -> Result<Value> {
+    let [[_, _, _, x], [_, _, _, y], [_, _, _, z], _] = t.m;
+    s.recorder.hint_shift([x, y, z]);
     if flag(cmd, p, "copy", false)? {
         let hs = list.into_iter().map(|(h, m)| copy_with(s, cmd, h, &m, &t)).collect::<Result<Vec<_>>>()?;
         return Ok(json!({ "handles": hs }));
@@ -31,7 +33,9 @@ fn copy_with(s: &mut Session, cmd: &str, h: Handle, m: &Model3d, t: &Mat4) -> Re
     let d = s.doc_mut()?;
     let common = d.entity(h).map(|e| e.common.clone()).unwrap_or_default();
     let space = d.space_of(h).unwrap_or_default();
-    Ok(d.add(&space, common, EntityKind::Model3d(Box::new(n)))?.hex())
+    let new = d.add(&space, common, EntityKind::Model3d(Box::new(n)))?;
+    s.recorder.hint_copy(new, h);
+    Ok(new.hex())
 }
 
 /// The objects as a transform would leave them, for previews.

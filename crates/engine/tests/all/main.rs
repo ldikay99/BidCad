@@ -46,6 +46,7 @@ mod dim_vars;
 mod dimtedit_prompts;
 mod drafting_spacing;
 mod draw_prompts;
+mod drawing_records;
 mod drawing_recovery_command;
 mod draworder;
 mod dyn_input;

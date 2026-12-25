@@ -3,6 +3,8 @@
 //! [`DocState::push_undo`], so marks, groups, Control and the stack limit apply to all of them
 //! alike; a command never needs to know about them.
 
+use std::sync::Arc;
+
 use crate::{DocState, Snapshot};
 
 /// The most undo steps a drawing keeps; the oldest are dropped first.
@@ -151,6 +153,33 @@ impl DocState {
         // States inside the group no longer exist.
         self.undo_ctl.marks.retain(|m| *m <= start);
         true
+    }
+
+    /// Make one undo step, named `label`, of everything since `before` (this drawing then): what a
+    /// call of an AI did. Marks and a group the person has open stay as they were.
+    pub(crate) fn join_steps(&mut self, before: DocState, label: &str) {
+        if self.undo_ctl.control != Control::All || self.block_edit.is_some() != before.block_edit.is_some() || Arc::ptr_eq(&self.doc, &before.doc) {
+            return;
+        }
+        let start = before.undo.len();
+        let same = |i: usize| match (self.undo.get(i), before.undo.get(i)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(&a.doc, &b.doc),
+            (None, None) => true,
+            _ => false,
+        };
+        // It went back further than it did anything, or did nothing that can be undone.
+        if self.undo.len() < start || (self.undo.len() == start && start.checked_sub(1).is_none_or(same)) {
+            return;
+        }
+        self.undo_ctl = before.undo_ctl;
+        if self.undo.len() == start + 1
+            && let Some(only) = self.undo.get_mut(start).filter(|s| Arc::ptr_eq(&s.doc, &before.doc))
+        {
+            only.label = label.into();
+            return;
+        }
+        self.undo = before.undo;
+        self.push_undo(Snapshot { label: label.into(), doc: before.doc, selection: before.selection });
     }
 
     /// UNDO Control: All, None (drops all undo information) or One (keeps only the last step).

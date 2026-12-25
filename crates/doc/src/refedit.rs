@@ -10,11 +10,12 @@
 use std::borrow::Cow;
 
 use bidcad_geom::Mat3;
+use serde::{Deserialize, Serialize};
 
 use crate::{Drawing, Entity, Handle, Space};
 
 /// One object of the working set.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkItem {
     /// The object in the drawing (a copy of the block object, or a drawing object added to the set).
     pub copy: Handle,
@@ -23,7 +24,7 @@ pub struct WorkItem {
 }
 
 /// An active in-place edit of a block reference. Never written to a file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RefEdit {
     /// The block being edited.
     pub block: String,

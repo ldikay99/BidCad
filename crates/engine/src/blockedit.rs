@@ -246,6 +246,24 @@ impl DocState {
         Ok(())
     }
 
+    /// Show the Block Editor on block `name` with `editor` as its drawing (a record of the history):
+    /// open it if it is not, else exchange what it holds. The drawing itself is as it must be.
+    pub(crate) fn show_block_editor(&mut self, name: &str, current: bool, editor: Arc<Drawing>, saved: bool) {
+        let block = self.drawing().block(name).filter(|_| !current).cloned();
+        let base = block.as_ref().map_or(Vec2::ZERO, |b| b.base.xy());
+        let original = block.map(|b| b.entities.clone()).unwrap_or_default();
+        // Unsaved is what is not the very drawing that was saved.
+        let saved = if saved { editor.clone() } else { Arc::new((*editor).clone()) };
+        match &mut self.block_edit {
+            Some(be) => (be.name, be.current, be.saved, be.original, be.base) = (name.into(), current, saved, original, base),
+            None => {
+                let host = Box::new(self.clone());
+                self.enter_block_editor(BlockEdit { name: name.into(), host, saved, original, base, current });
+            }
+        }
+        self.doc = editor;
+    }
+
     /// Start editing in the Block Editor `be` (the drawing is already the editor's): a fresh
     /// undo history, nothing selected, model space.
     fn enter_block_editor(&mut self, be: BlockEdit) {
