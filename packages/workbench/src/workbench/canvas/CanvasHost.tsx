@@ -14,7 +14,7 @@ import { useUiStore } from "../../state/ui.ts";
 import { halfAt, shownSplit } from "../three/split.ts";
 import { CanvasOverlays } from "./CanvasOverlays.tsx";
 import { EngineStatus, useCanvasGpu } from "./EngineStatus.tsx";
-import { InputForwarder, modifiersOf, PINCH_GAIN } from "./forwarder.ts";
+import { InputForwarder, modifiersOf, PINCH_GAIN, pointerEvent } from "./forwarder.ts";
 import { LASSO_HOLD_MS, SelectionGesture } from "./gesture.ts";
 import { LoadingOverlay } from "./LoadingOverlay.tsx";
 import { NudgeSender, nudgeOf, RawTouches, TouchGestures, type TouchSample } from "./touch.ts";
@@ -24,24 +24,6 @@ import { WheelKind } from "./wheel.ts";
 
 /** Canvases already transferred to a worker (an element can transfer its control only once). */
 const transferred = new WeakSet<HTMLCanvasElement>();
-
-function pointerEvent(kind: PointerKind, e: PointerEvent): EnginePointer {
-  const event: EnginePointer = {
-    kind,
-    x: e.offsetX,
-    y: e.offsetY,
-    button: e.button,
-    buttons: e.buttons,
-    modifiers: modifiersOf(e),
-    time: e.timeStamp,
-  };
-  // The engine widens its pick, grip and snap reach for fingers; a mouse is the default.
-  if (e.pointerType === "pen" || e.pointerType === "touch") {
-    event.pointer = e.pointerType;
-    event.pointerId = e.pointerId;
-  }
-  return event;
-}
 
 function touchSample(e: PointerEvent): TouchSample {
   return {
