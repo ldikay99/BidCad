@@ -410,6 +410,17 @@ fn what_is_wrong_with_the_picture_of_a_shot_is_told_where_it_is_worst() {
 }
 
 #[test]
+fn a_still_camera_does_not_turn_too_fast_at_the_end_of_a_shot_of_any_length() {
+    let d = house(0.0);
+    let solids = Solids::new(&d, &made(&d), None);
+    for k in 1..60 {
+        let from = |long: f64| stop((-6.0, -8.0, 1.6), (6.0, 2.0, 1.4), long);
+        let m = Motion::new(&[from(3.0 + 0.35 * f64::from(k)), from(1.0), TourStop3d { cut: true, ..from(2.0) }], false).unwrap();
+        assert_eq!(tour::review(&m, &solids, &[]), [], "{k}");
+    }
+}
+
+#[test]
 fn a_camera_under_a_roof_is_too_fast_sooner_than_one_in_the_open() {
     let run = [stop((8.6, 3.4, 1.6), (12.0, 2.0, 1.0), 0.8), stop((11.0, 3.4, 1.6), (14.4, 2.0, 1.0), 0.8)];
     let fast = |d: &Drawing| {
