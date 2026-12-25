@@ -98,3 +98,15 @@ Disk note: 2026-11-03 the owner approved growing the root filesystem into the SS
 - 12:58: P15.2b ready at f84ea5f1, attacked once more by `a9756373e2ecb512c` (security-auditor, has not seen it), then joined; its author `aaebdd17947a5c7e9` has finished. join18 holds the correction of formulas in tables (233ffd6a); next engine (26) = that + files named by a drawing (P15.16b) + first corrections of P11.55. `tools/later.sh` changes who goes first in the queue.
 - 13:27: P15.16d `a7758d457375ae537` finished (report in TAREAS); P15.16f `ade26472ee42baa6c` (security-auditor) attacks the page in a browser; `a9756373e2ecb512c` got the open attacks over the wire. join18 also holds the bounded wait of `scripts/control.py`.
 - 13:42: engine 26 is being built in the join worktree (`tools/e20.sh`, tests `tools/j26.sh`): formulas, files of other folders, heights of P11.55. P15.18 `ae1fc76453db38ca2` finished (fb6316f2): join it for engine 27, not while 26 builds.
+
+## PAUSED by the owner on 2026-12-25 (weekly usage nearly used up). Start again only when the owner says so.
+Resume each agent with SendMessage to its id (it keeps its context); nothing is cancelled. What each was doing:
+- P11.55 `a661c8c08a271486d`: piece 1 joined in join18; next: commit of the real unit (yes given to clipboard, insert_file, dxf_model3d, layout/scale), proof against the old code, then piece 2 (networks that hold together).
+- P11.56 `a8ea034a8f65d1415`: one commit with only the two proven faults (pointer, layers) for the orchestrator to join; then the sweep, a submenu under its own menu, 22 native tooltips, card in the split view.
+- P15.14a `ac0203d3e8331a706`: turn r4.sh stopped (tests of io and dwg, both modules, web build, the owner's file in the browser): start it again; table with several parts in one cell to be proven.
+- P15.16b `a80f985b2eb581866`: two small reruns of 5935d6ed, rule for the local MCP (folders only by the person), then the hunt for faults.
+- P15.5c `a337109b0ea4dc2ef`: cost per step measured well, notice when there is no room, open browser tests, then one hash for all pieces.
+- P15.5e `a8bbafdc36608d81c` (78c54fd2): rest of the defences, one round on the real disk; attacker `a84e71e12d86e44ca` looks at points 1 to 3.
+- P15.2b (f84ea5f1) attacker `a9756373e2ecb512c`: build and live attacks on the wire still to run.
+- P15.16c `afe70528e463d5d54`: invented crowd and raw requests. P15.16f `ade26472ee42baa6c`: page in a real browser, just begun.
+- Orchestrator: engine 26 stopped while building in the join worktree (branch join18, everything committed): run `tools/e20.sh render trace pdf engine` and `tools/j26.sh` again, then browser tests, then deliver. After it join P15.18 (fb6316f2) for engine 27. The owner's BidCad still runs engine 25.
