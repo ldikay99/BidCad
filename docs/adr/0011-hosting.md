@@ -368,7 +368,7 @@ What an open tab notices:
 
 - **The watcher** is a small script with a timer of the system, every minute, on the machine but outside the containers, with a user that may read figures and nothing else. The program gives it its own figures on a second port: numbers, no names, no content. **That port listens on the machine itself and nowhere else:** the container hands it out as `127.0.0.1:47321:47321`. So the watcher needs no right to command Docker, which would make it the master of the machine. The proxy's network could ask the port too, and would get numbers.
 - **Healthchecks.io** (free up to 20 checks) *listens*: every kind of alarm is a check there. The watcher reports "fine" every five minutes and "not fine" at once. **Silence is an alarm too.**
-- **UptimeRobot** (free, 50 addresses every 5 minutes, business use allowed by its terms) *looks in* from outside, as a customer would.
+- **UptimeRobot** (free, 50 addresses every 5 minutes, business use allowed by its terms) *looks in* from outside, as a customer would. Its address carries a word of its own (`/api/v1/health?look=…`, from the file named by `BIDCAD_OUTSIDE_LOOK_FILE`): only a look with that word counts as one from outside, so nobody else can keep the alarm quiet. The word is never logged.
 
 | Alarm | Sounds when | First thing to do |
 |---|---|---|

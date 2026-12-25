@@ -363,7 +363,7 @@ Designed (P15.3, P15.7), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai
 | **Address** | `/account` |
 | **Who gets here** | Everybody logged in, also without a seat |
 | **On it** | The own name and mail address; the places of the last 30 days; change password; whether to be told of a leak by mail; how many separate versions there are; log out |
-| **Can be done** | Correct the name; change the mail address or the password (password, usual browser); *Create a company*; leave a company (password, usual browser); *My data*, the account data as a file; give or take back the consent; log out |
+| **Can be done** | Correct the name; change the mail address or the password (password, usual browser); *Create a company*; leave a company (password, usual browser); *My data*, the account data as a file (password, usual browser); give or take back the consent; log out |
 | **Leads to** | Subscription; [*My activity*](#my-activity); [closing the account](#closing-an-account) |
 | **Empty** | Does not apply |
 | **Loading, without network** | Words with the screen |

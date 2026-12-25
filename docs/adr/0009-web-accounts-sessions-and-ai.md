@@ -555,7 +555,7 @@ These five lines are R-76, R-80 and R-81. **Who is in no line gets nothing.** `l
 | `holder` | Somebody else has the pen, or the drawing is with somebody else |
 | `role` | It is for the owner, or for owner and administrators |
 
-If several are true, the first one in this order is sent. A reason is only given for something the person may see anyway: what is not theirs stays a 404. `rights.changed` on the socket carries the same word, so an open page can say at once why the tools went.
+If several are true, the first one in this order is sent. A reason is only given for something the person may see anyway: what is not theirs stays a 404. `rights.changed` on the socket carries the same word, so an open page can say at once why the tools went. The word is empty when somebody may do more than before. What only lacks a proof is answered with 403 and one of two problems, `/problems/password-again` or `/problems/usual-browser`, so that the page asks for it instead of saying no.
 - **Whoever may open a drawing may download it.** It is not a right of its own (decided 2026-12-25; until then the file had a word `download`). What is shown has to be sent, so the server cannot tell the two apart, and a right that only the page keeps would be a promise nobody can hold. The agreement on customer data promises the download at any time.
 - **A download is a DXF file.** What is stored is a form of our own that no other program opens, so the engine in the browser makes the DXF from it. This is the one conversion that `look` allows, also to whoever stopped paying (R-81). Every other format is exporting and needs `use`.
 - **The engine keeps to it too.** The worker that hosts the engine gets the rights when it opens a drawing. Without `edit` and `use` it runs only commands marked `look` in the list of §5.6 (moving the view, layers on and off for oneself, measuring, searching) and makes the DXF, and refuses everything else, however it was started: menu, command line, script or AI. Hidden buttons are the convenience, this is the rule.
@@ -586,7 +586,7 @@ If several are true, the first one in this order is sent. A reason is only given
 | `account.rename` | logged in | – | The own name |
 | `account.mail` | logged in | password, usual browser | Change of mail (§1). The new address is confirmed with `auth.confirm` |
 | `auth.mail_undo` | anyone, with the link; used once by its own row | – | Brings the old address back (§1) |
-| `account.data` | logged in; reads only | – | *My data*: what is stored about this account, as a file |
+| `account.data` | logged in; reads only | password, usual browser: it hands over everything at once | *My data*: what is stored about this account, as a file |
 | `account.activity` | logged in; reads only | – | Lines of the log about oneself, and each time we opened a drawing one holds |
 | `account.delete` | logged in | password, usual browser | §6.1 |
 | `terms.accept` | logged in | – | Yes to a new version of the texts (§7) |
@@ -1043,7 +1043,7 @@ trait PaymentProvider {
 
 | Group | Routes |
 |---|---|
-| Account | `POST /auth/signup`, `/auth/confirm`, `/auth/login`, `/auth/login/confirm`, `/auth/login/cancel`, `/auth/logout`, `/auth/recover`, `/auth/reset`, `/auth/not-me`; `/auth/mail-undo`; `GET, PATCH, DELETE /account`; `GET /account/places`, `/account/data`, `/account/activity`; `POST /account/password`, `/account/mail`, `/account/terms` |
+| Account | `POST /auth/signup`, `/auth/confirm`, `/auth/login`, `/auth/login/confirm`, `/auth/login/cancel`, `/auth/logout`, `/auth/recover`, `/auth/reset`, `/auth/not-me`; `/auth/mail-undo`; `GET, PATCH, DELETE /account`; `GET /account/places`, `/account/activity`; `POST /account/data` (the password is in the content), `/account/password`, `/account/mail`, `/account/terms` |
 | Place | `POST /place/proof`, `GET /place`, socket `/ws/place` |
 | Drawings | `GET, POST w/drawings`; `GET, PATCH, DELETE w/drawings/{id}`; `POST …/restore`; `GET, POST …/ops`; `GET …/history?step=`; `GET …/versions`; `PATCH …/versions/{v}` (its name); `GET …/versions/{v}/content`, `/files/{path}`; `POST …/uploads`; `PUT …/uploads/{u}/{part}`; `POST …/uploads/{u}/finish` |
 | Company | `POST /companies`; `GET, PATCH, DELETE w/company`; `POST w/leave`; `w/people`, `w/people/{p}/leave`, `/role`; `w/invites`, `w/seats`, `w/seats/{s}/give-up`; `GET w/waiting`, `POST w/hand-over`; `GET w/log`; `POST /invites/accept` |
