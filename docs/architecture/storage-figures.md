@@ -52,7 +52,7 @@ R, level 9 and the values above. "Steps" are the last 1,000, packed. Up to 199 o
 | Worst: up to a third of the sheet moved each time | 1,000 | 2,421 | 203 KB | 1.2 MB | 77 KB | **1.2 MB**, and about 5.5 MB for a while (E) |
 
 - A huge drawing after 20,000 steps would have about 7 MB (E).
-- **What grows for good is one difference per 200 steps:** 8 to 12 KB for ordinary edits, 46 KB for large calls of an AI, 108 KB when everything moves.
+- **What grows for good is one mark per 200 steps.** Against the version just before, it takes 8 to 12 KB for ordinary edits, 46 KB for large calls of an AI and 108 KB when everything moves. With the supports and the whole versions counted in, a mark takes 10 to 40 KB on average in the small and normal drawings.
 - In the worst session 51 of 1,000 steps had more than 256 KiB, so each brings a version that stays until it is no longer among the last 1,000. The cause is one object: a fill with an outline of thousands of points. When a few points do not come out exact with the matrix, the whole outline is written again.
 
 **Per person, with 30 drawings: 4 to 120 MB**, about 18 MB if all are like the house by hand with 4,000 steps. This rests on the 30 drawings and on 1,000 to 20,000 steps in each, which are **assumptions, not measured**. The plans, pictures and PDFs people bring along are not in it and can be far more. **It is no promise.**
