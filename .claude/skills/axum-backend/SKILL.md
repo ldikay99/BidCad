@@ -5,15 +5,15 @@ description: Use when writing or reviewing the Rust server — apps/server (bina
 
 # BidCad Axum backend
 
-Authority, in this order: `REGLAS.md` (R-61 to R-94), **`docs/adr/0009-web-accounts-sessions-and-ai.md`** (the design: read the sections of your piece in full before writing), `plan.md` phase 15. This skill says *how* we write the server; the record says *what* it does. Where they differ, the record wins. All text English.
+Authority, in this order: `REGLAS.md` (R-61 to R-95), **`docs/adr/0009-web-accounts-sessions-and-ai.md`** (accepted; the design: read the sections of your piece in full before writing, and in its §10 what your piece owns and which of the points S1 to S20 it does), `plan.md` phase 15. This skill says *how* we write the server; the record says *what* it does. Where they differ, the record wins. All text English.
 
-> **Not true any more** (older texts, agent definitions and `plan.md` §5.7 to §5.9 may still say it): "no login, no accounts, no cookies" (R-33), identity from a host (`HostContextProvider`, signed proxy headers, `BIDCAD_HOST_MODE`), UUID version 7, equal files shared between customers, engine work, conversion, plot or thumbnails on the server.
+> **Not true any more** (older texts, agent definitions and `plan.md` §5.7 to §5.9 may still say it): "no login, no accounts, no cookies" (R-33), identity from a host (`HostContextProvider`, signed proxy headers, `BIDCAD_HOST_MODE`), UUID version 7, equal files shared between customers, engine work, conversion, plot or thumbnails on the server, records that hold commands to be run again, engine builds kept for old records, a copy outside the machine (R-95: not now).
 
 ## 0. Three rules before anything else
 
-1. **No engine on the server (R-90).** `apps/server` and `crates/server-core` depend on `crates/web-protocol` and on **no other crate of ours**, not even through a third one. `crates/mcp` and `crates/protocol` carry the engine with them: never use them here. The tools for AIs come from the file `crates/mcp/web-tools.json`. The server stores, orders and relays bytes; it never reads a drawing.
+1. **No engine on the server (R-90).** `apps/server` and `crates/server-core` depend on `crates/web-protocol` and on **no other crate of ours**, not even through a third one. `crates/mcp` and `crates/protocol` carry the engine with them: never use them here. The tools for AIs come from the file `crates/mcp/web-tools.json`. The server stores, orders and relays bytes; it never reads a drawing. Of a record it reads the head, never the body.
 2. **The hard promises are in the database**, not in a route: one live session, one pen, both walls, nothing late, nothing twice. A route that forgets a check must not be able to do harm.
-3. **BidCad has a fixed share of a shared machine** (ADR-0009 §8.6): 1.5 GB of memory, 1.25 cores, 26 connections. Stream everything, bound everything, let the sender wait.
+3. **BidCad has a fixed share of a shared machine** (ADR-0009 §8.6): 3 GB of memory, of which the program works in 0.7 and never gets more than 1; 1.5 cores, 40 GB of disk, 26 connections. Stream everything, bound everything, let the sender wait. **Every line, ceiling and turn is shared out by account**, so that nobody can take the room of the others.
 
 ## 1. Pinned stack
 
@@ -21,7 +21,7 @@ Authority, in this order: `REGLAS.md` (R-61 to R-94), **`docs/adr/0009-web-accou
 |---|---|
 | HTTP | `axum 0.8.9`, `tokio 1.54`, `tower-http 0.7` (trace, compression, limit, timeout, request-id, set-header) |
 | DB | PostgreSQL **18**, `sqlx 0.9` (`postgres`, `runtime-tokio`, `tls-rustls`, `uuid`, `time`, `migrate`) — compile-time checked `query!`/`query_as!` |
-| Files | `object_store 0.14` (folder first, S3-compatible later). Never a path of the disk |
+| Files | `object_store` 0.14.3 or later (folder first, S3-compatible later), local storage always `.with_fsync(true)`: it is off by default. Never a path of the disk |
 | API contract | `utoipa 6` + `utoipa-axum` → OpenAPI 3.1 → `packages/api-client` |
 | Errors | `thiserror 2`; wire format RFC 9457 `application/problem+json` |
 | Secrets | `hmac` 0.13, `sha2` 0.11, `subtle` 2.6. Argon2id, P-256 verification, SMTP and `zstd`: latest stable when the task starts, with the reason in the report (`dependency-hygiene`) |
@@ -42,9 +42,9 @@ apps/server/
   src/middleware/{request_id,security_headers}.rs
   tests/isolation/<area>.rs                       # one row per operation, message and tool (section 8)
 crates/server-core/
-  permissions.json  prices.json
+  permissions.json  prices.json  history.json
   migrations/NNNN_name.sql                        # schema `bidcad`, forward-only
-  migrations/…_rules.sql                          # the few `security definer` functions, one file
+  migrations/NNNN_<area>_rules.sql                # the few `security definer` functions, one file per area, nowhere else
   src/{db,tenant,permissions,once,problem}/       # Access, TenantTx, DrawingRef, once(key, …)
   src/{accounts,mail,places,drawings,blobs,history,companies,connect,memberships}/
   src/{clock,ids}.rs                              # Clock trait for tests
@@ -57,7 +57,7 @@ Routes are thin: extract `Access` → call a `server-core` service → map to a 
 - Every setting comes from env vars prefixed `BIDCAD_`: `DATABASE_URL_APP`, `DATABASE_URL_AUTH`, `LISTEN_ADDR`, `PUBLIC_URL` (for `Origin`, `Host` and links), `TRUSTED_PROXY` (the only address whose header with the visitor's address is believed), `STORAGE_URL`, `SECRET` (at least 32 bytes), `SMTP_URL`, `IDLE_HOURS` (12), `NEW_BROWSER_HOURS` (24), `PAYMENT_GRACE_DAYS` (7), `SEAT_DAYS` (30), `DISK_GB` (40), `NOTICE_GB` (from when on high use is told to us), `OTLP_ENDPOINT`, `LOG`.
 - No config files, no secrets in the repo; `.env.example` documents names with dummy values only. `Config::from_env()` returns `Result<Config, ConfigError>` listing **all** missing/invalid vars at once; secrets implement `Debug` as `"<redacted>"` (newtype `Secret<String>`).
 - Parse once in `main`, pass `Arc<Config>` inside `AppState`; never read `std::env` elsewhere (clippy `disallowed-methods` in `clippy.toml`).
-- **At start the server refuses to run** when a database role owns tables, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`, or when `permissions.json` and the table `drawing_rights` differ.
+- **At start the server refuses to run** when a value is outside its sensible range (`steps_kept: 100` by a slip would delete history for good), when a database role owns tables, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`, or when `permissions.json` and the table `drawing_rights` differ.
 
 ## 4. Router
 
@@ -77,7 +77,7 @@ pub struct AppState {
 - Notes for axum 0.8: path params use `/{id}` (not `/:id`); `Option<T>` extractors need `OptionalFromRequestParts`; body extractor last.
 - **Uploads** come in parts of at most 32 MB, streamed into `object_store` while hashing, never collected in memory. Bytes alone change nothing; `finish_upload` decides (ADR-0009 §3.3).
 - **Security headers** on every response: `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`, a content security policy without inline scripts (`wasm-unsafe-eval` only) and with `frame-ancestors 'none'`, COOP `same-origin` + COEP `require-corp`. One exception: the page that asks "Allow {AI}?" has COOP `unsafe-none` (ADR-0009 §5.2). No cross-origin headers anywhere.
-- **Rate limits protect people, and only there** (R-87): login, recovery, sign-up, mails. Never on `/mcp`: calls of one account run one after the other, and whoever is too fast waits unread.
+- **Rate limits protect people, and only there** (R-87): login, recovery, sign-up, mails. Never on `/mcp`: calls of one account run one after the other, and whoever is too fast waits unread. The ceiling of calls open at once (256 of one account, 2,000 of all, then 503 with `Retry-After: 1` for the account with the most) protects memory and is not a limit of speed.
 
 ## 5. Error model: RFC 9457 problem+json
 
@@ -131,9 +131,10 @@ Rules:
 - **Migrations**: `crates/server-core/migrations/NNNN_name.sql`, never edited after merge; fix forward. `BIDCAD_AUTO_MIGRATE=true` runs them at start in development only; production runs `bidcad-server migrate` as a separate step. They run on an empty database in tests and stay compatible with the previous version of the program (expand → migrate → contract).
 - **Conventions**: `id uuid primary key default gen_random_uuid()`, `created_at timestamptz not null default now()`, FKs with explicit `on delete`, `check` constraints, an index for every FK and every list or filter path. All tables in the schema `bidcad`. Every table that belongs to a workspace has `tenant_id`, row security **enabled and forced**, and only composite foreign keys `(tenant_id, …)`, because foreign keys ignore row security.
 - **Roles**: `bidcad_owner` (migrations), `bidcad_app` (reads content, makes and renames drawings; **no right to insert records, versions or files**), `bidcad_auth` (accounts, companies, payments; **no content**), `bidcad_rules` (no login, owns the functions), `bidcad_backup`. What each may do: ADR-0009 §4.1.
-- **Functions with `security definer`** are few and in one file. Always `set search_path = bidcad, pg_temp`, always `revoke all … from public` in the same transaction, tested in raw SQL as every kind of person. `select … for share` needs the right to update: that is one reason why it only happens inside them.
+- **Functions with `security definer`** are few and stand only in the files `*_rules.sql`. Always `set search_path = bidcad, pg_temp`, always `revoke all … from public` in the same transaction, tested in raw SQL as every kind of person. `select … for share` needs the right to update: that is one reason why it only happens inside them.
 - **In policies** wrap calls as `(select bidcad.may('look', 'holder'))`, so that they run once per query and not once per row. A policy never trusts a role set by the server; `may` reads membership, seat and payment itself.
 - **Lock order** in every transaction: action key, company, account, session, membership, seat, pen, drawing.
+- **On the disk before it counts:** never switch off `fsync` or `synchronous_commit`.
 - **Pools**: 15 content, 5 accounts, 3 for calls of AIs, 3 for jobs; `acquire_timeout` 5 s, then 503; `statement_timeout` 15 s. Never hold a transaction while waiting for an upload, a tab, a mail server or the payment provider.
 - **Pagination**: keyset (`(created_at, id) < ($1,$2) order by … limit $3`), never `OFFSET` on large tables; `limit` ≤ 200.
 
@@ -147,19 +148,21 @@ let row = sqlx::query_as!(DrawingRow, r#"select id, name, head_seq from bidcad.d
 ## 7. Files and history
 
 - Keys are `t/<tenant>/<random>`, never the hash and never a name or a person. Equal files are stored once **only inside one drawing**. The server hashes the bytes it stores itself and never answers "I have that already".
-- Everything through `object_store`; the database knows keys, never paths. Each file has a place (`here` or `outside`): from 60 % of the disk share on, old versions move outside by themselves.
+- Everything through `object_store`; the database knows keys, never paths. A file counts only when it is forced to the disk; only then may `finish_upload` answer, a mark count or a row go.
+- **Records** (ADR-0009 §3.1, §3.3): a head, which the server checks (this drawing, known format, next place in the row, same step or the next one, `before` equal to the last `after`), and a body, which it keeps as it came. A record holds a result; nobody ever runs it. Who did it comes from the session, whether an AI did it from the calls the server passed on. Records with the same step number are one step of the history.
+- **Rows never become many** (ADR-0009 §3.6): records go into a block file at a mark, or when a drawing has 4 MiB of them, or an account 64 MiB. The block is read again and compared before its rows go. Steps are removed *for good* only at a mark.
 - Files are served only through the API: sanitized RFC 6266 file name, `nosniff`, `Range`/`If-None-Match`, `Cache-Control: private`.
 - Never trust the content type or length a client declares; check the first bytes and the caps. That is all the server ever looks at.
-- **The browser packs versions** (zstd, as a difference to an older one). On upload the server checks without unpacking: size and SHA-256 of what arrived, the unpacked size in the head of the frame (at most 256 MB), the most that can come out added up from the heads of the blocks, exactly one frame, reference and rank. The values are in `crates/server-core/history.json` (ADR-0009 §3.6).
-- **Remove nothing** (rows packed into a block, steps older than the last 1,000) before what takes its place was unpacked once and compared, and copied outside the machine (`blobs.copied_at`). One such job at a time, at most 300 MB.
-- **No quota.** Never refuse a save, a new drawing or a file for lack of room; high use goes into the daily list for us.
+- **The browser packs versions** (zstd, as a difference to an older one). On upload the server checks without unpacking: size and SHA-256 of what arrived, the unpacked size in the head of the frame (as named, at most 256 MB), the window (at most 128 MB), reference and rank. Never add up the blocks: that sum is larger than the true size and refuses honest versions. Whoever unpacks stops hard at the named size. The values are in `crates/server-core/history.json` (ADR-0009 §3.6).
+- **Remove nothing** (rows packed into a block, steps older than the last 1,000) before what takes its place is on the disk, was unpacked once and compared. What is removed for good is first marked, and its bytes go 30 days later, because there is no copy (R-95). One such job at a time, at most 300 MB.
+- **No quota.** Never refuse a save, a new drawing or a file because somebody has much; high use and fast growth are told to us. Above 80 % of a share small senders go first, and in the last 10 % only the account that filled most of the rest waits.
 
 ## 8. Who is asking, and what they may do
 
 - **Identity** = cookie `__Host-session` **and** pass (`X-Place-Pass`) of the same live session, from a network that made a proof. The extractor yields `Access { account, session, tenant }`. The workspace is named in the path (`/api/v1/w/{workspace}/…`) and looked up; it is never believed. The socket opens with a proof, not with a pass (ADR-0009 §2.1).
 - **Rights** come from `permissions.json` alone. An operation is allowed when the file says so for this person, this drawing and this state of payment. Never write a role into an `if`. Extra proofs (`key`, `password`, `usual browser`) are declared there too. With each object the server returns `can: [...]`; the interface shows exactly that.
 - **Ending** a session goes through `bidcad.end_session(session, reason)` and nothing else.
-- **Nothing twice (R-88):** every changing operation takes an `Idempotency-Key` and runs inside `TenantTx::once(key, fingerprint, …)`, which stores key, effect and answer in one transaction. Outside effects (payment provider, mail) are written as a row first and carried out after the commit, with the id of that row as their key. Never add a guard of your own in a route.
+- **Nothing twice (R-88):** every changing operation takes an `Idempotency-Key` and runs inside `TenantTx::once(key, fingerprint, …)`, which stores key, effect and answer in one transaction. Outside effects (payment provider, mail) are written as a row first and carried out after the commit, with the id of that row as their key. An order at the provider is closed there (`void`) before it is replaced, and there is one renewal per workspace and period, made by us and never from a payment (ADR-0009 §7). Never add a guard of your own in a route.
 - **Isolation table** (`apps/server/tests/isolation/`): each operation, socket message and MCP tool has a row, run as nobody, another person, another company, a colleague, an administrator, an invited person without a seat, the owner without and with a seat, a former member, one who stopped paying, a closed place, and the rightful person. `every_operation_has_a_case` fails for a missing row.
 - **Two walls, tested one at a time**: the server with a role that ignores row security, and the database with raw SQL.
 - Comparing secrets: `Mac::verify_slice` or `subtle::ConstantTimeEq`, never `==`. Store only hashes of tokens, tickets, cookies and links.
@@ -201,7 +204,7 @@ In real code return `Result` rather than `expect` (the lint forbids it). Shutdow
 
 ## 12. Overload
 
-What waits and what is refused is decided in ADR-0009 §8.6; keep its order: jobs, AI calls, old versions, uploads, new logins, and **last of all records and payments**. Rules for the code: a semaphore in front of everything that costs memory or processor, acquired **before** the body is read; 503 with `Retry-After` after 5 s; no unbounded channel, map or list; password hashes in `spawn_blocking`, two at once, one of them for known browsers.
+What waits and what is refused is decided in ADR-0009 §8.6; keep its order: jobs, AI calls, old versions, uploads, new logins, and **last of all records and payments**. Rules for the code: a semaphore in front of everything that costs memory or processor, acquired **before** the body is read; 503 with `Retry-After` after 5 s; no unbounded channel, map or list; password hashes in `spawn_blocking`, two at once, one of them for known browsers of accounts with a membership, and an account stands in each line only once. The cookie of a live session is checked before a socket is accepted.
 
 ## 13. Integration tests (Docker Postgres, always torn down)
 
@@ -219,6 +222,7 @@ What waits and what is refused is decided in ADR-0009 §8.6; keep its order: job
 - Checking a right at the start of a slow request and writing at its end; writing content in any other way than through the functions of the database.
 - A role in an `if`, a permission that is not in the file, a route without a row in the isolation table, a changing operation without `once`.
 - Treating a message of the payment provider as truth instead of asking for the state; sending a request to the provider before the order is stored.
+- Answering "saved" or deleting a row while the file is only in memory; a queue or a ceiling without a share per account; code or columns that wait for a copy outside.
 - Holding a DB transaction or connection while awaiting an upload, a tab or an external HTTP call → pool starvation.
 - Collecting request bodies into memory; unbounded `Json<Vec<_>>`; missing body limits.
 - `String` errors, `anyhow` in library crates (use `thiserror`; `anyhow` only in `main`); returning `sqlx::Error` text to clients.
