@@ -273,3 +273,6 @@ Every mode is idempotent and prints exactly what it removed. Run `--check` befor
 ## Scratch files (shared scratchpad warning)
 The session scratchpad directory is shared by every agent of the session. Never write there: put scratch files in
 `$HOME/.cache/bidcad/work/<task-id>/` (created at task start, deleted at task end) so agents cannot overwrite each other's files.
+
+## `rm` with a variable hangs an agent
+The safety check of the tools holds an `rm` whose path begins with a variable (`rm -f $W/*.done`, `rm -rf "$BIDCAD_WORK"`) and asks a person. In a run without anybody the agent then waits for ever without a word. Write the full literal path (`rm -rf /home/<user>/.cache/bidcad/work/P1.3`), one file or folder of your own at a time; where this skill shows a variable in an `rm`, put the path in its place. The orchestrator looks every half hour whether each agent has written something, and at those that are silent with nothing in the queue.
