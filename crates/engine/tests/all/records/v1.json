@@ -1,0 +1,105 @@
+{
+  "whole": {
+    "format": 1,
+    "drawing": "house",
+    "seq": 5,
+    "step": 5,
+    "digest": "2a962a892500226f",
+    "body": "{\"change\":{\"model\":{\"placed\":[{\"items\":[{\"h\":257,\"c\":{},\"k\":{\"type\":\"circle\",\"center\":{\"x\":1.1,\"y\":2.2,\"z\":0.0},\"radius\":3.3}},{\"h\":258,\"c\":{},\"k\":{\"type\":\"text\",\"insert\":{\"x\":1.0,\"y\":12.0,\"z\":0.0},\"alignPt\":null,\"height\":2.0,\"value\":\"Room ä\",\"rotation\":0.0,\"widthFactor\":1.0,\"oblique\":0.0,\"style\":\"Standard\",\"halign\":\"left\",\"valign\":\"baseline\"}},{\"h\":260,\"c\":{},\"k\":{\"type\":\"insert\",\"block\":\"DOOR\",\"insert\":{\"x\":0.0,\"y\":0.0,\"z\":0.0},\"scale\":{\"x\":1.0,\"y\":1.0,\"z\":1.0},\"rotation\":0.0,\"attribs\":[],\"cols\":1,\"rows\":1,\"colSpacing\":0.0,\"rowSpacing\":0.0}}]}]},\"layouts\":[{\"def\":[{\"name\":\"Layout1\",\"page\":{\"center\":false,\"device\":\"None\",\"heightMm\":279.4,\"landscape\":true,\"lineweights\":true,\"marginsMm\":[6.35,6.35,6.35,6.35],\"paper\":\"ANSI A (8.50 x 11.00 Inches)\",\"paperMm\":false,\"plotArea\":\"layout\",\"plotStyleTable\":\"\",\"plotTransparency\":false,\"scale\":1.0,\"scaleToFit\":false,\"showPlotStyles\":false,\"upsideDown\":false,\"widthMm\":215.9},\"tabOrder\":1,\"view\":null}]},{\"def\":[{\"name\":\"Layout2\",\"page\":{\"center\":false,\"device\":\"None\",\"heightMm\":279.4,\"landscape\":true,\"lineweights\":true,\"marginsMm\":[6.35,6.35,6.35,6.35],\"paper\":\"ANSI A (8.50 x 11.00 Inches)\",\"paperMm\":false,\"plotArea\":\"layout\",\"plotStyleTable\":\"\",\"plotTransparency\":false,\"scale\":1.0,\"scaleToFit\":false,\"showPlotStyles\":false,\"upsideDown\":false,\"widthMm\":215.9},\"tabOrder\":2,\"view\":null}]}],\"blocks\":{\"DOOR\":{\"def\":[{\"annotative\":false,\"anonymous\":false,\"base\":{\"x\":0.0,\"y\":0.0,\"z\":0.0},\"description\":\"\",\"explodable\":true,\"name\":\"DOOR\",\"units\":0,\"xrefOverlay\":false,\"xrefPath\":null,\"xrefStatus\":\"notLoaded\"}],\"objects\":{\"placed\":[{\"items\":[{\"h\":259,\"c\":{},\"k\":{\"type\":\"line\",\"a\":{\"x\":0.0,\"y\":0.0,\"z\":0.0},\"b\":{\"x\":0.0,\"y\":10.0,\"z\":0.0}}}]}]}}},\"tables\":{\"header\":{\"ACADVER\":[\"AC1032\"],\"ANGBASE\":[0.0],\"ANGDIR\":[0],\"ANNOALLVISIBLE\":[1],\"ATTMODE\":[1],\"AUNITS\":[0],\"AUPREC\":[0],\"CANNOSCALE\":[\"1:1\"],\"CECOLOR\":[256],\"CELTSCALE\":[1.0],\"CELTYPE\":[\"ByLayer\"],\"CELWEIGHT\":[-1],\"CHAMFERA\":[0.0],\"CHAMFERB\":[0.0],\"CLAYER\":[\"0\"],\"CMLEADERSTYLE\":[\"Standard\"],\"CTABLESTYLE\":[\"Standard\"],\"DIMSCALE\":[1.0],\"DIMSTYLE\":[\"Standard\"],\"ELEVATION\":[0.0],\"FILLETRAD\":[0.0],\"FILLMODE\":[1],\"GRIDUNIT\":[{\"x\":0.5,\"y\":0.5,\"z\":0.0}],\"INSBASE\":[{\"x\":0.0,\"y\":0.0,\"z\":0.0}],\"INSUNITS\":[1],\"LIMMAX\":[{\"x\":12.0,\"y\":9.0,\"z\":0.0}],\"LIMMIN\":[{\"x\":0.0,\"y\":0.0,\"z\":0.0}],\"LTSCALE\":[1.0],\"LUNITS\":[2],\"LUPREC\":[4],\"LWDISPLAY\":[0],\"MEASUREMENT\":[0],\"MIRRTEXT\":[0],\"PDMODE\":[0],\"PDSIZE\":[0.0],\"PSLTSCALE\":[1],\"SNAPANG\":[0.0],\"SNAPBASE\":[{\"x\":0.0,\"y\":0.0,\"z\":0.0}],\"SNAPUNIT\":[{\"x\":0.5,\"y\":0.5,\"z\":0.0}],\"TEXTSIZE\":[0.2],\"TEXTSTYLE\":[\"Standard\"],\"THICKNESS\":[0.0]},\"layers\":{\"~\":[[{\"color\":{\"kind\":\"index\",\"value\":7},\"description\":\"\",\"frozen\":false,\"linetype\":\"Continuous\",\"lineweight\":\"default\",\"locked\":false,\"name\":\"0\",\"on\":true,\"plot\":true,\"plotStyle\":\"Normal\",\"transparency\":0,\"vpFreezeNew\":false},{\"color\":{\"kind\":\"index\",\"value\":7},\"description\":\"\",\"frozen\":false,\"linetype\":\"Continuous\",\"lineweight\":\"default\",\"locked\":false,\"name\":\"Defpoints\",\"on\":true,\"plot\":false,\"plotStyle\":\"Normal\",\"transparency\":0,\"vpFreezeNew\":false},{\"color\":{\"kind\":\"true\",\"value\":[170,51,17]},\"description\":\"\",\"frozen\":false,\"linetype\":\"Continuous\",\"lineweight\":\"default\",\"locked\":false,\"name\":\"WALLS\",\"on\":true,\"plot\":true,\"plotStyle\":\"Normal\",\"transparency\":0,\"vpFreezeNew\":false}]]},\"linetypes\":{\"~\":[[{\"description\":\"\",\"name\":\"ByBlock\",\"pattern\":[]},{\"description\":\"\",\"name\":\"ByLayer\",\"pattern\":[]},{\"description\":\"Solid line\",\"name\":\"Continuous\",\"pattern\":[]}]]},\"textStyles\":{\"~\":[[{\"annotative\":false,\"backwards\":false,\"bigFont\":\"\",\"font\":\"BidCad Stroke\",\"height\":0.0,\"name\":\"Standard\",\"oblique\":0.0,\"upsideDown\":false,\"vertical\":false,\"widthFactor\":1.0}]]},\"dimStyles\":{\"~\":[[{\"alt\":false,\"altDecimals\":2,\"altFactor\":25.4,\"altPost\":\"\",\"altRound\":0.0,\"altUnit\":2,\"altZeroSuppression\":0,\"angularDecimals\":0,\"angularUnit\":0,\"angularZeroSuppression\":0,\"annotative\":false,\"arcSymbol\":0,\"arrowBlock\":\"\",\"arrowBlock1\":\"\",\"arrowBlock2\":\"\",\"arrowSize\":0.18,\"baselineSpacing\":0.38,\"centerMark\":0.09,\"decimalSeparator\":\".\",\"decimals\":2,\"dimLineColor\":{\"kind\":\"byBlock\"},\"dimLineExtend\":0.0,\"dimLinetype\":\"\",\"dimLineweight\":-2,\"extExtend\":0.18,\"extLineColor\":{\"kind\":\"byBlock\"},\"extLinetype1\":\"\",\"extLinetype2\":\"\",\"extLineweight\":-2,\"extOffset\":0.0625,\"fit\":3,\"fixedExt\":false,\"fixedExtLength\":1.0,\"forceLineInside\":false,\"fractionFormat\":0,\"jogAngle\":45.0,\"leaderArrowBlock\":\"\",\"limits\":false,\"linearFactor\":1.0,\"linearUnit\":2,\"name\":\"Standard\",\"post\":\"\",\"round\":0.0,\"scale\":1.0,\"suppressDim1\":false,\"suppressDim2\":false,\"suppressExt1\":false,\"suppressExt2\":false,\"suppressOutsideArrows\":false,\"textAbove\":0,\"textColor\":{\"kind\":\"byBlock\"},\"textGap\":0.09,\"textHeight\":0.18,\"textInside\":false,\"textInsideHorizontal\":true,\"textJust\":0,\"textMove\":0,\"textOutsideHorizontal\":true,\"textStyle\":\"Standard\",\"textVerticalPos\":0.0,\"tickSize\":0.0,\"tolDecimals\":4,\"tolJust\":1,\"tolMinus\":0.0,\"tolPlus\":0.0,\"tolScale\":1.0,\"tolZeroSuppression\":0,\"tolerance\":false,\"zeroSuppression\":0}]]},\"mleaderStyles\":{\"~\":[[{\"annotative\":false,\"arrowSize\":0.18,\"dogleg\":0.36,\"landingGap\":0.09,\"name\":\"Standard\",\"textHeight\":0.18,\"textStyle\":\"Standard\"}]]},\"tableStyles\":{\"~\":[[{\"header\":true,\"margin\":0.06,\"name\":\"Standard\",\"textHeight\":0.18,\"title\":true}]]},\"mlineStyles\":{\"~\":[[{\"description\":\"\",\"elements\":[{\"color\":{\"kind\":\"byLayer\"},\"linetype\":\"ByLayer\",\"offset\":0.5},{\"color\":{\"kind\":\"byLayer\"},\"linetype\":\"ByLayer\",\"offset\":-0.5}],\"endCaps\":{\"angle\":1.5707963267948966,\"innerArcs\":false,\"line\":false,\"outerArc\":false},\"fill\":null,\"joints\":false,\"name\":\"STANDARD\",\"startCaps\":{\"angle\":1.5707963267948966,\"innerArcs\":false,\"line\":false,\"outerArc\":false}}]]},\"scales\":{\"~\":[[{\"drawingUnits\":1.0,\"name\":\"1:1\",\"paperUnits\":1.0},{\"drawingUnits\":2.0,\"name\":\"1:2\",\"paperUnits\":1.0},{\"drawingUnits\":4.0,\"name\":\"1:4\",\"paperUnits\":1.0},{\"drawingUnits\":5.0,\"name\":\"1:5\",\"paperUnits\":1.0},{\"drawingUnits\":8.0,\"name\":\"1:8\",\"paperUnits\":1.0},{\"drawingUnits\":10.0,\"name\":\"1:10\",\"paperUnits\":1.0},{\"drawingUnits\":16.0,\"name\":\"1:16\",\"paperUnits\":1.0},{\"drawingUnits\":20.0,\"name\":\"1:20\",\"paperUnits\":1.0},{\"drawingUnits\":30.0,\"name\":\"1:30\",\"paperUnits\":1.0},{\"drawingUnits\":40.0,\"name\":\"1:40\",\"paperUnits\":1.0},{\"drawingUnits\":50.0,\"name\":\"1:50\",\"paperUnits\":1.0},{\"drawingUnits\":100.0,\"name\":\"1:100\",\"paperUnits\":1.0},{\"drawingUnits\":1.0,\"name\":\"2:1\",\"paperUnits\":2.0},{\"drawingUnits\":1.0,\"name\":\"4:1\",\"paperUnits\":4.0},{\"drawingUnits\":1.0,\"name\":\"8:1\",\"paperUnits\":8.0},{\"drawingUnits\":1.0,\"name\":\"10:1\",\"paperUnits\":10.0},{\"drawingUnits\":1.0,\"name\":\"100:1\",\"paperUnits\":100.0},{\"drawingUnits\":12.0,\"name\":\"1/128\\\" = 1'-0\\\"\",\"paperUnits\":0.0078125},{\"drawingUnits\":12.0,\"name\":\"1/64\\\" = 1'-0\\\"\",\"paperUnits\":0.015625},{\"drawingUnits\":12.0,\"name\":\"1/32\\\" = 1'-0\\\"\",\"paperUnits\":0.03125},{\"drawingUnits\":12.0,\"name\":\"1/16\\\" = 1'-0\\\"\",\"paperUnits\":0.0625},{\"drawingUnits\":12.0,\"name\":\"3/32\\\" = 1'-0\\\"\",\"paperUnits\":0.09375},{\"drawingUnits\":12.0,\"name\":\"1/8\\\" = 1'-0\\\"\",\"paperUnits\":0.125},{\"drawingUnits\":12.0,\"name\":\"3/16\\\" = 1'-0\\\"\",\"paperUnits\":0.1875},{\"drawingUnits\":12.0,\"name\":\"1/4\\\" = 1'-0\\\"\",\"paperUnits\":0.25},{\"drawingUnits\":12.0,\"name\":\"3/8\\\" = 1'-0\\\"\",\"paperUnits\":0.375},{\"drawingUnits\":12.0,\"name\":\"1/2\\\" = 1'-0\\\"\",\"paperUnits\":0.5},{\"drawingUnits\":12.0,\"name\":\"3/4\\\" = 1'-0\\\"\",\"paperUnits\":0.75},{\"drawingUnits\":12.0,\"name\":\"1\\\" = 1'-0\\\"\",\"paperUnits\":1.0},{\"drawingUnits\":12.0,\"name\":\"1-1/2\\\" = 1'-0\\\"\",\"paperUnits\":1.5},{\"drawingUnits\":12.0,\"name\":\"3\\\" = 1'-0\\\"\",\"paperUnits\":3.0},{\"drawingUnits\":12.0,\"name\":\"6\\\" = 1'-0\\\"\",\"paperUnits\":6.0},{\"drawingUnits\":12.0,\"name\":\"1'-0\\\" = 1'-0\\\"\",\"paperUnits\":12.0}]]},\"handseed\":[261]}}}"
+  },
+  "records": [
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 6,
+        "step": 6,
+        "kind": "step",
+        "command": "move",
+        "label": "Move",
+        "before": "2a962a892500226f",
+        "after": "bbbfd90c3fab538a",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"by\":[[1.0,0.0,0.0,1.0,0.1,0.2]],\"model\":{\"alike\":[{\"h\":[257,1],\"p\":{\"k\":{\"center\":\"@0\"}}},{\"h\":[258,1,1,1],\"p\":{\"k\":{\"insert\":\"@0\"}}}]}}}"
+    },
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 7,
+        "step": 7,
+        "kind": "step",
+        "command": "copy",
+        "label": "Copy",
+        "before": "bbbfd90c3fab538a",
+        "after": "a9e759ec6cfa5826",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"by\":[[1.0,0.0,0.0,1.0,7.7,0.0]],\"model\":{\"placed\":[{\"after\":260,\"items\":[{\"h\":261,\"of\":[257,1],\"p\":{\"k\":{\"center\":\"@0\"}}},{\"h\":262,\"of\":[258,1,1,1],\"p\":{\"k\":{\"insert\":\"@0\"}}}]}]},\"tables\":{\"handseed\":[264]}}}"
+    },
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 8,
+        "step": 8,
+        "kind": "step",
+        "command": "rotate",
+        "label": "Rotate",
+        "before": "a9e759ec6cfa5826",
+        "after": "673b09efd19f5897",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"by\":[[0.838670567945424,0.5446390350150271,-0.5446390350150271,0.838670567945424,0.705968467069603,-0.383309602960451]],\"model\":{\"alike\":[{\"h\":[257,1],\"p\":{\"k\":{\"center\":\"@0\"}}},{\"h\":[258,1,1,1],\"p\":{\"k\":{\"insert\":\"@0\",\"rotation\":[0.5759586531581288]}}}]}}}"
+    },
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 9,
+        "step": 9,
+        "kind": "step",
+        "command": "wall",
+        "label": "Wall",
+        "before": "673b09efd19f5897",
+        "after": "6da932463e243ada",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"model\":{\"placed\":[{\"after\":263,\"items\":[{\"h\":264,\"c\":{},\"k\":{\"type\":\"model3d\",\"name\":\"Wall\",\"category\":\"wall\",\"shape\":{\"type\":\"wall\",\"path\":[{\"p\":{\"x\":0.0,\"y\":0.0},\"bulge\":0.0,\"start_width\":0.0,\"end_width\":0.0},{\"p\":{\"x\":200.0,\"y\":0.0},\"bulge\":0.0,\"start_width\":0.0,\"end_width\":0.0}],\"closed\":false,\"thickness\":8.0,\"height\":100.0,\"side\":\"center\",\"openings\":[]},\"placement\":{\"m\":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,200.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]},\"material\":\"\"}}]}]},\"tables\":{\"handseed\":[265]}}}"
+    },
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 10,
+        "step": 10,
+        "kind": "step",
+        "command": "erase",
+        "label": "Erase",
+        "before": "6da932463e243ada",
+        "after": "5cf63391755859cc",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"model\":{\"gone\":[257,1]}}}"
+    },
+    {
+      "head": {
+        "format": 1,
+        "drawing": "house",
+        "seq": 11,
+        "step": 11,
+        "kind": {
+          "undo": 2
+        },
+        "command": "undo",
+        "label": "Wall",
+        "before": "5cf63391755859cc",
+        "after": "673b09efd19f5897",
+        "snapshot": false
+      },
+      "body": "{\"change\":{\"model\":{\"gone\":[264,1],\"placed\":[{\"items\":[{\"h\":257,\"c\":{},\"k\":{\"type\":\"circle\",\"center\":{\"x\":0.4052394645680467,\"y\":2.2830666021265995,\"z\":0.0},\"radius\":3.3}}]}]},\"tables\":{\"handseed\":[264]}}}"
+    }
+  ],
+  "end": "673b09efd19f5897"
+}

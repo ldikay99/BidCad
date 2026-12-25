@@ -439,6 +439,7 @@ impl Session {
             st.revision += 1;
         }
         self.lisp_last = Some(result);
+        self.record_step("lisp");
     }
 
     /// A LISP error: run `*error*` when the routine defined one, else print it.
