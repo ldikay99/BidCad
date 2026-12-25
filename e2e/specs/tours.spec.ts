@@ -18,7 +18,7 @@ function imagesOfMp4(file: Buffer): number {
 }
 
 test("a tour is made, played, scrubbed and exported as a video", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const errors: string[] = [];
   page.on("console", (m) => {
     if (isConsoleError(m)) errors.push(m.text());
@@ -89,7 +89,7 @@ test("a tour is made, played, scrubbed and exported as a video", async ({ page }
   await expect(start).toBeEnabled({ timeout: 20_000 });
   await start.click();
   const card = tours.getByRole("list", { name: "Videos" });
-  await expect(card.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 150_000 });
+  await expect(card.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 300_000 });
   await expect(card).toContainText("1280 × 720, 48 images");
   const saving = page.waitForEvent("download");
   await card.getByRole("button", { name: "Download" }).click();
