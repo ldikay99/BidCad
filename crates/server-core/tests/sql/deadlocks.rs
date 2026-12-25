@@ -29,7 +29,8 @@ async fn as_before(w: &World) -> Found {
         "update bidcad.sessions set ended_at = null, end_reason = null where id = test.id('session mia');
          update bidcad.drawing_leases set state = 'open', closes_at = null;
          update bidcad.uploads set state = 'open', finish_by = now() + interval '1 hour';
-         update bidcad.drawings set holder_id = test.id('mia') where id = test.id('plan mia');
+         update bidcad.drawings set holder_id = test.id('mia'), deleted_at = null where id = test.id('plan mia');
+         update bidcad.memberships set ended_at = null where account_id = test.id('mia');
          update bidcad.drawing_leases set state = 'open', closes_at = null;
          update bidcad.seats set account_id = test.id('mia') where id = test.id('seat studio mia')",
     )
@@ -75,12 +76,12 @@ pub async fn an_upload_locks_the_pen_first(w: &World) -> Found {
     Ok(())
 }
 
-/// A seat is taken back while its person asks for a pen: the session ends first, then the seat goes.
+/// A seat is taken back while its person asks for a pen: the session is locked before the seat, by lock_people().
 pub async fn a_session_ends_before_its_seat_goes(w: &World) -> Found {
-    let seat = format!("{}; update bidcad.seats set account_id = null where id = test.id('seat studio mia') returning 'gone'", lock(&["mia"]));
-    let seat = seat.as_str();
+    let seat = "update bidcad.seats set account_id = null where id = test.id('seat studio mia') returning 'gone'";
+    let (locks, end_and_seat, pretends) = (lock(&["mia"]), format!("{END}; {seat}"), format!("{PRETEND}; {seat}"));
     let pen = "select stand_in.take_pen(test.id('plan mia'), 'pen')::text";
-    for (begins, goes_on, want) in [(END, seat, None), (seat, END, Some(DEADLOCK))] {
+    for (begins, goes_on, want) in [(&locks, end_and_seat.as_str(), None), (&pretends, END, Some(DEADLOCK))] {
         let got = meet(w, w.auth(asks("olga", "studio")).await, begins, (w.app(asks("mia", "studio")).await, pen), goes_on).await?;
         same(format!("{begins}, then {goes_on}"), got, want.map(str::to_owned))?;
         as_before(w).await?;
@@ -132,10 +133,44 @@ pub async fn everybody_concerned_is_locked_at_once(w: &World) -> Found {
     Ok(())
 }
 
+/// Mia is sent away, or loses her seat, while she puts her open drawing in the bin, or while the owner passes it on. Both
+/// want her session, her membership and her pen.
+pub async fn a_goodbye_meets_the_work_of_that_person(w: &World) -> Found {
+    let bin = "select bidcad.bin_drawing(test.id('plan mia'), true)::text";
+    let pass = "select stand_in.pass_on(test.id('plan mia'), test.id('carl'), true)";
+    let ends = "update bidcad.memberships set ended_at = now() where account_id = test.id('mia') and tenant_id = test.id('studio') returning 'done'";
+    let takes = "update bidcad.seats set account_id = null where id = test.id('seat studio mia') returning 'done'";
+    let locks = lock(&["mia"]);
+    for change in [ends, takes] {
+        // The seat itself, or the end of the session before it: either way the other one waits at the first lock.
+        for (begins, goes_on) in [(locks.clone(), format!("{END}; {change}")), (format!("{locks}; {END}"), change.to_owned())] {
+            for (who, does) in [("mia", bin), ("olga", pass)] {
+                let other = if who == "mia" { w.app(asks(who, "studio")).await } else { w.auth(asks(who, "studio")).await };
+                let got = meet(w, w.auth(asks("adam", "studio")).await, &begins, (other, does), &goes_on).await?;
+                same(format!("{begins}, meanwhile {does}, then {goes_on}"), got, None)?;
+                as_before(w).await?;
+            }
+        }
+        // The change before the end, by somebody who only pretends to have locked her.
+        let begins = format!("{PRETEND}; {change}");
+        let got = meet(w, w.auth(asks("adam", "studio")).await, &begins, (w.app(asks("mia", "studio")).await, bin), END).await?;
+        same(format!("{change}, then the end"), got, Some(DEADLOCK.to_owned()))?;
+        as_before(w).await?;
+    }
+    // Nobody of them logs in meanwhile: that would be a session nobody locked.
+    let mut goodbye = w.auth(asks("adam", "studio")).await;
+    touch(&mut goodbye, &locks).await.map_err(say)?;
+    let login = At::once(w.auth(asks("mia", "")).await, "select mail from bidcad.accounts where id = test.id('mia') for no key update".into()).await;
+    login.waits(w).await.map_err(|e| format!("a login: {e}"))?;
+    drop(goodbye);
+    login.end().await.map(drop).map_err(say)
+}
+
 macro_rules! tests {
     ($($name:ident)+) => { mod tests { use super::*; $(#[tokio::test] async fn $name() { holds(check!(super::$name)).await; })+ } };
 }
 tests! {
     a_take_over_never_stands_against_a_save an_upload_locks_the_pen_first a_session_ends_before_its_seat_goes
     passing_on_closes_the_pen_first everybody_concerned_is_locked_at_once
+    a_goodbye_meets_the_work_of_that_person
 }

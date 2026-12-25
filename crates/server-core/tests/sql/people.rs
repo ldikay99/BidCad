@@ -33,7 +33,7 @@ pub async fn only_the_right_people_change_people(w: &World) -> Found {
     };
     w.admin(
         "insert into bidcad.seats (id, tenant_id) values (test.id('free seat'), test.id('studio'));
-         update bidcad.payment_orders set state = 'applied', provider_payment = 'p' where id = test.id('order studio')",
+         update bidcad.payment_orders set state = 'applied', provider_payment = 'p', seats = 9 where id = test.id('order studio')",
     )
     .await?;
     let seat = "insert into bidcad.seats (tenant_id, order_id, account_id) values (test.id('studio'), test.id('order studio'), ";
@@ -208,6 +208,16 @@ pub async fn a_forgotten_lock_is_refused(w: &World) -> Found {
         let sql = format!("{}; {second}", lock(&["nina", "mia"]));
         same(&sql, refused(touch(&mut *w.auth(asks("olga", "studio")).await, &sql).await), want)?;
     }
+    // A session ends after that, and only the one of somebody who was locked. Alone it needs nothing.
+    let end = "select bidcad.end_session(test.id('session mia'), 'by_us')";
+    for (sql, want) in [
+        (format!("{end}; {}", lock(&["mia"])), forgotten()),
+        (format!("{}; {end}", lock(&["carl"])), forgotten()),
+        (format!("{}; {end}", lock(&["mia"])), None),
+        (end.to_owned(), None),
+    ] {
+        same(&sql, refused(touch(&mut *w.auth(asks("olga", "studio")).await, &sql).await), want)?;
+    }
     // A drawing is passed on by functions of the database: only to somebody who was locked, and who is there.
     for (locked, receiver, want) in [("carl", "carl", None), ("mia", "carl", forgotten()), ("fred", "fred", Some(NO_RIGHT.to_owned()))] {
         let mut db = w.db.admin.begin().await.map_err(say)?;
@@ -263,7 +273,11 @@ pub async fn a_goodbye_ends_every_invitation(w: &World) -> Found {
     let dated = format!("{} values (test.id('studio'), test.id('paul'), 'member', now())", NEW.replace("role)", "role, created_at)"));
     same("a membership with a time", does("paul", &dated).await?, refusal())?;
     same("a new one", does("olga", &invites("olga", "fourth")).await?, None)?;
-    same("brings him back", does("paul", &joins).await?, None)
+    same("brings him back", does("paul", &joins).await?, None)?;
+    // What somebody wrote goes with them.
+    same("written by adam", does("adam", &invites("adam", "by adam").replace("paul@Example.test", "x@example.test")).await?, None)?;
+    same("adam leaves", does("adam", &goodbye.replace("'paul'", "'adam'")).await?, None)?;
+    same("his invitation", w.truth::<bool>("select void_at is not null from bidcad.invites where hash = test.hash('by adam')").await, true)
 }
 
 /// Joining needs an invitation that counts, to this very address, for this very role, and uses it up.

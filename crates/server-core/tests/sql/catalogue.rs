@@ -131,7 +131,7 @@ pub async fn functions_are_closed_by_default(w: &World) -> Found {
     .await?;
     none(w, "a function more than ADR-0009 names may be called by the server", &format!(
         "select r.role || ' ' || f.proname from pg_proc f cross join {ROLES} where f.pronamespace = 'bidcad'::regnamespace and f.prosecdef and has_function_privilege(r.role, f.oid, 'EXECUTE') \
-         and (r.role, f.proname::text) not in (('bidcad_app', 'may'), ('bidcad_app', 'my_role'), ('bidcad_app', 'bin_drawing'), ('bidcad_auth', 'end_session'), ('bidcad_auth', 'here'), ('bidcad_auth', 'owned'), ('bidcad_auth', 'lock_people'), ('bidcad_auth', 'migrations_that_ran'))")).await?;
+         and (r.role, f.proname::text) not in (('bidcad_app', 'may'), ('bidcad_app', 'my_role'), ('bidcad_app', 'bin_drawing'), ('bidcad_auth', 'end_session'), ('bidcad_auth', 'here'), ('bidcad_auth', 'owned'), ('bidcad_auth', 'lock_people'), ('bidcad_auth', 'lock_order'), ('bidcad_auth', 'migrations_that_ran'))")).await?;
     // Also the one that somebody writes tomorrow and forgets about.
     w.admin("set role bidcad_owner; create function bidcad.tomorrow() returns int language sql as 'select 1'; reset role").await?;
     none(w, "a new function is open to everybody", "select 'tomorrow' where has_function_privilege('bidcad_app', 'bidcad.tomorrow()', 'EXECUTE')")
@@ -152,7 +152,7 @@ pub async fn the_roles_of_the_server_are_small(w: &World) -> Found {
            'bidcad.oauth_requests'::regclass, 'bidcad.tenants'::regclass, 'bidcad.accounts'::regclass, 'bidcad.payment_orders'::regclass) \
          and (a.attrelid::regclass::text, a.attname::text) not in (('bidcad.sessions', 'id'), ('bidcad.sessions', 'account_id'), ('bidcad.sessions', 'ended_at'), ('bidcad.sessions', 'end_reason'), \
            ('bidcad.ai_connections', 'active_session'), ('bidcad.oauth_requests', 'session_id'), ('bidcad.oauth_requests', 'used_at'), ('bidcad.oauth_requests', 'expires_at'), \
-           ('bidcad.payment_orders', 'id'), ('bidcad.payment_orders', 'tenant_id'), ('bidcad.payment_orders', 'state'), ('bidcad.payment_orders', 'seats'), ('bidcad.payment_orders', 'created_at'), \
+           ('bidcad.payment_orders', 'id'), ('bidcad.payment_orders', 'tenant_id'), ('bidcad.payment_orders', 'state'), ('bidcad.payment_orders', 'seats'), ('bidcad.payment_orders', 'created_at'), ('bidcad.payment_orders', 'purpose'), ('bidcad.payment_orders', 'period_start'), ('bidcad.payment_orders', 'period_end'), ('bidcad.accounts', 'created_at'), \
            ('bidcad.tenants', 'id'), ('bidcad.tenants', 'storage_used'), ('bidcad.accounts', 'id'), ('bidcad.accounts', 'mail'), ('bidcad.accounts', 'mail_confirmed_at')) \
          and (has_column_privilege('bidcad_rules', a.attrelid, a.attnum, 'SELECT') or has_column_privilege('bidcad_rules', a.attrelid, a.attnum, 'UPDATE'))").await?;
     none(w, "somebody can log in as bidcad_rules", "select rolname::text from pg_roles where rolname = 'bidcad_rules' and (rolcanlogin or rolsuper)")

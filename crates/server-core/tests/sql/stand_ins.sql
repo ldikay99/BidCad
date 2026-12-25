@@ -78,7 +78,7 @@ create function stand_in.pass_on(d uuid, somebody uuid, pen_first boolean) retur
   language plpgsql security definer set search_path = bidcad, pg_temp
 as $$
 begin
-  perform lock_people(array[somebody]);
+  perform lock_people(array[somebody, (select holder_id from drawings where tenant_id = tenant() and id = d)]);
   if pen_first then perform close_pens(tenant(), null, d, interval '5 seconds'); end if;
   update drawings set holder_id = somebody where tenant_id = tenant() and id = d;
   return 'done';

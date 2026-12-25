@@ -55,6 +55,10 @@ pub fn lock(people: &[&str]) -> String {
     let people = people.iter().map(|p| format!("test.id('{p}')")).collect::<Vec<_>>().join(", ");
     format!("select bidcad.lock_people(array[{people}]::uuid[])::text")
 }
+/// The call that comes before that when seats are put in.
+pub fn lock_order(order: &str) -> String {
+    format!("select bidcad.lock_order(test.id('{order}'))")
+}
 /// Says that everybody is locked, and lies: what a program could do that sets the note by itself.
 pub const PRETEND: &str = "select set_config('bidcad.locked', string_agg(bidcad.tenant() || '/' || id, ' '), true) from test.names";
 
@@ -94,10 +98,12 @@ impl World {
     pub async fn forgot(&self, tenant: &str) -> Transaction<'static, Postgres> {
         begin(&self.db.auth, Asks { tenant, account: "", session: "" }, false).await
     }
-    /// The same as `auth`, with everybody locked. Who belongs to another workspace cannot do that, so they pretend.
+    /// The same as `auth`, with every order and everybody locked. Who belongs to another workspace cannot do that, so they pretend.
     pub async fn people(&self, who: Asks<'_>) -> Transaction<'static, Postgres> {
         let mut tx = self.auth(who).await;
-        touch(&mut tx, "savepoint before_lock").await.expect("savepoint");
+        touch(&mut tx, "select bidcad.lock_order(id) from bidcad.payment_orders where tenant_id = bidcad.owned(); savepoint before_lock")
+            .await
+            .expect("orders");
         if touch(&mut tx, "select bidcad.lock_people(array(select id from test.names))").await.is_err() {
             touch(&mut tx, &format!("rollback to before_lock; {PRETEND}")).await.expect("pretend");
         }

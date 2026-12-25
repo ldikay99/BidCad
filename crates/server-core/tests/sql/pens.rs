@@ -218,15 +218,20 @@ pub async fn the_bin_closes_the_pen(w: &World) -> Found {
 
 /// Mia puts a drawing away while she loses the right to: the bin waits for that, and then says no.
 pub async fn the_bin_asks_when_the_right_is_settled(w: &World) -> Found {
-    for (takes_away, gives_back) in [
-        ("update bidcad.memberships set ended_at = now()", "update bidcad.memberships set ended_at = null"),
-        ("update bidcad.seats set account_id = null", "update bidcad.seats set account_id = test.id('mia')"),
+    let member = "where account_id = test.id('mia') and tenant_id = test.id('studio')";
+    let seat = "where id = test.id('seat studio mia')";
+    let session = "where id = test.id('session mia')";
+    let payment = "where tenant_id = test.id('studio')";
+    for (takes_away, gives_back, which) in [
+        ("update bidcad.memberships set ended_at = now()", "update bidcad.memberships set ended_at = null", member),
+        ("update bidcad.seats set account_id = null", "update bidcad.seats set account_id = test.id('mia')", seat),
+        (
+            "update bidcad.sessions set ended_at = now(), end_reason = 'not_me'",
+            "update bidcad.sessions set ended_at = null, end_reason = null",
+            session,
+        ),
+        ("update bidcad.subscriptions set status = 'read_only'", "update bidcad.subscriptions set status = 'active'", payment),
     ] {
-        let which = if takes_away.contains("seats") {
-            "where id = test.id('seat studio mia')"
-        } else {
-            "where account_id = test.id('mia') and tenant_id = test.id('studio')"
-        };
         // By the administrator, who locks this one row and nothing before it.
         let mut goodbye = w.db.admin.begin().await.map_err(say)?;
         // The pen is not what it waits for.

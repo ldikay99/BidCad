@@ -769,7 +769,10 @@ fn defences() -> Vec<(&'static str, Without, Check, &'static [&'static str])> {
         ),
         (
             "a seat that was paid",
-            InFunction("guard_seat()", " and state in ('paid', 'applied')", ""),
+            All(&[
+                InFunction("guard_seat()", " and state in ('paid', 'applied')", ""),
+                InFunction("guard_seat()", "bought <= (select count(*) from seats where tenant_id = new.tenant_id) then", "false then"),
+            ]),
             check!(people::only_the_right_people_change_people),
             &["olga: insert into bidcad.seats (tenant_id, order_id, account_id)", "got None"],
         ),
@@ -877,7 +880,14 @@ fn defences() -> Vec<(&'static str, Without, Check, &'static [&'static str])> {
         ),
         (
             "the lock itself",
-            InFunction("lock_people(uuid[])", "order by id for no key update", "order by id"),
+            All(&[
+                InFunction("lock_people(uuid[])", "order by id for no key update", "order by id"),
+                InFunction(
+                    "lock_people(uuid[])",
+                    "perform 1 from sessions where account_id = any (everybody) and ended_at is null order by account_id for no key update;",
+                    "",
+                ),
+            ]),
             check!(deadlocks::everybody_concerned_is_locked_at_once),
             &["it did not wait for the other transaction"],
         ),
@@ -943,7 +953,7 @@ fn defences() -> Vec<(&'static str, Without, Check, &'static [&'static str])> {
             "the number of the payment",
             InFunction("keep_order()", "old.provider_payment is not null and new.provider_payment is distinct from old.provider_payment", "false"),
             check!(money::a_paid_order_is_not_rewritten),
-            &["paid: provider_payment = 'q'", "got None"],
+            &["open: provider_payment = 'q'", "got None"],
         ),
         (
             "a dispute about nothing",
@@ -971,7 +981,11 @@ fn defences() -> Vec<(&'static str, Without, Check, &'static [&'static str])> {
         ),
         (
             "two payments at once",
-            InFunction("guard_seat()", "state in ('paid', 'applied') for no key update", "state in ('paid', 'applied')"),
+            All(&[
+                InFunction("lock_order(uuid)", "id = of_order for no key update", "id = of_order"),
+                InFunction("lock_order(uuid)", "perform 1 from subscriptions where tenant_id = workspace for no key update;", ""),
+                InFunction("guard_seat()", "state in ('paid', 'applied') for no key update", "state in ('paid', 'applied')"),
+            ]),
             check!(money::an_order_gives_the_seats_it_paid_for),
             &["it did not wait for the other transaction"],
         ),
@@ -984,6 +998,125 @@ fn defences() -> Vec<(&'static str, Without, Check, &'static [&'static str])> {
             ),
             check!(money::an_order_gives_the_seats_it_paid_for),
             &["update bidcad.seats set order_id = null", "got None"],
+        ),
+        (
+            "the session of everybody concerned",
+            InFunction(
+                "lock_people(uuid[])",
+                "perform 1 from sessions where account_id = any (everybody) and ended_at is null order by account_id for no key update;",
+                "",
+            ),
+            check!(deadlocks::a_goodbye_meets_the_work_of_that_person),
+            &["meanwhile select bidcad.bin_drawing", "got Some(\"40P01\"), want None"],
+        ),
+        (
+            "no login meanwhile",
+            InFunction("lock_people(uuid[])", "perform 1 from accounts where id = any (everybody) order by id for share;", ""),
+            check!(deadlocks::a_goodbye_meets_the_work_of_that_person),
+            &["a login: it did not wait for the other transaction"],
+        ),
+        (
+            "the lock before the end",
+            InFunction("lock_people(uuid[])", "already = '' and coalesce(current_setting('bidcad.ended', true), '') = 'on'", "false"),
+            check!(people::a_forgotten_lock_is_refused),
+            &["select bidcad.end_session(test.id('session mia'), 'by_us'); select bidcad.lock_people", "got None"],
+        ),
+        (
+            "the end of somebody who was locked",
+            InFunction("end_session(uuid, text)", "locked <> '' and", "false and"),
+            check!(people::a_forgotten_lock_is_refused),
+            &["lock_people(array[test.id('carl')]::uuid[])::text; select bidcad.end_session", "got None"],
+        ),
+        (
+            "the bin and the session",
+            InFunction(
+                "bin_drawing(uuid, boolean)",
+                "perform 1 from sessions where id = session() and account_id = account() and ended_at is null for share;",
+                "",
+            ),
+            check!(pens::the_bin_asks_when_the_right_is_settled),
+            &["update bidcad.sessions", "it did not wait for the other transaction"],
+        ),
+        (
+            "the bin and the payment",
+            InFunction("bin_drawing(uuid, boolean)", "perform 1 from subscriptions where tenant_id = tenant() for share;", ""),
+            check!(pens::the_bin_asks_when_the_right_is_settled),
+            &["update bidcad.subscriptions", "it did not wait for the other transaction"],
+        ),
+        (
+            "the order before a seat",
+            InFunction("guard_seat()", "new.order_id is not null and position(", "false and position("),
+            check!(money::an_order_gives_the_seats_it_paid_for),
+            &["lock_people(array[]::uuid[])::text; insert into bidcad.seats", "got None"],
+        ),
+        (
+            "the order before the people",
+            InFunction("lock_order(uuid)", "position(of_order::text in already) = 0 and", "false and"),
+            check!(money::an_order_gives_the_seats_it_paid_for),
+            &["lock_people(array[]::uuid[])::text; select bidcad.lock_order(test.id('order rival')); insert", "got None"],
+        ),
+        (
+            "all seats of a workspace",
+            InFunction("guard_seat()", "bought <= (select count(*) from seats where tenant_id = new.tenant_id) then", "false then"),
+            check!(money::an_order_gives_the_seats_it_paid_for),
+            &["the seats before: state = 'disputed'", "got None"],
+        ),
+        (
+            "seats of a period that is over",
+            InFunction("guard_seat()", "and period_end > now()", ""),
+            check!(money::an_order_gives_the_seats_it_paid_for),
+            &["the seats before: period_start = now() - interval '2 days'", "got None"],
+        ),
+        (
+            "seats of a period to come",
+            InFunction("guard_seat()", "and period_start <= now()", ""),
+            check!(money::an_order_gives_the_seats_it_paid_for),
+            &["the seats before: period_start = now() + interval '1 day'", "got None"],
+        ),
+        (
+            "a period without an order",
+            Sql("drop trigger keep_period on bidcad.subscriptions"),
+            check!(money::active_is_paid_for),
+            &["pending: active alone", "got None"],
+        ),
+        (
+            "a period that is over",
+            InFunction("keep_period()", "and period_end > now()", ""),
+            check!(money::active_is_paid_for),
+            &["a period that is over", "got None"],
+        ),
+        (
+            "a period of an order for seats",
+            InFunction("keep_period()", "and purpose in ('first', 'renewal')", ""),
+            check!(money::active_is_paid_for),
+            &["active, seats only", "got None"],
+        ),
+        (
+            "exactly this period",
+            InFunction("keep_period()", "and period_start = new.period_start and period_end = new.period_end", ""),
+            check!(money::active_is_paid_for),
+            &["pending: active, a day more", "got None"],
+        ),
+        (
+            "a workspace begins without a payment",
+            InFunction("keep_period()", "new.status <> 'pending' or", ""),
+            check!(money::active_is_paid_for),
+            &["insert into bidcad.subscriptions (tenant_id, status)", "got None"],
+        ),
+        (
+            "given back in full",
+            Sql("alter table bidcad.payment_orders drop constraint all_of_it_went_back"),
+            check!(money::a_paid_order_is_not_rewritten),
+            &["a part, and given back", "got None"],
+        ),
+        (
+            "what somebody wrote",
+            All(&[
+                InFunction("guard_membership()", "(invited_by = old.account_id or lower(mail)", "(lower(mail)"),
+                InFunction("guard_membership()", "(invited_by = old.account_id or lower(mail)", "(lower(mail)"),
+            ]),
+            check!(people::a_goodbye_ends_every_invitation),
+            &["his invitation", "got false"],
         ),
     ]
 }
