@@ -51,6 +51,8 @@ BidCad reads walls, doors, windows, rooms, stairs and furniture in a floor plan 
 
 <img src="docs/media/living.webp" width="100%" alt="Living room rendered in BidCad">
 
+<img src="docs/media/terrace.webp" width="100%" alt="Terrace and pool rendered in BidCad">
+
 <img src="docs/media/flight.webp" width="100%" alt="A camera flight from the garden into the house">
 
 Realistic light, materials with wear and water, day, evening and night, all with BidCad's own renderer. Horizontal, vertical, square or paper size.
