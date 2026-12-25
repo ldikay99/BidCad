@@ -147,3 +147,30 @@ impl Mat4 {
         Mat4 { m: [[ax.x, ay.x, n.x, 0.0], [ax.y, ay.y, n.y, 0.0], [ax.z, ay.z, n.z, 0.0], [0.0, 0.0, 0.0, 1.0]] }
     }
 }
+
+/// The plane of an object that stands at an angle to the plan (a dimension on a wall), with the axes of
+/// the arbitrary axis algorithm. Coordinates in it are the object's own: x and y along its axes, z its
+/// distance from the plane through the origin.
+#[derive(Clone, Copy, Debug)]
+pub struct Plane(Mat4);
+
+impl Plane {
+    /// `None` for an object that lies in the plan, seen from above or below, or without a direction.
+    pub fn tilted(normal: Vec3) -> Option<Plane> {
+        (normal.is_finite() && normal.x.hypot(normal.y) > 1e-6 * normal.z.abs()).then(|| Plane(Mat4::ocs(normal)))
+    }
+
+    /// A point of the plane in the drawing.
+    pub fn world(&self, p: Vec3) -> Vec3 {
+        self.0.apply(p)
+    }
+
+    /// A point of the drawing in the plane's own coordinates.
+    pub fn own(&self, p: Vec3) -> Vec3 {
+        // The axes are of length 1 and at right angles: the way back is the matrix turned over.
+        let [x, y, z, _] = self.0.m;
+        let along =
+            |i: usize| x.get(i).copied().unwrap_or(0.0) * p.x + y.get(i).copied().unwrap_or(0.0) * p.y + z.get(i).copied().unwrap_or(0.0) * p.z;
+        Vec3::new(along(0), along(1), along(2))
+    }
+}

@@ -905,10 +905,13 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
             common_x(w, e, owner, paper, "AcDbDimension", cx.assoc.get(&e.handle));
             let bname = cx.dim_blocks.get(&e.handle).cloned().or_else(|| dm.block.clone()).unwrap_or_default();
             w.s(2, bname);
-            w.p(10, dm.defpt);
+            // On a wall: its points as those of the drawing, with the wall's direction.
+            let plane = bidcad_geom::Plane::tilted(e.common.extrusion);
+            let world = |p: Vec3| plane.map_or(p, |q| q.world(p));
+            w.p(10, world(dm.defpt));
             let style = d.dim_style(&dm.style).cloned().unwrap_or_default();
             let g = bidcad_render::dimension_geometry(dm, &style, d.header.f64("DIMSCALE", 1.0));
-            w.p(11, if dm.user_text_pos { dm.text_mid } else { g.text_pos.to3(0.0) });
+            w.p(11, if dm.user_text_pos { dm.text_mid } else { g.text_pos.to3(if plane.is_some() { dm.defpt.z } else { 0.0 }) });
             let ty: i64 = match dm.kind {
                 DimKind::Linear { .. } => 0,
                 DimKind::Aligned => 1,
@@ -931,50 +934,53 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
             if dm.text_rotation != 0.0 {
                 w.f(53, dm.text_rotation.to_degrees());
             }
+            if plane.is_some() {
+                w.p(210, e.common.extrusion);
+            }
             match dm.kind {
                 DimKind::Linear { rotation } => {
                     w.s(100, "AcDbAlignedDimension");
-                    w.p(13, dm.p13);
-                    w.p(14, dm.p14);
+                    w.p(13, world(dm.p13));
+                    w.p(14, world(dm.p14));
                     w.f(50, rotation.to_degrees());
                     oblique_52(w, dm, rotation);
                     w.s(100, "AcDbRotatedDimension");
                 }
                 DimKind::Aligned | DimKind::ArcLength => {
                     w.s(100, "AcDbAlignedDimension");
-                    w.p(13, dm.p13);
-                    w.p(14, dm.p14);
+                    w.p(13, world(dm.p13));
+                    w.p(14, world(dm.p14));
                     if matches!(dm.kind, DimKind::Aligned) {
                         oblique_52(w, dm, (dm.p14.xy() - dm.p13.xy()).angle());
                     }
                 }
                 DimKind::Radius => {
                     w.s(100, "AcDbRadialDimension");
-                    w.p(15, dm.p15);
+                    w.p(15, world(dm.p15));
                     w.f(40, 0.0);
                 }
                 DimKind::Diameter => {
                     w.s(100, "AcDbDiametricDimension");
-                    w.p(15, dm.p15);
+                    w.p(15, world(dm.p15));
                     w.f(40, 0.0);
                 }
                 DimKind::Angular => {
                     w.s(100, "AcDb2LineAngularDimension");
-                    w.p(13, dm.p13);
-                    w.p(14, dm.p14);
-                    w.p(15, dm.p15);
+                    w.p(13, world(dm.p13));
+                    w.p(14, world(dm.p14));
+                    w.p(15, world(dm.p15));
                     w.p(16, dm.p16);
                 }
                 DimKind::Angular3P => {
                     w.s(100, "AcDb3PointAngularDimension");
-                    w.p(13, dm.p13);
-                    w.p(14, dm.p14);
-                    w.p(15, dm.p15);
+                    w.p(13, world(dm.p13));
+                    w.p(14, world(dm.p14));
+                    w.p(15, world(dm.p15));
                 }
                 DimKind::Ordinate { .. } => {
                     w.s(100, "AcDbOrdinateDimension");
-                    w.p(13, dm.p13);
-                    w.p(14, dm.p14);
+                    w.p(13, world(dm.p13));
+                    w.p(14, world(dm.p14));
                 }
             }
             dim_xdata(w, dm, cx);
@@ -1660,7 +1666,7 @@ pub(crate) fn polyline_vertex_ref(p: &LwPolyline, index: usize) -> Option<(i64, 
 /// Standard DIMASSOC point references of an associative dimension: the extension-line
 /// origins of linear/aligned dimensions and the feature point of ordinate dimensions, linked
 /// to objects that exist ([`whole_object_ref`]). BidCad's exact links travel in xdata as well.
-fn std_assoc_refs(d: &Drawing, dm: &Dimension) -> (i64, Vec<OsnapRef>) {
+fn std_assoc_refs(d: &Drawing, dm: &Dimension, plane: Option<bidcad_geom::Plane>) -> (i64, Vec<OsnapRef>) {
     let slots: &[&str] = match dm.kind {
         DimKind::Linear { .. } | DimKind::Aligned => &["p13", "p14"],
         DimKind::Ordinate { .. } => &["p13"],
@@ -1672,6 +1678,7 @@ fn std_assoc_refs(d: &Drawing, dm: &Dimension) -> (i64, Vec<OsnapRef>) {
         let Some(a) = dm.assoc.iter().find(|a| a.point == *name) else { continue };
         let Some(ent) = d.entity(a.handle) else { continue };
         let point = if *name == "p13" { dm.p13 } else { dm.p14 };
+        let point = plane.map_or(point, |w| w.world(point));
         if let EntityKind::LwPolyline(p) = &ent.kind {
             let index = match &a.snap {
                 AssocSnap::Vertex { index } => Some(*index),
@@ -2000,7 +2007,7 @@ fn tags_for(d: &Drawing, version: Version, target: Version, detail: MeshDetail, 
     for st in &all_spaces {
         for e in st.iter() {
             if let EntityKind::Dimension(dm) = &e.kind {
-                let (flags, refs) = std_assoc_refs(d, dm);
+                let (flags, refs) = std_assoc_refs(d, dm, bidcad_geom::Plane::tilted(e.common.extrusion));
                 if !refs.is_empty() {
                     cx.assoc.insert(e.handle, AssocObj { xdict: w.h(), handle: w.h(), flags, refs });
                 }

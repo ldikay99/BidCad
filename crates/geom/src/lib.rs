@@ -29,7 +29,7 @@ pub use fillet::{CornerFit, TanCurve, tangent_circles};
 pub use intersect::{
     circle_circle, convex_polygons_overlap, intersect_ext, intersect_segments, line_circle, line_line, line_line_infinite, segments_touch,
 };
-pub use mat::{Mat3, Mat4};
+pub use mat::{Mat3, Mat4, Plane};
 pub use spline::Spline;
 pub use spline_fit::{FitOptions, KnotParam};
 pub use vec::{Vec2, Vec3};
