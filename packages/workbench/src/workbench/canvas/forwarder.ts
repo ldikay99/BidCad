@@ -2,6 +2,7 @@ import type {
   PointerEvent as EnginePointer,
   WheelEvent as EngineWheel,
   Modifiers,
+  PointerKind,
 } from "@bidcad/engine-client";
 
 /** Where coalesced input goes (the engine session's `send`). */
@@ -30,6 +31,25 @@ export function modifiersOf(e: {
   metaKey: boolean;
 }): Modifiers {
   return { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey };
+}
+
+/** What the engine is told of an event over the canvas. */
+export function pointerEvent(kind: PointerKind, e: PointerEvent): EnginePointer {
+  const event: EnginePointer = {
+    kind,
+    x: e.offsetX,
+    y: e.offsetY,
+    button: e.button,
+    buttons: e.buttons,
+    modifiers: modifiersOf(e),
+    time: e.timeStamp,
+  };
+  // The engine widens its pick, grip and snap reach for fingers; a mouse is the default.
+  if (e.pointerType === "pen" || e.pointerType === "touch") {
+    event.pointer = e.pointerType;
+    event.pointerId = e.pointerId;
+  }
+  return event;
 }
 
 function sameWheel(a: EngineWheel, b: EngineWheel): boolean {

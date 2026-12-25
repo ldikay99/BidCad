@@ -38,6 +38,34 @@ async function open() {
   return { engine, show };
 }
 
+/** The mouse over the drawing, `x` pixels from its left edge. */
+function mouse(type: string, x: number, init: PointerEventInit = {}) {
+  const box = canvas().getBoundingClientRect();
+  const down = type === "pointerdown" || type === "pointermove";
+  const at = { clientX: box.left + x, clientY: box.top + 200, bubbles: true, isPrimary: true };
+  fireEvent(canvas(), new PointerEvent(type, { ...at, buttons: down ? 1 : 0, ...init }));
+}
+
+function grab() {
+  canvas().focus();
+  mouse("pointerdown", 200);
+  mouse("pointermove", 230);
+}
+
+const HOVER: Cursor = cursor({ part: "moveX", wrong: false, copy: false, caught: false });
+
+const commandLine = () => document.querySelector<HTMLInputElement>("[data-bc-command-line]");
+
+/** What the engine was told in the order it was: keys, and pointers by their kind. */
+const told = (engine: ReturnType<typeof threeEngine>) =>
+  engine.calls.flatMap((c) =>
+    c.method === "input.key"
+      ? [(c.params as { key: string }).key]
+      : c.method === "input.pointer"
+        ? [(c.params as { kind: string }).kind]
+        : [],
+  );
+
 const keys = (engine: ReturnType<typeof threeEngine>) =>
   (paramsOf(engine, "input.key") as { key: string }[]).map((k) => k.key);
 
@@ -57,19 +85,24 @@ describe("the handle beside the pointer", () => {
 
   it("takes what is typed while something is pulled, and leaves it to the command line otherwise", async () => {
     const { engine, show } = await open();
-    canvas().focus();
+    grab();
     show({});
     await screen.findByTestId("handle-hint");
     await userEvent.keyboard("1.5c{Backspace}{Enter}");
     expect(keys(engine)).toEqual(["1", ".", "5", "c", "Backspace", "Enter"]);
     const line = document.querySelector<HTMLInputElement>("[data-bc-command-line]");
     expect(line?.value).toBe("");
+    mouse("pointerup", 230);
+    grab();
     await userEvent.keyboard("{Escape}");
     expect(keys(engine).at(-1)).toBe("Escape");
+    mouse("pointerup", 230);
+    grab();
     // With Shift held for small steps a digit is still one.
     fireEvent.keyDown(canvas(), { key: "#", code: "Digit3", shiftKey: true });
     expect(keys(engine).at(-1)).toBe("3");
     expect(paramsOf(engine, "view3d.handle")).toEqual([]);
+    mouse("pointerup", 230);
     // Only under the pointer: typing is for the command line.
     act(
       () =>
@@ -94,32 +127,87 @@ describe("the handle beside the pointer", () => {
 
   it("keeps a number begun before the engine has answered the pull", async () => {
     const { engine, show } = await open();
-    canvas().focus();
-    act(
-      () =>
-        void engine.pushDelta({
-          cursor: cursor({ part: "moveX", wrong: false, copy: false, caught: false }),
-        }),
-    );
-    const box = canvas().getBoundingClientRect();
-    const at = (type: string, x: number) =>
-      fireEvent(
-        canvas(),
-        new PointerEvent(type, {
-          clientX: box.left + x,
-          clientY: box.top + 200,
-          bubbles: true,
-          buttons: type === "pointerup" ? 0 : 1,
-        }),
-      );
-    at("pointerdown", 200);
-    at("pointermove", 230);
+    act(() => void engine.pushDelta({ cursor: HOVER }));
+    grab();
     await userEvent.keyboard("2.5{Enter}");
     expect(keys(engine)).toEqual([]);
     show({});
     expect(keys(engine)).toEqual(["2", ".", "5", "Enter"]);
-    at("pointerup", 230);
-    expect(document.querySelector<HTMLInputElement>("[data-bc-command-line]")?.value).toBe("");
+    mouse("pointerup", 230);
+    expect(commandLine()?.value).toBe("");
+  });
+
+  it("tells the engine of the pull before a number that is let go of at once", async () => {
+    const { engine } = await open();
+    act(() => void engine.pushDelta({ cursor: HOVER }));
+    grab();
+    await userEvent.keyboard("2{Enter}");
+    const before = told(engine).length;
+    mouse("pointerup", 230);
+    expect(told(engine).slice(before)).toEqual(["move", "2", "Enter", "up"]);
+  });
+
+  for (const [how, end] of [
+    ["the release", () => mouse("pointerup", 230)],
+    ["Enter", () => userEvent.keyboard("{Enter}")],
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["the system taking the pointer", () => mouse("pointercancel", 0)],
+    ["a release nobody saw", () => mouse("pointermove", 260, { buttons: 0 })],
+  ] as const)
+    it(`is over with ${how}, however late the engine answers`, async () => {
+      const { engine, show } = await open();
+      act(() => void engine.pushDelta({ selection: ["1A"] }));
+      await screen.findByText("1 object selected");
+      grab();
+      show({});
+      await screen.findByTestId("handle-hint");
+      await end();
+      // The pointer goes away at once, and the engine has answered nothing of it yet.
+      mouse("pointerleave", 230, { bubbles: false });
+      const before = keys(engine).length;
+      fireEvent.keyDown(canvas(), { key: "%", code: "Digit3", shiftKey: true });
+      expect(paramsOf(engine, "view3d.handle")).toEqual([{ mode: "turn", ownAxes: false }]);
+      await userEvent.keyboard("7");
+      await waitFor(() => expect(commandLine()?.value).toBe("7"));
+      expect(keys(engine)).toHaveLength(before);
+    });
+
+  it("gives up a pull that nobody lets go of, before anything else is told", async () => {
+    const { engine, show } = await open();
+    const during = (event: () => void) => {
+      grab();
+      show({});
+      const before = told(engine).length;
+      event();
+      return told(engine).slice(before);
+    };
+    expect(during(() => mouse("pointercancel", 0))).toEqual(["leave", "up"]);
+    expect(during(() => mouse("pointermove", 260, { buttons: 0 }))[0]).toBe("leave");
+    // The window that lost the focus still has the button: nothing ends until it is known to be up.
+    expect(during(() => fireEvent.blur(window))).toEqual([]);
+    mouse("pointerup", 230);
+    expect(told(engine).at(-1)).toBe("up");
+  });
+
+  it("puts back with Escape what the engine has not answered yet, and leaves the selection", async () => {
+    const { engine } = await open();
+    act(() => void engine.pushDelta({ cursor: HOVER }));
+    grab();
+    await userEvent.keyboard("{Escape}");
+    const before = told(engine).length;
+    mouse("pointerup", 230);
+    expect(told(engine).slice(before)).toEqual(["move", "Escape", "up"]);
+  });
+
+  it("does not repeat the last command with Space", async () => {
+    const { engine, show } = await open();
+    grab();
+    show({});
+    await userEvent.keyboard(" ");
+    expect(keys(engine)).toEqual([]);
+    show({ text: "2" });
+    await userEvent.keyboard(" m");
+    expect(keys(engine)).toEqual([" ", "m"]);
   });
 
   it("stands beside a finger that rests after the first pull", async () => {
