@@ -1,8 +1,8 @@
 # Overview: BidCad, its parts and who talks to whom
 
-State: 2026-12-25. Words as in the [glossary](glossary.md). Every part says whether it is **built** (in `main` and working), **in progress** (on a branch, not in `main`) or **designed** (decided on paper).
+State: 2026-12-25. Words as in the [glossary](glossary.md); what signs like R-90 or P15.2b mean stands in the [README](README.md). Every part says whether it is **built** (in `main` and working), **in progress** (on a branch, not in `main`) or **designed** (decided on paper).
 
-In one sentence: BidCad is a web page that draws. The page carries the whole drawing program with it and works on the computer of the person. Our server knows who somebody is, keeps the drawings and passes on what an AI asks for. It never draws.
+BidCad is a drawing program for plans: one draws a floor plan in 2D, makes a 3D model of it, walks through it, and gets prints, pictures and videos. **It is a web page.** The page carries the whole drawing program with it and works on the computer of the person. Our server knows who somebody is, keeps the drawings and passes on what an AI asks for. It never draws.
 
 **Today only the page is built.** It runs without accounts and without a server, opens and saves files on the computer of the person, and keeps a journal in the browser against crashes. The server is an empty frame; its database is written.
 
@@ -17,6 +17,7 @@ flowchart LR
   mail["Mail service"]
   list["Public list of<br/>stolen passwords"]
   watch["Two free<br/>alarm services"]
+  card["Page where an AI program<br/>describes itself"]
 
   person -->|"draws, saves, pays"| bidcad
   ai -->|"works in the open drawing"| bidcad
@@ -26,6 +27,7 @@ flowchart LR
   bidcad -->|"notices"| mail
   bidcad -->|"5 characters of a scrambled password"| list
   bidcad -->|"figures, signs of life"| watch
+  bidcad -->|"who is this AI program?"| card
 ```
 
 | Around BidCad | What it is for | What it gets | State |
@@ -35,6 +37,7 @@ flowchart LR
 | **Payment provider** | Takes the money, keeps the cards | What is bought, name, addresses. We never see a card number | Designed, not chosen |
 | **Mail service** | Confirming, recovering, notices. One that costs nothing; we run no mail server of our own | Address and text of the mail | Designed, not chosen |
 | **List of stolen passwords** | Refuses a password that is known to thieves | The first 5 characters of a hash, nothing else | Designed |
+| **Page where an AI program describes itself** | Says its name and where answers may go, when a person connects it | Only the question. The address is chosen by a stranger, so BidCad asks public addresses only | Designed |
 | **Alarm services** | Tell us when BidCad does not answer | Figures, no names | Designed |
 
 There is no AI of ours in this picture, and none is planned (R-61). There is also no copy of the data outside the machine for now (R-95).
@@ -80,7 +83,7 @@ flowchart TB
 - An AI needs an open tab. With BidCad closed it can do nothing.
 - When the server is away, an open tab goes on drawing.
 
-**How it is kept that way:** the server program does not even contain the code. It may use one small crate of ours for messages and nothing of the engine. The automatic test for this, `server_has_no_engine`, is in progress (P15.2b). In `main` the dependencies are already like that, but the rule of the layers (`xtask/src/layers.rs`) would still allow the engine.
+**How it is kept that way:** the server program does not even contain the code. It may use one small crate (a part of our Rust code) for messages and nothing of the engine. The automatic test for this, `server_has_no_engine`, is in progress (P15.2b). In `main` the dependencies are already like that, but the rule of the layers (`xtask/src/layers.rs`) would still allow the engine.
 
 ## 3. The parts
 
@@ -134,6 +137,8 @@ BidCad runs as **one** server program on one machine. A second one is prepared i
 | Server program | Payment provider | HTTPS | Orders, questions about what was paid | Designed |
 | Payment provider | Server program | HTTPS, signed | "Something has changed" | Designed |
 | Server program | Mail service | SMTP | Mails out of the outbox | Designed |
+| Server program | The page where an AI program describes itself | HTTPS, public addresses only | Its name and its addresses, when somebody connects it | Designed |
+| Server program | Public list of stolen passwords | HTTPS | 5 characters of a hash; back a list to compare with | Designed |
 | Page | Another program that holds it | The host bridge | Who works, what to open, where to save | Built, for embedding |
 
 A person never talks to the database or the file store. An AI never talks to a tab directly: the server program stands in between and checks each call.
@@ -284,5 +289,7 @@ Each promise is held by one place in the design, mostly the database, because th
 - **One machine, one disk, no copy outside** (R-95). When it stops, nobody can log in; open tabs draw on. When its disk dies, everything of everybody is lost. A copy of the database is to be made there each day (designed); it helps against a mistake of ours, not against a dead disk.
 - **The machine is shared** with other products. BidCad gets a fixed share of it. What is free there was measured once: [server-baseline.md](server-baseline.md).
 - **An AI needs an open tab that is awake.** On a telephone, or in a tab hidden for long, it will often get no answer.
-- **The password is the only lock** at login. There is no second code (R-83).
+- **The password is the only lock** at login. There is no second code (R-83). A thief whom nobody notices for 24 hours is treated like the owner.
+- **The computer on which BidCad is built decides what runs.** Nothing shows yet that a build is the right one, only that it was not changed on the way.
+- **What is not protected at all** is listed in [security, 9](security.md#9-what-is-not-protected).
 - **We run our own sign-in for AI programs.** It is small and follows the standard, and it is looked at twice before the opening.

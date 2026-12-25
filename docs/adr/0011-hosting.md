@@ -2,7 +2,7 @@
 
 - **Status:** Proposed on 2026-12-24. It waits for the answers of §0.
 - **Date:** 2026-12-24
-- **Changed on 2026-12-25** (P15.21a), from the points that [operation.md](../architecture/operation.md) left open: containers start again by themselves (§3.1), the folder of the files is prepared by a command (§3.2), a daily copy of the database on the same machine (§4.6), how the watcher reaches the figures and more alarms (§5), logs (§5.1), mail without a server of our own and without a price (§6), two journals secrets (§7), and what needs a domain is marked **when there is one** (R-97).
+- **Changed on 2026-12-25** (P15.21a), from the points that [operation.md](../architecture/operation.md) left open: containers start again by themselves (§3.1), the folder of the files is prepared by a command (§3.2), a daily copy of the database on the same machine (§4.6), how the watcher reaches the figures and more alarms (§5), logs (§5.1), mail without a server of our own and without a price (§6), two journals secrets (§7), and what needs a domain is marked **when there is one** (R-97). From the security document: the socket of Docker (§2.1), the name until there is a domain (§2.6), the key for deliveries and the second build (§4.1), a mail login that can only send (§6), what the emergency command does (§9).
 - **Related:** [REGLAS.md](../../REGLAS.md) R-22, R-61 to R-95 · [plan.md](../../plan.md) phase 15 (P15.19) · [the server, measured](../architecture/server-baseline.md) · [the plan of resources](../architecture/resources.md) · [ADR-0006](0006-local-runtime-and-ports.md) (development, unchanged) · [ADR-0009](0009-web-accounts-sessions-and-ai.md) (what is hosted; above all §8.4 to §8.7, §9.4 and S8, S9, S10 of §10)
 
 Words used here with one meaning only:
@@ -34,7 +34,7 @@ Four things were found that change the plan:
 
 | Question to the owner | Why | If the answer is no |
 |---|---|---|
-| May the proxy be brought to a supported version? All products of the machine are away for a moment, once | §2.1. Its holes endanger the other products as much as BidCad | BidCad does not open to the public behind it. Way out: "BidCad does its own encryption" under Alternatives, with more parts and less protection |
+| May the proxy be brought to a supported version? All products of the machine are away for a moment, once | §2.1. Its holes endanger the other products as much as BidCad. On the same visit the socket of Docker is taken away from whichever container holds it | BidCad does not open to the public behind it. Way out: "BidCad does its own encryption" under Alternatives, with more parts and less protection |
 | May BidCad's program be delivered as an image (R-22)? | One closed package without tools inside, limits and way back are simple, and everything else on that machine works that way | It runs as a service of the system with the same share. It works, but everything on the machine is in its reach unless each thing is forbidden one by one |
 | ~~Mail~~ **Answered 2026-12-25 (R-97): what costs nothing** | §6 | – |
 | Which two people get the alarms? | §5 | One person, and nobody when that one is away |
@@ -101,6 +101,12 @@ They are examples; the list is long, and several entries say outright that 3.0 t
 1. Update to 3.8 after reading its notes on changes, with the old version ready to return.
 2. Join a new network `bidcad-edge` with a fixed address in it, written in the proxy's own compose file. Joined by hand it would be lost the next time the proxy is made anew.
 3. Read routes from a folder (file provider), if it does not do so yet. BidCad's route is one file there.
+4. **The socket of Docker is taken out of reach.** One container of the machine holds it ([server-baseline.md](../architecture/server-baseline.md)). Whoever has it commands every container, and so has BidCad's drawings, database and secrets, whatever §3.3 says. First it is found out which one it is and what for (§12, 4).
+   - **If it is the proxy,** which can read its routes from the labels of the containers that way, it gets all of them from files, and the socket goes.
+   - **If that is too much at once for the other products,** a small filter stands in between that lets through only the questions the proxy needs and no order. Handing the socket over "read only" is no such filter: that is about the file, and orders still pass. Through a filter one could still read the settings of the containers; BidCad's secrets are not in them (§7).
+   - **If it is another container,** the same two ways count, and the same time.
+
+   **This is done before the opening, not after.** Until then only the test system with its invented drawings stands on this machine.
 
 #### 2.2 The seven points of ADR-0009 §8.4
 
@@ -169,6 +175,19 @@ The program needs it for the counters of ADR-0009 §1 and the networks of §2.1.
 #### 2.5 Certificates
 
 The proxy gets them free of charge and renews them 30 days before they end. The issuer shortens them from 90 to 64 days on 10 February 2027, and to 45 days in 2028. The renewal fits both. The issuer used to warn by mail when a renewal had failed; it stopped that in 2025. So the watcher looks at the certificate that is really served (§5). When there is a domain of our own, a CAA record in its DNS says that only this issuer may give one out for our name. Port 80 only sends on to https; if the proxy does not do that for everybody, BidCad's file gets a route for it.
+
+#### 2.6 The name until there is a domain
+
+Decided on 2026-12-25. No domain is bought for now (R-97). **The machine has a name already, from the company that rents it to us.** It leads to the machine, and so do names below it (looked up the same day). BidCad gets one of these, the test system another. It is one setting (`BIDCAD_PUBLIC_URL`) and is not written in any document.
+
+**Why not a public name service** (`nip.io`), as this record had it first: whoever runs such a service, or takes it over, decides where the name leads and could show our customers a false BidCad with a real certificate. The hosting company could do that too, but it is master of the machine anyway. So nobody new has to be trusted, and it costs nothing.
+
+- **For a browser all names below that parent are one site,** those of the hosting company's other customers too, because the parent is not on the [list by which browsers keep names apart](https://publicsuffix.org/). So nothing changes in what was decided: cookies carry `__Host-`, and a request is accepted only from our exact address, never because it comes from the "same site".
+- **Whether a certificate is given out for it is not certain.** The issuer gives at most [50 new ones in 7 days](https://letsencrypt.org/docs/rate-limits/) for everything below one such parent, whoever asks, and many customers share it. Once there is one, its renewal does not count against that number. It is tried with the test system.
+- **If it does not work,** the public name service serves **for the test system only**, where every drawing is invented. BidCad itself then waits for a certificate or for a domain.
+- The name belongs to the hosting company and to this machine. With a move it is gone. Then, as with a domain, sign-ins and AI connections made with the old name are made again.
+
+**A domain of our own stays advised before the first customers with confidential plans.** Then nobody else decides where the name leads, only one issuer may give out certificates for it (§2.5), our mails arrive better (§6), and the switch against floods works (§8). The owner decides when.
 
 ### 3. The share, and what enforces it
 
@@ -250,7 +269,10 @@ Measured is what `df` says about both disks, each minute, by the watcher and by 
 - **On the development computer,** from a clean copy of the commit on `main` that passed the full gate in three browsers. The gate runs there anyway. No build service, no registry, no cost, and no further company that could put something on our server.
 - The image starts from nothing (`scratch`) and holds the program, which needs no other library, the list of certificate issuers, and the pages. No shell, no tools (ADR-0009 §8.5). If P15.23b finds the program too slow in memory without the usual C library, a base with only that library takes the place of `scratch`.
 - Before it leaves: the gate, `server_has_no_engine`, the checks for known holes (`cargo audit`, `cargo deny`, `pnpm audit`), and the **test of the image**: one program and nothing else, not root, no fixed test session, does not start with missing or senseless settings.
-- Its number is never used twice. It travels as a file over the existing SSH access, with its SHA-256. The server compares it before loading.
+- Its number is never used twice. It travels as a file with its SHA-256. The server compares it before loading.
+- **A key only for delivering.** It can hand over a build and start the script of P15.19, and nothing else: no shell, no other command, no way into the network. The script belongs to root and cannot be changed with it. Looking after the machine uses another key. **What this holds:** somebody who gets the key does not get the machine or the other products. **What it does not hold:** they can deliver a false BidCad, and that reads everything of BidCad.
+- **The sum shows that nothing changed on the way.** It does not show that the build was right, because whoever controls the computer makes the sum too. Only **a second build** shows that: the same commit, made on another computer, must give the same bytes. A fresh container on the same computer finds a mistake, but not a computer that was taken over.
+- **Today this cannot be counted on.** Nobody has compared two builds, and nothing in the repository prepares it: the path of the folder goes into the programs, and files in the image carry the time at which they were made. P15.19 makes both fixed (`--remap-path-prefix`, `SOURCE_DATE_EPOCH`), builds twice and writes down whether the bytes are the same. From then on the comparison belongs to each delivery.
 - PostgreSQL comes from its makers' image, with version and digest. Small updates of version 18 travel the same way as a delivery.
 
 #### 4.2 The way of a new version
@@ -371,7 +393,7 @@ What an open tab notices:
 
 **How a job shows that it ran:** each background job writes the time of its last success where the figures are taken from. The watcher knows how often each has to run. A job that fails and one that was never started look the same to it: too long ago.
 
-**All files are read once in 30 days,** in slices: each day a thirtieth of them, slowly, at quiet hours. The file store compares each with its sum. It repairs nothing; it tells.
+**All files are read once in 30 days,** in slices: each day a thirtieth of them, slowly, at quiet hours, **and with them every file that was saved since the day before.** The file store compares each with its sum. It repairs nothing; it tells.
 
 "Too old" is looked at once a day, by the versions that were written down at the last delivery and at the last visit to the proxy.
 
@@ -394,9 +416,15 @@ Its weekly report on Mondays shows that the chain still reaches the mailbox.
 
 ### 6. Mail
 
-**Decided 2026-12-25 (R-97): nothing is paid for mail, and there is no mail server of our own.** Mails go out by ordinary encrypted SMTP with a login, through a service that costs nothing: a further address in the mail service the company already has, if that is free; otherwise the free plan of a sending service that puts no advertising of its own into the mails. **P15.3 chooses it;** changing it later is one address in the settings (`BIDCAD_SMTP_URL_FILE`).
+**Decided 2026-12-25 (R-97): nothing is paid for mail, and there is no mail server of our own.** Mails go out by ordinary encrypted SMTP with a login, through a service that costs nothing: the free plan of a sending service, or a further address in the mail service the company already has. **P15.3 chooses it** by the list below; changing it later is one address in the settings (`BIDCAD_SMTP_URL_FILE`).
 
 *Why not our own:* the receivers judge the address of the sender, and at a hosting company that address has a past and neighbours that are not ours. A confirmation that lands among the unwanted mail is a customer lost before the first day.
+
+**What it must be able to do,** because our mails carry links that open an account:
+
+1. **Our login can only send.** It cannot read a mailbox or what was sent. The login of an ordinary mailbox can do both, so it is taken only if that can be switched off.
+2. **It does not keep mails with links where anybody can read them,** or for the shortest time it offers. A copy in a folder "Sent" is such a place.
+3. It puts no advertising of its own into the mails, does not rewrite links and does not count openings.
 
 **A free service has a limit for the day.** One of them allows 3,000 a month and 100 a day; what counts is read on the page of the one that is chosen. So the mails stand in two lines:
 
@@ -436,9 +464,10 @@ They lie in one folder on the server, `/etc/bidcad/secrets/`, one file each, rea
 | Signing | Passes and proofs (ADR-0009 §2.1) | New one on the first line of the file, the old one behind it for 10 more minutes; **restart**, because the program reads its secrets once, at the start | The gap of a delivery |
 | **Journals** | The keys of sealed work in the browsers (ADR-0009 §3.5) | **Two are valid at a time.** The new one seals, the older one still opens; restart. See below for when the older one goes | The gap of a delivery. If both were lost: unsent work and finished films in the browsers could never be opened again |
 | Database, one password per role | §4.1 of ADR-0009 | New password, new file, restart | The gap of a delivery |
-| Mail login | §6 | At the mail service, new file, restart | Nothing |
+| Mail login, can only send | §6 | At the mail service, new file, restart | Nothing |
 | Payments: key, and the secret of its messages | ADR-0009 §7 | At the provider, which lets both count for a while | Nothing |
 | Addresses of the alarms | §5 | New check | Nothing |
+| Key for delivering. **Not on the machine** but on the computer that builds, behind a password | §4.1 | New key, the old one struck out on the machine | Nothing |
 
 - Signing and journals are **two** secrets, although one would do, because the first must be easy to change after a leak and the second must not get lost.
 - **How a journals secret goes out of use.** At each login the page seals again with the newer one what the older one had sealed (ADR-0009 §3.5). So after a while the older one opens only what lies in browsers nobody has opened since, and it can be taken out. **Not before the texts for customers allow it:** the [terms §3](../legal/terms.md#3-one-person-one-place) and the [privacy text §2](../legal/privacy.md#2-what-we-store-why-and-for-how-long) promise today, without an end, that such work comes back when the person logs in there again. As long as they name no time, the older one stays, and a third secret has to wait.
@@ -469,7 +498,7 @@ While it is switched, that company could read everything. The privacy text says 
 
 ADR-0009 §9.4 asks for a plan and for one command that ends all sessions.
 
-1. **Stop it.** `bidcad-server end-all-sessions` ends every session and every AI connection. Unsent work stays sealed in the browsers and comes back as a separate version. If that is not enough, BidCad's route is taken away; the other products run on.
+1. **Stop it.** `bidcad-server end-all-sessions` ends every session and every AI connection, and makes every open link in a mail void. **If the hashes of passwords may be out,** with `--new-passwords`: then nobody gets in with the old password alone (ADR-0009 §1). Unsent work stays sealed in the browsers and comes back as a separate version. If that is not enough, BidCad's route is taken away; the other products run on.
 2. **Keep the traces** before anything is restarted: logs, `audit_log`, the running image, the list of containers.
 3. **Change the secrets** of §7, and the owner's logins if there is any doubt.
 4. **Find out who is affected.** `audit_log` says what accounts did. Whoever was on the machine itself leaves no trace there: then everybody counts as affected.
@@ -482,7 +511,7 @@ Steps 1 to 4 are practised on the test system once.
 
 | | |
 |---|---|
-| **Where** | On the same server under a name of its own (`test.` and BidCad's domain when there is one; until then a second name made from the address of the server, §13). It has to be reachable from the internet, because AI programs on the web connect from there |
+| **Where** | On the same server under a name of its own (`test.` and BidCad's domain when there is one; until then another name below the one the machine has, §2.6). It has to be reachable from the internet, because AI programs on the web connect from there |
 | **Away from the others** | A slice (`bidcadtest.slice`: 1 GB, half a core), networks, a PostgreSQL and a disk file (5 GB) of its own, other secrets, no way to BidCad's real database |
 | **What runs** | The same image that is delivered afterwards. Every delivery passes through here first |
 | **Drawings** | Invented ones, made by us. **Never a drawing or an account of a customer,** also not "only for a moment" |
@@ -506,13 +535,14 @@ Steps 1 to 4 are practised on the test system once.
 | A2 | The commands `check`, `migrate`, `prepare-files`, `end-all-sessions`, `account create`, `health` (the image has no other tool that could ask) | One each; `check_changes_nothing`, `prepare_files_refuses_a_folder_it_does_not_know` |
 | A2 | Refuses to start with an unprepared database; sign-up closed unless opened | `empty_database_is_refused`, `signup_is_closed_by_default` |
 | A2 | Figures on a second port, without names, with the time of the last look from outside; number of the build in `health`; 503 counted on its own; the time of the last success of each background job | `figures_hold_no_names`, `job_that_stops_is_seen` |
+| A2, D | The emergency command makes open links void; its option `--new-passwords` (D) | `no_open_link_survives_the_command`, `marked_account_needs_a_new_password` |
 | A2, G | 30 s to finish what is under way; closes its side of a socket when the other is gone | `closed_sockets_give_back_their_place`, against the real proxy |
 | D | Mail through a service with login, encrypted or not at all; refused ones are shown to us and not tried for ever; two lines with a reserved part (§6) | `mail_without_encryption_is_not_sent`, `refused_mail_is_seen`, `reminders_leave_room_for_recovery`, `recovery_link_counts_from_sending` |
-| E | An upload waits unread for 20 s at most, then 503 with a time | `upload_does_not_wait_unread` |
+| E | An upload waits unread for 20 s at most, then 503 with a time; the check of all files goes by slices and takes the new ones of the day | `upload_does_not_wait_unread`, `every_file_is_read_within_the_round` |
 | F | Parts of about 15 s each, 256 KB to 32 MB; only BidCad's own errors count | `slow_line_sends_small_parts`, `foreign_404_is_not_an_answer` |
 | A2, H | Compressed files, headers and folders of §4.5; files of old builds for 30 days | `every_answer_has_the_headers`, `engine_arrives_compressed`, `old_page_still_finds_its_files` (two tabs, one of them updated) |
 | L | Differences of the comparison and its last run as figures | `missed_comparison_is_seen` |
-| Test system | Script of delivery and way back, with `docker/` for the server; the watcher | Verification |
+| Test system | A key only for delivering; two builds of one commit compared; script of delivery and way back, with `docker/` for the server; the watcher | Verification |
 
 ### 12. To look up on the server, read only
 
@@ -563,6 +593,8 @@ sudo -n journalctl -k --since -30d | grep -ci 'out of memory'
 | The proxy has its own memory limit | It must be able to hold 3,700 more connections; about 0.1 MB each is assumed and is measured on the test system |
 | `forwardedheaders.insecure`, or `trustedips` with foreign addresses | Point 6 fails for all products. To be taken out on the visit of §2.1 |
 | `compress` or `buffering` for the whole entry point | It would apply to BidCad too and has to move to the products that want it |
+| One container holds the socket of Docker (known since 2026-12-24) | Which one, and what for? §2.1, 4. Before the opening nobody reachable from the internet holds it |
+| Who is in the groups `docker` and `sudo`, and who else may log in | It is counted **before** the texts say "two people at most" ([docs/legal, part 8](../legal/README.md#8-texts-for-customers-that-have-to-follow)). Only the number is written down |
 | Certificates by the TLS challenge | It does not work through a service in front (§8). Then the HTTP or DNS one for BidCad |
 
 **Not to be seen on the machine, but in the account at the hosting company** (or to be asked there): what it does against floods and whether it switches addresses off; how much traffic is included; the price of a second IPv4 address; whether it takes pictures of the whole machine by itself and where these lie; and who has access to that account.
@@ -574,7 +606,7 @@ Only what is really needed before the first customer. Prices looked up on 2026-1
 | What | What for | Usual cost |
 |---|---|---|
 | **The three answers that are still open in §0** | Without them it does not begin | – |
-| ~~A domain~~ Not now (R-97) | Until there is one, BidCad gets a name made from the address of the server (`nip.io`), like the other products there, with the same free certificates. **All those names count as one site for a browser:** cookies carry `__Host-`, and a request is accepted only from our exact address, never because it comes from the "same site". Mail is sent from an address the company has. When the domain comes, it is one setting; sign-ins and AI connections made with the old name are made again | Nothing |
+| ~~A domain~~ Not now (R-97) | Until there is one, BidCad has a name below the one that the machine already has from the hosting company, with the same free certificates: §2.6. Mail is sent from an address the company has. When the domain comes, it is one setting. **Advised before the first customers with confidential plans** | Nothing |
 | **An account for the DNS** of that domain, when there is one, with a second factor | The entries for address and mail, and the switch of §8 | Free |
 | **Access to the mail service** that P15.3 chooses, and an address that somebody reads | Confirmations, recovery, notices | Nothing |
 | **An account at a payment provider** in the name of the Florida company, with its tax number and its bank account | Without it nobody can pay | No fixed cost, a part of each payment. See below |
@@ -605,6 +637,7 @@ Foreign cards cost a little more with some of them.
 | §2 Route | Labels on the container | They disappear with it, and a restart looks like "not found" (§2.3) |
 | §2 Timeouts | Raise the 60 s for the whole entry point | It is the protection of all products against slow senders. Small parts solve it without touching them |
 | §2 Address | A secret header from the proxy instead of a fixed address | Works too, but a secret would lie in the settings of a proxy that others look after |
+| §2.6 Name | A public service that makes a name out of an address | One more company that could lead our customers elsewhere. For the test system only, if there is no other way |
 | §3 Share | Limits on each container only | They do not protect BidCad from the others, and nothing holds the sum of 1.5 cores |
 | §3 Disk | Quotas of the file system | For the main disk of a running machine they need a restart from outside, or another file system |
 | §3 Disk | Only measure and alarm | A neighbour who fills the disk at night stops BidCad, and the other way round |
@@ -655,6 +688,7 @@ Foreign cards cost a little more with some of them.
 - Two companies outside learn that BidCad exists and when it is down. Nothing more.
 - Rule 3 and rule 4 of §4.3 make some changes take two deliveries.
 - Somebody has to keep the proxy up to date for as long as BidCad lives.
+- Until there is a domain, the name of BidCad belongs to the hosting company.
 - **One machine, one disk, no copy outside.** Nothing here changes that (R-95). A dead disk is the end of all drawings and accounts.
 
 ## Verification
@@ -666,6 +700,9 @@ On the test system, before anything real is there. Each is done once by hand and
 | **Seven points** | The trials behind §2.2 again, against the real proxy, through the public name: sockets, stream, 32 MB, forged addresses, the four spellings of the name, closed sockets |
 | **The others are safe from BidCad** | The program is made to take memory and processor without end: only BidCad's containers suffer, the watcher reports, and the figures of the other products do not move |
 | **BidCad is safe from the others** | The same from a trial container outside the slice, small enough for the machine and agreed beforehand: BidCad's answers stay below 1 s |
+| **Socket of Docker** | From inside each container that the internet reaches, the socket is not there, or an order through the filter is refused |
+| **Name** | A certificate for it is given out and renewed. A page under another name below the same parent sends a request, and it is refused |
+| **Key for delivering** | With it a shell, another command and another file place are refused |
 | **Disk** | `files.img` is filled to the end: the database goes on, drawing goes on, the last 10 % behave as ADR-0009 §3.6 says. A disk that is not there: nothing starts, alarm, no new empty database |
 | **Restart of the machine** | Only together with whoever runs the others. Everything comes back by itself and in the right order |
 | **Delivery** | With a scripted person who draws, an AI that calls and an upload under way: every confirmed command is there afterwards. Then the same on the way back, and with a new version that fails on purpose at each step |
@@ -683,7 +720,7 @@ Looked up on 2026-12-24.
 
 - **Proxy:** [supported versions](https://github.com/traefik/traefik/blob/master/docs/content/deprecation/releases.md), [published holes](https://github.com/traefik/traefik/security/advisories), among them [CVE-2026-71324](https://github.com/traefik/traefik/security/advisories/GHSA-3ccp-42pg-hgv6), [CVE-2026-29054](https://github.com/traefik/traefik/security/advisories/GHSA-92mv-8f8w-wq52), [CVE-2026-27141](https://github.com/traefik/traefik/security/advisories/GHSA-4hjq-9h5c-252j), [CVE-2026-88009](https://github.com/traefik/traefik/security/advisories/GHSA-f52w-8j3h-j724), those of `compress` ([1](https://github.com/traefik/traefik/security/advisories/GHSA-x5pf-cqh3-2gv8), [2](https://github.com/traefik/traefik/security/advisories/GHSA-3rh5-223h-cpwr), [3](https://github.com/traefik/traefik/security/advisories/GHSA-jh7r-pf92-7jp8)); [entry points, `readTimeout` 60 s](https://github.com/traefik/traefik/blob/v3.5/docs/content/routing/entrypoints.md), [how forwarded headers are treated](https://github.com/traefik/traefik/blob/v3.5/pkg/middlewares/forwardedheaders/forwarded_header.go), [`inFlightReq`](https://github.com/traefik/traefik/blob/v3.5/docs/content/middlewares/http/inflightreq.md), [file provider](https://doc.traefik.io/traefik/providers/file/), [certificates, renewal 30 days before](https://github.com/traefik/traefik/blob/v3.5/docs/content/https/acme.md), [notes on changes](https://github.com/traefik/traefik/blob/v3.8/docs/content/migrate/v3.md)
 - **Own trials:** Traefik 3.5.6 and 3.8.3 (checksums compared), one small server and one client in Node 24, over HTTP/1.1 and HTTP/2, on a development computer; the slices with Docker 29.1.3 and systemd 255
-- **Certificates:** [64 days from 10 February 2027](https://letsencrypt.org/2026/10/07/64-day-certs.html), [45 days in 2028](https://letsencrypt.org/2025/12/02/from-90-to-45.html), [no more warnings by mail](https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended/)
+- **Certificates:** [limits for one parent name](https://letsencrypt.org/docs/rate-limits/) (looked up on 2026-12-25), [64 days from 10 February 2027](https://letsencrypt.org/2026/10/07/64-day-certs.html), [45 days in 2028](https://letsencrypt.org/2025/12/02/from-90-to-45.html), [no more warnings by mail](https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended/)
 - **Share:** [memory protection and limits (`cgroup-v2`)](https://docs.kernel.org/admin-guide/cgroup-v2.html), [systemd, resource control](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html), [mounts, `nofail` and `x-systemd.before`](https://man7.org/linux/man-pages/man5/systemd.mount.5.html), [slices in Docker](https://docs.docker.com/reference/cli/dockerd/), [limits of containers](https://docs.docker.com/engine/containers/resource_constraints/), [settings in compose, `create_host_path`](https://github.com/compose-spec/compose-spec/blob/main/container_spec.md), [forcing to the disk through a file (`loop.c`)](https://github.com/torvalds/linux/blob/master/drivers/block/loop.c), [size of logs](https://docs.docker.com/engine/logging/drivers/local/)
 - **Address over IPv6 in Docker:** [networks with IPv6](https://docs.docker.com/engine/daemon/ipv6/), [report of the same address for all](https://community.traefik.io/t/x-real-ip-wrong-for-ipv6-but-not-ipv4/14815)
 - **PostgreSQL 18:** [checksums on by default](https://www.postgresql.org/docs/18/app-initdb.html), [memory and `temp_file_limit`](https://www.postgresql.org/docs/18/runtime-config-resource.html), [image and its folders](https://github.com/docker-library/docs/blob/master/postgres/content.md), [supported versions](https://www.postgresql.org/support/versioning/)

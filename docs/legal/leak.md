@@ -1,8 +1,8 @@
 # When data got out: whom to tell, when, and with which words
 
-For us, not for customers. Version 1 · 2026-12-25 · goes with [ADR-0011 §9](../adr/0011-hosting.md), which says how the machine is handled. Sources and their dates: [README](README.md).
+For us, not for customers. Version 2 · 2026-12-25 · goes with [ADR-0011 §9](../adr/0011-hosting.md), which says how the machine is handled. Sources and their dates: [README](README.md).
 
-**When this applies:** somebody saw, took, changed or deleted data who had no right to, or there is good reason to believe so. Also: a mail with data to the wrong person, a lost computer with access to the server, and a leak at a service that works for us.
+**When this applies:** somebody saw, took, changed or deleted data who had no right to, or there is good reason to believe so. Also: a mail with data to the wrong person, a lost or taken-over computer with access to the server or on which BidCad is built, and a leak at a service that works for us.
 
 **The clock starts when we have good reason to believe it, not when we are certain.** Write down that moment, in UTC and in Eastern Time.
 
@@ -13,12 +13,12 @@ For us, not for customers. Version 1 · 2026-12-25 · goes with [ADR-0011 §9](.
 | By | Do | How |
 |---|---|---|
 | **15 minutes** | Write down the time, who noticed, and what was seen | Begin the record of the incident (below). Not on the affected machine |
-| | Stop it | `bidcad-server end-all-sessions` ends every session and every AI. Not enough? Take BidCad's route away. The other products run on |
+| | Stop it | `bidcad-server end-all-sessions` ends every session and every AI, and makes the open links in mails void. **If the scrambled passwords may be out:** `end-all-sessions --new-passwords`, and nobody gets in with the old password alone. Not enough? Take BidCad's route away. The other products run on |
 | **1 hour** | Keep the traces, **before** anything is restarted or cleaned | Logs, `audit_log`, the running image, the list of containers, the log of the proxy. Copy them off the machine. They hold personal data: only the two people may have them |
-| | Change the secrets | The list of ADR-0011 §7, and the owner's logins at the domain, hosting, mail and payment companies. **Journals: add a new secret, never replace the old one** |
+| | Change the secrets | The list of ADR-0011 §7, and the owner's logins at the domain, hosting, mail and payment companies. The key for deliveries too. **Journals: a new secret first; the older one stays behind it** until the time is over that the texts for customers name for unsent work, and then goes ([operation, 5](../architecture/operation.md#5-secrets)) |
 | **4 hours** | Was it somebody else's fault too? | Ask the hosting company, payment provider and mail service in writing what they know |
-| | First answer to: which data, whose, from when to when | `audit_log` shows what accounts did. **If somebody was on the machine itself, everybody counts as affected** |
-| **24 hours** | A list of the people affected, with state and mail address, and the number for each state | From the accounts. For people named in drawings: the list of companies and drawings |
+| | First answer to: which data, whose, from when to when | `audit_log` shows what accounts did. **If somebody was on the machine itself, everybody counts as affected,** and the daily copies of the database count as taken. If the computer that builds is concerned: since when, and which builds were delivered from it |
+| **24 hours** | A list of the people affected, with state and mail address, and the number for each state | From the accounts; if the server is lost, from the payment provider. For people named in drawings: the list of companies and drawings |
 | | Decide with the tables below: whom, by when | Both people, in writing with the reason |
 | | Report the crime | FBI: [ic3.gov](https://www.ic3.gov). If the police ask in writing that we wait, keep the letter; only that stops a clock |
 | **72 hours** | **Tell every company whose drawings are affected.** We promised 3 days | Text B |
@@ -36,7 +36,7 @@ BidCad stores neither of the first kind, by its rules, but a drawing can hold it
 
 | What got out | The law | We |
 |---|---|---|
-| The table of accounts, with the scrambled passwords | Not clear in every state | **Treat it as a duty.** Tell everybody, and make everybody choose a new password |
+| The table of accounts, with the scrambled passwords | Not clear in every state | **Treat it as a duty.** Tell everybody, and make everybody choose a new password (`--new-passwords`) |
 | Names and mail addresses only | Mostly no duty | Tell the people anyway |
 | Drawings | A duty only if such numbers are in them; towards the companies always, by our agreement | Tell the company or person whose drawings they are |
 | Passwords that could be read (for example from a changed login page) | Duty | Tell everybody at once |
@@ -113,7 +113,7 @@ Headings and title are those that California prescribes; they do for everywhere.
 
 ## In BidCad itself
 
-A line at the top for everybody affected, at the next login and until it is closed: "On {date} somebody without permission saw data of yours. **[Read what happened]**". With passwords, BidCad asks for a new one before anything else opens.
+A line at the top for everybody affected, at the next login and until it is closed: "On {date} somebody without permission saw data of yours. **[Read what happened]**". With passwords, BidCad asks for a new one before anything else opens: in a browser they usually use right after the old one, everywhere else only by *Forgot password*, because the old one proves nothing any more ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts); designed).
 
 ## The record of the incident
 
@@ -121,4 +121,4 @@ One file for each, outside the repository and outside the server: times of findi
 
 ## Practised once before the opening
 
-On the test system with invented people: the first four hours, the list of people by state, and texts A and B up to the outbox. Then again once a year.
+On the test system with invented people: the first four hours, the command with and without `--new-passwords`, the list of people by state, and texts A and B up to the outbox. Then again once a year.

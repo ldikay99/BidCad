@@ -79,7 +79,7 @@ erDiagram
 
 In words: an account can have many sessions over time, but only one that has not ended. That one index is the promise "one place at a time". An ended session stays as a row. It is how the account page can list the places of the last 30 days.
 
-The `epoch` of an account is a number. Recovery and a new password raise it, so that every older link, ticket and known browser stops counting. The program does the comparing, and it also judges whether something has expired. The database keeps `expires_at` and no more.
+The `epoch` of an account is a number. Recovery and a new password raise it, so that every older link, ticket and known browser stops counting. A mark that is still to come (`new_password_since`, P15.3) makes a person choose a new password at the next login, after a leak. The program does the comparing, and it also judges whether something has expired. The database keeps `expires_at` and no more.
 
 ### 2.2 Workspaces, people, seats
 
@@ -256,7 +256,7 @@ erDiagram
 In words:
 
 - **The log** is read by the owner of the workspace, all of it, and by an administrator, the lines about people only. Nobody else reads it yet. Designed (P15.20b): everybody also reads the lines about themselves, and each time we opened a drawing they hold. No role of the server can write a line of our own help today (the tool for it is designed, P15.20b).
-- **Keys:** key, effect and answer go into the database in one transaction, so there is never a half-done one ([processes, 18](processes.md#18-the-same-thing-arrives-twice)).
+- **Keys:** the row holds a keyed sum of the request, so that another request with the same key is noticed. Fields with a password are left out of it (to be changed in P15.2b). Key, effect and answer go into the database in one transaction, so there is never a half-done one ([processes, 18](processes.md#18-the-same-thing-arrives-twice)).
 - **There is no table of jobs.** A job looks in the tables for what is due.
 
 ## 3. The walls
@@ -334,7 +334,7 @@ The hidden columns are the number of the session in records and versions, and th
 | `end_session(session, reason)` | `bidcad_auth` | The one way a session ends |
 | `lock_people(accounts)`, `lock_order(order)` | `bidcad_auth` | [Section 4](#4-the-order-of-locks) |
 | `migrations_that_ran()` | `bidcad_auth` | What ran, for the comparison at the start |
-| `take_pen`, `append`, `begin_upload`, `finish_upload`; `leave`, `hand_over`; `delete_what_is_due` | – | Designed: P15.5b, P15.10, P15.20b |
+| `take_pen`, `append`, `begin_upload`, `finish_upload`; `leave`, `hand_over`; `close_account`, `close_workspace`, `delete_what_is_due` | – | Designed: P15.5b, P15.10, P15.20b |
 
 ### 3.4 "Nobody asks"
 
@@ -476,7 +476,11 @@ An account is leaned on. Steps and versions in a company drawing name their auth
 | **A person who was in a company** | The same, and in that company: its drawings, its log, and the name at the steps, kept in the ended membership (`memberships.name`) | The rest of the account |
 | **A company** | Until their times are over: orders, agreed texts with the last day of the subscription, reminders, and its bare number | Its drawings, files, people, seats, log |
 
-The click only writes `closed_at` and ends every membership; from then on the walls show nothing to anybody. The deleting is done by `delete_what_is_due()`. It is given **no name**: so a mistake in the server program, or somebody who took it over, can delete nobody who did not ask for it. No role gets a right to delete for this.
+The click only writes `closed_at` and ends every membership; from then on the walls show nothing to anybody. The deleting is done by `delete_what_is_due()`. It is given **no name**, so a mistake in the program cannot hit the wrong one. No role of the server gets a new right to remove for this.
+
+**What the server can remove without it, today:** only what [3.3](#33-which-role-touches-which-table) lists for `bidcad_auth`: links, tickets, counters, mails, known browsers, everything of an AI connection, seats and action keys. It has the right for accounts too, but an account cannot go while a membership names it, and everybody has one. Drawings, records, files, memberships, workspaces, orders, agreed texts, sessions and the log it cannot remove.
+
+**Who may close:** only the functions `close_account()` and `close_workspace()`, for the person who asks. The same migration takes back that `bidcad_auth` may change every column of `accounts`. A server program that somebody has taken over could still close in the names of others, because the database believes whom the program names. Then the drawings are there for 30 more days, and the daily mail to us says how many were closed.
 
 ## 6. Where drawings, history and files lie
 

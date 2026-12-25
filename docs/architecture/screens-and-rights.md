@@ -141,7 +141,7 @@ Designed (P15.3, P15.4), [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai
 | **Who gets here** | Everybody without a live session in this browser; after being logged out |
 | **On it** | Mail address, password, *Forgot password*. No code (R-83). After being logged out, why (M4, M6) |
 | **Can be done** | Log in |
-| **Leads to** | BidCad is open elsewhere; or the drawings; or the page to pay if never paid; or "no seat yet". New terms that wait for a yes come first. If an AI was connected, the question *Go on* (M13). From a new browser, M7 goes to the usual place and by mail |
+| **Leads to** | BidCad is open elsewhere; or the drawings; or the page to pay if never paid; or "no seat yet". New terms that wait for a yes come first, and after a leak a new password. If an AI was connected, the question *Go on* (M13). From a new browser, M7 goes to the usual place and by mail |
 | **Empty** | The empty form |
 | **Loading** | While the server is busy the page tries again. While it starts: M8 |
 | **Without network** | Cannot log in |
