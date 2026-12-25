@@ -237,24 +237,31 @@ Goal: BidCad can be sold as licences or memberships, is operable by an AI, and i
 ## Phase 15 — BidCad on the web: accounts, one place at a time, AI connection, companies (added 2026-12-24)
 Goal: BidCad is hosted and paid per person (R-62 to R-70). Everyone logs in at one place, never loses work, uses their own AI on the drawing that is open, and nobody reaches what belongs to another. Approved by the owner 2026-12-24.
 Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanwhile.
-- [~] P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model — `software-architect` (opus), review `security-auditor` (opus) · started 2026-12-24
-- [ ] P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9) — `backend-engineer` (sonnet), review `security-auditor` (opus)
+- [~] P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model — `software-architect` (opus), review `security-auditor` (opus) · started 2026-12-24 · written as docs/adr/0009, status Proposed until the security review
+- [ ] P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9), and the table of isolation tests that fails the gate when a route has none — `backend-engineer` (sonnet), review `security-auditor` (opus)
 - [ ] P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail) — `backend-engineer` (opus)
 - [ ] P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out — `backend-engineer` (opus), review `security-auditor` (opus)
 - [ ] P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work — `wasm-bridge-engineer` (opus)
+- [ ] P15.5a Engine records that can be replayed alone (name of the drawing, paste after a snapshot, undo), digest, test over every command. Before the rest of P15.5 — `rust-core-engineer` (opus)
+- [ ] P15.5b Drawings, one writer each, log and versions on the server — `backend-engineer` (opus)
+- [ ] P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions — `wasm-bridge-engineer` (opus)
 - [ ] P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command — `test-engineer` (opus)
 - [ ] P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account — `frontend-engineer` (sonnet)
 - [ ] P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session — `mcp-engineer` (opus), review `security-auditor` (opus) · in plain words (R-72); the permission screen says that what the AI reads goes to the company of that AI; a list of the AIs that were really tried
 - [ ] P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person — `mcp-engineer` (opus)
+- [ ] P15.9a File of allowed tools and commands, with the test that fails for a new one — `mcp-engineer` (opus)
+- [ ] P15.9b Calls of the AI in the open tab, one undo step each. After P15.8 — `mcp-engineer` (opus)
 - [ ] P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company — `backend-engineer` (opus)
 - [ ] P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country) — `backend-engineer` (opus) · prices of R-71; open: money back within 14 days, country of the bank
-- [ ] P15.12 Tests that try to reach what belongs to another, one for every route and every tool; the gate fails when one is missing — `test-engineer` (opus), review `security-auditor` (opus)
+- [ ] P15.12 Final pass over the isolation tests of P15.2: each wall switched off in turn, former members, races — `test-engineer` (opus), review `security-auditor` (opus)
 - [ ] P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file — `performance-engineer` (opus)
 - [~] P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise — `file-formats-engineer` (opus) · research 2026-12-24: DWG in the browser as a module of its own if it works there (R-74); `.dwt` and SVG are read natively but refused by the web; libraries with allowed licences exist for DGN, IFC, RVT and SKP, to be reviewed; nothing open found for DWF · P15.14a started 2026-12-24
 - [ ] P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65) — `docs-writer` (haiku)
-- [ ] P15.16 Complete security review before opening to the public — `security-auditor` (opus) · plus a review by an outside expert before selling (recommended to the owner) · the list of licences (P15.18) goes to a lawyer before selling
+- [ ] P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4) — `security-auditor` (opus) · plus a review by an outside expert before selling (recommended to the owner) · the list of licences (P15.18) goes to a lawyer before selling
 - [ ] P15.17 Later: one-time codes and authenticator apps (R-67) — `backend-engineer` (opus)
 - [ ] P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74) — `compliance-auditor` (sonnet) + `frontend-engineer` (sonnet)
+- [ ] P15.19 ADR and setup of hosting: address, TLS, proxy, encrypted backups with a tested restore, monitoring, mail delivery — `software-architect` (opus)
+- [ ] P15.20 Terms, privacy, export and deletion of an account, invoices — `backend-engineer` (sonnet)
 
 ## Phase 14 — BidCad as a program to sell (executable and installer dropped by the owner 2026-12-24, R-62: BidCad is hosted; what still applies moves to phases 7, 12 and 13)
 Goal: one executable with localhost interface and MCP, unreadable code, one-payment licence. Details and open owner decisions in `plan.md`.
