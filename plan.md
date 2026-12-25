@@ -314,7 +314,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 4. Server: each request handler runs the engine in a blocking task with timeouts and memory caps; panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
 
 ### 5.7 Backend (`apps/server` + `crates/server-core`) — headless, host-integrated
-BidCad has **no login, no accounts, no organizations, no sharing links** (REGLAS R-33). Identity, tenancy and permissions belong to the host product it will be embedded in (BidFlow, R-34). The backend is designed as a **library first** (`bidcad-server-core` exposes `fn router(state, host: Arc<dyn HostContextProvider>) -> axum::Router`) so the same code can be mounted inside a future Rust backend of the host, and as a thin binary (`apps/server`) for standalone local use.
+**Changed 2026-12-24 (R-62 to R-70): BidCad has its own accounts, companies and memberships; ADR-0009 and phase 15 replace what this section says about identity.** Earlier design: Identity, tenancy and permissions belong to the host product it will be embedded in (BidFlow, R-34). The backend is designed as a **library first** (`bidcad-server-core` exposes `fn router(state, host: Arc<dyn HostContextProvider>) -> axum::Router`) so the same code can be mounted inside a future Rust backend of the host, and as a thin binary (`apps/server`) for standalone local use.
 - **Host context:** every request carries a `HostContext { tenant_id, project_id, user_id, display_name, permissions }` produced by a pluggable `HostContextProvider`: `LocalProvider` (standalone localhost: one fixed local workspace, full permissions) and `TrustedProxyProvider` (the host's same-origin proxy forwards signed headers `X-BidCad-Context` + HMAC with a shared secret, mirroring the host's internal-proxy-secret pattern). BidCad never trusts a tenant id sent by the browser itself.
 - **Resources:** `workspaces` (keyed by host `tenant_id` + `project_id`), `drawings`, `drawing_versions` (immutable, content-addressed blobs, author = host `user_id`), `markups`/`comments` (later), `jobs` (conversions/plots), `audit_log`.
 - **Endpoints (REST, OpenAPI 3.1, under `/api/v1`):** `/drawings` (list, upload DXF/DWG/SVG, download in DXF/DWG/PDF/SVG/PNG), `/drawings/{id}/versions` (list, get, restore), `/drawings/{id}/thumbnail`, `/convert` (DWG⇄DXF), `/plot`, `/health`, `/ready`; `/ws/drawings/{id}` (collaboration, identity from host context); `/mcp` (MCP streamable HTTP, protected by the host context / a local token in standalone mode).
@@ -529,7 +529,28 @@ Goal: sell BidCad as licences or memberships; AI-operable; customizable end to e
 - P13.4 Full customization (workspaces, toolbars, menus, shortcuts, themes, UI scale, profiles). — `frontend-engineer` + `ui-designer`
 - P13.5 Friendliness pass: direct manipulation for command-heavy workflows, usability tests. — `ui-designer` + `cad-interaction-engineer`
 
-### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; ON HOLD: starts only when the owner says so, once the product is advanced and usable)
+### Phase 15 — BidCad on the web: accounts, one place at a time, AI connection, companies (added 2026-12-24, REGLAS R-62 to R-70)
+Goal: BidCad is hosted and paid per person (R-62 to R-70). Everyone logs in at one place, never loses work, uses their own AI on the drawing that is open, and nobody reaches what belongs to another. Approved by the owner 2026-12-24.
+Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can still change: a place is given to another person at most once in 30 days; 7 days after a failed payment before read only.
+- P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model. — `software-architect`; review `security-auditor` (opus)
+- P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9). — `backend-engineer`; review `security-auditor` (opus)
+- P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail). — `backend-engineer`
+- P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out. — `backend-engineer`; review `security-auditor` (opus)
+- P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work. — `wasm-bridge-engineer`
+- P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command. — `test-engineer`
+- P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account. — `frontend-engineer`
+- P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session. — `mcp-engineer`; review `security-auditor` (opus)
+- P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person. — `mcp-engineer`
+- P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company. — `backend-engineer`
+- P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country). — `backend-engineer`
+- P15.12 Tests that try to reach what belongs to another, one for every route and every tool; the gate fails when one is missing. — `test-engineer`; review `security-auditor` (opus)
+- P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file. — `performance-engineer`
+- P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise. — `file-formats-engineer`
+- P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65). — `docs-writer`
+- P15.16 Complete security review before opening to the public. — `security-auditor`
+- P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
+
+### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; executable and installer DROPPED by the owner 2026-12-24, R-62)
 Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.
 Measured 2026-12-22: the browser engine still holds 196 internal source paths and 333 paths of the build machine's home folder; the interface is minified JavaScript, the easiest part to read; local MCP works with 21 tools, on files and not on the drawing open in the browser.
 - P14.1 Executable in Rust with interface, engine, fonts and MCP inside (no Electron): finds a free port, listens on this computer only, opens the browser. — `devops-engineer` + `backend-engineer`

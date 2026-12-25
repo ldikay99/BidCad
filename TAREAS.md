@@ -114,7 +114,7 @@ Goal: a drafter can open BidCad and work without confusion on any screen size. S
 - [-] P6.6 (paused until the end of the project, owner 2026-11-04) Migrate 15 source catalogs to JSON — `i18n-engineer` (haiku) · part 1 (translation memory) merged; part 2 = catalogs per language when UI strings stabilize
 - [ ] P6.7 DXF round-trip corpus + hostile-input property tests — `test-engineer` (sonnet)
 
-## Phase 7 — Backend platform (headless, host-integrated, no accounts)
+## Phase 7 — Backend platform (accounts are now in BidCad, R-66: built through phase 15, whose tasks name the ones they cover)
 - [ ] P7.1 Library router + thin server binary, config, shutdown, tracing, health, problem+json — `backend-engineer` (sonnet)
 - [ ] P7.2 Schema `bidcad` + migrations + dev seed — `backend-engineer` (sonnet)
 - [ ] P7.3 Host context providers (local, HMAC trusted proxy), rate limits, caps — `backend-engineer` (sonnet), review `security-auditor` (opus)
@@ -227,24 +227,45 @@ How to read it: `[ ]` not started, `[~]` in progress or merged with the full sui
 ---
 
 ## Phase 13 — Commercial product: licences, memberships, AI and customization (added 2026-11-04, R-38)
-Goal: BidCad can be sold as licences or memberships, is operable by an AI, and is customizable end to end. Identity and billing stay with the host (R-33, D-14); BidCad enforces entitlements it is given.
+Goal: BidCad can be sold as licences or memberships, is operable by an AI, and is customizable end to end. Accounts and memberships are in BidCad (R-66, phase 15).
 - [ ] P13.1 ADR: licensing and membership model — plans/tiers, entitlement claims issued by the host (signed, offline-tolerant with expiry), feature flags per tier, seat/usage metering hooks, trial mode, behaviour when an entitlement expires (read-only, never data loss) — `software-architect` (opus)
 - [ ] P13.2 Entitlement enforcement in the workbench, engine host and server (feature gates, usage counters, clear upgrade prompts), with tests — `backend-engineer` (sonnet) + `frontend-engineer` (sonnet), review `security-auditor` (opus)
 - [-] P13.3 (cancelled by the owner 2026-12-24, R-61: no AI inside BidCad, everyone brings their own through MCP) In-app AI assistant over the MCP surface (P8.4): natural-language drafting and editing through engine commands, with preview and undo, tier-gated — `mcp-engineer` (sonnet) + `frontend-engineer` (sonnet), design `software-architect` (opus)
 - [ ] P13.4 Full customization: workspaces (saved layouts), customizable toolbars/tool sets/menus, shortcut and alias editors (exist), themes and UI scale, per-user profiles stored locally and syncable through the host — `frontend-engineer` (sonnet) + `ui-designer` (sonnet)
 - [ ] P13.5 Friendliness pass: direct-manipulation alternatives for the most command-heavy workflows (contextual on-canvas toolbars, smart defaults, inline help), measured by usability tests — `ui-designer` (sonnet) + `cad-interaction-engineer` (opus)
 
+## Phase 15 — BidCad on the web: accounts, one place at a time, AI connection, companies (added 2026-12-24)
+Goal: BidCad is hosted and paid per person (R-62 to R-70). Everyone logs in at one place, never loses work, uses their own AI on the drawing that is open, and nobody reaches what belongs to another. Approved by the owner 2026-12-24.
+Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanwhile.
+- [~] P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model — `software-architect` (opus), review `security-auditor` (opus) · started 2026-12-24
+- [ ] P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9) — `backend-engineer` (sonnet), review `security-auditor` (opus)
+- [ ] P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail) — `backend-engineer` (opus)
+- [ ] P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out — `backend-engineer` (opus), review `security-auditor` (opus)
+- [ ] P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work — `wasm-bridge-engineer` (opus)
+- [ ] P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command — `test-engineer` (opus)
+- [ ] P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account — `frontend-engineer` (sonnet)
+- [ ] P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session — `mcp-engineer` (opus), review `security-auditor` (opus)
+- [ ] P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person — `mcp-engineer` (opus)
+- [ ] P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company — `backend-engineer` (opus)
+- [ ] P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country) — `backend-engineer` (opus)
+- [ ] P15.12 Tests that try to reach what belongs to another, one for every route and every tool; the gate fails when one is missing — `test-engineer` (opus), review `security-auditor` (opus)
+- [ ] P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file — `performance-engineer` (opus)
+- [ ] P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise — `file-formats-engineer` (opus)
+- [ ] P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65) — `docs-writer` (haiku)
+- [ ] P15.16 Complete security review before opening to the public — `security-auditor` (opus)
+- [ ] P15.17 Later: one-time codes and authenticator apps (R-67) — `backend-engineer` (opus)
+
 ## Phase 14 — BidCad as a program to sell (executable and installer dropped by the owner 2026-12-24, R-62: BidCad is hosted; what still applies moves to phases 7, 12 and 13)
 Goal: one executable with localhost interface and MCP, unreadable code, one-payment licence. Details and open owner decisions in `plan.md`.
 
-- [ ] P14.1 Executable in Rust with everything inside — on hold (owner decides when)
-- [ ] P14.2 MCP in the same program on the open drawing — on hold (owner decides when)
-- [ ] P14.3 Signed installers and updates — on hold (owner decides when)
-- [ ] P14.4 Release builds without paths, names or personal data — on hold (owner decides when)
-- [ ] P14.5 Obfuscated interface; valuable parts in the native program — on hold (owner decides when)
-- [ ] P14.6 Encrypted files, integrity check, mark per customer — on hold (owner decides when)
-- [ ] P14.7 One-payment licence that works offline — on hold (owner decides when)
-- [ ] P14.8 Rebuild attempt from the executable alone — on hold (owner decides when)
+- [ ] P14.1 Executable in Rust with everything inside — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.2 MCP in the same program on the open drawing — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.3 Signed installers and updates — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.4 Release builds without paths, names or personal data — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.5 Obfuscated interface; valuable parts in the native program — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.6 Encrypted files, integrity check, mark per customer — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.7 One-payment licence that works offline — dropped or moved (R-62, see the title of this phase)
+- [ ] P14.8 Rebuild attempt from the executable alone — dropped or moved (R-62, see the title of this phase)
 
 ## Carried follow-ups (from ADRs and agent reports; attach to the named task when it starts)
 - P2.1/P2.3 — `StateDelta.committed` records; explicit `panic = "abort"` wasm profile; ADR-0005 probe in the P2.4 spike.

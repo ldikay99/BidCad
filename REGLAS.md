@@ -62,13 +62,13 @@
 
 ## 10. Repository, licence, testing and hosting (recorded 2026-10-22 07:48 -05)
 
-- **R-30** · 2026-10-22 · The product is **tested locally first** (localhost). No hosting of any kind yet.
+- **R-30** · 2026-10-22 · The product is **tested locally first** (localhost). No hosting of any kind yet. SUPERSEDED in part by R-62 (2026-12-24): BidCad will be hosted; it is still tested locally first.
 - **R-31** · 2026-10-22 · BidCad's licence is **private/proprietary and strong**: the code is the owner's own product; nobody who has it now or in the future (including collaborators) may sell it, redistribute it or commercialize it. Implemented by the root `LICENSE` (BidCad Proprietary License).
 - **R-32** · 2026-10-22 · The git identity is the owner's (`ldikay99`, already logged in); the remote is a **private** GitHub repository under that account.
 
 ## 11. Integration target (recorded 2026-10-22)
 
-- **R-33** · 2026-10-22 · **No login, no account creation, no user/organization management** in BidCad.
+- **R-33** · 2026-10-22 · **No login, no account creation, no user/organization management** in BidCad. SUPERSEDED by R-66 (2026-12-24).
 - **R-34** · 2026-10-22 · BidCad is built as a separate project so it can later be **integrated into the owner's existing product BidFlow** (`Bizzgrowth/bidflow`) without complications. Design for that compatibility; do not modify work already in progress because of this.
 
 ## 12. Machine usability (recorded 2026-10-22 08:12)
@@ -118,6 +118,11 @@
 - **R-63** · 2026-12-24 · **An account is logged in at one place only.** Logging in somewhere else, also in another browser of the same computer, logs out the place before, so an account can never be used by several people at once. (original: "solo puedes estar en un sitio")
 - **R-64** · 2026-12-24 · **Nobody can see or edit what belongs to another**: strict separation of customers, also through MCP, and nothing is exposed that must not be. (original: "evitar que alguien edite lo de otro o vea lo de otros, toca tener esto bien blindado")
 - **R-65** · 2026-12-24 · **All formats of plans are supported**, saved without losses. The manual (in `docs/`) and the README are kept up to date like a product.
+- **R-66** · 2026-12-24 · **The accounts live in BidCad**, for single persons and for companies.
+- **R-67** · 2026-12-24 · **Whoever logs in while the account is open elsewhere is told so and must confirm**; confirming logs out the other place, and without confirming nobody gets in. No one-time codes for now: codes and authenticator apps come later, once the most important things are built and firm. (original: "debería decirte que ya hay alguien logueado y se cerrará la sesión, si la persona confirma, se desloguea al otro")
+- **R-68** · 2026-12-24 · **Being logged out never loses work**: everything is saved. (original: "todo queda guardado, nada se pierde, eso quiero que lo manejes muy bien")
+- **R-69** · 2026-12-24 · **A connection of an AI cannot be shared around the membership**: it works only with the session that is open, one per account, and stops when that session closes. It must be easy to connect and very secure.
+- **R-70** · 2026-12-24 · **The drawings of a company belong to the company.** When a person leaves, the place is taken back and given to another, and the drawings stay.
 
 ## Derived operating rules (from the above, binding)
 
@@ -134,7 +139,7 @@
 - **D-11** (from R-29) · Drafting conventions are described neutrally ("desktop drafting convention", "industry-standard behaviour"). File-format byte sentinels that literally contain a product name are stored as byte arrays without the readable word.
 - **D-12** (from R-31) · Every package manifest declares the proprietary licence (`license = "LicenseRef-BidCad-Proprietary"` with `license-file = "LICENSE"` where applicable in Cargo; `"license": "UNLICENSED"`, `"private": true` in npm). Nothing is ever published to crates.io or npm.
 - **D-13** (from R-32) · Remote `origin` = `https://github.com/ldikay99/BidCad` (private). The orchestrator pushes `main` after every green gate.
-- **D-14** (from R-33, R-34) · Identity, tenancy and permissions come from the host (BidFlow) at integration time. Until then BidCad runs as a single local workspace with no auth. The server exposes a clean, documented API with a pluggable "host context" (trusted headers/tokens issued by the host) instead of its own accounts. The web UI is packaged so it can be embedded (a mountable workbench component/package plus a postMessage/host bridge), with files coming from and returning to the host.
+- **D-14** (from R-33, R-34) · Identity, tenancy and permissions come from the host (BidFlow) at integration time. Until then BidCad runs as a single local workspace with no auth. The server exposes a clean, documented API with a pluggable "host context" (trusted headers/tokens issued by the host) instead of its own accounts. The web UI is packaged so it can be embedded (a mountable workbench component/package plus a postMessage/host bridge), with files coming from and returning to the host. SUPERSEDED by R-66 (2026-12-24): BidCad has its own accounts, companies and memberships (ADR-0009).
 - **D-15** (from R-15, R-35) · Disk discipline: the root filesystem is small (≈ 45 GB free at start). Rust builds use `debug = 0` for dev/test profiles and `CARGO_INCREMENTAL=0`; each crate compiles its integration tests into **one** test binary (`tests/all/main.rs`); a private target dir must stay under 10 GB; check `df -h ~` before full builds and stop when free space < 8 GB.
 - **D-16** (from R-35, owner approval 2026-10-22: "make it faster if recommended, as long as it does not affect the remote") · Build artefacts live on the Linux filesystem, not on the NTFS data disk: Rust targets in `$HOME/.cache/bidcad/targets/*`; JavaScript packages through pnpm's global virtual store (`enableGlobalVirtualStore: true` in `pnpm-workspace.yaml`, store at `~/.local/share/pnpm/store`), so each checkout's `node_modules` holds only links. Vite/Vitest configs allow the store directory (`server.fs.allow`). Nothing about the remote changes.
 

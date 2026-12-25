@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:29 -05 — Plan for the web approved by the owner; rules R-66 to R-70, phase 15
+- **What changed:** The owner approved the plan for BidCad on the web and it starts: own accounts, one place at a time with confirmation, no lost work, AI connection tied to the open session, companies own their drawings. Phase 15 added, executable dropped. Nothing of it is built yet; the design (P15.1) starts while the 3D work is closed.
+- **Files:** REGLAS.md, plan.md, TAREAS.md, .claude/skills/axum-backend/SKILL.md
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** none
+- **Notes:** Open for the owner: repository private or public; 30 days between changes of a place and 7 days after a failed payment (used as values that can be changed); country of payment; page with the notices of the libraries (R-25).
+
 ### 2026-12-24 20:14 -05 — Rules R-62 to R-65 recorded: hosted, paid per person, one login at a time
 - **What changed:** The owner decided how BidCad is sold: hosted, membership per person (monthly, quarterly, yearly), single persons or companies that buy places, same product for both, no free plan, no executable. An account is logged in at one place only. Customers are strictly separated, also through MCP. All plan formats, manual and README kept as a product. Nothing of it is built yet.
 - **Files:** REGLAS.md, TAREAS.md

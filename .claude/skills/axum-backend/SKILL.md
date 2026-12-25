@@ -5,6 +5,8 @@ description: Use when writing or reviewing the Rust server — apps/server (bina
 
 # BidCad Axum backend
 
+> **Changed 2026-12-24:** R-33 is superseded by R-62 to R-70. BidCad has its own accounts, sessions, companies and memberships. Where this skill says there are none, `docs/adr/0009-*` and phase 15 of `plan.md` win.
+
 Authoritative source: `plan.md` §3.2, §5.7, §5.9, §6 Phase 7, §10. `REGLAS.md` overrides (R-33: no login, no accounts, no user/organization management; R-34 and D-14: identity, tenancy and permissions come from the host product). All text English.
 
 ## 0. Pinned stack
