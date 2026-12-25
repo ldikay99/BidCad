@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use miniz_oxide::deflate::core::{CompressorOxide, TDEFLFlush, TDEFLStatus, compress_to_output, create_comp_flags_from_zip_params};
+
 use super::Image;
 use super::simplify::Fast;
 
@@ -120,6 +122,68 @@ pub(super) fn guess(img: &Image) -> usize {
     let height = u32::try_from(rgba.len() / band * ROWS).unwrap_or(0);
     let some = encode(&Image { width: img.width, height, rgba });
     some.map_or(0, |b| (b.len() as f64 * f64::from(img.height) / f64::from(height.max(1))) as usize)
+}
+
+/// An opaque image written a few rows at a time, from the top: it is never whole in memory.
+pub(crate) struct Rows {
+    out: Vec<u8>,
+    zip: Box<CompressorOxide>,
+    /// Bytes of a row, and rows that are still to come.
+    row: usize,
+    left: u32,
+}
+
+impl Rows {
+    pub(crate) fn new(width: u32, height: u32) -> Option<Rows> {
+        let mut out = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+        let mut head = Vec::with_capacity(13);
+        head.extend(width.to_be_bytes());
+        head.extend(height.to_be_bytes());
+        head.extend([8, 2, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &head)?;
+        let flags = create_comp_flags_from_zip_params(6, 1, 0);
+        let row = usize::try_from(width).ok()?.checked_mul(4).filter(|n| *n > 0)?;
+        Some(Rows { out, zip: Box::new(CompressorOxide::new(flags)), row, left: height })
+    }
+
+    fn pack(&mut self, raw: &[u8], flush: TDEFLFlush) -> Option<()> {
+        let mut packed = Vec::new();
+        let (status, _) = compress_to_output(&mut self.zip, raw, flush, |b| {
+            packed.extend(b);
+            true
+        });
+        let done = if matches!(flush, TDEFLFlush::Finish) { TDEFLStatus::Done } else { TDEFLStatus::Okay };
+        if status != done {
+            return None;
+        }
+        if packed.is_empty() { Some(()) } else { chunk(&mut self.out, b"IDAT", &packed) }
+    }
+
+    /// Whole rows, four bytes a pixel.
+    pub(crate) fn add(&mut self, rgba: &[u8]) -> Option<()> {
+        let rows = rgba.chunks_exact(self.row);
+        self.left = self.left.checked_sub(u32::try_from(rows.len()).ok()?)?;
+        let mut raw = Vec::with_capacity(rgba.len());
+        for row in rows {
+            raw.push(1);
+            let mut before = [0u8; 4];
+            for p in row.as_chunks::<4>().0 {
+                raw.extend(p.iter().zip(before).take(3).map(|(v, b)| v.wrapping_sub(b)));
+                before = *p;
+            }
+        }
+        self.pack(&raw, TDEFLFlush::None)
+    }
+
+    /// The file; `None` when rows are missing.
+    pub(crate) fn finish(mut self) -> Option<Vec<u8>> {
+        if self.left > 0 {
+            return None;
+        }
+        self.pack(&[], TDEFLFlush::Finish)?;
+        chunk(&mut self.out, b"IEND", &[])?;
+        Some(self.out)
+    }
 }
 
 #[cfg(test)]

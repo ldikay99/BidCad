@@ -2,7 +2,7 @@
 //! device's paper (`width`/`height`, `margins` in mm) at its `resolution`.
 //!
 //! PDF goes to [`crate::pdf`]. PNG draws the sheet on white paper at the device resolution
-//! (capped at [`MAX_PNG_PIXELS`]), with the plot style table and lineweights as PDF uses them.
+//! (a large one in parts, one after the other), with the plot style table and lineweights as PDF uses them.
 //! SVG shows the sheet of a layout or the model-space extents. Every output applies the plot
 //! style table (the `plotStyleTable` option, else the page setup's): pen colours, screening,
 //! lineweights, linetype overrides and end/join/fill styles.
@@ -12,13 +12,17 @@ use std::sync::Arc;
 use bidcad_color::Rgb;
 use bidcad_doc::{Drawing, Space};
 use bidcad_geom::{Bounds2, Vec2};
-use bidcad_render::{Sheet, paper, raster};
+use bidcad_render::{DisplayList, Sheet, paper, raster};
 use serde_json::Value;
 
+use crate::model3d::png::Rows;
 use crate::{IoError, PdfOptions, Result, pdf};
 
-/// Largest PNG plot (pixels); larger sheets are drawn at a lower resolution.
-pub const MAX_PNG_PIXELS: f64 = 40.0e6;
+/// Most pixels of a PNG plot. A sheet that would have more is refused: it is never drawn at a lower resolution
+/// than the one that was chosen.
+pub const MAX_PNG_PIXELS: f64 = 1.0e9;
+/// Pixels drawn at once: a larger sheet is drawn in parts, a strip of rows after the other.
+const PART_PIXELS: f64 = 40.0e6;
 
 /// Plot `space` with JSON options (the engine's `plot` hook): PDF unless `output` is `png` or
 /// `svg`. `margins: [l, b, r, t]` (mm) bound the printable area of this plot (model space or a
@@ -68,15 +72,16 @@ fn fit_scale(b: &Bounds2, sheet: &Sheet, o: &PdfOptions) -> f64 {
 fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let (sheet, page, o) = sheet(d, space, &PdfOptions::from_json(opts))?;
     let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
-    // Pixels per paper unit, lowered so the image stays within the caps.
-    let mut k = sheet.unit_mm / 25.4 * dpi;
-    let (w, h) = (sheet.size.x * k, sheet.size.y * k);
-    let shrink = (MAX_PNG_PIXELS / (w * h).max(1.0)).sqrt().min(16384.0 / w.max(h).max(1.0)).min(1.0);
-    if !(shrink.is_finite() && shrink > 0.0) {
-        return Err(IoError::Format("the sheet is too large to plot as an image".into()));
+    // Pixels per paper unit.
+    let k = sheet.unit_mm / 25.4 * dpi;
+    let (w, h) = ((sheet.size.x * k).round(), (sheet.size.y * k).round());
+    let most = f64::from(raster::MAX_SIDE);
+    if !(w <= most && h <= most && w * h <= MAX_PNG_PIXELS) {
+        return Err(IoError::Format(format!(
+            "at {dpi:.0} dpi this sheet has {w:.0} x {h:.0} pixels, which is too many for an image; choose a lower resolution, or PDF, which stays sharp at any size"
+        )));
     }
-    k *= shrink;
-    let px = |v: f64| (v * k).round().clamp(1.0, 16384.0) as u32;
+    let px = |v: f64| (v * k).round().max(1.0) as u32;
     let (width, height) = (px(sheet.size.x), px(sheet.size.y));
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
     let table = bidcad_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
@@ -115,7 +120,34 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     };
     let px_per_mm = if lineweights { (k / sheet.unit_mm) as f32 } else { 0.0 };
     let ro = raster::RasterOptions { background: Rgb(255, 255, 255), hairline: 1.0, px_per_mm, antialias: true };
-    raster::render_png(&list, &view, &ro).ok_or_else(|| IoError::Format("render failed".into()))
+    let rows = (PART_PIXELS / f64::from(width)).max(1.0) as u32;
+    image(&list, &view, &ro, rows).ok_or_else(|| IoError::Format("render failed".into()))
+}
+
+/// The PNG of a view, drawn at most `rows` at a time.
+fn image(list: &DisplayList, view: &raster::View, o: &raster::RasterOptions, rows: u32) -> Option<Vec<u8>> {
+    if view.height <= rows {
+        return raster::render_png(list, view, o);
+    }
+    // The thinnest lines go another way that is not the same to the pixel when a line is cut off: over one pixel wide
+    // they do not.
+    let o = &raster::RasterOptions { hairline: o.hairline.max(1.01), ..*o };
+    // What is drawn from beyond the edge of a strip: half of the widest line.
+    let widest = list.prims.iter().map(|p| p.lw * o.px_per_mm).fold(o.hairline, f32::max);
+    let beyond = (widest / 2.0).ceil().clamp(1.0, 4096.0) as u32 + 2;
+    let row = view.width as usize * 4;
+    let mut file = Rows::new(view.width, view.height)?;
+    for first in (0..view.height).step_by(rows.max(1) as usize) {
+        let end = first.saturating_add(rows).min(view.height);
+        let (from, to) = (first.saturating_sub(beyond), end.saturating_add(beyond).min(view.height));
+        let height = to - from;
+        // Moved by whole pixels, so that every row is what it is in one piece.
+        let up = (f64::from(view.height) / 2.0 - f64::from(from) - f64::from(height) / 2.0) / view.scale;
+        let part = raster::View { center: view.center + Vec2::new(0.0, up), height, ..*view };
+        let drawn = raster::render(list, &part, o)?;
+        file.add(drawn.data().get((first - from) as usize * row..(end - from) as usize * row)?)?;
+    }
+    file.finish()
 }
 
 fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
@@ -222,16 +254,47 @@ mod tests {
         let a4 = json!({"output": "png", "resolution": 100, "width": 210, "height": 297, "landscape": true, "margins": [5, 5, 5, 5]});
         let png = plot(&d, &Space::Model, &a4).unwrap();
         assert_eq!(png_size(&png), (1169, 827), "A4 landscape at 100 dpi");
-        // Huge sheets at a high resolution are capped.
+        // What is too much for an image is refused, not made with fewer pixels.
         let big = json!({"output": "png", "resolution": 2400, "width": 841, "height": 1189});
-        let (w, h) = png_size(&plot(&d, &Space::Model, &big).unwrap());
-        assert!(f64::from(w) * f64::from(h) <= MAX_PNG_PIXELS * 1.01 && w <= 16384 && h <= 16384);
+        let refused = plot(&d, &Space::Model, &big).unwrap_err().to_string();
+        assert!(refused.contains("at 2400 dpi this sheet has 112346 x 79465 pixels"), "{refused}");
         let layout = Space::Paper(d.layouts[0].name.clone());
         let svg = String::from_utf8(plot(&d, &layout, &json!({"output": "svg"})).unwrap()).unwrap();
         assert!(svg.starts_with("<svg"));
         assert!(plot(&d, &layout, &json!({"output": "png", "resolution": f64::NAN, "margins": [1, 2, 3]})).is_ok());
         assert!(plot(&d, &Space::Model, &json!({"output": "dwf"})).is_err());
         assert!(plot(&d, &Space::Model, &json!({})).unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn a_large_sheet_has_the_resolution_that_was_chosen() {
+        // A1 at 300 dpi: 70 million pixels, in two parts.
+        let a1 = json!({"output": "png", "resolution": 300, "width": 594, "height": 841, "landscape": true});
+        assert_eq!(png_size(&plot(&drawing(), &Space::Model, &a1).unwrap()), (9933, 7016));
+    }
+
+    #[test]
+    fn an_image_in_parts_has_no_seams() {
+        let mut d = drawing();
+        // Lines of all directions, wide ones too.
+        for i in 0..40 {
+            let (a, b) = (f64::from(i) * 2.5, f64::from(40 - i) * 1.2);
+            let c = Common { lineweight: bidcad_doc::Lineweight::Mm100([13, 50, 211][i as usize % 3]), ..Common::default() };
+            let line = Line { a: Vec3::new(a, 0.0, 0.0), b: Vec3::new(100.0 - a, 48.0 - b, 0.0) };
+            d.add(&Space::Model, c, EntityKind::Line(line)).unwrap();
+        }
+        let list = bidcad_render::build_plot(&d, &Space::Model, &bidcad_render::Options { lineweights: true, ..Default::default() });
+        let view = raster::View::fit(&list.bounds, 700, 353, 0.05);
+        let o = raster::RasterOptions { background: Rgb(255, 255, 255), hairline: 1.01, px_per_mm: 12.0, antialias: true };
+        let pixels = |png: Vec<u8>| tiny_skia::Pixmap::decode_png(&png).unwrap();
+        let whole = pixels(image(&list, &view, &o, 353).unwrap());
+        assert!(whole.data().iter().any(|b| *b < 100));
+        for rows in [1, 50, 176, 352] {
+            let parts = pixels(image(&list, &view, &o, rows).unwrap());
+            // (The smoothing of an edge may differ by one of its sixteen steps.)
+            let most = whole.data().iter().zip(parts.data()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(most <= Some(16) && whole.data().len() == parts.data().len(), "{rows} rows: {most:?}");
+        }
     }
 
     #[test]

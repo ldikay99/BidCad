@@ -70,9 +70,13 @@ impl Default for RasterOptions {
     }
 }
 
+/// Longest side of an image, and the most pixels that are drawn at once.
+pub const MAX_SIDE: u32 = 65_535;
+const MAX_PIXELS: u64 = 1 << 28;
+
 /// Render to a pixmap. Returns `None` for zero or absurd sizes.
 pub fn render(list: &DisplayList, view: &View, o: &RasterOptions) -> Option<Pixmap> {
-    if view.width == 0 || view.height == 0 || view.width > 16384 || view.height > 16384 {
+    if view.width == 0 || view.height == 0 || view.width.max(view.height) > MAX_SIDE || u64::from(view.width) * u64::from(view.height) > MAX_PIXELS {
         return None;
     }
     let mut pm = Pixmap::new(view.width, view.height)?;
