@@ -109,7 +109,7 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 | DWG | `acadrust` (server only, unmodified) | 0.6.6 |
 | HTTP server | `axum` + `tokio` + `tower-http` | 0.8.9 / 1.54.1 / 0.7.1 |
 | Database | PostgreSQL + `sqlx` (compile-time checked queries, migrations) | 18 / 0.9.0 |
-| Object storage | `object_store` (local FS in dev, any S3-compatible in prod) | 0.14.2 |
+| Object storage | `FileStore`, a small interface of our own: the folder of the machine now, any S3-compatible service later (ADR-0009 §3.6) | own |
 | Host context | No own auth (REGLAS R-33): `HostContextProvider` — local single workspace, or HMAC-signed context from the host's same-origin proxy (`hmac` + `sha2`) |
 | API contract | `utoipa` (+ `utoipa-axum`) → OpenAPI 3.1 → generated TS client | 6.0.0 |
 | MCP | `rmcp` (streamable HTTP transport) | 3.6.0 |
@@ -148,7 +148,7 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 | Local ports | web dev 47310 · web preview/E2E 47311 · API 47320 · PostgreSQL 47332 · dev SMTP 47325 · dev mail UI 47326 — all `127.0.0.1` (REGLAS D-08) |
 | Reverse proxy / TLS | Caddy (automatic HTTPS, HTTP/3, sets COOP/COEP/CSP headers) |
 | Database | `postgres:18-alpine` |
-| Object storage (prod) | Any S3-compatible service through `object_store`; dev uses the local filesystem backend |
+| Object storage (prod) | The folder of the machine through `FileStore`; an S3-compatible service later (R-95) |
 | Images | Multi-stage builds; runtime on `gcr.io/distroless/cc-debian13` (server) and Caddy (static web) |
 | CI | GitHub Actions (when the remote exists) running `scripts/gate.sh` |
 | Observability | OpenTelemetry → any OTLP collector; structured JSON logs |
@@ -275,7 +275,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 │ collaboration hub (per-drawing authority runs the same engine)        │
 │ MCP endpoint (streamable HTTP) · rate limits · audit log              │
 └────────┬─────────────────────────────┬────────────────────────────────┘
-         │ PostgreSQL 18               │ object_store (FS / S3-compatible)
+         │ PostgreSQL 18               │ FileStore (folder, later S3)     
 ```
 
 ### 5.2 Engine worker
@@ -317,7 +317,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 Rewritten 2026-12-24. The decision is ADR-0009 (`docs/adr/0009-web-accounts-sessions-and-ai.md`), the resources are in `docs/architecture/resources.md`. In short:
 - BidCad has its own accounts, companies, seats and memberships (R-62 to R-85). One account works at one place at a time.
 - **The server never runs the engine (R-90).** No conversion, thumbnail, plot, render, export or replay. It keeps bytes, checks who may read and write them, passes the messages of an AI to the open tab, and handles payments. `server_has_no_engine` proves it.
-- `crates/server-core` holds the services and the database access, `apps/server` the routes. PostgreSQL schema `bidcad`, a wall per owner in every query and in the database itself. Files only through `object_store`.
+- `crates/server-core` holds the services and the database access, `apps/server` the routes. PostgreSQL schema `bidcad`, a wall per owner in every query and in the database itself. Files only through `FileStore`.
 - Errors as RFC 9457; strict sizes; limits of attempts only for login, sign-up, recovery and mails, never for MCP (R-87); one key per action so that nothing happens twice (R-88).
 - Collaboration of several people in one drawing (ADR-0004) is not part of the first version.
 
@@ -449,7 +449,7 @@ Goal: drawings, versions, conversion and plotting served by a reusable Rust back
 - P7.1 `apps/server` + `crates/server-core` scaffold: library router + thin binary, config from env, graceful shutdown, tracing, health/ready, RFC 9457 problem+json errors. — `backend-engineer`
 - P7.2 Schema (own PostgreSQL schema `bidcad`) + sqlx migrations (§5.7 resources), dev seed. — `backend-engineer`
 - P7.3 Host context: `HostContextProvider` trait, `LocalProvider`, `TrustedProxyProvider` (HMAC-signed context header), rate limits, input caps. — `backend-engineer` (review: `security-auditor`)
-- P7.4 Drawings and versions: upload, content-addressed blobs via `object_store`, version list/get/restore, thumbnails (server-side PNG render). — `backend-engineer`
+- P7.4 Drawings and versions: upload, content-addressed blobs via `FileStore`, version list/get/restore, thumbnails (server-side PNG render). — `backend-engineer`
 - P7.5 Conversion and plot services (DWG⇄DXF, PDF/PNG/SVG) running the engine in bounded blocking tasks with timeouts and memory caps. — `file-formats-engineer`
 - P7.6 OpenAPI generation + `packages/api-client` generation + TanStack Query hooks; contract test in the gate. — `backend-engineer`
 - P7.7 Web: local workspace browser (drawings list, versions panel, open/save to the server from the workbench) — no sign-in, no accounts. — `frontend-engineer`
