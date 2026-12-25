@@ -2,13 +2,15 @@
 # heavy COMMAND...  Runs one heavy command (build, tests, browser) in one of the shared slots, so that
 # many agents never compile at once: each waits its turn and then goes at full speed. Who came first
 # goes first; HEAVY_FIRST=1 goes before the others (orchestrator only). HEAVY_LIGHT=1 is a lane of its
-# own for one short command (a check of one crate, one test file): one at a time, stopped after 150 s.
+# own for one short command (a check of one crate, one test file): one at a time, on three cores, stopped
+# after 150 s. Helper crates outside the repository get its compiler too, so that the shared cache serves them.
 S=$HOME/.cache/bidcad/slots; Q=$S/queue; mkdir -p "$Q"; N=${HEAVY_SLOTS:-3}; t0=$SECONDS
+[ -n "${RUSTUP_TOOLCHAIN:-}" ] || export RUSTUP_TOOLCHAIN=1.99.1
 ulimit -e 1 2>/dev/null # test browsers would raise their own priority above the owner's programs
 if [ -n "${HEAVY_LIGHT:-}" ]; then
   exec 8>"$S/light.lock"; flock 8
   export CARGO_BUILD_JOBS=2; unset HEAVY_LIGHT
-  taskset -c 0-7 nice -n 19 ionice -c3 timeout 150 "$@" 8>&-; r=$?
+  taskset -c 5-7 nice -n 19 ionice -c3 timeout 150 "$@" 8>&-; r=$?
   [ "$r" -eq 124 ] && echo "heavy: not a short command, stopped after 150 s: take a normal turn" >&2
   exit "$r"
 fi
