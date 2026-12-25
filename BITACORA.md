@@ -18,6 +18,15 @@
 
 ## 2026-12-24
 
+### 2026-12-24 19:54 -05 — Rule R-61 recorded: no AI inside BidCad
+- **What changed:** The owner decided that BidCad carries and pays for no AI; everyone uses their own through MCP. P13.3 (assistant inside the program) is cancelled.
+- **Files:** REGLAS.md, TAREAS.md, plan.md
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** none
+
 ### 2026-12-24 19:46 -05 — Engine 21 in main: bright rooms while walking, clicks that wait their turn
 - **What changed:** The eye gets used to a room again, so rooms are bright by day, and no dashes show beside gaps, frames and casings (P11.51). The ring while walking follows the pointer exactly (P11.33). Showers, tubs, sinks and tall cabinets of a PDF plan are made as drawn (P11.46c). Clicks and keys wait for the commands before them, what palettes read holds up nobody, an upright picture is the middle of the view (P11.24). No new heavy work starts while memory is short; helper crates share the compile cache.
 - **Faults found on the way:** The session closed at 14:02 and stopped every agent; nothing was lost, measurements were repeated. Eight interface tests had failed since the properties palette asks about 3D objects: they counted what it reads as commands of the person; corrected. The computer ran out of memory at 18:25 with builds and a large browser open, hence the new rule.
