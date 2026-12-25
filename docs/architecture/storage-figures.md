@@ -4,7 +4,7 @@ Measured for [ADR-0009](../adr/0009-web-accounts-sessions-and-ai.md) §3.6, Dece
 
 | Mark | Meaning |
 |---|---|
-| **R** | Records and whole versions in the format of P15.5a as it stood at `d53ed060`: exact, but **not finished**. To be repeated when it is |
+| **R** | Records and whole versions in **format 1** of P15.5a (`8f23c40e`), the one that is kept for ever |
 | **D** | Today's DXF text and today's command records. The time or size will be another with the new format |
 | **E** | Worked out from measured figures, not measured |
 
@@ -29,11 +29,22 @@ The sessions are **scripts, not recordings of people**. They say how large thing
 
 **Packing library:** `zstd-safe` 8.5.0 (zstd 1.6.0, BSD-3-Clause, on the list of ADR-0003). As a module of its own it has 412 KB, 119 KB compressed. The gzip that browsers have built in costs nothing but takes no reference, so it cannot make differences; the browser used here has no zstd built in at all. The pure Rust one that was tried (`structured-zstd` 0.5.0) has 893 KB, 227 KB compressed. It needs a C compiler (clang) when it is built.
 
-**Writing a huge version** holds the engine up for 4 to 6 s in the browser today (D) and people feel that. The new format is written 7 to 17 times as fast (56 and 155 ms instead of 0.97 and 1.65 s, outside the browser, R), so about 0.3 to 0.9 s are left (E). That is still felt.
+**Writing a huge version is not felt any more** (R, in a browser, processor at a load of 19). The DXF snapshot of today holds the engine up for 4 to 6 s in one go (D). Format 1 is written in slices between which the person goes on drawing:
 
-- **It has to be written in slices, in the same worker.** Taking the state at step 200 is only a pointer to the drawing (`Arc`), so nobody waits for it, not even an AI. The text is then written in pieces of a few milliseconds between two frames.
-- A second engine in another worker is the worse way: it opens the version before and the steps, which takes longer than writing, and needs the memory twice (107 to 134 MB for a huge drawing).
-- **Packing goes into a small worker of its own**, which ends afterwards: 0.7 to 1.3 s and 105 to 112 MB for a huge drawing, 0.1 s and 26 MB for a small one (D).
+
+| | House by hand | City | Square |
+|---|---:|---:|---:|
+| Starting it, at step 200 | 1 to 2 ms | 1 ms | 1 to 8 ms |
+| All slices of 32 KB together | 23 to 30 ms | 181 to 198 ms | 348 to 696 ms |
+| Usual slice | 0.4 ms | 0.3 ms | 0.3 to 0.4 ms |
+| Longest slice | 3 to 7 ms | 13 to 21 ms | 22 to 65 ms |
+| Slices above 8 ms | none | 2 of 445 | 3 to 21 of 498 |
+| Packing the difference, level 9 | 0.05 s | 0.3 s | 0.6 to 1.7 s |
+| Memory for packing | 26 MB | 75 MB | 85 MB |
+
+- **The engine writes it in the same worker, a few slices for each frame.** Nobody waits for it, not even an AI: the state at step 200 is only a pointer to the drawing. The few long slices are single objects or tables, which are never cut, and cost a frame or a few once in 200 steps.
+- A second engine in another worker is not needed. It would open the version before and the steps first, and need the memory twice.
+- **Packing goes into a small worker of its own**, which ends afterwards and gives its memory back.
 
 ## How large a drawing with its history is
 
@@ -47,13 +58,13 @@ R, level 9 and the values above. "Steps" are the last 1,000, packed. Up to 199 o
 | AI, small calls | 10,000 | 8,337 | 109 KB | 493 KB | 19 KB | **0.5 MB** |
 | Normal: a 3D house with garden, edited | 4,000 | 5,476 | 173 KB | 659 KB | 30 KB | **0.7 MB** |
 | The same, edited for long | 20,000 | 9,463 | 383 KB | 4.0 MB | 29 KB | **4.0 MB** |
-| Huge: a city | 1,000 | 14,152 | 0.8 MB | 0.9 MB | 41 KB | **1.0 MB** |
-| Huge: a square in 3D | 1,000 | 19,890 | 0.9 MB | 1.0 MB | 39 KB | **1.1 MB** |
-| Worst: up to a third of the sheet moved each time | 1,000 | 2,421 | 203 KB | 1.2 MB | 77 KB | **1.2 MB**, and about 5.5 MB for a while (E) |
+| Huge: a city | 1,000 | 14,152 | 0.8 MB | 0.9 MB | 37 KB | **1.0 MB** |
+| Huge: a square in 3D | 1,000 | 19,890 | 0.9 MB | 1.0 MB | 36 KB | **1.0 MB** |
+| Worst: up to a third of the sheet moved each time | 1,000 | 2,421 | 203 KB | 1.2 MB | 0.3 MB | **1.5 MB** |
 
 - A huge drawing after 20,000 steps would have about 7 MB (E).
 - **What grows for good is one mark per 200 steps.** Against the version just before, it takes 8 to 12 KB for ordinary edits, 46 KB for large calls of an AI and 108 KB when everything moves. With the supports and the whole versions counted in, a mark takes 10 to 40 KB on average in the small and normal drawings.
-- In the worst session 51 of 1,000 steps had more than 256 KiB, so each brings a version that stays until it is no longer among the last 1,000. The cause is one object: a fill with an outline of thousands of points. When a few points do not come out exact with the matrix, the whole outline is written again.
+- Only 1 of the 1,000 steps of the worst session has more than 256 KiB and brings a version of its own. Another 50 have 50 KB and more: a fill with an outline of thousands of points moves with them, and the points that do not come out exact are written out.
 
 **Per person, with 30 drawings: 4 to 120 MB**, about 18 MB if all are like the house by hand with 4,000 steps. This rests on the 30 drawings and on 1,000 to 20,000 steps in each, which are **assumptions, not measured**. The plans, pictures and PDFs people bring along are not in it and can be far more. **It is no promise.**
 
@@ -65,15 +76,15 @@ R. Bytes per step, the body alone:
 
 | Session | Plain, mean | Plain, 95 % are below | Packed one by one | Packed in 200, zstd 9 | gzip instead |
 |---|---:|---:|---:|---:|---:|
-| House by hand | 362 | 753 | 214 | 53 | 57 |
-| AI, large calls | 4,619 | 9,130 | 955 | 428 | 543 |
-| AI, small calls | 339 | 544 | 193 | 19 | 26 |
-| Edits, small and huge drawings | 175 to 229 | 338 to 378 | 144 to 167 | 29 to 41 | 31 to 43 |
-| Large moves, without the 51 above | 482 | – | – | 78 | 79 |
+| House by hand | 364 | 749 | 214 | 53 | 57 |
+| AI, large calls | 4,612 | 9,130 | 955 | 428 | 543 |
+| AI, small calls | 340 | 544 | 193 | 19 | 26 |
+| Edits, small and huge drawings | 177 to 230 | 338 to 378 | 144 to 163 | 29 to 37 | 31 to 39 |
+| Large moves | 5,819 | 91,352 | 471 | 321 | 504 |
 
 - **Blocks of 200 are right.** 50 take 10 to 55 % more, 1,000 save 0 to 18 % and would keep five times as many rows waiting.
-- With these sizes the 200 steps always came before the 4 MiB (largest block 0.8 MB).
-- Records as commands were smaller only for an AI with large calls (1.3 KB instead of 4.6 KB) and for large moves.
+- With these sizes the 200 steps always came before the 4 MiB (largest block 1.5 MB, of large moves).
+- Records as commands were smaller only for an AI with large calls (1.3 KB instead of 4.6 KB) and for large moves (1.0 KB instead of 5.8 KB).
 
 ## Whole versions
 
@@ -105,8 +116,9 @@ D, in a browser on the development computer with a graphics card, from "the engi
 | Memory of the engine | 4 to 16 MB | 107 MB | 134 MB |
 
 - **An old state opens as fast as the last one.** What takes long in a huge drawing is the picture, not the history.
-- Outside the browser a version of the new format is read in 0.09 s (small) and 0.3 to 0.6 s (huge), 200 steps take 0.05 to 0.7 s, and every one of the eight states tried came back **equal to the byte** (R).
-- Unpacking takes 0.02 s (small) and 0.1 to 0.2 s (huge).
+- **Format 1 opens a version faster than DXF** (R, in a browser): 0.2 s for the house by hand, 0.6 to 0.7 s for the city, 1.0 to 2.3 s for the square, all with the check of the digest. The table above will be shorter by what is saved at reading.
+- 200 steps take 0.04 to 0.7 s, and 1 s if they are large moves (R, outside the browser; a first run of 17 s, while the whole machine stalled, was repeated twice and is left out). All ten states tried came back **equal to the byte**, one of them after 1,000 steps.
+- Unpacking takes 0.01 s (small) and 0.03 to 0.13 s (huge) (R).
 
 ## The database
 
@@ -117,21 +129,21 @@ PostgreSQL 18 in a container with 1 GB of memory and 0.75 processors, in the tab
 | House by hand | 361 | 633 | **1.9 GB** |
 | Only large calls of an AI | 3,883 | 1,665 | **5.0 GB** |
 
-The bytes of a row are R, measured with 600,000 and 300,000 rows; the totals are E. Three million rows of nearly the same size (372 bytes, assumed records) were really loaded and took 1.85 GB, 279 MB of it indexes. 300,000 versions take 0.2 GB more.
+The bytes of a row are R, measured with 300,000 and 180,000 rows (637 and 1,666; 633 and 1,665 with twice as many before); the totals are E. Three million rows of nearly the same size (372 bytes, assumed records) were really loaded and took 1.85 GB, 279 MB of it indexes. 300,000 versions take 0.2 GB more.
 
 - **10 GB hold the rows of 1,000 people**, also if all of them only had large calls of an AI, and nearly if all drawings had 199 rows waiting at once. Up to 2 GB for the write-ahead log come on top, as it was set here.
 - **The limits alone do not promise it.** 1,000 accounts with 64 MiB each would be 67 GB, with 8 MiB they are 8 GB of bodies and up to 15 GB on disk. That is what the alarm at 60 % is for.
 - **No partitions.** No figure asks for them: rows are found by the index, and tidying up after packing takes 76 s for 3 million rows.
 - **Packing the body of each row in the browser is not worth it:** a quarter less room, and the server would have to unpack what somebody sent before it packs the block. PostgreSQL packs large ones by itself.
-- **What an account has waiting must be kept as a running number**, not added up: adding takes 0.3 to 1.3 s.
+- **What an account has waiting must be kept as a running number**, not added up: adding takes up to 1.3 s when the rows are not in memory.
 
 | Time, with other work running (load 6 to 20) | |
 |---|---:|
-| All waiting rows of a drawing | 6 to 27 ms; 250 ms with large calls of an AI |
+| All waiting rows of a drawing | 6 to 37 ms; 16 to 250 ms with large calls of an AI |
 | List of its versions | 0.5 ms |
-| Saving, 8 at once, 1 step each | 21 to 123 ms, 64 to 385 a second |
-| Saving, 8 at once, 20 steps each | 52 to 246 ms, 32 to 153 a second |
-| Taking the rows of one drawing away | 0.3 to 1.6 s |
+| Saving, 8 at once, 1 step each | 18 to 123 ms, 64 to 446 a second |
+| Saving, 8 at once, 20 steps each | 22 to 246 ms, 32 to 369 a second |
+| Taking the rows of one drawing away | 1 ms to 1.6 s |
 
 Saving waits for the disk, which others used too. The times are to be measured again on the real machine (P15.23b).
 
@@ -164,4 +176,4 @@ The head of the script lists what it needs. Sizes do not depend on the load of t
 | `edits` | Small changes all over a drawing that is there already |
 | `moves` | Up to a third of the sheet is moved each time |
 
-`crates/wasm/examples/history.rs` makes them and still writes a stand-in for the records, because the format of P15.5a is not on main. With it, the example takes its records and versions from the engine, and `BIDCAD_HISTORY_AS=whole` measures them.
+`crates/wasm/examples/history.rs` makes them. It still writes a stand-in for the records, because format 1 is not on main yet. When it is, the example takes its records and versions from the engine, and `BIDCAD_HISTORY_AS=whole` measures them. The figures marked R were made that way.
