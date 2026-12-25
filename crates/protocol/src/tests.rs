@@ -230,6 +230,33 @@ fn committed_records_convert_both_ways() {
 }
 
 #[test]
+fn drawing_records_convert_both_ways_and_the_head_stands_alone() {
+    let mut s = engine::Session::new();
+    s.set_records(true);
+    let uid = s.docs[0].uid;
+    s.name_drawing(uid, "plan-7", 0, 0).unwrap();
+    s.execute("line", &json!({"points": [[0, 0], [1, 2]]})).unwrap();
+    s.execute("u", &json!({})).unwrap();
+    let records = s.take_records();
+    assert_eq!(records.len(), 2);
+    for r in &records {
+        let v = serde_json::to_value(DrawingRecord::from(r.clone())).unwrap();
+        assert_eq!((&v["head"]["format"], &v["head"]["drawing"]), (&json!(1), &json!("plan-7")));
+        assert!(v["body"].is_string());
+        let back = engine::record::Record::try_from(serde_json::from_value::<DrawingRecord>(v).unwrap()).unwrap();
+        assert_eq!(back, *r);
+    }
+    let v = serde_json::to_value(DrawingRecord::from(records[1].clone())).unwrap();
+    assert_eq!((&v["head"]["seq"], &v["head"]["step"], &v["head"]["kind"]), (&json!(2), &json!(2), &json!({"is": "undo", "steps": 1})));
+    assert_eq!(v["head"]["before"], json!(records[0].head.after.to_string()));
+    let w = s.whole_drawing(uid).unwrap();
+    assert_eq!(engine::record::Whole::try_from(WholeDrawing::from(w.clone())).unwrap(), w);
+    let mut bad = DrawingRecord::from(records[0].clone());
+    bad.head.after = "nonsense".into();
+    assert!(engine::record::Record::try_from(bad).is_err());
+}
+
+#[test]
 fn engine_prompts_and_errors_map() {
     let mut s = engine::Session::new();
     s.start("line").unwrap();
