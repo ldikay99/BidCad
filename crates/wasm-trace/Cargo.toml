@@ -15,8 +15,6 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-bidcad-doc = { workspace = true }
-bidcad-raytrace = { workspace = true }
 bidcad-raytrace-gpu = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
