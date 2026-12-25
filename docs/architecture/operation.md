@@ -425,7 +425,7 @@ In progress (P15.5e) for what the store does; designed for the disk itself.
 | State | Sign |
 |---|---|
 | Full | Alarm *Disk* before. Uploads are refused: "the disk is full". Work stays in the browsers |
-| Read-only | Alarm *Disk is read only*. Uploads are refused: "the disk cannot be written to". The system does this at the first error of the disk (`errors=remount-ro`) |
+| Read-only | Alarm *Disk is read only*. Uploads are refused: "the disk cannot be written to". The system does this at the first error of the disk (`errors=remount-ro`, `data_err=abort`) |
 | Damaged file | Alarm *Damaged file*. The store reports a file that is not what was saved. It never removes or repairs it |
 | Not there | The program does not start |
 

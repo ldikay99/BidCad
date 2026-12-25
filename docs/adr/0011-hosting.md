@@ -241,9 +241,9 @@ Docker has no limit for a folder on an ordinary disk. So BidCad gets **two files
 - Two files and not one, because a full folder of drawings must not stop the database.
 - "On the disk" holds only with **direct writing past the memory of the machine** (`losetup --direct-io=on`, `/sys/block/loopN/loop/dio` must read `1`). Without it the file underneath goes through the machine's memory, one flush covers all of it, and an error of the real disk is told once, to whoever flushes first: that one is told "failed", and another one, whose bytes were lost, "saved" (security review of P15.5e, 2026-12-25, reasoned from `loop.c`). It also makes the reading back of a file a reading of the disk and not of the memory. ADR-0009 §3.6 counts on it.
 - Because of this the device is set up by a small unit of its own before the mount, which fails when `dio` is not `1`; the mount then waits for it instead of using the option `loop`. An alarm tells when `dio` is ever `0`. To be proven on the test system (P15.19), with an error of the disk made on purpose.
-- The file system stops writing at the first error of its own (`errors=remount-ro`); the storage then refuses new files and says so.
+- The file system stops writing at the first error of its own (`errors=remount-ro`). That does not cover an error while the content of a file is written, so `data_err=abort` stands beside it. The storage then refuses new files and says so.
 - They can be made larger while in use (more zeros at the end, `losetup -c`, `resize2fs`). Smaller only with a stop.
-- In `/etc/fstab` with `nofail,nodev,nosuid,noexec,errors=remount-ro,x-systemd.before=docker.service` and `x-systemd.requires=` the unit above. `nofail`, because the machine must start for the others even if this disk is damaged.
+- In `/etc/fstab` with `nofail,nodev,nosuid,noexec,errors=remount-ro,data_err=abort,x-systemd.before=docker.service` and `x-systemd.requires=` the unit above. `nofail`, because the machine must start for the others even if this disk is damaged.
 - **An empty folder must never look like an empty BidCad.** If a disk is missing at start, Docker would create an empty folder in its place and PostgreSQL would begin a new database in it. Therefore the containers use a folder *inside* the disk and may not create it (`create_host_path: false`): no disk, no start, alarm. And the program refuses to start with a database that nobody has prepared by hand.
 - **The folder of the files is prepared once, by a command:** `bidcad-server prepare-files`. The running server never does it. What the command calls is written on the branch of P15.5e (`FolderFiles::prepare`): it takes a folder that is new or empty, makes it readable for BidCad alone and writes a mark with a random number into it. A folder with files and without the mark, or with a mark it does not know, is refused and nothing in it is changed; one that is ready stays as it is. The first start writes the number into the database. From then on another number is another disk, and the server does not start.
 
@@ -373,7 +373,7 @@ What an open tab notices:
 | Alarm | Sounds when | First thing to do |
 |---|---|---|
 | **BidCad does not answer** | Twice in a row, from outside or by the watcher through the public name | Was there a delivery? Then back (§4.4). Otherwise look at the containers and the proxy |
-| **Disk** | 60 %, again at 80 and 90 % of either disk of BidCad; 85 % of the machine's | The list of the largest accounts; more room (§3.2) |
+| **Disk** | 60 %, again at 80 and 90 % of either disk of BidCad, of its room and of the number of files it can hold; 85 % of the machine's | The list of the largest accounts; more room (§3.2) |
 | **An account grows fast** | More than 1 GB in an hour | Look and ask, do not lock (ADR-0009 §3.6) |
 | **Memory** | 70 % of the share for 15 minutes, or the system ended something. Counted without the file cache, which always fills up and is given back | Which of the two? Owner decides about a server of its own (ADR-0009 §8.3) |
 | **Processor** | 70 % of the share for 30 minutes, or the hosting company takes more than 25 % for others | The same |
@@ -703,7 +703,7 @@ On the test system, before anything real is there. Each is done once by hand and
 | **Socket of Docker** | From inside each container that the internet reaches, the socket is not there, or an order through the filter is refused |
 | **Name** | A certificate for it is given out and renewed. A page under another name below the same parent sends a request, and it is refused |
 | **Key for delivering** | With it a shell, another command and another file place are refused |
-| **Disk** | `files.img` is filled to the end: the database goes on, drawing goes on, the last 10 % behave as ADR-0009 §3.6 says. A disk that is not there: nothing starts, alarm, no new empty database |
+| **Disk** | A made-up error while a file is written: the disk becomes read only and the file is not called saved. `files.img` is filled to the end: the database goes on, drawing goes on, the last 10 % behave as ADR-0009 §3.6 says. A disk that is not there: nothing starts, alarm, no new empty database |
 | **Restart of the machine** | Only together with whoever runs the others. Everything comes back by itself and in the right order |
 | **Delivery** | With a scripted person who draws, an AI that calls and an upload under way: every confirmed command is there afterwards. Then the same on the way back, and with a new version that fails on purpose at each step |
 | **Old pages** | A tab from two deliveries ago opens the render, whose file it never fetched before, and saves |
