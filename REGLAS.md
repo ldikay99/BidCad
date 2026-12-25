@@ -125,6 +125,7 @@
 - **R-70** · 2026-12-24 · **The drawings of a company belong to the company.** When a person leaves, the place is taken back and given to another, and the drawings stay.
 - **R-71** · 2026-12-24 · **Prices, in US dollars whatever the country, per person: 249 a month, 690 a quarter, 2,490 a year.** The place of a company costs the same. No offer for first customers. BidCad is not sold as a cheap program: it takes the place of the ones for plans, 3D, render and video together.
 - **R-72** · 2026-12-24 · **Connecting an AI must be easy to understand for somebody who is not technical**: copy an address, paste it in the AI, log in, allow. No technical words on those screens.
+- **R-73** · 2026-12-24 · **No page of licence notices in BidCad; BidCad is not open source.** R-25 stands without exception. Consequence: a library whose licence asks for a notice when it is handed out is not sent to browsers, so DWG files are opened by the server. (original: "no, BidCad no es de código libre")
 
 ## Derived operating rules (from the above, binding)
 
