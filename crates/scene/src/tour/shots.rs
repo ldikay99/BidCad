@@ -43,6 +43,8 @@ const GOOD: f64 = 1.9;
 const EYES: (f64, f64) = (1.0, 1.6);
 /// Fastest a camera goes indoors and outside, metres per second.
 const SLOW: (f64, f64) = (0.42, 1.6);
+/// With less than this share of the building in it a picture is not one of the building.
+const FIFTH: f64 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShotKind {
@@ -841,6 +843,26 @@ impl<'a> Director<'a> {
         found
             .filter(|s| seen || s.score > 0.0)
             .ok_or_else(|| if seen { "There is no room for this move from here: something stands in the way.".into() } else { nothing.to_string() })
+    }
+
+    /// The best shot of these kinds of the building, or of a room.
+    pub(super) fn best(&self, kinds: &[ShotKind], room: Option<&Room>, seconds: f64) -> Option<Shot> {
+        let (frames, subjects) = match room {
+            Some(r) => self.inside(r),
+            None => {
+                let s = vec![self.house_subject()?];
+                (self.outside(&s), s)
+            }
+        };
+        let shots = kinds.iter().filter_map(|k| self.shoot(*k, seconds, &frames, &subjects)).map(|s| s.0).filter(|s| s.score > 0.0);
+        shots.reduce(|a, b| if b.score > a.score { b } else { a })
+    }
+
+    /// Whether a picture shows all of the building, and nothing stands before it.
+    pub(super) fn shows_all(&self, q: &Pose) -> bool {
+        let Some(s) = self.house_subject() else { return true };
+        let p = picture(self.solids, q, &s, COARSE);
+        p.subject >= FIFTH && p.seen >= 0.7 && p.bare <= 0.5 && p.filled <= 0.5
     }
 
     fn outside(&self, s: &[Subject]) -> Vec<Rated> {

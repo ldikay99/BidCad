@@ -22,6 +22,7 @@ mod route;
 mod seen;
 mod shots;
 pub(crate) mod solid;
+mod takes;
 mod tracks;
 
 use bidcad_doc::{Handle, TourStop3d, Track3d};
@@ -40,6 +41,7 @@ pub use review::{Fault, FaultKind, review};
 pub use route::{Leg, route};
 pub use shots::{About, CLEAR, Director, OUTSIDE, Shot, ShotKind, cut_together};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
+pub use takes::flight_in_takes;
 pub use tracks::{CHANNELS, Light, Tracks, bounds, open_channel, opens};
 
 /// Height of the eyes of somebody walking, metres.

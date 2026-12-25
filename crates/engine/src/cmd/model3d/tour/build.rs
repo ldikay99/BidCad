@@ -1,5 +1,5 @@
-//! `model3d.tour.build`: a film in one take in which the plan is drawn with light, the model builds itself,
-//! and the camera then goes on through or around it.
+//! `model3d.tour.build`: a film in which the plan is drawn with light, the model builds itself, and the camera then
+//! goes on through or around it.
 
 use bidcad_doc::{TourStop3d, Track3d, TrackKey3d};
 use bidcad_scene::tour::{self as motion, Assembly, Motion, Orbit, Overture};
@@ -144,7 +144,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if after == After::Flight {
         let built = built_in(seconds, storeys, after);
         let o = motion::Flight { seconds: seconds - built + UNDER_WAY, ..way.clone() };
-        match flight::fly(CMD, s, &rooms, &o, open) {
+        match flight::fly(CMD, s, &rooms, &o, open, true) {
             Ok(f) => flown = Some(f),
             // Nobody asked for a flight: around it then.
             Err(_) if asked.is_none() => after = After::Orbit,
@@ -166,6 +166,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         None => (Motion::new(&orbit(seconds - built + UNDER_WAY), true), UNDER_WAY),
     };
     let next = next.ok_or_else(nothing)?;
+    let shots = next.shots().len();
     let o = Overture { around, lens: way.lens.unwrap_or(LENS), seconds: built };
     let mut stops = motion::overture(&o, &next, from, &model.solids);
     if after == After::None {
@@ -189,8 +190,12 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     super::super::replace(s, CMD, t.handle, t.model.clone())?;
 
     let say = |v: f64| guide::number_text(round(v));
-    let mut text =
-        format!("Film \"{}\": one take of {} s. The model is built in {} s", t.model.name, say(seconds), say((built * 10.0).round() / 10.0));
+    let long = if shots > 1 {
+        format!("{} s with {}", say(seconds), if shots == 2 { "a cut".into() } else { format!("{} cuts", shots - 1) })
+    } else {
+        format!("one take of {} s", say(seconds))
+    };
+    let mut text = format!("Film \"{}\": {long}. The model is built in {} s", t.model.name, say((built * 10.0).round() / 10.0));
     let mut out = Vec::new();
     match &flown {
         Some((f, opened)) => {
@@ -218,6 +223,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     r.insert("after".into(), json!(after.name()));
     r.insert("built".into(), json!([round(BUILD.0 * built), round(BUILD.1 * built)]));
     r.insert("storeys".into(), json!(storeys));
+    r.insert("shots".into(), json!(shots));
     r.extend(out.into_iter().map(|(k, v)| (k.to_string(), v)));
     Ok(Value::Object(r))
 }
@@ -238,7 +244,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Film of the Model Being Built", run)
             .menu(&["3D", "Camera Tours", "Film of the Model Being Built"])
-            .params("{seconds? (30, whole film), after?: flight|orbit|none (left out: a flight through it when it has rooms and a way in, else around it), from?, through?, to?, style?, height?, lens?, lean?, doors? (of the flight, as model3d.tour.flight), name?, tour? (plan this one again: what is not given stays as it was asked for before), tracks? (as model3d.tour.new, instead of its own of the same channel)}. One take: the plan is drawn with light, walls rise, furniture comes down, plants grow, the roof closes, storey after storey, and the camera goes on without a cut. It is a tour with the tracks `plan` and `build` (0 to 1) and tracks for the sun and the exposure, that can all be changed as any other \u{2192} the answer of model3d.tour.new and after, built: [from, to] (seconds), storeys, and for a flight rooms, indoors, fast, doorsOpened")
+            .params("{seconds? (30, whole film), after?: flight|orbit|none (left out: a flight through it when it has rooms and a way in, else around it), from?, through?, to?, style?, height?, lens?, lean?, doors? (of the flight, as model3d.tour.flight), name?, tour? (plan this one again: what is not given stays as it was asked for before), tracks? (as model3d.tour.new, instead of its own of the same channel)}. The plan is drawn with light, walls rise, furniture comes down, plants grow, the roof closes, storey after storey, and the camera goes on without a cut. The flight that BidCad chooses shows a room upstairs and ends with the whole building in the picture, and is cut to them where one take cannot; with from, through or to it is one take that goes as told. It is a tour with the tracks `plan` and `build` (0 to 1) and tracks for the sun and the exposure, that can all be changed as any other \u{2192} the answer of model3d.tour.new and after, built: [from, to] (seconds), storeys, shots (1: one take), and for a flight rooms, indoors, fast, doorsOpened")
             .interactive(|_| guide::run(&ASKS)),
     ]
 }

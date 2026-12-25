@@ -4,6 +4,7 @@
 //! The way is one smooth line with an even speed. The camera looks where it will be a moment
 //! later, turns without haste and keeps the horizon level.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -29,14 +30,19 @@ const DT: f64 = 0.05;
 /// Time between two keys, seconds, while they are not too many.
 const KEY: f64 = 0.5;
 const MOST_KEYS: usize = 240;
+/// A drone goes so fast outside and in the rooms when nobody hurries it, metres a second.
+const FASTEST: (f64, f64) = (4.0, 2.0);
 /// The camera turns no faster when nobody hurries it, radians a second.
 const TURN: f64 = 0.6;
 /// How much of its turn it leans when it may.
 const LEAN: f64 = 0.16;
 /// Room kept from everything, metres.
 const KEEP: f64 = 0.32;
+/// It likes to have so much of it, metres.
+const ROOM: f64 = 1.2;
 const EAST: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 };
 const NORTH: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
+const LONG: &str = "The way is too long for the time.";
 /// Most squares of a storey that are looked at.
 const MOST_SQUARES: f64 = 60_000.0;
 
@@ -250,8 +256,8 @@ impl Air {
                 }
                 let n = b as usize * self.wide + a as usize;
                 let Some(room) = self.clear.get(n).map(|c| f64::from(*c)).filter(|c| *c >= narrow) else { continue };
-                // Millimetres; beside a wall they count double.
-                let c = so_far.saturating_add((long * self.cell * 1000.0 * (1.0 + (1.0 - room / 0.9).max(0.0))) as u32);
+                // Millimetres; beside a wall they count three times: what is close fills the picture.
+                let c = so_far.saturating_add((long * self.cell * 1000.0 * (1.0 + 2.0 * (1.0 - room / ROOM).max(0.0))) as u32);
                 if let Some(old) = cost.get_mut(n)
                     && c < *old
                 {
@@ -287,7 +293,7 @@ impl Air {
                 let (Some(b), Some(r)) = (line.get(j).copied(), room.get(j)) else { break };
                 least = least.min(*r);
                 let n = ((b - a).len() / (self.cell * 0.7)).ceil().max(1.0) as usize;
-                let want = least.min(0.55) - 0.02;
+                let want = least.min(0.8) - 0.02;
                 if (0..=n).all(|k| self.room_at(a + (b - a) * (k as f64 / n as f64)) >= want) {
                     next = j;
                 }
@@ -393,7 +399,7 @@ fn azimuth(d: Vec3) -> f64 {
     d.x.atan2(d.y)
 }
 
-struct Pilot<'a> {
+pub(super) struct Pilot<'a> {
     scene: &'a Scene,
     solids: &'a Solids,
     rooms: &'a [Room],
@@ -403,11 +409,38 @@ struct Pilot<'a> {
     high: f64,
     /// Half as wide as a picture is one metre before the lens.
     wide: f64,
-    worth: Worth<'a>,
+    pub(super) worth: Worth<'a>,
     airs: Vec<(f64, Option<Air>)>,
+    /// Where one can walk, once it was asked for.
+    ground: OnceCell<Ground<'a>>,
 }
 
-impl Pilot<'_> {
+impl<'a> Pilot<'a> {
+    /// For flights that differ in where they go and how long they take, not in their height and lens.
+    pub(super) fn new(scene: &'a Scene, solids: &'a Solids, rooms: &'a [Room], o: &Flight) -> Pilot<'a> {
+        let eye = o.height.unwrap_or(EYE_HEIGHT).clamp(0.4, 2.4);
+        let (low, high) = match o.style {
+            Style::Drone => (INDOORS, o.height.unwrap_or(HIGH).clamp(0.5, 200.0)),
+            Style::Walk => (eye, eye),
+        };
+        Pilot {
+            scene,
+            solids,
+            rooms,
+            style: o.style,
+            low,
+            high,
+            wide: (fov_of(lens_for(o)) / 2.0).tan(),
+            worth: Worth::new(solids, rooms),
+            airs: Vec::new(),
+            ground: OnceCell::new(),
+        }
+    }
+
+    fn ground(&self) -> &Ground<'a> {
+        self.ground.get_or_init(|| Ground::new(self.scene, self.solids))
+    }
+
     fn room_of(&self, p: Vec3) -> Option<&Room> {
         self.rooms.iter().find(|r| (-0.1..3.2).contains(&(p.z - r.z)) && r.holds(p.xy()))
     }
@@ -629,7 +662,7 @@ impl Pilot<'_> {
             return Some(l);
         }
         // Up or down the stairs, or over a floor that is no room: on foot.
-        let l = Ground::new(self.scene, self.solids).walk(a, b)?;
+        let l = self.ground().walk(a, b)?;
         Some(l.into_iter().map(|p| p + Vec3::Z * (self.low - EYE_HEIGHT)).collect())
     }
 
@@ -678,6 +711,16 @@ impl Pilot<'_> {
         None
     }
 
+    /// How far to look away from what is close on one side, radians: the leaf of a door that stands open would fill a
+    /// third of the picture.
+    fn aside(&self, eye: Vec3, look: f64) -> f64 {
+        const NEAR: f64 = 1.4;
+        const MOST: f64 = 0.3;
+        let room = |by: f64| self.solids.free(eye, heading(look + by), NEAR).min(NEAR);
+        let (left, right) = (room(-0.55).min(room(-0.9)), room(0.55).min(room(0.9)));
+        (right - left) / NEAR * MOST
+    }
+
     /// In a doorway the camera keeps to its middle.
     fn centred(&self, p: Vec3) -> Vec3 {
         let (mut p, z) = (p, p.z);
@@ -696,7 +739,8 @@ impl Pilot<'_> {
     /// One line without corners that keeps away from things as it did.
     fn rounded(&self, line: &[Vec3], passes: usize) -> Vec<Vec3> {
         let mut p: Vec<Vec3> = evenly(line).into_iter().map(|q| self.centred(q)).collect();
-        let keep: Vec<f64> = p.iter().map(|q| [KEEP, 0.24, 0.16, 0.1].into_iter().find(|r| !self.solids.touching(*q, *r)).unwrap_or(0.06)).collect();
+        let keep: Vec<f64> =
+            p.iter().map(|q| [0.7, 0.5, KEEP, 0.24, 0.16, 0.1].into_iter().find(|r| !self.solids.touching(*q, *r)).unwrap_or(0.06)).collect();
         for _ in 0..passes {
             let old = p.clone();
             for (i, q) in p.iter_mut().enumerate().skip(1) {
@@ -740,35 +784,41 @@ struct Plan {
     front: Option<Vec3>,
     entry: Option<usize>,
     exit: Option<usize>,
+    /// The first of its points that are not before the building.
+    begin: usize,
+}
+
+impl Plan {
+    /// It takes longer than this in any case, seconds: its corners will be taken off, and it does not go so fast everywhere.
+    fn least(&self) -> f64 {
+        let (outside, inside) = self.line.split_at(self.begin.min(self.line.len()));
+        let long = |l: &[Vec3]| Track::new(l).long();
+        0.8 * (long(outside) / FASTEST.0 + if self.exit.is_none() { long(inside) / FASTEST.1 } else { 0.0 })
+    }
 }
 
 /// A flight through the building.
 pub fn flight(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Flight) -> Result<Flown, String> {
-    if rooms.is_empty() {
+    flown(&mut Pilot::new(scene, solids, rooms, o), o, f64::INFINITY)
+}
+
+/// The same with a pilot who knows the building; `most`: refused when it takes longer without a hurry, seconds.
+pub(super) fn flown(p: &mut Pilot, o: &Flight, most: f64) -> Result<Flown, String> {
+    if p.rooms.is_empty() {
         return Err("There are no rooms to fly through: a room is a floor with walls around it.".into());
     }
-    let eye = o.height.unwrap_or(EYE_HEIGHT).clamp(0.4, 2.4);
-    let (low, high) = match o.style {
-        Style::Drone => (INDOORS, o.height.unwrap_or(HIGH).clamp(0.5, 200.0)),
-        Style::Walk => (eye, eye),
-    };
-    let mut p = Pilot {
-        scene,
-        solids,
-        rooms,
-        style: o.style,
-        low,
-        high,
-        wide: (fov_of(lens_for(o)) / 2.0).tan(),
-        worth: Worth::new(solids, rooms),
-        airs: Vec::new(),
-    };
-    let plan = planned(&mut p, o)?;
+    let (plan, solids) = (planned(p, o)?, p.solids);
+    if plan.least() > most {
+        return Err(LONG.into());
+    }
     let mut best: Option<(usize, Flown)> = None;
     // Less smooth where a smoother one would touch something.
     for passes in [160, 90, 40, 14, 4] {
         let line = p.rounded(&plan.line, passes);
-        let flown = filmed(&p, &plan, &line, o)?;
+        let flown = filmed(p, &plan, &line, o)?;
+        if flown.calm > most {
+            return Err(LONG.into());
+        }
         let bad = Motion::new(&flown.stops, false).map_or(usize::MAX, |m| (0..m.stretches()).filter(|i| crossing(&m, *i, solids).is_some()).count());
         if best.as_ref().is_none_or(|b| bad < b.0) {
             best = Some((bad, flown));
@@ -787,7 +837,7 @@ pub fn flight(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Flight) -> Res
 
 fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
     let no_door = "No door leads from outside into a room: say where to begin (`from`: the name of a room or a point).";
-    let mut plan = Plan { line: Vec::new(), end: End::On, front: None, entry: None, exit: None };
+    let mut plan = Plan { line: Vec::new(), end: End::On, front: None, entry: None, exit: None, begin: 0 };
     let gates = p.gates();
     let outside = |p: &Pilot, v: Vec3| p.room_of(v).is_none();
     // Where it begins, and the way in.
@@ -815,13 +865,14 @@ fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
                     if p.clear_line(&own, 0.3) {
                         own
                     } else {
-                        Ground::new(p.scene, p.solids).between(v, front).ok_or("There is no free way from there to the way in.")?.1
+                        p.ground().between(v, front).ok_or("There is no free way from there to the way in.")?.1
                     }
                 }
                 _ => p.approach(&g).ok_or("There is no free way to the way in from outside.")?,
             };
             plan.line.extend(line);
             plan.line.push(door);
+            plan.begin = plan.line.len();
             plan.entry = Some(g.door);
             let middle = building(p.scene).map_or(g.at, |(lo, hi)| ((lo + hi) * 0.5).xy().to3(g.at.z));
             let side = g.outward.perp().to3(0.0);
@@ -870,7 +921,7 @@ fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
                     let line = if p.clear_line(&own, 0.3) {
                         own
                     } else {
-                        Ground::new(p.scene, p.solids).between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1
+                        p.ground().between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1
                     };
                     let (seen, azimuth, tilt) = p.seen_from(v, &p.back_of(&g));
                     let end = if p.style == Style::Drone && seen > 0.0 { p.look_back(&g, &line, azimuth, tilt) } else { None };
@@ -933,18 +984,23 @@ fn by_the_largest(p: &mut Pilot, here: Vec3, g: &Gate, direct: Vec<Vec3>) -> Vec
     }
 }
 
-/// The best look from the end of a line: a long one, without much of a turn.
+/// The best look from the end of a line: a long one on something, without much of a turn.
 fn view_from(p: &Pilot, line: &[Vec3]) -> f64 {
     let Some(eye) = line.last().copied() else { return 0.0 };
     let come = line.iter().rev().find(|q| (**q - eye).xy().len() > 0.8).map_or(0.0, |q| azimuth(eye - *q));
     const N: usize = 24;
+    /// A picture full of furniture against one of walls counts as much as so many metres of free sight.
+    const SHOWN: f64 = 14.0;
     let turn = std::f64::consts::TAU / N as f64;
     let free: Vec<f64> = (0..N).map(|i| p.solids.free(eye, heading(come + i as f64 * turn), 12.0)).collect();
     let score = |i: usize| {
         let wide = [0, 1, N - 1].iter().filter_map(|j| free.get((i + j) % N)).fold(f64::INFINITY, |a, b| a.min(*b));
-        wide - wrap(i as f64 * turn).abs() * 2.2
+        let q = Pose { eye, azimuth: come + i as f64 * turn, elevation: 0.06, fov: p.wide.atan() * 2.0, ..Pose::default() };
+        // A bare wall far away is no view.
+        wide - wrap(i as f64 * turn).abs() * 2.2 + p.worth.picture(&q) * SHOWN
     };
-    let best = (0..N).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(0);
+    let scores: Vec<f64> = (0..N).map(score).collect();
+    let best = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |b| b.0);
     come + wrap(best as f64 * turn)
 }
 
@@ -997,7 +1053,7 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
     };
     let (enter, leave) = (door(plan.entry, false), door(plan.exit, true));
     let drone = p.style == Style::Drone;
-    let (outside, inside) = if drone { (4.0, 2.0) } else { (1.4, 1.1) };
+    let (outside, inside) = if drone { FASTEST } else { (1.4, 1.1) };
     let after = leave.map_or(0.0, |s| long - s);
     // A look back takes its time.
     let turned = match plan.end {
@@ -1087,6 +1143,9 @@ fn filmed(p: &Pilot, plan: &Plan, line: &[Vec3], o: &Flight) -> Result<Flown, St
                 look += wrap(azimuth(f) - look) * own;
                 down += ((-f.z).atan2(f.xy().len()) - down) * own.max(if s < e - 3.0 { 0.6 } else { 0.0 });
             }
+        }
+        if enter.is_none_or(|e| s > e - 0.6) && leave.is_none_or(|l| s < l) {
+            look += p.aside(*eye, look);
         }
         let steady = last.map_or(look, |l| l + wrap(look - l));
         let mut out = steady;

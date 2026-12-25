@@ -106,6 +106,7 @@ mod model3d_say;
 mod model3d_silent;
 mod model3d_storeys;
 mod model3d_tour_plans;
+mod model3d_tour_takes;
 mod model3d_tours;
 mod model3d_video;
 mod model3d_views;
