@@ -67,6 +67,7 @@ mod spline_fit_data;
 mod split_entities_section;
 mod style_typeface;
 mod svg_tiny_extents;
+mod table_cell_values;
 mod table_cellstyle_roundtrip;
 mod tables_objects_roundtrip;
 mod text_left_justify;

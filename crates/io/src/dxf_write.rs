@@ -1023,6 +1023,12 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                     if let Some(h) = cell.and_then(|x| x.text_height).filter(|h| h.is_finite() && *h > 0.0) {
                         w.f(140, h);
                     }
+                    if let Some(value) = cell.filter(|_| cx.target >= Version::R2007).and_then(crate::dxf_table::cell_value) {
+                        w.s(301, "CELL_VALUE");
+                        w.t.extend(value);
+                        w.s(304, "ACVALUE_END");
+                        continue;
+                    }
                     // Long text: 250-character code-2 chunks, the rest in code 1.
                     let chars: Vec<char> = cell.map(|x| x.text.chars().collect()).unwrap_or_default();
                     let chunks: Vec<String> = chars.chunks(250).map(|c| c.iter().collect()).collect();
