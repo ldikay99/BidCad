@@ -268,7 +268,7 @@ pub(super) fn face(id: &str, y: &Symbol, s: &Shape, b: &Bounds2, scene: &Scene) 
     let square = long < 1.15;
     let wide = proportion(id, long);
     let ww = wall_weight(id);
-    let mut list: Vec<(f64, Vec2)> = Vec::new();
+    let mut list: Vec<(f64, Vec2, f64)> = Vec::new();
     for f in FRONTS {
         let (back, w, d) = frame(b, f);
         if !square && wide.is_some_and(|wide| wide != (w > d)) {
@@ -285,7 +285,8 @@ pub(super) fn face(id: &str, y: &Symbol, s: &Shape, b: &Bounds2, scene: &Scene) 
             g if g < 0.7 => 0.15,
             _ => 0.0,
         };
-        let mut v = drawn(id, &c) + ww * touch;
+        let own = drawn(id, &c);
+        let mut v = own + ww * touch;
         if ahead < 0.3 && !id.starts_with("table") {
             v -= 0.5 * (0.5 + ww).min(1.2);
         }
@@ -302,14 +303,16 @@ pub(super) fn face(id: &str, y: &Symbol, s: &Shape, b: &Bounds2, scene: &Scene) 
             let to = scene.targets.iter().map(|t| *t - mid).filter(|t| t.len() < 4.5).map(|t| t.normalized().dot(front)).fold(0.0, f64::max);
             v += 0.35 * to.max(0.0);
         }
-        list.push((v, f));
+        list.push((v, f, own));
     }
     list.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let Some((v, front)) = list.first().copied() else {
+    let Some((v, front, own)) = list.first().copied() else {
         return Facing { front: Vec2::new(0.0, 1.0), sure: 0.5 };
     };
     let ahead = v - list.get(1).map_or(v - 1.0, |x| x.0);
-    Facing { front, sure: (0.5 + ahead).min(1.0) }
+    // A tap or a cistern on the free side: the sheet and the wall do not agree, and a person decides.
+    let other = matches!(id.split('.').next(), Some("basin" | "vanity" | "toilet")) && list.iter().any(|x| x.2 > own + 0.6);
+    Facing { front, sure: (0.5 + ahead).min(if other { 0.6 } else { 1.0 }) }
 }
 
 /// Whether a component looks the same from every side, or from both ends, so that its front says

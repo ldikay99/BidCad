@@ -538,6 +538,8 @@ fn make(id: &'static str, k: &Known, scene: &Scene, set: &Setting, room: Option<
             (i.w, i.d) = (r, r);
             i.extra.push(("seed", seed(i.at)));
         }
+        // Its long side is the depth.
+        "rug" if i.w > i.d + 1e-6 => turn(&mut i, y, &b, Vec2::new(-f.front.y, f.front.x)),
         "grill" | "umbrella" => {}
         _ => {}
     }

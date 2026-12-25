@@ -41,6 +41,9 @@ const SURE: f64 = 0.9;
 /// Most parts of walls that are looked at for whether they are a cupboard at the wall.
 const AT_WALLS: usize = 5_000;
 
+/// Width and length of a rug, and how far its border is from its edge, in metres.
+const RUG: ([f64; 2], [f64; 2], [f64; 2]) = ([1.25, 3.7], [1.4, 4.7], [0.03, 0.15]);
+
 /// What was found.
 #[derive(Default)]
 pub(super) struct Found {
@@ -357,6 +360,62 @@ impl Table<'_> {
     }
     fn frames(&self, ids: &[&str]) -> Vec<Frame> {
         self.named.iter().filter(|n| ids.contains(&n.id)).map(|n| n.frame).collect()
+    }
+
+    /// Boxes with one more box in them, all round at the same small distance from the edge: rugs. It
+    /// is certain when something stands on it or across its edge, which nothing else on a floor
+    /// has. Each with its border.
+    fn rugs(&self, room: &dyn Fn(Vec2) -> Option<RoomKind>, in_wall: &dyn Fn(Vec2) -> bool, work: &mut Work) -> Vec<(usize, usize, bool)> {
+        let mut out: Vec<(usize, usize, bool)> = Vec::new();
+        for (i, p) in self.list.iter().enumerate() {
+            let o = p.o;
+            let size = within(o.w, RUG.0[0], RUG.0[1]) && within(o.l, RUG.1[0], RUG.1[1]);
+            if !size || !self.free(i) || o.round || o.fill < 0.97 || p.crossed() || room(o.c).is_some_and(RoomKind::wet) {
+                continue;
+            }
+            let border = |k: &Outline| {
+                let (x, y) = ((o.l - k.l) / 2.0, (o.w - k.w) / 2.0);
+                let level = o.u.dot(k.u).abs();
+                (level > 0.999 || level < 0.03 && (k.l - k.w).abs() < 0.02)
+                    && k.fill > 0.97
+                    && within(x, RUG.2[0], RUG.2[1])
+                    && (x - y).abs() < 0.015
+                    && o.at(k.c).len() < 0.015
+            };
+            let f = o.frame();
+            // The face of a room with a line round it is not a rug.
+            let sides = [o.u * (f.half.x + 0.06), o.u * -(f.half.x + 0.06), o.u.perp() * (f.half.y + 0.06), o.u.perp() * -(f.half.y + 0.06)];
+            if sides.iter().filter(|s| in_wall(o.c + **s)).count() > 2 || !work.take(1 + self.named.len() as u64) {
+                continue;
+            }
+            let Some(k) = self.near(&f, 0.0, work).into_iter().find(|k| *k != i && self.list.get(*k).is_some_and(|k| border(k.o))) else { continue };
+            let stood_on = self.named.iter().any(|n| f.touches(&n.frame, -0.05));
+            out.push((i, k, stood_on));
+        }
+        out
+    }
+
+    /// What an outline that nothing tells for certain may be, from its room and what is beside it.
+    fn guess(&self, p: &Piece, room: Option<RoomKind>, kitchen: &[Frame]) -> Option<&'static str> {
+        use RoomKind as R;
+        let (l, w) = (p.o.l, p.o.w);
+        let boxed = p.o.is_box();
+        let fan = p.kid(|k, at| k.round && within(k.l, 0.2, 0.6) && at.len() < 0.4 * l) > 0;
+        let bordered = p.kid(|k, at| k.l > 0.8 * l && k.w > 0.6 * w && at.len() < 0.03) > 0;
+        let near = |f: &Frame| f.touches(&p.o.frame(), 0.7);
+        match room {
+            _ if !boxed => None,
+            Some(R::Plant) if within(l, 0.55, 1.1) && within(w, 0.55, 1.1) && fan => Some("furnace"),
+            Some(R::Plant | R::Storage | R::Garage | R::Laundry) if within(w, 0.3, 0.65) && l >= 0.8 && p.kids.is_empty() => Some("shelf.steel"),
+            _ if within(w, 0.55, 0.85) && within(l, 0.55, 0.95) && p.kids.is_empty() && kitchen.iter().any(near) => Some("refrigerator"),
+            Some(R::Bedroom | R::Study) if within(w, 0.5, 0.85) && within(l, 1.0, 2.0) => Some("desk"),
+            Some(R::Bedroom) if within(w, 0.38, 0.6) && within(l, 0.8, 2.0) && !p.kids.is_empty() && !bordered => Some("dresser"),
+            Some(r) if !r.wet() && within(w, 0.3, 0.42) && within(l, 0.8, 1.7) && p.kids.is_empty() => Some("bench"),
+            Some(R::Dining) if within(w, 0.35, 0.55) && within(l, 1.2, 2.6) => Some("sideboard"),
+            Some(R::Living | R::Hall) if within(w, 0.28, 0.42) && within(l, 0.9, 1.8) => Some("console"),
+            Some(R::Living | R::Hall) if within(w, 0.42, 0.55) && within(l, 1.4, 2.6) => Some("sideboard"),
+            _ => None,
+        }
     }
 
     /// What its own drawing says, the largest first; what lies in it is part of it.
@@ -849,7 +908,7 @@ pub(super) fn find(
     let mut pieces: Vec<Piece> = Vec::with_capacity(list.len());
     for (i, o) in list.iter().enumerate() {
         let mut p = Piece { o, kids: Vec::new(), lines: Vec::new() };
-        if o.l >= 0.3 && o.w <= WIDE {
+        if o.l >= 0.3 && o.w <= RUG.0[1] {
             let b = o.frame().bounds();
             hits.clear();
             tree_of.query_into([b.min.x, b.min.y], [b.max.x, b.max.y], 0, &mut hits);
@@ -884,22 +943,40 @@ pub(super) fn find(
     t.tables(room, work);
     t.beside(room, work);
     t.plants(work);
+    let rugs = t.rugs(room, in_wall, work);
+    let kitchen = t.frames(&["@kitchen", "cabinet.base", "cooktop.gas", "kitchen.island"]);
     // The other outlines, those in no other one.
-    let mut rest: Vec<Frame> = Vec::new();
+    let mut rest: Vec<(Frame, Option<&'static str>)> = Vec::new();
     for (i, p) in t.list.iter().enumerate() {
         let o = p.o;
         if rest.len() < TOLD
             && t.free(i)
+            && !rugs.iter().any(|r| r.0 == i || r.1 == i)
             && within(o.l, 0.4, 4.0)
             && within(o.w, 0.25, 2.0)
             && o.fill > 0.7
             && indoors(o.c)
-            && !rest.iter().any(|f| f.holds(o.c))
+            && !rest.iter().any(|(f, _)| f.holds(o.c))
             && !t.named.iter().any(|n| n.frame.holds(o.c) || o.holds(n.frame.c, 0.0))
         {
-            rest.push(o.frame());
+            rest.push((o.frame(), t.guess(p, room(o.c), &kitchen)));
         }
     }
+    // A narrow box with a fan in it outside is the unit of an air conditioner, or a tub with a plant.
+    for (i, p) in t.list.iter().enumerate() {
+        let o = p.o;
+        let fan = |k: &Outline, at: Vec2| k.round && within(k.l, 0.55 * o.w, 0.95 * o.w) && at.y.abs() < 0.1 * o.w;
+        if rest.len() < TOLD && t.free(i) && o.is_box() && within(o.l, 0.7, 1.1) && within(o.w, 0.26, 0.46) && !indoors(o.c) && p.kid(fan) > 0 {
+            rest.push((o.frame(), Some("condenser")));
+        }
+    }
+    let rugs: Vec<(Symbol, bool)> = rugs
+        .iter()
+        .filter_map(|(i, k, sure)| {
+            let (o, k) = (t.list.get(*i)?.o, t.list.get(*k)?.o);
+            Some((edges(s, &marks, &drawn, &[o, k], work)?, *sure))
+        })
+        .collect();
     let named = std::mem::take(&mut t.named);
     let mut symbol = |f: &Frame| symbol(s, &marks, &drawn, f, work);
     let mut out = Found::default();
@@ -911,8 +988,40 @@ pub(super) fn find(
             out.list.push((y, n.id));
         }
     }
-    out.rest.extend(rest.iter().filter_map(|f| Some((symbol(f)?, None))));
+    out.rest.extend(rest.iter().filter_map(|(f, may)| Some((symbol(f)?, *may))));
+    for (y, sure) in rugs {
+        if sure {
+            out.list.push((y, "rug"));
+        } else {
+            out.rest.push((y, Some("rug")));
+        }
+    }
     out
+}
+
+/// Only the outlines themselves, without what is drawn in them.
+fn edges(s: &Sheet, marks: &[(Mark, Bounds2, Tag)], drawn: &BoxTree, of: &[&Outline], work: &mut Work) -> Option<Symbol> {
+    let f = of.first()?.frame();
+    let b = f.bounds().expand(LOOSE);
+    let mut hits = Vec::new();
+    drawn.query_into([b.min.x, b.min.y], [b.max.x, b.max.y], 0, &mut hits);
+    if !work.take(1 + 4 * hits.len() as u64) {
+        return None;
+    }
+    hits.sort_unstable();
+    let on = |o: &Outline, p: Vec2| {
+        let q = o.at(p);
+        (q.x.abs() - o.l / 2.0).max(q.y.abs() - o.w / 2.0).abs() < LOOSE
+    };
+    let holds = |m: &Mark| {
+        of.iter().any(|o| match m {
+            Mark::Line(a, b) => on(o, *a) && on(o, *b) && on(o, a.mid(*b)),
+            Mark::Loop(p) => p.iter().all(|q| on(o, *q)),
+            _ => false,
+        })
+    };
+    let own: Vec<&(Mark, Bounds2, Tag)> = hits.iter().filter_map(|i| marks.get(*i as usize)).filter(|m| holds(&m.0)).take(200).collect();
+    group(s, &own, &f)
 }
 
 /// What is drawn in a frame, around its middle and along its sides.

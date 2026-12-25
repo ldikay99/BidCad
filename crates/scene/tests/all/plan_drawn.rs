@@ -257,6 +257,23 @@ fn seats_of_a_garden_table_stay_on_their_side() {
     }
 }
 
+/// A basin whose tap is drawn on the side away from its wall is made to be used from the room, and
+/// it is said that the two do not agree. One drawn well is certain.
+#[test]
+fn a_basin_drawn_the_wrong_way_round_is_a_doubt() {
+    for (turn, y, sure) in [(0.0, 0.0, true), (180.0, 0.45, false)] {
+        let mut p = shell(4.4, 3.2, "BATHROOM");
+        let mut b = on(&mut p, 1.2, y, turn);
+        b.rect(-0.3, 0.0, 0.3, 0.45);
+        b.soft(-0.23, 0.07, 0.23, 0.37, 0.14);
+        b.dot(0.0, 0.05, 0.022);
+        let r = p.run();
+        let made = one(&r, "basin");
+        assert!(front(made).y > 0.9, "{:?}", all(&r));
+        assert_eq!(r.report.doubtful == 0, sure, "{:?}", all(&r));
+    }
+}
+
 /// What stays lines is said where a person reads it before the model is made.
 #[test]
 fn outlines_that_stay_lines_are_said() {
@@ -265,6 +282,37 @@ fn outlines_that_stay_lines_are_said() {
     let r = p.run();
     assert_eq!(r.report.unsure.len(), 1, "{:?}", r.report.counts);
     assert!(says(&r, "1 outline is as large as a piece of furniture"), "{:?}", r.report.assumptions);
+}
+
+/// A box with a border all round is a rug when something stands on it or across its edge. Without
+/// that, and in a bathroom, it stays lines, and what it may be is said.
+#[test]
+fn a_rug_has_a_border_and_something_on_it() {
+    let rug = |p: &mut Pen, x: f64, y: f64, w: f64, d: f64| {
+        on(p, x, y, 0.0).rect(-w / 2.0, -d / 2.0, w / 2.0, d / 2.0);
+        on(p, x, y, 0.0).rect(0.07 - w / 2.0, 0.07 - d / 2.0, w / 2.0 - 0.07, d / 2.0 - 0.07);
+    };
+    let mut p = shell(6.0, 5.0, "BEDROOM");
+    on(&mut p, 2.0, 5.0, 180.0).bed();
+    rug(&mut p, 2.0, 3.0, 2.8, 2.2);
+    let r = p.run();
+    let made = one(&r, "rug");
+    let size = [param(made, "w"), param(made, "d")].map(|x| x.unwrap_or(0.0));
+    assert!((size[0] / p.k - 2.2).abs() < 0.03 && (size[1] / p.k - 2.8).abs() < 0.03, "{size:?}");
+    one(&r, "bed.double");
+    assert!(r.report.unsure.is_empty(), "{:?}", all(&r));
+
+    let mut p = shell(6.0, 5.0, "BEDROOM");
+    rug(&mut p, 3.0, 2.0, 2.1, 1.5);
+    on(&mut p, 1.0, 4.6, 0.0).rect(-0.6, -0.3, 0.6, 0.3);
+    let r = p.run();
+    let may: Vec<Option<&str>> = r.report.unsure.iter().map(|u| u.likely.as_deref()).collect();
+    assert!(components(&r, "rug").is_empty() && may.contains(&Some("rug")) && may.contains(&Some("desk")), "{:?}", all(&r));
+
+    let mut p = shell(3.0, 3.0, "BATHROOM");
+    rug(&mut p, 1.5, 1.5, 1.5, 1.4);
+    let r = p.run();
+    assert!(components(&r, "rug").is_empty(), "{:?}", all(&r));
 }
 
 /// A house of one room, 6.0 x 4.0 m, with a door in its south wall from `x` on.
