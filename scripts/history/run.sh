@@ -9,6 +9,7 @@
 #   BIDCAD_HISTORY_WASM                          folder of bidcad_wasm.js (default packages/engine-client/wasm)
 #   BIDCAD_HISTORY_AS                            ending of the version files (default dxf): for a format of our own
 #   BIDCAD_HISTORY_LEVEL                         zstd level (default 9)
+#   BIDCAD_HISTORY_PEOPLE                        in the database (default 1000, 100 rows in each of 30 drawings)
 # "browser" uses the graphics card and needs `pnpm install`, wasm-bindgen, wasm-opt and clang; "database" Docker.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
@@ -51,5 +52,5 @@ if part browser; then
     --packer "$P" --level "$LEVEL" --out "$OUT/browser.json"
 fi
 if part database; then
-  bash scripts/history/database.sh "$S/hand/results.ndjson" | tee "$OUT/database.txt"
+  bash scripts/history/database.sh "$S/hand/results.ndjson" "${BIDCAD_HISTORY_PEOPLE:-1000}" | tee "$OUT/database.txt"
 fi

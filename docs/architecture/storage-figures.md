@@ -14,7 +14,7 @@ The sessions are **scripts, not recordings of people**. They say how large thing
 
 ```json
 { "steps_kept": 1000, "mark_every_steps": 200,
-  "rows_mib_per_drawing": 4, "rows_mib_per_account": ACCOUNT,
+  "rows_mib_per_drawing": 4, "rows_mib_per_account": 8,
   "support_every_marks": 5, "whole_every_supports": 10, "whole_above_percent": 50,
   "whole_only_above_mb": 100, "zstd_level": 9 }
 ```
@@ -25,7 +25,7 @@ The sessions are **scripts, not recordings of people**. They say how large thing
 | `support_every_marks` 5 | One mark in five is a support, so one every 1,000 steps. Smallest in the long sessions; 2 is up to 15 % smaller in short ones |
 | `whole_every_supports` 10 | One support in ten is whole, so one every 10,000 steps. 5 was 8 % smaller in a small drawing with 20,000 steps. In a huge one, each whole version costs as much as 20 to 70 differences, so 10 is safer there (E) |
 | `whole_above_percent` 50 | Kept. It works: the house by hand, which grows fast, started again by itself four times in 4,000 steps |
-| `rows_mib_per_account` | ACCOUNTWHY |
+| `rows_mib_per_account` | **8 instead of 64.** With 64, about 150 accounts at the limit fill the 10 GB. 8 is still eight drawings with 199 large calls of an AI each, so ordinary work never meets it. Packing earlier costs nobody anything |
 
 **Packing library:** `zstd-safe` 8.5.0 (zstd 1.6.0, BSD-3-Clause, on the list of ADR-0003). As a module of its own it has 412 KB, 119 KB compressed. The gzip that browsers have built in costs nothing but takes no reference, so it cannot make differences; the browser used here has no zstd built in at all. The pure Rust one that was tried (`structured-zstd` 0.5.0) has 893 KB, 227 KB compressed. It needs a C compiler (clang) when it is built.
 
@@ -41,7 +41,7 @@ R, level 9 and the values above. "Steps" are the last 1,000, packed. Up to 199 o
 
 | Session | Steps made | Objects | Version now, alone | Marks | Steps | **Together** |
 |---|---:|---:|---:|---:|---:|---:|
-| Small: a house by hand | 1,000 | – | 42 KB | 75 KB | 53 KB | **0.13 MB** |
+| Small: a house by hand | 1,000 | not counted | 42 KB | 75 KB | 53 KB | **0.13 MB** |
 | The same, going on | 4,000 | 3,789 | 163 KB | 560 KB | 53 KB | **0.6 MB** |
 | AI, large calls: furnished 3D house | 400 | 6,196 | 131 KB | 137 KB | 125 KB | **0.3 MB** |
 | AI, small calls | 10,000 | 8,337 | 109 KB | 493 KB | 19 KB | **0.5 MB** |
@@ -110,7 +110,30 @@ D, in a browser on the development computer with a graphics card, from "the engi
 
 ## The database
 
-DATABASE
+PostgreSQL 18 in a container with 1 GB of memory and 0.75 processors, in the table shape of the ADR with row security. 1,000 people with 30 drawings each and 100 waiting rows in each (0 to 199, so 100 on average) are **3 million rows**.
+
+| Rows | Body, mean | On disk, with indexes | 3 million rows |
+|---|---:|---:|---:|
+| House by hand | 361 | 633 | **1.9 GB** |
+| Only large calls of an AI | 3,883 | 1,665 | **5.0 GB** |
+
+The bytes of a row are R, measured with 600,000 and 300,000 rows; the totals are E. Three million rows of nearly the same size (372 bytes, assumed records) were really loaded and took 1.85 GB, 279 MB of it indexes. 300,000 versions take 0.2 GB more.
+
+- **10 GB hold the rows of 1,000 people**, also if all of them only had large calls of an AI, and nearly if all drawings had 199 rows waiting at once. Up to 2 GB for the write-ahead log come on top, as it was set here.
+- **The limits alone do not promise it.** 1,000 accounts with 64 MiB each would be 67 GB, with 8 MiB they are 8 GB of bodies and up to 15 GB on disk. That is what the alarm at 60 % is for.
+- **No partitions.** No figure asks for them: rows are found by the index, and tidying up after packing takes 76 s for 3 million rows.
+- **Packing the body of each row in the browser is not worth it:** a quarter less room, and the server would have to unpack what somebody sent before it packs the block. PostgreSQL packs large ones by itself.
+- **What an account has waiting must be kept as a running number**, not added up: adding takes 0.3 to 1.3 s.
+
+| Time, with other work running (load 6 to 20) | |
+|---|---:|
+| All waiting rows of a drawing | 6 to 27 ms; 250 ms with large calls of an AI |
+| List of its versions | 0.5 ms |
+| Saving, 8 at once, 1 step each | 21 to 123 ms, 64 to 385 a second |
+| Saving, 8 at once, 20 steps each | 52 to 246 ms, 32 to 153 a second |
+| Taking the rows of one drawing away | 0.3 to 1.6 s |
+
+Saving waits for the disk, which others used too. The times are to be measured again on the real machine (P15.23b).
 
 ## Traffic
 
