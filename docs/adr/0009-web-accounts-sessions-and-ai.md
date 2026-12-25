@@ -961,7 +961,7 @@ An AI that repeats a call itself sends a new number. After a normal answer that 
 | What it can read | **Everything.** Encryption ends there and starts anew: passwords, cookies, drawings, what the AI reads. For confidential plans that is one more company that must be trusted and named to the customer (R-64). This decides it |
 | TLS | We have it without them |
 | Protection against floods | Real and unlimited, also on the free plan. The one strong reason in favour, more so because a flood against BidCad would hit the other products on the machine too. P15.19 finds out what the hosting company holds off |
-| Delivery of the engine | 3.3 MB compressed, once per release and browser, then kept by the browser. For 300 people and a release a week about 1 GB a week. Not worth a service. `.wasm` is not kept there without an extra rule either, and `app` and `use` must not be, because the server decides who gets them (§4.2) |
+| Delivery of the engine | 5.1 MB compressed, once per release and browser, then kept by the browser. For 300 people and a release a week about 1.5 GB a week. Not worth a service. `.wasm` is not kept there without an extra rule either, and `app` and `use` must not be, because the server decides who gets them (§4.2) |
 | Uploads | At most 100 MB per request on the free plan. Ours go in parts of at most 32 MB, so it would fit |
 | Long answers for the AI | Cut off after 125 s without a byte. Our signs of life every 15 s fit |
 | Sockets | Allowed on every plan, but may be cut when they restart servers. Our tabs connect again |
