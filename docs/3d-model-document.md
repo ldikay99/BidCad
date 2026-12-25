@@ -436,7 +436,9 @@ wall, and a window goes past one that stands in it. What is not certain stays li
 
 `assumptions` says what is made although the plan does not draw it, or not so: the lamps, the cabinets on
 the wall over a worktop, the sliding doors of a closet or a shower that has no room before it for doors
-that swing, and how many outlines stay lines.
+that swing, and how many outlines stay lines. `warnings` says which rooms have walls that do not close, with
+the place of the gap: no floor is made there, but it stays indoors and keeps its furniture. It also says which
+doors and windows have no closed room on either side, because a wall was not read.
 
 Once there is a building, the flat filled areas of its plan are ink and are not shown in 3D: those within
 the plan, and of a PDF sheet its title and legend too. Areas drawn elsewhere, or with an elevation or a

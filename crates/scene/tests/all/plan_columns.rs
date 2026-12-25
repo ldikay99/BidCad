@@ -1,11 +1,12 @@
 //! A house with columns, drawn as such houses are: thin walls from column to column, filled boxes
-//! on a grid, a window that runs past a column and a column that stands free in a room.
+//! on a grid, a window that runs past a column and a column that stands free in a room. And walls
+//! that do not close: what stands behind them is indoors all the same.
 
 use bidcad_doc::{EntityKind, Hatch, HatchLoop, Shape3d};
 use bidcad_geom::{PolyVertex, Vec2};
-use bidcad_scene::plan::{PlanObject, PlanResult};
+use bidcad_scene::plan::{PlanObject, PlanResult, RoomKind};
 
-use super::plan::{Pen, is_window, opens, v, walls};
+use super::plan::{Pen, components, is_window, opens, v, walls};
 
 const INK: &str = "PDF Black 0.18 mm";
 /// Half a column, half an outer and half an inner wall.
@@ -120,4 +121,74 @@ fn columns_are_no_walls_and_windows_pass_them() {
         assert!(posts.iter().all(|o| matches!(&o.model.shape, Shape3d::Box { size } if near(size.x / p.k, 0.3) && size.z / p.k > 2.4)));
         assert!(r.report.assumptions.iter().any(|a| a.starts_with("12 filled boxes are columns")), "{:?}", r.report.assumptions);
     }
+}
+
+/// Glass from a column past the next one to the corner has no wall at either end of it. It is not
+/// read yet, and the room behind it does not close; that is said with the place of the window
+/// beside it, which leads nowhere. A house that is read whole says nothing.
+#[test]
+fn a_window_without_a_room_is_said() {
+    let lost = |r: &PlanResult| r.report.warnings.iter().filter(|w| w.contains("no closed room on either side")).cloned().collect::<Vec<_>>();
+    let r = house(4, false).run();
+    assert!(r.report.rooms.len() == 3 && lost(&r).is_empty(), "{:?}", r.report.warnings);
+    let mut p = drawn(4, false, &[(4.0 + C, 12.0 - C)]);
+    for o in [-0.02, 0.02] {
+        p.line(INK, v(4.0 + C, 8.0 + o), v(12.0 - C, 8.0 + o));
+    }
+    let r = p.run();
+    assert!(r.report.rooms.len() < 3);
+    assert!(matches!(&lost(&r)[..], [w] if w.contains("(1750, 8000)")), "{:?}", r.report.warnings);
+}
+
+/// A sofa with its back to the north, from `x`, `y` on.
+fn sofa(p: &mut Pen, x: f64, y: f64) {
+    for (a, b, c, d) in
+        [(0.0, 0.0, 2.2, 0.9), (0.0, 0.7, 2.2, 0.9), (0.0, 0.0, 0.2, 0.7), (2.0, 0.0, 2.2, 0.7), (0.2, 0.0, 1.1, 0.7), (1.1, 0.0, 2.0, 0.7)]
+    {
+        p.rect("PDF Blue 0.18 mm", v(x + a, y + b), v(x + c, y + d));
+    }
+}
+
+/// A gap of 2.4 m in an outer wall, where nothing is drawn: no room, but no garden either, and it
+/// is said. The yard between two wings is outdoors as before.
+#[test]
+fn what_stands_behind_walls_that_do_not_close_is_indoors() {
+    let mut p = Pen::new(4);
+    p.rect("WALL", v(-0.2, 5.0), v(9.2, 5.2));
+    p.rect("WALL", v(-0.2, -0.2), v(0.0, 5.0));
+    p.rect("WALL", v(6.0, 0.0), v(6.1, 5.0));
+    p.rect("WALL", v(9.0, 0.0), v(9.2, 5.0));
+    p.rect("WALL", v(0.0, -0.2), v(1.6, 0.0));
+    p.rect("WALL", v(4.0, -0.2), v(9.2, 0.0));
+    sofa(&mut p, 1.0, 3.9);
+    let r = p.run();
+    assert_eq!(r.report.rooms.len(), 1, "the one in the east is closed");
+    let sofas = components(&r, "sofa");
+    assert!(matches!(&sofas[..], [o] if matches!(&o.model.shape, Shape3d::Component { id, .. } if id == "sofa")), "{:?}", r.report.counts);
+    let said: Vec<&String> = r.report.warnings.iter().filter(|w| w.contains("do not close")).collect();
+    assert!(
+        said.len() == 1 && said[0].contains("a gap of 2.40 m") && said[0].contains("a room of 30 m2") && said[0].contains("(2800, -100)"),
+        "{said:?}"
+    );
+
+    let mut p = Pen::new(4);
+    let u = |o: f64| {
+        vec![
+            v(-o, -o),
+            v(4.0 + o, -o),
+            v(4.0 + o, 4.0 - o),
+            v(8.0 - o, 4.0 - o),
+            v(8.0 - o, -o),
+            v(12.0 + o, -o),
+            v(12.0 + o, 8.0 + o),
+            v(-o, 8.0 + o),
+        ]
+    };
+    p.poly("WALL", &u(0.2), true, 0.0);
+    p.poly("WALL", &u(0.0), true, 0.0);
+    sofa(&mut p, 5.0, 2.7);
+    let r = p.run();
+    assert_eq!(r.report.rooms.iter().filter(|q| q.kind == RoomKind::Other).count(), 1);
+    assert_eq!(components(&r, "sofa.outdoor").len(), 1, "{:?} {:?}", r.report.counts, r.report.warnings);
+    assert!(!r.report.warnings.iter().any(|w| w.contains("do not close")), "{:?}", r.report.warnings);
 }

@@ -119,6 +119,32 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
     let lost = door_walls(&mut runs, &mut opens, &hints.list, lost);
     let (mut walls, rooms) = network(&sheet, &runs, &opens, o, work);
     openings::marks(&sheet, &mut walls, work);
+    for q in &rooms.open {
+        let name = if q.name.is_empty() { format!("a room of {:.0} m2", q.area) } else { q.name.clone() };
+        let at = sheet.out(q.at);
+        report.warnings.push(format!(
+            "The walls around {name} do not close: at ({:.0}, {:.0}) in the drawing there is a gap of {:.2} m without a door or a window that could be read. No floor was made for it.",
+            at.x, at.y, q.gap
+        ));
+    }
+    // A door or a window leads into a room: where neither side of it has one, walls are missing.
+    let astray: Vec<Vec2> = walls
+        .iter()
+        .enumerate()
+        .flat_map(|(i, w)| w.opens.iter().filter(|x| x.gap.is_none()).map(move |x| (i, w, (x.s0 + x.s1) / 2.0)))
+        .filter(|(i, _, s)| rooms.beside(*i, *s) == (None, None))
+        .map(|(_, w, s)| (w.c.at(s), w.c.tangent(s).perp() * (w.t + 0.3)))
+        .filter(|(p, out)| !rooms.open.iter().any(|q| point_in_polygon(&q.poly, *p + *out) || point_in_polygon(&q.poly, *p - *out)))
+        .map(|x| x.0)
+        .collect();
+    if let Some(at) = astray.first().map(|p| sheet.out(*p)) {
+        report.warnings.push(format!(
+            "{} no closed room on either side, the first at ({:.0}, {:.0}) in the drawing: a wall there may not have been read, or it may not close.",
+            many(astray.len(), "door or window has", "doors and windows have"),
+            at.x,
+            at.y
+        ));
+    }
 
     // What somebody drew around a plan parts it from the one beside it.
     let areas: Vec<Bounds2> = o
@@ -654,10 +680,58 @@ fn network(s: &Sheet, runs: &[Run], opens: &[Vec<Open>], o: &PlanOptions, work: 
         }
         out = (walls, rooms);
         if drop.is_empty() {
-            return out;
+            break;
         }
         close.retain(|g| !drop.contains(g));
         extend.retain(|g| !drop.contains(&g.0));
+    }
+    out.1.open = unclosed(s, runs, opens, &out.1, (&close, &extend), work);
+    out
+}
+
+/// Rooms that a gap in a wall leaves open. They are none, but they are no garden either: what
+/// stands in them is indoors. A gap counts between two pieces of one wall when a piece just ends
+/// there, without a corner: between two corners is the way into a yard.
+fn unclosed(
+    s: &Sheet,
+    runs: &[Run],
+    opens: &[Vec<Open>],
+    rooms: &Rooms,
+    now: (&BTreeSet<GapId>, &[(GapId, f64)]),
+    work: &mut Work,
+) -> Vec<graph::OpenRoom> {
+    /// Widest gap, and the largest room without a name.
+    const WIDE: f64 = 6.5;
+    const LARGE: f64 = 60.0;
+    let (first, gaps) = walls::build(runs, opens, &BTreeSet::new(), &[], WIDE, work);
+    let free = |id: &GapId| {
+        first.iter().filter(|w| w.run == id.run).any(|w| {
+            w.last_piece == id.piece && w.ends.get(1) == Some(&End::Free) || w.first_piece == id.piece + 1 && w.ends.first() == Some(&End::Free)
+        })
+    };
+    let more: BTreeSet<GapId> = gaps.iter().map(|g| g.0).filter(|g| !now.0.contains(g) && free(g)).collect();
+    if more.is_empty() {
+        return Vec::new();
+    }
+    let (walls, _) = walls::build(runs, opens, &now.0.union(&more).copied().collect(), now.1, WIDE, work);
+    let shut = graph::rooms(&walls, work);
+    let labels = labels(s, &shut, work);
+    let mut out = Vec::new();
+    for (i, f) in shut.faces.iter().enumerate().take(500) {
+        let l = labels.get(i).cloned().unwrap_or_default();
+        if rooms.at(f.at).is_some() || f.area < 3.0 || l.kind.is_some_and(RoomKind::outdoors) || l.name.is_empty() && f.area > LARGE {
+            continue;
+        }
+        let gap = shut.walls_of(i).into_iter().filter_map(|w| walls.get(w).map(|q| (w, q))).find_map(|(w, q)| {
+            let x = q.opens.iter().find(|x| {
+                let (a, b) = shut.beside(w, (x.s0 + x.s1) / 2.0);
+                x.gap.is_some_and(|g| more.contains(&g)) && (a == Some(i) || b == Some(i))
+            })?;
+            Some((q.c.at((x.s0 + x.s1) / 2.0), x.s1 - x.s0))
+        });
+        if let Some((at, gap)) = gap {
+            out.push(graph::OpenRoom { poly: f.axis.clone(), name: l.name, area: f.area, at, gap });
+        }
     }
     out
 }
