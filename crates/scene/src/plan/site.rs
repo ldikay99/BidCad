@@ -14,7 +14,9 @@ use super::{
     flatten::{Mark, Sheet, Symbol},
     furnish::{Item, plain, segments},
     graph::Rooms,
-    poly, words,
+    poly,
+    walls::Wall,
+    words,
 };
 
 /// Ground, terraces and paving below the finished floor.
@@ -500,6 +502,7 @@ fn plants(s: &Sheet, rooms: &Rooms, inside: &dyn Fn(Vec2) -> bool, items: &mut V
 pub(super) fn columns(
     s: &Sheet,
     others: &[(&'static str, Symbol)],
+    walls: &[Wall],
     high: &dyn Fn(Vec2) -> f64,
     material: &str,
     inside: &dyn Fn(Vec2) -> bool,
@@ -517,20 +520,41 @@ pub(super) fn columns(
         Made::new("Column", Category3d::Structure, Shape3d::Cylinder { radius: r, top_radius: r, height: high(c) }, c.to3(0.0), "columns")
             .from(&[src])
     };
-    let square = |p: &[Vec2], src: u32| -> Option<Made> {
+    // One that was found by its shape and is buried in a wall is not seen; one that is flush with
+    // the wall it stands in is a trace thinner, or both faces would show through each other.
+    let buried = |c: Vec2, h: Vec2, u: Vec2| {
+        let mut flush = false;
+        for w in walls.iter().filter(|w| w.c.side(c).abs() < w.t / 2.0) {
+            let at = w.c.param(c);
+            let d = w.c.tangent(at);
+            let (along, across) = if d.dot(u).abs() > 0.7 { (h.x, h.y) } else { (h.y, h.x) };
+            let (off, within) = (w.c.side(c).abs() + across - w.t / 2.0, at - along > w.lo - 0.01 && at + along < w.hi + 0.01);
+            if within && off < 0.005 && !w.opens.iter().any(|x| x.s0 < at + along && x.s1 > at - along) {
+                return None;
+            }
+            flush |= off.abs() < 0.005;
+        }
+        Some(if flush { 0.002 } else { 0.0 })
+    };
+    let square = |p: &[Vec2], src: u32, found: bool| -> Option<Made> {
         let (c, h, u) = poly::as_rect(p, 0.01)?;
+        let less = if found { buried(c, h, u).unwrap_or_default() } else { 0.0 };
+        let h = h - Vec2::new(less, less);
         let corner = c - u * h.x - u.perp() * h.y;
         let m =
             Made::new("Column", Category3d::Structure, Shape3d::Box { size: Vec3::new(h.x * 2.0, h.y * 2.0, high(c)) }, corner.to3(0.0), "columns");
         Some(m.facing(u.perp()).from(&[src]))
     };
     let fits = |v: f64| (0.06..=1.5).contains(&v);
-    let mut shape = |p: &[Vec2], src: u32| {
+    let mut shape = |p: &[Vec2], src: u32, found: bool| {
         let b = Bounds2::from_points(p.iter().copied());
         if !fits(b.width()) || !fits(b.height()) {
             return;
         }
-        let made = square(p, src).or_else(|| {
+        if found && poly::as_rect(p, 0.01).is_some_and(|(c, h, u)| buried(c, h, u).is_none()) {
+            return;
+        }
+        let made = square(p, src, found).or_else(|| {
             let (profile, at) = emit::profile(p, &[])?;
             Some(
                 Made::new(
@@ -548,7 +572,7 @@ pub(super) fn columns(
         }
     };
     for l in s.loops.iter().filter(|l| s.role(l.tag) == LayerRole::Column) {
-        shape(&l.points(), l.tag.src);
+        shape(&l.points(), l.tag.src, s.layer_name(l.tag) == super::columns::LAYER);
     }
     let mut rounds: Vec<(Vec2, f64, u32)> = s.circles.iter().filter(|c| s.role(c.2) == LayerRole::Column).map(|(c, r, t)| (*c, *r, t.src)).collect();
     for (_, y) in others.iter().filter(|(id, _)| *id == "@column") {
@@ -556,7 +580,7 @@ pub(super) fn columns(
             y.marks.iter().filter_map(|m| if let Mark::Loop(p) = m { Some(p) } else { None }).max_by(|a, b| poly::area(a).total_cmp(&poly::area(b)));
         let circle = y.marks.iter().filter_map(|m| if let Mark::Circle(c, r) = m { Some((*c, *r)) } else { None }).max_by(|a, b| a.1.total_cmp(&b.1));
         match (ring, circle) {
-            (Some(p), _) => shape(&p.iter().map(|q| y.place.apply(*q)).collect::<Vec<_>>(), y.tag.src),
+            (Some(p), _) => shape(&p.iter().map(|q| y.place.apply(*q)).collect::<Vec<_>>(), y.tag.src, false),
             (None, Some((c, r))) => rounds.push((y.place.apply(c), r, y.tag.src)),
             _ => {}
         }

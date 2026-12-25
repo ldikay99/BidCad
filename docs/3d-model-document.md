@@ -430,7 +430,8 @@ Filled areas, outlines and pairs of lines that hold together as a network of wal
 a leaf is a door, lines through the thickness of a wall are a window; furniture is known by the outlines in
 an outline, its size, what stands beside it and the room. Of several views on a sheet the ones with rooms
 are plans, whatever their title. A box right before an outside door is a step, and boxes of its size that
-go on from it are the slabs of a path. What is not certain stays lines and is told in `unsure`:
+go on from it are the slabs of a path. Equal filled boxes in rows both ways are columns and no pieces of a
+wall, and a window goes past one that stands in it. What is not certain stays lines and is told in `unsure`:
 `{what: "wall" | "thing", likely, line, length, thickness, handles, reason}`, lengths in metres.
 
 `assumptions` says what is made although the plan does not draw it, or not so: the lamps, the cabinets on

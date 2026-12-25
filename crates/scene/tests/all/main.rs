@@ -16,6 +16,7 @@ mod help;
 mod houses;
 mod letters;
 mod plan;
+mod plan_columns;
 mod plan_drawn;
 mod plan_paper;
 mod storeys;

@@ -10,6 +10,7 @@ use super::{
     RoofChoice, RoomKind, Shaft, Unsure, Work,
     bands::{self, Band, Face, Search, connected},
     carrier::Carrier,
+    columns,
     emit::{self, Made, Place, Upright},
     flatten::{self, LayerP, Sheet, Tag},
     furnish::{self, Item, Setting},
@@ -278,7 +279,7 @@ pub(super) fn run(d: &Drawing, o: &PlanOptions, work: &mut Work) -> PlanResult {
         let (l, z) = (at.and_then(level_of), at.map_or(0.0, |p| raised(p).0));
         m.on(l).moved(Vec2::ZERO, z)
     };
-    made.extend(site::columns(&sheet, &things.others, &|p| raised(p).1, &o.materials.column, &inside).into_iter().map(lifted));
+    made.extend(site::columns(&sheet, &things.others, &walls, &|p| raised(p).1, &o.materials.column, &inside).into_iter().map(lifted));
     made.extend(site::railings(&sheet, &inside).into_iter().map(lifted));
     let mut paved: Vec<Vec<Vec2>> = Vec::new();
     if o.site {
@@ -502,7 +503,7 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
         list.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
         list.into_iter().take(5).map(|x| x.0).collect::<Vec<_>>().join(", ")
     };
-    if let Some(f) = shapes::walls(s, o.wall_thickness, work) {
+    if let Some(mut f) = shapes::walls(s, o.wall_thickness, work) {
         report.assumptions.push(format!(
             "No layer is named after walls, so the walls were found by their shape on layer {}. A layer rule makes this certain.",
             named(s, &f.bands)
@@ -512,6 +513,10 @@ fn wall_pieces(s: &mut Sheet, o: &PlanOptions, work: &mut Work, report: &mut Pla
         s.layers.push(LayerP { name: "axes".into(), role: LayerRole::Annotation });
         for l in s.lines.iter_mut().filter(|l| f.axes.contains(&l.tag.src) && l.of_loop.is_none()) {
             l.tag.layer = layer;
+        }
+        let posts = columns::find(s, &mut f.bands, work);
+        if posts > 0 {
+            report.assumptions.push(format!("{} and not a piece of a wall.", many(posts, "filled box is a column", "filled boxes are columns")));
         }
         return bands::Found { bands: f.bands, maybe: f.maybe, ..bands::Found::default() };
     }
