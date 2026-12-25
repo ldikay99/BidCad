@@ -510,7 +510,7 @@ These functions are short, stand in the migrations named `*_rules.sql` (one per 
 
 These five lines are R-76, R-80 and R-81. **Who is in no line gets nothing.** `look` is to see it on the screen, `download` to get it as a DXF file, `edit` to change it, `use` everything else: exporting, printing, rendering, video, the AI. The one difference that may surprise: an owner without a seat only looks while the company pays, but may also download after it stopped, because then the drawings are theirs and there is no other way out (R-81).
 
-- Each operation also says which extra proof it needs: `key` (a signature over this very request, §2.1; the person notices nothing), `password` (typed again), `usual browser` (§1). Password and usual browser are asked for buying and cancelling, roles, invitations, somebody leaving and passing drawings on. It lists the tables it touches and the fields each role sees.
+- Each operation also says which extra proof it needs: `key` (a signature over this very request, §2.1; the person notices nothing), `password` (typed again), `usual browser` (§1). **Stopping the renewal asks for nothing but being logged in** (changed 2026-12-25: some states demand that stopping is as easy as buying; `docs/legal/README.md`, N2); a mail tells the payer at once, and it can be taken back until the period ends. Password and usual browser are asked for buying more, roles, invitations, somebody leaving and passing drawings on. It lists the tables it touches and the fields each role sees.
 - With every object the server sends the operations this person may do on it (`can: [...]`). The interface shows exactly these and **contains no name of a role**.
 - `look` and `download` are the same bytes for the database, because what is shown has to be sent. The difference is made by the routes and in the engine.
 - **A download is a DXF file.** What is stored is a form of our own that no other program opens, so the engine in the browser makes the DXF from it. This is the one conversion that `download` allows, also to whoever stopped paying (R-81). Every other format is exporting and needs `use`.
@@ -766,7 +766,7 @@ pending ──paid──▶ active ──payment fails──▶ payment_failed �
 - In a company "what is theirs" is: for the owner every drawing of the company, for the others their own, if they had a seat. Enforced in server, database and engine (§4.4).
 - When a membership becomes `read_only` while someone is drawing, the pen closes by §2.3 with the last work saved. The session stays.
 - Cancelling keeps `active` until the end of what was paid. There is no free plan and there are no levels.
-- **No refunds (R-75)**, said above the button: "You pay for one year, until 24 December 2027. There are no refunds." A charge that was taken **twice by mistake** is not a refund in this sense and is given back.
+- **No refunds (R-75)**, said above the button. **The words, the box for the renewal, the mails and the few cases in which money goes back stand in `docs/legal/before-paying.md` and `terms.md` §7 and are binding for this section** (they replace a shorter sentence that stood here); what the law asks of the program is the list N1 to N15 in `docs/legal/README.md`. A charge that was taken **twice by mistake** is not a refund in this sense and is given back.
 - **Prices** (R-71), per person, the same for a seat of a company, in US dollars whatever the country:
 
 | Month | Quarter | Year |
@@ -799,7 +799,7 @@ trait PaymentProvider {
     async fn cancel_at_period_end(&self, id: &ProviderId, key: &Key) -> Result<(), PaymentError>;
     async fn void(&self, order: &Order) -> Result<Voided, PaymentError>;          // closed for good, or: it was paid
     async fn end_now(&self, id: &ProviderId, key: &Key) -> Result<(), PaymentError>;
-    async fn give_back(&self, payment: &PaymentId) -> Result<(), PaymentError>;   // key: number of the payment
+    async fn give_back(&self, payment: &PaymentId, amount: Amount) -> Result<(), PaymentError>;   // key: number of the payment
     async fn state(&self, id: &ProviderId) -> Result<ProviderState, PaymentError>;
     async fn payments_of(&self, day: Date) -> Result<Vec<ProviderPayment>, PaymentError>;
     fn verify(&self, headers: &HeaderMap, raw_body: &[u8]) -> Result<ProviderEvent, PaymentError>;
