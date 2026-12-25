@@ -405,7 +405,8 @@ program they are made with `text3d` (3D > Solids > 3D Text).
 - An entry with a problem is left out and the others are made. With `"allOrNone": true` nothing
   changes unless everything is right.
 - `"dryRun": true` tells what would happen and changes nothing.
-- `advice` never stops anything. It names furniture in walls or in other furniture, doors that are
+- `advice` never stops anything. It names things too big or too small for the library, which no view
+  shows, furniture in walls or in other furniture, doors that are
   blocked, things that float or have their back away from the wall, chairs that do not face their
   table, rooms without a door and stairs that miss the next level. It looks at what the document
   touched; `"advice": "all"` looks at the whole model and `"advice": false` at nothing.

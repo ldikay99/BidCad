@@ -58,12 +58,23 @@ pub fn param_value(c: &Component, key: &str, v: &Value) -> std::result::Result<f
     .ok_or_else(|| if words.is_empty() { "a number".into() } else { format!("one of: {}", words.join(", ")) })
 }
 
+/// The component and its numbers with lengths in metres. `per_metre`: drawing units in a metre.
+fn in_metres(m: &bidcad_doc::Model3d, per_metre: f64) -> Option<(&str, BTreeMap<String, f64>)> {
+    let bidcad_doc::Shape3d::Component { id, params } = &m.shape else { return None };
+    Some((id, params.iter().map(|(k, v)| (k.clone(), if Component::is_length(k) { v / per_metre } else { *v })).collect()))
+}
+
 /// How high one sits on this object over where it stands, when it is a seat of the library.
 /// `per_metre`: drawing units in a metre.
 pub fn seat(m: &bidcad_doc::Model3d, per_metre: f64) -> Option<f64> {
-    let bidcad_doc::Shape3d::Component { id, params } = &m.shape else { return None };
-    let metres = params.iter().map(|(k, v)| (k.clone(), if Component::is_length(k) { v / per_metre } else { *v })).collect();
+    let (id, metres) = in_metres(m, per_metre)?;
     bidcad_scene::components::seat(id, &metres).map(|z| z * per_metre)
+}
+
+/// Why this component of the library can't be drawn: one of its numbers is out of its limits.
+pub fn fault(m: &bidcad_doc::Model3d, per_metre: f64) -> Option<String> {
+    let (id, metres) = in_metres(m, per_metre)?;
+    bidcad_scene::components::fault(id, &metres)
 }
 
 /// The built-in materials.

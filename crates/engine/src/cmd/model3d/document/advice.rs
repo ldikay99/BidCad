@@ -260,11 +260,24 @@ pub fn about(s: &Session, unit: &Unit, touched: Option<&BTreeMap<Handle, String>
     l.out
 }
 
-/// Lengths nobody would build: the units are wrong.
+/// Things out of the limits of the library, and lengths nobody would build: the units are wrong.
 fn sizes(l: &mut Look, list: &[(Handle, Model3d)], shown: &dyn Fn(Handle) -> String) {
     let u = l.u;
-    let mut told = 0;
+    let (mut told, mut faults) = (0, 0);
     for (h, m) in list.iter().filter(|(h, _)| l.touched.is_none_or(|t| t.contains_key(h))).collect::<Vec<_>>() {
+        // It is in the drawing, but no view shows it.
+        if let Some(why) = catalogue::fault(m, u) {
+            faults += 1;
+            if faults <= 3 {
+                l.say(
+                    *h,
+                    &shown(*h),
+                    format!("\"{}\" can't be drawn. {why}", shown(*h)),
+                    "Give it a size within the limits, or make it from a shape of `objects`.",
+                );
+            }
+            continue;
+        }
         let what = match &m.shape {
             Shape3d::Wall { thickness, height, .. } if *thickness > 1.5 * u || *height > 60.0 * u || *height < 0.05 * u => {
                 format!("{} thick and {} high", l.len(*thickness), l.len(*height))

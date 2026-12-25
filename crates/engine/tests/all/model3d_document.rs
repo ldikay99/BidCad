@@ -500,6 +500,22 @@ fn a_post_with_an_arm_stands_where_its_foot_is() {
 }
 
 #[test]
+fn what_is_too_big_to_be_drawn_is_told() {
+    let mut r = Rig::new();
+    let mut told = |f: Value| {
+        let v = r.apply(json!({ "units": "m", "furniture": [f] }));
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        v["advice"].as_array().unwrap().iter().map(|a| a["message"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let board = |w: f64| json!({ "id": "Side", "component": "picture", "at": [0, 0], "width": w, "height": 60, "above": 0 });
+    let t = told(board(101.0));
+    assert_eq!(t, ["\"Side\" can't be drawn. Board for a picture: the width must be between 0.05 and 100 m, not 101."]);
+    assert!(told(board(30.0)).iter().all(|t| !t.contains("can't be drawn")));
+    // Only what this document gives.
+    assert_eq!(told(json!({ "id": "c", "component": "car", "at": [200, 0] })), Vec::<String>::new());
+}
+
+#[test]
 fn advice_a_careful_person_would_give() {
     let mut r = Rig::new();
     r.good(room());

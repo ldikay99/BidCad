@@ -161,6 +161,11 @@ pub fn find(id: &str) -> Option<&'static Component> {
 /// person's own back line to where the knees bend. A `chair.dining` in the same place fits it.
 pub const SITS: (f64, f64) = (0.45, 0.55);
 
+/// Why there is no such thing as this component with these numbers, lengths in metres: a size out of its limits.
+pub fn fault(id: &str, params: &BTreeMap<String, f64>) -> Option<String> {
+    find(id).and_then(|c| build::Args::read(c, params).err())
+}
+
 /// How high one sits on a component, in metres over where it stands; `None` if it has no seat.
 /// `params` are in metres.
 pub fn seat(id: &str, params: &BTreeMap<String, f64>) -> Option<f64> {
