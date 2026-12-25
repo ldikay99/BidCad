@@ -110,3 +110,4 @@ Resume each agent with SendMessage to its id (it keeps its context); nothing is 
 - P15.2b (f84ea5f1) attacker `a9756373e2ecb512c`: build and live attacks on the wire still to run.
 - P15.16c `afe70528e463d5d54`: invented crowd and raw requests. P15.16f `ade26472ee42baa6c`: page in a real browser, just begun.
 - Orchestrator: engine 26 stopped while building in the join worktree (branch join18, everything committed): run `tools/e20.sh render trace pdf engine` and `tools/j26.sh` again, then browser tests, then deliver. After it join P15.18 (fb6316f2) for engine 27. The owner's BidCad still runs engine 25.
+- Closed at the pause: test database `bidcad-test-db-attack4` (its agent makes a new one), two page servers of P11.56, `backup.sh` of P15.16b. Unsaved edits stay in the working copies of the agents: delete none of them.
